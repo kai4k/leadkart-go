@@ -99,8 +99,11 @@ func TestRouteAuthz_IdentityRoutesRequirePermissions(t *testing.T) {
 		{"GET", u + azOther, p.Users.View},
 		{"GET", u + azOther + "/reporting-history", p.Users.View},
 		{"PATCH", u + azOther + "/profile", p.Users.Update},
-		{"POST", u + azOther + "/deactivate", p.Users.Deactivate},
+		{"POST", u + azOther + "/switch-offs", p.Users.Deactivate},
+		{"POST", u + azOther + "/departures", p.Users.Deactivate},
 		{"POST", u + azOther + "/reactivate", p.Users.Reactivate},
+		{"POST", "/api/v1/users/activations", p.Users.Reactivate},
+		{"POST", "/api/v1/users/bulk", p.Users.Import},
 		{"POST", u + azOther + "/roles", p.Roles.Assign},
 		{"DELETE", u + azOther + "/roles/" + azRole, p.Roles.Revoke},
 		{"PATCH", u + azOther + "/permission-overrides", p.Users.UpdatePermissions},
@@ -199,7 +202,8 @@ func TestRouteAuthz_SelfServiceAndSelfTarget(t *testing.T) {
 	a := selfTargetApp(t)
 	manager := `{"manager_id":"` + azOther + `"}`
 	for _, rt := range []struct{ method, path, body string }{
-		{"POST", u + "/deactivate", `{"reason":"self lockout attempt"}`}, {"POST", u + "/reactivate", ""},
+		{"POST", u + "/switch-offs", `{"reason":"self lockout attempt"}`}, {"POST", u + "/departures", `{"reason":"self lockout attempt"}`},
+		{"POST", u + "/reactivate", ""},
 		{"POST", u + "/roles", `{"role_id":"` + azRole + `"}`},
 		{"DELETE", u + "/roles/" + azRole, ""}, {"PATCH", u + "/permission-overrides", `{"granted":[],"revoked":[],"overrides_version":"x"}`},
 		{"PUT", u + "/manager", manager}, {"DELETE", u + "/manager", ""},
@@ -253,7 +257,8 @@ func selfTargetApp(t *testing.T) app.Application {
 	}
 	now := func() time.Time { return bodyNow }
 	var a app.Application
-	a.Commands.DeactivateUser = command.NewDeactivateUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
+	a.Commands.SwitchOffUser = command.NewSwitchOffUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
+	a.Commands.MarkMemberLeft = command.NewMarkMemberLeftHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
 	a.Commands.ReactivateUser = command.NewReactivateUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), everyAttempt{}, now)
 	a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), now)
 	a.Commands.RevokeUserRole = command.NewRevokeUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)

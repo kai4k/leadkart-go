@@ -29,7 +29,7 @@ func Handlers(ingest *PurchasedLeadIngestor, callback *CallbackReminderCreator, 
 	}
 	if custody != nil {
 		handlers = append(handlers,
-			cqrs.NewEventHandler(HandlerMembershipDeactivatedCustody, custody.HandleDeactivated),
+			cqrs.NewEventHandler(HandlerMembershipLeftCustody, custody.HandleLeft),
 			cqrs.NewEventHandler(HandlerMembershipReactivatedCustody, custody.HandleReactivated))
 	}
 	return handlers

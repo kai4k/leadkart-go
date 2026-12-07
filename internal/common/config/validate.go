@@ -277,6 +277,9 @@ func validateHTTP(cfg AppConfig) error {
 		{"admin_password_reset", cfg.RateLimit.AdminPasswordReset},
 		{"email_change", cfg.RateLimit.EmailChange},
 		{"create_user", cfg.RateLimit.CreateUser},
+		{"user_activation", cfg.RateLimit.UserActivation},
+		{"company_choice", cfg.RateLimit.CompanyChoice},
+		{"bulk_import", cfg.RateLimit.BulkImport},
 	} {
 		// !(>0) also rejects NaN; IsInf rejects +Inf (a limit that never limits).
 		if !(r.limit.PerMinute > 0) || math.IsInf(r.limit.PerMinute, 0) || r.limit.Burst < 1 || r.limit.Burst > maxRouteBurst {

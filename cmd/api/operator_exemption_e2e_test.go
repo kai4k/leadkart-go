@@ -91,16 +91,16 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("deactivating an owner", func(t *testing.T) {
 		f.wantForbidden(t, "users.manage only deactivates an owner",
-			f.doWithHeaders(t, http.MethodPost, user(second, "/deactivate"), usersOnly, ports.DeactivateUserRequest{Reason: "ownership test"}, hdr),
+			f.doWithHeaders(t, http.MethodPost, user(second, "/departures"), usersOnly, ports.MarkUserLeftRequest{Reason: "ownership test"}, hdr),
 			http.StatusForbidden, ownershipRequired)
-		if r := f.doWithHeaders(t, http.MethodPost, user(second, "/deactivate"), withOwnership, ports.DeactivateUserRequest{Reason: "ownership test"}, hdr); r.status != http.StatusOK {
+		if r := f.doWithHeaders(t, http.MethodPost, user(second, "/departures"), withOwnership, ports.MarkUserLeftRequest{Reason: "ownership test"}, hdr); r.status != http.StatusOK {
 			t.Fatalf("deactivate an owner with platform.tenants.ownership: %d %s, want 200", r.status, r.body)
 		}
 		// Bringing an owner back is the same ownership decision (hierarchy round 5).
 		f.wantForbidden(t, "users.manage only reactivates an owner",
 			f.doWithHeaders(t, http.MethodPost, user(second, "/reactivate"), usersOnly, nil, hdr), http.StatusForbidden, ownershipRequired)
-		if u := f.getUser(t, b.AccessToken, second.membershipID); u.Status != "inactive" {
-			t.Errorf("the refused reactivation left the owner %q, want inactive", u.Status)
+		if u := f.getUser(t, b.AccessToken, second.membershipID); u.Status != "left" {
+			t.Errorf("the refused reactivation left the owner %q, want left", u.Status)
 		}
 		if r := f.doWithHeaders(t, http.MethodPost, user(second, "/reactivate"), withOwnership, nil, hdr); r.status != http.StatusCreated {
 			t.Fatalf("reactivate an owner with platform.tenants.ownership: %d, want 201", r.status)
@@ -116,7 +116,7 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 			ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Crm.Leads.Read}, Revoked: []string{}}, hdr); r.status != http.StatusOK {
 			t.Errorf("change non-ownership overrides without ownership: %d %s, want 200", r.status, r.body)
 		}
-		if r := f.doWithHeaders(t, http.MethodPost, user(exec, "/deactivate"), usersOnly, ports.DeactivateUserRequest{Reason: "day-to-day repair"}, hdr); r.status != http.StatusOK {
+		if r := f.doWithHeaders(t, http.MethodPost, user(exec, "/departures"), usersOnly, ports.MarkUserLeftRequest{Reason: "day-to-day repair"}, hdr); r.status != http.StatusOK {
 			t.Errorf("deactivate a non-owner without ownership: %d %s, want 200", r.status, r.body)
 		}
 		if r := f.doWithHeaders(t, http.MethodPost, user(exec, "/reactivate"), usersOnly, nil, hdr); r.status != http.StatusCreated {
@@ -169,7 +169,7 @@ func TestE2E_OperatorExemption_StillBoundByOwnerGuardsAndSuperAdmin(t *testing.T
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("cannot remove the last owner", func(t *testing.T) {
 		f.wantForbidden(t, "deactivate the sole owner",
-			f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+b.MembershipID+"/deactivate", op, ports.DeactivateUserRequest{Reason: "bounds test"}, hdr),
+			f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+b.MembershipID+"/departures", op, ports.MarkUserLeftRequest{Reason: "bounds test"}, hdr),
 			http.StatusConflict, "last_owner_protected")
 		f.wantForbidden(t, "revoke Company Owner from the sole owner",
 			f.doWithHeaders(t, http.MethodDelete, "/api/v1/users/"+b.MembershipID+"/roles/"+ownerRole, op, nil, hdr),
@@ -186,7 +186,7 @@ func TestE2E_OperatorExemption_StillBoundByOwnerGuardsAndSuperAdmin(t *testing.T
 			f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+sa.membershipID+"/roles", op, ports.AssignUserRoleRequest{RoleID: exec}, hdr),
 			http.StatusForbidden, "insufficient_rank")
 		f.wantForbidden(t, "deactivate a super-admin member",
-			f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+sa.membershipID+"/deactivate", op, ports.DeactivateUserRequest{Reason: "bounds test"}, hdr),
+			f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+sa.membershipID+"/departures", op, ports.MarkUserLeftRequest{Reason: "bounds test"}, hdr),
 			http.StatusForbidden, "insufficient_rank")
 	})
 }
@@ -208,7 +208,7 @@ func TestE2E_OperatorExemption_InsideThePlatformTenantFollowsRank(t *testing.T) 
 		f.authedJSON(t, http.MethodPost, "/api/v1/users/"+target.membershipID+"/roles", opTok, ports.AssignUserRoleRequest{RoleID: platOwnerRole}),
 		http.StatusForbidden, "insufficient_rank")
 	f.wantForbidden(t, "operator deactivates the platform owner",
-		f.authedJSON(t, http.MethodPost, "/api/v1/users/"+plat.MembershipID+"/deactivate", opTok, ports.DeactivateUserRequest{Reason: "rank test"}),
+		f.authedJSON(t, http.MethodPost, "/api/v1/users/"+plat.MembershipID+"/departures", opTok, ports.MarkUserLeftRequest{Reason: "rank test"}),
 		http.StatusForbidden, "insufficient_rank")
 	if u := f.getUser(t, plat.AccessToken, plat.MembershipID); u.Status != "active" {
 		t.Errorf("the platform owner is %q after a refused deactivation", u.Status)

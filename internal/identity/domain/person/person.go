@@ -93,6 +93,53 @@ type Person struct {
 // `now` is the explicit instant for createdAt + event timestamp per the
 // clock-injection refactor.
 func New(id ID, e email.Address, firstName, lastName string, passwordHash PasswordHash, now time.Time) (*Person, error) {
+	p, err := newPerson(id, e, firstName, lastName, now)
+	if err != nil {
+		return nil, err
+	}
+	if passwordHash.IsZero() {
+		return nil, fmt.Errorf("%w: password hash required", ErrInvalid)
+	}
+	p.passwordHash = passwordHash
+	p.recordEvent(CreatedEvent{
+		PersonID:  id,
+		Email:     e,
+		FirstName: p.firstName,
+		LastName:  p.lastName,
+		At:        p.createdAt,
+	})
+	return p, nil
+}
+
+// NewAwaitingActivation constructs a Person added by a bulk import (plan 2026-12-07): the
+// same id, email and name rules as [New], but no credential. The person cannot sign in
+// ([Person.MaySignIn] is false) until activation issues a temporary password (ADR 0079,
+// pre-flight F7: everyone not Active in another company gets one). The person is active
+// (isActive true, exactly as [New]) so an imported member who is not yet activated is an
+// eligible reporting manager (pre-flight F16). No domain event: the import records one
+// integration event per chunk, never one per person.
+func NewAwaitingActivation(id ID, e email.Address, firstName, lastName string, now time.Time) (*Person, error) {
+	return newPerson(id, e, firstName, lastName, now)
+}
+
+// CheckName is the rule a new person's first or last name meets, decided on the TRIMMED value:
+// not blank, at most 100 characters, no refused character. The error is a *humantext.Error
+// naming field (required, too_long or a refused character), so a caller that judges many names
+// before constructing anyone (a bulk import's rows) reports each field with the constructors'
+// own rule.
+func CheckName(field, name string) error {
+	switch {
+	case name == "":
+		return humantext.Required(field)
+	case utf8.RuneCountInString(name) > nameMaxLen:
+		return humantext.TooLong(field)
+	}
+	return humantext.Check(field, name)
+}
+
+// newPerson is the one body of the constructors: the id, email and name invariants, a fresh
+// security stamp, active, no credential and no event.
+func newPerson(id ID, e email.Address, firstName, lastName string, now time.Time) (*Person, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
 	}
@@ -101,47 +148,21 @@ func New(id ID, e email.Address, firstName, lastName string, passwordHash Passwo
 	}
 	// Names are trimmed first, so the limit is measured on what is stored.
 	firstName, lastName = strings.TrimSpace(firstName), strings.TrimSpace(lastName)
-	if firstName == "" {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, humantext.Required("first_name"))
-	}
-	if lastName == "" {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, humantext.Required("last_name"))
-	}
-	if utf8.RuneCountInString(firstName) > nameMaxLen {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, humantext.TooLong("first_name"))
-	}
-	if utf8.RuneCountInString(lastName) > nameMaxLen {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, humantext.TooLong("last_name"))
-	}
-	if err := humantext.Check("first_name", firstName); err != nil {
+	if err := CheckName("first_name", firstName); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if err := humantext.Check("last_name", lastName); err != nil {
+	if err := CheckName("last_name", lastName); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if passwordHash.IsZero() {
-		return nil, fmt.Errorf("%w: password hash required", ErrInvalid)
-	}
-
-	now = now.UTC()
-	p := &Person{
+	return &Person{
 		id:            id,
 		email:         e,
 		firstName:     firstName,
 		lastName:      lastName,
-		passwordHash:  passwordHash,
 		securityStamp: NewSecurityStamp(),
 		isActive:      true,
-		createdAt:     now,
-	}
-	p.recordEvent(CreatedEvent{
-		PersonID:  id,
-		Email:     e,
-		FirstName: firstName,
-		LastName:  lastName,
-		At:        now,
-	})
-	return p, nil
+		createdAt:     now.UTC(),
+	}, nil
 }
 
 // NewWithMustChangePassword constructs a Person whose credential was
@@ -233,8 +254,20 @@ func (p *Person) FirstName() string { return p.firstName }
 // LastName returns the family name.
 func (p *Person) LastName() string { return p.lastName }
 
-// PasswordHash returns the Argon2id PHC string. Caller must NOT log this.
+// DisplayName returns the person's name as people read it ([JoinName] of the first and last name).
+func (p *Person) DisplayName() string { return JoinName(p.firstName, p.lastName) }
+
+// JoinName is a person's name as people read it, from a first and last name read without the
+// aggregate (a list row): space-joined and trimmed, so a missing part leaves no stray space.
+func JoinName(first, last string) string { return strings.TrimSpace(first + " " + last) }
+
+// PasswordHash returns the Argon2id PHC string. Caller must NOT log this. The zero hash
+// when the person has no credential ([Person.HasCredential]).
 func (p *Person) PasswordHash() PasswordHash { return p.passwordHash }
+
+// HasCredential reports whether the person has a password at all. An imported person has
+// none until activation issues a temporary one ([NewAwaitingActivation]).
+func (p *Person) HasCredential() bool { return !p.passwordHash.IsZero() }
 
 // SecurityStamp returns the current per-Person stamp. JWT issuance embeds
 // this; subsequent requests validate against the stored stamp.
@@ -244,14 +277,15 @@ func (p *Person) SecurityStamp() SecurityStamp { return p.securityStamp }
 // inactive or active again; nothing is deleted.
 func (p *Person) IsActive() bool { return p.isActive }
 
-// MaySignIn is THE predicate for "this person may be given a session": active
-// and not globally suspended. Login (before the verify and again under the
+// MaySignIn is THE predicate for "this person may be given a session": active,
+// not globally suspended, and holding a credential (an imported person awaiting
+// activation has none). Login (before the verify and again under the
 // session insert's lock) and refresh both ask it, so a state added here cannot be
 // forgotten on one path (a suspended person once signed in again for exactly that
 // reason). Everything that answers "no" does so exactly like an unknown email on
 // the anonymous routes.
 func (p *Person) MaySignIn() bool {
-	return p.isActive && !p.isGloballySuspended
+	return p.isActive && !p.isGloballySuspended && p.HasCredential()
 }
 
 // CreatedAt returns the registration timestamp.

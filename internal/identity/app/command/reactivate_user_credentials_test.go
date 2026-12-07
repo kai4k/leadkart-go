@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
@@ -41,7 +42,7 @@ func (unlimitedAttempts) Allow(string) (bool, time.Duration) { return true, 0 }
 // (one another company's admin could have chosen) and one live refresh session.
 func (w *credWorld) inactiveExec(t *testing.T) (*membership.Membership, person.SecurityStamp) {
 	t.Helper()
-	m := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.exec}), Status: membership.StatusInactive})
+	m := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.exec}), Status: membership.StatusLeft})
 	personFor(t, w.persons, m.PersonID())
 	err := w.persons.UpdateByID(t.Context(), m.PersonID(), func(p *person.Person) (bool, error) {
 		return true, p.ChangePassword(p.PasswordHash(), testNow.Add(-time.Hour))
@@ -63,10 +64,14 @@ func TestReactivateUser_IssuesAFreshTemporaryPassword(t *testing.T) {
 	old := w.got(t, exec.PersonID()).PasswordHash()
 	fam := seedActiveFamily(t, w.families, exec.PersonID())
 
-	temp, err := w.reactivator().WithTemporaryPasswordTTL(2*time.Hour).Handle(t.Context(), command.ReactivateUserCommand{
+	res, err := w.reactivator().WithTemporaryPasswordTTL(2*time.Hour).Handle(t.Context(), command.ReactivateUserCommand{
 		TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	temp := res.TemporaryPassword
+	if res.PersonExisted {
+		t.Fatal("PersonExisted for a person active nowhere")
 	}
 	if len(temp) < 16 || !strings.ContainsFunc(temp, unicode.IsUpper) || !strings.ContainsFunc(temp, unicode.IsLower) ||
 		!strings.ContainsFunc(temp, unicode.IsDigit) || strings.ContainsAny(temp, "0O1lI*_`~") {
@@ -82,6 +87,38 @@ func TestReactivateUser_IssuesAFreshTemporaryPassword(t *testing.T) {
 	wantInitialPassword(t, got, before, temp, 2*time.Hour, w.families, fam, awTenant, exec.ID(), admin.PersonID())
 }
 
+// ADR 0079 (pre-flight F7): a person Active in another company comes back with the login they have
+// there: no temporary password (PersonExisted), their password, temporary password, stamp and
+// sessions untouched. Decided under the person row lock.
+func TestReactivate_PersonActiveElsewhereGetsNoPassword(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.member(t, w.admin)
+	personFor(t, w.persons, admin.PersonID())
+	exec, _ := w.inactiveExec(t)
+	w.elsewhere(t, exec, membership.StatusActive)
+	before := w.got(t, exec.PersonID())
+	fam := seedActiveFamily(t, w.families, exec.PersonID())
+
+	res, err := w.reactivator().Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
+	if err != nil {
+		t.Fatalf("reactivate: %v", err)
+	}
+	if res.TemporaryPassword != "" || !res.PersonExisted {
+		t.Fatalf("answer %+v, want no password and PersonExisted", res)
+	}
+	if m, _ := w.members.GetByID(t.Context(), awTenant, exec.ID()); m.Status() != membership.StatusActive {
+		t.Fatalf("status %s, want active", m.Status())
+	}
+	got := w.got(t, exec.PersonID())
+	if got.PasswordHash() != before.PasswordHash() || !got.SecurityStamp().Equal(before.SecurityStamp()) || got.MustChangePassword() {
+		t.Fatal("the credential of a person active elsewhere changed")
+	}
+	if f, _ := w.families.GetByID(t.Context(), fam); f == nil || f.IsRevoked() {
+		t.Fatal("the sessions of a person active elsewhere ended")
+	}
+}
+
 // Reactivation is decided like a reset (the Administrator tier, strictly above, never self, never
 // an owner, never an impersonation session), before an attempt is spent or a password hashed: the
 // gate is saturated and the budget records every key, so a refusal that reached either would
@@ -89,9 +126,9 @@ func TestReactivateUser_IssuesAFreshTemporaryPassword(t *testing.T) {
 func TestReactivateUser_Refusals(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
-	owner := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.owner}), Status: membership.StatusInactive})
+	owner := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.owner}), Status: membership.StatusLeft})
 	admin := w.member(t, w.admin)
-	peer := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.admin}), Status: membership.StatusInactive})
+	peer := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.admin}), Status: membership.StatusLeft})
 	hr := w.member(t, w.hr)
 	active := w.member(t, w.exec)
 	user := w.member(t, w.exec)
@@ -136,7 +173,7 @@ func TestReactivateUser_Refusals(t *testing.T) {
 		t.Errorf("refused reactivations spent %d attempts", len(limiter.keys))
 	}
 	for _, m := range []*membership.Membership{owner, peer, exec} {
-		if got, _ := w.members.GetByID(t.Context(), awTenant, m.ID()); got.Status() != membership.StatusInactive {
+		if got, _ := w.members.GetByID(t.Context(), awTenant, m.ID()); got.Status() != membership.StatusLeft {
 			t.Errorf("a refused reactivation reactivated %s", m.ID())
 		}
 		if w.got(t, m.PersonID()).MustChangePassword() {
@@ -155,11 +192,11 @@ func TestReactivateUser_SpendsTheResetBudget(t *testing.T) {
 	exec, _ := w.inactiveExec(t)
 	_, err := w.reactivatorWithin(&budget{allow: 0}).Handle(t.Context(), command.ReactivateUserCommand{
 		TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if !errors.As(err, &tooMany) {
-		t.Fatalf("over the budget: %v, want TooManyAttemptsError", err)
+		t.Fatalf("over the budget: %v, want signin.TooManyAttemptsError", err)
 	}
-	if got, _ := w.members.GetByID(t.Context(), awTenant, exec.ID()); got.Status() != membership.StatusInactive {
+	if got, _ := w.members.GetByID(t.Context(), awTenant, exec.ID()); got.Status() != membership.StatusLeft {
 		t.Fatal("reactivated over the budget")
 	}
 }
@@ -213,7 +250,7 @@ func TestReactivateUser_StaffReactivation(t *testing.T) {
 
 // The handler cannot be built without what the temporary password needs.
 // Re-review 3 N5: the budget is a constructor dependency too: a reactivation without one would be
-// an unbudgeted temporary-password mint and person_active_elsewhere probe, so it is never built.
+// an unbudgeted temporary-password mint and person_existed probe, so it is never built.
 func TestNewReactivateUserHandler_RequiresFamiliesTenantsAndTheBudget(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)

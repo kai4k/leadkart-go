@@ -267,12 +267,14 @@ func TestRotate_AfterRevoke_Fails(t *testing.T) {
 	}
 }
 
-// A family ended because its person signed in on another device names that reason on
-// every later presentation, a just-consumed token's grace replay included; any other
-// revocation does not.
+// A family ended because its person signed in on another device, or switched company (ADR
+// 0079: another session replaced it as well), names that reason on every later presentation, a
+// just-consumed token's grace replay included; any other revocation does not.
 func TestRotate_AfterTheSessionWasReplaced_NamesIt(t *testing.T) {
 	t.Parallel()
-	for reason, wantReplaced := range map[string]bool{refreshtoken.RevokeReasonSessionReplaced: true, "user_logout": false} {
+	for reason, wantReplaced := range map[string]bool{
+		refreshtoken.RevokeReasonSessionReplaced: true, refreshtoken.RevokeReasonCompanySwitched: true, "user_logout": false,
+	} {
 		f := newFamily(t)
 		current := f.CurrentToken().Hash()
 		if err := f.Revoke(reason, baseTime); err != nil {

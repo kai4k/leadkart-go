@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
@@ -352,9 +353,8 @@ func TestAdminResetPassword_Refusals(t *testing.T) {
 	hr := w.member(t, w.hr)
 	exec := w.member(t, w.exec)
 	inactive := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs(nil), Status: membership.StatusInactive})
-	// (a person active in another company too is refused with ErrNotAllowedCrossCompany,
-	// but one active membership per person is the store's invariant, uq_memberships_person_active:
-	// the refusal is defence in depth and has no fake to reach it)
+	// (a person active in another company too is refused with ErrNotAllowedCrossCompany:
+	// TestAdminCredentialChanges_PersonActiveInAnotherCompanyIsStaffs)
 	spanning := w.member(t, w.exec)
 	for _, m := range []*membership.Membership{owner, admin, peer, deputy, hr, exec, inactive, spanning} {
 		personFor(t, w.persons, m.PersonID())
@@ -399,6 +399,45 @@ func TestAdminResetPassword_Refusals(t *testing.T) {
 		if w.got(t, m.PersonID()).MustChangePassword() {
 			t.Errorf("a refused reset changed %s", m.ID())
 		}
+	}
+}
+
+// ADR 0079: a person Active in two companies has one sign-in for both, so neither company alone
+// changes it: the company's reset, email edit and approval of the person's own email-change
+// request answer ErrNotAllowedCrossCompany (LeadKart staff decide) and change nothing. Decided
+// under the person row lock on the companies read there.
+func TestAdminCredentialChanges_PersonActiveInAnotherCompanyIsStaffs(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.member(t, w.admin)
+	exec := w.member(t, w.exec)
+	w.elsewhere(t, exec, membership.StatusActive)
+	personFor(t, w.persons, admin.PersonID())
+	personFor(t, w.persons, exec.PersonID())
+	before := w.got(t, exec.PersonID())
+	adminActor := w.adminOf(t, admin)
+
+	if _, err := w.resetter().Handle(t.Context(), command.AdminResetPasswordCommand{TenantID: awTenant, MembershipID: exec.ID(), Actor: adminActor}); !errors.Is(err, command.ErrNotAllowedCrossCompany) {
+		t.Fatalf("reset: %v, want ErrNotAllowedCrossCompany", err)
+	}
+	if err := w.emailEditor().Handle(t.Context(), command.ChangeUserEmailCommand{TenantID: awTenant, MembershipID: exec.ID(),
+		Email: mustAddr(t, "moved@example.com"), Actor: adminActor}); !errors.Is(err, command.ErrNotAllowedCrossCompany) {
+		t.Fatalf("edit: %v, want ErrNotAllowedCrossCompany", err)
+	}
+	got := w.got(t, exec.PersonID())
+	if got.PasswordHash() != before.PasswordHash() || got.MustChangePassword() || !got.Email().Equal(before.Email()) || !got.SecurityStamp().Equal(before.SecurityStamp()) {
+		t.Fatal("a refused change reached the sign-in of a person active in another company")
+	}
+	id, err := w.workflow().Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
+		NewEmail: mustAddr(t, "again@example.com"), Reason: "typo", Actor: credActor(t, exec, authority.RankUser)})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := w.workflow().Decide.Handle(t.Context(), command.DecideEmailChangeRequestCommand{TenantID: awTenant, RequestID: id, Approve: true, Actor: adminActor}); !errors.Is(err, command.ErrNotAllowedCrossCompany) {
+		t.Fatalf("the company's approval: %v, want ErrNotAllowedCrossCompany", err)
+	}
+	if r, _ := w.requests.GetByID(t.Context(), awTenant, id); r.State() != emailchange.StatePending || !w.got(t, exec.PersonID()).Email().Equal(before.Email()) {
+		t.Fatal("the refused approval decided the request or changed the email")
 	}
 }
 
@@ -450,9 +489,9 @@ func TestAdminResetPassword_AttemptBudgetPerActingAdmin(t *testing.T) {
 	if _, err := h.Handle(t.Context(), cmd); err != nil {
 		t.Fatal(err)
 	}
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if _, err := h.Handle(t.Context(), cmd); !errors.As(err, &tooMany) {
-		t.Fatalf("second reset: %v, want TooManyAttemptsError", err)
+		t.Fatalf("second reset: %v, want signin.TooManyAttemptsError", err)
 	}
 	if limiter.keys[0] != admin.PersonID().String() {
 		t.Fatalf("budget keyed by %q, want the admin's person", limiter.keys[0])
@@ -655,9 +694,9 @@ func TestChangeUserEmail_BudgetAndRefusals(t *testing.T) {
 	if err := edit(exec.ID(), w.adminOf(t, admin), "one@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if err := edit(exec.ID(), w.adminOf(t, admin), "two@example.com"); !errors.As(err, &tooMany) {
-		t.Fatalf("second edit: %v, want TooManyAttemptsError", err)
+		t.Fatalf("second edit: %v, want signin.TooManyAttemptsError", err)
 	}
 	staffLimiter := &budget{allow: 0}
 	err := w.staffEmailEditorWithin(staffLimiter).Handle(t.Context(), command.ChangePersonEmailCommand{
@@ -897,9 +936,9 @@ func TestEmailChangeRequests_CreateIsBudgetedPerActingPerson(t *testing.T) {
 	if _, err := h.Handle(t.Context(), cmd); !errors.Is(err, command.ErrEmailTaken) {
 		t.Fatalf("first: %v", err)
 	}
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if _, err := h.Handle(t.Context(), cmd); !errors.As(err, &tooMany) {
-		t.Fatalf("second: %v, want TooManyAttemptsError", err)
+		t.Fatalf("second: %v, want signin.TooManyAttemptsError", err)
 	}
 	if limiter.keys[0] != exec.PersonID().String() {
 		t.Fatalf("budget keyed by %q, want the requester's person", limiter.keys[0])
@@ -908,7 +947,7 @@ func TestEmailChangeRequests_CreateIsBudgetedPerActingPerson(t *testing.T) {
 
 // A leaver's pending request is cancelled and a pending temporary password ends (review
 // ACR-C2), in the deactivation.
-func TestDeactivateUser_CancelsThePendingRequestAndEndsTheTemporaryPassword(t *testing.T) {
+func TestMarkMemberLeft_CancelsThePendingRequestAndEndsTheTemporaryPassword(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
 	admin := w.member(t, w.admin)
@@ -925,8 +964,8 @@ func TestDeactivateUser_CancelsThePendingRequestAndEndsTheTemporaryPassword(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	deact := command.NewDeactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), wf.Leavers, awClock)
-	if err := deact.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Reason: "left", Actor: adminActor}); err != nil {
+	deact := command.NewMarkMemberLeftHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), wf.Leavers, awClock)
+	if err := deact.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: exec.ID(), Reason: "left", Actor: adminActor}); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := w.requests.GetByID(t.Context(), awTenant, id)

@@ -67,16 +67,18 @@ type AssignLeadCommand struct {
 // assigneeEligibility answers whether member may receive a lead from the caller.
 type assigneeEligibility func(ctx context.Context, member string) (bool, error)
 
-// ActiveMemberChecker answers whether a member is an active member of the company: the half of the W5
+// CurrentMemberChecker answers whether a member is still with the company (Active or Inactive, not
+// Left, ADR 0079): the half of the W5
 // rule the whole-company scope needs (the scope does not enumerate the company).
-type ActiveMemberChecker interface {
-	IsActiveMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
+type CurrentMemberChecker interface {
+	IsCurrentMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
 }
 
-// assigneeRule is THE W5 eligibility rule (ADR 0076): inside a restricted scope an active member of the
-// caller's team; for the whole company any active member of the company. The zero scope assigns to
+// assigneeRule is THE W5 eligibility rule (ADR 0076): inside a restricted scope a member of the
+// caller's team who has not left; for the whole company any member who has not left. An inactive
+// member stays assignable (ADR 0079). The zero scope assigns to
 // nobody, and a nil members answers an error, never "eligible": the rule fails closed.
-func assigneeRule(members ActiveMemberChecker, scope leadscope.Scope, tid tenant.ID) assigneeEligibility {
+func assigneeRule(members CurrentMemberChecker, scope leadscope.Scope, tid tenant.ID) assigneeEligibility {
 	return func(ctx context.Context, member string) (bool, error) {
 		if !scope.Unrestricted() {
 			return scope.MayAssignTo(member), nil
@@ -84,15 +86,15 @@ func assigneeRule(members ActiveMemberChecker, scope leadscope.Scope, tid tenant
 		if members == nil {
 			return false, errors.New("crm: no member directory wired")
 		}
-		active, err := members.IsActiveMember(ctx, tenancy.ID(tid), member)
+		current, err := members.IsCurrentMember(ctx, tenancy.ID(tid), member)
 		if err != nil {
 			return false, fmt.Errorf("crm: look up assignee: %w", err)
 		}
-		return active, nil
+		return current, nil
 	}
 }
 
-// ErrAssigneeNotEligible surfaces when the target is unknown, inactive or outside the
+// ErrAssigneeNotEligible surfaces when the target is unknown, left or outside the
 // actor's scope: one answer for all three (ADR 0076 W5), so nothing leaks.
 var ErrAssigneeNotEligible = errors.New("crm: assignee not eligible")
 
@@ -111,7 +113,7 @@ type AssignLeadHandler struct {
 	history   assignmenthistory.Repository
 	reminders reminder.Repository
 	uow       pg.UnitOfWork
-	members   ActiveMemberChecker
+	members   CurrentMemberChecker
 	now       func() time.Time
 	newHistID func() assignmenthistory.ID
 }
@@ -124,7 +126,7 @@ type AssignLeadHandler struct {
 // `TestArch_HandlersInjectIDFactory` discipline. Production passes
 // `func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }`;
 // tests inject a deterministic counter so the minted ID is pinnable.
-func NewAssignLeadHandler(leads crmlead.Repository, history assignmenthistory.Repository, reminders reminder.Repository, uow pg.UnitOfWork, members ActiveMemberChecker, now func() time.Time, newHistID func() assignmenthistory.ID) AssignLeadHandler {
+func NewAssignLeadHandler(leads crmlead.Repository, history assignmenthistory.Repository, reminders reminder.Repository, uow pg.UnitOfWork, members CurrentMemberChecker, now func() time.Time, newHistID func() assignmenthistory.ID) AssignLeadHandler {
 	if leads == nil {
 		panic("command: NewAssignLeadHandler leads repository required")
 	}

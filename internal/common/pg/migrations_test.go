@@ -393,10 +393,11 @@ func TestRLSIsolatesTenants(t *testing.T) {
 	_ = tx.Rollback() // arch-test:ignore-err — cleanup; tx scope ends here
 }
 
-// TestSingleActiveMembershipInvariant verifies the partial unique index
-// blocks a Person from holding two concurrent Active Memberships across
-// tenants — the database-level enforcement of the login-flow invariant.
-func TestSingleActiveMembershipInvariant(t *testing.T) {
+// TestActiveInSeveralTenants verifies migration 20261207000002 (ADR 0079): a Person
+// may hold Active Memberships in several tenants at once (the one-Active unique
+// index is gone), the lookup of a person's Active memberships keeps a plain partial
+// index, and one membership per person per tenant still holds.
+func TestActiveInSeveralTenants(t *testing.T) {
 	dsn := startPostgres(t)
 	applyMigrations(t, dsn)
 
@@ -442,19 +443,41 @@ func TestSingleActiveMembershipInvariant(t *testing.T) {
 		t.Fatalf("first active membership rejected: %v", err)
 	}
 
-	// Second concurrent Active Membership — must violate the partial
-	// unique index uq_memberships_person_active.
-	_, err = tx.ExecContext(ctx, `
+	// Second concurrent Active Membership in another tenant — accepted.
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
 		VALUES ($1, $2, $3, 'active', now())
-	`, uuid.New(), person, tenantB)
-	if err == nil {
-		t.Fatal("second active membership accepted: invariant broken")
+	`, uuid.New(), person, tenantB); err != nil {
+		t.Fatalf("second active membership in another tenant rejected: %v", err)
 	}
-	// Postgres SQLSTATE 23505 = unique_violation.
-	got := err.Error()
-	if !strings.Contains(got, "23505") && !strings.Contains(got, "uq_memberships_person_active") {
-		t.Fatalf("expected unique violation on uq_memberships_person_active, got: %v", err)
+
+	// A second membership in the same tenant still violates uq_memberships_person_tenant.
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT same_tenant`); err != nil {
+		t.Fatalf("savepoint: %v", err)
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
+		VALUES ($1, $2, $3, 'inactive', now())
+	`, uuid.New(), person, tenantA)
+	if err == nil || !strings.Contains(err.Error(), "uq_memberships_person_tenant") {
+		t.Fatalf("a second membership in the same tenant: %v, want the uq_memberships_person_tenant violation", err)
+	}
+	if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT same_tenant`); err != nil {
+		t.Fatalf("rollback to savepoint: %v", err)
+	}
+
+	var unique, partial string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT coalesce((SELECT indexdef FROM pg_indexes WHERE schemaname = 'identity' AND indexname = 'uq_memberships_person_active'), ''),
+		       coalesce((SELECT indexdef FROM pg_indexes WHERE schemaname = 'identity' AND indexname = 'idx_memberships_person_active'), '')
+	`).Scan(&unique, &partial); err != nil {
+		t.Fatalf("read the indexes: %v", err)
+	}
+	if unique != "" {
+		t.Fatalf("uq_memberships_person_active still exists: %s", unique)
+	}
+	if strings.Contains(partial, "UNIQUE") || !strings.Contains(partial, "(person_id) WHERE (status = 'active'::text)") {
+		t.Fatalf("idx_memberships_person_active = %q, want a plain partial index on person_id of the active rows", partial)
 	}
 }
 
@@ -571,6 +594,9 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"purchase.bill_receipts":      {"SELECT", "INSERT"},
 		// an email-change request is decided and cancelled, never deleted (ADR 0078)
 		"identity.email_change_requests": {"SELECT", "INSERT", "UPDATE"},
+		// the import log is updated, never deleted; its chunk ledger is append-only (ADR 0080)
+		"imports.import_log":    {"SELECT", "INSERT", "UPDATE"},
+		"imports.import_chunks": {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)
@@ -950,7 +976,7 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 	// The base grants hand the role DELETE on the append-only tables again, so the later migrations
 	// that take privileges away are part of the repair too (the checklist lists the same files).
 	for _, name := range []string{"20260606000001_application_role_grants.sql", "20261123000004_companysettings_grants.sql",
-		"20261130060002_purchase_grants.sql",
+		"20261130060002_purchase_grants.sql", "20261207020003_imports_grants.sql",
 		"20261125000003_audit_log_is_kept_forever.sql", "20261125000004_dead_letter_replay.sql",
 		"20261126100013_history_tables_append_only.sql", "20261130070002_backlog_history_tables_append_only.sql",
 		"20261203010005_purchase_bill_receipts_write_once.sql", "20261203020005_identity_email_change_requests_kept.sql"} {

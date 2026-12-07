@@ -221,7 +221,7 @@ func TestE2E_LeaverHandover_TheWholeChainMovesTheWorkAndCompletesOnce(t *testing
 	operator := ids.NewV7().String()
 	op := mintOperatorJWTExact(t, f.Issuer, f.persons, operator, []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.RolesView}, false)
 
-	dec := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+w.leaver.membershipID+"/deactivate", op, ports.DeactivateUserRequest{
+	dec := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+w.leaver.membershipID+"/departures", op, ports.MarkUserLeftRequest{
 		Reason: leaverReason, Handover: &ports.HandoverRequestDto{Work: ports.HandoverWorkDto{To: "auto"}},
 	}, scopeHdr(w.owner.TenantID))
 	var gone ports.UserDto
@@ -291,7 +291,7 @@ func TestE2E_LeaverHandover_AStalledHandoverNeedsAttentionAndARetryFinishesIt(t 
 	stack := startHandoverStack(t, f.Pool, false) // the worker is down: nothing reports
 	w := newHandoverWorld(t, f, "stalled")
 
-	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.leaver.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{
+	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.leaver.membershipID+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{
 		Reason: "resigned", Handover: &ports.HandoverRequestDto{Work: ports.HandoverWorkDto{To: "member", MembershipID: w.mate2.membershipID}},
 	})
 	var gone ports.UserDto
@@ -319,7 +319,7 @@ func TestE2E_LeaverHandover_AStalledHandoverNeedsAttentionAndARetryFinishesIt(t 
 		t.Fatalf("status %q, want needs_attention", s)
 	}
 	var listed ports.ListUsersResponse
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=inactive", w.owner.AccessToken, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &listed) != nil ||
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=left", w.owner.AccessToken, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &listed) != nil ||
 		!slices.ContainsFunc(listed.Users, func(u ports.UserDto) bool { return u.Handover != nil && u.Handover.Status == "needs_attention" }) {
 		t.Fatalf("the Team list does not flag the stalled hand-over: %s", r.body)
 	}

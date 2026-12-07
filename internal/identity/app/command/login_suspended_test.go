@@ -187,7 +187,7 @@ func TestLogin_MembershipOrTenantChangesBetweenVerifyAndInsert_IsRefused(t *test
 	t.Parallel()
 	for name, change := range map[string]func(rig wiredLoginRig, m *membership.Membership) error{
 		"membership deactivated": func(_ wiredLoginRig, m *membership.Membership) error {
-			return m.Deactivate("offboarded", testNow)
+			return m.MarkLeft("offboarded", membership.HandoverPlan{}, testNow)
 		},
 		"tenant suspended": func(rig wiredLoginRig, _ *membership.Membership) error {
 			rig.router.tenantStatus = tenant.StatusSuspended

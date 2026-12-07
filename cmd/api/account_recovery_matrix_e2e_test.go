@@ -259,7 +259,7 @@ func TestE2E_AccountRecovery_WhoMayChangeAMembersSignIn(t *testing.T) {
 		f.authedJSON(t, http.MethodPut, edit(w.exec2.membershipID), w.adminTok, ports.ChangeUserEmailRequest{Email: freshAddress("moved")}), http.StatusOK)
 
 	// A leaver's sign-in is nobody's in the company: 409 user_inactive on both.
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.hr.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.hr.membershipID+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	f.wantForbidden(t, "a reset of a leaver", f.authedJSON(t, http.MethodPost, reset(w.hr.membershipID), w.adminTok, nil), http.StatusConflict, ports.ErrCodeUserInactive)
@@ -368,7 +368,7 @@ func TestE2E_AccountRecovery_SupersedeLeaverAndPendingElsewhere(t *testing.T) {
 
 	// A leaver's pending request is cancelled with the deactivation.
 	leaving := f.askEmailChange(t, w.exec2Tok, freshAddress("leaving"))
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.exec2.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.exec2.membershipID+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	if state, cause := f.storedRequest(t, leaving.ID); state != "cancelled" || cause != "requester_left" {
@@ -379,7 +379,7 @@ func TestE2E_AccountRecovery_SupersedeLeaverAndPendingElsewhere(t *testing.T) {
 	// now: seeded) cannot open a second one where they are active: 409 email_change_pending.
 	other := f.registerAndLogin(t, "acrprev")
 	mover := f.createMember(t, other, "mover")
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+mover.membershipID+"/deactivate", other.AccessToken, ports.DeactivateUserRequest{Reason: "moved"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+mover.membershipID+"/departures", other.AccessToken, ports.MarkUserLeftRequest{Reason: "moved"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate the mover: %d %s", r.status, r.body)
 	}
 	f.asPlatform(t, func(tx pgx.Tx) error {
@@ -656,15 +656,15 @@ func TestE2E_AccountRecovery_ResetBudgetLockoutAndNoPasswordInTheOutbox(t *testi
 
 	// Re-review 3 N5: a reactivation spends the same budget, through the production wiring: the
 	// admin who spent it on resets is refused a reactivation (429, Retry-After), nothing issued.
-	f.wantStatus(t, "deactivate exec2", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.exec2.membershipID+"/deactivate", w.adminTok,
-		ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+	f.wantStatus(t, "deactivate exec2", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.exec2.membershipID+"/departures", w.adminTok,
+		ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 	react := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.exec2.membershipID+"/reactivate", w.adminTok, nil)
 	f.wantForbidden(t, "a reactivation over the reset budget", react, http.StatusTooManyRequests, ports.ErrCodeRateLimited)
 	if react.header.Get("Retry-After") == "" {
 		t.Fatal("a reactivation's 429 without Retry-After")
 	}
-	if u := f.getUser(t, w.adminTok, w.exec2.membershipID); u.Status != "inactive" {
-		t.Fatalf("the member after the refused reactivation: %q, want inactive", u.Status)
+	if u := f.getUser(t, w.adminTok, w.exec2.membershipID); u.Status != "left" {
+		t.Fatalf("the member after the refused reactivation: %q, want left", u.Status)
 	}
 
 	// Nothing the resets wrote to the outbox (the audit) carries a temporary password: every
@@ -772,8 +772,8 @@ func TestE2E_AccountRecovery_AReturningPersonSignsInOnlyWithTheJoiningCompanysPa
 	c := f.registerAndLogin(t, "acrjoin")
 	deactivate := func(m createdMember) {
 		t.Helper()
-		f.wantStatus(t, "B deactivates the member", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", b.AccessToken,
-			ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+		f.wantStatus(t, "B deactivates the member", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", b.AccessToken,
+			ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 	}
 	join := func(m createdMember, initial string) {
 		t.Helper()

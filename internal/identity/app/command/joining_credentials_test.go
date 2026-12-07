@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
@@ -222,46 +223,133 @@ func TestCreateUser_ReturningPersonIsReadAgainUnderTheLock(t *testing.T) {
 	}
 }
 
-// staleActiveCheck answers the join's first look at the person's memberships (outside its
-// transaction) from before the person became active in another company; the re-check under the
-// person row lock reads what is there now. It counts the membership inserts tried.
-type staleActiveCheck struct {
-	*membershiptest.FakeRepository
-	adds *int
-}
-
-func (staleActiveCheck) GetActiveForPerson(context.Context, person.ID) (*membership.Membership, error) {
-	return nil, membership.ErrNotFound
-}
-
-func (s staleActiveCheck) Add(ctx context.Context, m *membership.Membership) error {
-	*s.adds++
-	return s.FakeRepository.Add(ctx, m)
-}
-
-// Re-review 3 N1: a person who became active in another company between the join's first look and
-// its person row lock is refused by the re-check under the lock (the in-transaction read), before
-// any membership insert, and keeps their credential.
-func TestCreateUser_ReturningPersonActiveElsewhereByNowIsRefusedUnderTheLock(t *testing.T) {
-	t.Parallel()
-	w := newJoinWorld(t)
-	existing := w.returning(t, "elsewhere@example.test")
-	before := existing.PasswordHash()
-	elsewhere := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(9501)), PersonID: existing.ID(), TenantID: tenant.ID(awID(9502)),
-		Status: membership.StatusActive, JoinedAt: testNow})
-	if err := w.members.Add(t.Context(), elsewhere); err != nil {
+// memberElsewhere stores a membership of p in a company other than the join's, in status s.
+func (w *joinWorld) memberElsewhere(t *testing.T, p person.ID, s membership.Status) {
+	t.Helper()
+	w.next++
+	m := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(w.next)), PersonID: p, TenantID: tenant.ID(awID(9502 + w.next)),
+		Status: s, JoinedAt: testNow})
+	if err := w.members.Add(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
-	adds := 0
-	_, err := w.handler(t, w.persons, staleActiveCheck{w.members, &adds}).Handle(t.Context(), joinCmd(t, "elsewhere@example.test", w.admin))
-	if !errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Fatalf("a person active elsewhere by now: %v, want ErrEmailHasActiveMembership", err)
+}
+
+// ADR 0079 (pre-flight F7): a person Active in another company joins with the login they already
+// have there: the typed initial password is ignored, and their password, temporary password, stamp
+// and sessions are untouched (PersonExisted). Decided under the person row lock, on what is there
+// then. An impersonation session may add them too: no credential is given (re-review 2 RR2-M1 is
+// about replacing one).
+func TestCreateUser_PersonActiveElsewhereKeepsTheirPassword(t *testing.T) {
+	t.Parallel()
+	for name, actor := range map[string]func(w *joinWorld) authority.Actor{
+		"the company's administrator": func(w *joinWorld) authority.Actor { return w.admin },
+		"an impersonation session":    func(w *joinWorld) authority.Actor { return w.impersonation(t) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newJoinWorld(t)
+			existing := w.returning(t, "elsewhere@example.test")
+			if err := w.persons.UpdateByID(t.Context(), existing.ID(), func(p *person.Person) (bool, error) {
+				return true, p.ResetPasswordByAdmin(p.PasswordHash(), person.ID(awID(7001)), testNow.Add(time.Hour), testNow.Add(-time.Minute))
+			}); err != nil {
+				t.Fatal(err)
+			}
+			w.memberElsewhere(t, existing.ID(), membership.StatusActive)
+			before := w.got(t, existing.ID())
+			before.PullEvents()
+			fam := seedActiveFamily(t, w.families, existing.ID())
+
+			res, err := w.create(t).Handle(t.Context(), joinCmd(t, "elsewhere@example.test", actor(w)))
+			if err != nil {
+				t.Fatalf("join: %v", err)
+			}
+			if !res.PersonExisted || res.PersonID != existing.ID() {
+				t.Fatalf("result %+v, want the existing person, PersonExisted", res)
+			}
+			got := w.got(t, existing.ID())
+			if got.PasswordHash() != before.PasswordHash() || !got.SecurityStamp().Equal(before.SecurityStamp()) ||
+				!got.TemporaryPasswordExpiresAt().Equal(before.TemporaryPasswordExpiresAt()) || got.MustChangePassword() != before.MustChangePassword() {
+				t.Fatal("the credential of a person active elsewhere changed")
+			}
+			for _, e := range got.PullEvents() {
+				if _, ok := e.(person.InitialPasswordIssuedEvent); ok {
+					t.Fatal("an initial password was issued to a person active elsewhere")
+				}
+			}
+			if f, _ := w.families.GetByID(t.Context(), fam); f == nil || f.IsRevoked() {
+				t.Fatal("the sessions of a person active elsewhere ended")
+			}
+			if m, err := w.members.GetByID(t.Context(), awTenant, res.MembershipID); err != nil || m.Status() != membership.StatusActive {
+				t.Fatalf("the new membership: %v, want Active", err)
+			}
+		})
 	}
-	if adds != 0 {
-		t.Fatalf("%d membership insert(s) tried; the re-check under the lock must refuse first", adds)
+}
+
+// ADR 0078 unchanged for a person Active nowhere: a switched-off or left membership elsewhere does
+// not let them keep a credential (they cannot sign in there); the joining company's initial
+// password replaces theirs.
+func TestCreateUser_PersonActiveNowhereGetsTheInitialPassword(t *testing.T) {
+	t.Parallel()
+	w := newJoinWorld(t)
+	existing := w.returning(t, "nowhere@example.test")
+	w.memberElsewhere(t, existing.ID(), membership.StatusInactive)
+	w.memberElsewhere(t, existing.ID(), membership.StatusLeft)
+	before := w.got(t, existing.ID()).SecurityStamp()
+	fam := seedActiveFamily(t, w.families, existing.ID())
+
+	cmd := joinCmd(t, "nowhere@example.test", w.admin)
+	res, err := w.create(t).WithTemporaryPasswordTTL(2*time.Hour).Handle(t.Context(), cmd)
+	if err != nil {
+		t.Fatalf("join: %v", err)
 	}
-	if got := w.got(t, existing.ID()); got.PasswordHash() != before || got.MustChangePassword() {
-		t.Fatal("the refused join replaced the credential of a person active elsewhere")
+	if res.PersonExisted || res.PersonID != existing.ID() {
+		t.Fatalf("result %+v, want the existing person, not PersonExisted (the typed password applies)", res)
+	}
+	wantInitialPassword(t, w.got(t, existing.ID()), before, cmd.Password, 2*time.Hour, w.families, fam, awTenant, res.MembershipID, w.adminPerson)
+}
+
+// racingPersons loses the first insert of a person to a concurrent join that created rival (and
+// its membership elsewhere) first: the insert answers person.ErrEmailTaken, as the unique index
+// does once the rival commits.
+type racingPersons struct {
+	*persontest.FakeRepository
+	rival  *person.Person
+	before func()
+	raced  bool
+}
+
+func (r *racingPersons) Add(ctx context.Context, p *person.Person) error {
+	if r.raced {
+		return r.FakeRepository.Add(ctx, p)
+	}
+	r.raced = true
+	if err := r.FakeRepository.Add(ctx, r.rival); err != nil {
+		return err
+	}
+	r.before()
+	return person.ErrEmailTaken
+}
+
+// Two joins of a new address race: the one that loses the person insert looks the address up
+// again and joins the person the other created, who is Active there now: their credential is the
+// winner's (no second initial password).
+func TestCreateUser_LosingTheRaceForANewAddressJoinsTheWinner(t *testing.T) {
+	t.Parallel()
+	w := newJoinWorld(t)
+	rival := newPersonWithEmail(t, "racing@example.test", "Racing", "Member")
+	rival.PullEvents()
+	persons := &racingPersons{FakeRepository: w.persons, rival: rival, before: func() { w.memberElsewhere(t, rival.ID(), membership.StatusActive) }}
+
+	res, err := w.handler(t, persons, w.members).Handle(t.Context(), joinCmd(t, "racing@example.test", w.admin))
+	if err != nil {
+		t.Fatalf("the losing join: %v", err)
+	}
+	if !res.PersonExisted || res.PersonID != rival.ID() {
+		t.Fatalf("result %+v, want the winner's person, PersonExisted", res)
+	}
+	if got := w.got(t, rival.ID()); got.PasswordHash() != rival.PasswordHash() {
+		t.Fatal("the losing join replaced the winner's credential")
 	}
 }
 
@@ -287,7 +375,7 @@ func TestCreateUser_AFormerMemberOfTheCompanyIsToldToReactivate(t *testing.T) {
 }
 
 // Re-review 2 OOS-C: adding members is budgeted per acting person (each add can answer
-// email_has_active_membership or person_existed), spent once the caller may add members and
+// person_existed or user_already_member), spent once the caller may add members and
 // before any address is looked up or password hashed: over it, 429 and nothing is created. A
 // caller who may not add members spends nothing.
 func TestCreateUser_BudgetPerActingPerson(t *testing.T) {
@@ -299,9 +387,9 @@ func TestCreateUser_BudgetPerActingPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := h.Handle(t.Context(), joinCmd(t, "second@example.test", w.admin))
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if !errors.As(err, &tooMany) {
-		t.Fatalf("over the budget: %v, want TooManyAttemptsError", err)
+		t.Fatalf("over the budget: %v, want signin.TooManyAttemptsError", err)
 	}
 	if _, err := w.persons.GetByEmail(t.Context(), mustAddr(t, "second@example.test")); !errors.Is(err, person.ErrNotFound) {
 		t.Fatal("a person was created over the budget")

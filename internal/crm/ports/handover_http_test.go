@@ -22,27 +22,27 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// fakeDirectory answers the company's inactive members and each member's effective manager.
+// fakeDirectory answers the company's members who have left and each member's effective manager.
 type fakeDirectory struct {
-	inactive []string
-	manager  map[string]string
-	members  []string // when non-nil, the only members of the company
+	left    []string
+	manager map[string]string
+	members []string // when non-nil, the only members of the company
 }
 
-func (d fakeDirectory) InactiveMemberIDs(context.Context, tenancy.ID) ([]string, error) {
-	return slices.Clone(d.inactive), nil
+func (d fakeDirectory) LeftMemberIDs(context.Context, tenancy.ID) ([]string, error) {
+	return slices.Clone(d.left), nil
 }
 
 func (d fakeDirectory) EffectiveManager(_ context.Context, _ tenancy.ID, member string) (string, error) {
 	return d.manager[member], nil
 }
 
-// IsActiveMember: active unless listed as inactive; with members set, only those are members.
-func (d fakeDirectory) IsActiveMember(_ context.Context, _ tenancy.ID, member string) (bool, error) {
+// IsCurrentMember: current unless listed as left; with members set, only those are members.
+func (d fakeDirectory) IsCurrentMember(_ context.Context, _ tenancy.ID, member string) (bool, error) {
 	if d.members != nil && !slices.Contains(d.members, member) {
 		return false, nil
 	}
-	return !slices.Contains(d.inactive, member), nil
+	return !slices.Contains(d.left, member), nil
 }
 
 type fakeHoldings struct{ got string }
@@ -52,10 +52,10 @@ func (f *fakeHoldings) HoldingsOf(_ context.Context, _ tenant.ID, member string)
 	return crmlead.Holdings{LeadsByStage: map[string]int{"new": 2, "converted": 1}, PendingReminders: 3}, nil
 }
 
-// ADR 0076 section 5.1: GET /crm/leads?assignee_status=inactive is the handover queue, the leads
-// held by members who have left, within the caller's scope: the company's inactive members for an
-// all-scope caller, the inactive members of the team for a team lead, none for anyone else.
-func TestHandleListLeads_HandoverQueueIsTheInactiveMembersInScope(t *testing.T) {
+// ADR 0076 section 5.1: GET /crm/leads?assignee_status=left is the handover queue, the leads
+// held by members who have left, within the caller's scope: the company's left members for an
+// all-scope caller, the left members of the team for a team lead, none for anyone else.
+func TestListLeads_AssigneeStatusLeft(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions.Crm.Leads
 	self, report, leaverInTeam, leaverElsewhere := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -66,9 +66,10 @@ func TestHandleListLeads_HandoverQueueIsTheInactiveMembersInScope(t *testing.T) 
 		want  int
 		in    []string // AssigneeIn forwarded
 	}{
-		{"team lead: only the leavers of the team", []string{p.Read, p.ReadTeam}, "?assignee_status=inactive", 200, []string{leaverInTeam}},
-		{"all scope: every leaver of the company", []string{p.Read, p.ReadAll}, "?assignee_status=inactive", 200, []string{leaverElsewhere, leaverInTeam}},
-		{"own scope: nobody", []string{p.Read}, "?assignee_status=inactive", 200, []string{}},
+		{"team lead: only the leavers of the team", []string{p.Read, p.ReadTeam}, "?assignee_status=left", 200, []string{leaverInTeam}},
+		{"all scope: every leaver of the company", []string{p.Read, p.ReadAll}, "?assignee_status=left", 200, []string{leaverElsewhere, leaverInTeam}},
+		{"own scope: nobody", []string{p.Read}, "?assignee_status=left", 200, []string{}},
+		{"inactive is no longer a value (ADR 0079)", []string{p.Read, p.ReadAll}, "?assignee_status=inactive", 400, nil},
 		{"a value that is not a status", []string{p.Read}, "?assignee_status=gone", 400, nil},
 	}
 	for _, tc := range tests {
@@ -80,7 +81,7 @@ func TestHandleListLeads_HandoverQueueIsTheInactiveMembersInScope(t *testing.T) 
 				active: map[string]bool{self: true, report: true, leaverInTeam: false},
 				under:  map[string][]string{self: {report, leaverInTeam}},
 			}
-			a.Directory = fakeDirectory{inactive: []string{leaverInTeam, leaverElsewhere}}
+			a.Directory = fakeDirectory{left: []string{leaverInTeam, leaverElsewhere}}
 			rec := httptest.NewRecorder()
 			claims := h8Claims(self, false)
 			claims.Permissions = tc.perms

@@ -234,25 +234,39 @@ func TestFlow_RegisterLoginRefreshLogout(t *testing.T) {
 // LoginUnknownEmail/WrongPassword integration tests were pruned (ADR 0062
 // redundancy audit) — equivalent handler-unit coverage lives in login_test.go.
 
-// TestFlow_RegisterDuplicateActiveEmail_Blocked proves the cross-aggregate
-// UnitOfWork rollback: the SQL-only contract is that a membership Add failing
-// with ErrAlreadyActive rolls back the ENTIRE tx. Two halves:
-//
-//  1. Observable: second Register returns ErrEmailHasActiveMembership.
-//  2. Physical: a direct SELECT for tenant B's slug returns zero rows.
-//
-// Only the SQL adapter can prove (2); the fake has no tx to roll back.
-func TestFlow_RegisterDuplicateActiveEmail_Blocked(t *testing.T) {
+// staleOwnerLookup answers the registration's first look-up of the owner's address as if no
+// person had it yet (a concurrent join created them in between), so the registration inserts a
+// new person and loses the address to the unique index.
+type staleOwnerLookup struct {
+	person.Repository
+	missed bool
+}
+
+func (s *staleOwnerLookup) GetByEmail(ctx context.Context, e email.Address) (*person.Person, error) {
+	if !s.missed {
+		s.missed = true
+		return nil, person.ErrNotFound
+	}
+	return s.Repository.GetByEmail(ctx, e)
+}
+
+// TestFlow_RegisterLosingTheOwnerAddress_RollsBackAndJoins proves the cross-aggregate UnitOfWork
+// rollback and the join that follows. A registration whose owner's person insert loses the
+// address (person.ErrEmailTaken, the SQL unique index: only the SQL adapter raises it) rolls back
+// its WHOLE transaction, the new tenant row included, and starts over: the look-up finds the
+// person, who is Active in company A, so they own company B with their login (ADR 0079): the
+// password they had still signs in, PersonExisted. Only the SQL adapter can prove the rollback
+// (the fake has no transaction): the retry inserts tenant B again under the same slug, which a
+// surviving row from the first attempt would refuse.
+func TestFlow_RegisterLosingTheOwnerAddress_RollsBackAndJoins(t *testing.T) {
 	t.Parallel()
 	wired := newWiredApp(t)
-	register := wired.register
 	ctx := t.Context()
 
 	addr, _ := email.New("dup-active@flow.test")
 	full := ids.NewV7().String()
 	slugA, _ := slug.New("a-" + full[len(full)-8:])
-
-	if _, err := register.Handle(ctx, command.RegisterTenantCommand{
+	regA, err := wired.register.Handle(ctx, command.RegisterTenantCommand{
 		Slug:           slugA,
 		LegalName:      "Tenant A Pharma",
 		DisplayName:    "A",
@@ -260,37 +274,59 @@ func TestFlow_RegisterDuplicateActiveEmail_Blocked(t *testing.T) {
 		AdminPassword:  "Pw-Strong-Pass-2026!x",
 		AdminFirstName: "Alice",
 		AdminLastName:  "A",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("Register A: %v", err)
 	}
 
+	tx := pg.NewTransactor(wired.pool)
+	persons := adapters.NewPersonRepository(wired.pool, tx)
+	before, err := persons.GetByID(ctx, regA.PersonID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	register := command.NewRegisterTenantHandler(
+		tx, adapters.NewTenantRepository(wired.pool, tx), &staleOwnerLookup{Repository: persons}, adapters.NewMembershipRepository(wired.pool, tx),
+		adapters.NewRoleRepository(wired.pool, tx), adapters.NewRefreshTokenFamilyRepository(wired.pool, tx), wired.now,
+		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
+		func() person.ID { return person.ID(ids.NewV7().String()) },
+		func() membership.ID { return membership.ID(ids.NewV7().String()) },
+	).WithBreachChecker(passwordpolicy.Noop{})
+
 	full2 := ids.NewV7().String()
 	slugB, _ := slug.New("b-" + full2[len(full2)-8:])
-	_, err := register.Handle(ctx, command.RegisterTenantCommand{
+	regB, err := register.Handle(ctx, command.RegisterTenantCommand{
 		Slug:           slugB,
 		LegalName:      "Tenant B Pharma",
 		DisplayName:    "B",
-		AdminEmail:     addr, // same email — already an Active Membership
+		AdminEmail:     addr, // the same person, Active in A
 		AdminPassword:  "Pw2-Strong-Pass-2026!x",
 		AdminFirstName: "Alice",
 		AdminLastName:  "B",
 	})
-	// SQL-contract part 1: observable error.
-	if !errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Fatalf("expected ErrEmailHasActiveMembership, got %v", err)
+	if err != nil {
+		t.Fatalf("Register B after losing the address: %v", err)
+	}
+	if !regB.PersonExisted || regB.PersonID != regA.PersonID {
+		t.Fatalf("Register B: %+v, want A's owner, PersonExisted", regB)
 	}
 
-	// SQL-contract part 2: rollback proof. Tenant B's row must NOT exist.
-	// Direct SELECT, bypassing the adapter.
 	var count int
 	if err := wired.pool.QueryRow(t.Context(),
 		`SELECT count(*) FROM identity.tenants WHERE slug = $1`,
 		slugB.String(),
 	).Scan(&count); err != nil {
-		t.Fatalf("direct SELECT for tenant B rollback proof: %v", err)
+		t.Fatalf("direct SELECT for tenant B: %v", err)
 	}
-	if count != 0 {
-		t.Fatalf("tenant B row count after failed register: got %d want 0 — pg.UnitOfWork did NOT roll back the tenant insert", count)
+	if count != 1 {
+		t.Fatalf("tenant B rows %d, want 1 (the first attempt's insert rolled back)", count)
+	}
+	after, err := persons.GetByID(ctx, regA.PersonID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.PasswordHash() != before.PasswordHash() || !after.SecurityStamp().Equal(before.SecurityStamp()) {
+		t.Fatal("the owner's credential changed: B's typed password must not replace the login they use in A")
 	}
 }
 
@@ -329,7 +365,7 @@ func TestFlow_CheckSessionTarget_ReadsTheCurrentState(t *testing.T) {
 		if !ok {
 			t.Fatal("no ambient transaction in WithinTx")
 		}
-		if _, err := mtx.Exec(ctx, `UPDATE identity.tenant_memberships SET status = 'inactive', left_at = now() WHERE id = $1`, reg.MembershipID.String()); err != nil {
+		if _, err := mtx.Exec(ctx, `UPDATE identity.tenant_memberships SET status = 'left', left_at = now() WHERE id = $1`, reg.MembershipID.String()); err != nil {
 			return err
 		}
 		in, err := router.CheckSessionTarget(ctx, reg.MembershipID)

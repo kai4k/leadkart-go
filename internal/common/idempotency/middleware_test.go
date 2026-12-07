@@ -299,6 +299,48 @@ func TestMiddleware_OverSizedBody_Returns413(t *testing.T) {
 	}
 }
 
+// TestMiddleware_OverSizedBody_TheOversizeHookNamesTheAnswer: a route may own the 413's body
+// (the bulk import routes answer import_chunk_too_large) through the oversize hook; the route never
+// runs and nothing is stored either way. A hook that declines leaves the generic 413.
+func TestMiddleware_OverSizedBody_TheOversizeHookNamesTheAnswer(t *testing.T) {
+	t.Parallel()
+	hook := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/api/v1/whatever" {
+			return false
+		}
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		_, _ = io.WriteString(w, `{"error":"route_body_too_large"}`)
+		return true
+	}
+	huge := strings.Repeat("a", 2<<20)
+	for _, tc := range []struct {
+		path, body string
+	}{
+		{"/api/v1/whatever", `{"error":"route_body_too_large"}`},
+		{"/api/v1/elsewhere", ""}, // the generic answer
+	} {
+		calls := &atomic.Int32{}
+		d := &downstream{calls: calls, status: 200, body: `ok`}
+		store := idempotency.NewInMemoryStore(nil)
+		mw := idempotency.MiddlewareWithOversize(store, nil, 0, defaultTestKeyer, quietLog(), hook)(d.handler())
+		key := uuid.NewString()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, strings.NewReader(huge))
+		req.Header.Set(idempotency.CommandIDHeader, key)
+		rec := httptest.NewRecorder()
+		mw.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusRequestEntityTooLarge || calls.Load() != 0 {
+			t.Fatalf("%s: status %d, downstream calls %d; want 413 and 0", tc.path, rec.Code, calls.Load())
+		}
+		if tc.body != "" && rec.Body.String() != tc.body {
+			t.Errorf("%s: body %s, want the hook's %s", tc.path, rec.Body.String(), tc.body)
+		}
+		if tc.body == "" && !strings.Contains(rec.Body.String(), "idempotency.invalid_command_id") {
+			t.Errorf("%s: body %s, want the generic 413", tc.path, rec.Body.String())
+		}
+	}
+}
+
 func TestMiddleware_TTLExpiry_RetriesDownstream(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)

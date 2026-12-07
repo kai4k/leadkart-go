@@ -31,12 +31,19 @@ var scopeWritableRoutes = []string{
 	"POST /api/v1/roles/{roleId}/permissions/revoke",
 	"POST /api/v1/roles/{roleId}/reactivate",
 	"POST /api/v1/users",
-	"POST /api/v1/users/{userId}/deactivate",
+	// ADR 0079: the bulk form of POST .../reactivate for switched-off members; decided member by member
+	// by the reactivation policy (platform.users.manage under the scope), writable wherever it is.
+	"POST /api/v1/users/activations",
+	// Plan 2026-12-07: a team import chunk; LeadKart staff import into a company from inside its operator
+	// scope (platform.users.create or platform.users.manage), reason required like every scoped write.
+	"POST /api/v1/users/bulk",
+	"POST /api/v1/users/{userId}/departures",
 	"POST /api/v1/users/{userId}/reactivate",
 	// ADR 0076 L8: the bulk form of PUT/DELETE .../manager above; identity administration, decided member
 	// by member by the same authority policy, so it is writable wherever a single manager change is.
 	"POST /api/v1/users/{userId}/reports/transfer",
 	"POST /api/v1/users/{userId}/roles",
+	"POST /api/v1/users/{userId}/switch-offs",
 	"PUT /api/v1/roles/{roleId}/permissions",
 	"PUT /api/v1/users/{userId}/manager",
 }

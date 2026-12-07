@@ -195,7 +195,7 @@ func TestCreateUser_ARefusedCallerLearnsNothingAboutTheEmail(t *testing.T) {
 	cmd := command.CreateUserCommand{TenantID: awTenant, Email: other.Email(), Password: "Sup3r-Secret-Pass!", FirstName: "X", LastName: "Y",
 		Actor: actorAs(t, mgr.ID(), authority.RankManager, permission.IdentityPermissions.Users.Create)}
 	if _, err := h.Handle(t.Context(), cmd); !errors.Is(err, authority.ErrAdminTierOnly) {
-		t.Fatalf("Handle: %v, want ErrAdminTierOnly (not email_has_active_membership)", err)
+		t.Fatalf("Handle: %v, want ErrAdminTierOnly (before the address is looked up)", err)
 	}
 }
 

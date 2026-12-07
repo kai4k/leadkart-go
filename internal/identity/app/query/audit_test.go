@@ -459,7 +459,7 @@ func TestListAuditEventsByTenant_HidesTheOperatorPersonIdOfImpersonatedRows(t *t
 	operator := uuid.New()
 	member := uuid.New()
 	reader := &fakeAuditReader{tenantEntries: []audit.Entry{
-		{ID: uuid.New(), Action: "identity.membership_deactivated.v1", UserID: operator, ActOperatorID: operator, OccurredAtUTC: auditAt},
+		{ID: uuid.New(), Action: "identity.membership_left.v1", UserID: operator, ActOperatorID: operator, OccurredAtUTC: auditAt},
 		{ID: uuid.New(), Action: "identity.person_created.v1", UserID: member, OccurredAtUTC: auditAt},
 	}}
 	page, err := query.NewListAuditEventsByTenantHandler(reader).Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenant.ID(auditTenantUUID)})

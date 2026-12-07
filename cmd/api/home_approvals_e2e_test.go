@@ -100,8 +100,8 @@ func TestE2E_HomeSummary_ApprovalsCountOnlyWhatTheCallerMayDecide(t *testing.T) 
 			t.Fatalf("%s submits: %d %s", name, sub.status, sub.body)
 		}
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", w.owner.AccessToken,
-		identityports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/departures", w.owner.AccessToken,
+		identityports.MarkUserLeftRequest{Reason: "left"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 

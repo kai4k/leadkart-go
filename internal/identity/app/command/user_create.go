@@ -55,10 +55,11 @@ type CreateUserCommand struct {
 	Actor authority.Actor
 }
 
-// CreateUserResult carries the IDs of the (Person, Membership) pair
-// resulting from the flow + a signal whether the global Person
-// pre-existed (true = attach-to-existing path; false = brand-new
-// Person minted).
+// CreateUserResult carries the IDs of the (Person, Membership) pair resulting from the flow, and
+// PersonExisted: the person exists already and is Active in another company, so they joined with
+// the login they have there and the typed initial password was not set (ADR 0079, pre-flight F7).
+// A brand-new person, or an existing one Active nowhere, signs in with the typed password
+// (PersonExisted false).
 type CreateUserResult struct {
 	PersonID      person.ID
 	MembershipID  membership.ID
@@ -165,11 +166,12 @@ func NewCreateUserHandler(
 //
 //  1. Check the supplied temporary password against the TARGET tenant's
 //     password policy (size bound first), then Argon2id-hash it OUTSIDE the tx.
-//  2. Pre-tx: lookup Person by email globally. If one is found AND
-//     has an Active Membership somewhere → ErrEmailHasActiveMembership
-//     (single-Active-Membership invariant per `multi-tenancy.md`).
+//  2. Pre-tx: lookup Person by email globally.
 //  3. Single-tx: find-or-create Person + create Membership in the
-//     supplied tenant. Both writes' integration events drain to the
+//     supplied tenant. An existing person is locked and read again first:
+//     one Active in another company keeps their login (ADR 0079); one
+//     Active nowhere gets the typed password as this company's initial
+//     password (ADR 0078). Every write's integration events drain to the
 //     outbox same-tx per ADR 0008.
 func (h CreateUserHandler) Handle(
 	ctx context.Context,
@@ -231,23 +233,6 @@ func (h CreateUserHandler) create(ctx context.Context, cmd CreateUserCommand, pw
 	case err != nil:
 		return CreateUserResult{}, fmt.Errorf("create user: lookup person: %w", err)
 	}
-	if existing != nil {
-		active, aerr := h.memberships.GetActiveForPerson(ctx, existing.ID())
-		switch {
-		case errors.Is(aerr, membership.ErrNotFound):
-			// fine — Person exists but is currently between jobs.
-		case aerr != nil:
-			return CreateUserResult{}, fmt.Errorf("create user: lookup active: %w", aerr)
-		case active != nil:
-			return CreateUserResult{}, ErrEmailHasActiveMembership
-		}
-		// Re-review 2 RR2-M1: a returning person's credential is never replaced in an
-		// impersonation session.
-		if err := cmd.Actor.MayGiveCredentialOnJoin(); err != nil {
-			return CreateUserResult{}, err
-		}
-	}
-
 	now := h.now()
 	var result CreateUserResult
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
@@ -269,9 +254,21 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 	if err != nil {
 		return CreateUserResult{}, err
 	}
+	// keepsLogin: an existing person Active in another company joins with the login they have
+	// there (ADR 0079, pre-flight F7), decided under their row lock.
+	keepsLogin := false
 	if existing != nil {
-		if existing, err = lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.Email); err != nil {
+		back, err := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.Email, cmd.TenantID)
+		if err != nil {
 			return CreateUserResult{}, err
+		}
+		existing, keepsLogin = back.person, back.activeElsewhere
+		// Re-review 2 RR2-M1: a returning person's credential is never replaced in an
+		// impersonation session (one who keeps their login is given none).
+		if !keepsLogin {
+			if err := cmd.Actor.MayGiveCredentialOnJoin(); err != nil {
+				return CreateUserResult{}, err
+			}
 		}
 	}
 	p, err := h.buildPerson(cmd, existing, pwd, now)
@@ -295,7 +292,7 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 	if err := h.addMembership(ctx, m); err != nil {
 		return CreateUserResult{}, err
 	}
-	if existing != nil {
+	if existing != nil && !keepsLogin {
 		// A returning person signs in with THIS company's initial password, never with a
 		// credential last set under another company's authority (ADR 0078, re-review RR-C1).
 		issue := person.InitialPasswordIssue{TenantID: cmd.TenantID.String(), MembershipID: m.ID().String(), By: cmd.Actor.OperatorPersonID()}
@@ -308,7 +305,7 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 			return CreateUserResult{}, err
 		}
 	}
-	return CreateUserResult{PersonID: p.ID(), MembershipID: m.ID(), PersonExisted: existing != nil}, nil
+	return CreateUserResult{PersonID: p.ID(), MembershipID: m.ID(), PersonExisted: keepsLogin}, nil
 }
 
 // authorise is the decision the caller's authority is asked inside the
@@ -318,17 +315,26 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 // impersonation sessions are not re-read (their authority is not a membership of
 // this tenant; see [authority.Actor.NeedsFreshFactsToCreate]).
 func (h CreateUserHandler) authorise(ctx context.Context, cmd CreateUserCommand, now time.Time) (authority.Actor, error) {
-	if err := h.lock.LockTenantAuthority(ctx, cmd.TenantID); err != nil {
+	return lockedAdder(ctx, h.lock, h.facts(), cmd.TenantID, cmd.Actor, now, authority.Actor.MayCreateMembers)
+}
+
+// lockedAdder is the decision of a door that adds members (one member, a bulk import), asked
+// inside its transaction: the tenant authority lock FIRST (the one lock order), then the acting
+// member re-read ([authority.Actor.NeedsFreshFactsToCreate]), then may on that fresh actor.
+func lockedAdder(ctx context.Context, lock AuthorityLocker, facts authorityFacts, tenantID tenant.ID, token authority.Actor, now time.Time,
+	may func(authority.Actor, tenant.ID) error,
+) (authority.Actor, error) {
+	if err := lock.LockTenantAuthority(ctx, tenantID); err != nil {
 		return authority.Actor{}, fmt.Errorf("authority lock: %w", err)
 	}
-	actor := cmd.Actor
-	if actor.NeedsFreshFactsToCreate(cmd.TenantID) {
+	actor := token
+	if actor.NeedsFreshFactsToCreate(tenantID) {
 		var err error
-		if actor, err = h.facts().freshActor(ctx, cmd.TenantID, cmd.Actor, now); err != nil {
+		if actor, err = facts.freshActor(ctx, tenantID, token, now); err != nil {
 			return authority.Actor{}, err
 		}
 	}
-	if err := actor.MayCreateMembers(cmd.TenantID); err != nil {
+	if err := may(actor, tenantID); err != nil {
 		return authority.Actor{}, err
 	}
 	return actor, nil
@@ -420,11 +426,10 @@ func (h CreateUserHandler) buildPerson(
 
 func (h CreateUserHandler) addPerson(ctx context.Context, p *person.Person) error {
 	if err := h.persons.Add(ctx, p); err != nil {
-		// Race-loss: another concurrent create-user committed first.
-		// Surface as the same friendly error the pre-tx check would
-		// have produced if it had won the race.
+		// Race-loss: a concurrent join created a person with the address after the lookup
+		// found none; the join looks the address up again and attaches that person.
 		if errors.Is(err, person.ErrEmailTaken) {
-			return ErrEmailHasActiveMembership
+			return errJoiningPersonChanged
 		}
 		return fmt.Errorf("create user: persist person: %w", err)
 	}
@@ -446,10 +451,7 @@ func (h CreateUserHandler) newMembership(
 
 func (h CreateUserHandler) addMembership(ctx context.Context, m *membership.Membership) error {
 	if err := h.memberships.Add(ctx, m); err != nil {
-		switch {
-		case errors.Is(err, membership.ErrAlreadyActive):
-			return ErrEmailHasActiveMembership
-		case errors.Is(err, membership.ErrAlreadyMember):
+		if errors.Is(err, membership.ErrAlreadyMember) {
 			return ErrUserAlreadyMember
 		}
 		return fmt.Errorf("create user: persist membership: %w", err)

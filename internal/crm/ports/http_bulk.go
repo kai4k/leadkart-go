@@ -121,7 +121,7 @@ func handleBulkAssignLeads(log *slog.Logger, a app.Application) http.Handler {
 		out, err := a.Commands.BulkAssignLeads.Handle(r.Context(), cmd)
 		switch {
 		case errors.Is(err, command.ErrAssigneeNotEligible):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be a current member (not one who has left) inside your scope")
 			return
 		case errors.Is(err, command.ErrBulkSelection):
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidSelection, err.Error())

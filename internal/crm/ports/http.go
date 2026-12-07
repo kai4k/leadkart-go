@@ -155,19 +155,19 @@ func scopeAssignees(scope leadscope.Scope) []string {
 	return members
 }
 
-// inactiveInScope lists the members who have left and whose leads the caller may see: every
+// leftInScope lists the members who have left and whose leads the caller may see: every
 // leaver of the company for an all-scope caller, the leavers inside the team otherwise. The list is
 // non-nil even when empty, so "nobody" is never mistaken for "no filter".
-func inactiveInScope(ctx context.Context, a app.Application, tid tenant.ID, scope leadscope.Scope) ([]string, error) {
+func leftInScope(ctx context.Context, a app.Application, tid tenant.ID, scope leadscope.Scope) ([]string, error) {
 	if a.Directory == nil {
 		return nil, errors.New("crm: no member directory wired")
 	}
-	inactive, err := a.Directory.InactiveMemberIDs(ctx, tenancy.ID(tid))
+	left, err := a.Directory.LeftMemberIDs(ctx, tenancy.ID(tid))
 	if err != nil {
-		return nil, fmt.Errorf("crm: list inactive members: %w", err)
+		return nil, fmt.Errorf("crm: list left members: %w", err)
 	}
-	out := make([]string, 0, len(inactive))
-	for _, id := range inactive {
+	out := make([]string, 0, len(left))
+	for _, id := range left {
 		if scope.Allows(id) {
 			out = append(out, id)
 		}
@@ -239,11 +239,11 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 		selfFilter := scopeAssignees(ls)
 		if status := strings.TrimSpace(params.Get("assignee_status")); status != "" {
 			// the handover queue (ADR 0076 section 5.1): the leads of members who have left
-			if status != "inactive" {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidAssigneeStatus, "assignee_status must be inactive")
+			if status != "left" {
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidAssigneeStatus, "assignee_status must be left")
 				return
 			}
-			in, err := inactiveInScope(r.Context(), a, tid, ls)
+			in, err := leftInScope(r.Context(), a, tid, ls)
 			if err != nil {
 				log.ErrorContext(r.Context(), "crm: handover queue", "err", err)
 				httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
@@ -391,7 +391,7 @@ func handleAssignLead(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 			return
 		case errors.Is(err, command.ErrAssigneeNotEligible):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be a current member (not one who has left) inside your scope")
 			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)

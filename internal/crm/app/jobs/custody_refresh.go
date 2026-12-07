@@ -10,8 +10,8 @@ import (
 
 // RefreshDirectory is the point reads one member's custody refresh needs.
 type RefreshDirectory interface {
-	// IsActiveMember is whether memberID is an active member of the company.
-	IsActiveMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
+	// IsCurrentMember is whether memberID is still with the company (Active or Inactive).
+	IsCurrentMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
 	// EffectiveManager is the nearest active member above memberID ("" when nobody is).
 	EffectiveManager(ctx context.Context, tenantID tenancy.ID, memberID string) (string, error)
 }
@@ -36,15 +36,15 @@ func NewCustodyRefresher(store CustodyStore, dir RefreshDirectory) CustodyRefres
 	return CustodyRefresher{store: store, dir: dir}
 }
 
-// Refresh writes the stand-in of memberID's pending reminders: "" while the member is active, else
+// Refresh writes the stand-in of memberID's pending reminders: "" while the member has not left, else
 // their effective manager. It reports how many reminders changed.
 func (r CustodyRefresher) Refresh(ctx context.Context, tenantID tenant.ID, memberID string) (int, error) {
-	active, err := r.dir.IsActiveMember(ctx, tenancy.ID(tenantID), memberID)
+	current, err := r.dir.IsCurrentMember(ctx, tenancy.ID(tenantID), memberID)
 	if err != nil {
-		return 0, fmt.Errorf("crm custody refresh: is %s active: %w", memberID, err)
+		return 0, fmt.Errorf("crm custody refresh: is %s current: %w", memberID, err)
 	}
 	want := ""
-	if !active {
+	if !current {
 		if want, err = r.dir.EffectiveManager(ctx, tenancy.ID(tenantID), memberID); err != nil {
 			return 0, fmt.Errorf("crm custody refresh: manager of %s: %w", memberID, err)
 		}

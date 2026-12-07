@@ -232,7 +232,7 @@ func TestListPersonMemberships_HappyPath(t *testing.T) {
 	}
 	// Fake rejects a second Active for the same Person regardless of tenant;
 	// deactivate m2 so Add succeeds.
-	if err := m2.Deactivate("seed for test", testNow); err != nil {
+	if err := m2.MarkLeft("seed for test", membership.HandoverPlan{}, testNow); err != nil {
 		t.Fatal(err)
 	}
 	if err := mems.Add(t.Context(), m2); err != nil {

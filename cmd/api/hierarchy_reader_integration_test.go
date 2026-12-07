@@ -111,7 +111,7 @@ func (w hierarchyWorld) reportsTo(t *testing.T, member, manager string) {
 
 func (w hierarchyWorld) leave(t *testing.T, member string) {
 	t.Helper()
-	w.mustOwnerExec(t, `UPDATE identity.tenant_memberships SET status = 'inactive', left_at = now() WHERE id = $1`, member)
+	w.mustOwnerExec(t, `UPDATE identity.tenant_memberships SET status = 'left', left_at = now() WHERE id = $1`, member)
 }
 
 func (w hierarchyWorld) subtree(t *testing.T, tenantID, member string) []hierarchy.Node {
@@ -179,8 +179,8 @@ func TestHierarchyReader_SubtreeAndEffectiveManager(t *testing.T) {
 	})
 	w.step(t, "H-2 an inactive member in the middle is included, and so is everyone under them", func(t *testing.T) {
 		got := byID(w.subtree(t, tid, a))
-		if n := got[b]; n.ID == "" || n.Active {
-			t.Errorf("b = %+v, want present and inactive", n)
+		if n := got[b]; n.ID == "" || !n.Left {
+			t.Errorf("b = %+v, want present and left", n)
 		}
 		if _, ok := got[c]; !ok {
 			t.Error("c under the inactive b is missing")
@@ -188,16 +188,16 @@ func TestHierarchyReader_SubtreeAndEffectiveManager(t *testing.T) {
 	})
 	w.step(t, "H-3 an inactive leaf is included and flagged", func(t *testing.T) {
 		got := byID(w.subtree(t, tid, c))
-		if n := got[d]; n.ID == "" || n.Active || n.Depth != 1 {
-			t.Errorf("d = %+v, want present, inactive, depth 1", n)
+		if n := got[d]; n.ID == "" || !n.Left || n.Depth != 1 {
+			t.Errorf("d = %+v, want present, left, depth 1", n)
 		}
-		if !got[c].Active {
-			t.Error("c must be active")
+		if got[c].Left {
+			t.Error("c must not have left")
 		}
 	})
 	w.step(t, "H-4 a root with nobody under it is its own subtree", func(t *testing.T) {
 		got := w.subtree(t, tid, r)
-		if len(got) != 1 || got[0].ID != r || !got[0].Active || got[0].Depth != 0 {
+		if len(got) != 1 || got[0].ID != r || got[0].Left || got[0].Depth != 0 {
 			t.Errorf("subtree(r) = %+v, want exactly r", got)
 		}
 	})
@@ -286,7 +286,7 @@ func TestHierarchyReader_AncestorsAreExactlyTheInverseOfSubtree(t *testing.T) {
 		}
 	}
 	got := ancestors(c)
-	if len(got) != 3 || got[0].ID != b || got[0].Depth != 1 || got[0].Active || got[1].ID != a || got[1].Depth != 2 || got[2].ID != w.owner.MembershipID || got[2].Depth != 3 {
+	if len(got) != 3 || got[0].ID != b || got[0].Depth != 1 || !got[0].Left || got[1].ID != a || got[1].Depth != 2 || got[2].ID != w.owner.MembershipID || got[2].Depth != 3 {
 		t.Errorf("Ancestors(c) = %+v, want b (left, 1), a (2), the owner (3), nearest first", got)
 	}
 	if got := ancestors(r); len(got) != 0 {

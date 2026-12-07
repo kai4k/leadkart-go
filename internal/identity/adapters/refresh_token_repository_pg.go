@@ -173,6 +173,28 @@ func (r *RefreshTokenFamilyRepository) ListActiveForPerson(ctx context.Context, 
 	return out, nil
 }
 
+// CountForPerson returns how many families the person ever opened, revoked ones included; on the
+// ambient transaction when there is one.
+func (r *RefreshTokenFamilyRepository) CountForPerson(ctx context.Context, personID person.ID) (int, error) {
+	uid, err := parsePersonIDForRefresh(personID)
+	if err != nil {
+		return 0, err
+	}
+	var n int32
+	err = r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var cerr error
+		n, cerr = r.q.WithTx(tx).CountFamiliesForPerson(ctx, pgconv.PgUUID(uid))
+		if cerr != nil {
+			return fmt.Errorf("refresh token repo: count for person: %w", cerr)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
 // ListActiveForTenant returns at most limit non-revoked families bound to the
 // tenant, oldest first. The tenant-suspension cascade revokes a page and asks again.
 func (r *RefreshTokenFamilyRepository) ListActiveForTenant(ctx context.Context, tenantID tenant.ID, limit int) ([]*refreshtoken.Family, error) {

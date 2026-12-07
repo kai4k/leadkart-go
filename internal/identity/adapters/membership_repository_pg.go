@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -32,15 +33,11 @@ const (
 )
 
 // MembershipRepository is the pgx/sqlc-backed [membership.Repository].
-// tenant_memberships is RLS+FORCE; every method except GetActiveForPerson
-// runs under TxScopeTenant.
+// tenant_memberships is RLS+FORCE; the tenant methods run under
+// TxScopeTenant, the cross-tenant reads of a person's memberships
+// (ListActiveForPerson, ListAllForPerson) under TxScopePlatform.
 //
-// GetActiveForPerson runs under TxScopePlatform to bypass RLS for
-// callers (cascade subscribers, audit, platform UI) that need to resolve
-// "which tenant does this Person belong to" without prior tenant context.
-// Queries via the partial-unique index uq_memberships_person_active.
-//
-// Login does NOT use GetActiveForPerson — it goes through
+// Login does NOT read through this repository — it goes through
 // [adapters.AuthRouterPG] (single-roundtrip JOIN).
 type MembershipRepository struct {
 	pool *pgxpool.Pool
@@ -55,8 +52,7 @@ func NewMembershipRepository(pool *pgxpool.Pool, tx *pg.Transactor) *MembershipR
 
 // Add satisfies [membership.Repository]. Joins an ambient UoW tx when
 // present; otherwise opens a tenant-scoped tx (caller must bind tenancy
-// on ctx). Surfaces the partial-unique-index violation as
-// [membership.ErrAlreadyActive] and a second membership in the same tenant as
+// on ctx). Surfaces a second membership in the same tenant as
 // [membership.ErrAlreadyMember].
 func (r *MembershipRepository) Add(ctx context.Context, m *membership.Membership) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
@@ -84,6 +80,182 @@ func (r *MembershipRepository) addOnTx(ctx context.Context, tx pgx.Tx, m *member
 		return err
 	}
 	return drainMembershipEvents(ctx, tx, m)
+}
+
+// AddMany satisfies [membership.Repository]: the memberships of one tenant in ONE multi-row
+// statement and their role assignments in a second (INSERT ... SELECT FROM unnest; never COPY,
+// which row-level security refuses), in the ambient unit of work or a tenant-scoped transaction
+// of its own. An imported membership has no events, so none are drained; a membership that has
+// some is refused (this path would lose them). A person already in the tenant is
+// [membership.ErrAlreadyMember] and the statement writes nothing.
+func (r *MembershipRepository) AddMany(ctx context.Context, tenantID tenant.ID, ms []*membership.Membership) error {
+	if len(ms) == 0 {
+		return nil
+	}
+	rows, roles, err := insertMembershipsParams(tenantID, ms)
+	if err != nil {
+		return err
+	}
+	return r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		if err := q.InsertMemberships(ctx, rows); err != nil {
+			if isUniqueViolationOf(err, constraintMembershipsPersonTenant) {
+				return membership.ErrAlreadyMember
+			}
+			return fmt.Errorf("membership repo: insert many: %w", err)
+		}
+		if len(roles.MembershipIds) == 0 {
+			return nil
+		}
+		if err := q.InsertRoleAssignments(ctx, roles); err != nil {
+			return fmt.Errorf("membership repo: insert many role assignments: %w", err)
+		}
+		return nil
+	})
+}
+
+// insertMembershipsParams is the column arrays of [MembershipRepository.AddMany]: one element
+// per membership for the rows, one per (membership, role) for the assignments.
+func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (db.InsertMembershipsParams, db.InsertRoleAssignmentsParams, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
+	}
+	n := len(ms)
+	rows := db.InsertMembershipsParams{
+		TenantID: tid, Ids: make([]pgtype.UUID, 0, n), PersonIds: make([]pgtype.UUID, 0, n), Statuses: make([]string, 0, n),
+		JoinedAts: make([]pgtype.Timestamptz, 0, n), CreatedBys: make([]pgtype.UUID, 0, n), ImportIds: make([]pgtype.UUID, 0, n),
+		ReportsTos: make([]pgtype.UUID, 0, n),
+	}
+	roles := db.InsertRoleAssignmentsParams{TenantID: tid, AssignedAt: pgconv.PgRequiredTimestamp(time.Now().UTC())}
+	for _, m := range ms {
+		if m.TenantID() != tenantID {
+			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: a membership of %s in the batch of %s", m.TenantID(), tenantID)
+		}
+		if m.HasPendingEvents() {
+			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: membership %s has events this path would lose", m.ID())
+		}
+		if m.Designation() != "" || m.Department() != "" || m.StatusMessage() != "" || len(m.GrantedPermissions()) > 0 || len(m.RevokedPermissions()) > 0 {
+			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: membership %s has a profile or permission overrides this path would lose", m.ID())
+		}
+		id, err := pgconv.ParseUUID("membership id", m.ID().String())
+		if err != nil {
+			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
+		}
+		pid, err := pgconv.ParseUUID("person id", m.PersonID().String())
+		if err != nil {
+			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
+		}
+		var optional [3]pgtype.UUID
+		for i, f := range []struct{ what, raw string }{
+			{"created by", m.CreatedBy().String()}, {"import id", m.ImportID()}, {"reports to", m.ReportsTo().String()},
+		} {
+			if optional[i], err = optionalUUID(f.what, f.raw); err != nil {
+				return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
+			}
+		}
+		rows.Ids = append(rows.Ids, id)
+		rows.PersonIds = append(rows.PersonIds, pid)
+		rows.Statuses = append(rows.Statuses, m.Status().String())
+		rows.JoinedAts = append(rows.JoinedAts, pgconv.PgRequiredTimestamp(m.JoinedAt()))
+		rows.CreatedBys = append(rows.CreatedBys, optional[0])
+		rows.ImportIds = append(rows.ImportIds, optional[1])
+		rows.ReportsTos = append(rows.ReportsTos, optional[2])
+		for _, rid := range m.RoleAssignments() {
+			ru, err := pgconv.ParseUUID("role id", rid.String())
+			if err != nil {
+				return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
+			}
+			roles.MembershipIds = append(roles.MembershipIds, id)
+			roles.RoleIds = append(roles.RoleIds, ru)
+		}
+	}
+	return rows, roles, nil
+}
+
+// ListByEmails satisfies [membership.Repository]: one statement, the tenant an explicit
+// predicate (the import's platform-scoped unit of work bypasses row-level security), then the
+// per-row hydration the other list methods do.
+func (r *MembershipRepository) ListByEmails(ctx context.Context, tenantID tenant.ID, es []email.Address) ([]membership.MemberByEmail, error) {
+	if len(es) == 0 {
+		return nil, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: list by emails: %w", err)
+	}
+	addrs := make([]string, 0, len(es))
+	for _, e := range es {
+		addrs = append(addrs, e.String())
+	}
+	var out []membership.MemberByEmail
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		found, err := q.ListMembershipsByEmailsInTenant(ctx, db.ListMembershipsByEmailsInTenantParams{TenantID: tid, Emails: addrs})
+		if err != nil {
+			return fmt.Errorf("membership repo: list by emails: %w", err)
+		}
+		rows := make([]db.IdentityTenantMembership, 0, len(found))
+		for _, f := range found {
+			rows = append(rows, db.IdentityTenantMembership{
+				ID: f.ID, PersonID: f.PersonID, TenantID: f.TenantID, Status: f.Status, JoinedAt: f.JoinedAt, LeftAt: f.LeftAt,
+				Designation: f.Designation, Department: f.Department, StatusMessage: f.StatusMessage, ReportsTo: f.ReportsTo,
+				CreatedByMembershipID: f.CreatedByMembershipID, ImportID: f.ImportID,
+			})
+		}
+		hydrated, err := hydrateMemberships(ctx, q, rows)
+		if err != nil {
+			return err
+		}
+		out = make([]membership.MemberByEmail, 0, len(found))
+		for i, f := range found {
+			addr, err := email.New(f.Email)
+			if err != nil {
+				return fmt.Errorf("membership repo: list by emails: hydrate email %q: %w", f.Email, err)
+			}
+			out = append(out, membership.MemberByEmail{Email: addr, Membership: hydrated[i]})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListActiveTenantsForPersons satisfies [membership.Repository]: one statement for every person
+// under the platform scope. It joins the caller's unit of work only when that is platform-scoped
+// (the import's is) and refuses a tenant-scoped one ([pg.ErrJoinNotPlatformTx]), where row-level
+// security would confine the answer to one tenant; without one it opens a platform-scoped
+// transaction.
+func (r *MembershipRepository) ListActiveTenantsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]tenant.ID, error) {
+	out := map[person.ID][]tenant.ID{}
+	if len(personIDs) == 0 {
+		return out, nil
+	}
+	pids := make([]string, 0, len(personIDs))
+	for _, id := range personIDs {
+		pids = append(pids, id.String())
+	}
+	uids, err := pgconv.ParseUUIDs("person id", pids)
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: active tenants for persons: %w", err)
+	}
+	err = r.tx.JoinTxPgxPlatform(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListActiveTenantsForPersons(ctx, uids)
+		if err != nil {
+			return fmt.Errorf("membership repo: active tenants for persons: %w", err)
+		}
+		for _, row := range rows {
+			pid := person.ID(pgconv.UUIDFromPg(row.PersonID).String())
+			out[pid] = append(out[pid], tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // runInTxTenant joins an ambient UoW tx when present, else opens a
@@ -159,47 +331,69 @@ func (r *MembershipRepository) GetByID(ctx context.Context, tenantID tenant.ID, 
 	return out, nil
 }
 
-// GetActiveForPerson satisfies [membership.Repository]. Platform-scoped
-// (bypasses RLS). Returns the single Active Membership for the Person, or
-// [membership.ErrNotFound] when none exists.
-func (r *MembershipRepository) GetActiveForPerson(
+// GetActiveForPersonInTenant satisfies [membership.Repository]: the person's
+// Active membership in tenantID, fully hydrated, under the tenant's scope, or
+// [membership.ErrNotFound].
+func (r *MembershipRepository) GetActiveForPersonInTenant(
 	ctx context.Context,
+	tenantID tenant.ID,
 	personID person.ID,
 ) (*membership.Membership, error) {
-	uid, err := parsePersonIDForMembership(personID)
+	pid, err := parsePersonIDForMembership(personID)
+	if err != nil {
+		return nil, err
+	}
+	tid, err := parseTenantIDForMembership(tenantID)
 	if err != nil {
 		return nil, err
 	}
 	var out *membership.Membership
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		row, err := q.GetActiveMembershipByPersonAndTenant(ctx, db.GetActiveMembershipByPersonAndTenantParams{
+			PersonID: pgconv.PgUUID(pid),
+			TenantID: pgconv.PgUUID(tid),
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return membership.ErrNotFound
+			}
+			return fmt.Errorf("membership repo: get active in tenant: %w", err)
+		}
+		hydrated, err := hydrateMemberships(ctx, q, []db.IdentityTenantMembership{row})
+		if err != nil {
+			return err
+		}
+		out = hydrated[0]
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListActiveForPerson satisfies [membership.Repository]: every Active
+// membership of the person across tenants, ordered by tenant, fully hydrated.
+// Platform-scoped (bypasses RLS); an empty slice when there is none.
+func (r *MembershipRepository) ListActiveForPerson(
+	ctx context.Context,
+	personID person.ID,
+) ([]*membership.Membership, error) {
+	uid, err := parsePersonIDForMembership(personID)
+	if err != nil {
+		return nil, err
+	}
+	var out []*membership.Membership
 	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		// ListMembershipsForPerson returns all rows (active + inactive)
-		// across tenants. Filter active in memory; the partial-unique
-		// index guarantees at most one.
-		rows, err := q.ListMembershipsForPerson(ctx, pgconv.PgUUID(uid))
+		rows, err := q.ListActiveMembershipsForPerson(ctx, pgconv.PgUUID(uid))
 		if err != nil {
-			return fmt.Errorf("membership repo: list for person: %w", err)
+			return fmt.Errorf("membership repo: list active for person: %w", err)
 		}
-		for _, row := range rows {
-			if row.Status != membership.StatusActive.String() {
-				continue
-			}
-			roleIDs, lerr := loadRoleAssignments(ctx, q, pgconv.UUIDFromPg(row.ID))
-			if lerr != nil {
-				return lerr
-			}
-			granted, revoked, lerr := loadPermissionOverrides(ctx, q, pgconv.UUIDFromPg(row.ID))
-			if lerr != nil {
-				return lerr
-			}
-			m, perr := rowToMembership(row, roleIDs, granted, revoked)
-			if perr != nil {
-				return perr
-			}
-			out = m
-			return nil
-		}
-		return membership.ErrNotFound
+		var herr error
+		out, herr = hydrateMemberships(ctx, q, rows)
+		return herr
 	})
 	if err != nil {
 		return nil, err
@@ -359,21 +553,83 @@ func (r *MembershipRepository) GetSubtreeHeight(ctx context.Context, tenantID te
 	return int(height), nil
 }
 
-// hydrateMemberships turns membership rows into aggregates: N+2 reads per row
-// (role assignments, permission overrides). The one place a list of rows is
-// hydrated.
+// GetDepths satisfies [membership.Repository]: one recursive statement for every id.
+func (r *MembershipRepository) GetDepths(ctx context.Context, tenantID tenant.ID, ids []membership.ID) (map[membership.ID]int, error) {
+	out := make(map[membership.ID]int, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	tid, err := parseTenantIDForMembership(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	pgIDs := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		uid, err := parseMembershipID(id)
+		if err != nil {
+			return nil, err
+		}
+		pgIDs = append(pgIDs, pgconv.PgUUID(uid))
+	}
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).GetMembershipDepths(ctx, db.GetMembershipDepthsParams{
+			TenantID: pgconv.PgUUID(tid), Ids: pgIDs, MaxDepth: hierarchy.MaxReportingDepth,
+		})
+		if qerr != nil {
+			return fmt.Errorf("membership repo: depths: %w", qerr)
+		}
+		for _, row := range rows {
+			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = int(row.Depth)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// hydrateMemberships turns membership rows into aggregates with two reads whatever len(rows) is:
+// every row's role assignments in one statement, every row's permission overrides in another. The
+// one place a list of rows is hydrated.
 func hydrateMemberships(ctx context.Context, q *db.Queries, rows []db.IdentityTenantMembership) ([]*membership.Membership, error) {
+	if len(rows) == 0 {
+		return []*membership.Membership{}, nil
+	}
+	ids := make([]pgtype.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	roleRows, err := q.ListRoleAssignmentsByMemberships(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: list role assignments: %w", err)
+	}
+	roleIDs := make(map[uuid.UUID][]role.ID, len(rows))
+	for _, ra := range roleRows {
+		mid := pgconv.UUIDFromPg(ra.MembershipID)
+		roleIDs[mid] = append(roleIDs[mid], role.ID(pgconv.UUIDFromPg(ra.RoleID).String()))
+	}
+	overrideRows, err := q.ListPermissionOverridesByMemberships(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: list permission overrides: %w", err)
+	}
+	overrides := make(map[uuid.UUID][]db.IdentityMembershipPermissionOverride, len(rows))
+	for _, o := range overrideRows {
+		mid := pgconv.UUIDFromPg(o.MembershipID)
+		overrides[mid] = append(overrides[mid], o)
+	}
 	out := make([]*membership.Membership, 0, len(rows))
 	for _, row := range rows {
-		roleIDs, err := loadRoleAssignments(ctx, q, pgconv.UUIDFromPg(row.ID))
+		mid := pgconv.UUIDFromPg(row.ID)
+		granted, revoked, err := splitPermissionOverrides(overrides[mid])
 		if err != nil {
 			return nil, err
 		}
-		granted, revoked, err := loadPermissionOverrides(ctx, q, pgconv.UUIDFromPg(row.ID))
-		if err != nil {
-			return nil, err
+		roles := roleIDs[mid]
+		if roles == nil {
+			roles = []role.ID{}
 		}
-		m, err := rowToMembership(row, roleIDs, granted, revoked)
+		m, err := rowToMembership(row, roles, granted, revoked)
 		if err != nil {
 			return nil, err
 		}
@@ -656,6 +912,12 @@ func loadPermissionOverrides(
 	if err != nil {
 		return nil, nil, fmt.Errorf("membership repo: list permission overrides: %w", err)
 	}
+	return splitPermissionOverrides(rows)
+}
+
+// splitPermissionOverrides is the one parse of a membership's override rows (see
+// loadPermissionOverrides).
+func splitPermissionOverrides(rows []db.IdentityMembershipPermissionOverride) (granted []membership.GrantedOverride, revoked []*permission.Permission, err error) {
 	for _, row := range rows {
 		p, err := permission.TryFromConstant(row.PermissionName)
 		if err != nil {
@@ -701,6 +963,10 @@ func insertMembershipRow(ctx context.Context, q *db.Queries, m *membership.Membe
 		}
 		createdBy = pgconv.PgUUID(cbUUID)
 	}
+	importID, err := optionalUUID("import id", m.ImportID())
+	if err != nil {
+		return fmt.Errorf("membership repo: %w", err)
+	}
 	err = q.InsertMembership(ctx, db.InsertMembershipParams{
 		ID:                    pgconv.PgUUID(mid),
 		PersonID:              pgconv.PgUUID(pid),
@@ -708,11 +974,9 @@ func insertMembershipRow(ctx context.Context, q *db.Queries, m *membership.Membe
 		Status:                m.Status().String(),
 		JoinedAt:              pgconv.PgRequiredTimestamp(m.JoinedAt()),
 		CreatedByMembershipID: createdBy,
+		ImportID:              importID,
 	})
 	if err != nil {
-		if isMembershipActiveCollision(err) {
-			return membership.ErrAlreadyActive
-		}
 		if isUniqueViolationOf(err, constraintMembershipsPersonTenant) {
 			return membership.ErrAlreadyMember
 		}
@@ -732,9 +996,6 @@ func persistMembershipStatus(ctx context.Context, q *db.Queries, m *membership.M
 		LeftAt: pgconv.PgTimestamp(m.LeftAt()),
 	})
 	if err != nil {
-		if isMembershipActiveCollision(err) {
-			return membership.ErrAlreadyActive
-		}
 		return fmt.Errorf("membership repo: update status: %w", err)
 	}
 	return nil
@@ -784,6 +1045,10 @@ func rowToMembership(
 	if cb := pgconv.UUIDFromPg(row.CreatedByMembershipID); cb != uuid.Nil {
 		createdBy = membership.ID(cb.String())
 	}
+	importID := ""
+	if row.ImportID.Valid {
+		importID = pgconv.UUIDFromPg(row.ImportID).String()
+	}
 	return membership.UnmarshalFromDB(membership.Snapshot{
 		ID:                 id,
 		PersonID:           personID,
@@ -799,6 +1064,7 @@ func rowToMembership(
 		StatusMessage:      row.StatusMessage,
 		ReportsTo:          reportsTo,
 		CreatedBy:          createdBy,
+		ImportID:           importID,
 	}), nil
 }
 
@@ -939,25 +1205,13 @@ func parseTenantIDForMembership(id tenant.ID) (uuid.UUID, error) {
 	return parsed, nil
 }
 
-// constraintMembershipsPersonActive is the partial-unique-index name
-// (migration 20260505000002) enforcing the single-Active-Membership invariant.
-// Any rename must update this constant.
-const constraintMembershipsPersonActive = "uq_memberships_person_active"
-
 // constraintMembershipsPersonTenant is the unique index (migration 20260505000002) allowing ONE
 // membership per person per tenant, whatever its status. Any rename must update this constant.
 const constraintMembershipsPersonTenant = "uq_memberships_person_tenant"
 
-// isMembershipActiveCollision reports whether err is the partial-unique-index
-// violation on the single-Active-Membership invariant. Other unique violations
-// bubble as-is.
-func isMembershipActiveCollision(err error) bool {
-	return isUniqueViolationOf(err, constraintMembershipsPersonActive)
-}
-
 // ListForTenantPageByStatus satisfies [membership.Repository]. Active is the
-// ADR 0038 partial-index query unchanged; inactive and all read the tenant's own
-// rows (a deactivated set is small) with the same keyset contract.
+// ADR 0038 partial-index query unchanged; inactive, left and all read the tenant's own
+// rows (a switched-off or departed set is small) with the same keyset contract.
 func (r *MembershipRepository) ListForTenantPageByStatus(
 	ctx context.Context,
 	tenantID tenant.ID,
@@ -986,9 +1240,10 @@ func (r *MembershipRepository) ListForTenantPageByStatus(
 		var rows []db.IdentityTenantMembership
 		var qerr error
 		switch filter {
-		case membership.FilterInactive:
-			rows, qerr = q.ListInactiveMembershipsInTenantPage(ctx, db.ListInactiveMembershipsInTenantPageParams{
+		case membership.FilterInactive, membership.FilterLeft:
+			rows, qerr = q.ListMembershipsWithStatusInTenantPage(ctx, db.ListMembershipsWithStatusInTenantPageParams{
 				TenantID:       pgconv.PgUUID(tid),
+				Status:         string(filter),
 				BeforeJoinedAt: pgconv.PgRequiredTimestamp(beforeJoinedAt),
 				BeforeID:       pgconv.PgUUID(beforeUUID),
 				Limit:          int32(limit), //nolint:gosec // page_size capped at 200 well within int32
@@ -1072,6 +1327,9 @@ func (r *MembershipRepository) ListForTenantPageFiltered(
 		}
 		params.RoleID = pgconv.PgUUID(id)
 	}
+	if params.ImportID, err = optionalUUID("import id", f.ImportID); err != nil {
+		return nil, fmt.Errorf("membership repo: list-filtered: %w", err)
+	}
 	var out []*membership.Membership
 	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
@@ -1107,6 +1365,8 @@ func (r *MembershipRepository) CountByStatus(ctx context.Context, tenantID tenan
 				out.Active = int(row.Total)
 			case membership.StatusInactive.String():
 				out.Inactive = int(row.Total)
+			case membership.StatusLeft.String():
+				out.Left = int(row.Total)
 			}
 		}
 		return nil

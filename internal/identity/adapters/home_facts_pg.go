@@ -8,7 +8,6 @@ package adapters
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -20,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
 // HomeFacts is the pgx/sqlc-backed [homefacts.IdentityReader].
@@ -34,8 +34,6 @@ var _ homefacts.IdentityReader = (*HomeFacts)(nil)
 func NewHomeFacts(pool *pgxpool.Pool, tx *pg.Transactor) *HomeFacts {
 	return &HomeFacts{tx: tx, q: db.New(pool)}
 }
-
-func fullName(first, last string) string { return strings.TrimSpace(first + " " + last) }
 
 // MemberNames satisfies [homefacts.IdentityReader].
 func (h *HomeFacts) MemberNames(ctx context.Context, tenantID tenancy.ID, membershipIDs []string) (map[string]homefacts.MemberName, error) {
@@ -59,7 +57,7 @@ func (h *HomeFacts) MemberNames(ctx context.Context, tenantID tenancy.ID, member
 		}
 		for _, row := range list {
 			out[uuid.UUID(row.MembershipID.Bytes).String()] = homefacts.MemberName{
-				PersonID: uuid.UUID(row.PersonID.Bytes).String(), Name: fullName(row.FirstName, row.LastName),
+				PersonID: uuid.UUID(row.PersonID.Bytes).String(), Name: person.JoinName(row.FirstName, row.LastName),
 			}
 		}
 		return nil

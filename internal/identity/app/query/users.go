@@ -149,7 +149,7 @@ func (h ListUsersHandler) Handle(ctx context.Context, q ListUsersQuery) ([]UserV
 // unless Status says otherwise.
 // Zero Cursor = first page. PageSize is clamped by pagination.ClampPageSize.
 // The active listing keeps the partial index
-// from migration 20260518000001; inactive and all read the tenant's own rows.
+// from migration 20260518000001; inactive, left and all read the tenant's own rows.
 type ListUsersPagedQuery struct {
 	TenantID tenant.ID
 	Cursor   pagination.Cursor
@@ -158,12 +158,14 @@ type ListUsersPagedQuery struct {
 	Status membership.StatusFilter
 	// ReportsTo keeps the direct reports of one member (ADR 0076 L8).
 	ReportsTo membership.ID
-	// Manager keeps members with no manager, or whose manager is inactive.
+	// Manager keeps members with no manager, or whose manager has left.
 	Manager membership.ManagerFilter
 	// RoleID keeps the holders of one role.
 	RoleID role.ID
 	// Query keeps the members whose name, email, designation or department contains it (C3-2).
 	Query string
+	// ImportID keeps the members one bulk import created (canonical UUID); "" for no filter.
+	ImportID string
 }
 
 // ListUsersPagedHandler runs the keyset list query + Person hydration.
@@ -204,7 +206,7 @@ func (h ListUsersPagedHandler) Handle(ctx context.Context, q ListUsersPagedQuery
 	if filter == "" {
 		filter = membership.FilterActive
 	}
-	lf := membership.ListFilter{Status: filter, ReportsTo: q.ReportsTo, Manager: q.Manager, RoleID: q.RoleID, Query: q.Query}
+	lf := membership.ListFilter{Status: filter, ReportsTo: q.ReportsTo, Manager: q.Manager, RoleID: q.RoleID, Query: q.Query, ImportID: q.ImportID}
 	var mems []*membership.Membership
 	var err error
 	if lf.Narrowed() {
@@ -386,6 +388,7 @@ func (h GetUserOverridesHandler) Handle(ctx context.Context, q GetUserOverridesQ
 type UserStatusCounts struct {
 	Active   int
 	Inactive int
+	Left     int
 }
 
 // CountUsersByStatusQuery asks for the counts of one tenant.
@@ -411,5 +414,5 @@ func (h CountUsersByStatusHandler) Handle(ctx context.Context, q CountUsersBySta
 	if err != nil {
 		return UserStatusCounts{}, fmt.Errorf("count_users_by_status: %w", err)
 	}
-	return UserStatusCounts{Active: c.Active, Inactive: c.Inactive}, nil
+	return UserStatusCounts{Active: c.Active, Inactive: c.Inactive, Left: c.Left}, nil
 }

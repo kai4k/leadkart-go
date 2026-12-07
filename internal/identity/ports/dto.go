@@ -5,8 +5,10 @@ package ports
 
 import (
 	"encoding/json"
-	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 )
 
 // ----- RegisterTenant --------------------------------------------------------
@@ -31,14 +33,18 @@ type RegisterTenantResponse struct {
 	TenantID     string `json:"tenant_id"`
 	PersonID     string `json:"person_id"`
 	MembershipID string `json:"membership_id"`
+	// PersonExisted: the owner is an existing person Active in another company, who owns the new
+	// company with the login they have; the typed admin_password was not set (ADR 0079).
+	PersonExisted bool `json:"person_existed"`
 }
 
 // ----- Login -----------------------------------------------------------------
 
 // LoginRequest — POST /api/v1/auth/login.
 //
-// No tenant_slug field: the single-Active-Membership invariant resolves
-// tenant context implicitly (multi-tenancy.md "Login flow consequence").
+// No tenant_slug field: a person who may sign in to one company gets a session
+// there; one who may sign in to several gets 403 company_choice_required and
+// chooses (ADR 0079, [CompanyChoiceRequest]).
 type LoginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
@@ -61,6 +67,55 @@ type LoginResponse struct {
 	AccessTokenExpiresAt time.Time `json:"access_token_expires_at"`
 	TokenType            string    `json:"token_type"` // always "Bearer"
 	MustChangePassword   bool      `json:"must_change_password"`
+}
+
+// ----- Company choice (ADR 0079) --------------------------------------------
+
+// CompanyOptionDto is one company a company choice offers.
+type CompanyOptionDto struct {
+	MembershipID string `json:"membership_id"`
+	TenantID     string `json:"tenant_id"`
+	CompanyName  string `json:"company_name"`
+}
+
+// CompanyChoiceRequiredProblem is the 403 company_choice_required answer of POST
+// /api/v1/auth/login for a person who may sign in to more than one company (Auth0's
+// mfa_required shape): the RFC 9457 problem plus the token to exchange, when it expires and
+// the companies it offers, by name. No session exists yet.
+type CompanyChoiceRequiredProblem struct {
+	httpanswer.Problem
+
+	CompanyChoiceToken string             `json:"company_choice_token"`
+	ExpiresAt          time.Time          `json:"expires_at"`
+	Companies          []CompanyOptionDto `json:"companies"`
+}
+
+// CompanyChoiceListRequest — POST /api/v1/auth/login/companies: the companies a
+// company-choice token still offers (a POST so the token never rides in a URL).
+type CompanyChoiceListRequest struct {
+	CompanyChoiceToken string `json:"company_choice_token"`
+}
+
+// CompanyChoiceListResponse is the 200 of POST /api/v1/auth/login/companies: the offered
+// companies whose members may still sign in, by name, and when the token expires.
+type CompanyChoiceListResponse struct {
+	Companies []CompanyOptionDto `json:"companies"`
+	ExpiresAt time.Time          `json:"expires_at"`
+}
+
+// CompanyChoiceRequest — POST /api/v1/auth/login/company: exchanges a company-choice token
+// for a session in the membership chosen. The 200 is a [LoginResponse].
+type CompanyChoiceRequest struct {
+	CompanyChoiceToken string `json:"company_choice_token"`
+	MembershipID       string `json:"membership_id"`
+	// DeviceLabel is optional; when empty the handler derives it, as for the login.
+	DeviceLabel string `json:"device_label,omitzero"`
+}
+
+// SwitchCompanyRequest — POST /api/v1/auth/company-switches: moves the caller's one session to
+// another company they are Active in (ADR 0079). The 200 is a [LoginResponse].
+type SwitchCompanyRequest struct {
+	MembershipID string `json:"membership_id"`
 }
 
 // ----- Refresh ---------------------------------------------------------------
@@ -249,6 +304,11 @@ type CapabilitiesDto struct {
 	// name is the tenant's CURRENT display name, read fresh (never from the
 	// capabilities cache). It carries nothing about any other session.
 	Impersonation *ImpersonationContextDto `json:"impersonation,omitzero"`
+	// Companies are the caller's companies they may switch to (ADR 0079): the ones they are
+	// Active in whose members may sign in now, the current one included, by name. Read fresh
+	// (never from the capabilities cache). Empty for an impersonation token (a session acts in
+	// one company only) and when the list cannot be read.
+	Companies []CompanyOptionDto `json:"companies"`
 }
 
 // ImpersonationContextDto is the session an impersonation token belongs to.
@@ -332,15 +392,59 @@ type UpdateUserProfileRequest struct {
 	StatusMessage string `json:"status_message"`
 }
 
-// DeactivateUserRequest — POST /api/v1/users/{userId}/deactivate.
+// SwitchOffUserRequest — POST /api/v1/users/{userId}/switch-offs (ADR 0079).
 // Reason MUST be non-empty per data-retention.md audit canon.
-type DeactivateUserRequest struct {
+type SwitchOffUserRequest struct {
+	Reason string `json:"reason"`
+}
+
+// ActivateUsersRequest — POST /api/v1/users/activations (ADR 0079): exactly one of
+// membership_ids (1 to 50 distinct ids) or all_inactive (every switched-off member, 50 a call).
+// Reason is optional.
+type ActivateUsersRequest struct {
+	MembershipIDs []string `json:"membership_ids"`
+	AllInactive   bool     `json:"all_inactive"`
+	Reason        string   `json:"reason,omitempty"`
+}
+
+// ActivateUsersResponse — the 200 of a bulk activation: each activated member once, named
+// (pre-flight F3), with the temporary password shown once (never stored in clear, never logged)
+// when their person is Active in no other company; the named members not activated and why;
+// how many the caller may still activate (remaining) and how many switched-off members they may
+// not (not_allowed, all_inactive only).
+type ActivateUsersResponse struct {
+	Activated  []ActivatedUserDto `json:"activated"`
+	Skipped    []SkippedUserDto   `json:"skipped"`
+	Remaining  int                `json:"remaining"`
+	NotAllowed int                `json:"not_allowed"`
+}
+
+// ActivatedUserDto is one activated member. temporary_password is absent when person_existed:
+// the person is Active in another company and keeps their login.
+type ActivatedUserDto struct {
+	MembershipID      string `json:"membership_id"`
+	Name              string `json:"name"`
+	Email             string `json:"email"`
+	TemporaryPassword string `json:"temporary_password,omitempty"`
+	PersonExisted     bool   `json:"person_existed"`
+}
+
+// SkippedUserDto is one named member not activated: code not_inactive, left, not_found,
+// insufficient_rank, forbidden or changed.
+type SkippedUserDto struct {
+	MembershipID string `json:"membership_id"`
+	Code         string `json:"code"`
+}
+
+// MarkUserLeftRequest — POST /api/v1/users/{userId}/departures (ADR 0079).
+// Reason MUST be non-empty per data-retention.md audit canon.
+type MarkUserLeftRequest struct {
 	Reason string `json:"reason"`
 	// Handover says where the leaver's work and reports go (ADR 0077). Absent means the team lead.
 	Handover *HandoverRequestDto `json:"handover,omitzero"`
 }
 
-// HandoverRequestDto is the plan the admin chose in the deactivate dialog.
+// HandoverRequestDto is the plan the admin chose in the mark-as-left dialog.
 type HandoverRequestDto struct {
 	Work HandoverWorkDto `json:"work"`
 	// ReportsToMembershipID is the new manager of the leaver's direct reports; absent means the team lead.
@@ -905,6 +1009,14 @@ type TemporaryPasswordResponse struct {
 	MustChangePassword bool   `json:"must_change_password"`
 }
 
+// ReactivateUserResponse — the 201 of a reactivation (ADR 0079): the temporary password, shown
+// once (the person must replace it at the next sign-in), for a person Active in no other company;
+// person_existed and no password for one Active in another company, who keeps their login.
+type ReactivateUserResponse struct {
+	TemporaryPassword string `json:"temporary_password,omitempty"`
+	PersonExisted     bool   `json:"person_existed"`
+}
+
 // EmailChangeRequestDto — one email-change request. approver is company or platform (who
 // decides); state pending, approved, denied or cancelled; cancel_cause withdrawn,
 // superseded, requester_left or email_changed. A decision names the company decider
@@ -1036,11 +1148,13 @@ type MemberHitDto struct {
 	MembershipID string `json:"membership_id"`
 	DisplayName  string `json:"display_name"`
 	Designation  string `json:"designation,omitzero"`
+	// Status is active or inactive (switched off, still with the company); a member who left is never offered.
+	Status string `json:"status"`
 }
 
 // MemberNamesResponse — GET /api/v1/users/names: the display names of the members asked for, in the
 // order asked, each once. An unknown id, or one of another company, is absent. A member who has left
-// is still named (is_active false): a name resolves for good (ADR 0076 V11).
+// is still named (status left): a name resolves for good (ADR 0076 V11).
 type MemberNamesResponse struct {
 	Names []MemberNameDto `json:"names"`
 }
@@ -1049,11 +1163,12 @@ type MemberNamesResponse struct {
 type MemberNameDto struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
-	IsActive    bool   `json:"is_active"`
+	Status      string `json:"status"`
 }
 
 // UserStatusCountsDto is how many members the tenant has per status.
 type UserStatusCountsDto struct {
 	Active   int `json:"active"`
 	Inactive int `json:"inactive"`
+	Left     int `json:"left"`
 }

@@ -75,7 +75,7 @@ func TestListPersonMemberships_NamesTheCompaniesInOneLookup(t *testing.T) {
 	tnA, tnB := testTenantID, tenant.ID("99999999-9999-9999-9999-999999999999")
 	m1 := newMembership(t, membership.ID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), p.ID(), tnA)
 	m2 := newMembership(t, membership.ID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), p.ID(), tnB)
-	require.NoError(t, m2.Deactivate("seed for test", testNow))
+	require.NoError(t, m2.MarkLeft("seed for test", membership.HandoverPlan{}, testNow))
 	persons := persontest.NewFakeRepository()
 	require.NoError(t, persons.Add(t.Context(), p))
 	mems := membershiptest.NewFakeRepository()

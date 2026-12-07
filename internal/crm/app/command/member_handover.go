@@ -140,7 +140,7 @@ type leadMover struct {
 	scope leadscope.Scope
 }
 
-// MayReceive is the W5 target rule inside the caller's scope (active, in scope) and the permission to
+// MayReceive is the W5 target rule inside the caller's scope (still with the company, in scope) and the permission to
 // work leads, both read now: a receiver who lost either since the plan takes nothing (LVR-I6).
 func (m leadMover) MayReceive(ctx context.Context, member string) (bool, error) {
 	ok, err := assigneeRule(m.h.bulk.assign.members, m.scope, m.tid)(ctx, member)

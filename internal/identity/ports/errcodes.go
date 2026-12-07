@@ -26,12 +26,6 @@ const (
 	// ErrCodeInvalidEmail — email VO factory rejected the input.
 	ErrCodeInvalidEmail = "invalid_email"
 
-	// ErrCodeEmailHasActiveMembership — surface for the single-Active-
-	// Membership invariant per `multi-tenancy.md` "Identity model".
-	// Returned 409 when admin creates a user whose email already
-	// holds an active Membership in another tenant.
-	ErrCodeEmailHasActiveMembership = "email_has_active_membership"
-
 	// ErrCodeInvalidCredentials — login wrong-password / unknown-
 	// email / deleted-tenant / no-active-membership all collapse
 	// to this code per `security.md` "Login flow — enumeration safety".
@@ -109,6 +103,26 @@ const (
 	// unknown email still answers invalid_credentials. The web shows "your sign-in has
 	// been turned off; ask your company's admin".
 	ErrCodeAccountSuspended = "account_suspended"
+
+	// ErrCodeCompanyChoiceRequired — login with the CORRECT password of a person who may
+	// sign in to more than one company (ADR 0079, Auth0's mfa_required shape): 403 with
+	// the extensions company_choice_token, expires_at and companies; no session yet. The
+	// web asks which company and posts the choice to /auth/login/company. Answered only
+	// after the password was verified.
+	ErrCodeCompanyChoiceRequired = "company_choice_required"
+
+	// ErrCodeCompanyChoiceExpired — a company-choice token that is malformed, expired or
+	// stale (the person's credential changed since the password was proved, or the
+	// membership chosen is no longer Active): 401, sign in again (ADR 0079).
+	//nolint:gosec // G101: error code, not a credential
+	ErrCodeCompanyChoiceExpired = "company_choice_expired"
+
+	// ErrCodeStaleToken — the access token's session or security stamp is no longer the
+	// person's (a sign-in elsewhere, a sign-out, a credential change) when a company switch
+	// re-reads them inside its session transaction: 401, the same code authn answers when its
+	// own check sees it first. The BFF refreshes; the refresh names why the session ended.
+	//nolint:gosec // G101: error code, not a credential
+	ErrCodeStaleToken = "stale_token"
 
 	// ErrCodeInternalError — generic 500 surface. Detail goes to
 	// slog.ErrorContext server-side; HTTP body stays empty to avoid
@@ -319,9 +333,10 @@ const (
 	// until it is reactivated (ADR 0073).
 	ErrCodeRoleInactive = "role_inactive"
 
-	// ErrCodeManagerNotEligible — the proposed manager is not an active
-	// same-tenant member more senior than the subordinate, or the link would
-	// close a reporting cycle (ADR 0069 H4). 422 surface.
+	// ErrCodeManagerNotEligible — the proposed manager is not a same-tenant
+	// member still with the company (Active or Inactive, ADR 0079) more senior
+	// than the subordinate, or the link would close a reporting cycle (ADR 0069
+	// H4). 422 surface.
 	ErrCodeManagerNotEligible = "manager_not_eligible"
 
 	// ErrCodeAssigneeNotEligible — the member named to receive a leaver's work is not an active
@@ -346,15 +361,18 @@ const (
 	// 409 surface.
 	ErrCodeMemberRolesInconsistent = "member_roles_inconsistent"
 
-	// ErrCodePersonActiveElsewhere — reactivating a membership whose person is
-	// already active in another company (a person is active in at most one).
-	// 409 surface.
-	ErrCodePersonActiveElsewhere = "person_active_elsewhere"
-
 	// ErrCodeUserAlreadyActive — reactivating a member who is already active (re-review 2
 	// RR2-C1: a reactivation issues a temporary password, so it is never a silent no-op).
 	// 409 surface.
 	ErrCodeUserAlreadyActive = "user_already_active"
+
+	// ErrCodeUserLeft — switching off a member who has left (ADR 0079): the way back is
+	// reactivation. 409 surface.
+	ErrCodeUserLeft = "user_left"
+
+	// ErrCodeUserNotLeft — reactivating a member who is switched off, not left (ADR 0079): the
+	// way back is activation. Nothing is issued. 409 surface.
+	ErrCodeUserNotLeft = "user_not_left"
 
 	// ErrCodeUserAlreadyMember — adding a person who already has a membership in this company,
 	// an inactive one (re-review 2 OOS-A): reactivate them instead. 409 surface.
@@ -512,6 +530,16 @@ const (
 	// FieldCodeAlsoGranted is under `revoked`: a permission is listed in both
 	// granted and revoked.
 	FieldCodeAlsoGranted = "also_granted"
+	// FieldCodeNotOffered is under `membership_id` of a company choice: the membership
+	// was not one the company-choice token offered (ADR 0079).
+	FieldCodeNotOffered = "not_offered"
+	// FieldCodeNotYours is under `membership_id` of a company switch: the membership is not
+	// an Active one of the caller (another person's, one they left or were switched off
+	// from, or none at all; ADR 0079).
+	FieldCodeNotYours = "not_yours"
+	// FieldCodeAlreadyCurrent is under `membership_id` of a company switch: the session is
+	// already in that company (review T7 M5); nothing was spent or opened.
+	FieldCodeAlreadyCurrent = "already_current"
 
 	// ----- Permission-elevation approval workflow (ADR 0055) ---------------
 

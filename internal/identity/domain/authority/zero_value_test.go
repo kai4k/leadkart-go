@@ -20,7 +20,7 @@ func mkMembership(n int, tid tenant.ID, active bool, reportsTo membership.ID, ro
 	}
 	status := membership.StatusActive
 	if !active {
-		status = membership.StatusInactive
+		status = membership.StatusLeft
 	}
 	return membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(uid(n)), PersonID: person.ID(uid(n + 500)),
 		TenantID: tid, Status: status, JoinedAt: t0, RoleAssignments: rids, ReportsTo: reportsTo})

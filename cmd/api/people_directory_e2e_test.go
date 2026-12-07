@@ -40,7 +40,7 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 			t.Fatalf("link: %d %s", r.status, r.body)
 		}
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+e2.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+e2.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate e2: %d %s", r.status, r.body)
 	}
 
@@ -69,7 +69,7 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 
 	check("a leaver's reports: any status unless one is named", "reports_to="+lead.membershipID, e1.membershipID, e2.membershipID)
 	check("direct reports, active only", "reports_to="+lead.membershipID+"&status=active", e1.membershipID)
-	check("direct reports, inactive only", "reports_to="+lead.membershipID+"&status=inactive", e2.membershipID)
+	check("direct reports, left only", "reports_to="+lead.membershipID+"&status=left", e2.membershipID)
 	check("holders of a role, every status", "role="+teamLeadRole+"&status=all", lead.membershipID)
 	check("holders of a role, active", "role="+execRole, e1.membershipID)
 	check("no manager, every status", "manager=none&status=all", owner.MembershipID, lead.membershipID)
@@ -80,7 +80,7 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 	// the receiver's role is named, not left to createMember's default (LVR-M18): as senior as the reports
 	peer := f.createMember(t, owner, "peer")
 	f.assignRole(t, owner.AccessToken, peer.membershipID, execRole)
-	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{
+	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{
 		Reason:   "left",
 		Handover: &ports.HandoverRequestDto{ReportsToMembershipID: peer.membershipID},
 	})
@@ -91,17 +91,17 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 	if h := gone.Handover.Reports; h.Moved != 0 || h.Skipped != 2 {
 		t.Fatalf("the reports of the leaver: %+v, want both skipped (the receiver is no more senior)", h)
 	}
-	check("reports to an inactive manager", "manager=inactive", e1.membershipID)
-	check("reports to an inactive manager, every status", "manager=inactive&status=all", e1.membershipID, e2.membershipID)
+	check("reports to a manager who left", "manager=left", e1.membershipID)
+	check("reports to a manager who left, every status", "manager=left&status=all", e1.membershipID, e2.membershipID)
 	check("a member of nowhere matches nobody", "reports_to=00000000-0000-7000-8000-00000000dead")
 
-	// the inactive leaver's row carries its hand-over, the Team "Work waiting" source
-	r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=inactive&page_size=200", owner.AccessToken, nil)
-	var inactive ports.ListUsersResponse
-	if r.status != http.StatusOK || json.Unmarshal(r.body, &inactive) != nil {
-		t.Fatalf("list inactive: %d %s", r.status, r.body)
+	// the leaver's row carries its hand-over, the Team "Work waiting" source
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=left&page_size=200", owner.AccessToken, nil)
+	var left ports.ListUsersResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &left) != nil {
+		t.Fatalf("list left: %d %s", r.status, r.body)
 	}
-	for _, u := range inactive.Users {
+	for _, u := range left.Users {
 		if u.MembershipID == lead.membershipID && (u.Handover == nil || u.Handover.ID != gone.Handover.ID) {
 			t.Errorf("the leaver's list row carries %+v, want the hand-over %s", u.Handover, gone.Handover.ID)
 		}
@@ -125,7 +125,7 @@ func TestE2E_MemberNames_ResolveForGoodWithNothingElse(t *testing.T) {
 	leaver := f.createMember(t, owner, "leaver")
 	exec := f.createMember(t, owner, "exec")
 	f.assignRole(t, owner.AccessToken, exec.membershipID, execRole)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	execTok := f.loginToken(t, exec.email, exec.password) // a Sales Executive: no users.view, but reads leads
@@ -144,13 +144,13 @@ func TestE2E_MemberNames_ResolveForGoodWithNothingElse(t *testing.T) {
 	if r.status != http.StatusOK || len(got.Names) != 2 {
 		t.Fatalf("names: %d %s, want the two members of this company, once each", r.status, r.body)
 	}
-	if got.Names[0].ID != leaver.membershipID || got.Names[0].IsActive || got.Names[0].DisplayName != "leaver Member" {
-		t.Errorf("the leaver = %+v, want an inactive member named \"leaver Member\"", got.Names[0])
+	if got.Names[0].ID != leaver.membershipID || got.Names[0].Status != "left" || got.Names[0].DisplayName != "leaver Member" {
+		t.Errorf("the leaver = %+v, want a member who left named \"leaver Member\"", got.Names[0])
 	}
-	if got.Names[1].ID != exec.membershipID || !got.Names[1].IsActive {
+	if got.Names[1].ID != exec.membershipID || got.Names[1].Status != "active" {
 		t.Errorf("the executive = %+v, want an active member", got.Names[1])
 	}
-	// nothing but id, display_name and is_active
+	// nothing but id, display_name and status
 	var raw struct {
 		Names []map[string]any `json:"names"`
 	}
@@ -163,8 +163,8 @@ func TestE2E_MemberNames_ResolveForGoodWithNothingElse(t *testing.T) {
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		if !slices.Equal(keys, []string{"display_name", "id", "is_active"}) {
-			t.Errorf("a name carries %v, want exactly id, display_name, is_active", keys)
+		if !slices.Equal(keys, []string{"display_name", "id", "status"}) {
+			t.Errorf("a name carries %v, want exactly id, display_name, status", keys)
 		}
 	}
 	// the other company's member is named only there

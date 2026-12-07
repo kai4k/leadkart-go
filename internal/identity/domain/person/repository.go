@@ -33,6 +33,12 @@ type Repository interface {
 	// on duplicate email (DB unique constraint surfaces as this typed error).
 	Add(ctx context.Context, p *Person) error
 
+	// AddMany persists brand-new Persons (a bulk import's chunk, [NewAwaitingActivation]) in one
+	// multi-row statement, in the caller's unit of work, and drains their events (an imported
+	// person has none). Returns [ErrEmailTaken] (and writes nothing) when any email is already
+	// held.
+	AddMany(ctx context.Context, ps []*Person) error
+
 	// UpdateByID loads, mutates via updateFn, persists, drains events.
 	// Per ADR 0004 + TDL Sep 2024 UpdateFn pattern. updateFn returns
 	// (true, nil) to commit; (false, nil) for no-op; (_, err) to rollback.
@@ -87,6 +93,12 @@ type Repository interface {
 	// GetByEmail returns the Person by globally-unique email or [ErrNotFound].
 	// Used by login and by the email-change uniqueness checks.
 	GetByEmail(ctx context.Context, e email.Address) (*Person, error)
+
+	// GetManyByEmail returns the Persons holding any of the emails, in no particular order; an
+	// email nobody holds is absent (not an error). Inside a unit of work the rows are read FOR
+	// KEY SHARE, so a person the bulk import joins keeps their address and stays until it ends,
+	// while every other writer of the person (FOR NO KEY UPDATE) goes on.
+	GetManyByEmail(ctx context.Context, es []email.Address) ([]*Person, error)
 }
 
 // StampEvictor drops a person's cached security stamp. The person repository

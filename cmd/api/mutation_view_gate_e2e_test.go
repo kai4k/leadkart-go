@@ -48,9 +48,9 @@ func TestE2E_UserWrites_WithoutViewPermission_Answer204(t *testing.T) {
 	// users.view revoked: every write on ANOTHER user commits and answers no body.
 	_, tok := f.writerWith(t, owner, "vgwriter",
 		[]string{p.Users.Deactivate, p.Users.Update, p.Roles.Assign, p.Roles.Revoke}, []string{p.Users.View})
-	f.want204(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+target.membershipID+"/deactivate", tok,
-		ports.DeactivateUserRequest{Reason: "left the company"}))
-	if got := f.userDto(t, owner.AccessToken, target.membershipID).Status; got != "inactive" {
+	f.want204(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+target.membershipID+"/departures", tok,
+		ports.MarkUserLeftRequest{Reason: "left the company"}))
+	if got := f.userDto(t, owner.AccessToken, target.membershipID).Status; got != "left" {
 		t.Errorf("the 204 write did not commit: status = %q", got)
 	}
 	// Reactivation answers a temporary password, never the user, and is the Administrator tier's

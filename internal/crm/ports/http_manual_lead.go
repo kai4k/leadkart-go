@@ -168,7 +168,7 @@ func writeLeadEditError(w http.ResponseWriter, r *http.Request, ls leadscope.Sco
 	case errors.Is(err, crmlead.ErrPhoneTaken):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeDuplicatePhone, "another lead of the company already holds this phone")
 	case errors.Is(err, command.ErrAssigneeNotEligible):
-		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be an active member inside your scope")
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be a current member (not one who has left) inside your scope")
 	case errors.Is(err, textlimit.ErrInvalid):
 		writeTooLong(w, err)
 	case errors.Is(err, crmlead.ErrInvalid):

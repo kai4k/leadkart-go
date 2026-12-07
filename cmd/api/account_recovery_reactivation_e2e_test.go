@@ -34,8 +34,8 @@ func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testin
 	c := f.registerAndLogin(t, "rr2other")
 	deactivate := func(token, membershipID string) {
 		t.Helper()
-		f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+membershipID+"/deactivate", token,
-			ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+		f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+membershipID+"/departures", token,
+			ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 	}
 	p := f.createMember(t, b, "returner")
 	deactivate(b.AccessToken, p.membershipID)
@@ -59,9 +59,9 @@ func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testin
 	if cc := r.header.Get("Cache-Control"); cc != "no-store" {
 		t.Fatalf("Cache-Control %q, want no-store", cc)
 	}
-	got := decodeInto[ports.TemporaryPasswordResponse](t, r.body)
-	if len(got.TemporaryPassword) < 16 || !got.MustChangePassword {
-		t.Fatalf("temporary password: %d characters, must_change %v", len(got.TemporaryPassword), got.MustChangePassword)
+	got := decodeInto[ports.ReactivateUserResponse](t, r.body)
+	if len(got.TemporaryPassword) < 16 || got.PersonExisted {
+		t.Fatalf("temporary password: %d characters, person_existed %v; want one, P is active nowhere else", len(got.TemporaryPassword), got.PersonExisted)
 	}
 	f.wantSignInRefused(t, "Z, the password P chose at C", p.email, z)
 	f.wantSignInRefused(t, "C's temporary password", p.email, cTemp)
@@ -83,6 +83,42 @@ func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testin
 	f.wantMustChange(t, "the reactivation's temporary password after the refused one", p.email, got.TemporaryPassword)
 }
 
+// ADR 0079: the reviewer's scenario with P still Active at C. B's reactivation brings P back with
+// the login P has (person_existed, no temporary password): resetting it would lock P out of C.
+// Z still signs in (now asking which company), P's session at C lives on, and no initial password
+// is issued.
+func TestE2E_AccountRecovery_ReactivationOfAPersonActiveElsewhereKeepsTheirLogin(t *testing.T) {
+	f := newE2EFixture(t)
+	b := f.registerAndLogin(t, "rr2keepb")
+	c := f.registerAndLogin(t, "rr2keepc")
+	p := f.createMember(t, b, "returner")
+	f.wantStatus(t, "B marks P as left", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/departures", b.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
+	cInitial := "Joining-Pass-2026!" + ids.NewV7().String()[24:]
+	f.wantStatus(t, "C adds P", f.authedJSON(t, http.MethodPost, "/api/v1/users", c.AccessToken,
+		ports.CreateUserRequest{Email: p.email, Password: cInitial, FirstName: "Returning", LastName: "Member"}), http.StatusCreated)
+	z := "Chosen-At-C-2026!" + ids.NewV7().String()[24:]
+	f.wantStatus(t, "P changes C's initial password to Z", f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password",
+		f.rawLogin(t, p.email, cInitial).AccessToken, ports.ChangePasswordRequest{CurrentPassword: cInitial, NewPassword: z}), http.StatusNoContent)
+	session := f.rawLogin(t, p.email, z)
+	issuedBefore := len(initialPasswordIssuers(t, f, p.personID))
+
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/reactivate", b.AccessToken, nil)
+	f.wantStatus(t, "B reactivates P", r, http.StatusCreated)
+	if got := decodeInto[ports.ReactivateUserResponse](t, r.body); got.TemporaryPassword != "" || !got.PersonExisted {
+		t.Fatalf("reactivation of a person active at C: temporary password of %d characters, person_existed %v; want none and true",
+			len(got.TemporaryPassword), got.PersonExisted)
+	}
+	f.wantForbidden(t, "Z after the reactivation", f.postJSON(t, "/api/v1/auth/login",
+		ports.LoginRequest{Email: p.email, Password: z, DeviceLabel: "e2e"}), http.StatusForbidden, ports.ErrCodeCompanyChoiceRequired)
+	if s := f.refreshStatus(t, session.RefreshToken); s != http.StatusOK {
+		t.Fatalf("P's session at C after B's reactivation refreshes: %d, want 200", s)
+	}
+	if n := len(initialPasswordIssuers(t, f, p.personID)); n != issuedBefore {
+		t.Fatalf("%d initial passwords issued to P by the reactivation, want none", n-issuedBefore)
+	}
+}
+
 // Reactivation is decided like a reset: an owner's is LeadKart staff's (through an operator
 // scope, the reset budget's acting person the operator), and a member below the Administrator
 // tier holding identity.users.reactivate is refused.
@@ -90,8 +126,8 @@ func TestE2E_AccountRecovery_WhoMayReactivate(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rr2who")
 	second := f.addSecondOwner(t, owner, "rr2-owner2")
-	f.wantStatus(t, "the owner deactivates the second owner", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+second.membershipID+"/deactivate",
-		owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+	f.wantStatus(t, "the owner deactivates the second owner", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+second.membershipID+"/departures",
+		owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 
 	f.wantForbidden(t, "an owner reactivating an owner", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+second.membershipID+"/reactivate",
 		owner.AccessToken, nil), http.StatusForbidden, ports.ErrCodeStaffAuthorityRequired)
@@ -109,14 +145,14 @@ func TestE2E_AccountRecovery_AFormerMemberIsReactivatedNotAddedAgain(t *testing.
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "rr2again")
 	m := f.createMember(t, owner, "former")
-	f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", owner.AccessToken,
-		ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+	f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", owner.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 
 	again := f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
 		ports.CreateUserRequest{Email: m.email, Password: "Again-Pass-2026!" + ids.NewV7().String()[24:], FirstName: "Former", LastName: "Member"})
 	f.wantForbidden(t, "adding a former member again", again, http.StatusConflict, ports.ErrCodeUserAlreadyMember)
-	if u := f.getUser(t, owner.AccessToken, m.membershipID); u.Status != "inactive" {
-		t.Fatalf("the refused add left the former member %q, want inactive", u.Status)
+	if u := f.getUser(t, owner.AccessToken, m.membershipID); u.Status != "left" {
+		t.Fatalf("the refused add left the former member %q, want left", u.Status)
 	}
 	f.wantSignInRefused(t, "the former member", m.email, m.password)
 }
@@ -128,8 +164,8 @@ func TestE2E_AccountRecovery_ARegistrationForAReturningOwnerNamesTheOperator(t *
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "rr3reg")
 	returning := f.createMember(t, a, "returning")
-	f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+returning.membershipID+"/deactivate", a.AccessToken,
-		ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+	f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+returning.membershipID+"/departures", a.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 
 	operatorID := ids.NewV7().String()
 	op := mintOperatorJWT(t, f.Issuer, f.persons, operatorID, []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
@@ -173,7 +209,7 @@ func (f e2eFixture) staffReactivate(t *testing.T, tenantID, membershipID string)
 	t.Helper()
 	r := f.staffReactivation(t, tenantID, membershipID)
 	f.wantStatus(t, "staff reactivate "+membershipID, r, http.StatusCreated)
-	return decodeInto[ports.TemporaryPasswordResponse](t, r.body).TemporaryPassword
+	return decodeInto[ports.ReactivateUserResponse](t, r.body).TemporaryPassword
 }
 
 // staffReactivation is staffReactivate's request, answered as it is.

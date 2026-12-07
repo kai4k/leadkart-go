@@ -183,3 +183,14 @@ func TestTenantsOwnership_IsReservedAndStandsAlone(t *testing.T) {
 		}
 	}
 }
+
+// The bulk import of members has the same platform door as adding one member: LeadKart staff
+// holding platform.users.create or platform.users.manage, inside the operator scope.
+func TestPlatformEquivalents_UsersImport(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	want := []string{p.Platform.UsersCreate, p.Platform.UsersManage}
+	if got := permission.PlatformEquivalents(p.Users.Import); !slices.Equal(got, want) {
+		t.Fatalf("PlatformEquivalents(%q) = %v, want %v", p.Users.Import, got, want)
+	}
+}

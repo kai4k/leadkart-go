@@ -53,6 +53,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -130,6 +131,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
+	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
+	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 
@@ -441,7 +444,8 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 		mwChain(newServer(logger, wiring.App, platformWiring.App, inventoryAppInstance, crmWiring.App, tasksAppInstance, dispatchAppInstance, ordersAppInstance, notificationsAppInstance, companySettingsAppInstance, wiring.Issuer, wiring.StampValidator,
 			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))),
 			withHome(buildHomeApp(pool, time.Now)),
-			withPurchase(buildPurchaseApp(pool, time.Now)))),
+			withPurchase(buildPurchaseApp(pool, time.Now)),
+			withImports(buildImportsApp(pool, time.Now)))),
 		"leadkart-api",
 	)
 	srv := &http.Server{
@@ -531,14 +535,21 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		AccountKeyer:        httpmw.JSONEmailAccount(email.NewPseudonymizer(secret, accountLimitKeyLabel)),
 		PersonLimitedRoutes: tokenLimitedRoutes,
 		IdempotencyKeyer:    authn.IdempotencyCallerKeyer(verifier),
+		IdempotencyOversize: bulkimport.AnswerOversized,
 		MemberKey:           authn.MemberKey(verifier),
 	})), nil
 }
 
-// tokenLimitedRoutes are the credential routes whose handler limits them per person:
-// refresh per session (the family its token belongs to). See [newTokenAttemptLimiters].
+// tokenLimitedRoutes are the credential routes whose handler limits them per person, and no
+// per-address limiter counts: refresh per session (the family its token belongs to), and the
+// company choice per person (the verified company-choice token names them; ADR 0079). See
+// [newTokenAttemptLimiters]. The company switch is not one of them: it is signed in, so the
+// global limiter keys it by member, and its handler spends the company_choice budget on top
+// (review T7 M2).
 var tokenLimitedRoutes = []string{
 	"POST /api/v1/auth/refresh",
+	"POST /api/v1/auth/login/companies",
+	"POST /api/v1/auth/login/company",
 }
 
 // accountLimitKeyLabel domain-separates the sign-in limit's account stand-ins from the
@@ -585,10 +596,12 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 }
 
 // tokenAttemptLimiters are the per-session (per-person key) refresh budget and the
-// per-acting-person admin password-reset and email-change budgets (ADR 0078) the
-// handlers spend.
+// per-acting-person admin password-reset, email-change, add-member (ADR 0078) and bulk-activation
+// (ADR 0079) budgets the handlers spend, and the per-person company-choice budget (ADR 0079) the
+// two company-choice routes and the company switch share, and the per-COMPANY bulk import budget every
+// bulk route spends (one instance, shared by every kind).
 type tokenAttemptLimiters struct {
-	refresh, adminPasswordReset, emailChange, createUser *httpmw.KeyedLimiter
+	refresh, adminPasswordReset, emailChange, createUser, userActivation, companyChoice, bulkImport *httpmw.KeyedLimiter
 }
 
 func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
@@ -604,6 +617,9 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 		adminPasswordReset: httpmw.NewKeyedLimiter(perSecond(orDefault(rl.AdminPasswordReset, defaults.AdminPasswordReset))),
 		emailChange:        httpmw.NewKeyedLimiter(perSecond(orDefault(rl.EmailChange, defaults.EmailChange))),
 		createUser:         httpmw.NewKeyedLimiter(perSecond(orDefault(rl.CreateUser, defaults.CreateUser))),
+		userActivation:     httpmw.NewKeyedLimiter(perSecond(orDefault(rl.UserActivation, defaults.UserActivation))),
+		companyChoice:      httpmw.NewKeyedLimiter(perSecond(orDefault(rl.CompanyChoice, defaults.CompanyChoice))),
+		bulkImport:         httpmw.NewKeyedLimiter(perSecond(orDefault(rl.BulkImport, defaults.BulkImport))),
 	}
 }
 
@@ -665,6 +681,9 @@ func newServer(
 	if cfg.purchase != nil {
 		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator)
 	}
+	if cfg.imports != nil {
+		importsports.AddRoutes(mux, log, *cfg.imports, verifier, validator)
+	}
 	if cfg.home != nil {
 		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, ordersports.TargetReach, verifier, validator)
 	}
@@ -687,6 +706,7 @@ type serverConfig struct {
 	scopeAccess authn.ScopeAccessRecorder
 	home        *homeWiring
 	purchase    *purchaseapp.Application
+	imports     *importsapp.Application
 }
 
 // serverOption configures newServer; tests that build the tree without a database pass none.
@@ -702,6 +722,12 @@ func withHome(h homeWiring) serverOption {
 // it stay as they are.
 func withPurchase(a purchaseapp.Application) serverOption {
 	return func(c *serverConfig) { c.purchase = &a }
+}
+
+// withImports serves the import log (GET /api/v1/imports, ADR 0080). An option, like Purchase, so the
+// test servers that build the tree without it stay as they are.
+func withImports(a importsapp.Application) serverOption {
+	return func(c *serverConfig) { c.imports = &a }
 }
 
 // withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).
@@ -786,8 +812,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	emailChangeRequests := adapters.NewEmailChangeRequestRepository(pool, tx)
 	emailChanges := command.NewEmailChangeRequestHandlers(personChangeGuard, tx, authorityLock, memberships, roles, persons, families, emailChangeRequests, now,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) })
-	// One deactivation handler decides a hand-over and answers its preview, by the same rules (ADR 0077).
-	deactivateUser := command.NewDeactivateUserHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Leavers, now).WithHandover(command.HandoverDeps{
+	// One mark-as-left handler decides a hand-over and answers its preview, by the same rules (ADR 0077).
+	markMemberLeft := command.NewMarkMemberLeftHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Leavers, now).WithHandover(command.HandoverDeps{
 		Requests: permissionRequests, Store: memberHandovers, NewID: func() string { return ids.NewV7().String() },
 		Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
 		Team:     newProductionHierarchyReader(tx),
@@ -902,6 +928,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	}
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, lockoutKey)
 	tokenAttempts := newTokenAttemptLimiters(cfg.RateLimit)
+	login := command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate)
 
 	return identityWiring{
 		ArgonGate:      argonGate,
@@ -914,7 +941,11 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 			Commands: app.Commands{
 				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				Login:             command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate),
+				Login:         login,
+				ChooseCompany: login.NewChooseCompany(tokenAttempts.companyChoice),
+				// ADR 0079: a signed-in person moves their one session to another company, on the
+				// same per-person company_choice budget.
+				SwitchCompany:     login.NewSwitchCompany(tokenAttempts.companyChoice),
 				Refresh:           command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
 				Logout:            command.NewLogoutHandler(families, persons, tx, now),
 				SavePreferences:   command.NewSavePreferencesHandler(preferences, now),
@@ -931,11 +962,15 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				ActivateTenant:                 command.NewActivateTenantHandler(tenants, now),
 
 				UpdateUserProfile: command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
-				DeactivateUser:    deactivateUser,
+				SwitchOffUser:     command.NewSwitchOffUserHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Leavers, now),
+				MarkMemberLeft:    markMemberLeft,
 				RetryHandover:     retryHandover,
 				// A reactivation issues a fresh temporary password, on the reset budget (ADR 0078, RR2-C1;
 				// the budget is required, re-review 3 N5).
 				ReactivateUser: command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, families, tenants, tokenAttempts.adminPasswordReset, now).
+					WithArgonGate(argonGate).WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
+				// ADR 0079: switched-off members back in bulk, one attempt a call on its own budget.
+				ActivateUsers: command.NewActivateUsersHandler(tx, authorityLock, memberships, roles, persons, families, tenants, tokenAttempts.userActivation, now).
 					WithArgonGate(argonGate).WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Rerouter, now),
 				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
@@ -946,6 +981,9 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				// A returning person's credential becomes this company's initial password (ADR 0078, RR-C1).
 				CreateUser: command.NewCreateUserHandler(tx, persons, memberships, tenants, families, tokenAttempts.createUser, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
+
+				ImportMembers: command.NewImportMembersHandler(tx, persons, memberships, roles, reportingHistory, authorityLock,
+					adapters.NewOutboxEnqueuer(), tokenAttempts.bulkImport, now, newPersonID, newMembershipID, ids.NewV7),
 
 				CreateRole:             command.NewCreateRoleHandler(tx, authorityLock, memberships, roles, persons, roleHierarchyEdges, now, newRoleID, newRoleHierarchyEdgeID),
 				UpdateRole:             command.NewUpdateRoleHandler(tx, authorityLock, memberships, roles, persons, now),
@@ -992,6 +1030,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 			},
 			Queries: app.Queries{
 				ListSessions:   query.NewListSessionsHandler(families),
+				CompanyChoices: query.NewCompanyChoicesHandler(issuer, authRouter, tokenAttempts.companyChoice),
+				GetMyCompanies: query.NewGetMyCompaniesHandler(authRouter),
 				GetPreferences: query.NewGetPreferencesHandler(preferences),
 				GetCapabilities: query.NewCachedGetCapabilitiesHandler(
 					query.NewGetCapabilitiesHandler(persons, memberships, roles),
@@ -1006,7 +1046,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetReportingHistory:       query.NewGetReportingHistoryHandler(memberships, reportingHistory),
 				GetHandover:               query.NewGetHandoverHandler(memberHandovers, now),
 				GetHandovers:              query.NewGetHandoversHandler(memberHandovers, now),
-				HandoverPreview:           query.NewHandoverPreviewHandler(deactivateUser, permissionRequests),
+				HandoverPreview:           query.NewHandoverPreviewHandler(markMemberLeft, permissionRequests),
 				ResolveMemberNames:        query.NewResolveMemberNamesHandler(adapters.NewMemberNamesPG(pool, tx)),
 				SearchMembers:             query.NewSearchMembersHandler(adapters.NewMemberSearchPG(pool, tx), newProductionHierarchyReader(tx)),
 				ListUsers:                 query.NewListUsersHandler(memberships, persons),

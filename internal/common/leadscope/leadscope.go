@@ -31,9 +31,10 @@
 // module that cannot resolve a scope (a database error) answers 500, never an
 // empty scope (ADR 0076 section 2.8).
 //
-// The tree comes from [hierarchy.Reader] and includes inactive members (H4): a
-// leaver's records stay visible to the chain above them. Inactive members are in
-// Members() and Allows(), and never in MayAssignTo().
+// The tree comes from [hierarchy.Reader] and includes members who have left (H4): a
+// leaver's records stay visible to the chain above them. Left members are in
+// Members() and Allows(), and never in MayAssignTo(); an inactive member (ADR 0079)
+// has not left and stays assignable.
 //
 // The package knows no module: the hierarchy and the lead assignments arrive
 // through the two small interfaces below, bound in the composition root.
@@ -55,7 +56,7 @@ import (
 // TeamReader answers who is under a member in the reporting tree. It is the one
 // method of [hierarchy.Reader] a scope needs.
 type TeamReader interface {
-	// Subtree returns the member and everyone under them, any depth, active or not.
+	// Subtree returns the member and everyone under them, any depth, left or not.
 	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
 }
 
@@ -94,7 +95,7 @@ type Scope struct {
 	all        bool
 	unassigned bool
 	members    []string // everyone in scope, inactive included (H4)
-	active     []string // the active subset: eligible assignment targets (W5)
+	assignable []string // everyone in scope who has not left: eligible assignment targets (W5, ADR 0079)
 }
 
 // All is the unrestricted scope.
@@ -127,15 +128,16 @@ func (s Scope) Allows(assignee string) bool {
 }
 
 // MayAssignTo reports whether member is an eligible assignment target for the
-// caller (ADR 0076 W5): for a restricted scope, an ACTIVE member of the caller's
-// team; for the unrestricted scope true, and the caller must still confirm that
-// member is an active member of the company (the scope does not enumerate it).
+// caller (ADR 0076 W5): for a restricted scope, a member of the caller's
+// team who has not left (an inactive one stays assignable, ADR 0079); for the
+// unrestricted scope true, and the caller must still confirm that member has not
+// left the company (the scope does not enumerate it).
 // The zero scope assigns to nobody.
 func (s Scope) MayAssignTo(member string) bool {
 	if s.all {
 		return true
 	}
-	return slices.Contains(s.active, canonical(member))
+	return slices.Contains(s.assignable, canonical(member))
 }
 
 // Resolve turns the caller's permissions into a Scope. A nil team is fine for a
@@ -150,7 +152,7 @@ func Resolve(ctx context.Context, team TeamReader, tenantID tenancy.ID, in Input
 		return Scope{unassigned: in.Unassigned}, nil // no usable identity: no records of their own
 	}
 	if !in.Team {
-		return Scope{unassigned: in.Unassigned, members: []string{self}, active: []string{self}}, nil
+		return Scope{unassigned: in.Unassigned, members: []string{self}, assignable: []string{self}}, nil
 	}
 	if team == nil {
 		return Scope{}, errors.New("leadscope: team scope needs a TeamReader")
@@ -159,7 +161,7 @@ func Resolve(ctx context.Context, team TeamReader, tenantID tenancy.ID, in Input
 	if err != nil {
 		return Scope{}, fmt.Errorf("leadscope: list team: %w", err)
 	}
-	s := Scope{unassigned: in.Unassigned, members: []string{self}, active: []string{self}}
+	s := Scope{unassigned: in.Unassigned, members: []string{self}, assignable: []string{self}}
 	for _, n := range nodes {
 		c, ok := canonicalUUID(n.ID)
 		if !ok {
@@ -168,8 +170,8 @@ func Resolve(ctx context.Context, team TeamReader, tenantID tenancy.ID, in Input
 		if !slices.Contains(s.members, c) {
 			s.members = append(s.members, c)
 		}
-		if n.Active && !slices.Contains(s.active, c) {
-			s.active = append(s.active, c)
+		if !n.Left && !slices.Contains(s.assignable, c) {
+			s.assignable = append(s.assignable, c)
 		}
 	}
 	return s, nil

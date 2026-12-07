@@ -10,6 +10,7 @@
 package adapters_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 func TestMembershipRepository_ListForTenantPageFiltered(t *testing.T) {
@@ -55,7 +57,7 @@ func TestMembershipRepository_ListForTenantPageFiltered(t *testing.T) {
 			require.NoError(t, m.AssignManager(reportsTo, at))
 		}
 		if !active {
-			require.NoError(t, m.Deactivate("left", at))
+			require.NoError(t, m.MarkLeft("left", membership.HandoverPlan{}, at))
 		}
 		require.NoError(t, repo.Add(ctx, m))
 		return m.ID()
@@ -85,10 +87,10 @@ func TestMembershipRepository_ListForTenantPageFiltered(t *testing.T) {
 	}{
 		{"direct reports of the leaver, active only", membership.ListFilter{ReportsTo: leaver}, []membership.ID{ex1}},
 		{"direct reports of the leaver, any status", membership.ListFilter{ReportsTo: leaver, Status: membership.FilterAll}, []membership.ID{ex2, ex1}},
-		{"direct reports of the owner, inactive only", membership.ListFilter{ReportsTo: owner, Status: membership.FilterInactive}, []membership.ID{leaver}},
+		{"direct reports of the owner, left only", membership.ListFilter{ReportsTo: owner, Status: membership.FilterLeft}, []membership.ID{leaver}},
 		{"no manager", membership.ListFilter{Manager: membership.ManagerNone}, []membership.ID{loner, owner}},
-		{"an inactive manager, active members", membership.ListFilter{Manager: membership.ManagerInactive}, []membership.ID{ex1}},
-		{"an inactive manager, every status", membership.ListFilter{Manager: membership.ManagerInactive, Status: membership.FilterAll}, []membership.ID{ex2, ex1}},
+		{"a manager who left, active members", membership.ListFilter{Manager: membership.ManagerLeft}, []membership.ID{ex1}},
+		{"a manager who left, every status", membership.ListFilter{Manager: membership.ManagerLeft, Status: membership.FilterAll}, []membership.ID{ex2, ex1}},
 		{"role holders, active", membership.ListFilter{RoleID: r.ID()}, []membership.ID{ex3}},
 		{"role holders, every status", membership.ListFilter{RoleID: r.ID(), Status: membership.FilterAll}, []membership.ID{ex3, leaver}},
 		{"role AND manager none", membership.ListFilter{RoleID: r.ID(), Manager: membership.ManagerNone, Status: membership.FilterAll}, nil},
@@ -122,4 +124,99 @@ func TestMembershipRepository_ListForTenantPageFiltered(t *testing.T) {
 	rows, err := repo.ListForTenantPageFiltered(otherCtx, other.ID(), membership.ListFilter{ReportsTo: owner, Status: membership.FilterAll}, pagination.FirstPageSortValue(), pagination.FirstPageID, 50)
 	require.NoError(t, err)
 	require.Empty(t, rows)
+}
+
+// states seeds one member per state (plus the reports under a left and a switched-off manager) in a
+// fresh tenant and returns the repository, context and ids.
+type stateWorld struct {
+	repo                          *adapters.MembershipRepository
+	ctx                           context.Context
+	tn                            tenant.ID
+	active, switchedOff, leaver   membership.ID
+	underLeaver, underSwitchedOff membership.ID
+}
+
+func seedStateWorld(t *testing.T) stateWorld {
+	t.Helper()
+	pool := repoFixture(t)
+	tx := pg.NewTransactor(pool)
+	persons := adapters.NewPersonRepository(pool, tx)
+	w := stateWorld{repo: adapters.NewMembershipRepository(pool, tx)}
+	tn := seedTenant(t, adapters.NewTenantRepository(pool, tx))
+	w.tn = tn.ID()
+	w.ctx = tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String()))
+	n := 0
+	add := func(reportsTo membership.ID, move func(*membership.Membership, time.Time) error) membership.ID {
+		t.Helper()
+		n++
+		p := seedPerson(t, persons, fmt.Sprintf("st-%s-%d@example.test", ids.NewV7().String(), n))
+		at := testNow.Add(time.Duration(n) * time.Minute)
+		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), at)
+		require.NoError(t, err)
+		if !reportsTo.IsZero() {
+			require.NoError(t, m.AssignManager(reportsTo, at))
+		}
+		if move != nil {
+			require.NoError(t, move(m, at))
+		}
+		require.NoError(t, w.repo.Add(w.ctx, m))
+		return m.ID()
+	}
+	w.active = add("", nil)
+	w.switchedOff = add("", func(m *membership.Membership, at time.Time) error { return m.SwitchOff("away", at) })
+	w.leaver = add("", func(m *membership.Membership, at time.Time) error {
+		return m.MarkLeft("left", membership.HandoverPlan{}, at)
+	})
+	w.underLeaver = add(w.leaver, nil)
+	w.underSwitchedOff = add(w.switchedOff, nil)
+	return w
+}
+
+func (w stateWorld) ids(t *testing.T, f membership.ListFilter) []membership.ID {
+	t.Helper()
+	rows, err := w.repo.ListForTenantPageFiltered(w.ctx, w.tn, f, pagination.FirstPageSortValue(), pagination.FirstPageID, 50)
+	require.NoError(t, err)
+	out := make([]membership.ID, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, m.ID())
+	}
+	return out
+}
+
+func (w stateWorld) idsByStatus(t *testing.T, s membership.StatusFilter) []membership.ID {
+	t.Helper()
+	rows, err := w.repo.ListForTenantPageByStatus(w.ctx, w.tn, s, pagination.FirstPageSortValue(), pagination.FirstPageID, 50)
+	require.NoError(t, err)
+	out := make([]membership.ID, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, m.ID())
+	}
+	return out
+}
+
+func TestMembersFiltered_StatusLeftAndInactiveAreSeparate(t *testing.T) {
+	t.Parallel()
+	w := seedStateWorld(t)
+	// newest joined first
+	require.Equal(t, []membership.ID{w.switchedOff}, w.idsByStatus(t, membership.FilterInactive))
+	require.Equal(t, []membership.ID{w.leaver}, w.idsByStatus(t, membership.FilterLeft))
+	require.Equal(t, []membership.ID{w.switchedOff}, w.ids(t, membership.ListFilter{Status: membership.FilterInactive}))
+	require.Equal(t, []membership.ID{w.leaver}, w.ids(t, membership.ListFilter{Status: membership.FilterLeft}))
+	require.Equal(t, []membership.ID{w.underSwitchedOff, w.underLeaver, w.leaver, w.switchedOff, w.active}, w.idsByStatus(t, membership.FilterAll))
+	require.ElementsMatch(t, []membership.ID{w.active, w.underLeaver, w.underSwitchedOff}, w.idsByStatus(t, membership.FilterActive))
+}
+
+func TestCountByStatus_CountsLeft(t *testing.T) {
+	t.Parallel()
+	w := seedStateWorld(t)
+	got, err := w.repo.CountByStatus(w.ctx, w.tn)
+	require.NoError(t, err)
+	require.Equal(t, membership.StatusCounts{Active: 3, Inactive: 1, Left: 1}, got)
+}
+
+func TestMembersFiltered_ManagerLeft(t *testing.T) {
+	t.Parallel()
+	w := seedStateWorld(t)
+	require.Equal(t, []membership.ID{w.underLeaver}, w.ids(t, membership.ListFilter{Manager: membership.ManagerLeft}),
+		"a report of a manager who left is listed; a report of a switched-off manager is not")
 }

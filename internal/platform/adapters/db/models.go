@@ -382,11 +382,12 @@ type IdentityPermissionRequest struct {
 
 // Person aggregate. Global identity (Auth0/Entra ID pattern). NOT tenant-scoped.
 type IdentityPerson struct {
-	ID                     pgtype.UUID
-	Email                  string
-	FirstName              string
-	LastName               string
-	PasswordHash           string
+	ID        pgtype.UUID
+	Email     string
+	FirstName string
+	LastName  string
+	// Argon2id PHC string. NULL = no credential yet: a person added by a bulk import, until activation issues a temporary password.
+	PasswordHash           *string
 	SecurityStamp          pgtype.UUID
 	IsActive               bool
 	CreatedAt              pgtype.Timestamptz
@@ -542,7 +543,7 @@ type IdentityTenant struct {
 	Version                   int64
 }
 
-// Per-tenant junction (Person ↔ Tenant). Tenant-scoped, FORCE RLS. Single-Active-Membership invariant via partial unique index.
+// Per-tenant junction (Person ↔ Tenant). Tenant-scoped, FORCE RLS. One membership per person per tenant; a person may be active in several tenants (ADR 0079).
 type IdentityTenantMembership struct {
 	ID            pgtype.UUID
 	PersonID      pgtype.UUID
@@ -556,6 +557,34 @@ type IdentityTenantMembership struct {
 	ReportsTo     pgtype.UUID
 	// Audit chain — Membership of the user who created this row. NULL = system-bootstrapped (SuperAdmin, first-admin during tenant onboarding). Composite FK to (id, tenant_id) prevents cross-tenant spoofing.
 	CreatedByMembershipID pgtype.UUID
+	// The bulk import that created this membership; NULL for a member added any other way.
+	ImportID pgtype.UUID
+}
+
+// Natural-key ledger of the chunks recorded on a line: each chunk counts once; append-only.
+type ImportsImportChunk struct {
+	ChunkID    pgtype.UUID
+	ImportID   pgtype.UUID
+	TenantID   pgtype.UUID
+	Outcome    string
+	Created    int32
+	Failed     int32
+	RecordedAt pgtype.Timestamptz
+}
+
+// One line per bulk import of a company; never deleted (ADR 0071, ADR 0080).
+type ImportsImportLog struct {
+	ID                pgtype.UUID
+	TenantID          pgtype.UUID
+	Kind              string
+	FileName          string
+	ActorMembershipID pgtype.UUID
+	OperatorPersonID  pgtype.UUID
+	StartedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	CreatedCount      int32
+	FailedCount       int32
+	Status            string
 }
 
 // Dedup ledger for the expiry and reorder scans. PK (tenant, kind, subject, emission_key): one expiry alert per warning tier, one reorder alert per business day, one expired-on-hand alert per batch.

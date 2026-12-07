@@ -166,7 +166,7 @@ func TestMembershipRepository_ListActiveRefsForPersonInTx_ListsOnlyActiveMembers
 	w := newGuardWorld(t)
 	p, m := w.member(t, w.a.ID())
 	if err := w.members.UpdateByID(t.Context(), w.a.ID(), m.ID(), func(m *membership.Membership) (bool, error) {
-		return true, m.Deactivate("left", testNow)
+		return true, m.MarkLeft("left", membership.HandoverPlan{}, testNow)
 	}); err != nil {
 		t.Fatalf("deactivate: %v", err)
 	}

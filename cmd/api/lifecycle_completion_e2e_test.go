@@ -52,7 +52,7 @@ func TestE2E_LeaverHistoryStaysVisibleAndTasksHandOver(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads/"+leadID+"/assign", leadTok, crmports.AssignLeadRequest{AssigneeMembershipID: buddy.membershipID, Reason: "rep is leaving"}); r.status != http.StatusOK {
 		t.Fatalf("team lead reassigns: %d %s", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+rep.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+rep.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left the company"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 
@@ -94,7 +94,7 @@ func TestE2E_LeaverHistoryStaysVisibleAndTasksHandOver(t *testing.T) {
 	}
 	// a task can only be created for an active member, so buddy takes two and leaves afterwards
 	taskA, taskB := newTask(buddy.membershipID), newTask(buddy.membershipID)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+buddy.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+buddy.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left the company"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate buddy: %d %s", r.status, r.body)
 	}
 	mate, _ := mk("mate", role.SystemRoles.Tenant.SalesExecutive)

@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
@@ -292,9 +293,9 @@ func TestChangePassword_PerPersonAttemptBudget(t *testing.T) {
 		}
 	}
 	err := guess()
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if !errors.As(err, &tooMany) || tooMany.RetryAfter != 12*time.Second+300*time.Millisecond {
-		t.Fatalf("third attempt: %v, want TooManyAttemptsError carrying the wait", err)
+		t.Fatalf("third attempt: %v, want signin.TooManyAttemptsError carrying the wait", err)
 	}
 	for _, k := range budget.keys {
 		if k != p.ID().String() {

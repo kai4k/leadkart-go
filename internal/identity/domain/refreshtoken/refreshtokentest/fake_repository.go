@@ -182,6 +182,17 @@ func (f *FakeRepository) ListActiveForPerson(_ context.Context, personID person.
 	return out, nil
 }
 
+// CountForPerson returns how many families the person ever opened, revoked ones included.
+func (f *FakeRepository) CountForPerson(_ context.Context, personID person.ID) (int, error) {
+	n := 0
+	for _, fam := range f.families {
+		if fam.PersonID() == personID {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // ListActiveForTenant returns at most limit non-revoked families bound to the
 // tenant, oldest first (the SQL adapter's order).
 func (f *FakeRepository) ListActiveForTenant(_ context.Context, tenantID tenant.ID, limit int) ([]*refreshtoken.Family, error) {

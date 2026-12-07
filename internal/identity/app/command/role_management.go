@@ -44,7 +44,7 @@ const MaxRoleInUseHolderNames = 5
 var ErrRoleInUse = errors.New("role: still held by members")
 
 // RoleInUseError is [ErrRoleInUse] with every holder counted (Holders), how many of them are
-// active (ActiveHolders), and the display names of up to [MaxRoleInUseHolderNames] of them.
+// still with the company, active or switched off (ActiveHolders), and the display names of up to [MaxRoleInUseHolderNames] of them.
 type RoleInUseError struct {
 	Holders       int
 	ActiveHolders int
@@ -470,7 +470,7 @@ func (h DeactivateRoleHandler) inUse(ctx context.Context, holders loadedHolders)
 	out := &RoleInUseError{Holders: len(holders.memberships)}
 	personIDs := make([]person.ID, 0, len(holders.memberships))
 	for _, m := range holders.memberships {
-		if m.Status() == membership.StatusActive {
+		if m.Status().IsCurrent() {
 			out.ActiveHolders++
 		}
 		personIDs = append(personIDs, m.PersonID())
@@ -486,7 +486,7 @@ func (h DeactivateRoleHandler) inUse(ctx context.Context, holders loadedHolders)
 	named := make([]holderName, 0, len(personIDs))
 	for _, id := range personIDs {
 		if p, ok := people[id]; ok {
-			named = append(named, holderName{id, strings.TrimSpace(p.FirstName() + " " + p.LastName())})
+			named = append(named, holderName{id, p.DisplayName()})
 		}
 	}
 	slices.SortFunc(named, func(a, b holderName) int {

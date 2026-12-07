@@ -25,10 +25,11 @@ func manualProfile() crmlead.Profile {
 	return crmlead.Profile{ContactName: "Mahesh Agarwal", PhoneE164: "+919876543210", City: "Indore", Pincode: "452001"}
 }
 
-// activeMembers is a command.ActiveMemberChecker over a set of active member ids.
-type activeMembers map[string]bool
+// currentMembers is a command.CurrentMemberChecker over the ids of members still with the company
+// (Active or Inactive; a member who left is simply not in the set).
+type currentMembers map[string]bool
 
-func (a activeMembers) IsActiveMember(_ context.Context, _ tenancy.ID, m string) (bool, error) {
+func (a currentMembers) IsCurrentMember(_ context.Context, _ tenancy.ID, m string) (bool, error) {
 	return a[m], nil
 }
 
@@ -37,13 +38,13 @@ type teamOf map[string][]string
 func (t teamOf) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarchy.Node, error) {
 	out := []hierarchy.Node{}
 	for _, id := range t[m] {
-		out = append(out, hierarchy.Node{ID: id, Active: true})
+		out = append(out, hierarchy.Node{ID: id})
 	}
 	return out, nil
 }
 
 func newCreateLead(leads *crmleadtest.FakeRepository, history *assignmenthistorytest.FakeRepository) command.CreateLeadHandler {
-	return command.NewCreateLeadHandler(leads, leads, history, crmleadtest.InlineTenantUoW{}, activeMembers{creatorM: true, teammateM: true}, fixedTime, newTestLeadID, newTestHistoryID)
+	return command.NewCreateLeadHandler(leads, leads, history, crmleadtest.InlineTenantUoW{}, currentMembers{creatorM: true, teammateM: true}, fixedTime, newTestLeadID, newTestHistoryID)
 }
 
 func TestNewCreateLeadHandler_NeedsTheMemberDirectory(t *testing.T) {
@@ -88,8 +89,8 @@ func TestCreateLead_AnExplicitAssigneeMustBeEligible(t *testing.T) {
 		wantErr  error
 	}{
 		{"team scope, a teammate", resolve(leadscope.Input{MembershipID: creatorM, Team: true}), teammateM, nil},
-		{"all scope, an active member", leadscope.All(), teammateM, nil},
-		{"all scope, not an active member", leadscope.All(), "01923400-0000-7000-8000-cccccccc00c9", command.ErrAssigneeNotEligible},
+		{"all scope, a current member", leadscope.All(), teammateM, nil},
+		{"all scope, not a current member", leadscope.All(), "01923400-0000-7000-8000-cccccccc00c9", command.ErrAssigneeNotEligible},
 		{"own scope, someone else", resolve(leadscope.Input{MembershipID: creatorM}), teammateM, command.ErrAssigneeNotEligible},
 		{"the zero scope", leadscope.Scope{}, teammateM, command.ErrAssigneeNotEligible},
 	} {
@@ -110,6 +111,19 @@ func TestCreateLead_AnExplicitAssigneeMustBeEligible(t *testing.T) {
 			require.Equal(t, teammateM, got.AssigneeMembershipID())
 		})
 	}
+}
+
+// ADR 0079: an inactive member is still with the company, so a lead may be created for them.
+func TestCreateLead_InactiveAssigneeAccepted(t *testing.T) {
+	t.Parallel()
+	leads, history := newFakeLeads(), newFakeHistory()
+	id, err := newCreateLead(leads, history).Handle(t.Context(), command.CreateLeadCommand{
+		TenantID: testTenantID, Profile: manualProfile(), CreatedByMembershipID: creatorM, AssigneeMembershipID: teammateM,
+		Scope: leadscope.All(),
+	})
+	require.NoError(t, err)
+	got, _ := leads.GetByID(t.Context(), testTenantID, id)
+	require.Equal(t, teammateM, got.AssigneeMembershipID())
 }
 
 func TestCreateLead_ThePhoneOfAnotherLeadIsRefusedWithItsHolder(t *testing.T) {

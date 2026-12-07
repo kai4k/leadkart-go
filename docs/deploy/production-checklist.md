@@ -85,10 +85,19 @@ their inbox, and the deciders of a request in theirs.
   or staff's email edits; it keeps `email_taken` from being an unlimited address oracle.
   Pending the owner's confirmation (ADR 0069 item 64).
 - [ ] **The add-member limit** (`LEADKART_RATE_LIMIT__CREATE_USER__PER_MINUTE`, default 2, and
-  `__BURST`, default 20) is per ACTING person on `POST /users`, whose `409
-  email_has_active_membership` and `person_existed` name a used address (re-review 2 OOS-C);
+  `__BURST`, default 20) is per ACTING person on `POST /users`, whose `person_existed` and
+  `409 user_already_member` name a used address (re-review 2 OOS-C);
   raise the burst for a company onboarding a large team at once. Pending the owner's
   confirmation (ADR 0069 item 64).
+- [ ] **The bulk-activation limit** (`LEADKART_RATE_LIMIT__USER_ACTIVATION__PER_MINUTE`, default
+  1, and `__BURST`, default 20) is per ACTING person on `POST /users/activations`; one call
+  activates up to 50 members (each a temporary password), so the burst is 1,000 people. Pending
+  the owner's confirmation (ADR 0079).
+- [ ] **The company-choice limit** (`LEADKART_RATE_LIMIT__COMPANY_CHOICE__PER_MINUTE`, default
+  10, and `__BURST`, default 10) is per PERSON on `POST /auth/login/companies` and
+  `POST /auth/login/company`, keyed by the verified company-choice token's subject (a person
+  Active in several companies picks one at sign-in), and on `POST /auth/company-switches`,
+  keyed by the signed-in person (who moves their session to another of their companies). Pending the owner's confirmation (ADR 0079).
 - [ ] **`LEADKART_SUPERADMIN__EMAIL` follows the SuperAdmin's email.** `cmd/bootstrap`
   attaches an existing person only when that person already is the platform SuperAdmin; if
   the SuperAdmin's sign-in email was changed and the variable still names the old address
@@ -209,8 +218,9 @@ would not be granted to `leadkart_app`.
 *Repair it* (the role was created late, or two owners migrated). As the owner role that
 ran the migrations, apply the Up block of the grants migration by hand, of each later
 module grants migration (a module added after it carries its own, today
-`20261123000004_companysettings_grants` and `20261130060002_purchase_grants`, which also
-keeps the packing-material ledger append-only) **and of each later migration that takes a
+`20261123000004_companysettings_grants`, `20261130060002_purchase_grants`, which also
+keeps the packing-material ledger append-only, and `20261207020003_imports_grants`, which also
+keeps the import log undeleted and its chunk ledger append-only) **and of each later migration that takes a
 privilege away again** (`20261125000003_audit_log_is_kept_forever`: no DELETE on the
 audit trail; `20261125000004_dead_letter_replay`: no UPDATE or DELETE on the dead letters
 and their replays; `20261126100013_history_tables_append_only`: no UPDATE or DELETE on the
@@ -224,7 +234,7 @@ is append-only`). Each block is idempotent:
 
 ```bash
 for f in migrations/20260606000001_application_role_grants.sql migrations/20261123000004_companysettings_grants.sql \
-         migrations/20261130060002_purchase_grants.sql \
+         migrations/20261130060002_purchase_grants.sql migrations/20261207020003_imports_grants.sql \
          migrations/20261125000003_audit_log_is_kept_forever.sql migrations/20261125000004_dead_letter_replay.sql \
          migrations/20261126100013_history_tables_append_only.sql \
          migrations/20261130070002_backlog_history_tables_append_only.sql \

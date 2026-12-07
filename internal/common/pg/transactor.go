@@ -197,6 +197,25 @@ func (t *Transactor) JoinTxPgxTenant(
 	return t.WithinTxPgxTenant(ctx, tenantID, fn)
 }
 
+// ErrJoinNotPlatformTx is returned by [Transactor.JoinTxPgxPlatform] when the transaction in
+// ctx was not opened with the platform scope.
+var ErrJoinNotPlatformTx = errors.New("pg: ambient transaction is not platform-scoped")
+
+// JoinTxPgxPlatform is [Transactor.JoinTxPgxTenant] for a cross-tenant READ: when ctx carries
+// a transaction fn runs on it, and only when that transaction was opened with the platform
+// scope (row-level security would otherwise confine the read to one tenant without a word);
+// a tenant-scoped or unrecorded one is refused with [ErrJoinNotPlatformTx]. Without one it
+// opens a platform-scoped transaction.
+func (t *Transactor) JoinTxPgxPlatform(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	if tx, ok := TxFromContext(ctx); ok {
+		if sc, scoped := txScopeFromContext(ctx); !scoped || sc.scope != TxScopePlatform {
+			return ErrJoinNotPlatformTx
+		}
+		return fn(ctx, tx)
+	}
+	return t.WithinTxPgx(ctx, TxScopePlatform, fn)
+}
+
 // JoinTxPgxTenantCustomPlans is [Transactor.JoinTxPgxTenant] for a list read whose statement
 // carries optional filters as catch-all arms (`$n IS NULL OR col = $n`, `NOT $flag OR ...`): it
 // also sets plan_cache_mode = force_custom_plan for the transaction only, in the same round trip

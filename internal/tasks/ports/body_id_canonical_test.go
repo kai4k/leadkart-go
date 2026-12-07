@@ -99,7 +99,7 @@ type recordingMemberships struct {
 	seen []string
 }
 
-func (m *recordingMemberships) ExistsActiveInTenant(_ context.Context, _ tenant.ID, membershipID string) (bool, error) {
+func (m *recordingMemberships) ExistsCurrentInTenant(_ context.Context, _ tenant.ID, membershipID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.seen = append(m.seen, membershipID)

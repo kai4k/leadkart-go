@@ -90,8 +90,8 @@ func TestE2E_MembershipCommands_ActOnlyDownTheLadder(t *testing.T) {
 	})
 	// arch-test:serial — subtests share one fixture and one tenant.
 	t.Run("deactivate: an Administrator cannot deactivate an owner", func(t *testing.T) {
-		r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/deactivate"), adminTok,
-			ports.DeactivateUserRequest{Reason: "rank test"})
+		r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/departures"), adminTok,
+			ports.MarkUserLeftRequest{Reason: "rank test"})
 		f.wantForbidden(t, "admin deactivates an owner", r, http.StatusForbidden, insufficient)
 		if u := f.getUser(t, owner.AccessToken, owner2.membershipID); u.Status != "active" {
 			t.Errorf("owner2 status = %q after a refused deactivate, want active", u.Status)
@@ -100,8 +100,8 @@ func TestE2E_MembershipCommands_ActOnlyDownTheLadder(t *testing.T) {
 	// arch-test:serial — subtests share one fixture and one tenant.
 	// A reactivation issues the sign-in like a reset (RR2-C1): an owner's is LeadKart staff's alone.
 	t.Run("reactivate: only LeadKart staff reactivate an owner", func(t *testing.T) {
-		if r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/deactivate"), owner.AccessToken,
-			ports.DeactivateUserRequest{Reason: "setup for the reactivate rank test"}); r.status != http.StatusOK {
+		if r := f.authedJSON(t, http.MethodPost, userPath(owner2, "/departures"), owner.AccessToken,
+			ports.MarkUserLeftRequest{Reason: "setup for the reactivate rank test"}); r.status != http.StatusOK {
 			t.Fatalf("owner deactivates owner2: %d %s", r.status, r.body)
 		}
 		for who, tok := range map[string]string{"admin": adminTok, "owner": owner.AccessToken} {
@@ -155,7 +155,7 @@ func TestE2E_MembershipCommands_ActOnlyDownTheLadder(t *testing.T) {
 		op := f.mintPlatformTokenWith(t, nil, true) // a super user is exempt from rank, never from the last-owner guard
 		r := f.doWithHeaders(t, http.MethodDelete, "/api/v1/users/"+sole.MembershipID+"/roles/"+soleOwnerRole, op, nil, scopeHdr(sole.TenantID))
 		f.wantForbidden(t, "operator revokes the sole owner's role", r, http.StatusConflict, "last_owner_protected")
-		r = f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+sole.MembershipID+"/deactivate", op, ports.DeactivateUserRequest{Reason: "sole owner test"}, scopeHdr(sole.TenantID))
+		r = f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+sole.MembershipID+"/departures", op, ports.MarkUserLeftRequest{Reason: "sole owner test"}, scopeHdr(sole.TenantID))
 		f.wantForbidden(t, "operator deactivates the sole owner", r, http.StatusConflict, "last_owner_protected")
 		if u := f.getUser(t, sole.AccessToken, sole.MembershipID); u.Status != "active" || !slices.Contains(u.RoleIDs, soleOwnerRole) {
 			t.Errorf("sole owner changed by a refused call: %+v", u)
@@ -170,7 +170,7 @@ func TestE2E_MembershipCommands_ActOnlyDownTheLadder(t *testing.T) {
 		ownerR := f.roleIDByName(t, sole.AccessToken, role.SystemRoles.Tenant.CompanyOwner)
 		r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+sole.MembershipID+"/roles/"+ownerR, tok, nil)
 		f.wantForbidden(t, "admin revokes the sole owner's role", r, http.StatusForbidden, insufficient)
-		r = f.authedJSON(t, http.MethodPost, "/api/v1/users/"+sole.MembershipID+"/deactivate", tok, ports.DeactivateUserRequest{Reason: "rank test"})
+		r = f.authedJSON(t, http.MethodPost, "/api/v1/users/"+sole.MembershipID+"/departures", tok, ports.MarkUserLeftRequest{Reason: "rank test"})
 		f.wantForbidden(t, "admin deactivates the sole owner", r, http.StatusForbidden, insufficient)
 	})
 }

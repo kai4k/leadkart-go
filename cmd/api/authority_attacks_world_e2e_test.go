@@ -157,12 +157,12 @@ func newAttackWorldWith(t *testing.T, cascade bool) *attackWorld {
 	// a deactivated member to attack reactivation with
 	w.gone = f.createMember(t, w.owner, "gone")
 	f.assignRole(t, ownTok, w.gone.membershipID, w.roles[rr.SalesExecutive])
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.gone.membershipID+"/deactivate", ownTok, ports.DeactivateUserRequest{Reason: "world setup"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.gone.membershipID+"/departures", ownTok, ports.MarkUserLeftRequest{Reason: "world setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate gone: %d %s", r.status, r.body)
 	}
 	w.goneOwner = f.createMember(t, w.owner, "goneowner")
 	f.assignRole(t, ownTok, w.goneOwner.membershipID, w.roles[rr.CompanyOwner])
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.goneOwner.membershipID+"/deactivate", ownTok, ports.DeactivateUserRequest{Reason: "world setup"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.goneOwner.membershipID+"/departures", ownTok, ports.MarkUserLeftRequest{Reason: "world setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate goneOwner: %d %s", r.status, r.body)
 	}
 	w.vExec = f.createMember(t, w.victim, "vexec")

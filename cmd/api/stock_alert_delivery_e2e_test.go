@@ -232,7 +232,7 @@ func TestE2E_StockAlerts_RecipientsAreActiveMembersOnly(t *testing.T) {
 		t.Fatalf("both owners are addressees while active: %v", ids(got))
 	}
 
-	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+second.membershipID+"/deactivate", owner.AccessToken,
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+second.membershipID+"/departures", owner.AccessToken,
 		map[string]any{"reason": "left the company"})
 	if r.status != http.StatusNoContent && r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)

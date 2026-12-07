@@ -34,6 +34,30 @@ func TestRefresh_ASessionEndedBySignInElsewhereAnswersSessionReplaced(t *testing
 	}
 }
 
+// ADR 0079 (review T7 M1): a session a company switch ended answers like one a sign-in
+// elsewhere ended (the switch's new session replaced it): ErrSessionReplaced, the same reason the
+// access token of that session already gets from authn.
+func TestRefresh_ASessionEndedByACompanySwitchAnswersSessionReplaced(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+	fam, err := rig.families.GetByTokenHash(t.Context(), refreshmintHashOf(t, fx.plaintext))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signInElsewhere(t, rig, fx.person.ID())
+	if err := rig.families.UpdateByID(t.Context(), fam.ID(), func(f *refreshtoken.Family) (bool, error) {
+		return true, f.Revoke(refreshtoken.RevokeReasonCompanySwitched, testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+	if !errors.Is(err, command.ErrRefreshRejected) || !errors.Is(err, command.ErrSessionReplaced) {
+		t.Fatalf("err = %v (token %q), want ErrRefreshRejected and ErrSessionReplaced", err, res.AccessToken)
+	}
+}
+
 // A family that is not the person's current session (a sign-in elsewhere committed
 // while this refresh ran, or a session from before the column existed) is ended as
 // replaced at its refresh, and no token is minted for it.

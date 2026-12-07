@@ -32,8 +32,8 @@ func (r *namesReader) NamesOf(_ context.Context, tenantID tenant.ID, ids []membe
 
 func newNamesHandler() (query.ResolveMemberNamesHandler, *namesReader) {
 	r := &namesReader{names: map[membership.ID]query.MemberName{
-		"aaaaaaaa-0000-0000-0000-000000000001": {ID: "aaaaaaaa-0000-0000-0000-000000000001", DisplayName: "Asha Rao", IsActive: true},
-		"aaaaaaaa-0000-0000-0000-000000000002": {ID: "aaaaaaaa-0000-0000-0000-000000000002", DisplayName: "Vikram Leaver", IsActive: false},
+		"aaaaaaaa-0000-0000-0000-000000000001": {ID: "aaaaaaaa-0000-0000-0000-000000000001", DisplayName: "Asha Rao", Status: "active"},
+		"aaaaaaaa-0000-0000-0000-000000000002": {ID: "aaaaaaaa-0000-0000-0000-000000000002", DisplayName: "Vikram Leaver", Status: "left"},
 	}}
 	return query.NewResolveMemberNamesHandler(r), r
 }
@@ -48,7 +48,7 @@ func TestResolveMemberNames_InOrderAskedWithInactiveMembersAndWithoutUnknownOnes
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if len(got) != 2 || got[0].DisplayName != "Vikram Leaver" || got[0].IsActive || got[1].DisplayName != "Asha Rao" || !got[1].IsActive {
+	if len(got) != 2 || got[0].DisplayName != "Vikram Leaver" || got[0].Status != "left" || got[1].DisplayName != "Asha Rao" || got[1].Status != "active" {
 		t.Fatalf("got %+v, want the leaver then Asha, once each", got)
 	}
 	if len(r.asked) != 3 || r.tenant != testTenantID {

@@ -14,13 +14,13 @@ import (
 // Company Owner are allowed to add users only." The permission that adds users
 // is held and conferred only at the Administrator tier or above.
 
-// The set is users.create plus the two company commerce settings permissions
-// (owner ruling 2026-11-23, ADR 0070: only the company's Owner / Admin tier
-// changes them).
-func TestAdminTierOnly_TheSetIsExactlyUsersCreateAndTheCompanySettingsWrites(t *testing.T) {
+// The set is users.create and users.import (bulk import adds members too: the same
+// rule, plan 2026-12-07) plus the two company commerce settings permissions (owner
+// ruling 2026-11-23, ADR 0070: only the company's Owner / Admin tier changes them).
+func TestAdminTierOnly_TheSetIsExactlyAddingUsersAndTheCompanySettingsWrites(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
-	want := []string{p.Users.Create, p.CompanySettings.Manage, p.CompanySettings.TaxManage}
+	want := []string{p.Users.Create, p.Users.Import, p.CompanySettings.Manage, p.CompanySettings.TaxManage}
 	if got := authority.AdminTierOnlyPermissions(); !slices.Equal(got, want) {
 		t.Fatalf("admin-tier-only set = %v, want exactly %v", got, want)
 	}

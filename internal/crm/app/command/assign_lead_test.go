@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -25,10 +27,10 @@ func fixedTime() time.Time {
 // scopeAll is a whole-company caller; with everyoneActive every target passes the W5 rule.
 var scopeAll = leadscope.All()
 
-// everyoneActive is a command.ActiveMemberChecker for which every member is active.
+// everyoneActive is a command.CurrentMemberChecker for which every member is still with the company.
 type everyoneActive struct{}
 
-func (everyoneActive) IsActiveMember(context.Context, tenancy.ID, string) (bool, error) {
+func (everyoneActive) IsCurrentMember(context.Context, tenancy.ID, string) (bool, error) {
 	return true, nil
 }
 
@@ -169,8 +171,8 @@ func TestAssignLead_TargetMustBeEligible_AfterTheScopeCheck(t *testing.T) {
 	leads := newFakeLeads()
 	history := newFakeHistory()
 	id := seedLead(t, leads)
-	nobodyActive := activeMembers{}
-	h := command.NewAssignLeadHandler(leads, history, newFakeReminders(), fakeUoW{}, nobodyActive, fixedTime, newTestHistoryID)
+	nobodyCurrent := currentMembers{}
+	h := command.NewAssignLeadHandler(leads, history, newFakeReminders(), fakeUoW{}, nobodyCurrent, fixedTime, newTestHistoryID)
 
 	_, err := h.Handle(t.Context(), command.AssignLeadCommand{
 		TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memHeir, AssignedByMembershipID: memActor,
@@ -191,6 +193,34 @@ func TestAssignLead_TargetMustBeEligible_AfterTheScopeCheck(t *testing.T) {
 	if got.AssigneeMembershipID() != "" || len(rows) != 0 {
 		t.Fatalf("a refused target changed state: assignee %q, history rows %d", got.AssigneeMembershipID(), len(rows))
 	}
+}
+
+// ADR 0079: an inactive member (switched off, still with the company) is a current member, so an
+// all-scope caller may hand them a lead.
+func TestAssignLead_InactiveOwnerAccepted(t *testing.T) {
+	t.Parallel()
+	leads := newFakeLeads()
+	id := seedLead(t, leads)
+	inactiveOwner := memHeir
+	h := command.NewAssignLeadHandler(leads, newFakeHistory(), newFakeReminders(), fakeUoW{}, currentMembers{inactiveOwner: true}, fixedTime, newTestHistoryID)
+	_, err := h.Handle(t.Context(), command.AssignLeadCommand{
+		TenantID: testTenantID, LeadID: id, AssigneeMembershipID: inactiveOwner, AssignedByMembershipID: memActor, Scope: scopeAll,
+	})
+	require.NoError(t, err)
+	got, _ := leads.GetByID(t.Context(), testTenantID, id)
+	require.Equal(t, inactiveOwner, got.AssigneeMembershipID())
+}
+
+// A member who has left is not current: the same refusal as an unknown id (W5).
+func TestAssignLead_LeftOwnerRefused(t *testing.T) {
+	t.Parallel()
+	leads := newFakeLeads()
+	id := seedLead(t, leads)
+	h := command.NewAssignLeadHandler(leads, newFakeHistory(), newFakeReminders(), fakeUoW{}, currentMembers{memHeir: true}, fixedTime, newTestHistoryID)
+	_, err := h.Handle(t.Context(), command.AssignLeadCommand{
+		TenantID: testTenantID, LeadID: id, AssigneeMembershipID: memLeaver, AssignedByMembershipID: memActor, Scope: scopeAll,
+	})
+	require.ErrorIs(t, err, command.ErrAssigneeNotEligible)
 }
 
 func TestNewAssignLeadHandler_NeedsTheMemberDirectory(t *testing.T) {

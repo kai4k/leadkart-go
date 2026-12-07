@@ -138,7 +138,7 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 	file("exec, again", exec, p.Crm.Leads.Assign)
 	for _, m := range []*membership.Membership{leftMgr, leaver} {
 		require.NoError(t, members.UpdateByID(ctx, tid, m.ID(), func(x *membership.Membership) (bool, error) {
-			return true, x.Deactivate("left the company", base)
+			return true, x.MarkLeft("left the company", membership.HandoverPlan{}, base)
 		}))
 	}
 

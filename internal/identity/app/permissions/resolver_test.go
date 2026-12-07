@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -48,11 +49,23 @@ func (f *fakeMembershipRepo) GetByID(_ context.Context, tenantID tenant.ID, id m
 func (f *fakeMembershipRepo) Add(context.Context, *membership.Membership) error {
 	return errors.New("fake: Add unused")
 }
+func (f *fakeMembershipRepo) AddMany(context.Context, tenant.ID, []*membership.Membership) error {
+	return errors.New("fake: AddMany unused")
+}
+func (f *fakeMembershipRepo) ListByEmails(context.Context, tenant.ID, []email.Address) ([]membership.MemberByEmail, error) {
+	return nil, errors.New("fake: ListByEmails unused")
+}
+func (f *fakeMembershipRepo) ListActiveTenantsForPersons(context.Context, []person.ID) (map[person.ID][]tenant.ID, error) {
+	return nil, errors.New("fake: ListActiveTenantsForPersons unused")
+}
 func (f *fakeMembershipRepo) UpdateByID(context.Context, tenant.ID, membership.ID, func(*membership.Membership) (bool, error)) error {
 	return errors.New("fake: UpdateByID unused")
 }
-func (f *fakeMembershipRepo) GetActiveForPerson(context.Context, person.ID) (*membership.Membership, error) {
-	return nil, errors.New("fake: GetActiveForPerson unused")
+func (f *fakeMembershipRepo) GetActiveForPersonInTenant(context.Context, tenant.ID, person.ID) (*membership.Membership, error) {
+	return nil, errors.New("fake: GetActiveForPersonInTenant unused")
+}
+func (f *fakeMembershipRepo) ListActiveForPerson(context.Context, person.ID) ([]*membership.Membership, error) {
+	return nil, errors.New("fake: ListActiveForPerson unused")
 }
 func (f *fakeMembershipRepo) ListForTenant(context.Context, tenant.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListForTenant unused")
@@ -74,6 +87,10 @@ func (f *fakeMembershipRepo) ListDirectReports(context.Context, tenant.ID, membe
 
 func (f *fakeMembershipRepo) GetSubtreeHeight(context.Context, tenant.ID, membership.ID) (int, error) {
 	return 0, errors.New("fake: GetSubtreeHeight unused")
+}
+
+func (f *fakeMembershipRepo) GetDepths(context.Context, tenant.ID, []membership.ID) (map[membership.ID]int, error) {
+	return nil, errors.New("fake: GetDepths unused")
 }
 
 func (f *fakeMembershipRepo) ListAllForPerson(context.Context, person.ID) ([]*membership.Membership, error) {

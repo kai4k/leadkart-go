@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -39,8 +40,8 @@ func NewMemberSearchPG(pool *pgxpool.Pool, tx *pg.Transactor) *MemberSearchPG {
 
 var _ query.MemberSearcher = (*MemberSearchPG)(nil)
 
-// SearchActiveMembers satisfies [query.MemberSearcher].
-func (s *MemberSearchPG) SearchActiveMembers(ctx context.Context, tenantID tenant.ID, text string, limit int, within query.Within) ([]query.MemberHit, error) {
+// SearchCurrentMembers satisfies [query.MemberSearcher].
+func (s *MemberSearchPG) SearchCurrentMembers(ctx context.Context, tenantID tenant.ID, text string, limit int, within query.Within) ([]query.MemberHit, error) {
 	// LIKE metacharacters are escaped so a typed "%" or "_" matches itself.
 	likeEscaper := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	tid, err := uuid.Parse(tenantID.String())
@@ -57,7 +58,7 @@ func (s *MemberSearchPG) SearchActiveMembers(ctx context.Context, tenantID tenan
 	}
 	var hits []query.MemberHit
 	err = s.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := s.q.WithTx(tx).SearchActiveMembersByName(ctx, db.SearchActiveMembersByNameParams{
+		rows, qerr := s.q.WithTx(tx).SearchCurrentMembersByName(ctx, db.SearchCurrentMembersByNameParams{
 			TenantID:   pgconv.PgUUID(tid),
 			Pattern:    "%" + likeEscaper.Replace(text) + "%",
 			Restricted: !within.Unrestricted(),
@@ -71,8 +72,9 @@ func (s *MemberSearchPG) SearchActiveMembers(ctx context.Context, tenantID tenan
 		for _, r := range rows {
 			hits = append(hits, query.MemberHit{
 				MembershipID: pgconv.UUIDFromPg(r.MembershipID).String(),
-				DisplayName:  r.FirstName + " " + r.LastName,
+				DisplayName:  person.JoinName(r.FirstName, r.LastName),
 				Designation:  r.Designation,
+				Status:       r.Status,
 			})
 		}
 		return nil

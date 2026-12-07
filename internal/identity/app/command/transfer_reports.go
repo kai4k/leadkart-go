@@ -78,9 +78,9 @@ func NewTransferReportsHandler(uow pg.UnitOfWork, lock AuthorityLocker, m member
 	}
 }
 
-// Handle runs under the tenant authority lock, in one transaction. The new manager must be an
-// active member of the company other than the leaver (refused for the whole call otherwise:
-// 422 manager_not_eligible); each direct report is then decided exactly as a single
+// Handle runs under the tenant authority lock, in one transaction. The new manager must be a
+// member still with the company (active or switched off) other than the leaver (refused for
+// the whole call otherwise: 422 manager_not_eligible); each direct report is then decided exactly as a single
 // [AssignUserManagerHandler] change would be (rank over the report, an eligible and strictly
 // more senior manager, no cycle, no tree deeper than the cap, and no authority over the
 // departed manager). A report that fails is skipped with its code, the others move.
@@ -159,8 +159,8 @@ func (h TransferReportsHandler) plan(ctx context.Context, cmd TransferReportsCom
 		return transferPlan{}, err
 	case newMgrM.ID() == fromM.ID():
 		return transferPlan{}, fmt.Errorf("%w: the reports cannot move to the member they leave", authority.ErrManagerNotEligible)
-	case !newMgr.IsActive():
-		return transferPlan{}, fmt.Errorf("%w: manager is not active", authority.ErrManagerNotEligible)
+	case !newMgr.MayBeManager():
+		return transferPlan{}, fmt.Errorf("%w: manager has left the company", authority.ErrManagerNotEligible)
 	}
 
 	reports, err := facts.memberships.ListDirectReports(ctx, cmd.TenantID, fromM.ID())

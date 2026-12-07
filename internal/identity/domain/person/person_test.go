@@ -81,6 +81,28 @@ func TestNewPerson_AcceptsValid(t *testing.T) {
 	}
 }
 
+// Review T4-6 M5: the one composition of a person's name as people read it.
+func TestPerson_DisplayName(t *testing.T) {
+	t.Parallel()
+	p, err := person.New(newID(t), mustEmail(t, "alice@example.com"), "Alice", "Sharma", mustHash(t), testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.DisplayName(); got != "Alice Sharma" {
+		t.Errorf("DisplayName() = %q, want Alice Sharma", got)
+	}
+	for _, c := range []struct{ first, last, want string }{
+		{"Alice", "Sharma", "Alice Sharma"},
+		{"Ann", "", "Ann"},
+		{"", "Rao", "Rao"},
+		{"", "", ""},
+	} {
+		if got := person.JoinName(c.first, c.last); got != c.want {
+			t.Errorf("JoinName(%q, %q) = %q, want %q", c.first, c.last, got, c.want)
+		}
+	}
+}
+
 func TestNewPerson_EmitsCreatedEvent(t *testing.T) {
 	t.Parallel()
 

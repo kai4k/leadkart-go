@@ -64,7 +64,7 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 	}
 
 	// a receiver who is not an active member is refused and nothing is written
-	bad := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{
+	bad := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{
 		Reason:   "resigned",
 		Handover: &ports.HandoverRequestDto{Work: ports.HandoverWorkDto{To: "member", MembershipID: leaver.membershipID}},
 	})
@@ -75,7 +75,7 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 		t.Errorf("code %q, want %s", code, ports.ErrCodeAssigneeNotEligible)
 	}
 	// a receiver who cannot work leads and tasks is refused with a field error
-	lacking := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{
+	lacking := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{
 		Reason:   "resigned",
 		Handover: &ports.HandoverRequestDto{Work: ports.HandoverWorkDto{To: "member", MembershipID: cannot.membershipID}},
 	})
@@ -88,7 +88,7 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 	}
 
 	// the deactivation with a plan answers the user with its handover
-	ok := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{
+	ok := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{
 		Reason:   "resigned",
 		Handover: &ports.HandoverRequestDto{Work: ports.HandoverWorkDto{To: "member", MembershipID: stranger.membershipID}},
 	})
@@ -96,7 +96,7 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 	if ok.status != http.StatusOK || json.Unmarshal(ok.body, &user) != nil {
 		t.Fatalf("deactivate: %d %s", ok.status, ok.body)
 	}
-	if user.Status != "inactive" || user.Handover == nil {
+	if user.Status != "left" || user.Handover == nil {
 		t.Fatalf("answer: %s", ok.body)
 	}
 	if h := user.Handover; h.Status != "running" || h.RequestsCancelled != 1 || h.Reports.Moved != 1 || h.Reports.To != manager.membershipID {
@@ -108,11 +108,11 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 		t.Fatalf("the report did not move under the team lead: %s", r.body)
 	}
 
-	// the member list carries the handover of each inactive row (the Team "Work waiting" flag), and an
+	// the member list carries the handover of each left row (the Team "Work waiting" flag), and an
 	// active page carries none
 	var inactive ports.ListUsersResponse
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=inactive", owner.AccessToken, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &inactive) != nil {
-		t.Fatalf("list inactive: %d %s", r.status, r.body)
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users?status=left", owner.AccessToken, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &inactive) != nil {
+		t.Fatalf("list left: %d %s", r.status, r.body)
 	}
 	var listed *ports.UserDto
 	for i := range inactive.Users {
@@ -121,7 +121,7 @@ func TestE2E_LeaverHandover_SettlesReportsAndRequestsAndRefusesABadReceiver(t *t
 		}
 	}
 	if listed == nil || listed.Handover == nil || listed.Handover.ID != user.Handover.ID || listed.Handover.Status != "running" {
-		t.Fatalf("the inactive list row of the leaver: %+v", listed)
+		t.Fatalf("the left list row of the leaver: %+v", listed)
 	}
 	var active ports.ListUsersResponse
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/users", owner.AccessToken, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &active) != nil {

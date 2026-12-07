@@ -154,7 +154,7 @@ info:
     operator under `X-Tenant-Id` changing a tenant's ownership without
     `platform.tenants.ownership`), `admin_tier_required` (owner ruling 2026-11-21: only the Company Owner and
     Administrator tier, and platform operators, add users, so `identity.users.create` is used, held, requested or
-    conferred only at that tier), `impersonation_not_allowed`
+    conferred only at that tier; so is `identity.users.import`, the bulk team import), `impersonation_not_allowed`
     (a caller who may not decide a request is answered
     `404 permission_request_not_found`). Editing a
     role acts on its holders, active or not (`insufficient_rank`,
@@ -165,7 +165,7 @@ info:
     user; lower is more senior). ADR 0036 / ADR 0068 / ADR 0069. State conflicts
     on the membership, role and person commands are `409`: `last_owner_protected`,
     `owner_protected`, `member_roles_inconsistent`, `role_system_default`,
-    `role_in_use`, `person_memberships_changing`, `person_active_elsewhere`, `overrides_changed`; input the policy refuses is `422`:
+    `role_in_use`, `person_memberships_changing`, `overrides_changed`; input the policy refuses is `422`:
     `manager_not_eligible`, `role_parent_not_eligible`,
     `role_level_breaks_reporting`, `permission_not_requestable`. In `x-required-permissions`, the token `self`
     is not a permission: it means "the caller's own membership" (the path
@@ -232,6 +232,8 @@ tags:
     description: Company commerce settings - the versioned policy, its history and the company own GST rate list (ADR 0070)
   - name: home
     description: The Home screen summary, one call per Home, composed from the facts each module states about its own data (web contract A-1)
+  - name: imports
+    description: The import log - one line per bulk import of a company (who, which file, how many created and failed, running, done or stopped), fed by each kind's chunk events (ADR 0080)
 
 security:
   - BearerAuth: []
@@ -306,6 +308,18 @@ paths:
             (24 hours by default). Answered only after the password was verified, like the
             codes above. The web says "This temporary password has expired. Ask your admin to
             reset it again."
+
+            `company_choice_required` (ADR 0079): the password was CORRECT and the person is
+            Active in more than one company whose members may sign in now. No session was
+            opened; the attempt count is cleared. The body (`CompanyChoiceRequiredProblem`, the
+            shape of Auth0's `mfa_required`) carries `company_choice_token` (valid 5 minutes, for
+            this person only), its `expires_at`, and `companies` in name order (case-insensitive).
+            Send the token and the chosen `membership_id` to `POST /api/v1/auth/login/company`;
+            `POST /api/v1/auth/login/companies` lists what the token still offers. Answered only
+            after the password was verified, like the codes above: a wrong password never
+            reveals a company. A person Active in one such company signs straight in (`200`).
+            The three extensions are on `ErrorResponse` (every error answer references it);
+            `CompanyChoiceRequiredProblem` is the same body with them required.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -349,6 +363,174 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/auth/login/companies:
+    post:
+      tags: [auth]
+      summary: List the companies a company-choice token still offers
+      security: []
+      description: |
+        ADR 0079. The companies the `company_choice_token` of a `403 company_choice_required`
+        login still offers: those it offered in which the person is still Active and whose
+        company's members may sign in now (a company suspended since drops out), in name order
+        (case-insensitive), and the token's `expires_at`. Reading does not spend the token.
+
+        Limited per PERSON (the person the verified token names), shared with
+        `POST /api/v1/auth/login/company`: 10 in a row, then 10 a minute
+        (`LEADKART_RATE_LIMIT__COMPANY_CHOICE__*`). A token that does not verify is refused
+        before any budget is spent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyChoiceListRequest' }
+      responses:
+        '200':
+          description: The companies still offered.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyChoiceListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: |
+            `company_choice_expired`: the token is malformed, expired (5 minutes), not a
+            company-choice token, signed by no current key, or stale exactly as the choice
+            refuses it (the person's credential changed, or a session of the person opened since
+            it was issued, whatever sign-out followed: the token already opened its session, or
+            another sign-in or a company switch did). Sign in again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/company:
+    post:
+      tags: [auth]
+      summary: Exchange a company-choice token for a session in the chosen company
+      security: []
+      description: |
+        ADR 0079. Opens the session a `403 company_choice_required` login deferred, in the
+        company of `membership_id`, exactly as a one-company login would: one device at a time
+        (every other session of the person ends, reason `session_replaced`), and the same
+        `200 LoginResponse`. The person is re-read when the session opens: a password change,
+        reset or sign-out-everywhere since the token was issued (a new security stamp) answers
+        `401 company_choice_expired`, as does a membership no longer Active; a person or company
+        whose sign-in was turned off since answers the login's `403`. The token is used once: the
+        session it opens (or any session of the person opened since it was issued: another
+        sign-in, a company switch) makes it `401 company_choice_expired`, whatever sign-out
+        followed, so a replay never ends the session it opened nor revives after a sign-out.
+
+        Limited per PERSON, shared with `POST /api/v1/auth/login/companies` (see there).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyChoiceRequest' }
+      responses:
+        '200':
+          description: Tokens issued for the chosen company.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: |
+            `company_choice_expired`: the token is malformed, expired, not a company-choice
+            token, or stale (the person's credential changed since it was issued, or a session of
+            the person opened since, whatever sign-out followed: the token already opened its
+            session), or the chosen membership is no longer Active. Sign in again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: |
+            As the login, after the token verified: `account_suspended`,
+            `temporary_password_expired`, `tenant_suspended`, `tenant_not_active`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: |
+            `validation_failed` with `errors.membership_id: ["not_offered"]`: the token did not
+            offer that membership (or none was sent).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/company-switches:
+    post:
+      tags: [auth]
+      summary: Switch the signed-in session to another company of the caller
+      description: |
+        ADR 0079. A person Active in several companies moves the signed-in session to another of
+        them (the choices are `companies` in `GET /api/v1/auth/me/capabilities`). Opens a session
+        in the company of `membership_id` exactly as a sign-in there would, one device at a time:
+        every other session of the person ends (reason `company_switched`), and
+        answers the same `200 LoginResponse`. It also uses up any
+        company-choice token offered before it.
+
+        Decided on the session as it is NOW: the access token's session must still be the
+        person's current one and their credential unchanged since it was issued. A token whose
+        session already ended is refused by the sign-in check (`401 session_replaced`); one
+        that ends or changes while the switch waits for the person is `401 stale_token`; nothing
+        opens either way. Only an Active membership of the caller is a
+        target (`422`); the target company's members must be allowed to sign in now (`403`).
+        Refused to an impersonation session (`403 impersonation_not_allowed`) and while a
+        password change is pending (`403 password_change_required`).
+
+        The new session keeps the device label of the session switched from (a switch is the same
+        device); a refresh token of a session a switch ended answers `401 refresh_rejected` with
+        `reason: session_replaced`. A switch to the company the session is already in is refused
+        before anything is spent (`422 already_current`).
+
+        Limited per PERSON with the company-choice budget
+        (`LEADKART_RATE_LIMIT__COMPANY_CHOICE__*`), on top of the global limiter (keyed by
+        member).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SwitchCompanyRequest' }
+      responses:
+        '200':
+          description: Tokens issued for the other company.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: |
+            `session_replaced`: the session the token names already ended (a sign-in elsewhere,
+            a switch, a sign-out): sign in again. `stale_token` (with the Bearer challenge, as
+            authn's): it ended, or the person's credential changed, while the switch ran: refresh
+            once; a refresh of an ended session is refused.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: |
+            `impersonation_not_allowed`, `password_change_required`, or as the login:
+            `account_suspended`, `temporary_password_expired`, `tenant_suspended`,
+            `tenant_not_active`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: |
+            `validation_failed` with `errors.membership_id: ["not_yours"]`: the membership is
+            not an Active membership of the caller (another person's, one they left or were
+            switched off from, or none); `["already_current"]`: the session is already in that
+            company (nothing spent or opened).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/auth/refresh:
     post:
@@ -415,8 +597,8 @@ paths:
           description: |
             Refresh rejected (consumed / expired / family revoked / reuse). For a session that
             ended by time (absolute lifetime or idle timeout) the body carries
-            `reason: session_expired`; for a session a sign-in on another device ended (one
-            device at a time) `reason: session_replaced`; for a member of a suspended company
+            `reason: session_expired`; for a session a sign-in on another device or a company
+            switch ended (one device at a time) `reason: session_replaced`; for a member of a suspended company
             `reason: tenant_suspended`; for a member of a pending
             company `reason: tenant_not_active`; for a must-change session whose temporary
             password expired `reason: temporary_password_expired` (ask an admin to reset it).
@@ -749,7 +931,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
-          description: "`email_has_active_membership` — the email already has an active membership in another tenant; `person_memberships_changing` — the owner's memberships changed while the company was registered (retry); nothing was created"
+          description: "`person_memberships_changing` — the owner's memberships changed while the company was registered (retry); nothing was created"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1106,9 +1288,9 @@ paths:
       description: |
         Requires `identity.users.view` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
 
-        `?status=active|inactive|all` (default `active`, so existing callers are unchanged) picks the listing; anything else is 400 `invalid_status_filter`. A deactivated member is listed with `?status=inactive` and can be reactivated from there. The FIRST page (no `cursor`) also carries `status_counts` (`active` and `inactive`, the whole tenant whatever `status` is) for the status chips; later pages omit it.
+        `?status=active|inactive|left|all` (default `active`, so existing callers are unchanged) picks the listing; anything else is 400 `invalid_status_filter`. A membership has three states (ADR 0079): `active`, `inactive` (switched off, still with the company) and `left` (an ex-employee). A member who left is listed with `?status=left` and can be reactivated from there; a switched-off member with `?status=inactive`. The FIRST page (no `cursor`) also carries `status_counts` (`active`, `inactive` and `left`, the whole tenant whatever `status` is) for the status chips; later pages omit it.
 
-        Each inactive row carries its latest `handover` (ADR 0077), read for the whole page at once, so a list can flag a leaver whose work still waits for an owner (`handover.status` `needs_owner`); a member who never had a handover, and every active row, has none.
+        Each `left` row carries its latest `handover` (ADR 0077), read for the whole page at once, so a list can flag a leaver whose work still waits for an owner (`handover.status` `needs_owner`); a member who never had a handover, and every active or inactive row, has none.
       x-required-permissions: [identity.users.view]
       parameters:
         - $ref: '#/components/parameters/Cursor'
@@ -1118,21 +1300,26 @@ paths:
           in: query
           required: false
           description: "Default `active`; but with `reports_to` and no `status`, the default is `all` (direct reports of any status)."
-          schema: { type: string, enum: [active, inactive, all], default: active }
+          schema: { type: string, enum: [active, inactive, left, all], default: active }
         - name: reports_to
           in: query
           required: false
-          description: "Only the direct reports of this member (ADR 0076 L8: a leaver's reports, active or inactive). A member of another company matches nobody."
+          description: "Only the direct reports of this member (ADR 0076 L8: a leaver's reports, in any status). A member of another company matches nobody."
           schema: { type: string, format: uuid }
         - name: manager
           in: query
           required: false
-          description: "`none` lists members with no manager; `inactive` lists members whose manager has left (the members list's \"reports to an inactive manager\" flag, ADR 0076 L8)."
-          schema: { type: string, enum: [none, inactive] }
+          description: "`none` lists members with no manager; `left` lists members whose manager has left the company (the members list's \"reports to a member who has left\" flag, ADR 0076 L8, ADR 0079); a switched-off manager is still with the company, so their reports are not listed."
+          schema: { type: string, enum: [none, left] }
         - name: role
           in: query
           required: false
           description: "Only the holders of this role (a role id)."
+          schema: { type: string, format: uuid }
+        - name: import_id
+          in: query
+          required: false
+          description: "Only the members one bulk import created (the `import_id` its chunks carried); a value that is not a UUID is 400 `invalid_filter`. Inactive members are listed with `status=inactive` (an import creates them switched off)."
           schema: { type: string, format: uuid }
         - name: q
           in: query
@@ -1147,7 +1334,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListUsersResponse' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `inactive`; `search_query_too_short`, `search_query_too_long` — `q`; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_status_filter` — `status` is not active, inactive, left or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `left`; `search_query_too_short`, `search_query_too_long` — `q`; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     post:
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -1164,7 +1351,7 @@ paths:
         before the ruling: the route answers `403 forbidden` (the permission is not in the caller's
         `effective_permissions`), and the command, deciding on the caller's stored roles under the tenant
         lock, answers `403 admin_tier_required` for a stale token. A refused caller learns nothing about the
-        email (no `email_has_active_membership`).
+        email.
 
         The temporary password is checked against the password policy of the TARGET tenant
         (the effective tenant: the caller's own, or the one an operator acts in through
@@ -1181,6 +1368,11 @@ paths:
         set under another company's authority signs in here. Replacing a returning person's
         credential is refused to an impersonation session (`403 impersonation_not_allowed`;
         re-review 2 RR2-M1); adding a brand-new person is not.
+
+        **A person active in another company (ADR 0079)** joins with the login they have: the
+        password in this request is not set, nothing of their credential or sessions changes, and
+        the answer carries `person_existed: true`. They switch between their companies with
+        `POST /api/v1/auth/company-switches`.
 
         Every initial password, a brand-new person's too, must be changed at the first sign-in and
         expires after `identity.temporary_password_ttl` (24 hours by default; then
@@ -1213,17 +1405,17 @@ paths:
           description: "`forbidden` (the caller lacks `identity.users.create`, including every member below the Administrator tier), `admin_tier_required` (the caller's stored rank is below the Administrator tier), `insufficient_rank` (with `manager_id`: the caller may not appoint a manager more senior than themself; nothing is created), `impersonation_not_allowed` (the email is a returning person's, whose credential an impersonation session may not replace; nothing is created), or `tenant_scope_forbidden` (see TenantScopeForbidden)"
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
         '400': { description: "`invalid_body` — the body is not valid JSON; `invalid_email` — the email is not a valid address (with `errors{email: [\"invalid_email\"]}`); `invalid_manager_id` — `manager_id` is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`email_has_active_membership` — the email already has an active membership in another tenant; `user_already_member` — the person is an inactive member of this company: reactivate them; `person_memberships_changing` — the person's memberships changed while being added (retry); nothing was created", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`user_already_member` — the person is an inactive member of this company: reactivate them; `person_memberships_changing` — the person's memberships changed while being added (retry); nothing was created", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`password_policy_violation` — the password fails the target tenant's policy (field `errors.password`, see PasswordPolicyViolation); `password_breached` — the temporary password is a breached or common one (the block list every password set consults, ADR 0068 D13 addendum); `user_invalid` — the new membership violates a domain invariant (see `message`); `manager_not_eligible` — `manager_id` is unknown, inactive, or would make the tree deeper than 64; `manager_reason_too_long` / `manager_reason_invalid_characters`. Nothing is created on any of these.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/users/search:
     get:
       tags: [users]
-      summary: Member picker (search active members by name)
+      summary: Member picker (search current members by name)
       description: |
         The picker behind reassignment, of leads or of tasks (`for`). The route is open to whoever holds `crm.leads.assign` OR `tasks.work_items.reassign` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068); the permission that is then required is the one of the purpose asked for: `for=leads` (the default) needs `crm.leads.assign`, `for=tasks` needs `tasks.work_items.reassign`, otherwise 403 `forbidden` (an Accounts, Purchase, Dispatch or HR manager hands tasks over but never leads). An unknown `for` is 400 `invalid_search_purpose`. It searches the caller's effective tenant only.
 
-        Returns ACTIVE members whose display name (first name, a space, last name) contains `q`, case-insensitively, best first (by name), at most `limit`, among the members the caller may assign THAT KIND of work to (ADR 0076 W5), by the scope of that module: for leads the whole company for a caller who reads all leads (the Owner, the Administrator tier, platform staff in the company, or `crm.leads.read_all`), the caller and everyone under them in the reporting tree for a holder of `crm.leads.read_team` (a Team Lead, a manager), the caller alone otherwise; for tasks the same three tiers through `tasks.work_items.read_all`, `tasks.work_items.read_team` and own. The bound is part of the search itself, so `limit` and "no match" mean what they say. A hit carries `membership_id`, `display_name` and `designation` only: no email, no phone, no person id. A deactivated or globally suspended person is never offered. `q` is trimmed and measured in characters: under 2 is 400 `search_query_too_short`, over 100 is 400 `search_query_too_long`. An empty match is 200 with `members: []`, which a client shows as "no match" and keeps apart from a failed call.
+        Returns current members (active or switched off, never one who has left; ADR 0079) whose display name (first name, a space, last name) contains `q`, case-insensitively, best first (by name), at most `limit`, among the members the caller may assign THAT KIND of work to (ADR 0076 W5), by the scope of that module: for leads the whole company for a caller who reads all leads (the Owner, the Administrator tier, platform staff in the company, or `crm.leads.read_all`), the caller and everyone under them in the reporting tree for a holder of `crm.leads.read_team` (a Team Lead, a manager), the caller alone otherwise; for tasks the same three tiers through `tasks.work_items.read_all`, `tasks.work_items.read_team` and own. The bound is part of the search itself, so `limit` and "no match" mean what they say. A hit carries `membership_id`, `display_name`, `designation` and `status` (`active` or `inactive`, so a picker can mark a switched-off member) only: no email, no phone, no person id. A deactivated or globally suspended person is never offered. `q` is trimmed and measured in characters: under 2 is 400 `search_query_too_short`, over 100 is 400 `search_query_too_long`. An empty match is 200 with `members: []`, which a client shows as "no match" and keeps apart from a failed call.
       x-required-permissions: [crm.leads.assign, tasks.work_items.reassign]
       parameters:
         - name: q
@@ -1257,13 +1449,13 @@ paths:
       description: |
         ADR 0076 V11, L3. Turns membership ids into display names, so a screen can show "reassigned by Priya Sharma"
         for any actor stamp on a lead, quotation, order, task or history row. A name resolves for good: a member who
-        has left still has theirs, with `is_active: false`.
+        has left still has theirs, with `status: left`.
 
         `ids` is a comma-separated list of membership ids (or the parameter repeated), 1 to 100 distinct ids; none is
         400 `ids_required`, more than 100 is 400 `too_many_ids`, an entry that is not a UUID is 400 `invalid_ids`.
         The answer lists the members found in the order asked, each once. An id that is unknown, or belongs to another
         company, is simply absent: the answer never says whether an id exists elsewhere. Nothing but `id`,
-        `display_name` and `is_active` is returned: no email, phone, person id, designation or roles.
+        `display_name` and `status` is returned: no email, phone, person id, designation or roles.
 
         Readable by any member who can read at least one record that carries an actor stamp, which is "whoever can see
         the record": it needs ANY of `identity.users.view`, `identity.tenants.view`, `crm.leads.read`,
@@ -1404,11 +1596,52 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
-  /api/v1/users/{userId}/deactivate:
+  /api/v1/users/{userId}/switch-offs:
     post:
       tags: [users]
-      summary: Deactivate a user (reason required), handing their work on
+      summary: Switch a member off (reason required); nothing is handed over
       description: |
+        ADR 0079. The member stays with the company (manager link, reports, leads, tasks and reminders stay theirs; they may
+        still be named a manager or an assignee) but cannot sign in to it: their refresh sessions in this company end, their
+        sessions in any other company stay. The way back is activation. Decided like a departure: requires
+        `identity.users.deactivate` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents
+        for platform operators; ADR 0068), self-target forbidden (`self_modification_forbidden`), the caller strictly
+        outranks the member (`insufficient_rank`; owners may act on owners), and the company's last ACTIVE owner is 409
+        `last_owner_protected` (a switched-off owner does not count: they cannot sign in). Their pending email-change
+        request in this company is cancelled; the person's still-valid temporary password ends only when they are active
+        in no other company; the security stamp rotates either way. Idempotent: a switched-off member answers 200 as they are. A member
+        who has left is 409 `user_left` (reactivate them instead). `reason` is required and checked like the departure's.
+      x-required-permissions: [identity.users.deactivate]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/UserId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SwitchOffUserRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated user (now `inactive`), as `GET /users/{userId}` returns it to this caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
+        '204': { description: The member was switched off; the caller may not read them }
+        '403': { $ref: '#/components/responses/AuthorityForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`user_left` — this member has left; reactivate them; `last_owner_protected` — the change would leave the tenant without an active owner; `member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles; nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /api/v1/users/{userId}/departures:
+    post:
+      tags: [users]
+      summary: Mark a member as left (reason required), handing their work on
+      description: |
+        ADR 0079: an Active or a switched-off member leaves the company (status `left`); replaces `POST /users/{userId}/deactivate`. Their pending email-change request in this company is cancelled; the person's still-valid temporary password ends only when they are active in no other company.
+
         Requires `identity.users.deactivate` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068). Self-target forbidden (`self_modification_forbidden`). The caller must strictly outrank the target member (`insufficient_rank`; owners may act on owners; super users and exempt platform operators are exempt), decided inside the transaction that holds the tenant's authority lock (ADR 0069).
 
         **Handover (ADR 0077).** The body may carry `handover`: where the leaver's work and reports go. Absent means the team lead. The deactivation policy decides first (rank, then the last owner: the company's only owner is 409 `last_owner_protected`, never a plan error); the deactivation is never blocked by the plan's outcome. In the same transaction the member's Pending permission requests are cancelled (cause `requester_left`), their direct reports move to `reports_to_membership_id` (default the team lead: the nearest active manager above them, else an active Company Owner; a report that cannot move by the rank rules is skipped and stays), and the plan is stored. Their leads and open tasks then move from the outbox within seconds, to `work.to` = `manager`, `member` (`work.membership_id`) or `auto` (the lightest-loaded of the leaver's teammates who may take that kind; none qualifying means the team lead). "The team lead" for the work is the nearest member up the leaver's chain, else a Company Owner, who holds `crm.leads.manage` and `tasks.work_items.manage`; nobody: the work stays where it is (`needs_owner`). Every receiver must be inside the caller's lead and task scope (ADR 0076 W5: own, team or company, read from the caller's `read_team` / `read_all`), and is checked again, with the permission, when the work moves. A pending reminder the leaver holds on a colleague's lead goes to that lead's owner, as does an open task on a lead someone else owns. Every record carries the reason "Left the company: ..." (cut to 500 characters) and the admin as the assigner. If the receiver cannot take the work when the job runs, it falls back to the team lead, then stays in today's queue under the team lead's custody and the handover reads `needs_owner`. Only the plan's own input is refused, before anything is written: 422 `assignee_not_eligible` (the named member is not an active member other than the leaver, or is outside the caller's scope; `errors["handover.work.membership_id"] = ["lacks_permission"]` when they cannot work leads and tasks), 422 `manager_not_eligible` (the reports' new manager, or there are reports and nobody active above the leaver and no active owner). The answer's `handover` shows the progress (`running` until leads and tasks have both reported, `needs_attention` when a kind has not reported within 15 minutes).
@@ -1425,11 +1658,11 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/DeactivateUserRequest' }
+            schema: { $ref: '#/components/schemas/MarkUserLeftRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: The updated user (now inactive), as `GET /users/{userId}` returns it to this caller
+          description: The updated user (now `left`), as `GET /users/{userId}` returns it to this caller
           content:
             application/json:
               schema: { $ref: '#/components/schemas/UserDto' }
@@ -1473,7 +1706,7 @@ paths:
   /api/v1/users/{userId}/reactivate:
     post:
       tags: [users]
-      summary: Reactivate a deactivated user (fresh temporary password, shown once)
+      summary: Reactivate a member who has left (fresh temporary password, shown once)
       description: |
         ADR 0078, re-review 2 RR2-C1. Accounts are admin-managed: a person who regains access to a
         company gets a credential freshly issued by the admin side. Reactivation answers a random
@@ -1485,6 +1718,10 @@ paths:
         before (their own, or one any company issued) signs in again. Audited without the password
         (`identity.person_initial_password_issued.v1`, naming the company, the membership and the
         person who issued it).
+
+        A person active in another company (ADR 0079) keeps their login: the member is active again
+        with `person_existed: true` and no `temporary_password`; nothing of their credential or
+        sessions changes.
 
         Decided like the reset, before the member is read, an attempt spent or a password hashed,
         and again inside the transaction that holds the tenant's authority lock: from inside the
@@ -1506,14 +1743,14 @@ paths:
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '201':
-          description: "The temporary password, shown once (`Cache-Control: no-store`); the member is active again"
+          description: "The member is active again; the temporary password, shown once (`Cache-Control: no-store`), unless `person_existed`"
           headers:
             Cache-Control:
               description: Always `no-store`.
               schema: { type: string }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TemporaryPasswordResponse' }
+              schema: { $ref: '#/components/schemas/ReactivateUserResponse' }
         '403':
           description: |
             `forbidden`, `admin_tier_required`, `insufficient_rank`, `self_modification_forbidden`,
@@ -1523,9 +1760,162 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`user_already_active` — the member is active; nothing was issued; `person_active_elsewhere` — the person already has an active membership in another company (a person is active in at most one); `person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`user_already_active` — the member is active; nothing was issued; `user_not_left` — this member is switched off, not left (activate them); decided before an attempt is spent or a password hashed, nothing was issued; `person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '503': { $ref: '#/components/responses/ServiceBusy' }
+
+  /api/v1/users/activations:
+    post:
+      tags: [users]
+      summary: Activate switched-off members in bulk (each temporary password shown once)
+      description: |
+        ADR 0079. Brings switched-off (`inactive`) members back to `active`. The body names exactly one of
+        `membership_ids` (1 to 50 distinct ids) or `all_inactive: true` (every switched-off member of the company,
+        oldest first, 50 a call); both, neither, more than 50 ids, an id twice or one that is not a UUID is 400
+        `invalid_body`. `reason` is optional (checked like a departure's when given; too long is 422).
+
+        Each member is decided like a reactivation (`POST /users/{userId}/reactivate`), before an attempt is spent or
+        a password hashed, and again inside the one transaction that holds the company's authority lock: from inside
+        the company the caller is of the Administrator tier (`admin_tier_required`) holding `identity.users.update` as
+        well as `identity.users.reactivate`, never in an impersonation session (`impersonation_not_allowed`); LeadKart
+        staff act under `X-Tenant-Id` with `platform.users.manage`. A named member the caller may not activate is
+        not an error: it is listed in `skipped` with its `code`: `not_inactive` (already active), `left` (reactivate
+        them instead), `not_found`, `insufficient_rank` (the caller does not outrank them, or their sign-in is LeadKart
+        staff's: an owner, a super-admin member), `forbidden` (the caller themself, or any other refusal) or `changed`
+        (the member changed between the check and the transaction; nothing was written for them, call again). With
+        `all_inactive` the members the caller may not activate are counted in `not_allowed` instead, never in
+        `remaining`, so a client looping until `remaining` is 0 always ends.
+
+        The credential (ADR 0078, 0079): a person active in no other company gets a fresh random temporary password,
+        whatever they held before (their own password, an expired temporary one, or none): it is answered ONCE in
+        `temporary_password` (`Cache-Control: no-store`, never stored in clear, logged or replayed; `X-Command-Id` is
+        ignored on this route), must be changed at the next sign-in, expires after `identity.temporary_password_ttl`
+        (24 hours by default), and the person's refresh sessions end. A person active in another company keeps their
+        login: `person_existed: true`, no `temporary_password`, nothing of their credential or sessions changes. Each
+        activated member carries `name` and `email`, so the answer alone names everyone it activated.
+
+        All or nothing: any failure other than a skip rolls the whole call back and answers no password. Limited per
+        ACTING person (`rate_limit.user_activation`, one attempt a call however many members it activates; 1 a minute,
+        burst 20, by default): `429` with `Retry-After`. Hashing waits on the Argon2 gate: `503 service_busy`.
+      x-required-permissions: [identity.users.reactivate]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ActivateUsersRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: "What the call did; each temporary password shown once (`Cache-Control: no-store`)"
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivateUsersResponse' }
+        '400': { description: "`invalid_body` — the body names neither or both, more than 50 ids, an id twice, or an id that is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403':
+          description: |
+            `forbidden`, `admin_tier_required` or `impersonation_not_allowed`: the caller may not activate members
+            of this company at all (refusals about one member are `skipped` entries).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409': { description: "`person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+
+  /api/v1/users/bulk:
+    post:
+      tags: [users]
+      summary: Import team members in chunks (dry run, then an all-or-nothing commit)
+      description: |
+        Bulk import plan 2026-12-07. The browser parses the file and sends it in chunks of 1 to 500 rows, each under
+        the 1 MiB body limit, first as a dry run (`dry_run: true`: the verdict of every row, nothing written, always
+        200) and then for real. The body is exactly one JSON chunk: an unknown member anywhere, rows included, is
+        400 `import_request_invalid`, as is a missing `import_id` (a UUID the browser mints once per import and sends on
+        every chunk), a blank or over-255-character `file_name`, or zero or more than 500 `rows` (the failing request
+        fields are named in `errors`). A body over 1 MiB is 413 `import_chunk_too_large`.
+
+        Each row is judged by the rules of one added member (`POST /users`): `first_name` and `last_name` (valid
+        names), `email` (an address, once in the import), `role_ids` (at least one, roles of the company the caller may
+        assign) and an optional manager, `manager_email` (a row of this chunk or a member of the company who is Active or
+        switched off, never one who left; a cycle, the member themself or a tree deeper than 64 levels is refused).
+        `manager_in_import: true` says the manager is a row of the same import in another chunk: a dry run accepts the
+        address on its word, a commit ignores the flag (that chunk committed first, so the manager is a member by
+        then, or the row fails). Managers are created before their reports inside a chunk.
+
+        Imported members are created switched off (`status: inactive`), their person without a credential: activation
+        (`POST /users/activations`) issues the temporary password. An email already a member of THIS company, in any
+        status, is `already_member`; the email of a person in another company is no clash: they join with the login they
+        have there (existing names kept, credential untouched), and a commit answers the warning `person_existed` when
+        that person is Active in another company. A dry run never answers `person_existed` (it would let a file probe
+        which addresses are people), and judges every person the company does not hold as a fresh one.
+
+        A commit is all or nothing: every row passes and the chunk is written (its persons, members, reporting-line
+        history and one `identity.members_imported.v1` event), or nothing is written and the answer is 422
+        `import_chunk_refused` carrying the per-row `results`. A commit the company changed under (the same email added
+        by hand between the dry run and the commit) is 409 `import_conflict`, nothing written; check the file again.
+
+        `X-Command-Id` is required on a commit: without it the answer is 400 `import_command_id_required`
+        (`errors: {"X-Command-Id": ["required"]}`), nothing judged or written; a dry run may omit it. It makes a chunk
+        retried after a lost answer replay the stored 200 (`X-Idempotent-Replay: true`), nothing created twice, and a
+        refused chunk retried under it count once in the import log. A body over 1 MiB is 413 `import_chunk_too_large`
+        with or without the header. Every chunk, dry run or commit, spends one token of the COMPANY's bulk import budget
+        (`rate_limit.bulk_import`, every bulk route together; 30 a minute, burst 60, by default): 429
+        `import_rate_limited` with `Retry-After`.
+
+        Row fields and codes (`results[].errors` maps a row field to its codes): any field `required`, `too_long`,
+        `invalid` (a name or address that is not valid; `manager_email` too); `email`: `duplicate_in_import`,
+        `already_member`; `role_ids`: `required`, `unknown_role`, `role_not_assignable`; `manager_email`:
+        `manager_not_found`, `manager_left`, `manager_is_self`, `manager_cycle`, `manager_not_eligible`,
+        `manager_row_invalid` (the manager's own row fails). `warnings`: `person_existed`.
+
+        Admin tier only (Company Owner, Administrator, Office Administrator, through `tenant.admin`):
+        `identity.users.import` cannot be held, requested or conferred below it (`admin_tier_required`, 403). LeadKart
+        staff import into a company from inside its operator scope with `platform.users.create` or
+        `platform.users.manage` (`X-Tenant-Id` and `X-Tenant-Scope-Reason`; `400 tenant_scope_reason_required` without
+        the reason); the new members then record no creator, and the operator is named in the history.
+      x-required-permissions: [identity.users.import, platform.users.create, platform.users.manage]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: |
+            The chunk's idempotency key (UUID; see the XCommandId component). Required on a commit (`dry_run: false`):
+            without it, 400 `import_command_id_required`. A dry run may omit it. Reuse the id only to retry the same
+            attempt; mint a new one for the next chunk.
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportUsersRequest' }
+      responses:
+        '200':
+          description: The verdict of every row, in row order; on a commit each created row carries its membership `id`
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkImportAnswer' }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name` or `rows`), `import_command_id_required` (a commit without `X-Command-Id`; `errors` names the header) or `tenant_scope_reason_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "`forbidden` (no `identity.users.import`) or `admin_tier_required` (below the Administrator tier), `impersonation_not_allowed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB (with or without `X-Command-Id`); send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422':
+          description: "`import_chunk_refused`: a commit with at least one failing row; nothing was written. The body is an ErrorResponse that also carries the verdict of every row (`results`, see `ImportChunkRefusedProblem`; every 4xx names ErrorResponse by `$ref`, so the extra member is documented there)."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /api/v1/users/{userId}/roles:
     post:
@@ -1644,7 +2034,7 @@ paths:
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles, so its rank cannot be decided; nothing was changed (an assignment row written outside the commands, e.g. an operator repair or a restored backup, pointing at a role of another tenant)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`manager_not_eligible` — the manager is not an active member of this tenant more senior than the member, or the link would close a reporting cycle; `reason_too_long` / `reason_invalid_characters`; otherwise validation (`user_invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`manager_not_eligible` — the manager is not a member of this tenant still with the company (active or switched off) more senior than the member, or the link would close a reporting cycle; `reason_too_long` / `reason_invalid_characters`; otherwise validation (`user_invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
     delete:
       tags: [users]
@@ -1806,7 +2196,7 @@ paths:
         lock. `{userId}` may be active or inactive.
 
         `manager_id` is the member the reports move under; omitted, it is the leaver's effective manager (the nearest
-        ACTIVE member above them, else the company's Company Owner). The new manager must be an active member other than
+        ACTIVE member above them, else the company's Company Owner). The new manager must be a member still with the company (active or switched off, never one who has left) other than
         `{userId}` (else the whole call is `422 manager_not_eligible` and nothing moves). Each direct report is then decided
         exactly as a single `PUT /users/{userId}/manager` would be: the caller must outrank the report, the new manager must be
         strictly more senior than the report, no cycle, no tree deeper than 64 levels, and no authority over the departed
@@ -1836,7 +2226,7 @@ paths:
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`member_roles_inconsistent` — the new manager's or the leaver's assigned roles cannot be loaded as this tenant's roles; nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`reason_required` (422 like every bulk transfer, ADR 0076 W2); `manager_not_eligible` — the new manager is unknown, inactive, or the leaver; or nobody active is above the leaver and the company has no active Company Owner; `reason_too_long` (over 500 characters) / `reason_invalid_characters`. Each moved report appends a reporting-line history row with the `reason` and one shared `batch_id`.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`reason_required` (422 like every bulk transfer, ADR 0076 W2); `manager_not_eligible` — the new manager is unknown, has left, or is the leaver; or nobody active is above the leaver and the company has no active Company Owner; `reason_too_long` (over 500 characters) / `reason_invalid_characters`. Each moved report appends a reporting-line history row with the `reason` and one shared `batch_id`.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   # ===== ROLES ==========================================================
   /api/v1/roles:
@@ -1982,7 +2372,7 @@ paths:
       summary: Make a role inactive
       description: |
         Requires `identity.roles.manage` (LeadKart PLATFORM authority only: NO company member satisfies it, not `tenant.admin`, not the Company Owner, not any explicit grant; it is satisfied by `platform.roles.manage` for a platform operator acting on the company, by an impersonation session, and by a LeadKart platform-tenant member who holds it (own tenant); owner ruling 2026-11-25, ADR 0073 addendum). A role is never deleted (ADR 0073): it goes inactive.
-        The decision is exactly what deleting a role used to ask. The caller must hold every permission the role carries (deactivating removes them from every holder) and must be allowed to act on every holder, active or not (answered before `role_in_use`). A role still held by ANY member, active or inactive, is refused with 409 `role_in_use` (a role is deleted only once nobody holds it, owner ruling 2026-11-25): the body carries `holders` (every holder), `holder_names` (display names of up to 5 of them) and `errors.active_holders` (how many are active). A system-default role is 409 `role_system_default`.
+        The decision is exactly what deleting a role used to ask. The caller must hold every permission the role carries (deactivating removes them from every holder) and must be allowed to act on every holder, active or not (answered before `role_in_use`). A role still held by ANY member, active or inactive, is refused with 409 `role_in_use` (a role is deleted only once nobody holds it, owner ruling 2026-11-25): the body carries `holders` (every holder), `holder_names` (display names of up to 5 of them) and `errors.active_holders` (how many are current: active or switched off, a member who left holds nothing). A system-default role is 409 `role_system_default`.
         An inactive role confers nothing (no permission, no rank), takes no new holder (`role_inactive` on assign), cannot be edited or be a parent, and is hidden from the default list. The assignments of its INACTIVE holders are kept (nothing is deleted); a holder reactivated while the role is inactive receives nothing from it. Idempotent: an inactive role answers 200. Answers the updated role.
       x-required-permissions: [identity.roles.manage]
       parameters:
@@ -4067,9 +4457,9 @@ paths:
         - name: assignee_status
           in: query
           required: false
-          schema: { type: string, enum: [inactive] }
+          schema: { type: string, enum: [left] }
           description: |
-            `inactive` is the handover queue (ADR 0076): the leads held by members who have
+            `left` is the handover queue (ADR 0076): the leads held by members who have
             left, within the caller's scope (every leaver of the company for an all-scope
             caller, the leavers of the team for a team lead, none otherwise). Any other value is 400.
         - name: unassigned
@@ -4240,7 +4630,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { description: "`assignee_not_eligible` — the new assignee is unknown, inactive or outside the caller's scope (ADR 0076 W5; a lead the caller cannot see is 404 first); `reason_too_long` — over 1000 bytes; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`assignee_not_eligible` — the new assignee is unknown, has left or is outside the caller's scope (ADR 0076 W5, ADR 0079: a switched-off member is still a valid assignee; a lead the caller cannot see is 404 first); `reason_too_long` — over 1000 bytes; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/crm/leads/handover-summary:
     get:
@@ -4620,8 +5010,8 @@ paths:
       description: |
         Creates a new manual task in the caller's tenant. The caller's
         membership becomes the AssignedByMembershipID; the request body's
-        `assigned_to_membership_id` must reference an active membership in
-        the same tenant (otherwise 422 `assignee_inactive`). Emits
+        `assigned_to_membership_id` must reference a membership still with the company in
+        the same tenant, active or switched off (otherwise, for a member who has left, 422 `assignee_inactive`). Emits
         `tasks.work_item_created.v1`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
@@ -4977,10 +5367,10 @@ paths:
       description: |
         Moves the task to a new membership. The caller must hold
         `tasks.work_items.reassign`, the task must be inside the caller's scope (else 404
-        `work_item_not_found`, nothing runs), and the new assignee must be an ACTIVE member
-        inside the caller's scope: the caller or their reporting subtree, or any active member
-        for a caller who sees the whole company. Anything else (unknown, inactive, outside the
-        team) is one answer, 422 `assignee_not_eligible` (ADR 0076 W5; it replaces 403
+        `work_item_not_found`, nothing runs), and the new assignee must be a CURRENT member (active or
+        switched off, not one who has left) inside the caller's scope: the caller or their reporting
+        subtree, or any current member for a caller who sees the whole company. Anything else
+        (unknown, has left, outside the team) is one answer, 422 `assignee_not_eligible` (ADR 0076 W5; it replaces 403
         `reassign_forbidden` and 422 `assignee_inactive`).
       parameters:
         - { $ref: '#/components/parameters/WorkItemId' }
@@ -5009,7 +5399,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422':
-          description: "`assignee_not_eligible` — the new assignee is unknown, inactive or outside the caller's scope (ADR 0076 W5)"
+          description: "`assignee_not_eligible` — the new assignee is unknown, has left or is outside the caller's scope (ADR 0076 W5, ADR 0079)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -7450,7 +7840,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_imported]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -9112,6 +9502,76 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  # ===== IMPORTS (ADR 0080) ==============================================
+  /api/v1/imports:
+    get:
+      tags: [imports]
+      summary: List the company's past imports of one kind
+      description: |
+        The import log (bulk import plan 2026-12-07, ADR 0080): one line per import of the company, newest first,
+        keyset-paginated (`cursor`, `page_size`) on the start time. A line is written only by the chunk events of the
+        module that owns the kind: a committed chunk adds the records it created (`created_count`), a refused chunk adds
+        the rows that failed (`failed_count`) and stops the import, the last committed chunk finishes it; a commit after
+        a refusal ("Re-check and continue") runs it again. Each chunk counts once, a refused chunk retried under the
+        same `X-Command-Id` included. A `running` import no chunk has reached for 30 minutes reads `stopped` (the tab
+        that drove it is gone). Lines are never deleted.
+
+        `kind` is required (400 `invalid_filter` without it or for a value outside `ImportKind`); a kind whose import is
+        not built yet is 400 `import_kind_unavailable`; reading a kind needs that kind's import permission (today
+        `users`: `identity.users.import`), else 403 `forbidden`. The route admits a caller holding the import permission
+        of any kind. LeadKart staff read a company's log inside its operator scope (`X-Tenant-Id`) through the platform
+        equivalents (`platform.users.create`, `platform.users.manage`).
+
+        An import LeadKart staff ran reads `by_support: true` with no `actor_membership_id`; `operator_person_id` (the
+        staff person) is answered to a platform operator only, never to the company (ADR 0076).
+      x-required-permissions: [identity.users.import, platform.users.create, platform.users.manage]
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/ImportKind' }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: One page of the company's imports of the kind, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListImportsResponse' }
+        '400': { description: "`invalid_filter` (`kind` missing or not an import kind), `import_kind_unavailable` (that kind's import is not built yet), `invalid_cursor`, `invalid_page_size` (not a positive integer)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden`: the caller may not read imports of that kind", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/imports/{importId}:
+    get:
+      tags: [imports]
+      summary: Read one import of the company
+      description: |
+        One line of the import log (see `GET /imports`). Another company's import, and an import of a kind the caller
+        may not read, are both 404 `import_not_found`: neither is the caller's to see.
+      x-required-permissions: [identity.users.import, platform.users.create, platform.users.manage]
+      parameters:
+        - name: importId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The import
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportLogEntry' }
+        '400': { description: "`invalid_import_id`: `importId` is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
 components:
   securitySchemes:
     BearerAuth:
@@ -9496,9 +9956,10 @@ components:
         runs in front of the whole API, and its key map is capped (a new client is refused while
         the cap is full). The bucket is the client address (the end client the BFF forwards in
         `X-Forwarded-For`, never the BFF; IPv6 clients share a bucket per /64). Tenant
-        registration also carries its own tighter per-client limit. The two anonymous credential
-        operations are the exception (owner decision 2026-11-29): login is limited per PERSON and
-        refresh per SESSION, from every address together, and the global per-client limiter skips
+        registration also carries its own tighter per-client limit. The anonymous credential
+        operations are the exception (owner decision 2026-11-29): login is limited per PERSON,
+        refresh per SESSION, and the company choice (`/auth/login/companies`, `/auth/login/company`,
+        ADR 0079) per PERSON, from every address together, and the global per-client limiter skips
         them (see those operations). change-password is limited per PERSON too (5 per minute,
         burst 5, whichever address the requests come from), and an admin's password reset per
         ACTING person (ADR 0078; 1 every 5 minutes, burst 5, by default).
@@ -9599,8 +10060,8 @@ components:
             Refines `error` where a client must react differently to one failure of a code
             (RFC 9457 extension). Present only on `401 refresh_rejected`: `session_expired`
             (the session reached its absolute lifetime or sat idle past `Refresh.SlidingTTL`) or
-            `session_replaced` (the person signed in on another device, which ended this
-            session; one device at a time) or
+            `session_replaced` (the person signed in on another device or switched company,
+            which ended this session; one device at a time) or
             `tenant_suspended` (the person's company is suspended) or `tenant_not_active` (it is
             pending) or `temporary_password_expired` (a must-change session whose temporary
             password outlived its lifetime). Absent everywhere else.
@@ -9611,6 +10072,12 @@ components:
         membership_id: { type: string, format: uuid, description: 'Only on `409 target_version_conflict`, `404 member_not_found` and `422 member_not_eligible` of the two `PUT /sales-targets` saves: the member whose plan is at fault.' }
         period: { type: string, example: '2026-12', description: 'Only on `409 target_version_conflict` of the two `PUT /sales-targets` saves: the month of the stale plan.' }
         product_id: { type: string, format: uuid, description: 'Only on `422 product_inactive` of the two `PUT /sales-targets` saves: the product line to remove.' }
+        company_choice_token: { type: string, description: 'Only on `403 company_choice_required` of the login (ADR 0079): opaque, valid 5 minutes, for this person only; never an access token.' }
+        expires_at: { type: string, format: date-time, description: 'Only on `403 company_choice_required` of the login: UTC expiry of `company_choice_token`.' }
+        companies:
+          type: array
+          description: 'Only on `403 company_choice_required` of the login: the companies the person may sign in to now (at least two), by name (case-insensitive).'
+          items: { $ref: '#/components/schemas/CompanyOptionDto' }
         errors:
           type: object
           description: 'Field-level errors (RFC 9457 §3.1 extension). Key = JSON field name; value = list of error strings.'
@@ -9799,6 +10266,40 @@ components:
         changed_by_support: { type: boolean, description: 'True when LeadKart support made the change in an impersonation session. The operator person id is not shown to tenant readers.' }
         changed_at: { type: string, format: date-time }
 
+    ImportKind:
+      type: string
+      enum: [suppliers, products, users, leads, customer_accounts]
+      description: What an import creates (the closed list of bulk import kinds).
+
+    ImportStatus:
+      type: string
+      enum: [running, done, stopped]
+      description: "`running` until the last chunk commits (`done`); `stopped` after a refused chunk, or when no chunk reached a running import for 30 minutes."
+
+    ImportLogEntry:
+      type: object
+      required: [id, kind, file_name, by_support, started_at, updated_at, created_count, failed_count, status]
+      properties:
+        id: { type: string, format: uuid, description: "The import id the browser minted (the `import_id` of every chunk; `GET /users?import_id=` lists what it created)." }
+        kind: { $ref: '#/components/schemas/ImportKind' }
+        file_name: { type: string, minLength: 1, maxLength: 255 }
+        actor_membership_id: { type: string, format: uuid, description: "The member of the company who ran it; absent when LeadKart staff did." }
+        by_support: { type: boolean, description: "True when LeadKart staff ran it inside the operator scope." }
+        operator_person_id: { type: string, format: uuid, description: "The LeadKart staff person who ran it; answered to a platform operator only, never to the company (ADR 0076)." }
+        started_at: { type: string, format: date-time, description: "The earliest chunk recorded." }
+        updated_at: { type: string, format: date-time, description: "The newest chunk recorded." }
+        created_count: { type: integer, minimum: 0, description: "Records the committed chunks created." }
+        failed_count: { type: integer, minimum: 0, description: "Rows the refused chunks failed (each refused chunk once)." }
+        status: { $ref: '#/components/schemas/ImportStatus' }
+
+    ListImportsResponse:
+      type: object
+      required: [imports, has_more]
+      properties:
+        imports: { type: array, items: { $ref: '#/components/schemas/ImportLogEntry' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+
     ListCompanySettingsHistoryResponse:
       type: object
       required: [items, has_more]
@@ -9934,6 +10435,54 @@ components:
             on login AND refresh (refresh mints it from the stored person, so a
             front-end that lost its own gate restores it from here).
 
+    CompanyOptionDto:
+      type: object
+      description: One company a person may sign in to (ADR 0079).
+      required: [membership_id, tenant_id, company_name]
+      properties:
+        membership_id: { type: string, format: uuid, description: 'Send it as `membership_id` to `POST /api/v1/auth/login/company` or `POST /api/v1/auth/company-switches`.' }
+        tenant_id:     { type: string, format: uuid }
+        company_name:  { type: string, description: 'The company''s display name.' }
+
+    CompanyChoiceRequiredProblem:
+      description: The `403 company_choice_required` body of the login (ADR 0079) — `ErrorResponse` with its three company-choice extensions present.
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          required: [company_choice_token, expires_at, companies]
+
+    CompanyChoiceListRequest:
+      type: object
+      required: [company_choice_token]
+      properties:
+        company_choice_token: { type: string }
+
+    CompanyChoiceListResponse:
+      type: object
+      required: [companies, expires_at]
+      properties:
+        companies:
+          type: array
+          description: The offered companies still open, by name (case-insensitive); may be empty.
+          items: { $ref: '#/components/schemas/CompanyOptionDto' }
+        expires_at: { type: string, format: date-time, description: 'UTC expiry of the token.' }
+
+    CompanyChoiceRequest:
+      type: object
+      required: [company_choice_token, membership_id]
+      properties:
+        company_choice_token: { type: string }
+        membership_id: { type: string, format: uuid }
+        device_label:
+          type: string
+          description: 'Optional. When empty, derived from User-Agent → RemoteAddr → "Unknown device".'
+
+    SwitchCompanyRequest:
+      type: object
+      required: [membership_id]
+      properties:
+        membership_id: { type: string, format: uuid, description: 'An Active membership of the caller in another company: `membership_id` of an entry of `companies` in the capabilities.' }
+
     RefreshRequest:
       type: object
       required: [refresh_token]
@@ -9964,6 +10513,17 @@ components:
       properties:
         temporary_password:   { type: string, format: password, minLength: 16 }
         must_change_password: { type: boolean, description: Always true. }
+
+    ReactivateUserResponse:
+      type: object
+      description: |
+        A reactivation (ADR 0078, 0079). `temporary_password` is shown ONCE (never stored in clear,
+        logged or replayed) and must be changed at the next sign-in; it is absent when
+        `person_existed`: the person is active in another company and keeps their login.
+      required: [person_existed]
+      properties:
+        temporary_password: { type: string, format: password, minLength: 16 }
+        person_existed:     { type: boolean }
 
     ChangeUserEmailRequest:
       type: object
@@ -10056,7 +10616,7 @@ components:
 
     CapabilitiesDto:
       type: object
-      required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy]
+      required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy, companies]
       properties:
         person_id:     { type: string, format: uuid }
         membership_id: { type: string, format: uuid }
@@ -10094,6 +10654,16 @@ components:
           description: 'Band of `rank`: owner 0; admin 1-10; manager 11-20; team_lead 21-30; user 31-99.'
         password_policy:
           $ref: '#/components/schemas/PasswordRulesDto'
+        companies:
+          type: array
+          items: { $ref: '#/components/schemas/CompanyOptionDto' }
+          description: |
+            ADR 0079. Every company the person may sign in to now (an Active membership in a company whose
+            members may sign in), the current one included, in name order (case-insensitive): the choices
+            of `POST /api/v1/auth/company-switches` (the current one, whose `membership_id` is the
+            capabilities' own, is refused there as `already_current`). Read fresh, never cached.
+            Always `[]` for an impersonation session, and `[]` when the list cannot be read (the
+            failure is logged).
         impersonation:
           $ref: '#/components/schemas/ImpersonationContextDto'
 
@@ -10187,11 +10757,14 @@ components:
 
     RegisterTenantResponse:
       type: object
-      required: [tenant_id, person_id, membership_id]
+      required: [tenant_id, person_id, membership_id, person_existed]
       properties:
         tenant_id:     { type: string, format: uuid }
         person_id:     { type: string, format: uuid }
         membership_id: { type: string, format: uuid }
+        person_existed:
+          type: boolean
+          description: The owner is a person active in another company, who owns the new company with the login they have; `admin_password` was not set (ADR 0079).
 
     TenantDto:
       type: object
@@ -10341,7 +10914,7 @@ components:
         email:           { type: string }
         first_name:      { type: string }
         last_name:       { type: string }
-        status:          { type: string, enum: [active, inactive] }
+        status:          { type: string, enum: [active, inactive, left], description: "ADR 0079: active; inactive = switched off, still with the company; left = an ex-employee, their work handed over." }
         designation:     { type: string }
         department:      { type: string }
         status_message:  { type: string }
@@ -10390,11 +10963,12 @@ components:
     MemberHitDto:
       type: object
       description: One picker row. No email, no phone, no person id.
-      required: [membership_id, display_name]
+      required: [membership_id, display_name, status]
       properties:
         membership_id: { type: string, format: uuid }
         display_name:  { type: string }
         designation:   { type: string }
+        status:        { type: string, enum: [active, inactive], description: "Inactive = switched off, still with the company. A member who left is never offered." }
 
     ListUsersResponse:
       type: object
@@ -10408,10 +10982,11 @@ components:
         status_counts:
           type: object
           description: First page only (no cursor). The whole tenant's members per status, whatever `status` filter is in use.
-          required: [active, inactive]
+          required: [active, inactive, left]
           properties:
             active:   { type: integer }
-            inactive: { type: integer }
+            inactive: { type: integer, description: "Switched off, still with the company" }
+            left:     { type: integer, description: Members who left the company }
 
     CreateUserRequest:
       type: object
@@ -10444,7 +11019,7 @@ components:
         - type: object
           required: [person_existed]
           properties:
-            person_existed:  { type: boolean }
+            person_existed:  { type: boolean, description: "The person is active in another company and keeps their login; the request's password was not set (ADR 0079)" }
 
     UpdateUserProfileRequest:
       type: object
@@ -10455,7 +11030,101 @@ components:
         department:     { type: string, maxLength: 120, description: "Same rule as `designation`: 120 bytes after trimming." }
         status_message: { type: string, maxLength: 280, description: "Trimmed, then at most 280 bytes of UTF-8; longer is 422 `user_invalid` with `errors{status_message: [\"too_long\"]}`." }
 
-    DeactivateUserRequest:
+    SwitchOffUserRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500, description: "Trimmed, then at most 500 characters (not bytes); longer is 422 `reason_too_long`" }
+
+    BulkImportUsersRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, import_id, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean, description: "Verdicts only: nothing is written and the answer is always 200." }
+        import_id: { type: string, format: uuid, description: "Minted by the browser once per import, the same on every chunk." }
+        file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed; no control or invisible characters)." }
+        last_chunk: { type: boolean, description: "This is the import's final chunk." }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportUserRow' } }
+
+    BulkImportUserRow:
+      type: object
+      additionalProperties: false
+      required: [first_name, last_name, email, role_ids]
+      properties:
+        first_name: { type: string }
+        last_name: { type: string }
+        email: { type: string, description: "A sign-in address; once in the import, not already a member of the company." }
+        role_ids: { type: array, items: { type: string, format: uuid }, description: "At least one role of the company the caller may assign." }
+        manager_email: { type: string, description: "The manager's address: a row of this chunk, or a member of the company; empty for none." }
+        manager_in_import: { type: boolean, description: "The manager is a row of the same import in another chunk." }
+
+    BulkImportAnswer:
+      type: object
+      required: [results]
+      properties:
+        results: { type: array, items: { $ref: '#/components/schemas/BulkImportRowResult' } }
+
+    BulkImportRowResult:
+      type: object
+      required: [index, ok]
+      properties:
+        index: { type: integer, minimum: 0, description: "The row's place in the chunk's `rows`, from 0." }
+        ok: { type: boolean }
+        id: { type: string, format: uuid, description: "The created record's id (a committed chunk only)." }
+        errors: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Row field to its codes, in the order they were found." }
+        warnings: { type: array, items: { type: string }, description: "`person_existed` (a commit only)." }
+
+    ImportChunkRefusedProblem:
+      description: The 422 of a refused commit; an ErrorResponse that also carries the verdict of every row.
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          required: [results]
+          properties:
+            results: { type: array, items: { $ref: '#/components/schemas/BulkImportRowResult' } }
+
+    ActivateUsersRequest:
+      type: object
+      description: Exactly one of `membership_ids` or `all_inactive`.
+      properties:
+        membership_ids:
+          type: array
+          nullable: true
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: { type: string, format: uuid }
+        all_inactive: { type: boolean, default: false }
+        reason: { type: string, maxLength: 500, description: "Optional. Trimmed, then at most 500 characters (not bytes); longer is 422 `reason_too_long`" }
+
+    ActivateUsersResponse:
+      type: object
+      required: [activated, skipped, remaining, not_allowed]
+      properties:
+        activated: { type: array, items: { $ref: '#/components/schemas/ActivatedUserDto' } }
+        skipped: { type: array, items: { $ref: '#/components/schemas/SkippedUserDto' }, description: Named members not activated (never filled by `all_inactive`) }
+        remaining: { type: integer, minimum: 0, description: "Switched-off members the caller may activate that this call did not take (`all_inactive`; 0 for named ids)" }
+        not_allowed: { type: integer, minimum: 0, description: "Switched-off members the caller may not activate (`all_inactive`; 0 for named ids); never in `remaining`" }
+
+    ActivatedUserDto:
+      type: object
+      required: [membership_id, name, email, person_existed]
+      properties:
+        membership_id: { type: string, format: uuid }
+        name: { type: string, description: The person's first and last name }
+        email: { type: string, format: email }
+        temporary_password: { type: string, description: "Shown once; absent when `person_existed`. Must be changed at the next sign-in" }
+        person_existed: { type: boolean, description: The person is active in another company and keeps their login }
+
+    SkippedUserDto:
+      type: object
+      required: [membership_id, code]
+      properties:
+        membership_id: { type: string, format: uuid }
+        code: { type: string, enum: [not_inactive, left, not_found, insufficient_rank, forbidden, changed] }
+
+    MarkUserLeftRequest:
       type: object
       required: [reason]
       properties:
@@ -10561,11 +11230,11 @@ components:
           type: array
           items:
             type: object
-            required: [id, display_name, is_active]
+            required: [id, display_name, status]
             properties:
               id:           { type: string, format: uuid, description: The membership id }
               display_name: { type: string, description: "First name, a space, last name" }
-              is_active:    { type: boolean, description: "False for a member who has left; their name still resolves" }
+              status:       { type: string, enum: [active, inactive, left], description: "Whatever the status, the name still resolves" }
 
     ListReportingHistoryResponse:
       type: object
@@ -13314,7 +13983,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_imported] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }

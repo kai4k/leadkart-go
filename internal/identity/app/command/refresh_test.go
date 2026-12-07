@@ -56,7 +56,7 @@ var refreshTestSigningKey = jwt.SigningKey{
 // The per-aggregate fakes don't expose error-injection seams — they're
 // faithful happy-path mirrors of the SQL adapter. For the wrapping +
 // best-effort-revoke branches in refresh.go we need targeted error
-// injection at GetByTokenHash / GetByID / UpdateByID / GetActiveForPerson.
+// injection at GetByTokenHash / GetByID / UpdateByID / GetActiveForPersonInTenant.
 // Defined inline (per coordination warning) so this file owns the
 // injection surface without touching the shared fakes.
 
@@ -114,17 +114,13 @@ func (r *tenantErrRepo) GetByID(ctx context.Context, id tenant.ID) (*tenant.Tena
 type membershipErrRepo struct {
 	*membershiptest.FakeRepository
 	getActiveForPersonErr error
-	overrideActive        *membership.Membership // if set, returned by GetActiveForPerson
 }
 
-func (r *membershipErrRepo) GetActiveForPerson(ctx context.Context, pid person.ID) (*membership.Membership, error) {
+func (r *membershipErrRepo) GetActiveForPersonInTenant(ctx context.Context, tid tenant.ID, pid person.ID) (*membership.Membership, error) {
 	if r.getActiveForPersonErr != nil {
 		return nil, r.getActiveForPersonErr
 	}
-	if r.overrideActive != nil {
-		return r.overrideActive, nil
-	}
-	return r.FakeRepository.GetActiveForPerson(ctx, pid)
+	return r.FakeRepository.GetActiveForPersonInTenant(ctx, tid, pid)
 }
 
 // ----- rig builder ---------------------------------------------------------
@@ -697,9 +693,8 @@ func TestRefresh_TenantLookupError_Wrapped(t *testing.T) {
 }
 
 // TestRefresh_NoActiveMembership_RevokesFamilyAndRejects covers the
-// memberships.GetActiveForPerson error branch — Person changed jobs
-// and the new tenant's onboarding hasn't completed; family killed
-// with reason "no-active-membership".
+// memberships.GetActiveForPersonInTenant not-found branch — the person holds no
+// Active membership in the family's company any more; family killed.
 func TestRefresh_NoActiveMembership_RevokesFamilyAndRejects(t *testing.T) {
 	t.Parallel()
 	rig := newRefreshRig(t)
@@ -721,45 +716,6 @@ func TestRefresh_NoActiveMembership_RevokesFamilyAndRejects(t *testing.T) {
 	}
 	if len(fams) != 0 {
 		t.Fatalf("ListActiveForPerson: got %d, want 0", len(fams))
-	}
-}
-
-// TestRefresh_MembershipChangedTenant_RevokesFamilyAndRejects covers
-// the post-rotate active-membership-vs-family-tenant mismatch branch
-// — operator's job change moved the active membership to a different
-// tenant; old family must die.
-func TestRefresh_MembershipChangedTenant_RevokesFamilyAndRejects(t *testing.T) {
-	t.Parallel()
-	rig := newRefreshRig(t)
-	fx := seedFullRefreshFixture(t, rig)
-
-	// Build a Membership in a DIFFERENT tenant + force it as the active
-	// one via the override seam.
-	otherTenant := newTenantWithSlug(t, "other-tenant")
-	otherMem, err := membership.New(
-		membership.ID(ids.NewV7().String()),
-		fx.person.ID(), otherTenant.ID(),
-		membership.ID(""), testNow,
-	)
-	if err != nil {
-		t.Fatalf("membership.New: %v", err)
-	}
-	rig.memberships.overrideActive = otherMem
-
-	_, err = rig.handler.Handle(t.Context(), command.RefreshCommand{
-		RefreshTokenPlain: fx.plaintext,
-	})
-	if !errors.Is(err, command.ErrRefreshRejected) {
-		t.Fatalf("got %v, want ErrRefreshRejected", err)
-	}
-	// Toggle off so we can inspect.
-	rig.memberships.overrideActive = nil
-	fams, err := rig.families.ListActiveForPerson(t.Context(), fx.person.ID())
-	if err != nil {
-		t.Fatalf("ListActiveForPerson: %v", err)
-	}
-	if len(fams) != 0 {
-		t.Fatalf("ListActiveForPerson: got %d, want 0 (changed-tenant revoke must persist)", len(fams))
 	}
 }
 

@@ -24,9 +24,9 @@ import (
 type teamOf struct{ reports []string }
 
 func (t teamOf) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {
-	out := []hierarchy.Node{{ID: id, Active: true}}
+	out := []hierarchy.Node{{ID: id}}
 	for _, r := range t.reports {
-		out = append(out, hierarchy.Node{ID: r, Active: true, Depth: 1})
+		out = append(out, hierarchy.Node{ID: r, Depth: 1})
 	}
 	return out, nil
 }

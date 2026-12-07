@@ -39,6 +39,8 @@ var tenantOwningSchemas = map[string]bool{
 	"notifications": true,
 	// companysettings (ADR 0070): every table is tenant-scoped, RLS + FORCE.
 	"companysettings": true,
+	// imports (ADR 0080): the import log and its chunk ledger, both tenant-scoped, RLS + FORCE.
+	"imports": true,
 }
 
 // rlsOptOutTables: tables that may omit RLS via the explicit marker

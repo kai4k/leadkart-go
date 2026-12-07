@@ -16,36 +16,50 @@ const insertReportingLineHistory = `-- name: InsertReportingLineHistory :exec
 INSERT INTO identity.reporting_line_history (
     id, tenant_id, membership_id, previous_manager_id, manager_id,
     changed_by_membership_id, act_operator_id, reason, batch_id, changed_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+)
+SELECT u.id, $1::uuid, u.membership_id, u.previous_manager_id, u.manager_id,
+       u.changed_by, u.act_operator_id, u.reason, u.batch_id, u.changed_at
+FROM   (SELECT unnest($2::uuid[]) AS id,
+               unnest($3::uuid[]) AS membership_id,
+               unnest($4::uuid[]) AS previous_manager_id,
+               unnest($5::uuid[]) AS manager_id,
+               unnest($6::uuid[]) AS changed_by,
+               unnest($7::uuid[]) AS act_operator_id,
+               unnest($8::text[]) AS reason,
+               unnest($9::uuid[]) AS batch_id,
+               unnest($10::timestamptz[]) AS changed_at) AS u
 `
 
 type InsertReportingLineHistoryParams struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	MembershipID          pgtype.UUID
-	PreviousManagerID     pgtype.UUID
-	ManagerID             pgtype.UUID
-	ChangedByMembershipID pgtype.UUID
-	ActOperatorID         pgtype.UUID
-	Reason                string
-	BatchID               pgtype.UUID
-	ChangedAt             pgtype.Timestamptz
+	TenantID           pgtype.UUID
+	Ids                []pgtype.UUID
+	MembershipIds      []pgtype.UUID
+	PreviousManagerIds []pgtype.UUID
+	ManagerIds         []pgtype.UUID
+	ChangedBys         []pgtype.UUID
+	ActOperatorIds     []pgtype.UUID
+	Reasons            []string
+	BatchIds           []pgtype.UUID
+	ChangedAts         []pgtype.Timestamptz
 }
 
 // Reporting-line history — identity.reporting_line_history is RLS+FORCE and append-only (ADR 0076 L12).
-// One row per manager change, written in the transaction of the change itself.
+// One row per manager change, written in the transaction of the change itself; every row of
+// one call in ONE multi-row statement (a bulk transfer, a bulk import's chunk). INSERT ...
+// SELECT FROM unnest, never COPY (COPY FROM is refused on a row-level-security table). NULL
+// elements of the id arrays are NULL columns. One tenant per call.
 func (q *Queries) InsertReportingLineHistory(ctx context.Context, arg InsertReportingLineHistoryParams) error {
 	_, err := q.db.Exec(ctx, insertReportingLineHistory,
-		arg.ID,
 		arg.TenantID,
-		arg.MembershipID,
-		arg.PreviousManagerID,
-		arg.ManagerID,
-		arg.ChangedByMembershipID,
-		arg.ActOperatorID,
-		arg.Reason,
-		arg.BatchID,
-		arg.ChangedAt,
+		arg.Ids,
+		arg.MembershipIds,
+		arg.PreviousManagerIds,
+		arg.ManagerIds,
+		arg.ChangedBys,
+		arg.ActOperatorIds,
+		arg.Reasons,
+		arg.BatchIds,
+		arg.ChangedAts,
 	)
 	return err
 }

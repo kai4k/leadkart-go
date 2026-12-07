@@ -119,7 +119,7 @@ func TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 	t.Run("deactivate", func(t *testing.T) {
 		race(t, "deactivate",
 			func(tok, targetID string) httpResp {
-				return f.authedJSON(t, http.MethodPost, "/api/v1/users/"+targetID+"/deactivate", tok, ports.DeactivateUserRequest{Reason: "owner race"})
+				return f.authedJSON(t, http.MethodPost, "/api/v1/users/"+targetID+"/departures", tok, ports.MarkUserLeftRequest{Reason: "owner race"})
 			},
 			func(_, loser int, loserID string) {
 				// An owner's reactivation is LeadKart staff's (RR2-C1).

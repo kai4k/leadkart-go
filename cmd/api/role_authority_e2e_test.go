@@ -164,7 +164,7 @@ func TestE2E_RoleCommands_PolicyDecides(t *testing.T) {
 		if got := f.roleDto(t, owner.AccessToken, id); !got.IsActive {
 			t.Fatal("a refused deactivation made the role inactive")
 		}
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+holder.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "role in use test"}); r.status != http.StatusOK {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+holder.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "role in use test"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate holder: %d %s", r.status, r.body)
 		}
 		// An INACTIVE holder still holds the role: it is refused too (owner ruling 2026-11-25), and the

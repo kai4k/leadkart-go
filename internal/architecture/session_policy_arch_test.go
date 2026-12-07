@@ -37,6 +37,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
+	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
 	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	notificationsapp "github.com/leadkart/leadkart-go/internal/notifications/app"
@@ -57,6 +59,8 @@ import (
 // at a token at all.
 var anonymousAPIRoutes = []string{
 	"POST /api/v1/auth/login",
+	"POST /api/v1/auth/login/companies",
+	"POST /api/v1/auth/login/company",
 	"POST /api/v1/auth/logout",
 	"POST /api/v1/auth/refresh",
 }
@@ -98,6 +102,7 @@ func allRoutesMux(verifier authn.Verifier, validator authn.StampValidator) http.
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
 	purchaseports.AddRoutes(mux, log, purchaseapp.Application{}, verifier, validator)
+	importsports.AddRoutes(mux, log, importsapp.Application{}, verifier, validator)
 	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, nil, nil, verifier, validator)
 	return httpmw.Recover(log)(mux)
 }
@@ -217,6 +222,7 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"GET /api/v1/auth/sessions",
 	"GET /api/v1/search",
 	"POST /api/v1/auth/change-password",
+	"POST /api/v1/auth/company-switches",
 	"POST /api/v1/email-change-requests",
 	"POST /api/v1/email-change-requests/{requestId}/approve",
 	"POST /api/v1/email-change-requests/{requestId}/cancel",

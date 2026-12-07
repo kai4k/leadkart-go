@@ -75,7 +75,7 @@ func TestAttack_Members_NobodyActsOnAPeerASeniorOrThemselves(t *testing.T) {
 			add("assign role", http.MethodPost, base+"/roles", ports.AssignUserRoleRequest{RoleID: execRole})
 			add("revoke role", http.MethodDelete, base+"/roles/"+execRole, nil)
 			add("replace overrides", http.MethodPatch, base+"/permission-overrides", ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}})
-			add("deactivate", http.MethodPost, base+"/deactivate", ports.DeactivateUserRequest{Reason: "attack"})
+			add("deactivate", http.MethodPost, base+"/departures", ports.MarkUserLeftRequest{Reason: "attack"})
 			// a reactivation is decided like a reset (re-review 2 RR2-C1): below the Administrator
 			// tier the tier answers first, and an owner's reactivation is LeadKart staff's
 			reactivate := attack{who: actor, what: "reactivate -> " + target, method: http.MethodPost, path: base + "/reactivate", status: status, code: code}
@@ -148,7 +148,7 @@ func TestAttack_Members_ManagerLinksCannotLoopOrInvert(t *testing.T) {
 		put("a peer over a peer (managers)", m("sales"), m("hr"), http.StatusUnprocessableEntity, "manager_not_eligible"),
 		put("a peer over a peer (executives)", m("exec"), m("exec2"), http.StatusUnprocessableEntity, "manager_not_eligible"),
 		put("an unroled member over an executive", m("exec"), m("norole"), http.StatusUnprocessableEntity, "manager_not_eligible"),
-		put("an inactive member as the manager", m("lead"), w.goneOwner.membershipID, http.StatusUnprocessableEntity, "manager_not_eligible"),
+		put("a member who left as the manager", m("lead"), w.goneOwner.membershipID, http.StatusUnprocessableEntity, "manager_not_eligible"),
 		put("another tenant's member as the manager", m("lead"), w.vExec.membershipID, http.StatusUnprocessableEntity, "manager_not_eligible"),
 		put("a member that does not exist as the manager", m("lead"), "01a1f6e5-0000-7000-8000-000000000001", http.StatusUnprocessableEntity, "manager_not_eligible"),
 		put("a member as their own manager", m("lead"), m("lead"), http.StatusUnprocessableEntity, "user_invalid"),

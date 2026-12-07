@@ -58,8 +58,8 @@ func readUserDto(ctx context.Context, a app.Application, tid tenant.ID, id membe
 		return UserDto{}, err
 	}
 	dto := projectUserViewToDto(view)
-	if dto.Status == membership.StatusInactive.String() {
-		// one index probe, for an inactive member only. Kept in the request goroutine on purpose
+	if dto.Status == membership.StatusLeft.String() {
+		// one index probe, for a member who left only. Kept in the request goroutine on purpose
 		// (LVR-M16): read side by side in goroutines, a panic in either would escape the HTTP recoverer.
 		hv, herr := a.Queries.GetHandover.Handle(ctx, query.GetHandoverQuery{TenantID: tid, MembershipID: id})
 		if herr != nil {
@@ -129,9 +129,9 @@ func writeUserResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a
 //
 //   - ?cursor=<opaque base64>  — empty / absent = first page
 //   - ?page_size=<int>         — clamped to [1, 200]; default 50
-//   - ?status=active|inactive|all — default active (the listing before the filter existed)
+//   - ?status=active|inactive|left|all — default active (the listing before the filter existed)
 //
-// Returns ACTIVE memberships unless ?status= says inactive or all; the first page
+// Returns ACTIVE memberships unless ?status= says inactive, left or all; the first page
 // (no cursor) also carries status_counts for the status chips.
 func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +152,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 		status, ok := membership.ParseStatusFilter(r.URL.Query().Get("status"))
 		if !ok {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter,
-				"status must be one of active, inactive, all")
+				"status must be one of active, inactive, left, all")
 			return
 		}
 
@@ -175,6 +175,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			Manager:   filters.Manager,
 			RoleID:    filters.RoleID,
 			Query:     filters.Query,
+			ImportID:  filters.ImportID,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list users failed", "err", err)
@@ -204,7 +205,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 				httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 				return
 			}
-			out.StatusCounts = &UserStatusCountsDto{Active: counts.Active, Inactive: counts.Inactive}
+			out.StatusCounts = &UserStatusCountsDto{Active: counts.Active, Inactive: counts.Inactive, Left: counts.Left}
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
@@ -216,10 +217,13 @@ type userListFilters struct {
 	Manager   membership.ManagerFilter
 	RoleID    role.ID
 	Query     string
+	// ImportID keeps the members one bulk import created (canonical UUID), "" for no filter.
+	ImportID string
 }
 
-// parseUserListFilters reads ?reports_to= (a member id), ?manager=none|inactive and ?role= (a role
-// id); a value that does not parse is 400 invalid_filter naming the parameter.
+// parseUserListFilters reads ?reports_to= (a member id), ?manager=none|left and ?role= (a role
+// id) and ?import_id= (a bulk import's id); a value that does not parse is 400 invalid_filter
+// naming the parameter.
 func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilters, bool) {
 	q := r.URL.Query()
 	var f userListFilters
@@ -239,9 +243,17 @@ func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilte
 		}
 		f.RoleID = id
 	}
+	if v := q.Get("import_id"); v != "" {
+		id, ok := authn.CanonicalID(v)
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "import_id must be a UUID")
+			return f, false
+		}
+		f.ImportID = id
+	}
 	m, ok := membership.ParseManagerFilter(q.Get("manager"))
 	if !ok {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "manager must be one of none, inactive")
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "manager must be one of none, left")
 		return f, false
 	}
 	f.Manager = m
@@ -288,9 +300,11 @@ func handleUpdateUserProfile(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-// ----- DeactivateUser -------------------------------------------------------
+// ----- SwitchOffUser --------------------------------------------------------
 
-func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
+// handleSwitchOffUser serves POST /api/v1/users/{userId}/switch-offs (ADR 0079): 200 with the
+// member as GET /users/{userId} answers it; a member who has left is 409 user_left.
+func handleSwitchOffUser(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
@@ -301,7 +315,36 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		var req DeactivateUserRequest
+		var req SwitchOffUserRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		err := a.Commands.SwitchOffUser.Handle(r.Context(), command.SwitchOffUserCommand{
+			TenantID:     tenant.ID(tid),
+			MembershipID: id,
+			Reason:       req.Reason,
+			Actor:        authn.AuthorityFrom(r.Context()),
+		})
+		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
+	})
+}
+
+// ----- MarkUserLeft ---------------------------------------------------------
+
+// handleMarkUserLeft serves POST /api/v1/users/{userId}/departures (ADR 0077, 0079).
+func handleMarkUserLeft(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, ok := tenancy.FromContext(r.Context())
+		if !ok || tid == "" {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			return
+		}
+		id, ok := parseUserIDPath(w, r)
+		if !ok {
+			return
+		}
+		var req MarkUserLeftRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
@@ -311,7 +354,7 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		leads, tasks := handoverReaches(r.Context())
-		err := a.Commands.DeactivateUser.Handle(r.Context(), command.DeactivateUserCommand{
+		err := a.Commands.MarkMemberLeft.Handle(r.Context(), command.MarkMemberLeftCommand{
 			TenantID:     tenant.ID(tid),
 			MembershipID: id,
 			Reason:       req.Reason,
@@ -338,14 +381,87 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		// Re-review 2 RR2-C1: the reactivation issues a fresh temporary password, answered
-		// once like a reset (201, no-store).
-		temp, err := a.Commands.ReactivateUser.Handle(r.Context(), command.ReactivateUserCommand{
+		// once like a reset (201, no-store); a person Active in another company keeps their
+		// login instead (person_existed, no password; ADR 0079).
+		res, err := a.Commands.ReactivateUser.Handle(r.Context(), command.ReactivateUserCommand{
 			TenantID:     tenant.ID(tid),
 			MembershipID: id,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeTemporaryPassword(w, log, r, temp, err)
+		if err != nil {
+			writeCredentialError(w, log, r, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpanswer.WriteJSON(w, http.StatusCreated, ReactivateUserResponse{TemporaryPassword: res.TemporaryPassword, PersonExisted: res.PersonExisted})
 	})
+}
+
+// ----- ActivateUsers --------------------------------------------------------
+
+// handleActivateUsers serves POST /api/v1/users/activations (ADR 0079): 200 with every member
+// activated (named, each temporary password shown once: no-store, never replayed), the named
+// members skipped, and what remains. A body that names neither, both, more than
+// [command.ActivationBatchMax] ids, one twice or one that is not a UUID is 400 invalid_body.
+func handleActivateUsers(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, ok := tenancy.FromContext(r.Context())
+		if !ok || tid == "" {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			return
+		}
+		var req ActivateUsersRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		ids := make([]membership.ID, 0, len(req.MembershipIDs))
+		for _, raw := range req.MembershipIDs {
+			id, ok := authn.CanonicalID(raw)
+			if !ok {
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "membership_ids must be UUIDs")
+				return
+			}
+			ids = append(ids, membership.ID(id))
+		}
+		res, err := a.Commands.ActivateUsers.Handle(r.Context(), command.ActivateUsersCommand{
+			TenantID:      tenant.ID(tid),
+			MembershipIDs: ids,
+			AllInactive:   req.AllInactive,
+			Reason:        req.Reason,
+			Actor:         authn.AuthorityFrom(r.Context()),
+		})
+		if err != nil {
+			writeActivationError(w, log, r, err)
+			return
+		}
+		out := ActivateUsersResponse{Activated: make([]ActivatedUserDto, 0, len(res.Activated)), Skipped: make([]SkippedUserDto, 0, len(res.Skipped)),
+			Remaining: res.Remaining, NotAllowed: res.NotAllowed}
+		for _, u := range res.Activated {
+			out.Activated = append(out.Activated, ActivatedUserDto{MembershipID: u.MembershipID.String(), Name: u.DisplayName, Email: u.Email,
+				TemporaryPassword: u.TemporaryPassword, PersonExisted: u.PersonExisted})
+		}
+		for _, s := range res.Skipped {
+			out.Skipped = append(out.Skipped, SkippedUserDto{MembershipID: s.MembershipID.String(), Code: s.Code})
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpanswer.WriteJSON(w, http.StatusOK, out)
+	})
+}
+
+// writeActivationError maps a refused activation: the request's shape (400), the reason's text
+// rule (422), else the credential surface's answers (the budget's 429, the Argon2 gate's 503, the
+// authority refusals).
+func writeActivationError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, command.ErrActivationRequestInvalid):
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody,
+			"name 1 to 50 distinct membership_ids or set all_inactive, not both")
+	case errors.Is(err, textlimit.ErrInvalid), errors.Is(err, membership.ErrInvalid):
+		writeUserMutationError(w, log, r, err)
+	default:
+		writeCredentialError(w, log, r, err)
+	}
 }
 
 // ----- AssignUserRole -------------------------------------------------------
@@ -635,10 +751,6 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTextRefusal(w, err)
 			return
-		case errors.Is(err, command.ErrEmailHasActiveMembership):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
-				"this email already has an active membership in another tenant")
-			return
 		case errors.Is(err, command.ErrUserAlreadyMember):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserAlreadyMember,
 				"this person is already a member of this company; reactivate them")
@@ -699,8 +811,8 @@ func writeUserMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Req
 	case errors.Is(err, membership.ErrNotFound),
 		errors.Is(err, command.ErrUserNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeUserNotFound, "")
-	case errors.Is(err, command.ErrPersonActiveElsewhere):
-		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonActiveElsewhere, "this person already has an active membership in another company")
+	case errors.Is(err, membership.ErrLeft):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserLeft, "this member has left; reactivate them")
 	case errors.Is(err, membership.ErrInvalid):
 		writeInvalid(w, ErrCodeUserInvalid, err)
 	case errors.Is(err, person.ErrInvalid):
@@ -825,7 +937,7 @@ func handleMemberNames(log *slog.Logger, a app.Application) http.Handler {
 		}
 		out := MemberNamesResponse{Names: make([]MemberNameDto, 0, len(names))}
 		for _, n := range names {
-			out.Names = append(out.Names, MemberNameDto{ID: n.ID, DisplayName: n.DisplayName, IsActive: n.IsActive})
+			out.Names = append(out.Names, MemberNameDto{ID: n.ID, DisplayName: n.DisplayName, Status: n.Status})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
@@ -890,7 +1002,7 @@ func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
 		}
 		out := SearchMembersResponse{Members: make([]MemberHitDto, 0, len(hits))}
 		for _, h := range hits {
-			out.Members = append(out.Members, MemberHitDto{MembershipID: h.MembershipID, DisplayName: h.DisplayName, Designation: h.Designation})
+			out.Members = append(out.Members, MemberHitDto{MembershipID: h.MembershipID, DisplayName: h.DisplayName, Designation: h.Designation, Status: h.Status})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})

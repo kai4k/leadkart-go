@@ -3,6 +3,8 @@ package command
 import (
 	"errors"
 	"testing"
+
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 )
 
 // A budget that was never wired refuses (re-review 5 M1): nil never means unlimited, whatever
@@ -13,7 +15,7 @@ func TestSpendAttempt_ANilBudgetRefuses(t *testing.T) {
 	if err == nil {
 		t.Fatal("a nil budget let the attempt through: a missing limiter is an unlimited route")
 	}
-	var tooMany *TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if errors.As(err, &tooMany) {
 		t.Fatalf("a missing budget is a wiring fault, not a client's 429: %v", err)
 	}

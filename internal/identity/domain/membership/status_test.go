@@ -64,3 +64,30 @@ func TestParseStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestParseStatus_Left(t *testing.T) {
+	t.Parallel()
+	got, err := membership.ParseStatus("left")
+	if err != nil || got != membership.StatusLeft {
+		t.Fatalf("ParseStatus(left) = %v, %v; want StatusLeft", got, err)
+	}
+	if s := membership.StatusLeft.String(); s != "left" {
+		t.Fatalf("StatusLeft.String() = %q, want left", s)
+	}
+}
+
+// Current = still with the company: Active or Inactive (switched off). A leaver is not.
+func TestStatus_IsCurrent(t *testing.T) {
+	t.Parallel()
+	cases := map[membership.Status]bool{
+		membership.StatusActive:   true,
+		membership.StatusInactive: true,
+		membership.StatusLeft:     false,
+		membership.StatusUnknown:  false,
+	}
+	for s, want := range cases {
+		if got := s.IsCurrent(); got != want {
+			t.Errorf("%v.IsCurrent() = %v, want %v", s, got, want)
+		}
+	}
+}

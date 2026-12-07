@@ -2,9 +2,9 @@ package membership
 
 import (
 	"context"
-	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -14,19 +14,26 @@ import (
 // ErrNotFound is returned by Repository read methods when no Membership matches.
 var ErrNotFound = errs.New(errs.KindNotFound, "membership", "membership not found")
 
-// ErrAlreadyActive is returned when a caller attempts to create or reactivate
-// a Membership for a Person that already has an Active Membership elsewhere.
-//
-// The DB partial unique index `WHERE status='Active' AND NOT is_deleted` is
-// the authoritative enforcement; this typed error is what the adapter
-// surfaces from the SQLSTATE 23505 constraint violation.
-var ErrAlreadyActive = errs.New(errs.KindConflict, "membership", "person already has active membership")
+// ErrLeft refuses SwitchOff and Activate on a member who has left (ADR 0079): the way back is
+// Reactivate.
+var ErrLeft = errs.New(errs.KindConflict, "membership", "the member has left; reactivate them")
+
+// ErrNotLeft refuses Reactivate on a switched-off (Inactive) member (ADR 0079): the way back is
+// Activate.
+var ErrNotLeft = errs.New(errs.KindConflict, "membership", "the member has not left; activate them")
 
 // ErrAlreadyMember is returned when a caller attempts to create a Membership for a Person
 // who already has one in that tenant, in any status (re-review 2 OOS-A): the way back for a
 // former member is a reactivation. The unique index uq_memberships_person_tenant is the
 // authoritative enforcement; the adapter surfaces its violation as this error.
 var ErrAlreadyMember = errs.New(errs.KindConflict, "membership", "person already has a membership in this tenant")
+
+// MemberByEmail is a membership of a tenant with the email of the person behind it (the bulk
+// import's duplicate check: an email already a member of THIS company, any status).
+type MemberByEmail struct {
+	Email      email.Address
+	Membership *Membership
+}
 
 // ActiveRef names one active Membership of a Person: its id and its tenant.
 type ActiveRef struct {
@@ -42,13 +49,36 @@ type ActiveRef struct {
 // [command.AuthRouter] (a separate concern that JOINs persons +
 // tenant_memberships in one indexed roundtrip — current canon over
 // the legacy denormalised auth_routing-table approach).
-// GetActiveForPerson on this repo serves non-login cross-tenant
-// callers (subscribers, audit, platform-operator UIs).
+// A Person may be Active in several tenants at once (ADR 0079): the
+// cross-tenant reads here list them ([Repository.ListActiveForPerson]) or
+// answer the one of a given tenant ([Repository.GetActiveForPersonInTenant]).
 type Repository interface {
 	// Add persists a brand-new Membership from [New]. Returns
-	// [ErrAlreadyActive] if the PersonID already has an Active Membership.
-	// The aggregate carries TenantID — no explicit parameter needed.
+	// [ErrAlreadyMember] if the PersonID already has a Membership in the
+	// tenant, in any status. The aggregate carries TenantID — no explicit
+	// parameter needed.
 	Add(ctx context.Context, m *Membership) error
+
+	// AddMany persists brand-new Memberships of ONE tenant from [NewImported] (a bulk import's
+	// chunk): the rows and their role assignments, one multi-row statement each, in the
+	// caller's unit of work. Imported memberships carry no domain events, so none are drained.
+	// Returns [ErrAlreadyMember] (and writes nothing) when any person already has a membership
+	// in the tenant, in any status (uq_memberships_person_tenant). Every membership must belong
+	// to tenantID. A membership carrying events, a profile or permission overrides is refused
+	// (this path would lose them).
+	AddMany(ctx context.Context, tenantID tenant.ID, ms []*Membership) error
+
+	// ListByEmails returns the memberships of tenantID (any status) whose person has one of the
+	// emails, with that email; an email with no membership in the tenant is absent. The tenant is
+	// an explicit predicate of the read, not only row-level security: the import's unit of work
+	// runs under the platform scope, where row-level security is bypassed.
+	ListByEmails(ctx context.Context, tenantID tenant.ID, es []email.Address) ([]MemberByEmail, error)
+
+	// ListActiveTenantsForPersons returns, for each person who is Active in some tenant, the
+	// tenants they are Active in (one statement over every person); a person Active nowhere is
+	// absent. Cross-tenant read under the platform scope. The bulk import warns person_existed
+	// only for these (pre-flight F7).
+	ListActiveTenantsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]tenant.ID, error)
 
 	// UpdateByID loads, mutates via updateFn, persists, drains events.
 	// Per ADR 0004 + TDL Sep 2024 UpdateFn pattern. Per ADR 0062 the
@@ -65,17 +95,17 @@ type Repository interface {
 	// Returns [ErrNotFound] when the row exists in a different tenant.
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Membership, error)
 
-	// GetActiveForPerson returns the (single) Active Membership for a
-	// Person across all tenants. Used by NON-login cross-tenant callers
-	// (cascade subscribers, audit, platform-operator UIs). The login
-	// flow uses [command.AuthRouter] instead — single JOIN persons +
-	// tenant_memberships, one fewer roundtrip.
-	//
-	// Backed by the partial-unique index `uq_memberships_person_active`
-	// (`person_id WHERE status='active'`) — single-row lookup, runs
-	// under TxScopePlatform to bypass RLS. Returns [ErrNotFound] if
-	// the Person has no Active Membership.
-	GetActiveForPerson(ctx context.Context, personID person.ID) (*Membership, error)
+	// GetActiveForPersonInTenant returns the Person's Active Membership in
+	// tenantID, fully hydrated, or [ErrNotFound] when they hold none there
+	// (none at all, or Inactive or Left). Runs under the tenant's scope. Backs
+	// the refresh of a session, which stays in its family's tenant.
+	GetActiveForPersonInTenant(ctx context.Context, tenantID tenant.ID, personID person.ID) (*Membership, error)
+
+	// ListActiveForPerson returns every Active Membership the Person holds
+	// across ALL tenants, fully hydrated, ordered by tenant id; empty (not
+	// [ErrNotFound]) when there is none. Cross-tenant read under the platform
+	// scope, backed by the partial index idx_memberships_person_active.
+	ListActiveForPerson(ctx context.Context, personID person.ID) ([]*Membership, error)
 
 	// ListForTenant returns all Memberships under the current tenant scope.
 	// Used by tenant admin UIs ("manage users").
@@ -94,7 +124,7 @@ type Repository interface {
 	//
 	// Returns only Memberships with status='active' — matches the
 	// partial composite index idx_memberships_tenant_active_joined.
-	// Inactive listing path is a future ?status=inactive query.
+	// The other statuses read through [Repository.ListForTenantPageByStatus].
 	//
 	// Primitive types here (time.Time + string + int) keep the domain
 	// layer free of pagination-package coupling per ADR 0002. The
@@ -104,7 +134,7 @@ type Repository interface {
 
 	// ListForTenantPageByStatus is ListForTenantPage for any [StatusFilter]:
 	// FilterActive is exactly ListForTenantPage (same index), FilterInactive the
-	// deactivated members, FilterAll both. Same keyset cursor, order
+	// switched-off members, FilterLeft those who left, FilterAll every status. Same keyset cursor, order
 	// (joined_at DESC, id DESC) and peek-one-extra limit.
 	ListForTenantPageByStatus(ctx context.Context, tenantID tenant.ID, filter StatusFilter, beforeJoinedAt time.Time, beforeID string, limit int) ([]*Membership, error)
 
@@ -127,10 +157,8 @@ type Repository interface {
 	//     dispatching per-tenant fanout events.
 	//
 	// Implementation: backed by the cross-tenant ListMembershipsForPerson
-	// query which Postgres permits because the partial index on
-	// (person_id) is non-RLS-filtered (per database.md "Single-Active-
-	// Membership constraint"). Returns an empty slice (not ErrNotFound)
-	// when the Person has no Memberships.
+	// query under the platform scope (RLS bypassed). Returns an empty slice
+	// (not ErrNotFound) when the Person has no Memberships.
 	ListAllForPerson(ctx context.Context, personID person.ID) ([]*Membership, error)
 
 	// ListActiveRefsForPersonInTx returns the id and tenant of every ACTIVE
@@ -192,24 +220,44 @@ type Repository interface {
 	// tree-depth rule of the manager command (ADR 0076 H8); the caller holds the
 	// tenant authority lock.
 	GetSubtreeHeight(ctx context.Context, tenantID tenant.ID, id ID) (int, error)
+
+	// GetDepths answers, for each of the tenant's memberships in ids, how many members sit above
+	// it in the reporting tree, any status, in one read whatever len(ids) is. A chain deeper than
+	// hierarchy.MaxReportingDepth answers MaxReportingDepth + 1 (so does a loop written by raw
+	// SQL); a manager that is no member of the tenant ends the chain. An id the tenant does not
+	// hold has no entry. Powers the bulk import's depth rule for every existing manager of a
+	// chunk at once (ADR 0076 H8); the caller holds the tenant authority lock.
+	GetDepths(ctx context.Context, tenantID tenant.ID, ids []ID) (map[ID]int, error)
 }
 
-// StatusFilter selects which Memberships a tenant listing returns; the one vocabulary every
-// "inactive, never deleted" list shares (ADR 0073).
-type StatusFilter = lifecycle.StatusFilter
+// StatusFilter selects which Memberships a tenant listing returns: the membership's own vocabulary,
+// because a membership has three states (ADR 0079) where products, roles and schedule classes have two
+// (lifecycle.StatusFilter).
+type StatusFilter string
 
-// The three listings of the users endpoint (?status=).
+// The listings of the users endpoint (?status=).
 const (
-	FilterActive   = lifecycle.FilterActive
-	FilterInactive = lifecycle.FilterInactive
-	FilterAll      = lifecycle.FilterAll
+	FilterActive   StatusFilter = "active"
+	FilterInactive StatusFilter = "inactive"
+	FilterLeft     StatusFilter = "left"
+	FilterAll      StatusFilter = "all"
 )
 
-// ParseStatusFilter reads the ?status= query value; an empty value is [FilterActive].
-func ParseStatusFilter(s string) (StatusFilter, bool) { return lifecycle.ParseStatusFilter(s) }
+// ParseStatusFilter reads the ?status= query value; an empty value is [FilterActive]. The bool is false
+// for any other value.
+func ParseStatusFilter(s string) (StatusFilter, bool) {
+	switch f := StatusFilter(s); f {
+	case "":
+		return FilterActive, true
+	case FilterActive, FilterInactive, FilterLeft, FilterAll:
+		return f, true
+	}
+	return "", false
+}
 
 // StatusCounts is how many Memberships a tenant has in each status.
 type StatusCounts struct {
 	Active   int
 	Inactive int
+	Left     int
 }

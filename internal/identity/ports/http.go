@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -46,12 +47,19 @@ import (
 // Routes registered here:
 //
 //	POST /api/v1/tenants                   platform operator (platform.tenants.create): register a new tenant + admin user
-//	POST /api/v1/auth/login                exchange credentials for ⟨access, refresh⟩
+//	POST /api/v1/auth/login                exchange credentials for ⟨access, refresh⟩ (or a company choice)
+//	POST /api/v1/auth/login/companies      the companies a company-choice token still offers
+//	POST /api/v1/auth/login/company        exchange a company-choice token for ⟨access, refresh⟩
 //	POST /api/v1/auth/refresh              rotate refresh token + reissue access
 //	POST /api/v1/auth/logout               revoke a refresh-token family
 //	POST /api/v1/auth/change-password      authenticated; rotate own password
+//	POST /api/v1/auth/company-switches     authenticated; move the session to another company
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	mux.Handle("POST /api/v1/auth/login", handleLogin(log, a))
+	// ADR 0079: a person Active in several companies chooses one; the token in the body is the
+	// credential (no bearer), so these are credential routes like the login.
+	mux.Handle("POST /api/v1/auth/login/companies", handleLoginCompanies(log, a))
+	mux.Handle("POST /api/v1/auth/login/company", handleLoginCompany(log, a))
 	mux.Handle("POST /api/v1/auth/refresh", handleRefresh(log, a))
 	mux.Handle("POST /api/v1/auth/logout", handleLogout(log, a))
 
@@ -71,6 +79,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// bundle; this endpoint is a thin projection so the frontend
 		// stops base64-decoding tokens to drive UI logic.
 		mux.Handle("GET /api/v1/auth/me/capabilities", auth(handleGetCapabilities(log, a)))
+		// ADR 0079: a person Active in several companies moves their one session to another of
+		// them. Self-service: the token's own person and session are the only ones it reaches.
+		mux.Handle("POST /api/v1/auth/company-switches", auth(handleSwitchCompany(log, a)))
 		// /me/preferences — the person's own look (per person, across companies). Self-service:
 		// the token's subject is the only person it can reach, so it needs no permission.
 		mux.Handle("GET /api/v1/auth/me/preferences", auth(handleGetPreferences(log, a)))
@@ -148,6 +159,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		writable := authn.TenantScopeWritable
 		usersView := authn.RequirePermission(verifier, stampValidator, p.Users.View)
 		usersCreate := authn.RequirePermission(verifier, stampValidator, p.Users.Create)
+		usersImport := authn.RequirePermission(verifier, stampValidator, p.Users.Import)
 		usersUpdate := authn.RequirePermission(verifier, stampValidator, p.Users.Update)
 		usersDeactivate := authn.RequirePermission(verifier, stampValidator, p.Users.Deactivate)
 		usersReactivate := authn.RequirePermission(verifier, stampValidator, p.Users.Reactivate)
@@ -175,16 +187,24 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("GET /api/v1/users/{userId}/reporting-history", userSelfOrView(handleGetReportingHistory(log, a)))
 		mux.Handle("PATCH /api/v1/users/{userId}/profile",
 			writable(userSelfOrUpdate(handleUpdateUserProfile(log, a))))
-		// ADR 0077: what deactivating the member would do (the dialog's counts); gated like the deactivation.
+		// ADR 0077: what marking the member as left would do (the dialog's counts); gated like the departure.
 		mux.Handle("GET /api/v1/users/{userId}/handover-previews", usersDeactivate(handleGetHandoverPreview(log, a)))
-		mux.Handle("POST /api/v1/users/{userId}/deactivate",
-			writable(usersDeactivate(handleDeactivateUser(log, a))))
-		// ADR 0077 (LVR-I4): re-send a hand-over that needs attention; gated like the deactivation. Not
+		// ADR 0079: switch a member off (still with the company, cannot sign in, no hand-over) or mark
+		// them as left (an ex-employee, their work handed over); both under identity.users.deactivate.
+		mux.Handle("POST /api/v1/users/{userId}/switch-offs",
+			writable(usersDeactivate(handleSwitchOffUser(log, a))))
+		mux.Handle("POST /api/v1/users/{userId}/departures",
+			writable(usersDeactivate(handleMarkUserLeft(log, a))))
+		// ADR 0077 (LVR-I4): re-send a hand-over that needs attention; gated like the departure. Not
 		// writable under a foreign X-Tenant-Id (the scope stays read-only): platform staff retry from an
 		// impersonation session, inside the company.
 		mux.Handle("POST /api/v1/users/{userId}/handover-retries", usersDeactivate(handleRetryHandover(log, a)))
 		mux.Handle("POST /api/v1/users/{userId}/reactivate",
 			writable(usersReactivate(handleReactivateUser(log, a))))
+		// ADR 0079: switched-off members back in bulk, each person Active nowhere with a temporary
+		// password shown once; decided member by member like a reactivation.
+		mux.Handle("POST /api/v1/users/activations",
+			writable(usersReactivate(handleActivateUsers(log, a))))
 		mux.Handle("POST /api/v1/users/{userId}/roles",
 			writable(rolesAssign(handleAssignUserRole(log, a))))
 		mux.Handle("DELETE /api/v1/users/{userId}/roles/{roleId}",
@@ -195,10 +215,14 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 			writable(usersUpdate(handleAssignUserManager(log, a))))
 		mux.Handle("DELETE /api/v1/users/{userId}/manager",
 			writable(usersUpdate(handleRemoveUserManager(log, a))))
-		// ADR 0076 L8: the prompt a deactivation offers; works for an active or an inactive {userId}.
+		// ADR 0076 L8: the prompt a departure offers; works for a {userId} in any state.
 		mux.Handle("POST /api/v1/users/{userId}/reports/transfer",
 			writable(usersUpdate(handleTransferReports(log, a))))
 		mux.Handle("POST /api/v1/users", writable(usersCreate(handleCreateUser(log, a))))
+		// Plan 2026-12-07: one chunk of a team import (dry run or all-or-nothing commit); admin tier
+		// only. The per-company bulk budget and the 1 MiB body bound are spent inside the command and
+		// the decode; X-Command-Id replays a lost answer (the idempotency middleware).
+		mux.Handle("POST /api/v1/users/bulk", writable(usersImport(handleImportUsers(log, a))))
 		// ADR 0078: an admin's reset of a member's forgotten password (the temporary password,
 		// shown once) and edit of a member's sign-in email. The credential policy decides inside
 		// the command (same company, strictly outranks, never self, never an impersonation
@@ -408,10 +432,6 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 			return
 		case writePasswordWorkRefusal(w, err):
 			return
-		case errors.Is(err, command.ErrEmailHasActiveMembership):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
-				"this email already has an active membership in another tenant")
-			return
 		case errors.Is(err, command.ErrPersonMembershipsChanging):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonMembershipsChanging,
 				"the owner's account changed while the company was registered; retry")
@@ -426,9 +446,10 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 		}
 
 		httpanswer.WriteJSON(w, http.StatusCreated, RegisterTenantResponse{
-			TenantID:     out.TenantID.String(),
-			PersonID:     out.PersonID.String(),
-			MembershipID: out.MembershipID.String(),
+			TenantID:      out.TenantID.String(),
+			PersonID:      out.PersonID.String(),
+			MembershipID:  out.MembershipID.String(),
+			PersonExisted: out.PersonExisted,
 		})
 	})
 }
@@ -496,22 +517,28 @@ const argonBusyRetryAfter = "2"
 // the person's attempt budget is spent (429 + Retry-After). It reports whether it
 // wrote a response.
 func writePasswordWorkRefusal(w http.ResponseWriter, err error) bool {
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	switch {
 	case errors.Is(err, argon2.ErrBusy):
 		w.Header().Set("Retry-After", argonBusyRetryAfter)
 		httpanswer.WriteProblem(w, http.StatusServiceUnavailable, ErrCodeServiceBusy, "")
 		return true
 	case errors.As(err, &tooMany):
-		secs := int(math.Ceil(tooMany.RetryAfter.Seconds()))
-		if secs < 1 {
-			secs = 1
-		}
-		w.Header().Set("Retry-After", strconv.Itoa(secs))
-		httpanswer.WriteProblem(w, http.StatusTooManyRequests, ErrCodeRateLimited, "")
+		writeRateLimited(w, tooMany.RetryAfter)
 		return true
 	}
 	return false
+}
+
+// writeRateLimited is the 429 of a spent attempt budget, with Retry-After the wait rounded up
+// to whole seconds (at least one).
+func writeRateLimited(w http.ResponseWriter, wait time.Duration) {
+	secs := int(math.Ceil(wait.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	httpanswer.WriteProblem(w, http.StatusTooManyRequests, ErrCodeRateLimited, "")
 }
 
 // resolveDeviceLabel derives a humane device label for the
@@ -604,19 +631,27 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			// Same rule: only after the password was verified.
 			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantNotActive, "")
 			return
+		case writeCompanyChoiceRequired(w, err):
+			// The password was verified: the person may sign in to several companies (ADR 0079).
+			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "login failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
+		writeSession(w, out)
+	})
+}
 
-		httpanswer.WriteJSON(w, http.StatusOK, LoginResponse{
-			AccessToken:          out.AccessToken,
-			RefreshToken:         out.RefreshTokenPlain,
-			AccessTokenExpiresAt: out.AccessTokenExpiresAt,
-			TokenType:            "Bearer",
-			MustChangePassword:   out.MustChangePassword,
-		})
+// writeSession is the 200 of a sign-in that opened a session: the login's and a company
+// choice's.
+func writeSession(w http.ResponseWriter, out command.LoginResult) {
+	httpanswer.WriteJSON(w, http.StatusOK, LoginResponse{
+		AccessToken:          out.AccessToken,
+		RefreshToken:         out.RefreshTokenPlain,
+		AccessTokenExpiresAt: out.AccessTokenExpiresAt,
+		TokenType:            "Bearer",
+		MustChangePassword:   out.MustChangePassword,
 	})
 }
 

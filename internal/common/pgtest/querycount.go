@@ -1,0 +1,75 @@
+//go:build integration
+
+package pgtest
+
+import (
+	"context"
+	"maps"
+	"strings"
+	"sync"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// QueryCounter is a pgx tracer counting the sqlc statements a pool runs, by query name (every
+// sqlc statement starts with its "-- name: X" line; other statements are counted as ""). Set it
+// as the ConnConfig.Tracer of a pool of the test's own, so a test can prove a read or a write is
+// a fixed number of statements whatever its size.
+type QueryCounter struct {
+	mu    sync.Mutex
+	names map[string]int
+}
+
+// NewQueryCounter returns an empty counter.
+func NewQueryCounter() *QueryCounter { return &QueryCounter{names: map[string]int{}} }
+
+// TraceQueryStart counts the statement.
+func (c *QueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	name := ""
+	if rest, ok := strings.CutPrefix(data.SQL, "-- name: "); ok {
+		name, _, _ = strings.Cut(rest, " ")
+	}
+	c.mu.Lock()
+	c.names[name]++
+	c.mu.Unlock()
+	return ctx
+}
+
+// TraceQueryEnd satisfies pgx.QueryTracer.
+func (c *QueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// Reset forgets every count.
+func (c *QueryCounter) Reset() {
+	c.mu.Lock()
+	clear(c.names)
+	c.mu.Unlock()
+}
+
+// Counts is a copy of the counts by query name.
+func (c *QueryCounter) Counts() map[string]int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return maps.Clone(c.names)
+}
+
+// Total is how many statements ran.
+func (c *QueryCounter) Total() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, v := range c.names {
+		n += v
+	}
+	return n
+}
+
+// Matching is the counts of the names that start with prefix.
+func (c *QueryCounter) Matching(prefix string) map[string]int {
+	out := map[string]int{}
+	for name, n := range c.Counts() {
+		if strings.HasPrefix(name, prefix) {
+			out[name] = n
+		}
+	}
+	return out
+}

@@ -46,31 +46,19 @@ func (r *ReportingHistoryPG) runInTxTenant(ctx context.Context, tenantID tenant.
 	return r.tx.WithinTxPgx(tenancy.WithID(ctx, tenancy.ID(tenantID.String())), pg.TxScopeTenant, fn)
 }
 
-// Append satisfies [membership.ReportingHistory].
+// Append satisfies [membership.ReportingHistory]: every row of the call in ONE multi-row
+// statement (INSERT ... SELECT FROM unnest; see sql/reporting_history.sql), so a bulk transfer
+// or a bulk import's chunk is one round trip, in the caller's transaction.
 func (r *ReportingHistoryPG) Append(ctx context.Context, changes ...membership.ReportingChange) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	params := make([]db.InsertReportingLineHistoryParams, 0, len(changes))
-	for _, c := range changes {
-		if c.TenantID != changes[0].TenantID {
-			return fmt.Errorf("reporting history: one call writes one company's rows (got %s and %s)", changes[0].TenantID, c.TenantID)
-		}
-		p, err := insertHistoryParams(c)
-		if err != nil {
-			return err
-		}
-		params = append(params, p)
+	params, err := insertHistoryParams(changes)
+	if err != nil {
+		return err
 	}
-	// one transaction for the whole call, so the rows of a bulk transfer land together
-	err := r.runInTxTenant(ctx, changes[0].TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		for _, p := range params {
-			if err := q.InsertReportingLineHistory(ctx, p); err != nil {
-				return err
-			}
-		}
-		return nil
+	err = r.runInTxTenant(ctx, changes[0].TenantID, func(ctx context.Context, tx pgx.Tx) error {
+		return r.q.WithTx(tx).InsertReportingLineHistory(ctx, params)
 	})
 	if err != nil {
 		return fmt.Errorf("reporting history: insert: %w", err)
@@ -78,37 +66,43 @@ func (r *ReportingHistoryPG) Append(ctx context.Context, changes ...membership.R
 	return nil
 }
 
-func insertHistoryParams(c membership.ReportingChange) (db.InsertReportingLineHistoryParams, error) {
-	tid, err := uuid.Parse(c.TenantID.String())
+// insertHistoryParams is the column arrays of one Append, one element per change, in order;
+// an empty optional id is a NULL element. One call writes one company's rows.
+func insertHistoryParams(changes []membership.ReportingChange) (db.InsertReportingLineHistoryParams, error) {
+	tid, err := uuid.Parse(changes[0].TenantID.String())
 	if err != nil {
 		return db.InsertReportingLineHistoryParams{}, fmt.Errorf("reporting history: parse tenant id: %w", err)
 	}
-	member, err := uuid.Parse(c.MembershipID.String())
-	if err != nil {
-		return db.InsertReportingLineHistoryParams{}, fmt.Errorf("reporting history: parse member id: %w", err)
-	}
+	n := len(changes)
 	out := db.InsertReportingLineHistoryParams{
-		ID: pgconv.PgUUID(ids.NewV7()), TenantID: pgconv.PgUUID(tid), MembershipID: pgconv.PgUUID(member),
-		Reason: c.Reason, ChangedAt: pgconv.PgRequiredTimestamp(c.ChangedAt),
+		TenantID: pgconv.PgUUID(tid), Ids: make([]pgtype.UUID, 0, n), MembershipIds: make([]pgtype.UUID, 0, n),
+		PreviousManagerIds: make([]pgtype.UUID, 0, n), ManagerIds: make([]pgtype.UUID, 0, n), ChangedBys: make([]pgtype.UUID, 0, n),
+		ActOperatorIds: make([]pgtype.UUID, 0, n), Reasons: make([]string, 0, n), BatchIds: make([]pgtype.UUID, 0, n),
+		ChangedAts: make([]pgtype.Timestamptz, 0, n),
 	}
-	for _, f := range []struct {
-		raw string
-		dst *pgtype.UUID
-	}{
-		{c.PreviousManagerID.String(), &out.PreviousManagerID},
-		{c.ManagerID.String(), &out.ManagerID},
-		{c.ChangedBy.String(), &out.ChangedByMembershipID},
-		{c.OperatorPersonID.String(), &out.ActOperatorID},
-		{c.BatchID, &out.BatchID},
-	} {
-		if f.raw == "" {
-			continue
+	for _, c := range changes {
+		if c.TenantID != changes[0].TenantID {
+			return db.InsertReportingLineHistoryParams{}, fmt.Errorf("reporting history: one call writes one company's rows (got %s and %s)", changes[0].TenantID, c.TenantID)
 		}
-		id, perr := uuid.Parse(f.raw)
-		if perr != nil {
-			return db.InsertReportingLineHistoryParams{}, fmt.Errorf("reporting history: parse id %q: %w", f.raw, perr)
+		member, err := uuid.Parse(c.MembershipID.String())
+		if err != nil {
+			return db.InsertReportingLineHistoryParams{}, fmt.Errorf("reporting history: parse member id: %w", err)
 		}
-		*f.dst = pgconv.PgUUID(id)
+		var optional [5]pgtype.UUID
+		for i, raw := range []string{c.PreviousManagerID.String(), c.ManagerID.String(), c.ChangedBy.String(), c.OperatorPersonID.String(), c.BatchID} {
+			if optional[i], err = optionalUUID("reporting history id", raw); err != nil {
+				return db.InsertReportingLineHistoryParams{}, fmt.Errorf("reporting history: %w", err)
+			}
+		}
+		out.Ids = append(out.Ids, pgconv.PgUUID(ids.NewV7()))
+		out.MembershipIds = append(out.MembershipIds, pgconv.PgUUID(member))
+		out.PreviousManagerIds = append(out.PreviousManagerIds, optional[0])
+		out.ManagerIds = append(out.ManagerIds, optional[1])
+		out.ChangedBys = append(out.ChangedBys, optional[2])
+		out.ActOperatorIds = append(out.ActOperatorIds, optional[3])
+		out.BatchIds = append(out.BatchIds, optional[4])
+		out.Reasons = append(out.Reasons, c.Reason)
+		out.ChangedAts = append(out.ChangedAts, pgconv.PgRequiredTimestamp(c.ChangedAt))
 	}
 	return out, nil
 }

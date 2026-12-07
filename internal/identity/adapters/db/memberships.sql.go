@@ -71,7 +71,7 @@ func (q *Queries) DeleteRoleAssignmentsByMembership(ctx context.Context, members
 const getActiveMembershipByPersonAndTenant = `-- name: GetActiveMembershipByPersonAndTenant :one
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id
+       created_by_membership_id, import_id
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
   AND  tenant_id = $2
@@ -98,6 +98,7 @@ func (q *Queries) GetActiveMembershipByPersonAndTenant(ctx context.Context, arg 
 		&i.StatusMessage,
 		&i.ReportsTo,
 		&i.CreatedByMembershipID,
+		&i.ImportID,
 	)
 	return i, err
 }
@@ -105,7 +106,7 @@ func (q *Queries) GetActiveMembershipByPersonAndTenant(ctx context.Context, arg 
 const getMembershipByID = `-- name: GetMembershipByID :one
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id
+       created_by_membership_id, import_id
 FROM   identity.tenant_memberships
 WHERE  id = $1
 `
@@ -125,6 +126,7 @@ func (q *Queries) GetMembershipByID(ctx context.Context, id pgtype.UUID) (Identi
 		&i.StatusMessage,
 		&i.ReportsTo,
 		&i.CreatedByMembershipID,
+		&i.ImportID,
 	)
 	return i, err
 }
@@ -132,7 +134,7 @@ func (q *Queries) GetMembershipByID(ctx context.Context, id pgtype.UUID) (Identi
 const getMembershipByIDForUpdate = `-- name: GetMembershipByIDForUpdate :one
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id
+       created_by_membership_id, import_id
 FROM   identity.tenant_memberships
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -159,8 +161,63 @@ func (q *Queries) GetMembershipByIDForUpdate(ctx context.Context, id pgtype.UUID
 		&i.StatusMessage,
 		&i.ReportsTo,
 		&i.CreatedByMembershipID,
+		&i.ImportID,
 	)
 	return i, err
+}
+
+const getMembershipDepths = `-- name: GetMembershipDepths :many
+WITH RECURSIVE up AS (
+    SELECT m.id AS start_id, m.reports_to AS above, 0 AS depth
+    FROM   identity.tenant_memberships m
+    WHERE  m.tenant_id = $1::uuid
+      AND  m.id = ANY($2::uuid[])
+  UNION ALL
+    SELECT u.start_id, p.reports_to, u.depth + 1
+    FROM   up u
+    JOIN   identity.tenant_memberships p ON p.id = u.above AND p.tenant_id = $1::uuid
+    WHERE  u.depth <= $3::int
+)
+SELECT start_id::uuid AS membership_id, MAX(depth)::int AS depth
+FROM   up
+GROUP  BY start_id
+`
+
+type GetMembershipDepthsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+	MaxDepth int32
+}
+
+type GetMembershipDepthsRow struct {
+	MembershipID pgtype.UUID
+	Depth        int32
+}
+
+// How many members sit above each of the given memberships of the tenant in the reporting tree,
+// any status, in one statement (the bulk import reads every existing manager of a chunk at once,
+// ADR 0076 H8). The walk climbs reports_to and stops one level past the cap, so a chain deeper
+// than the cap, or a loop written by raw SQL, answers cap + 1 and the caller refuses it. A
+// reports_to naming no member of the tenant ends the walk. tenant_id is bound explicitly on top
+// of RLS.
+func (q *Queries) GetMembershipDepths(ctx context.Context, arg GetMembershipDepthsParams) ([]GetMembershipDepthsRow, error) {
+	rows, err := q.db.Query(ctx, getMembershipDepths, arg.TenantID, arg.Ids, arg.MaxDepth)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetMembershipDepthsRow
+	for rows.Next() {
+		var i GetMembershipDepthsRow
+		if err := rows.Scan(&i.MembershipID, &i.Depth); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getMembershipSubtreeHeight = `-- name: GetMembershipSubtreeHeight :one
@@ -226,8 +283,8 @@ func (q *Queries) GetSessionTarget(ctx context.Context, id pgtype.UUID) (GetSess
 const insertMembership = `-- name: InsertMembership :exec
 
 INSERT INTO identity.tenant_memberships (
-    id, person_id, tenant_id, status, joined_at, created_by_membership_id
-) VALUES ($1, $2, $3, $4, $5, $6)
+    id, person_id, tenant_id, status, joined_at, created_by_membership_id, import_id
+) VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertMembershipParams struct {
@@ -237,14 +294,17 @@ type InsertMembershipParams struct {
 	Status                string
 	JoinedAt              pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	ImportID              pgtype.UUID
 }
 
 // Membership queries — identity.tenant_memberships is RLS+FORCE.
 // Reads through this query path see only the current tenant's rows
 // unless app.is_platform=true. Cross-tenant login resolution goes
-// through GetPersonAndActiveMembershipByEmail (in persons.sql) under
-// TxScopePlatform — single-roundtrip JOIN against the partial-unique
-// index uq_memberships_person_active.
+// through GetPersonAndActiveMembershipsByEmail (in persons.sql) under
+// TxScopePlatform — one roundtrip JOIN over the partial index
+// idx_memberships_person_active. A person may be Active in several
+// tenants (ADR 0079); uq_memberships_person_tenant keeps one membership
+// per person per tenant.
 // created_by_membership_id is the audit chain — who invited this
 // user. NULL for self-bootstrapped paths (RegisterTenant first
 // admin, SuperAdmin via cmd/bootstrap). Composite FK to
@@ -258,6 +318,55 @@ func (q *Queries) InsertMembership(ctx context.Context, arg InsertMembershipPara
 		arg.Status,
 		arg.JoinedAt,
 		arg.CreatedByMembershipID,
+		arg.ImportID,
+	)
+	return err
+}
+
+const insertMemberships = `-- name: InsertMemberships :exec
+INSERT INTO identity.tenant_memberships (
+    id, person_id, tenant_id, status, joined_at, created_by_membership_id, import_id,
+    reports_to
+)
+SELECT u.id, u.person_id, $1::uuid, u.status, u.joined_at, u.created_by, u.import_id,
+       u.reports_to
+FROM   (SELECT unnest($2::uuid[]) AS id,
+               unnest($3::uuid[]) AS person_id,
+               unnest($4::text[]) AS status,
+               unnest($5::timestamptz[]) AS joined_at,
+               unnest($6::uuid[]) AS created_by,
+               unnest($7::uuid[]) AS import_id,
+               unnest($8::uuid[]) AS reports_to) AS u
+`
+
+type InsertMembershipsParams struct {
+	TenantID   pgtype.UUID
+	Ids        []pgtype.UUID
+	PersonIds  []pgtype.UUID
+	Statuses   []string
+	JoinedAts  []pgtype.Timestamptz
+	CreatedBys []pgtype.UUID
+	ImportIds  []pgtype.UUID
+	ReportsTos []pgtype.UUID
+}
+
+// The bulk import's memberships (plan 2026-12-07): one multi-row statement for a chunk of ONE
+// tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is refused on a table with
+// row-level security, and tenant_memberships has FORCE RLS. reports_to and
+// created_by_membership_id are NULL where the array holds NULL; the composite foreign keys
+// check each against the same tenant. A manager created in the same chunk is a row of this
+// statement: foreign keys are checked at the end of the statement, so the order of the rows
+// does not matter. uq_memberships_person_tenant refuses a person already in the tenant.
+func (q *Queries) InsertMemberships(ctx context.Context, arg InsertMembershipsParams) error {
+	_, err := q.db.Exec(ctx, insertMemberships,
+		arg.TenantID,
+		arg.Ids,
+		arg.PersonIds,
+		arg.Statuses,
+		arg.JoinedAts,
+		arg.CreatedBys,
+		arg.ImportIds,
+		arg.ReportsTos,
 	)
 	return err
 }
@@ -324,6 +433,32 @@ func (q *Queries) InsertRoleAssignment(ctx context.Context, arg InsertRoleAssign
 	return err
 }
 
+const insertRoleAssignments = `-- name: InsertRoleAssignments :exec
+INSERT INTO identity.role_assignments (membership_id, role_id, tenant_id, assigned_at)
+SELECT u.membership_id, u.role_id, $1::uuid, $2::timestamptz
+FROM   (SELECT unnest($3::uuid[]) AS membership_id,
+               unnest($4::uuid[]) AS role_id) AS u
+`
+
+type InsertRoleAssignmentsParams struct {
+	TenantID      pgtype.UUID
+	AssignedAt    pgtype.Timestamptz
+	MembershipIds []pgtype.UUID
+	RoleIds       []pgtype.UUID
+}
+
+// The role assignments of a bulk import's chunk, one multi-row statement (one row per member
+// and role; ONE tenant). The composite foreign key checks each role and member against it.
+func (q *Queries) InsertRoleAssignments(ctx context.Context, arg InsertRoleAssignmentsParams) error {
+	_, err := q.db.Exec(ctx, insertRoleAssignments,
+		arg.TenantID,
+		arg.AssignedAt,
+		arg.MembershipIds,
+		arg.RoleIds,
+	)
+	return err
+}
+
 const listActiveMembershipRefsForPerson = `-- name: ListActiveMembershipRefsForPerson :many
 SELECT id, tenant_id
 FROM   identity.tenant_memberships
@@ -362,10 +497,55 @@ func (q *Queries) ListActiveMembershipRefsForPerson(ctx context.Context, personI
 	return items, nil
 }
 
+const listActiveMembershipsForPerson = `-- name: ListActiveMembershipsForPerson :many
+SELECT id, person_id, tenant_id, status, joined_at, left_at,
+       designation, department, status_message, reports_to,
+       created_by_membership_id, import_id
+FROM   identity.tenant_memberships
+WHERE  person_id = $1
+  AND  status    = 'active'
+ORDER  BY tenant_id
+`
+
+// Every ACTIVE membership of a Person across tenants, ordered by tenant (ADR
+// 0079: a person may be Active in several). Platform scope.
+func (q *Queries) ListActiveMembershipsForPerson(ctx context.Context, personID pgtype.UUID) ([]IdentityTenantMembership, error) {
+	rows, err := q.db.Query(ctx, listActiveMembershipsForPerson, personID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityTenantMembership
+	for rows.Next() {
+		var i IdentityTenantMembership
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.TenantID,
+			&i.Status,
+			&i.JoinedAt,
+			&i.LeftAt,
+			&i.Designation,
+			&i.Department,
+			&i.StatusMessage,
+			&i.ReportsTo,
+			&i.CreatedByMembershipID,
+			&i.ImportID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveMembershipsInTenantPage = `-- name: ListActiveMembershipsInTenantPage :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id
+       created_by_membership_id, import_id
 FROM   identity.tenant_memberships
 WHERE  tenant_id = $1::uuid
   AND  status = 'active'
@@ -429,7 +609,44 @@ func (q *Queries) ListActiveMembershipsInTenantPage(ctx context.Context, arg Lis
 			&i.StatusMessage,
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
+			&i.ImportID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveTenantsForPersons = `-- name: ListActiveTenantsForPersons :many
+SELECT person_id, tenant_id
+FROM   identity.tenant_memberships
+WHERE  person_id = ANY($1::uuid[])
+  AND  status = 'active'
+ORDER  BY person_id, tenant_id
+`
+
+type ListActiveTenantsForPersonsRow struct {
+	PersonID pgtype.UUID
+	TenantID pgtype.UUID
+}
+
+// The tenants each of the persons is Active in (plan 2026-12-07, pre-flight F7: the bulk import
+// warns person_existed only for a person Active in another company). One statement for every
+// person; idx_memberships_person_active. Cross-tenant: runs under the platform scope.
+func (q *Queries) ListActiveTenantsForPersons(ctx context.Context, personIds []pgtype.UUID) ([]ListActiveTenantsForPersonsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveTenantsForPersons, personIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveTenantsForPersonsRow
+	for rows.Next() {
+		var i ListActiveTenantsForPersonsRow
+		if err := rows.Scan(&i.PersonID, &i.TenantID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -492,7 +709,7 @@ func (q *Queries) ListActorsInTenantByPersons(ctx context.Context, arg ListActor
 const listAllMembershipsInTenantPage = `-- name: ListAllMembershipsInTenantPage :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id
+       created_by_membership_id, import_id
 FROM   identity.tenant_memberships
 WHERE  tenant_id = $1::uuid
   AND  (joined_at, id) < ($2::timestamptz, $3::uuid)
@@ -534,66 +751,7 @@ func (q *Queries) ListAllMembershipsInTenantPage(ctx context.Context, arg ListAl
 			&i.StatusMessage,
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listInactiveMembershipsInTenantPage = `-- name: ListInactiveMembershipsInTenantPage :many
-SELECT id, person_id, tenant_id, status, joined_at, left_at,
-       designation, department, status_message, reports_to,
-       created_by_membership_id
-FROM   identity.tenant_memberships
-WHERE  tenant_id = $1::uuid
-  AND  status = 'inactive'
-  AND  (joined_at, id) < ($2::timestamptz, $3::uuid)
-ORDER  BY joined_at DESC, id DESC
-LIMIT  $4
-`
-
-type ListInactiveMembershipsInTenantPageParams struct {
-	TenantID       pgtype.UUID
-	BeforeJoinedAt pgtype.Timestamptz
-	BeforeID       pgtype.UUID
-	Limit          int32
-}
-
-// Keyset-paginated INACTIVE listing (the ?status=inactive form of the users
-// list), same cursor contract as ListActiveMembershipsInTenantPage. A tenant's
-// deactivated set is small, so it reads the (tenant_id) range of
-// idx_memberships_tenant and sorts that.
-func (q *Queries) ListInactiveMembershipsInTenantPage(ctx context.Context, arg ListInactiveMembershipsInTenantPageParams) ([]IdentityTenantMembership, error) {
-	rows, err := q.db.Query(ctx, listInactiveMembershipsInTenantPage,
-		arg.TenantID,
-		arg.BeforeJoinedAt,
-		arg.BeforeID,
-		arg.Limit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []IdentityTenantMembership
-	for rows.Next() {
-		var i IdentityTenantMembership
-		if err := rows.Scan(
-			&i.ID,
-			&i.PersonID,
-			&i.TenantID,
-			&i.Status,
-			&i.JoinedAt,
-			&i.LeftAt,
-			&i.Designation,
-			&i.Department,
-			&i.StatusMessage,
-			&i.ReportsTo,
-			&i.CreatedByMembershipID,
+			&i.ImportID,
 		); err != nil {
 			return nil, err
 		}
@@ -655,10 +813,80 @@ func (q *Queries) ListMemberNames(ctx context.Context, arg ListMemberNamesParams
 	return items, nil
 }
 
+const listMembershipsByEmailsInTenant = `-- name: ListMembershipsByEmailsInTenant :many
+SELECT p.email,
+       m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
+       m.designation, m.department, m.status_message, m.reports_to,
+       m.created_by_membership_id, m.import_id
+FROM   identity.persons p
+JOIN   identity.tenant_memberships m ON m.person_id = p.id AND m.tenant_id = $1::uuid
+WHERE  p.email = ANY($2::text[])
+`
+
+type ListMembershipsByEmailsInTenantParams struct {
+	TenantID pgtype.UUID
+	Emails   []string
+}
+
+type ListMembershipsByEmailsInTenantRow struct {
+	Email                 string
+	ID                    pgtype.UUID
+	PersonID              pgtype.UUID
+	TenantID              pgtype.UUID
+	Status                string
+	JoinedAt              pgtype.Timestamptz
+	LeftAt                pgtype.Timestamptz
+	Designation           string
+	Department            string
+	StatusMessage         string
+	ReportsTo             pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	ImportID              pgtype.UUID
+}
+
+// The bulk import's duplicate check (plan 2026-12-07): the members of ONE tenant, any status,
+// whose person holds one of the emails. The tenant is an explicit predicate, not only row-level
+// security: the import's unit of work runs under the platform scope, where RLS is bypassed
+// (pre-flight F16). One probe of the unique email index per address, then the
+// uq_memberships_person_tenant probe of (person, tenant).
+func (q *Queries) ListMembershipsByEmailsInTenant(ctx context.Context, arg ListMembershipsByEmailsInTenantParams) ([]ListMembershipsByEmailsInTenantRow, error) {
+	rows, err := q.db.Query(ctx, listMembershipsByEmailsInTenant, arg.TenantID, arg.Emails)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMembershipsByEmailsInTenantRow
+	for rows.Next() {
+		var i ListMembershipsByEmailsInTenantRow
+		if err := rows.Scan(
+			&i.Email,
+			&i.ID,
+			&i.PersonID,
+			&i.TenantID,
+			&i.Status,
+			&i.JoinedAt,
+			&i.LeftAt,
+			&i.Designation,
+			&i.Department,
+			&i.StatusMessage,
+			&i.ReportsTo,
+			&i.CreatedByMembershipID,
+			&i.ImportID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMembershipsByIDs = `-- name: ListMembershipsByIDs :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id
+       created_by_membership_id, import_id
 FROM   identity.tenant_memberships
 WHERE  id = ANY($1::uuid[])
 ORDER  BY joined_at, id
@@ -688,6 +916,7 @@ func (q *Queries) ListMembershipsByIDs(ctx context.Context, dollar_1 []pgtype.UU
 			&i.StatusMessage,
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
+			&i.ImportID,
 		); err != nil {
 			return nil, err
 		}
@@ -702,7 +931,7 @@ func (q *Queries) ListMembershipsByIDs(ctx context.Context, dollar_1 []pgtype.UU
 const listMembershipsFilteredPage = `-- name: ListMembershipsFilteredPage :many
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id
+       m.created_by_membership_id, m.import_id
 FROM   identity.tenant_memberships m
 JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = $1::uuid
@@ -710,26 +939,27 @@ WHERE  m.tenant_id = $1::uuid
   AND  ($3::uuid IS NULL OR m.reports_to = $3::uuid)
   AND  ($4::text = ''
         OR ($4::text = 'none' AND m.reports_to IS NULL)
-        OR ($4::text = 'inactive' AND EXISTS (
+        OR ($4::text = 'left' AND EXISTS (
               SELECT 1 FROM identity.tenant_memberships mgr
-              WHERE  mgr.id = m.reports_to AND mgr.tenant_id = m.tenant_id AND mgr.status = 'inactive')))
-  AND  ($5::uuid IS NULL OR EXISTS (
+              WHERE  mgr.id = m.reports_to AND mgr.tenant_id = m.tenant_id AND mgr.status = 'left')))
+  AND  ($5::uuid IS NULL OR m.import_id = $5::uuid)
+  AND  ($6::uuid IS NULL OR EXISTS (
               SELECT 1 FROM identity.role_assignments ra
-              WHERE  ra.membership_id = m.id AND ra.role_id = $5::uuid))
+              WHERE  ra.membership_id = m.id AND ra.role_id = $6::uuid))
   -- the directory search (C3-2): ` + "`" + `search_pattern` + "`" + ` is a LIKE pattern, '' = no search; it matches the
   -- person's name (first and last), the email, the member's designation or department. Behind
   -- row-level security Postgres cannot serve a LIKE or a trigram operator from an index (they are not
   -- leakproof: proleakproof is false for textlike, texticlike and lower(text), measured), so the walk
   -- is bounded another way: the tenant's own members (idx_memberships_tenant) and a primary-key probe
   -- of the person per candidate. A company is thousands of members, never the whole platform.
-  AND  ($6::text = ''
-        OR m.designation ILIKE $6::text
-        OR m.department  ILIKE $6::text
-        OR (p.first_name || ' ' || p.last_name) ILIKE $6::text
-        OR p.email ILIKE $6::text)
-  AND  (m.joined_at, m.id) < ($7::timestamptz, $8::uuid)
+  AND  ($7::text = ''
+        OR m.designation ILIKE $7::text
+        OR m.department  ILIKE $7::text
+        OR (p.first_name || ' ' || p.last_name) ILIKE $7::text
+        OR p.email ILIKE $7::text)
+  AND  (m.joined_at, m.id) < ($8::timestamptz, $9::uuid)
 ORDER  BY m.joined_at DESC, m.id DESC
-LIMIT  $9
+LIMIT  $10
 `
 
 type ListMembershipsFilteredPageParams struct {
@@ -737,6 +967,7 @@ type ListMembershipsFilteredPageParams struct {
 	StatusFilter   string
 	ReportsTo      pgtype.UUID
 	ManagerFilter  string
+	ImportID       pgtype.UUID
 	RoleID         pgtype.UUID
 	SearchPattern  string
 	BeforeJoinedAt pgtype.Timestamptz
@@ -744,8 +975,9 @@ type ListMembershipsFilteredPageParams struct {
 	Limit          int32
 }
 
-// The users list narrowed by direct reports, by manager state and by role (ADR 0076 5.1), over
-// the status the caller asks for ('active', 'inactive' or 'all'); same keyset as the three
+// The users list narrowed by direct reports, by manager state, by role (ADR 0076 5.1) and by the
+// bulk import that created the member (plan 2026-12-07), over
+// the status the caller asks for ('active', 'inactive', 'left' or 'all'); same keyset as the three
 // statements above. Every filter is optional (NULL / ” skip it). The manager and role tests are
 // EXISTS probes on primary-key and idx_role_assignments lookups; reports_to has
 // idx_memberships_reports_to.
@@ -755,6 +987,7 @@ func (q *Queries) ListMembershipsFilteredPage(ctx context.Context, arg ListMembe
 		arg.StatusFilter,
 		arg.ReportsTo,
 		arg.ManagerFilter,
+		arg.ImportID,
 		arg.RoleID,
 		arg.SearchPattern,
 		arg.BeforeJoinedAt,
@@ -780,6 +1013,7 @@ func (q *Queries) ListMembershipsFilteredPage(ctx context.Context, arg ListMembe
 			&i.StatusMessage,
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
+			&i.ImportID,
 		); err != nil {
 			return nil, err
 		}
@@ -794,7 +1028,7 @@ func (q *Queries) ListMembershipsFilteredPage(ctx context.Context, arg ListMembe
 const listMembershipsForPerson = `-- name: ListMembershipsForPerson :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id
+       created_by_membership_id, import_id
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
 ORDER  BY joined_at
@@ -824,6 +1058,7 @@ func (q *Queries) ListMembershipsForPerson(ctx context.Context, personID pgtype.
 			&i.StatusMessage,
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
+			&i.ImportID,
 		); err != nil {
 			return nil, err
 		}
@@ -838,7 +1073,7 @@ func (q *Queries) ListMembershipsForPerson(ctx context.Context, personID pgtype.
 const listMembershipsHoldingRole = `-- name: ListMembershipsHoldingRole :many
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id
+       m.created_by_membership_id, m.import_id
 FROM   identity.tenant_memberships m
 JOIN   identity.role_assignments   ra ON ra.membership_id = m.id
 WHERE  ra.role_id = $1
@@ -869,6 +1104,7 @@ func (q *Queries) ListMembershipsHoldingRole(ctx context.Context, roleID pgtype.
 			&i.StatusMessage,
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
+			&i.ImportID,
 		); err != nil {
 			return nil, err
 		}
@@ -883,7 +1119,7 @@ func (q *Queries) ListMembershipsHoldingRole(ctx context.Context, roleID pgtype.
 const listMembershipsInCurrentTenant = `-- name: ListMembershipsInCurrentTenant :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id
+       created_by_membership_id, import_id
 FROM   identity.tenant_memberships
 ORDER  BY joined_at
 `
@@ -912,6 +1148,7 @@ func (q *Queries) ListMembershipsInCurrentTenant(ctx context.Context) ([]Identit
 			&i.StatusMessage,
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
+			&i.ImportID,
 		); err != nil {
 			return nil, err
 		}
@@ -926,7 +1163,7 @@ func (q *Queries) ListMembershipsInCurrentTenant(ctx context.Context) ([]Identit
 const listMembershipsLinkedTo = `-- name: ListMembershipsLinkedTo :many
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id
+       m.created_by_membership_id, m.import_id
 FROM   identity.tenant_memberships m
 WHERE  NOT (m.id = ANY($1::uuid[]))
   AND  (m.reports_to = ANY($1::uuid[])
@@ -961,6 +1198,7 @@ func (q *Queries) ListMembershipsLinkedTo(ctx context.Context, dollar_1 []pgtype
 			&i.StatusMessage,
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
+			&i.ImportID,
 		); err != nil {
 			return nil, err
 		}
@@ -975,7 +1213,7 @@ func (q *Queries) ListMembershipsLinkedTo(ctx context.Context, dollar_1 []pgtype
 const listMembershipsReportingTo = `-- name: ListMembershipsReportingTo :many
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id
+       m.created_by_membership_id, m.import_id
 FROM   identity.tenant_memberships m
 WHERE  m.reports_to = $1::uuid
 ORDER  BY m.joined_at, m.id
@@ -1004,6 +1242,69 @@ func (q *Queries) ListMembershipsReportingTo(ctx context.Context, dollar_1 pgtyp
 			&i.StatusMessage,
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
+			&i.ImportID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMembershipsWithStatusInTenantPage = `-- name: ListMembershipsWithStatusInTenantPage :many
+SELECT id, person_id, tenant_id, status, joined_at, left_at,
+       designation, department, status_message, reports_to,
+       created_by_membership_id, import_id
+FROM   identity.tenant_memberships
+WHERE  tenant_id = $1::uuid
+  AND  status = $2::text
+  AND  (joined_at, id) < ($3::timestamptz, $4::uuid)
+ORDER  BY joined_at DESC, id DESC
+LIMIT  $5
+`
+
+type ListMembershipsWithStatusInTenantPageParams struct {
+	TenantID       pgtype.UUID
+	Status         string
+	BeforeJoinedAt pgtype.Timestamptz
+	BeforeID       pgtype.UUID
+	Limit          int32
+}
+
+// Keyset-paginated listing of ONE non-active status (the ?status=inactive and ?status=left forms of
+// the users list), same cursor contract as ListActiveMembershipsInTenantPage. A tenant's switched-off
+// or departed set is small, so it reads the (tenant_id) range of idx_memberships_tenant and sorts that.
+func (q *Queries) ListMembershipsWithStatusInTenantPage(ctx context.Context, arg ListMembershipsWithStatusInTenantPageParams) ([]IdentityTenantMembership, error) {
+	rows, err := q.db.Query(ctx, listMembershipsWithStatusInTenantPage,
+		arg.TenantID,
+		arg.Status,
+		arg.BeforeJoinedAt,
+		arg.BeforeID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityTenantMembership
+	for rows.Next() {
+		var i IdentityTenantMembership
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.TenantID,
+			&i.Status,
+			&i.JoinedAt,
+			&i.LeftAt,
+			&i.Designation,
+			&i.Department,
+			&i.StatusMessage,
+			&i.ReportsTo,
+			&i.CreatedByMembershipID,
+			&i.ImportID,
 		); err != nil {
 			return nil, err
 		}
@@ -1024,6 +1325,42 @@ ORDER  BY permission_name
 
 func (q *Queries) ListPermissionOverridesByMembership(ctx context.Context, membershipID pgtype.UUID) ([]IdentityMembershipPermissionOverride, error) {
 	rows, err := q.db.Query(ctx, listPermissionOverridesByMembership, membershipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityMembershipPermissionOverride
+	for rows.Next() {
+		var i IdentityMembershipPermissionOverride
+		if err := rows.Scan(
+			&i.MembershipID,
+			&i.PermissionName,
+			&i.Kind,
+			&i.TenantID,
+			&i.UpdatedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPermissionOverridesByMemberships = `-- name: ListPermissionOverridesByMemberships :many
+SELECT membership_id, permission_name, kind, tenant_id, updated_at, expires_at
+FROM   identity.membership_permission_overrides
+WHERE  membership_id = ANY($1::uuid[])
+ORDER  BY membership_id, permission_name
+`
+
+// The permission overrides of many memberships in one statement (see
+// ListRoleAssignmentsByMemberships).
+func (q *Queries) ListPermissionOverridesByMemberships(ctx context.Context, ids []pgtype.UUID) ([]IdentityMembershipPermissionOverride, error) {
+	rows, err := q.db.Query(ctx, listPermissionOverridesByMemberships, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -1088,10 +1425,101 @@ func (q *Queries) ListRoleAssignmentsByMembership(ctx context.Context, membershi
 	return items, nil
 }
 
+const listRoleAssignmentsByMemberships = `-- name: ListRoleAssignmentsByMemberships :many
+SELECT membership_id, role_id, tenant_id, assigned_at
+FROM   identity.role_assignments
+WHERE  membership_id = ANY($1::uuid[])
+ORDER  BY membership_id, assigned_at, role_id
+`
+
+type ListRoleAssignmentsByMembershipsRow struct {
+	MembershipID pgtype.UUID
+	RoleID       pgtype.UUID
+	TenantID     pgtype.UUID
+	AssignedAt   pgtype.Timestamptz
+}
+
+// The role assignments of many memberships in one statement: a list hydrates every row's roles at
+// once, never one read per row. Grouped by membership, then as ListRoleAssignmentsByMembership.
+func (q *Queries) ListRoleAssignmentsByMemberships(ctx context.Context, ids []pgtype.UUID) ([]ListRoleAssignmentsByMembershipsRow, error) {
+	rows, err := q.db.Query(ctx, listRoleAssignmentsByMemberships, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRoleAssignmentsByMembershipsRow
+	for rows.Next() {
+		var i ListRoleAssignmentsByMembershipsRow
+		if err := rows.Scan(
+			&i.MembershipID,
+			&i.RoleID,
+			&i.TenantID,
+			&i.AssignedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSignInCompaniesForPerson = `-- name: ListSignInCompaniesForPerson :many
+SELECT m.id           AS membership_id,
+       m.tenant_id,
+       t.slug         AS tenant_slug,
+       t.display_name AS tenant_display_name,
+       t.status       AS tenant_status
+FROM   identity.tenant_memberships m
+JOIN   identity.tenants t ON t.id = m.tenant_id
+WHERE  m.person_id = $1
+  AND  m.status    = 'active'
+ORDER  BY lower(t.display_name), m.id
+`
+
+type ListSignInCompaniesForPersonRow struct {
+	MembershipID      pgtype.UUID
+	TenantID          pgtype.UUID
+	TenantSlug        string
+	TenantDisplayName string
+	TenantStatus      string
+}
+
+// The companies a Person may be offered at sign-in (ADR 0079): every ACTIVE
+// membership with its company's slug, display name and status, ordered like
+// GetPersonAndActiveMembershipsByEmail. Platform scope.
+func (q *Queries) ListSignInCompaniesForPerson(ctx context.Context, personID pgtype.UUID) ([]ListSignInCompaniesForPersonRow, error) {
+	rows, err := q.db.Query(ctx, listSignInCompaniesForPerson, personID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSignInCompaniesForPersonRow
+	for rows.Next() {
+		var i ListSignInCompaniesForPersonRow
+		if err := rows.Scan(
+			&i.MembershipID,
+			&i.TenantID,
+			&i.TenantSlug,
+			&i.TenantDisplayName,
+			&i.TenantStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSuperAdminMembershipsInTenant = `-- name: ListSuperAdminMembershipsInTenant :many
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at,
        m.left_at, m.designation, m.department, m.status_message,
-       m.reports_to, m.created_by_membership_id
+       m.reports_to, m.created_by_membership_id, m.import_id
 FROM   identity.tenant_memberships m
 JOIN   identity.role_assignments  ra ON ra.membership_id = m.id
 JOIN   identity.roles             r  ON r.id = ra.role_id
@@ -1128,6 +1556,7 @@ func (q *Queries) ListSuperAdminMembershipsInTenant(ctx context.Context, tenantI
 			&i.StatusMessage,
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
+			&i.ImportID,
 		); err != nil {
 			return nil, err
 		}
@@ -1139,12 +1568,12 @@ func (q *Queries) ListSuperAdminMembershipsInTenant(ctx context.Context, tenantI
 	return items, nil
 }
 
-const searchActiveMembersByName = `-- name: SearchActiveMembersByName :many
-SELECT m.id AS membership_id, p.first_name, p.last_name, m.designation
+const searchCurrentMembersByName = `-- name: SearchCurrentMembersByName :many
+SELECT m.id AS membership_id, p.first_name, p.last_name, m.designation, m.status
 FROM   identity.tenant_memberships m
 JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = $1::uuid
-  AND  m.status = 'active'
+  AND  m.status <> 'left'
   AND  p.is_active
   AND  NOT p.is_globally_suspended
   AND  (p.first_name || ' ' || p.last_name) ILIKE $2::text
@@ -1155,7 +1584,7 @@ ORDER  BY lower(p.first_name), lower(p.last_name), m.id
 LIMIT  $5
 `
 
-type SearchActiveMembersByNameParams struct {
+type SearchCurrentMembersByNameParams struct {
 	TenantID   pgtype.UUID
 	Pattern    string
 	Restricted bool
@@ -1163,23 +1592,23 @@ type SearchActiveMembersByNameParams struct {
 	Limit      int32
 }
 
-type SearchActiveMembersByNameRow struct {
+type SearchCurrentMembersByNameRow struct {
 	MembershipID pgtype.UUID
 	FirstName    string
 	LastName     string
 	Designation  string
+	Status       string
 }
 
-// Member picker (lead reassignment): ACTIVE members of the transaction tenant
-// whose display name contains the pattern. Returns the membership id, the
-// person's names and the designation, never an email or phone. The pattern is
-// built by the caller with LIKE wildcards escaped (backslash is the escape
-// character). Persons who are inactive or globally suspended are
-// not offered. tenant_id is bound explicitly on top of RLS. A tenant's
-// active-member set is small, so the match runs over the (tenant_id) range of
-// idx_memberships_tenant_active_joined, with no trigram index of its own.
-func (q *Queries) SearchActiveMembersByName(ctx context.Context, arg SearchActiveMembersByNameParams) ([]SearchActiveMembersByNameRow, error) {
-	rows, err := q.db.Query(ctx, searchActiveMembersByName,
+// Member picker (lead reassignment): the members of the transaction tenant who are still with the
+// company (active or switched off; never one who left) whose display name contains the pattern.
+// Returns the membership id, the person's names, the designation and the member's status, never an
+// email or phone. The pattern is built by the caller with LIKE wildcards escaped (backslash is the
+// escape character). Persons who are inactive or globally suspended are not offered. tenant_id is
+// bound explicitly on top of RLS. A tenant's member set is small, so the match runs over the
+// (tenant_id) range of idx_memberships_tenant, with no trigram index of its own.
+func (q *Queries) SearchCurrentMembersByName(ctx context.Context, arg SearchCurrentMembersByNameParams) ([]SearchCurrentMembersByNameRow, error) {
+	rows, err := q.db.Query(ctx, searchCurrentMembersByName,
 		arg.TenantID,
 		arg.Pattern,
 		arg.Restricted,
@@ -1190,14 +1619,15 @@ func (q *Queries) SearchActiveMembersByName(ctx context.Context, arg SearchActiv
 		return nil, err
 	}
 	defer rows.Close()
-	var items []SearchActiveMembersByNameRow
+	var items []SearchCurrentMembersByNameRow
 	for rows.Next() {
-		var i SearchActiveMembersByNameRow
+		var i SearchCurrentMembersByNameRow
 		if err := rows.Scan(
 			&i.MembershipID,
 			&i.FirstName,
 			&i.LastName,
 			&i.Designation,
+			&i.Status,
 		); err != nil {
 			return nil, err
 		}

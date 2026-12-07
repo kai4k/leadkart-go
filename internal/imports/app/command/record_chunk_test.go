@@ -1,0 +1,163 @@
+package command_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/imports/app/command"
+	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
+	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
+)
+
+var (
+	at       = time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	tenantA  = tenant.ID("0190a000-0000-7000-8000-00000000000a")
+	importID = uuid.MustParse("0190b000-0000-7000-8000-000000000001")
+	actor    = uuid.MustParse("0190a000-0000-7000-8000-0000000000aa")
+)
+
+// tenantUoW runs fn inline and counts the units of work; it records the tenant each was opened for.
+type tenantUoW struct{ tenants *[]string }
+
+func (u tenantUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func(context.Context) error) error {
+	*u.tenants = append(*u.tenants, tenantID)
+	return fn(ctx)
+}
+
+type rig struct {
+	entries *importlogtest.FakeRepository
+	tenants []string
+}
+
+func newRig() *rig { return &rig{entries: importlogtest.NewFakeRepository()} }
+
+func (r *rig) handler() command.RecordChunkHandler {
+	return command.NewRecordChunkHandler(tenantUoW{tenants: &r.tenants}, r.entries, r.entries)
+}
+
+func facts(chunk uuid.UUID, created, failed int, last bool, when time.Time) bulkimport.ChunkFacts {
+	return bulkimport.ChunkFacts{ImportID: importID, ChunkID: chunk, Kind: bulkimport.KindUsers, FileName: "team.xlsx",
+		ActorMembershipID: actor, Created: created, Failed: failed, LastChunk: last, At: when}
+}
+
+func (r *rig) entry(t *testing.T) *importlog.Entry {
+	t.Helper()
+	e, err := r.entries.GetByID(t.Context(), tenantA, importlog.ID(importID.String()))
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	return e
+}
+
+func TestRecordChunk_FirstChunkCreatesTheEntry(t *testing.T) {
+	t.Parallel()
+	r := newRig()
+	if err := r.handler().Handle(t.Context(), command.ChunkOutcome{Facts: facts(uuid.New(), 500, 0, false, at), TenantID: tenantA, Committed: true}); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	e := r.entry(t)
+	if e.Kind() != "users" || e.FileName() != "team.xlsx" || e.Actor().MembershipID.String() != actor.String() || !e.Actor().OperatorPersonID.IsZero() ||
+		e.Created() != 500 || e.Failed() != 0 || e.Status() != importlog.StatusRunning || !e.StartedAt().Equal(at) || e.TenantID() != tenantA {
+		t.Fatalf("entry = %+v", e)
+	}
+	if len(r.tenants) != 1 || r.tenants[0] != tenantA.String() {
+		t.Fatalf("units of work = %v, want one for the tenant", r.tenants)
+	}
+}
+
+func TestRecordChunk_SameChunkTwiceIsNoop(t *testing.T) {
+	t.Parallel()
+	r := newRig()
+	h := r.handler()
+	first := command.ChunkOutcome{Facts: facts(uuid.New(), 500, 0, false, at), TenantID: tenantA, Committed: true}
+	refusal := command.ChunkOutcome{Facts: facts(uuid.New(), 0, 3, false, at.Add(time.Minute)), TenantID: tenantA}
+	for _, o := range []command.ChunkOutcome{first, first, refusal, refusal} {
+		if err := h.Handle(t.Context(), o); err != nil {
+			t.Fatalf("Handle: %v", err)
+		}
+	}
+	e := r.entry(t)
+	if e.Created() != 500 || e.Failed() != 3 || e.Status() != importlog.StatusStopped {
+		t.Fatalf("entry = created %d failed %d %s; want 500, 3, stopped (each chunk once)", e.Created(), e.Failed(), e.Status())
+	}
+	if n := r.entries.ChunkCount(); n != 2 {
+		t.Fatalf("ledger holds %d chunks, want 2", n)
+	}
+}
+
+// A retried refused commit (same X-Command-Id; the idempotency middleware replays only 2xx) emits a
+// second refusal event. Its chunk id is derived from the command id (bulkimport.RefusalChunkID), so
+// the two refusal events are the same chunk to the log and count once.
+func TestRecordChunk_ARetriedRefusalCountsOnce(t *testing.T) {
+	t.Parallel()
+	r := newRig()
+	h := r.handler()
+	commandID := uuid.New()
+	refusalID := bulkimport.RefusalChunkID(uuid.MustParse(tenantA.String()), importID, commandID)
+	first := command.ChunkOutcome{Facts: facts(refusalID, 0, 3, false, at), TenantID: tenantA}
+	retried := command.ChunkOutcome{Facts: facts(refusalID, 0, 3, false, at.Add(2*time.Second)), TenantID: tenantA}
+	for _, o := range []command.ChunkOutcome{first, retried} {
+		if err := h.Handle(t.Context(), o); err != nil {
+			t.Fatalf("Handle: %v", err)
+		}
+	}
+	if e := r.entry(t); e.Failed() != 3 || e.Status() != importlog.StatusStopped || !e.UpdatedAt().Equal(at) {
+		t.Fatalf("entry = failed %d %s updated %v; want 3 stopped at the first refusal", e.Failed(), e.Status(), e.UpdatedAt())
+	}
+}
+
+func TestRecordChunk_CommittedLastChunkIsDone(t *testing.T) {
+	t.Parallel()
+	r := newRig()
+	h := r.handler()
+	steps := []command.ChunkOutcome{
+		{Facts: facts(uuid.New(), 500, 0, false, at), TenantID: tenantA, Committed: true},
+		{Facts: facts(uuid.New(), 0, 2, false, at.Add(time.Minute)), TenantID: tenantA},
+		{Facts: facts(uuid.New(), 400, 0, true, at.Add(2*time.Minute)), TenantID: tenantA, Committed: true},
+	}
+	for _, o := range steps {
+		if err := h.Handle(t.Context(), o); err != nil {
+			t.Fatalf("Handle: %v", err)
+		}
+	}
+	if e := r.entry(t); e.Created() != 900 || e.Failed() != 2 || e.Status() != importlog.StatusDone {
+		t.Fatalf("entry = created %d failed %d %s; want 900, 2, done", e.Created(), e.Failed(), e.Status())
+	}
+}
+
+func TestRecordChunk_MalformedFactsAreRefused(t *testing.T) {
+	t.Parallel()
+	good := facts(uuid.New(), 1, 0, false, at)
+	cases := map[string]command.ChunkOutcome{
+		"no tenant":       {Facts: good, Committed: true},
+		"no import id":    {Facts: func() bulkimport.ChunkFacts { f := good; f.ImportID = uuid.Nil; return f }(), TenantID: tenantA, Committed: true},
+		"no chunk id":     {Facts: func() bulkimport.ChunkFacts { f := good; f.ChunkID = uuid.Nil; return f }(), TenantID: tenantA, Committed: true},
+		"unknown kind":    {Facts: func() bulkimport.ChunkFacts { f := good; f.Kind = "staff"; return f }(), TenantID: tenantA, Committed: true},
+		"refused created": {Facts: good, TenantID: tenantA},
+	}
+	for name, o := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig()
+			if err := r.handler().Handle(t.Context(), o); !errors.Is(err, command.ErrMalformedChunk) {
+				t.Fatalf("err = %v, want ErrMalformedChunk", err)
+			}
+			if len(r.tenants) != 0 || r.entries.ChunkCount() != 0 {
+				t.Fatalf("a malformed chunk opened %d units of work, recorded %d chunks", len(r.tenants), r.entries.ChunkCount())
+			}
+		})
+	}
+}
+
+func TestRecordChunk_TheFileNameBoundIsTheContracts(t *testing.T) {
+	t.Parallel()
+	if importlog.MaxFileNameRunes != bulkimport.MaxFileNameRunes {
+		t.Fatalf("importlog.MaxFileNameRunes = %d, bulkimport.MaxFileNameRunes = %d", importlog.MaxFileNameRunes, bulkimport.MaxFileNameRunes)
+	}
+}

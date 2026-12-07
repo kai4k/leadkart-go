@@ -29,22 +29,22 @@ func (e MembershipCreatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 // future events may compute the tenant from a richer field set.
 func (e MembershipCreatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-// MembershipDeactivatedV1 — Membership marked Inactive (job change,
-// admin deactivation). Consumed by CRM (reassign open leads), Tasks
-// (reassign open work items), Notifications (silence per-user channels).
-type MembershipDeactivatedV1 struct {
+// MembershipLeftV1 — a member left the company: Active or Inactive → Left (ADR 0079; job change,
+// resignation). Consumed by CRM (hand over leads, reminder custody), Tasks (hand over open work
+// items) and identity (end that company's refresh families).
+type MembershipLeftV1 struct {
 	MembershipID  uuid.UUID `json:"membership_id"`
 	PersonID      uuid.UUID `json:"person_id"`
 	TenantIDClaim uuid.UUID `json:"tenant_id"`
 	Reason        string    `json:"reason"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 
-	// Handover is the plan for the leaver's work (ADR 0077); nil when the deactivation carried none.
+	// Handover is the plan for the leaver's work (ADR 0077); nil when the departure carried none.
 	Handover *MemberHandoverPlan `json:"handover,omitzero"`
 }
 
-// MemberHandoverPlan is the plan a deactivation carries for the leaver's work (a field of
-// [MembershipDeactivatedV1], not an event). To is manager | member | auto; TargetMembershipID is
+// MemberHandoverPlan is the plan a departure carries for the leaver's work (a field of
+// [MembershipLeftV1], not an event). To is manager | member | auto; TargetMembershipID is
 // the receiver for manager and member and the fallback for auto; the candidate lists are the
 // teammates auto picks the lightest-loaded from, per kind of work (those who hold the permission
 // to work it).
@@ -104,16 +104,54 @@ func (p MemberHandoverPlan) ForKind(leaver uuid.UUID, kind string) (handover.Pla
 }
 
 // Topic returns the canonical wire alias.
-func (MembershipDeactivatedV1) Topic() string { return "identity.membership_deactivated.v1" }
+func (MembershipLeftV1) Topic() string { return "identity.membership_left.v1" }
 
 // OccurredAt returns the domain timestamp.
-func (e MembershipDeactivatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+func (e MembershipLeftV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
 // TenantID satisfies [TenantScoped].
-func (e MembershipDeactivatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+func (e MembershipLeftV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-// MembershipReactivatedV1 — Inactive → Active (e.g. re-hire). Consumers
-// re-enable per-user channels closed by [MembershipDeactivatedV1].
+// MembershipSwitchedOffV1 — Active → Inactive (ADR 0079): the member is still with the company
+// and keeps their work, but cannot sign in. Consumed by identity (end that company's refresh
+// families).
+type MembershipSwitchedOffV1 struct {
+	MembershipID  uuid.UUID `json:"membership_id"`
+	PersonID      uuid.UUID `json:"person_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	Reason        string    `json:"reason"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (MembershipSwitchedOffV1) Topic() string { return "identity.membership_switched_off.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e MembershipSwitchedOffV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e MembershipSwitchedOffV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+// MembershipActivatedV1 — Inactive → Active (ADR 0079). Reason is empty when none was given.
+type MembershipActivatedV1 struct {
+	MembershipID  uuid.UUID `json:"membership_id"`
+	PersonID      uuid.UUID `json:"person_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	Reason        string    `json:"reason"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (MembershipActivatedV1) Topic() string { return "identity.membership_activated.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e MembershipActivatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e MembershipActivatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+// MembershipReactivatedV1 — Left → Active (e.g. re-hire). Consumers
+// re-enable per-user channels closed by [MembershipLeftV1].
 type MembershipReactivatedV1 struct {
 	MembershipID  uuid.UUID `json:"membership_id"`
 	PersonID      uuid.UUID `json:"person_id"`
@@ -259,7 +297,9 @@ func (e MembershipManagerRemovedV1) TenantID() uuid.UUID { return e.TenantIDClai
 // Compile-time assertions + registration.
 var (
 	_ TenantScoped = MembershipCreatedV1{}
-	_ TenantScoped = MembershipDeactivatedV1{}
+	_ TenantScoped = MembershipLeftV1{}
+	_ TenantScoped = MembershipSwitchedOffV1{}
+	_ TenantScoped = MembershipActivatedV1{}
 	_ TenantScoped = MembershipReactivatedV1{}
 	_ TenantScoped = MembershipRoleAssignedV1{}
 	_ TenantScoped = MembershipRoleRevokedV1{}
@@ -269,7 +309,9 @@ var (
 	_ TenantScoped = MembershipManagerRemovedV1{}
 
 	_ = register(MembershipCreatedV1{})
-	_ = register(MembershipDeactivatedV1{})
+	_ = register(MembershipLeftV1{})
+	_ = register(MembershipSwitchedOffV1{})
+	_ = register(MembershipActivatedV1{})
 	_ = register(MembershipReactivatedV1{})
 	_ = register(MembershipRoleAssignedV1{})
 	_ = register(MembershipRoleRevokedV1{})

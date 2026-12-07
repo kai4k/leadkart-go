@@ -1,0 +1,94 @@
+// Package command holds the import log's one command: record a chunk's outcome.
+package command
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
+)
+
+// ErrMalformedChunk is returned for a chunk event the log cannot record (no tenant, no import or
+// chunk id, a kind outside the closed list, counts that contradict the outcome). Retrying it cannot
+// help; the subscriber refuses it for good.
+var ErrMalformedChunk = errors.New("imports: malformed chunk event")
+
+// ChunkOutcome is one chunk event of any kind's module: its facts, the company it ran in (from
+// the event; the subscriber has checked it against the envelope) and whether it committed.
+type ChunkOutcome struct {
+	Facts     bulkimport.ChunkFacts
+	TenantID  tenant.ID
+	Committed bool
+}
+
+// RecordChunkHandler records a chunk on its import's line. The ledger row and the line are one
+// tenant unit of work: the first chunk creates the line, a chunk already in the ledger is a no-op
+// (events arrive at least once; a retried refusal carries the same chunk id), every other chunk is
+// added by [importlog.Entry.Record].
+type RecordChunkHandler struct {
+	uow     pg.TenantUnitOfWork
+	ledger  importlog.ChunkLedger
+	entries importlog.Repository
+}
+
+// NewRecordChunkHandler wires the handler.
+func NewRecordChunkHandler(uow pg.TenantUnitOfWork, ledger importlog.ChunkLedger, entries importlog.Repository) RecordChunkHandler {
+	if uow == nil || ledger == nil || entries == nil {
+		panic("imports command: NewRecordChunkHandler uow, ledger and entries required")
+	}
+	return RecordChunkHandler{uow: uow, ledger: ledger, entries: entries}
+}
+
+// Handle records o once. A malformed outcome is [ErrMalformedChunk] before anything is opened.
+func (h RecordChunkHandler) Handle(ctx context.Context, o ChunkOutcome) error {
+	f := o.Facts
+	id := importlog.ID(f.ImportID.String())
+	kind, known := bulkimport.ParseKind(string(f.Kind))
+	chunk := importlog.Chunk{ID: f.ChunkID.String(), Committed: o.Committed, Created: f.Created, Failed: f.Failed, Last: f.LastChunk, At: f.At}
+	switch {
+	case o.TenantID.IsZero() || f.ImportID == uuid.Nil || f.ChunkID == uuid.Nil:
+		return fmt.Errorf("%w: tenant, import and chunk ids required", ErrMalformedChunk)
+	case !known:
+		return fmt.Errorf("%w: kind %q is not an import kind", ErrMalformedChunk, f.Kind)
+	}
+	if err := chunk.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrMalformedChunk, err)
+	}
+	return h.uow.WithinTenantTx(ctx, o.TenantID.String(), func(ctx context.Context) error {
+		added, err := h.ledger.AddChunk(ctx, o.TenantID, id, chunk)
+		if err != nil || !added {
+			return err
+		}
+		err = h.entries.UpdateByID(ctx, o.TenantID, id, func(e *importlog.Entry) (bool, error) {
+			e.Record(chunk)
+			return true, nil
+		})
+		if !errors.Is(err, importlog.ErrNotFound) {
+			return err
+		}
+		e, err := importlog.New(o.TenantID, id, string(kind), f.FileName, actorOf(f), chunk)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrMalformedChunk, err)
+		}
+		return h.entries.Add(ctx, e)
+	})
+}
+
+// actorOf is who ran the import, as the chunk names them.
+func actorOf(f bulkimport.ChunkFacts) importlog.Actor {
+	var a importlog.Actor
+	if f.ActorMembershipID != uuid.Nil {
+		a.MembershipID = membership.ID(f.ActorMembershipID.String())
+	}
+	if f.OperatorPersonID != uuid.Nil {
+		a.OperatorPersonID = importlog.PersonID(f.OperatorPersonID.String())
+	}
+	return a
+}

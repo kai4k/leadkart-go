@@ -18,9 +18,9 @@ import (
 // filterOrg is a small company:
 //
 //	owner (active)
-//	├── leaver (inactive, holds role R)
-//	│   ├── ex1 (active)         reports to an inactive manager
-//	│   └── ex2 (inactive)
+//	├── leaver (left, holds role R)
+//	│   ├── ex1 (active)         reports to a manager who left
+//	│   └── ex2 (left)
 //	└── ex3 (active, holds role R)
 //	loner (active, no manager)
 type filterOrg struct {
@@ -51,9 +51,9 @@ func newFilterOrg(t *testing.T) filterOrg {
 	}
 	o := filterOrg{roleR: roleR}
 	o.owner = add(membership.StatusActive, "")
-	o.leaver = add(membership.StatusInactive, o.owner, roleR)
+	o.leaver = add(membership.StatusLeft, o.owner, roleR)
 	o.ex1 = add(membership.StatusActive, o.leaver)
-	o.ex2 = add(membership.StatusInactive, o.leaver)
+	o.ex2 = add(membership.StatusLeft, o.leaver)
 	o.ex3 = add(membership.StatusActive, o.owner, roleR)
 	o.loner = add(membership.StatusActive, "")
 	o.h = query.NewListUsersPagedHandler(mems, persons)
@@ -77,7 +77,7 @@ func (o filterOrg) list(t *testing.T, q query.ListUsersPagedQuery) []membership.
 
 func sorted(ids ...membership.ID) []membership.ID { slices.Sort(ids); return ids }
 
-// ADR 0076 5.1: GET /users filters reports_to, manager=none|inactive, and (the decision's role
+// ADR 0076 5.1: GET /users filters reports_to, manager=none|left, and (the decision's role
 // filter) role, on top of the status filter that was there before; they combine with AND.
 func TestListUsersPaged_Filters(t *testing.T) {
 	t.Parallel()
@@ -88,13 +88,14 @@ func TestListUsersPaged_Filters(t *testing.T) {
 		want []membership.ID
 	}{
 		{"no filter: the active listing as before", query.ListUsersPagedQuery{}, sorted(o.owner, o.ex1, o.ex3, o.loner)},
-		{"status inactive", query.ListUsersPagedQuery{Status: membership.FilterInactive}, sorted(o.leaver, o.ex2)},
+		{"status left", query.ListUsersPagedQuery{Status: membership.FilterLeft}, sorted(o.leaver, o.ex2)},
+		{"status inactive (switched off) is another listing", query.ListUsersPagedQuery{Status: membership.FilterInactive}, nil},
 		{"reports_to, active", query.ListUsersPagedQuery{ReportsTo: o.leaver}, sorted(o.ex1)},
 		{"reports_to, any status", query.ListUsersPagedQuery{ReportsTo: o.leaver, Status: membership.FilterAll}, sorted(o.ex1, o.ex2)},
 		{"reports_to the owner", query.ListUsersPagedQuery{ReportsTo: o.owner, Status: membership.FilterAll}, sorted(o.leaver, o.ex3)},
 		{"manager none", query.ListUsersPagedQuery{Manager: membership.ManagerNone}, sorted(o.owner, o.loner)},
-		{"manager inactive (the leaver's active reports)", query.ListUsersPagedQuery{Manager: membership.ManagerInactive}, sorted(o.ex1)},
-		{"manager inactive, every status", query.ListUsersPagedQuery{Manager: membership.ManagerInactive, Status: membership.FilterAll}, sorted(o.ex1, o.ex2)},
+		{"manager left (the leaver's active reports)", query.ListUsersPagedQuery{Manager: membership.ManagerLeft}, sorted(o.ex1)},
+		{"manager left, every status", query.ListUsersPagedQuery{Manager: membership.ManagerLeft, Status: membership.FilterAll}, sorted(o.ex1, o.ex2)},
 		{"role", query.ListUsersPagedQuery{RoleID: o.roleR}, sorted(o.ex3)},
 		{"role, every status", query.ListUsersPagedQuery{RoleID: o.roleR, Status: membership.FilterAll}, sorted(o.leaver, o.ex3)},
 		{"role and manager none", query.ListUsersPagedQuery{RoleID: o.roleR, Manager: membership.ManagerNone}, nil},

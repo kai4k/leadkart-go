@@ -285,12 +285,12 @@ func TestDeactivateRole_RoleInUseAndCeiling(t *testing.T) {
 
 	custom := w.customRole(t, "Held", 60)
 	active := w.member(t, custom)
-	inactive := w.memberSnap(t, membership.Snapshot{RoleAssignments: []role.ID{custom.ID(), w.exec.ID()}, Status: membership.StatusInactive})
+	inactive := w.memberSnap(t, membership.Snapshot{RoleAssignments: []role.ID{custom.ID(), w.exec.ID()}, Status: membership.StatusLeft})
 	admin := w.adminActor(t)
 	err := h.del.Handle(ctx, command.ChangeRoleStatusCommand{TenantID: awTenant, RoleID: custom.ID(), Actor: admin})
 	var inUse *command.RoleInUseError
 	if !errors.Is(err, command.ErrRoleInUse) || !errors.As(err, &inUse) || inUse.ActiveHolders != 1 || inUse.Holders != 2 || len(inUse.HolderNames) != 2 {
-		t.Fatalf("deactivate with an active and an inactive holder: %v, want RoleInUseError with 2 holders (1 active) and their names", err)
+		t.Fatalf("deactivate with an active and a departed holder: %v, want RoleInUseError with 2 holders (1 active) and their names", err)
 	}
 	if !custom.IsActive() || len(inactive.RoleAssignments()) != 2 {
 		t.Fatalf("a refused deactivation changed state: active=%v inactive roles=%v", custom.IsActive(), inactive.RoleAssignments())

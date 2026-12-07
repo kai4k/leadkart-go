@@ -24,7 +24,7 @@ type fakeMemberships struct {
 	Active map[string]struct{}
 }
 
-func (f *fakeMemberships) ExistsActiveInTenant(_ context.Context, _ tenant.ID, membershipID string) (bool, error) {
+func (f *fakeMemberships) ExistsCurrentInTenant(_ context.Context, _ tenant.ID, membershipID string) (bool, error) {
 	_, ok := f.Active[membershipID]
 	return ok, nil
 }

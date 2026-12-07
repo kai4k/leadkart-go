@@ -26,8 +26,9 @@ var ErrLastOwnerProtected = errs.New(errs.KindConflict, "authority", "the tenant
 // ErrOwnerProtected is returned when tenant.admin may not be revoked from an owner.
 var ErrOwnerProtected = errs.New(errs.KindConflict, "authority", "tenant.admin cannot be revoked from an owner")
 
-// ErrManagerNotEligible is returned when the proposed manager is inactive or not more senior than the subordinate.
-var ErrManagerNotEligible = errs.New(errs.KindInvalidInput, "authority", "manager must be an active member more senior than the subordinate")
+// ErrManagerNotEligible is returned when the proposed manager has left, cannot act, or is not more
+// senior than the subordinate (a switched-off manager is eligible, ADR 0079).
+var ErrManagerNotEligible = errs.New(errs.KindInvalidInput, "authority", "manager must be a member still with the company, more senior than the subordinate")
 
 // ErrRoleParentNotEligible is returned when the proposed parent role is not more senior than its child.
 var ErrRoleParentNotEligible = errs.New(errs.KindInvalidInput, "authority", "a parent role must be more senior than its child")

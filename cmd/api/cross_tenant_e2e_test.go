@@ -14,7 +14,7 @@
 //     http handlers, not the repository).
 //   - Tenant Admin cannot reach Platform-tier routes (403).
 //   - Platform operator JWT bypasses the same-tenant gate.
-//   - Single-Active-Membership invariant blocks email re-use.
+//   - A person Active in a company cannot register another (ADR 0079: until adding opens).
 //   - Impersonation session lifecycle + reason-too-short rejection.
 //   - Stats endpoint reflects real DB state.
 //
@@ -557,9 +557,9 @@ func TestE2E_CrossTenant_UserRouteHiddenAsNotFound(t *testing.T) {
 	}
 
 	deact := f.authedJSON(t, http.MethodPost,
-		"/api/v1/users/"+tenantB.MembershipID+"/deactivate",
+		"/api/v1/users/"+tenantB.MembershipID+"/departures",
 		tenantA.AccessToken,
-		ports.DeactivateUserRequest{Reason: "cross-tenant attack"})
+		ports.MarkUserLeftRequest{Reason: "cross-tenant attack"})
 	if deact.status != http.StatusNotFound {
 		t.Errorf("POST cross-tenant deactivate: status %d, want 404; body=%s", deact.status, deact.body)
 	}
@@ -867,35 +867,35 @@ func TestE2E_PlatformStats_ReflectsState(t *testing.T) {
 	}
 }
 
-// ----- Single-Active-Membership invariant -----------------------------------
+// ----- Registering with an email Active elsewhere ------------------------------
 
-// TestE2E_RegisterTenant_SameAdminEmailRejected — registering a
-// SECOND tenant with an admin email that already has an Active
-// Membership → 409 email_has_active_membership. Per
-// multi-tenancy.md "Identity model: at most one Active Membership
-// per Person" + the partial unique index.
-func TestE2E_RegisterTenant_SameAdminEmailRejected(t *testing.T) {
+// TestE2E_RegisterTenant_OwnerActiveElsewhereKeepsTheirLogin — registering a SECOND tenant
+// with an admin email that already has an Active membership makes that person its owner with the
+// login they have (ADR 0079): 201 person_existed, the typed admin password is not set, and the
+// person's own password now asks which company.
+func TestE2E_RegisterTenant_OwnerActiveElsewhereKeepsTheirLogin(t *testing.T) {
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "acme")
 
-	// Same email, different slug → second register attempt MUST fail.
 	suffix := ids.NewV7().String()[len(ids.NewV7().String())-8:]
+	typed := "Different-Password-Still-9!"
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/tenants", f.mintPlatformTokenWith(t, nil, true), ports.RegisterTenantRequest{
 		Slug:           "globex-" + suffix,
 		LegalName:      "Globex Pharma Pvt Ltd",
 		DisplayName:    "Globex",
-		AdminEmail:     tenantA.Email, // collision
-		AdminPassword:  "Different-Password-Still-9!",
+		AdminEmail:     tenantA.Email, // Active in acme
+		AdminPassword:  typed,
 		AdminFirstName: "Globex",
 		AdminLastName:  "Admin",
 	})
-	if resp.status != http.StatusConflict {
-		t.Fatalf("status: got %d want 409; body=%s", resp.status, resp.body)
+	f.wantStatus(t, "register a company for an owner Active elsewhere", resp, http.StatusCreated)
+	got := decodeInto[ports.RegisterTenantResponse](t, resp.body)
+	if !got.PersonExisted || got.PersonID != tenantA.PersonID {
+		t.Fatalf("registration: person %s person_existed %v, want acme's owner %s and true", got.PersonID, got.PersonExisted, tenantA.PersonID)
 	}
-	er := decodeError(t, resp.body)
-	if er.Error != ports.ErrCodeEmailHasActiveMembership {
-		t.Errorf("error code: got %q, want %q", er.Error, ports.ErrCodeEmailHasActiveMembership)
-	}
+	f.wantSignInRefused(t, "the typed admin password", tenantA.Email, typed)
+	f.wantForbidden(t, "the owner's own password", f.postJSON(t, "/api/v1/auth/login",
+		ports.LoginRequest{Email: tenantA.Email, Password: tenantA.Password, DeviceLabel: "e2e"}), http.StatusForbidden, ports.ErrCodeCompanyChoiceRequired)
 }
 
 // ----- Self-service positives (sanity that authentic happy paths work) ------

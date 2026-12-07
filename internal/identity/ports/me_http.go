@@ -88,10 +88,13 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 			Rank:                 actor.Rank().Int(),
 			Tier:                 string(actor.Rank().Tier()),
 			PasswordPolicy:       passwordRules(r.Context(), log, a, tenant.ID(c.TenantID)),
+			Companies:            []CompanyOptionDto{},
 		}
 
 		if c.Act != nil {
 			dto.Impersonation = impersonationContext(r.Context(), log, a, c.Act.SessionID, tenant.ID(c.TenantID))
+		} else {
+			dto.Companies = myCompanies(r.Context(), log, a, person.ID(c.Subject))
 		}
 
 		// Enrichment via the cached query handler — populates email +
@@ -166,4 +169,20 @@ func passwordRules(ctx context.Context, log *slog.Logger, a app.Application, ten
 		RequiresDigit:     view.RequiresDigit,
 		RequiresSymbol:    view.RequiresSymbol,
 	}
+}
+
+// myCompanies is the caller's sign-in-able companies as the wire shape (ADR 0079), read fresh. On
+// a read failure the list is empty and the failure logged: the switch menu is a courtesy, the
+// switch itself re-checks the membership.
+func myCompanies(ctx context.Context, log *slog.Logger, a app.Application, who person.ID) []CompanyOptionDto {
+	companies, err := a.Queries.GetMyCompanies.Handle(ctx, who)
+	if err != nil {
+		log.WarnContext(ctx, "capabilities: companies unavailable, returning none", "err", err)
+		return []CompanyOptionDto{}
+	}
+	out := make([]CompanyOptionDto, len(companies))
+	for i, c := range companies {
+		out[i] = companyOption(c.MembershipID, c.TenantID, c.DisplayName)
+	}
+	return out
 }

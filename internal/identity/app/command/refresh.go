@@ -62,9 +62,13 @@ var ErrSessionExpired = errors.New("refresh: session reached its absolute lifeti
 // ErrSessionReplaced accompanies [ErrRefreshRejected] (both match errors.Is) when the
 // refused token's session is no longer the person's one session: they signed in on
 // another device, which ended this one (one device at a time, owner decision
-// 2026-11-29). The BFF maps it to "You were signed out because you signed in on
+// 2026-11-29), or switched company (ADR 0079). The BFF maps it to "You were signed out because you signed in on
 // another device". It is only given for a token the caller already holds.
 var ErrSessionReplaced = errors.New("refresh: the person signed in on another device")
+
+// revokeReasonMembershipNotActive is the revocation reason of a family whose person no longer
+// holds an Active membership in the family's company when it is refreshed.
+const revokeReasonMembershipNotActive = "membership-not-active"
 
 // idleLifetime is the lifetime of one refresh token: the idle lifetime
 // (Refresh.SlidingTTL), never more than the absolute one. An unset (or too long)
@@ -118,7 +122,7 @@ type RefreshHandler struct {
 	// handler refreshes a session at most as often as it allows, keyed by the person whose
 	// family the presented token belongs to (one device at a time, so that is the session;
 	// review PSR-M1; owner decision 2026-11-29: the credential routes meet no per-address
-	// limit). A refused refresh rotates nothing and answers [TooManyAttemptsError]; a token
+	// limit). A refused refresh rotates nothing and answers [signin.TooManyAttemptsError]; a token
 	// that names no session spends nothing.
 	attempts AttemptLimiter
 }
@@ -289,22 +293,18 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		return RefreshResult{}, err
 	}
 
-	m, err := h.memberships.GetActiveForPerson(ctx, p.ID())
-	if err != nil {
-		// No Active Membership AT ALL → reject + revoke. Person changed
-		// jobs and the new tenant's onboarding hasn't completed.
+	// The session stays in its family's company (ADR 0079: a person may be Active in
+	// several). No Active membership there any more (switched off, left) → reject and
+	// revoke; the person signs in again and chooses among the companies they still have.
+	m, err := h.memberships.GetActiveForPersonInTenant(ctx, tn.ID(), p.ID())
+	switch {
+	case errors.Is(err, membership.ErrNotFound):
 		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke("no-active-membership", now)
+			return true, f.Revoke(revokeReasonMembershipNotActive, now)
 		})
 		return RefreshResult{}, ErrRefreshRejected
-	}
-	if m.TenantID() != tn.ID() {
-		// Active Membership moved to a DIFFERENT tenant — old family
-		// must die; client must re-login under new tenant scope.
-		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke("active-membership-changed-tenant", now)
-		})
-		return RefreshResult{}, ErrRefreshRejected
+	case err != nil:
+		return RefreshResult{}, fmt.Errorf("refresh: resolve membership: %w", err)
 	}
 
 	// 6. Resolve effective permissions + SuperUser flag — same shape
@@ -333,7 +333,7 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		return RefreshResult{}, fmt.Errorf("refresh: re-read family: %w", err)
 	}
 	if current.IsRevoked() {
-		if current.RevokeReason() == refreshtoken.RevokeReasonSessionReplaced {
+		if current.WasReplaced() {
 			return RefreshResult{}, refreshReplaced()
 		}
 		return RefreshResult{}, ErrRefreshRejected
@@ -370,11 +370,12 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 	}, nil
 }
 
-// refreshReplaced is the refusal of a session a sign-in on another device ended.
 // revokeReasonTemporaryPasswordExpired is the revocation reason of a must-change session
 // refused at refresh because its temporary password's lifetime ended (re-review 2 RR2-M7).
 const revokeReasonTemporaryPasswordExpired = "temporary_password_expired"
 
+// refreshReplaced is the refusal of a session another one ended: a sign-in on another device or
+// a company switch.
 func refreshReplaced() error {
 	return fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrSessionReplaced)
 }

@@ -4,11 +4,12 @@
 // the implementation lives in the composition root, because the tree is Identity's
 // data and no other module may read its schema.
 //
-// The tree includes inactive members and passes through them (H4): deactivation
+// The tree includes members who have left and passes through them (H4): leaving
 // never clears reports_to, so a leaver's records stay visible to the chain above
-// them and the reports of an inactive manager stay visible to the managers above.
-// A caller that needs living people only (an assignment target) filters on
-// [Node.Active].
+// them and the reports of a manager who left stay visible to the managers above.
+// An inactive member (ADR 0079: switched off, still with the company) is a node
+// like any other. A caller that needs people still with the company (an
+// assignment target) filters on [Node.Left].
 package hierarchy
 
 import (
@@ -28,8 +29,8 @@ const MaxReportingDepth = 64
 type Node struct {
 	// ID is the membership id, canonical lower-case UUID text.
 	ID string
-	// Active is false for a member who has left; they stay in the tree (H4).
-	Active bool
+	// Left is true for a member who has left; they stay in the tree (H4).
+	Left bool
 	// Depth is 0 for the member the walk started from, 1 for their direct reports.
 	Depth int
 }
@@ -44,7 +45,7 @@ type Reader interface {
 	Subtree(ctx context.Context, tenantID tenancy.ID, memberID string) ([]Node, error)
 
 	// Ancestors returns the members above memberID, nearest first: the manager at Depth 1, the
-	// manager's manager at Depth 2, and so on to the top, active or not (H4), each once and never
+	// manager's manager at Depth 2, and so on to the top, left or not (H4), each once and never
 	// the member themself. It walks the same reports_to links as Subtree, upward, so X is among
 	// the Ancestors of R exactly when R is in X's Subtree (and X is not R). An unknown member, or
 	// one with no manager, yields an empty slice. A cycle or the depth cap ends the walk with what

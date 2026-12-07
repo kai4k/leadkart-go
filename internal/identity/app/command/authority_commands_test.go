@@ -213,7 +213,7 @@ type handlers struct {
 	override command.ReplaceUserPermissionOverridesHandler
 	setMgr   command.AssignUserManagerHandler
 	clearMgr command.RemoveUserManagerHandler
-	deact    command.DeactivateUserHandler
+	deact    command.MarkMemberLeftHandler
 	react    reactivateOnly
 }
 
@@ -235,7 +235,7 @@ func (w *authzWorld) handlersAt(now func() time.Time) handlers {
 		override: command.NewReplaceUserPermissionOverridesHandler(fakeUoW{}, l, w.members, w.roles, p, now),
 		setMgr:   command.NewAssignUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
 		clearMgr: command.NewRemoveUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
-		deact:    newDeactivateUser(fakeUoW{}, l, w.members, w.roles, p, now),
+		deact:    newMarkMemberLeft(fakeUoW{}, l, w.members, w.roles, p, now),
 		react:    reactivateOnly{command.NewReactivateUserHandler(fakeUoW{}, l, w.members, w.roles, p, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), unlimitedAttempts{}, now)},
 	}
 }
@@ -254,7 +254,7 @@ func TestAuthorityCommands_ZeroActorDeniedBeforeLock(t *testing.T) {
 		"overrides":     h.override.Handle(ctx, command.ReplaceUserPermissionOverridesCommand{TenantID: awTenant, MembershipID: target.ID()}),
 		"set manager":   h.setMgr.Handle(ctx, command.AssignUserManagerCommand{TenantID: awTenant, MembershipID: target.ID(), ManagerID: membership.ID(awID(900))}),
 		"clear manager": h.clearMgr.Handle(ctx, command.RemoveUserManagerCommand{TenantID: awTenant, MembershipID: target.ID()}),
-		"deactivate":    h.deact.Handle(ctx, command.DeactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Reason: "x"}),
+		"deactivate":    h.deact.Handle(ctx, command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: target.ID(), Reason: "x"}),
 		"reactivate":    h.react.Handle(ctx, command.ReactivateUserCommand{TenantID: awTenant, MembershipID: target.ID()}),
 	}
 	for name, err := range cases {
@@ -390,7 +390,7 @@ func TestAuthorityCommands_DanglingRoleAssignmentIsInconsistentNotInternal(t *te
 	adminM := w.member(t, w.admin)
 	admin := actorAs(t, adminM.ID(), authority.RankAdmin, tenantAdminEffective()...)
 	h := w.handlers()
-	err := h.deact.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: dangling.ID(), Reason: "x", Actor: admin})
+	err := h.deact.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: dangling.ID(), Reason: "x", Actor: admin})
 	if !errors.Is(err, command.ErrMemberRolesInconsistent) || errors.Is(err, authority.ErrNoAuthority) {
 		t.Fatalf("err = %v, want ErrMemberRolesInconsistent only", err)
 	}
@@ -399,26 +399,26 @@ func TestAuthorityCommands_DanglingRoleAssignmentIsInconsistentNotInternal(t *te
 	}
 }
 
-func TestDeactivateUser_RankAndLastOwner(t *testing.T) {
+func TestMarkMemberLeft_RankAndLastOwner(t *testing.T) {
 	t.Parallel()
 	w := newAuthzWorld(t)
 	owner1 := w.member(t, w.owner)
 	h := w.handlers().deact
-	err := h.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: owner1.ID(), Reason: "offboarding test", Actor: superActor(t)})
+	err := h.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: owner1.ID(), Reason: "offboarding test", Actor: superActor(t)})
 	if !errors.Is(err, authority.ErrLastOwnerProtected) {
 		t.Fatalf("err = %v", err)
 	}
 	owner2 := w.member(t, w.owner)
 	adminM := w.member(t, w.admin)
 	admin := actorAs(t, adminM.ID(), authority.RankAdmin, tenantAdminEffective()...)
-	if err := h.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: owner2.ID(), Reason: "rank test", Actor: admin}); !errors.Is(err, authority.ErrInsufficientRank) {
+	if err := h.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: owner2.ID(), Reason: "rank test", Actor: admin}); !errors.Is(err, authority.ErrInsufficientRank) {
 		t.Fatalf("admin deactivates owner: %v, want ErrInsufficientRank", err)
 	}
 	ownerActor := actorAs(t, owner1.ID(), authority.RankOwner, tenantAdminEffective()...)
-	if err := h.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: owner2.ID(), Reason: "owner removes owner", Actor: ownerActor}); err != nil {
+	if err := h.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: owner2.ID(), Reason: "owner removes owner", Actor: ownerActor}); err != nil {
 		t.Fatalf("owner deactivates the other owner: %v", err)
 	}
-	if err := h.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: owner1.ID(), Reason: "last", Actor: superActor(t)}); !errors.Is(err, authority.ErrLastOwnerProtected) {
+	if err := h.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: owner1.ID(), Reason: "last", Actor: superActor(t)}); !errors.Is(err, authority.ErrLastOwnerProtected) {
 		t.Fatalf("owner1 is the last active owner again: %v", err)
 	}
 }
@@ -426,7 +426,7 @@ func TestDeactivateUser_RankAndLastOwner(t *testing.T) {
 func TestReactivateUser_Rank(t *testing.T) {
 	t.Parallel()
 	w := newAuthzWorld(t)
-	owner := w.memberSnap(t, membership.Snapshot{RoleAssignments: []role.ID{w.owner.ID()}, Status: membership.StatusInactive})
+	owner := w.memberSnap(t, membership.Snapshot{RoleAssignments: []role.ID{w.owner.ID()}, Status: membership.StatusLeft})
 	adminM := w.member(t, w.admin)
 	admin := actorAs(t, adminM.ID(), authority.RankAdmin, tenantAdminEffective()...)
 	h := w.handlers().react

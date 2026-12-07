@@ -12,7 +12,7 @@ import (
 
 // CI-stable handler names (messaging.md "stable handler names").
 const (
-	HandlerMembershipDeactivatedCustody = "crm.subscribers.MembershipDeactivatedCustody"
+	HandlerMembershipLeftCustody        = "crm.subscribers.MembershipLeftCustody"
 	HandlerMembershipReactivatedCustody = "crm.subscribers.MembershipReactivatedCustody"
 )
 
@@ -35,8 +35,8 @@ func NewMembershipCustodySubscriber(refresh jobs.CustodyRefresher, log *slog.Log
 	return &MembershipCustodySubscriber{refresh: refresh, log: log}
 }
 
-// HandleDeactivated is the typed cqrs handler for `identity.membership_deactivated.v1`.
-func (s *MembershipCustodySubscriber) HandleDeactivated(ctx context.Context, evt *identityevents.MembershipDeactivatedV1) error {
+// HandleLeft is the typed cqrs handler for `identity.membership_left.v1`.
+func (s *MembershipCustodySubscriber) HandleLeft(ctx context.Context, evt *identityevents.MembershipLeftV1) error {
 	return s.run(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.MembershipID.String())
 }
 

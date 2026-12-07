@@ -242,9 +242,26 @@ type RateLimitConfig struct {
 	EmailChange RouteLimit `koanf:"email_change"`
 
 	// CreateUser is the per-ACTING-person budget of POST /api/v1/users (re-review 2 OOS-C):
-	// its 409 email_has_active_membership and person_existed say whether an address is
-	// someone's sign-in, so adding members is never an unlimited oracle.
+	// its person_existed (and user_already_member) say whether an address is someone's sign-in,
+	// so adding members is never an unlimited oracle.
 	CreateUser RouteLimit `koanf:"create_user"`
+
+	// UserActivation is the per-ACTING-person budget of POST /api/v1/users/activations (ADR 0079):
+	// every call hands out up to 50 working credentials, so one admin cannot sweep a company
+	// faster than the budget allows. One call is one attempt, however many members it activates.
+	UserActivation RouteLimit `koanf:"user_activation"`
+
+	// CompanyChoice is the per-PERSON budget of the company choice and the company switch (ADR
+	// 0079): POST /api/v1/auth/login/companies and /login/company each spend one attempt of the
+	// person the verified company-choice token names (an unverifiable token is refused before any
+	// budget), and POST /api/v1/auth/company-switches one of the signed-in person (on top of the
+	// global limiter, which keys it by member).
+	CompanyChoice RouteLimit `koanf:"company_choice"`
+
+	// BulkImport is the per-COMPANY budget of every bulk import route together (dry runs and commits,
+	// every kind; POST /api/v1/users/bulk first): one call is one chunk of up to 500 rows. The
+	// default allows a 10,000-row file, which is 20 dry-run and 20 commit chunks, plus re-checks.
+	BulkImport RouteLimit `koanf:"bulk_import"`
 
 	// ChangePassword is the per-PERSON budget of current-password checks on
 	// POST /api/v1/auth/change-password (a signed-in route, so keyed by the
@@ -307,7 +324,10 @@ func Defaults() AppConfig {
 		// changes an email (their request, or an admin's edit) 5 times in a row, then once
 		// a minute (pending owner sign-off, ADR 0069 item 64). An admin adds 20 members in a
 		// row, then 2 a minute (a team's onboarding, never a sweep of addresses; re-review 2
-		// OOS-C, pending owner sign-off, ADR 0069 item 64).
+		// OOS-C, pending owner sign-off, ADR 0069 item 64). An admin activates 20 calls of 50
+		// switched-off members in a row (1,000 people), then one call a minute (ADR 0079, pending
+		// owner sign-off). A person lists or makes a company choice 10 times in a row, then 10 a
+		// minute (ADR 0079: a choice follows a verified password; pending owner sign-off).
 		RateLimit: RateLimitConfig{
 			Login:              RouteLimit{PerMinute: 6, Burst: MinLoginBurst},
 			Refresh:            RouteLimit{PerMinute: 30, Burst: 20},
@@ -316,6 +336,9 @@ func Defaults() AppConfig {
 			AdminPasswordReset: RouteLimit{PerMinute: 0.2, Burst: 5},
 			EmailChange:        RouteLimit{PerMinute: 1, Burst: 5},
 			CreateUser:         RouteLimit{PerMinute: 2, Burst: 20},
+			UserActivation:     RouteLimit{PerMinute: 1, Burst: 20},
+			CompanyChoice:      RouteLimit{PerMinute: 10, Burst: 10},
+			BulkImport:         RouteLimit{PerMinute: 30, Burst: 60},
 		},
 		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour},
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
@@ -424,6 +447,9 @@ func structToMap(cfg AppConfig) map[string]any {
 			"admin_password_reset": rl(cfg.RateLimit.AdminPasswordReset),
 			"email_change":         rl(cfg.RateLimit.EmailChange),
 			"create_user":          rl(cfg.RateLimit.CreateUser),
+			"user_activation":      rl(cfg.RateLimit.UserActivation),
+			"company_choice":       rl(cfg.RateLimit.CompanyChoice),
+			"bulk_import":          rl(cfg.RateLimit.BulkImport),
 		},
 		"argon2": map[string]any{
 			"max_concurrent": cfg.Argon2.MaxConcurrent,

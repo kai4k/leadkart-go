@@ -91,7 +91,7 @@ func TestAttack_Races_ApprovalsAreAtomicAndBounded(t *testing.T) {
 			id := w.submitFor(t, "exec2", x)
 			res := w.raceOnce(t,
 				w.call(http.MethodPost, "/api/v1/permission-requests/"+id+"/approve", w.tok(t, "admin"), ports.ApprovePermissionRequestRequest{DecisionReason: "race"}),
-				w.call(http.MethodPost, "/api/v1/users/"+exec2+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "race"}))
+				w.call(http.MethodPost, "/api/v1/users/"+exec2+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "race"}))
 			onlyStatuses(t, "approve", res[0], http.StatusOK, http.StatusConflict)
 			onlyStatuses(t, "deactivate", res[1], http.StatusOK)
 			approved := w.requestState(t, id) == "approved"
@@ -214,9 +214,10 @@ func TestAttack_Races_RolesAgainstTheirHoldersAndLinks(t *testing.T) {
 	})
 }
 
-// TestAttack_Races_PersonsAgainstTheirMemberships: (1) one person, inactive in two
-// tenants, is reactivated in both at once: at most one membership ends active and
-// no deadlock victim surfaces as a 500; (2) a global suspension races reactivating the other owner of the only owner's
+// TestAttack_Races_PersonsAgainstTheirMemberships: (1) one person, left in two
+// tenants, is reactivated in both at once: both end active (ADR 0079), exactly one answer
+// issues a temporary password and the other keeps it (person_existed), and no deadlock
+// victim surfaces as a 500; (2) a global suspension races reactivating the other owner of the only owner's
 // tenant: the tenant never ends without an active owner who can act.
 func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 	w := newAttackWorld(t)
@@ -237,7 +238,7 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 	t.Run("two reactivations of one person in two tenants", func(t *testing.T) {
 		m := f.createMember(t, w.owner, "twotenants")
 		f.assignRole(t, w.owner.AccessToken, m.membershipID, execRole)
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "setup"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate in T: %d %s", r.status, r.body)
 		}
 		vr := f.authedJSON(t, http.MethodPost, "/api/v1/users", w.victim.AccessToken, ports.CreateUserRequest{Email: m.email, Password: m.password, FirstName: "Two", LastName: "Tenants"})
@@ -245,25 +246,27 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 		if vr.status != http.StatusCreated || json.Unmarshal(vr.body, &cu) != nil {
 			t.Fatalf("attach the person to V: %d %s", vr.status, vr.body)
 		}
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/departures", w.victim.AccessToken, ports.MarkUserLeftRequest{Reason: "setup"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate in V: %d %s", r.status, r.body)
 		}
 		for round := range raceRounds {
 			res := w.raceOnce(t, w.staffReactivates(t, w.owner.TenantID, m.membershipID), w.staffReactivates(t, w.victim.TenantID, cu.MembershipID))
-			wins := 0
+			issued := 0
 			for _, r := range res {
-				// the loser is a 409 person_active_elsewhere (the unique index uq_memberships_person_active
-				// holds the invariant); exactly one winner, one active membership.
-				onlyStatuses(t, "reactivate", r, http.StatusCreated, http.StatusConflict)
-				if r.status == http.StatusConflict && errCodeOf(r) != "person_active_elsewhere" {
-					t.Errorf("the loser answered %d %s, want person_active_elsewhere", r.status, errCodeOf(r))
+				// the reactivation re-reads the person's Active set under the person lock: the first
+				// finds none and issues a temporary password, the second finds the first and keeps it.
+				onlyStatuses(t, "reactivate", r, http.StatusCreated)
+				got := decodeInto[ports.ReactivateUserResponse](t, r.body)
+				if (got.TemporaryPassword != "") == got.PersonExisted {
+					t.Errorf("round %d: temporary password of %d characters with person_existed %v, want exactly one of them",
+						round, len(got.TemporaryPassword), got.PersonExisted)
 				}
-				if r.status == http.StatusCreated {
-					wins++
+				if got.TemporaryPassword != "" {
+					issued++
 				}
 			}
-			if wins != 1 {
-				t.Fatalf("round %d: %d reactivations succeeded (statuses %d, %d), want exactly 1", round, wins, res[0].status, res[1].status)
+			if issued != 1 {
+				t.Fatalf("round %d: %d reactivations issued a temporary password, want exactly 1", round, issued)
 			}
 			active := 0
 			if u := f.getUser(t, w.owner.AccessToken, m.membershipID); u.Status == "active" {
@@ -272,12 +275,12 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 			if u := f.getUser(t, w.victim.AccessToken, cu.MembershipID); u.Status == "active" {
 				active++
 			}
-			if active != 1 {
-				t.Fatalf("round %d: the person has %d active memberships after two reactivations (statuses %d, %d), want exactly 1", round, active, res[0].status, res[1].status)
+			if active != 2 {
+				t.Fatalf("round %d: the person has %d active memberships after two reactivations, want both", round, active)
 			}
 			// back to inactive in both
-			f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "round over"})
-			f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "round over"})
+			f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "round over"})
+			f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/departures", w.victim.AccessToken, ports.MarkUserLeftRequest{Reason: "round over"})
 		}
 	})
 
@@ -293,7 +296,7 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 				zOwner = f.registerAndLogin(t, "pz"+string(rune('a'+round%26)))
 				q = f.createMember(t, zOwner, "pzq")
 				f.assignRole(t, zOwner.AccessToken, q.membershipID, ownerRoleOf(zOwner))
-				if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/deactivate", zOwner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
+				if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/departures", zOwner.AccessToken, ports.MarkUserLeftRequest{Reason: "setup"}); r.status != http.StatusOK {
 					t.Fatalf("deactivate the second owner: %d %s", r.status, r.body)
 				}
 			}
@@ -327,7 +330,7 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 					}
 					f.evictStamp(t, zOwner.PersonID)
 					zOwner.AccessToken = f.loginToken(t, zOwner.Email, zOwner.Password)
-					if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/deactivate", zOwner.AccessToken, ports.DeactivateUserRequest{Reason: "round over"}); r.status != http.StatusOK && r.status != http.StatusConflict {
+					if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/departures", zOwner.AccessToken, ports.MarkUserLeftRequest{Reason: "round over"}); r.status != http.StatusOK && r.status != http.StatusConflict {
 						t.Fatalf("round %d: deactivate the second owner again: %d %s", round, r.status, r.body)
 					}
 				}
@@ -364,16 +367,16 @@ func ownerRoleOf2(w *attackWorld, tenantID, opTok string, t *testing.T) string {
 	return ""
 }
 
-// TestAttack_Persons_ReactivatingWhileActiveElsewhereIsAConflict pins the secure
-// AND well-formed behaviour: reactivating a membership of a person who already has
-// an active membership in another tenant is a 4xx conflict, not an internal error.
-// The unique index uq_memberships_person_active holds the invariant; the command
-// maps its violation to 409 person_active_elsewhere.
-func TestAttack_Persons_ReactivatingWhileActiveElsewhereIsAConflict(t *testing.T) {
+// TestAttack_Persons_ReactivatingWhileActiveElsewhereKeepsTheLogin: reactivating a
+// membership of a person who is active in another tenant brings them back with the login they
+// have (ADR 0079): person_existed, no temporary password, and the password the first
+// reactivation issued still signs in. The command re-reads the person's active set under the
+// person lock.
+func TestAttack_Persons_ReactivatingWhileActiveElsewhereKeepsTheLogin(t *testing.T) {
 	w := newAttackWorld(t)
 	f := w.f
 	m := f.createMember(t, w.owner, "twotenants")
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate in T: %d %s", r.status, r.body)
 	}
 	vr := f.authedJSON(t, http.MethodPost, "/api/v1/users", w.victim.AccessToken, ports.CreateUserRequest{Email: m.email, Password: m.password, FirstName: "Two", LastName: "Tenants"})
@@ -381,16 +384,26 @@ func TestAttack_Persons_ReactivatingWhileActiveElsewhereIsAConflict(t *testing.T
 	if vr.status != http.StatusCreated || json.Unmarshal(vr.body, &cu) != nil {
 		t.Fatalf("attach the person to V: %d %s", vr.status, vr.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/departures", w.victim.AccessToken, ports.MarkUserLeftRequest{Reason: "setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate in V: %d %s", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", w.owner.AccessToken, nil); r.status != http.StatusCreated {
-		t.Fatalf("reactivate in T: %d %s", r.status, errCodeOf(r))
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", w.owner.AccessToken, nil)
+	f.wantStatus(t, "reactivate in T", r, http.StatusCreated)
+	inT := decodeInto[ports.ReactivateUserResponse](t, r.body)
+	if inT.TemporaryPassword == "" || inT.PersonExisted {
+		t.Fatalf("reactivate in T (active nowhere): person_existed %v, want a temporary password", inT.PersonExisted)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/reactivate", w.victim.AccessToken, nil); r.status != http.StatusConflict || errCodeOf(r) != "person_active_elsewhere" {
-		t.Errorf("reactivate in V while active in T: %d %s, want 409 person_active_elsewhere", r.status, r.body)
+	r = f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/reactivate", w.victim.AccessToken, nil)
+	f.wantStatus(t, "reactivate in V while active in T", r, http.StatusCreated)
+	if inV := decodeInto[ports.ReactivateUserResponse](t, r.body); inV.TemporaryPassword != "" || !inV.PersonExisted {
+		t.Errorf("reactivate in V while active in T: temporary password of %d characters, person_existed %v; want none and true",
+			len(inV.TemporaryPassword), inV.PersonExisted)
 	}
-	if u := f.getUser(t, w.victim.AccessToken, cu.MembershipID); u.Status == "active" {
-		t.Error("the refused reactivation left the second membership active")
+	if u := f.getUser(t, w.victim.AccessToken, cu.MembershipID); u.Status != "active" {
+		t.Errorf("V's membership after the reactivation: %q, want active", u.Status)
 	}
+	// T's password still signs in: a right password of a person active in two companies asks
+	// which one (a replaced credential would be 401 invalid_credentials)
+	login := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: m.email, Password: inT.TemporaryPassword, DeviceLabel: "e2e"})
+	f.wantForbidden(t, "sign in with T's temporary password", login, http.StatusForbidden, ports.ErrCodeCompanyChoiceRequired)
 }

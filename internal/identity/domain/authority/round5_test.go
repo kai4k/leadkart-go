@@ -151,7 +151,7 @@ func TestReLevel_KeepsReportingLinesStrictlyOrdered(t *testing.T) {
 	underMgr := mkMember(t, 42, tA, true, mgrM.ID(), execRole)             // holder reporting to a rank-20 manager
 	underSenior := mkMember(t, 43, tA, true, seniorM.ID(), execRole)       // holder reporting to a rank-15 manager
 	twoRoles := mkMember(t, 44, tA, true, mgrM.ID(), execRole, other)      // holder whose other role is rank 25
-	inactive := mkMember(t, 45, tA, false, mgrM.ID(), execRole)            // inactive holder under the manager
+	leaver := mkMember(t, 45, tA, false, mgrM.ID(), execRole)              // a holder who has left, under the manager
 	orphan := mkMember(t, 46, tA, true, membership.ID(uid(999)), execRole) // manager never loaded
 	boss := mkMember(t, 47, tA, true, "", execRole)                        // a holder with a direct report
 	report := mkMember(t, 48, tA, true, boss.ID(), mkRole(33, tA, "Report", false, 60, false))
@@ -159,9 +159,9 @@ func TestReLevel_KeepsReportingLinesStrictlyOrdered(t *testing.T) {
 
 	highR := mkRole(37, tA, "High", false, 15, false)
 	brokenUnder := mkMember(t, 50, tA, true, mgrM.ID(), highR) // rank 15 under a rank-20 manager: broken already
-	inactiveMgr := mkMember(t, 51, tA, false, "", mkRole(35, tA, "Gone manager", false, 40, false))
-	underInactiveMgr := mkMember(t, 52, tA, true, inactiveMgr.ID(), execRole)
-	inactiveReport := mkMember(t, 53, tA, false, boss.ID(), mkRole(36, tA, "Gone report", false, 60, false))
+	leftMgr := mkMember(t, 51, tA, false, "", mkRole(35, tA, "Gone manager", false, 40, false))
+	underLeftMgr := mkMember(t, 52, tA, true, leftMgr.ID(), execRole)
+	leftReport := mkMember(t, 53, tA, false, boss.ID(), mkRole(36, tA, "Gone report", false, 60, false))
 	linked := func(ms ...authority.Member) []authority.Member { return ms }
 	h := func(holders []authority.Member, link ...authority.Member) authority.RoleHolders {
 		return authority.RoleHolders{Holders: holders, Linked: link}
@@ -174,7 +174,7 @@ func TestReLevel_KeepsReportingLinesStrictlyOrdered(t *testing.T) {
 		{"a senior manager is not broken by the same move", admin.MayEditRole(execRole, 16, h(linked(underSenior), seniorM)), nil},
 		{"the holder's other role keeps their rank (25 stays junior to 20)", admin.MayEditRole(execRole, 30, h(linked(twoRoles), mgrM)), nil},
 		{"the holder's other role decides when it is more senior than the new level", admin.MayEditRole(execRole, 90, h(linked(twoRoles), mgrM)), nil},
-		{"an inactive holder is not checked", admin.MayEditRole(execRole, 11, h(linked(inactive), mgrM)), nil},
+		{"a holder who has left is not checked", admin.MayEditRole(execRole, 11, h(linked(leaver), mgrM)), nil},
 		{"a manager that was not loaded fails closed", admin.MayEditRole(execRole, 90, h(linked(orphan))), authority.ErrNoAuthority},
 		// the holder against their direct reports
 		{"a holder moved to or below their report breaks the line (the report is at 60)", admin.MayEditRole(execRole, 60, h(linked(boss), report)), authority.ErrRoleLevelBreaksReporting},
@@ -183,9 +183,9 @@ func TestReLevel_KeepsReportingLinesStrictlyOrdered(t *testing.T) {
 		{"both ends hold the role: they were equal already, so nothing is newly broken", admin.MayEditRole(execRole, 40, h(linked(boss, bossAndReport))), nil},
 		{"a line already broken and still broken does not block", admin.MayEditRole(highR, 18, h(linked(brokenUnder), mgrM)), nil},
 		{"a re-level that improves a broken line is allowed", admin.MayEditRole(highR, 25, h(linked(brokenUnder), mgrM)), nil},
-		{"an inactive manager is ignored", admin.MayEditRole(execRole, 40, h(linked(underInactiveMgr), inactiveMgr)), nil},
+		{"a manager who has left is ignored", admin.MayEditRole(execRole, 40, h(linked(underLeftMgr), leftMgr)), nil},
 		{"the same move against an active manager is refused", admin.MayEditRole(execRole, 20, h(linked(underMgr), mgrM)), authority.ErrRoleLevelBreaksReporting},
-		{"an inactive direct report is ignored", admin.MayEditRole(execRole, 60, h(linked(boss), inactiveReport)), nil},
+		{"a direct report who has left is ignored", admin.MayEditRole(execRole, 60, h(linked(boss), leftReport)), nil},
 		// a re-level that moves nobody's rank
 		{"a no-op re-level is not checked", admin.MayEditRole(execRole, 50, h(linked(underMgr), mgrM)), nil},
 		{"the rule binds a super user too", super.MayEditRole(execRole, 20, h(linked(underMgr), mgrM)), authority.ErrRoleLevelBreaksReporting},

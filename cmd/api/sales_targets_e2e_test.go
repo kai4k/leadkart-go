@@ -385,7 +385,7 @@ func TestE2E_SalesTargets_TheHomeCountsThePeopleWhoSell(t *testing.T) {
 	member("dispatch", role.SystemRoles.Tenant.DispatchManager)
 	member("accounts", role.SystemRoles.Tenant.AccountsManager)
 	leaver := member("leaver", role.SystemRoles.Tenant.SalesExecutive)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK && r.status != http.StatusNoContent {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left the company"}); r.status != http.StatusOK && r.status != http.StatusNoContent {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	toSet := func() int64 {

@@ -52,11 +52,11 @@ func TestE2E_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended(t *t
 	m := f.createMember(t, owner, "lifemember")
 
 	// A person is switched inactive and back; the row is never removed.
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the team"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left the team"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
-	if got := f.getUser(t, owner.AccessToken, m.membershipID); got.Status != "inactive" {
-		t.Fatalf("membership status %q after deactivate, want inactive (the row is kept)", got.Status)
+	if got := f.getUser(t, owner.AccessToken, m.membershipID); got.Status != "left" {
+		t.Fatalf("membership status %q after deactivate, want left (the row is kept)", got.Status)
 	}
 	// The refusal is exactly an unknown email's: same status and body.
 	wrong := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: m.email, Password: m.password, DeviceLabel: "d"})
@@ -67,7 +67,7 @@ func TestE2E_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended(t *t
 	// Back in, with the fresh temporary password the reactivation issued (re-review 2 RR2-C1).
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", owner.AccessToken, nil)
 	f.wantStatus(t, "reactivate", r, http.StatusCreated)
-	f.wantMustChange(t, "login after reactivate", m.email, decodeInto[ports.TemporaryPasswordResponse](t, r.body).TemporaryPassword)
+	f.wantMustChange(t, "login after reactivate", m.email, decodeInto[ports.ReactivateUserResponse](t, r.body).TemporaryPassword)
 
 	// A company is suspended and activated again; its status is never anything else.
 	f.suspendTenantHTTP(t, owner.TenantID)

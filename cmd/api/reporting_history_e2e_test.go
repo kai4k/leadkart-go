@@ -148,7 +148,7 @@ func TestE2E_ReportingHistory_EveryManagerChangeIsKept(t *testing.T) {
 	// stay under the leaver for the bulk transfer below (the state a failed hand-over leaves).
 	peer := f.createMember(t, owner, "peer")
 	f.assignRole(t, owner.AccessToken, peer.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{
 		Reason: "left", Handover: &ports.HandoverRequestDto{ReportsToMembershipID: peer.membershipID},
 	}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)

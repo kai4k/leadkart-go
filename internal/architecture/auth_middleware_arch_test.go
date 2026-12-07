@@ -30,6 +30,9 @@ var publicRoutesAllowList = map[string]bool{
 	"POST /api/v1/auth/login":   true,
 	"POST /api/v1/auth/refresh": true,
 	"POST /api/v1/auth/logout":  true,
+	// ADR 0079: the company choice; the signed company-choice token is the credential.
+	"POST /api/v1/auth/login/companies": true,
+	"POST /api/v1/auth/login/company":   true,
 }
 
 // ----------------------------------------------------------------------------
@@ -288,6 +291,16 @@ func TestArch_PasswordFieldsTyped(t *testing.T) {
 		// ADR 0078: the admin reset's one-time temporary password IS the response (201, Cache-Control:
 		// no-store, never logged or stored in clear: only its Argon2id hash is persisted).
 		"TemporaryPasswordResponse": true,
+		// ADR 0079: a bulk activation answers each activated person's one-time temporary password,
+		// on the same terms (200, Cache-Control: no-store, idempotency-ineligible, never logged or
+		// stored in clear): the command's result row and its wire row.
+		"ActivatedUser":    true,
+		"ActivatedUserDto": true,
+		// ADR 0079: a reactivation answers the one-time temporary password of a person Active in
+		// no other company, on the same terms (201, Cache-Control: no-store, never logged or stored
+		// in clear): the command's result and its wire answer.
+		"ReactivateUserResult":   true,
+		"ReactivateUserResponse": true,
 	}
 
 	type violation struct {

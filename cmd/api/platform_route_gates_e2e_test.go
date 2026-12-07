@@ -134,7 +134,7 @@ func TestE2E_PlatformGates_DeactivateViaHeaderRefusedAndUniform(t *testing.T) {
 	f := newE2EFixture(t)
 	zero := mintOperatorJWTExact(t, f.Issuer, f.persons, "", nil, false)
 	v := f.registerAndLogin(t, "deactvictim")
-	r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+v.MembershipID+"/deactivate", zero, ports.DeactivateUserRequest{Reason: "gate test reason"}, scopeHdr(v.TenantID))
+	r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+v.MembershipID+"/departures", zero, ports.MarkUserLeftRequest{Reason: "gate test reason"}, scopeHdr(v.TenantID))
 	if r.status != http.StatusForbidden || decodeErrorCode(t, r.body) != "tenant_scope_forbidden" {
 		t.Fatalf("zero-permission member deactivate via header: %d %s, want 403 tenant_scope_forbidden", r.status, r.body)
 	}
@@ -176,7 +176,7 @@ func TestE2E_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 	deact := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{scope, p.Platform.UsersManage}, false)
 	v := f.registerAndLogin(t, "okdeact")
 	m := f.createMember(t, v, "okdeactm") // a plain member: deactivating an owner needs platform.tenants.ownership
-	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", deact, ports.DeactivateUserRequest{Reason: "gate test reason"}, scopeHdr(v.TenantID)); r.status != http.StatusOK {
+	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", deact, ports.MarkUserLeftRequest{Reason: "gate test reason"}, scopeHdr(v.TenantID)); r.status != http.StatusOK {
 		t.Errorf("operator with platform.users.manage: %d %s, want 200", r.status, r.body)
 	}
 

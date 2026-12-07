@@ -52,7 +52,7 @@ type BulkReassignWorkItemsCommand struct {
 	// outside it is skipped as [SkipCodeWorkItemNotFound].
 	OnlyVisibleTo *Visibility
 	// MayAssignTo is the caller's scope as a target rule (W5, the resolved scope's MayAssignTo): nil
-	// means any active member (the caller's scope is the company).
+	// means any current member, active or switched off (the caller's scope is the company).
 	MayAssignTo func(member string) bool
 }
 
@@ -87,7 +87,7 @@ func NewBulkReassignWorkItemsHandler(reassign ReassignWorkItemHandler, repo work
 	return BulkReassignWorkItemsHandler{reassign: reassign, repo: repo, newBatchID: newBatchID}
 }
 
-// Handle moves the tasks. An unknown, inactive or out-of-scope target is [ErrInvalidAssignee] /
+// Handle moves the tasks. An unknown, left or out-of-scope target is [ErrInvalidAssignee] /
 // [ErrForbiddenReassign] for the whole call, answered before anything moves.
 func (h BulkReassignWorkItemsHandler) Handle(ctx context.Context, cmd BulkReassignWorkItemsCommand) (BulkReassignWorkItemsResult, error) {
 	if cmd.TenantID.IsZero() || cmd.ToAssignee == "" || (cmd.ActedBy == "" && cmd.ActOperatorID == "") {

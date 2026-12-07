@@ -36,7 +36,7 @@ func TestE2E_Audit_TenantFeedFiltersByActorAndTime(t *testing.T) {
 		ports.UpdateUserProfileRequest{Designation: "Field rep", Department: "Sales", StatusMessage: ""}); r.status != http.StatusOK {
 		t.Fatalf("profile update: %d %s", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+exec.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+exec.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 

@@ -19,9 +19,9 @@ type countingTeam struct{ walks *int }
 
 func (c countingTeam) Subtree(_ context.Context, _ tenancy.ID, m string) ([]hierarchy.Node, error) {
 	*c.walks++
-	out := []hierarchy.Node{{ID: m, Active: true}}
+	out := []hierarchy.Node{{ID: m}}
 	if m == lead.String() {
-		out = append(out, hierarchy.Node{ID: rep.String(), Active: true, Depth: 1})
+		out = append(out, hierarchy.Node{ID: rep.String(), Depth: 1})
 	}
 	return out, nil
 }

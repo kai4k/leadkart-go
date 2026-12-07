@@ -91,7 +91,7 @@ type stubTeam struct{ under []string }
 func (s stubTeam) Subtree(context.Context, tenancy.ID, string) ([]hierarchy.Node, error) {
 	out := make([]hierarchy.Node, 0, len(s.under))
 	for _, id := range s.under {
-		out = append(out, hierarchy.Node{ID: id, Active: true})
+		out = append(out, hierarchy.Node{ID: id})
 	}
 	return out, nil
 }

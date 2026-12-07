@@ -57,7 +57,7 @@ func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
 		SELECT md5('rkm' || g)::uuid, md5('rkp' || g)::uuid, md5('rk' || (g % 60))::uuid,
-		       CASE WHEN g % 7 = 0 THEN 'inactive' ELSE 'active' END, now()
+		       CASE WHEN g % 7 = 0 THEN 'left' ELSE 'active' END, now()
 		FROM generate_series(1, 36000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO identity.role_assignments (membership_id, role_id, tenant_id, assigned_at)
@@ -168,7 +168,7 @@ func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
 	// 60 companies x 600 members, two roles each; every 7th member has left
 	_, err = owner.Exec(ctx, `INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
 		SELECT md5('hm' || g)::uuid, md5('hp' || g)::uuid, md5('ht' || (g % 60))::uuid,
-		       CASE WHEN g % 7 = 0 THEN 'inactive' ELSE 'active' END, now()
+		       CASE WHEN g % 7 = 0 THEN 'left' ELSE 'active' END, now()
 		FROM generate_series(1, 36000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO identity.role_assignments (membership_id, role_id, tenant_id, assigned_at)

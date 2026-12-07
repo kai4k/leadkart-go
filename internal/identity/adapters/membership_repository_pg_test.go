@@ -16,26 +16,24 @@
 // tests are SQL-contract-only; business-rule + state-machine coverage
 // lives in membershiptest.FakeRepository unit tests):
 //
-//   - SQLSTATE 23505 from the partial unique index uq_memberships_person_
-//     active (WHERE status='active' AND NOT is_deleted) → ErrAlreadyActive,
-//     and the partial-index slot is RELEASED when the row flips out of
-//     'active' (Deactivate frees the slot for a new Active in another
-//     tenant).
+//   - A person may be Active in several tenants (ADR 0079): a second Active
+//     row in another tenant is accepted, ListActiveForPerson lists both
+//     (tenant order) and GetActiveForPersonInTenant answers each tenant's.
 //   - SQLSTATE 23505 from the unique index uq_memberships_person_tenant
 //     (a second membership in the same tenant, any status) → ErrAlreadyMember.
 //   - RLS policy enforcement — cross-tenant GetByID returns ErrNotFound.
-//   - GetActiveForPerson runs under BYPASSRLS (platform scope, no
-//     tenant GUC bound) so the login flow can resolve a person's active
-//     tenant before the tenant ctx exists.
+//   - ListActiveForPerson runs under BYPASSRLS (platform scope, no
+//     tenant GUC bound) so it reads across tenants before any tenant ctx
+//     exists.
 //   - Multi-table write in same tx: role_assignments + permission_overrides
 //     + profile child-table rows survive Add → GetByID hydration.
 //   - Composite FK fk_role_assignments_same_tenant rejects cross-tenant
 //     role IDs (declarative cross-tenant safety per ADR 0058).
 //
 // arch-test:raw-sql-justified — TestMembershipRepository_UpdateByID_
-//   DeactivateClearsActiveSlot intentionally bypasses the adapter
+//   MarkLeftRewritesStatus intentionally bypasses the adapter
 //   with a direct SELECT to assert the PHYSICAL row state
-//   (status='inactive') after Deactivate, proving the UPDATE rewrote
+//   (status='left') after MarkLeft, proving the UPDATE rewrote
 //   the column that the partial-index predicate filters on. Per ADR
 //   0062 §6 canonical SQL-contract shape (matches rolehierarchy +
 //   role soft-delete sharpenings).
@@ -98,9 +96,10 @@ func seedPerson(t *testing.T, repo *adapters.PersonRepository, addr string) *per
 	return p
 }
 
-// SQL-contract: SQLSTATE 23505 from uq_memberships_person_active blocks
-// a second Active row for the same Person across any tenant.
-func TestMembershipRepository_Add_SecondActive_ReturnsErrAlreadyActive(t *testing.T) {
+// SQL-contract (ADR 0079): a person Active in one tenant may be Active in another;
+// ListActiveForPerson lists both by tenant and GetActiveForPersonInTenant answers
+// each tenant's own, and nothing for a tenant where the person is not Active.
+func TestMembershipRepository_Add_ActiveInTwoTenants(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
@@ -110,21 +109,40 @@ func TestMembershipRepository_Add_SecondActive_ReturnsErrAlreadyActive(t *testin
 
 	tnA := seedTenant(t, tenants)
 	tnB := seedTenant(t, tenants)
-	p := seedPerson(t, persons, "switch@example.test")
+	tnC := seedTenant(t, tenants)
+	p := seedPerson(t, persons, "two-"+ids.NewV7().String()+"@example.test")
 
-	// Active in tenant A.
 	mA, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tnA.ID(), membership.ID(""), testNow)
-	ctxA := tenancy.WithID(t.Context(), tenancy.ID(tnA.ID().String()))
-	if err := memberships.Add(ctxA, mA); err != nil {
-		t.Fatalf("first Add: %v", err)
+	if err := memberships.Add(tenancy.WithID(t.Context(), tenancy.ID(tnA.ID().String())), mA); err != nil {
+		t.Fatalf("Add A: %v", err)
+	}
+	mB, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tnB.ID(), membership.ID(""), testNow)
+	if err := memberships.Add(tenancy.WithID(t.Context(), tenancy.ID(tnB.ID().String())), mB); err != nil {
+		t.Fatalf("Add B while Active in A: %v", err)
 	}
 
-	// Second Active in tenant B — partial unique index blocks it.
-	mB, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tnB.ID(), membership.ID(""), testNow)
-	ctxB := tenancy.WithID(t.Context(), tenancy.ID(tnB.ID().String()))
-	err := memberships.Add(ctxB, mB)
-	if !errors.Is(err, membership.ErrAlreadyActive) {
-		t.Fatalf("expected ErrAlreadyActive, got %v", err)
+	got, err := memberships.ListActiveForPerson(t.Context(), p.ID())
+	if err != nil {
+		t.Fatalf("ListActiveForPerson: %v", err)
+	}
+	want := []membership.ID{mA.ID(), mB.ID()}
+	if tnB.ID() < tnA.ID() {
+		want = []membership.ID{mB.ID(), mA.ID()}
+	}
+	if len(got) != 2 || got[0].ID() != want[0] || got[1].ID() != want[1] {
+		t.Fatalf("ListActiveForPerson: %d rows, want %v in tenant order", len(got), want)
+	}
+	for _, c := range []struct {
+		tn   tenant.ID
+		want membership.ID
+	}{{tnA.ID(), mA.ID()}, {tnB.ID(), mB.ID()}} {
+		m, err := memberships.GetActiveForPersonInTenant(t.Context(), c.tn, p.ID())
+		if err != nil || m.ID() != c.want {
+			t.Fatalf("GetActiveForPersonInTenant(%s): %v, %v; want %s", c.tn, m, err, c.want)
+		}
+	}
+	if _, err := memberships.GetActiveForPersonInTenant(t.Context(), tnC.ID(), p.ID()); !errors.Is(err, membership.ErrNotFound) {
+		t.Fatalf("a tenant without the person: %v, want ErrNotFound", err)
 	}
 }
 
@@ -147,7 +165,7 @@ func TestMembershipRepository_Add_SecondInTheSameTenant_ReturnsErrAlreadyMember(
 		t.Fatalf("first Add: %v", err)
 	}
 	if err := memberships.UpdateByID(ctx, tn.ID(), first.ID(), func(m *membership.Membership) (bool, error) {
-		return true, m.Deactivate("left", testNow)
+		return true, m.MarkLeft("left", membership.HandoverPlan{}, testNow)
 	}); err != nil {
 		t.Fatalf("Deactivate: %v", err)
 	}
@@ -185,13 +203,10 @@ func TestMembershipRepository_GetByID_OutsideTenantScope_NotFound(t *testing.T) 
 	}
 }
 
-// SQL-contract: uq_memberships_person_active releases its slot when
-// status flips out of 'active'. Two halves:
-//
-//  1. Physical row state via adapter-bypass SELECT: UPDATE rewrote
-//     status column (not a soft-delete), freeing the partial-index slot.
-//  2. Slot release admits a second Active for the same Person.
-func TestMembershipRepository_UpdateByID_DeactivateClearsActiveSlot(t *testing.T) {
+// SQL-contract: MarkLeft rewrites the status column (not a soft-delete), so the row leaves
+// the partial index of Active memberships: the physical row state via an adapter-bypass
+// SELECT, then the adapter's own reads (no Active membership in that tenant any more).
+func TestMembershipRepository_UpdateByID_MarkLeftRewritesStatus(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
@@ -200,7 +215,6 @@ func TestMembershipRepository_UpdateByID_DeactivateClearsActiveSlot(t *testing.T
 	memberships := adapters.NewMembershipRepository(pool, tx)
 
 	tnA := seedTenant(t, tenants)
-	tnB := seedTenant(t, tenants)
 	p := seedPerson(t, persons, "rotate@example.test")
 
 	// Active in tenant A.
@@ -212,7 +226,7 @@ func TestMembershipRepository_UpdateByID_DeactivateClearsActiveSlot(t *testing.T
 
 	// Deactivate in A.
 	err := memberships.UpdateByID(ctxA, tnA.ID(), mA.ID(), func(m *membership.Membership) (bool, error) {
-		if err := m.Deactivate("job change", testNow); err != nil {
+		if err := m.MarkLeft("job change", membership.HandoverPlan{}, testNow); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -222,7 +236,7 @@ func TestMembershipRepository_UpdateByID_DeactivateClearsActiveSlot(t *testing.T
 	}
 
 	// SQL-contract part 1: direct SELECT via OWNER DSN proves the UPDATE
-	// wrote status='inactive' (freeing the partial-index slot).
+	// wrote status='left' (freeing the partial-index slot).
 	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN())
 	if openErr != nil {
 		t.Fatalf("open owner DB: %v", openErr)
@@ -235,21 +249,22 @@ func TestMembershipRepository_UpdateByID_DeactivateClearsActiveSlot(t *testing.T
 	).Scan(&status); err != nil {
 		t.Fatalf("direct SELECT for physical row: %v", err)
 	}
-	if status != "inactive" {
-		t.Fatalf("physical row status: got %q want %q — Deactivate didn't update the status column", status, "inactive")
+	if status != "left" {
+		t.Fatalf("physical row status: got %q want %q — MarkLeft didn't update the status column", status, "left")
 	}
 
-	// SQL-contract part 2: slot release admits a new Active in another tenant.
-	mB, _ := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tnB.ID(), membership.ID(""), testNow)
-	ctxB := tenancy.WithID(t.Context(), tenancy.ID(tnB.ID().String()))
-	if err := memberships.Add(ctxB, mB); err != nil {
-		t.Fatalf("Add B after deactivate (partial-index slot release): %v", err)
+	// SQL-contract part 2: no Active membership of the person is left.
+	if _, err := memberships.GetActiveForPersonInTenant(t.Context(), tnA.ID(), p.ID()); !errors.Is(err, membership.ErrNotFound) {
+		t.Fatalf("GetActiveForPersonInTenant after MarkLeft: %v, want ErrNotFound", err)
+	}
+	if active, err := memberships.ListActiveForPerson(t.Context(), p.ID()); err != nil || len(active) != 0 {
+		t.Fatalf("ListActiveForPerson after MarkLeft: %d, %v; want none", len(active), err)
 	}
 }
 
-// SQL-contract: GetActiveForPerson runs without a tenant GUC bound;
+// SQL-contract: ListActiveForPerson runs without a tenant GUC bound;
 // the adapter opens under BYPASSRLS so it can scan across tenants.
-func TestMembershipRepository_GetActiveForPerson_BypassesRLS(t *testing.T) {
+func TestMembershipRepository_ListActiveForPerson_BypassesRLS(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
@@ -266,13 +281,13 @@ func TestMembershipRepository_GetActiveForPerson_BypassesRLS(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 
-	// Login flow: ctx has no tenant — GetActiveForPerson resolves it.
-	got, err := memberships.GetActiveForPerson(t.Context(), p.ID())
+	// ctx has no tenant — ListActiveForPerson reads across tenants.
+	got, err := memberships.ListActiveForPerson(t.Context(), p.ID())
 	if err != nil {
-		t.Fatalf("GetActiveForPerson: %v", err)
+		t.Fatalf("ListActiveForPerson: %v", err)
 	}
-	if got.ID() != mA.ID() {
-		t.Fatalf("id round-trip: got %q want %q", got.ID(), mA.ID())
+	if len(got) != 1 || got[0].ID() != mA.ID() {
+		t.Fatalf("id round-trip: got %d rows, want %q", len(got), mA.ID())
 	}
 }
 
@@ -423,7 +438,7 @@ func TestMembershipRepository_ListHoldingRole_ActiveAndInactiveHoldersOnly(t *te
 	inactive := add("holder-inactive@example.test", held, unheld)
 	add("not-a-holder@example.test", unheld)
 	if err := memberships.UpdateByID(ctx, tn.ID(), inactive.ID(), func(m *membership.Membership) (bool, error) {
-		return true, m.Deactivate("left", testNow)
+		return true, m.MarkLeft("left", membership.HandoverPlan{}, testNow)
 	}); err != nil {
 		t.Fatalf("Deactivate: %v", err)
 	}
@@ -442,7 +457,7 @@ func TestMembershipRepository_ListHoldingRole_ActiveAndInactiveHoldersOnly(t *te
 			t.Errorf("holder %s not hydrated", m.ID())
 		}
 	}
-	if status[active.ID()] != membership.StatusActive || status[inactive.ID()] != membership.StatusInactive {
+	if status[active.ID()] != membership.StatusActive || status[inactive.ID()] != membership.StatusLeft {
 		t.Errorf("holder statuses = %v", status)
 	}
 	// RLS: another tenant's scope sees no holders of this tenant's role.

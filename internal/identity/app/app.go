@@ -30,6 +30,8 @@ type Application struct {
 type Commands struct {
 	RegisterTenant    command.RegisterTenantHandler
 	Login             command.LoginHandler
+	ChooseCompany     command.ChooseCompanyHandler
+	SwitchCompany     command.SwitchCompanyHandler
 	Refresh           command.RefreshHandler
 	Logout            command.LogoutHandler
 	SavePreferences   command.SavePreferencesHandler
@@ -48,9 +50,11 @@ type Commands struct {
 
 	// User (Membership) management.
 	UpdateUserProfile              command.UpdateUserProfileHandler
-	DeactivateUser                 command.DeactivateUserHandler
+	SwitchOffUser                  command.SwitchOffUserHandler
+	MarkMemberLeft                 command.MarkMemberLeftHandler
 	RetryHandover                  command.RetryHandoverHandler
 	ReactivateUser                 command.ReactivateUserHandler
+	ActivateUsers                  command.ActivateUsersHandler
 	AssignUserRole                 command.AssignUserRoleHandler
 	RevokeUserRole                 command.RevokeUserRoleHandler
 	ReplaceUserPermissionOverrides command.ReplaceUserPermissionOverridesHandler
@@ -58,6 +62,7 @@ type Commands struct {
 	RemoveUserManager              command.RemoveUserManagerHandler
 	TransferReports                command.TransferReportsHandler
 	CreateUser                     command.CreateUserHandler
+	ImportMembers                  command.ImportMembersHandler
 
 	// Role management.
 	CreateRole             command.CreateRoleHandler
@@ -109,6 +114,8 @@ type Commands struct {
 // state mutation. Mirrors the [Commands] composition shape.
 type Queries struct {
 	ListSessions         query.ListSessionsHandler
+	CompanyChoices       query.CompanyChoicesHandler
+	GetMyCompanies       query.GetMyCompaniesHandler
 	GetPreferences       query.GetPreferencesHandler
 	GetCapabilities      query.CachedGetCapabilitiesHandler
 	GetOwnPasswordPolicy query.GetOwnPasswordPolicyHandler

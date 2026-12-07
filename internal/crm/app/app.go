@@ -40,16 +40,16 @@ type Application struct {
 }
 
 // MemberDirectory is the part of the reporting tree CRM needs beyond the scope: the members who
-// have left (their leads are the handover queue) and the effective manager of a member, the
-// nearest active member above them, who stands in for a leaver until their records are
+// have left (their leads are the handover queue; an inactive member keeps theirs, ADR 0079) and
+// the effective manager of a member, the nearest active member above them, who stands in for a leaver until their records are
 // reassigned.
 type MemberDirectory interface {
-	InactiveMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error)
+	LeftMemberIDs(ctx context.Context, tenantID tenancy.ID) ([]string, error)
 	EffectiveManager(ctx context.Context, tenantID tenancy.ID, memberID string) (string, error)
-	// IsActiveMember is a point lookup: whether memberID is an ACTIVE member of the company (false
-	// for a member who left and for an id that is not a member here). The assignee check of an
+	// IsCurrentMember is a point lookup: whether memberID is still with the company, Active or
+	// Inactive (false for a member who left and for an id that is not a member here). The assignee check of an
 	// all-scope caller uses it instead of walking the target's subtree.
-	IsActiveMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
+	IsCurrentMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
 }
 
 // Commands aggregates all CRM command handlers. One field per use case.

@@ -74,8 +74,8 @@ func TestE2E_LeaverLifecycle_DeactivateNeverBlocksAndOneCallMovesTheReports(t *t
 	// exactly as senior as the reports, so the skip rests on that rule and no other
 	peer := f.createMember(t, owner, "peer")
 	f.assignRole(t, owner.AccessToken, peer.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
-	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken,
-		ports.DeactivateUserRequest{
+	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/departures", owner.AccessToken,
+		ports.MarkUserLeftRequest{
 			Reason:   "left the company",
 			Handover: &ports.HandoverRequestDto{ReportsToMembershipID: peer.membershipID},
 		})
@@ -168,8 +168,8 @@ func TestE2E_LeaverLifecycle_DeactivateNeverBlocksAndOneCallMovesTheReports(t *t
 	f.assignRole(t, owner.AccessToken, exec3.membershipID, roleID(role.SystemRoles.Tenant.SalesExecutive))
 	link(leaver2.membershipID, mgr.membershipID)
 	link(exec3.membershipID, leaver2.membershipID)
-	dec2 := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver2.membershipID+"/deactivate", owner.AccessToken,
-		ports.DeactivateUserRequest{Reason: "left the company"})
+	dec2 := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver2.membershipID+"/departures", owner.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "left the company"})
 	var gone2 ports.UserDto
 	if dec2.status != http.StatusOK || json.Unmarshal(dec2.body, &gone2) != nil || gone2.Handover == nil {
 		t.Fatalf("deactivate with no plan: %d %s, want 200 with the hand-over", dec2.status, dec2.body)

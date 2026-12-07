@@ -47,11 +47,11 @@ func freshCases() []freshCase {
 		}},
 		{"deactivate", func(t *testing.T, w *authzWorld, a authority.Actor) (func() bool, error) {
 			target := w.member(t, w.exec)
-			err := w.handlers().deact.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Reason: "fresh actor test", Actor: a})
+			err := w.handlers().deact.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: target.ID(), Reason: "fresh actor test", Actor: a})
 			return func() bool { return target.Status() != membership.StatusActive }, err
 		}},
 		{"reactivate", func(t *testing.T, w *authzWorld, a authority.Actor) (func() bool, error) {
-			target := w.memberSnap(t, membership.Snapshot{Status: membership.StatusInactive, RoleAssignments: []role.ID{w.exec.ID()}})
+			target := w.memberSnap(t, membership.Snapshot{Status: membership.StatusLeft, RoleAssignments: []role.ID{w.exec.ID()}})
 			err := w.handlers().react.Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Actor: a})
 			return func() bool { return target.Status() == membership.StatusActive }, err
 		}},
@@ -251,8 +251,8 @@ func TestAuthorityCommands_RotateTheTargetsStampOnlyWhenSomethingChanged(t *test
 	step("clear manager", h.clearMgr.Handle(ctx, command.RemoveUserManagerCommand{TenantID: awTenant, MembershipID: target.ID(), Actor: admin}))
 	step("revoke", h.revoke.Handle(ctx, command.RevokeUserRoleCommand{TenantID: awTenant, MembershipID: target.ID(), RoleID: w.exec.ID(), Actor: admin}), "role_revoked")
 	step("revoke again (idempotent)", h.revoke.Handle(ctx, command.RevokeUserRoleCommand{TenantID: awTenant, MembershipID: target.ID(), RoleID: w.exec.ID(), Actor: admin}))
-	step("deactivate", h.deact.Handle(ctx, command.DeactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Reason: "rotation test", Actor: admin}), "deactivated")
-	step("deactivate again (idempotent)", h.deact.Handle(ctx, command.DeactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Reason: "rotation test", Actor: admin}))
+	step("deactivate", h.deact.Handle(ctx, command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: target.ID(), Reason: "rotation test", Actor: admin}), "deactivated")
+	step("deactivate again (idempotent)", h.deact.Handle(ctx, command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: target.ID(), Reason: "rotation test", Actor: admin}))
 	// A reactivation replaces the credential (re-review 2 RR2-C1): the stamp rotates with the
 	// issued password, not as a separate rotation (reactivate_user_credentials_test.go).
 	step("reactivate", h.react.Handle(ctx, command.ReactivateUserCommand{TenantID: awTenant, MembershipID: target.ID(), Actor: admin}))
@@ -526,7 +526,7 @@ func TestViewPermissionRequest_TheViewerIsReReadToo(t *testing.T) {
 	if err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r3.ID(), Actor: stale}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
 		t.Errorf("a demoted viewer: err = %v, want not found", err)
 	}
-	gone := w.memberSnap(t, membership.Snapshot{Status: membership.StatusInactive, RoleAssignments: []role.ID{w.exec.ID()}})
+	gone := w.memberSnap(t, membership.Snapshot{Status: membership.StatusLeft, LeftAt: testNow, RoleAssignments: []role.ID{w.exec.ID()}})
 	r2 := w.pending(t, gone, p.Crm.Leads.Read, 0)
 	if err := w.view.Handle(t.Context(), command.AuthorizePermissionRequestViewCommand{TenantID: awTenant, RequestID: r2.ID(), Actor: actorAs(t, gone.ID(), authority.RankUser)}); !errors.Is(err, command.ErrPermissionRequestNotFound) {
 		t.Errorf("a deactivated requester viewing their own request: err = %v, want not found", err)

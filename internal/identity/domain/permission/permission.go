@@ -91,6 +91,8 @@ type tenantsPermissions struct {
 }
 type usersPermissions struct {
 	View, Create, Update, Deactivate, Reactivate, Unlock, UpdatePermissions string
+	// Import adds members in bulk from a file (plan 2026-12-07): admin-tier only, like Create.
+	Import string
 }
 type rolesPermissions struct {
 	// Approve is the manager-approval permission introduced in ADR 0055.
@@ -382,6 +384,7 @@ var IdentityPermissions = struct {
 		Reactivate:        "identity.users.reactivate",
 		Unlock:            "identity.users.unlock",
 		UpdatePermissions: "identity.users.update_permissions",
+		Import:            "identity.users.import",
 	},
 	Roles: rolesPermissions{
 		View:    "identity.roles.view",
@@ -538,7 +541,7 @@ func allNames() []string {
 		p.Tenants.Suspend, p.Tenants.Activate,
 		p.Users.View, p.Users.Create, p.Users.Update,
 		p.Users.Deactivate, p.Users.Reactivate, p.Users.Unlock,
-		p.Users.UpdatePermissions,
+		p.Users.UpdatePermissions, p.Users.Import,
 		p.Roles.View, p.Roles.Create, p.Roles.Update, p.Roles.Manage,
 		p.Roles.Assign, p.Roles.Revoke, p.Roles.Approve,
 

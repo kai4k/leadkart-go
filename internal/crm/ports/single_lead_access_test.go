@@ -386,9 +386,9 @@ func (d directoryTeam) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hi
 	if !known {
 		return nil, nil
 	}
-	out := []hierarchy.Node{{ID: id, Active: act}}
+	out := []hierarchy.Node{{ID: id, Left: !act}}
 	for _, r := range d.under[id] {
-		out = append(out, hierarchy.Node{ID: r, Active: d.active[r], Depth: 1})
+		out = append(out, hierarchy.Node{ID: r, Left: !d.active[r], Depth: 1})
 	}
 	return out, nil
 }
@@ -423,7 +423,7 @@ func TestAssignLead_TargetMustBeActiveAndInScope(t *testing.T) {
 				active: map[string]bool{w.owner: true, w.other: true, ids["inactive"]: false, ids["outsider"]: true},
 				under:  map[string][]string{w.owner: {w.other, ids["inactive"]}},
 			}
-			w.useDirectory(fakeDirectory{members: []string{w.owner, w.other, ids["inactive"], ids["outsider"]}, inactive: []string{ids["inactive"]}})
+			w.useDirectory(fakeDirectory{members: []string{w.owner, w.other, ids["inactive"], ids["outsider"]}, left: []string{ids["inactive"]}})
 			target := ids[tc.target]
 			body := `{"assignee_membership_id":"` + target + `","reason":"handover"}`
 			r := httptest.NewRequestWithContext(h8Ctx(t.Context(), w.claims(w.owner, tc.perms...)), http.MethodPost, "/", strings.NewReader(body))

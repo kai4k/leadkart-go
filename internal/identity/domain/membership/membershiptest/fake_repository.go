@@ -11,9 +11,9 @@
 //     plumbing.
 //   - The fake is a FAITHFUL implementation of [membership.Repository]
 //     — not a mock-with-canned-responses. It honors every contract
-//     guarantee: ErrNotFound on missing IDs, ErrAlreadyActive on
-//     re-Add of a second-Active for the same Person (mirrors the SQL
-//     partial-unique index uq_memberships_person_active), joined_at
+//     guarantee: ErrNotFound on missing IDs, ErrAlreadyMember on a
+//     second membership of one Person in one tenant (mirrors the SQL
+//     unique index uq_memberships_person_tenant), joined_at
 //     ordering on ListForTenant, status='active' + tuple-comparison
 //     keyset on ListForTenantPage, active-only filter on
 //     HasActiveSuperAdmin (the fake answers conservatively false since
@@ -37,9 +37,11 @@ package membershiptest
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -56,46 +58,101 @@ type FakeRepository struct {
 	// row-level soft-deleted; the aggregate carries a Status enum
 	// (Active / Inactive). Lookups by ID succeed for every row
 	// regardless of status — the contract method that filters is
-	// the `_active_only` variants (ListForTenantPage, GetActiveForPerson,
+	// the `_active_only` variants (ListForTenantPage, ListActiveForPerson,
 	// HasActiveSuperAdmin).
 	rows map[membership.ID]*membership.Membership
+
+	// emails is the person → email the SQL adapter joins for ListByEmails; a test records it
+	// with [FakeRepository.RecordEmail] (the fake holds no persons).
+	emails map[person.ID]email.Address
 }
 
 // NewFakeRepository returns an empty in-memory membership repository.
 // Single-test-owner — each test should construct its own instance;
 // do NOT share one fake across parallel tests (no internal sync).
 func NewFakeRepository() *FakeRepository {
-	return &FakeRepository{rows: make(map[membership.ID]*membership.Membership)}
+	return &FakeRepository{rows: make(map[membership.ID]*membership.Membership), emails: make(map[person.ID]email.Address)}
 }
+
+// RecordEmail tells the fake the email of a person, the join ListByEmails reads in SQL.
+func (f *FakeRepository) RecordEmail(id person.ID, e email.Address) { f.emails[id] = e }
 
 // Compile-time interface conformance gate. Drift in
 // [membership.Repository] (a method renamed, signature changed) breaks
 // at build time before any test runs.
 var _ membership.Repository = (*FakeRepository)(nil)
 
-// Add persists a brand-new Membership. Returns
-// [membership.ErrAlreadyActive] if the PersonID already has an Active
-// Membership (mirrors the SQL adapter's translation of SQLSTATE 23505
-// from the partial unique index uq_memberships_person_active —
-// `WHERE status='active' AND NOT is_deleted`).
-//
-// A second membership of one person in one tenant, in any status, is
-// [membership.ErrAlreadyMember] (uq_memberships_person_tenant).
+// Add persists a brand-new Membership. A second membership of one person
+// in one tenant, in any status, is [membership.ErrAlreadyMember]
+// (uq_memberships_person_tenant). A person may be Active in several
+// tenants (ADR 0079).
 func (f *FakeRepository) Add(_ context.Context, m *membership.Membership) error {
 	for _, existing := range f.rows {
 		if existing.PersonID() == m.PersonID() && existing.TenantID() == m.TenantID() {
 			return membership.ErrAlreadyMember
 		}
 	}
-	if m.Status() == membership.StatusActive {
+	f.rows[m.ID()] = m
+	return nil
+}
+
+// AddMany persists brand-new memberships of one tenant all or nothing: a person who already has
+// a membership in the tenant (or twice in the batch) is [membership.ErrAlreadyMember] and nothing
+// is stored (uq_memberships_person_tenant).
+func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ms []*membership.Membership) error {
+	seen := make(map[person.ID]struct{}, len(ms))
+	for _, m := range ms {
+		if m.TenantID() != tenantID {
+			return fmt.Errorf("membershiptest: AddMany of tenant %s got a membership of %s", tenantID, m.TenantID())
+		}
+		if m.HasPendingEvents() || m.Designation() != "" || m.Department() != "" || m.StatusMessage() != "" ||
+			len(m.GrantedPermissions()) > 0 || len(m.RevokedPermissions()) > 0 {
+			return fmt.Errorf("membershiptest: AddMany got membership %s with what the adapter would lose", m.ID())
+		}
+		if _, dup := seen[m.PersonID()]; dup {
+			return membership.ErrAlreadyMember
+		}
+		seen[m.PersonID()] = struct{}{}
 		for _, existing := range f.rows {
-			if existing.PersonID() == m.PersonID() && existing.Status() == membership.StatusActive {
-				return membership.ErrAlreadyActive
+			if existing.PersonID() == m.PersonID() && existing.TenantID() == tenantID {
+				return membership.ErrAlreadyMember
 			}
 		}
 	}
-	f.rows[m.ID()] = m
+	for _, m := range ms {
+		f.rows[m.ID()] = m
+	}
 	return nil
+}
+
+// ListByEmails returns the tenant's memberships (any status) whose person has one of the emails
+// ([FakeRepository.RecordEmail]).
+func (f *FakeRepository) ListByEmails(_ context.Context, tenantID tenant.ID, es []email.Address) ([]membership.MemberByEmail, error) {
+	var out []membership.MemberByEmail
+	for _, m := range f.rows {
+		if m.TenantID() != tenantID {
+			continue
+		}
+		if e, ok := f.emails[m.PersonID()]; ok && slices.Contains(es, e) {
+			out = append(out, membership.MemberByEmail{Email: e, Membership: m})
+		}
+	}
+	return out, nil
+}
+
+// ListActiveTenantsForPersons returns the tenants each person is Active in, ordered by tenant;
+// a person Active nowhere is absent.
+func (f *FakeRepository) ListActiveTenantsForPersons(_ context.Context, personIDs []person.ID) (map[person.ID][]tenant.ID, error) {
+	out := map[person.ID][]tenant.ID{}
+	for _, m := range f.rows {
+		if m.Status() == membership.StatusActive && slices.Contains(personIDs, m.PersonID()) {
+			out[m.PersonID()] = append(out[m.PersonID()], m.TenantID())
+		}
+	}
+	for _, ts := range out {
+		slices.Sort(ts)
+	}
+	return out, nil
 }
 
 // UpdateByID loads, mutates via updateFn, persists — faithfully
@@ -154,6 +211,7 @@ func cloneMembership(m *membership.Membership) *membership.Membership {
 		StatusMessage:      m.StatusMessage(),
 		ReportsTo:          m.ReportsTo(),
 		CreatedBy:          m.CreatedBy(),
+		ImportID:           m.ImportID(),
 	})
 }
 
@@ -173,18 +231,28 @@ func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id membe
 	return m, nil
 }
 
-// GetActiveForPerson returns the single Active Membership for a Person
-// or [membership.ErrNotFound]. Mirrors the SQL adapter's lookup via the
-// partial-unique index uq_memberships_person_active — guaranteed at-
-// most-one row.
-func (f *FakeRepository) GetActiveForPerson(_ context.Context, personID person.ID) (*membership.Membership, error) {
-
+// GetActiveForPersonInTenant returns the Person's Active Membership in
+// tenantID or [membership.ErrNotFound].
+func (f *FakeRepository) GetActiveForPersonInTenant(_ context.Context, tenantID tenant.ID, personID person.ID) (*membership.Membership, error) {
 	for _, m := range f.rows {
-		if m.PersonID() == personID && m.Status() == membership.StatusActive {
+		if m.PersonID() == personID && m.TenantID() == tenantID && m.Status() == membership.StatusActive {
 			return m, nil
 		}
 	}
 	return nil, membership.ErrNotFound
+}
+
+// ListActiveForPerson returns every Active Membership of the Person across
+// tenants, ordered by tenant id like the SQL adapter.
+func (f *FakeRepository) ListActiveForPerson(_ context.Context, personID person.ID) ([]*membership.Membership, error) {
+	var out []*membership.Membership
+	for _, m := range f.rows {
+		if m.PersonID() == personID && m.Status() == membership.StatusActive {
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b *membership.Membership) int { return cmp.Compare(a.TenantID(), b.TenantID()) })
+	return out, nil
 }
 
 // ListForTenant returns all Memberships under the supplied tenant
@@ -301,6 +369,35 @@ func (f *FakeRepository) GetSubtreeHeight(_ context.Context, tenantID tenant.ID,
 	return height, nil
 }
 
+// GetDepths walks each id's chain upward like the adapter: members above it, any status, at most
+// 65 (hierarchy.MaxReportingDepth + 1; the domain does not import common/hierarchy); an id the
+// tenant does not hold has no entry.
+func (f *FakeRepository) GetDepths(_ context.Context, tenantID tenant.ID, ids []membership.ID) (map[membership.ID]int, error) {
+	byID := map[membership.ID]*membership.Membership{}
+	for _, m := range f.rows {
+		if m.TenantID() == tenantID {
+			byID[m.ID()] = m
+		}
+	}
+	out := map[membership.ID]int{}
+	for _, id := range ids {
+		m, ok := byID[id]
+		if !ok {
+			continue
+		}
+		depth := 0
+		for depth <= 64 {
+			above, ok := byID[m.ReportsTo()]
+			if !ok {
+				break
+			}
+			m, depth = above, depth+1
+		}
+		out[id] = depth
+	}
+	return out, nil
+}
+
 // ListForTenantPage returns the keyset-paginated slice of ACTIVE
 // Memberships per ADR 0038. Mirrors the SQL adapter's
 // ListActiveMembershipsInTenantPage:
@@ -409,7 +506,7 @@ func (f *FakeRepository) ListForTenantPageByStatus(ctx context.Context, tenantID
 		if m.TenantID() != tenantID {
 			continue
 		}
-		if filter == membership.FilterInactive && m.Status() != membership.StatusInactive {
+		if !statusMatches(filter, m.Status()) {
 			continue
 		}
 		if m.JoinedAt().Before(beforeJoinedAt) || (m.JoinedAt().Equal(beforeJoinedAt) && m.ID().String() < beforeID) {
@@ -445,18 +542,24 @@ func (f *FakeRepository) ListForTenantPageFiltered(_ context.Context, tenantID t
 	return out, nil
 }
 
+// statusMatches is the status predicate of every listing; the zero filter is the active one.
+func statusMatches(filter membership.StatusFilter, s membership.Status) bool {
+	switch filter {
+	case membership.FilterAll:
+		return true
+	case membership.FilterInactive:
+		return s == membership.StatusInactive
+	case membership.FilterLeft:
+		return s == membership.StatusLeft
+	default:
+		return s == membership.StatusActive
+	}
+}
+
 // matchesFilter is the status and narrowing predicate of [FakeRepository.ListForTenantPageFiltered].
 func (f *FakeRepository) matchesFilter(m *membership.Membership, lf membership.ListFilter) bool {
-	switch lf.Status {
-	case membership.FilterInactive:
-		if m.Status() != membership.StatusInactive {
-			return false
-		}
-	case membership.FilterAll:
-	default:
-		if m.Status() != membership.StatusActive {
-			return false
-		}
+	if !statusMatches(lf.Status, m.Status()) {
+		return false
 	}
 	if !lf.ReportsTo.IsZero() && m.ReportsTo() != lf.ReportsTo {
 		return false
@@ -466,11 +569,14 @@ func (f *FakeRepository) matchesFilter(m *membership.Membership, lf membership.L
 		if !m.ReportsTo().IsZero() {
 			return false
 		}
-	case membership.ManagerInactive:
+	case membership.ManagerLeft:
 		mgr, ok := f.rows[m.ReportsTo()]
-		if !ok || mgr.TenantID() != m.TenantID() || mgr.Status() != membership.StatusInactive {
+		if !ok || mgr.TenantID() != m.TenantID() || mgr.Status() != membership.StatusLeft {
 			return false
 		}
+	}
+	if lf.ImportID != "" && m.ImportID() != lf.ImportID {
+		return false
 	}
 	return lf.RoleID == "" || slices.Contains(m.RoleAssignments(), lf.RoleID)
 }
@@ -487,6 +593,8 @@ func (f *FakeRepository) CountByStatus(_ context.Context, tenantID tenant.ID) (m
 			out.Active++
 		case membership.StatusInactive:
 			out.Inactive++
+		case membership.StatusLeft:
+			out.Left++
 		}
 	}
 	return out, nil

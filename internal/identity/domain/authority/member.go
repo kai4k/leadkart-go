@@ -27,10 +27,15 @@ type Member struct {
 	// WithEffectiveManager. Unset means the stored link.
 	effectiveManager membership.ID
 	overrides        Overrides
-	// statusActive is the membership's own status (active), without the person
-	// state `active` also folds in: a locked or suspended person still holds
-	// their roles, so a role edit acts on them.
-	statusActive bool
+	// current is the membership's own status Active or Inactive (ADR 0079: a switched-off member
+	// is still with the company), without the person state `active` also folds in: a suspended
+	// person still holds their roles, so a role edit acts on them, and a switched-off one still
+	// manages their reports.
+	current bool
+	// left is the membership's status Left: the member left the company.
+	left bool
+	// canAct is whether the person behind the membership can act (see PersonState).
+	canAct bool
 	// levels is the effective level of every live role the member holds, by role
 	// id: the input of "what would this member's rank be if role X moved to L".
 	levels map[role.ID]Rank
@@ -100,7 +105,8 @@ func MemberOf(m *membership.Membership, roles []*role.Role, now time.Time, perso
 	}
 	out := Member{valid: true, id: id, tenantID: tid, rank: RankOf(roles),
 		active: person.CanAct() && m.Status() == membership.StatusActive, reportsTo: reportsTo,
-		overrides: liveOverrides(m, now), statusActive: m.Status() == membership.StatusActive,
+		overrides: liveOverrides(m, now), current: m.Status().IsCurrent(), left: m.Status() == membership.StatusLeft,
+		canAct: person.CanAct(),
 		levels: make(map[role.ID]Rank, len(roles))}
 	for _, r := range roles {
 		if !r.IsActive() {
@@ -216,6 +222,11 @@ func (m Member) rankIfRoleMovedTo(rid role.ID, l Rank) Rank {
 
 // IsActive reports whether the membership is active AND the person behind it can act.
 func (m Member) IsActive() bool { return m.valid && m.active }
+
+// MayBeManager reports whether the member can be someone's manager as far as their own state
+// goes: still with the company (Active or switched off, ADR 0079) and a person who can act.
+// A member who has left, or whose person is suspended, cannot.
+func (m Member) MayBeManager() bool { return m.valid && !m.left && m.canAct }
 
 // Overrides is a copy of the member's live permission overrides as loaded by
 // MemberOf (empty for the zero Member).

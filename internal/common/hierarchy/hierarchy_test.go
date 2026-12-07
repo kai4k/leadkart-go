@@ -10,9 +10,9 @@ import (
 func TestIDs(t *testing.T) {
 	t.Parallel()
 	nodes := []hierarchy.Node{
-		{ID: "a", Active: true, Depth: 0},
-		{ID: "b", Active: false, Depth: 1},
-		{ID: "c", Active: true, Depth: 2},
+		{ID: "a", Depth: 0},
+		{ID: "b", Left: true, Depth: 1},
+		{ID: "c", Depth: 2},
 	}
 	if got, want := hierarchy.IDs(nodes), []string{"a", "b", "c"}; !slices.Equal(got, want) {
 		t.Errorf("IDs = %v, want %v", got, want)

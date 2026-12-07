@@ -126,7 +126,7 @@ func handleCreateWorkItem(log *slog.Logger, a app.Application) http.Handler {
 		switch {
 		case errors.Is(err, command.ErrInvalidAssignee):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeInactive,
-				"assignee membership is not active in this tenant")
+				"assignee membership has left this tenant")
 			return
 		case err != nil && errors.Is(err, workitem.ErrInvalid):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidBody, err.Error())
@@ -389,10 +389,10 @@ func handleReassignWorkItem(log *slog.Logger, a app.Application) http.Handler {
 			OnlyVisibleTo:            visibilityOf(scope, c.MembershipID),
 		})
 		switch {
-		// ADR 0076 W5: unknown, inactive and outside-the-scope targets are one answer
+		// ADR 0076 W5: unknown, left and outside-the-scope targets are one answer
 		case errors.Is(err, command.ErrForbiddenReassign), errors.Is(err, command.ErrInvalidAssignee):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible,
-				"the new assignee must be an active member inside your scope")
+				"the new assignee must be a current member (not one who has left) inside your scope")
 		default:
 			writeWorkItemResult(w, log, r, a, tid, id, "reassign work item", err)
 		}
