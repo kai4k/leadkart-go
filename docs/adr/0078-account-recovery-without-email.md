@@ -37,6 +37,14 @@ Owner decisions (design `account-recovery-design.md`, owner-approved 2026-12-03;
 
 **Removed.** The four email-link routes, their commands, DTOs and error codes, the person columns of the pending reset and the pending email change (migration `20261203020001`, pre-launch, no data kept), the reset and confirm rate limits, and the worker's email dispatch subscriber. The `common/email` port (`email.Gateway`) stays, with no caller, for a future flow.
 
+## Addendum: owner decisions 2026-12-08 (Plan 1 final fix wave)
+
+**A shared login is the person's or LeadKart staff's (amends the credential rule and the Consequence "A person with an inactive membership elsewhere is their current company's to recover").** A person whose membership is current (Active OR Inactive, never Left) in any company other than the acting one holds a login that company still relies on: no company admin may reset their password, issue them a temporary password (activation, reactivation, joining), change their email or rotate their stamp through those credential paths. The credential rule answers `403 not_allowed_cross_company` to the company and leaves the person to themself (Account and Security) or to staff (`/platform/persons/...`). One predicate, `membership.CurrentElsewhere`, decides it everywhere (review M9; ADR 0079 addendum, decision 2). A join keeps the login (`person_existed`); a person with no credential yet gets the first temporary password from whichever company activates them first.
+
+**A LeadKart staff email is never attached by a company** (`409 staff_email`; ADR 0079 addendum, decision 3).
+
+**Budgets (ADR 0079 addendum, decision 5).** `admin_password_reset` is 2 a minute, burst 20; `email_change` 2 a minute, burst 20.
+
 ## Consequences
 
 - There is no anonymous password route: login and refresh are the only anonymous credential routes, and the edge launch gate (production checklist L1) shrinks accordingly.

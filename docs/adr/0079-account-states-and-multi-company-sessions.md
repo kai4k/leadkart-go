@@ -43,6 +43,38 @@ One reason rule serves the three reason-taking transitions: trimmed, at most `me
 
 **Deviations from the design (pre-flight F8).** Bulk activation answers at most 50 members per call (Argon2id hashing bounds it); the caller loops on `remaining`. The bulk-import request gains `last_chunk` and `file_name` (Plan 2).
 
+## Addendum: owner decisions 2026-12-08 (Plan 1 final fix wave)
+
+These amend the Decision above where they differ; ADR 0078 carries the credential rule's side.
+
+1. **Adding a person still current elsewhere is never blocked.** Company X may add, activate or reactivate a person who is Active or Inactive in company Y; marking them Left is Y's job. No refusal was added on activation or reactivation (this replaces the review's C1(b) proposal).
+2. **A shared login is only the person's or LeadKart staff's to change.** "Elsewhere" is one predicate, `membership.CurrentElsewhere` (a membership in another company that is Active OR Inactive, never Left), read by every guard of a credential, email or stamp change: the credential rule (`staffScope.decide`, `admitOneCompany`), the join and return path (`lockReturning` → `keepsSharedLogin`), activation, reactivation, add-member, registration and the import's `person_existed` warning (review M9). `person_existed` now means "the person holds a login and is current in another company": the join, activation and reactivation keep that login and issue no password. A person with no credential yet (imported, never activated) gets the first temporary password from whichever company activates them first. The departure's choice whether the temporary password survives stays Active-only (`membership.ActiveElsewhere`): an Inactive membership cannot sign in with it.
+3. **A LeadKart staff email is never attached by a company.** Add member (`POST /users`), registration (`POST /tenants`) and an import row refuse an address of a current member of the platform tenant: `409 staff_email` (import: `errors.email: [staff_email]`, dry run included). LeadKart's own tenant adds its staff as ever. An email change to any used address is already `409 email_taken`, a staff address included. The refusal says only that the address is staff's, and only to a caller who may add members (rate-limited, `create_user`).
+4. **The old company is told of every sign-in elsewhere.** Every session start (a password sign-in, the company choice, a switch) names its company (`person.SessionCompany`; `identity.person_session_started.v1` gains `tenant_id` and `membership_id`). Notifications (`SignedInElsewhereSubscriber`, bound to Identity reads in `cmd/internal/bridges.SignedInElsewhere`) tells every other company where the person is Active or Inactive: its members holding `identity.users.deactivate` or `tenant.admin`, and the person's Active manager there, never the person, at most 20 a company. Copy: "<Name> signed in to another company. If they have left, mark them as left." Category `member_signed_in_elsewhere` (migration `20261208000001`), target kind `team_member` whose `id` is the member's membership id, which the web opens as page state in Team, never in a URL. Ruling: the notice does not name the company signed in to (cross-company privacy; cheap to change). It is replay-safe (a sign-in does not un-happen) and deduplicated per membership and session.
+5. **Rate limits: normal use never meets a 429; a budget bites only brute force or a sweep.**
+
+| Limit | Was | Now | Why |
+| --- | --- | --- | --- |
+| General, signed-in (per member) | 10/s, burst 60 (shared with anonymous) | 50/s, burst 200 (`MemberRateLimit`) | A Team page load is about a dozen calls, "Activate all" walks every page; the live suite needed pauses at 60. |
+| Signed-in ceiling (per client address) | 10 × the address limit | 10 × the member limit | Keeps one address holding many member tokens finite. |
+| General, anonymous (per address) | 10/s, burst 60 | unchanged | Bites only floods. |
+| `login` (per person) | 6/min, burst 12 | unchanged | The lockout (423) comes first; brute force only. |
+| `refresh` (per session) | 30/min, burst 20 | unchanged | Once per 10-minute token; every tab waking at once fits. |
+| `tenant_registration` (per address) | 10/min, burst 5 | unchanged | Anonymous. |
+| `change_password` (per person) | 5/min, burst 5 | unchanged | Done once. |
+| `admin_password_reset` (per acting person) | 0.2/min, burst 5 | 2/min, burst 20 | A go-live morning of forgotten temporary passwords is normal. |
+| `email_change` (per acting person) | 1/min, burst 5 | 2/min, burst 20 | Fixing an import's addresses is normal; still never an unlimited `email_taken` oracle. |
+| `create_user` (per acting person) | 2/min, burst 20 | unchanged | Each add is a form filled in. |
+| `user_activation` (per acting person) | 1/min, burst 20 | 5/min, burst 40 | "Activate all" of 2,000 members (50 a call) runs through. |
+| `company_choice` (per person) | 10/min, burst 10 | unchanged | One sign-in or switch spends one or two. |
+| `bulk_import` (per company) | 30/min, burst 60 | unchanged | A 10,000-row file fits. |
+
+**Rulings of the fix wave.**
+
+- Ruling: membership-scoped stamp rotations (a role change, switch-off, departure, activation) still rotate the person-wide stamp — the stamp is the only immediate revocation of the acting company's access tokens, and in another company it costs one silent refresh, not a sign-out; decision 2's "rotate their session stamp" is read as the credential changes (reset, email change, new temporary password) — cost if wrong: per-membership stamps, a schema and authn change.
+- Ruling: staff means a current (Active or Inactive) member of the platform tenant for decision 3, and an Active one for the credential rule's staff path — a switched-off staff member is still staff's address, but only an Active one acts — cost if wrong: one predicate swap.
+- Ruling: a switched-off member's right password answers `403 membership_switched_off` and the attempt is not counted (review M7) — it tells a person who proved the password why, and never locks them out for asking; the refresh's reason stays generic — cost if wrong: a pending refresh reason.
+
 ## Consequences
 
 - Imported members are created Inactive and can own leads and manage reports before anyone signs in.

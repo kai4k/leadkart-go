@@ -318,6 +318,13 @@ paths:
             `POST /api/v1/auth/login/companies` lists what the token still offers. Answered only
             after the password was verified, like the codes above: a wrong password never
             reveals a company. A person Active in one such company signs straight in (`200`).
+
+            `membership_switched_off` (review M7, 2026-12-08): the password was CORRECT but the
+            person has no Active membership and at least one switched-off (Inactive) one: their
+            company switched their sign-in off. Answered only after the password was verified,
+            like the codes above; the attempt is not counted and clears the count (a lockout still
+            answers `423`). The web says their sign-in is switched off and to ask their company's
+            admin. A person who only left companies stays `401 invalid_credentials`.
             The three extensions are on `ErrorResponse` (every error answer references it);
             `CompanyChoiceRequiredProblem` is the same body with them required.
           content:
@@ -485,7 +492,7 @@ paths:
         The new session keeps the device label of the session switched from (a switch is the same
         device); a refresh token of a session a switch ended answers `401 refresh_rejected` with
         `reason: session_replaced`. A switch to the company the session is already in is refused
-        before anything is spent (`422 already_current`).
+        before anything is spent (`422 validation_failed` with `errors.membership_id: ["already_current"]`).
 
         Limited per PERSON with the company-choice budget
         (`LEADKART_RATE_LIMIT__COMPANY_CHOICE__*`), on top of the global limiter (keyed by
@@ -902,7 +909,8 @@ paths:
         set consults, ADR 0068 D13 addendum: `Welcome@123`, `Pharma@123`, `P@ssw0rd1!`, a run
         such as `Abcdefg1!`) is `422 password_breached`. Nothing is created on either.
 
-        When `admin_email` belongs to an existing person active in no company, that person
+        When `admin_email` belongs to an existing person current in no other company (Active or
+        switched off; owner decision 2 of 2026-12-08), that person
         becomes the owner and `admin_password` REPLACES their credential (ADR 0078, re-review
         OOS-1), as `POST /api/v1/users` does for a returning person: must change it at the next
         sign-in, it expires after `identity.temporary_password_ttl`, any pending temporary password
@@ -931,7 +939,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
-          description: "`person_memberships_changing` — the owner's memberships changed while the company was registered (retry); nothing was created"
+          description: "`person_memberships_changing` — the owner's memberships changed while the company was registered (retry); `staff_email` — `admin_email` belongs to LeadKart staff (a current member of the platform tenant), which a company never attaches (owner decision 3 of 2026-12-08); nothing was created"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1359,7 +1367,7 @@ paths:
         created on a violation.
 
         **A returning person (ADR 0078, re-review RR-C1):** when the email belongs to an existing
-        person active in no company, the new membership attaches that person and the password in
+        person current in no other company (Active or switched off), or one with no login yet, the new membership attaches that person and the password in
         this request REPLACES their credential, in the same transaction: they must change it at the
         next sign-in (`must_change_password`), it expires after `identity.temporary_password_ttl`
         (24 hours by default; then `403 temporary_password_expired`), any pending temporary password
@@ -1369,10 +1377,13 @@ paths:
         credential is refused to an impersonation session (`403 impersonation_not_allowed`;
         re-review 2 RR2-M1); adding a brand-new person is not.
 
-        **A person active in another company (ADR 0079)** joins with the login they have: the
+        **A person current (Active or switched off) in another company (ADR 0079, owner decision 2 of 2026-12-08)** who holds a login joins with it: the
         password in this request is not set, nothing of their credential or sessions changes, and
         the answer carries `person_existed: true`. They switch between their companies with
-        `POST /api/v1/auth/company-switches`.
+        `POST /api/v1/auth/company-switches`. Adding them is never refused for being current
+        elsewhere (owner decision 1): marking them as left is the other company's job, and it is told
+        when they sign in here (`member_signed_in_elsewhere`). An address of LeadKart staff (a current
+        member of the platform tenant) is never added by a company: `409 staff_email`.
 
         Every initial password, a brand-new person's too, must be changed at the first sign-in and
         expires after `identity.temporary_password_ttl` (24 hours by default; then
@@ -1405,7 +1416,7 @@ paths:
           description: "`forbidden` (the caller lacks `identity.users.create`, including every member below the Administrator tier), `admin_tier_required` (the caller's stored rank is below the Administrator tier), `insufficient_rank` (with `manager_id`: the caller may not appoint a manager more senior than themself; nothing is created), `impersonation_not_allowed` (the email is a returning person's, whose credential an impersonation session may not replace; nothing is created), or `tenant_scope_forbidden` (see TenantScopeForbidden)"
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
         '400': { description: "`invalid_body` — the body is not valid JSON; `invalid_email` — the email is not a valid address (with `errors{email: [\"invalid_email\"]}`); `invalid_manager_id` — `manager_id` is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`user_already_member` — the person is an inactive member of this company: reactivate them; `person_memberships_changing` — the person's memberships changed while being added (retry); nothing was created", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`user_already_member` — the person is an inactive member of this company: reactivate them; `person_memberships_changing` — the person's memberships changed while being added (retry); `staff_email` — the address belongs to LeadKart staff, which a company never adds (owner decision 3 of 2026-12-08; LeadKart's own tenant adds its staff as ever); nothing was created", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`password_policy_violation` — the password fails the target tenant's policy (field `errors.password`, see PasswordPolicyViolation); `password_breached` — the temporary password is a breached or common one (the block list every password set consults, ADR 0068 D13 addendum); `user_invalid` — the new membership violates a domain invariant (see `message`); `manager_not_eligible` — `manager_id` is unknown, inactive, or would make the tree deeper than 64; `manager_reason_too_long` / `manager_reason_invalid_characters`. Nothing is created on any of these.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/users/search:
@@ -1719,7 +1730,7 @@ paths:
         (`identity.person_initial_password_issued.v1`, naming the company, the membership and the
         person who issued it).
 
-        A person active in another company (ADR 0079) keeps their login: the member is active again
+        A person current (Active or switched off) in another company who holds a login (ADR 0079, owner decision 2) keeps it: the member is active again
         with `person_existed: true` and no `temporary_password`; nothing of their credential or
         sessions changes.
 
@@ -1733,7 +1744,7 @@ paths:
         `platform.users.manage` (an owner also needs `platform.tenants.ownership`,
         `ownership_authority_required`), and only a super user for a member of the platform
         tenant. An impersonation session is refused (`impersonation_not_allowed`). Limited on the
-        reset's budget per ACTING person (1 every 5 minutes, burst 5, by default): `429` with
+        reset's budget per ACTING person (2 a minute, burst 20, by default): `429` with
         `Retry-After`.
       x-required-permissions: [identity.users.reactivate]
       parameters:
@@ -1786,17 +1797,17 @@ paths:
         `all_inactive` the members the caller may not activate are counted in `not_allowed` instead, never in
         `remaining`, so a client looping until `remaining` is 0 always ends.
 
-        The credential (ADR 0078, 0079): a person active in no other company gets a fresh random temporary password,
+        The credential (ADR 0078, 0079): a person current in no other company (Active or switched off), or with no login yet, gets a fresh random temporary password,
         whatever they held before (their own password, an expired temporary one, or none): it is answered ONCE in
         `temporary_password` (`Cache-Control: no-store`, never stored in clear, logged or replayed; `X-Command-Id` is
         ignored on this route), must be changed at the next sign-in, expires after `identity.temporary_password_ttl`
-        (24 hours by default), and the person's refresh sessions end. A person active in another company keeps their
-        login: `person_existed: true`, no `temporary_password`, nothing of their credential or sessions changes. Each
+        (24 hours by default), and the person's refresh sessions end. A person current (Active or switched off) in another company who
+        holds a login keeps it (owner decision 2 of 2026-12-08): `person_existed: true`, no `temporary_password`, nothing of their credential or sessions changes. Each
         activated member carries `name` and `email`, so the answer alone names everyone it activated.
 
         All or nothing: any failure other than a skip rolls the whole call back and answers no password. Limited per
-        ACTING person (`rate_limit.user_activation`, one attempt a call however many members it activates; 1 a minute,
-        burst 20, by default): `429` with `Retry-After`. Hashing waits on the Argon2 gate: `503 service_busy`.
+        ACTING person (`rate_limit.user_activation`, one attempt a call however many members it activates; 5 a minute,
+        burst 40, by default): `429` with `Retry-After`. Hashing waits on the Argon2 gate: `503 service_busy`.
       x-required-permissions: [identity.users.reactivate]
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -1853,7 +1864,7 @@ paths:
         (`POST /users/activations`) issues the temporary password. An email already a member of THIS company, in any
         status, is `already_member`; the email of a person in another company is no clash: they join with the login they
         have there (existing names kept, credential untouched), and a commit answers the warning `person_existed` when
-        that person is Active in another company. A dry run never answers `person_existed` (it would let a file probe
+        that person holds a login and is current (Active or switched off) in another company. A dry run never answers `person_existed` (it would let a file probe
         which addresses are people), and judges every person the company does not hold as a fresh one.
 
         A commit is all or nothing: every row passes and the chunk is written (its persons, members, reporting-line
@@ -1871,7 +1882,8 @@ paths:
 
         Row fields and codes (`results[].errors` maps a row field to its codes): any field `required`, `too_long`,
         `invalid` (a name or address that is not valid; `manager_email` too); `email`: `duplicate_in_import`,
-        `already_member`; `role_ids`: `required`, `unknown_role`, `role_not_assignable`; `manager_email`:
+        `already_member`, `staff_email` (an address of LeadKart staff, never imported by a company; owner decision 3
+        of 2026-12-08, dry run included); `role_ids`: `required`, `unknown_role`, `role_not_assignable`; `manager_email`:
         `manager_not_found`, `manager_left`, `manager_is_self`, `manager_cycle`, `manager_not_eligible`,
         `manager_row_invalid` (the manager's own row fails). `warnings`: `person_existed`.
 
@@ -2084,12 +2096,13 @@ paths:
         (`self_modification_forbidden`), and strictly outranks the target (`insufficient_rank`). A
         company owner's or a super-admin member's sign-in is LeadKart staff's
         (`staff_authority_required`; staff use `POST /platform/persons/{personId}/password-resets`),
-        and so is that of a person ACTIVE in another company too (`not_allowed_cross_company`).
+        and so is that of a person CURRENT (Active or switched off) in another company too
+        (`not_allowed_cross_company`; owner decision 2 of 2026-12-08: a shared login is the person's or staff's).
         An impersonation session is refused (`impersonation_not_allowed`), and so is a foreign
         `X-Tenant-Id` (`tenant_scope_not_supported`). The target must be an active member
         (`user_inactive`).
 
-        Limited per ACTING person (1 every 5 minutes, burst 5, by default): `429` with `Retry-After`.
+        Limited per ACTING person (2 a minute, burst 20, by default): `429` with `Retry-After`.
       x-required-permissions: [identity.users.update]
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -2112,7 +2125,7 @@ paths:
             `forbidden` (no `identity.users.update`, or not a valid acting member), `admin_tier_required`
             (below the Administrator tier), `insufficient_rank`, `self_modification_forbidden`,
             `staff_authority_required` (an owner's or a super-admin member's sign-in),
-            `not_allowed_cross_company` (the person is active in another company too),
+            `not_allowed_cross_company` (the person is current, Active or switched off, in another company too),
             `impersonation_not_allowed`, or `tenant_scope_not_supported`.
           content:
             application/json:
@@ -2140,8 +2153,8 @@ paths:
         Decided like the password reset (Administrator tier, same company, `identity.users.update`,
         strictly outranks, never self, never an impersonation session or a foreign `X-Tenant-Id`; an
         owner's or a super-admin member's sign-in is LeadKart staff's: `staff_authority_required`;
-        a person active in another company too: `not_allowed_cross_company`). Limited per ACTING
-        person (`rate_limit.email_change`, 1 a minute, burst 5, by default): `429` with `Retry-After`.
+        a person current, Active or switched off, in another company too: `not_allowed_cross_company`). Limited per ACTING
+        person (`rate_limit.email_change`, 2 a minute, burst 20, by default): `429` with `Retry-After`.
       x-required-permissions: [identity.users.update]
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -3458,7 +3471,7 @@ paths:
         `impersonation_not_allowed`) and never under a foreign `X-Tenant-Id`. The deciders are told
         in their inbox (category `approval_requested`).
 
-        Limited per ACTING person (`rate_limit.email_change`, 1 a minute, burst 5, by default): `429`
+        Limited per ACTING person (`rate_limit.email_change`, 2 a minute, burst 20, by default): `429`
         with `Retry-After`. The whole request is validated (reason, same address) before the address
         is looked up, so an invalid request never answers `email_taken`. The new address must be
         free (409 `email_taken`) and differ from the current one (422 `email_same`). One pending request per person: a pending one of the caller in this company is
@@ -9952,17 +9965,20 @@ components:
     TooManyRequests:
       description: |
         Rate limit exceeded; `Retry-After` carries the whole seconds to wait (rounded up).
-        EVERY operation can answer this: a global per-client limiter (10 requests/s, burst 60)
-        runs in front of the whole API, and its key map is capped (a new client is refused while
-        the cap is full). The bucket is the client address (the end client the BFF forwards in
-        `X-Forwarded-For`, never the BFF; IPv6 clients share a bucket per /64). Tenant
+        EVERY operation can answer this: a global limiter runs in front of the whole API, and its
+        key map is capped (a new client is refused while the cap is full). A signed-in request is
+        counted per MEMBER (200 at once, then 50 a second: owner decision 5 of 2026-12-08, ADR 0079,
+        so normal use never meets it), and one client address holding many member tokens meets a
+        ceiling of ten members' worth. An anonymous request is counted per client address (10
+        requests/s, burst 60): the end client the BFF forwards in `X-Forwarded-For`, never the BFF;
+        IPv6 clients share a bucket per /64. Tenant
         registration also carries its own tighter per-client limit. The anonymous credential
         operations are the exception (owner decision 2026-11-29): login is limited per PERSON,
         refresh per SESSION, and the company choice (`/auth/login/companies`, `/auth/login/company`,
         ADR 0079) per PERSON, from every address together, and the global per-client limiter skips
         them (see those operations). change-password is limited per PERSON too (5 per minute,
         burst 5, whichever address the requests come from), and an admin's password reset per
-        ACTING person (ADR 0078; 1 every 5 minutes, burst 5, by default).
+        ACTING person (ADR 0078; 2 a minute, burst 20, by default).
       headers:
         Retry-After:
           description: Seconds until the request may be retried.
@@ -10511,7 +10527,7 @@ components:
         logged or replayed); the person must change it at the next sign-in.
       required: [temporary_password, must_change_password]
       properties:
-        temporary_password:   { type: string, format: password, minLength: 16 }
+        temporary_password:   { type: string, format: password, minLength: 16, description: "Random; its first character is a letter or a digit (a spreadsheet reads a leading = + - @ as a formula, ADR 0078)" }
         must_change_password: { type: boolean, description: Always true. }
 
     ReactivateUserResponse:
@@ -10519,10 +10535,10 @@ components:
       description: |
         A reactivation (ADR 0078, 0079). `temporary_password` is shown ONCE (never stored in clear,
         logged or replayed) and must be changed at the next sign-in; it is absent when
-        `person_existed`: the person is active in another company and keeps their login.
+        `person_existed`: the person holds a login and is current (Active or switched off) in another company, and keeps it.
       required: [person_existed]
       properties:
-        temporary_password: { type: string, format: password, minLength: 16 }
+        temporary_password: { type: string, format: password, minLength: 16, description: "Random; its first character is a letter or a digit (a spreadsheet reads a leading = + - @ as a formula, ADR 0078)" }
         person_existed:     { type: boolean }
 
     ChangeUserEmailRequest:
@@ -10661,7 +10677,7 @@ components:
             ADR 0079. Every company the person may sign in to now (an Active membership in a company whose
             members may sign in), the current one included, in name order (case-insensitive): the choices
             of `POST /api/v1/auth/company-switches` (the current one, whose `membership_id` is the
-            capabilities' own, is refused there as `already_current`). Read fresh, never cached.
+            capabilities' own, is refused there: `422 validation_failed`, `errors.membership_id: ["already_current"]`). Read fresh, never cached.
             Always `[]` for an impersonation session, and `[]` when the list cannot be read (the
             failure is logged).
         impersonation:
@@ -10764,7 +10780,7 @@ components:
         membership_id: { type: string, format: uuid }
         person_existed:
           type: boolean
-          description: The owner is a person active in another company, who owns the new company with the login they have; `admin_password` was not set (ADR 0079).
+          description: The owner is a person current (Active or switched off) in another company who holds a login, and owns the new company with it; `admin_password` was not set (ADR 0079).
 
     TenantDto:
       type: object
@@ -11019,7 +11035,7 @@ components:
         - type: object
           required: [person_existed]
           properties:
-            person_existed:  { type: boolean, description: "The person is active in another company and keeps their login; the request's password was not set (ADR 0079)" }
+            person_existed:  { type: boolean, description: "The person holds a login and is current (Active or switched off) in another company, and keeps it; the request's password was not set (ADR 0079, owner decision 2 of 2026-12-08)" }
 
     UpdateUserProfileRequest:
       type: object
@@ -11114,14 +11130,16 @@ components:
         membership_id: { type: string, format: uuid }
         name: { type: string, description: The person's first and last name }
         email: { type: string, format: email }
-        temporary_password: { type: string, description: "Shown once; absent when `person_existed`. Must be changed at the next sign-in" }
-        person_existed: { type: boolean, description: The person is active in another company and keeps their login }
+        temporary_password: { type: string, minLength: 16, description: "Shown once; absent when `person_existed`. Must be changed at the next sign-in. Random; its first character is a letter or a digit (a spreadsheet reads a leading = + - @ as a formula, ADR 0078)" }
+        person_existed: { type: boolean, description: "The person holds a login and is current (Active or switched off) in another company, and keeps it" }
 
     SkippedUserDto:
       type: object
       required: [membership_id, code]
       properties:
         membership_id: { type: string, format: uuid }
+        name: { type: string, description: "The person's first and last name; absent only for `not_found` (review M5)" }
+        email: { type: string, format: email, description: "The person's sign-in email; absent only for `not_found`" }
         code: { type: string, enum: [not_inactive, left, not_found, insufficient_rank, forbidden, changed] }
 
     MarkUserLeftRequest:
