@@ -6,9 +6,9 @@
 //
 // LeadKart follows the Auth0 / Microsoft Entra ID / Slack / Linear / Stripe
 // canonical pattern: one global Person can hold many Memberships across
-// tenants over time, but at any moment AT MOST ONE Membership is Active
-// (DB-enforced via partial unique index `WHERE status = 'Active' AND NOT
-// is_deleted`).
+// tenants, at most one per tenant (unique index uq_memberships_person_tenant),
+// and since ADR 0079 may be Active in several at once: sign-in then asks which
+// company (the company choice).
 //
 // This split allows:
 //   - Same human switches tenants over time (job change → deactivate old

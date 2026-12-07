@@ -367,9 +367,8 @@ func (w *credWorld) leaverWithCredentials(t *testing.T, wf workflowRig) (*member
 	return exec, id, adminActor
 }
 
-// activeElsewhere gives m's person an Active membership in another company (the fake refuses a
-// second Active row on Add, as the one-active index does today; the update path does not, which
-// is the multi-company world of ADR 0079).
+// activeElsewhere gives m's person an Active membership in another company (ADR 0079: a person
+// may be Active in several companies): an Inactive one there, then activated.
 func (w *credWorld) activeElsewhere(t *testing.T, m *membership.Membership) {
 	t.Helper()
 	w.elsewhere(t, m, membership.StatusInactive)

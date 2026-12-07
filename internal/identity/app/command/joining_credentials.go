@@ -47,8 +47,9 @@ type returningPerson struct {
 // the person row lock, taken before the membership is inserted (a reactivation takes it before
 // it writes the status: one lock order for every return to a company), and the person read again
 // under it. One whose address is no longer addr is not attached ([errJoiningPersonChanged]); one
-// active in a company by now is [ErrEmailHasActiveMembership] (the unique index refuses a racing
-// insert either way).
+// active in a company by now is [ErrEmailHasActiveMembership]. Since ADR 0079 dropped the unique
+// index of one Active membership per person, this row lock is what orders two racing joins of
+// one person: the second waits for the first to commit and reads its Active membership.
 //
 // A zero addr skips both refusals: the caller already holds the person by id and asks only where
 // else they are Active (a departure deciding whether the person-wide credential stays, ADR 0079

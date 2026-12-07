@@ -26,10 +26,11 @@ const (
 	// ErrCodeInvalidEmail — email VO factory rejected the input.
 	ErrCodeInvalidEmail = "invalid_email"
 
-	// ErrCodeEmailHasActiveMembership — surface for the single-Active-
-	// Membership invariant per `multi-tenancy.md` "Identity model".
-	// Returned 409 when admin creates a user whose email already
-	// holds an active Membership in another tenant.
+	// ErrCodeEmailHasActiveMembership — 409 when POST /users or a company
+	// registration names an email whose person is already Active in a
+	// company: a join issues the joining company's password, which would
+	// replace the credential the other company signs in with (ADR 0078,
+	// 0079; refused until the join keeps the credential).
 	ErrCodeEmailHasActiveMembership = "email_has_active_membership"
 
 	// ErrCodeInvalidCredentials — login wrong-password / unknown-

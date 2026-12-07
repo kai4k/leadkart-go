@@ -181,10 +181,9 @@ func NewRegisterTenantHandler(
 //     Argon2id-hash it OUTSIDE the tx (CPU-bound; no reason to hold a
 //     connection).
 //  2. Pre-tx existence check: same-email Person already has an Active
-//     Membership? Surfaces ErrEmailHasActiveMembership early so the
-//     caller sees a friendly error, not a SQLSTATE 23505 conflict.
-//     The DB partial unique index is the authoritative gate inside
-//     the tx.
+//     Membership? Surfaces ErrEmailHasActiveMembership early. The
+//     authoritative gate is the re-check under the person row lock inside
+//     the tx ([lockReturning]; ADR 0079 dropped the unique index).
 //  3. Single-tx persist of Tenant + Person (find-or-create) +
 //     Membership. All three integration events fire from one outbox
 //     batch — subscribers see a consistent post-onboarding state.
@@ -225,8 +224,9 @@ func (h RegisterTenantHandler) Handle(
 // membership in one transaction; an owner who moved away from the address under their row lock
 // restarts it ([joinRetrying]).
 func (h RegisterTenantHandler) register(ctx context.Context, cmd RegisterTenantCommand, pwd person.PasswordHash, now time.Time) (RegisterTenantResult, error) {
-	// Pre-tx existence check: lookup Person by email, then guard the
-	// single-Active-Membership invariant. nil-existing = create-fresh
+	// Pre-tx existence check: lookup Person by email, then refuse an owner
+	// Active in a company already (ErrEmailHasActiveMembership, re-checked
+	// under the person row lock, [lockReturning]). nil-existing = create-fresh
 	// path inside the tx.
 	existing, err := h.persons.GetByEmail(ctx, cmd.AdminEmail)
 	switch {

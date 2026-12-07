@@ -372,12 +372,10 @@ func (h MarkMemberLeftHandler) Handle(ctx context.Context, cmd MarkMemberLeftCom
 // ReactivateUserCommand brings a member who has left back: Left → Active (ADR 0079; a
 // switched-off member is activated instead, [ErrMemberNotLeft]).
 //
-// Caller-side invariant: the underlying Person MUST NOT have an
-// Active Membership in another tenant (single-Active-Membership rule
-// per `multi-tenancy.md` "Identity model"). Aggregate enforces basic
-// state-machine; partial unique index enforces global invariant; this
-// handler surfaces the partial-index race as a generic 422 via
-// ErrInvalid.
+// A reactivation issues a fresh temporary password, so a person Active in another company is
+// refused ([ErrPersonActiveElsewhere]): the handler re-reads their Active memberships under the
+// person row lock ([lockReturning]), which also orders two racing reactivations of one person
+// (ADR 0079 dropped the unique index that used to).
 type ReactivateUserCommand struct {
 	TenantID     tenant.ID
 	MembershipID membership.ID
