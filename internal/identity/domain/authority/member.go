@@ -223,6 +223,11 @@ func (m Member) rankIfRoleMovedTo(rid role.ID, l Rank) Rank {
 // IsActive reports whether the membership is active AND the person behind it can act.
 func (m Member) IsActive() bool { return m.valid && m.active }
 
+// MayBeManager reports whether the member can be someone's manager as far as their own state
+// goes: still with the company (Active or switched off, ADR 0079) and a person who can act.
+// A member who has left, or whose person is suspended, cannot.
+func (m Member) MayBeManager() bool { return m.valid && !m.left && m.canAct }
+
 // Overrides is a copy of the member's live permission overrides as loaded by
 // MemberOf (empty for the zero Member).
 func (m Member) Overrides() Overrides {

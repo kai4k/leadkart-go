@@ -917,7 +917,7 @@ func (a Actor) maySetManager(sub, mgr Member) error {
 		return ErrNoAuthority
 	case !sameTenant(mgr.tenantID, sub.tenantID):
 		return fmt.Errorf("%w: manager belongs to another tenant", ErrManagerNotEligible)
-	case mgr.left || !mgr.canAct:
+	case !mgr.MayBeManager():
 		return fmt.Errorf("%w: manager has left", ErrManagerNotEligible)
 	case mgr.rank >= sub.rank:
 		return fmt.Errorf("%w: manager rank %d must be below member rank %d", ErrManagerNotEligible, mgr.rank, sub.rank)

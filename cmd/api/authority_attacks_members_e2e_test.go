@@ -148,7 +148,7 @@ func TestAttack_Members_ManagerLinksCannotLoopOrInvert(t *testing.T) {
 		put("a peer over a peer (managers)", m("sales"), m("hr"), http.StatusUnprocessableEntity, "manager_not_eligible"),
 		put("a peer over a peer (executives)", m("exec"), m("exec2"), http.StatusUnprocessableEntity, "manager_not_eligible"),
 		put("an unroled member over an executive", m("exec"), m("norole"), http.StatusUnprocessableEntity, "manager_not_eligible"),
-		put("an inactive member as the manager", m("lead"), w.goneOwner.membershipID, http.StatusUnprocessableEntity, "manager_not_eligible"),
+		put("a member who left as the manager", m("lead"), w.goneOwner.membershipID, http.StatusUnprocessableEntity, "manager_not_eligible"),
 		put("another tenant's member as the manager", m("lead"), w.vExec.membershipID, http.StatusUnprocessableEntity, "manager_not_eligible"),
 		put("a member that does not exist as the manager", m("lead"), "01a1f6e5-0000-7000-8000-000000000001", http.StatusUnprocessableEntity, "manager_not_eligible"),
 		put("a member as their own manager", m("lead"), m("lead"), http.StatusUnprocessableEntity, "user_invalid"),

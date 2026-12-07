@@ -93,6 +93,45 @@ func TestE2E_SwitchOff_KeepsReportsAndLeads(t *testing.T) {
 		ports.AssignUserManagerRequest{ManagerID: lead.membershipID}), http.StatusOK)
 }
 
+// POST /users/{id}/reports/transfer: a switched-off member may take the reports (still with the
+// company); a member who has left may not (BFF 5m).
+func TestE2E_TransferReports_SwitchedOffTargetOnlyALeaverRefused(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "transferoff")
+	teamLead := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.TeamLead)
+	exec := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive)
+	from := f.createMember(t, owner, "from")
+	f.assignRole(t, owner.AccessToken, from.membershipID, teamLead)
+	rep := f.createMember(t, owner, "rep")
+	f.assignRole(t, owner.AccessToken, rep.membershipID, exec)
+	f.wantStatus(t, "manager link", f.authedJSON(t, http.MethodPut, "/api/v1/users/"+rep.membershipID+"/manager", owner.AccessToken,
+		ports.AssignUserManagerRequest{ManagerID: from.membershipID}), http.StatusOK)
+	off := f.createMember(t, owner, "off")
+	f.assignRole(t, owner.AccessToken, off.membershipID, teamLead)
+	f.wantStatus(t, "switch off the new manager", f.switchOff(t, owner.AccessToken, off.membershipID), http.StatusOK)
+	left := f.createMember(t, owner, "left")
+	f.assignRole(t, owner.AccessToken, left.membershipID, teamLead)
+	f.wantStatus(t, "mark the other as left", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+left.membershipID+"/departures", owner.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "resigned"}), http.StatusOK)
+
+	transfer := func(to string) httpResp {
+		return f.authedJSON(t, http.MethodPost, "/api/v1/users/"+from.membershipID+"/reports/transfer", owner.AccessToken,
+			ports.TransferReportsRequest{ManagerID: to, Reason: "reorganised"})
+	}
+	f.wantForbidden(t, "a manager who left", transfer(left.membershipID), http.StatusUnprocessableEntity, "manager_not_eligible")
+	if got := f.getUser(t, owner.AccessToken, rep.membershipID).ReportsTo; got != from.membershipID {
+		t.Fatalf("a refused transfer moved the report to %v", got)
+	}
+	r := transfer(off.membershipID)
+	f.wantStatus(t, "a switched-off manager", r, http.StatusOK)
+	if got := decodeInto[ports.TransferReportsResponse](t, r.body); !slices.Equal(got.Moved, []string{rep.membershipID}) || len(got.Skipped) != 0 {
+		t.Fatalf("moved %v skipped %v, want the one report moved", got.Moved, got.Skipped)
+	}
+	if got := f.getUser(t, owner.AccessToken, rep.membershipID).ReportsTo; got != off.membershipID {
+		t.Fatalf("the report's manager after the transfer: %v, want %s", got, off.membershipID)
+	}
+}
+
 func TestE2E_MarkLeft_ReplacesDeactivate(t *testing.T) {
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "departures")

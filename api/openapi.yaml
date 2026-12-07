@@ -1939,7 +1939,7 @@ paths:
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles, so its rank cannot be decided; nothing was changed (an assignment row written outside the commands, e.g. an operator repair or a restored backup, pointing at a role of another tenant)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`manager_not_eligible` — the manager is not an active member of this tenant more senior than the member, or the link would close a reporting cycle; `reason_too_long` / `reason_invalid_characters`; otherwise validation (`user_invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`manager_not_eligible` — the manager is not a member of this tenant still with the company (active or switched off) more senior than the member, or the link would close a reporting cycle; `reason_too_long` / `reason_invalid_characters`; otherwise validation (`user_invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
     delete:
       tags: [users]
@@ -2101,7 +2101,7 @@ paths:
         lock. `{userId}` may be active or inactive.
 
         `manager_id` is the member the reports move under; omitted, it is the leaver's effective manager (the nearest
-        ACTIVE member above them, else the company's Company Owner). The new manager must be an active member other than
+        ACTIVE member above them, else the company's Company Owner). The new manager must be a member still with the company (active or switched off, never one who has left) other than
         `{userId}` (else the whole call is `422 manager_not_eligible` and nothing moves). Each direct report is then decided
         exactly as a single `PUT /users/{userId}/manager` would be: the caller must outrank the report, the new manager must be
         strictly more senior than the report, no cycle, no tree deeper than 64 levels, and no authority over the departed
@@ -2131,7 +2131,7 @@ paths:
         '403': { $ref: '#/components/responses/AuthorityForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`member_roles_inconsistent` — the new manager's or the leaver's assigned roles cannot be loaded as this tenant's roles; nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`reason_required` (422 like every bulk transfer, ADR 0076 W2); `manager_not_eligible` — the new manager is unknown, inactive, or the leaver; or nobody active is above the leaver and the company has no active Company Owner; `reason_too_long` (over 500 characters) / `reason_invalid_characters`. Each moved report appends a reporting-line history row with the `reason` and one shared `batch_id`.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`reason_required` (422 like every bulk transfer, ADR 0076 W2); `manager_not_eligible` — the new manager is unknown, has left, or is the leaver; or nobody active is above the leaver and the company has no active Company Owner; `reason_too_long` (over 500 characters) / `reason_invalid_characters`. Each moved report appends a reporting-line history row with the `reason` and one shared `batch_id`.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   # ===== ROLES ==========================================================
   /api/v1/roles:

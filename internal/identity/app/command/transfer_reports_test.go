@@ -82,6 +82,15 @@ func (w *transferWorld) leave(t *testing.T, m *membership.Membership) {
 	}
 }
 
+func (w *transferWorld) switchOff(t *testing.T, m *membership.Membership) {
+	t.Helper()
+	if err := w.members.UpdateByID(t.Context(), awTenant, m.ID(), func(x *membership.Membership) (bool, error) {
+		return true, x.SwitchOff("switched off", awClock())
+	}); err != nil {
+		t.Fatalf("switch off %s: %v", m.ID(), err)
+	}
+}
+
 func skippedCodes(r command.TransferReportsResult) map[membership.ID]string {
 	out := map[membership.ID]string{}
 	for _, s := range r.Skipped {
@@ -193,9 +202,9 @@ func TestTransferReports_RefusesAWholeCallThatCannotSucceed(t *testing.T) {
 		to   membership.ID
 		want error
 	}{
-		"an unknown manager":  {membership.ID(awID(31337)), authority.ErrManagerNotEligible},
-		"an inactive manager": {w.tl2.ID(), authority.ErrManagerNotEligible},
-		"the leaver":          {w.leaver.ID(), authority.ErrManagerNotEligible},
+		"an unknown manager": {membership.ID(awID(31337)), authority.ErrManagerNotEligible},
+		"a manager who left": {w.tl2.ID(), authority.ErrManagerNotEligible},
+		"the leaver":         {w.leaver.ID(), authority.ErrManagerNotEligible},
 	} {
 		if _, err := w.transfer(t, admin, tc.to); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
@@ -230,5 +239,25 @@ func TestTransferReports_EveryReportIsDecidedByTheSingleChangeRules(t *testing.T
 	}
 	if len(got.Moved) != 0 || len(got.Skipped) != 2 {
 		t.Errorf("a junior actor moved %v skipped %v, want nothing moved", got.Moved, got.Skipped)
+	}
+}
+
+// ADR 0079 / BFF 5m: a switched-off (Inactive) member is still with the company, so the reports
+// may move under them; only a member who left is refused.
+func TestTransferReports_ASwitchedOffManagerMayTakeTheReports(t *testing.T) {
+	t.Parallel()
+	w := newTransferWorld(t, false)
+	w.switchOff(t, w.tl2)
+	got, err := w.transfer(t, w.adminActor(t), w.tl2.ID())
+	if err != nil {
+		t.Fatalf("transfer to a switched-off manager: %v", err)
+	}
+	if len(got.Moved) != 2 || len(got.Skipped) != 0 {
+		t.Fatalf("moved %v skipped %v, want both reports moved", got.Moved, got.Skipped)
+	}
+	for _, e := range []*membership.Membership{w.exec1, w.exec2} {
+		if m := w.managerOf(t, e); m != w.tl2.ID() {
+			t.Errorf("report %s now reports to %s, want %s", e.ID(), m, w.tl2.ID())
+		}
 	}
 }
