@@ -97,7 +97,7 @@ func TestMayUnlinkManager_InactiveManagerKeepsTheClaim(t *testing.T) {
 	} {
 		cur := mkMemberIn(t, 21, tA, c.status, activePerson(), "", mgrR)
 		sub := mkMember(t, 31, tA, true, cur.ID(), execR)
-		if err := hr.MayReplaceManager(sub, newMgr, &cur); !errors.Is(err, c.want) && !(c.want == nil && err == nil) {
+		if err := hr.MayReplaceManager(sub, newMgr, &cur); !errors.Is(err, c.want) {
 			t.Errorf("%s: err = %v, want %v", name, err, c.want)
 		}
 	}

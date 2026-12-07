@@ -106,7 +106,7 @@ const (
 // BearerChallenge is the WWW-Authenticate value of every 401 a signed-in route answers (RFC
 // 6750). The BFF reads 401 + this header as "refresh silently", so a handler that answers a 401 of
 // its own after authn (the company switch's stale_token) sets it too.
-const BearerChallenge = `Bearer realm="leadkart"`
+const BearerChallenge = `Bearer realm="leadkart"` //nolint:gosec // G101: an auth challenge header value, not a credential
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

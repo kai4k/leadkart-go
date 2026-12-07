@@ -41,7 +41,7 @@ func TestArch_RefreshFamilies_AreNeverDeleted(t *testing.T) {
 			if err != nil || d.IsDir() {
 				return err
 			}
-			if strings.HasSuffix(p, "_test.go") || !(strings.HasSuffix(p, ".sql") || strings.HasSuffix(p, ".go")) {
+			if strings.HasSuffix(p, "_test.go") || (!strings.HasSuffix(p, ".sql") && !strings.HasSuffix(p, ".go")) {
 				return nil
 			}
 			src := mustReadFile(t, p)
