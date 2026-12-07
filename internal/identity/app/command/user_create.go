@@ -315,17 +315,26 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 // impersonation sessions are not re-read (their authority is not a membership of
 // this tenant; see [authority.Actor.NeedsFreshFactsToCreate]).
 func (h CreateUserHandler) authorise(ctx context.Context, cmd CreateUserCommand, now time.Time) (authority.Actor, error) {
-	if err := h.lock.LockTenantAuthority(ctx, cmd.TenantID); err != nil {
+	return lockedAdder(ctx, h.lock, h.facts(), cmd.TenantID, cmd.Actor, now, authority.Actor.MayCreateMembers)
+}
+
+// lockedAdder is the decision of a door that adds members (one member, a bulk import), asked
+// inside its transaction: the tenant authority lock FIRST (the one lock order), then the acting
+// member re-read ([authority.Actor.NeedsFreshFactsToCreate]), then may on that fresh actor.
+func lockedAdder(ctx context.Context, lock AuthorityLocker, facts authorityFacts, tenantID tenant.ID, token authority.Actor, now time.Time,
+	may func(authority.Actor, tenant.ID) error,
+) (authority.Actor, error) {
+	if err := lock.LockTenantAuthority(ctx, tenantID); err != nil {
 		return authority.Actor{}, fmt.Errorf("authority lock: %w", err)
 	}
-	actor := cmd.Actor
-	if actor.NeedsFreshFactsToCreate(cmd.TenantID) {
+	actor := token
+	if actor.NeedsFreshFactsToCreate(tenantID) {
 		var err error
-		if actor, err = h.facts().freshActor(ctx, cmd.TenantID, cmd.Actor, now); err != nil {
+		if actor, err = facts.freshActor(ctx, tenantID, token, now); err != nil {
 			return authority.Actor{}, err
 		}
 	}
-	if err := actor.MayCreateMembers(cmd.TenantID); err != nil {
+	if err := may(actor, tenantID); err != nil {
 		return authority.Actor{}, err
 	}
 	return actor, nil

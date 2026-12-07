@@ -407,9 +407,9 @@ func (r *PersonRepository) GetByEmail(ctx context.Context, e email.Address) (*pe
 	return rowToPerson(row)
 }
 
-// GetManyByEmail satisfies [person.Repository]: one statement for every address, read FOR
-// SHARE (on the ambient unit of work the rows stay locked until it ends; outside one the lock
-// lasts the statement).
+// GetManyByEmail satisfies [person.Repository]: one statement for every address, read FOR KEY
+// SHARE in id order (on the ambient unit of work the rows stay locked until it ends; outside one
+// the lock lasts the statement).
 func (r *PersonRepository) GetManyByEmail(ctx context.Context, es []email.Address) ([]*person.Person, error) {
 	if len(es) == 0 {
 		return nil, nil
@@ -418,7 +418,7 @@ func (r *PersonRepository) GetManyByEmail(ctx context.Context, es []email.Addres
 	for _, e := range es {
 		addrs = append(addrs, e.String())
 	}
-	rows, err := r.reader(ctx).GetPersonsByEmailsForShare(ctx, addrs)
+	rows, err := r.reader(ctx).GetPersonsByEmailsForKeyShare(ctx, addrs)
 	if err != nil {
 		return nil, fmt.Errorf("person repo: get many by email: %w", err)
 	}

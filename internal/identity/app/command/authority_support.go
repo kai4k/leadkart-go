@@ -317,26 +317,38 @@ func asCurrent(cur authority.Member, found bool) *authority.Member {
 // depth from its root, plus one, plus the height of the subtree under the
 // subordinate.
 func (f authorityFacts) rejectManagerCycle(ctx context.Context, tenantID tenant.ID, manager *membership.Membership, subordinate membership.ID) error {
+	depth, err := f.depthAbove(ctx, tenantID, manager, subordinate)
+	if err != nil {
+		return err
+	}
+	return f.rejectTooDeep(ctx, tenantID, subordinate, depth)
+}
+
+// depthAbove walks the manager's chain upward and answers how many members sit above it. Reaching
+// subordinate means the new link would close a cycle (a zero subordinate, a member not stored yet,
+// is never reached); a chain longer than [hierarchy.MaxReportingDepth] is refused. Both are
+// [authority.ErrManagerNotEligible].
+func (f authorityFacts) depthAbove(ctx context.Context, tenantID tenant.ID, manager *membership.Membership, subordinate membership.ID) (int, error) {
 	cur := manager.ReportsTo()
 	depth := 0 // how many members sit above the manager
 	for range hierarchy.MaxReportingDepth {
 		if cur.IsZero() {
-			return f.rejectTooDeep(ctx, tenantID, subordinate, depth)
+			return depth, nil
 		}
 		if cur == subordinate {
-			return fmt.Errorf("%w: the reporting line would form a cycle", authority.ErrManagerNotEligible)
+			return 0, fmt.Errorf("%w: the reporting line would form a cycle", authority.ErrManagerNotEligible)
 		}
 		next, err := f.memberships.GetByID(ctx, tenantID, cur)
 		if errors.Is(err, membership.ErrNotFound) {
-			return f.rejectTooDeep(ctx, tenantID, subordinate, depth)
+			return depth, nil
 		}
 		if err != nil {
-			return fmt.Errorf("authority facts: manager chain: %w", err)
+			return 0, fmt.Errorf("authority facts: manager chain: %w", err)
 		}
 		depth++
 		cur = next.ReportsTo()
 	}
-	return fmt.Errorf("%w: reporting line deeper than %d levels", authority.ErrManagerNotEligible, hierarchy.MaxReportingDepth)
+	return 0, fmt.Errorf("%w: reporting line deeper than %d levels", authority.ErrManagerNotEligible, hierarchy.MaxReportingDepth)
 }
 
 // rejectTooDeep refuses the link when the subordinate, sitting one below a manager that has

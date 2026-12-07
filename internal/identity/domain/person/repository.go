@@ -96,7 +96,8 @@ type Repository interface {
 
 	// GetManyByEmail returns the Persons holding any of the emails, in no particular order; an
 	// email nobody holds is absent (not an error). Inside a unit of work the rows are read FOR
-	// SHARE, so a person the bulk import joins cannot change underneath it.
+	// KEY SHARE, so a person the bulk import joins keeps their address and stays until it ends,
+	// while every other writer of the person (FOR NO KEY UPDATE) goes on.
 	GetManyByEmail(ctx context.Context, es []email.Address) ([]*Person, error)
 }
 

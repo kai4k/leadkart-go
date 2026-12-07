@@ -62,6 +62,7 @@ type Commands struct {
 	RemoveUserManager              command.RemoveUserManagerHandler
 	TransferReports                command.TransferReportsHandler
 	CreateUser                     command.CreateUserHandler
+	ImportMembers                  command.ImportMembersHandler
 
 	// Role management.
 	CreateRole             command.CreateRoleHandler

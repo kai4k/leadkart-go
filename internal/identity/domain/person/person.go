@@ -122,6 +122,21 @@ func NewAwaitingActivation(id ID, e email.Address, firstName, lastName string, n
 	return newPerson(id, e, firstName, lastName, now)
 }
 
+// CheckName is the rule a new person's first or last name meets, decided on the TRIMMED value:
+// not blank, at most 100 characters, no refused character. The error is a *humantext.Error
+// naming field (required, too_long or a refused character), so a caller that judges many names
+// before constructing anyone (a bulk import's rows) reports each field with the constructors'
+// own rule.
+func CheckName(field, name string) error {
+	switch {
+	case name == "":
+		return humantext.Required(field)
+	case utf8.RuneCountInString(name) > nameMaxLen:
+		return humantext.TooLong(field)
+	}
+	return humantext.Check(field, name)
+}
+
 // newPerson is the one body of the constructors: the id, email and name invariants, a fresh
 // security stamp, active, no credential and no event.
 func newPerson(id ID, e email.Address, firstName, lastName string, now time.Time) (*Person, error) {
@@ -133,22 +148,10 @@ func newPerson(id ID, e email.Address, firstName, lastName string, now time.Time
 	}
 	// Names are trimmed first, so the limit is measured on what is stored.
 	firstName, lastName = strings.TrimSpace(firstName), strings.TrimSpace(lastName)
-	if firstName == "" {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, humantext.Required("first_name"))
-	}
-	if lastName == "" {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, humantext.Required("last_name"))
-	}
-	if utf8.RuneCountInString(firstName) > nameMaxLen {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, humantext.TooLong("first_name"))
-	}
-	if utf8.RuneCountInString(lastName) > nameMaxLen {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, humantext.TooLong("last_name"))
-	}
-	if err := humantext.Check("first_name", firstName); err != nil {
+	if err := CheckName("first_name", firstName); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if err := humantext.Check("last_name", lastName); err != nil {
+	if err := CheckName("last_name", lastName); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	return &Person{

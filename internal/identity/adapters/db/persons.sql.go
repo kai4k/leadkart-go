@@ -292,7 +292,7 @@ func (q *Queries) GetPersonByIDForUpdate(ctx context.Context, id pgtype.UUID) (I
 	return i, err
 }
 
-const getPersonsByEmailsForShare = `-- name: GetPersonsByEmailsForShare :many
+const getPersonsByEmailsForKeyShare = `-- name: GetPersonsByEmailsForKeyShare :many
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
@@ -301,14 +301,20 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
        current_session_id, temporary_password_expires_at
 FROM   identity.persons
 WHERE  email = ANY($1::text[])
-FOR SHARE
+ORDER  BY id
+FOR KEY SHARE
 `
 
 // The bulk import's lookup of the people a chunk names (plan 2026-12-07): one probe of the
-// unique email index per address, read FOR SHARE so a person the import joins cannot change
-// (or change email) until the import's transaction ends. Same columns as GetPersonByID.
-func (q *Queries) GetPersonsByEmailsForShare(ctx context.Context, emails []string) ([]IdentityPerson, error) {
-	rows, err := q.db.Query(ctx, getPersonsByEmailsForShare, emails)
+// unique email index per address, read FOR KEY SHARE, in id order, so a person the import
+// joins keeps their address (an email change is a key update) and stays until the import's
+// transaction ends. KEY SHARE, not SHARE: it does not conflict with the FOR NO KEY UPDATE
+// every other person writer takes (sign-in, activation, a credential issue, the person change
+// guard), so a chunk naming 500 people never waits for, or holds up, those writers, and an
+// activation of several of them in another company cannot deadlock with it. Same columns as
+// GetPersonByID.
+func (q *Queries) GetPersonsByEmailsForKeyShare(ctx context.Context, emails []string) ([]IdentityPerson, error) {
+	rows, err := q.db.Query(ctx, getPersonsByEmailsForKeyShare, emails)
 	if err != nil {
 		return nil, err
 	}
