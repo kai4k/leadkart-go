@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -26,6 +27,13 @@ var ErrNotLeft = errs.New(errs.KindConflict, "membership", "the member has not l
 // former member is a reactivation. The unique index uq_memberships_person_tenant is the
 // authoritative enforcement; the adapter surfaces its violation as this error.
 var ErrAlreadyMember = errs.New(errs.KindConflict, "membership", "person already has a membership in this tenant")
+
+// MemberByEmail is a membership of a tenant with the email of the person behind it (the bulk
+// import's duplicate check: an email already a member of THIS company, any status).
+type MemberByEmail struct {
+	Email      email.Address
+	Membership *Membership
+}
 
 // ActiveRef names one active Membership of a Person: its id and its tenant.
 type ActiveRef struct {
@@ -50,6 +58,26 @@ type Repository interface {
 	// tenant, in any status. The aggregate carries TenantID — no explicit
 	// parameter needed.
 	Add(ctx context.Context, m *Membership) error
+
+	// AddMany persists brand-new Memberships of ONE tenant from [NewImported] (a bulk import's
+	// chunk): the rows and their role assignments, one multi-row statement each, in the
+	// caller's unit of work. Imported memberships carry no domain events, so none are drained.
+	// Returns [ErrAlreadyMember] (and writes nothing) when any person already has a membership
+	// in the tenant, in any status (uq_memberships_person_tenant). Every membership must belong
+	// to tenantID.
+	AddMany(ctx context.Context, tenantID tenant.ID, ms []*Membership) error
+
+	// ListByEmails returns the memberships of tenantID (any status) whose person has one of the
+	// emails, with that email; an email with no membership in the tenant is absent. The tenant is
+	// an explicit predicate of the read, not only row-level security: the import's unit of work
+	// runs under the platform scope, where row-level security is bypassed.
+	ListByEmails(ctx context.Context, tenantID tenant.ID, es []email.Address) ([]MemberByEmail, error)
+
+	// ListActiveTenantsForPersons returns, for each person who is Active in some tenant, the
+	// tenants they are Active in (one statement over every person); a person Active nowhere is
+	// absent. Cross-tenant read under the platform scope. The bulk import warns person_existed
+	// only for these (pre-flight F7).
+	ListActiveTenantsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]tenant.ID, error)
 
 	// UpdateByID loads, mutates via updateFn, persists, drains events.
 	// Per ADR 0004 + TDL Sep 2024 UpdateFn pattern. Per ADR 0062 the

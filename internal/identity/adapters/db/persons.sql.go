@@ -49,7 +49,7 @@ type GetPersonAndActiveMembershipsByEmailRow struct {
 	Email                      string
 	FirstName                  string
 	LastName                   string
-	PasswordHash               string
+	PasswordHash               *string
 	SecurityStamp              pgtype.UUID
 	IsActive                   bool
 	PersonCreatedAt            pgtype.Timestamptz
@@ -292,6 +292,60 @@ func (q *Queries) GetPersonByIDForUpdate(ctx context.Context, id pgtype.UUID) (I
 	return i, err
 }
 
+const getPersonsByEmailsForShare = `-- name: GetPersonsByEmailsForShare :many
+SELECT id, email, first_name, last_name, password_hash, security_stamp,
+       is_active, created_at,
+       is_globally_suspended, global_suspension_reason, globally_suspended_at,
+       created_by_person_id,
+       must_change_password, failed_login_count, locked_until, last_failed_login_at,
+       current_session_id, temporary_password_expires_at
+FROM   identity.persons
+WHERE  email = ANY($1::text[])
+FOR SHARE
+`
+
+// The bulk import's lookup of the people a chunk names (plan 2026-12-07): one probe of the
+// unique email index per address, read FOR SHARE so a person the import joins cannot change
+// (or change email) until the import's transaction ends. Same columns as GetPersonByID.
+func (q *Queries) GetPersonsByEmailsForShare(ctx context.Context, emails []string) ([]IdentityPerson, error) {
+	rows, err := q.db.Query(ctx, getPersonsByEmailsForShare, emails)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityPerson
+	for rows.Next() {
+		var i IdentityPerson
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.FirstName,
+			&i.LastName,
+			&i.PasswordHash,
+			&i.SecurityStamp,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.IsGloballySuspended,
+			&i.GlobalSuspensionReason,
+			&i.GloballySuspendedAt,
+			&i.CreatedByPersonID,
+			&i.MustChangePassword,
+			&i.FailedLoginCount,
+			&i.LockedUntil,
+			&i.LastFailedLoginAt,
+			&i.CurrentSessionID,
+			&i.TemporaryPasswordExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getPersonsByIDs = `-- name: GetPersonsByIDs :many
 SELECT id, email, first_name, last_name, password_hash, security_stamp,
        is_active, created_at,
@@ -368,7 +422,7 @@ type InsertPersonParams struct {
 	Email                      string
 	FirstName                  string
 	LastName                   string
-	PasswordHash               string
+	PasswordHash               *string
 	SecurityStamp              pgtype.UUID
 	IsActive                   bool
 	CreatedAt                  pgtype.Timestamptz
@@ -407,6 +461,60 @@ func (q *Queries) InsertPerson(ctx context.Context, arg InsertPersonParams) erro
 		arg.LastFailedLoginAt,
 		arg.CurrentSessionID,
 		arg.TemporaryPasswordExpiresAt,
+	)
+	return err
+}
+
+const insertPersons = `-- name: InsertPersons :exec
+INSERT INTO identity.persons (
+    id, email, first_name, last_name, password_hash, security_stamp,
+    is_active, created_at, must_change_password, temporary_password_expires_at
+)
+SELECT u.id, u.email, u.first_name, u.last_name, NULLIF(u.password_hash, ''), u.security_stamp,
+       u.is_active, u.created_at, u.must_change_password, u.temporary_password_expires_at
+FROM   (SELECT unnest($1::uuid[]) AS id,
+               unnest($2::text[]) AS email,
+               unnest($3::text[]) AS first_name,
+               unnest($4::text[]) AS last_name,
+               unnest($5::text[]) AS password_hash,
+               unnest($6::uuid[]) AS security_stamp,
+               unnest($7::boolean[]) AS is_active,
+               unnest($8::timestamptz[]) AS created_at,
+               unnest($9::boolean[]) AS must_change_password,
+               unnest($10::timestamptz[]) AS temporary_password_expires_at) AS u
+`
+
+type InsertPersonsParams struct {
+	Ids                         []pgtype.UUID
+	Emails                      []string
+	FirstNames                  []string
+	LastNames                   []string
+	PasswordHashes              []string
+	SecurityStamps              []pgtype.UUID
+	IsActives                   []bool
+	CreatedAts                  []pgtype.Timestamptz
+	MustChangePasswords         []bool
+	TemporaryPasswordExpiresAts []pgtype.Timestamptz
+}
+
+// The bulk import's persons (plan 2026-12-07): one multi-row statement for a whole chunk.
+// INSERT ... SELECT FROM unnest, never COPY (COPY FROM is refused on row-level-security
+// tables; persons is global, but the import writes every table the same way). An empty
+// password hash is NULL: an imported person has no credential until activation. Every
+// column a brand-new person can carry is listed; the rest keep their defaults
+// (not suspended, no failed logins, no lock, no session).
+func (q *Queries) InsertPersons(ctx context.Context, arg InsertPersonsParams) error {
+	_, err := q.db.Exec(ctx, insertPersons,
+		arg.Ids,
+		arg.Emails,
+		arg.FirstNames,
+		arg.LastNames,
+		arg.PasswordHashes,
+		arg.SecurityStamps,
+		arg.IsActives,
+		arg.CreatedAts,
+		arg.MustChangePasswords,
+		arg.TemporaryPasswordExpiresAts,
 	)
 	return err
 }
@@ -665,7 +773,7 @@ type UpdatePersonParams struct {
 	Email                      string
 	FirstName                  string
 	LastName                   string
-	PasswordHash               string
+	PasswordHash               *string
 	SecurityStamp              pgtype.UUID
 	IsActive                   bool
 	IsGloballySuspended        bool

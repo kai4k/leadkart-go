@@ -382,11 +382,12 @@ type IdentityPermissionRequest struct {
 
 // Person aggregate. Global identity (Auth0/Entra ID pattern). NOT tenant-scoped.
 type IdentityPerson struct {
-	ID                     pgtype.UUID
-	Email                  string
-	FirstName              string
-	LastName               string
-	PasswordHash           string
+	ID        pgtype.UUID
+	Email     string
+	FirstName string
+	LastName  string
+	// Argon2id PHC string. NULL = no credential yet: a person added by a bulk import, until activation issues a temporary password.
+	PasswordHash           *string
 	SecurityStamp          pgtype.UUID
 	IsActive               bool
 	CreatedAt              pgtype.Timestamptz
@@ -556,6 +557,8 @@ type IdentityTenantMembership struct {
 	ReportsTo     pgtype.UUID
 	// Audit chain — Membership of the user who created this row. NULL = system-bootstrapped (SuperAdmin, first-admin during tenant onboarding). Composite FK to (id, tenant_id) prevents cross-tenant spoofing.
 	CreatedByMembershipID pgtype.UUID
+	// The bulk import that created this membership; NULL for a member added any other way.
+	ImportID pgtype.UUID
 }
 
 // Dedup ledger for the expiry and reorder scans. PK (tenant, kind, subject, emission_key): one expiry alert per warning tier, one reorder alert per business day, one expired-on-hand alert per batch.

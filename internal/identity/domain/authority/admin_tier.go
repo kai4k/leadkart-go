@@ -22,8 +22,8 @@ import (
 // that tier, and this file is the one place the rule lives:
 //
 //   - [AdminTierOnlyPermissions] is the exact set;
-//   - [Actor.MayCreateMembers] is the command's decision (defence in depth behind
-//     the route gate, on the fresh actor);
+//   - [Actor.MayCreateMembers] and [Actor.MayImportMembers] are the commands'
+//     decisions (defence in depth behind the route gate, on the fresh actor);
 //   - [Actor.MayRequest] and the checks in mayDecide, MayAssignRole, MayCreateRole,
 //     MayEditRole, MayReplaceRolePermissions, MayGrantRolePermission and
 //     MayChangeOverrides keep it from being conferred below the tier by a role, an
@@ -33,15 +33,16 @@ import (
 //     effective_permissions and never passes the gate).
 
 // adminTierOnly is the set. Every route and command that adds a member funnels
-// through identity.users.create: POST /api/v1/users is the only one (tenant
+// through identity.users.create (POST /api/v1/users) or identity.users.import (the
+// bulk import, plan 2026-12-07; it adds members too, so the same rule holds it). Tenant
 // registration adds the first Company Owner of a NEW tenant and is operator-only
-// behind platform.tenants.create; the bootstrap CLI is not a route). The company
+// behind platform.tenants.create; the bootstrap CLI is not a route. The company
 // commerce settings joined it (owner ruling 2026-11-23, ADR 0070): only the
 // company's Owner / Admin tier changes them, so company_settings.manage and
 // company_settings.tax.manage are held and conferred only at that tier too.
 func adminTierOnly() []string {
 	p := permission.IdentityPermissions
-	return []string{p.Users.Create, p.CompanySettings.Manage, p.CompanySettings.TaxManage}
+	return []string{p.Users.Create, p.Users.Import, p.CompanySettings.Manage, p.CompanySettings.TaxManage}
 }
 
 // AdminTierOnlyPermissions is the exact set of permissions that only the
@@ -77,6 +78,20 @@ func (a Actor) atAdminTier() bool { return a.valid && a.Rank() <= RankAdmin }
 // grant gives them the permission. It is asked on the fresh actor, inside the
 // command.
 func (a Actor) MayCreateMembers(tenantID tenant.ID) error {
+	return a.mayAddMembers(tenantID, permission.IdentityPermissions.Users.Create)
+}
+
+// MayImportMembers is [Actor.MayCreateMembers] for the bulk import (plan 2026-12-07):
+// the same branches, the tenant member needing identity.users.import. A member below
+// the Administrator tier is refused with [ErrAdminTierOnly]; the platform side passes
+// by platform.users.create or platform.users.manage, as for one member.
+func (a Actor) MayImportMembers(tenantID tenant.ID) error {
+	return a.mayAddMembers(tenantID, permission.IdentityPermissions.Users.Import)
+}
+
+// mayAddMembers is the one rule both doors that add members ask; name is the tenant
+// permission the door needs.
+func (a Actor) mayAddMembers(tenantID tenant.ID, name string) error {
 	pp := permission.IdentityPermissions.Platform
 	switch {
 	case !a.valid:
@@ -89,8 +104,8 @@ func (a Actor) MayCreateMembers(tenantID tenant.ID) error {
 		return ErrNoAuthority
 	case !a.atAdminTier():
 		return fmt.Errorf("%w: rank %d may not add users", ErrAdminTierOnly, a.Rank())
-	case !a.hasOwn(permission.IdentityPermissions.Users.Create):
-		return fmt.Errorf("%w: needs %s", ErrNoAuthority, permission.IdentityPermissions.Users.Create)
+	case !a.hasOwn(name):
+		return fmt.Errorf("%w: needs %s", ErrNoAuthority, name)
 	}
 	return nil
 }

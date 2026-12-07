@@ -619,7 +619,7 @@ func (h LoginHandler) resolveAndVerify(ctx context.Context, cmd LoginCommand) (v
 		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd, nil)
 	}
 
-	// Terminal Persons (deactivated, globally suspended) are "no account" for login:
+	// Terminal Persons (deactivated, globally suspended, no credential yet) are "no account" for login:
 	// they answer exactly like an unknown email, phantom counter included, and
 	// this check runs BEFORE the real lockout gate so a Person who was locked
 	// and then deactivated cannot answer 423 where an unknown email answers 401.
@@ -776,7 +776,8 @@ func (h LoginHandler) passwordMatches(ctx context.Context, password, encoded str
 // and 423 reveals nothing about whether the email exists.
 //
 // The verify is against the terminal person's real hash (an address with no account,
-// a locked row and an over-long password use the dummy hash, as before): the cost
+// a person without a credential, a locked row and an over-long password use the dummy
+// hash): the cost
 // is the same one Argon2id verify, and it is the only way to know the password is
 // right, which is the one case that answers [ErrAccountSuspended] (web contract A-2):
 // the caller proved they own the credential, so naming the state reveals nothing a
@@ -789,7 +790,10 @@ func (h LoginHandler) failWithoutAccount(ctx context.Context, cmd LoginCommand, 
 		return fmt.Errorf("login: register attempt: %w", err)
 	}
 	locked := out.LockedAt(now)
-	if terminal != nil && !locked && !oversize {
+	// A person without a credential (imported, awaiting activation) has no hash to check: the
+	// dummy verify stands in, so the branch costs what a wrong password costs and never answers
+	// ErrAccountSuspended.
+	if terminal != nil && terminal.HasCredential() && !locked && !oversize {
 		matched, err := h.passwordMatches(ctx, password, terminal.PasswordHash().String())
 		if err != nil {
 			return err

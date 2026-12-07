@@ -83,6 +83,27 @@ func (f *FakeRepository) Add(_ context.Context, p *person.Person) error {
 	return nil
 }
 
+// AddMany persists brand-new Persons all or nothing: an email already held, or held twice in
+// the batch, is [person.ErrEmailTaken] and nothing is stored (the statement's unique violation).
+func (f *FakeRepository) AddMany(_ context.Context, ps []*person.Person) error {
+	seen := make(map[string]struct{}, len(ps))
+	for _, p := range ps {
+		key := p.Email().String()
+		if _, taken := f.emails[key]; taken {
+			return person.ErrEmailTaken
+		}
+		if _, dup := seen[key]; dup {
+			return person.ErrEmailTaken
+		}
+		seen[key] = struct{}{}
+	}
+	for _, p := range ps {
+		f.rows[p.ID()] = p
+		f.emails[p.Email().String()] = p.ID()
+	}
+	return nil
+}
+
 // UpdateByID loads, mutates via updateFn, persists. Returns
 // [person.ErrNotFound] if the Person doesn't exist.
 //
@@ -201,4 +222,25 @@ func (f *FakeRepository) GetByEmail(_ context.Context, e email.Address) (*person
 		return nil, person.ErrNotFound
 	}
 	return p, nil
+}
+
+// GetManyByEmail returns the Persons holding any of the emails; an email nobody holds is absent.
+// The fake has no row locks.
+func (f *FakeRepository) GetManyByEmail(_ context.Context, es []email.Address) ([]*person.Person, error) {
+	out := make([]*person.Person, 0, len(es))
+	seen := make(map[person.ID]struct{}, len(es))
+	for _, e := range es {
+		id, ok := f.emails[e.String()]
+		if !ok {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		if p, ok := f.rows[id]; ok {
+			seen[id] = struct{}{}
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }

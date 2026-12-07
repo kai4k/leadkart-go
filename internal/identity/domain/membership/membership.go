@@ -154,6 +154,10 @@ type Membership struct {
 	// 20260507000008.
 	createdBy ID
 
+	// importID is the bulk import that created this membership (canonical UUID); empty for a
+	// member added any other way. Set once at construction ([NewImported]); immutable.
+	importID string
+
 	events []Event
 }
 
@@ -220,7 +224,8 @@ type Snapshot struct {
 	Department         string
 	StatusMessage      string
 	ReportsTo          ID
-	CreatedBy          ID // audit chain (zero = system-bootstrapped)
+	CreatedBy          ID     // audit chain (zero = system-bootstrapped)
+	ImportID           string // the bulk import that created it; empty otherwise
 }
 
 // UnmarshalFromDB re-hydrates a Membership from persistence.
@@ -241,6 +246,7 @@ func UnmarshalFromDB(s Snapshot) *Membership {
 		statusMessage:      s.StatusMessage,
 		reportsTo:          s.ReportsTo,
 		createdBy:          s.CreatedBy,
+		importID:           s.ImportID,
 	}
 }
 
@@ -249,6 +255,10 @@ func UnmarshalFromDB(s Snapshot) *Membership {
 // SuperAdmin via cmd/bootstrap). Distinct from ReportsTo (org-chart
 // hierarchy, mutable) — createdBy is the immutable audit fact.
 func (m *Membership) CreatedBy() ID { return m.createdBy }
+
+// ImportID returns the bulk import that created this membership; empty when it was added any
+// other way.
+func (m *Membership) ImportID() string { return m.importID }
 
 // ----- Getters --------------------------------------------------------------
 

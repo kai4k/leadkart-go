@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -47,6 +48,15 @@ func (f *fakeMembershipRepo) GetByID(_ context.Context, tenantID tenant.ID, id m
 
 func (f *fakeMembershipRepo) Add(context.Context, *membership.Membership) error {
 	return errors.New("fake: Add unused")
+}
+func (f *fakeMembershipRepo) AddMany(context.Context, tenant.ID, []*membership.Membership) error {
+	return errors.New("fake: AddMany unused")
+}
+func (f *fakeMembershipRepo) ListByEmails(context.Context, tenant.ID, []email.Address) ([]membership.MemberByEmail, error) {
+	return nil, errors.New("fake: ListByEmails unused")
+}
+func (f *fakeMembershipRepo) ListActiveTenantsForPersons(context.Context, []person.ID) (map[person.ID][]tenant.ID, error) {
+	return nil, errors.New("fake: ListActiveTenantsForPersons unused")
 }
 func (f *fakeMembershipRepo) UpdateByID(context.Context, tenant.ID, membership.ID, func(*membership.Membership) (bool, error)) error {
 	return errors.New("fake: UpdateByID unused")

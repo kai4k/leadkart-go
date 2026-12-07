@@ -127,9 +127,13 @@ func TestActivateUsers_ActiveNowhereGetsAPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// an imported person: no credential until this activation (plan 2026-12-07)
 	none := w.switchedOff(t, func(id person.ID) *person.Person {
-		return person.UnmarshalFromDB(person.Snapshot{ID: id, Email: mustAddr(t, "awaiting@authz.test"), FirstName: "No", LastName: "Credential",
-			SecurityStamp: person.NewSecurityStamp(), IsActive: true, CreatedAt: testNow})
+		p, err := person.NewAwaitingActivation(id, mustAddr(t, "awaiting@authz.test"), "No", "Credential", testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
 	})
 	fams := map[membership.ID]refreshtoken.FamilyID{}
 	for _, m := range []*membership.Membership{own, expired, none} {
@@ -148,6 +152,9 @@ func TestActivateUsers_ActiveNowhereGetsAPassword(t *testing.T) {
 		got := w.got(t, m.PersonID())
 		if err := argon2.Verify(a.TemporaryPassword, got.PasswordHash().String()); err != nil {
 			t.Fatalf("%s: the temporary password does not sign in: %v", a.MembershipID, err)
+		}
+		if !got.HasCredential() || !got.MaySignIn() {
+			t.Fatalf("%s: has credential %v, may sign in %v, want both", a.MembershipID, got.HasCredential(), got.MaySignIn())
 		}
 		if !got.MustChangePassword() || !got.TemporaryPasswordExpiresAt().Equal(testNow.Add(2*time.Hour)) {
 			t.Fatalf("%s: must change %v, expires %v", a.MembershipID, got.MustChangePassword(), got.TemporaryPasswordExpiresAt())

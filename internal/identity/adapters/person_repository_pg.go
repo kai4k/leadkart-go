@@ -136,6 +136,68 @@ func (r *PersonRepository) addOnTx(ctx context.Context, tx pgx.Tx, p *person.Per
 	return drainPersonEvents(ctx, tx, p)
 }
 
+// AddMany satisfies [person.Repository]: every person of the batch in ONE multi-row
+// statement (INSERT ... SELECT FROM unnest; see sql/persons.sql), then their events, in the
+// ambient unit of work or a platform-scoped transaction of its own. A unique violation (an
+// email already held, or twice in the batch) is [person.ErrEmailTaken] and the statement
+// writes nothing.
+func (r *PersonRepository) AddMany(ctx context.Context, ps []*person.Person) error {
+	if len(ps) == 0 {
+		return nil
+	}
+	params, err := insertPersonsParams(ps)
+	if err != nil {
+		return err
+	}
+	return r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.q.WithTx(tx).InsertPersons(ctx, params); err != nil {
+			if isUniqueViolation(err) {
+				return person.ErrEmailTaken
+			}
+			return fmt.Errorf("person repo: insert many: %w", err)
+		}
+		for _, p := range ps {
+			if err := drainPersonEvents(ctx, tx, p); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// insertPersonsParams is the column arrays of [PersonRepository.AddMany], one element per
+// person, in order. A zero password hash is "" (the statement stores NULL).
+func insertPersonsParams(ps []*person.Person) (db.InsertPersonsParams, error) {
+	n := len(ps)
+	out := db.InsertPersonsParams{
+		Ids: make([]pgtype.UUID, 0, n), Emails: make([]string, 0, n), FirstNames: make([]string, 0, n),
+		LastNames: make([]string, 0, n), PasswordHashes: make([]string, 0, n), SecurityStamps: make([]pgtype.UUID, 0, n),
+		IsActives: make([]bool, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n), MustChangePasswords: make([]bool, 0, n),
+		TemporaryPasswordExpiresAts: make([]pgtype.Timestamptz, 0, n),
+	}
+	for _, p := range ps {
+		uid, err := parsePersonID(p.ID())
+		if err != nil {
+			return db.InsertPersonsParams{}, err
+		}
+		stamp, err := uuid.Parse(p.SecurityStamp().String())
+		if err != nil {
+			return db.InsertPersonsParams{}, fmt.Errorf("person repo: parse security_stamp: %w", err)
+		}
+		out.Ids = append(out.Ids, pgconv.PgUUID(uid))
+		out.Emails = append(out.Emails, p.Email().String())
+		out.FirstNames = append(out.FirstNames, p.FirstName())
+		out.LastNames = append(out.LastNames, p.LastName())
+		out.PasswordHashes = append(out.PasswordHashes, p.PasswordHash().String())
+		out.SecurityStamps = append(out.SecurityStamps, pgconv.PgUUID(stamp))
+		out.IsActives = append(out.IsActives, p.IsActive())
+		out.CreatedAts = append(out.CreatedAts, pgconv.PgRequiredTimestamp(p.CreatedAt()))
+		out.MustChangePasswords = append(out.MustChangePasswords, p.MustChangePassword())
+		out.TemporaryPasswordExpiresAts = append(out.TemporaryPasswordExpiresAts, pgconv.PgTimestamp(p.TemporaryPasswordExpiresAt()))
+	}
+	return out, nil
+}
+
 // runInTx joins an ambient UoW tx when present, else opens a platform-scoped
 // tx (ADR 0067 Phase-4 UoW-join contract).
 func (r *PersonRepository) runInTx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
@@ -345,6 +407,32 @@ func (r *PersonRepository) GetByEmail(ctx context.Context, e email.Address) (*pe
 	return rowToPerson(row)
 }
 
+// GetManyByEmail satisfies [person.Repository]: one statement for every address, read FOR
+// SHARE (on the ambient unit of work the rows stay locked until it ends; outside one the lock
+// lasts the statement).
+func (r *PersonRepository) GetManyByEmail(ctx context.Context, es []email.Address) ([]*person.Person, error) {
+	if len(es) == 0 {
+		return nil, nil
+	}
+	addrs := make([]string, 0, len(es))
+	for _, e := range es {
+		addrs = append(addrs, e.String())
+	}
+	rows, err := r.reader(ctx).GetPersonsByEmailsForShare(ctx, addrs)
+	if err != nil {
+		return nil, fmt.Errorf("person repo: get many by email: %w", err)
+	}
+	out := make([]*person.Person, 0, len(rows))
+	for _, row := range rows {
+		p, err := rowToPerson(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
 // ----- Helpers ---------------------------------------------------------------
 
 // loadPerson reads the person without locking it (read paths).
@@ -393,7 +481,7 @@ func insertPersonRow(ctx context.Context, q *db.Queries, p *person.Person) error
 		Email:                  p.Email().String(),
 		FirstName:              p.FirstName(),
 		LastName:               p.LastName(),
-		PasswordHash:           p.PasswordHash().String(),
+		PasswordHash:           hashToPg(p.PasswordHash()),
 		SecurityStamp:          pgconv.PgUUID(stampUUID),
 		IsActive:               p.IsActive(),
 		CreatedAt:              pgconv.PgRequiredTimestamp(p.CreatedAt()),
@@ -433,7 +521,7 @@ func persistPerson(ctx context.Context, q *db.Queries, p *person.Person) error {
 		Email:                  p.Email().String(),
 		FirstName:              p.FirstName(),
 		LastName:               p.LastName(),
-		PasswordHash:           p.PasswordHash().String(),
+		PasswordHash:           hashToPg(p.PasswordHash()),
 		SecurityStamp:          pgconv.PgUUID(stampUUID),
 		IsActive:               p.IsActive(),
 		IsGloballySuspended:    p.IsGloballySuspended(),
@@ -486,9 +574,9 @@ func rowToPerson(row db.IdentityPerson) (*person.Person, error) {
 	if err != nil {
 		return nil, fmt.Errorf("person repo: hydrate email %q: %w", row.Email, err)
 	}
-	hash, err := person.NewPasswordHash(row.PasswordHash)
+	hash, err := hashFromPg(row.PasswordHash)
 	if err != nil {
-		return nil, fmt.Errorf("person repo: hydrate password_hash: %w", err)
+		return nil, err
 	}
 	stamp, err := person.SecurityStampFromString(pgconv.UUIDFromPg(row.SecurityStamp).String())
 	if err != nil {
@@ -515,6 +603,28 @@ func rowToPerson(row db.IdentityPerson) (*person.Person, error) {
 		TemporaryPasswordExpiresAt: pgconv.TimeFromPg(row.TemporaryPasswordExpiresAt),
 	}
 	return person.UnmarshalFromDB(snap), nil
+}
+
+// hashToPg maps the person's credential onto the nullable password_hash column: no
+// credential (an imported person awaiting activation) is NULL.
+func hashToPg(h person.PasswordHash) *string {
+	if h.IsZero() {
+		return nil
+	}
+	v := h.String()
+	return &v
+}
+
+// hashFromPg is the read side of [hashToPg]: NULL is no credential (the zero hash).
+func hashFromPg(v *string) (person.PasswordHash, error) {
+	if v == nil {
+		return person.PasswordHash{}, nil
+	}
+	h, err := person.NewPasswordHash(*v)
+	if err != nil {
+		return person.PasswordHash{}, fmt.Errorf("person repo: hydrate password_hash: %w", err)
+	}
+	return h, nil
 }
 
 // sessionToPg maps the person's current session (a refresh-token family id) onto the

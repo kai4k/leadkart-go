@@ -1137,3 +1137,39 @@ func TestLogin_AccessTokenNamesItsFamily(t *testing.T) {
 		t.Errorf("family_id = %q, want the persisted family %q", claims.FamilyID, fams[0].ID())
 	}
 }
+
+// TestLogin_PersonWithoutCredentialIsInvalidCredentials: an imported person has no password until
+// activation issues one (Plan 2). Their attempt answers exactly like a wrong password: the attempt
+// is registered, ONE verify runs against the dummy hash (never a compare against a missing hash,
+// which would cost nothing and tell the branch apart), and the answer is invalid credentials.
+func TestLogin_PersonWithoutCredentialIsInvalidCredentials(t *testing.T) {
+	t.Parallel()
+	addr, err := email.New("imported-" + ids.NewV7().String() + "@flow.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := person.NewAwaitingActivation(person.ID(ids.NewV7().String()), addr, "Asha", "Verma", testNow)
+	if err != nil {
+		t.Fatalf("NewAwaitingActivation: %v", err)
+	}
+	phantom := newFakePhantomLockout()
+	var targets []string
+	h := loginHandlerWithPhantom(t, routerFor(p, nil), seedPersonRepo(t, p), phantom).WithPasswordVerifier(func(pw, enc string) error {
+		targets = append(targets, enc)
+		return argon2.Verify(pw, enc)
+	})
+
+	_, err = h.Handle(t.Context(), command.LoginCommand{Email: addr, Password: "any-password-at-all"})
+	if !errors.Is(err, command.ErrInvalidCredentials) {
+		t.Fatalf("err = %v, want ErrInvalidCredentials", err)
+	}
+	if len(targets) != 1 {
+		t.Fatalf("%d password verifies, want exactly 1 (timing parity)", len(targets))
+	}
+	if targets[0] == "" {
+		t.Fatal("the verify ran against the missing hash, want the dummy hash")
+	}
+	if n := phantom.registerCount(); n != 1 {
+		t.Fatalf("failed attempts registered = %d, want 1", n)
+	}
+}

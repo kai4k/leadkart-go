@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -79,6 +80,179 @@ func (r *MembershipRepository) addOnTx(ctx context.Context, tx pgx.Tx, m *member
 		return err
 	}
 	return drainMembershipEvents(ctx, tx, m)
+}
+
+// AddMany satisfies [membership.Repository]: the memberships of one tenant in ONE multi-row
+// statement and their role assignments in a second (INSERT ... SELECT FROM unnest; never COPY,
+// which row-level security refuses), in the ambient unit of work or a tenant-scoped transaction
+// of its own. An imported membership has no events, so none are drained; a membership that has
+// some is refused (this path would lose them). A person already in the tenant is
+// [membership.ErrAlreadyMember] and the statement writes nothing.
+func (r *MembershipRepository) AddMany(ctx context.Context, tenantID tenant.ID, ms []*membership.Membership) error {
+	if len(ms) == 0 {
+		return nil
+	}
+	rows, roles, err := insertMembershipsParams(tenantID, ms)
+	if err != nil {
+		return err
+	}
+	return r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		if err := q.InsertMemberships(ctx, rows); err != nil {
+			if isUniqueViolationOf(err, constraintMembershipsPersonTenant) {
+				return membership.ErrAlreadyMember
+			}
+			return fmt.Errorf("membership repo: insert many: %w", err)
+		}
+		if len(roles.MembershipIds) == 0 {
+			return nil
+		}
+		if err := q.InsertRoleAssignments(ctx, roles); err != nil {
+			return fmt.Errorf("membership repo: insert many role assignments: %w", err)
+		}
+		return nil
+	})
+}
+
+// insertMembershipsParams is the column arrays of [MembershipRepository.AddMany]: one element
+// per membership for the rows, one per (membership, role) for the assignments.
+func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (db.InsertMembershipsParams, db.InsertRoleAssignmentsParams, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
+	}
+	n := len(ms)
+	rows := db.InsertMembershipsParams{
+		TenantID: tid, Ids: make([]pgtype.UUID, 0, n), PersonIds: make([]pgtype.UUID, 0, n), Statuses: make([]string, 0, n),
+		JoinedAts: make([]pgtype.Timestamptz, 0, n), CreatedBys: make([]pgtype.UUID, 0, n), ImportIds: make([]pgtype.UUID, 0, n),
+		ReportsTos: make([]pgtype.UUID, 0, n),
+	}
+	roles := db.InsertRoleAssignmentsParams{TenantID: tid, AssignedAt: pgconv.PgRequiredTimestamp(time.Now().UTC())}
+	for _, m := range ms {
+		if m.TenantID() != tenantID {
+			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: a membership of %s in the batch of %s", m.TenantID(), tenantID)
+		}
+		if m.HasPendingEvents() {
+			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: membership %s has events this path would lose", m.ID())
+		}
+		id, err := pgconv.ParseUUID("membership id", m.ID().String())
+		if err != nil {
+			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
+		}
+		pid, err := pgconv.ParseUUID("person id", m.PersonID().String())
+		if err != nil {
+			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
+		}
+		var optional [3]pgtype.UUID
+		for i, f := range []struct{ what, raw string }{
+			{"created by", m.CreatedBy().String()}, {"import id", m.ImportID()}, {"reports to", m.ReportsTo().String()},
+		} {
+			if optional[i], err = optionalUUID(f.what, f.raw); err != nil {
+				return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
+			}
+		}
+		rows.Ids = append(rows.Ids, id)
+		rows.PersonIds = append(rows.PersonIds, pid)
+		rows.Statuses = append(rows.Statuses, m.Status().String())
+		rows.JoinedAts = append(rows.JoinedAts, pgconv.PgRequiredTimestamp(m.JoinedAt()))
+		rows.CreatedBys = append(rows.CreatedBys, optional[0])
+		rows.ImportIds = append(rows.ImportIds, optional[1])
+		rows.ReportsTos = append(rows.ReportsTos, optional[2])
+		for _, rid := range m.RoleAssignments() {
+			ru, err := pgconv.ParseUUID("role id", rid.String())
+			if err != nil {
+				return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: %w", err)
+			}
+			roles.MembershipIds = append(roles.MembershipIds, id)
+			roles.RoleIds = append(roles.RoleIds, ru)
+		}
+	}
+	return rows, roles, nil
+}
+
+// ListByEmails satisfies [membership.Repository]: one statement, the tenant an explicit
+// predicate (the import's platform-scoped unit of work bypasses row-level security), then the
+// per-row hydration the other list methods do.
+func (r *MembershipRepository) ListByEmails(ctx context.Context, tenantID tenant.ID, es []email.Address) ([]membership.MemberByEmail, error) {
+	if len(es) == 0 {
+		return nil, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: list by emails: %w", err)
+	}
+	addrs := make([]string, 0, len(es))
+	for _, e := range es {
+		addrs = append(addrs, e.String())
+	}
+	var out []membership.MemberByEmail
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		found, err := q.ListMembershipsByEmailsInTenant(ctx, db.ListMembershipsByEmailsInTenantParams{TenantID: tid, Emails: addrs})
+		if err != nil {
+			return fmt.Errorf("membership repo: list by emails: %w", err)
+		}
+		rows := make([]db.IdentityTenantMembership, 0, len(found))
+		for _, f := range found {
+			rows = append(rows, db.IdentityTenantMembership{
+				ID: f.ID, PersonID: f.PersonID, TenantID: f.TenantID, Status: f.Status, JoinedAt: f.JoinedAt, LeftAt: f.LeftAt,
+				Designation: f.Designation, Department: f.Department, StatusMessage: f.StatusMessage, ReportsTo: f.ReportsTo,
+				CreatedByMembershipID: f.CreatedByMembershipID, ImportID: f.ImportID,
+			})
+		}
+		hydrated, err := hydrateMemberships(ctx, q, rows)
+		if err != nil {
+			return err
+		}
+		out = make([]membership.MemberByEmail, 0, len(found))
+		for i, f := range found {
+			addr, err := email.New(f.Email)
+			if err != nil {
+				return fmt.Errorf("membership repo: list by emails: hydrate email %q: %w", f.Email, err)
+			}
+			out = append(out, membership.MemberByEmail{Email: addr, Membership: hydrated[i]})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListActiveTenantsForPersons satisfies [membership.Repository]: one statement for every person
+// under the platform scope. It joins the caller's unit of work only when that is platform-scoped
+// (the import's is) and refuses a tenant-scoped one ([pg.ErrJoinNotPlatformTx]), where row-level
+// security would confine the answer to one tenant; without one it opens a platform-scoped
+// transaction.
+func (r *MembershipRepository) ListActiveTenantsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]tenant.ID, error) {
+	out := map[person.ID][]tenant.ID{}
+	if len(personIDs) == 0 {
+		return out, nil
+	}
+	pids := make([]string, 0, len(personIDs))
+	for _, id := range personIDs {
+		pids = append(pids, id.String())
+	}
+	uids, err := pgconv.ParseUUIDs("person id", pids)
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: active tenants for persons: %w", err)
+	}
+	err = r.tx.JoinTxPgxPlatform(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListActiveTenantsForPersons(ctx, uids)
+		if err != nil {
+			return fmt.Errorf("membership repo: active tenants for persons: %w", err)
+		}
+		for _, row := range rows {
+			pid := person.ID(pgconv.UUIDFromPg(row.PersonID).String())
+			out[pid] = append(out[pid], tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // runInTxTenant joins an ambient UoW tx when present, else opens a
@@ -718,6 +892,10 @@ func insertMembershipRow(ctx context.Context, q *db.Queries, m *membership.Membe
 		}
 		createdBy = pgconv.PgUUID(cbUUID)
 	}
+	importID, err := optionalUUID("import id", m.ImportID())
+	if err != nil {
+		return fmt.Errorf("membership repo: %w", err)
+	}
 	err = q.InsertMembership(ctx, db.InsertMembershipParams{
 		ID:                    pgconv.PgUUID(mid),
 		PersonID:              pgconv.PgUUID(pid),
@@ -725,6 +903,7 @@ func insertMembershipRow(ctx context.Context, q *db.Queries, m *membership.Membe
 		Status:                m.Status().String(),
 		JoinedAt:              pgconv.PgRequiredTimestamp(m.JoinedAt()),
 		CreatedByMembershipID: createdBy,
+		ImportID:              importID,
 	})
 	if err != nil {
 		if isUniqueViolationOf(err, constraintMembershipsPersonTenant) {
@@ -795,6 +974,10 @@ func rowToMembership(
 	if cb := pgconv.UUIDFromPg(row.CreatedByMembershipID); cb != uuid.Nil {
 		createdBy = membership.ID(cb.String())
 	}
+	importID := ""
+	if row.ImportID.Valid {
+		importID = pgconv.UUIDFromPg(row.ImportID).String()
+	}
 	return membership.UnmarshalFromDB(membership.Snapshot{
 		ID:                 id,
 		PersonID:           personID,
@@ -810,6 +993,7 @@ func rowToMembership(
 		StatusMessage:      row.StatusMessage,
 		ReportsTo:          reportsTo,
 		CreatedBy:          createdBy,
+		ImportID:           importID,
 	}), nil
 }
 
@@ -1071,6 +1255,9 @@ func (r *MembershipRepository) ListForTenantPageFiltered(
 			return nil, fmt.Errorf("membership repo: list-filtered: parse role id: %w", perr)
 		}
 		params.RoleID = pgconv.PgUUID(id)
+	}
+	if params.ImportID, err = optionalUUID("import id", f.ImportID); err != nil {
+		return nil, fmt.Errorf("membership repo: list-filtered: %w", err)
 	}
 	var out []*membership.Membership
 	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {

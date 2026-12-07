@@ -76,6 +76,7 @@ var platformEquivalents = func() map[string][]string {
 		p.Tenants.UpdateSettings: {p.Platform.TenantsManage},
 		p.Users.View:             {p.Platform.UsersView, p.Platform.UsersManage},
 		p.Users.Create:           {p.Platform.UsersCreate, p.Platform.UsersManage},
+		p.Users.Import:           {p.Platform.UsersCreate, p.Platform.UsersManage},
 		p.Roles.View:             {p.Platform.RolesView, p.Platform.RolesManage},
 		// C5-2: a platform operator who may view a company may read its commerce policy read-only
 		// (inside the company under X-Tenant-Id the platform plane never writes it: the scope rule refuses
