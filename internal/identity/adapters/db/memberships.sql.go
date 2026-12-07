@@ -242,9 +242,11 @@ type InsertMembershipParams struct {
 // Membership queries — identity.tenant_memberships is RLS+FORCE.
 // Reads through this query path see only the current tenant's rows
 // unless app.is_platform=true. Cross-tenant login resolution goes
-// through GetPersonAndActiveMembershipByEmail (in persons.sql) under
-// TxScopePlatform — single-roundtrip JOIN against the partial-unique
-// index uq_memberships_person_active.
+// through GetPersonAndActiveMembershipsByEmail (in persons.sql) under
+// TxScopePlatform — one roundtrip JOIN over the partial index
+// idx_memberships_person_active. A person may be Active in several
+// tenants (ADR 0079); uq_memberships_person_tenant keeps one membership
+// per person per tenant.
 // created_by_membership_id is the audit chain — who invited this
 // user. NULL for self-bootstrapped paths (RegisterTenant first
 // admin, SuperAdmin via cmd/bootstrap). Composite FK to
@@ -352,6 +354,50 @@ func (q *Queries) ListActiveMembershipRefsForPerson(ctx context.Context, personI
 	for rows.Next() {
 		var i ListActiveMembershipRefsForPersonRow
 		if err := rows.Scan(&i.ID, &i.TenantID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveMembershipsForPerson = `-- name: ListActiveMembershipsForPerson :many
+SELECT id, person_id, tenant_id, status, joined_at, left_at,
+       designation, department, status_message, reports_to,
+       created_by_membership_id
+FROM   identity.tenant_memberships
+WHERE  person_id = $1
+  AND  status    = 'active'
+ORDER  BY tenant_id
+`
+
+// Every ACTIVE membership of a Person across tenants, ordered by tenant (ADR
+// 0079: a person may be Active in several). Platform scope.
+func (q *Queries) ListActiveMembershipsForPerson(ctx context.Context, personID pgtype.UUID) ([]IdentityTenantMembership, error) {
+	rows, err := q.db.Query(ctx, listActiveMembershipsForPerson, personID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityTenantMembership
+	for rows.Next() {
+		var i IdentityTenantMembership
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.TenantID,
+			&i.Status,
+			&i.JoinedAt,
+			&i.LeftAt,
+			&i.Designation,
+			&i.Department,
+			&i.StatusMessage,
+			&i.ReportsTo,
+			&i.CreatedByMembershipID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1078,6 +1124,56 @@ func (q *Queries) ListRoleAssignmentsByMembership(ctx context.Context, membershi
 			&i.RoleID,
 			&i.TenantID,
 			&i.AssignedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSignInCompaniesForPerson = `-- name: ListSignInCompaniesForPerson :many
+SELECT m.id           AS membership_id,
+       m.tenant_id,
+       t.slug         AS tenant_slug,
+       t.display_name AS tenant_display_name,
+       t.status       AS tenant_status
+FROM   identity.tenant_memberships m
+JOIN   identity.tenants t ON t.id = m.tenant_id
+WHERE  m.person_id = $1
+  AND  m.status    = 'active'
+ORDER  BY lower(t.display_name), m.id
+`
+
+type ListSignInCompaniesForPersonRow struct {
+	MembershipID      pgtype.UUID
+	TenantID          pgtype.UUID
+	TenantSlug        string
+	TenantDisplayName string
+	TenantStatus      string
+}
+
+// The companies a Person may be offered at sign-in (ADR 0079): every ACTIVE
+// membership with its company's slug, display name and status, ordered like
+// GetPersonAndActiveMembershipsByEmail. Platform scope.
+func (q *Queries) ListSignInCompaniesForPerson(ctx context.Context, personID pgtype.UUID) ([]ListSignInCompaniesForPersonRow, error) {
+	rows, err := q.db.Query(ctx, listSignInCompaniesForPerson, personID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSignInCompaniesForPersonRow
+	for rows.Next() {
+		var i ListSignInCompaniesForPersonRow
+		if err := rows.Scan(
+			&i.MembershipID,
+			&i.TenantID,
+			&i.TenantSlug,
+			&i.TenantDisplayName,
+			&i.TenantStatus,
 		); err != nil {
 			return nil, err
 		}

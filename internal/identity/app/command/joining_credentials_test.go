@@ -230,8 +230,8 @@ type staleActiveCheck struct {
 	adds *int
 }
 
-func (staleActiveCheck) GetActiveForPerson(context.Context, person.ID) (*membership.Membership, error) {
-	return nil, membership.ErrNotFound
+func (staleActiveCheck) ListActiveForPerson(context.Context, person.ID) ([]*membership.Membership, error) {
+	return nil, nil
 }
 
 func (s staleActiveCheck) Add(ctx context.Context, m *membership.Membership) error {

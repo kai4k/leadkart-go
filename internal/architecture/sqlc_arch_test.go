@@ -186,10 +186,6 @@ func TestArch_EveryNamedQueryHasGoCaller(t *testing.T) {
 	// Allow-list: queries kept in the catalog ahead of their consumer
 	// landing. Each entry must be removed once the consumer ships.
 	allow := map[string]struct{}{
-		// Identity: predates the SecurityStamp-aware login path; called
-		// only by an upcoming session-renewal handler. Tracked in
-		// KNOWN_VIOLATIONS.md "queries-without-callers" section.
-		"GetActiveMembershipByPersonAndTenant": {},
 		// Outbox: backs the planned admin "raw audit-log" inspector
 		// endpoint (currently AuditReader serves the JSON-projected
 		// shape). Tracked in KNOWN_VIOLATIONS.md.

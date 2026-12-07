@@ -421,22 +421,6 @@ func TestRegisterTenant_PersonsAdd_OtherError_Wrapped(t *testing.T) {
 
 // ----- membership construction + persist branches -----
 
-func TestRegisterTenant_MembershipsAdd_ErrAlreadyActive_TranslatedToActiveMembership(t *testing.T) {
-	// Race-loss ErrAlreadyActive on Add collapses to ErrEmailHasActiveMembership.
-	t.Parallel()
-
-	deps := b2NewRegisterDeps()
-	memberships := newB2RegMembershipRepo()
-	memberships.errOnAdd = membership.ErrAlreadyActive
-	deps.memberships = memberships
-	h := b2NewRegisterHandler(deps)
-
-	_, err := h.Handle(t.Context(), b2RegisterCmd(t))
-	if !errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Fatalf("err = %v, want ErrEmailHasActiveMembership", err)
-	}
-}
-
 func TestRegisterTenant_MembershipsAdd_OtherError_Wrapped(t *testing.T) {
 	t.Parallel()
 	deps := b2NewRegisterDeps()

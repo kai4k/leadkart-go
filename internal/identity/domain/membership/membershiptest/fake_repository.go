@@ -11,9 +11,9 @@
 //     plumbing.
 //   - The fake is a FAITHFUL implementation of [membership.Repository]
 //     — not a mock-with-canned-responses. It honors every contract
-//     guarantee: ErrNotFound on missing IDs, ErrAlreadyActive on
-//     re-Add of a second-Active for the same Person (mirrors the SQL
-//     partial-unique index uq_memberships_person_active), joined_at
+//     guarantee: ErrNotFound on missing IDs, ErrAlreadyMember on a
+//     second membership of one Person in one tenant (mirrors the SQL
+//     unique index uq_memberships_person_tenant), joined_at
 //     ordering on ListForTenant, status='active' + tuple-comparison
 //     keyset on ListForTenantPage, active-only filter on
 //     HasActiveSuperAdmin (the fake answers conservatively false since
@@ -56,7 +56,7 @@ type FakeRepository struct {
 	// row-level soft-deleted; the aggregate carries a Status enum
 	// (Active / Inactive). Lookups by ID succeed for every row
 	// regardless of status — the contract method that filters is
-	// the `_active_only` variants (ListForTenantPage, GetActiveForPerson,
+	// the `_active_only` variants (ListForTenantPage, ListActiveForPerson,
 	// HasActiveSuperAdmin).
 	rows map[membership.ID]*membership.Membership
 }
@@ -73,25 +73,14 @@ func NewFakeRepository() *FakeRepository {
 // at build time before any test runs.
 var _ membership.Repository = (*FakeRepository)(nil)
 
-// Add persists a brand-new Membership. Returns
-// [membership.ErrAlreadyActive] if the PersonID already has an Active
-// Membership (mirrors the SQL adapter's translation of SQLSTATE 23505
-// from the partial unique index uq_memberships_person_active —
-// `WHERE status='active' AND NOT is_deleted`).
-//
-// A second membership of one person in one tenant, in any status, is
-// [membership.ErrAlreadyMember] (uq_memberships_person_tenant).
+// Add persists a brand-new Membership. A second membership of one person
+// in one tenant, in any status, is [membership.ErrAlreadyMember]
+// (uq_memberships_person_tenant). A person may be Active in several
+// tenants (ADR 0079).
 func (f *FakeRepository) Add(_ context.Context, m *membership.Membership) error {
 	for _, existing := range f.rows {
 		if existing.PersonID() == m.PersonID() && existing.TenantID() == m.TenantID() {
 			return membership.ErrAlreadyMember
-		}
-	}
-	if m.Status() == membership.StatusActive {
-		for _, existing := range f.rows {
-			if existing.PersonID() == m.PersonID() && existing.Status() == membership.StatusActive {
-				return membership.ErrAlreadyActive
-			}
 		}
 	}
 	f.rows[m.ID()] = m
@@ -173,18 +162,28 @@ func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id membe
 	return m, nil
 }
 
-// GetActiveForPerson returns the single Active Membership for a Person
-// or [membership.ErrNotFound]. Mirrors the SQL adapter's lookup via the
-// partial-unique index uq_memberships_person_active — guaranteed at-
-// most-one row.
-func (f *FakeRepository) GetActiveForPerson(_ context.Context, personID person.ID) (*membership.Membership, error) {
-
+// GetActiveForPersonInTenant returns the Person's Active Membership in
+// tenantID or [membership.ErrNotFound].
+func (f *FakeRepository) GetActiveForPersonInTenant(_ context.Context, tenantID tenant.ID, personID person.ID) (*membership.Membership, error) {
 	for _, m := range f.rows {
-		if m.PersonID() == personID && m.Status() == membership.StatusActive {
+		if m.PersonID() == personID && m.TenantID() == tenantID && m.Status() == membership.StatusActive {
 			return m, nil
 		}
 	}
 	return nil, membership.ErrNotFound
+}
+
+// ListActiveForPerson returns every Active Membership of the Person across
+// tenants, ordered by tenant id like the SQL adapter.
+func (f *FakeRepository) ListActiveForPerson(_ context.Context, personID person.ID) ([]*membership.Membership, error) {
+	var out []*membership.Membership
+	for _, m := range f.rows {
+		if m.PersonID() == personID && m.Status() == membership.StatusActive {
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b *membership.Membership) int { return cmp.Compare(a.TenantID(), b.TenantID()) })
+	return out, nil
 }
 
 // ListForTenant returns all Memberships under the supplied tenant

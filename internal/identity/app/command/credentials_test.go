@@ -352,9 +352,9 @@ func TestAdminResetPassword_Refusals(t *testing.T) {
 	hr := w.member(t, w.hr)
 	exec := w.member(t, w.exec)
 	inactive := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs(nil), Status: membership.StatusInactive})
-	// (a person active in another company too is refused with ErrNotAllowedCrossCompany,
-	// but one active membership per person is the store's invariant, uq_memberships_person_active:
-	// the refusal is defence in depth and has no fake to reach it)
+	// (a person active in another company too is refused with ErrNotAllowedCrossCompany;
+	// reachable since ADR 0079 lets a person be Active in several companies; this table seeds
+	// one company per person and does not cover it)
 	spanning := w.member(t, w.exec)
 	for _, m := range []*membership.Membership{owner, admin, peer, deputy, hr, exec, inactive, spanning} {
 		personFor(t, w.persons, m.PersonID())

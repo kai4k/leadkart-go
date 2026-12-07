@@ -21,18 +21,18 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
-// failingMembersRepo injects errors on GetActiveForPerson + Add.
+// failingMembersRepo injects errors on ListActiveForPerson + Add.
 type failingMembersRepo struct {
 	*membershiptest.FakeRepository
-	getActiveErr error // returned from GetActiveForPerson when non-nil
+	getActiveErr error // returned from ListActiveForPerson when non-nil
 	addErr       error // returned from Add when non-nil
 }
 
-func (r *failingMembersRepo) GetActiveForPerson(ctx context.Context, pid person.ID) (*membership.Membership, error) {
+func (r *failingMembersRepo) ListActiveForPerson(ctx context.Context, pid person.ID) ([]*membership.Membership, error) {
 	if r.getActiveErr != nil {
 		return nil, r.getActiveErr
 	}
-	return r.FakeRepository.GetActiveForPerson(ctx, pid)
+	return r.FakeRepository.ListActiveForPerson(ctx, pid)
 }
 
 func (r *failingMembersRepo) Add(ctx context.Context, m *membership.Membership) error {
@@ -331,32 +331,6 @@ func TestCreateUser_PersonsAdd_EmailTakenRace_TranslatedToHasActive(t *testing.T
 	})
 	if !errors.Is(err, command.ErrEmailHasActiveMembership) {
 		t.Fatalf("err = %v, want ErrEmailHasActiveMembership (race-loss collapse)", err)
-	}
-}
-
-// TestCreateUser_MembershipsAdd_AlreadyActiveRace_TranslatedToHasActive — the
-// Membership-side race (partial-unique-index) also collapses to
-// ErrEmailHasActiveMembership.
-func TestCreateUser_MembershipsAdd_AlreadyActiveRace_TranslatedToHasActive(t *testing.T) {
-	t.Parallel()
-	addr, err := email.New("recruit@example.test")
-	if err != nil {
-		t.Fatalf("email.New: %v", err)
-	}
-	members := &failingMembersRepo{
-		FakeRepository: membershiptest.NewFakeRepository(),
-		addErr:         membership.ErrAlreadyActive,
-	}
-	h := newCreateUserHandlerT(fakeUoW{}, seedPersonRepo(t, nil), members, defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-	_, err = h.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
-		TenantID:  tenant.ID("11111111-1111-1111-1111-111111111111"),
-		Email:     addr,
-		Password:  "Tr0ub4dor&3-strong",
-		FirstName: "Recruit",
-		LastName:  "Test",
-	})
-	if !errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Fatalf("err = %v, want ErrEmailHasActiveMembership (membership race-loss)", err)
 	}
 }
 

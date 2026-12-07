@@ -1,0 +1,340 @@
+// login_company_choice_test.go — ADR 0079: one person, one login, Active in several companies.
+// A right password of a person who may sign in to more than one company answers a company
+// choice (no session); the choice opens the session in the company chosen; a refresh stays in
+// its family's company.
+
+package command_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+const choicePassword = "two-companies-pw"
+
+// twoCompanies is a person Active in two companies of the login rig: "Zeta Pharma" (A) and
+// "alpha labs" (B), so by name B is listed first.
+type twoCompanies struct {
+	rig    wiredLoginRig
+	person *person.Person
+	a, b   *tenant.Tenant
+	mA, mB *membership.Membership
+}
+
+func newTwoCompanies(t *testing.T) twoCompanies {
+	t.Helper()
+	rig := newLoginRig(t)
+	p := newPersonWithPassword(t, choicePassword)
+	a, b := newTenantWithSlug(t, "zeta"), newTenantWithSlug(t, "alpha")
+	for _, tn := range []*tenant.Tenant{a, b} {
+		if err := rig.tenants.Add(t.Context(), tn); err != nil {
+			t.Fatalf("tenants.Add: %v", err)
+		}
+	}
+	mA, mB := activeMembership(t, p, a), activeMembership(t, p, b)
+	seedLoginCandidate(t, rig, p, mA)
+	if err := rig.memberships.Add(t.Context(), mB); err != nil {
+		t.Fatalf("a second Active membership: %v", err)
+	}
+	rig.router.more = map[email.Address][]*membership.Membership{p.Email(): {mB}}
+	rig.router.names = map[tenant.ID]string{a.ID(): "Zeta Pharma", b.ID(): "alpha labs"}
+	return twoCompanies{rig: rig, person: p, a: a, b: b, mA: mA, mB: mB}
+}
+
+func (w twoCompanies) login(t *testing.T, password string) (command.LoginResult, error) {
+	t.Helper()
+	return w.rig.handler.Handle(t.Context(), command.LoginCommand{Email: w.person.Email(), Password: password, DeviceLabel: "laptop"})
+}
+
+// choice signs in with the right password and answers the company choice.
+func (w twoCompanies) choice(t *testing.T) command.CompanyChoice {
+	t.Helper()
+	_, err := w.login(t, choicePassword)
+	var required *command.CompanyChoiceRequiredError
+	if !errors.As(err, &required) {
+		t.Fatalf("login of a person in two companies: %v, want CompanyChoiceRequiredError", err)
+	}
+	return required.Choice
+}
+
+func (w twoCompanies) chooser() command.ChooseCompanyHandler {
+	return w.rig.handler.NewChooseCompany(unlimitedAttempts{})
+}
+
+func (w twoCompanies) activeFamilies(t *testing.T) []*refreshtoken.Family {
+	t.Helper()
+	fams, err := w.rig.families.ListActiveForPerson(t.Context(), w.person.ID())
+	if err != nil {
+		t.Fatalf("ListActiveForPerson: %v", err)
+	}
+	return fams
+}
+
+func TestLogin_TwoCompaniesAnswersAChoice(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	if _, err := w.login(t, "wrong-password"); !errors.Is(err, command.ErrInvalidCredentials) {
+		t.Fatalf("a wrong password first: %v", err)
+	}
+
+	choice := w.choice(t)
+
+	if len(choice.Companies) != 2 || choice.Companies[0].MembershipID != w.mB.ID() || choice.Companies[1].MembershipID != w.mA.ID() {
+		t.Fatalf("companies %+v, want alpha labs (B) then Zeta Pharma (A)", choice.Companies)
+	}
+	if choice.Companies[0].DisplayName != "alpha labs" || choice.Companies[0].TenantID != w.b.ID() {
+		t.Fatalf("first company %+v, want alpha labs in B", choice.Companies[0])
+	}
+	if !choice.ExpiresAt.Equal(testNow.Add(5 * time.Minute)) {
+		t.Fatalf("expires %v, want five minutes from now", choice.ExpiresAt)
+	}
+	claims, err := w.rig.issuer.VerifyCompanyChoice(choice.Token)
+	if err != nil {
+		t.Fatalf("the choice token: %v", err)
+	}
+	if claims.Subject != w.person.ID().String() || claims.Stamp != w.person.SecurityStamp().String() || len(claims.Offered) != 2 {
+		t.Fatalf("choice claims sub %q stamp %q offered %v", claims.Subject, claims.Stamp, claims.Offered)
+	}
+	if fams := w.activeFamilies(t); len(fams) != 0 {
+		t.Fatalf("%d sessions opened, want none until the choice", len(fams))
+	}
+	stored, err := w.rig.persons.GetByID(t.Context(), w.person.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.FailedLoginCount() != 0 {
+		t.Fatalf("failed count %d after the right password, want the attempt cleared", stored.FailedLoginCount())
+	}
+	if stored.CurrentSession() != "" {
+		t.Fatalf("current session %q, want none", stored.CurrentSession())
+	}
+}
+
+func TestLogin_SuspendedSecondCompanyIsNotAChoice(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.rig.router.statuses = map[tenant.ID]tenant.Status{w.b.ID(): tenant.StatusSuspended}
+
+	res, err := w.login(t, choicePassword)
+	if err != nil {
+		t.Fatalf("login with one usable company: %v", err)
+	}
+	if res.TenantID != w.a.ID() || res.MembershipID != w.mA.ID() {
+		t.Fatalf("session in %s / %s, want the active company A", res.TenantID, res.MembershipID)
+	}
+	claims, err := w.rig.issuer.Verify(res.AccessToken)
+	if err != nil || claims.TenantID != w.a.ID().String() {
+		t.Fatalf("access token tenant %v (%v), want A", claims, err)
+	}
+}
+
+func TestLogin_WrongPasswordNeverRevealsCompanies(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	_, err := w.login(t, "not-the-password")
+	var required *command.CompanyChoiceRequiredError
+	if errors.As(err, &required) || !errors.Is(err, command.ErrInvalidCredentials) {
+		t.Fatalf("wrong password: %v, want invalid credentials and no choice", err)
+	}
+	if left, ok := command.AttemptsLeftFromError(err); !ok || left != person.MaxFailedLogins-1 {
+		t.Fatalf("attempts left %d (%v), want the countdown of a first wrong password", left, ok)
+	}
+}
+
+func TestChooseCompany_OpensTheSession(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	// An earlier session on another device, in company A.
+	pair, err := refreshmint.Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, err := refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), w.person.ID(), w.a.ID(), "phone", pair.Hash, time.Hour, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.rig.families.Add(t.Context(), older); err != nil {
+		t.Fatal(err)
+	}
+	choice := w.choice(t)
+
+	res, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mB.ID(), DeviceLabel: "laptop"})
+	if err != nil {
+		t.Fatalf("choose B: %v", err)
+	}
+	if res.TenantID != w.b.ID() || res.MembershipID != w.mB.ID() || res.PersonID != w.person.ID() || res.RefreshTokenPlain == "" {
+		t.Fatalf("session %+v, want company B", res)
+	}
+	claims, err := w.rig.issuer.Verify(res.AccessToken)
+	if err != nil || claims.TenantID != w.b.ID().String() || claims.MembershipID != w.mB.ID().String() {
+		t.Fatalf("access token %+v (%v), want B's membership", claims, err)
+	}
+	fams := w.activeFamilies(t)
+	if len(fams) != 1 || fams[0].TenantID() != w.b.ID() || fams[0].ID().String() != claims.FamilyID {
+		t.Fatalf("active sessions %d, want the one in B the token names", len(fams))
+	}
+	gone, err := w.rig.families.GetByID(t.Context(), older.ID())
+	if err != nil || !gone.IsRevoked() || gone.RevokeReason() != refreshtoken.RevokeReasonSessionReplaced {
+		t.Fatalf("the older session: revoked %v reason %q (%v), want session_replaced", gone.IsRevoked(), gone.RevokeReason(), err)
+	}
+}
+
+func TestChooseCompany_NotOffered(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	choice := w.choice(t)
+	for _, id := range []membership.ID{membership.ID(ids.NewV7().String()), ""} {
+		_, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: id, DeviceLabel: "laptop"})
+		if !errors.Is(err, command.ErrCompanyNotOffered) {
+			t.Fatalf("choose %q: %v, want ErrCompanyNotOffered", id, err)
+		}
+	}
+	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: "not-a-token", MembershipID: w.mB.ID(), DeviceLabel: "laptop"}); !errors.Is(err, command.ErrCompanyChoiceExpired) {
+		t.Fatalf("a malformed token: %v, want ErrCompanyChoiceExpired", err)
+	}
+	if fams := w.activeFamilies(t); len(fams) != 0 {
+		t.Fatalf("%d sessions, want none", len(fams))
+	}
+}
+
+func TestChooseCompany_PasswordChangedSince(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	choice := w.choice(t)
+	if err := w.rig.persons.UpdateByID(t.Context(), w.person.ID(), func(p *person.Person) (bool, error) {
+		return true, p.ChangePassword(p.PasswordHash(), testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mB.ID(), DeviceLabel: "laptop"})
+	if !errors.Is(err, command.ErrCompanyChoiceExpired) {
+		t.Fatalf("choose after a password change: %v, want ErrCompanyChoiceExpired", err)
+	}
+	if fams := w.activeFamilies(t); len(fams) != 0 {
+		t.Fatalf("%d sessions, want none", len(fams))
+	}
+}
+
+func TestChooseCompany_CompanySuspendedSince(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	choice := w.choice(t)
+	w.rig.router.statuses = map[tenant.ID]tenant.Status{w.b.ID(): tenant.StatusSuspended}
+
+	_, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mB.ID(), DeviceLabel: "laptop"})
+	if !errors.Is(err, command.ErrTenantSuspended) {
+		t.Fatalf("choose a company suspended since: %v, want ErrTenantSuspended", err)
+	}
+	if fams := w.activeFamilies(t); len(fams) != 0 {
+		t.Fatalf("%d sessions, want none", len(fams))
+	}
+
+	// switched off there since: the choice is stale
+	if err := w.rig.memberships.UpdateByID(t.Context(), w.a.ID(), w.mA.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.SwitchOff("on leave", testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mA.ID(), DeviceLabel: "laptop"}); !errors.Is(err, command.ErrCompanyChoiceExpired) {
+		t.Fatalf("choose a company switched off since: %v, want ErrCompanyChoiceExpired", err)
+	}
+}
+
+// The company-choice budget is spent per person once the token verifies; a spent budget refuses
+// before any session work.
+func TestChooseCompany_SpendsThePersonsBudget(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	choice := w.choice(t)
+	spent := &recordingAttempts{refuse: true}
+	_, err := w.rig.handler.NewChooseCompany(spent).Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mB.ID(), DeviceLabel: "laptop"})
+	var tooMany *command.TooManyAttemptsError
+	if !errors.As(err, &tooMany) || len(spent.keys) != 1 || spent.keys[0] != w.person.ID().String() {
+		t.Fatalf("spent budget: %v keys %v, want 429 keyed by the person", err, spent.keys)
+	}
+	unverified := &recordingAttempts{}
+	if _, err := w.rig.handler.NewChooseCompany(unverified).Handle(t.Context(), command.ChooseCompanyCommand{Token: "forged", MembershipID: w.mB.ID()}); !errors.Is(err, command.ErrCompanyChoiceExpired) || len(unverified.keys) != 0 {
+		t.Fatalf("an unverifiable token: %v keys %v, want expired and no budget spent", err, unverified.keys)
+	}
+}
+
+// recordingAttempts records each key spent; refuse spends nothing and refuses.
+type recordingAttempts struct {
+	refuse bool
+	keys   []string
+}
+
+func (r *recordingAttempts) Allow(key string) (bool, time.Duration) {
+	r.keys = append(r.keys, key)
+	return !r.refuse, time.Minute
+}
+
+// ----- refresh -----------------------------------------------------------------
+
+// refreshInTwo seeds a person Active in companies A and B with a session (family) in B.
+func refreshInTwo(t *testing.T) (*refreshRig, refreshFixture, *membership.Membership) {
+	t.Helper()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig) // A
+	b := newTenantWithSlug(t, "refresh-beta")
+	if err := rig.tenants.Add(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	mB := activeMembership(t, fx.person, b)
+	if err := rig.memberships.Add(t.Context(), mB); err != nil {
+		t.Fatalf("Active in B too: %v", err)
+	}
+	fx.plaintext = seedFamilyForPerson(t, rig, fx.person, b)
+	fx.tenant = b
+	return rig, fx, mB
+}
+
+func TestRefresh_StaysInTheFamilysCompany(t *testing.T) {
+	t.Parallel()
+	rig, fx, mB := refreshInTwo(t)
+	res, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if res.TenantID != fx.tenant.ID() || res.MembershipID != mB.ID() {
+		t.Fatalf("refreshed into %s / %s, want B's %s", res.TenantID, res.MembershipID, mB.ID())
+	}
+	claims, err := rig.issuer.Verify(res.AccessToken)
+	if err != nil || claims.MembershipID != mB.ID().String() {
+		t.Fatalf("token membership %v (%v), want B's", claims, err)
+	}
+}
+
+func TestRefresh_SwitchedOffInThatCompany(t *testing.T) {
+	t.Parallel()
+	rig, fx, mB := refreshInTwo(t)
+	if err := rig.memberships.UpdateByID(t.Context(), fx.tenant.ID(), mB.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.SwitchOff("on leave", testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
+	if !errors.Is(err, command.ErrRefreshRejected) {
+		t.Fatalf("refresh after the switch-off in B: %v, want ErrRefreshRejected", err)
+	}
+	fams, err := rig.families.ListActiveForPerson(t.Context(), fx.person.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fams {
+		if f.TenantID() == fx.tenant.ID() {
+			t.Fatalf("B's family %s is still active, want it revoked", f.ID())
+		}
+	}
+}

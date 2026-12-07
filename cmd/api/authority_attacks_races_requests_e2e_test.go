@@ -252,8 +252,8 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 			res := w.raceOnce(t, w.staffReactivates(t, w.owner.TenantID, m.membershipID), w.staffReactivates(t, w.victim.TenantID, cu.MembershipID))
 			wins := 0
 			for _, r := range res {
-				// the loser is a 409 person_active_elsewhere (the unique index uq_memberships_person_active
-				// holds the invariant); exactly one winner, one active membership.
+				// the loser is a 409 person_active_elsewhere (the reactivation re-reads the person's
+				// active set under the person lock); exactly one winner, one active membership.
 				onlyStatuses(t, "reactivate", r, http.StatusCreated, http.StatusConflict)
 				if r.status == http.StatusConflict && errCodeOf(r) != "person_active_elsewhere" {
 					t.Errorf("the loser answered %d %s, want person_active_elsewhere", r.status, errCodeOf(r))
@@ -367,8 +367,8 @@ func ownerRoleOf2(w *attackWorld, tenantID, opTok string, t *testing.T) string {
 // TestAttack_Persons_ReactivatingWhileActiveElsewhereIsAConflict pins the secure
 // AND well-formed behaviour: reactivating a membership of a person who already has
 // an active membership in another tenant is a 4xx conflict, not an internal error.
-// The unique index uq_memberships_person_active holds the invariant; the command
-// maps its violation to 409 person_active_elsewhere.
+// The command re-reads the person's active set under the person lock (ADR 0079 dropped the
+// unique index) and answers 409 person_active_elsewhere.
 func TestAttack_Persons_ReactivatingWhileActiveElsewhereIsAConflict(t *testing.T) {
 	w := newAttackWorld(t)
 	f := w.f

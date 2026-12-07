@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const getPersonAndActiveMembershipByEmail = `-- name: GetPersonAndActiveMembershipByEmail :one
+const getPersonAndActiveMembershipsByEmail = `-- name: GetPersonAndActiveMembershipsByEmail :many
 SELECT p.id                              AS person_id,
        p.email,
        p.first_name,
@@ -30,23 +30,21 @@ SELECT p.id                              AS person_id,
        p.last_failed_login_at,
        p.current_session_id,
        p.temporary_password_expires_at,
-       m.id                            AS membership_id,
+       m.id                              AS membership_id,
        m.tenant_id,
-       m.status                          AS membership_status,
-       m.joined_at,
-       m.left_at,
-       m.designation,
-       m.department,
-       m.status_message,
-       m.reports_to,
-       m.created_by_membership_id
+       t.slug                            AS tenant_slug,
+       t.display_name                    AS tenant_display_name,
+       t.status                          AS tenant_status
 FROM   identity.persons p
 LEFT   JOIN identity.tenant_memberships m
        ON  m.person_id = p.id AND m.status = 'active'
+LEFT   JOIN identity.tenants t
+       ON  t.id = m.tenant_id
 WHERE  p.email = $1
+ORDER  BY lower(t.display_name), m.id
 `
 
-type GetPersonAndActiveMembershipByEmailRow struct {
+type GetPersonAndActiveMembershipsByEmailRow struct {
 	PersonID                   pgtype.UUID
 	Email                      string
 	FirstName                  string
@@ -67,67 +65,65 @@ type GetPersonAndActiveMembershipByEmailRow struct {
 	TemporaryPasswordExpiresAt pgtype.Timestamptz
 	MembershipID               pgtype.UUID
 	TenantID                   pgtype.UUID
-	MembershipStatus           *string
-	JoinedAt                   pgtype.Timestamptz
-	LeftAt                     pgtype.Timestamptz
-	Designation                *string
-	Department                 *string
-	StatusMessage              *string
-	ReportsTo                  pgtype.UUID
-	CreatedByMembershipID      pgtype.UUID
+	TenantSlug                 *string
+	TenantDisplayName          *string
+	TenantStatus               *string
 }
 
-// Single-roundtrip auth-routing lookup for the login flow. Joins
-// identity.persons (global, non-RLS) to the Person's at-most-one
-// Active Membership via the partial-unique index
-// `uq_memberships_person_active`. LEFT JOIN so a Person without an
-// Active Membership still surfaces — the login handler maps that
-// to the same generic invalid_credentials response.
+// Single-roundtrip auth-routing lookup for the login flow: the Person by
+// email with every company they are Active in (ADR 0079: one person may be
+// Active in several), one row per Active membership, named and with the
+// company's status. LEFT JOIN so a Person without an Active Membership
+// still surfaces as one row with NULL membership columns; the login handler
+// maps that to the same generic invalid_credentials response. Every login
+// branch runs this one query, whatever it finds.
 //
-// All membership_* columns are nullable in the result; sqlc maps
-// those to *pgtype.UUID / *pgtype.Text via emit_pointers_for_null_types.
-//
-// Roles + permission overrides are fetched separately by the caller
-// (different access pattern, different caching story). This query
-// saves the persons→memberships network roundtrip — the dominant
-// modern-canon optimisation per Brandon Mitchell / Brandur Leach
-// "Postgres scales further than you think". Materialised views or
-// denormalised auth_routing tables (Stripe-2014 / Auth0 patterns)
-// are the next escalation; we don't need them at this scale.
-func (q *Queries) GetPersonAndActiveMembershipByEmail(ctx context.Context, email string) (GetPersonAndActiveMembershipByEmailRow, error) {
-	row := q.db.QueryRow(ctx, getPersonAndActiveMembershipByEmail, email)
-	var i GetPersonAndActiveMembershipByEmailRow
-	err := row.Scan(
-		&i.PersonID,
-		&i.Email,
-		&i.FirstName,
-		&i.LastName,
-		&i.PasswordHash,
-		&i.SecurityStamp,
-		&i.IsActive,
-		&i.PersonCreatedAt,
-		&i.IsGloballySuspended,
-		&i.GlobalSuspensionReason,
-		&i.GloballySuspendedAt,
-		&i.CreatedByPersonID,
-		&i.MustChangePassword,
-		&i.FailedLoginCount,
-		&i.LockedUntil,
-		&i.LastFailedLoginAt,
-		&i.CurrentSessionID,
-		&i.TemporaryPasswordExpiresAt,
-		&i.MembershipID,
-		&i.TenantID,
-		&i.MembershipStatus,
-		&i.JoinedAt,
-		&i.LeftAt,
-		&i.Designation,
-		&i.Department,
-		&i.StatusMessage,
-		&i.ReportsTo,
-		&i.CreatedByMembershipID,
-	)
-	return i, err
+// Ordered by the company's display name (case-insensitive) then the
+// membership id, the order the company choice lists them in. Roles and
+// permission overrides are read separately, only once the password
+// verified (LoadMembership).
+func (q *Queries) GetPersonAndActiveMembershipsByEmail(ctx context.Context, email string) ([]GetPersonAndActiveMembershipsByEmailRow, error) {
+	rows, err := q.db.Query(ctx, getPersonAndActiveMembershipsByEmail, email)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetPersonAndActiveMembershipsByEmailRow
+	for rows.Next() {
+		var i GetPersonAndActiveMembershipsByEmailRow
+		if err := rows.Scan(
+			&i.PersonID,
+			&i.Email,
+			&i.FirstName,
+			&i.LastName,
+			&i.PasswordHash,
+			&i.SecurityStamp,
+			&i.IsActive,
+			&i.PersonCreatedAt,
+			&i.IsGloballySuspended,
+			&i.GlobalSuspensionReason,
+			&i.GloballySuspendedAt,
+			&i.CreatedByPersonID,
+			&i.MustChangePassword,
+			&i.FailedLoginCount,
+			&i.LockedUntil,
+			&i.LastFailedLoginAt,
+			&i.CurrentSessionID,
+			&i.TemporaryPasswordExpiresAt,
+			&i.MembershipID,
+			&i.TenantID,
+			&i.TenantSlug,
+			&i.TenantDisplayName,
+			&i.TenantStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getPersonByEmail = `-- name: GetPersonByEmail :one

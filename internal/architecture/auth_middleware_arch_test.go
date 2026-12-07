@@ -30,6 +30,9 @@ var publicRoutesAllowList = map[string]bool{
 	"POST /api/v1/auth/login":   true,
 	"POST /api/v1/auth/refresh": true,
 	"POST /api/v1/auth/logout":  true,
+	// ADR 0079: the company choice; the signed company-choice token is the credential.
+	"POST /api/v1/auth/login/companies": true,
+	"POST /api/v1/auth/login/company":   true,
 }
 
 // ----------------------------------------------------------------------------

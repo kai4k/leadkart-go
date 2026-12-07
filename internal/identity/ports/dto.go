@@ -5,8 +5,10 @@ package ports
 
 import (
 	"encoding/json"
-	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 )
 
 // ----- RegisterTenant --------------------------------------------------------
@@ -37,8 +39,9 @@ type RegisterTenantResponse struct {
 
 // LoginRequest — POST /api/v1/auth/login.
 //
-// No tenant_slug field: the single-Active-Membership invariant resolves
-// tenant context implicitly (multi-tenancy.md "Login flow consequence").
+// No tenant_slug field: a person who may sign in to one company gets a session
+// there; one who may sign in to several gets 403 company_choice_required and
+// chooses (ADR 0079, [CompanyChoiceRequest]).
 type LoginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
@@ -61,6 +64,49 @@ type LoginResponse struct {
 	AccessTokenExpiresAt time.Time `json:"access_token_expires_at"`
 	TokenType            string    `json:"token_type"` // always "Bearer"
 	MustChangePassword   bool      `json:"must_change_password"`
+}
+
+// ----- Company choice (ADR 0079) --------------------------------------------
+
+// CompanyOptionDto is one company a company choice offers.
+type CompanyOptionDto struct {
+	MembershipID string `json:"membership_id"`
+	TenantID     string `json:"tenant_id"`
+	CompanyName  string `json:"company_name"`
+}
+
+// CompanyChoiceRequiredProblem is the 403 company_choice_required answer of POST
+// /api/v1/auth/login for a person who may sign in to more than one company (Auth0's
+// mfa_required shape): the RFC 9457 problem plus the token to exchange, when it expires and
+// the companies it offers, by name. No session exists yet.
+type CompanyChoiceRequiredProblem struct {
+	httpanswer.Problem
+
+	CompanyChoiceToken string             `json:"company_choice_token"`
+	ExpiresAt          time.Time          `json:"expires_at"`
+	Companies          []CompanyOptionDto `json:"companies"`
+}
+
+// CompanyChoiceListRequest — POST /api/v1/auth/login/companies: the companies a
+// company-choice token still offers (a POST so the token never rides in a URL).
+type CompanyChoiceListRequest struct {
+	CompanyChoiceToken string `json:"company_choice_token"`
+}
+
+// CompanyChoiceListResponse is the 200 of POST /api/v1/auth/login/companies: the offered
+// companies whose members may still sign in, by name, and when the token expires.
+type CompanyChoiceListResponse struct {
+	Companies []CompanyOptionDto `json:"companies"`
+	ExpiresAt time.Time          `json:"expires_at"`
+}
+
+// CompanyChoiceRequest — POST /api/v1/auth/login/company: exchanges a company-choice token
+// for a session in the membership chosen. The 200 is a [LoginResponse].
+type CompanyChoiceRequest struct {
+	CompanyChoiceToken string `json:"company_choice_token"`
+	MembershipID       string `json:"membership_id"`
+	// DeviceLabel is optional; when empty the handler derives it, as for the login.
+	DeviceLabel string `json:"device_label,omitzero"`
 }
 
 // ----- Refresh ---------------------------------------------------------------

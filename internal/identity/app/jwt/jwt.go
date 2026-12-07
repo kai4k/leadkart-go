@@ -288,25 +288,7 @@ func (i *Issuer) Verify(token string) (*Claims, error) {
 		// supports a single WithAudience.
 	)
 	claims := &Claims{}
-	_, err := parser.ParseWithClaims(token, claims, func(t *jwtv5.Token) (any, error) {
-		kidRaw, ok := t.Header["kid"]
-		if !ok {
-			return nil, errors.New("jwt: missing kid header")
-		}
-		kid, ok := kidRaw.(string)
-		if !ok || kid == "" {
-			return nil, errors.New("jwt: malformed kid header")
-		}
-		if kid == i.current.KeyID {
-			return i.current.Secret, nil
-		}
-		for _, p := range i.previous {
-			if p.KeyID == kid {
-				return p.Secret, nil
-			}
-		}
-		return nil, fmt.Errorf("jwt: unknown kid %q", kid)
-	})
+	_, err := parser.ParseWithClaims(token, claims, i.keyFor)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
@@ -332,6 +314,28 @@ func (i *Issuer) Verify(token string) (*Claims, error) {
 	return claims, nil
 }
 
+// keyFor resolves the verification key of a token by its kid header: the current key or one of
+// the previous keys of the rotation window.
+func (i *Issuer) keyFor(t *jwtv5.Token) (any, error) {
+	kidRaw, ok := t.Header["kid"]
+	if !ok {
+		return nil, errors.New("jwt: missing kid header")
+	}
+	kid, ok := kidRaw.(string)
+	if !ok || kid == "" {
+		return nil, errors.New("jwt: malformed kid header")
+	}
+	if kid == i.current.KeyID {
+		return i.current.Secret, nil
+	}
+	for _, p := range i.previous {
+		if p.KeyID == kid {
+			return p.Secret, nil
+		}
+	}
+	return nil, fmt.Errorf("jwt: unknown kid %q", kid)
+}
+
 // audienceAccepted reports whether a token's aud claim is in the
 // LeadKart-accepted set (regular API tokens + impersonation tokens).
 // Anything else is treated as ErrInvalidToken.
@@ -349,4 +353,84 @@ func newJTI() (string, error) {
 		return "", fmt.Errorf("jwt: rand: %w", err)
 	}
 	return hex.EncodeToString(buf), nil
+}
+
+// ----- Company choice (ADR 0079) ---------------------------------------------
+
+// CompanyChoiceAudienceClaim is the audience of a company-choice token: the answer to a right
+// password of a person Active in several companies, exchanged for a session in the one they
+// choose (POST /api/v1/auth/login/company). [Issuer.Verify] keeps its closed audience set, so a
+// choice token is never an access token; [Issuer.VerifyCompanyChoice] accepts this audience only,
+// so an access or impersonation token is never a choice token.
+const CompanyChoiceAudienceClaim = "leadkart-company-choice"
+
+// CompanyChoiceTTL is how long a company choice may be made after the password was proved.
+const CompanyChoiceTTL = 5 * time.Minute
+
+// CompanyChoiceClaims is the payload of a company-choice token: sub is the person who proved the
+// password, Stamp their security stamp then (a credential change since makes the token stale) and
+// Offered the membership ids they may choose from.
+type CompanyChoiceClaims struct {
+	jwtv5.RegisteredClaims
+
+	Stamp   string   `json:"stamp"`
+	Offered []string `json:"offered"`
+}
+
+// IssueCompanyChoice mints a company-choice token for personID, bound to securityStamp, offering
+// the memberships offered (at least one). It answers the token and when it expires
+// ([CompanyChoiceTTL] from now).
+func (i *Issuer) IssueCompanyChoice(personID, securityStamp string, offered []string) (token string, expiresAt time.Time, err error) {
+	if personID == "" || securityStamp == "" || len(offered) == 0 {
+		return "", time.Time{}, errors.New("jwt: a company choice needs a person, a stamp and a company to offer")
+	}
+	jti, err := newJTI()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	now := i.now()
+	expiresAt = now.Add(CompanyChoiceTTL)
+	claims := CompanyChoiceClaims{
+		RegisteredClaims: jwtv5.RegisteredClaims{
+			Issuer:    IssuerClaim,
+			Audience:  jwtv5.ClaimStrings{CompanyChoiceAudienceClaim},
+			Subject:   personID,
+			ID:        jti,
+			IssuedAt:  jwtv5.NewNumericDate(now),
+			ExpiresAt: jwtv5.NewNumericDate(expiresAt),
+		},
+		Stamp:   securityStamp,
+		Offered: offered,
+	}
+	tok := jwtv5.NewWithClaims(jwtv5.SigningMethodHS256, claims)
+	tok.Header["kid"] = i.current.KeyID
+	signed, err := tok.SignedString(i.current.Secret)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("jwt: sign company choice: %w", err)
+	}
+	return signed, expiresAt.UTC(), nil
+}
+
+// VerifyCompanyChoice parses and validates a company-choice token: HS256 under a known kid, the
+// LeadKart issuer, exactly the [CompanyChoiceAudienceClaim] audience (an access or impersonation
+// token is refused), not expired (no leeway: this server issues and checks it), and a subject,
+// a stamp and at least one offered membership. Every failure is [ErrInvalidToken].
+func (i *Issuer) VerifyCompanyChoice(token string) (CompanyChoiceClaims, error) {
+	parser := jwtv5.NewParser(
+		jwtv5.WithValidMethods([]string{"HS256"}),
+		jwtv5.WithTimeFunc(i.now),
+		jwtv5.WithIssuer(IssuerClaim),
+		jwtv5.WithExpirationRequired(),
+	)
+	var claims CompanyChoiceClaims
+	if _, err := parser.ParseWithClaims(token, &claims, i.keyFor); err != nil {
+		return CompanyChoiceClaims{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+	}
+	if len(claims.Audience) != 1 || claims.Audience[0] != CompanyChoiceAudienceClaim {
+		return CompanyChoiceClaims{}, fmt.Errorf("%w: unexpected audience %v", ErrInvalidToken, claims.Audience)
+	}
+	if claims.Subject == "" || claims.Stamp == "" || len(claims.Offered) == 0 {
+		return CompanyChoiceClaims{}, fmt.Errorf("%w: company choice without its person, stamp or companies", ErrInvalidToken)
+	}
+	return claims, nil
 }

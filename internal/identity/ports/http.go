@@ -46,12 +46,18 @@ import (
 // Routes registered here:
 //
 //	POST /api/v1/tenants                   platform operator (platform.tenants.create): register a new tenant + admin user
-//	POST /api/v1/auth/login                exchange credentials for ⟨access, refresh⟩
+//	POST /api/v1/auth/login                exchange credentials for ⟨access, refresh⟩ (or a company choice)
+//	POST /api/v1/auth/login/companies      the companies a company-choice token still offers
+//	POST /api/v1/auth/login/company        exchange a company-choice token for ⟨access, refresh⟩
 //	POST /api/v1/auth/refresh              rotate refresh token + reissue access
 //	POST /api/v1/auth/logout               revoke a refresh-token family
 //	POST /api/v1/auth/change-password      authenticated; rotate own password
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	mux.Handle("POST /api/v1/auth/login", handleLogin(log, a))
+	// ADR 0079: a person Active in several companies chooses one; the token in the body is the
+	// credential (no bearer), so these are credential routes like the login.
+	mux.Handle("POST /api/v1/auth/login/companies", handleLoginCompanies(log, a))
+	mux.Handle("POST /api/v1/auth/login/company", handleLoginCompany(log, a))
 	mux.Handle("POST /api/v1/auth/refresh", handleRefresh(log, a))
 	mux.Handle("POST /api/v1/auth/logout", handleLogout(log, a))
 
@@ -511,15 +517,21 @@ func writePasswordWorkRefusal(w http.ResponseWriter, err error) bool {
 		httpanswer.WriteProblem(w, http.StatusServiceUnavailable, ErrCodeServiceBusy, "")
 		return true
 	case errors.As(err, &tooMany):
-		secs := int(math.Ceil(tooMany.RetryAfter.Seconds()))
-		if secs < 1 {
-			secs = 1
-		}
-		w.Header().Set("Retry-After", strconv.Itoa(secs))
-		httpanswer.WriteProblem(w, http.StatusTooManyRequests, ErrCodeRateLimited, "")
+		writeRateLimited(w, tooMany.RetryAfter)
 		return true
 	}
 	return false
+}
+
+// writeRateLimited is the 429 of a spent attempt budget, with Retry-After the wait rounded up
+// to whole seconds (at least one).
+func writeRateLimited(w http.ResponseWriter, wait time.Duration) {
+	secs := int(math.Ceil(wait.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	httpanswer.WriteProblem(w, http.StatusTooManyRequests, ErrCodeRateLimited, "")
 }
 
 // resolveDeviceLabel derives a humane device label for the
@@ -612,19 +624,27 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			// Same rule: only after the password was verified.
 			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantNotActive, "")
 			return
+		case writeCompanyChoiceRequired(w, err):
+			// The password was verified: the person may sign in to several companies (ADR 0079).
+			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "login failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
+		writeSession(w, out)
+	})
+}
 
-		httpanswer.WriteJSON(w, http.StatusOK, LoginResponse{
-			AccessToken:          out.AccessToken,
-			RefreshToken:         out.RefreshTokenPlain,
-			AccessTokenExpiresAt: out.AccessTokenExpiresAt,
-			TokenType:            "Bearer",
-			MustChangePassword:   out.MustChangePassword,
-		})
+// writeSession is the 200 of a sign-in that opened a session: the login's and a company
+// choice's.
+func writeSession(w http.ResponseWriter, out command.LoginResult) {
+	httpanswer.WriteJSON(w, http.StatusOK, LoginResponse{
+		AccessToken:          out.AccessToken,
+		RefreshToken:         out.RefreshTokenPlain,
+		AccessTokenExpiresAt: out.AccessTokenExpiresAt,
+		TokenType:            "Bearer",
+		MustChangePassword:   out.MustChangePassword,
 	})
 }
 

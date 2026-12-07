@@ -375,3 +375,91 @@ func TestIssue_FamilyIDClaim_RoundTripsAndStaysEmptyWhenAbsent(t *testing.T) {
 		t.Errorf("a token minted without the claim verifies as %q, %v; want empty", c.FamilyID, err)
 	}
 }
+
+// ADR 0079: a person Active in several companies is answered a short-lived company-choice
+// token instead of a session; it carries who proved the password, the stamp then, and the
+// memberships offered.
+func TestCompanyChoice_RoundTrip(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	iss := issuerWithSecret(t, "k1", hex32a, now)
+	offered := []string{"0190a000-0000-7000-8000-00000000000a", "0190a000-0000-7000-8000-00000000000b"}
+
+	tok, expires, err := iss.IssueCompanyChoice("12345678-1234-1234-1234-123456789012", "stamp-1", offered)
+	if err != nil {
+		t.Fatalf("IssueCompanyChoice: %v", err)
+	}
+	if want := now.Add(jwt.CompanyChoiceTTL); !expires.Equal(want) || jwt.CompanyChoiceTTL != 5*time.Minute {
+		t.Fatalf("expires %v (ttl %v), want %v (5m)", expires, jwt.CompanyChoiceTTL, want)
+	}
+	got, err := iss.VerifyCompanyChoice(tok)
+	if err != nil {
+		t.Fatalf("VerifyCompanyChoice: %v", err)
+	}
+	if got.Subject != "12345678-1234-1234-1234-123456789012" || got.Stamp != "stamp-1" || strings.Join(got.Offered, ",") != strings.Join(offered, ",") {
+		t.Fatalf("claims sub %q stamp %q offered %v", got.Subject, got.Stamp, got.Offered)
+	}
+	if got.ID == "" || !got.ExpiresAt.Equal(expires) || got.Audience[0] != jwt.CompanyChoiceAudienceClaim {
+		t.Fatalf("jti %q exp %v aud %v", got.ID, got.ExpiresAt, got.Audience)
+	}
+
+	// expired at its TTL, with no clock-skew leeway (the server issues and checks it)
+	late := issuerWithSecret(t, "k1", hex32a, now.Add(jwt.CompanyChoiceTTL))
+	if _, err := late.VerifyCompanyChoice(tok); !errors.Is(err, jwt.ErrInvalidToken) {
+		t.Fatalf("at its expiry: %v, want ErrInvalidToken", err)
+	}
+	// nothing to choose from, or no one who chose: never issued
+	if _, _, err := iss.IssueCompanyChoice("p", "s", nil); err == nil {
+		t.Fatal("a choice of no company was issued")
+	}
+	if _, _, err := iss.IssueCompanyChoice("", "s", offered); err == nil {
+		t.Fatal("a choice for no person was issued")
+	}
+}
+
+// Review Focus 4: a company-choice token is never an access token.
+func TestVerify_RejectsCompanyChoiceAudience(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	iss := issuerWithSecret(t, "k1", hex32a, now)
+	tok, _, err := iss.IssueCompanyChoice("12345678-1234-1234-1234-123456789012", "stamp-1", []string{"m1", "m2"})
+	if err != nil {
+		t.Fatalf("IssueCompanyChoice: %v", err)
+	}
+	if _, err := iss.Verify(tok); !errors.Is(err, jwt.ErrInvalidToken) {
+		t.Fatalf("Verify(choice token) = %v, want ErrInvalidToken", err)
+	}
+}
+
+// Review Focus 4: an access token (or an impersonation token) is never a choice token.
+func TestVerifyCompanyChoice_RejectsAccessToken(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	iss := issuerWithSecret(t, "k1", hex32a, now)
+	access, err := iss.Issue(validArgs())
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if _, err := iss.VerifyCompanyChoice(access); !errors.Is(err, jwt.ErrInvalidToken) {
+		t.Fatalf("VerifyCompanyChoice(access token) = %v, want ErrInvalidToken", err)
+	}
+	args := validArgs()
+	args.Audience = jwt.ImpersonationAudienceClaim
+	args.Act = &jwt.ActClaim{Sub: "op", SessionID: "s"}
+	imp, err := iss.Issue(args)
+	if err != nil {
+		t.Fatalf("Issue impersonation: %v", err)
+	}
+	if _, err := iss.VerifyCompanyChoice(imp); !errors.Is(err, jwt.ErrInvalidToken) {
+		t.Fatalf("VerifyCompanyChoice(impersonation token) = %v, want ErrInvalidToken", err)
+	}
+	// a choice token signed by another key
+	other := issuerWithSecret(t, "k1", hex32b, now)
+	forged, _, err := other.IssueCompanyChoice("p", "s", []string{"m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := iss.VerifyCompanyChoice(forged); !errors.Is(err, jwt.ErrInvalidToken) {
+		t.Fatalf("VerifyCompanyChoice(other key) = %v, want ErrInvalidToken", err)
+	}
+}

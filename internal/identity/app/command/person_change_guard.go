@@ -127,8 +127,7 @@ func (g PersonChangeGuard) PrecheckCredentialChange(ctx context.Context, tenantI
 // ([ErrNotAllowedCrossCompany]: their sign-in is that company's too, so LeadKart staff
 // decide) and target is active ([ErrCredentialsMemberInactive]). change runs in that
 // tenant's transaction, with the person row held and the active set re-read on it, so a
-// reactivation cannot slip in between. (A person is active in one company at most:
-// uq_memberships_person_active.)
+// reactivation cannot slip in between.
 func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID tenant.ID, target membership.ID, actor authority.Actor,
 	change func(ctx context.Context, actor authority.Actor, personID person.ID) error,
 ) error {

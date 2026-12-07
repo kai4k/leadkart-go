@@ -1,9 +1,11 @@
 -- Membership queries — identity.tenant_memberships is RLS+FORCE.
 -- Reads through this query path see only the current tenant's rows
 -- unless app.is_platform=true. Cross-tenant login resolution goes
--- through GetPersonAndActiveMembershipByEmail (in persons.sql) under
--- TxScopePlatform — single-roundtrip JOIN against the partial-unique
--- index uq_memberships_person_active.
+-- through GetPersonAndActiveMembershipsByEmail (in persons.sql) under
+-- TxScopePlatform — one roundtrip JOIN over the partial index
+-- idx_memberships_person_active. A person may be Active in several
+-- tenants (ADR 0079); uq_memberships_person_tenant keeps one membership
+-- per person per tenant.
 
 -- name: InsertMembership :exec
 -- created_by_membership_id is the audit chain — who invited this
@@ -77,6 +79,32 @@ SELECT id, person_id, tenant_id, status, joined_at, left_at,
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
 ORDER  BY joined_at;
+
+-- name: ListActiveMembershipsForPerson :many
+-- Every ACTIVE membership of a Person across tenants, ordered by tenant (ADR
+-- 0079: a person may be Active in several). Platform scope.
+SELECT id, person_id, tenant_id, status, joined_at, left_at,
+       designation, department, status_message, reports_to,
+       created_by_membership_id
+FROM   identity.tenant_memberships
+WHERE  person_id = $1
+  AND  status    = 'active'
+ORDER  BY tenant_id;
+
+-- name: ListSignInCompaniesForPerson :many
+-- The companies a Person may be offered at sign-in (ADR 0079): every ACTIVE
+-- membership with its company's slug, display name and status, ordered like
+-- GetPersonAndActiveMembershipsByEmail. Platform scope.
+SELECT m.id           AS membership_id,
+       m.tenant_id,
+       t.slug         AS tenant_slug,
+       t.display_name AS tenant_display_name,
+       t.status       AS tenant_status
+FROM   identity.tenant_memberships m
+JOIN   identity.tenants t ON t.id = m.tenant_id
+WHERE  m.person_id = $1
+  AND  m.status    = 'active'
+ORDER  BY lower(t.display_name), m.id;
 
 -- name: ListActiveMembershipRefsForPerson :many
 -- The person's ACTIVE memberships in every tenant, id and tenant only. Run by

@@ -57,6 +57,8 @@ import (
 // at a token at all.
 var anonymousAPIRoutes = []string{
 	"POST /api/v1/auth/login",
+	"POST /api/v1/auth/login/companies",
+	"POST /api/v1/auth/login/company",
 	"POST /api/v1/auth/logout",
 	"POST /api/v1/auth/refresh",
 }

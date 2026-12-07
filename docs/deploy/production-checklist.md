@@ -93,6 +93,10 @@ their inbox, and the deciders of a request in theirs.
   1, and `__BURST`, default 20) is per ACTING person on `POST /users/activations`; one call
   activates up to 50 members (each a temporary password), so the burst is 1,000 people. Pending
   the owner's confirmation (ADR 0079).
+- [ ] **The company-choice limit** (`LEADKART_RATE_LIMIT__COMPANY_CHOICE__PER_MINUTE`, default
+  10, and `__BURST`, default 10) is per PERSON on `POST /auth/login/companies` and
+  `POST /auth/login/company`, keyed by the verified company-choice token's subject (a person
+  Active in several companies picks one at sign-in). Pending the owner's confirmation (ADR 0079).
 - [ ] **`LEADKART_SUPERADMIN__EMAIL` follows the SuperAdmin's email.** `cmd/bootstrap`
   attaches an existing person only when that person already is the platform SuperAdmin; if
   the SuperAdmin's sign-in email was changed and the variable still names the old address

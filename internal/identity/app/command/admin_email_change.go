@@ -148,8 +148,8 @@ func (h ChangePersonEmailHandler) Handle(ctx context.Context, cmd ChangePersonEm
 	return nil
 }
 
-// firstByTenant is the membership of the lowest tenant id: a stable pick. (A person is
-// active in one company at most, uq_memberships_person_active, so it is that one.)
+// firstByTenant is the membership of the lowest tenant id: a stable pick of the company
+// notified when the person is Active in several (ADR 0079).
 func firstByTenant(ms []*membership.Membership) *membership.Membership {
 	first := ms[0]
 	for _, m := range ms[1:] {

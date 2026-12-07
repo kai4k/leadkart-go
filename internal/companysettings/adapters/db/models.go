@@ -542,7 +542,7 @@ type IdentityTenant struct {
 	Version                   int64
 }
 
-// Per-tenant junction (Person ↔ Tenant). Tenant-scoped, FORCE RLS. Single-Active-Membership invariant via partial unique index.
+// Per-tenant junction (Person ↔ Tenant). Tenant-scoped, FORCE RLS. One membership per person per tenant; a person may be active in several tenants (ADR 0079).
 type IdentityTenantMembership struct {
 	ID            pgtype.UUID
 	PersonID      pgtype.UUID

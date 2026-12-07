@@ -395,9 +395,6 @@ func (m *Membership) MarkLeft(reason string, plan HandoverPlan, now time.Time) e
 // Reactivate brings a Left Membership back to [StatusActive] and clears LeftAt: the leaver
 // rejoins the live set. Idempotent on an Active member (no event); an Inactive member is refused
 // ([ErrNotLeft]: the way back from a switch-off is [Membership.Activate]).
-//
-// CALLER INVARIANT: while the one-Active-membership index stands, the application service MUST
-// verify the Person has no other Active Membership first (surface as ErrAlreadyActive).
 func (m *Membership) Reactivate(now time.Time) error {
 	switch m.status {
 	case StatusActive:

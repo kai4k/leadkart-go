@@ -30,6 +30,7 @@ type Application struct {
 type Commands struct {
 	RegisterTenant    command.RegisterTenantHandler
 	Login             command.LoginHandler
+	ChooseCompany     command.ChooseCompanyHandler
 	Refresh           command.RefreshHandler
 	Logout            command.LogoutHandler
 	SavePreferences   command.SavePreferencesHandler
@@ -111,6 +112,7 @@ type Commands struct {
 // state mutation. Mirrors the [Commands] composition shape.
 type Queries struct {
 	ListSessions         query.ListSessionsHandler
+	CompanyChoices       query.CompanyChoicesHandler
 	GetPreferences       query.GetPreferencesHandler
 	GetCapabilities      query.CachedGetCapabilitiesHandler
 	GetOwnPasswordPolicy query.GetOwnPasswordPolicyHandler

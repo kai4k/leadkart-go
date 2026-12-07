@@ -536,9 +536,12 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 }
 
 // tokenLimitedRoutes are the credential routes whose handler limits them per person:
-// refresh per session (the family its token belongs to). See [newTokenAttemptLimiters].
+// refresh per session (the family its token belongs to), and the company choice per person
+// the verified company-choice token names (ADR 0079). See [newTokenAttemptLimiters].
 var tokenLimitedRoutes = []string{
 	"POST /api/v1/auth/refresh",
+	"POST /api/v1/auth/login/companies",
+	"POST /api/v1/auth/login/company",
 }
 
 // accountLimitKeyLabel domain-separates the sign-in limit's account stand-ins from the
@@ -586,9 +589,10 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 
 // tokenAttemptLimiters are the per-session (per-person key) refresh budget and the
 // per-acting-person admin password-reset, email-change, add-member (ADR 0078) and bulk-activation
-// (ADR 0079) budgets the handlers spend.
+// (ADR 0079) budgets the handlers spend, and the per-person company-choice budget (ADR 0079) the
+// two company-choice routes share.
 type tokenAttemptLimiters struct {
-	refresh, adminPasswordReset, emailChange, createUser, userActivation *httpmw.KeyedLimiter
+	refresh, adminPasswordReset, emailChange, createUser, userActivation, companyChoice *httpmw.KeyedLimiter
 }
 
 func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
@@ -605,6 +609,7 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 		emailChange:        httpmw.NewKeyedLimiter(perSecond(orDefault(rl.EmailChange, defaults.EmailChange))),
 		createUser:         httpmw.NewKeyedLimiter(perSecond(orDefault(rl.CreateUser, defaults.CreateUser))),
 		userActivation:     httpmw.NewKeyedLimiter(perSecond(orDefault(rl.UserActivation, defaults.UserActivation))),
+		companyChoice:      httpmw.NewKeyedLimiter(perSecond(orDefault(rl.CompanyChoice, defaults.CompanyChoice))),
 	}
 }
 
@@ -903,6 +908,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	}
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, lockoutKey)
 	tokenAttempts := newTokenAttemptLimiters(cfg.RateLimit)
+	login := command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate)
 
 	return identityWiring{
 		ArgonGate:      argonGate,
@@ -915,7 +921,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 			Commands: app.Commands{
 				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				Login:             command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate),
+				Login:             login,
+				ChooseCompany:     login.NewChooseCompany(tokenAttempts.companyChoice),
 				Refresh:           command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
 				Logout:            command.NewLogoutHandler(families, persons, tx, now),
 				SavePreferences:   command.NewSavePreferencesHandler(preferences, now),
@@ -997,6 +1004,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 			},
 			Queries: app.Queries{
 				ListSessions:   query.NewListSessionsHandler(families),
+				CompanyChoices: query.NewCompanyChoicesHandler(issuer, authRouter, tokenAttempts.companyChoice),
 				GetPreferences: query.NewGetPreferencesHandler(preferences),
 				GetCapabilities: query.NewCachedGetCapabilitiesHandler(
 					query.NewGetCapabilitiesHandler(persons, memberships, roles),

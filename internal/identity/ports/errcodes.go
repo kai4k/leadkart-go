@@ -110,6 +110,19 @@ const (
 	// been turned off; ask your company's admin".
 	ErrCodeAccountSuspended = "account_suspended"
 
+	// ErrCodeCompanyChoiceRequired — login with the CORRECT password of a person who may
+	// sign in to more than one company (ADR 0079, Auth0's mfa_required shape): 403 with
+	// the extensions company_choice_token, expires_at and companies; no session yet. The
+	// web asks which company and posts the choice to /auth/login/company. Answered only
+	// after the password was verified.
+	ErrCodeCompanyChoiceRequired = "company_choice_required"
+
+	// ErrCodeCompanyChoiceExpired — a company-choice token that is malformed, expired or
+	// stale (the person's credential changed since the password was proved, or the
+	// membership chosen is no longer Active): 401, sign in again (ADR 0079).
+	//nolint:gosec // G101: error code, not a credential
+	ErrCodeCompanyChoiceExpired = "company_choice_expired"
+
 	// ErrCodeInternalError — generic 500 surface. Detail goes to
 	// slog.ErrorContext server-side; HTTP body stays empty to avoid
 	// leaking stack traces / SQL fragments to clients.
@@ -521,6 +534,9 @@ const (
 	// FieldCodeAlsoGranted is under `revoked`: a permission is listed in both
 	// granted and revoked.
 	FieldCodeAlsoGranted = "also_granted"
+	// FieldCodeNotOffered is under `membership_id` of a company choice: the membership
+	// was not one the company-choice token offered (ADR 0079).
+	FieldCodeNotOffered = "not_offered"
 
 	// ----- Permission-elevation approval workflow (ADR 0055) ---------------
 

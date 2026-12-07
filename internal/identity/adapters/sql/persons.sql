@@ -89,24 +89,19 @@ SELECT id, email, first_name, last_name, password_hash, security_stamp,
 FROM   identity.persons
 WHERE  email = $1;
 
--- name: GetPersonAndActiveMembershipByEmail :one
--- Single-roundtrip auth-routing lookup for the login flow. Joins
--- identity.persons (global, non-RLS) to the Person's at-most-one
--- Active Membership via the partial-unique index
--- `uq_memberships_person_active`. LEFT JOIN so a Person without an
--- Active Membership still surfaces — the login handler maps that
--- to the same generic invalid_credentials response.
+-- name: GetPersonAndActiveMembershipsByEmail :many
+-- Single-roundtrip auth-routing lookup for the login flow: the Person by
+-- email with every company they are Active in (ADR 0079: one person may be
+-- Active in several), one row per Active membership, named and with the
+-- company's status. LEFT JOIN so a Person without an Active Membership
+-- still surfaces as one row with NULL membership columns; the login handler
+-- maps that to the same generic invalid_credentials response. Every login
+-- branch runs this one query, whatever it finds.
 --
--- All membership_* columns are nullable in the result; sqlc maps
--- those to *pgtype.UUID / *pgtype.Text via emit_pointers_for_null_types.
---
--- Roles + permission overrides are fetched separately by the caller
--- (different access pattern, different caching story). This query
--- saves the persons→memberships network roundtrip — the dominant
--- modern-canon optimisation per Brandon Mitchell / Brandur Leach
--- "Postgres scales further than you think". Materialised views or
--- denormalised auth_routing tables (Stripe-2014 / Auth0 patterns)
--- are the next escalation; we don't need them at this scale.
+-- Ordered by the company's display name (case-insensitive) then the
+-- membership id, the order the company choice lists them in. Roles and
+-- permission overrides are read separately, only once the password
+-- verified (LoadMembership).
 SELECT p.id                              AS person_id,
        p.email,
        p.first_name,
@@ -125,20 +120,18 @@ SELECT p.id                              AS person_id,
        p.last_failed_login_at,
        p.current_session_id,
        p.temporary_password_expires_at,
-       m.id                            AS membership_id,
+       m.id                              AS membership_id,
        m.tenant_id,
-       m.status                          AS membership_status,
-       m.joined_at,
-       m.left_at,
-       m.designation,
-       m.department,
-       m.status_message,
-       m.reports_to,
-       m.created_by_membership_id
+       t.slug                            AS tenant_slug,
+       t.display_name                    AS tenant_display_name,
+       t.status                          AS tenant_status
 FROM   identity.persons p
 LEFT   JOIN identity.tenant_memberships m
        ON  m.person_id = p.id AND m.status = 'active'
-WHERE  p.email = $1;
+LEFT   JOIN identity.tenants t
+       ON  t.id = m.tenant_id
+WHERE  p.email = $1
+ORDER  BY lower(t.display_name), m.id;
 
 -- name: UpdatePerson :exec
 -- General-purpose update covering ChangePassword, the admin reset, an email

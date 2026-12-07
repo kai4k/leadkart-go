@@ -235,8 +235,8 @@ func TestFlow_RegisterLoginRefreshLogout(t *testing.T) {
 // redundancy audit) — equivalent handler-unit coverage lives in login_test.go.
 
 // TestFlow_RegisterDuplicateActiveEmail_Blocked proves the cross-aggregate
-// UnitOfWork rollback: the SQL-only contract is that a membership Add failing
-// with ErrAlreadyActive rolls back the ENTIRE tx. Two halves:
+// UnitOfWork rollback: the SQL-only contract is that the person's active-membership
+// re-check refusing under the person lock rolls back the ENTIRE tx. Two halves:
 //
 //  1. Observable: second Register returns ErrEmailHasActiveMembership.
 //  2. Physical: a direct SELECT for tenant B's slug returns zero rows.

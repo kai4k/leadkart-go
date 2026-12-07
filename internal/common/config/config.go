@@ -251,6 +251,11 @@ type RateLimitConfig struct {
 	// faster than the budget allows. One call is one attempt, however many members it activates.
 	UserActivation RouteLimit `koanf:"user_activation"`
 
+	// CompanyChoice is the per-PERSON budget of the company choice (ADR 0079): POST
+	// /api/v1/auth/login/companies and /login/company each spend one attempt of the person the
+	// verified company-choice token names (an unverifiable token is refused before any budget).
+	CompanyChoice RouteLimit `koanf:"company_choice"`
+
 	// ChangePassword is the per-PERSON budget of current-password checks on
 	// POST /api/v1/auth/change-password (a signed-in route, so keyed by the
 	// person, not the client address).
@@ -314,7 +319,8 @@ func Defaults() AppConfig {
 		// row, then 2 a minute (a team's onboarding, never a sweep of addresses; re-review 2
 		// OOS-C, pending owner sign-off, ADR 0069 item 64). An admin activates 20 calls of 50
 		// switched-off members in a row (1,000 people), then one call a minute (ADR 0079, pending
-		// owner sign-off).
+		// owner sign-off). A person lists or makes a company choice 10 times in a row, then 10 a
+		// minute (ADR 0079: a choice follows a verified password; pending owner sign-off).
 		RateLimit: RateLimitConfig{
 			Login:              RouteLimit{PerMinute: 6, Burst: MinLoginBurst},
 			Refresh:            RouteLimit{PerMinute: 30, Burst: 20},
@@ -324,6 +330,7 @@ func Defaults() AppConfig {
 			EmailChange:        RouteLimit{PerMinute: 1, Burst: 5},
 			CreateUser:         RouteLimit{PerMinute: 2, Burst: 20},
 			UserActivation:     RouteLimit{PerMinute: 1, Burst: 20},
+			CompanyChoice:      RouteLimit{PerMinute: 10, Burst: 10},
 		},
 		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour},
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
@@ -433,6 +440,7 @@ func structToMap(cfg AppConfig) map[string]any {
 			"email_change":         rl(cfg.RateLimit.EmailChange),
 			"create_user":          rl(cfg.RateLimit.CreateUser),
 			"user_activation":      rl(cfg.RateLimit.UserActivation),
+			"company_choice":       rl(cfg.RateLimit.CompanyChoice),
 		},
 		"argon2": map[string]any{
 			"max_concurrent": cfg.Argon2.MaxConcurrent,

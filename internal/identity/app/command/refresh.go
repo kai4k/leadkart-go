@@ -66,6 +66,10 @@ var ErrSessionExpired = errors.New("refresh: session reached its absolute lifeti
 // another device". It is only given for a token the caller already holds.
 var ErrSessionReplaced = errors.New("refresh: the person signed in on another device")
 
+// revokeReasonMembershipNotActive is the revocation reason of a family whose person no longer
+// holds an Active membership in the family's company when it is refreshed.
+const revokeReasonMembershipNotActive = "membership-not-active"
+
 // idleLifetime is the lifetime of one refresh token: the idle lifetime
 // (Refresh.SlidingTTL), never more than the absolute one. An unset (or too long)
 // idle lifetime means the absolute lifetime alone bounds the session; the host
@@ -289,22 +293,18 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		return RefreshResult{}, err
 	}
 
-	m, err := h.memberships.GetActiveForPerson(ctx, p.ID())
-	if err != nil {
-		// No Active Membership AT ALL → reject + revoke. Person changed
-		// jobs and the new tenant's onboarding hasn't completed.
+	// The session stays in its family's company (ADR 0079: a person may be Active in
+	// several). No Active membership there any more (switched off, left) → reject and
+	// revoke; the person signs in again and chooses among the companies they still have.
+	m, err := h.memberships.GetActiveForPersonInTenant(ctx, tn.ID(), p.ID())
+	switch {
+	case errors.Is(err, membership.ErrNotFound):
 		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke("no-active-membership", now)
+			return true, f.Revoke(revokeReasonMembershipNotActive, now)
 		})
 		return RefreshResult{}, ErrRefreshRejected
-	}
-	if m.TenantID() != tn.ID() {
-		// Active Membership moved to a DIFFERENT tenant — old family
-		// must die; client must re-login under new tenant scope.
-		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke("active-membership-changed-tenant", now)
-		})
-		return RefreshResult{}, ErrRefreshRejected
+	case err != nil:
+		return RefreshResult{}, fmt.Errorf("refresh: resolve membership: %w", err)
 	}
 
 	// 6. Resolve effective permissions + SuperUser flag — same shape

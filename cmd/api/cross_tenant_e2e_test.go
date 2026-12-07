@@ -14,7 +14,7 @@
 //     http handlers, not the repository).
 //   - Tenant Admin cannot reach Platform-tier routes (403).
 //   - Platform operator JWT bypasses the same-tenant gate.
-//   - Single-Active-Membership invariant blocks email re-use.
+//   - A person Active in a company cannot register another (ADR 0079: until adding opens).
 //   - Impersonation session lifecycle + reason-too-short rejection.
 //   - Stats endpoint reflects real DB state.
 //
@@ -867,13 +867,12 @@ func TestE2E_PlatformStats_ReflectsState(t *testing.T) {
 	}
 }
 
-// ----- Single-Active-Membership invariant -----------------------------------
+// ----- Registering with an email Active elsewhere ------------------------------
 
 // TestE2E_RegisterTenant_SameAdminEmailRejected — registering a
 // SECOND tenant with an admin email that already has an Active
-// Membership → 409 email_has_active_membership. Per
-// multi-tenancy.md "Identity model: at most one Active Membership
-// per Person" + the partial unique index.
+// Membership → 409 email_has_active_membership (the command's explicit
+// check under the person lock; ADR 0079 dropped the partial unique index).
 func TestE2E_RegisterTenant_SameAdminEmailRejected(t *testing.T) {
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "acme")

@@ -51,8 +51,11 @@ func (f *fakeMembershipRepo) Add(context.Context, *membership.Membership) error 
 func (f *fakeMembershipRepo) UpdateByID(context.Context, tenant.ID, membership.ID, func(*membership.Membership) (bool, error)) error {
 	return errors.New("fake: UpdateByID unused")
 }
-func (f *fakeMembershipRepo) GetActiveForPerson(context.Context, person.ID) (*membership.Membership, error) {
-	return nil, errors.New("fake: GetActiveForPerson unused")
+func (f *fakeMembershipRepo) GetActiveForPersonInTenant(context.Context, tenant.ID, person.ID) (*membership.Membership, error) {
+	return nil, errors.New("fake: GetActiveForPersonInTenant unused")
+}
+func (f *fakeMembershipRepo) ListActiveForPerson(context.Context, person.ID) ([]*membership.Membership, error) {
+	return nil, errors.New("fake: ListActiveForPerson unused")
 }
 func (f *fakeMembershipRepo) ListForTenant(context.Context, tenant.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListForTenant unused")

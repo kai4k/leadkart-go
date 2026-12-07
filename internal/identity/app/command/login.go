@@ -11,11 +11,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
-	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -27,9 +25,9 @@ import (
 // must NEVER be logged. The HTTP port is responsible for stripping these
 // from request-log bodies before they reach observability.
 //
-// Single-Active-Membership invariant per multi-tenancy.md: a Person
-// has at most ONE Active Membership at any time, so login resolves
-// tenant context implicitly. No tenant slug parameter.
+// No tenant slug parameter: a person who may sign in to one company gets a
+// session there; one who may sign in to several chooses
+// ([CompanyChoiceRequiredError], ADR 0079).
 type LoginCommand struct {
 	Email       email.Address
 	Password    string
@@ -161,29 +159,28 @@ func newLockedError(lockedUntil time.Time) *lockedError {
 
 // ----- Handler ---------------------------------------------------------------
 
-// AuthRouter resolves a Person + their at-most-one Active Membership
-// in a single backend roundtrip. Consumer-defined per Cheney "accept
-// interfaces, return structs"; the postgres-backed implementation
-// lives in `internal/identity/adapters/auth_router_pg.go`.
+// AuthRouter resolves a Person + every company they are Active in, in a single
+// backend roundtrip. Consumer-defined per Cheney "accept interfaces, return
+// structs"; the postgres-backed implementation lives in
+// `internal/identity/adapters/auth_router_pg.go`.
 //
 // Why this is a separate concern (not a method on person.Repository
 // or membership.Repository): the JOIN crosses two domain aggregates'
 // query surfaces. Putting the method on either repository forces a
 // cross-domain import the existing structure deliberately avoids.
 //
-// Returns:
+// ResolveByEmail returns:
 //
-//   - (*Person, *Membership, nil) — Person exists AND has Active Membership
-//   - (*Person, nil, nil)         — Person exists but no Active Membership
+//   - (*Person, companies, nil)       — Person exists; companies are the ones they are
+//     Active in (ADR 0079: any number), ordered by name, empty when none
 //   - (nil, nil, person.ErrNotFound) — no Person matches the email
 //
-// The Membership returned is the row only: its role assignments and permission
+// The companies name memberships only: their role assignments and permission
 // overrides are NOT loaded. Every branch of a login that fails must cost the same
 // queries, so the two extra reads happen only once the password verified
-// ([AuthRouter.LoadMembership]); the row is enough to know there is an active
-// membership and which tenant it is in.
+// ([AuthRouter.LoadMembership]).
 type AuthRouter interface {
-	ResolveByEmail(ctx context.Context, e email.Address) (*person.Person, *membership.Membership, error)
+	ResolveByEmail(ctx context.Context, e email.Address) (*person.Person, []SignInCompany, error)
 	// LoadMembership returns the membership fully hydrated (role assignments and
 	// permission overrides loaded) so the resolver can compute auth claims.
 	LoadMembership(ctx context.Context, id membership.ID) (*membership.Membership, error)
@@ -223,8 +220,9 @@ type PhantomFailureCounter interface {
 }
 
 // LoginHandler verifies credentials + issues a JWT + opens a refresh
-// token family for the resolved (Person, Tenant) Membership. Per
-// security.md "Login flow."
+// token family for the resolved (Person, Tenant) Membership, or answers a
+// company choice when the person may sign in to several ([CompanyChoiceRequiredError]).
+// Per security.md "Login flow."
 type LoginHandler struct {
 	authRouter AuthRouter
 	families   refreshtoken.Repository
@@ -314,7 +312,7 @@ func (h LoginHandler) dummyVerify(ctx context.Context, password string) error {
 // authRouter is the single-roundtrip persons+memberships JOIN
 // component (consumer-defined `AuthRouter` interface, postgres impl
 // in `internal/identity/adapters/auth_router_pg.go`). Replaces the
-// legacy two-call pair (persons.GetByEmail + memberships.GetActiveForPerson)
+// legacy two-call pair (a person read plus a membership read)
 // per current canon (Brandur Leach / DHH "Postgres scales further than
 // you think" — single JOIN over denormalised auth tables).
 //
@@ -365,9 +363,18 @@ func NewLoginHandler(
 	}
 }
 
+// opener is the login's session step ([sessionOpener]), shared with the company choice.
+func (h LoginHandler) opener() sessionOpener {
+	return sessionOpener{
+		op: "login", authRouter: h.authRouter, families: h.families, tenants: h.tenants,
+		persons: h.persons, uow: h.uow, resolver: h.resolver, jwt: h.jwt, now: h.now,
+		refreshTTL: h.refreshTTL, idleTTL: h.idleTTL, newFamilyID: h.newFamilyID,
+	}
+}
+
 // Handle executes the login flow per security.md "Login flow":
 //
-//  1. Single-roundtrip resolve: Person + Active Membership row by email.
+//  1. Single-roundtrip resolve: Person + every company they are Active in, by email.
 //     - no Person:        register the attempt, dummy verify → ErrInvalidCredentials.
 //     - no Active Member: register the attempt, real verify → ErrInvalidCredentials.
 //  2. Register the attempt atomically BEFORE the verify; locked → dummy verify, 423.
@@ -376,228 +383,94 @@ func NewLoginHandler(
 //  4. Inactive or globally suspended Persons: the unknown-email attempt (phantom
 //     counter), verified against their real hash; wrong → ErrInvalidCredentials,
 //     right → ErrAccountSuspended.
-//  5. Load the full membership + the Tenant (tenant_slug claim).
-//  6. In ONE transaction: clear the attempt's own count (never a lock), re-read the
+//  5. Choose the company (ADR 0079): of the companies whose members may sign in, one
+//     is the session's; more than one answers [CompanyChoiceRequiredError] (the
+//     attempt's count cleared in its own transaction, no session); none leaves the
+//     first company, whose status the session step names (suspended or pending).
+//  6. Load the full membership + the Tenant (tenant_slug claim).
+//  7. In ONE transaction: clear the attempt's own count (never a lock), re-read the
 //     person under a SHARE lock, refuse when the credential is no longer the
 //     verified one (a wrong password's answer, countdown included), the person
 //     became terminal ([ErrAccountSuspended]) or the tenant's members may not sign
 //     in (suspended: [ErrTenantSuspended]; pending: [ErrTenantNotActive]; an
 //     unusable status: the wrong-password answer), insert the refresh family. A
 //     refusal rolls the clear back with the rest.
-//  7. Issue JWT with per-Membership claims and the stamp read under that lock.
+//  8. Issue JWT with per-Membership claims and the stamp read under that lock.
 //
 // The failure branches take the same steps in the same order and cost the same
-// queries; everything that differs between accounts (the membership hydration,
-// the permission resolution, the tenant read) happens only after a successful
-// verify.
+// queries; everything that differs between accounts (the company choice, the
+// membership hydration, the permission resolution, the tenant read) happens only
+// after a successful verify.
 func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult, error) {
 	v, err := h.resolveAndVerify(ctx, cmd)
 	if err != nil {
 		return LoginResult{}, err
 	}
-	p := v.person
-
-	// 5. Hydrate the membership (roles + overrides) and resolve the tenant.
-	m, err := h.authRouter.LoadMembership(ctx, v.membershipID)
-	if err != nil {
-		return LoginResult{}, fmt.Errorf("login: load membership: %w", err)
+	usable := signInable(v.companies)
+	if len(usable) > 1 {
+		return LoginResult{}, h.offerChoice(ctx, v, usable)
 	}
-	tn, err := h.tenants.GetByID(ctx, m.TenantID())
-	if err != nil {
-		return LoginResult{}, fmt.Errorf("login: resolve tenant: %w", err)
+	target := v.companies[0] // none usable: the session step names the first one's status
+	if len(usable) == 1 {
+		target = usable[0]
 	}
-
-	// 6. Mint refresh token + create family.
-	mintPair, err := refreshmint.Mint()
-	if err != nil {
-		return LoginResult{}, fmt.Errorf("login: mint refresh: %w", err)
-	}
-	family, err := refreshtoken.NewFamily(
-		h.newFamilyID(),
-		p.ID(),
-		tn.ID(),
-		cmd.DeviceLabel,
-		mintPair.Hash,
-		idleLifetime(h.idleTTL, h.refreshTTL),
-		h.now(),
-	)
-	if err != nil {
-		return LoginResult{}, fmt.Errorf("login: construct family: %w", err)
-	}
-	stamp, mustChange, err := h.openSession(ctx, v, m.ID(), family)
-	if err != nil {
-		return LoginResult{}, err
-	}
-
-	// 7. Resolve effective permissions + SuperUser flag for the Membership.
-	//
-	//    IsPlatform stays false in v0.2 — Platform tenant ships with the
-	//    v0.3 Platform module per CLAUDE.md roadmap. SuperUser doesn't
-	//    require Platform-tenant membership (per multi-tenancy.md it's
-	//    "Membership in Platform tenant + SuperAdmin role"); the role
-	//    itself is the load-bearing flag, and IsSuperUser drives the
-	//    runtime authorization short-circuit.
-	//
-	//    Tenant ctx binding is required: the resolver's downstream
-	//    role-by-IDs query runs under TxScopeTenant, which expects
-	//    `app.tenant_id` GUC set. Login is the entry point — no upstream
-	//    middleware has bound it yet.
-	ctx = tenancy.WithID(ctx, tenancy.ID(tn.ID().String()))
-	authClaims, err := h.resolver.ResolveAuth(ctx, m)
-	if err != nil {
-		return LoginResult{}, fmt.Errorf("login: resolve permissions: %w", err)
-	}
-
-	// 8. Issue JWT — embed PersonId as `sub`, per-Membership claims.
-	//
-	// IsPlatform is anchored to the tenant slug — matches the
-	// authn.PlatformTenantSlug constant (= "platform"). Defense-in-
-	// depth: a tenant impersonating "platform" via a different slug
-	// can never get is_platform=true minted into its JWT. Pairs with
-	// the matching slug check in authn.RequirePlatform.
-	//
-	// The stamp and the must-change flag are the ones read under the session
-	// insert's SHARE lock, so the token matches the credential the family belongs to.
-	access, err := h.jwt.Issue(jwt.IssueArgs{
-		PersonID:      p.ID().String(),
-		TenantID:      tn.ID().String(),
-		TenantSlug:    tn.Slug().String(),
-		MembershipID:  m.ID().String(),
-		SecurityStamp: stamp,
-		IsPlatform:    tn.Slug().String() == tenant.PlatformSlug,
-		IsSuperUser:   authClaims.IsSuperUser,
-		Permissions:   claimPermissionNames(authClaims.Permissions, tn.Slug().String()),
-		Rank:          rankClaim(authClaims.Rank),
-		// The flag rides in the token (plan D8): authn answers 403
-		// password_change_required on every non-allowlisted route until it clears.
-		MustChangePassword: mustChange,
-		FamilyID:           family.ID().String(),
+	return h.opener().open(ctx, sessionStart{
+		check:       h.verifiedCheck(v),
+		membership:  target.MembershipID,
+		deviceLabel: cmd.DeviceLabel,
+		reason:      refreshtoken.RevokeReasonSessionReplaced,
 	})
-	if err != nil {
-		return LoginResult{}, fmt.Errorf("login: issue jwt: %w", err)
-	}
-
-	return LoginResult{
-		AccessToken:          access,
-		RefreshTokenPlain:    mintPair.Plaintext,
-		AccessTokenExpiresAt: h.now().Add(jwt.AccessTokenTTL),
-		PersonID:             p.ID(),
-		TenantID:             tn.ID(),
-		MembershipID:         m.ID(),
-		MustChangePassword:   mustChange,
-	}, nil
 }
 
-// openSession inserts the family in a transaction that first re-reads the person
-// under a SHARE lock (fix round 12, item 1). The login verified the password some
-// milliseconds (and up to the gate's queue time) ago, in no transaction; a password
-// change or reset that committed since has revoked the families it could see, and
-// this one was not yet visible to it. Under the share lock the read waits for a
-// change that is committing and sees its result: when the stored hash is no longer
-// the one that was verified the login is refused exactly like a wrong password (a
-// person no longer allowed to sign in: [ErrAccountSuspended]) and no family row
-// exists. A change that
-// starts after this read waits for this transaction to commit, then lists and
-// revokes the family. Either way no session survives a credential change.
-//
-// After the person read, in the same transaction, the membership and the tenant are
-// re-read ([AuthRouter.CheckSessionTarget]): a membership deactivated, moved to
-// another tenant or removed, or a tenant suspended, since the login resolved them
-// yields no session (the same 401 as a wrong password). That read takes NO lock (a
-// plain SELECT), so the lock order is unchanged: authority commands take tenant
-// advisory → membership → person; this transaction takes person (no key update for
-// the clear, then share) then the
-// NEW family row and only READS the membership, so there is no membership-after-
-// person edge. A deactivation that commits after this read is caught by its own
-// family revocation (it lists every family of the person once it commits) or, at
-// the latest, by the next refresh, which re-checks the membership.
-//
-// The transaction opens with the success clear of the attempt's count (the person
-// row, no key update), so the clear commits only together with a session; every
-// refusal rolls it back and answers like a wrong password at the attempt's place in
-// the countdown (a person who became terminal answers [ErrAccountSuspended], as at
-// the front door).
-//
-// Lock order here: person (no key update, then share) → the NEW family row. See
-// sql/persons.sql. Returns the security stamp and must-change flag read under that lock.
-func (h LoginHandler) openSession(ctx context.Context, v verifiedLogin, membershipID membership.ID, family *refreshtoken.Family) (stamp string, mustChange bool, err error) {
-	id := v.person.ID()
-	// Every refusal below is answered like a wrong password at this attempt's place in
-	// the countdown (review RG1-M1): a 401 without the tries left would say the
-	// password was right.
+// verifiedCheck is the session transaction's re-check of a verified login: it opens with the
+// success clear of the attempt's own count (the person row, no key update), so the clear commits
+// only together with what the transaction opens, and refuses a stored hash that is no longer the
+// verified one. Every refusal is answered like a wrong password at the attempt's place in the
+// countdown (review RG1-M1): a 401 without the tries left would say the password was right.
+func (h LoginHandler) verifiedCheck(v verifiedLogin) credentialCheck {
 	refused := refusedAttempt(v.attempt)
-	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		if err := h.clearAttempt(ctx, v, refused); err != nil {
-			return err
-		}
-		cur, err := h.persons.GetByIDForShare(ctx, id)
-		if err != nil {
-			if errors.Is(err, person.ErrNotFound) {
+	return credentialCheck{
+		person: v.person.ID(),
+		before: func(ctx context.Context) error { return h.clearAttempt(ctx, v, refused) },
+		proof: func(cur *person.Person) error {
+			if cur.PasswordHash() != v.verifiedHash {
 				return refused
 			}
-			return fmt.Errorf("login: re-read person: %w", err)
-		}
-		if cur.PasswordHash() != v.verifiedHash {
-			return refused
-		}
-		if !cur.MaySignIn() {
-			// The verified password is still the stored one: the same answer a terminal
-			// person's right password gets at the front door (web contract A-2).
-			return ErrAccountSuspended
-		}
-		if err := h.checkSessionTarget(ctx, id, membershipID, family.TenantID(), refused); err != nil {
+			return nil
+		},
+		refused: refused,
+	}
+}
+
+// offerChoice answers a verified person who may sign in to more than one company (ADR 0079):
+// in its own transaction it clears the attempt's count and re-reads the person under a SHARE lock
+// exactly as the session step does (the hash still the verified one, may sign in, a temporary
+// password still alive), then answers [CompanyChoiceRequiredError] with a choice token bound to
+// the stamp read under that lock and offering usable. No family, no session: the choice opens it
+// ([ChooseCompanyHandler]).
+func (h LoginHandler) offerChoice(ctx context.Context, v verifiedLogin, usable []SignInCompany) error {
+	o := h.opener()
+	var stamp string
+	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		cur, err := o.recheck(ctx, h.verifiedCheck(v))
+		if err != nil {
 			return err
 		}
-		if err := h.families.Add(ctx, family); err != nil {
-			return fmt.Errorf("login: persist family: %w", err)
-		}
-		if err := h.replaceSession(ctx, id, family.ID()); err != nil {
-			return err
-		}
-		stamp, mustChange = cur.SecurityStamp().String(), cur.MustChangePassword()
+		stamp = cur.SecurityStamp().String()
 		return nil
 	})
 	if err != nil {
-		// A refusal leaves the transaction as itself (countdown or lock end intact),
-		// never wrapped, so it reads exactly like the front door's.
-		var invalid *invalidCredentialsError
-		var locked *lockedError
-		switch {
-		case errors.As(err, &invalid):
-			return "", false, invalid
-		case errors.As(err, &locked):
-			return "", false, locked
-		}
-		return "", false, err
+		return refusalItself(err)
 	}
-	return stamp, mustChange, nil
-}
-
-// replaceSession makes the new family the person's one session and ends every other
-// one (owner decision 2026-11-29: "1 person can login from 1 device at a time only. If
-// he tries to sign in from other device sign out from other one."). In the session
-// transaction, after the family insert: the person row (already locked by the clear,
-// NO KEY UPDATE) records the session, which evicts the cached session guard after the
-// commit, so every access token of the other sessions answers 401 session_replaced on
-// its very next request; then their refresh families are revoked (reason
-// session_replaced, one outbox event and audit row each). Lock order person → family
-// rows, as the credential changes take them. Two sign-ins of one person serialise on
-// the clear's person lock, so the one that commits last is the one session left: the
-// last sign-in wins, deterministically.
-func (h LoginHandler) replaceSession(ctx context.Context, id person.ID, session refreshtoken.FamilyID) error {
-	now := h.now()
-	if err := h.persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
-		if err := p.StartSession(person.SessionID(session), now); err != nil {
-			return false, err
-		}
-		return true, nil
-	}); err != nil {
-		return fmt.Errorf("login: start session: %w", err)
+	offered := make([]string, len(usable))
+	for i, c := range usable {
+		offered[i] = c.MembershipID.String()
 	}
-	if err := revokeFamilies(ctx, h.families, id, session, refreshtoken.RevokeReasonSessionReplaced, now); err != nil {
-		return fmt.Errorf("login: end the other sessions: %w", err)
+	token, expires, err := h.jwt.IssueCompanyChoice(v.person.ID().String(), stamp, offered)
+	if err != nil {
+		return fmt.Errorf("login: issue company choice: %w", err)
 	}
-	return nil
+	return &CompanyChoiceRequiredError{Choice: CompanyChoice{Token: token, ExpiresAt: expires, Companies: usable}}
 }
 
 // clearAttempt is the first step of the session transaction: the right password
@@ -618,36 +491,6 @@ func (h LoginHandler) clearAttempt(ctx context.Context, v verifiedLogin, refused
 		return newLockedError(cleared.LockedUntil)
 	}
 	return nil
-}
-
-// checkSessionTarget re-reads the membership and its tenant inside the session
-// transaction (no lock): refused when the membership is gone, inactive or moved;
-// the tenant's status by name when its members may not sign in. The password was
-// verified (and is still the stored one), so naming the status reveals nothing to
-// someone who does not know it. An unknown (never persisted) status stays the
-// ordinary refusal.
-func (h LoginHandler) checkSessionTarget(ctx context.Context, id person.ID, membershipID membership.ID, tenantID tenant.ID, refused error) error {
-	target, err := h.authRouter.CheckSessionTarget(ctx, membershipID)
-	if err != nil {
-		if errors.Is(err, membership.ErrNotFound) {
-			return refused
-		}
-		return fmt.Errorf("login: re-read membership: %w", err)
-	}
-	if !target.MembershipActive || target.PersonID != id || target.TenantID != tenantID {
-		return refused
-	}
-	if target.TenantStatus.MembersMaySignIn() {
-		return nil
-	}
-	switch target.TenantStatus {
-	case tenant.StatusSuspended:
-		return ErrTenantSuspended
-	case tenant.StatusPending:
-		return ErrTenantNotActive
-	default:
-		return refused
-	}
 }
 
 // permissionNames flattens a [permission.Permission] slice to wire-stable
@@ -688,8 +531,9 @@ func claimPermissionNames(perms []*permission.Permission, slug string) []string 
 
 // verifiedLogin is what a successful verify hands to the session step.
 type verifiedLogin struct {
-	person       *person.Person
-	membershipID membership.ID
+	person *person.Person
+	// companies are the companies the person is Active in (at least one), by name.
+	companies []SignInCompany
 	// verifiedHash is the stored hash the password was checked against, captured
 	// BEFORE the verify: the session insert refuses when the stored hash moved.
 	verifiedHash person.PasswordHash
@@ -748,7 +592,7 @@ func boundedPassword(password string) (string, bool) {
 // MaxFailedLogins real verifies: the attempts registered before the lock, the last
 // of which is the one that locks.
 func (h LoginHandler) resolveAndVerify(ctx context.Context, cmd LoginCommand) (verifiedLogin, error) {
-	p, m, err := h.authRouter.ResolveByEmail(ctx, cmd.Email)
+	p, companies, err := h.authRouter.ResolveByEmail(ctx, cmd.Email)
 	unknown := errors.Is(err, person.ErrNotFound)
 	if err != nil && !unknown {
 		return verifiedLogin{}, fmt.Errorf("login: resolve auth routing: %w", err)
@@ -779,12 +623,12 @@ func (h LoginHandler) resolveAndVerify(ctx context.Context, cmd LoginCommand) (v
 		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd, p)
 	}
 
-	return h.attemptRealAccount(ctx, cmd, p, m)
+	return h.attemptRealAccount(ctx, cmd, p, companies)
 }
 
 // attemptRealAccount is the attempt against a usable account: register, lock gate,
 // the one verify, the success clear. See [LoginHandler.resolveAndVerify].
-func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, p *person.Person, m *membership.Membership) (verifiedLogin, error) {
+func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, p *person.Person, companies []SignInCompany) (verifiedLogin, error) {
 	password, oversize := boundedPassword(cmd.Password)
 
 	// Register the attempt first; the lock decision is read from the row it wrote.
@@ -834,14 +678,14 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 		return verifiedLogin{}, fmt.Errorf("login: verify password: %w", verifyErr)
 	}
 
-	if m == nil {
+	if len(companies) == 0 {
 		// The password is right but no session can be issued (no active membership:
 		// off-boarded, mid-re-onboarding). The attempt is answered EXACTLY like a wrong
 		// password and its registration stands: the counter is not cleared, so neither
 		// the next countdown nor the threshold attempt (423 here, as for a wrong one)
 		// tells a guesser the password was right (review RG1-C1; OWASP Authentication
 		// Cheat Sheet enumeration-safety). Only an attempt that opens a session clears
-		// its count, inside the session transaction ([LoginHandler.openSession]).
+		// its count, inside the session transaction ([sessionOpener.insertSession]).
 		return verifiedLogin{}, refusedAttempt(out)
 	}
 	if p.TemporaryPasswordExpired(now) {
@@ -851,7 +695,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 		// attempt's registration stands, as for any refused attempt.
 		return verifiedLogin{}, ErrTemporaryPasswordExpired
 	}
-	return verifiedLogin{person: p, membershipID: m.ID(), verifiedHash: verifiedHash, attempt: out}, nil
+	return verifiedLogin{person: p, companies: companies, verifiedHash: verifiedHash, attempt: out}, nil
 }
 
 // SignInPersonKey is the password-work gate's key of a sign-in ([argon2.WithPerson]): a

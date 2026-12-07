@@ -306,6 +306,18 @@ paths:
             (24 hours by default). Answered only after the password was verified, like the
             codes above. The web says "This temporary password has expired. Ask your admin to
             reset it again."
+
+            `company_choice_required` (ADR 0079): the password was CORRECT and the person is
+            Active in more than one company whose members may sign in now. No session was
+            opened; the attempt count is cleared. The body (`CompanyChoiceRequiredProblem`, the
+            shape of Auth0's `mfa_required`) carries `company_choice_token` (valid 5 minutes, for
+            this person only), its `expires_at`, and `companies` in name order (case-insensitive).
+            Send the token and the chosen `membership_id` to `POST /api/v1/auth/login/company`;
+            `POST /api/v1/auth/login/companies` lists what the token still offers. Answered only
+            after the password was verified, like the codes above: a wrong password never
+            reveals a company. A person Active in one such company signs straight in (`200`).
+            The three extensions are on `ErrorResponse` (every error answer references it);
+            `CompanyChoiceRequiredProblem` is the same body with them required.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -349,6 +361,97 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/auth/login/companies:
+    post:
+      tags: [auth]
+      summary: List the companies a company-choice token still offers
+      security: []
+      description: |
+        ADR 0079. The companies the `company_choice_token` of a `403 company_choice_required`
+        login still offers: those it offered in which the person is still Active and whose
+        company's members may sign in now (a company suspended since drops out), in name order
+        (case-insensitive), and the token's `expires_at`. Reading does not spend the token.
+
+        Limited per PERSON (the person the verified token names), shared with
+        `POST /api/v1/auth/login/company`: 10 in a row, then 10 a minute
+        (`LEADKART_RATE_LIMIT__COMPANY_CHOICE__*`). A token that does not verify is refused
+        before any budget is spent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyChoiceListRequest' }
+      responses:
+        '200':
+          description: The companies still offered.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompanyChoiceListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: |
+            `company_choice_expired`: the token is malformed, expired (5 minutes), not a
+            company-choice token, or signed by no current key. Sign in again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/company:
+    post:
+      tags: [auth]
+      summary: Exchange a company-choice token for a session in the chosen company
+      security: []
+      description: |
+        ADR 0079. Opens the session a `403 company_choice_required` login deferred, in the
+        company of `membership_id`, exactly as a one-company login would: one device at a time
+        (every other session of the person ends, reason `session_replaced`), and the same
+        `200 LoginResponse`. The person is re-read when the session opens: a password change,
+        reset or sign-out-everywhere since the token was issued (a new security stamp) answers
+        `401 company_choice_expired`, as does a membership no longer Active; a person or company
+        whose sign-in was turned off since answers the login's `403`. The token may be used
+        again until it expires (a second choice ends the first session, like a second sign-in).
+
+        Limited per PERSON, shared with `POST /api/v1/auth/login/companies` (see there).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyChoiceRequest' }
+      responses:
+        '200':
+          description: Tokens issued for the chosen company.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: |
+            `company_choice_expired`: the token is malformed, expired, not a company-choice
+            token, or stale (the person's credential changed since it was issued), or the chosen
+            membership is no longer Active. Sign in again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: |
+            As the login, after the token verified: `account_suspended`,
+            `temporary_password_expired`, `tenant_suspended`, `tenant_not_active`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: |
+            `validation_failed` with `errors.membership_id: ["not_offered"]`: the token did not
+            offer that membership (or none was sent).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/auth/refresh:
     post:
@@ -9602,9 +9705,10 @@ components:
         runs in front of the whole API, and its key map is capped (a new client is refused while
         the cap is full). The bucket is the client address (the end client the BFF forwards in
         `X-Forwarded-For`, never the BFF; IPv6 clients share a bucket per /64). Tenant
-        registration also carries its own tighter per-client limit. The two anonymous credential
-        operations are the exception (owner decision 2026-11-29): login is limited per PERSON and
-        refresh per SESSION, from every address together, and the global per-client limiter skips
+        registration also carries its own tighter per-client limit. The anonymous credential
+        operations are the exception (owner decision 2026-11-29): login is limited per PERSON,
+        refresh per SESSION, and the company choice (`/auth/login/companies`, `/auth/login/company`,
+        ADR 0079) per PERSON, from every address together, and the global per-client limiter skips
         them (see those operations). change-password is limited per PERSON too (5 per minute,
         burst 5, whichever address the requests come from), and an admin's password reset per
         ACTING person (ADR 0078; 1 every 5 minutes, burst 5, by default).
@@ -9717,6 +9821,12 @@ components:
         membership_id: { type: string, format: uuid, description: 'Only on `409 target_version_conflict`, `404 member_not_found` and `422 member_not_eligible` of the two `PUT /sales-targets` saves: the member whose plan is at fault.' }
         period: { type: string, example: '2026-12', description: 'Only on `409 target_version_conflict` of the two `PUT /sales-targets` saves: the month of the stale plan.' }
         product_id: { type: string, format: uuid, description: 'Only on `422 product_inactive` of the two `PUT /sales-targets` saves: the product line to remove.' }
+        company_choice_token: { type: string, description: 'Only on `403 company_choice_required` of the login (ADR 0079): opaque, valid 5 minutes, for this person only; never an access token.' }
+        expires_at: { type: string, format: date-time, description: 'Only on `403 company_choice_required` of the login: UTC expiry of `company_choice_token`.' }
+        companies:
+          type: array
+          description: 'Only on `403 company_choice_required` of the login: the companies the person may sign in to now (at least two), by name (case-insensitive).'
+          items: { $ref: '#/components/schemas/CompanyOptionDto' }
         errors:
           type: object
           description: 'Field-level errors (RFC 9457 §3.1 extension). Key = JSON field name; value = list of error strings.'
@@ -10039,6 +10149,48 @@ components:
             password_change_required` until the password is changed. Always present
             on login AND refresh (refresh mints it from the stored person, so a
             front-end that lost its own gate restores it from here).
+
+    CompanyOptionDto:
+      type: object
+      description: One company a person may sign in to (ADR 0079).
+      required: [membership_id, tenant_id, company_name]
+      properties:
+        membership_id: { type: string, format: uuid, description: 'Send it as `membership_id` to `POST /api/v1/auth/login/company`.' }
+        tenant_id:     { type: string, format: uuid }
+        company_name:  { type: string, description: 'The company''s display name.' }
+
+    CompanyChoiceRequiredProblem:
+      description: The `403 company_choice_required` body of the login (ADR 0079) — `ErrorResponse` with its three company-choice extensions present.
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          required: [company_choice_token, expires_at, companies]
+
+    CompanyChoiceListRequest:
+      type: object
+      required: [company_choice_token]
+      properties:
+        company_choice_token: { type: string }
+
+    CompanyChoiceListResponse:
+      type: object
+      required: [companies, expires_at]
+      properties:
+        companies:
+          type: array
+          description: The offered companies still open, by name (case-insensitive); may be empty.
+          items: { $ref: '#/components/schemas/CompanyOptionDto' }
+        expires_at: { type: string, format: date-time, description: 'UTC expiry of the token.' }
+
+    CompanyChoiceRequest:
+      type: object
+      required: [company_choice_token, membership_id]
+      properties:
+        company_choice_token: { type: string }
+        membership_id: { type: string, format: uuid }
+        device_label:
+          type: string
+          description: 'Optional. When empty, derived from User-Agent → RemoteAddr → "Unknown device".'
 
     RefreshRequest:
       type: object

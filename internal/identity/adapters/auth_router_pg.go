@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -14,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -27,7 +29,7 @@ import (
 // MembershipRepository) because the JOIN crosses both aggregates'
 // query surfaces — putting it on either repo would require a
 // cross-domain import. Single indexed JOIN (persons.email UNIQUE +
-// tenant_memberships partial UNIQUE) is the canonical shape; the
+// tenant_memberships partial index on active person_id) is the canonical shape; the
 // Stripe-2014 materialised-view pattern is no longer needed.
 type AuthRouterPG struct {
 	tx *pg.Transactor
@@ -51,33 +53,32 @@ func derefStr(s *string) string {
 // ResolveByEmail satisfies the consumer-defined `command.AuthRouter` interface.
 //
 // Returns:
-//   - (*Person, *Membership, nil) — Person found with Active Membership, fully hydrated.
-//   - (*Person, nil, nil) — Person found, no Active Membership; login handler treats as invalid_credentials (OWASP enumeration safety).
+//   - (*Person, companies, nil) — Person found; companies are every company they are Active in
+//     (ADR 0079), ordered by name, with each company's status; empty when none (the login
+//     handler treats that as invalid_credentials, OWASP enumeration safety).
 //   - (nil, nil, person.ErrNotFound) — no Person for this email.
 //
-// Runs under TxScopePlatform so the JOIN can see tenant_memberships
-// (RLS+FORCE) across tenants via the partial-unique index
-// uq_memberships_person_active.
+// One query on every branch, under TxScopePlatform so the JOIN sees tenant_memberships
+// (RLS+FORCE) across tenants through the partial index idx_memberships_person_active.
 func (r *AuthRouterPG) ResolveByEmail(
 	ctx context.Context,
 	e email.Address,
-) (*person.Person, *membership.Membership, error) {
+) (*person.Person, []command.SignInCompany, error) {
 	var (
-		p *person.Person
-		m *membership.Membership
+		p         *person.Person
+		companies []command.SignInCompany
 	)
 	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		row, err := q.GetPersonAndActiveMembershipByEmail(ctx, e.String())
+		rows, err := r.q.WithTx(tx).GetPersonAndActiveMembershipsByEmail(ctx, e.String())
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return person.ErrNotFound
-			}
-			return fmt.Errorf("auth router: get person+membership: %w", err)
+			return fmt.Errorf("auth router: get person+memberships: %w", err)
 		}
-
-		// Hydrate Person — always present when the outer query returned a row.
-		personRow := db.IdentityPerson{
+		if len(rows) == 0 {
+			return person.ErrNotFound
+		}
+		// The person columns are the same on every row.
+		row := rows[0]
+		hp, err := rowToPerson(db.IdentityPerson{
 			ID:                     row.PersonID,
 			Email:                  row.Email,
 			FirstName:              row.FirstName,
@@ -96,46 +97,84 @@ func (r *AuthRouterPG) ResolveByEmail(
 			CurrentSessionID:       row.CurrentSessionID,
 
 			TemporaryPasswordExpiresAt: row.TemporaryPasswordExpiresAt,
-		}
-		hp, err := rowToPerson(personRow)
+		})
 		if err != nil {
 			return err
 		}
 		p = hp
-
-		// MembershipID.Valid is the canonical "JOIN matched" indicator; nil
-		// is a normal case (pending activation, post-deactivation).
-		if !row.MembershipID.Valid {
-			return nil
+		for _, row := range rows {
+			// MembershipID.Valid is the "JOIN matched" indicator; a person with no
+			// Active membership is one row without one.
+			if !row.MembershipID.Valid {
+				continue
+			}
+			c, err := signInCompany(row.MembershipID, row.TenantID, derefStr(row.TenantSlug), derefStr(row.TenantDisplayName), derefStr(row.TenantStatus))
+			if err != nil {
+				return err
+			}
+			companies = append(companies, c)
 		}
-
-		// sqlc emits *string for LEFT JOIN columns even when the underlying
-		// column is NOT NULL. Deref to ""; the membership hydrator tolerates it.
-		membershipRow := db.IdentityTenantMembership{
-			ID:                    row.MembershipID,
-			PersonID:              row.PersonID,
-			TenantID:              row.TenantID,
-			Status:                derefStr(row.MembershipStatus),
-			JoinedAt:              row.JoinedAt,
-			LeftAt:                row.LeftAt,
-			Designation:           derefStr(row.Designation),
-			Department:            derefStr(row.Department),
-			StatusMessage:         derefStr(row.StatusMessage),
-			ReportsTo:             row.ReportsTo,
-			CreatedByMembershipID: row.CreatedByMembershipID,
-		}
-
-		hm, err := rowToMembership(membershipRow, nil, nil, nil)
-		if err != nil {
-			return err
-		}
-		m = hm
 		return nil
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	return p, m, nil
+	return p, companies, nil
+}
+
+var _ query.SignInCompanyReader = (*AuthRouterPG)(nil)
+
+// SignInCompanies satisfies [query.SignInCompanyReader]: the companies the person is Active in,
+// as ResolveByEmail lists them, by person id (ADR 0079: the company choice), under
+// TxScopePlatform.
+func (r *AuthRouterPG) SignInCompanies(ctx context.Context, personID person.ID) ([]query.SignInCompany, error) {
+	rows, err := listSignInCompanies(ctx, r.tx, r.q, personID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]query.SignInCompany, 0, len(rows))
+	for _, row := range rows {
+		c, err := signInCompany(row.MembershipID, row.TenantID, row.TenantSlug, row.TenantDisplayName, row.TenantStatus)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, query.SignInCompany(c))
+	}
+	return out, nil
+}
+
+// listSignInCompanies reads the person's Active memberships with their companies, ordered by
+// the company's name, in its own platform-scoped transaction.
+func listSignInCompanies(ctx context.Context, tx *pg.Transactor, q *db.Queries, personID person.ID) ([]db.ListSignInCompaniesForPersonRow, error) {
+	pid, err := uuid.Parse(personID.String())
+	if err != nil {
+		return nil, fmt.Errorf("auth router: parse person id %q: %w", personID, err)
+	}
+	var rows []db.ListSignInCompaniesForPersonRow
+	err = tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		var lerr error
+		rows, lerr = q.WithTx(tx).ListSignInCompaniesForPerson(ctx, pgconv.PgUUID(pid))
+		if lerr != nil {
+			return fmt.Errorf("auth router: list sign-in companies: %w", lerr)
+		}
+		return nil
+	})
+	return rows, err
+}
+
+// signInCompany maps one company row of the sign-in reads.
+func signInCompany(membershipID, tenantID pgtype.UUID, slug, name, status string) (command.SignInCompany, error) {
+	ts, err := tenant.ParseStatus(status)
+	if err != nil {
+		return command.SignInCompany{}, fmt.Errorf("auth router: company status: %w", err)
+	}
+	return command.SignInCompany{
+		MembershipID: membership.ID(pgconv.UUIDFromPg(membershipID).String()),
+		TenantID:     tenant.ID(pgconv.UUIDFromPg(tenantID).String()),
+		Slug:         slug,
+		DisplayName:  name,
+		TenantStatus: ts,
+	}, nil
 }
 
 // CheckSessionTarget satisfies the consumer-defined `command.AuthRouter`: one plain

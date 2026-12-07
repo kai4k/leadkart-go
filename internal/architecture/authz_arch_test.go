@@ -19,6 +19,10 @@ var selfServiceRoutes = map[string]string{
 	"POST /api/v1/auth/login":   "public: credential exchange",
 	"POST /api/v1/auth/refresh": "public: refresh-token exchange",
 	"POST /api/v1/auth/logout":  "public: revokes the presented refresh family",
+	// Public: the company choice (ADR 0079) — the signed company-choice token a right password
+	// earned is the credential; it names the person and the memberships offered.
+	"POST /api/v1/auth/login/companies": "public: lists what a company-choice token offers",
+	"POST /api/v1/auth/login/company":   "public: exchanges a company-choice token for a session",
 	// Self-service identity: the caller's own credential, sessions, activity.
 	"POST /api/v1/auth/change-password":       "self: own credential (ADR 0053)",
 	"GET /api/v1/auth/sessions":               "self: own refresh families",

@@ -375,10 +375,11 @@ type ReactivateUserCommand struct {
 	Actor authority.Actor
 }
 
-// ErrPersonActiveElsewhere surfaces when reactivating a membership would give
-// its person a second ACTIVE membership (the uq_memberships_person_active
-// invariant: a person is active in at most one company). Wire shape: 409
-// person_active_elsewhere.
+// ErrPersonActiveElsewhere surfaces when reactivating a membership whose person is
+// ACTIVE in another company: a reactivation issues a fresh temporary password, which
+// would replace the credential the other company's sessions sign in with, so it stays
+// refused until the join keeps the credential (ADR 0079). Decided under the person row
+// lock. Wire shape: 409 person_active_elsewhere.
 var ErrPersonActiveElsewhere = errors.New("reactivate_user: the person already has an active membership in another company")
 
 // ErrMemberAlreadyActive means the member to reactivate is active already: nothing is
@@ -481,13 +482,21 @@ func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCom
 		// The credential step takes the person row (FOR NO KEY UPDATE) before the status is
 		// written and before this transaction can commit: the row a person-level change holds
 		// from its membership check to its write (PersonChangeGuard), and the one lock order
-		// of every return to a company (person row, then the active-membership index entry;
-		// re-review 2 RR2-M4), so a reactivation neither commits inside a guarded change nor
-		// deadlocks with a join (TestE2E_PersonChangeGuard_ReactivationCannotCommit...).
+		// of every return to a company (person row, then the membership; re-review 2 RR2-M4),
+		// so a reactivation neither commits inside a guarded change nor deadlocks with a join
+		// (TestE2E_PersonChangeGuard_ReactivationCannotCommit...). Under that lock, a person
+		// Active in another company is refused (ADR 0079: their credential is not replaced).
+		back, err := lockReturning(ctx, h.w.facts.persons, h.w.facts.memberships, m.PersonID(), email.Address{}, cmd.TenantID)
+		if err != nil {
+			return err
+		}
+		if back.activeElsewhere {
+			return ErrPersonActiveElsewhere
+		}
 		issue := person.InitialPasswordIssue{TenantID: cmd.TenantID.String(), MembershipID: m.ID().String(), By: actor.OperatorPersonID()}
 		return joining.issue(ctx, h.w.facts.persons, m.PersonID(), hash, issue, now)
 	})
-	if errors.Is(err, membership.ErrAlreadyActive) {
+	if errors.Is(err, ErrPersonActiveElsewhere) {
 		return "", ErrPersonActiveElsewhere
 	}
 	if err != nil {

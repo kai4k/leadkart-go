@@ -65,8 +65,9 @@ func TestRouteRateLimits_KeysAreRegisteredRoutes(t *testing.T) {
 			t.Errorf("credential route %s has a per-address limit", key)
 		}
 	}
-	if len(personLimited) != 2 {
-		t.Fatalf("%d person-limited routes, want 2", len(personLimited))
+	// login, refresh, and the two company-choice routes (ADR 0079)
+	if len(personLimited) != 4 {
+		t.Fatalf("%d person-limited routes, want 4", len(personLimited))
 	}
 }
 

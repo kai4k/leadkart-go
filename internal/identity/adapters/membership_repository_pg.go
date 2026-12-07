@@ -32,15 +32,11 @@ const (
 )
 
 // MembershipRepository is the pgx/sqlc-backed [membership.Repository].
-// tenant_memberships is RLS+FORCE; every method except GetActiveForPerson
-// runs under TxScopeTenant.
+// tenant_memberships is RLS+FORCE; the tenant methods run under
+// TxScopeTenant, the cross-tenant reads of a person's memberships
+// (ListActiveForPerson, ListAllForPerson) under TxScopePlatform.
 //
-// GetActiveForPerson runs under TxScopePlatform to bypass RLS for
-// callers (cascade subscribers, audit, platform UI) that need to resolve
-// "which tenant does this Person belong to" without prior tenant context.
-// Queries via the partial-unique index uq_memberships_person_active.
-//
-// Login does NOT use GetActiveForPerson — it goes through
+// Login does NOT read through this repository — it goes through
 // [adapters.AuthRouterPG] (single-roundtrip JOIN).
 type MembershipRepository struct {
 	pool *pgxpool.Pool
@@ -55,8 +51,7 @@ func NewMembershipRepository(pool *pgxpool.Pool, tx *pg.Transactor) *MembershipR
 
 // Add satisfies [membership.Repository]. Joins an ambient UoW tx when
 // present; otherwise opens a tenant-scoped tx (caller must bind tenancy
-// on ctx). Surfaces the partial-unique-index violation as
-// [membership.ErrAlreadyActive] and a second membership in the same tenant as
+// on ctx). Surfaces a second membership in the same tenant as
 // [membership.ErrAlreadyMember].
 func (r *MembershipRepository) Add(ctx context.Context, m *membership.Membership) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
@@ -159,47 +154,69 @@ func (r *MembershipRepository) GetByID(ctx context.Context, tenantID tenant.ID, 
 	return out, nil
 }
 
-// GetActiveForPerson satisfies [membership.Repository]. Platform-scoped
-// (bypasses RLS). Returns the single Active Membership for the Person, or
-// [membership.ErrNotFound] when none exists.
-func (r *MembershipRepository) GetActiveForPerson(
+// GetActiveForPersonInTenant satisfies [membership.Repository]: the person's
+// Active membership in tenantID, fully hydrated, under the tenant's scope, or
+// [membership.ErrNotFound].
+func (r *MembershipRepository) GetActiveForPersonInTenant(
 	ctx context.Context,
+	tenantID tenant.ID,
 	personID person.ID,
 ) (*membership.Membership, error) {
-	uid, err := parsePersonIDForMembership(personID)
+	pid, err := parsePersonIDForMembership(personID)
+	if err != nil {
+		return nil, err
+	}
+	tid, err := parseTenantIDForMembership(tenantID)
 	if err != nil {
 		return nil, err
 	}
 	var out *membership.Membership
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		row, err := q.GetActiveMembershipByPersonAndTenant(ctx, db.GetActiveMembershipByPersonAndTenantParams{
+			PersonID: pgconv.PgUUID(pid),
+			TenantID: pgconv.PgUUID(tid),
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return membership.ErrNotFound
+			}
+			return fmt.Errorf("membership repo: get active in tenant: %w", err)
+		}
+		hydrated, err := hydrateMemberships(ctx, q, []db.IdentityTenantMembership{row})
+		if err != nil {
+			return err
+		}
+		out = hydrated[0]
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListActiveForPerson satisfies [membership.Repository]: every Active
+// membership of the person across tenants, ordered by tenant, fully hydrated.
+// Platform-scoped (bypasses RLS); an empty slice when there is none.
+func (r *MembershipRepository) ListActiveForPerson(
+	ctx context.Context,
+	personID person.ID,
+) ([]*membership.Membership, error) {
+	uid, err := parsePersonIDForMembership(personID)
+	if err != nil {
+		return nil, err
+	}
+	var out []*membership.Membership
 	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		// ListMembershipsForPerson returns all rows (active + inactive)
-		// across tenants. Filter active in memory; the partial-unique
-		// index guarantees at most one.
-		rows, err := q.ListMembershipsForPerson(ctx, pgconv.PgUUID(uid))
+		rows, err := q.ListActiveMembershipsForPerson(ctx, pgconv.PgUUID(uid))
 		if err != nil {
-			return fmt.Errorf("membership repo: list for person: %w", err)
+			return fmt.Errorf("membership repo: list active for person: %w", err)
 		}
-		for _, row := range rows {
-			if row.Status != membership.StatusActive.String() {
-				continue
-			}
-			roleIDs, lerr := loadRoleAssignments(ctx, q, pgconv.UUIDFromPg(row.ID))
-			if lerr != nil {
-				return lerr
-			}
-			granted, revoked, lerr := loadPermissionOverrides(ctx, q, pgconv.UUIDFromPg(row.ID))
-			if lerr != nil {
-				return lerr
-			}
-			m, perr := rowToMembership(row, roleIDs, granted, revoked)
-			if perr != nil {
-				return perr
-			}
-			out = m
-			return nil
-		}
-		return membership.ErrNotFound
+		var herr error
+		out, herr = hydrateMemberships(ctx, q, rows)
+		return herr
 	})
 	if err != nil {
 		return nil, err
@@ -710,9 +727,6 @@ func insertMembershipRow(ctx context.Context, q *db.Queries, m *membership.Membe
 		CreatedByMembershipID: createdBy,
 	})
 	if err != nil {
-		if isMembershipActiveCollision(err) {
-			return membership.ErrAlreadyActive
-		}
 		if isUniqueViolationOf(err, constraintMembershipsPersonTenant) {
 			return membership.ErrAlreadyMember
 		}
@@ -732,9 +746,6 @@ func persistMembershipStatus(ctx context.Context, q *db.Queries, m *membership.M
 		LeftAt: pgconv.PgTimestamp(m.LeftAt()),
 	})
 	if err != nil {
-		if isMembershipActiveCollision(err) {
-			return membership.ErrAlreadyActive
-		}
 		return fmt.Errorf("membership repo: update status: %w", err)
 	}
 	return nil
@@ -939,21 +950,9 @@ func parseTenantIDForMembership(id tenant.ID) (uuid.UUID, error) {
 	return parsed, nil
 }
 
-// constraintMembershipsPersonActive is the partial-unique-index name
-// (migration 20260505000002) enforcing the single-Active-Membership invariant.
-// Any rename must update this constant.
-const constraintMembershipsPersonActive = "uq_memberships_person_active"
-
 // constraintMembershipsPersonTenant is the unique index (migration 20260505000002) allowing ONE
 // membership per person per tenant, whatever its status. Any rename must update this constant.
 const constraintMembershipsPersonTenant = "uq_memberships_person_tenant"
-
-// isMembershipActiveCollision reports whether err is the partial-unique-index
-// violation on the single-Active-Membership invariant. Other unique violations
-// bubble as-is.
-func isMembershipActiveCollision(err error) bool {
-	return isUniqueViolationOf(err, constraintMembershipsPersonActive)
-}
 
 // ListForTenantPageByStatus satisfies [membership.Repository]. Active is the
 // ADR 0038 partial-index query unchanged; inactive, left and all read the tenant's own

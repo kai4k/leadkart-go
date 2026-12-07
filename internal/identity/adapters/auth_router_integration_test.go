@@ -1,0 +1,125 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — the shared pgtest container (per package); pgxpool timeouts and
+//   the package-level test timeout bound execution.
+//
+// arch-test:parallel-safe — fresh tenants and a fresh person per test; nothing shared is written.
+//
+// SQL-CONTRACT COVERAGE (ADR 0062): the sign-in lookups of AuthRouterPG (ADR 0079) — the person by
+// email with every company they are Active in (one round trip, LEFT JOINs, ordered by the
+// company's name case-insensitively then the membership id), the same companies by person id,
+// and the person with no Active membership as one row without a company.
+
+package adapters_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// seedNamedTenant adds a company named name in status (active or suspended).
+func seedNamedTenant(t *testing.T, repo *adapters.TenantRepository, name string, status tenant.Status) *tenant.Tenant {
+	t.Helper()
+	full := ids.NewV7().String()
+	s, err := slug.New("signin-" + full[len(full)-8:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, _ := email.New("admin@example.test")
+	tn, err := tenant.New(tenant.ID(ids.NewV7().String()), s, name+" Pvt Ltd", name, addr, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tn.Activate(testNow); err != nil {
+		t.Fatal(err)
+	}
+	if status == tenant.StatusSuspended {
+		if err := tn.Suspend("unpaid", testNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.Add(t.Context(), tn); err != nil {
+		t.Fatalf("add tenant: %v", err)
+	}
+	return tn
+}
+
+func TestResolveByEmail_EveryActiveCompany(t *testing.T) {
+	t.Parallel()
+	pool := repoFixture(t)
+	tx := pg.NewTransactor(pool)
+	tenants := adapters.NewTenantRepository(pool, tx)
+	persons := adapters.NewPersonRepository(pool, tx)
+	memberships := adapters.NewMembershipRepository(pool, tx)
+	router := adapters.NewAuthRouterPG(pool, tx)
+
+	zeta := seedNamedTenant(t, tenants, "Zeta Pharma", tenant.StatusActive)
+	alpha := seedNamedTenant(t, tenants, "alpha labs", tenant.StatusSuspended)
+	off := seedNamedTenant(t, tenants, "Middle Co", tenant.StatusActive)
+	p := seedPerson(t, persons, "several-"+ids.NewV7().String()+"@example.test")
+	add := func(tn *tenant.Tenant) *membership.Membership {
+		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), membership.ID(""), testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := memberships.Add(tenancy.WithID(t.Context(), tenancy.ID(tn.ID().String())), m); err != nil {
+			t.Fatalf("add membership in %s: %v", tn.DisplayName(), err)
+		}
+		return m
+	}
+	mZeta, mAlpha, mOff := add(zeta), add(alpha), add(off)
+	if err := memberships.UpdateByID(tenancy.WithID(t.Context(), tenancy.ID(off.ID().String())), off.ID(), mOff.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.SwitchOff("on leave", testNow)
+	}); err != nil {
+		t.Fatalf("switch off: %v", err)
+	}
+
+	got, companies, err := router.ResolveByEmail(t.Context(), p.Email())
+	if err != nil {
+		t.Fatalf("ResolveByEmail: %v", err)
+	}
+	if got.ID() != p.ID() || got.PasswordHash() != p.PasswordHash() || got.SecurityStamp() != p.SecurityStamp() {
+		t.Fatalf("person %s, want %s with its credential", got.ID(), p.ID())
+	}
+	if len(companies) != 2 {
+		t.Fatalf("%d companies %+v, want the two Active ones", len(companies), companies)
+	}
+	first, second := companies[0], companies[1]
+	if first.MembershipID != mAlpha.ID() || first.TenantID != alpha.ID() || first.DisplayName != "alpha labs" ||
+		first.Slug != alpha.Slug().String() || first.TenantStatus != tenant.StatusSuspended {
+		t.Fatalf("first company %+v, want alpha labs (suspended) by name", first)
+	}
+	if second.MembershipID != mZeta.ID() || second.DisplayName != "Zeta Pharma" || second.TenantStatus != tenant.StatusActive {
+		t.Fatalf("second company %+v, want Zeta Pharma (active)", second)
+	}
+
+	byID, err := router.SignInCompanies(t.Context(), p.ID())
+	if err != nil {
+		t.Fatalf("SignInCompanies: %v", err)
+	}
+	if len(byID) != 2 || byID[0].MembershipID != mAlpha.ID() || byID[1].MembershipID != mZeta.ID() || byID[0].TenantStatus != tenant.StatusSuspended {
+		t.Fatalf("SignInCompanies %+v, want the same two in the same order", byID)
+	}
+
+	// a person with no Active membership: found, no company
+	lone := seedPerson(t, persons, "lone-"+ids.NewV7().String()+"@example.test")
+	gotLone, none, err := router.ResolveByEmail(t.Context(), lone.Email())
+	if err != nil || gotLone.ID() != lone.ID() || len(none) != 0 {
+		t.Fatalf("a person in no company: %v, %d companies (%v), want found with none", gotLone, len(none), err)
+	}
+	// an unknown address: not found
+	nobody, _ := email.New("nobody-" + ids.NewV7().String() + "@example.test")
+	if _, _, err := router.ResolveByEmail(t.Context(), nobody); !errors.Is(err, person.ErrNotFound) {
+		t.Fatalf("unknown email: %v, want person.ErrNotFound", err)
+	}
+}

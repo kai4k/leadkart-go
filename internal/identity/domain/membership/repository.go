@@ -13,14 +13,6 @@ import (
 // ErrNotFound is returned by Repository read methods when no Membership matches.
 var ErrNotFound = errs.New(errs.KindNotFound, "membership", "membership not found")
 
-// ErrAlreadyActive is returned when a caller attempts to create or reactivate
-// a Membership for a Person that already has an Active Membership elsewhere.
-//
-// The DB partial unique index `WHERE status='Active' AND NOT is_deleted` is
-// the authoritative enforcement; this typed error is what the adapter
-// surfaces from the SQLSTATE 23505 constraint violation.
-var ErrAlreadyActive = errs.New(errs.KindConflict, "membership", "person already has active membership")
-
 // ErrLeft refuses SwitchOff and Activate on a member who has left (ADR 0079): the way back is
 // Reactivate.
 var ErrLeft = errs.New(errs.KindConflict, "membership", "the member has left; reactivate them")
@@ -49,12 +41,14 @@ type ActiveRef struct {
 // [command.AuthRouter] (a separate concern that JOINs persons +
 // tenant_memberships in one indexed roundtrip — current canon over
 // the legacy denormalised auth_routing-table approach).
-// GetActiveForPerson on this repo serves non-login cross-tenant
-// callers (subscribers, audit, platform-operator UIs).
+// A Person may be Active in several tenants at once (ADR 0079): the
+// cross-tenant reads here list them ([Repository.ListActiveForPerson]) or
+// answer the one of a given tenant ([Repository.GetActiveForPersonInTenant]).
 type Repository interface {
 	// Add persists a brand-new Membership from [New]. Returns
-	// [ErrAlreadyActive] if the PersonID already has an Active Membership.
-	// The aggregate carries TenantID — no explicit parameter needed.
+	// [ErrAlreadyMember] if the PersonID already has a Membership in the
+	// tenant, in any status. The aggregate carries TenantID — no explicit
+	// parameter needed.
 	Add(ctx context.Context, m *Membership) error
 
 	// UpdateByID loads, mutates via updateFn, persists, drains events.
@@ -72,17 +66,17 @@ type Repository interface {
 	// Returns [ErrNotFound] when the row exists in a different tenant.
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Membership, error)
 
-	// GetActiveForPerson returns the (single) Active Membership for a
-	// Person across all tenants. Used by NON-login cross-tenant callers
-	// (cascade subscribers, audit, platform-operator UIs). The login
-	// flow uses [command.AuthRouter] instead — single JOIN persons +
-	// tenant_memberships, one fewer roundtrip.
-	//
-	// Backed by the partial-unique index `uq_memberships_person_active`
-	// (`person_id WHERE status='active'`) — single-row lookup, runs
-	// under TxScopePlatform to bypass RLS. Returns [ErrNotFound] if
-	// the Person has no Active Membership.
-	GetActiveForPerson(ctx context.Context, personID person.ID) (*Membership, error)
+	// GetActiveForPersonInTenant returns the Person's Active Membership in
+	// tenantID, fully hydrated, or [ErrNotFound] when they hold none there
+	// (none at all, or Inactive or Left). Runs under the tenant's scope. Backs
+	// the refresh of a session, which stays in its family's tenant.
+	GetActiveForPersonInTenant(ctx context.Context, tenantID tenant.ID, personID person.ID) (*Membership, error)
+
+	// ListActiveForPerson returns every Active Membership the Person holds
+	// across ALL tenants, fully hydrated, ordered by tenant id; empty (not
+	// [ErrNotFound]) when there is none. Cross-tenant read under the platform
+	// scope, backed by the partial index idx_memberships_person_active.
+	ListActiveForPerson(ctx context.Context, personID person.ID) ([]*Membership, error)
 
 	// ListForTenant returns all Memberships under the current tenant scope.
 	// Used by tenant admin UIs ("manage users").
@@ -134,10 +128,8 @@ type Repository interface {
 	//     dispatching per-tenant fanout events.
 	//
 	// Implementation: backed by the cross-tenant ListMembershipsForPerson
-	// query which Postgres permits because the partial index on
-	// (person_id) is non-RLS-filtered (per database.md "Single-Active-
-	// Membership constraint"). Returns an empty slice (not ErrNotFound)
-	// when the Person has no Memberships.
+	// query under the platform scope (RLS bypassed). Returns an empty slice
+	// (not ErrNotFound) when the Person has no Memberships.
 	ListAllForPerson(ctx context.Context, personID person.ID) ([]*Membership, error)
 
 	// ListActiveRefsForPersonInTx returns the id and tenant of every ACTIVE

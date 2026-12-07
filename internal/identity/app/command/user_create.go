@@ -167,7 +167,8 @@ func NewCreateUserHandler(
 //     password policy (size bound first), then Argon2id-hash it OUTSIDE the tx.
 //  2. Pre-tx: lookup Person by email globally. If one is found AND
 //     has an Active Membership somewhere → ErrEmailHasActiveMembership
-//     (single-Active-Membership invariant per `multi-tenancy.md`).
+//     (re-checked under the person row lock; refused until the join keeps
+//     the credential, ADR 0079).
 //  3. Single-tx: find-or-create Person + create Membership in the
 //     supplied tenant. Both writes' integration events drain to the
 //     outbox same-tx per ADR 0008.
@@ -232,13 +233,14 @@ func (h CreateUserHandler) create(ctx context.Context, cmd CreateUserCommand, pw
 		return CreateUserResult{}, fmt.Errorf("create user: lookup person: %w", err)
 	}
 	if existing != nil {
-		active, aerr := h.memberships.GetActiveForPerson(ctx, existing.ID())
+		// A person Active in a company already is refused until the join keeps their
+		// credential (ADR 0079); the authoritative re-check runs under their row lock
+		// ([lockReturning]).
+		active, aerr := h.memberships.ListActiveForPerson(ctx, existing.ID())
 		switch {
-		case errors.Is(aerr, membership.ErrNotFound):
-			// fine — Person exists but is currently between jobs.
 		case aerr != nil:
 			return CreateUserResult{}, fmt.Errorf("create user: lookup active: %w", aerr)
-		case active != nil:
+		case len(active) > 0:
 			return CreateUserResult{}, ErrEmailHasActiveMembership
 		}
 		// Re-review 2 RR2-M1: a returning person's credential is never replaced in an
@@ -448,10 +450,7 @@ func (h CreateUserHandler) newMembership(
 
 func (h CreateUserHandler) addMembership(ctx context.Context, m *membership.Membership) error {
 	if err := h.memberships.Add(ctx, m); err != nil {
-		switch {
-		case errors.Is(err, membership.ErrAlreadyActive):
-			return ErrEmailHasActiveMembership
-		case errors.Is(err, membership.ErrAlreadyMember):
+		if errors.Is(err, membership.ErrAlreadyMember) {
 			return ErrUserAlreadyMember
 		}
 		return fmt.Errorf("create user: persist membership: %w", err)

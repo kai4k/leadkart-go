@@ -260,24 +260,20 @@ func (h RegisterTenantHandler) hashAdminPassword(ctx context.Context, plain stri
 	return pwd, nil
 }
 
-// assertNoActiveMembership guards the single-Active-Membership
-// invariant per `multi-tenancy.md` "Identity model": a Person can hold
-// AT MOST ONE Active Membership across all tenants. The DB partial-
-// unique-index is the authoritative gate inside the onboarding tx;
-// this pre-tx check just produces a friendly typed error rather than
-// a SQLSTATE 23505 surfaced as a generic conflict.
+// assertNoActiveMembership refuses, before any password work, an admin whose person is
+// Active in a company already ([ErrEmailHasActiveMembership]). A person may be Active in
+// several companies (ADR 0079), but registering a company for one who is Active elsewhere
+// stays refused until the join keeps their credential; the authoritative re-check runs under
+// the person row lock in the onboarding transaction ([lockReturning]).
 func (h RegisterTenantHandler) assertNoActiveMembership(
 	ctx context.Context,
 	personID person.ID,
 ) error {
-	active, err := h.memberships.GetActiveForPerson(ctx, personID)
-	switch {
-	case errors.Is(err, membership.ErrNotFound):
-		return nil
-	case err != nil:
+	active, err := h.memberships.ListActiveForPerson(ctx, personID)
+	if err != nil {
 		return fmt.Errorf("register tenant: check active membership: %w", err)
 	}
-	if active != nil {
+	if len(active) > 0 {
 		return ErrEmailHasActiveMembership
 	}
 	return nil
@@ -400,8 +396,9 @@ func (h RegisterTenantHandler) findOrCreatePerson(
 
 // createMembership constructs the admin Membership (Active by
 // construction per the [membership.New] factory) + persists it on the
-// surrounding UnitOfWork tx. Translates partial-unique-index violation
-// into ErrEmailHasActiveMembership for the same race-tolerance reason.
+// surrounding UnitOfWork tx. The tenant is new, so no membership of the
+// person can be there; an existing person Active elsewhere was refused under
+// their row lock before this ([lockReturning]).
 func (h RegisterTenantHandler) createMembership(
 	ctx context.Context,
 	personID person.ID,
@@ -416,9 +413,6 @@ func (h RegisterTenantHandler) createMembership(
 		return nil, fmt.Errorf("construct membership: %w", err)
 	}
 	if err := h.memberships.Add(ctx, m); err != nil {
-		if errors.Is(err, membership.ErrAlreadyActive) {
-			return nil, ErrEmailHasActiveMembership
-		}
 		return nil, fmt.Errorf("persist membership: %w", err)
 	}
 	return m, nil
