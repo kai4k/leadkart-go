@@ -246,6 +246,30 @@ func TestActivateUsers_AllInactive_PagesByCap(t *testing.T) {
 	}
 }
 
+// Review T4-6 M6a: "activate all" reads the switched-off members 500 at a time; with more than
+// two pages of them, every page is read (remaining counts them all) and the oldest 50 go first.
+func TestActivateUsers_AllInactive_ReadsEveryListPage(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.adminActing(t)
+	const switchedOff = 1020 // two full pages of 500, then 20
+	all := make([]membership.ID, 0, switchedOff)
+	for range switchedOff {
+		all = append(all, w.switchedOff(t, nil).ID())
+	}
+	slices.Sort(all) // they all joined at testNow: oldest first is id order
+
+	res := activateAll(t, w.activator(), admin)
+	if res.Remaining != switchedOff-50 || res.NotAllowed != 0 {
+		t.Fatalf("remaining %d, not allowed %d, want %d and 0 (every page read)", res.Remaining, res.NotAllowed, switchedOff-50)
+	}
+	got := activatedIDs(res)
+	slices.Sort(got)
+	if !slices.Equal(got, all[:50]) {
+		t.Fatalf("activated %v, want the 50 oldest %v", got, all[:50])
+	}
+}
+
 // A named member the caller may not activate is skipped with why, and nothing is written for them.
 func TestActivateUsers_SkipsWhatItMayNot(t *testing.T) {
 	t.Parallel()

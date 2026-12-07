@@ -1,6 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every request carries t.Context(); no goroutines.
+// arch-test:no-timeout-needed — every request carries t.Context(), the two racers' too (they are
+// joined before the test returns).
 //
 // arch-test:no-synctest — HTTP round trips and Postgres on the injected clock (the expiry test
 // moves a wall clock forward); no time-dependent logic of the test's own.
