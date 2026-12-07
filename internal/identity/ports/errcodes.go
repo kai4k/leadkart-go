@@ -26,13 +26,6 @@ const (
 	// ErrCodeInvalidEmail — email VO factory rejected the input.
 	ErrCodeInvalidEmail = "invalid_email"
 
-	// ErrCodeEmailHasActiveMembership — 409 when POST /users or a company
-	// registration names an email whose person is already Active in a
-	// company: a join issues the joining company's password, which would
-	// replace the credential the other company signs in with (ADR 0078,
-	// 0079; refused until the join keeps the credential).
-	ErrCodeEmailHasActiveMembership = "email_has_active_membership"
-
 	// ErrCodeInvalidCredentials — login wrong-password / unknown-
 	// email / deleted-tenant / no-active-membership all collapse
 	// to this code per `security.md` "Login flow — enumeration safety".
@@ -123,6 +116,13 @@ const (
 	// membership chosen is no longer Active): 401, sign in again (ADR 0079).
 	//nolint:gosec // G101: error code, not a credential
 	ErrCodeCompanyChoiceExpired = "company_choice_expired"
+
+	// ErrCodeStaleToken — the access token's session or security stamp is no longer the
+	// person's (a sign-in elsewhere, a sign-out, a credential change) when a company switch
+	// re-reads them inside its session transaction: 401, the same code authn answers when its
+	// own check sees it first. The BFF refreshes; the refresh names why the session ended.
+	//nolint:gosec // G101: error code, not a credential
+	ErrCodeStaleToken = "stale_token"
 
 	// ErrCodeInternalError — generic 500 surface. Detail goes to
 	// slog.ErrorContext server-side; HTTP body stays empty to avoid
@@ -361,11 +361,6 @@ const (
 	// 409 surface.
 	ErrCodeMemberRolesInconsistent = "member_roles_inconsistent"
 
-	// ErrCodePersonActiveElsewhere — reactivating a membership whose person is
-	// already active in another company (a person is active in at most one).
-	// 409 surface.
-	ErrCodePersonActiveElsewhere = "person_active_elsewhere"
-
 	// ErrCodeUserAlreadyActive — reactivating a member who is already active (re-review 2
 	// RR2-C1: a reactivation issues a temporary password, so it is never a silent no-op).
 	// 409 surface.
@@ -538,6 +533,10 @@ const (
 	// FieldCodeNotOffered is under `membership_id` of a company choice: the membership
 	// was not one the company-choice token offered (ADR 0079).
 	FieldCodeNotOffered = "not_offered"
+	// FieldCodeNotYours is under `membership_id` of a company switch: the membership is not
+	// an Active one of the caller (another person's, one they left or were switched off
+	// from, or none at all; ADR 0079).
+	FieldCodeNotYours = "not_yours"
 
 	// ----- Permission-elevation approval workflow (ADR 0055) ---------------
 

@@ -369,13 +369,19 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		// Re-review 2 RR2-C1: the reactivation issues a fresh temporary password, answered
-		// once like a reset (201, no-store).
-		temp, err := a.Commands.ReactivateUser.Handle(r.Context(), command.ReactivateUserCommand{
+		// once like a reset (201, no-store); a person Active in another company keeps their
+		// login instead (person_existed, no password; ADR 0079).
+		res, err := a.Commands.ReactivateUser.Handle(r.Context(), command.ReactivateUserCommand{
 			TenantID:     tenant.ID(tid),
 			MembershipID: id,
 			Actor:        authn.AuthorityFrom(r.Context()),
 		})
-		writeTemporaryPassword(w, log, r, temp, err)
+		if err != nil {
+			writeCredentialError(w, log, r, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpanswer.WriteJSON(w, http.StatusCreated, ReactivateUserResponse{TemporaryPassword: res.TemporaryPassword, PersonExisted: res.PersonExisted})
 	})
 }
 
@@ -733,10 +739,6 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTextRefusal(w, err)
 			return
-		case errors.Is(err, command.ErrEmailHasActiveMembership):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
-				"this email already has an active membership in another tenant")
-			return
 		case errors.Is(err, command.ErrUserAlreadyMember):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserAlreadyMember,
 				"this person is already a member of this company; reactivate them")
@@ -797,8 +799,6 @@ func writeUserMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Req
 	case errors.Is(err, membership.ErrNotFound),
 		errors.Is(err, command.ErrUserNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeUserNotFound, "")
-	case errors.Is(err, command.ErrPersonActiveElsewhere):
-		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonActiveElsewhere, "this person already has an active membership in another company")
 	case errors.Is(err, membership.ErrLeft):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserLeft, "this member has left; reactivate them")
 	case errors.Is(err, membership.ErrInvalid):

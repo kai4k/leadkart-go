@@ -14,6 +14,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -373,5 +374,41 @@ func TestCachedGetCapabilities_FactoryMembershipNotFound_Surfaces(t *testing.T) 
 	})
 	if !errors.Is(err, membership.ErrNotFound) {
 		t.Fatalf("err = %v, want membership.ErrNotFound", err)
+	}
+}
+
+// companyLister answers fixed companies for one person.
+type companyLister struct {
+	who       person.ID
+	companies []signin.Company
+}
+
+func (l companyLister) ListSignInCompanies(_ context.Context, id person.ID) ([]signin.Company, error) {
+	if id != l.who {
+		return nil, nil
+	}
+	return l.companies, nil
+}
+
+// ADR 0079: the companies a signed-in person may switch to are the ones they are Active in whose
+// members may sign in now, in the lister's order (by name); a suspended company is not offered.
+func TestCapabilities_Companies(t *testing.T) {
+	t.Parallel()
+	who := person.ID("0190a000-0000-7000-8000-0000000000c1")
+	lister := companyLister{who: who, companies: []signin.Company{
+		{MembershipID: "m-alpha", TenantID: "t-alpha", DisplayName: "alpha labs", TenantStatus: tenant.StatusActive},
+		{MembershipID: "m-beta", TenantID: "t-beta", DisplayName: "Beta", TenantStatus: tenant.StatusSuspended},
+		{MembershipID: "m-zeta", TenantID: "t-zeta", DisplayName: "Zeta Pharma", TenantStatus: tenant.StatusActive},
+	}}
+	got, err := query.NewGetMyCompaniesHandler(lister).Handle(t.Context(), who)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].MembershipID != "m-alpha" || got[1].MembershipID != "m-zeta" {
+		t.Fatalf("companies %+v, want alpha labs then Zeta Pharma", got)
+	}
+	none, err := query.NewGetMyCompaniesHandler(lister).Handle(t.Context(), person.ID("0190a000-0000-7000-8000-0000000000c2"))
+	if err != nil || none == nil || len(none) != 0 {
+		t.Fatalf("a person in no company: %#v %v, want an empty, non-nil list", none, err)
 	}
 }

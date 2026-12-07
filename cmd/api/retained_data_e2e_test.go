@@ -67,7 +67,7 @@ func TestE2E_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended(t *t
 	// Back in, with the fresh temporary password the reactivation issued (re-review 2 RR2-C1).
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", owner.AccessToken, nil)
 	f.wantStatus(t, "reactivate", r, http.StatusCreated)
-	f.wantMustChange(t, "login after reactivate", m.email, decodeInto[ports.TemporaryPasswordResponse](t, r.body).TemporaryPassword)
+	f.wantMustChange(t, "login after reactivate", m.email, decodeInto[ports.ReactivateUserResponse](t, r.body).TemporaryPassword)
 
 	// A company is suspended and activated again; its status is never anything else.
 	f.suspendTenantHTTP(t, owner.TenantID)

@@ -165,7 +165,7 @@ info:
     user; lower is more senior). ADR 0036 / ADR 0068 / ADR 0069. State conflicts
     on the membership, role and person commands are `409`: `last_owner_protected`,
     `owner_protected`, `member_roles_inconsistent`, `role_system_default`,
-    `role_in_use`, `person_memberships_changing`, `person_active_elsewhere`, `overrides_changed`; input the policy refuses is `422`:
+    `role_in_use`, `person_memberships_changing`, `overrides_changed`; input the policy refuses is `422`:
     `manager_not_eligible`, `role_parent_not_eligible`,
     `role_level_breaks_reporting`, `permission_not_requestable`. In `x-required-permissions`, the token `self`
     is not a permission: it means "the caller's own membership" (the path
@@ -393,8 +393,9 @@ paths:
           description: |
             `company_choice_expired`: the token is malformed, expired (5 minutes), not a
             company-choice token, signed by no current key, or stale exactly as the choice
-            refuses it (the person's credential changed, or they signed in since: the token
-            already opened its session). Sign in again.
+            refuses it (the person's credential changed, or a session of the person opened since
+            it was issued, whatever sign-out followed: the token already opened its session, or
+            another sign-in or a company switch did). Sign in again.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -414,8 +415,9 @@ paths:
         reset or sign-out-everywhere since the token was issued (a new security stamp) answers
         `401 company_choice_expired`, as does a membership no longer Active; a person or company
         whose sign-in was turned off since answers the login's `403`. The token is used once: the
-        session it opens (or any sign-in of the person since it was issued) makes it
-        `401 company_choice_expired`, so a replay never ends the session it opened.
+        session it opens (or any session of the person opened since it was issued: another
+        sign-in, a company switch) makes it `401 company_choice_expired`, whatever sign-out
+        followed, so a replay never ends the session it opened nor revives after a sign-out.
 
         Limited per PERSON, shared with `POST /api/v1/auth/login/companies` (see there).
       requestBody:
@@ -433,9 +435,9 @@ paths:
         '401':
           description: |
             `company_choice_expired`: the token is malformed, expired, not a company-choice
-            token, or stale (the person's credential changed since it was issued, or they signed
-            in since: the token already opened its session), or the chosen membership is no
-            longer Active. Sign in again.
+            token, or stale (the person's credential changed since it was issued, or a session of
+            the person opened since, whatever sign-out followed: the token already opened its
+            session), or the chosen membership is no longer Active. Sign in again.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -450,6 +452,68 @@ paths:
           description: |
             `validation_failed` with `errors.membership_id: ["not_offered"]`: the token did not
             offer that membership (or none was sent).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/company-switches:
+    post:
+      tags: [auth]
+      summary: Switch the signed-in session to another company of the caller
+      description: |
+        ADR 0079. A person Active in several companies moves the signed-in session to another of
+        them (the choices are `companies` in `GET /api/v1/auth/me/capabilities`). Opens a session
+        in the company of `membership_id` exactly as a sign-in there would, one device at a time:
+        every other session of the person ends (reason `company_switched`), and
+        answers the same `200 LoginResponse`. It also uses up any
+        company-choice token offered before it.
+
+        Decided on the session as it is NOW: the access token's session must still be the
+        person's current one and their credential unchanged since it was issued. A token whose
+        session already ended is refused by the sign-in check (`401 session_replaced`); one
+        that ends or changes while the switch waits for the person is `401 stale_token`; nothing
+        opens either way. Only an Active membership of the caller is a
+        target (`422`); the target company's members must be allowed to sign in now (`403`).
+        Refused to an impersonation session (`403 impersonation_not_allowed`) and while a
+        password change is pending (`403 password_change_required`).
+
+        Limited per PERSON with the company-choice budget
+        (`LEADKART_RATE_LIMIT__COMPANY_CHOICE__*`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SwitchCompanyRequest' }
+      responses:
+        '200':
+          description: Tokens issued for the other company.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: |
+            `session_replaced`: the session the token names already ended (a sign-in elsewhere,
+            a switch, a sign-out); `stale_token`: it ended, or the person's credential changed,
+            while the switch ran. Sign in again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: |
+            `impersonation_not_allowed`, `password_change_required`, or as the login:
+            `account_suspended`, `temporary_password_expired`, `tenant_suspended`,
+            `tenant_not_active`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: |
+            `validation_failed` with `errors.membership_id: ["not_yours"]`: the membership is
+            not an Active membership of the caller (another person's, one they left, or none).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -856,7 +920,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
-          description: "`email_has_active_membership` — the email already has an active membership in another tenant; `person_memberships_changing` — the owner's memberships changed while the company was registered (retry); nothing was created"
+          description: "`person_memberships_changing` — the owner's memberships changed while the company was registered (retry); nothing was created"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -1271,7 +1335,7 @@ paths:
         before the ruling: the route answers `403 forbidden` (the permission is not in the caller's
         `effective_permissions`), and the command, deciding on the caller's stored roles under the tenant
         lock, answers `403 admin_tier_required` for a stale token. A refused caller learns nothing about the
-        email (no `email_has_active_membership`).
+        email.
 
         The temporary password is checked against the password policy of the TARGET tenant
         (the effective tenant: the caller's own, or the one an operator acts in through
@@ -1288,6 +1352,11 @@ paths:
         set under another company's authority signs in here. Replacing a returning person's
         credential is refused to an impersonation session (`403 impersonation_not_allowed`;
         re-review 2 RR2-M1); adding a brand-new person is not.
+
+        **A person active in another company (ADR 0079)** joins with the login they have: the
+        password in this request is not set, nothing of their credential or sessions changes, and
+        the answer carries `person_existed: true`. They switch between their companies with
+        `POST /api/v1/auth/company-switches`.
 
         Every initial password, a brand-new person's too, must be changed at the first sign-in and
         expires after `identity.temporary_password_ttl` (24 hours by default; then
@@ -1320,7 +1389,7 @@ paths:
           description: "`forbidden` (the caller lacks `identity.users.create`, including every member below the Administrator tier), `admin_tier_required` (the caller's stored rank is below the Administrator tier), `insufficient_rank` (with `manager_id`: the caller may not appoint a manager more senior than themself; nothing is created), `impersonation_not_allowed` (the email is a returning person's, whose credential an impersonation session may not replace; nothing is created), or `tenant_scope_forbidden` (see TenantScopeForbidden)"
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
         '400': { description: "`invalid_body` — the body is not valid JSON; `invalid_email` — the email is not a valid address (with `errors{email: [\"invalid_email\"]}`); `invalid_manager_id` — `manager_id` is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`email_has_active_membership` — the email already has an active membership in another tenant; `user_already_member` — the person is an inactive member of this company: reactivate them; `person_memberships_changing` — the person's memberships changed while being added (retry); nothing was created", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`user_already_member` — the person is an inactive member of this company: reactivate them; `person_memberships_changing` — the person's memberships changed while being added (retry); nothing was created", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`password_policy_violation` — the password fails the target tenant's policy (field `errors.password`, see PasswordPolicyViolation); `password_breached` — the temporary password is a breached or common one (the block list every password set consults, ADR 0068 D13 addendum); `user_invalid` — the new membership violates a domain invariant (see `message`); `manager_not_eligible` — `manager_id` is unknown, inactive, or would make the tree deeper than 64; `manager_reason_too_long` / `manager_reason_invalid_characters`. Nothing is created on any of these.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/users/search:
@@ -1634,6 +1703,10 @@ paths:
         (`identity.person_initial_password_issued.v1`, naming the company, the membership and the
         person who issued it).
 
+        A person active in another company (ADR 0079) keeps their login: the member is active again
+        with `person_existed: true` and no `temporary_password`; nothing of their credential or
+        sessions changes.
+
         Decided like the reset, before the member is read, an attempt spent or a password hashed,
         and again inside the transaction that holds the tenant's authority lock: from inside the
         company the caller is of the Administrator tier (`admin_tier_required`) holding
@@ -1654,14 +1727,14 @@ paths:
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '201':
-          description: "The temporary password, shown once (`Cache-Control: no-store`); the member is active again"
+          description: "The member is active again; the temporary password, shown once (`Cache-Control: no-store`), unless `person_existed`"
           headers:
             Cache-Control:
               description: Always `no-store`.
               schema: { type: string }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TemporaryPasswordResponse' }
+              schema: { $ref: '#/components/schemas/ReactivateUserResponse' }
         '403':
           description: |
             `forbidden`, `admin_tier_required`, `insufficient_rank`, `self_modification_forbidden`,
@@ -1671,7 +1744,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`user_already_active` — the member is active; nothing was issued; `user_not_left` — this member is switched off, not left (activate them); decided before an attempt is spent or a password hashed, nothing was issued; `person_active_elsewhere` — the person already has an active membership in another company (a person is active in at most one); `person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`user_already_active` — the member is active; nothing was issued; `user_not_left` — this member is switched off, not left (activate them); decided before an attempt is spent or a password hashed, nothing was issued; `person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '503': { $ref: '#/components/responses/ServiceBusy' }
 
@@ -10159,7 +10232,7 @@ components:
       description: One company a person may sign in to (ADR 0079).
       required: [membership_id, tenant_id, company_name]
       properties:
-        membership_id: { type: string, format: uuid, description: 'Send it as `membership_id` to `POST /api/v1/auth/login/company`.' }
+        membership_id: { type: string, format: uuid, description: 'Send it as `membership_id` to `POST /api/v1/auth/login/company` or `POST /api/v1/auth/company-switches`.' }
         tenant_id:     { type: string, format: uuid }
         company_name:  { type: string, description: 'The company''s display name.' }
 
@@ -10196,6 +10269,12 @@ components:
           type: string
           description: 'Optional. When empty, derived from User-Agent → RemoteAddr → "Unknown device".'
 
+    SwitchCompanyRequest:
+      type: object
+      required: [membership_id]
+      properties:
+        membership_id: { type: string, format: uuid, description: 'An Active membership of the caller in another company: `membership_id` of an entry of `companies` in the capabilities.' }
+
     RefreshRequest:
       type: object
       required: [refresh_token]
@@ -10226,6 +10305,17 @@ components:
       properties:
         temporary_password:   { type: string, format: password, minLength: 16 }
         must_change_password: { type: boolean, description: Always true. }
+
+    ReactivateUserResponse:
+      type: object
+      description: |
+        A reactivation (ADR 0078, 0079). `temporary_password` is shown ONCE (never stored in clear,
+        logged or replayed) and must be changed at the next sign-in; it is absent when
+        `person_existed`: the person is active in another company and keeps their login.
+      required: [person_existed]
+      properties:
+        temporary_password: { type: string, format: password, minLength: 16 }
+        person_existed:     { type: boolean }
 
     ChangeUserEmailRequest:
       type: object
@@ -10318,7 +10408,7 @@ components:
 
     CapabilitiesDto:
       type: object
-      required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy]
+      required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy, companies]
       properties:
         person_id:     { type: string, format: uuid }
         membership_id: { type: string, format: uuid }
@@ -10356,6 +10446,14 @@ components:
           description: 'Band of `rank`: owner 0; admin 1-10; manager 11-20; team_lead 21-30; user 31-99.'
         password_policy:
           $ref: '#/components/schemas/PasswordRulesDto'
+        companies:
+          type: array
+          items: { $ref: '#/components/schemas/CompanyOptionDto' }
+          description: |
+            ADR 0079. Every company the person may sign in to now (an Active membership in a company whose
+            members may sign in), the current one included, in name order (case-insensitive): the choices
+            of `POST /api/v1/auth/company-switches`. Read fresh, never cached. Always `[]` for an
+            impersonation session.
         impersonation:
           $ref: '#/components/schemas/ImpersonationContextDto'
 
@@ -10449,11 +10547,14 @@ components:
 
     RegisterTenantResponse:
       type: object
-      required: [tenant_id, person_id, membership_id]
+      required: [tenant_id, person_id, membership_id, person_existed]
       properties:
         tenant_id:     { type: string, format: uuid }
         person_id:     { type: string, format: uuid }
         membership_id: { type: string, format: uuid }
+        person_existed:
+          type: boolean
+          description: The owner is a person active in another company, who owns the new company with the login they have; `admin_password` was not set (ADR 0079).
 
     TenantDto:
       type: object
@@ -10708,7 +10809,7 @@ components:
         - type: object
           required: [person_existed]
           properties:
-            person_existed:  { type: boolean }
+            person_existed:  { type: boolean, description: "The person is active in another company and keeps their login; the request's password was not set (ADR 0079)" }
 
     UpdateUserProfileRequest:
       type: object

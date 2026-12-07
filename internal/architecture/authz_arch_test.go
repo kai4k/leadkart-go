@@ -32,6 +32,9 @@ var selfServiceRoutes = map[string]string{
 	"GET /api/v1/auth/me/activity":            "self: own activity",
 	"GET /api/v1/auth/me/preferences":         "self: own saved look, keyed on the token subject",
 	"PUT /api/v1/auth/me/preferences":         "self: own saved look, keyed on the token subject",
+	// ADR 0079: the caller's own session, moved to one of their own Active memberships (the
+	// command refuses any other: not_yours).
+	"POST /api/v1/auth/company-switches": "self: own session, to one of the caller's own Active memberships",
 	// Platform anchor only: the command ends a session solely when its operator is the caller.
 	"DELETE /api/v1/platform/impersonation/sessions/{sessionId}": "self: ends the caller's own impersonation session (platform-anchored; any other session id is the idempotent no-op)",
 	// Permission requests (REJECT scope): ADR 0055 section 8, handler-inline authority.

@@ -13,34 +13,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
-
-// failingMembersRepo injects errors on ListActiveForPerson + Add.
-type failingMembersRepo struct {
-	*membershiptest.FakeRepository
-	getActiveErr error // returned from ListActiveForPerson when non-nil
-	addErr       error // returned from Add when non-nil
-}
-
-func (r *failingMembersRepo) ListActiveForPerson(ctx context.Context, pid person.ID) ([]*membership.Membership, error) {
-	if r.getActiveErr != nil {
-		return nil, r.getActiveErr
-	}
-	return r.FakeRepository.ListActiveForPerson(ctx, pid)
-}
-
-func (r *failingMembersRepo) Add(ctx context.Context, m *membership.Membership) error {
-	if r.addErr != nil {
-		return r.addErr
-	}
-	return r.FakeRepository.Add(ctx, m)
-}
 
 // failingPersonsRepoForUser injects errors on GetByEmail + Add.
 type failingPersonsRepoForUser struct {
@@ -221,73 +199,6 @@ func TestCreateUser_PersonsGetByEmail_NonNotFoundError_Wrapped(t *testing.T) {
 	}
 }
 
-// TestCreateUser_PreExistingPerson_ActiveLookupError_Wrapped — a generic
-// active-membership lookup failure wraps as "create user: lookup active"
-// (collapse to ErrEmailHasActiveMembership fires only on a real active row).
-func TestCreateUser_PreExistingPerson_ActiveLookupError_Wrapped(t *testing.T) {
-	t.Parallel()
-	addr, err := email.New("recruit@example.test")
-	if err != nil {
-		t.Fatalf("email.New: %v", err)
-	}
-	// Seed a Person globally so the GetByEmail path returns it.
-	existing := newPersonWithEmail(t, addr.String(), "Recruit", "Existing")
-	persons := seedPersonRepo(t, existing)
-	members := &failingMembersRepo{
-		FakeRepository: membershiptest.NewFakeRepository(),
-		getActiveErr:   errBoom,
-	}
-
-	h := newCreateUserHandlerT(fakeUoW{}, persons, members, defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-	_, err = h.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
-		TenantID: tenant.ID("11111111-1111-1111-1111-111111111111"),
-		Email:    addr,
-		Password: "Tr0ub4dor&3-strong",
-	})
-	if !errors.Is(err, errBoom) {
-		t.Fatalf("err = %v, want chain includes errBoom", err)
-	}
-}
-
-// TestCreateUser_PreExistingPerson_ActiveMembershipFound_RejectsAsHasActive —
-// a Person already holding an Active Membership cannot be re-added.
-func TestCreateUser_PreExistingPerson_ActiveMembershipFound_RejectsAsHasActive(t *testing.T) {
-	t.Parallel()
-	addr, err := email.New("recruit@example.test")
-	if err != nil {
-		t.Fatalf("email.New: %v", err)
-	}
-	existing := newPersonWithEmail(t, addr.String(), "Recruit", "Existing")
-	persons := seedPersonRepo(t, existing)
-	members := newFakeMembershipRepo()
-	// Seed an active Membership in another tenant — can't add a second.
-	otherTenantID := tenant.ID("22222222-2222-2222-2222-222222222222")
-	active, mErr := membership.New(
-		membership.ID(ids.NewV7().String()),
-		existing.ID(),
-		otherTenantID,
-		membership.ID(""),
-		testNow,
-	)
-	if mErr != nil {
-		t.Fatalf("membership.New: %v", mErr)
-	}
-	_ = active.PullEvents()
-	if addErr := members.Add(t.Context(), active); addErr != nil {
-		t.Fatalf("seed Add: %v", addErr)
-	}
-
-	h := newCreateUserHandlerT(fakeUoW{}, persons, members, defaultTenantRepo(t), func() time.Time { return testNow }, testNewPersonID, testNewMembershipID)
-	_, err = h.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
-		TenantID: tenant.ID("11111111-1111-1111-1111-111111111111"),
-		Email:    addr,
-		Password: "Tr0ub4dor&3-strong",
-	})
-	if !errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Fatalf("err = %v, want ErrEmailHasActiveMembership", err)
-	}
-}
-
 // TestCreateUser_FindOrCreatePerson_AggregateError_Wrapped — empty FirstName
 // → person.ErrInvalid, wrapped as "create user: construct person".
 func TestCreateUser_FindOrCreatePerson_AggregateError_Wrapped(t *testing.T) {
@@ -309,9 +220,10 @@ func TestCreateUser_FindOrCreatePerson_AggregateError_Wrapped(t *testing.T) {
 	}
 }
 
-// TestCreateUser_PersonsAdd_EmailTakenRace_TranslatedToHasActive — a race-loss
-// person.ErrEmailTaken on Add collapses to ErrEmailHasActiveMembership.
-func TestCreateUser_PersonsAdd_EmailTakenRace_TranslatedToHasActive(t *testing.T) {
+// TestCreateUser_PersonsAdd_EmailTakenEveryTime_GivesUp — a person insert that keeps losing the
+// address to a person the lookup never finds is retried a bounded number of times, then answers
+// ErrPersonMembershipsChanging (409 person_memberships_changing: retry).
+func TestCreateUser_PersonsAdd_EmailTakenEveryTime_GivesUp(t *testing.T) {
 	t.Parallel()
 	addr, err := email.New("recruit@example.test")
 	if err != nil {
@@ -329,13 +241,14 @@ func TestCreateUser_PersonsAdd_EmailTakenRace_TranslatedToHasActive(t *testing.T
 		FirstName: "Recruit",
 		LastName:  "Test",
 	})
-	if !errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Fatalf("err = %v, want ErrEmailHasActiveMembership (race-loss collapse)", err)
+	if !errors.Is(err, command.ErrPersonMembershipsChanging) {
+		t.Fatalf("err = %v, want ErrPersonMembershipsChanging", err)
 	}
 }
 
 // TestCreateUser_PreExistingPerson_NoActiveMembership_AttachesAndReports — a
-// Person between jobs is reused (PersonExisted=true).
+// Person between jobs is reused; they sign in with the typed initial password, so
+// PersonExisted (kept their login, ADR 0079) is false.
 func TestCreateUser_PreExistingPerson_NoActiveMembership_AttachesAndReports(t *testing.T) {
 	t.Parallel()
 	addr, err := email.New("recruit@example.test")
@@ -357,8 +270,8 @@ func TestCreateUser_PreExistingPerson_NoActiveMembership_AttachesAndReports(t *t
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if !res.PersonExisted {
-		t.Error("PersonExisted = false, want true (attach-to-existing path)")
+	if res.PersonExisted {
+		t.Error("PersonExisted = true, want false (active nowhere: the typed password applies)")
 	}
 	if res.PersonID != existing.ID() {
 		t.Errorf("PersonID = %s, want %s (reuse existing)", res.PersonID, existing.ID())

@@ -76,6 +76,10 @@ var ErrSessionReplaced = errs.New(errs.KindUnauthenticated, "refreshtoken", "the
 // in on another device: the newer sign-in is the person's one session.
 const RevokeReasonSessionReplaced = "session_replaced"
 
+// RevokeReasonCompanySwitched is the revocation reason of the families a company switch ends (ADR
+// 0079): the person moved their one session to another of their companies.
+const RevokeReasonCompanySwitched = "company_switched"
+
 // RevokeReasonAbsoluteTTL is the revocation reason of a family that outlived its
 // absolute lifetime.
 const RevokeReasonAbsoluteTTL = "absolute_ttl"

@@ -296,6 +296,11 @@ func TestArch_PasswordFieldsTyped(t *testing.T) {
 		// stored in clear): the command's result row and its wire row.
 		"ActivatedUser":    true,
 		"ActivatedUserDto": true,
+		// ADR 0079: a reactivation answers the one-time temporary password of a person Active in
+		// no other company, on the same terms (201, Cache-Control: no-store, never logged or stored
+		// in clear): the command's result and its wire answer.
+		"ReactivateUserResult":   true,
+		"ReactivateUserResponse": true,
 	}
 
 	type violation struct {

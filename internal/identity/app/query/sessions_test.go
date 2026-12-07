@@ -34,6 +34,7 @@ func (s *stubFamilyRepo) ListActiveForPerson(_ context.Context, _ person.ID) ([]
 func (s *stubFamilyRepo) ListActiveForTenant(_ context.Context, _ tenant.ID, _ int) ([]*refreshtoken.Family, error) {
 	return nil, nil
 }
+func (s *stubFamilyRepo) CountForPerson(context.Context, person.ID) (int, error) { return 0, nil }
 
 var _ refreshtoken.Repository = (*stubFamilyRepo)(nil)
 

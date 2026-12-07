@@ -197,6 +197,44 @@ func TestActivateUsers_ActiveElsewhereKeepsTheCredential(t *testing.T) {
 	}
 }
 
+// Pre-flight F7: an expired temporary password is the other company's to reset when the person is
+// Active there: activation keeps it (no password, PersonExisted). The same expired temporary
+// password of a person Active nowhere is replaced by a new one.
+func TestActivateUsers_ActiveElsewhereExpiredTemporaryKept(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.adminActing(t)
+	elsewhere, nowhere := w.switchedOff(t, nil), w.switchedOff(t, nil)
+	w.activeElsewhere(t, elsewhere)
+	for _, m := range []*membership.Membership{elsewhere, nowhere} {
+		if err := w.persons.UpdateByID(t.Context(), m.PersonID(), func(p *person.Person) (bool, error) {
+			return true, p.ResetPasswordByAdmin(p.PasswordHash(), person.ID(awID(7001)), testNow.Add(-time.Hour), testNow.Add(-2*time.Hour))
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := w.got(t, elsewhere.PersonID()).PasswordHash()
+
+	res := activate(t, w.activator(), admin, elsewhere.ID(), nowhere.ID())
+	byID := map[membership.ID]command.ActivatedUser{}
+	for _, a := range res.Activated {
+		byID[a.MembershipID] = a
+	}
+	if a, ok := byID[elsewhere.ID()]; !ok || a.TemporaryPassword != "" || !a.PersonExisted {
+		t.Fatalf("active elsewhere: %+v, want activated with no password and PersonExisted", a)
+	}
+	if got := w.got(t, elsewhere.PersonID()); got.PasswordHash() != kept || !got.TemporaryPasswordExpired(testNow) {
+		t.Fatal("the expired temporary password of a person active elsewhere was replaced")
+	}
+	a, ok := byID[nowhere.ID()]
+	if !ok || a.TemporaryPassword == "" || a.PersonExisted {
+		t.Fatalf("active nowhere: %+v, want a new temporary password", a)
+	}
+	if err := argon2.Verify(a.TemporaryPassword, w.got(t, nowhere.PersonID()).PasswordHash().String()); err != nil {
+		t.Fatalf("the new temporary password does not sign in: %v", err)
+	}
+}
+
 // Pre-flight F3: the answer names each activated member, so the result list and file need no roster.
 func TestActivateUsers_NamesEachActivatedMember(t *testing.T) {
 	t.Parallel()

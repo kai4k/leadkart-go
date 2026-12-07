@@ -33,6 +33,9 @@ type RegisterTenantResponse struct {
 	TenantID     string `json:"tenant_id"`
 	PersonID     string `json:"person_id"`
 	MembershipID string `json:"membership_id"`
+	// PersonExisted: the owner is an existing person Active in another company, who owns the new
+	// company with the login they have; the typed admin_password was not set (ADR 0079).
+	PersonExisted bool `json:"person_existed"`
 }
 
 // ----- Login -----------------------------------------------------------------
@@ -107,6 +110,12 @@ type CompanyChoiceRequest struct {
 	MembershipID       string `json:"membership_id"`
 	// DeviceLabel is optional; when empty the handler derives it, as for the login.
 	DeviceLabel string `json:"device_label,omitzero"`
+}
+
+// SwitchCompanyRequest — POST /api/v1/auth/company-switches: moves the caller's one session to
+// another company they are Active in (ADR 0079). The 200 is a [LoginResponse].
+type SwitchCompanyRequest struct {
+	MembershipID string `json:"membership_id"`
 }
 
 // ----- Refresh ---------------------------------------------------------------
@@ -295,6 +304,11 @@ type CapabilitiesDto struct {
 	// name is the tenant's CURRENT display name, read fresh (never from the
 	// capabilities cache). It carries nothing about any other session.
 	Impersonation *ImpersonationContextDto `json:"impersonation,omitzero"`
+	// Companies are the caller's companies they may switch to (ADR 0079): the ones they are
+	// Active in whose members may sign in now, the current one included, by name. Read fresh
+	// (never from the capabilities cache). Empty for an impersonation token (a session acts in
+	// one company only) and when the list cannot be read.
+	Companies []CompanyOptionDto `json:"companies"`
 }
 
 // ImpersonationContextDto is the session an impersonation token belongs to.
@@ -993,6 +1007,14 @@ type ChangeUserEmailRequest struct {
 type TemporaryPasswordResponse struct {
 	TemporaryPassword  string `json:"temporary_password"`
 	MustChangePassword bool   `json:"must_change_password"`
+}
+
+// ReactivateUserResponse — the 201 of a reactivation (ADR 0079): the temporary password, shown
+// once (the person must replace it at the next sign-in), for a person Active in no other company;
+// person_existed and no password for one Active in another company, who keeps their login.
+type ReactivateUserResponse struct {
+	TemporaryPassword string `json:"temporary_password,omitempty"`
+	PersonExisted     bool   `json:"person_existed"`
 }
 
 // EmailChangeRequestDto — one email-change request. approver is company or platform (who

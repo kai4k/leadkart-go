@@ -869,32 +869,33 @@ func TestE2E_PlatformStats_ReflectsState(t *testing.T) {
 
 // ----- Registering with an email Active elsewhere ------------------------------
 
-// TestE2E_RegisterTenant_SameAdminEmailRejected — registering a
-// SECOND tenant with an admin email that already has an Active
-// Membership → 409 email_has_active_membership (the command's explicit
-// check under the person lock; ADR 0079 dropped the partial unique index).
-func TestE2E_RegisterTenant_SameAdminEmailRejected(t *testing.T) {
+// TestE2E_RegisterTenant_OwnerActiveElsewhereKeepsTheirLogin — registering a SECOND tenant
+// with an admin email that already has an Active membership makes that person its owner with the
+// login they have (ADR 0079): 201 person_existed, the typed admin password is not set, and the
+// person's own password now asks which company.
+func TestE2E_RegisterTenant_OwnerActiveElsewhereKeepsTheirLogin(t *testing.T) {
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "acme")
 
-	// Same email, different slug → second register attempt MUST fail.
 	suffix := ids.NewV7().String()[len(ids.NewV7().String())-8:]
+	typed := "Different-Password-Still-9!"
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/tenants", f.mintPlatformTokenWith(t, nil, true), ports.RegisterTenantRequest{
 		Slug:           "globex-" + suffix,
 		LegalName:      "Globex Pharma Pvt Ltd",
 		DisplayName:    "Globex",
-		AdminEmail:     tenantA.Email, // collision
-		AdminPassword:  "Different-Password-Still-9!",
+		AdminEmail:     tenantA.Email, // Active in acme
+		AdminPassword:  typed,
 		AdminFirstName: "Globex",
 		AdminLastName:  "Admin",
 	})
-	if resp.status != http.StatusConflict {
-		t.Fatalf("status: got %d want 409; body=%s", resp.status, resp.body)
+	f.wantStatus(t, "register a company for an owner Active elsewhere", resp, http.StatusCreated)
+	got := decodeInto[ports.RegisterTenantResponse](t, resp.body)
+	if !got.PersonExisted || got.PersonID != tenantA.PersonID {
+		t.Fatalf("registration: person %s person_existed %v, want acme's owner %s and true", got.PersonID, got.PersonExisted, tenantA.PersonID)
 	}
-	er := decodeError(t, resp.body)
-	if er.Error != ports.ErrCodeEmailHasActiveMembership {
-		t.Errorf("error code: got %q, want %q", er.Error, ports.ErrCodeEmailHasActiveMembership)
-	}
+	f.wantSignInRefused(t, "the typed admin password", tenantA.Email, typed)
+	f.wantForbidden(t, "the owner's own password", f.postJSON(t, "/api/v1/auth/login",
+		ports.LoginRequest{Email: tenantA.Email, Password: tenantA.Password, DeviceLabel: "e2e"}), http.StatusForbidden, ports.ErrCodeCompanyChoiceRequired)
 }
 
 // ----- Self-service positives (sanity that authentic happy paths work) ------

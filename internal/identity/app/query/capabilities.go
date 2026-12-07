@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -169,4 +170,41 @@ func (h CachedGetCapabilitiesHandler) Handle(ctx context.Context, q GetCapabilit
 		MembershipID:  q.MembershipID.String(),
 		SecurityStamp: q.SecurityStamp,
 	})
+}
+
+// ----- The caller's companies (ADR 0079) ---------------------------------------
+
+// SignInCompanyLister lists the companies a person is Active in, by the company's name
+// (case-insensitive) then the membership id. Cross-tenant: the adapter reads under the platform
+// scope.
+type SignInCompanyLister interface {
+	ListSignInCompanies(ctx context.Context, personID person.ID) ([]signin.Company, error)
+}
+
+// GetMyCompaniesHandler answers the companies a signed-in person may switch to (ADR 0079): the ones
+// they are Active in whose members may sign in now, the current one included. Read fresh on every
+// call (never from the capabilities cache): a company suspended or a membership switched off a
+// moment ago is not offered.
+type GetMyCompaniesHandler struct {
+	lister SignInCompanyLister
+}
+
+// NewGetMyCompaniesHandler wires the handler.
+func NewGetMyCompaniesHandler(l SignInCompanyLister) GetMyCompaniesHandler {
+	if l == nil {
+		panic("query: NewGetMyCompaniesHandler lister required")
+	}
+	return GetMyCompaniesHandler{lister: l}
+}
+
+// Handle answers the person's sign-in-able companies. See [GetMyCompaniesHandler].
+func (h GetMyCompaniesHandler) Handle(ctx context.Context, personID person.ID) ([]signin.Company, error) {
+	if h.lister == nil {
+		return nil, errors.New("my companies: not wired")
+	}
+	all, err := h.lister.ListSignInCompanies(ctx, personID)
+	if err != nil {
+		return nil, fmt.Errorf("my companies: %w", err)
+	}
+	return append([]signin.Company{}, signin.Open(all)...), nil
 }

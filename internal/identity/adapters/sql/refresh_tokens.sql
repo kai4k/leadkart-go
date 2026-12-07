@@ -77,6 +77,15 @@ WHERE  person_id  = $1
   AND  revoked_at IS NULL
 ORDER  BY created_at;
 
+-- name: CountFamiliesForPerson :one
+-- How many refresh-token families (sessions) the person ever opened, revoked ones included
+-- (families are never deleted, so the count only grows). A company-choice token binds it: a
+-- session opened since, the choice's own included, moves it, so the token is used once (ADR
+-- 0079). idx_rtfamilies_person.
+SELECT count(*)::int AS opened
+FROM   identity.refresh_token_families
+WHERE  person_id = $1;
+
 -- name: ListActiveFamiliesForTenant :many
 -- One bounded page (the caller revokes the page and asks again until it is empty)
 -- of the non-revoked families bound to a tenant. Used by the tenant-suspension

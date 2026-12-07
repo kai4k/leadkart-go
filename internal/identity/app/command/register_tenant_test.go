@@ -311,41 +311,47 @@ func TestRegisterTenant_GetByEmail_NonNotFoundError_Wrapped(t *testing.T) {
 	if !errors.Is(err, errB2RegTenant) {
 		t.Fatalf("err = %v, want wrapped errB2RegTenant", err)
 	}
-	if errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Errorf("non-NotFound infra error MUST NOT collapse to ErrEmailHasActiveMembership")
-	}
 }
 
-func TestRegisterTenant_PreExistingPersonWithActiveMembership_Rejected(t *testing.T) {
-	// Existing Person + Active Membership → ErrEmailHasActiveMembership.
+// ADR 0079 (pre-flight F7): an owner Active in another company owns the new company with the login
+// they have: the typed onboarding password is not set, their credential and sessions untouched,
+// PersonExisted.
+func TestRegisterTenant_OwnerActiveElsewhereKeepsTheirPassword(t *testing.T) {
 	t.Parallel()
-
 	deps := b2NewRegisterDeps()
 	cmd := b2RegisterCmd(t)
-	existing := b2PrebuiltPerson(t, cmd.AdminEmail, person.ID("p-existing-active-1"))
+	existing := b2PrebuiltPerson(t, cmd.AdminEmail, person.ID(ids.NewV7().String()))
+	existing.PullEvents()
 	if err := deps.persons.Add(t.Context(), existing); err != nil {
 		t.Fatalf("seed existing person: %v", err)
 	}
-	// Seed an Active Membership for that Person in a different tenant.
-	otherTID := tenant.ID(ids.NewV7().String())
-	m, err := membership.New(
-		membership.ID(ids.NewV7().String()),
-		existing.ID(),
-		otherTID,
-		membership.ID(""),
-		testNow,
-	)
+	m, err := membership.New(membership.ID(ids.NewV7().String()), existing.ID(), tenant.ID(ids.NewV7().String()), membership.ID(""), testNow)
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}
 	if err := deps.memberships.Add(t.Context(), m); err != nil {
 		t.Fatalf("seed active membership: %v", err)
 	}
-	h := b2NewRegisterHandler(deps)
+	families := refreshtokentest.NewFakeRepository()
+	fam := seedActiveFamily(t, families, existing.ID())
+	deps.families = families
 
-	_, err = h.Handle(t.Context(), cmd)
-	if !errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Fatalf("err = %v, want ErrEmailHasActiveMembership", err)
+	out, err := b2NewRegisterHandler(deps).Handle(t.Context(), cmd)
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if !out.PersonExisted || out.PersonID != existing.ID() {
+		t.Fatalf("result %+v, want the existing person, PersonExisted", out)
+	}
+	got, err := deps.persons.GetByID(t.Context(), existing.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PasswordHash() != existing.PasswordHash() || !got.SecurityStamp().Equal(existing.SecurityStamp()) || got.MustChangePassword() {
+		t.Fatal("the credential of an owner active elsewhere changed")
+	}
+	if f, _ := families.GetByID(t.Context(), fam); f == nil || f.IsRevoked() {
+		t.Fatal("the sessions of an owner active elsewhere ended")
 	}
 }
 
@@ -386,22 +392,6 @@ func TestRegisterTenant_TenantsAdd_Error_Wrapped(t *testing.T) {
 
 // ----- person construction + persist branches -----
 
-func TestRegisterTenant_PersonsAdd_ErrEmailTaken_TranslatedToActiveMembership(t *testing.T) {
-	// Race-loss ErrEmailTaken on Add collapses to ErrEmailHasActiveMembership.
-	t.Parallel()
-
-	deps := b2NewRegisterDeps()
-	persons := newB2RegPersonRepo()
-	persons.errOnAdd = person.ErrEmailTaken
-	deps.persons = persons
-	h := b2NewRegisterHandler(deps)
-
-	_, err := h.Handle(t.Context(), b2RegisterCmd(t))
-	if !errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Fatalf("err = %v, want ErrEmailHasActiveMembership", err)
-	}
-}
-
 func TestRegisterTenant_PersonsAdd_OtherError_Wrapped(t *testing.T) {
 	t.Parallel()
 	deps := b2NewRegisterDeps()
@@ -413,9 +403,6 @@ func TestRegisterTenant_PersonsAdd_OtherError_Wrapped(t *testing.T) {
 	_, err := h.Handle(t.Context(), b2RegisterCmd(t))
 	if !errors.Is(err, errB2RegTenant) {
 		t.Fatalf("err = %v, want wrapped errB2RegTenant", err)
-	}
-	if errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Errorf("non-EmailTaken infra error MUST NOT collapse to ErrEmailHasActiveMembership")
 	}
 }
 
@@ -432,9 +419,6 @@ func TestRegisterTenant_MembershipsAdd_OtherError_Wrapped(t *testing.T) {
 	_, err := h.Handle(t.Context(), b2RegisterCmd(t))
 	if !errors.Is(err, errB2RegTenant) {
 		t.Fatalf("err = %v, want wrapped errB2RegTenant", err)
-	}
-	if errors.Is(err, command.ErrEmailHasActiveMembership) {
-		t.Errorf("non-AlreadyActive infra error MUST NOT collapse to ErrEmailHasActiveMembership")
 	}
 }
 

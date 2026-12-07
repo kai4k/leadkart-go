@@ -59,9 +59,9 @@ func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testin
 	if cc := r.header.Get("Cache-Control"); cc != "no-store" {
 		t.Fatalf("Cache-Control %q, want no-store", cc)
 	}
-	got := decodeInto[ports.TemporaryPasswordResponse](t, r.body)
-	if len(got.TemporaryPassword) < 16 || !got.MustChangePassword {
-		t.Fatalf("temporary password: %d characters, must_change %v", len(got.TemporaryPassword), got.MustChangePassword)
+	got := decodeInto[ports.ReactivateUserResponse](t, r.body)
+	if len(got.TemporaryPassword) < 16 || got.PersonExisted {
+		t.Fatalf("temporary password: %d characters, person_existed %v; want one, P is active nowhere else", len(got.TemporaryPassword), got.PersonExisted)
 	}
 	f.wantSignInRefused(t, "Z, the password P chose at C", p.email, z)
 	f.wantSignInRefused(t, "C's temporary password", p.email, cTemp)
@@ -81,6 +81,42 @@ func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testin
 	again := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/reactivate", b.AccessToken, nil)
 	f.wantForbidden(t, "reactivating an active member", again, http.StatusConflict, ports.ErrCodeUserAlreadyActive)
 	f.wantMustChange(t, "the reactivation's temporary password after the refused one", p.email, got.TemporaryPassword)
+}
+
+// ADR 0079: the reviewer's scenario with P still Active at C. B's reactivation brings P back with
+// the login P has (person_existed, no temporary password): resetting it would lock P out of C.
+// Z still signs in (now asking which company), P's session at C lives on, and no initial password
+// is issued.
+func TestE2E_AccountRecovery_ReactivationOfAPersonActiveElsewhereKeepsTheirLogin(t *testing.T) {
+	f := newE2EFixture(t)
+	b := f.registerAndLogin(t, "rr2keepb")
+	c := f.registerAndLogin(t, "rr2keepc")
+	p := f.createMember(t, b, "returner")
+	f.wantStatus(t, "B marks P as left", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/departures", b.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
+	cInitial := "Joining-Pass-2026!" + ids.NewV7().String()[24:]
+	f.wantStatus(t, "C adds P", f.authedJSON(t, http.MethodPost, "/api/v1/users", c.AccessToken,
+		ports.CreateUserRequest{Email: p.email, Password: cInitial, FirstName: "Returning", LastName: "Member"}), http.StatusCreated)
+	z := "Chosen-At-C-2026!" + ids.NewV7().String()[24:]
+	f.wantStatus(t, "P changes C's initial password to Z", f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password",
+		f.rawLogin(t, p.email, cInitial).AccessToken, ports.ChangePasswordRequest{CurrentPassword: cInitial, NewPassword: z}), http.StatusNoContent)
+	session := f.rawLogin(t, p.email, z)
+	issuedBefore := len(initialPasswordIssuers(t, f, p.personID))
+
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/reactivate", b.AccessToken, nil)
+	f.wantStatus(t, "B reactivates P", r, http.StatusCreated)
+	if got := decodeInto[ports.ReactivateUserResponse](t, r.body); got.TemporaryPassword != "" || !got.PersonExisted {
+		t.Fatalf("reactivation of a person active at C: temporary password of %d characters, person_existed %v; want none and true",
+			len(got.TemporaryPassword), got.PersonExisted)
+	}
+	f.wantForbidden(t, "Z after the reactivation", f.postJSON(t, "/api/v1/auth/login",
+		ports.LoginRequest{Email: p.email, Password: z, DeviceLabel: "e2e"}), http.StatusForbidden, ports.ErrCodeCompanyChoiceRequired)
+	if s := f.refreshStatus(t, session.RefreshToken); s != http.StatusOK {
+		t.Fatalf("P's session at C after B's reactivation refreshes: %d, want 200", s)
+	}
+	if n := len(initialPasswordIssuers(t, f, p.personID)); n != issuedBefore {
+		t.Fatalf("%d initial passwords issued to P by the reactivation, want none", n-issuedBefore)
+	}
 }
 
 // Reactivation is decided like a reset: an owner's is LeadKart staff's (through an operator
@@ -173,7 +209,7 @@ func (f e2eFixture) staffReactivate(t *testing.T, tenantID, membershipID string)
 	t.Helper()
 	r := f.staffReactivation(t, tenantID, membershipID)
 	f.wantStatus(t, "staff reactivate "+membershipID, r, http.StatusCreated)
-	return decodeInto[ports.TemporaryPasswordResponse](t, r.body).TemporaryPassword
+	return decodeInto[ports.ReactivateUserResponse](t, r.body).TemporaryPassword
 }
 
 // staffReactivation is staffReactivate's request, answered as it is.

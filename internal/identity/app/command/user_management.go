@@ -372,10 +372,11 @@ func (h MarkMemberLeftHandler) Handle(ctx context.Context, cmd MarkMemberLeftCom
 // ReactivateUserCommand brings a member who has left back: Left → Active (ADR 0079; a
 // switched-off member is activated instead, [ErrMemberNotLeft]).
 //
-// A reactivation issues a fresh temporary password, so a person Active in another company is
-// refused ([ErrPersonActiveElsewhere]): the handler re-reads their Active memberships under the
-// person row lock ([lockReturning]), which also orders two racing reactivations of one person
-// (ADR 0079 dropped the unique index that used to).
+// A reactivation issues a fresh temporary password to a person Active in no other company; one
+// Active in another company keeps the login they have there and is given none ([ReactivateUserResult]
+// PersonExisted, ADR 0079 pre-flight F7). The handler decides it under the person row lock
+// ([lockReturning]), which also orders two racing reactivations of one person (ADR 0079 dropped
+// the unique index that used to).
 type ReactivateUserCommand struct {
 	TenantID     tenant.ID
 	MembershipID membership.ID
@@ -383,12 +384,13 @@ type ReactivateUserCommand struct {
 	Actor authority.Actor
 }
 
-// ErrPersonActiveElsewhere surfaces when reactivating a membership whose person is
-// ACTIVE in another company: a reactivation issues a fresh temporary password, which
-// would replace the credential the other company's sessions sign in with, so it stays
-// refused until the join keeps the credential (ADR 0079). Decided under the person row
-// lock. Wire shape: 409 person_active_elsewhere.
-var ErrPersonActiveElsewhere = errors.New("reactivate_user: the person already has an active membership in another company")
+// ReactivateUserResult is what a reactivation answers: the temporary password, shown once, for a
+// person Active in no other company; PersonExisted (and no password) for one Active in another
+// company, who signs in with the login they already have (ADR 0079, pre-flight F7).
+type ReactivateUserResult struct {
+	TemporaryPassword string
+	PersonExisted     bool
+}
 
 // ErrMemberAlreadyActive means the member to reactivate is active already: nothing is
 // reactivated and no temporary password is issued (an admin resets one instead). Wire
@@ -409,8 +411,10 @@ var ErrMemberNotLeft = fmt.Errorf("reactivate_user: the member is switched off, 
 // again. The reactivating admin is handed a fresh temporary password, exactly as by a reset:
 // shown once, stored only as its Argon2id hash, must be changed, living the temporary-password
 // lifetime; the stamp rotates and every refresh family ends, in the reactivation's
-// transaction ([joiningCredentials], the one step of every return to a company). It is decided
-// like a reset ([authority.Actor.MayReturnMember]) and spends the same per-acting-person budget.
+// transaction ([joiningCredentials], the one step of every return to a company). A person Active
+// in another company is the exception (ADR 0079, pre-flight F7): their login is theirs and in use
+// there, so it is kept and nothing is issued. It is decided like a reset
+// ([authority.Actor.MayReturnMember]) and spends the same per-acting-person budget.
 type ReactivateUserHandler struct {
 	w        authorityWriter
 	temp     temporaryPasswords
@@ -422,7 +426,7 @@ type ReactivateUserHandler struct {
 // could be issued, so the handler is never built. attempts is the per-acting-person budget, the
 // admin password reset's (config admin_password_reset, the same instance as the resets'), and is
 // required too (re-review 3 N5): an unbudgeted reactivation would mint temporary passwords and
-// probe person_active_elsewhere without limit. `now` nil → time.Now.
+// probe who is Active elsewhere (person_existed) without limit. `now` nil → time.Now.
 func NewReactivateUserHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository,
 	families refreshtoken.Repository, tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) ReactivateUserHandler {
@@ -449,37 +453,39 @@ func (h ReactivateUserHandler) WithTemporaryPasswordTTL(d time.Duration) Reactiv
 // Handle decides [authority.Actor.MayReturnMember] on the token's actor before an attempt is
 // spent or a password hashed (the target-free half before the member is even read), then, under
 // the tenant lock, on the fresh actor and the member as committed, and dispatches to
-// [Membership.Reactivate] and [joiningCredentials.issue]. Answers the temporary password. An
+// [Membership.Reactivate] and [joiningCredentials.issue]. Answers the temporary password, or
+// PersonExisted for a person Active in another company (no password is issued). An
 // active member is [ErrMemberAlreadyActive] and a switched-off one [ErrMemberNotLeft]: no password is issued.
-func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCommand) (string, error) {
+func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCommand) (ReactivateUserResult, error) {
 	if cmd.TenantID.IsZero() {
-		return "", errors.New("reactivate_user: tenant id required")
+		return ReactivateUserResult{}, errors.New("reactivate_user: tenant id required")
 	}
 	if cmd.MembershipID.IsZero() {
-		return "", errors.New("reactivate_user: membership id required")
+		return ReactivateUserResult{}, errors.New("reactivate_user: membership id required")
 	}
 	if !cmd.Actor.Valid() {
-		return "", authority.ErrNoAuthority
+		return ReactivateUserResult{}, authority.ErrNoAuthority
 	}
 	if err := cmd.Actor.MayReturnMembersIn(cmd.TenantID); err != nil {
-		return "", fmt.Errorf("reactivate_user: %w", err)
+		return ReactivateUserResult{}, fmt.Errorf("reactivate_user: %w", err)
 	}
 	now := h.w.now()
 	if err := h.precheck(ctx, cmd, now); err != nil {
-		return "", err
+		return ReactivateUserResult{}, err
 	}
 	if err := h.temp.spend(cmd.Actor); err != nil {
-		return "", err
+		return ReactivateUserResult{}, err
 	}
 	policy, err := h.temp.policy(ctx, cmd.TenantID)
 	if err != nil {
-		return "", err
+		return ReactivateUserResult{}, err
 	}
 	temp, hash, err := h.temp.issue(ctx, policy)
 	if err != nil {
-		return "", err
+		return ReactivateUserResult{}, err
 	}
 	joining := joiningCredentials{families: h.families, ttl: h.temp.ttl}
+	keepsLogin := false
 	err = h.w.updateMember(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error {
 		if err := mayReturn(actor, m, target); err != nil {
 			return err
@@ -493,24 +499,24 @@ func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCom
 		// of every return to a company (person row, then the membership; re-review 2 RR2-M4),
 		// so a reactivation neither commits inside a guarded change nor deadlocks with a join
 		// (TestE2E_PersonChangeGuard_ReactivationCannotCommit...). Under that lock, a person
-		// Active in another company is refused (ADR 0079: their credential is not replaced).
+		// Active in another company keeps their login (ADR 0079: their credential is not replaced).
 		back, err := lockReturning(ctx, h.w.facts.persons, h.w.facts.memberships, m.PersonID(), email.Address{}, cmd.TenantID)
 		if err != nil {
 			return err
 		}
-		if back.activeElsewhere {
-			return ErrPersonActiveElsewhere
+		if keepsLogin = back.activeElsewhere; keepsLogin {
+			return nil
 		}
 		issue := person.InitialPasswordIssue{TenantID: cmd.TenantID.String(), MembershipID: m.ID().String(), By: actor.OperatorPersonID()}
 		return joining.issue(ctx, h.w.facts.persons, m.PersonID(), hash, issue, now)
 	})
-	if errors.Is(err, ErrPersonActiveElsewhere) {
-		return "", ErrPersonActiveElsewhere
-	}
 	if err != nil {
-		return "", translateAuthorityWrite("reactivate_user", err)
+		return ReactivateUserResult{}, translateAuthorityWrite("reactivate_user", err)
 	}
-	return temp, nil
+	if keepsLogin {
+		return ReactivateUserResult{PersonExisted: true}, nil
+	}
+	return ReactivateUserResult{TemporaryPassword: temp}, nil
 }
 
 // precheck decides the reactivation on the token's actor and the member as read now, before

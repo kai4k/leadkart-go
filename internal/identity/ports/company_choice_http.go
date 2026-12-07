@@ -11,12 +11,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // ADR 0079: one person, one login, Active in several companies. A right password of a person who
 // may sign in to more than one company answers 403 company_choice_required with a short-lived
-// token; these two credential routes list what it offers and exchange it for a session.
+// token; these two credential routes list what it offers and exchange it for a session. Signed
+// in, the person switches company (POST /auth/company-switches).
 
 // writeCompanyChoiceRequired answers the login's company choice (403 company_choice_required with
 // the token, its expiry and the companies) and reports whether err was one.
@@ -129,4 +133,68 @@ func handleLoginCompany(log *slog.Logger, a app.Application) http.Handler {
 // stale: sign in again.
 func writeCompanyChoiceExpired(w http.ResponseWriter) {
 	httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeCompanyChoiceExpired, "the company choice expired; sign in again")
+}
+
+// handleSwitchCompany — POST /api/v1/auth/company-switches (ADR 0079): moves the signed-in
+// caller's one session to another company they are Active in. 200 LoginResponse (the new
+// session; every other one, the caller's own included, ends with reason company_switched); 422
+// validation_failed with errors.membership_id ["not_yours"]; 401 stale_token when the token's
+// session or stamp is no longer the person's; the login's 403s for the target company (suspended,
+// not active) and the person (suspended, temporary password expired); 429 once the person's
+// company_choice budget is spent. authn refuses an impersonation token (403
+// impersonation_not_allowed) and a must-change token (403 password_change_required) first.
+func handleSwitchCompany(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, ok := authn.ClaimsFromContext(r.Context())
+		if !ok {
+			log.ErrorContext(r.Context(), "switch company: missing claims in authenticated handler")
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+		if c.Act != nil {
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeImpersonationNotAllowed, "not available during an impersonation session")
+			return
+		}
+		var req SwitchCompanyRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		out, err := a.Commands.SwitchCompany.Handle(r.Context(), command.SwitchCompanyCommand{
+			PersonID:      person.ID(c.Subject),
+			Stamp:         c.SecurityStamp,
+			CurrentFamily: refreshtoken.FamilyID(c.FamilyID),
+			MembershipID:  membership.ID(req.MembershipID),
+			DeviceLabel:   resolveDeviceLabel("", r),
+		})
+		switch {
+		case writePasswordWorkRefusal(w, err):
+			return
+		case errors.Is(err, command.ErrCompanyNotYours):
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
+				map[string][]string{"membership_id": {FieldCodeNotYours}})
+			return
+		case errors.Is(err, command.ErrSessionNotCurrent):
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeStaleToken, "session has been revoked")
+			return
+		case errors.Is(err, command.ErrAccountSuspended):
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeAccountSuspended, "")
+			return
+		case errors.Is(err, command.ErrTemporaryPasswordExpired):
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTemporaryPasswordExpired,
+				"this temporary password has expired; ask your administrator to reset it again")
+			return
+		case errors.Is(err, command.ErrTenantSuspended):
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantSuspended, "")
+			return
+		case errors.Is(err, command.ErrTenantNotActive):
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantNotActive, "")
+			return
+		case err != nil:
+			log.ErrorContext(r.Context(), "switch company failed", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+		writeSession(w, out)
+	})
 }

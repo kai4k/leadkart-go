@@ -221,7 +221,7 @@ func TestE2E_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testi
 	if reactivate.status != http.StatusCreated {
 		t.Fatalf("reactivate O1: %d %s", reactivate.status, reactivate.body)
 	}
-	o1Tok := f.signInAfterReactivation(t, o1.personID, o1.email, decodeInto[ports.TemporaryPasswordResponse](t, reactivate.body).TemporaryPassword)
+	o1Tok := f.signInAfterReactivation(t, o1.personID, o1.email, decodeInto[ports.ReactivateUserResponse](t, reactivate.body).TemporaryPassword)
 	deactivate := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.MembershipID+"/departures", o1Tok,
 		ports.MarkUserLeftRequest{Reason: "owner swap"})
 	if deactivate.status != http.StatusOK {

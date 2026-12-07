@@ -447,18 +447,24 @@ func (h LoginHandler) verifiedCheck(v verifiedLogin) credentialCheck {
 // in its own transaction it clears the attempt's count and re-reads the person under a SHARE lock
 // exactly as the session step does (the hash still the verified one, may sign in, a temporary
 // password still alive), then answers [CompanyChoiceRequiredError] with a choice token bound to
-// the stamp and the current session read under that lock and offering usable. No family, no
-// session: the choice opens it ([ChooseCompanyHandler]), which moves the current session, so the
-// token is used once.
+// the stamp and the count of sessions the person ever opened, read under that lock, and offering
+// usable. No family, no session: the choice opens it ([ChooseCompanyHandler]), which moves the
+// count, so the token is used once.
 func (h LoginHandler) offerChoice(ctx context.Context, v verifiedLogin, usable []signin.Company) error {
 	o := h.opener()
-	var stamp, session string
+	var stamp string
+	var opened int
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		cur, err := o.recheck(ctx, h.verifiedCheck(v))
 		if err != nil {
 			return err
 		}
-		stamp, session = cur.SecurityStamp().String(), cur.CurrentSession().String()
+		// Read under the person row lock the clear took: every session is opened under it, so
+		// none is half-opened here.
+		if opened, err = h.families.CountForPerson(ctx, cur.ID()); err != nil {
+			return fmt.Errorf("login: count sessions: %w", err)
+		}
+		stamp = cur.SecurityStamp().String()
 		return nil
 	})
 	if err != nil {
@@ -468,7 +474,7 @@ func (h LoginHandler) offerChoice(ctx context.Context, v verifiedLogin, usable [
 	for i, c := range usable {
 		offered[i] = c.MembershipID.String()
 	}
-	token, expires, err := h.jwt.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: v.person.ID().String(), SecurityStamp: stamp, Session: session, Offered: offered})
+	token, expires, err := h.jwt.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: v.person.ID().String(), SecurityStamp: stamp, Opened: opened, Offered: offered})
 	if err != nil {
 		return fmt.Errorf("login: issue company choice: %w", err)
 	}

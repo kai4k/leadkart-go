@@ -85,8 +85,8 @@ their inbox, and the deciders of a request in theirs.
   or staff's email edits; it keeps `email_taken` from being an unlimited address oracle.
   Pending the owner's confirmation (ADR 0069 item 64).
 - [ ] **The add-member limit** (`LEADKART_RATE_LIMIT__CREATE_USER__PER_MINUTE`, default 2, and
-  `__BURST`, default 20) is per ACTING person on `POST /users`, whose `409
-  email_has_active_membership` and `person_existed` name a used address (re-review 2 OOS-C);
+  `__BURST`, default 20) is per ACTING person on `POST /users`, whose `person_existed` and
+  `409 user_already_member` name a used address (re-review 2 OOS-C);
   raise the burst for a company onboarding a large team at once. Pending the owner's
   confirmation (ADR 0069 item 64).
 - [ ] **The bulk-activation limit** (`LEADKART_RATE_LIMIT__USER_ACTIVATION__PER_MINUTE`, default

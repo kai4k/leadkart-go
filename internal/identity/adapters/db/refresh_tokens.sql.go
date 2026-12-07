@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countFamiliesForPerson = `-- name: CountFamiliesForPerson :one
+SELECT count(*)::int AS opened
+FROM   identity.refresh_token_families
+WHERE  person_id = $1
+`
+
+// How many refresh-token families (sessions) the person ever opened, revoked ones included
+// (families are never deleted, so the count only grows). A company-choice token binds it: a
+// session opened since, the choice's own included, moves it, so the token is used once (ADR
+// 0079). idx_rtfamilies_person.
+func (q *Queries) CountFamiliesForPerson(ctx context.Context, personID pgtype.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countFamiliesForPerson, personID)
+	var opened int32
+	err := row.Scan(&opened)
+	return opened, err
+}
+
 const getRefreshTokenByHash = `-- name: GetRefreshTokenByHash :one
 SELECT id, family_id, token_hash, generation,
        issued_at, expires_at, consumed_at, replaced_by_id,

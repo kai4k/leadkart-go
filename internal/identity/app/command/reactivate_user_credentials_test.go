@@ -64,10 +64,14 @@ func TestReactivateUser_IssuesAFreshTemporaryPassword(t *testing.T) {
 	old := w.got(t, exec.PersonID()).PasswordHash()
 	fam := seedActiveFamily(t, w.families, exec.PersonID())
 
-	temp, err := w.reactivator().WithTemporaryPasswordTTL(2*time.Hour).Handle(t.Context(), command.ReactivateUserCommand{
+	res, err := w.reactivator().WithTemporaryPasswordTTL(2*time.Hour).Handle(t.Context(), command.ReactivateUserCommand{
 		TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	temp := res.TemporaryPassword
+	if res.PersonExisted {
+		t.Fatal("PersonExisted for a person active nowhere")
 	}
 	if len(temp) < 16 || !strings.ContainsFunc(temp, unicode.IsUpper) || !strings.ContainsFunc(temp, unicode.IsLower) ||
 		!strings.ContainsFunc(temp, unicode.IsDigit) || strings.ContainsAny(temp, "0O1lI*_`~") {
@@ -81,6 +85,38 @@ func TestReactivateUser_IssuesAFreshTemporaryPassword(t *testing.T) {
 		t.Fatal("the person's own password still signs in after the reactivation")
 	}
 	wantInitialPassword(t, got, before, temp, 2*time.Hour, w.families, fam, awTenant, exec.ID(), admin.PersonID())
+}
+
+// ADR 0079 (pre-flight F7): a person Active in another company comes back with the login they have
+// there: no temporary password (PersonExisted), their password, temporary password, stamp and
+// sessions untouched. Decided under the person row lock.
+func TestReactivate_PersonActiveElsewhereGetsNoPassword(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.member(t, w.admin)
+	personFor(t, w.persons, admin.PersonID())
+	exec, _ := w.inactiveExec(t)
+	w.elsewhere(t, exec, membership.StatusActive)
+	before := w.got(t, exec.PersonID())
+	fam := seedActiveFamily(t, w.families, exec.PersonID())
+
+	res, err := w.reactivator().Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
+	if err != nil {
+		t.Fatalf("reactivate: %v", err)
+	}
+	if res.TemporaryPassword != "" || !res.PersonExisted {
+		t.Fatalf("answer %+v, want no password and PersonExisted", res)
+	}
+	if m, _ := w.members.GetByID(t.Context(), awTenant, exec.ID()); m.Status() != membership.StatusActive {
+		t.Fatalf("status %s, want active", m.Status())
+	}
+	got := w.got(t, exec.PersonID())
+	if got.PasswordHash() != before.PasswordHash() || !got.SecurityStamp().Equal(before.SecurityStamp()) || got.MustChangePassword() {
+		t.Fatal("the credential of a person active elsewhere changed")
+	}
+	if f, _ := w.families.GetByID(t.Context(), fam); f == nil || f.IsRevoked() {
+		t.Fatal("the sessions of a person active elsewhere ended")
+	}
 }
 
 // Reactivation is decided like a reset (the Administrator tier, strictly above, never self, never
@@ -214,7 +250,7 @@ func TestReactivateUser_StaffReactivation(t *testing.T) {
 
 // The handler cannot be built without what the temporary password needs.
 // Re-review 3 N5: the budget is a constructor dependency too: a reactivation without one would be
-// an unbudgeted temporary-password mint and person_active_elsewhere probe, so it is never built.
+// an unbudgeted temporary-password mint and person_existed probe, so it is never built.
 func TestNewReactivateUserHandler_RequiresFamiliesTenantsAndTheBudget(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)

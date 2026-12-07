@@ -9,7 +9,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"sync"
 	"testing"
@@ -98,14 +97,7 @@ func TestE2E_CompanyChoice_FullFlow(t *testing.T) {
 
 	// a membership the token did not offer: 422 errors.membership_id ["not_offered"]
 	r = f.postJSON(t, "/api/v1/auth/login/company", ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: ids.NewV7().String()})
-	var refused struct {
-		Error  string              `json:"error"`
-		Errors map[string][]string `json:"errors"`
-	}
-	if r.status != http.StatusUnprocessableEntity || json.Unmarshal(r.body, &refused) != nil || refused.Error != ports.ErrCodeValidationFailed ||
-		len(refused.Errors["membership_id"]) != 1 || refused.Errors["membership_id"][0] != ports.FieldCodeNotOffered {
-		t.Fatalf("a membership not offered: %d %s, want 422 validation_failed membership_id not_offered", r.status, r.body)
-	}
+	f.wantFieldRefused(t, "a membership not offered", r, "membership_id", ports.FieldCodeNotOffered)
 
 	r = f.postJSON(t, "/api/v1/auth/login/company", ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: w.person.membershipID, DeviceLabel: "e2e"})
 	f.wantStatus(t, "choose A", r, http.StatusOK)
@@ -209,9 +201,10 @@ func TestE2E_CompanyChoice_ExpiredToken(t *testing.T) {
 	}
 }
 
-// Task 5 (ADR 0079): activating a member whose person is Active in another company keeps their
-// login: person_existed, no temporary password, and the same password now offers both companies.
-func TestE2E_Activations_PersonActiveElsewhereKeepsTheirLogin(t *testing.T) {
+// Task 5 (ADR 0079, pre-flight F7): activating a member whose person is Active in another
+// company keeps their login: person_existed, no temporary password, and B's password now offers
+// both companies.
+func TestE2E_Activations_ActiveElsewhereKeepsCredential(t *testing.T) {
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t) // asserts person_existed and no temporary password
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)

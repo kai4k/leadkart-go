@@ -15,11 +15,11 @@ import (
 // ----- CompanyChoices (ADR 0079) ----------------------------------------------
 
 // SignInState is what a company choice is checked against now: the person's security stamp and
-// current session (a choice is good only while both are still the token's,
+// how many sessions they ever opened (a choice is good only while both are still the token's,
 // [jwt.CompanyChoiceClaims.Current]) and the companies they are Active in.
 type SignInState struct {
 	Stamp     string
-	Session   string
+	Opened    int
 	Companies []signin.Company
 }
 
@@ -53,8 +53,9 @@ type CompanyChoiceView struct {
 // name order, and when the token expires. The token must verify first; one attempt of the
 // person's company_choice budget is spent once it does (an unverifiable token spends none and
 // reads nothing). A token no longer current is refused exactly as the choice refuses it
-// ([signin.ErrCompanyChoiceExpired]): the person's security stamp or current session moved since
-// it was issued (a credential change, or a sign-in, the token's own choice included), or the
+// ([signin.ErrCompanyChoiceExpired]): the person's security stamp or the count of sessions they
+// opened moved since it was issued (a credential change, or a sign-in, the token's own choice
+// included), or the
 // person is gone; the BFF never shows a picker the choice would then refuse.
 type CompanyChoicesHandler struct {
 	verifier CompanyChoiceVerifier
@@ -85,7 +86,7 @@ func (h CompanyChoicesHandler) Handle(ctx context.Context, token string) (Compan
 		return CompanyChoiceView{}, signin.ErrCompanyChoiceExpired
 	case err != nil:
 		return CompanyChoiceView{}, fmt.Errorf("company choices: %w", err)
-	case !claims.Current(state.Stamp, state.Session):
+	case !claims.Current(state.Stamp, state.Opened):
 		// the choice's own check (review T4-6 M2): never a picker the choice would then refuse
 		return CompanyChoiceView{}, signin.ErrCompanyChoiceExpired
 	}

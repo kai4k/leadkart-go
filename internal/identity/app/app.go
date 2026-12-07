@@ -31,6 +31,7 @@ type Commands struct {
 	RegisterTenant    command.RegisterTenantHandler
 	Login             command.LoginHandler
 	ChooseCompany     command.ChooseCompanyHandler
+	SwitchCompany     command.SwitchCompanyHandler
 	Refresh           command.RefreshHandler
 	Logout            command.LogoutHandler
 	SavePreferences   command.SavePreferencesHandler
@@ -113,6 +114,7 @@ type Commands struct {
 type Queries struct {
 	ListSessions         query.ListSessionsHandler
 	CompanyChoices       query.CompanyChoicesHandler
+	GetMyCompanies       query.GetMyCompaniesHandler
 	GetPreferences       query.GetPreferencesHandler
 	GetCapabilities      query.CachedGetCapabilitiesHandler
 	GetOwnPasswordPolicy query.GetOwnPasswordPolicyHandler

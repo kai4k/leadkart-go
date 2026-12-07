@@ -251,6 +251,44 @@ func TestChooseCompany_TheTokenIsUsedOnce(t *testing.T) {
 	}
 }
 
+// Review T4-6 (carried to Task 7): a sign-out after the choice empties the person's current session
+// again, back to what it was when the token was offered; the token stays used all the same (the
+// count of sessions opened only grows).
+func TestChooseCompany_SignOutDoesNotReviveTheToken(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	choice := w.choice(t)
+	first, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mB.ID(), DeviceLabel: "laptop"})
+	if err != nil {
+		t.Fatalf("the first choice: %v", err)
+	}
+	logout := command.NewLogoutHandler(w.rig.families, w.rig.persons, fakeUoW{}, func() time.Time { return testNow })
+	if err := logout.Handle(t.Context(), command.LogoutCommand{RefreshTokenPlain: first.RefreshTokenPlain, Reason: "user-logout"}); err != nil {
+		t.Fatalf("sign out: %v", err)
+	}
+	if got := w.got(t).CurrentSession(); got != "" {
+		t.Fatalf("current session after the sign-out %q, want none (as when the token was offered)", got)
+	}
+
+	_, err = w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mA.ID(), DeviceLabel: "laptop"})
+	if !errors.Is(err, signin.ErrCompanyChoiceExpired) {
+		t.Fatalf("the same token after a sign-out: %v, want signin.ErrCompanyChoiceExpired", err)
+	}
+	if fams := w.activeFamilies(t); len(fams) != 0 {
+		t.Fatalf("%d sessions after the replay, want none", len(fams))
+	}
+}
+
+// got is the person as stored now.
+func (w twoCompanies) got(t *testing.T) *person.Person {
+	t.Helper()
+	p, err := w.rig.persons.GetByID(t.Context(), w.person.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // A choice offered before the person signed in again (the stamp unchanged) is no longer current.
 func TestChooseCompany_SignedInSince(t *testing.T) {
 	t.Parallel()

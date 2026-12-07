@@ -57,10 +57,11 @@ type ChooseCompanyCommand struct {
 // spent once it does (an unverifiable token spends none); the membership must be one it offered.
 // The session step first takes the person row (no key update: two choices of one person wait on
 // each other instead of both holding the share lock and deadlocking on the session write), re-reads
-// the person under a SHARE lock and refuses when their security stamp or current session is no
-// longer the token's ([signin.ErrCompanyChoiceExpired]: the password changed, a temporary one was
-// issued, the account was switched off somewhere, they signed in since, or this token already
-// opened a session: a choice is used once, review T4-6 M1), when they may no longer sign in
+// the person under a SHARE lock and refuses when their security stamp or the count of sessions they
+// ever opened is no longer the token's ([signin.ErrCompanyChoiceExpired]: the password changed, a
+// temporary one was issued, the account was switched off somewhere, they signed in since, or this
+// token already opened a session, whatever sign-out followed: a choice is used once, review T4-6
+// M1), when they may no longer sign in
 // ([ErrAccountSuspended], [ErrTemporaryPasswordExpired]) or when the company's members may no
 // longer sign in ([ErrTenantSuspended], [ErrTenantNotActive]); a membership no longer Active is
 // [signin.ErrCompanyChoiceExpired]. Otherwise it is the login's session: one device at a time.
@@ -91,12 +92,23 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 		return LoginResult{}, ErrCompanyNotOffered
 	}
 	who := person.ID(claims.Subject)
+	opened := 0
 	return h.opener.open(ctx, sessionStart{
 		check: credentialCheck{
 			person: who,
-			before: func(ctx context.Context) error { return h.opener.lockPerson(ctx, who) },
+			before: func(ctx context.Context) error {
+				if err := h.opener.lockPerson(ctx, who, signin.ErrCompanyChoiceExpired); err != nil {
+					return err
+				}
+				var err error
+				opened, err = h.opener.families.CountForPerson(ctx, who)
+				if err != nil {
+					return fmt.Errorf("%s: count sessions: %w", h.opener.op, err)
+				}
+				return nil
+			},
 			proof: func(cur *person.Person) error {
-				if !claims.Current(cur.SecurityStamp().String(), cur.CurrentSession().String()) {
+				if !claims.Current(cur.SecurityStamp().String(), opened) {
 					return signin.ErrCompanyChoiceExpired
 				}
 				return nil
@@ -107,6 +119,97 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 		deviceLabel: cmd.DeviceLabel,
 		reason:      refreshtoken.RevokeReasonSessionReplaced,
 	})
+}
+
+// ----- Switch company (ADR 0079) ---------------------------------------------
+
+// ErrSessionNotCurrent refuses a company switch asked from a session that is no longer the person's
+// one current session, or with a security stamp that is no longer theirs (a sign-in elsewhere, a
+// sign-out, a credential change since the access token was minted). Wire shape: 401 stale_token
+// (the refresh that follows names why the session ended).
+var ErrSessionNotCurrent = errors.New("switch company: the session is no longer current")
+
+// ErrCompanyNotYours refuses a company switch to a membership that is not an Active one of the
+// caller (another person's, one they left or were switched off from, one that does not exist).
+var ErrCompanyNotYours = errors.New("switch company: the membership is not one of your active companies")
+
+// SwitchCompanyCommand moves a signed-in person's one session to another company they are Active
+// in. PersonID, Stamp and CurrentFamily are the access token's (sub, security_stamp, family_id).
+type SwitchCompanyCommand struct {
+	PersonID      person.ID
+	Stamp         string
+	CurrentFamily refreshtoken.FamilyID
+	MembershipID  membership.ID
+	DeviceLabel   string
+}
+
+// SwitchCompanyHandler opens a session in another company of the signed-in person (ADR 0079). One
+// attempt of the person's company_choice budget is spent first. The target must be an Active
+// membership of the person ([ErrCompanyNotYours] otherwise, read before and again inside the
+// session transaction), and its company's members must be allowed to sign in ([ErrTenantSuspended],
+// [ErrTenantNotActive]). The session step takes the person row first (concurrent session steps of
+// one person serialise), re-reads the person under a SHARE lock and refuses when the access token's
+// stamp or session is no longer theirs ([ErrSessionNotCurrent]) or they may no longer sign in.
+// Otherwise it is the login's session in the target company, and every other session of the person,
+// the caller's own included, ends with reason company_switched (one device at a time).
+type SwitchCompanyHandler struct {
+	opener   sessionOpener
+	attempts AttemptLimiter
+}
+
+// NewSwitchCompany builds the company-switch handler on the login's wiring. attempts is the
+// per-person company_choice budget.
+func (h LoginHandler) NewSwitchCompany(attempts AttemptLimiter) SwitchCompanyHandler {
+	o := h.opener()
+	o.op = "switch company"
+	return SwitchCompanyHandler{opener: o, attempts: attempts}
+}
+
+// Handle opens the session in the membership asked for. See [SwitchCompanyHandler].
+func (h SwitchCompanyHandler) Handle(ctx context.Context, cmd SwitchCompanyCommand) (LoginResult, error) {
+	if cmd.PersonID.IsZero() || cmd.Stamp == "" || cmd.CurrentFamily == "" {
+		return LoginResult{}, errors.New("switch company: person, stamp and session required")
+	}
+	if err := spendAttempt(h.attempts, cmd.PersonID.String()); err != nil {
+		return LoginResult{}, err
+	}
+	if err := h.mine(ctx, cmd.PersonID, cmd.MembershipID); err != nil {
+		return LoginResult{}, err
+	}
+	return h.opener.open(ctx, sessionStart{
+		check: credentialCheck{
+			person: cmd.PersonID,
+			before: func(ctx context.Context) error { return h.opener.lockPerson(ctx, cmd.PersonID, ErrSessionNotCurrent) },
+			proof: func(cur *person.Person) error {
+				if cur.SecurityStamp().String() != cmd.Stamp || cur.CurrentSession() != person.SessionID(cmd.CurrentFamily) {
+					return ErrSessionNotCurrent
+				}
+				return nil
+			},
+			refused: ErrCompanyNotYours,
+		},
+		membership:  cmd.MembershipID,
+		deviceLabel: cmd.DeviceLabel,
+		reason:      refreshtoken.RevokeReasonCompanySwitched,
+	})
+}
+
+// mine refuses, before the membership is loaded, an id that is not an Active membership of the
+// person ([ErrCompanyNotYours]); the session transaction asks again ([sessionOpener.checkSessionTarget]).
+func (h SwitchCompanyHandler) mine(ctx context.Context, who person.ID, id membership.ID) error {
+	if _, err := membership.ParseID(string(id)); err != nil {
+		return ErrCompanyNotYours
+	}
+	target, err := h.opener.authRouter.CheckSessionTarget(ctx, id)
+	switch {
+	case errors.Is(err, membership.ErrNotFound):
+		return ErrCompanyNotYours
+	case err != nil:
+		return fmt.Errorf("%s: read membership: %w", h.opener.op, err)
+	case target.PersonID != who || !target.MembershipActive:
+		return ErrCompanyNotYours
+	}
+	return nil
 }
 
 // ----- The session step ------------------------------------------------------
@@ -138,7 +241,7 @@ type sessionStart struct {
 // its tenant as they are NOW, ends the person's other sessions, and mints the access token from
 // what that transaction read.
 type sessionOpener struct {
-	op         string // the error prefix: "login", "choose company"
+	op         string // the error prefix: "login", "choose company", "switch company"
 	authRouter AuthRouter
 	families   refreshtoken.Repository
 	tenants    tenant.Repository
@@ -307,14 +410,15 @@ func (o sessionOpener) recheck(ctx context.Context, c credentialCheck) (*person.
 }
 
 // lockPerson takes the person row (FOR NO KEY UPDATE, no write) as the first step of a session
-// transaction whose check has no write of its own to take it (a company choice; the login's clear
-// takes it already): concurrent session steps of one person serialise on it, and the one that
-// waited reads what the first committed. A person who is gone is the choice's refusal.
-func (o sessionOpener) lockPerson(ctx context.Context, id person.ID) error {
+// transaction whose check has no write of its own to take it (a company choice, a company switch;
+// the login's clear takes it already): concurrent session steps of one person serialise on it, and
+// the one that waited reads what the first committed (its session, its family: every family is
+// inserted under this lock). A person who is gone is refused.
+func (o sessionOpener) lockPerson(ctx context.Context, id person.ID, refused error) error {
 	err := o.persons.UpdateByID(ctx, id, func(*person.Person) (bool, error) { return false, nil })
 	switch {
 	case errors.Is(err, person.ErrNotFound):
-		return signin.ErrCompanyChoiceExpired
+		return refused
 	case err != nil:
 		return fmt.Errorf("%s: lock the person: %w", o.op, err)
 	}

@@ -385,7 +385,7 @@ func TestCompanyChoice_RoundTrip(t *testing.T) {
 	iss := issuerWithSecret(t, "k1", hex32a, now)
 	offered := []string{"0190a000-0000-7000-8000-00000000000a", "0190a000-0000-7000-8000-00000000000b"}
 
-	tok, expires, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: "12345678-1234-1234-1234-123456789012", SecurityStamp: "stamp-1", Session: "family-1", Offered: offered})
+	tok, expires, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: "12345678-1234-1234-1234-123456789012", SecurityStamp: "stamp-1", Opened: 3, Offered: offered})
 	if err != nil {
 		t.Fatalf("IssueCompanyChoice: %v", err)
 	}
@@ -396,16 +396,17 @@ func TestCompanyChoice_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyCompanyChoice: %v", err)
 	}
-	if got.Subject != "12345678-1234-1234-1234-123456789012" || got.Stamp != "stamp-1" || got.Session != "family-1" || strings.Join(got.Offered, ",") != strings.Join(offered, ",") {
-		t.Fatalf("claims sub %q stamp %q session %q offered %v", got.Subject, got.Stamp, got.Session, got.Offered)
+	if got.Subject != "12345678-1234-1234-1234-123456789012" || got.Stamp != "stamp-1" || got.Opened != 3 || strings.Join(got.Offered, ",") != strings.Join(offered, ",") {
+		t.Fatalf("claims sub %q stamp %q opened %d offered %v", got.Subject, got.Stamp, got.Opened, got.Offered)
 	}
-	// current only while neither the stamp nor the session moved (review T4-6 M1)
+	// current only while neither the stamp nor the count of sessions opened moved (review T4-6 M1)
 	for _, c := range []struct {
-		stamp, session string
-		want           bool
-	}{{"stamp-1", "family-1", true}, {"stamp-2", "family-1", false}, {"stamp-1", "family-2", false}, {"stamp-1", "", false}} {
-		if got.Current(c.stamp, c.session) != c.want {
-			t.Errorf("Current(%q, %q) = %v, want %v", c.stamp, c.session, !c.want, c.want)
+		stamp  string
+		opened int
+		want   bool
+	}{{"stamp-1", 3, true}, {"stamp-2", 3, false}, {"stamp-1", 4, false}, {"stamp-1", 2, false}} {
+		if got.Current(c.stamp, c.opened) != c.want {
+			t.Errorf("Current(%q, %d) = %v, want %v", c.stamp, c.opened, !c.want, c.want)
 		}
 	}
 	if got.ID == "" || !got.ExpiresAt.Equal(expires) || got.Audience[0] != jwt.CompanyChoiceAudienceClaim {

@@ -369,38 +369,42 @@ const CompanyChoiceTTL = 5 * time.Minute
 
 // CompanyChoiceClaims is the payload of a company-choice token: sub is the person who proved the
 // password, Stamp their security stamp then (a credential change since makes the token stale),
-// Session their current session then (empty: none; a sign-in since, the choice's own included,
-// makes it stale, so a choice is used once) and Offered the membership ids they may choose from.
+// Opened how many sessions they had ever opened then (a session opened since, the choice's own
+// included, makes it stale, so a choice is used once) and Offered the membership ids they may
+// choose from.
 type CompanyChoiceClaims struct {
 	jwtv5.RegisteredClaims
 
 	Stamp   string   `json:"stamp"`
-	Session string   `json:"session"`
+	Opened  int      `json:"opened"`
 	Offered []string `json:"offered"`
 }
 
-// Current reports whether the choice is still good for a person whose security stamp and current
-// session are now stamp and session: neither moved since the password was proved. The first
+// Current reports whether the choice is still good for a person whose security stamp is now stamp
+// and who has now opened opened sessions: neither moved since the password was proved. The first
 // choice opens a session, so the same token never opens a second one (review T4-6 M1: single use
-// with no store).
-func (c CompanyChoiceClaims) Current(stamp, session string) bool {
-	return c.Stamp == stamp && c.Session == session
+// with no store). The count only grows (sessions are never deleted), so unlike the current
+// session, which a sign-out empties again, it never comes back to the value the token holds
+// (choose, sign out, choose again with the same token: refused).
+func (c CompanyChoiceClaims) Current(stamp string, opened int) bool {
+	return c.Stamp == stamp && c.Opened == opened
 }
 
 // CompanyChoiceArgs is what a company-choice token binds: the person, their security stamp and
-// current session read under the lock that verified the password, and the memberships offered.
+// the number of sessions they ever opened, read under the lock that verified the password, and
+// the memberships offered.
 type CompanyChoiceArgs struct {
 	PersonID      string
 	SecurityStamp string
-	Session       string // empty when the person has no current session
+	Opened        int
 	Offered       []string
 }
 
 // IssueCompanyChoice mints a company-choice token for a.PersonID, bound to a.SecurityStamp and
-// a.Session, offering a.Offered (at least one). It answers the token and when it expires
+// a.Opened, offering a.Offered (at least one). It answers the token and when it expires
 // ([CompanyChoiceTTL] from now).
 func (i *Issuer) IssueCompanyChoice(a CompanyChoiceArgs) (token string, expiresAt time.Time, err error) {
-	if a.PersonID == "" || a.SecurityStamp == "" || len(a.Offered) == 0 {
+	if a.PersonID == "" || a.SecurityStamp == "" || a.Opened < 0 || len(a.Offered) == 0 {
 		return "", time.Time{}, errors.New("jwt: a company choice needs a person, a stamp and a company to offer")
 	}
 	jti, err := newJTI()
@@ -419,7 +423,7 @@ func (i *Issuer) IssueCompanyChoice(a CompanyChoiceArgs) (token string, expiresA
 			ExpiresAt: jwtv5.NewNumericDate(expiresAt),
 		},
 		Stamp:   a.SecurityStamp,
-		Session: a.Session,
+		Opened:  a.Opened,
 		Offered: a.Offered,
 	}
 	tok := jwtv5.NewWithClaims(jwtv5.SigningMethodHS256, claims)

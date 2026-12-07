@@ -56,16 +56,11 @@ type RegisterTenantResult struct {
 	TenantID     tenant.ID
 	PersonID     person.ID
 	MembershipID membership.ID
+	// PersonExisted is true when the owner is an existing person Active in another company: they
+	// own the new company with the login they have (ADR 0079), and the typed onboarding password
+	// was not set.
+	PersonExisted bool
 }
-
-// ErrEmailHasActiveMembership — admin email already belongs to a
-// Person who has an Active Membership in some tenant. The single-
-// Active-Membership invariant per `multi-tenancy.md` blocks the
-// onboard; the existing tenant must deactivate the Membership first
-// (e.g. job change), then this Person can re-onboard to a new tenant.
-var ErrEmailHasActiveMembership = errors.New(
-	"register tenant: admin email already has an active membership elsewhere",
-)
 
 // RegisterTenantHandler orchestrates the three-aggregate registration
 // flow: hashes the admin password, finds-or-creates the global Person
@@ -180,12 +175,12 @@ func NewRegisterTenantHandler(
 //  1. Check the admin password against the default password policy, then
 //     Argon2id-hash it OUTSIDE the tx (CPU-bound; no reason to hold a
 //     connection).
-//  2. Pre-tx existence check: same-email Person already has an Active
-//     Membership? Surfaces ErrEmailHasActiveMembership early. The
-//     authoritative gate is the re-check under the person row lock inside
-//     the tx ([lockReturning]; ADR 0079 dropped the unique index).
+//  2. Pre-tx lookup of the owner's person by email.
 //  3. Single-tx persist of Tenant + Person (find-or-create) +
-//     Membership. All three integration events fire from one outbox
+//     Membership. An existing owner is locked and read again first: one
+//     Active in another company owns the new company with the login they
+//     have (ADR 0079); one Active nowhere gets the onboarding password
+//     (ADR 0078). All three integration events fire from one outbox
 //     batch — subscribers see a consistent post-onboarding state.
 //  4. Post-commit: idempotent default-role seeding + CompanyOwner
 //     assignment. Split from main tx because role.Repository.Add
@@ -224,21 +219,14 @@ func (h RegisterTenantHandler) Handle(
 // membership in one transaction; an owner who moved away from the address under their row lock
 // restarts it ([joinRetrying]).
 func (h RegisterTenantHandler) register(ctx context.Context, cmd RegisterTenantCommand, pwd person.PasswordHash, now time.Time) (RegisterTenantResult, error) {
-	// Pre-tx existence check: lookup Person by email, then refuse an owner
-	// Active in a company already (ErrEmailHasActiveMembership, re-checked
-	// under the person row lock, [lockReturning]). nil-existing = create-fresh
-	// path inside the tx.
+	// Pre-tx lookup of the owner's person by email; nil-existing = create-fresh path inside the
+	// tx. Whether an existing owner keeps their login is decided under their row lock there.
 	existing, err := h.persons.GetByEmail(ctx, cmd.AdminEmail)
 	switch {
 	case errors.Is(err, person.ErrNotFound):
 		existing = nil
 	case err != nil:
 		return RegisterTenantResult{}, fmt.Errorf("register tenant: lookup person: %w", err)
-	}
-	if existing != nil {
-		if err := h.assertNoActiveMembership(ctx, existing.ID()); err != nil {
-			return RegisterTenantResult{}, err
-		}
 	}
 
 	return h.persistAggregatesInTx(ctx, cmd, existing, pwd, now)
@@ -260,25 +248,6 @@ func (h RegisterTenantHandler) hashAdminPassword(ctx context.Context, plain stri
 	return pwd, nil
 }
 
-// assertNoActiveMembership refuses, before any password work, an admin whose person is
-// Active in a company already ([ErrEmailHasActiveMembership]). A person may be Active in
-// several companies (ADR 0079), but registering a company for one who is Active elsewhere
-// stays refused until the join keeps their credential; the authoritative re-check runs under
-// the person row lock in the onboarding transaction ([lockReturning]).
-func (h RegisterTenantHandler) assertNoActiveMembership(
-	ctx context.Context,
-	personID person.ID,
-) error {
-	active, err := h.memberships.ListActiveForPerson(ctx, personID)
-	if err != nil {
-		return fmt.Errorf("register tenant: check active membership: %w", err)
-	}
-	if len(active) > 0 {
-		return ErrEmailHasActiveMembership
-	}
-	return nil
-}
-
 // persistAggregatesInTx is the load-bearing single-tx step: Tenant +
 // Person (find-or-create) + Membership inserted atomically under
 // TxScopePlatform (the new tenant has no current_tenant context yet).
@@ -294,14 +263,16 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 	var result RegisterTenantResult
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		tid := h.newTenantID()
+		keepsLogin := false
 		if existing != nil {
 			// Re-review 2 RR2-M4: the returning owner's person row first (one lock order for
-			// every return to a company), read again under it.
+			// every return to a company), read again under it; one Active in another company
+			// keeps their login (ADR 0079, pre-flight F7).
 			back, lerr := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.AdminEmail, tid)
 			if lerr != nil {
 				return lerr
 			}
-			existing = back.person
+			existing, keepsLogin = back.person, back.activeElsewhere
 		}
 		t, terr := tenant.New(
 			tid,
@@ -334,7 +305,7 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 		if merr != nil {
 			return merr
 		}
-		if existing != nil {
+		if existing != nil && !keepsLogin {
 			// A returning person owns the new company with ITS onboarding password, never
 			// with a credential last set under another company's authority (ADR 0078,
 			// re-review OOS-1), issued by the operator registering the company (RR2-M2).
@@ -344,9 +315,10 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 			}
 		}
 		result = RegisterTenantResult{
-			TenantID:     t.ID(),
-			PersonID:     p.ID(),
-			MembershipID: m.ID(),
+			TenantID:      t.ID(),
+			PersonID:      p.ID(),
+			MembershipID:  m.ID(),
+			PersonExisted: keepsLogin,
 		}
 		return nil
 	})
@@ -357,11 +329,11 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 }
 
 // findOrCreatePerson returns the existing aggregate when the pre-tx
-// check found one, otherwise constructs + persists a fresh Person on
-// the surrounding UnitOfWork tx. Translates the race-loss SQLSTATE-
-// 23505 path on duplicate email into ErrEmailHasActiveMembership —
-// concurrent onboarding races resolve to the same observable error
-// shape.
+// lookup found one, otherwise constructs + persists a fresh Person on
+// the surrounding UnitOfWork tx. The race-loss SQLSTATE-23505 path on
+// a duplicate email (a concurrent join created the person after the
+// lookup) is [errJoiningPersonChanged]: the registration looks the
+// address up again and makes that person the owner.
 func (h RegisterTenantHandler) findOrCreatePerson(
 	ctx context.Context,
 	cmd RegisterTenantCommand,
@@ -387,7 +359,7 @@ func (h RegisterTenantHandler) findOrCreatePerson(
 	}
 	if err := h.persons.Add(ctx, p); err != nil {
 		if errors.Is(err, person.ErrEmailTaken) {
-			return nil, ErrEmailHasActiveMembership
+			return nil, errJoiningPersonChanged
 		}
 		return nil, fmt.Errorf("persist person: %w", err)
 	}
@@ -397,8 +369,7 @@ func (h RegisterTenantHandler) findOrCreatePerson(
 // createMembership constructs the admin Membership (Active by
 // construction per the [membership.New] factory) + persists it on the
 // surrounding UnitOfWork tx. The tenant is new, so no membership of the
-// person can be there; an existing person Active elsewhere was refused under
-// their row lock before this ([lockReturning]).
+// person can be there.
 func (h RegisterTenantHandler) createMembership(
 	ctx context.Context,
 	personID person.ID,

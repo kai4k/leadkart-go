@@ -17,23 +17,27 @@ import (
 // person's new initial password ends.
 const revokeReasonJoinedCompany = "joined_company"
 
-// joiningCredentials is the one step that attaches an EXISTING person, active in no company,
-// to a company (ADR 0078, re-review RR-C1 and OOS-1): POST /users reusing the person, and a
-// company registration whose owner is that person. Accounts are admin-managed: the joining
-// company's admin issues the password, as for a brand-new person, so a credential last set
-// under another company's authority (a password a previous admin chose at a forced change,
-// an initial or temporary one that admin typed) never signs in to this company. In the
-// caller's transaction: the person's credential becomes the initial password's hash, a
-// must-change temporary password living the configured lifetime (any pending temporary
-// password is gone with it), the stamp rotates, and every refresh family of the person ends.
-// The person's InitialPasswordIssuedEvent reaches the outbox (the audit; never the value).
+// joiningCredentials is the one step that gives an EXISTING person who is Active in no other
+// company this company's credential as they join it (ADR 0078, re-review RR-C1 and OOS-1): POST
+// /users reusing the person, a company registration whose owner is that person, a reactivation and
+// an activation. Accounts are admin-managed: the joining company's admin issues the password, as
+// for a brand-new person, so a credential last set under another company's authority (a password a
+// previous admin chose at a forced change, an initial or temporary one that admin typed) never
+// signs in to this company. In the caller's transaction: the person's credential becomes the
+// initial password's hash, a must-change temporary password living the configured lifetime (any
+// pending temporary password is gone with it), the stamp rotates, and every refresh family of the
+// person ends. The person's InitialPasswordIssuedEvent reaches the outbox (the audit; never the
+// value). A person Active in another company keeps the login they use there and is never given one
+// (ADR 0079, pre-flight F7): the callers ask [lockReturning] first.
 type joiningCredentials struct {
 	families refreshtoken.Repository
 	ttl      time.Duration
 }
 
-// errJoiningPersonChanged means the person found by the typed address no longer has it under
-// their row lock (a staff email edit committed in between): the join looks the address up again.
+// errJoiningPersonChanged means the person behind the typed address is not the one the join looked
+// up: the person found no longer has it under their row lock (a staff email edit committed in
+// between), or a concurrent join created a person with it after the lookup found none (the insert
+// answered person.ErrEmailTaken). The join looks the address up again.
 var errJoiningPersonChanged = errors.New("joining credentials: the person no longer has the typed address")
 
 // returningPerson is what [lockReturning] answers: the person read again under their row lock,
@@ -43,17 +47,19 @@ type returningPerson struct {
 	activeElsewhere bool
 }
 
-// lockReturning is the first write of every join of an existing person (re-review 2 RR2-M4):
-// the person row lock, taken before the membership is inserted (a reactivation takes it before
-// it writes the status: one lock order for every return to a company), and the person read again
-// under it. One whose address is no longer addr is not attached ([errJoiningPersonChanged]); one
-// active in a company by now is [ErrEmailHasActiveMembership]. Since ADR 0079 dropped the unique
-// index of one Active membership per person, this row lock is what orders two racing joins of
-// one person: the second waits for the first to commit and reads its Active membership.
+// lockReturning is the first write of every join of an existing person (re-review 2 RR2-M4): the
+// person row lock, taken before the membership is inserted (a reactivation and an activation take
+// it before they write the status: one lock order for every return to a company), and the person
+// read again under it. One whose address is no longer addr is not attached
+// ([errJoiningPersonChanged]). activeElsewhere is an Active membership in a tenant other than
+// joining: such a person keeps their credential (ADR 0079, pre-flight F7). Since ADR 0079 dropped
+// the unique index of one Active membership per person, this row lock is what orders two racing
+// joins of one person: the second waits for the first to commit and reads its Active membership,
+// so the credential is issued once.
 //
-// A zero addr skips both refusals: the caller already holds the person by id and asks only where
-// else they are Active (a departure deciding whether the person-wide credential stays, ADR 0079
-// pre-flight F1). activeElsewhere is an Active membership in a tenant other than joining.
+// A zero addr skips the address check: the caller already holds the person by id (a reactivation,
+// an activation, a departure deciding whether the person-wide credential stays, ADR 0079
+// pre-flight F1).
 //
 // Both reads run ON THE CALLER'S TRANSACTION (re-review 3 N1): the join holds the tenant
 // authority lock (POST /users) and the person row, so a read that asked the pool for a second
@@ -76,11 +82,8 @@ func lockReturning(ctx context.Context, persons person.Repository, memberships m
 		return returningPerson{}, fmt.Errorf("joining credentials: lock the person: %w", err)
 	}
 	active, err := memberships.ListActiveRefsForPersonInTx(ctx, id)
-	switch {
-	case err != nil:
+	if err != nil {
 		return returningPerson{}, fmt.Errorf("joining credentials: check active membership: %w", err)
-	case !addr.IsZero() && len(active) > 0:
-		return returningPerson{}, ErrEmailHasActiveMembership
 	}
 	out := returningPerson{person: fresh}
 	for _, ref := range active {

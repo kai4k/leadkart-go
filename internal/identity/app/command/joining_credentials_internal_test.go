@@ -13,10 +13,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// Pre-flight F12: a caller that already holds the person by id (a departure, an activation) asks
-// lockReturning with a zero address only where else the person is Active: no address check and no
-// ErrEmailHasActiveMembership, and the joining company's own membership does not count.
-func TestLockReturning_ZeroAddressSkipsTheAddressCheck(t *testing.T) {
+// Pre-flight F12: lockReturning answers where else the person is Active (the joining company's own
+// membership does not count) and never refuses for it (ADR 0079: a person Active elsewhere joins
+// with their login). A caller that already holds the person by id (a departure, an activation)
+// asks with a zero address and skips the address check; a join by address is refused only when
+// the person no longer has it (errJoiningPersonChanged).
+func TestLockReturning_AnswersWhereElseThePersonIsActive(t *testing.T) {
 	t.Parallel()
 	const (
 		here  = tenant.ID("0190b000-0000-7000-8000-000000000001")
@@ -52,8 +54,15 @@ func TestLockReturning_ZeroAddressSkipsTheAddressCheck(t *testing.T) {
 	if err != nil || back.activeElsewhere || back.person == nil || back.person.ID() != pid {
 		t.Fatalf("active only in the joining company: %+v %v, want the person and not active elsewhere", back, err)
 	}
-	if _, err := lockReturning(t.Context(), persons, members, pid, addr, here); !errors.Is(err, ErrEmailHasActiveMembership) {
-		t.Fatalf("with the typed address: %v, want ErrEmailHasActiveMembership", err)
+	if back, err := lockReturning(t.Context(), persons, members, pid, addr, here); err != nil || back.activeElsewhere {
+		t.Fatalf("with the typed address: %+v %v, want the person and not active elsewhere", back, err)
+	}
+	moved, err := email.New("moved@lock.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockReturning(t.Context(), persons, members, pid, moved, here); !errors.Is(err, errJoiningPersonChanged) {
+		t.Fatalf("an address the person no longer has: %v, want errJoiningPersonChanged", err)
 	}
 
 	add("0190b000-0000-7000-8000-000000000011", there, membership.StatusLeft)
@@ -63,8 +72,10 @@ func TestLockReturning_ZeroAddressSkipsTheAddressCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	back, err = lockReturning(t.Context(), persons, members, pid, email.Address{}, here)
-	if err != nil || !back.activeElsewhere {
-		t.Fatalf("active in another company: %+v %v, want activeElsewhere and no refusal", back, err)
+	for _, a := range []email.Address{{}, addr} {
+		back, err = lockReturning(t.Context(), persons, members, pid, a, here)
+		if err != nil || !back.activeElsewhere {
+			t.Fatalf("active in another company (address %q): %+v %v, want activeElsewhere and no refusal", a, back, err)
+		}
 	}
 }

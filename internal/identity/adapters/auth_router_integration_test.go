@@ -15,6 +15,7 @@ package adapters_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -22,8 +23,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -111,8 +114,43 @@ func TestResolveByEmail_EveryActiveCompany(t *testing.T) {
 	if len(byID) != 2 || byID[0].MembershipID != mAlpha.ID() || byID[1].MembershipID != mZeta.ID() || byID[0].TenantStatus != tenant.StatusSuspended {
 		t.Fatalf("SignInState companies %+v, want the same two in the same order", byID)
 	}
-	if state.Stamp != p.SecurityStamp().String() || state.Session != p.CurrentSession().String() {
-		t.Fatalf("SignInState stamp %q session %q, want the person's %q %q", state.Stamp, state.Session, p.SecurityStamp(), p.CurrentSession())
+	if state.Stamp != p.SecurityStamp().String() || state.Opened != 0 {
+		t.Fatalf("SignInState stamp %q opened %d, want the person's %q and no session yet", state.Stamp, state.Opened, p.SecurityStamp())
+	}
+	// every session the person opens counts, a revoked one included (ADR 0079: a choice is used once)
+	families := adapters.NewRefreshTokenFamilyRepository(pool, tx)
+	for i := range 2 {
+		pair, err := refreshmint.Mint()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), p.ID(), zeta.ID(), "unit", pair.Hash, time.Hour, testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := families.Add(t.Context(), f); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if err := families.UpdateByID(t.Context(), f.ID(), func(f *refreshtoken.Family) (bool, error) {
+				return true, f.Revoke("user-logout", testNow)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if state, err := router.SignInState(t.Context(), p.ID()); err != nil || state.Opened != 2 {
+		t.Fatalf("SignInState after two sessions, one ended: opened %d (%v), want 2", state.Opened, err)
+	}
+	if n, err := families.CountForPerson(t.Context(), p.ID()); err != nil || n != 2 {
+		t.Fatalf("CountForPerson %d (%v), want 2", n, err)
+	}
+	listed, err := router.ListSignInCompanies(t.Context(), p.ID())
+	if err != nil || len(listed) != 2 || listed[0].MembershipID != mAlpha.ID() || listed[1].MembershipID != mZeta.ID() {
+		t.Fatalf("ListSignInCompanies %+v (%v), want the same two in the same order", listed, err)
+	}
+	if none, err := router.ListSignInCompanies(t.Context(), person.ID(ids.NewV7().String())); err != nil || len(none) != 0 {
+		t.Fatalf("ListSignInCompanies of nobody: %+v (%v), want none", none, err)
 	}
 	if _, err := router.SignInState(t.Context(), person.ID(ids.NewV7().String())); !errors.Is(err, person.ErrNotFound) {
 		t.Fatalf("SignInState of nobody: %v, want person.ErrNotFound", err)

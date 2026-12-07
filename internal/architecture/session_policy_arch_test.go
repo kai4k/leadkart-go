@@ -219,6 +219,7 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"GET /api/v1/auth/sessions",
 	"GET /api/v1/search",
 	"POST /api/v1/auth/change-password",
+	"POST /api/v1/auth/company-switches",
 	"POST /api/v1/email-change-requests",
 	"POST /api/v1/email-change-requests/{requestId}/approve",
 	"POST /api/v1/email-change-requests/{requestId}/cancel",

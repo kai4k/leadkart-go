@@ -30,14 +30,11 @@ const joinRaceRounds = 5
 // concurrent POST /users of one person into two companies now rest on the person row lock (and,
 // for a new address, the unique email). The test never asserts who wins, only what must hold
 // whoever does:
-//   - every answer is 201 or 409 email_has_active_membership, at least one is 201, and every
-//     201 names the same person: exactly one person row holds the address;
+//   - both joins answer 201 and name the same person: exactly one person row holds the address;
 //   - no credential is clobbered: the person's credential was set exactly once in the round (by
 //     the join that created them, or by the one initial password a join of the existing person
-//     issued), and that join's password is the one that signs in.
-//
-// Both joins may succeed once a join keeps the credential of a person Active elsewhere (Task 7);
-// the invariants hold either way.
+//     issued), and that join's password is the one that signs in. The other join found the
+//     person Active in the first company and kept their login (person_existed, ADR 0079).
 func TestE2E_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "joina")
@@ -62,16 +59,18 @@ func TestE2E_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 				res := f.raceJoins(t, addr, [2]string{a.AccessToken, b.AccessToken}, passwords)
 
 				joined := map[int]ports.CreateUserResponse{}
+				kept := 0
 				for i, r := range res {
-					switch {
-					case r.status == http.StatusCreated:
-						joined[i] = decodeInto[ports.CreateUserResponse](t, r.body)
-					case r.status != http.StatusConflict || errCodeOf(r) != ports.ErrCodeEmailHasActiveMembership:
-						t.Fatalf("round %d, join %d: %d %s, want 201 or 409 email_has_active_membership", round, i, r.status, r.body)
+					if r.status != http.StatusCreated {
+						t.Fatalf("round %d, join %d: %d %s, want 201", round, i, r.status, r.body)
+					}
+					joined[i] = decodeInto[ports.CreateUserResponse](t, r.body)
+					if joined[i].PersonExisted {
+						kept++
 					}
 				}
-				if len(joined) == 0 {
-					t.Fatalf("round %d: neither join succeeded", round)
+				if kept != 1 {
+					t.Fatalf("round %d: %d joins kept the person's login, want exactly the second", round, kept)
 				}
 				if n := identitytest.CountPersonsWithEmail(t, f.Pool, addr); n != 1 {
 					t.Fatalf("round %d: %d person rows hold %s, want exactly one", round, n, addr)
@@ -91,7 +90,7 @@ func TestE2E_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 }
 
 // credentialSetter is the join whose password the person's credential must be after a round: the
-// one that created the person (person_existed false; no join may issue another), or, for a person
+// one that created the person (person_existed false; the other kept that login), or, for a person
 // who existed, the one join named by the round's only initial-password issue.
 func credentialSetter(t *testing.T, f e2eFixture, round int, existing bool, joined map[int]ports.CreateUserResponse) int {
 	t.Helper()

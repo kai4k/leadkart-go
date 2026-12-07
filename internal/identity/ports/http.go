@@ -53,6 +53,7 @@ import (
 //	POST /api/v1/auth/refresh              rotate refresh token + reissue access
 //	POST /api/v1/auth/logout               revoke a refresh-token family
 //	POST /api/v1/auth/change-password      authenticated; rotate own password
+//	POST /api/v1/auth/company-switches     authenticated; move the session to another company
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	mux.Handle("POST /api/v1/auth/login", handleLogin(log, a))
 	// ADR 0079: a person Active in several companies chooses one; the token in the body is the
@@ -78,6 +79,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// bundle; this endpoint is a thin projection so the frontend
 		// stops base64-decoding tokens to drive UI logic.
 		mux.Handle("GET /api/v1/auth/me/capabilities", auth(handleGetCapabilities(log, a)))
+		// ADR 0079: a person Active in several companies moves their one session to another of
+		// them. Self-service: the token's own person and session are the only ones it reaches.
+		mux.Handle("POST /api/v1/auth/company-switches", auth(handleSwitchCompany(log, a)))
 		// /me/preferences — the person's own look (per person, across companies). Self-service:
 		// the token's subject is the only person it can reach, so it needs no permission.
 		mux.Handle("GET /api/v1/auth/me/preferences", auth(handleGetPreferences(log, a)))
@@ -423,10 +427,6 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 			return
 		case writePasswordWorkRefusal(w, err):
 			return
-		case errors.Is(err, command.ErrEmailHasActiveMembership):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeEmailHasActiveMembership,
-				"this email already has an active membership in another tenant")
-			return
 		case errors.Is(err, command.ErrPersonMembershipsChanging):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonMembershipsChanging,
 				"the owner's account changed while the company was registered; retry")
@@ -441,9 +441,10 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 		}
 
 		httpanswer.WriteJSON(w, http.StatusCreated, RegisterTenantResponse{
-			TenantID:     out.TenantID.String(),
-			PersonID:     out.PersonID.String(),
-			MembershipID: out.MembershipID.String(),
+			TenantID:      out.TenantID.String(),
+			PersonID:      out.PersonID.String(),
+			MembershipID:  out.MembershipID.String(),
+			PersonExisted: out.PersonExisted,
 		})
 	})
 }

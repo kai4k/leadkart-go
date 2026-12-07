@@ -536,12 +536,14 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 }
 
 // tokenLimitedRoutes are the credential routes whose handler limits them per person:
-// refresh per session (the family its token belongs to), and the company choice per person
-// the verified company-choice token names (ADR 0079). See [newTokenAttemptLimiters].
+// refresh per session (the family its token belongs to), and the company choice and the company
+// switch per person (the verified company-choice token names them; the switch is the signed-in
+// person's own; ADR 0079). See [newTokenAttemptLimiters].
 var tokenLimitedRoutes = []string{
 	"POST /api/v1/auth/refresh",
 	"POST /api/v1/auth/login/companies",
 	"POST /api/v1/auth/login/company",
+	"POST /api/v1/auth/company-switches",
 }
 
 // accountLimitKeyLabel domain-separates the sign-in limit's account stand-ins from the
@@ -590,7 +592,7 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 // tokenAttemptLimiters are the per-session (per-person key) refresh budget and the
 // per-acting-person admin password-reset, email-change, add-member (ADR 0078) and bulk-activation
 // (ADR 0079) budgets the handlers spend, and the per-person company-choice budget (ADR 0079) the
-// two company-choice routes share.
+// two company-choice routes and the company switch share.
 type tokenAttemptLimiters struct {
 	refresh, adminPasswordReset, emailChange, createUser, userActivation, companyChoice *httpmw.KeyedLimiter
 }
@@ -921,8 +923,11 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 			Commands: app.Commands{
 				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				Login:             login,
-				ChooseCompany:     login.NewChooseCompany(tokenAttempts.companyChoice),
+				Login:         login,
+				ChooseCompany: login.NewChooseCompany(tokenAttempts.companyChoice),
+				// ADR 0079: a signed-in person moves their one session to another company, on the
+				// same per-person company_choice budget.
+				SwitchCompany:     login.NewSwitchCompany(tokenAttempts.companyChoice),
 				Refresh:           command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
 				Logout:            command.NewLogoutHandler(families, persons, tx, now),
 				SavePreferences:   command.NewSavePreferencesHandler(preferences, now),
@@ -1005,6 +1010,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 			Queries: app.Queries{
 				ListSessions:   query.NewListSessionsHandler(families),
 				CompanyChoices: query.NewCompanyChoicesHandler(issuer, authRouter, tokenAttempts.companyChoice),
+				GetMyCompanies: query.NewGetMyCompaniesHandler(authRouter),
 				GetPreferences: query.NewGetPreferencesHandler(preferences),
 				GetCapabilities: query.NewCachedGetCapabilitiesHandler(
 					query.NewGetCapabilitiesHandler(persons, memberships, roles),
