@@ -91,7 +91,7 @@ func TestAttack_Races_ApprovalsAreAtomicAndBounded(t *testing.T) {
 			id := w.submitFor(t, "exec2", x)
 			res := w.raceOnce(t,
 				w.call(http.MethodPost, "/api/v1/permission-requests/"+id+"/approve", w.tok(t, "admin"), ports.ApprovePermissionRequestRequest{DecisionReason: "race"}),
-				w.call(http.MethodPost, "/api/v1/users/"+exec2+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "race"}))
+				w.call(http.MethodPost, "/api/v1/users/"+exec2+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "race"}))
 			onlyStatuses(t, "approve", res[0], http.StatusOK, http.StatusConflict)
 			onlyStatuses(t, "deactivate", res[1], http.StatusOK)
 			approved := w.requestState(t, id) == "approved"
@@ -237,7 +237,7 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 	t.Run("two reactivations of one person in two tenants", func(t *testing.T) {
 		m := f.createMember(t, w.owner, "twotenants")
 		f.assignRole(t, w.owner.AccessToken, m.membershipID, execRole)
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "setup"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate in T: %d %s", r.status, r.body)
 		}
 		vr := f.authedJSON(t, http.MethodPost, "/api/v1/users", w.victim.AccessToken, ports.CreateUserRequest{Email: m.email, Password: m.password, FirstName: "Two", LastName: "Tenants"})
@@ -245,7 +245,7 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 		if vr.status != http.StatusCreated || json.Unmarshal(vr.body, &cu) != nil {
 			t.Fatalf("attach the person to V: %d %s", vr.status, vr.body)
 		}
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/departures", w.victim.AccessToken, ports.MarkUserLeftRequest{Reason: "setup"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate in V: %d %s", r.status, r.body)
 		}
 		for round := range raceRounds {
@@ -276,8 +276,8 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 				t.Fatalf("round %d: the person has %d active memberships after two reactivations (statuses %d, %d), want exactly 1", round, active, res[0].status, res[1].status)
 			}
 			// back to inactive in both
-			f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "round over"})
-			f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "round over"})
+			f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "round over"})
+			f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/departures", w.victim.AccessToken, ports.MarkUserLeftRequest{Reason: "round over"})
 		}
 	})
 
@@ -293,7 +293,7 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 				zOwner = f.registerAndLogin(t, "pz"+string(rune('a'+round%26)))
 				q = f.createMember(t, zOwner, "pzq")
 				f.assignRole(t, zOwner.AccessToken, q.membershipID, ownerRoleOf(zOwner))
-				if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/deactivate", zOwner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
+				if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/departures", zOwner.AccessToken, ports.MarkUserLeftRequest{Reason: "setup"}); r.status != http.StatusOK {
 					t.Fatalf("deactivate the second owner: %d %s", r.status, r.body)
 				}
 			}
@@ -327,7 +327,7 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 					}
 					f.evictStamp(t, zOwner.PersonID)
 					zOwner.AccessToken = f.loginToken(t, zOwner.Email, zOwner.Password)
-					if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/deactivate", zOwner.AccessToken, ports.DeactivateUserRequest{Reason: "round over"}); r.status != http.StatusOK && r.status != http.StatusConflict {
+					if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+q.membershipID+"/departures", zOwner.AccessToken, ports.MarkUserLeftRequest{Reason: "round over"}); r.status != http.StatusOK && r.status != http.StatusConflict {
 						t.Fatalf("round %d: deactivate the second owner again: %d %s", round, r.status, r.body)
 					}
 				}
@@ -373,7 +373,7 @@ func TestAttack_Persons_ReactivatingWhileActiveElsewhereIsAConflict(t *testing.T
 	w := newAttackWorld(t)
 	f := w.f
 	m := f.createMember(t, w.owner, "twotenants")
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate in T: %d %s", r.status, r.body)
 	}
 	vr := f.authedJSON(t, http.MethodPost, "/api/v1/users", w.victim.AccessToken, ports.CreateUserRequest{Email: m.email, Password: m.password, FirstName: "Two", LastName: "Tenants"})
@@ -381,7 +381,7 @@ func TestAttack_Persons_ReactivatingWhileActiveElsewhereIsAConflict(t *testing.T
 	if vr.status != http.StatusCreated || json.Unmarshal(vr.body, &cu) != nil {
 		t.Fatalf("attach the person to V: %d %s", vr.status, vr.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/deactivate", w.victim.AccessToken, ports.DeactivateUserRequest{Reason: "setup"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/departures", w.victim.AccessToken, ports.MarkUserLeftRequest{Reason: "setup"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate in V: %d %s", r.status, r.body)
 	}
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", w.owner.AccessToken, nil); r.status != http.StatusCreated {

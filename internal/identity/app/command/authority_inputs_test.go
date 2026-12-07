@@ -147,7 +147,7 @@ func TestAuthzHandlers_NotFound(t *testing.T) {
 		"ReplaceOverrides": h.override.Handle(t.Context(), command.ReplaceUserPermissionOverridesCommand{TenantID: awTenant, MembershipID: bad, Actor: actor}),
 		"AssignManager":    h.setMgr.Handle(t.Context(), command.AssignUserManagerCommand{TenantID: awTenant, MembershipID: bad, ManagerID: mgr.ID(), Actor: actor}),
 		"RemoveManager":    h.clearMgr.Handle(t.Context(), command.RemoveUserManagerCommand{TenantID: awTenant, MembershipID: bad, Actor: actor}),
-		"Deactivate":       h.deact.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: bad, Reason: "x", Actor: actor}),
+		"Deactivate":       h.deact.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: bad, Reason: "x", Actor: actor}),
 		"Reactivate":       h.react.Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: bad, Actor: actor}),
 	}
 	for name, err := range cases {

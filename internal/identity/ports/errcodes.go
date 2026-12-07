@@ -319,9 +319,10 @@ const (
 	// until it is reactivated (ADR 0073).
 	ErrCodeRoleInactive = "role_inactive"
 
-	// ErrCodeManagerNotEligible — the proposed manager is not an active
-	// same-tenant member more senior than the subordinate, or the link would
-	// close a reporting cycle (ADR 0069 H4). 422 surface.
+	// ErrCodeManagerNotEligible — the proposed manager is not a same-tenant
+	// member still with the company (Active or Inactive, ADR 0079) more senior
+	// than the subordinate, or the link would close a reporting cycle (ADR 0069
+	// H4). 422 surface.
 	ErrCodeManagerNotEligible = "manager_not_eligible"
 
 	// ErrCodeAssigneeNotEligible — the member named to receive a leaver's work is not an active
@@ -355,6 +356,14 @@ const (
 	// RR2-C1: a reactivation issues a temporary password, so it is never a silent no-op).
 	// 409 surface.
 	ErrCodeUserAlreadyActive = "user_already_active"
+
+	// ErrCodeUserLeft — switching off a member who has left (ADR 0079): the way back is
+	// reactivation. 409 surface.
+	ErrCodeUserLeft = "user_left"
+
+	// ErrCodeUserNotLeft — reactivating a member who is switched off, not left (ADR 0079): the
+	// way back is activation. Nothing is issued. 409 surface.
+	ErrCodeUserNotLeft = "user_not_left"
 
 	// ErrCodeUserAlreadyMember — adding a person who already has a membership in this company,
 	// an inactive one (re-review 2 OOS-A): reactivate them instead. 409 surface.

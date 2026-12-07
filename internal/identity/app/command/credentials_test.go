@@ -908,7 +908,7 @@ func TestEmailChangeRequests_CreateIsBudgetedPerActingPerson(t *testing.T) {
 
 // A leaver's pending request is cancelled and a pending temporary password ends (review
 // ACR-C2), in the deactivation.
-func TestDeactivateUser_CancelsThePendingRequestAndEndsTheTemporaryPassword(t *testing.T) {
+func TestMarkMemberLeft_CancelsThePendingRequestAndEndsTheTemporaryPassword(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
 	admin := w.member(t, w.admin)
@@ -925,8 +925,8 @@ func TestDeactivateUser_CancelsThePendingRequestAndEndsTheTemporaryPassword(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	deact := command.NewDeactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), wf.Leavers, awClock)
-	if err := deact.Handle(t.Context(), command.DeactivateUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Reason: "left", Actor: adminActor}); err != nil {
+	deact := command.NewMarkMemberLeftHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), wf.Leavers, awClock)
+	if err := deact.Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: exec.ID(), Reason: "left", Actor: adminActor}); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := w.requests.GetByID(t.Context(), awTenant, id)

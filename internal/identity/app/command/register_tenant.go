@@ -297,16 +297,18 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 ) (RegisterTenantResult, error) {
 	var result RegisterTenantResult
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		tid := h.newTenantID()
 		if existing != nil {
 			// Re-review 2 RR2-M4: the returning owner's person row first (one lock order for
 			// every return to a company), read again under it.
-			var lerr error
-			if existing, lerr = lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.AdminEmail); lerr != nil {
+			back, lerr := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.AdminEmail, tid)
+			if lerr != nil {
 				return lerr
 			}
+			existing = back.person
 		}
 		t, terr := tenant.New(
-			h.newTenantID(),
+			tid,
 			cmd.Slug, cmd.LegalName, cmd.DisplayName, cmd.AdminEmail,
 			now,
 		)

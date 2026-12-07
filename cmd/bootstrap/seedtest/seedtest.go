@@ -193,12 +193,12 @@ func InsertPerson(t testing.TB, ctx context.Context, db *sql.DB, id, email, pass
 	}
 }
 
-// DeactivateMembership marks the membership inactive (a leaver: memberships go inactive, never
+// DeactivateMembership marks the membership as left (a leaver: memberships end left, never
 // deleted), keeping its role assignments. Used to prove bootstrap never adopts a deactivated
 // SuperAdmin.
 func DeactivateMembership(t testing.TB, ctx context.Context, db Execer, membershipID string) {
 	t.Helper()
-	const q = `UPDATE identity.tenant_memberships SET status = 'inactive', left_at = now() WHERE id = $1`
+	const q = `UPDATE identity.tenant_memberships SET status = 'left', left_at = now() WHERE id = $1`
 	if _, err := db.ExecContext(ctx, q, membershipID); err != nil {
 		t.Fatalf("seedtest.DeactivateMembership(%s): %v", membershipID, err)
 	}

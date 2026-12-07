@@ -100,8 +100,8 @@ func TestE2E_UserMutations_AnswerTheUpdatedUser(t *testing.T) {
 		t.Errorf("overrides: want the live overrides and a new version, got %+v", got)
 	}
 
-	got = f.wantUserBody(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+id+"/deactivate", tok,
-		ports.DeactivateUserRequest{Reason: "left the company"}), http.StatusOK, tok, id)
+	got = f.wantUserBody(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+id+"/departures", tok,
+		ports.MarkUserLeftRequest{Reason: "left the company"}), http.StatusOK, tok, id)
 	if got.Status != "left" {
 		t.Errorf("deactivate: status = %q", got.Status)
 	}

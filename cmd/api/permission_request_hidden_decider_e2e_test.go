@@ -62,7 +62,7 @@ func TestE2E_PermissionRequestDecision_HiddenFromADeciderAnswers204(t *testing.T
 				return
 			}
 			err := tx.WithinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-				_, err := tx.Exec(ctx, `UPDATE identity.tenant_memberships SET status = 'inactive', left_at = now() WHERE id = $1`, id)
+				_, err := tx.Exec(ctx, `UPDATE identity.tenant_memberships SET status = 'left', left_at = now() WHERE id = $1`, id)
 				return err
 			})
 			if err != nil {

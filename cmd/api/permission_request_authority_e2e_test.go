@@ -205,7 +205,7 @@ func TestE2E_PermissionRequests_ApprovalDecidedByPolicy(t *testing.T) {
 	t.Run("a requester deactivated meanwhile has the request cancelled: a 409 for approve and deny", func(t *testing.T) {
 		e, eTok := w.exec(t)
 		_, id := f.requestElevation(t, eTok, p.Tasks.WorkItems.Reassign)
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+e.membershipID+"/deactivate", w.owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+e.membershipID+"/departures", w.owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left the company"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate: %d %s", r.status, r.body)
 		}
 		f.wantForbidden(t, "approve for a deactivated requester", w.decide(t, "approve", w.tlTok, id), http.StatusConflict, "permission_request_not_pending")

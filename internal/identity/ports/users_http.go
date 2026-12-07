@@ -288,9 +288,11 @@ func handleUpdateUserProfile(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-// ----- DeactivateUser -------------------------------------------------------
+// ----- SwitchOffUser --------------------------------------------------------
 
-func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
+// handleSwitchOffUser serves POST /api/v1/users/{userId}/switch-offs (ADR 0079): 200 with the
+// member as GET /users/{userId} answers it; a member who has left is 409 user_left.
+func handleSwitchOffUser(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, ok := tenancy.FromContext(r.Context())
 		if !ok || tid == "" {
@@ -301,7 +303,36 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		var req DeactivateUserRequest
+		var req SwitchOffUserRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		err := a.Commands.SwitchOffUser.Handle(r.Context(), command.SwitchOffUserCommand{
+			TenantID:     tenant.ID(tid),
+			MembershipID: id,
+			Reason:       req.Reason,
+			Actor:        authn.AuthorityFrom(r.Context()),
+		})
+		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
+	})
+}
+
+// ----- MarkUserLeft ---------------------------------------------------------
+
+// handleMarkUserLeft serves POST /api/v1/users/{userId}/departures (ADR 0077, 0079).
+func handleMarkUserLeft(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tid, ok := tenancy.FromContext(r.Context())
+		if !ok || tid == "" {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
+			return
+		}
+		id, ok := parseUserIDPath(w, r)
+		if !ok {
+			return
+		}
+		var req MarkUserLeftRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
@@ -311,7 +342,7 @@ func handleDeactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		leads, tasks := handoverReaches(r.Context())
-		err := a.Commands.DeactivateUser.Handle(r.Context(), command.DeactivateUserCommand{
+		err := a.Commands.MarkMemberLeft.Handle(r.Context(), command.MarkMemberLeftCommand{
 			TenantID:     tenant.ID(tid),
 			MembershipID: id,
 			Reason:       req.Reason,
@@ -701,6 +732,8 @@ func writeUserMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Req
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeUserNotFound, "")
 	case errors.Is(err, command.ErrPersonActiveElsewhere):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonActiveElsewhere, "this person already has an active membership in another company")
+	case errors.Is(err, membership.ErrLeft):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserLeft, "this member has left; reactivate them")
 	case errors.Is(err, membership.ErrInvalid):
 		writeInvalid(w, ErrCodeUserInvalid, err)
 	case errors.Is(err, person.ErrInvalid):

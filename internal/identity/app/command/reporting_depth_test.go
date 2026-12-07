@@ -37,7 +37,7 @@ func TestPermissionRequest_TheEffectiveManagerDecidesWhenTheManagerHasLeft(t *te
 	p := permission.IdentityPermissions
 	w := newPRWorld(t)
 	mgr := w.member(t, w.manager)
-	tlGone := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.teamLead}), ReportsTo: mgr.ID(), Status: membership.StatusInactive})
+	tlGone := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.teamLead}), ReportsTo: mgr.ID(), Status: membership.StatusLeft, LeftAt: testNow})
 	exec := w.memberReporting(t, tlGone.ID(), w.exec)
 	peerMgr := w.member(t, w.manager) // a manager of another team: not above the requester
 	mgrActor := actorAs(t, mgr.ID(), authority.RankManager, p.Crm.Leads.Read, p.Roles.Approve)

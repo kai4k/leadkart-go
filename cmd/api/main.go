@@ -786,8 +786,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	emailChangeRequests := adapters.NewEmailChangeRequestRepository(pool, tx)
 	emailChanges := command.NewEmailChangeRequestHandlers(personChangeGuard, tx, authorityLock, memberships, roles, persons, families, emailChangeRequests, now,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) })
-	// One deactivation handler decides a hand-over and answers its preview, by the same rules (ADR 0077).
-	deactivateUser := command.NewDeactivateUserHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Leavers, now).WithHandover(command.HandoverDeps{
+	// One mark-as-left handler decides a hand-over and answers its preview, by the same rules (ADR 0077).
+	markMemberLeft := command.NewMarkMemberLeftHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Leavers, now).WithHandover(command.HandoverDeps{
 		Requests: permissionRequests, Store: memberHandovers, NewID: func() string { return ids.NewV7().String() },
 		Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
 		Team:     newProductionHierarchyReader(tx),
@@ -931,7 +931,8 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				ActivateTenant:                 command.NewActivateTenantHandler(tenants, now),
 
 				UpdateUserProfile: command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
-				DeactivateUser:    deactivateUser,
+				SwitchOffUser:     command.NewSwitchOffUserHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Leavers, now),
+				MarkMemberLeft:    markMemberLeft,
 				RetryHandover:     retryHandover,
 				// A reactivation issues a fresh temporary password, on the reset budget (ADR 0078, RR2-C1;
 				// the budget is required, re-review 3 N5).
@@ -1006,7 +1007,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				GetReportingHistory:       query.NewGetReportingHistoryHandler(memberships, reportingHistory),
 				GetHandover:               query.NewGetHandoverHandler(memberHandovers, now),
 				GetHandovers:              query.NewGetHandoversHandler(memberHandovers, now),
-				HandoverPreview:           query.NewHandoverPreviewHandler(deactivateUser, permissionRequests),
+				HandoverPreview:           query.NewHandoverPreviewHandler(markMemberLeft, permissionRequests),
 				ResolveMemberNames:        query.NewResolveMemberNamesHandler(adapters.NewMemberNamesPG(pool, tx)),
 				SearchMembers:             query.NewSearchMembersHandler(adapters.NewMemberSearchPG(pool, tx), newProductionHierarchyReader(tx)),
 				ListUsers:                 query.NewListUsersHandler(memberships, persons),

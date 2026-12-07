@@ -332,15 +332,21 @@ type UpdateUserProfileRequest struct {
 	StatusMessage string `json:"status_message"`
 }
 
-// DeactivateUserRequest — POST /api/v1/users/{userId}/deactivate.
+// SwitchOffUserRequest — POST /api/v1/users/{userId}/switch-offs (ADR 0079).
 // Reason MUST be non-empty per data-retention.md audit canon.
-type DeactivateUserRequest struct {
+type SwitchOffUserRequest struct {
+	Reason string `json:"reason"`
+}
+
+// MarkUserLeftRequest — POST /api/v1/users/{userId}/departures (ADR 0079).
+// Reason MUST be non-empty per data-retention.md audit canon.
+type MarkUserLeftRequest struct {
 	Reason string `json:"reason"`
 	// Handover says where the leaver's work and reports go (ADR 0077). Absent means the team lead.
 	Handover *HandoverRequestDto `json:"handover,omitzero"`
 }
 
-// HandoverRequestDto is the plan the admin chose in the deactivate dialog.
+// HandoverRequestDto is the plan the admin chose in the mark-as-left dialog.
 type HandoverRequestDto struct {
 	Work HandoverWorkDto `json:"work"`
 	// ReportsToMembershipID is the new manager of the leaver's direct reports; absent means the team lead.

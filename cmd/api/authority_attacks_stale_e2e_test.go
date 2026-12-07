@@ -86,7 +86,7 @@ func TestAttack_Stale_EveryAuthorityChangeEndsTheOldToken(t *testing.T) {
 			}
 		}},
 		{"the member is deactivated", sales, func(t *testing.T, m createdMember, _ string) {
-			if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", ownerTok, ports.DeactivateUserRequest{Reason: "stale attack"}); r.status != http.StatusOK {
+			if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", ownerTok, ports.MarkUserLeftRequest{Reason: "stale attack"}); r.status != http.StatusOK {
 				t.Fatalf("deactivate: %d %s", r.status, r.body)
 			}
 		}},

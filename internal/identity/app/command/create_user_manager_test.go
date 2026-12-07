@@ -61,8 +61,8 @@ func TestCreateUser_ManagerRefusalsCreateNoOne(t *testing.T) {
 		want    error
 	}{
 		{"an unknown manager", func(*testing.T, *authzWorld, *membership.Membership) membership.ID { return membership.ID(awID(7777)) }, authority.ErrManagerNotEligible},
-		{"an inactive manager", func(t *testing.T, w *authzWorld, owner *membership.Membership) membership.ID {
-			return w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.manager}), ReportsTo: owner.ID(), Status: membership.StatusInactive}).ID()
+		{"a manager who has left", func(t *testing.T, w *authzWorld, owner *membership.Membership) membership.ID {
+			return w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.manager}), ReportsTo: owner.ID(), Status: membership.StatusLeft, LeftAt: testNow}).ID()
 		}, authority.ErrManagerNotEligible},
 		{"a manager more senior than the actor", func(_ *testing.T, _ *authzWorld, owner *membership.Membership) membership.ID { return owner.ID() }, authority.ErrInsufficientRank},
 	}

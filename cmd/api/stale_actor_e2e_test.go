@@ -91,8 +91,8 @@ func TestE2E_StaleActor_DemotedOwnerCannotMintAnOwner(t *testing.T) {
 			}
 		},
 		"deactivated": func(t *testing.T, f e2eFixture, o1 registeredTenant, o2 createdMember, _ string) {
-			if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.membershipID+"/deactivate", o1.AccessToken,
-				ports.DeactivateUserRequest{Reason: "stale actor test"}); r.status != http.StatusOK {
+			if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.membershipID+"/departures", o1.AccessToken,
+				ports.MarkUserLeftRequest{Reason: "stale actor test"}); r.status != http.StatusOK {
 				t.Fatalf("deactivate O2: %d %s", r.status, r.body)
 			}
 		},
@@ -324,8 +324,8 @@ func TestE2E_StaleActor_DeactivatedMemberIsSignedOut(t *testing.T) {
 	f.assignRole(t, owner.AccessToken, m.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	pair := f.loginPair(t, m.email, m.password)
 	f.warmStamp(t, pair.AccessToken)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", owner.AccessToken,
-		ports.DeactivateUserRequest{Reason: "leaving"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", owner.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "leaving"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	if s := f.untilStale(t, pair.AccessToken); s.status != http.StatusUnauthorized {

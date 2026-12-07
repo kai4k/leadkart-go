@@ -49,7 +49,7 @@ func writeAuthorityError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, command.ErrHandoverAssigneeNotEligible):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeAssigneeNotEligible, "the member to hand the work to must be a current member of this company (active or switched off) other than the leaver")
 	case errors.Is(err, authority.ErrManagerNotEligible):
-		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeManagerNotEligible, "the manager must be an active member of this tenant, more senior than the member, and the reporting line must not form a cycle")
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeManagerNotEligible, "the manager must be a member of this tenant who has not left, more senior than the member, and the reporting line must not form a cycle")
 	case errors.Is(err, authority.ErrRoleLevelBreaksReporting):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeRoleLevelBreaksReporting, "the new level would leave a member not strictly junior to their manager, or a direct report not strictly junior to them")
 	case errors.Is(err, authority.ErrRoleParentNotEligible):

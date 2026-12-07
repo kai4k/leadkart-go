@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
@@ -20,22 +21,22 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
-// newDeactivateUser builds the handler over a fake request store: a test about something else
+// newMarkMemberLeft builds the handler over a fake request store: a test about something else
 // than a leaver's email-change request has no use for the leavers, which the constructor requires.
-func newDeactivateUser(uow pg.UnitOfWork, lock command.AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) command.DeactivateUserHandler {
-	return command.NewDeactivateUserHandler(uow, lock, m, r, p, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
+func newMarkMemberLeft(uow pg.UnitOfWork, lock command.AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) command.MarkMemberLeftHandler {
+	return command.NewMarkMemberLeftHandler(uow, lock, m, r, p, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
 }
 
 // The leavers are a required constructor argument (re-review 5 M2): a deactivation built
 // without them would leave the leaver's email-change request pending.
-func TestNewDeactivateUserHandler_PanicsWithoutLeavers(t *testing.T) {
+func TestNewMarkMemberLeftHandler_PanicsWithoutLeavers(t *testing.T) {
 	t.Parallel()
 	defer func() {
 		if recover() == nil {
-			t.Fatal("NewDeactivateUserHandler accepted a zero EmailChangeLeavers")
+			t.Fatal("NewMarkMemberLeftHandler accepted a zero EmailChangeLeavers")
 		}
 	}()
-	_ = command.NewDeactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, command.EmailChangeLeavers{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
+	_ = command.NewMarkMemberLeftHandler(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, command.EmailChangeLeavers{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
 }
 
 // newFakeMembershipRepo aliases the co-located membershiptest fake.
@@ -99,28 +100,28 @@ func TestUpdateUserProfile_NotFound(t *testing.T) {
 	}
 }
 
-func TestDeactivateUser_RequiresReason(t *testing.T) {
+func TestMarkMemberLeft_RequiresReason(t *testing.T) {
 	t.Parallel()
 	repo := newFakeMembershipRepo()
 	roles := roletest.NewFakeRepository()
 	m := newMembership(t)
 	_ = repo.Add(t.Context(), m) // arch-test:ignore-err - test fixture setup
-	h := newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
-	err := h.Handle(t.Context(), command.DeactivateUserCommand{Actor: seedAdmin(t, repo, roles),
+	h := newMarkMemberLeft(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
+	err := h.Handle(t.Context(), command.MarkMemberLeftCommand{Actor: seedAdmin(t, repo, roles),
 		TenantID: tenant.ID("33333333-3333-3333-3333-333333333333"), MembershipID: m.ID()})
 	if !errors.Is(err, membership.ErrInvalid) {
 		t.Fatalf("err = %v, want wraps membership.ErrInvalid (empty reason)", err)
 	}
 }
 
-func TestDeactivateUser_Succeeds(t *testing.T) {
+func TestMarkMemberLeft_Succeeds(t *testing.T) {
 	t.Parallel()
 	repo := newFakeMembershipRepo()
 	roles := roletest.NewFakeRepository()
 	m := newMembership(t)
 	_ = repo.Add(t.Context(), m) // arch-test:ignore-err - test fixture setup
-	h := newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.DeactivateUserCommand{Actor: seedAdmin(t, repo, roles),
+	h := newMarkMemberLeft(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
+	if err := h.Handle(t.Context(), command.MarkMemberLeftCommand{Actor: seedAdmin(t, repo, roles),
 		TenantID:     tenant.ID("33333333-3333-3333-3333-333333333333"),
 		MembershipID: m.ID(),
 		Reason:       "left-the-company",
@@ -174,8 +175,8 @@ func TestNewHandlers_PanicOnNilRepo(t *testing.T) {
 		{"UpdateUserProfile", func() {
 			_ = command.NewUpdateUserProfileHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
 		}},
-		{"DeactivateUser", func() {
-			_ = newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
+		{"MarkMemberLeft", func() {
+			_ = newMarkMemberLeft(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
 		}},
 		{"ReactivateUser", func() {
 			_ = command.NewReactivateUserHandler(fakeUoW{}, &fakeAuthorityLock{}, nil, roletest.NewFakeRepository(), anyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }) // arch-test:ignore-err - constructor panics, return unused
@@ -214,13 +215,13 @@ func TestUserManagementHandlers_InputRejections(t *testing.T) {
 			return command.NewUpdateUserProfileHandler(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
 				t.Context(), command.UpdateUserProfileCommand{TenantID: someTID, MembershipID: zeroMID})
 		}},
-		{"DeactivateUser zero tenant", func() error {
-			return newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
-				t.Context(), command.DeactivateUserCommand{Actor: testAdminActor(t), TenantID: zeroTID, MembershipID: someMID, Reason: "x"})
+		{"MarkMemberLeft zero tenant", func() error {
+			return newMarkMemberLeft(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
+				t.Context(), command.MarkMemberLeftCommand{Actor: testAdminActor(t), TenantID: zeroTID, MembershipID: someMID, Reason: "x"})
 		}},
-		{"DeactivateUser zero membership", func() error {
-			return newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
-				t.Context(), command.DeactivateUserCommand{Actor: testAdminActor(t), TenantID: someTID, MembershipID: zeroMID, Reason: "x"})
+		{"MarkMemberLeft zero membership", func() error {
+			return newMarkMemberLeft(fakeUoW{}, &fakeAuthorityLock{}, newFakeMembershipRepo(), roletest.NewFakeRepository(), anyPersons{}, func() time.Time { return testNow }).Handle(
+				t.Context(), command.MarkMemberLeftCommand{Actor: testAdminActor(t), TenantID: someTID, MembershipID: zeroMID, Reason: "x"})
 		}},
 		{"ReactivateUser zero tenant", func() error {
 			_, err := newReactivateHandler(newFakeMembershipRepo(), roletest.NewFakeRepository()).Handle(
@@ -244,9 +245,9 @@ func TestUserManagementHandlers_InputRejections(t *testing.T) {
 	}
 }
 
-// TestDeactivateUser_AlreadyInactive_Idempotent — Deactivate on an already-
+// TestMarkMemberLeft_AlreadyInactive_Idempotent — Deactivate on an already-
 // Inactive Membership returns nil and emits no event.
-func TestDeactivateUser_AlreadyInactive_Idempotent(t *testing.T) {
+func TestMarkMemberLeft_AlreadyInactive_Idempotent(t *testing.T) {
 	t.Parallel()
 	repo := newFakeMembershipRepo()
 	roles := roletest.NewFakeRepository()
@@ -257,8 +258,8 @@ func TestDeactivateUser_AlreadyInactive_Idempotent(t *testing.T) {
 	_ = m.PullEvents()
 	_ = repo.Add(t.Context(), m) // arch-test:ignore-err
 
-	h := newDeactivateUser(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.DeactivateUserCommand{Actor: seedAdmin(t, repo, roles),
+	h := newMarkMemberLeft(fakeUoW{}, &fakeAuthorityLock{}, repo, roles, anyPersons{}, func() time.Time { return testNow })
+	if err := h.Handle(t.Context(), command.MarkMemberLeftCommand{Actor: seedAdmin(t, repo, roles),
 		TenantID:     tenant.ID("33333333-3333-3333-3333-333333333333"),
 		MembershipID: m.ID(),
 		Reason:       "second-deactivate-attempt",
@@ -331,5 +332,257 @@ func TestUpdateUserProfile_FieldCapsAreEnforcedByTheAggregate(t *testing.T) {
 	}
 	if err := h.Handle(t.Context(), cmd(strings.Repeat("a", 280))); err != nil {
 		t.Fatalf("280-byte status message: %v", err)
+	}
+}
+
+// ----- Switch off, mark as left (ADR 0079) ------------------------------------------------------
+
+// switchOffer and markLefter are the two departures over the credential world, the email-change
+// leavers of wf.
+func (w *credWorld) switchOffer(wf workflowRig) command.SwitchOffUserHandler {
+	return command.NewSwitchOffUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), wf.Leavers, awClock)
+}
+
+func (w *credWorld) markLefter(wf workflowRig) command.MarkMemberLeftHandler {
+	return command.NewMarkMemberLeftHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), wf.Leavers, awClock)
+}
+
+// leaverWithCredentials is an Active executive whose person holds a temporary password their
+// admin issued and a pending email-change request; it answers the request id and the admin actor.
+func (w *credWorld) leaverWithCredentials(t *testing.T, wf workflowRig) (*membership.Membership, emailchange.ID, authority.Actor) {
+	t.Helper()
+	admin := w.member(t, w.admin)
+	exec := w.member(t, w.exec)
+	personFor(t, w.persons, admin.PersonID())
+	personFor(t, w.persons, exec.PersonID())
+	adminActor := w.adminOf(t, admin)
+	if _, err := w.resetter().Handle(t.Context(), command.AdminResetPasswordCommand{TenantID: awTenant, MembershipID: exec.ID(), Actor: adminActor}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := wf.Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
+		NewEmail: mustAddr(t, "leaving@example.com"), Reason: "reason", Actor: credActor(t, exec, authority.RankUser)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exec, id, adminActor
+}
+
+// activeElsewhere gives m's person an Active membership in another company (the fake refuses a
+// second Active row on Add, as the one-active index does today; the update path does not, which
+// is the multi-company world of ADR 0079).
+func (w *credWorld) activeElsewhere(t *testing.T, m *membership.Membership) {
+	t.Helper()
+	w.elsewhere(t, m, membership.StatusInactive)
+	other := membership.ID(awID(w.next))
+	err := w.members.UpdateByID(t.Context(), tenant.ID(awID(8000)), other, func(o *membership.Membership) (bool, error) {
+		return true, o.Activate("", testNow)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// leaveOutcome is what a departure left of the person-wide credential.
+type leaveOutcome struct{ passwordKept, requestPending, stampRotated bool }
+
+// departureElsewhere are the places the departing person may stand in another company: the
+// credential (temporary password, pending email change) is person-wide and ends only when the
+// person is Active in no other company (ADR 0079 pre-flight F1, as amended); the stamp rotates
+// either way.
+var departureElsewhere = []struct {
+	name  string
+	setup func(t *testing.T, w *credWorld, m *membership.Membership)
+	want  leaveOutcome
+}{
+	{"active in another company keeps the credential", func(t *testing.T, w *credWorld, m *membership.Membership) { w.activeElsewhere(t, m) },
+		leaveOutcome{passwordKept: true, requestPending: true, stampRotated: true}},
+	{"only inactive in another company loses it", func(t *testing.T, w *credWorld, m *membership.Membership) {
+		w.elsewhere(t, m, membership.StatusInactive)
+	}, leaveOutcome{stampRotated: true}},
+	{"no other company loses it", func(*testing.T, *credWorld, *membership.Membership) {}, leaveOutcome{stampRotated: true}},
+}
+
+// runDeparture sets up a leaver with credentials, places them elsewhere, runs leave and reads
+// what became of the credential.
+func runDeparture(t *testing.T, setup func(t *testing.T, w *credWorld, m *membership.Membership),
+	leave func(w *credWorld, wf workflowRig, m *membership.Membership, a authority.Actor) error) leaveOutcome {
+	t.Helper()
+	w := newCredWorld(t)
+	wf := w.workflow()
+	exec, req, admin := w.leaverWithCredentials(t, wf)
+	setup(t, w, exec)
+	before := w.got(t, exec.PersonID()).SecurityStamp()
+	if err := leave(w, wf, exec, admin); err != nil {
+		t.Fatal(err)
+	}
+	p := w.got(t, exec.PersonID())
+	r, err := w.requests.GetByID(t.Context(), awTenant, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return leaveOutcome{passwordKept: !p.TemporaryPasswordExpired(testNow), requestPending: r.State() == emailchange.StatePending,
+		stampRotated: p.SecurityStamp() != before}
+}
+
+func TestSwitchOff_PersonActiveInAnotherCompanyKeepsCredential(t *testing.T) {
+	t.Parallel()
+	for _, c := range departureElsewhere {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := runDeparture(t, c.setup, func(w *credWorld, wf workflowRig, m *membership.Membership, a authority.Actor) error {
+				return w.switchOffer(wf).Handle(t.Context(), command.SwitchOffUserCommand{TenantID: awTenant, MembershipID: m.ID(), Reason: "on leave", Actor: a})
+			})
+			if got != c.want {
+				t.Errorf("after the switch-off: %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestMarkMemberLeft_PersonActiveInAnotherCompanyKeepsCredential(t *testing.T) {
+	t.Parallel()
+	for _, c := range departureElsewhere {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := runDeparture(t, c.setup, func(w *credWorld, wf workflowRig, m *membership.Membership, a authority.Actor) error {
+				return w.markLefter(wf).Handle(t.Context(), command.MarkMemberLeftCommand{TenantID: awTenant, MembershipID: m.ID(), Reason: "resigned", Actor: a})
+			})
+			if got != c.want {
+				t.Errorf("after marking as left: %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestSwitchOff_ActiveMember(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	wf := w.workflow()
+	exec, _, admin := w.leaverWithCredentials(t, wf)
+	before := w.got(t, exec.PersonID()).SecurityStamp()
+	exec.PullEvents()
+	if err := w.switchOffer(wf).Handle(t.Context(), command.SwitchOffUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Reason: "on leave", Actor: admin}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := w.members.GetByID(t.Context(), awTenant, exec.ID())
+	if got.Status() != membership.StatusInactive {
+		t.Fatalf("status %v, want Inactive", got.Status())
+	}
+	var switched int
+	for _, e := range exec.PullEvents() {
+		if _, ok := e.(membership.SwitchedOffEvent); ok {
+			switched++
+		} else {
+			t.Errorf("unexpected event %T", e)
+		}
+	}
+	if switched != 1 {
+		t.Errorf("SwitchedOffEvent recorded %d times, want 1", switched)
+	}
+	p := w.got(t, exec.PersonID())
+	if p.SecurityStamp() == before {
+		t.Error("the stamp was not rotated")
+	}
+	if !p.TemporaryPasswordExpired(testNow) {
+		t.Error("the temporary password still signs in")
+	}
+	// idempotent: switching off a switched-off member records nothing
+	if err := w.switchOffer(wf).Handle(t.Context(), command.SwitchOffUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Reason: "again", Actor: admin}); err != nil {
+		t.Fatal(err)
+	}
+	if evs := exec.PullEvents(); len(evs) != 0 {
+		t.Errorf("a second switch-off recorded %d events", len(evs))
+	}
+}
+
+// Review Focus 5: the last Active owner cannot be switched off (an Inactive owner cannot sign in,
+// so the company would have no owner able to act); a switched-off second owner does not count.
+func TestSwitchOff_RefusesTheLastActiveOwner(t *testing.T) {
+	t.Parallel()
+	w := newAuthzWorld(t)
+	owner1 := w.member(t, w.owner)
+	h := command.NewSwitchOffUserHandler(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{}, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), awClock)
+	off := func(id membership.ID, a authority.Actor) error {
+		return h.Handle(t.Context(), command.SwitchOffUserCommand{TenantID: awTenant, MembershipID: id, Reason: "switch off test", Actor: a})
+	}
+	if err := off(owner1.ID(), superActor(t)); !errors.Is(err, authority.ErrLastOwnerProtected) {
+		t.Fatalf("the only owner: %v, want ErrLastOwnerProtected", err)
+	}
+	owner2 := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.owner}), Status: membership.StatusInactive})
+	if err := off(owner1.ID(), superActor(t)); !errors.Is(err, authority.ErrLastOwnerProtected) {
+		t.Fatalf("the other owner is switched off: %v, want ErrLastOwnerProtected", err)
+	}
+	if owner1.Status() != membership.StatusActive {
+		t.Fatal("the last active owner was switched off")
+	}
+	adminM := w.member(t, w.admin)
+	if err := off(owner2.ID(), actorAs(t, adminM.ID(), authority.RankAdmin, tenantAdminEffective()...)); !errors.Is(err, authority.ErrInsufficientRank) {
+		t.Fatalf("an admin switches off an owner: %v, want ErrInsufficientRank", err)
+	}
+}
+
+func TestSwitchOff_LeftMemberIsUserLeft(t *testing.T) {
+	t.Parallel()
+	w := newAuthzWorld(t)
+	gone := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.exec}), Status: membership.StatusLeft})
+	adminM := w.member(t, w.admin)
+	h := command.NewSwitchOffUserHandler(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{}, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), awClock)
+	err := h.Handle(t.Context(), command.SwitchOffUserCommand{TenantID: awTenant, MembershipID: gone.ID(), Reason: "switch off a leaver",
+		Actor: actorAs(t, adminM.ID(), authority.RankAdmin, tenantAdminEffective()...)})
+	if !errors.Is(err, membership.ErrLeft) {
+		t.Fatalf("err = %v, want membership.ErrLeft", err)
+	}
+	if gone.Status() != membership.StatusLeft {
+		t.Fatalf("status %v, want Left (unchanged)", gone.Status())
+	}
+}
+
+// A switched-off member who then leaves is handed over like an Active one: the plan rides the
+// LeftEvent and the hand-over row is written.
+func TestMarkMemberLeft_FromInactiveRunsTheHandover(t *testing.T) {
+	t.Parallel()
+	w := newHandoverWorld(t)
+	err := w.members.UpdateByID(t.Context(), awTenant, w.leaver.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.SwitchOff("on leave", testNow)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.leaver.PullEvents()
+	if err := w.deactivate(t, &command.HandoverRequest{WorkTo: membership.HandoverToManager}); err != nil {
+		t.Fatalf("mark as left: %v", err)
+	}
+	if w.leaver.Status() != membership.StatusLeft {
+		t.Fatalf("status %v, want Left", w.leaver.Status())
+	}
+	if plan := planOf(t, w.leaver); plan.ID == "" || plan.To != membership.HandoverToManager {
+		t.Fatalf("the LeftEvent carries no plan: %+v", plan)
+	}
+	if len(w.store.rows) != 1 {
+		t.Fatalf("handover rows: %d, want 1", len(w.store.rows))
+	}
+}
+
+func TestReactivate_InactiveIsNotLeft(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.member(t, w.admin)
+	off := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.exec}), Status: membership.StatusInactive})
+	personFor(t, w.persons, admin.PersonID())
+	personFor(t, w.persons, off.PersonID())
+	limiter := &budget{allow: 100}
+	_, err := w.reactivatorWithin(limiter).WithArgonGate(saturatedGate(t)).Handle(t.Context(),
+		command.ReactivateUserCommand{TenantID: awTenant, MembershipID: off.ID(), Actor: w.adminOf(t, admin)})
+	if !errors.Is(err, command.ErrMemberNotLeft) || !errors.Is(err, membership.ErrNotLeft) {
+		t.Fatalf("err = %v, want ErrMemberNotLeft wrapping membership.ErrNotLeft", err)
+	}
+	if len(limiter.keys) != 0 {
+		t.Errorf("a refused reactivation spent %d attempts", len(limiter.keys))
+	}
+	if w.got(t, off.PersonID()).MustChangePassword() {
+		t.Error("a refused reactivation issued a password")
+	}
+	if got, _ := w.members.GetByID(t.Context(), awTenant, off.ID()); got.Status() != membership.StatusInactive {
+		t.Errorf("status %v, want Inactive (unchanged)", got.Status())
 	}
 }

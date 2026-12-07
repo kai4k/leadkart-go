@@ -97,7 +97,7 @@ func TestE2E_MemberPicker_OffersOnlyWhoTheCallerMayAssignTo(t *testing.T) {
 			t.Fatalf("link: %d %s", r.status, r.body)
 		}
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+gone.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+gone.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	leadTok := f.loginToken(t, lead.email, lead.password)

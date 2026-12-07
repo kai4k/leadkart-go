@@ -123,8 +123,8 @@ func TestE2E_CrmLeads_TeamScopeFollowsPermissions(t *testing.T) {
 	// the team lead in the middle has left too.
 	deactivate := func(who createdMember) {
 		t.Helper()
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+who.membershipID+"/deactivate", owner.AccessToken,
-			ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+who.membershipID+"/departures", owner.AccessToken,
+			ports.MarkUserLeftRequest{Reason: "left the company"}); r.status != http.StatusOK {
 			t.Fatalf("deactivate %s: %d %s", who.membershipID, r.status, r.body)
 		}
 	}

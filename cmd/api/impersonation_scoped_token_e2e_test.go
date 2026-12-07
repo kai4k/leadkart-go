@@ -256,7 +256,7 @@ func TestE2E_Impersonation_IdentityWritesNeverAnswer500(t *testing.T) {
 		{"update role", http.MethodPatch, "/api/v1/roles/" + otherID, map[string]any{"name": "x"}},
 		{"deactivate role", http.MethodPost, "/api/v1/roles/" + otherID + "/deactivate", nil},
 		{"update user profile", http.MethodPatch, "/api/v1/users/" + m + "/profile", ports.UpdateUserProfileRequest{Designation: "d", Department: "e", StatusMessage: "s"}},
-		{"deactivate user", http.MethodPost, "/api/v1/users/" + m + "/deactivate", ports.DeactivateUserRequest{Reason: "sweep"}},
+		{"deactivate user", http.MethodPost, "/api/v1/users/" + m + "/departures", ports.MarkUserLeftRequest{Reason: "sweep"}},
 		{"reactivate user", http.MethodPost, "/api/v1/users/" + m + "/reactivate", nil},
 		{"assign role", http.MethodPost, "/api/v1/users/" + m + "/roles", map[string]any{"role_id": otherID}},
 		{"assign manager", http.MethodPut, "/api/v1/users/" + m + "/manager", map[string]any{"manager_id": otherID}},

@@ -679,10 +679,10 @@ func (a Actor) mayChangeRoleFor(h RoleHolders) error {
 }
 
 // reportingHolds - H3: a re-level may not NEWLY break a reporting line. After r
-// moves to newLevel, every line that touches an active holder and was strictly
-// ordered before the move (holder junior to their manager; each direct report
+// moves to newLevel, every line that touches a current holder (Active or Inactive, ADR 0079)
+// and was strictly ordered before the move (holder junior to their manager; each direct report
 // junior to the holder) must still be. A line that is already broken, or whose
-// other end is inactive, does not block: ordinary commands (a role assigned or
+// other end has left, does not block: ordinary commands (a role assigned or
 // revoked) can leave such lines behind, and refusing every re-level because of
 // them would lock administration. The holder's new rank is the most senior of
 // newLevel and the levels of the other live roles they hold; members who do not
@@ -709,7 +709,7 @@ func reportingHolds(r *role.Role, newLevel int, h RoleHolders) error {
 		return junior.rank > senior.rank && after(junior) <= after(senior)
 	}
 	for _, hm := range h.Holders {
-		if !hm.valid || !hm.statusActive {
+		if !hm.valid || !hm.current {
 			continue
 		}
 		if hm.reportsTo != "" {
@@ -717,12 +717,12 @@ func reportingHolds(r *role.Role, newLevel int, h RoleHolders) error {
 			if !ok {
 				return fmt.Errorf("%w: the manager of a holder was not loaded", ErrNoAuthority)
 			}
-			if mgr.statusActive && newlyBroken(hm, mgr) {
+			if mgr.current && newlyBroken(hm, mgr) {
 				return fmt.Errorf("%w: a holder would be rank %d under their manager at rank %d", ErrRoleLevelBreaksReporting, after(hm), after(mgr))
 			}
 		}
 		for _, x := range byID {
-			if x.reportsTo == hm.id && x.statusActive && newlyBroken(x, hm) {
+			if x.reportsTo == hm.id && x.current && newlyBroken(x, hm) {
 				return fmt.Errorf("%w: a holder would be rank %d over a direct report at rank %d", ErrRoleLevelBreaksReporting, after(hm), after(x))
 			}
 		}
@@ -906,17 +906,19 @@ func checkCurrentManager(sub Member, current *Member) error {
 	return nil
 }
 
-// maySetManager - the manager is an active same-tenant member strictly more
-// senior than the subordinate (no lateral or upward links); the actor is at
-// least as senior as the manager. A manager from another tenant is "not eligible".
+// maySetManager - the manager is a same-tenant member still with the company (Active or
+// Inactive: a switched-off member keeps managing, ADR 0079) whose person can act, strictly more
+// senior than the subordinate (no lateral or upward links); the actor is at least as senior as
+// the manager. A manager who has left, whose person cannot act, or from another tenant is "not
+// eligible".
 func (a Actor) maySetManager(sub, mgr Member) error {
 	switch {
 	case !mgr.valid:
 		return ErrNoAuthority
 	case !sameTenant(mgr.tenantID, sub.tenantID):
 		return fmt.Errorf("%w: manager belongs to another tenant", ErrManagerNotEligible)
-	case !mgr.active:
-		return fmt.Errorf("%w: manager is not active", ErrManagerNotEligible)
+	case mgr.left || !mgr.canAct:
+		return fmt.Errorf("%w: manager has left", ErrManagerNotEligible)
 	case mgr.rank >= sub.rank:
 		return fmt.Errorf("%w: manager rank %d must be below member rank %d", ErrManagerNotEligible, mgr.rank, sub.rank)
 	case a.exemptIn(sub.tenantID), mgr.id == a.membershipID, mgr.rank >= a.Rank():
@@ -930,12 +932,14 @@ func (a Actor) maySetManager(sub, mgr Member) error {
 // exempt). An equal-rank manager is not enough. A manager who has left is the
 // exception (ADR 0076 L8, amending ADR 0069 D3): a departed manager has no claim
 // on the link, so the actor needs authority over the member and an eligible new
-// manager, and nothing over the one who left.
+// manager, and nothing over the one who left. A person who cannot act is treated
+// alike; a switched-off (Inactive) manager is still with the company and keeps the
+// claim (ADR 0079).
 func (a Actor) mayUnlinkManager(sub, current Member) error {
 	if !current.valid || !sameTenant(current.tenantID, sub.tenantID) {
 		return ErrNoAuthority
 	}
-	if !current.active || a.exemptIn(sub.tenantID) || current.id == a.membershipID || a.outranks(current.rank) {
+	if current.left || !current.canAct || a.exemptIn(sub.tenantID) || current.id == a.membershipID || a.outranks(current.rank) {
 		return nil
 	}
 	return fmt.Errorf("%w: the current manager is not more junior than you", ErrInsufficientRank)

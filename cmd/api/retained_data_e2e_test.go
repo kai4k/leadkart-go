@@ -52,7 +52,7 @@ func TestE2E_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended(t *t
 	m := f.createMember(t, owner, "lifemember")
 
 	// A person is switched inactive and back; the row is never removed.
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the team"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left the team"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	if got := f.getUser(t, owner.AccessToken, m.membershipID); got.Status != "left" {

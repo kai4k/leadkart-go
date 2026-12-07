@@ -448,6 +448,8 @@ func writeCredentialError(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserInactive, "the member is not active in this company")
 	case errors.Is(err, command.ErrMemberAlreadyActive):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserAlreadyActive, "the member is already active")
+	case errors.Is(err, command.ErrMemberNotLeft):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserNotLeft, "this member is switched off; activate them")
 	case errors.Is(err, command.ErrPersonActiveElsewhere):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonActiveElsewhere, "this person already has an active membership in another company")
 	case errors.Is(err, command.ErrEmailTaken):

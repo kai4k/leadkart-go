@@ -189,7 +189,7 @@ func TestAttack_Races_OwnersRemovingEachOtherAcrossCommands(t *testing.T) {
 	for round := range raceRounds {
 		aTok, bTok := w.owner.AccessToken, w.tok(t, "owner2")
 		res := w.raceOnce(t,
-			w.call(http.MethodPost, "/api/v1/users/"+b+"/deactivate", aTok, ports.DeactivateUserRequest{Reason: "owner race"}),
+			w.call(http.MethodPost, "/api/v1/users/"+b+"/departures", aTok, ports.MarkUserLeftRequest{Reason: "owner race"}),
 			w.call(http.MethodDelete, "/api/v1/users/"+a+"/roles/"+ownerRole, bTok, nil))
 		for _, r := range res {
 			onlyStatuses(t, "crossed owner removal", r, http.StatusOK, http.StatusForbidden, http.StatusConflict, http.StatusUnauthorized)
@@ -256,7 +256,7 @@ func TestAttack_Races_ProfileEditCannotUndoAnAuthorityCommand(t *testing.T) {
 		applied func(u ports.UserDto, ov string) bool
 	}
 	cmds := []command{
-		{"deactivate", w.call(http.MethodPost, base+"/deactivate", ownTok, ports.DeactivateUserRequest{Reason: "profile race"}),
+		{"deactivate", w.call(http.MethodPost, base+"/departures", ownTok, ports.MarkUserLeftRequest{Reason: "profile race"}),
 			// a reactivation spends the acting person's reset budget: a fresh operator undoes each round
 			func() { f.staffReactivate(t, w.owner.TenantID, tgt.membershipID) },
 			func(u ports.UserDto, _ string) bool { return u.Status == "left" }},

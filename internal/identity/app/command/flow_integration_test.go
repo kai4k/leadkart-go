@@ -329,7 +329,7 @@ func TestFlow_CheckSessionTarget_ReadsTheCurrentState(t *testing.T) {
 		if !ok {
 			t.Fatal("no ambient transaction in WithinTx")
 		}
-		if _, err := mtx.Exec(ctx, `UPDATE identity.tenant_memberships SET status = 'inactive', left_at = now() WHERE id = $1`, reg.MembershipID.String()); err != nil {
+		if _, err := mtx.Exec(ctx, `UPDATE identity.tenant_memberships SET status = 'left', left_at = now() WHERE id = $1`, reg.MembershipID.String()); err != nil {
 			return err
 		}
 		in, err := router.CheckSessionTarget(ctx, reg.MembershipID)

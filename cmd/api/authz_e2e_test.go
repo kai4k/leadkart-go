@@ -131,8 +131,8 @@ func TestE2E_Authz_CompanyOwnerManagesViaTenantAdmin(t *testing.T) {
 		ports.AssignUserRoleRequest{RoleID: salesExec}); resp.status != http.StatusOK {
 		t.Errorf("owner assigns role: %d %s", resp.status, resp.body)
 	}
-	resp := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+owner.MembershipID+"/deactivate", owner.AccessToken,
-		ports.DeactivateUserRequest{Reason: "self lockout attempt"})
+	resp := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+owner.MembershipID+"/departures", owner.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "self lockout attempt"})
 	if resp.status != http.StatusForbidden || decodeError(t, resp.body).Error != "self_modification_forbidden" {
 		t.Errorf("owner self-deactivate: %d %s", resp.status, resp.body)
 	}
@@ -153,8 +153,8 @@ func TestE2E_Authz_SelfTargetCannotBeBypassedBySpelling(t *testing.T) {
 		"braces":     "%7B" + owner.MembershipID + "%7D",
 	}
 	for name, own := range spellings {
-		deact := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+own+"/deactivate", owner.AccessToken,
-			ports.DeactivateUserRequest{Reason: "self lockout attempt"})
+		deact := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+own+"/departures", owner.AccessToken,
+			ports.MarkUserLeftRequest{Reason: "self lockout attempt"})
 		if deact.status != http.StatusForbidden || decodeError(t, deact.body).Error != "self_modification_forbidden" {
 			t.Errorf("%s deactivate: %d %s, want 403 self_modification_forbidden", name, deact.status, deact.body)
 		}

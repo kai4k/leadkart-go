@@ -184,8 +184,8 @@ func TestE2E_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) {
 	f.assignRole(t, owner.AccessToken, exec.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 
 	profile := slowProfileUpdate(t, f, owner.TenantID, exec.membershipID)
-	r, deactivated := f.sendInBackground(t, http.MethodPost, "/api/v1/users/"+exec.membershipID+"/deactivate", owner.AccessToken,
-		ports.DeactivateUserRequest{Reason: "row lock race"})
+	r, deactivated := f.sendInBackground(t, http.MethodPost, "/api/v1/users/"+exec.membershipID+"/departures", owner.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "row lock race"})
 	profile.requireQueued(t, f, membershipRowLoad, deactivated)
 	if r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
@@ -207,8 +207,8 @@ func TestE2E_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testi
 	adminM := f.createMember(t, o2, "observer")
 	f.assignRole(t, o2.AccessToken, adminM.membershipID, f.roleIDByName(t, o2.AccessToken, role.SystemRoles.Tenant.Administrator))
 	observer := f.loginToken(t, adminM.email, adminM.password)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o1.membershipID+"/deactivate", o2.AccessToken,
-		ports.DeactivateUserRequest{Reason: "setup: O1 inactive"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o1.membershipID+"/departures", o2.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "setup: O1 inactive"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate O1: %d %s", r.status, r.body)
 	}
 
@@ -222,8 +222,8 @@ func TestE2E_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testi
 		t.Fatalf("reactivate O1: %d %s", reactivate.status, reactivate.body)
 	}
 	o1Tok := f.signInAfterReactivation(t, o1.personID, o1.email, decodeInto[ports.TemporaryPasswordResponse](t, reactivate.body).TemporaryPassword)
-	deactivate := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.MembershipID+"/deactivate", o1Tok,
-		ports.DeactivateUserRequest{Reason: "owner swap"})
+	deactivate := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+o2.MembershipID+"/departures", o1Tok,
+		ports.MarkUserLeftRequest{Reason: "owner swap"})
 	if deactivate.status != http.StatusOK {
 		t.Fatalf("O1 deactivates O2: %d %s", deactivate.status, deactivate.body)
 	}
@@ -302,8 +302,8 @@ func TestE2E_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChan
 	f := newE2EFixtureAt(t, time.Now)
 	q := f.registerAndLogin(t, "guard-race")
 	p := f.addSecondOwner(t, q, "owner-p")
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/deactivate", q.AccessToken,
-		ports.DeactivateUserRequest{Reason: "setup: P inactive"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/departures", q.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "setup: P inactive"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate P: %d %s", r.status, r.body)
 	}
 	tx := pg.NewTransactor(f.Pool)

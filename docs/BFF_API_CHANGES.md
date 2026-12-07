@@ -916,6 +916,11 @@ Migration `20261207000001` only widens the status CHECK of `identity.tenant_memb
 - Tasks: `422 assignee_inactive` on create now means the assignee has left (the code is kept); a switched-off member is accepted on create and reassign, same rule as leads.
 - `GET /crm/leads?assignee_status=left` replaces `inactive` (the handover queue; `inactive` is now `400 invalid_assignee_status`). Leads, tasks and reminders of an `inactive` member stay with them: they can still be assigned leads and tasks, only a member who has `left` is refused (`422 assignee_not_eligible`) and handed over. Reminder custody moves a left member's reminders only.
 - Unchanged on purpose, Active-only: the Home people counts, the platform stats, the permission-holder reads and the super-admin check.
+- `POST /users/{userId}/switch-offs` (new) body `{reason}` (required, as every departure): switches an Active member off. Gate `identity.users.deactivate`, writable under an operator scope. Decided like a departure: the caller must outrank the member, an owner is LeadKart staff's or another owner's, and the last Active owner is `409 last_owner_protected` (a switched-off owner does not count: they cannot sign in). No hand-over: manager link, reports, leads, tasks and reminders stay. ADR 0074: `200` the `UserDto` (`status: inactive`), else `204`. Idempotent on a switched-off member; a member who has left is `409 user_left` ("this member has left; reactivate them"). The member's sessions in this company end; their sign-in is refused (`401 invalid_credentials`).
+- `POST /users/{userId}/departures` replaces `POST /users/{userId}/deactivate` (removed, `404`): mark as left, same body (`MarkUserLeftRequest`, was `DeactivateUserRequest`: `{reason, handover?}`), same hand-over, same answers; works for an Active or a switched-off member.
+- A departure (switch-off or mark as left) ends the person's still-valid temporary password and cancels their pending email-change request only when the person is Active in no other company; the stamp rotates either way.
+- `POST /users/{userId}/reactivate` is for a member who has left only: a switched-off member is `409 user_not_left` ("this member is switched off; activate them"), checked before anything is spent or issued. An Active member stays `409 user_already_active`.
+- `PUT /users/{userId}/manager`, `POST /users` `manager_id` and `POST /users/{userId}/reports/transfer`: a switched-off member may be (and stays) a manager; only one who has left (or whose person is suspended) is `422 manager_not_eligible`. Removing a switched-off manager needs the same authority as an Active one; only a manager who has left gives the link up freely (ADR 0076 L8).
 
 ## 5. Not decided yet (do not build around these)
 
@@ -1003,7 +1008,8 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `GET /api/v1/users/{userId}/reporting-history` | `identity.users.view`, or the member's own record (`{userId}`) | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `PATCH /api/v1/users/{userId}/profile` | `identity.users.update`, or the member's own record (`{userId}`) | honoured; writes allowed |
 | `GET /api/v1/users/{userId}/handover-previews` | `identity.users.deactivate` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
-| `POST /api/v1/users/{userId}/deactivate` | `identity.users.deactivate` | honoured; writes allowed |
+| `POST /api/v1/users/{userId}/switch-offs` | `identity.users.deactivate` | honoured; writes allowed |
+| `POST /api/v1/users/{userId}/departures` | `identity.users.deactivate` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/handover-retries` | `identity.users.deactivate` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `POST /api/v1/users/{userId}/reactivate` | `identity.users.reactivate` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/roles` | `identity.roles.assign` | honoured; writes allowed |

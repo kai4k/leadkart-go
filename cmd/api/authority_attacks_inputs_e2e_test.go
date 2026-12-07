@@ -48,7 +48,7 @@ type idRoute struct {
 
 func memberIDRoutes(roleID string) []idRoute {
 	return []idRoute{
-		{"deactivate", http.MethodPost, "/api/v1/users/%s/deactivate", ports.DeactivateUserRequest{Reason: "id game"}},
+		{"deactivate", http.MethodPost, "/api/v1/users/%s/departures", ports.MarkUserLeftRequest{Reason: "id game"}},
 		{"reactivate", http.MethodPost, "/api/v1/users/%s/reactivate", nil},
 		{"assign role", http.MethodPost, "/api/v1/users/%s/roles", ports.AssignUserRoleRequest{RoleID: roleID}},
 		{"revoke role", http.MethodDelete, "/api/v1/users/%s/roles/" + roleID, nil},
@@ -207,7 +207,7 @@ func TestAttack_Inputs_BodyGamesAreRefusedAndMoveNothing(t *testing.T) {
 			bodyGame{"duplicate version keys, the real one first", `{"granted":[],"revoked":["tasks.work_items.read"]` + strings.TrimSuffix(ver, "}") + `,"overrides_version":"x"}`})},
 		{"set manager", http.MethodPut, "/api/v1/users/" + norole + "/manager", append(slicesClone(generic),
 			bodyGame{"null manager", `{"manager_id":null}`}, bodyGame{"empty manager", `{"manager_id":""}`}, bodyGame{"numeric manager", `{"manager_id":5}`})},
-		{"deactivate", http.MethodPost, "/api/v1/users/" + norole + "/deactivate", append(slicesClone(generic),
+		{"deactivate", http.MethodPost, "/api/v1/users/" + norole + "/departures", append(slicesClone(generic),
 			bodyGame{"empty reason", `{"reason":""}`}, bodyGame{"blank reason", `{"reason":"   "}`}, bodyGame{"numeric reason", `{"reason":5}`})},
 		{"create role", http.MethodPost, "/api/v1/roles", append(slicesClone(generic),
 			bodyGame{"no level", `{"name":"Body Game"}`}, bodyGame{"level 0", `{"name":"Body Game","hierarchy_level":0}`}, bodyGame{"level -1", `{"name":"Body Game","hierarchy_level":-1}`},

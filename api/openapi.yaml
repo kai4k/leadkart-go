@@ -1147,7 +1147,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListUsersResponse' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `inactive`; `search_query_too_short`, `search_query_too_long` — `q`; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_status_filter` — `status` is not active, inactive, left or all; `invalid_filter` — `reports_to` or `role` is not a UUID, or `manager` is not `none` or `left`; `search_query_too_short`, `search_query_too_long` — `q`; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     post:
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -1404,11 +1404,52 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
-  /api/v1/users/{userId}/deactivate:
+  /api/v1/users/{userId}/switch-offs:
     post:
       tags: [users]
-      summary: Deactivate a user (reason required), handing their work on
+      summary: Switch a member off (reason required); nothing is handed over
       description: |
+        ADR 0079. The member stays with the company (manager link, reports, leads, tasks and reminders stay theirs; they may
+        still be named a manager or an assignee) but cannot sign in to it: their refresh sessions in this company end, their
+        sessions in any other company stay. The way back is activation. Decided like a departure: requires
+        `identity.users.deactivate` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents
+        for platform operators; ADR 0068), self-target forbidden (`self_modification_forbidden`), the caller strictly
+        outranks the member (`insufficient_rank`; owners may act on owners), and the company's last ACTIVE owner is 409
+        `last_owner_protected` (a switched-off owner does not count: they cannot sign in). The person's still-valid
+        temporary password ends and their pending email-change request is cancelled only when they are active in no other
+        company; the security stamp rotates either way. Idempotent: a switched-off member answers 200 as they are. A member
+        who has left is 409 `user_left` (reactivate them instead). `reason` is required and checked like the departure's.
+      x-required-permissions: [identity.users.deactivate]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/UserId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SwitchOffUserRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The updated user (now `inactive`), as `GET /users/{userId}` returns it to this caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
+        '204': { description: The member was switched off; the caller may not read them }
+        '403': { $ref: '#/components/responses/AuthorityForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`user_left` — this member has left; reactivate them; `last_owner_protected` — the change would leave the tenant without an active owner; `member_roles_inconsistent` — the member's assigned roles cannot be loaded as this tenant's roles; nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /api/v1/users/{userId}/departures:
+    post:
+      tags: [users]
+      summary: Mark a member as left (reason required), handing their work on
+      description: |
+        ADR 0079: an Active or a switched-off member leaves the company (status `left`); replaces `POST /users/{userId}/deactivate`. The person's still-valid temporary password ends and their pending email-change request is cancelled only when they are active in no other company.
+
         Requires `identity.users.deactivate` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068). Self-target forbidden (`self_modification_forbidden`). The caller must strictly outrank the target member (`insufficient_rank`; owners may act on owners; super users and exempt platform operators are exempt), decided inside the transaction that holds the tenant's authority lock (ADR 0069).
 
         **Handover (ADR 0077).** The body may carry `handover`: where the leaver's work and reports go. Absent means the team lead. The deactivation policy decides first (rank, then the last owner: the company's only owner is 409 `last_owner_protected`, never a plan error); the deactivation is never blocked by the plan's outcome. In the same transaction the member's Pending permission requests are cancelled (cause `requester_left`), their direct reports move to `reports_to_membership_id` (default the team lead: the nearest active manager above them, else an active Company Owner; a report that cannot move by the rank rules is skipped and stays), and the plan is stored. Their leads and open tasks then move from the outbox within seconds, to `work.to` = `manager`, `member` (`work.membership_id`) or `auto` (the lightest-loaded of the leaver's teammates who may take that kind; none qualifying means the team lead). "The team lead" for the work is the nearest member up the leaver's chain, else a Company Owner, who holds `crm.leads.manage` and `tasks.work_items.manage`; nobody: the work stays where it is (`needs_owner`). Every receiver must be inside the caller's lead and task scope (ADR 0076 W5: own, team or company, read from the caller's `read_team` / `read_all`), and is checked again, with the permission, when the work moves. A pending reminder the leaver holds on a colleague's lead goes to that lead's owner, as does an open task on a lead someone else owns. Every record carries the reason "Left the company: ..." (cut to 500 characters) and the admin as the assigner. If the receiver cannot take the work when the job runs, it falls back to the team lead, then stays in today's queue under the team lead's custody and the handover reads `needs_owner`. Only the plan's own input is refused, before anything is written: 422 `assignee_not_eligible` (the named member is not an active member other than the leaver, or is outside the caller's scope; `errors["handover.work.membership_id"] = ["lacks_permission"]` when they cannot work leads and tasks), 422 `manager_not_eligible` (the reports' new manager, or there are reports and nobody active above the leaver and no active owner). The answer's `handover` shows the progress (`running` until leads and tasks have both reported, `needs_attention` when a kind has not reported within 15 minutes).
@@ -1425,11 +1466,11 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/DeactivateUserRequest' }
+            schema: { $ref: '#/components/schemas/MarkUserLeftRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: The updated user (now inactive), as `GET /users/{userId}` returns it to this caller
+          description: The updated user (now `left`), as `GET /users/{userId}` returns it to this caller
           content:
             application/json:
               schema: { $ref: '#/components/schemas/UserDto' }
@@ -1473,7 +1514,7 @@ paths:
   /api/v1/users/{userId}/reactivate:
     post:
       tags: [users]
-      summary: Reactivate a deactivated user (fresh temporary password, shown once)
+      summary: Reactivate a member who has left (fresh temporary password, shown once)
       description: |
         ADR 0078, re-review 2 RR2-C1. Accounts are admin-managed: a person who regains access to a
         company gets a credential freshly issued by the admin side. Reactivation answers a random
@@ -1523,7 +1564,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`user_already_active` — the member is active; nothing was issued; `person_active_elsewhere` — the person already has an active membership in another company (a person is active in at most one); `person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`user_already_active` — the member is active; nothing was issued; `user_not_left` — this member is switched off, not left (activate them); decided before an attempt is spent or a password hashed, nothing was issued; `person_active_elsewhere` — the person already has an active membership in another company (a person is active in at most one); `person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '503': { $ref: '#/components/responses/ServiceBusy' }
 
@@ -10457,7 +10498,13 @@ components:
         department:     { type: string, maxLength: 120, description: "Same rule as `designation`: 120 bytes after trimming." }
         status_message: { type: string, maxLength: 280, description: "Trimmed, then at most 280 bytes of UTF-8; longer is 422 `user_invalid` with `errors{status_message: [\"too_long\"]}`." }
 
-    DeactivateUserRequest:
+    SwitchOffUserRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500, description: "Trimmed, then at most 500 characters (not bytes); longer is 422 `reason_too_long`" }
+
+    MarkUserLeftRequest:
       type: object
       required: [reason]
       properties:

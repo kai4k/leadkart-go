@@ -33,6 +33,8 @@ func mkRole(n int, tid tenant.ID, name string, sys bool, level int, super bool, 
 		IsSystemDefault: sys, IsSuperAdmin: super, HierarchyLevel: level, Permissions: ps, CreatedAt: t0, IsActive: true})
 }
 
+// mkMember builds a member of an active person: active true is an Active membership, false one
+// whose member has left (ADR 0079; a switched-off member is built with mkMemberIn).
 func mkMember(t *testing.T, n int, tid tenant.ID, active bool, reportsTo membership.ID, roles ...*role.Role) authority.Member {
 	ids := make([]role.ID, 0, len(roles))
 	for _, r := range roles {
@@ -41,7 +43,7 @@ func mkMember(t *testing.T, n int, tid tenant.ID, active bool, reportsTo members
 	t.Helper()
 	status := membership.StatusActive
 	if !active {
-		status = membership.StatusInactive
+		status = membership.StatusLeft
 	}
 	m := membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(uid(n)), PersonID: person.ID(uid(n + 500)),
 		TenantID: tid, Status: status, JoinedAt: t0, RoleAssignments: ids, ReportsTo: reportsTo})
@@ -98,7 +100,7 @@ func TestPolicy_DecisionTable(t *testing.T) {
 	user := mkMember(t, 18, tA, true, tl.ID(), userR)
 	puppet := mkMember(t, 19, tA, true, mgr.ID())
 	staleAdmin := mkMember(t, 20, tA, true, mgr.ID(), adminR) // upward link left over from an old rank
-	inactiveMgr := mkMember(t, 21, tA, false, "", mgrR)
+	leftMgr := mkMember(t, 21, tA, false, "", mgrR)
 	userRB := mkRole(25, tB, role.SystemRoles.Tenant.SalesExecutive, false, 50, false)
 	foreign := mkMember(t, 22, tB, true, "", userRB)
 	superMember := mkMember(t, 23, tA, true, "", superR)
@@ -179,7 +181,7 @@ func TestPolicy_DecisionTable(t *testing.T) {
 		{"admin links user to manager", aAdmin.MayReplaceManager(user, mgr, &tl), nil},
 		{"upward link", aAdmin.MayReplaceManager(mgr, user, nil), authority.ErrManagerNotEligible},
 		{"lateral link", aAdmin.MayReplaceManager(mgr, mgr2, nil), authority.ErrManagerNotEligible},
-		{"inactive manager", aAdmin.MayReplaceManager(user, inactiveMgr, &tl), authority.ErrManagerNotEligible},
+		{"manager who has left", aAdmin.MayReplaceManager(user, leftMgr, &tl), authority.ErrManagerNotEligible},
 		{"manager appoints self", aMgr.MayReplaceManager(puppet, mgr, &mgr), nil},
 		{"team lead appoints senior", aTL.MayReplaceManager(user, mgr, &tl), authority.ErrInsufficientRank},
 		{"admin unlinks from manager", aAdmin.MayClearManager(tl, &mgr), nil},

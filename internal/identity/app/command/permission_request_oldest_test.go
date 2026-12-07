@@ -74,7 +74,7 @@ func TestOldestDecidable_CountsOnlyWhatTheCallerMayDecide(t *testing.T) {
 		w.pending(t, peer, perm, 0)
 	}
 	mgrs := w.pending(t, c.mgr, p.Crm.Leads.ReadAll, 0)
-	left := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.exec}), Status: membership.StatusInactive})
+	left := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.exec}), Status: membership.StatusLeft, LeftAt: testNow})
 	leftReq := w.pending(t, left, p.Crm.Leads.Read, 0)
 	w.pending(t, c.admin, p.Crm.Leads.Assign, 0) // the caller's own: never theirs to decide
 

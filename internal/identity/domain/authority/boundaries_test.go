@@ -207,9 +207,9 @@ func TestMemberOf_IgnoresDeletedRolesForFlagsAndRank(t *testing.T) {
 	if _, err := authority.MemberOf(m, []*role.Role{userR, goneOwner, stray}, t0, activePerson()); !errors.Is(err, authority.ErrNoAuthority) {
 		t.Errorf("a stray role standing in for an assigned one: %v, want no authority", err)
 	}
-	inactive := mkMembership(12, tA, false, "", userR)
-	if got, err := authority.MemberOf(inactive, []*role.Role{userR}, t0, activePerson()); err != nil || got.IsActive() {
-		t.Errorf("inactive membership projected active: %+v, %v", got, err)
+	left := mkMembership(12, tA, false, "", userR)
+	if got, err := authority.MemberOf(left, []*role.Role{userR}, t0, activePerson()); err != nil || got.IsActive() {
+		t.Errorf("left membership projected active: %+v, %v", got, err)
 	}
 	active := mkMembership(13, tA, true, "", userR)
 	if got, err := authority.MemberOf(active, []*role.Role{userR}, t0, activePerson()); err != nil || !got.IsActive() {

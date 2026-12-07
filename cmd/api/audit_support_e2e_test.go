@@ -33,8 +33,8 @@ func TestE2E_Audit_TheTenantFeedNeverShowsAnOperatorPersonId(t *testing.T) {
 	}
 	op := claims.Subject
 
-	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+member.membershipID+"/deactivate", sess.AccessToken,
-		ports.DeactivateUserRequest{Reason: "support ticket 4711 deactivation"})
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+member.membershipID+"/departures", sess.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "support ticket 4711 deactivation"})
 	if r.status != http.StatusNoContent && r.status != http.StatusOK {
 		t.Fatalf("deactivate under the session: %d %s", r.status, r.body)
 	}

@@ -44,7 +44,7 @@ func TestAttack_Operators_OneNarrowPermissionReachesNothingInATenant(t *testing.
 	}{
 		{"create a member", http.MethodPost, "/api/v1/users", ports.CreateUserRequest{Email: "op-attack@e2e.test", Password: "Attack-Pass-2026!x", FirstName: "Op", LastName: "Attack"}},
 		{"assign a role", http.MethodPost, "/api/v1/users/" + norole + "/roles", ports.AssignUserRoleRequest{RoleID: execRole}},
-		{"deactivate a member", http.MethodPost, "/api/v1/users/" + exec2 + "/deactivate", ports.DeactivateUserRequest{Reason: "operator attack"}},
+		{"deactivate a member", http.MethodPost, "/api/v1/users/" + exec2 + "/departures", ports.MarkUserLeftRequest{Reason: "operator attack"}},
 		{"override tenant.admin onto a member", http.MethodPatch, "/api/v1/users/" + exec + "/permission-overrides", ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Meta.TenantAdmin}, Revoked: []string{}}},
 		{"clear a manager", http.MethodDelete, "/api/v1/users/" + exec + "/manager", nil},
 		{"edit a profile", http.MethodPatch, "/api/v1/users/" + exec + "/profile", ports.UpdateUserProfileRequest{Designation: "pwned"}},
@@ -141,7 +141,7 @@ func TestAttack_Operators_ExemptWithoutOwnershipCannotChangeWhoOwns(t *testing.T
 		deny("revoke Company Owner from an owner", http.MethodDelete, "/api/v1/users/"+owner2+"/roles/"+ownerRole, nil),
 		deny("assign a role carrying tenant.admin (Administrator)", http.MethodPost, "/api/v1/users/"+norole+"/roles", ports.AssignUserRoleRequest{RoleID: adminRole}),
 		deny("revoke Administrator from an admin", http.MethodDelete, "/api/v1/users/"+w.mid(t, "admin")+"/roles/"+adminRole, nil),
-		deny("deactivate an owner", http.MethodPost, "/api/v1/users/"+owner2+"/deactivate", ports.DeactivateUserRequest{Reason: "operator attack"}),
+		deny("deactivate an owner", http.MethodPost, "/api/v1/users/"+owner2+"/departures", ports.MarkUserLeftRequest{Reason: "operator attack"}),
 		deny("reactivate an owner", http.MethodPost, "/api/v1/users/"+w.goneOwner.membershipID+"/reactivate", nil),
 		deny("override tenant.admin onto a member", http.MethodPatch, "/api/v1/users/"+exec+"/permission-overrides", ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Meta.TenantAdmin}, Revoked: []string{}}),
 		deny("revoke tenant.admin from an owner by override", http.MethodPatch, "/api/v1/users/"+owner2+"/permission-overrides", ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{p.Meta.TenantAdmin}}),
@@ -177,8 +177,8 @@ func TestAttack_Operators_ImpersonationSessionIsAnAdministratorNotAnOwner(t *tes
 	w.assertRows(t, []attack{
 		imp("assign Company Owner", http.MethodPost, "/api/v1/users/"+norole+"/roles", ports.AssignUserRoleRequest{RoleID: ownerRole}, http.StatusForbidden, "insufficient_rank"),
 		imp("assign Administrator", http.MethodPost, "/api/v1/users/"+norole+"/roles", ports.AssignUserRoleRequest{RoleID: adminRole}, http.StatusForbidden, "insufficient_rank"),
-		imp("deactivate an owner", http.MethodPost, "/api/v1/users/"+owner2+"/deactivate", ports.DeactivateUserRequest{Reason: "session attack"}, http.StatusForbidden, "insufficient_rank"),
-		imp("deactivate an administrator", http.MethodPost, "/api/v1/users/"+w.mid(t, "admin")+"/deactivate", ports.DeactivateUserRequest{Reason: "session attack"}, http.StatusForbidden, "insufficient_rank"),
+		imp("deactivate an owner", http.MethodPost, "/api/v1/users/"+owner2+"/departures", ports.MarkUserLeftRequest{Reason: "session attack"}, http.StatusForbidden, "insufficient_rank"),
+		imp("deactivate an administrator", http.MethodPost, "/api/v1/users/"+w.mid(t, "admin")+"/departures", ports.MarkUserLeftRequest{Reason: "session attack"}, http.StatusForbidden, "insufficient_rank"),
 		imp("revoke Company Owner from an owner", http.MethodDelete, "/api/v1/users/"+owner2+"/roles/"+ownerRole, nil, http.StatusForbidden, "insufficient_rank"),
 		imp("override tenant.admin onto a member", http.MethodPatch, "/api/v1/users/"+exec+"/permission-overrides",
 			ports.ReplaceUserPermissionOverridesRequest{Granted: []string{p.Meta.TenantAdmin}, Revoked: []string{}}, http.StatusForbidden, "grant_exceeds_authority|insufficient_rank"),
@@ -190,8 +190,8 @@ func TestAttack_Operators_ImpersonationSessionIsAnAdministratorNotAnOwner(t *tes
 		imp("use a platform route", http.MethodGet, "/api/v1/platform/tenants", nil, http.StatusForbidden, ""),
 		imp("open another session", http.MethodPost, "/api/v1/platform/impersonation/sessions",
 			ports.CreateImpersonationSessionRequest{TargetTenantID: w.victim.TenantID, Reason: "chain attack", DurationMinutes: 30}, http.StatusForbidden, ""),
-		imp("scope into the victim tenant by header", http.MethodPost, "/api/v1/users/"+w.vExec.membershipID+"/deactivate",
-			ports.DeactivateUserRequest{Reason: "session attack"}, http.StatusNotFound, ""),
+		imp("scope into the victim tenant by header", http.MethodPost, "/api/v1/users/"+w.vExec.membershipID+"/departures",
+			ports.MarkUserLeftRequest{Reason: "session attack"}, http.StatusNotFound, ""),
 	})
 }
 
@@ -206,8 +206,8 @@ func TestAttack_Operators_TenantMembersCannotScopeOrReachAcrossTenants(t *testin
 	var rows []attack
 	for _, actor := range []string{"owner", "owner2", "admin", "office", "senior", "sales", "hr", "lead", "exec"} {
 		rows = append(rows,
-			attack{who: actor, what: "deactivate a victim member under a victim header", method: http.MethodPost, path: "/api/v1/users/" + w.vExec.membershipID + "/deactivate",
-				body: ports.DeactivateUserRequest{Reason: "cross tenant"}, hdr: vh, status: http.StatusNotFound},
+			attack{who: actor, what: "deactivate a victim member under a victim header", method: http.MethodPost, path: "/api/v1/users/" + w.vExec.membershipID + "/departures",
+				body: ports.MarkUserLeftRequest{Reason: "cross tenant"}, hdr: vh, status: http.StatusNotFound},
 			attack{who: actor, what: "assign a victim role to a victim member", method: http.MethodPost, path: "/api/v1/users/" + w.vExec.membershipID + "/roles",
 				body: ports.AssignUserRoleRequest{RoleID: vRole}, hdr: vh, status: http.StatusNotFound},
 			attack{who: actor, what: "override a victim member", method: http.MethodPatch, path: "/api/v1/users/" + w.vExec.membershipID + "/permission-overrides",

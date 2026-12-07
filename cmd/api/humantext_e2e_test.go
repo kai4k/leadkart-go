@@ -156,8 +156,8 @@ func TestE2E_HumanText_FreeTextReasonsRefused(t *testing.T) {
 
 	// Deactivating a member with a control character in the reason.
 	m := f.createMember(t, tn, "hdeact")
-	r = f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", tn.AccessToken,
-		ports.DeactivateUserRequest{Reason: "left" + rlo + "company"})
+	r = f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", tn.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "left" + rlo + "company"})
 	requireInvalidCharacters(t, "deactivate reason", r, "user_invalid", "reason")
 
 	// Global suspension reason (422 person_invalid).

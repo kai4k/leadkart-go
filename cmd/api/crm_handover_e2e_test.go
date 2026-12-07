@@ -159,7 +159,7 @@ func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {
 	}
 
 	// L1, L2: the rep leaves; nothing is rewritten, the leads stay theirs and visible to the chain above
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+rep.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left the company"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+rep.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left the company"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	// L4 (review G4 final I-4): the worker applies identity.membership_left.v1 right after the

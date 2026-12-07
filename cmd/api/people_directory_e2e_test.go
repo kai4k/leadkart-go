@@ -40,7 +40,7 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 			t.Fatalf("link: %d %s", r.status, r.body)
 		}
 	}
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+e2.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+e2.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate e2: %d %s", r.status, r.body)
 	}
 
@@ -80,7 +80,7 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 	// the receiver's role is named, not left to createMember's default (LVR-M18): as senior as the reports
 	peer := f.createMember(t, owner, "peer")
 	f.assignRole(t, owner.AccessToken, peer.membershipID, execRole)
-	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{
+	dec := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+lead.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{
 		Reason:   "left",
 		Handover: &ports.HandoverRequestDto{ReportsToMembershipID: peer.membershipID},
 	})
@@ -125,7 +125,7 @@ func TestE2E_MemberNames_ResolveForGoodWithNothingElse(t *testing.T) {
 	leaver := f.createMember(t, owner, "leaver")
 	exec := f.createMember(t, owner, "exec")
 	f.assignRole(t, owner.AccessToken, exec.membershipID, execRole)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/deactivate", owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/departures", owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate: %d %s", r.status, r.body)
 	}
 	execTok := f.loginToken(t, exec.email, exec.password) // a Sales Executive: no users.view, but reads leads

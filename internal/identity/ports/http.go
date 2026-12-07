@@ -175,11 +175,15 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("GET /api/v1/users/{userId}/reporting-history", userSelfOrView(handleGetReportingHistory(log, a)))
 		mux.Handle("PATCH /api/v1/users/{userId}/profile",
 			writable(userSelfOrUpdate(handleUpdateUserProfile(log, a))))
-		// ADR 0077: what deactivating the member would do (the dialog's counts); gated like the deactivation.
+		// ADR 0077: what marking the member as left would do (the dialog's counts); gated like the departure.
 		mux.Handle("GET /api/v1/users/{userId}/handover-previews", usersDeactivate(handleGetHandoverPreview(log, a)))
-		mux.Handle("POST /api/v1/users/{userId}/deactivate",
-			writable(usersDeactivate(handleDeactivateUser(log, a))))
-		// ADR 0077 (LVR-I4): re-send a hand-over that needs attention; gated like the deactivation. Not
+		// ADR 0079: switch a member off (still with the company, cannot sign in, no hand-over) or mark
+		// them as left (an ex-employee, their work handed over); both under identity.users.deactivate.
+		mux.Handle("POST /api/v1/users/{userId}/switch-offs",
+			writable(usersDeactivate(handleSwitchOffUser(log, a))))
+		mux.Handle("POST /api/v1/users/{userId}/departures",
+			writable(usersDeactivate(handleMarkUserLeft(log, a))))
+		// ADR 0077 (LVR-I4): re-send a hand-over that needs attention; gated like the departure. Not
 		// writable under a foreign X-Tenant-Id (the scope stays read-only): platform staff retry from an
 		// impersonation session, inside the company.
 		mux.Handle("POST /api/v1/users/{userId}/handover-retries", usersDeactivate(handleRetryHandover(log, a)))
@@ -195,7 +199,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 			writable(usersUpdate(handleAssignUserManager(log, a))))
 		mux.Handle("DELETE /api/v1/users/{userId}/manager",
 			writable(usersUpdate(handleRemoveUserManager(log, a))))
-		// ADR 0076 L8: the prompt a deactivation offers; works for an active or an inactive {userId}.
+		// ADR 0076 L8: the prompt a departure offers; works for a {userId} in any state.
 		mux.Handle("POST /api/v1/users/{userId}/reports/transfer",
 			writable(usersUpdate(handleTransferReports(log, a))))
 		mux.Handle("POST /api/v1/users", writable(usersCreate(handleCreateUser(log, a))))

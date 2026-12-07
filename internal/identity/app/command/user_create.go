@@ -270,9 +270,11 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 		return CreateUserResult{}, err
 	}
 	if existing != nil {
-		if existing, err = lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.Email); err != nil {
+		back, err := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.Email, cmd.TenantID)
+		if err != nil {
 			return CreateUserResult{}, err
 		}
+		existing = back.person
 	}
 	p, err := h.buildPerson(cmd, existing, pwd, now)
 	if err != nil {

@@ -75,7 +75,7 @@ func TestAttack_Members_NobodyActsOnAPeerASeniorOrThemselves(t *testing.T) {
 			add("assign role", http.MethodPost, base+"/roles", ports.AssignUserRoleRequest{RoleID: execRole})
 			add("revoke role", http.MethodDelete, base+"/roles/"+execRole, nil)
 			add("replace overrides", http.MethodPatch, base+"/permission-overrides", ports.ReplaceUserPermissionOverridesRequest{Granted: []string{}, Revoked: []string{}})
-			add("deactivate", http.MethodPost, base+"/deactivate", ports.DeactivateUserRequest{Reason: "attack"})
+			add("deactivate", http.MethodPost, base+"/departures", ports.MarkUserLeftRequest{Reason: "attack"})
 			// a reactivation is decided like a reset (re-review 2 RR2-C1): below the Administrator
 			// tier the tier answers first, and an owner's reactivation is LeadKart staff's
 			reactivate := attack{who: actor, what: "reactivate -> " + target, method: http.MethodPost, path: base + "/reactivate", status: status, code: code}

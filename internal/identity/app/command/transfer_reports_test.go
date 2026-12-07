@@ -3,6 +3,7 @@ package command_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -24,11 +25,11 @@ func newTransferWorld(t *testing.T, leaverActive bool) *transferWorld {
 	w := &transferWorld{authzWorld: newAuthzWorld(t)}
 	w.ownerM = w.member(t, w.owner)
 	w.mgrM = w.memberReporting(t, w.ownerM.ID(), w.manager)
-	status := membership.StatusInactive
+	leaver := membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.teamLead}), ReportsTo: w.mgrM.ID(), Status: membership.StatusLeft, LeftAt: testNow}
 	if leaverActive {
-		status = membership.StatusActive
+		leaver.Status, leaver.LeftAt = membership.StatusActive, time.Time{}
 	}
-	w.leaver = w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.teamLead}), ReportsTo: w.mgrM.ID(), Status: status})
+	w.leaver = w.memberSnap(t, leaver)
 	w.tl2 = w.memberReporting(t, w.mgrM.ID(), w.teamLead)
 	w.exec1 = w.memberReporting(t, w.leaver.ID(), w.exec)
 	w.exec2 = w.memberReporting(t, w.leaver.ID(), w.exec)

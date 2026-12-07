@@ -190,8 +190,8 @@ func TestSeedSuperAdmin_RefusesADeactivatedSuperAdmin(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) || !strings.Contains(err.Error(), "deactivated") {
 		t.Fatalf("bootstrap over a deactivated SuperAdmin: %v, want a refusal naming %s and the deactivation", err, envSuperAdminEmail)
 	}
-	if _, status := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID); status != "inactive" {
-		t.Fatalf("the refused bootstrap left the membership %q, want inactive", status)
+	if _, status := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID); status != "left" {
+		t.Fatalf("the refused bootstrap left the membership %q, want left", status)
 	}
 	if n := seedtest.CountAllPersons(t, ctx, db); n != 1 {
 		t.Fatalf("%d persons after the refusal, want the 1 there was", n)
@@ -302,8 +302,8 @@ func TestSeedSuperAdmin_WaitsForAConcurrentRevokeAndRefuses(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("bootstrap still waiting after the revoke committed")
 	}
-	if _, status := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID); status != "inactive" {
-		t.Fatalf("membership %q after the race, want the revoke to stand (inactive)", status)
+	if _, status := seedtest.GetMembershipForPerson(t, ctx, db, personID, tenantID); status != "left" {
+		t.Fatalf("membership %q after the race, want the revoke to stand (left)", status)
 	}
 }
 

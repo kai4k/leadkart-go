@@ -34,8 +34,8 @@ func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testin
 	c := f.registerAndLogin(t, "rr2other")
 	deactivate := func(token, membershipID string) {
 		t.Helper()
-		f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+membershipID+"/deactivate", token,
-			ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+		f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+membershipID+"/departures", token,
+			ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 	}
 	p := f.createMember(t, b, "returner")
 	deactivate(b.AccessToken, p.membershipID)
@@ -90,8 +90,8 @@ func TestE2E_AccountRecovery_WhoMayReactivate(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rr2who")
 	second := f.addSecondOwner(t, owner, "rr2-owner2")
-	f.wantStatus(t, "the owner deactivates the second owner", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+second.membershipID+"/deactivate",
-		owner.AccessToken, ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+	f.wantStatus(t, "the owner deactivates the second owner", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+second.membershipID+"/departures",
+		owner.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 
 	f.wantForbidden(t, "an owner reactivating an owner", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+second.membershipID+"/reactivate",
 		owner.AccessToken, nil), http.StatusForbidden, ports.ErrCodeStaffAuthorityRequired)
@@ -109,8 +109,8 @@ func TestE2E_AccountRecovery_AFormerMemberIsReactivatedNotAddedAgain(t *testing.
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "rr2again")
 	m := f.createMember(t, owner, "former")
-	f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/deactivate", owner.AccessToken,
-		ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+	f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", owner.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 
 	again := f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
 		ports.CreateUserRequest{Email: m.email, Password: "Again-Pass-2026!" + ids.NewV7().String()[24:], FirstName: "Former", LastName: "Member"})
@@ -128,8 +128,8 @@ func TestE2E_AccountRecovery_ARegistrationForAReturningOwnerNamesTheOperator(t *
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "rr3reg")
 	returning := f.createMember(t, a, "returning")
-	f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+returning.membershipID+"/deactivate", a.AccessToken,
-		ports.DeactivateUserRequest{Reason: "left"}), http.StatusOK)
+	f.wantStatus(t, "deactivate", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+returning.membershipID+"/departures", a.AccessToken,
+		ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 
 	operatorID := ids.NewV7().String()
 	op := mintOperatorJWT(t, f.Issuer, f.persons, operatorID, []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)

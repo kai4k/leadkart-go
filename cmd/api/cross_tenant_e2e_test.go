@@ -557,9 +557,9 @@ func TestE2E_CrossTenant_UserRouteHiddenAsNotFound(t *testing.T) {
 	}
 
 	deact := f.authedJSON(t, http.MethodPost,
-		"/api/v1/users/"+tenantB.MembershipID+"/deactivate",
+		"/api/v1/users/"+tenantB.MembershipID+"/departures",
 		tenantA.AccessToken,
-		ports.DeactivateUserRequest{Reason: "cross-tenant attack"})
+		ports.MarkUserLeftRequest{Reason: "cross-tenant attack"})
 	if deact.status != http.StatusNotFound {
 		t.Errorf("POST cross-tenant deactivate: status %d, want 404; body=%s", deact.status, deact.body)
 	}
