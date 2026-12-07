@@ -125,42 +125,47 @@ func (r *AuthRouterPG) ResolveByEmail(
 
 var _ query.SignInCompanyReader = (*AuthRouterPG)(nil)
 
-// SignInCompanies satisfies [query.SignInCompanyReader]: the companies the person is Active in,
-// as ResolveByEmail lists them, by person id (ADR 0079: the company choice), under
-// TxScopePlatform.
-func (r *AuthRouterPG) SignInCompanies(ctx context.Context, personID person.ID) ([]signin.Company, error) {
-	rows, err := listSignInCompanies(ctx, r.tx, r.q, personID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]signin.Company, 0, len(rows))
-	for _, row := range rows {
-		c, err := signInCompany(row.MembershipID, row.TenantID, row.TenantSlug, row.TenantDisplayName, row.TenantStatus)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, nil
-}
-
-// listSignInCompanies reads the person's Active memberships with their companies, ordered by
-// the company's name, in its own platform-scoped transaction.
-func listSignInCompanies(ctx context.Context, tx *pg.Transactor, q *db.Queries, personID person.ID) ([]db.ListSignInCompaniesForPersonRow, error) {
+// SignInState satisfies [query.SignInCompanyReader]: the person's security stamp and current
+// session, and the companies they are Active in as ResolveByEmail lists them, by person id
+// (ADR 0079: the company choice), read in one platform-scoped transaction. A person who is gone is
+// [person.ErrNotFound].
+func (r *AuthRouterPG) SignInState(ctx context.Context, personID person.ID) (query.SignInState, error) {
 	pid, err := uuid.Parse(personID.String())
 	if err != nil {
-		return nil, fmt.Errorf("auth router: parse person id %q: %w", personID, err)
+		return query.SignInState{}, fmt.Errorf("auth router: parse person id %q: %w", personID, err)
 	}
-	var rows []db.ListSignInCompaniesForPersonRow
-	err = tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
-		var lerr error
-		rows, lerr = q.WithTx(tx).ListSignInCompaniesForPerson(ctx, pgconv.PgUUID(pid))
-		if lerr != nil {
-			return fmt.Errorf("auth router: list sign-in companies: %w", lerr)
+	var out query.SignInState
+	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		row, err := q.GetPersonByID(ctx, pgconv.PgUUID(pid))
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return person.ErrNotFound
+		case err != nil:
+			return fmt.Errorf("auth router: get person: %w", err)
+		}
+		p, err := rowToPerson(row)
+		if err != nil {
+			return err
+		}
+		rows, err := q.ListSignInCompaniesForPerson(ctx, pgconv.PgUUID(pid))
+		if err != nil {
+			return fmt.Errorf("auth router: list sign-in companies: %w", err)
+		}
+		out = query.SignInState{Stamp: p.SecurityStamp().String(), Session: p.CurrentSession().String(), Companies: make([]signin.Company, 0, len(rows))}
+		for _, row := range rows {
+			c, err := signInCompany(row.MembershipID, row.TenantID, row.TenantSlug, row.TenantDisplayName, row.TenantStatus)
+			if err != nil {
+				return err
+			}
+			out.Companies = append(out.Companies, c)
 		}
 		return nil
 	})
-	return rows, err
+	if err != nil {
+		return query.SignInState{}, err
+	}
+	return out, nil
 }
 
 // signInCompany maps one company row of the sign-in reads.

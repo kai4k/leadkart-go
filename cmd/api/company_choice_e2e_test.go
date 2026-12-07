@@ -109,10 +109,11 @@ func TestE2E_CompanyChoice_FullFlow(t *testing.T) {
 	r = f.postJSON(t, "/api/v1/auth/login/company", ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: w.person.membershipID, DeviceLabel: "e2e"})
 	f.wantStatus(t, "choose A", r, http.StatusOK)
 	session := decodeInto[ports.LoginResponse](t, r.body)
-	// review T4-6 M1: the token is used once
+	// review T4-6 M1: the token is used once; M2: the listing refuses it too
 	for what, again := range map[string]httpResp{
 		"choose again": f.postJSON(t, "/api/v1/auth/login/company",
 			ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: w.membershipB, DeviceLabel: "e2e"}),
+		"list again": f.postJSON(t, "/api/v1/auth/login/companies", ports.CompanyChoiceListRequest{CompanyChoiceToken: choice.CompanyChoiceToken}),
 	} {
 		if again.status != http.StatusUnauthorized || errCodeOf(again) != ports.ErrCodeCompanyChoiceExpired {
 			t.Errorf("%s with the used token: %d %s, want 401 company_choice_expired", what, again.status, again.body)
@@ -163,6 +164,28 @@ func TestE2E_CompanyChoice_ConcurrentReplayOpensOneSession(t *testing.T) {
 	}
 	if won != 1 {
 		t.Fatalf("%d choices opened a session, want exactly one", won)
+	}
+}
+
+// Review T4-6 M2: the listing checks the token like the choice does. A password change since the
+// token was issued lists nothing: 401 company_choice_expired, the choice's own answer.
+func TestE2E_CompanyChoice_PasswordChangeExpiresTheListing(t *testing.T) {
+	f := newE2EFixture(t)
+	w := f.activeInTwo(t)
+	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
+	session := f.chooseCompany(t, w, w.person.membershipID)
+	stale := f.choiceRequired(t, w) // issued under the session just opened, then the password changes
+	f.wantStatus(t, "change the password", f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password", session.AccessToken,
+		ports.ChangePasswordRequest{CurrentPassword: w.person.password, NewPassword: "Another-Pass-2026!" + w.person.personID[:8]}), http.StatusNoContent)
+
+	for what, r := range map[string]httpResp{
+		"list": f.postJSON(t, "/api/v1/auth/login/companies", ports.CompanyChoiceListRequest{CompanyChoiceToken: stale.CompanyChoiceToken}),
+		"choose": f.postJSON(t, "/api/v1/auth/login/company",
+			ports.CompanyChoiceRequest{CompanyChoiceToken: stale.CompanyChoiceToken, MembershipID: w.person.membershipID}),
+	} {
+		if r.status != http.StatusUnauthorized || errCodeOf(r) != ports.ErrCodeCompanyChoiceExpired {
+			t.Errorf("%s after a password change: %d %s, want 401 company_choice_expired", what, r.status, r.body)
+		}
 	}
 }
 

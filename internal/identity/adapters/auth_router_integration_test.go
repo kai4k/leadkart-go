@@ -103,12 +103,19 @@ func TestResolveByEmail_EveryActiveCompany(t *testing.T) {
 		t.Fatalf("second company %+v, want Zeta Pharma (active)", second)
 	}
 
-	byID, err := router.SignInCompanies(t.Context(), p.ID())
+	state, err := router.SignInState(t.Context(), p.ID())
 	if err != nil {
-		t.Fatalf("SignInCompanies: %v", err)
+		t.Fatalf("SignInState: %v", err)
 	}
+	byID := state.Companies
 	if len(byID) != 2 || byID[0].MembershipID != mAlpha.ID() || byID[1].MembershipID != mZeta.ID() || byID[0].TenantStatus != tenant.StatusSuspended {
-		t.Fatalf("SignInCompanies %+v, want the same two in the same order", byID)
+		t.Fatalf("SignInState companies %+v, want the same two in the same order", byID)
+	}
+	if state.Stamp != p.SecurityStamp().String() || state.Session != p.CurrentSession().String() {
+		t.Fatalf("SignInState stamp %q session %q, want the person's %q %q", state.Stamp, state.Session, p.SecurityStamp(), p.CurrentSession())
+	}
+	if _, err := router.SignInState(t.Context(), person.ID(ids.NewV7().String())); !errors.Is(err, person.ErrNotFound) {
+		t.Fatalf("SignInState of nobody: %v, want person.ErrNotFound", err)
 	}
 
 	// a person with no Active membership: found, no company

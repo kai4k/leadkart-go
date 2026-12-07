@@ -392,7 +392,9 @@ paths:
         '401':
           description: |
             `company_choice_expired`: the token is malformed, expired (5 minutes), not a
-            company-choice token, or signed by no current key. Sign in again.
+            company-choice token, signed by no current key, or stale exactly as the choice
+            refuses it (the person's credential changed, or they signed in since: the token
+            already opened its session). Sign in again.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
