@@ -339,7 +339,11 @@ func TestActivateUsers_SkipsWhatItMayNot(t *testing.T) {
 	slices.SortFunc(want, func(a, b command.SkippedUser) int {
 		return strings.Compare(string(a.MembershipID), string(b.MembershipID))
 	})
-	if !slices.Equal(res.Skipped, want) {
+	codes := make([]command.SkippedUser, 0, len(res.Skipped))
+	for _, s := range res.Skipped {
+		codes = append(codes, command.SkippedUser{MembershipID: s.MembershipID, Code: s.Code})
+	}
+	if !slices.Equal(codes, want) {
 		t.Fatalf("skipped %v, want %v", res.Skipped, want)
 	}
 	if got := activatedIDs(res); !slices.Equal(got, []membership.ID{ok.ID()}) {
@@ -499,7 +503,7 @@ func TestActivateUsers_ChangedSinceTheCheckIsSkipped(t *testing.T) {
 	h := command.NewActivateUsersHandler(fakeUoW{}, w.lock, members, w.roles, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
 
 	res := activate(t, h, admin, m.ID(), ok.ID())
-	if !slices.Equal(res.Skipped, []command.SkippedUser{{MembershipID: m.ID(), Code: command.SkipChanged}}) {
+	if len(res.Skipped) != 1 || res.Skipped[0].MembershipID != m.ID() || res.Skipped[0].Code != command.SkipChanged {
 		t.Fatalf("skipped %v, want %s changed", res.Skipped, m.ID())
 	}
 	if got := activatedIDs(res); !slices.Equal(got, []membership.ID{ok.ID()}) {
@@ -664,5 +668,32 @@ func TestActivateUsers_CurrentElsewhereKeepsTheLogin(t *testing.T) {
 				t.Fatal("the login of a person still with another company changed")
 			}
 		})
+	}
+}
+
+// Review M5 (pre-flight F3 for skipped members): the answer names each skipped member it found, so
+// "Activate all" never shows a member no loaded page held as a raw id. A named id the company does
+// not have stays unnamed.
+func TestActivateUsers_NamesEachSkippedMember(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.adminActing(t)
+	active := w.inStatus(t, membership.StatusActive, named(t, "Asha", "Rao", "asha@skipped.test"), w.exec)
+	left := w.inStatus(t, membership.StatusLeft, named(t, "Ravi", "Iyer", "ravi@skipped.test"), w.exec)
+	unknown := membership.ID(awID(4445))
+
+	res := activate(t, w.activator(), admin, active.ID(), left.ID(), unknown)
+	got := map[membership.ID]command.SkippedUser{}
+	for _, s := range res.Skipped {
+		got[s.MembershipID] = s
+	}
+	if s := got[active.ID()]; s.DisplayName != "Asha Rao" || s.Email != "asha@skipped.test" {
+		t.Fatalf("skipped active member %+v, want named", s)
+	}
+	if s := got[left.ID()]; s.DisplayName != "Ravi Iyer" || s.Email != "ravi@skipped.test" {
+		t.Fatalf("skipped leaver %+v, want named", s)
+	}
+	if s := got[unknown]; s.Code != command.SkipNotFound || s.DisplayName != "" || s.Email != "" {
+		t.Fatalf("unknown id %+v, want not_found and unnamed", s)
 	}
 }

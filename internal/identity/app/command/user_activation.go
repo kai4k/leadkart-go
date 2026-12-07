@@ -70,10 +70,13 @@ type ActivatedUser struct {
 	PersonExisted     bool
 }
 
-// SkippedUser is one named member the call did not activate, and why (the Skip* codes).
+// SkippedUser is one named member the call did not activate, and why (the Skip* codes), named from
+// their person when the company has them (review M5; empty for [SkipNotFound]).
 type SkippedUser struct {
 	MembershipID membership.ID
 	Code         string
+	DisplayName  string
+	Email        string
 }
 
 // ActivateUsersResult is what one call did. Remaining is how many switched-off members the caller
@@ -132,12 +135,14 @@ type activationCandidate struct {
 	hash  person.PasswordHash
 }
 
-// activationPlan is what the precheck decided, outside any transaction.
+// activationPlan is what the precheck decided, outside any transaction. persons maps each
+// candidate member to their person (the skipped are named from it).
 type activationPlan struct {
 	taken      []activationCandidate
 	skipped    []SkippedUser
 	remaining  int
 	notAllowed int
+	persons    map[membership.ID]person.ID
 }
 
 // Handle activates the members cmd names, all or nothing:
@@ -180,7 +185,35 @@ func (h ActivateUsersHandler) Handle(ctx context.Context, cmd ActivateUsersComma
 	if err != nil {
 		return ActivateUsersResult{}, translateAuthorityWrite("activate_users", err)
 	}
-	return ActivateUsersResult{Activated: activated, Skipped: append(plan.skipped, skipped...), Remaining: plan.remaining, NotAllowed: plan.notAllowed}, nil
+	all, err := h.nameSkipped(ctx, append(plan.skipped, skipped...), plan.persons)
+	if err != nil {
+		return ActivateUsersResult{}, err
+	}
+	return ActivateUsersResult{Activated: activated, Skipped: all, Remaining: plan.remaining, NotAllowed: plan.notAllowed}, nil
+}
+
+// nameSkipped names each skipped member the company has from their person (one read for all,
+// review M5), so the answer alone names everyone it reports.
+func (h ActivateUsersHandler) nameSkipped(ctx context.Context, skipped []SkippedUser, persons map[membership.ID]person.ID) ([]SkippedUser, error) {
+	ids := make([]person.ID, 0, len(skipped))
+	for _, s := range skipped {
+		if id, ok := persons[s.MembershipID]; ok {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return skipped, nil
+	}
+	found, err := h.w.facts.persons.GetByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("activate_users: name the skipped members: %w", err)
+	}
+	for i, s := range skipped {
+		if p, ok := found[persons[s.MembershipID]]; ok {
+			skipped[i].DisplayName, skipped[i].Email = p.DisplayName(), p.Email().String()
+		}
+	}
+	return skipped, nil
 }
 
 // validActivationRequest is the shape of the request: exactly one of 1 to [ActivationBatchMax]
@@ -208,6 +241,10 @@ func (h ActivateUsersHandler) precheck(ctx context.Context, cmd ActivateUsersCom
 	candidates, err := h.candidates(ctx, cmd)
 	if err != nil {
 		return activationPlan{}, err
+	}
+	plan.persons = make(map[membership.ID]person.ID, len(candidates))
+	for _, m := range candidates {
+		plan.persons[m.ID()] = m.PersonID()
 	}
 	if !cmd.AllInactive {
 		for _, id := range cmd.MembershipIDs {

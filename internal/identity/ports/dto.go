@@ -434,6 +434,9 @@ type ActivatedUserDto struct {
 type SkippedUserDto struct {
 	MembershipID string `json:"membership_id"`
 	Code         string `json:"code"`
+	// Name and Email name the member (review M5); absent for not_found (no member of the company).
+	Name  string `json:"name,omitempty"`
+	Email string `json:"email,omitempty"`
 }
 
 // MarkUserLeftRequest — POST /api/v1/users/{userId}/departures (ADR 0079).

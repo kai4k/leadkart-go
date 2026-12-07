@@ -442,7 +442,7 @@ func handleActivateUsers(log *slog.Logger, a app.Application) http.Handler {
 				TemporaryPassword: u.TemporaryPassword, PersonExisted: u.PersonExisted})
 		}
 		for _, s := range res.Skipped {
-			out.Skipped = append(out.Skipped, SkippedUserDto{MembershipID: s.MembershipID.String(), Code: s.Code})
+			out.Skipped = append(out.Skipped, SkippedUserDto{MembershipID: s.MembershipID.String(), Code: s.Code, Name: s.DisplayName, Email: s.Email})
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		httpanswer.WriteJSON(w, http.StatusOK, out)
