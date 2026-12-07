@@ -11,6 +11,11 @@
 -- the same id (bulkimport.RefusalChunkID), so it counts once too. Its row references the line
 -- DEFERRABLE: the first chunk's ledger row is written before its line, in the same transaction.
 --
+-- The line is keyed by (tenant_id, id): the import id is minted by the client, so another company
+-- may send an id a company already used, and gets a line of its own (never another's, never a
+-- refused write). Chunk ids stay a global key: a committed chunk's id is random (server-minted) and
+-- a refused chunk's id is derived from the tenant, the import and the command.
+--
 -- Nothing is ever deleted (ADR 0071): the application holds no DELETE on either table and the ledger
 -- is append-only (20261207020003_imports_grants.sql). Tenant RLS with FORCE, policy on tenant_id, as
 -- every module table; no DELETE policy.
@@ -21,8 +26,8 @@
 CREATE SCHEMA IF NOT EXISTS imports;
 
 CREATE TABLE imports.import_log (
-    -- the browser's import id, minted once per import
-    id                  uuid        PRIMARY KEY,
+    -- the browser's import id, minted once per import; unique within the company
+    id                  uuid        NOT NULL,
     tenant_id           uuid        NOT NULL,
     kind                text        NOT NULL CHECK (kind IN ('suppliers','products','users','leads','customer_accounts')),
     file_name           text        NOT NULL CHECK (char_length(file_name) BETWEEN 1 AND 255),
@@ -36,14 +41,15 @@ CREATE TABLE imports.import_log (
     failed_count        integer     NOT NULL DEFAULT 0 CHECK (failed_count >= 0),
     status              text        NOT NULL CHECK (status IN ('running','done','stopped')),
     CONSTRAINT chk_imports_import_log_one_actor CHECK (actor_membership_id IS NULL OR operator_person_id IS NULL),
-    CONSTRAINT chk_imports_import_log_times CHECK (updated_at >= started_at)
+    CONSTRAINT chk_imports_import_log_times CHECK (updated_at >= started_at),
+    PRIMARY KEY (tenant_id, id)
 );
 -- "Past imports" of one kind, newest first (keyset on started_at, id)
 CREATE INDEX idx_imports_import_log_tenant_kind_started ON imports.import_log (tenant_id, kind, started_at DESC, id DESC);
 
 CREATE TABLE imports.import_chunks (
     chunk_id    uuid        PRIMARY KEY,
-    import_id   uuid        NOT NULL REFERENCES imports.import_log (id) DEFERRABLE INITIALLY DEFERRED,
+    import_id   uuid        NOT NULL,
     tenant_id   uuid        NOT NULL,
     outcome     text        NOT NULL CHECK (outcome IN ('committed','refused')),
     created     integer     NOT NULL CHECK (created >= 0),
@@ -51,9 +57,11 @@ CREATE TABLE imports.import_chunks (
     -- when the chunk committed or was refused (the event's time)
     recorded_at timestamptz NOT NULL,
     CONSTRAINT chk_imports_import_chunks_outcome_counts CHECK (
-        (outcome = 'committed' AND failed = 0) OR (outcome = 'refused' AND created = 0))
+        (outcome = 'committed' AND failed = 0) OR (outcome = 'refused' AND created = 0)),
+    CONSTRAINT fk_imports_import_chunks_line FOREIGN KEY (tenant_id, import_id)
+        REFERENCES imports.import_log (tenant_id, id) DEFERRABLE INITIALLY DEFERRED
 );
-CREATE INDEX idx_imports_import_chunks_import ON imports.import_chunks (import_id);
+CREATE INDEX idx_imports_import_chunks_import ON imports.import_chunks (tenant_id, import_id);
 
 ALTER TABLE imports.import_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE imports.import_log FORCE ROW LEVEL SECURITY;

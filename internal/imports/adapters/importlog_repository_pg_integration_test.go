@@ -199,10 +199,11 @@ func TestImportLogRepository_TheLedgerRecordsAChunkOnce(t *testing.T) {
 	// TestAppRoleHasPrivilegesOnEveryApplicationTable (internal/common/pg).
 }
 
-// An import id another company already uses cannot be taken over: tenant B's chunk finds no line it
-// may see, its insert collides with A's primary key, and the whole unit of work rolls back, the
-// ledger row included, so a redelivery finds the chunk unrecorded. A's line is untouched.
-func TestRecordChunk_TheLedgerRowAndTheLineCommitTogether(t *testing.T) {
+// The import id is minted by the client, so another company may send one a company already used
+// (a client bug, or an operator's draft carried across a scope switch). The line is keyed by
+// (tenant, id): B's chunk opens B's own line and A's is untouched; nothing is retried or
+// dead-lettered.
+func TestRecordChunk_AnotherCompanysImportIDOpensItsOwnLine(t *testing.T) {
 	t.Parallel()
 	repo, tx := newRepo(t)
 	a, b := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
@@ -211,14 +212,47 @@ func TestRecordChunk_TheLedgerRowAndTheLineCommitTogether(t *testing.T) {
 
 	h := command.NewRecordChunkHandler(tx, repo, repo)
 	chunk := uuid.New()
-	err := h.Handle(t.Context(), command.ChunkOutcome{TenantID: b, Committed: true, Facts: bulkimport.ChunkFacts{
+	require.NoError(t, h.Handle(t.Context(), command.ChunkOutcome{TenantID: b, Committed: true, Facts: bulkimport.ChunkFacts{
 		ImportID: uuid.MustParse(e.ID().String()), ChunkID: chunk, Kind: bulkimport.KindUsers, FileName: "b.csv", Created: 9, At: t0,
-	}})
-	require.Error(t, err)
-	require.False(t, ledgerHolds(t, tx, b, e.ID(), chunk.String()), "the ledger kept a chunk whose line was never written")
-	got, err := repo.GetByID(t.Context(), a, e.ID())
+	}}))
+	mine, err := repo.GetByID(t.Context(), b, e.ID())
 	require.NoError(t, err)
-	require.Equal(t, 5, got.Created())
+	require.Equal(t, 9, mine.Created())
+	require.Equal(t, "b.csv", mine.FileName())
+	require.True(t, ledgerHolds(t, tx, b, e.ID(), chunk.String()), "B's chunk is in B's ledger")
+	theirs, err := repo.GetByID(t.Context(), a, e.ID())
+	require.NoError(t, err)
+	require.Equal(t, 5, theirs.Created())
+	require.Equal(t, "users.xlsx", theirs.FileName())
+}
+
+// failingLines is the shipped repository whose line insert fails: the chunk's unit of work must
+// then keep no ledger row either.
+type failingLines struct{ *adapters.ImportLogRepository }
+
+var errLineWrite = errors.New("line write refused")
+
+func (failingLines) Add(context.Context, *importlog.Entry) error { return errLineWrite }
+
+// The ledger row and the line are one unit of work: when the line cannot be written, the ledger row
+// is rolled back with it, so a redelivery finds the chunk unrecorded and records it.
+func TestRecordChunk_TheLedgerRowAndTheLineCommitTogether(t *testing.T) {
+	t.Parallel()
+	repo, tx := newRepo(t)
+	tid := tenant.ID(uuid.NewString())
+	importID, chunk := uuid.New(), uuid.New()
+	o := command.ChunkOutcome{TenantID: tid, Committed: true, Facts: bulkimport.ChunkFacts{
+		ImportID: importID, ChunkID: chunk, Kind: bulkimport.KindUsers, FileName: "team.csv", Created: 4, At: t0,
+	}}
+
+	err := command.NewRecordChunkHandler(tx, repo, failingLines{repo}).Handle(t.Context(), o)
+	require.ErrorIs(t, err, errLineWrite)
+	require.False(t, ledgerHolds(t, tx, tid, importlog.ID(importID.String()), chunk.String()), "the ledger kept a chunk whose line was never written")
+
+	require.NoError(t, command.NewRecordChunkHandler(tx, repo, repo).Handle(t.Context(), o), "the redelivery")
+	got, err := repo.GetByID(t.Context(), tid, importlog.ID(importID.String()))
+	require.NoError(t, err)
+	require.Equal(t, 4, got.Created())
 }
 
 func silentLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
