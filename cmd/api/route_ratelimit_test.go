@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,9 +66,15 @@ func TestRouteRateLimits_KeysAreRegisteredRoutes(t *testing.T) {
 			t.Errorf("credential route %s has a per-address limit", key)
 		}
 	}
-	// login, refresh, the two company-choice routes and the company switch (ADR 0079)
-	if len(personLimited) != 5 {
-		t.Fatalf("%d person-limited routes, want 5", len(personLimited))
+	// login, refresh and the two company-choice routes (ADR 0079)
+	if len(personLimited) != 4 {
+		t.Fatalf("%d person-limited routes, want 4", len(personLimited))
+	}
+	// Review T7 M2: the company switch is signed in, so the global limiter keys it by member (no
+	// NAT reason to exempt it) and still counts a flood of bad tokens by address; its handler
+	// spends the person's company_choice budget on top.
+	if slices.Contains(personLimited, "POST /api/v1/auth/company-switches") {
+		t.Error("the company switch is exempt from the per-address limiters, want it under the global limiter")
 	}
 }
 

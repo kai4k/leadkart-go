@@ -535,15 +535,16 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 	})), nil
 }
 
-// tokenLimitedRoutes are the credential routes whose handler limits them per person:
-// refresh per session (the family its token belongs to), and the company choice and the company
-// switch per person (the verified company-choice token names them; the switch is the signed-in
-// person's own; ADR 0079). See [newTokenAttemptLimiters].
+// tokenLimitedRoutes are the credential routes whose handler limits them per person, and no
+// per-address limiter counts: refresh per session (the family its token belongs to), and the
+// company choice per person (the verified company-choice token names them; ADR 0079). See
+// [newTokenAttemptLimiters]. The company switch is not one of them: it is signed in, so the
+// global limiter keys it by member, and its handler spends the company_choice budget on top
+// (review T7 M2).
 var tokenLimitedRoutes = []string{
 	"POST /api/v1/auth/refresh",
 	"POST /api/v1/auth/login/companies",
 	"POST /api/v1/auth/login/company",
-	"POST /api/v1/auth/company-switches",
 }
 
 // accountLimitKeyLabel domain-separates the sign-in limit's account stand-ins from the

@@ -37,8 +37,9 @@ func Open(companies []Company) []Company {
 
 // ErrCompanyChoiceExpired refuses a company choice whose token is malformed, signed by no key of
 // ours, expired, of another kind (an access token), or no longer current: the person's credential
-// changed since the password was proved (their security stamp rotated), they signed in since (the
-// choice's own session included: a choice is used once), or the person or the membership is gone.
+// changed since the password was proved (their security stamp rotated), a session of the person
+// opened since, whatever sign-out followed (the choice's own, another sign-in, a company switch: a
+// choice is used once), or the person or the membership is gone.
 // The person signs in again.
 var ErrCompanyChoiceExpired = errors.New("company choice: the choice expired; sign in again")
 

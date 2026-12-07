@@ -67,8 +67,9 @@ var ErrExpired = errs.New(errs.KindUnauthenticated, "refreshtoken", "token expir
 var ErrSessionExpired = errs.New(errs.KindUnauthenticated, "refreshtoken", "session reached its absolute lifetime")
 
 // ErrSessionReplaced accompanies [ErrRevoked] (both match errors.Is) when the family
-// was revoked because its person signed in on another device (one device at a time,
-// owner decision 2026-11-29; reason [RevokeReasonSessionReplaced]). The refresh answer
+// was revoked because another session of its person replaced it: a sign-in on another device
+// (one device at a time, owner decision 2026-11-29; reason [RevokeReasonSessionReplaced]) or a
+// company switch ([RevokeReasonCompanySwitched]); see [Family.WasReplaced]. The refresh answer
 // names it, so the device that was signed out can say why.
 var ErrSessionReplaced = errs.New(errs.KindUnauthenticated, "refreshtoken", "the person signed in on another device")
 
@@ -250,6 +251,13 @@ func (f *Family) RevokedAt() time.Time { return f.revokedAt }
 // RevokeReason returns the reason recorded at revocation; empty if active.
 func (f *Family) RevokeReason() string { return f.revokeReason }
 
+// WasReplaced reports whether another session of the person ended this one: a sign-in on another
+// device ([RevokeReasonSessionReplaced]) or a company switch ([RevokeReasonCompanySwitched], ADR
+// 0079). Its refresh answers [ErrSessionReplaced], the reason authn gives its access token.
+func (f *Family) WasReplaced() bool {
+	return f.IsRevoked() && (f.revokeReason == RevokeReasonSessionReplaced || f.revokeReason == RevokeReasonCompanySwitched)
+}
+
 // CurrentToken returns the un-consumed, un-expired token at the chain head,
 // or nil if the family has no current token (revoked, or all consumed).
 func (f *Family) CurrentToken() *Token {
@@ -365,7 +373,7 @@ type RotationParams struct {
 func (f *Family) RotateWithGrace(rp RotationParams) (RotationOutcome, error) {
 	presentedHash, candidateSuccessor, ttl, graceWindow := rp.Presented, rp.Candidate, rp.TTL, rp.GraceWindow
 	if f.IsRevoked() {
-		if f.revokeReason == RevokeReasonSessionReplaced {
+		if f.WasReplaced() {
 			return 0, fmt.Errorf("%w (%w)", ErrRevoked, ErrSessionReplaced)
 		}
 		return 0, fmt.Errorf("%w", ErrRevoked)

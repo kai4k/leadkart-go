@@ -6,6 +6,7 @@ package command_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,12 +23,15 @@ import (
 // switch starts from.
 func (w twoCompanies) signedInTo(t *testing.T, m *membership.Membership) command.LoginResult {
 	t.Helper()
-	res, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: w.choice(t).Token, MembershipID: m.ID(), DeviceLabel: "laptop"})
+	res, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: w.choice(t).Token, MembershipID: m.ID(), DeviceLabel: switchDevice})
 	if err != nil {
 		t.Fatalf("sign in to %s: %v", m.TenantID(), err)
 	}
 	return res
 }
+
+// switchDevice is the device label of the session a switch starts from.
+const switchDevice = "Chrome on the office laptop"
 
 // switchCmd is the switch of the session from to membership to, as the port builds it from the
 // access token of from.
@@ -38,7 +42,7 @@ func (w twoCompanies) switchCmd(t *testing.T, from command.LoginResult, to membe
 		t.Fatal(err)
 	}
 	return command.SwitchCompanyCommand{PersonID: w.person.ID(), Stamp: claims.SecurityStamp,
-		CurrentFamily: refreshtoken.FamilyID(claims.FamilyID), MembershipID: to, DeviceLabel: "laptop"}
+		CurrentFamily: refreshtoken.FamilyID(claims.FamilyID), CurrentMembership: membership.ID(claims.MembershipID), MembershipID: to}
 }
 
 func (w twoCompanies) switcher() command.SwitchCompanyHandler {
@@ -65,6 +69,11 @@ func TestSwitchCompany_OpensTheOtherCompany(t *testing.T) {
 	fams := w.activeFamilies(t)
 	if len(fams) != 1 || fams[0].TenantID() != w.b.ID() || fams[0].ID().String() != claims.FamilyID {
 		t.Fatalf("%d active sessions, want the one in B the token names", len(fams))
+	}
+	// review T7 M6: a switch is the same device, so the new session keeps its label (behind the
+	// BFF the request's User-Agent is the server's)
+	if got := fams[0].DeviceLabel(); got != switchDevice {
+		t.Fatalf("the switched session's device %q, want the one switched from %q", got, switchDevice)
 	}
 	if got := w.got(t).CurrentSession(); got.String() != claims.FamilyID {
 		t.Fatalf("current session %q, want the new one %q", got, claims.FamilyID)
@@ -188,5 +197,47 @@ func TestSwitchCompany_UsesUpAnEarlierChoice(t *testing.T) {
 	}
 	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: pending.Token, MembershipID: w.mA.ID(), DeviceLabel: "phone"}); !errors.Is(err, signin.ErrCompanyChoiceExpired) {
 		t.Fatalf("a choice offered before the switch: %v, want signin.ErrCompanyChoiceExpired", err)
+	}
+}
+
+// Review T7 M7: the caller's own membership that is switched off (Inactive) is no switch target:
+// its members may not sign in.
+func TestSwitchCompany_RefusesYourSwitchedOffMembership(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	inA := w.signedInTo(t, w.mA)
+	if err := w.rig.memberships.UpdateByID(t.Context(), w.b.ID(), w.mB.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.SwitchOff("on long leave", testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.switcher().Handle(t.Context(), w.switchCmd(t, inA, w.mB.ID())); !errors.Is(err, command.ErrCompanyNotYours) {
+		t.Fatalf("switch to your switched-off membership: %v, want ErrCompanyNotYours", err)
+	}
+	fams := w.activeFamilies(t)
+	if len(fams) != 1 || fams[0].TenantID() != w.a.ID() {
+		t.Fatalf("%d active sessions, want A's alone", len(fams))
+	}
+}
+
+// Review T7 M5: a switch to the company the session is already in is refused before anything is
+// spent or opened (any spelling of the id): the session goes on as it was.
+func TestSwitchCompany_RefusesTheCurrentCompany(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	inA := w.signedInTo(t, w.mA)
+	before := w.activeFamilies(t)
+	spent := &recordingAttempts{}
+	for _, id := range []membership.ID{w.mA.ID(), membership.ID(strings.ToUpper(w.mA.ID().String()))} {
+		if _, err := w.rig.handler.NewSwitchCompany(spent).Handle(t.Context(), w.switchCmd(t, inA, id)); !errors.Is(err, command.ErrAlreadyCurrent) {
+			t.Fatalf("switch to the current company as %q: %v, want ErrAlreadyCurrent", id, err)
+		}
+	}
+	if len(spent.keys) != 0 {
+		t.Fatalf("budget spent %v, want none", spent.keys)
+	}
+	fams := w.activeFamilies(t)
+	if len(fams) != 1 || len(before) != 1 || fams[0].ID() != before[0].ID() {
+		t.Fatalf("%d active sessions after the refusal, want the one it started from", len(fams))
 	}
 }

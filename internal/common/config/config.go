@@ -251,9 +251,11 @@ type RateLimitConfig struct {
 	// faster than the budget allows. One call is one attempt, however many members it activates.
 	UserActivation RouteLimit `koanf:"user_activation"`
 
-	// CompanyChoice is the per-PERSON budget of the company choice (ADR 0079): POST
-	// /api/v1/auth/login/companies and /login/company each spend one attempt of the person the
-	// verified company-choice token names (an unverifiable token is refused before any budget).
+	// CompanyChoice is the per-PERSON budget of the company choice and the company switch (ADR
+	// 0079): POST /api/v1/auth/login/companies and /login/company each spend one attempt of the
+	// person the verified company-choice token names (an unverifiable token is refused before any
+	// budget), and POST /api/v1/auth/company-switches one of the signed-in person (on top of the
+	// global limiter, which keys it by member).
 	CompanyChoice RouteLimit `koanf:"company_choice"`
 
 	// ChangePassword is the per-PERSON budget of current-password checks on

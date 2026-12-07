@@ -49,7 +49,8 @@ type Repository interface {
 	ListActiveForTenant(ctx context.Context, tenantID tenant.ID, limit int) ([]*Family, error)
 
 	// CountForPerson returns how many families the person ever opened, revoked ones included.
-	// Families are never deleted, so the count only grows: a count read earlier that still
+	// Families are never deleted (TestArch_RefreshFamilies_AreNeverDeleted: no delete method, no
+	// DELETE or TRUNCATE of the table), so the count only grows: a count read earlier that still
 	// matches means no session was opened since (ADR 0079: a company choice is used once). Joins
 	// the ambient transaction when there is one.
 	CountForPerson(ctx context.Context, personID person.ID) (int, error)

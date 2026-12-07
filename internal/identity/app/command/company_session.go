@@ -133,18 +133,27 @@ var ErrSessionNotCurrent = errors.New("switch company: the session is no longer 
 // caller (another person's, one they left or were switched off from, one that does not exist).
 var ErrCompanyNotYours = errors.New("switch company: the membership is not one of your active companies")
 
+// ErrAlreadyCurrent refuses a company switch to the membership the session is already in (review
+// T7 M5): nothing is spent, opened or ended. Wire shape: 422 validation_failed with
+// errors.membership_id ["already_current"].
+var ErrAlreadyCurrent = errors.New("switch company: the session is already in that company")
+
 // SwitchCompanyCommand moves a signed-in person's one session to another company they are Active
-// in. PersonID, Stamp and CurrentFamily are the access token's (sub, security_stamp, family_id).
+// in. PersonID, Stamp, CurrentFamily and CurrentMembership are the access token's (sub,
+// security_stamp, family_id, membership_id). The new session keeps the device label of the one it
+// is switched from: a switch is the same device (behind the BFF the request's User-Agent is the
+// server's).
 type SwitchCompanyCommand struct {
-	PersonID      person.ID
-	Stamp         string
-	CurrentFamily refreshtoken.FamilyID
-	MembershipID  membership.ID
-	DeviceLabel   string
+	PersonID          person.ID
+	Stamp             string
+	CurrentFamily     refreshtoken.FamilyID
+	CurrentMembership membership.ID
+	MembershipID      membership.ID
 }
 
-// SwitchCompanyHandler opens a session in another company of the signed-in person (ADR 0079). One
-// attempt of the person's company_choice budget is spent first. The target must be an Active
+// SwitchCompanyHandler opens a session in another company of the signed-in person (ADR 0079). The
+// company the session is already in is refused first ([ErrAlreadyCurrent]); then one attempt of
+// the person's company_choice budget is spent. The target must be an Active
 // membership of the person ([ErrCompanyNotYours] otherwise, read before and again inside the
 // session transaction), and its company's members must be allowed to sign in ([ErrTenantSuspended],
 // [ErrTenantNotActive]). The session step takes the person row first (concurrent session steps of
@@ -167,13 +176,20 @@ func (h LoginHandler) NewSwitchCompany(attempts AttemptLimiter) SwitchCompanyHan
 
 // Handle opens the session in the membership asked for. See [SwitchCompanyHandler].
 func (h SwitchCompanyHandler) Handle(ctx context.Context, cmd SwitchCompanyCommand) (LoginResult, error) {
-	if cmd.PersonID.IsZero() || cmd.Stamp == "" || cmd.CurrentFamily == "" {
-		return LoginResult{}, errors.New("switch company: person, stamp and session required")
+	if cmd.PersonID.IsZero() || cmd.Stamp == "" || cmd.CurrentFamily == "" || cmd.CurrentMembership.IsZero() {
+		return LoginResult{}, errors.New("switch company: person, stamp, session and membership required")
+	}
+	if id, err := membership.ParseID(string(cmd.MembershipID)); err == nil && id == cmd.CurrentMembership {
+		return LoginResult{}, ErrAlreadyCurrent
 	}
 	if err := spendAttempt(h.attempts, cmd.PersonID.String()); err != nil {
 		return LoginResult{}, err
 	}
 	if err := h.mine(ctx, cmd.PersonID, cmd.MembershipID); err != nil {
+		return LoginResult{}, err
+	}
+	device, err := h.device(ctx, cmd.CurrentFamily)
+	if err != nil {
 		return LoginResult{}, err
 	}
 	return h.opener.open(ctx, sessionStart{
@@ -189,9 +205,22 @@ func (h SwitchCompanyHandler) Handle(ctx context.Context, cmd SwitchCompanyComma
 			refused: ErrCompanyNotYours,
 		},
 		membership:  cmd.MembershipID,
-		deviceLabel: cmd.DeviceLabel,
+		deviceLabel: device,
 		reason:      refreshtoken.RevokeReasonCompanySwitched,
 	})
+}
+
+// device is the label of the session the switch starts from. A session that is gone is no longer
+// current ([ErrSessionNotCurrent]); the session transaction decides that again under the lock.
+func (h SwitchCompanyHandler) device(ctx context.Context, id refreshtoken.FamilyID) (string, error) {
+	f, err := h.opener.families.GetByID(ctx, id)
+	switch {
+	case errors.Is(err, refreshtoken.ErrNotFound):
+		return "", ErrSessionNotCurrent
+	case err != nil:
+		return "", fmt.Errorf("%s: read the current session: %w", h.opener.op, err)
+	}
+	return f.DeviceLabel(), nil
 }
 
 // mine refuses, before the membership is loaded, an id that is not an Active membership of the

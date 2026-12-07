@@ -104,9 +104,24 @@ func TestE2E_MultiCompany_Switch(t *testing.T) {
 	if got := f.capabilitiesTenant(t, inB.AccessToken); got != w.b.TenantID {
 		t.Fatalf("the switched session is in %s, want B %s", got, w.b.TenantID)
 	}
-	if s := f.refreshStatus(t, inA.RefreshToken); s != http.StatusUnauthorized {
-		t.Fatalf("A's session after the switch refreshes: %d, want 401", s)
+	// review T7 M1: the session the switch ended answers like one a sign-in elsewhere ended
+	r = f.postJSON(t, "/api/v1/auth/refresh", ports.RefreshRequest{RefreshToken: inA.RefreshToken})
+	var refused struct {
+		Error  string `json:"error"`
+		Reason string `json:"reason"`
 	}
+	if r.status != http.StatusUnauthorized || json.Unmarshal(r.body, &refused) != nil || refused.Reason != ports.RefreshReasonSessionReplaced {
+		t.Fatalf("A's session after the switch refreshes: %d %s, want 401 reason session_replaced", r.status, r.body)
+	}
+	// review T7 M6: the switched session keeps the device label it was signed in with
+	r = f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", inB.AccessToken, nil)
+	f.wantStatus(t, "sessions in B", r, http.StatusOK)
+	if got := decodeInto[ports.ListSessionsResponse](t, r.body).Sessions; len(got) != 1 || got[0].DeviceLabel != "e2e" || got[0].TenantID != w.b.TenantID {
+		t.Fatalf("sessions after the switch %+v, want the one in B on device e2e", got)
+	}
+	// review T7 M5: a switch to the company the session is in changes nothing
+	f.wantFieldRefused(t, "a switch to the current company", f.switchCompany(t, inB.AccessToken, w.membershipB),
+		"membership_id", ports.FieldCodeAlreadyCurrent)
 	// the access token of an ended session is refused before the switch runs (one device at a
 	// time); the switch's own 401 stale_token covers a session ended while it waited for the lock
 	f.wantForbidden(t, "a second switch from A's ended session", f.switchCompany(t, inA.AccessToken, w.membershipB),

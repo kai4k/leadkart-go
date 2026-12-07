@@ -537,6 +537,9 @@ const (
 	// an Active one of the caller (another person's, one they left or were switched off
 	// from, or none at all; ADR 0079).
 	FieldCodeNotYours = "not_yours"
+	// FieldCodeAlreadyCurrent is under `membership_id` of a company switch: the session is
+	// already in that company (review T7 M5); nothing was spent or opened.
+	FieldCodeAlreadyCurrent = "already_current"
 
 	// ----- Permission-elevation approval workflow (ADR 0055) ---------------
 

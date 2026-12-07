@@ -62,7 +62,7 @@ var ErrSessionExpired = errors.New("refresh: session reached its absolute lifeti
 // ErrSessionReplaced accompanies [ErrRefreshRejected] (both match errors.Is) when the
 // refused token's session is no longer the person's one session: they signed in on
 // another device, which ended this one (one device at a time, owner decision
-// 2026-11-29). The BFF maps it to "You were signed out because you signed in on
+// 2026-11-29), or switched company (ADR 0079). The BFF maps it to "You were signed out because you signed in on
 // another device". It is only given for a token the caller already holds.
 var ErrSessionReplaced = errors.New("refresh: the person signed in on another device")
 
@@ -333,7 +333,7 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		return RefreshResult{}, fmt.Errorf("refresh: re-read family: %w", err)
 	}
 	if current.IsRevoked() {
-		if current.RevokeReason() == refreshtoken.RevokeReasonSessionReplaced {
+		if current.WasReplaced() {
 			return RefreshResult{}, refreshReplaced()
 		}
 		return RefreshResult{}, ErrRefreshRejected
@@ -370,11 +370,12 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 	}, nil
 }
 
-// refreshReplaced is the refusal of a session a sign-in on another device ended.
 // revokeReasonTemporaryPasswordExpired is the revocation reason of a must-change session
 // refused at refresh because its temporary password's lifetime ended (re-review 2 RR2-M7).
 const revokeReasonTemporaryPasswordExpired = "temporary_password_expired"
 
+// refreshReplaced is the refusal of a session another one ended: a sign-in on another device or
+// a company switch.
 func refreshReplaced() error {
 	return fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrSessionReplaced)
 }

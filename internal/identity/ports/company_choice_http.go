@@ -137,9 +137,10 @@ func writeCompanyChoiceExpired(w http.ResponseWriter) {
 
 // handleSwitchCompany — POST /api/v1/auth/company-switches (ADR 0079): moves the signed-in
 // caller's one session to another company they are Active in. 200 LoginResponse (the new
-// session; every other one, the caller's own included, ends with reason company_switched); 422
-// validation_failed with errors.membership_id ["not_yours"]; 401 stale_token when the token's
-// session or stamp is no longer the person's; the login's 403s for the target company (suspended,
+// session, on the device label of the one switched from; every other one, the caller's own
+// included, ends with reason company_switched); 422 validation_failed with errors.membership_id
+// ["not_yours"] or ["already_current"]; 401 stale_token (with the Bearer challenge) when the
+// token's session or stamp is no longer the person's; the login's 403s for the target company (suspended,
 // not active) and the person (suspended, temporary password expired); 429 once the person's
 // company_choice budget is spent. authn refuses an impersonation token (403
 // impersonation_not_allowed) and a must-change token (403 password_change_required) first.
@@ -161,40 +162,49 @@ func handleSwitchCompany(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		out, err := a.Commands.SwitchCompany.Handle(r.Context(), command.SwitchCompanyCommand{
-			PersonID:      person.ID(c.Subject),
-			Stamp:         c.SecurityStamp,
-			CurrentFamily: refreshtoken.FamilyID(c.FamilyID),
-			MembershipID:  membership.ID(req.MembershipID),
-			DeviceLabel:   resolveDeviceLabel("", r),
+			PersonID:          person.ID(c.Subject),
+			Stamp:             c.SecurityStamp,
+			CurrentFamily:     refreshtoken.FamilyID(c.FamilyID),
+			CurrentMembership: membership.ID(c.MembershipID),
+			MembershipID:      membership.ID(req.MembershipID),
 		})
-		switch {
-		case writePasswordWorkRefusal(w, err):
-			return
-		case errors.Is(err, command.ErrCompanyNotYours):
-			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
-				map[string][]string{"membership_id": {FieldCodeNotYours}})
-			return
-		case errors.Is(err, command.ErrSessionNotCurrent):
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeStaleToken, "session has been revoked")
-			return
-		case errors.Is(err, command.ErrAccountSuspended):
-			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeAccountSuspended, "")
-			return
-		case errors.Is(err, command.ErrTemporaryPasswordExpired):
-			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTemporaryPasswordExpired,
-				"this temporary password has expired; ask your administrator to reset it again")
-			return
-		case errors.Is(err, command.ErrTenantSuspended):
-			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantSuspended, "")
-			return
-		case errors.Is(err, command.ErrTenantNotActive):
-			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantNotActive, "")
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "switch company failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		if writeSwitchCompanyRefusal(w, log, r, err) {
 			return
 		}
 		writeSession(w, out)
 	})
+}
+
+// writeSwitchCompanyRefusal answers a refused company switch and reports whether err was one (nil
+// writes nothing).
+func writeSwitchCompanyRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case writePasswordWorkRefusal(w, err):
+	case errors.Is(err, command.ErrCompanyNotYours):
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
+			map[string][]string{"membership_id": {FieldCodeNotYours}})
+	case errors.Is(err, command.ErrAlreadyCurrent):
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
+			map[string][]string{"membership_id": {FieldCodeAlreadyCurrent}})
+	case errors.Is(err, command.ErrSessionNotCurrent):
+		// authn's stale_token, challenge included: the BFF refreshes once (a credential change
+		// while the switch ran) or learns from the refresh that the session ended
+		w.Header().Set("WWW-Authenticate", authn.BearerChallenge)
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeStaleToken, "session has been revoked")
+	case errors.Is(err, command.ErrAccountSuspended):
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeAccountSuspended, "")
+	case errors.Is(err, command.ErrTemporaryPasswordExpired):
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTemporaryPasswordExpired,
+			"this temporary password has expired; ask your administrator to reset it again")
+	case errors.Is(err, command.ErrTenantSuspended):
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantSuspended, "")
+	case errors.Is(err, command.ErrTenantNotActive):
+		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeTenantNotActive, "")
+	default:
+		log.ErrorContext(r.Context(), "switch company failed", "err", err)
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+	}
+	return true
 }

@@ -480,8 +480,14 @@ paths:
         Refused to an impersonation session (`403 impersonation_not_allowed`) and while a
         password change is pending (`403 password_change_required`).
 
+        The new session keeps the device label of the session switched from (a switch is the same
+        device); a refresh token of a session a switch ended answers `401 refresh_rejected` with
+        `reason: session_replaced`. A switch to the company the session is already in is refused
+        before anything is spent (`422 already_current`).
+
         Limited per PERSON with the company-choice budget
-        (`LEADKART_RATE_LIMIT__COMPANY_CHOICE__*`).
+        (`LEADKART_RATE_LIMIT__COMPANY_CHOICE__*`), on top of the global limiter (keyed by
+        member).
       requestBody:
         required: true
         content:
@@ -497,8 +503,9 @@ paths:
         '401':
           description: |
             `session_replaced`: the session the token names already ended (a sign-in elsewhere,
-            a switch, a sign-out); `stale_token`: it ended, or the person's credential changed,
-            while the switch ran. Sign in again.
+            a switch, a sign-out): sign in again. `stale_token` (with the Bearer challenge, as
+            authn's): it ended, or the person's credential changed, while the switch ran: refresh
+            once; a refresh of an ended session is refused.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -513,7 +520,9 @@ paths:
         '422':
           description: |
             `validation_failed` with `errors.membership_id: ["not_yours"]`: the membership is
-            not an Active membership of the caller (another person's, one they left, or none).
+            not an Active membership of the caller (another person's, one they left or were
+            switched off from, or none); `["already_current"]`: the session is already in that
+            company (nothing spent or opened).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -586,8 +595,8 @@ paths:
           description: |
             Refresh rejected (consumed / expired / family revoked / reuse). For a session that
             ended by time (absolute lifetime or idle timeout) the body carries
-            `reason: session_expired`; for a session a sign-in on another device ended (one
-            device at a time) `reason: session_replaced`; for a member of a suspended company
+            `reason: session_expired`; for a session a sign-in on another device or a company
+            switch ended (one device at a time) `reason: session_replaced`; for a member of a suspended company
             `reason: tenant_suspended`; for a member of a pending
             company `reason: tenant_not_active`; for a must-change session whose temporary
             password expired `reason: temporary_password_expired` (ask an admin to reset it).
@@ -9886,8 +9895,8 @@ components:
             Refines `error` where a client must react differently to one failure of a code
             (RFC 9457 extension). Present only on `401 refresh_rejected`: `session_expired`
             (the session reached its absolute lifetime or sat idle past `Refresh.SlidingTTL`) or
-            `session_replaced` (the person signed in on another device, which ended this
-            session; one device at a time) or
+            `session_replaced` (the person signed in on another device or switched company,
+            which ended this session; one device at a time) or
             `tenant_suspended` (the person's company is suspended) or `tenant_not_active` (it is
             pending) or `temporary_password_expired` (a must-change session whose temporary
             password outlived its lifetime). Absent everywhere else.
@@ -10452,8 +10461,10 @@ components:
           description: |
             ADR 0079. Every company the person may sign in to now (an Active membership in a company whose
             members may sign in), the current one included, in name order (case-insensitive): the choices
-            of `POST /api/v1/auth/company-switches`. Read fresh, never cached. Always `[]` for an
-            impersonation session.
+            of `POST /api/v1/auth/company-switches` (the current one, whose `membership_id` is the
+            capabilities' own, is refused there as `already_current`). Read fresh, never cached.
+            Always `[]` for an impersonation session, and `[]` when the list cannot be read (the
+            failure is logged).
         impersonation:
           $ref: '#/components/schemas/ImpersonationContextDto'
 
