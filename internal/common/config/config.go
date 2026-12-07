@@ -258,6 +258,11 @@ type RateLimitConfig struct {
 	// global limiter, which keys it by member).
 	CompanyChoice RouteLimit `koanf:"company_choice"`
 
+	// BulkImport is the per-COMPANY budget of every bulk import route together (dry runs and commits,
+	// every kind; POST /api/v1/users/bulk first): one call is one chunk of up to 500 rows. The
+	// default allows a 10,000-row file, which is 20 dry-run and 20 commit chunks, plus re-checks.
+	BulkImport RouteLimit `koanf:"bulk_import"`
+
 	// ChangePassword is the per-PERSON budget of current-password checks on
 	// POST /api/v1/auth/change-password (a signed-in route, so keyed by the
 	// person, not the client address).
@@ -333,6 +338,7 @@ func Defaults() AppConfig {
 			CreateUser:         RouteLimit{PerMinute: 2, Burst: 20},
 			UserActivation:     RouteLimit{PerMinute: 1, Burst: 20},
 			CompanyChoice:      RouteLimit{PerMinute: 10, Burst: 10},
+			BulkImport:         RouteLimit{PerMinute: 30, Burst: 60},
 		},
 		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour},
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
@@ -443,6 +449,7 @@ func structToMap(cfg AppConfig) map[string]any {
 			"create_user":          rl(cfg.RateLimit.CreateUser),
 			"user_activation":      rl(cfg.RateLimit.UserActivation),
 			"company_choice":       rl(cfg.RateLimit.CompanyChoice),
+			"bulk_import":          rl(cfg.RateLimit.BulkImport),
 		},
 		"argon2": map[string]any{
 			"max_concurrent": cfg.Argon2.MaxConcurrent,

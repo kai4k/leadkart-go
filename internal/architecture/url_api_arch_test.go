@@ -265,6 +265,7 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		// Action / verb endpoints.
 		"audit":             true,
 		"history":           true, // uncountable sub-resource: the version history of one policy (ADR 0070)
+		"bulk":              true, // verb-as-resource: a chunk of an import (bulk import spec)
 		"bulk-assign":       true, // verb-as-resource: the bulk transfer of leads (ADR 0076 L6, section 5.2), like change-password
 		"bulk-reassign":     true, // verb-as-resource: the bulk transfer of a leaver's tasks, the twin of bulk-assign (ADR 0076 L6, section 5.2)
 		"handover-summary":  true, // uncountable read: what a leaver holds, per member (ADR 0076 section 5.2)

@@ -273,6 +273,7 @@ func TestValidate_RateLimitRoutesNeedPositiveRateAndBurst(t *testing.T) {
 		"create_user":          func(r *config.RateLimitConfig, l config.RouteLimit) { r.CreateUser = l },
 		"user_activation":      func(r *config.RateLimitConfig, l config.RouteLimit) { r.UserActivation = l },
 		"company_choice":       func(r *config.RateLimitConfig, l config.RouteLimit) { r.CompanyChoice = l },
+		"bulk_import":          func(r *config.RateLimitConfig, l config.RouteLimit) { r.BulkImport = l },
 	}
 	for name, apply := range set {
 		for _, bad := range []config.RouteLimit{{PerMinute: 0, Burst: 5}, {PerMinute: 5, Burst: 0}, {PerMinute: -1, Burst: 5}} {

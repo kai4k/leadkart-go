@@ -156,3 +156,26 @@ func TestReadUserDto_HandoverOnlyForLeft(t *testing.T) {
 		})
 	}
 }
+
+func TestListUsers_ImportIDMustBeAUUID(t *testing.T) {
+	t.Parallel()
+	a := statusListApp(t, membershiptest.NewFakeRepository(), &handoverProbe{})
+	claims := azClaims(permission.IdentityPermissions.Users.View)
+	rec := azServeApp(t, a, claims, http.MethodGet, "/api/v1/users?import_id=not-a-uuid", "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("garbage import_id: %d %s", rec.Code, rec.Body.String())
+	}
+	var prob struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &prob); err != nil {
+		t.Fatal(err)
+	}
+	if prob.Error != "invalid_filter" {
+		t.Errorf("code = %q, want invalid_filter", prob.Error)
+	}
+	rec = azServeApp(t, a, claims, http.MethodGet, "/api/v1/users?import_id=0190a000-0000-7000-8000-0000000000aa", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a UUID import_id: %d %s", rec.Code, rec.Body.String())
+	}
+}

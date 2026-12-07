@@ -159,6 +159,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		writable := authn.TenantScopeWritable
 		usersView := authn.RequirePermission(verifier, stampValidator, p.Users.View)
 		usersCreate := authn.RequirePermission(verifier, stampValidator, p.Users.Create)
+		usersImport := authn.RequirePermission(verifier, stampValidator, p.Users.Import)
 		usersUpdate := authn.RequirePermission(verifier, stampValidator, p.Users.Update)
 		usersDeactivate := authn.RequirePermission(verifier, stampValidator, p.Users.Deactivate)
 		usersReactivate := authn.RequirePermission(verifier, stampValidator, p.Users.Reactivate)
@@ -218,6 +219,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("POST /api/v1/users/{userId}/reports/transfer",
 			writable(usersUpdate(handleTransferReports(log, a))))
 		mux.Handle("POST /api/v1/users", writable(usersCreate(handleCreateUser(log, a))))
+		// Plan 2026-12-07: one chunk of a team import (dry run or all-or-nothing commit); admin tier
+		// only. The per-company bulk budget and the 1 MiB body bound are spent inside the command and
+		// the decode; X-Command-Id replays a lost answer (the idempotency middleware).
+		mux.Handle("POST /api/v1/users/bulk", writable(usersImport(handleImportUsers(log, a))))
 		// ADR 0078: an admin's reset of a member's forgotten password (the temporary password,
 		// shown once) and edit of a member's sign-in email. The credential policy decides inside
 		// the command (same company, strictly outranks, never self, never an impersonation

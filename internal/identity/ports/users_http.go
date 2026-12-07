@@ -175,6 +175,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			Manager:   filters.Manager,
 			RoleID:    filters.RoleID,
 			Query:     filters.Query,
+			ImportID:  filters.ImportID,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "list users failed", "err", err)
@@ -216,10 +217,13 @@ type userListFilters struct {
 	Manager   membership.ManagerFilter
 	RoleID    role.ID
 	Query     string
+	// ImportID keeps the members one bulk import created (canonical UUID), "" for no filter.
+	ImportID string
 }
 
 // parseUserListFilters reads ?reports_to= (a member id), ?manager=none|left and ?role= (a role
-// id); a value that does not parse is 400 invalid_filter naming the parameter.
+// id) and ?import_id= (a bulk import's id); a value that does not parse is 400 invalid_filter
+// naming the parameter.
 func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilters, bool) {
 	q := r.URL.Query()
 	var f userListFilters
@@ -238,6 +242,14 @@ func parseUserListFilters(w http.ResponseWriter, r *http.Request) (userListFilte
 			return f, false
 		}
 		f.RoleID = id
+	}
+	if v := q.Get("import_id"); v != "" {
+		id, ok := authn.CanonicalID(v)
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "import_id must be a UUID")
+			return f, false
+		}
+		f.ImportID = id
 	}
 	m, ok := membership.ParseManagerFilter(q.Get("manager"))
 	if !ok {

@@ -154,7 +154,7 @@ info:
     operator under `X-Tenant-Id` changing a tenant's ownership without
     `platform.tenants.ownership`), `admin_tier_required` (owner ruling 2026-11-21: only the Company Owner and
     Administrator tier, and platform operators, add users, so `identity.users.create` is used, held, requested or
-    conferred only at that tier), `impersonation_not_allowed`
+    conferred only at that tier; so is `identity.users.import`, the bulk team import), `impersonation_not_allowed`
     (a caller who may not decide a request is answered
     `404 permission_request_not_found`). Editing a
     role acts on its holders, active or not (`insufficient_rank`,
@@ -1314,6 +1314,11 @@ paths:
           required: false
           description: "Only the holders of this role (a role id)."
           schema: { type: string, format: uuid }
+        - name: import_id
+          in: query
+          required: false
+          description: "Only the members one bulk import created (the `import_id` its chunks carried); a value that is not a UUID is 400 `invalid_filter`. Inactive members are listed with `status=inactive` (an import creates them switched off)."
+          schema: { type: string, format: uuid }
         - name: q
           in: query
           required: false
@@ -1821,6 +1826,84 @@ paths:
         '409': { description: "`person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '503': { $ref: '#/components/responses/ServiceBusy' }
+
+  /api/v1/users/bulk:
+    post:
+      tags: [users]
+      summary: Import team members in chunks (dry run, then an all-or-nothing commit)
+      description: |
+        Bulk import plan 2026-12-07. The browser parses the file and sends it in chunks of 1 to 500 rows, each under
+        the 1 MiB body limit, first as a dry run (`dry_run: true`: the verdict of every row, nothing written, always
+        200) and then for real. The body is exactly one JSON chunk: an unknown member anywhere, rows included, is
+        400 `import_request_invalid`, as is a missing `import_id` (a UUID the browser mints once per import and sends on
+        every chunk), a blank or over-255-character `file_name`, or zero or more than 500 `rows` (the failing request
+        fields are named in `errors`). A body over 1 MiB is 413 `import_chunk_too_large`.
+
+        Each row is judged by the rules of one added member (`POST /users`): `first_name` and `last_name` (valid
+        names), `email` (an address, once in the import), `role_ids` (at least one, roles of the company the caller may
+        assign) and an optional manager, `manager_email` (a row of this chunk or a member of the company who is Active or
+        switched off, never one who left; a cycle, the member themself or a tree deeper than 64 levels is refused).
+        `manager_in_import: true` says the manager is a row of the same import in another chunk: a dry run accepts the
+        address on its word, a commit ignores the flag (that chunk committed first, so the manager is a member by
+        then, or the row fails). Managers are created before their reports inside a chunk.
+
+        Imported members are created switched off (`status: inactive`), their person without a credential: activation
+        (`POST /users/activations`) issues the temporary password. An email already a member of THIS company, in any
+        status, is `already_member`; the email of a person in another company is no clash: they join with the login they
+        have there (existing names kept, credential untouched), and a commit answers the warning `person_existed` when
+        that person is Active in another company. A dry run never answers `person_existed` (it would let a file probe
+        which addresses are people), and judges every person the company does not hold as a fresh one.
+
+        A commit is all or nothing: every row passes and the chunk is written (its persons, members, reporting-line
+        history and one `identity.members_imported.v1` event), or nothing is written and the answer is 422
+        `import_chunk_refused` carrying the per-row `results`. A commit the company changed under (the same email added
+        by hand between the dry run and the commit) is 409 `import_conflict`, nothing written; check the file again.
+
+        `X-Command-Id` makes a chunk retried after a lost answer replay the stored 200 (`X-Idempotent-Replay: true`),
+        nothing created twice. Every chunk, dry run or commit, spends one token of the COMPANY's bulk import budget
+        (`rate_limit.bulk_import`, every bulk route together; 30 a minute, burst 60, by default): 429
+        `import_rate_limited` with `Retry-After`.
+
+        Row fields and codes (`results[].errors` maps a row field to its codes): any field `required`, `too_long`,
+        `invalid` (a name or address that is not valid; `manager_email` too); `email`: `duplicate_in_import`,
+        `already_member`; `role_ids`: `required`, `unknown_role`, `role_not_assignable`; `manager_email`:
+        `manager_not_found`, `manager_left`, `manager_is_self`, `manager_cycle`, `manager_not_eligible`,
+        `manager_row_invalid` (the manager's own row fails). `warnings`: `person_existed`.
+
+        Admin tier only (Company Owner, Administrator, Office Administrator, through `tenant.admin`):
+        `identity.users.import` cannot be held, requested or conferred below it (`admin_tier_required`, 403). LeadKart
+        staff import into a company from inside its operator scope with `platform.users.create` or
+        `platform.users.manage` (`X-Tenant-Id` and `X-Tenant-Scope-Reason`; `400 tenant_scope_reason_required` without
+        the reason); the new members then record no creator, and the operator is named in the history.
+      x-required-permissions: [identity.users.import, platform.users.create, platform.users.manage]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportUsersRequest' }
+      responses:
+        '200':
+          description: The verdict of every row, in row order; on a commit each created row carries its membership `id`
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkImportAnswer' }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name` or `rows`) or `tenant_scope_reason_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "`forbidden` (no `identity.users.import`) or `admin_tier_required` (below the Administrator tier), `impersonation_not_allowed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422':
+          description: "`import_chunk_refused`: a commit with at least one failing row; nothing was written. The body is an ErrorResponse that also carries the verdict of every row (`results`, see `ImportChunkRefusedProblem`; every 4xx names ErrorResponse by `$ref`, so the extra member is documented there)."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /api/v1/users/{userId}/roles:
     post:
@@ -10836,6 +10919,54 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 1, maxLength: 500, description: "Trimmed, then at most 500 characters (not bytes); longer is 422 `reason_too_long`" }
+
+    BulkImportUsersRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, import_id, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean, description: "Verdicts only: nothing is written and the answer is always 200." }
+        import_id: { type: string, format: uuid, description: "Minted by the browser once per import, the same on every chunk." }
+        file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed; no control or invisible characters)." }
+        last_chunk: { type: boolean, description: "This is the import's final chunk." }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportUserRow' } }
+
+    BulkImportUserRow:
+      type: object
+      additionalProperties: false
+      required: [first_name, last_name, email, role_ids]
+      properties:
+        first_name: { type: string }
+        last_name: { type: string }
+        email: { type: string, description: "A sign-in address; once in the import, not already a member of the company." }
+        role_ids: { type: array, items: { type: string, format: uuid }, description: "At least one role of the company the caller may assign." }
+        manager_email: { type: string, description: "The manager's address: a row of this chunk, or a member of the company; empty for none." }
+        manager_in_import: { type: boolean, description: "The manager is a row of the same import in another chunk." }
+
+    BulkImportAnswer:
+      type: object
+      required: [results]
+      properties:
+        results: { type: array, items: { $ref: '#/components/schemas/BulkImportRowResult' } }
+
+    BulkImportRowResult:
+      type: object
+      required: [index, ok]
+      properties:
+        index: { type: integer, minimum: 0, description: "The row's place in the chunk's `rows`, from 0." }
+        ok: { type: boolean }
+        id: { type: string, format: uuid, description: "The created record's id (a committed chunk only)." }
+        errors: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Row field to its codes, in the order they were found." }
+        warnings: { type: array, items: { type: string }, description: "`person_existed` (a commit only)." }
+
+    ImportChunkRefusedProblem:
+      description: The 422 of a refused commit; an ErrorResponse that also carries the verdict of every row.
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          required: [results]
+          properties:
+            results: { type: array, items: { $ref: '#/components/schemas/BulkImportRowResult' } }
 
     ActivateUsersRequest:
       type: object

@@ -593,9 +593,10 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 // tokenAttemptLimiters are the per-session (per-person key) refresh budget and the
 // per-acting-person admin password-reset, email-change, add-member (ADR 0078) and bulk-activation
 // (ADR 0079) budgets the handlers spend, and the per-person company-choice budget (ADR 0079) the
-// two company-choice routes and the company switch share.
+// two company-choice routes and the company switch share, and the per-COMPANY bulk import budget every
+// bulk route spends (one instance, shared by every kind).
 type tokenAttemptLimiters struct {
-	refresh, adminPasswordReset, emailChange, createUser, userActivation, companyChoice *httpmw.KeyedLimiter
+	refresh, adminPasswordReset, emailChange, createUser, userActivation, companyChoice, bulkImport *httpmw.KeyedLimiter
 }
 
 func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
@@ -613,6 +614,7 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 		createUser:         httpmw.NewKeyedLimiter(perSecond(orDefault(rl.CreateUser, defaults.CreateUser))),
 		userActivation:     httpmw.NewKeyedLimiter(perSecond(orDefault(rl.UserActivation, defaults.UserActivation))),
 		companyChoice:      httpmw.NewKeyedLimiter(perSecond(orDefault(rl.CompanyChoice, defaults.CompanyChoice))),
+		bulkImport:         httpmw.NewKeyedLimiter(perSecond(orDefault(rl.BulkImport, defaults.BulkImport))),
 	}
 }
 
@@ -964,6 +966,9 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				// A returning person's credential becomes this company's initial password (ADR 0078, RR-C1).
 				CreateUser: command.NewCreateUserHandler(tx, persons, memberships, tenants, families, tokenAttempts.createUser, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
+
+				ImportMembers: command.NewImportMembersHandler(tx, persons, memberships, roles, reportingHistory, authorityLock,
+					adapters.NewOutboxEnqueuer(), tokenAttempts.bulkImport, now, newPersonID, newMembershipID, ids.NewV7),
 
 				CreateRole:             command.NewCreateRoleHandler(tx, authorityLock, memberships, roles, persons, roleHierarchyEdges, now, newRoleID, newRoleHierarchyEdgeID),
 				UpdateRole:             command.NewUpdateRoleHandler(tx, authorityLock, memberships, roles, persons, now),

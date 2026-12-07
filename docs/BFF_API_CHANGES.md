@@ -958,6 +958,16 @@ Migration `20261207000002` drops the unique index `uq_memberships_person_active`
 | one company per person at sign-in | `403 company_choice_required` + `POST /auth/login/companies`, `POST /auth/login/company`; `POST /auth/company-switches`; capabilities `companies` |
 | refresh reason `session_replaced`: a sign-in on another device | also a company switch |
 
+## 5n. Team import in chunks (branch `feat/import`; bulk import plans 2026-12-07; pre-flight F17)
+
+- New permission `identity.users.import` (closed catalogue; admin tier only, like `identity.users.create`: Company Owner, Administrator, Office Administrator through `tenant.admin`; held, requested or conferred below that tier is `403 admin_tier_required`). LeadKart staff import from inside an operator scope with `platform.users.create` or `platform.users.manage` (`X-Tenant-Id` plus `X-Tenant-Scope-Reason`; without the reason `400 tenant_scope_reason_required`). The generated gate row below reads `identity.users.import`.
+- `POST /users/bulk` (new) body `{dry_run, import_id, file_name, last_chunk, rows: [{first_name, last_name, email, role_ids, manager_email?, manager_in_import?}]}`: 1 to 500 rows, body under 1 MiB (`413 import_chunk_too_large`; the browser keeps a chunk's JSON at most 960,000 bytes). `400 import_request_invalid` for a body that is not one chunk (unknown members refused) with `errors` naming `import_id`, `file_name` or `rows`.
+- Dry run: `200 {results: [{index, ok, errors?: {field: [code]}, warnings?}]}`, nothing written, never `person_existed`. Commit: all or nothing per chunk, `200` with the same results plus each created membership's `id`, or `422 import_chunk_refused {results}` with nothing written; `409 import_conflict` when the company changed under the commit (check the file again). Row codes: `required`, `too_long`, `invalid`, `duplicate_in_import` (email); `already_member`; `unknown_role`, `role_not_assignable`; `manager_not_found`, `manager_left`, `manager_is_self`, `manager_cycle`, `manager_not_eligible`, `manager_row_invalid`. Warning (commit only): `person_existed`, the person is Active in another company and joins with the login they have there.
+- Imported members are created `inactive` (switched off), their person without a credential until `POST /users/activations` issues a temporary password. `GET /users?import_id=<uuid>` lists the members one import created (`status=inactive` while they await activation); not a UUID is `400 invalid_filter`.
+- `X-Command-Id` per chunk: a chunk retried after a lost answer replays the stored `200` (`X-Idempotent-Replay: true`) and creates nothing twice; reuse the id on retry, a new id for the next chunk.
+- Budget: `429 import_rate_limited` with `Retry-After` per COMPANY, every bulk route together (`rate_limit.bulk_import`, 30 a minute, burst 60: a 10,000-row file is 20 dry-run and 20 commit chunks plus re-checks). Every chunk answers within the BFF's 10 s upstream timeout (500 rows: 0.45 s on a development database, a dry run 0.1 s).
+- Writable under an operator scope (see the gate table).
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
@@ -1059,6 +1069,7 @@ Generated from `ports.AddRoutes` by `TestArch_BFFRouteGateTable` (the test fails
 | `DELETE /api/v1/users/{userId}/manager` | `identity.users.update` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/reports/transfer` | `identity.users.update` | honoured; writes allowed |
 | `POST /api/v1/users` | `identity.users.create` | honoured; writes allowed |
+| `POST /api/v1/users/bulk` | `identity.users.import` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/password-resets` | `identity.users.update` | not supported (403 `tenant_scope_not_supported`) |
 | `PUT /api/v1/users/{userId}/email` | `identity.users.update` | not supported (403 `tenant_scope_not_supported`) |
 | `GET /api/v1/roles` | `identity.roles.view` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
