@@ -9,9 +9,10 @@ import (
 // family and ID the record, so the web maps kind to its own route and never parses Go's source keys
 // (several carry a date or a tier for the dedup window: `productID:2026-11-30`, `batchID:90`).
 //
-// ID is set only where the record's own id may stand in a URL (web rule 10: records such as a lead,
-// an order, an invoice; never a person, a member or a company). A kind without a record (the team page,
-// the permission-request box) has no ID.
+// ID is set where the record's own id may stand in a URL (web rule 10: records such as a lead, an
+// order, an invoice), and for [TargetTeamMember], whose member id the web opens as page state, never in
+// a URL (people are never in URLs). Never a person or a company id. A kind without a record (the team
+// page, the permission-request box) has no ID.
 type Target struct {
 	Kind string
 	ID   string
@@ -43,6 +44,9 @@ const (
 	// staff one is the same request in the operator's queue (ADR 0078).
 	TargetEmailChangeRequest      = "email_change_request"
 	TargetStaffEmailChangeRequest = "staff_email_change_request"
+	// TargetTeamMember is one member in Team; ID is the membership id, which the web opens as page
+	// state, never in a URL (owner decision 4: a person who signed in to another company).
+	TargetTeamMember = "team_member"
 )
 
 // TargetKinds is the closed list of kinds (the OpenAPI enum).
@@ -51,7 +55,7 @@ func TargetKinds() []string {
 		TargetLead, TargetLeads, TargetLeadBatch, TargetLeadHandover, TargetWorkItem, TargetTasks, TargetOrder, TargetInvoice,
 		TargetCheque, TargetApprovalRequest, TargetTargets, TargetBatch, TargetProduct, TargetPurchaseOrder,
 		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount, TargetEmailChangeRequest,
-		TargetStaffEmailChangeRequest,
+		TargetStaffEmailChangeRequest, TargetTeamMember,
 	}
 }
 
@@ -76,6 +80,7 @@ var recordKinds = map[string]string{
 	"member_handover_receiver_leads": TargetLeadHandover,
 	"email_change_request":           TargetEmailChangeRequest,
 	"staff_email_change_request":     TargetStaffEmailChangeRequest,
+	"member_signed_in_elsewhere":     TargetTeamMember,
 }
 
 // pageKinds maps a source type that points at a page, not a record, to its kind.

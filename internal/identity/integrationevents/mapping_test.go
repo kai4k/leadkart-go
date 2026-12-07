@@ -277,3 +277,24 @@ func TestMapping_LeftEvent_CarriesTheHandover(t *testing.T) {
 		t.Fatalf("handover = %+v", h)
 	}
 }
+
+// Owner decision 4 (2026-12-08): the session event names the company the sign-in landed in, so
+// Notifications tells the person's other companies (never naming this one).
+func TestMapping_SessionStarted_NamesTheCompany(t *testing.T) {
+	t.Parallel()
+	pid, sid, tid, mid := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
+	got, err := integrationevents.FromDomainEvent(person.SessionStartedEvent{
+		PersonID: person.ID(pid), SessionID: person.SessionID(sid),
+		Company: person.SessionCompany{TenantID: tid, MembershipID: mid}, At: fixedTime(),
+	})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	v1, ok := got.(integrationevents.PersonSessionStartedV1)
+	if !ok {
+		t.Fatalf("type: got %T", got)
+	}
+	if v1.PersonID.String() != pid || v1.SessionID.String() != sid || v1.SessionTenantID.String() != tid || v1.SessionMembershipID.String() != mid {
+		t.Fatalf("got %+v", v1)
+	}
+}

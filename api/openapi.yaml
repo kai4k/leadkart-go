@@ -7840,7 +7840,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_imported]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_imported, member_signed_in_elsewhere]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -13983,7 +13983,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_imported] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_imported, member_signed_in_elsewhere] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }
@@ -13996,15 +13996,18 @@ components:
           description: |
             INB-C2: the record or page the notification is about, so the web maps `kind` to its own route and never
             parses `source_entity_id` (several carry a date or a tier for the dedup window). `id` is the record's id
-            (a UUID) and is present only for a record whose id may stand in a URL; the page-only kinds (`leads`,
+            (a UUID) and is present for a record whose id may stand in a URL (and for `team_member`, below); the page-only kinds (`leads`,
             `tasks`, `targets`, `team`, `permission_requests`, `account`: the member's own sign-in email and
             email-change requests, ADR 0078) and anything that would name a person or a member carry
             none. `email_change_request` (a request waiting for a company approver) and
             `staff_email_change_request` (one waiting for LeadKart staff) carry the request's id.
+            `team_member` (a person still in this company who signed in to another one, category
+            `member_signed_in_elsewhere`, owner decision 4 of 2026-12-08) carries the member's membership id:
+            the one member id sent, which the web opens as page state in Team and never writes into a URL.
             Absent for a notice with no page (a manual one, or a source this list does not know yet).
           required: [kind]
           properties:
-            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request] }
+            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member] }
             id:   { type: string, format: uuid }
         created_at:         { type: string, format: date-time }
         read_at:            { type: string, format: date-time }

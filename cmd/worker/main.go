@@ -520,6 +520,14 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.PurchaseAlertHandlers(notificationsPurchaseAlertSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.MembersImportedHandlers(notificationssubscribers.NewMembersImportedSubscriber(notificationsCreate, logger))...)
+	// Owner decision 4 (2026-12-08): each sign-in tells the person's other companies (never which one).
+	signedInElsewhere := bridges.SignedInElsewhere{
+		Memberships: adapters.NewMembershipRepository(pool, tx),
+		Persons:     adapters.NewPersonRepository(pool, tx),
+		Holders:     adapters.NewPermissionHolderReader(pool, tx),
+	}
+	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.SignedInElsewhereHandlers(
+		notificationssubscribers.NewSignedInElsewhereSubscriber(notificationsCreate, signedInElsewhere, logger))...)
 	for _, h := range cqrsHandlers {
 		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
 			return fmt.Errorf("register cqrs handler: %w", err)

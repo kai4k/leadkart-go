@@ -63,6 +63,7 @@ func TestNotificationRepository_EveryCategoryIsStored(t *testing.T) {
 		notification.CategoryApprovalRequested, notification.CategoryApprovalDecided,
 		notification.CategoryInvoiceDueSoon, notification.CategoryInvoiceOverdue, notification.CategoryChequeBounced,
 		notification.CategoryPurchaseOrderOverdue, notification.CategoryPurchaseBillDue,
+		notification.CategoryEmailChange, notification.CategoryMembersImported, notification.CategoryMemberSignedInElsewhere,
 	} {
 		require.True(t, c.IsValid(), "%s is in the domain's catalogue", c)
 		n, err := notification.New(notification.NewInput{

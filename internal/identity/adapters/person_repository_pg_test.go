@@ -235,7 +235,7 @@ func TestPersonRepository_UpdateByID_CurrentSessionRoundTrip(t *testing.T) {
 	}
 	for _, s := range []person.SessionID{"0190a000-0000-7000-8000-00000000f0a1", "0190a000-0000-7000-8000-00000000f0a2"} {
 		if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-			return true, p2.StartSession(s, testNow)
+			return true, p2.StartSession(s, person.SessionCompany{TenantID: "0190a000-0000-7000-8000-00000000f0b1", MembershipID: "0190a000-0000-7000-8000-00000000f0b2"}, testNow)
 		}); err != nil {
 			t.Fatalf("StartSession %s: %v", s, err)
 		}

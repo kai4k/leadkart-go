@@ -36,6 +36,9 @@ const (
 	SourceStaffEmailChangeRequested = "staff_email_change_request"
 	// SourceMembersImported is one chunk of an import, told to the existing managers it adds reports to.
 	SourceMembersImported = "members_imported"
+	// SourceMemberSignedInElsewhere is a person signing in to another company, told to each company that
+	// still has them (owner decision 4); the source id opens with their membership there.
+	SourceMemberSignedInElsewhere = "member_signed_in_elsewhere"
 )
 
 // SourceTypes is every source type the subscribers write.
@@ -46,6 +49,6 @@ func SourceTypes() []string {
 		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourceHandoverAdmin, SourceHandoverLead,
 		SourceHandoverApprover, SourceHandoverReport, SourceHandoverReceiverLeads, SourceHandoverReceiverTasks,
 		SourceEmailChanged, SourceEmailChangeDenied, SourceEmailChangeRequested, SourceStaffEmailChangeRequested,
-		SourceMembersImported,
+		SourceMembersImported, SourceMemberSignedInElsewhere,
 	}
 }

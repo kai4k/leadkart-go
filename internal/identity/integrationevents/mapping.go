@@ -229,10 +229,12 @@ func FromDomainEvent(d any) (Event, error) {
 			previous = mustParseUUID(e.PreviousSessionID.String())
 		}
 		return PersonSessionStartedV1{
-			PersonID:          mustParseUUID(e.PersonID.String()),
-			SessionID:         mustParseUUID(e.SessionID.String()),
-			PreviousSessionID: previous,
-			OccurredAtUTC:     e.At.UTC(),
+			PersonID:            mustParseUUID(e.PersonID.String()),
+			SessionID:           mustParseUUID(e.SessionID.String()),
+			PreviousSessionID:   previous,
+			SessionTenantID:     mustParseUUID(e.Company.TenantID),
+			SessionMembershipID: mustParseUUID(e.Company.MembershipID),
+			OccurredAtUTC:       e.At.UTC(),
 		}, nil
 
 	case person.SessionEndedEvent:

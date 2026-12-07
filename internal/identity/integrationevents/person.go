@@ -279,15 +279,20 @@ var (
 // decision 2026-11-29). PreviousSessionID is the session it replaced (the zero UUID for
 // the first sign-in); its access tokens answer 401 session_replaced from now on, and
 // its refresh family was revoked in the same transaction (reason session_replaced, its
-// own RefreshTokenFamilyRevokedV1). Subscribers evict the cached session guard (the
-// backstop of the repository's own eviction after the commit).
+// own RefreshTokenFamilyRevokedV1). SessionTenantID and SessionMembershipID name the company
+// the session opened in (owner decision 4, 2026-12-08). Subscribers evict the cached session
+// guard (the backstop of the repository's own eviction after the commit), and Notifications
+// tells every other company where the person is still current that they signed in elsewhere.
+// The event stays Platform: it is the person's, and the companies it concerns are several.
 type PersonSessionStartedV1 struct {
 	platformMarker
 
-	PersonID          uuid.UUID `json:"person_id"`
-	SessionID         uuid.UUID `json:"session_id"`
-	PreviousSessionID uuid.UUID `json:"previous_session_id"`
-	OccurredAtUTC     time.Time `json:"occurred_at_utc"`
+	PersonID            uuid.UUID `json:"person_id"`
+	SessionID           uuid.UUID `json:"session_id"`
+	PreviousSessionID   uuid.UUID `json:"previous_session_id"`
+	SessionTenantID     uuid.UUID `json:"tenant_id"`
+	SessionMembershipID uuid.UUID `json:"membership_id"`
+	OccurredAtUTC       time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

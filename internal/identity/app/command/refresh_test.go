@@ -216,7 +216,7 @@ func seedFamilyForPersonTTL(t *testing.T, rig *refreshRig, p *person.Person, tn 
 		if !loaded.MaySignIn() {
 			return false, nil
 		}
-		return true, loaded.StartSession(person.SessionID(fam.ID()), testNow)
+		return true, loaded.StartSession(person.SessionID(fam.ID()), person.SessionCompany{TenantID: fam.TenantID().String(), MembershipID: ids.NewV7().String()}, testNow)
 	}); err != nil {
 		t.Fatalf("start the session: %v", err)
 	}

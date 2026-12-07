@@ -97,6 +97,11 @@ const (
 	// CategoryMembersImported — people were imported to report to the recipient (an existing
 	// manager), one summary per chunk (identity.members_imported.v1).
 	CategoryMembersImported Category = "members_imported"
+
+	// CategoryMemberSignedInElsewhere — a person still current in the recipient's company signed in to
+	// another company (owner decision 4, 2026-12-08; identity.person_session_started.v1), told to the
+	// members who may mark them as left and their manager. Never names the other company.
+	CategoryMemberSignedInElsewhere Category = "member_signed_in_elsewhere"
 )
 
 // String returns the wire form.
@@ -110,7 +115,8 @@ func (c Category) IsValid() bool {
 		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover,
 		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
 		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
-		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange, CategoryMembersImported:
+		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange, CategoryMembersImported,
+		CategoryMemberSignedInElsewhere:
 		return true
 	}
 	return false

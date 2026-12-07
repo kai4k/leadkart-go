@@ -345,7 +345,7 @@ func mintOperatorJWTExact(t *testing.T, issuer *jwt.Issuer, persons *adapters.Pe
 	}
 	// The operator is signed in on one device (one device at a time): the token names it.
 	session := person.SessionID(ids.NewV7().String())
-	if err := op.StartSession(session, testNow); err != nil {
+	if err := op.StartSession(session, person.SessionCompany{TenantID: ids.NewV7().String(), MembershipID: ids.NewV7().String()}, testNow); err != nil {
 		t.Fatalf("operator StartSession: %v", err)
 	}
 	if err := persons.Add(t.Context(), op); err != nil {

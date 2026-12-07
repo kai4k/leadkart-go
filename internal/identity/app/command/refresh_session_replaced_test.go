@@ -111,7 +111,7 @@ func TestRefresh_TheTokenNamesTheCurrentSession(t *testing.T) {
 func signInElsewhere(t *testing.T, rig *refreshRig, id person.ID) {
 	t.Helper()
 	if err := rig.persons.UpdateByID(t.Context(), id, func(p *person.Person) (bool, error) {
-		return true, p.StartSession(person.SessionID(ids.NewV7().String()), testNow)
+		return true, p.StartSession(person.SessionID(ids.NewV7().String()), person.SessionCompany{TenantID: ids.NewV7().String(), MembershipID: ids.NewV7().String()}, testNow)
 	}); err != nil {
 		t.Fatal(err)
 	}

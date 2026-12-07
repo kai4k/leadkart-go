@@ -18,7 +18,7 @@ func TestStartSession_MakesItTheOneSessionAndNamesTheOneItReplaced(t *testing.T)
 		t.Fatalf("a new person has session %q, want none", p.CurrentSession())
 	}
 
-	if err := p.StartSession("family-a", testNow); err != nil {
+	if err := p.StartSession("family-a", inCompany, testNow); err != nil {
 		t.Fatal(err)
 	}
 	if p.CurrentSession() != "family-a" {
@@ -32,7 +32,7 @@ func TestStartSession_MakesItTheOneSessionAndNamesTheOneItReplaced(t *testing.T)
 		t.Fatalf("event = %#v, want SessionStarted(family-a) with no previous session", first[0])
 	}
 
-	if err := p.StartSession("family-b", testNow); err != nil {
+	if err := p.StartSession("family-b", inCompany, testNow); err != nil {
 		t.Fatal(err)
 	}
 	if p.CurrentSession() != "family-b" {
@@ -44,12 +44,42 @@ func TestStartSession_MakesItTheOneSessionAndNamesTheOneItReplaced(t *testing.T)
 	}
 }
 
+// inCompany is the company a test session opens in.
+var inCompany = person.SessionCompany{TenantID: "tenant-x", MembershipID: "membership-x"}
+
+// Owner decision 4 (2026-12-08): every sign-in names the company it lands in, so each other
+// company that still has the person can be told they signed in elsewhere.
+func TestStartSession_NamesTheCompanyItOpensIn(t *testing.T) {
+	t.Parallel()
+	p := newPerson(t)
+	_ = p.PullEvents()
+	if err := p.StartSession("family-a", inCompany, testNow); err != nil {
+		t.Fatal(err)
+	}
+	events := p.PullEvents()
+	if e, ok := events[0].(person.SessionStartedEvent); !ok || e.Company != inCompany {
+		t.Fatalf("event = %#v, want SessionStarted in %+v", events[0], inCompany)
+	}
+}
+
 func TestStartSession_Refusals(t *testing.T) {
 	t.Parallel()
+	for name, in := range map[string]person.SessionCompany{
+		"no company":    {MembershipID: "membership-x"},
+		"no membership": {TenantID: "tenant-x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newPerson(t)
+			if err := p.StartSession("family-a", in, testNow); !errors.Is(err, person.ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
+	}
 	t.Run("no session id", func(t *testing.T) {
 		t.Parallel()
 		p := newPerson(t)
-		if err := p.StartSession("", testNow); !errors.Is(err, person.ErrInvalid) {
+		if err := p.StartSession("", inCompany, testNow); !errors.Is(err, person.ErrInvalid) {
 			t.Fatalf("err = %v, want ErrInvalid", err)
 		}
 	})
@@ -60,7 +90,7 @@ func TestStartSession_Refusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = p.PullEvents()
-		if err := p.StartSession("family-a", testNow); !errors.Is(err, person.ErrInvalid) {
+		if err := p.StartSession("family-a", inCompany, testNow); !errors.Is(err, person.ErrInvalid) {
 			t.Fatalf("err = %v, want ErrInvalid", err)
 		}
 		if !p.CurrentSession().IsZero() || len(p.PullEvents()) != 0 {
@@ -76,7 +106,7 @@ func TestStartSession_Refusals(t *testing.T) {
 func TestEndSession_EndsOnlyTheCurrentSession(t *testing.T) {
 	t.Parallel()
 	p := newPerson(t)
-	if err := p.StartSession("family-a", testNow); err != nil {
+	if err := p.StartSession("family-a", inCompany, testNow); err != nil {
 		t.Fatal(err)
 	}
 	_ = p.PullEvents()

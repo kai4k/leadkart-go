@@ -181,7 +181,7 @@ func (f platformE2E) mintPlatformOperatorToken(t *testing.T) string {
 		t.Fatalf("person.New: %v", err)
 	}
 	session := person.SessionID(ids.NewV7().String()) // one device at a time: the token names it
-	if err := op.StartSession(session, testNow); err != nil {
+	if err := op.StartSession(session, person.SessionCompany{TenantID: ids.NewV7().String(), MembershipID: ids.NewV7().String()}, testNow); err != nil {
 		t.Fatalf("StartSession: %v", err)
 	}
 	if err := f.id.persons.Add(t.Context(), op); err != nil {

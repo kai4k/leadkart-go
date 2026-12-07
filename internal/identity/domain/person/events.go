@@ -163,12 +163,14 @@ func (AccountUnlockedEvent) isPersonEvent() {}
 // one session (a sign-in; one device at a time). PreviousSessionID is the session it
 // replaced (zero for the first): its access tokens are refused from now on and the
 // login revoked its refresh family in the same transaction (that revocation, reason
-// session_replaced, is the audit row of the device that was signed out). Subscribers
-// evict the cached session guard.
+// session_replaced, is the audit row of the device that was signed out). Company is where the
+// session opened. Subscribers evict the cached session guard and tell the person's other
+// companies they signed in elsewhere.
 type SessionStartedEvent struct {
 	PersonID          ID
 	SessionID         SessionID
 	PreviousSessionID SessionID
+	Company           SessionCompany
 	At                time.Time
 }
 

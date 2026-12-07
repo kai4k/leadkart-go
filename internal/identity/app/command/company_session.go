@@ -395,7 +395,8 @@ func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, member
 		if err := o.families.Add(ctx, family); err != nil {
 			return fmt.Errorf("%s: persist family: %w", o.op, err)
 		}
-		if err := o.replaceSession(ctx, s.check.person, family.ID(), s.reason); err != nil {
+		in := person.SessionCompany{TenantID: family.TenantID().String(), MembershipID: membershipID.String()}
+		if err := o.replaceSession(ctx, s.check.person, family.ID(), in, s.reason); err != nil {
 			return err
 		}
 		stamp, mustChange = cur.SecurityStamp().String(), cur.MustChangePassword()
@@ -477,10 +478,11 @@ func refusalItself(err error) error {
 // families are revoked (one outbox event and audit row each). Lock order person → family rows, as
 // the credential changes take them. Two sign-ins of one person serialise on the person row, so
 // the one that commits last is the one session left: the last sign-in wins, deterministically.
-func (o sessionOpener) replaceSession(ctx context.Context, id person.ID, session refreshtoken.FamilyID, reason string) error {
+// The session names the company it opens in (in), so the person's other companies are told.
+func (o sessionOpener) replaceSession(ctx context.Context, id person.ID, session refreshtoken.FamilyID, in person.SessionCompany, reason string) error {
 	now := o.now()
 	if err := o.persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
-		if err := p.StartSession(person.SessionID(session), now); err != nil {
+		if err := p.StartSession(person.SessionID(session), in, now); err != nil {
 			return false, err
 		}
 		return true, nil
