@@ -386,16 +386,16 @@ func (w *credWorld) activeElsewhere(t *testing.T, m *membership.Membership) {
 type leaveOutcome struct{ passwordKept, requestPending, stampRotated bool }
 
 // departureElsewhere are the places the departing person may stand in another company: the
-// credential (temporary password, pending email change) is person-wide and ends only when the
-// person is Active in no other company (ADR 0079 pre-flight F1, as amended); the stamp rotates
-// either way.
+// temporary password is person-wide and ends only when the person is Active in no other company;
+// the pending email change belongs to the departing company and is cancelled by every departure
+// (ADR 0079 pre-flight F1, as amended); the stamp rotates either way.
 var departureElsewhere = []struct {
 	name  string
 	setup func(t *testing.T, w *credWorld, m *membership.Membership)
 	want  leaveOutcome
 }{
-	{"active in another company keeps the credential", func(t *testing.T, w *credWorld, m *membership.Membership) { w.activeElsewhere(t, m) },
-		leaveOutcome{passwordKept: true, requestPending: true, stampRotated: true}},
+	{"active in another company keeps the temporary password, not this company's request", func(t *testing.T, w *credWorld, m *membership.Membership) { w.activeElsewhere(t, m) },
+		leaveOutcome{passwordKept: true, stampRotated: true}},
 	{"only inactive in another company loses it", func(t *testing.T, w *credWorld, m *membership.Membership) {
 		w.elsewhere(t, m, membership.StatusInactive)
 	}, leaveOutcome{stampRotated: true}},

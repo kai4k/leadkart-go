@@ -126,13 +126,16 @@ func (d departure) mayDeactivate(ctx context.Context, tenantID tenant.ID, actor 
 }
 
 // settle is the credential step of a departure that changed m (no event, nothing to settle), in
-// its transaction. The temporary password and the pending email change belong to the person, not
-// to the company: they end ([departure.leaveCredentials]) only when the person is Active in no
-// other company (ADR 0079, pre-flight F1 as amended: an Inactive membership elsewhere cannot sign
-// in, and its activation issues a fresh temporary password, so it has nothing to keep). The
-// other company's Active membership is read on this transaction ([lockReturning], person row
-// first: the lock order of every return to a company). The stamp rotates either way; this
-// company's refresh families end with the departure's event, the other company's do not.
+// its transaction (ADR 0079, pre-flight F1 as amended). The person's pending email-change request
+// in this company always ends ([departure.cancelRequest]): it belongs to the company it was asked
+// in, whose admins can no longer decide it once the person may sign in elsewhere, and the
+// cancellation is tenant-scoped, so another company's request stays. The temporary password is
+// person-wide: it ends ([departure.expireTemporaryPassword]) only when the person is Active in no
+// other company (an Inactive membership elsewhere cannot sign in, and its activation issues a
+// fresh temporary password, so it has nothing to keep). The other company's Active membership is
+// read on this transaction ([lockReturning], person row first: the lock order of every return to
+// a company). The stamp rotates either way; this company's refresh families end with the
+// departure's event, the other company's do not.
 func (d departure) settle(ctx context.Context, tenantID tenant.ID, actor authority.Actor, m *membership.Membership, reason string, now time.Time) error {
 	if !m.HasPendingEvents() {
 		return nil
@@ -142,26 +145,33 @@ func (d departure) settle(ctx context.Context, tenantID tenant.ID, actor authori
 		return err
 	}
 	if !back.activeElsewhere {
-		if err := d.leaveCredentials(ctx, tenantID, actor, m.PersonID(), now); err != nil {
+		if err := d.expireTemporaryPassword(ctx, m.PersonID(), now); err != nil {
 			return err
 		}
+	}
+	if err := d.cancelRequest(ctx, tenantID, actor, m.PersonID(), now); err != nil {
+		return err
 	}
 	return d.w.rotateStampIfChanged(ctx, m, reason, now)
 }
 
-// leaveCredentials is what a departing person's sign-in loses with them (ADR 0078), in the
-// departure's transaction: a still-valid temporary password an admin issued ends
-// (review ACR-C2: whoever was told it cannot sign in as them at their next company), and
-// their pending email-change request is cancelled (requester_left), attributed to the
-// acting member only when the actor acts as a member of the company (an impersonation
-// session's membership is synthetic, review ACR-M12).
-func (d departure) leaveCredentials(ctx context.Context, tenantID tenant.ID, actor authority.Actor, personID person.ID, now time.Time) error {
+// expireTemporaryPassword ends a still-valid temporary password an admin issued (ADR 0078,
+// review ACR-C2: whoever was told it cannot sign in as them at their next company), in the
+// departure's transaction.
+func (d departure) expireTemporaryPassword(ctx context.Context, personID person.ID, now time.Time) error {
 	err := d.w.facts.persons.UpdateByID(ctx, personID, func(p *person.Person) (bool, error) {
 		return p.ExpireTemporaryPassword(now), nil
 	})
 	if err != nil {
 		return fmt.Errorf("departure: end the temporary password: %w", err)
 	}
+	return nil
+}
+
+// cancelRequest cancels the departing person's pending email-change request in this company
+// (requester_left), attributed to the acting member only when the actor acts as a member of the
+// company (an impersonation session's membership is synthetic, review ACR-M12).
+func (d departure) cancelRequest(ctx context.Context, tenantID tenant.ID, actor authority.Actor, personID person.ID, now time.Time) error {
 	var by membership.ID
 	if actor.ActsAsMemberOf(tenantID) {
 		by = actor.MembershipID()

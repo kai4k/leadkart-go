@@ -1518,9 +1518,9 @@ paths:
         `identity.users.deactivate` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents
         for platform operators; ADR 0068), self-target forbidden (`self_modification_forbidden`), the caller strictly
         outranks the member (`insufficient_rank`; owners may act on owners), and the company's last ACTIVE owner is 409
-        `last_owner_protected` (a switched-off owner does not count: they cannot sign in). The person's still-valid
-        temporary password ends and their pending email-change request is cancelled only when they are active in no other
-        company; the security stamp rotates either way. Idempotent: a switched-off member answers 200 as they are. A member
+        `last_owner_protected` (a switched-off owner does not count: they cannot sign in). Their pending email-change
+        request in this company is cancelled; the person's still-valid temporary password ends only when they are active
+        in no other company; the security stamp rotates either way. Idempotent: a switched-off member answers 200 as they are. A member
         who has left is 409 `user_left` (reactivate them instead). `reason` is required and checked like the departure's.
       x-required-permissions: [identity.users.deactivate]
       parameters:
@@ -1551,7 +1551,7 @@ paths:
       tags: [users]
       summary: Mark a member as left (reason required), handing their work on
       description: |
-        ADR 0079: an Active or a switched-off member leaves the company (status `left`); replaces `POST /users/{userId}/deactivate`. The person's still-valid temporary password ends and their pending email-change request is cancelled only when they are active in no other company.
+        ADR 0079: an Active or a switched-off member leaves the company (status `left`); replaces `POST /users/{userId}/deactivate`. Their pending email-change request in this company is cancelled; the person's still-valid temporary password ends only when they are active in no other company.
 
         Requires `identity.users.deactivate` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068). Self-target forbidden (`self_modification_forbidden`). The caller must strictly outrank the target member (`insufficient_rank`; owners may act on owners; super users and exempt platform operators are exempt), decided inside the transaction that holds the tenant's authority lock (ADR 0069).
 

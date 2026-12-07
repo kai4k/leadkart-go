@@ -165,3 +165,44 @@ func TestE2E_SwitchOff_KeepsTheLoginOfAPersonActiveElsewhere(t *testing.T) {
 		t.Fatalf("signed in to %s, want A %s (the only company left)", got, w.a.TenantID)
 	}
 }
+
+// chooseCompany signs the person in again and chooses membershipID from the choice.
+func (f e2eFixture) chooseCompany(t *testing.T, w twoCompanies, membershipID string) ports.LoginResponse {
+	t.Helper()
+	choice := f.choiceRequired(t, w)
+	r := f.postJSON(t, "/api/v1/auth/login/company", ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: membershipID, DeviceLabel: "e2e"})
+	f.wantStatus(t, "choose "+membershipID, r, http.StatusOK)
+	return decodeInto[ports.LoginResponse](t, r.body)
+}
+
+// Fix round 1, I1 (ADR 0079 F1 as amended): a departure always cancels the departing company's
+// pending email-change request (it belongs to the company it was asked in); only the temporary
+// password, person-wide, stays while the person is Active in another company, and so does that
+// company's session.
+func TestE2E_SwitchOff_CancelsTheDepartingCompanysRequestOfAPersonActiveElsewhere(t *testing.T) {
+	f := newE2EFixture(t)
+	w := f.activeInTwo(t)
+	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
+	inA := f.chooseCompany(t, w, w.person.membershipID)
+	req := f.askEmailChange(t, inA.AccessToken, freshAddress("moving"))
+	inB := f.chooseCompany(t, w, w.membershipB) // one device at a time: A's session ends here
+	// the person holds a temporary password again (a must-change credential with a lifetime)
+	if _, err := f.Pool.Exec(t.Context(), `UPDATE identity.persons SET must_change_password = true,
+		temporary_password_expires_at = now() + interval '1 day' WHERE id = $1`, w.person.personID); err != nil {
+		t.Fatal(err)
+	}
+
+	f.wantStatus(t, "switch off in A", f.switchOff(t, w.a.AccessToken, w.person.membershipID), http.StatusOK)
+
+	if state, cause := f.storedRequest(t, req.ID); state != "cancelled" || cause != "requester_left" {
+		t.Errorf("A's request after the switch-off: %s %s, want cancelled requester_left", state, cause)
+	}
+	r := f.postJSON(t, "/api/v1/auth/refresh", ports.RefreshRequest{RefreshToken: inB.RefreshToken})
+	f.wantStatus(t, "B's session refreshes", r, http.StatusOK)
+	if got := f.capabilitiesTenant(t, decodeInto[ports.LoginResponse](t, r.body).AccessToken); got != w.b.TenantID {
+		t.Errorf("B's refreshed session is in %s, want B %s", got, w.b.TenantID)
+	}
+	if login := f.rawLogin(t, w.person.email, w.person.password); !login.MustChangePassword {
+		t.Error("the temporary password lost its must-change flag")
+	}
+}
