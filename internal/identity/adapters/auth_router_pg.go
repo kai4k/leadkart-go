@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -63,10 +64,10 @@ func derefStr(s *string) string {
 func (r *AuthRouterPG) ResolveByEmail(
 	ctx context.Context,
 	e email.Address,
-) (*person.Person, []command.SignInCompany, error) {
+) (*person.Person, []signin.Company, error) {
 	var (
 		p         *person.Person
-		companies []command.SignInCompany
+		companies []signin.Company
 	)
 	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).GetPersonAndActiveMembershipsByEmail(ctx, e.String())
@@ -127,18 +128,18 @@ var _ query.SignInCompanyReader = (*AuthRouterPG)(nil)
 // SignInCompanies satisfies [query.SignInCompanyReader]: the companies the person is Active in,
 // as ResolveByEmail lists them, by person id (ADR 0079: the company choice), under
 // TxScopePlatform.
-func (r *AuthRouterPG) SignInCompanies(ctx context.Context, personID person.ID) ([]query.SignInCompany, error) {
+func (r *AuthRouterPG) SignInCompanies(ctx context.Context, personID person.ID) ([]signin.Company, error) {
 	rows, err := listSignInCompanies(ctx, r.tx, r.q, personID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]query.SignInCompany, 0, len(rows))
+	out := make([]signin.Company, 0, len(rows))
 	for _, row := range rows {
 		c, err := signInCompany(row.MembershipID, row.TenantID, row.TenantSlug, row.TenantDisplayName, row.TenantStatus)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, query.SignInCompany(c))
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -163,12 +164,12 @@ func listSignInCompanies(ctx context.Context, tx *pg.Transactor, q *db.Queries, 
 }
 
 // signInCompany maps one company row of the sign-in reads.
-func signInCompany(membershipID, tenantID pgtype.UUID, slug, name, status string) (command.SignInCompany, error) {
+func signInCompany(membershipID, tenantID pgtype.UUID, slug, name, status string) (signin.Company, error) {
 	ts, err := tenant.ParseStatus(status)
 	if err != nil {
-		return command.SignInCompany{}, fmt.Errorf("auth router: company status: %w", err)
+		return signin.Company{}, fmt.Errorf("auth router: company status: %w", err)
 	}
-	return command.SignInCompany{
+	return signin.Company{
 		MembershipID: membership.ID(pgconv.UUIDFromPg(membershipID).String()),
 		TenantID:     tenant.ID(pgconv.UUIDFromPg(tenantID).String()),
 		Slug:         slug,

@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
@@ -155,9 +156,9 @@ func TestReactivateUser_SpendsTheResetBudget(t *testing.T) {
 	exec, _ := w.inactiveExec(t)
 	_, err := w.reactivatorWithin(&budget{allow: 0}).Handle(t.Context(), command.ReactivateUserCommand{
 		TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if !errors.As(err, &tooMany) {
-		t.Fatalf("over the budget: %v, want TooManyAttemptsError", err)
+		t.Fatalf("over the budget: %v, want signin.TooManyAttemptsError", err)
 	}
 	if got, _ := w.members.GetByID(t.Context(), awTenant, exec.ID()); got.Status() != membership.StatusLeft {
 		t.Fatal("reactivated over the budget")

@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -296,18 +297,8 @@ type AttemptLimiter interface {
 	Allow(key string) (ok bool, retryAfter time.Duration)
 }
 
-// TooManyAttemptsError is returned when a per-person (or per-session) attempt budget
-// is spent: change-password, refresh, and per acting person an admin's password reset or
-// email change, and an email-change request (ADR 0078). The HTTP layer answers 429 with
-// Retry-After (rounded up to whole seconds).
-type TooManyAttemptsError struct {
-	RetryAfter time.Duration
-}
-
-func (e *TooManyAttemptsError) Error() string { return "too many attempts" }
-
 // spendAttempt takes one attempt from the person's budget, or refuses with
-// [TooManyAttemptsError] carrying the wait.
+// [signin.TooManyAttemptsError] carrying the wait.
 func (h ChangePasswordHandler) spendAttempt(id person.ID) error {
 	return spendAttempt(h.attempts, id.String())
 }
@@ -335,7 +326,7 @@ func refuseBreached(ctx context.Context, checker passwordpolicy.Checker, plainte
 	return nil
 }
 
-// spendAttempt takes one attempt of key's budget in l, or refuses with [TooManyAttemptsError]
+// spendAttempt takes one attempt of key's budget in l, or refuses with [signin.TooManyAttemptsError]
 // carrying the wait. A nil budget refuses too, with a plain wiring error (never unlimited,
 // re-review 5 M1): however a handler was built, a missing limiter closes its route. The one
 // spend of every per-person or per-session budget (change-password, refresh) and of every
@@ -345,7 +336,7 @@ func spendAttempt(l AttemptLimiter, key string) error {
 		return errors.New("attempt budget not wired")
 	}
 	if ok, wait := l.Allow(key); !ok {
-		return &TooManyAttemptsError{RetryAfter: wait}
+		return &signin.TooManyAttemptsError{RetryAfter: wait}
 	}
 	return nil
 }

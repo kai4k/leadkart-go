@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -199,8 +200,8 @@ func TestChooseCompany_NotOffered(t *testing.T) {
 			t.Fatalf("choose %q: %v, want ErrCompanyNotOffered", id, err)
 		}
 	}
-	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: "not-a-token", MembershipID: w.mB.ID(), DeviceLabel: "laptop"}); !errors.Is(err, command.ErrCompanyChoiceExpired) {
-		t.Fatalf("a malformed token: %v, want ErrCompanyChoiceExpired", err)
+	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: "not-a-token", MembershipID: w.mB.ID(), DeviceLabel: "laptop"}); !errors.Is(err, signin.ErrCompanyChoiceExpired) {
+		t.Fatalf("a malformed token: %v, want signin.ErrCompanyChoiceExpired", err)
 	}
 	if fams := w.activeFamilies(t); len(fams) != 0 {
 		t.Fatalf("%d sessions, want none", len(fams))
@@ -218,8 +219,8 @@ func TestChooseCompany_PasswordChangedSince(t *testing.T) {
 	}
 
 	_, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mB.ID(), DeviceLabel: "laptop"})
-	if !errors.Is(err, command.ErrCompanyChoiceExpired) {
-		t.Fatalf("choose after a password change: %v, want ErrCompanyChoiceExpired", err)
+	if !errors.Is(err, signin.ErrCompanyChoiceExpired) {
+		t.Fatalf("choose after a password change: %v, want signin.ErrCompanyChoiceExpired", err)
 	}
 	if fams := w.activeFamilies(t); len(fams) != 0 {
 		t.Fatalf("%d sessions, want none", len(fams))
@@ -246,8 +247,8 @@ func TestChooseCompany_CompanySuspendedSince(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mA.ID(), DeviceLabel: "laptop"}); !errors.Is(err, command.ErrCompanyChoiceExpired) {
-		t.Fatalf("choose a company switched off since: %v, want ErrCompanyChoiceExpired", err)
+	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mA.ID(), DeviceLabel: "laptop"}); !errors.Is(err, signin.ErrCompanyChoiceExpired) {
+		t.Fatalf("choose a company switched off since: %v, want signin.ErrCompanyChoiceExpired", err)
 	}
 }
 
@@ -259,12 +260,12 @@ func TestChooseCompany_SpendsThePersonsBudget(t *testing.T) {
 	choice := w.choice(t)
 	spent := &recordingAttempts{refuse: true}
 	_, err := w.rig.handler.NewChooseCompany(spent).Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mB.ID(), DeviceLabel: "laptop"})
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if !errors.As(err, &tooMany) || len(spent.keys) != 1 || spent.keys[0] != w.person.ID().String() {
 		t.Fatalf("spent budget: %v keys %v, want 429 keyed by the person", err, spent.keys)
 	}
 	unverified := &recordingAttempts{}
-	if _, err := w.rig.handler.NewChooseCompany(unverified).Handle(t.Context(), command.ChooseCompanyCommand{Token: "forged", MembershipID: w.mB.ID()}); !errors.Is(err, command.ErrCompanyChoiceExpired) || len(unverified.keys) != 0 {
+	if _, err := w.rig.handler.NewChooseCompany(unverified).Handle(t.Context(), command.ChooseCompanyCommand{Token: "forged", MembershipID: w.mB.ID()}); !errors.Is(err, signin.ErrCompanyChoiceExpired) || len(unverified.keys) != 0 {
 		t.Fatalf("an unverifiable token: %v keys %v, want expired and no budget spent", err, unverified.keys)
 	}
 }

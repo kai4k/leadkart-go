@@ -9,7 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -54,9 +54,9 @@ func handleLoginCompanies(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		view, err := a.Queries.CompanyChoices.Handle(r.Context(), req.CompanyChoiceToken)
-		var tooMany *query.TooManyAttemptsError
+		var tooMany *signin.TooManyAttemptsError
 		switch {
-		case errors.Is(err, query.ErrCompanyChoiceExpired):
+		case errors.Is(err, signin.ErrCompanyChoiceExpired):
 			writeCompanyChoiceExpired(w)
 			return
 		case errors.As(err, &tooMany):
@@ -94,7 +94,7 @@ func handleLoginCompany(log *slog.Logger, a app.Application) http.Handler {
 			DeviceLabel:  resolveDeviceLabel(req.DeviceLabel, r),
 		})
 		switch {
-		case errors.Is(err, command.ErrCompanyChoiceExpired):
+		case errors.Is(err, signin.ErrCompanyChoiceExpired):
 			writeCompanyChoiceExpired(w)
 			return
 		case writePasswordWorkRefusal(w, err):

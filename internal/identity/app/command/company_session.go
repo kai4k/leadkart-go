@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -20,35 +21,13 @@ import (
 
 // ----- Several active companies (ADR 0079) -----------------------------------
 
-// SignInCompany is one company a person is Active in, as the sign-in sees it: the membership, its
-// company, the company's name and its status now (only a company whose members may sign in is
-// offered, [tenant.Status.MembersMaySignIn]).
-type SignInCompany struct {
-	MembershipID membership.ID
-	TenantID     tenant.ID
-	Slug         string
-	DisplayName  string
-	TenantStatus tenant.Status
-}
-
-// signInable keeps the companies whose members may sign in now, in their order.
-func signInable(companies []SignInCompany) []SignInCompany {
-	var out []SignInCompany
-	for _, c := range companies {
-		if c.TenantStatus.MembersMaySignIn() {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
 // CompanyChoice is the answer to a right password of a person who may sign in to more than one
 // company: a short-lived token ([jwt.CompanyChoiceTTL]) to exchange for a session in one of
 // Companies ([ChooseCompanyHandler]). No session exists until then.
 type CompanyChoice struct {
 	Token     string
 	ExpiresAt time.Time
-	Companies []SignInCompany
+	Companies []signin.Company
 }
 
 // CompanyChoiceRequiredError is the login's answer when the verified person may sign in to more
@@ -62,11 +41,6 @@ type CompanyChoiceRequiredError struct {
 func (e *CompanyChoiceRequiredError) Error() string {
 	return fmt.Sprintf("login: choose one of %d companies", len(e.Choice.Companies))
 }
-
-// ErrCompanyChoiceExpired refuses a company choice whose token is malformed, signed by no key of
-// ours, expired, or stale: the person's credential changed since the password was proved (their
-// security stamp rotated), or the person or the membership is gone. The person signs in again.
-var ErrCompanyChoiceExpired = errors.New("company choice: the choice expired; sign in again")
 
 // ErrCompanyNotOffered refuses a choice of a membership the token did not offer.
 var ErrCompanyNotOffered = errors.New("company choice: the company was not offered")
@@ -82,11 +56,11 @@ type ChooseCompanyCommand struct {
 // verify ([jwt.Issuer.VerifyCompanyChoice]); one attempt of the person's company_choice budget is
 // spent once it does (an unverifiable token spends none); the membership must be one it offered.
 // The session step re-reads the person under a SHARE lock and refuses when their security stamp is
-// no longer the token's ([ErrCompanyChoiceExpired]: the password changed, a temporary one was
+// no longer the token's ([signin.ErrCompanyChoiceExpired]: the password changed, a temporary one was
 // issued, the account was switched off somewhere), when they may no longer sign in
 // ([ErrAccountSuspended], [ErrTemporaryPasswordExpired]) or when the company's members may no
 // longer sign in ([ErrTenantSuspended], [ErrTenantNotActive]); a membership no longer Active is
-// [ErrCompanyChoiceExpired]. Otherwise it is the login's session: one device at a time.
+// [signin.ErrCompanyChoiceExpired]. Otherwise it is the login's session: one device at a time.
 type ChooseCompanyHandler struct {
 	opener   sessionOpener
 	attempts AttemptLimiter
@@ -105,7 +79,7 @@ func (h LoginHandler) NewChooseCompany(attempts AttemptLimiter) ChooseCompanyHan
 func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyCommand) (LoginResult, error) {
 	claims, err := h.opener.jwt.VerifyCompanyChoice(cmd.Token)
 	if err != nil {
-		return LoginResult{}, ErrCompanyChoiceExpired
+		return LoginResult{}, signin.ErrCompanyChoiceExpired
 	}
 	if err := spendAttempt(h.attempts, claims.Subject); err != nil {
 		return LoginResult{}, err
@@ -119,11 +93,11 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 			person: person.ID(claims.Subject),
 			proof: func(cur *person.Person) error {
 				if cur.SecurityStamp().String() != stamp {
-					return ErrCompanyChoiceExpired
+					return signin.ErrCompanyChoiceExpired
 				}
 				return nil
 			},
-			refused: ErrCompanyChoiceExpired,
+			refused: signin.ErrCompanyChoiceExpired,
 		},
 		membership:  cmd.MembershipID,
 		deviceLabel: cmd.DeviceLabel,

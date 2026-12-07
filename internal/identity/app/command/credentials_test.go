@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
@@ -450,9 +451,9 @@ func TestAdminResetPassword_AttemptBudgetPerActingAdmin(t *testing.T) {
 	if _, err := h.Handle(t.Context(), cmd); err != nil {
 		t.Fatal(err)
 	}
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if _, err := h.Handle(t.Context(), cmd); !errors.As(err, &tooMany) {
-		t.Fatalf("second reset: %v, want TooManyAttemptsError", err)
+		t.Fatalf("second reset: %v, want signin.TooManyAttemptsError", err)
 	}
 	if limiter.keys[0] != admin.PersonID().String() {
 		t.Fatalf("budget keyed by %q, want the admin's person", limiter.keys[0])
@@ -655,9 +656,9 @@ func TestChangeUserEmail_BudgetAndRefusals(t *testing.T) {
 	if err := edit(exec.ID(), w.adminOf(t, admin), "one@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if err := edit(exec.ID(), w.adminOf(t, admin), "two@example.com"); !errors.As(err, &tooMany) {
-		t.Fatalf("second edit: %v, want TooManyAttemptsError", err)
+		t.Fatalf("second edit: %v, want signin.TooManyAttemptsError", err)
 	}
 	staffLimiter := &budget{allow: 0}
 	err := w.staffEmailEditorWithin(staffLimiter).Handle(t.Context(), command.ChangePersonEmailCommand{
@@ -897,9 +898,9 @@ func TestEmailChangeRequests_CreateIsBudgetedPerActingPerson(t *testing.T) {
 	if _, err := h.Handle(t.Context(), cmd); !errors.Is(err, command.ErrEmailTaken) {
 		t.Fatalf("first: %v", err)
 	}
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if _, err := h.Handle(t.Context(), cmd); !errors.As(err, &tooMany) {
-		t.Fatalf("second: %v, want TooManyAttemptsError", err)
+		t.Fatalf("second: %v, want signin.TooManyAttemptsError", err)
 	}
 	if limiter.keys[0] != exec.PersonID().String() {
 		t.Fatalf("budget keyed by %q, want the requester's person", limiter.keys[0])

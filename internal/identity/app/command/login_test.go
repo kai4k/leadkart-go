@@ -32,6 +32,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -124,7 +125,7 @@ func (f *fakeAuthRouter) CheckSessionTarget(_ context.Context, id membership.ID)
 
 // ResolveByEmail answers the seeded person and a company per seeded membership, ordered by name
 // then membership id like the SQL adapter.
-func (f *fakeAuthRouter) ResolveByEmail(_ context.Context, e email.Address) (*person.Person, []command.SignInCompany, error) {
+func (f *fakeAuthRouter) ResolveByEmail(_ context.Context, e email.Address) (*person.Person, []signin.Company, error) {
 	if f.resolveErr != nil {
 		return nil, nil, f.resolveErr
 	}
@@ -132,16 +133,16 @@ func (f *fakeAuthRouter) ResolveByEmail(_ context.Context, e email.Address) (*pe
 	if !ok {
 		return nil, nil, person.ErrNotFound
 	}
-	var companies []command.SignInCompany
+	var companies []signin.Company
 	for _, m := range append([]*membership.Membership{row.m}, f.more[e]...) {
 		if m == nil {
 			continue
 		}
-		companies = append(companies, command.SignInCompany{
+		companies = append(companies, signin.Company{
 			MembershipID: m.ID(), TenantID: m.TenantID(), DisplayName: f.names[m.TenantID()], TenantStatus: f.status(m.TenantID()),
 		})
 	}
-	slices.SortFunc(companies, func(a, b command.SignInCompany) int {
+	slices.SortFunc(companies, func(a, b signin.Company) int {
 		if c := strings.Compare(strings.ToLower(a.DisplayName), strings.ToLower(b.DisplayName)); c != 0 {
 			return c
 		}

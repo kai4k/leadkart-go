@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
@@ -299,9 +300,9 @@ func TestCreateUser_BudgetPerActingPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := h.Handle(t.Context(), joinCmd(t, "second@example.test", w.admin))
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if !errors.As(err, &tooMany) {
-		t.Fatalf("over the budget: %v, want TooManyAttemptsError", err)
+		t.Fatalf("over the budget: %v, want signin.TooManyAttemptsError", err)
 	}
 	if _, err := w.persons.GetByEmail(t.Context(), mustAddr(t, "second@example.test")); !errors.Is(err, person.ErrNotFound) {
 		t.Fatal("a person was created over the budget")

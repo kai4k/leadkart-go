@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -510,7 +511,7 @@ const argonBusyRetryAfter = "2"
 // the person's attempt budget is spent (429 + Retry-After). It reports whether it
 // wrote a response.
 func writePasswordWorkRefusal(w http.ResponseWriter, err error) bool {
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	switch {
 	case errors.Is(err, argon2.ErrBusy):
 		w.Header().Set("Retry-After", argonBusyRetryAfter)

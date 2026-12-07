@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
@@ -352,9 +353,9 @@ func TestActivateUsers_OneAttemptPerCall(t *testing.T) {
 	}
 	extra := w.switchedOff(t, nil)
 	_, err := w.activatorWithin(limiter).Handle(t.Context(), command.ActivateUsersCommand{TenantID: awTenant, MembershipIDs: []membership.ID{extra.ID()}, Actor: admin})
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if !errors.As(err, &tooMany) || w.statusOf(t, extra.ID()) != membership.StatusInactive {
-		t.Fatalf("over the budget: %v, status %s, want TooManyAttemptsError and inactive", err, w.statusOf(t, extra.ID()))
+		t.Fatalf("over the budget: %v, status %s, want signin.TooManyAttemptsError and inactive", err, w.statusOf(t, extra.ID()))
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -19,11 +20,11 @@ const choicePerson = "0190a000-0000-7000-8000-0000000000aa"
 
 // companiesReader answers fixed companies for choicePerson, in the order given.
 type companiesReader struct {
-	companies []query.SignInCompany
+	companies []signin.Company
 	asked     []person.ID
 }
 
-func (r *companiesReader) SignInCompanies(_ context.Context, id person.ID) ([]query.SignInCompany, error) {
+func (r *companiesReader) SignInCompanies(_ context.Context, id person.ID) ([]signin.Company, error) {
 	r.asked = append(r.asked, id)
 	if id != choicePerson {
 		return nil, nil
@@ -54,7 +55,7 @@ func choiceIssuer(t *testing.T, now time.Time) *jwt.Issuer {
 func TestCompanyChoices_ListsTheOfferedCompaniesStillOpen(t *testing.T) {
 	t.Parallel()
 	iss := choiceIssuer(t, choiceNow)
-	reader := &companiesReader{companies: []query.SignInCompany{
+	reader := &companiesReader{companies: []signin.Company{
 		{MembershipID: "m-alpha", TenantID: "t-alpha", DisplayName: "alpha labs", TenantStatus: tenant.StatusActive},
 		{MembershipID: "m-beta", TenantID: "t-beta", DisplayName: "Beta", TenantStatus: tenant.StatusSuspended},
 		{MembershipID: "m-new", TenantID: "t-new", DisplayName: "Joined since", TenantStatus: tenant.StatusActive},
@@ -104,8 +105,8 @@ func TestCompanyChoices_RefusesAnythingButAFreshChoiceToken(t *testing.T) {
 	} {
 		reader, budget := &companiesReader{}, &spendRecorder{}
 		_, err := query.NewCompanyChoicesHandler(c.iss, reader, budget).Handle(t.Context(), c.tok)
-		if !errors.Is(err, query.ErrCompanyChoiceExpired) {
-			t.Errorf("%s: %v, want ErrCompanyChoiceExpired", name, err)
+		if !errors.Is(err, signin.ErrCompanyChoiceExpired) {
+			t.Errorf("%s: %v, want signin.ErrCompanyChoiceExpired", name, err)
 		}
 		if len(budget.keys) != 0 || len(reader.asked) != 0 {
 			t.Errorf("%s: budget %v reads %v, want neither before the token verifies", name, budget.keys, reader.asked)
@@ -122,8 +123,8 @@ func TestCompanyChoices_SpentBudgetIsTooManyAttempts(t *testing.T) {
 	}
 	reader := &companiesReader{}
 	_, err = query.NewCompanyChoicesHandler(iss, reader, &spendRecorder{refuse: true}).Handle(t.Context(), tok)
-	var tooMany *query.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if !errors.As(err, &tooMany) || tooMany.RetryAfter != 30*time.Second || len(reader.asked) != 0 {
-		t.Fatalf("spent budget: %v (reads %v), want TooManyAttemptsError 30s and no read", err, reader.asked)
+		t.Fatalf("spent budget: %v (reads %v), want signin.TooManyAttemptsError 30s and no read", err, reader.asked)
 	}
 }

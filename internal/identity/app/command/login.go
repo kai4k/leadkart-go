@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -180,7 +181,7 @@ func newLockedError(lockedUntil time.Time) *lockedError {
 // queries, so the two extra reads happen only once the password verified
 // ([AuthRouter.LoadMembership]).
 type AuthRouter interface {
-	ResolveByEmail(ctx context.Context, e email.Address) (*person.Person, []SignInCompany, error)
+	ResolveByEmail(ctx context.Context, e email.Address) (*person.Person, []signin.Company, error)
 	// LoadMembership returns the membership fully hydrated (role assignments and
 	// permission overrides loaded) so the resolver can compute auth claims.
 	LoadMembership(ctx context.Context, id membership.ID) (*membership.Membership, error)
@@ -406,7 +407,7 @@ func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult
 	if err != nil {
 		return LoginResult{}, err
 	}
-	usable := signInable(v.companies)
+	usable := signin.Open(v.companies)
 	if len(usable) > 1 {
 		return LoginResult{}, h.offerChoice(ctx, v, usable)
 	}
@@ -448,7 +449,7 @@ func (h LoginHandler) verifiedCheck(v verifiedLogin) credentialCheck {
 // password still alive), then answers [CompanyChoiceRequiredError] with a choice token bound to
 // the stamp read under that lock and offering usable. No family, no session: the choice opens it
 // ([ChooseCompanyHandler]).
-func (h LoginHandler) offerChoice(ctx context.Context, v verifiedLogin, usable []SignInCompany) error {
+func (h LoginHandler) offerChoice(ctx context.Context, v verifiedLogin, usable []signin.Company) error {
 	o := h.opener()
 	var stamp string
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
@@ -533,7 +534,7 @@ func claimPermissionNames(perms []*permission.Permission, slug string) []string 
 type verifiedLogin struct {
 	person *person.Person
 	// companies are the companies the person is Active in (at least one), by name.
-	companies []SignInCompany
+	companies []signin.Company
 	// verifiedHash is the stored hash the password was checked against, captured
 	// BEFORE the verify: the session insert refuses when the stored hash moved.
 	verifiedHash person.PasswordHash
@@ -628,7 +629,7 @@ func (h LoginHandler) resolveAndVerify(ctx context.Context, cmd LoginCommand) (v
 
 // attemptRealAccount is the attempt against a usable account: register, lock gate,
 // the one verify, the success clear. See [LoginHandler.resolveAndVerify].
-func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, p *person.Person, companies []SignInCompany) (verifiedLogin, error) {
+func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, p *person.Person, companies []signin.Company) (verifiedLogin, error) {
 	password, oversize := boundedPassword(cmd.Password)
 
 	// Register the attempt first; the lock decision is read from the row it wrote.

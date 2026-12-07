@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 )
 
 // Refresh meets no per-address limit (owner decision 2026-11-29): its budget is the
@@ -27,9 +28,9 @@ func TestRefresh_PerSessionAttemptBudget(t *testing.T) {
 		t.Fatalf("first refresh: %v", err)
 	}
 	_, err = h.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: first.RefreshTokenPlain})
-	var tooMany *command.TooManyAttemptsError
+	var tooMany *signin.TooManyAttemptsError
 	if !errors.As(err, &tooMany) || tooMany.RetryAfter <= 0 {
-		t.Fatalf("second refresh over the budget: %v, want TooManyAttemptsError carrying the wait", err)
+		t.Fatalf("second refresh over the budget: %v, want signin.TooManyAttemptsError carrying the wait", err)
 	}
 	fam, err := rig.families.GetByTokenHash(t.Context(), refreshmintHashOf(t, first.RefreshTokenPlain))
 	if err != nil {

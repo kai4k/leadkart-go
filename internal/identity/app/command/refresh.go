@@ -122,7 +122,7 @@ type RefreshHandler struct {
 	// handler refreshes a session at most as often as it allows, keyed by the person whose
 	// family the presented token belongs to (one device at a time, so that is the session;
 	// review PSR-M1; owner decision 2026-11-29: the credential routes meet no per-address
-	// limit). A refused refresh rotates nothing and answers [TooManyAttemptsError]; a token
+	// limit). A refused refresh rotates nothing and answers [signin.TooManyAttemptsError]; a token
 	// that names no session spends nothing.
 	attempts AttemptLimiter
 }
