@@ -499,12 +499,13 @@ func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCom
 		// of every return to a company (person row, then the membership; re-review 2 RR2-M4),
 		// so a reactivation neither commits inside a guarded change nor deadlocks with a join
 		// (TestE2E_PersonChangeGuard_ReactivationCannotCommit...). Under that lock, a person
-		// Active in another company keeps their login (ADR 0079: their credential is not replaced).
+		// still with another company keeps their login ([keepsSharedLogin]; ADR 0079, owner
+		// decision 2026-12-08: their credential is not replaced).
 		back, err := lockReturning(ctx, h.w.facts.persons, h.w.facts.memberships, m.PersonID(), email.Address{}, cmd.TenantID)
 		if err != nil {
 			return err
 		}
-		if keepsLogin = back.activeElsewhere; keepsLogin {
+		if keepsLogin = back.keepsLogin; keepsLogin {
 			return nil
 		}
 		issue := person.InitialPasswordIssue{TenantID: cmd.TenantID.String(), MembershipID: m.ID().String(), By: actor.OperatorPersonID()}

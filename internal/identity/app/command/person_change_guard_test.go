@@ -100,16 +100,16 @@ func (s *scriptedMemberships) ListAllForPerson(ctx context.Context, _ person.ID)
 	return s.next(), nil
 }
 
-// ListActiveRefsForPersonInTx is the same script read on the caller's
-// transaction (the next entry, active memberships only).
-func (s *scriptedMemberships) ListActiveRefsForPersonInTx(ctx context.Context, _ person.ID) ([]membership.ActiveRef, error) {
+// ListCurrentRefsForPersonInTx is the same script read on the caller's
+// transaction (the next entry, current memberships only).
+func (s *scriptedMemberships) ListCurrentRefsForPersonInTx(ctx context.Context, _ person.ID) ([]membership.Ref, error) {
 	if !inGuardTx(ctx) {
 		s.onTxReadOutsideTx++
 	}
-	var out []membership.ActiveRef
+	var out []membership.Ref
 	for _, m := range s.next() {
-		if m.Status() == membership.StatusActive {
-			out = append(out, membership.ActiveRef{ID: m.ID(), TenantID: m.TenantID()})
+		if m.Status().IsCurrent() {
+			out = append(out, membership.RefOf(m))
 		}
 	}
 	return out, nil

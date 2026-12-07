@@ -459,44 +459,6 @@ func (q *Queries) InsertRoleAssignments(ctx context.Context, arg InsertRoleAssig
 	return err
 }
 
-const listActiveMembershipRefsForPerson = `-- name: ListActiveMembershipRefsForPerson :many
-SELECT id, tenant_id
-FROM   identity.tenant_memberships
-WHERE  person_id = $1
-  AND  status    = 'active'
-ORDER  BY tenant_id
-`
-
-type ListActiveMembershipRefsForPersonRow struct {
-	ID       pgtype.UUID
-	TenantID pgtype.UUID
-}
-
-// The person's ACTIVE memberships in every tenant, id and tenant only. Run by
-// MembershipRepository.ListActiveRefsForPersonInTx inside a savepoint that sets
-// the platform scope and is rolled back, on the caller's transaction: the person
-// change guard's re-read under the tenant authority lock and the person row, and
-// the join's re-check of an existing person under the same locks.
-func (q *Queries) ListActiveMembershipRefsForPerson(ctx context.Context, personID pgtype.UUID) ([]ListActiveMembershipRefsForPersonRow, error) {
-	rows, err := q.db.Query(ctx, listActiveMembershipRefsForPerson, personID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListActiveMembershipRefsForPersonRow
-	for rows.Next() {
-		var i ListActiveMembershipRefsForPersonRow
-		if err := rows.Scan(&i.ID, &i.TenantID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listActiveMembershipsForPerson = `-- name: ListActiveMembershipsForPerson :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
@@ -753,6 +715,46 @@ func (q *Queries) ListAllMembershipsInTenantPage(ctx context.Context, arg ListAl
 			&i.CreatedByMembershipID,
 			&i.ImportID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCurrentMembershipRefsForPerson = `-- name: ListCurrentMembershipRefsForPerson :many
+SELECT id, tenant_id, status
+FROM   identity.tenant_memberships
+WHERE  person_id = $1
+  AND  status IN ('active', 'inactive')
+ORDER  BY tenant_id
+`
+
+type ListCurrentMembershipRefsForPersonRow struct {
+	ID       pgtype.UUID
+	TenantID pgtype.UUID
+	Status   string
+}
+
+// The person's CURRENT (active or inactive) memberships in every tenant: id,
+// tenant and status. Run by MembershipRepository.ListCurrentRefsForPersonInTx
+// inside a savepoint that sets the platform scope and is rolled back, on the
+// caller's transaction: the person change guard's re-read under the tenant
+// authority lock and the person row, and the join's re-check of an existing
+// person under the same locks.
+func (q *Queries) ListCurrentMembershipRefsForPerson(ctx context.Context, personID pgtype.UUID) ([]ListCurrentMembershipRefsForPersonRow, error) {
+	rows, err := q.db.Query(ctx, listCurrentMembershipRefsForPerson, personID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCurrentMembershipRefsForPersonRow
+	for rows.Next() {
+		var i ListCurrentMembershipRefsForPersonRow
+		if err := rows.Scan(&i.ID, &i.TenantID, &i.Status); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

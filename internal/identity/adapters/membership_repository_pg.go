@@ -767,7 +767,7 @@ func (r *MembershipRepository) ListAllForPerson(
 	return out, nil
 }
 
-// ErrNoTx is returned by [MembershipRepository.ListActiveRefsForPersonInTx] when
+// ErrNoTx is returned by [MembershipRepository.ListCurrentRefsForPersonInTx] when
 // ctx carries no unit-of-work transaction: that read exists to stay on its
 // caller's connection, so it never opens one of its own.
 var ErrNoTx = errors.New("identity: this membership read must run inside a UoW tx")
@@ -777,8 +777,9 @@ var ErrNoTx = errors.New("identity: this membership read must run inside a UoW t
 // scope off the transaction again, so it is not skipped).
 const platformReadRollbackTimeout = 5 * time.Second
 
-// ListActiveRefsForPersonInTx satisfies [membership.Repository]: the person's
-// active memberships in every tenant, read on the transaction ctx carries.
+// ListCurrentRefsForPersonInTx satisfies [membership.Repository]: the person's
+// current (Active or Inactive) memberships in every tenant, read on the
+// transaction ctx carries.
 //
 // The caller's transaction is usually scoped to ONE tenant, and row-level
 // security would hide the person's memberships elsewhere. The read therefore
@@ -787,7 +788,7 @@ const platformReadRollbackTimeout = 5 * time.Second
 // transaction-local setting to what it was before the savepoint, so the
 // transaction leaves this method with exactly the scope it entered with. A pure
 // read loses nothing in the rollback.
-func (r *MembershipRepository) ListActiveRefsForPersonInTx(ctx context.Context, personID person.ID) ([]membership.ActiveRef, error) {
+func (r *MembershipRepository) ListCurrentRefsForPersonInTx(ctx context.Context, personID person.ID) ([]membership.Ref, error) {
 	uid, err := parsePersonIDForMembership(personID)
 	if err != nil {
 		return nil, err
@@ -796,17 +797,22 @@ func (r *MembershipRepository) ListActiveRefsForPersonInTx(ctx context.Context, 
 	if !ok {
 		return nil, ErrNoTx
 	}
-	var out []membership.ActiveRef
+	var out []membership.Ref
 	err = readAsPlatformOnTx(ctx, tx, func(sp pgx.Tx) error {
-		rows, err := r.q.WithTx(sp).ListActiveMembershipRefsForPerson(ctx, pgconv.PgUUID(uid))
+		rows, err := r.q.WithTx(sp).ListCurrentMembershipRefsForPerson(ctx, pgconv.PgUUID(uid))
 		if err != nil {
-			return fmt.Errorf("membership repo: list active refs for person: %w", err)
+			return fmt.Errorf("membership repo: list current refs for person: %w", err)
 		}
-		out = make([]membership.ActiveRef, 0, len(rows))
+		out = make([]membership.Ref, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, membership.ActiveRef{
+			status, err := membership.ParseStatus(row.Status)
+			if err != nil {
+				return fmt.Errorf("membership repo: list current refs for person: %w", err)
+			}
+			out = append(out, membership.Ref{
 				ID:       membership.ID(pgconv.UUIDFromPg(row.ID).String()),
 				TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+				Status:   status,
 			})
 		}
 		return nil
@@ -818,7 +824,7 @@ func (r *MembershipRepository) ListActiveRefsForPersonInTx(ctx context.Context, 
 }
 
 // readAsPlatformOnTx runs read on tx with the platform scope on, inside a
-// savepoint that is always rolled back (see ListActiveRefsForPersonInTx, its
+// savepoint that is always rolled back (see ListCurrentRefsForPersonInTx, its
 // only caller). When the savepoint cannot be rolled back the transaction may
 // still carry the platform scope, so that is an error even if read succeeded:
 // the caller must not go on. The rollback runs on a context of its own, so a

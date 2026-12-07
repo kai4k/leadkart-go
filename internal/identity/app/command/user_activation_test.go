@@ -613,3 +613,56 @@ func (r failingPersons) UpdateByID(ctx context.Context, id person.ID, fn func(*p
 		return ok, err
 	})
 }
+
+// Owner decision 2026-12-08 (review C1(a)): a person still with another company (Active OR switched
+// off there) keeps the login they share with it, so a company that activates them can never issue
+// a credential an admin of the other company would not know (the takeover chain: issue here, then
+// enter the other company as them). Only a Left membership elsewhere is not current; and a person
+// with no credential yet (imported, never activated anywhere) gets the first temporary password from
+// whichever company activates them first.
+func TestActivateUsers_CurrentElsewhereKeepsTheLogin(t *testing.T) {
+	t.Parallel()
+	awaiting := func(addr string) func(id person.ID) *person.Person {
+		return func(id person.ID) *person.Person {
+			p, err := person.NewAwaitingActivation(id, mustAddr(t, addr), "No", "Credential", testNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+	}
+	cases := []struct {
+		name       string
+		seed       func(id person.ID) *person.Person
+		elsewhere  membership.Status
+		wantIssued bool
+	}{
+		{"switched off elsewhere, holding a login", nil, membership.StatusInactive, false},
+		{"active elsewhere, holding a login", nil, membership.StatusActive, false},
+		{"left elsewhere, holding a login", nil, membership.StatusLeft, true},
+		{"switched off elsewhere, no credential yet", awaiting("imported-twice@authz.test"), membership.StatusInactive, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newCredWorld(t)
+			admin := w.adminActing(t)
+			m := w.switchedOff(t, tc.seed)
+			w.elsewhere(t, m, tc.elsewhere)
+			before := w.got(t, m.PersonID())
+
+			res := activate(t, w.activator(), admin, m.ID())
+			if len(res.Activated) != 1 {
+				t.Fatalf("activated %+v skipped %+v, want one activated", res.Activated, res.Skipped)
+			}
+			a := res.Activated[0]
+			if issued := a.TemporaryPassword != ""; issued != tc.wantIssued || a.PersonExisted == tc.wantIssued {
+				t.Fatalf("answer %+v, want a password issued %v", a, tc.wantIssued)
+			}
+			got := w.got(t, m.PersonID())
+			if !tc.wantIssued && (got.PasswordHash() != before.PasswordHash() || !got.SecurityStamp().Equal(before.SecurityStamp())) {
+				t.Fatal("the login of a person still with another company changed")
+			}
+		})
+	}
+}

@@ -184,7 +184,7 @@ func (f e2eFixture) afterADeparture(t *testing.T, w twoCompanies, inB ports.Logi
 // stays pending: only the departing company's request ends.
 func TestE2E_SwitchOff_KeepsTheOtherCompanysCredential(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.activeInTwo(t) // the password B issued (the person was Active nowhere then)
+	w := f.activeInTwo(t) // the login A issued (still A's while switched off there)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
 	inB := f.chooseCompany(t, w, w.membershipB)
 	req := f.askEmailChange(t, inB.AccessToken, freshAddress("staying"))
@@ -238,4 +238,38 @@ func TestE2E_CompanyChoice_SignOutDoesNotReviveTheToken(t *testing.T) {
 	if replay.status != http.StatusUnauthorized || errCodeOf(replay) != ports.ErrCodeCompanyChoiceExpired {
 		t.Fatalf("the token replayed after the sign-out: %d %s, want 401 company_choice_expired", replay.status, replay.body)
 	}
+}
+
+// Review C1, owner decision 2026-12-08: no company takes over the login of a person another company
+// still has. P is switched off in A (the state of every imported member). B adds P: P keeps A's
+// login (person_existed, the password B typed never signs in), and B may not reset it (P is still
+// A's: only P or LeadKart staff). A activates P: the same login, so B never knew a password of P
+// and cannot enter A as them.
+func TestE2E_SwitchedOffElsewhere_NoCompanyTakesTheLoginOver(t *testing.T) {
+	f := newE2EFixture(t)
+	a := f.registerAndLogin(t, "zeta")
+	b := f.registerAndLogin(t, "alpha")
+	m := f.createMember(t, a, "takeover")
+	f.wantStatus(t, "switch off in A", f.switchOff(t, a.AccessToken, m.membershipID), http.StatusOK)
+
+	typed := "Typed-By-B-2026!" + m.personID[:8]
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users", b.AccessToken,
+		ports.CreateUserRequest{Email: m.email, Password: typed, FirstName: "Take", LastName: "Over"})
+	f.wantStatus(t, "B adds a person switched off in A", r, http.StatusCreated)
+	inB := decodeInto[ports.CreateUserResponse](t, r.body)
+	if !inB.PersonExisted || inB.PersonID != m.personID {
+		t.Fatalf("B's member: person %s person_existed %v, want A's person and true", inB.PersonID, inB.PersonExisted)
+	}
+	f.wantSignInRefused(t, "the password B typed", m.email, typed)
+	f.wantForbidden(t, "B resets a person still A's",
+		f.authedJSON(t, http.MethodPost, "/api/v1/users/"+inB.MembershipID+"/password-resets", b.AccessToken, nil),
+		http.StatusForbidden, ports.ErrCodeNotAllowedCrossCompany)
+	f.wantForbidden(t, "B changes the email of a person still A's",
+		f.authedJSON(t, http.MethodPut, "/api/v1/users/"+inB.MembershipID+"/email", b.AccessToken, ports.ChangeUserEmailRequest{Email: freshAddress("taken-over")}),
+		http.StatusForbidden, ports.ErrCodeNotAllowedCrossCompany)
+
+	if got := f.activatedOne(t, a.AccessToken, m.membershipID); !got.PersonExisted || got.TemporaryPassword != "" {
+		t.Fatalf("A activates P: person_existed %v, password of %d characters; want the login P has", got.PersonExisted, len(got.TemporaryPassword))
+	}
+	f.wantSignInRefused(t, "the password B typed, once A activated P", m.email, typed)
 }

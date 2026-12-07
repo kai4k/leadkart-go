@@ -45,8 +45,9 @@ func (f e2eFixture) activeInTwo(t *testing.T) twoCompanies {
 		ports.CreateUserRequest{Email: m.email, Password: m.password, FirstName: "Two", LastName: "Companies"})
 	f.wantStatus(t, "B adds the same person", r, http.StatusCreated)
 	inB := decodeInto[ports.CreateUserResponse](t, r.body)
-	if inB.PersonID != m.personID {
-		t.Fatalf("B's member is person %s, want the same person %s", inB.PersonID, m.personID)
+	if inB.PersonID != m.personID || !inB.PersonExisted {
+		t.Fatalf("B's member is person %s person_existed %v, want the same person %s and true (switched off in A is still A's)",
+			inB.PersonID, inB.PersonExisted, m.personID)
 	}
 	got := f.activatedOne(t, a.AccessToken, m.membershipID)
 	if !got.PersonExisted || got.TemporaryPassword != "" {
@@ -218,7 +219,7 @@ func TestE2E_Activations_ActiveElsewhereKeepsCredential(t *testing.T) {
 // company (the only one left), still to be changed.
 func TestE2E_SwitchOff_KeepsTheLoginOfAPersonActiveElsewhere(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.activeInTwo(t) // the password B set is temporary: must change at first sign-in
+	w := f.joinedTwo(t) // the password A issued is temporary: must change at first sign-in
 	f.wantStatus(t, "switch off in B", f.switchOff(t, w.b.AccessToken, w.membershipB), http.StatusOK)
 
 	login := f.rawLogin(t, w.person.email, w.person.password)

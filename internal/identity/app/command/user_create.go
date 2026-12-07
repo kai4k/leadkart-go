@@ -254,15 +254,16 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 	if err != nil {
 		return CreateUserResult{}, err
 	}
-	// keepsLogin: an existing person Active in another company joins with the login they have
-	// there (ADR 0079, pre-flight F7), decided under their row lock.
+	// keepsLogin: an existing person still with another company (Active or switched off there)
+	// joins with the login they share with it ([keepsSharedLogin]; ADR 0079, owner decision
+	// 2026-12-08), decided under their row lock.
 	keepsLogin := false
 	if existing != nil {
 		back, err := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.Email, cmd.TenantID)
 		if err != nil {
 			return CreateUserResult{}, err
 		}
-		existing, keepsLogin = back.person, back.activeElsewhere
+		existing, keepsLogin = back.person, back.keepsLogin
 		// Re-review 2 RR2-M1: a returning person's credential is never replaced in an
 		// impersonation session (one who keeps their login is given none).
 		if !keepsLogin {

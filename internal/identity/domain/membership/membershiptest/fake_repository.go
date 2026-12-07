@@ -458,17 +458,17 @@ func (f *FakeRepository) ListAllForPerson(_ context.Context, personID person.ID)
 	return out, nil
 }
 
-// ListActiveRefsForPersonInTx returns the id and tenant of the Person's ACTIVE
-// Memberships across all tenants, ordered by tenant. The fake has no
-// transaction to require; the SQL adapter refuses to run outside one.
-func (f *FakeRepository) ListActiveRefsForPersonInTx(_ context.Context, personID person.ID) ([]membership.ActiveRef, error) {
-	var out []membership.ActiveRef
+// ListCurrentRefsForPersonInTx returns the id, tenant and status of the Person's
+// CURRENT (Active or Inactive) Memberships across all tenants, ordered by tenant.
+// The fake has no transaction to require; the SQL adapter refuses to run outside one.
+func (f *FakeRepository) ListCurrentRefsForPersonInTx(_ context.Context, personID person.ID) ([]membership.Ref, error) {
+	var out []membership.Ref
 	for _, m := range f.rows {
-		if m.PersonID() == personID && m.Status() == membership.StatusActive {
-			out = append(out, membership.ActiveRef{ID: m.ID(), TenantID: m.TenantID()})
+		if m.PersonID() == personID && m.Status().IsCurrent() {
+			out = append(out, membership.RefOf(m))
 		}
 	}
-	slices.SortFunc(out, func(a, b membership.ActiveRef) int {
+	slices.SortFunc(out, func(a, b membership.Ref) int {
 		return cmp.Compare(a.TenantID.String(), b.TenantID.String())
 	})
 	return out, nil

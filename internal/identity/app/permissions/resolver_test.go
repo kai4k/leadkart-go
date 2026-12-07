@@ -96,8 +96,8 @@ func (f *fakeMembershipRepo) GetDepths(context.Context, tenant.ID, []membership.
 func (f *fakeMembershipRepo) ListAllForPerson(context.Context, person.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListAllForPerson unused")
 }
-func (f *fakeMembershipRepo) ListActiveRefsForPersonInTx(context.Context, person.ID) ([]membership.ActiveRef, error) {
-	return nil, errors.New("fake: ListActiveRefsForPersonInTx unused")
+func (f *fakeMembershipRepo) ListCurrentRefsForPersonInTx(context.Context, person.ID) ([]membership.Ref, error) {
+	return nil, errors.New("fake: ListCurrentRefsForPersonInTx unused")
 }
 func (f *fakeMembershipRepo) ListForTenantPage(context.Context, tenant.ID, time.Time, string, int) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListForTenantPage unused")

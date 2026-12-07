@@ -63,13 +63,13 @@ func NewPersonChangeGuard(uow pg.UnitOfWork, lock AuthorityLocker, m membership.
 }
 
 // guardPlan is what one guarded change decides with: the actor (zero for a change no
-// member decides), admit (refuses the person's active memberships before any lock; nil
-// admits any), check (runs under each active tenant's lock, with the fresh actor and
+// member decides), admit (refuses on the person's CURRENT memberships, Active and Inactive,
+// before any lock; nil admits any), check (runs under each active tenant's lock, with the fresh actor and
 // the member as it is committed now) and platform (no tenant lock at all: the change runs
 // in one platform-scope transaction, decided by admit alone).
 type guardPlan struct {
 	actor    authority.Actor
-	admit    func(active []*membership.Membership) error
+	admit    func(current []*membership.Membership) error
 	check    func(ctx context.Context, tenantID tenant.ID, actor authority.Actor, member authority.Member) error
 	platform bool
 }
@@ -123,11 +123,12 @@ func (g PersonChangeGuard) PrecheckCredentialChange(ctx context.Context, tenantI
 // of tenantID, decided by actor from inside that company (ADR 0078):
 // [PersonChangeGuard.PrecheckCredentialChange] on the token's actor, then, under the
 // tenant's authority lock, [authority.Actor.MayManageCredentials] on the fresh actor and
-// the member as committed. The person is active in no other company
-// ([ErrNotAllowedCrossCompany]: their sign-in is that company's too, so LeadKart staff
-// decide) and target is active ([ErrCredentialsMemberInactive]). change runs in that
-// tenant's transaction, with the person row held and the active set re-read on it, so a
-// reactivation cannot slip in between.
+// the member as committed. The person is still with no other company: a current
+// membership elsewhere, Active or Inactive ([membership.CurrentElsewhere]; owner decision
+// 2026-12-08), is [ErrNotAllowedCrossCompany] (their sign-in is that company's too, so only
+// the person or LeadKart staff change it); and target is active
+// ([ErrCredentialsMemberInactive]). change runs in that tenant's transaction, with the person
+// row held and the current set re-read on it, so a reactivation cannot slip in between.
 func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID tenant.ID, target membership.ID, actor authority.Actor,
 	change func(ctx context.Context, actor authority.Actor, personID person.ID) error,
 ) error {
@@ -141,8 +142,8 @@ func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID ten
 	var decided authority.Actor
 	plan := guardPlan{
 		actor: actor,
-		admit: func(active []*membership.Membership) error {
-			return admitOneCompany(active, tenantID, target)
+		admit: func(current []*membership.Membership) error {
+			return admitOneCompany(current, tenantID, target)
 		},
 		check: func(_ context.Context, _ tenant.ID, fresh authority.Actor, member authority.Member) error {
 			decided = fresh
@@ -154,28 +155,33 @@ func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID ten
 
 // RunStaffCredentialChange applies change to the sign-in of person personID, decided by
 // LeadKart staff through the platform surface (ADR 0078): admit decides on the person's
-// active memberships (whether the target is staff themself, a super user's only), and
+// current memberships (whether the target is staff themself, a super user's only), and
 // change runs in ONE platform-scope transaction once the person row is held and the active
 // set re-read on it is the one admit decided on; otherwise the guard starts over and admit
 // decides again (re-review OOS-2: a target made staff since the read is never changed by a
 // non-super operator). No tenant authority lock: no company's member decides.
-func (g PersonChangeGuard) RunStaffCredentialChange(ctx context.Context, personID person.ID, admit func(active []*membership.Membership) error,
+func (g PersonChangeGuard) RunStaffCredentialChange(ctx context.Context, personID person.ID, admit func(current []*membership.Membership) error,
 	change func(ctx context.Context) error,
 ) error {
 	return g.run(ctx, personID, guardPlan{admit: admit, platform: true}, change)
 }
 
-// admitOneCompany: the person's active membership is target (review ACR-I2: only ACTIVE
-// memberships count, as the design says; a past membership elsewhere does not make the
-// person another company's). Active elsewhere is [ErrNotAllowedCrossCompany]; active
-// nowhere (target inactive) is [ErrCredentialsMemberInactive].
-func admitOneCompany(active []*membership.Membership, tenantID tenant.ID, target membership.ID) error {
-	for _, m := range active {
-		if m.TenantID() != tenantID {
-			return ErrNotAllowedCrossCompany
-		}
+// admitOneCompany: the person is still with no company but tenantID (owner decision
+// 2026-12-08, review C1(a): a CURRENT membership elsewhere, Active or Inactive, makes the
+// person's one login that company's too; a Left one does not, review ACR-I2) and their one
+// Active membership is target. Current elsewhere is [ErrNotAllowedCrossCompany]; target not
+// Active is [ErrCredentialsMemberInactive].
+func admitOneCompany(current []*membership.Membership, tenantID tenant.ID, target membership.ID) error {
+	refs := make([]membership.Ref, 0, len(current))
+	for _, m := range current {
+		refs = append(refs, membership.RefOf(m))
 	}
-	if len(active) != 1 || active[0].ID() != target {
+	if membership.CurrentElsewhere(refs, tenantID) {
+		return ErrNotAllowedCrossCompany
+	}
+	if !slices.ContainsFunc(current, func(m *membership.Membership) bool {
+		return m.ID() == target && m.Status() == membership.StatusActive
+	}) {
 		return ErrCredentialsMemberInactive
 	}
 	return nil
@@ -194,38 +200,52 @@ func (g PersonChangeGuard) run(ctx context.Context, personID person.ID, plan gua
 	return ErrPersonMembershipsChanging
 }
 
-// activeMemberships lists the person's ACTIVE memberships, ordered by tenant.
-func (g PersonChangeGuard) activeMemberships(ctx context.Context, personID person.ID) ([]*membership.Membership, error) {
+// currentMemberships lists the person's CURRENT (Active or Inactive) memberships, ordered by
+// tenant.
+func (g PersonChangeGuard) currentMemberships(ctx context.Context, personID person.ID) ([]*membership.Membership, error) {
 	all, err := g.w.facts.memberships.ListAllForPerson(ctx, personID)
 	if err != nil {
 		return nil, fmt.Errorf("person change guard: list memberships: %w", err)
 	}
-	var active []*membership.Membership
+	var current []*membership.Membership
 	for _, m := range all {
+		if m.Status().IsCurrent() {
+			current = append(current, m)
+		}
+	}
+	slices.SortFunc(current, func(a, b *membership.Membership) int {
+		return strings.Compare(a.TenantID().String(), b.TenantID().String())
+	})
+	return current, nil
+}
+
+// activeOf is the Active ones of current: the tenants whose last owner the guard protects (an
+// Inactive member holds no authority there).
+func activeOf(current []*membership.Membership) []*membership.Membership {
+	var active []*membership.Membership
+	for _, m := range current {
 		if m.Status() == membership.StatusActive {
 			active = append(active, m)
 		}
 	}
-	slices.SortFunc(active, func(a, b *membership.Membership) int {
-		return strings.Compare(a.TenantID().String(), b.TenantID().String())
-	})
-	return active, nil
+	return active
 }
 
 func (g PersonChangeGuard) runOnce(ctx context.Context, personID person.ID, plan guardPlan, change func(ctx context.Context) error) error {
 	now := g.w.now()
-	active, err := g.activeMemberships(ctx, personID)
+	current, err := g.currentMemberships(ctx, personID)
 	if err != nil {
 		return err
 	}
 	if plan.admit != nil {
-		if err := plan.admit(active); err != nil {
+		if err := plan.admit(current); err != nil {
 			return err
 		}
 	}
+	active := activeOf(current)
 	if len(active) == 0 || plan.platform {
 		return g.w.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-			return g.lockVerifyAndChange(ctx, personID, active, change)
+			return g.lockVerifyAndChange(ctx, personID, current, change)
 		})
 	}
 	for i, m := range active {
@@ -244,7 +264,7 @@ func (g PersonChangeGuard) runOnce(ctx context.Context, personID person.ID, plan
 				}
 			}
 			if last {
-				return g.lockVerifyAndChange(ctx, personID, active, change)
+				return g.lockVerifyAndChange(ctx, personID, current, change)
 			}
 			return nil
 		})
@@ -257,8 +277,9 @@ func (g PersonChangeGuard) runOnce(ctx context.Context, personID person.ID, plan
 
 // lockVerifyAndChange runs inside the change transaction (a tenant's, or the
 // platform's when the person has no active membership): it takes the person
-// row, re-reads the person's active memberships ON THAT TRANSACTION and applies
-// the change only when they are the ones the guard decided on.
+// row, re-reads the person's current memberships ON THAT TRANSACTION and applies
+// the change only when they are the ones the guard decided on (the same ids, each
+// in the same status).
 func (g PersonChangeGuard) lockVerifyAndChange(ctx context.Context, personID person.ID, guarded []*membership.Membership, change func(ctx context.Context) error) error {
 	if err := g.w.lockPerson(ctx, personID); err != nil {
 		return err
@@ -266,23 +287,25 @@ func (g PersonChangeGuard) lockVerifyAndChange(ctx context.Context, personID per
 	// The tenant authority lock and the person row are held: this read must not
 	// ask the pool for a second connection (see the type's comment), so it is the
 	// repository's one read that runs on the caller's transaction.
-	now, err := g.w.facts.memberships.ListActiveRefsForPersonInTx(ctx, personID)
+	now, err := g.w.facts.memberships.ListCurrentRefsForPersonInTx(ctx, personID)
 	if err != nil {
 		return fmt.Errorf("person change guard: re-read memberships: %w", err)
 	}
-	if !sameActiveSet(guarded, now) {
+	if !sameCurrentSet(guarded, now) {
 		return errMembershipsChanged
 	}
 	return change(ctx)
 }
 
-// sameActiveSet reports whether the guarded memberships are exactly the active
-// ones read now (both ordered by tenant; a person has at most one active
-// membership per tenant).
-func sameActiveSet(guarded []*membership.Membership, now []membership.ActiveRef) bool {
+// sameCurrentSet reports whether the guarded memberships are exactly the current
+// ones read now, each in the same status (both ordered by tenant; a person has at
+// most one membership per tenant).
+func sameCurrentSet(guarded []*membership.Membership, now []membership.Ref) bool {
 	now = slices.Clone(now)
-	slices.SortFunc(now, func(a, b membership.ActiveRef) int {
+	slices.SortFunc(now, func(a, b membership.Ref) int {
 		return strings.Compare(a.TenantID.String(), b.TenantID.String())
 	})
-	return slices.EqualFunc(guarded, now, func(x *membership.Membership, y membership.ActiveRef) bool { return x.ID() == y.ID })
+	return slices.EqualFunc(guarded, now, func(x *membership.Membership, y membership.Ref) bool {
+		return x.ID() == y.ID && x.Status() == y.Status
+	})
 }

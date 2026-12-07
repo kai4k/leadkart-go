@@ -2,6 +2,7 @@ package command
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -77,5 +78,67 @@ func TestLockReturning_AnswersWhereElseThePersonIsActive(t *testing.T) {
 		if err != nil || !back.activeElsewhere {
 			t.Fatalf("active in another company (address %q): %+v %v, want activeElsewhere and no refusal", a, back, err)
 		}
+	}
+}
+
+// Owner decision 2026-12-08 (review C1(a), M9): keepsLogin is a credential held AND a current
+// membership (Active or Inactive) elsewhere; activeElsewhere stays Active-only (the departure's
+// temporary-password decision).
+func TestLockReturning_KeepsTheLoginOfAPersonCurrentElsewhere(t *testing.T) {
+	t.Parallel()
+	const (
+		here  = tenant.ID("0190b000-0000-7000-8000-000000000001")
+		there = tenant.ID("0190b000-0000-7000-8000-000000000002")
+	)
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=4$YWJjZGVmZ2g$ZS1zdHViLWhhc2gtdGVzdC1maXh0dXJlLW9ubHk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name                       string
+		credential                 bool
+		elsewhere                  membership.Status
+		wantKeeps, wantActiveThere bool
+	}{
+		{"active elsewhere", true, membership.StatusActive, true, true},
+		{"switched off elsewhere", true, membership.StatusInactive, true, false},
+		{"left elsewhere", true, membership.StatusLeft, false, false},
+		{"switched off elsewhere, no credential yet", false, membership.StatusInactive, false, false},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pid := person.ID(fmt.Sprintf("0190b000-0000-7000-8000-0000000001%02d", i))
+			addr, err := email.New(fmt.Sprintf("keeps-%d@lock.test", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var p *person.Person
+			if tc.credential {
+				p, err = person.New(pid, addr, "Ke", "Eps", hash, now)
+			} else {
+				p, err = person.NewAwaitingActivation(pid, addr, "Ke", "Eps", now)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			persons := persontest.NewFakeRepository()
+			if err := persons.Add(t.Context(), p); err != nil {
+				t.Fatal(err)
+			}
+			members := membershiptest.NewFakeRepository()
+			if err := members.Add(t.Context(), membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(fmt.Sprintf("0190b000-0000-7000-8000-0000000002%02d", i)),
+				PersonID: pid, TenantID: there, Status: tc.elsewhere, JoinedAt: now})); err != nil {
+				t.Fatal(err)
+			}
+			back, err := lockReturning(t.Context(), persons, members, pid, email.Address{}, here)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if back.keepsLogin != tc.wantKeeps || back.activeElsewhere != tc.wantActiveThere {
+				t.Fatalf("keepsLogin %v activeElsewhere %v, want %v %v", back.keepsLogin, back.activeElsewhere, tc.wantKeeps, tc.wantActiveThere)
+			}
+		})
 	}
 }

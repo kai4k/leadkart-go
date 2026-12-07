@@ -266,13 +266,13 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 		keepsLogin := false
 		if existing != nil {
 			// Re-review 2 RR2-M4: the returning owner's person row first (one lock order for
-			// every return to a company), read again under it; one Active in another company
-			// keeps their login (ADR 0079, pre-flight F7).
+			// every return to a company), read again under it; one still with another company
+			// keeps their login ([keepsSharedLogin]; ADR 0079, owner decision 2026-12-08).
 			back, lerr := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.AdminEmail, tid)
 			if lerr != nil {
 				return lerr
 			}
-			existing, keepsLogin = back.person, back.activeElsewhere
+			existing, keepsLogin = back.person, back.keepsLogin
 		}
 		t, terr := tenant.New(
 			tid,

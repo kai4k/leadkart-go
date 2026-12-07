@@ -441,14 +441,42 @@ func TestAdminCredentialChanges_PersonActiveInAnotherCompanyIsStaffs(t *testing.
 	}
 }
 
-// Only ACTIVE memberships elsewhere make a person staff's (review ACR-I2): one who once
-// worked for another company is still their current company's to reset and to edit.
-func TestAdminCredentialChanges_InactiveMembershipElsewhereStaysTheCompanys(t *testing.T) {
+// Owner decision 2026-12-08 (review C1(a)): a membership elsewhere that is still current makes the
+// person's login that company's too, switched off (Inactive) as much as Active: the company's reset
+// and email edit answer ErrNotAllowedCrossCompany and change nothing. Before, a company could reset
+// a person another company had switched off (or imported), sign in as them once that company
+// activated them, and work there in their name.
+func TestAdminCredentialChanges_SwitchedOffElsewhereIsStaffs(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
 	admin := w.member(t, w.admin)
 	exec := w.member(t, w.exec)
 	w.elsewhere(t, exec, membership.StatusInactive)
+	personFor(t, w.persons, admin.PersonID())
+	personFor(t, w.persons, exec.PersonID())
+	before := w.got(t, exec.PersonID())
+	adminActor := w.adminOf(t, admin)
+	if _, err := w.resetter().Handle(t.Context(), command.AdminResetPasswordCommand{TenantID: awTenant, MembershipID: exec.ID(), Actor: adminActor}); !errors.Is(err, command.ErrNotAllowedCrossCompany) {
+		t.Fatalf("reset: %v, want ErrNotAllowedCrossCompany", err)
+	}
+	if err := w.emailEditor().Handle(t.Context(), command.ChangeUserEmailCommand{TenantID: awTenant, MembershipID: exec.ID(),
+		Email: mustAddr(t, "moved@example.com"), Actor: adminActor}); !errors.Is(err, command.ErrNotAllowedCrossCompany) {
+		t.Fatalf("edit: %v, want ErrNotAllowedCrossCompany", err)
+	}
+	got := w.got(t, exec.PersonID())
+	if got.PasswordHash() != before.PasswordHash() || got.MustChangePassword() || !got.Email().Equal(before.Email()) || !got.SecurityStamp().Equal(before.SecurityStamp()) {
+		t.Fatal("a refused change reached the login of a person switched off in another company")
+	}
+}
+
+// Only a Left membership elsewhere is not current (review ACR-I2 as amended): one who once worked
+// for another company is still their current company's to reset and to edit.
+func TestAdminCredentialChanges_LeftElsewhereStaysTheCompanys(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.member(t, w.admin)
+	exec := w.member(t, w.exec)
+	w.elsewhere(t, exec, membership.StatusLeft)
 	personFor(t, w.persons, admin.PersonID())
 	personFor(t, w.persons, exec.PersonID())
 	adminActor := w.adminOf(t, admin)
@@ -559,10 +587,10 @@ func (s becomesStaff) ListAllForPerson(ctx context.Context, id person.ID) ([]*me
 	return append(all, m), err
 }
 
-func (s becomesStaff) ListActiveRefsForPersonInTx(ctx context.Context, id person.ID) ([]membership.ActiveRef, error) {
-	refs, err := s.FakeRepository.ListActiveRefsForPersonInTx(ctx, id)
+func (s becomesStaff) ListCurrentRefsForPersonInTx(ctx context.Context, id person.ID) ([]membership.Ref, error) {
+	refs, err := s.FakeRepository.ListCurrentRefsForPersonInTx(ctx, id)
 	if *s.reads >= s.after {
-		refs = append(refs, membership.ActiveRef{ID: membership.ID(awID(9050)), TenantID: s.platform})
+		refs = append(refs, membership.Ref{ID: membership.ID(awID(9050)), TenantID: s.platform, Status: membership.StatusActive})
 	}
 	return refs, err
 }

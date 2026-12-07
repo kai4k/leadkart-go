@@ -286,14 +286,12 @@ func TestCreateUser_PersonActiveElsewhereKeepsTheirPassword(t *testing.T) {
 	}
 }
 
-// ADR 0078 unchanged for a person Active nowhere: a switched-off or left membership elsewhere does
-// not let them keep a credential (they cannot sign in there); the joining company's initial
-// password replaces theirs.
+// ADR 0078 unchanged for a person current nowhere: a membership elsewhere they have left does not
+// let them keep a credential; the joining company's initial password replaces theirs.
 func TestCreateUser_PersonActiveNowhereGetsTheInitialPassword(t *testing.T) {
 	t.Parallel()
 	w := newJoinWorld(t)
 	existing := w.returning(t, "nowhere@example.test")
-	w.memberElsewhere(t, existing.ID(), membership.StatusInactive)
 	w.memberElsewhere(t, existing.ID(), membership.StatusLeft)
 	before := w.got(t, existing.ID()).SecurityStamp()
 	fam := seedActiveFamily(t, w.families, existing.ID())
@@ -483,5 +481,27 @@ func TestRegisterTenant_ReturningOwnerIsLockedBeforeTheMembership(t *testing.T) 
 	}
 	if len(*writes) < 2 || (*writes)[0] != "person" || (*writes)[1] != "membership" {
 		t.Fatalf("writes %v, want the person row first, then the membership", *writes)
+	}
+}
+
+// Owner decision 2026-12-08 (review C1(a)): a person switched off in another company is still with
+// it; joining them keeps the login they share with it (PersonExisted, the typed password ignored).
+// Adding them is never blocked (owner decision 1): it is that company's job to mark them as left.
+func TestCreateUser_PersonSwitchedOffElsewhereKeepsTheirPassword(t *testing.T) {
+	t.Parallel()
+	w := newJoinWorld(t)
+	existing := w.returning(t, "switched-off@example.test")
+	w.memberElsewhere(t, existing.ID(), membership.StatusInactive)
+	before := w.got(t, existing.ID())
+
+	res, err := w.create(t).Handle(t.Context(), joinCmd(t, "switched-off@example.test", w.admin))
+	if err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	if !res.PersonExisted || res.PersonID != existing.ID() {
+		t.Fatalf("result %+v, want the existing person, PersonExisted", res)
+	}
+	if got := w.got(t, existing.ID()); got.PasswordHash() != before.PasswordHash() || !got.SecurityStamp().Equal(before.SecurityStamp()) {
+		t.Fatal("the login of a person switched off in another company changed")
 	}
 }

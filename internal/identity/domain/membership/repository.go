@@ -2,6 +2,7 @@ package membership
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -35,10 +36,31 @@ type MemberByEmail struct {
 	Membership *Membership
 }
 
-// ActiveRef names one active Membership of a Person: its id and its tenant.
-type ActiveRef struct {
+// Ref names one Membership of a Person: its id, its tenant and its status.
+type Ref struct {
 	ID       ID
 	TenantID tenant.ID
+	Status   Status
+}
+
+// RefOf is m's [Ref].
+func RefOf(m *Membership) Ref { return Ref{ID: m.ID(), TenantID: m.TenantID(), Status: m.Status()} }
+
+// CurrentElsewhere reports whether refs hold a CURRENT membership (Active or Inactive, never Left)
+// in a company other than t (owner decision 2026-12-08, review C1(a) and M9): the person is still
+// with that company, so the one login they share is that company's too. It is the one predicate of
+// every check that guards a credential, an email or a security stamp a company would change: such a
+// person keeps their login when a company joins or activates them, and no company admin resets,
+// re-issues or re-addresses it (only the person, or LeadKart staff).
+func CurrentElsewhere(refs []Ref, t tenant.ID) bool {
+	return slices.ContainsFunc(refs, func(r Ref) bool { return r.TenantID != t && r.Status.IsCurrent() })
+}
+
+// ActiveElsewhere reports whether refs hold an ACTIVE membership in a company other than t: the
+// person signs in there. Only a departure asks it (whether the person-wide temporary password stays
+// usable); every credential guard asks [CurrentElsewhere].
+func ActiveElsewhere(refs []Ref, t tenant.ID) bool {
+	return slices.ContainsFunc(refs, func(r Ref) bool { return r.TenantID != t && r.Status == StatusActive })
 }
 
 // Repository persists Membership aggregates.
@@ -161,8 +183,9 @@ type Repository interface {
 	// (not ErrNotFound) when the Person has no Memberships.
 	ListAllForPerson(ctx context.Context, personID person.ID) ([]*Membership, error)
 
-	// ListActiveRefsForPersonInTx returns the id and tenant of every ACTIVE
-	// Membership the Person holds across ALL tenants, ordered by tenant, read ON
+	// ListCurrentRefsForPersonInTx returns the id, tenant and status of every
+	// CURRENT (Active or Inactive) Membership the Person holds across ALL
+	// tenants, ordered by tenant, read ON
 	// THE CALLER'S UNIT OF WORK: it never takes a connection of its own, and it
 	// refuses to run when ctx carries no transaction. Whatever scope that unit
 	// of work has (one tenant's, or the platform's), it has the same scope when
@@ -175,7 +198,7 @@ type Repository interface {
 	// tenant once the pool's other connections are held by requests waiting on
 	// those locks. A fitness test pins that nothing else calls it; every other
 	// cross-tenant read uses [Repository.ListAllForPerson].
-	ListActiveRefsForPersonInTx(ctx context.Context, personID person.ID) ([]ActiveRef, error)
+	ListCurrentRefsForPersonInTx(ctx context.Context, personID person.ID) ([]Ref, error)
 
 	// HasActiveSuperAdmin reports whether the supplied tenant has any
 	// active Membership holding a role flagged is_super_admin=true.

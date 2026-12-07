@@ -138,12 +138,12 @@ func (s credentialStore) applyPassword(ctx context.Context, id person.ID, hash p
 
 // staffScope is a staff credential change (ADR 0078, the platform surface): decide lets
 // the policy decide on the operator and on whether the target is LeadKart staff themself
-// (an active member of the platform tenant), and answers the person's active memberships
+// (an active member of the platform tenant), and answers the person's ACTIVE memberships
 // (read with a connection of their own, before any transaction, so a refused operator spends
 // nothing); run then applies the change through the person change guard
 // ([PersonChangeGuard.RunStaffCredentialChange]): in ONE platform-scope transaction (the
 // person row, their families and any company's request row), once the person row is held
-// and the active memberships read through that transaction are the ones the staff rule
+// and the current memberships read through that transaction are the ones the staff rule
 // decided on; otherwise the rule decides again (re-review OOS-2), so a target made staff
 // since the first read is never changed by a non-super operator.
 type staffScope struct {
@@ -159,20 +159,20 @@ func (s staffScope) decide(ctx context.Context, actor authority.Actor, id person
 	if err != nil {
 		return nil, fmt.Errorf("credentials: list memberships: %w", err)
 	}
-	var active []*membership.Membership
+	var current []*membership.Membership
 	for _, m := range all {
-		if m.Status() == membership.StatusActive {
-			active = append(active, m)
+		if m.Status().IsCurrent() {
+			current = append(current, m)
 		}
 	}
-	if err := staffRule(actor, id)(active); err != nil {
+	if err := staffRule(actor, id)(current); err != nil {
 		return nil, err
 	}
-	return active, nil
+	return activeOf(current), nil
 }
 
 // run applies change to person id under the guard, the staff rule deciding again on the
-// active memberships the guard holds.
+// current memberships the guard holds.
 func (s staffScope) run(ctx context.Context, actor authority.Actor, id person.ID, change func(ctx context.Context) error) error {
 	err := s.guard.RunStaffCredentialChange(ctx, id, staffRule(actor, id), change)
 	if errors.Is(err, person.ErrNotFound) {
@@ -181,12 +181,14 @@ func (s staffScope) run(ctx context.Context, actor authority.Actor, id person.ID
 	return err
 }
 
-// staffRule is [authority.Actor.MayManageCredentialsAsStaff] on person id's active
-// memberships: one in the platform tenant makes the target LeadKart staff.
-func staffRule(actor authority.Actor, id person.ID) func(active []*membership.Membership) error {
+// staffRule is [authority.Actor.MayManageCredentialsAsStaff] on person id's current
+// memberships: an Active one in the platform tenant makes the target LeadKart staff.
+func staffRule(actor authority.Actor, id person.ID) func(current []*membership.Membership) error {
 	platform := staffTenantOf(actor)
-	return func(active []*membership.Membership) error {
-		isStaff := slices.ContainsFunc(active, func(m *membership.Membership) bool { return m.TenantID() == platform })
+	return func(current []*membership.Membership) error {
+		isStaff := slices.ContainsFunc(current, func(m *membership.Membership) bool {
+			return m.TenantID() == platform && m.Status() == membership.StatusActive
+		})
 		return actor.MayManageCredentialsAsStaff(id, isStaff)
 	}
 }

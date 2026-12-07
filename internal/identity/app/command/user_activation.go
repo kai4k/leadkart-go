@@ -20,7 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// ActivationBatchMax is how many members one activation call activates: each person Active nowhere
+// ActivationBatchMax is how many members one activation call activates: each person keeping no login
 // costs one Argon2id hash, made before the transaction, so the cap bounds the call's time.
 const ActivationBatchMax = 50
 
@@ -35,7 +35,7 @@ const (
 	// SkipNotFound: no member of this company has the id.
 	SkipNotFound = "not_found"
 	// SkipChanged: the member changed between the check and the transaction (no longer switched
-	// off, or no longer Active in another company while no password was prepared); nothing was
+	// off, or no longer keeping a login elsewhere while no password was prepared); nothing was
 	// written for them, and the next call decides them again.
 	SkipChanged = "changed"
 )
@@ -61,7 +61,7 @@ type ActivateUsersCommand struct {
 
 // ActivatedUser is one member the call activated, named from their person (pre-flight F3: the
 // answer alone names everyone it activated). TemporaryPassword is set, shown once, when the person
-// was Active in no other company; PersonExisted when they were and kept their login.
+// kept no login elsewhere; PersonExisted when they did ([keepsSharedLogin]).
 type ActivatedUser struct {
 	MembershipID      membership.ID
 	DisplayName       string
@@ -88,9 +88,9 @@ type ActivateUsersResult struct {
 
 // ActivateUsersHandler activates switched-off members in bulk (ADR 0079). Activation gives a
 // person back a company, so it is decided like a reactivation ([authority.Actor.MayReturnMember])
-// and, for a person Active in no other company, issues a fresh temporary password the way a
+// and, for a person who keeps no login elsewhere ([keepsSharedLogin]), issues a fresh temporary password the way a
 // reactivation does ([joiningCredentials], ADR 0078 and pre-flight F7): their own password, an
-// expired temporary one or none at all, it never matters. A person Active in another company
+// expired temporary one or none at all, it never matters. A person still with another company
 // keeps their login (person_existed): it is theirs and in use there.
 type ActivateUsersHandler struct {
 	w        authorityWriter
@@ -125,7 +125,7 @@ func (h ActivateUsersHandler) WithTemporaryPasswordTTL(d time.Duration) Activate
 }
 
 // activationCandidate is one member the precheck took, and the password prepared for their person
-// (none when the person was Active in another company).
+// (none when the person keeps their login elsewhere).
 type activationCandidate struct {
 	m     *membership.Membership
 	plain string
@@ -146,7 +146,7 @@ type activationPlan struct {
 //     impersonation session), then one attempt from the acting person's budget, whatever the count;
 //  2. the precheck, outside any transaction: the candidates (the named ids, or every switched-off
 //     member oldest first), the reactivation decision per member, the first [ActivationBatchMax]
-//     allowed taken, and for each one whose person is Active in no other company a temporary
+//     allowed taken, and for each one whose person keeps no login elsewhere a temporary
 //     password made and hashed;
 //  3. one transaction under the tenant authority lock: per member in id order the decision again on
 //     the fresh actor and the member as committed, the person row, the activation and the
@@ -315,17 +315,17 @@ func returnSkipCode(err error) (string, error) {
 	return skipCode(err)
 }
 
-// preparePasswords makes and hashes a temporary password for each taken member whose person is
-// Active in no other company (pre-flight F7), before the transaction: hashing holds no lock. The
-// other companies are read outside the transaction; the transaction reads them again.
+// preparePasswords makes and hashes a temporary password for each taken member whose person keeps
+// no login elsewhere ([keepsSharedLogin]), before the transaction: hashing holds no lock. The person
+// and their other companies are read outside the transaction; the transaction reads them again.
 func (h ActivateUsersHandler) preparePasswords(ctx context.Context, tenantID tenant.ID, taken []activationCandidate) error {
 	var policy *tenant.PasswordPolicy
 	for i := range taken {
-		elsewhere, err := h.activeElsewhere(ctx, taken[i].m.PersonID(), tenantID)
+		keeps, err := h.keepsLogin(ctx, taken[i].m.PersonID(), tenantID)
 		if err != nil {
 			return err
 		}
-		if elsewhere {
+		if keeps {
 			continue
 		}
 		if policy == nil {
@@ -342,16 +342,22 @@ func (h ActivateUsersHandler) preparePasswords(ctx context.Context, tenantID ten
 	return nil
 }
 
-// activeElsewhere reports whether the person holds an Active membership in a company other than
-// tenantID, read outside any transaction.
-func (h ActivateUsersHandler) activeElsewhere(ctx context.Context, id person.ID, tenantID tenant.ID) (bool, error) {
+// keepsLogin is [keepsSharedLogin] on the person and their memberships as read now, outside any
+// transaction (the transaction decides again under the person row, [lockReturning]).
+func (h ActivateUsersHandler) keepsLogin(ctx context.Context, id person.ID, tenantID tenant.ID) (bool, error) {
+	p, err := h.w.facts.persons.GetByID(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("activate_users: read the person: %w", err)
+	}
 	all, err := h.w.facts.memberships.ListAllForPerson(ctx, id)
 	if err != nil {
 		return false, fmt.Errorf("activate_users: read the person's companies: %w", err)
 	}
-	return slices.ContainsFunc(all, func(m *membership.Membership) bool {
-		return m.TenantID() != tenantID && m.Status() == membership.StatusActive
-	}), nil
+	refs := make([]membership.Ref, 0, len(all))
+	for _, m := range all {
+		refs = append(refs, membership.RefOf(m))
+	}
+	return keepsSharedLogin(p, refs, tenantID), nil
 }
 
 // activate is the transaction: one, under the tenant authority lock, over every taken member in id
@@ -384,7 +390,7 @@ func (h ActivateUsersHandler) activate(ctx context.Context, cmd ActivateUsersCom
 				if err != nil {
 					return err
 				}
-				if !back.activeElsewhere && c.hash.IsZero() {
+				if !back.keepsLogin && c.hash.IsZero() {
 					code = SkipChanged
 					return errNothingToWrite
 				}
@@ -392,8 +398,8 @@ func (h ActivateUsersHandler) activate(ctx context.Context, cmd ActivateUsersCom
 					return err
 				}
 				done = &ActivatedUser{MembershipID: m.ID(), DisplayName: back.person.DisplayName(),
-					Email: back.person.Email().String(), PersonExisted: back.activeElsewhere}
-				if back.activeElsewhere {
+					Email: back.person.Email().String(), PersonExisted: back.keepsLogin}
+				if back.keepsLogin {
 					return nil
 				}
 				done.TemporaryPassword = c.plain

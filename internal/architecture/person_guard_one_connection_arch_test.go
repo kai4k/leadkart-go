@@ -5,7 +5,7 @@
 // The guard (global suspension) holds a tenant authority lock and
 // the person row while it re-reads the person's memberships across tenants. That
 // read runs on the guard's own transaction: membership.Repository's
-// ListActiveRefsForPersonInTx opens a savepoint, turns the platform scope on,
+// ListCurrentRefsForPersonInTx opens a savepoint, turns the platform scope on,
 // reads, and rolls the savepoint back, which puts the scope back. A transaction
 // that can be made platform-wide from the inside is a sharp tool, so it has TWO
 // callers, and nothing else switches the scope of a live transaction. The second
@@ -15,18 +15,18 @@
 //
 // What the scan pins, on production sources:
 //
-//  1. ListActiveRefsForPersonInTx is selected (called, or taken as a method
+//  1. ListCurrentRefsForPersonInTx is selected (called, or taken as a method
 //     value) only in PersonChangeGuard.lockVerifyAndChange and in the join's
 //     lockReturning. It must be selected in the guard: a guard that went back to
 //     a read which opens its own connection fails this test as well as the pool
 //     tests (the join's is pinned by its one-connection integration test).
 //  2. Inside the guard, ListAllForPerson (the read that opens its own
-//     connection) is selected only in activeMemberships, and activeMemberships
+//     connection) is selected only in currentMemberships, and currentMemberships
 //     is called only from runOnce and never inside a function literal: the
 //     guard's transactions are function literals, so that read happens before
 //     any lock is taken.
 //  3. The savepoint mechanism readAsPlatformOnTx is used only by the adapter's
-//     ListActiveRefsForPersonInTx.
+//     ListCurrentRefsForPersonInTx.
 //  4. pg.SetPlatformOnTx (the statement that turns the platform scope on) is
 //     used only where a transaction is opened (pg's bindScope) and by that
 //     savepoint mechanism.
@@ -47,7 +47,7 @@ import (
 )
 
 const (
-	onTxReadMethod    = "ListActiveRefsForPersonInTx"
+	onTxReadMethod    = "ListCurrentRefsForPersonInTx"
 	ownConnReadMethod = "ListAllForPerson"
 	guardFilePath     = "internal/identity/app/command/person_change_guard.go"
 	membershipPGPath  = "internal/identity/adapters/membership_repository_pg.go"
@@ -137,13 +137,13 @@ func onTxPlatformReadOffences(t *testing.T, sources map[string][]byte) []string 
 			continue
 		}
 		for _, u := range usesOf(t, file, src, ownConnReadMethod) {
-			if u.fn != "activeMemberships" {
-				offences = append(offences, u.at()+" uses "+ownConnReadMethod+": inside the guard only activeMemberships may (it opens a connection of its own)")
+			if u.fn != "currentMemberships" {
+				offences = append(offences, u.at()+" uses "+ownConnReadMethod+": inside the guard only currentMemberships may (it opens a connection of its own)")
 			}
 		}
-		for _, u := range usesOf(t, file, src, "activeMemberships") {
+		for _, u := range usesOf(t, file, src, "currentMemberships") {
 			if u.fn != "runOnce" || u.inLit {
-				offences = append(offences, u.at()+" calls activeMemberships under the guard's transaction or outside runOnce: that read opens a connection of its own and must run before any lock is taken")
+				offences = append(offences, u.at()+" calls currentMemberships under the guard's transaction or outside runOnce: that read opens a connection of its own and must run before any lock is taken")
 			}
 		}
 	}
@@ -188,12 +188,12 @@ func TestArch_PersonGuard_ReadsMembershipsOnItsOwnTransaction(t *testing.T) {
 func TestOnTxPlatformReadScanner_FlagsEveryBypass(t *testing.T) {
 	t.Parallel()
 	const cleanGuard = `package command
-func (g PersonChangeGuard) activeMemberships() { g.w.facts.memberships.ListAllForPerson(ctx, id) }
-func (g PersonChangeGuard) runOnce() { g.activeMemberships(); g.w.locked(func() { g.lockVerifyAndChange() }) }
-func (g PersonChangeGuard) lockVerifyAndChange() { g.w.facts.memberships.ListActiveRefsForPersonInTx(ctx, id) }
+func (g PersonChangeGuard) currentMemberships() { g.w.facts.memberships.ListAllForPerson(ctx, id) }
+func (g PersonChangeGuard) runOnce() { g.currentMemberships(); g.w.locked(func() { g.lockVerifyAndChange() }) }
+func (g PersonChangeGuard) lockVerifyAndChange() { g.w.facts.memberships.ListCurrentRefsForPersonInTx(ctx, id) }
 `
 	const cleanAdapter = `package adapters
-func (r *MembershipRepository) ListActiveRefsForPersonInTx() { readAsPlatformOnTx(ctx, tx, nil) }
+func (r *MembershipRepository) ListCurrentRefsForPersonInTx() { readAsPlatformOnTx(ctx, tx, nil) }
 func readAsPlatformOnTx() { pg.SetPlatformOnTx(ctx, sp) }
 `
 	const cleanPG = `package pg
@@ -211,18 +211,18 @@ func SetPlatformOnTx() {}
 		want      string
 	}{
 		"another command calls the on-transaction read": {"internal/identity/app/command/other.go",
-			"package command\nfunc (h H) Handle() { h.memberships.ListActiveRefsForPersonInTx(ctx, id) }\n", "other.go:Handle uses " + onTxReadMethod},
+			"package command\nfunc (h H) Handle() { h.memberships.ListCurrentRefsForPersonInTx(ctx, id) }\n", "other.go:Handle uses " + onTxReadMethod},
 		"a query takes it as a method value": {"internal/identity/app/query/q.go",
-			"package query\nfunc f() { read := repo.ListActiveRefsForPersonInTx; _ = read }\n", "q.go:f uses " + onTxReadMethod},
+			"package query\nfunc f() { read := repo.ListCurrentRefsForPersonInTx; _ = read }\n", "q.go:f uses " + onTxReadMethod},
 		"the guard uses it outside lockVerifyAndChange": {guardFilePath,
-			cleanGuard + "func (g PersonChangeGuard) extra() { g.w.facts.memberships.ListActiveRefsForPersonInTx(ctx, id) }\n", ":extra uses " + onTxReadMethod},
+			cleanGuard + "func (g PersonChangeGuard) extra() { g.w.facts.memberships.ListCurrentRefsForPersonInTx(ctx, id) }\n", ":extra uses " + onTxReadMethod},
 		"the guard goes back to the read that opens its own connection": {guardFilePath,
-			strings.Replace(cleanGuard, "lockVerifyAndChange() { g.w.facts.memberships.ListActiveRefsForPersonInTx(ctx, id) }", "lockVerifyAndChange() { g.activeMemberships() }", 1),
-			"lockVerifyAndChange calls activeMemberships"},
+			strings.Replace(cleanGuard, "lockVerifyAndChange() { g.w.facts.memberships.ListCurrentRefsForPersonInTx(ctx, id) }", "lockVerifyAndChange() { g.currentMemberships() }", 1),
+			"lockVerifyAndChange calls currentMemberships"},
 		"the guard drops the on-transaction read": {guardFilePath,
-			strings.Replace(cleanGuard, "g.w.facts.memberships.ListActiveRefsForPersonInTx(ctx, id)", "", 1), "does not use " + onTxReadMethod},
+			strings.Replace(cleanGuard, "g.w.facts.memberships.ListCurrentRefsForPersonInTx(ctx, id)", "", 1), "does not use " + onTxReadMethod},
 		"the guard lists memberships inside its transaction": {guardFilePath,
-			strings.Replace(cleanGuard, "g.w.locked(func() { g.lockVerifyAndChange() })", "g.w.locked(func() { g.activeMemberships() })", 1) + "", "runOnce calls activeMemberships"},
+			strings.Replace(cleanGuard, "g.w.locked(func() { g.lockVerifyAndChange() })", "g.w.locked(func() { g.currentMemberships() })", 1) + "", "runOnce calls currentMemberships"},
 		"the guard calls ListAllForPerson directly under its locks": {guardFilePath,
 			strings.Replace(cleanGuard, "lockVerifyAndChange() {", "lockVerifyAndChange() { g.w.facts.memberships.ListAllForPerson(ctx, id);", 1), "lockVerifyAndChange uses " + ownConnReadMethod},
 		"another adapter read borrows the savepoint mechanism": {membershipPGPath,

@@ -324,3 +324,27 @@ func TestAttemptBudgetedHandlers_AreNeverBuiltWithoutTheirBudget(t *testing.T) {
 		})
 	}
 }
+
+// Owner decision 2026-12-08 (review C1(a)): a person switched off in another company is still with
+// it, so a reactivation keeps their login (PersonExisted) rather than issuing one the other
+// company's admins would not know.
+func TestReactivate_PersonSwitchedOffElsewhereKeepsTheLogin(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.member(t, w.admin)
+	personFor(t, w.persons, admin.PersonID())
+	exec, _ := w.inactiveExec(t)
+	w.elsewhere(t, exec, membership.StatusInactive)
+	before := w.got(t, exec.PersonID())
+
+	res, err := w.reactivator().Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
+	if err != nil {
+		t.Fatalf("reactivate: %v", err)
+	}
+	if res.TemporaryPassword != "" || !res.PersonExisted {
+		t.Fatalf("answer %+v, want no password and PersonExisted", res)
+	}
+	if got := w.got(t, exec.PersonID()); got.PasswordHash() != before.PasswordHash() || !got.SecurityStamp().Equal(before.SecurityStamp()) {
+		t.Fatal("the login of a person switched off in another company changed")
+	}
+}

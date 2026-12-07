@@ -128,16 +128,17 @@ WHERE  m.person_id = $1
   AND  m.status    = 'active'
 ORDER  BY lower(t.display_name), m.id;
 
--- name: ListActiveMembershipRefsForPerson :many
--- The person's ACTIVE memberships in every tenant, id and tenant only. Run by
--- MembershipRepository.ListActiveRefsForPersonInTx inside a savepoint that sets
--- the platform scope and is rolled back, on the caller's transaction: the person
--- change guard's re-read under the tenant authority lock and the person row, and
--- the join's re-check of an existing person under the same locks.
-SELECT id, tenant_id
+-- name: ListCurrentMembershipRefsForPerson :many
+-- The person's CURRENT (active or inactive) memberships in every tenant: id,
+-- tenant and status. Run by MembershipRepository.ListCurrentRefsForPersonInTx
+-- inside a savepoint that sets the platform scope and is rolled back, on the
+-- caller's transaction: the person change guard's re-read under the tenant
+-- authority lock and the person row, and the join's re-check of an existing
+-- person under the same locks.
+SELECT id, tenant_id, status
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
-  AND  status    = 'active'
+  AND  status IN ('active', 'inactive')
 ORDER  BY tenant_id;
 
 -- name: ListMembershipsInCurrentTenant :many
