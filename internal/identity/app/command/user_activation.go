@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -392,7 +391,7 @@ func (h ActivateUsersHandler) activate(ctx context.Context, cmd ActivateUsersCom
 				if err := m.Activate(cmd.Reason, now); err != nil {
 					return err
 				}
-				done = &ActivatedUser{MembershipID: m.ID(), DisplayName: strings.TrimSpace(back.person.FirstName() + " " + back.person.LastName()),
+				done = &ActivatedUser{MembershipID: m.ID(), DisplayName: back.person.DisplayName(),
 					Email: back.person.Email().String(), PersonExisted: back.activeElsewhere}
 				if back.activeElsewhere {
 					return nil

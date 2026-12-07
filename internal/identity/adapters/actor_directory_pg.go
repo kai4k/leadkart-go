@@ -5,7 +5,6 @@ package adapters
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -60,7 +59,7 @@ func (d *ActorDirectoryPG) InTenant(ctx context.Context, tenantID tenant.ID, peo
 			out = append(out, query.ActorRef{
 				PersonID:     person.ID(pgconv.UUIDFromPg(r.PersonID).String()),
 				MembershipID: membership.ID(pgconv.UUIDFromPg(r.MembershipID).String()),
-				Name:         displayName(r.FirstName, r.LastName),
+				Name:         person.JoinName(r.FirstName, r.LastName),
 			})
 		}
 		return nil
@@ -83,7 +82,7 @@ func (d *ActorDirectoryPG) Persons(ctx context.Context, people []person.ID) ([]q
 	}
 	out := make([]query.ActorRef, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, query.ActorRef{PersonID: person.ID(pgconv.UUIDFromPg(r.ID).String()), Name: displayName(r.FirstName, r.LastName)})
+		out = append(out, query.ActorRef{PersonID: person.ID(pgconv.UUIDFromPg(r.ID).String()), Name: person.JoinName(r.FirstName, r.LastName)})
 	}
 	return out, nil
 }
@@ -99,5 +98,3 @@ func pgPersonIDs(people []person.ID) ([]pgtype.UUID, error) {
 	}
 	return out, nil
 }
-
-func displayName(first, last string) string { return strings.TrimSpace(first + " " + last) }

@@ -233,6 +233,13 @@ func (p *Person) FirstName() string { return p.firstName }
 // LastName returns the family name.
 func (p *Person) LastName() string { return p.lastName }
 
+// DisplayName returns the person's name as people read it ([JoinName] of the first and last name).
+func (p *Person) DisplayName() string { return JoinName(p.firstName, p.lastName) }
+
+// JoinName is a person's name as people read it, from a first and last name read without the
+// aggregate (a list row): space-joined and trimmed, so a missing part leaves no stray space.
+func JoinName(first, last string) string { return strings.TrimSpace(first + " " + last) }
+
 // PasswordHash returns the Argon2id PHC string. Caller must NOT log this.
 func (p *Person) PasswordHash() PasswordHash { return p.passwordHash }
 

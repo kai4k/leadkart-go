@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -71,7 +72,7 @@ func (s *MemberSearchPG) SearchCurrentMembers(ctx context.Context, tenantID tena
 		for _, r := range rows {
 			hits = append(hits, query.MemberHit{
 				MembershipID: pgconv.UUIDFromPg(r.MembershipID).String(),
-				DisplayName:  r.FirstName + " " + r.LastName,
+				DisplayName:  person.JoinName(r.FirstName, r.LastName),
 				Designation:  r.Designation,
 				Status:       r.Status,
 			})

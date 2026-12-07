@@ -5,7 +5,6 @@ package adapters
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -18,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -62,7 +62,7 @@ func (n *MemberNamesPG) NamesOf(ctx context.Context, tenantID tenant.ID, ids []m
 		for _, r := range rows {
 			out = append(out, query.MemberName{
 				ID:          pgconv.UUIDFromPg(r.MembershipID).String(),
-				DisplayName: strings.TrimSpace(r.FirstName + " " + r.LastName),
+				DisplayName: person.JoinName(r.FirstName, r.LastName),
 				Status:      r.Status,
 			})
 		}

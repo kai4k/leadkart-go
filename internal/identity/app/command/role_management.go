@@ -486,7 +486,7 @@ func (h DeactivateRoleHandler) inUse(ctx context.Context, holders loadedHolders)
 	named := make([]holderName, 0, len(personIDs))
 	for _, id := range personIDs {
 		if p, ok := people[id]; ok {
-			named = append(named, holderName{id, strings.TrimSpace(p.FirstName() + " " + p.LastName())})
+			named = append(named, holderName{id, p.DisplayName()})
 		}
 	}
 	slices.SortFunc(named, func(a, b holderName) int {
