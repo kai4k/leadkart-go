@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/seed"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -229,7 +230,13 @@ func (h RegisterTenantHandler) register(ctx context.Context, cmd RegisterTenantC
 		return RegisterTenantResult{}, fmt.Errorf("register tenant: lookup person: %w", err)
 	}
 
-	return h.persistAggregatesInTx(ctx, cmd, existing, pwd, now)
+	var staff tenant.ID
+	if existing != nil {
+		if staff, err = staffTenantFor(ctx, h.tenants, authority.Actor{}); err != nil {
+			return RegisterTenantResult{}, fmt.Errorf("register tenant: %w", err)
+		}
+	}
+	return h.persistAggregatesInTx(ctx, cmd, existing, staff, pwd, now)
 }
 
 // hashAdminPassword runs Argon2id outside the DB tx — pure CPU +
@@ -257,6 +264,7 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 	ctx context.Context,
 	cmd RegisterTenantCommand,
 	existing *person.Person,
+	staff tenant.ID,
 	pwd person.PasswordHash,
 	now time.Time,
 ) (RegisterTenantResult, error) {
@@ -271,6 +279,10 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 			back, lerr := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.AdminEmail, tid)
 			if lerr != nil {
 				return lerr
+			}
+			// Owner decision 2026-12-08: a LeadKart staff email never owns a company.
+			if err := refuseStaff(tid, staff, back.current); err != nil {
+				return err
 			}
 			existing, keepsLogin = back.person, back.keepsLogin
 		}

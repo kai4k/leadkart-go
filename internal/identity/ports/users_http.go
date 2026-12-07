@@ -751,6 +751,10 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTextRefusal(w, err)
 			return
+		case errors.Is(err, command.ErrStaffEmail):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeStaffEmail,
+				"this email belongs to LeadKart staff; a company cannot add it")
+			return
 		case errors.Is(err, command.ErrUserAlreadyMember):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserAlreadyMember,
 				"this person is already a member of this company; reactivate them")

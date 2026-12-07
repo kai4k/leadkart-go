@@ -55,8 +55,8 @@ func (f *fakeMembershipRepo) AddMany(context.Context, tenant.ID, []*membership.M
 func (f *fakeMembershipRepo) ListByEmails(context.Context, tenant.ID, []email.Address) ([]membership.MemberByEmail, error) {
 	return nil, errors.New("fake: ListByEmails unused")
 }
-func (f *fakeMembershipRepo) ListActiveTenantsForPersons(context.Context, []person.ID) (map[person.ID][]tenant.ID, error) {
-	return nil, errors.New("fake: ListActiveTenantsForPersons unused")
+func (f *fakeMembershipRepo) ListCurrentRefsForPersons(context.Context, []person.ID) (map[person.ID][]membership.Ref, error) {
+	return nil, errors.New("fake: ListCurrentRefsForPersons unused")
 }
 func (f *fakeMembershipRepo) UpdateByID(context.Context, tenant.ID, membership.ID, func(*membership.Membership) (bool, error)) error {
 	return errors.New("fake: UpdateByID unused")

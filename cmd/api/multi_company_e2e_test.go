@@ -273,3 +273,20 @@ func TestE2E_SwitchedOffElsewhere_NoCompanyTakesTheLoginOver(t *testing.T) {
 	}
 	f.wantSignInRefused(t, "the password B typed, once A activated P", m.email, typed)
 }
+
+// Owner decision 2026-12-08: a LeadKart staff email is never attached by a company. A company
+// adding LeadKart's own owner gets 409 staff_email and no member; so does registering a company
+// they would own.
+func TestE2E_StaffEmail_NeverAttachedByACompany(t *testing.T) {
+	f := newE2EFixture(t)
+	f.registerPlatformTenant(t)
+	a := f.registerAndLogin(t, "zeta")
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users", a.AccessToken,
+		ports.CreateUserRequest{Email: "platform-owner@e2e.test", Password: "Typed-By-A-2026!staff", FirstName: "Lead", LastName: "Kart"})
+	f.wantForbidden(t, "a company adds a staff email", r, http.StatusConflict, ports.ErrCodeStaffEmail)
+	r = f.authedJSON(t, http.MethodGet, "/api/v1/users?status=all&q=platform-owner", a.AccessToken, nil)
+	f.wantStatus(t, "A's members", r, http.StatusOK)
+	if got := decodeInto[ports.ListUsersResponse](t, r.body).Users; len(got) != 0 {
+		t.Fatalf("A's members matching the staff email: %d, want none", len(got))
+	}
+}

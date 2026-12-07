@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -50,6 +52,46 @@ type returningPerson struct {
 	// activeElsewhere: an Active membership in another company, where the person signs in. Only a
 	// departure asks it (whether the person-wide temporary password stays usable).
 	activeElsewhere bool
+	// current: the person's current memberships, read under the lock (a join refuses LeadKart
+	// staff on them, [refuseStaff]).
+	current []membership.Ref
+}
+
+// ErrStaffEmail refuses attaching a LeadKart staff email (a current member of the platform
+// tenant) to a company: adding a member, an import row, a company registration (owner decision
+// 2026-12-08). The refusal names the reason and nothing else about the address. Wire shape: 409
+// staff_email (an import row: errors.email ["staff_email"]).
+var ErrStaffEmail = errors.New("this email belongs to LeadKart staff; a company cannot add it")
+
+// staffTenantOf is LeadKart's own tenant for a join: the actor's (authn resolves it from the
+// database on every request), else read by its slug. Zero when there is none (a database not
+// seeded with it). Read before the join's transaction: a read inside it would ask the pool for a
+// second connection (the one-connection rule of [lockReturning]).
+func staffTenantFor(ctx context.Context, tenants tenant.Repository, actor authority.Actor) (tenant.ID, error) {
+	if id := actor.PlatformTenantID(); !id.IsZero() {
+		return id, nil
+	}
+	s, err := slug.New(tenant.PlatformSlug)
+	if err != nil {
+		return "", fmt.Errorf("staff tenant: %w", err)
+	}
+	t, err := tenants.GetBySlug(ctx, s)
+	switch {
+	case errors.Is(err, tenant.ErrNotFound):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("staff tenant: %w", err)
+	}
+	return t.ID(), nil
+}
+
+// refuseStaff is [ErrStaffEmail] when a company other than LeadKart's own (staff) would attach a
+// person current in it (refs). LeadKart's own tenant adds its staff as ever.
+func refuseStaff(joining, staff tenant.ID, refs []membership.Ref) error {
+	if staff.IsZero() || joining == staff || !membership.CurrentIn(refs, staff) {
+		return nil
+	}
+	return ErrStaffEmail
 }
 
 // keepsSharedLogin is the one rule of a company that joins, reactivates or activates an existing person
@@ -100,7 +142,7 @@ func lockReturning(ctx context.Context, persons person.Repository, memberships m
 		return returningPerson{}, fmt.Errorf("joining credentials: read the person's companies: %w", err)
 	}
 	return returningPerson{person: fresh, keepsLogin: keepsSharedLogin(fresh, current, joining),
-		activeElsewhere: membership.ActiveElsewhere(current, joining)}, nil
+		activeElsewhere: membership.ActiveElsewhere(current, joining), current: current}, nil
 }
 
 // joinRetrying runs a join (lookup and transaction) again while the person it found moved

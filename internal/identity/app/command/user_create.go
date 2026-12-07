@@ -233,11 +233,17 @@ func (h CreateUserHandler) create(ctx context.Context, cmd CreateUserCommand, pw
 	case err != nil:
 		return CreateUserResult{}, fmt.Errorf("create user: lookup person: %w", err)
 	}
+	var staff tenant.ID
+	if existing != nil {
+		if staff, err = staffTenantFor(ctx, h.tenants, cmd.Actor); err != nil {
+			return CreateUserResult{}, fmt.Errorf("create user: %w", err)
+		}
+	}
 	now := h.now()
 	var result CreateUserResult
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		var err error
-		result, err = h.createInTx(ctx, cmd, existing, pwd, now)
+		result, err = h.createInTx(ctx, cmd, existing, staff, pwd, now)
 		return err
 	})
 	if err != nil {
@@ -249,7 +255,10 @@ func (h CreateUserHandler) create(ctx context.Context, cmd CreateUserCommand, pw
 // createInTx is the transactional body of [CreateUserHandler.Handle]: authorise under the tenant
 // lock, lock and re-read a returning person, decide everything (including the optional manager),
 // then write the person, the membership and the first reporting-line history row.
-func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand, existing *person.Person, pwd person.PasswordHash, now time.Time) (CreateUserResult, error) {
+//
+// staff is LeadKart's own tenant: an existing person current in it is never attached
+// ([ErrStaffEmail]), decided under their row lock.
+func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand, existing *person.Person, staff tenant.ID, pwd person.PasswordHash, now time.Time) (CreateUserResult, error) {
 	actor, err := h.authorise(ctx, cmd, now)
 	if err != nil {
 		return CreateUserResult{}, err
@@ -261,6 +270,9 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 	if existing != nil {
 		back, err := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.Email, cmd.TenantID)
 		if err != nil {
+			return CreateUserResult{}, err
+		}
+		if err := refuseStaff(cmd.TenantID, staff, back.current); err != nil {
 			return CreateUserResult{}, err
 		}
 		existing, keepsLogin = back.person, back.keepsLogin

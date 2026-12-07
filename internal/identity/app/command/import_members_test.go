@@ -480,9 +480,11 @@ func TestImportMembers_PersonInAnotherCompanyJoins(t *testing.T) {
 	}
 }
 
-// Pre-flight F7: a person Active in no company joins without the warning, credential untouched
-// (activation issues them a temporary password later).
-func TestImportMembers_PersonActiveNowhereJoinsWithoutWarning(t *testing.T) {
+// Pre-flight F7 as amended (owner decision 2026-12-08): a person still with no other company joins
+// without the warning, credential untouched (activation issues them a temporary password later);
+// one switched off in another company is still with it and keeps their login: warned, as for
+// an Active one.
+func TestImportMembers_PersonCurrentNowhereJoinsWithoutWarning(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
 	p := w.seedPerson(t, person.ID(awID(601)), "former@import.test", "Former", "Staff")
@@ -497,8 +499,8 @@ func TestImportMembers_PersonActiveNowhereJoinsWithoutWarning(t *testing.T) {
 	}
 	requireAllOK(t, results, 3)
 	for i, want := range []*person.Person{p, q, r} {
-		if len(results[i].Warnings) != 0 {
-			t.Errorf("row %d: warnings %v, want none", i, results[i].Warnings)
+		if warned := slices.Equal(results[i].Warnings, []string{"person_existed"}); warned != (want == q) || (!warned && len(results[i].Warnings) != 0) {
+			t.Errorf("row %d: warnings %v, want person_existed only for the switched-off person", i, results[i].Warnings)
 		}
 		m, err := w.members.GetByID(t.Context(), awTenant, membership.ID(results[i].ID))
 		if err != nil || m.PersonID() != want.ID() {
@@ -912,4 +914,57 @@ func TestImportMembers_ManagerReportsSkipInactiveManagers(t *testing.T) {
 	if len(w.history.All()) != 3 {
 		t.Errorf("history rows = %d, want 3: every report still takes its manager", len(w.history.All()))
 	}
+}
+
+// Owner decision 2026-12-08: a LeadKart staff email (a current member of the platform tenant) is
+// never attached to a company by an import: the row fails with staff_email, in the dry run too
+// (the typed refusal is the only thing the import tells about the address), and the commit writes
+// nothing for the chunk.
+func TestImportMembers_StaffEmailIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, status := range []membership.Status{membership.StatusActive, membership.StatusInactive} {
+		for _, dryRun := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s dry run %v", status, dryRun), func(t *testing.T) {
+				t.Parallel()
+				w := newImportWorld(t)
+				staff := w.seedPerson(t, person.ID(awID(620)), "staffer@import.test", "Lead", "Kart")
+				w.next++
+				if err := w.members.Add(t.Context(), membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(w.next)), PersonID: staff.ID(),
+					TenantID: importPlatform, Status: status, JoinedAt: testNow})); err != nil {
+					t.Fatal(err)
+				}
+				admin := actorAsWithin(t, w.member(t, w.admin).ID(), importPlatform, authority.RankAdmin, tenantAdminEffective()...)
+				results, err := w.run(t, admin, dryRun, importRow("staffer@import.test", w.exec), importRow("fresh@import.test", w.exec))
+				if !dryRun {
+					var refused *bulkimport.RefusedError
+					if !errors.As(err, &refused) {
+						t.Fatalf("commit with a staff row: %v, want the chunk refused", err)
+					}
+					results = refused.Results
+				} else if err != nil {
+					t.Fatalf("dry run: %v", err)
+				}
+				want := map[int]map[string][]string{0: {"email": {"staff_email"}}}
+				if got := errorsOf(results); fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Errorf("errors = %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// importPlatform is LeadKart's own tenant in the import tests.
+const importPlatform = tenant.ID("55555555-5555-5555-5555-555555555555")
+
+// actorAsWithin is actorAs knowing the platform tenant (production actors always do: authn
+// resolves it from the database).
+func actorAsWithin(t *testing.T, id membership.ID, platform tenant.ID, rank authority.Rank, perms ...string) authority.Actor {
+	t.Helper()
+	r := rank.Int()
+	a, err := authority.NewActor(authority.ActorInput{MembershipID: id, TenantID: awTenant, Rank: &r, EffectivePermissions: perms,
+		MayManageRoles: true, PlatformTenantID: platform})
+	if err != nil {
+		t.Fatalf("NewActor: %v", err)
+	}
+	return a
 }

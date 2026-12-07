@@ -487,14 +487,15 @@ FROM   identity.persons p
 JOIN   identity.tenant_memberships m ON m.person_id = p.id AND m.tenant_id = sqlc.arg(tenant_id)::uuid
 WHERE  p.email = ANY(sqlc.arg(emails)::text[]);
 
--- name: ListActiveTenantsForPersons :many
--- The tenants each of the persons is Active in (plan 2026-12-07, pre-flight F7: the bulk import
--- warns person_existed only for a person Active in another company). One statement for every
--- person; idx_memberships_person_active. Cross-tenant: runs under the platform scope.
-SELECT person_id, tenant_id
+-- name: ListCurrentRefsForPersons :many
+-- The current (active or inactive) memberships of each of the persons (owner decision
+-- 2026-12-08: the bulk import refuses a LeadKart staff row and warns person_existed for a person
+-- who keeps their login). One statement for every person. Cross-tenant: runs under the platform
+-- scope.
+SELECT id, person_id, tenant_id, status
 FROM   identity.tenant_memberships
 WHERE  person_id = ANY(sqlc.arg(person_ids)::uuid[])
-  AND  status = 'active'
+  AND  status IN ('active', 'inactive')
 ORDER  BY person_id, tenant_id;
 
 -- name: CountMembershipsByStatusInTenant :many

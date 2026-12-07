@@ -85,8 +85,12 @@ const (
 	ImportCodeManagerCycle       = "manager_cycle"
 	ImportCodeManagerNotEligible = "manager_not_eligible"
 	ImportCodeManagerRowInvalid  = "manager_row_invalid"
-	// ImportWarningPersonExisted: the address belongs to a person Active in another company, who
-	// joins with the sign-in they have there (ADR 0079, pre-flight F7). Commit answers only.
+	// ImportCodeStaffEmail: the address is LeadKart staff's (a current member of the platform
+	// tenant); a company never attaches it (owner decision 2026-12-08, [ErrStaffEmail]).
+	ImportCodeStaffEmail = "staff_email"
+	// ImportWarningPersonExisted: the address belongs to a person who holds a login and is still
+	// with another company, so they keep it when activated ([keepsSharedLogin]; ADR 0079, owner
+	// decision 2026-12-08). Commit answers only.
 	ImportWarningPersonExisted = "person_existed"
 )
 
@@ -338,14 +342,14 @@ type importKnown struct {
 	roles   map[role.ID]*role.Role            // the company's roles, deleted ones included
 	// depths: how many members sit above each existing member a row names as its manager.
 	depths map[membership.ID]int
-	// activeElsewhere: the existing persons Active in another company (a commit only).
-	activeElsewhere map[person.ID]bool
+	// current: the current memberships of the existing persons the rows would add.
+	current map[person.ID][]membership.Ref
 }
 
 // load reads, in this order, the persons the chunk names (FOR KEY SHARE), this company's members
 // among them, the depth of every existing member named as a manager (one read), the company's
-// roles and, on a commit, which of the existing persons are Active in another company. Each is
-// one set read whatever the chunk holds.
+// roles and the current memberships of the existing persons. Each is one set read whatever the
+// chunk holds.
 func (h ImportMembersHandler) load(ctx context.Context, cmd ImportMembersCommand, plans []importRowPlan) (importKnown, error) {
 	var addrs []email.Address
 	seen := make(map[string]struct{}, 2*len(plans))
@@ -382,10 +386,7 @@ func (h ImportMembersHandler) load(ctx context.Context, cmd ImportMembersCommand
 	for _, r := range roles {
 		k.roles[r.ID()] = r
 	}
-	if cmd.Request.DryRun {
-		return k, nil
-	}
-	k.activeElsewhere, err = h.activeElsewhere(ctx, cmd.TenantID, plans, k)
+	k.current, err = h.currentElsewhere(ctx, plans, k)
 	return k, err
 }
 
@@ -406,27 +407,24 @@ func managersAmong(plans []importRowPlan, members map[string]*membership.Members
 	return out
 }
 
-// activeElsewhere reads, for the existing persons the rows would add, whether they are Active in
-// another company (pre-flight F7).
-func (h ImportMembersHandler) activeElsewhere(ctx context.Context, tenantID tenant.ID, plans []importRowPlan, k importKnown) (map[person.ID]bool, error) {
+// currentElsewhere reads, for the existing persons the rows would add, their current memberships
+// (one statement): a row of LeadKart staff fails, and a person who keeps their login is warned
+// about (owner decision 2026-12-08).
+func (h ImportMembersHandler) currentElsewhere(ctx context.Context, plans []importRowPlan, k importKnown) (map[person.ID][]membership.Ref, error) {
 	var ids []person.ID
 	for _, p := range plans {
 		if existing, ok := k.persons[p.email.String()]; ok && !p.email.IsZero() && k.members[p.email.String()] == nil {
 			ids = append(ids, existing.ID())
 		}
 	}
-	out := map[person.ID]bool{}
 	if len(ids) == 0 {
-		return out, nil
+		return map[person.ID][]membership.Ref{}, nil
 	}
-	active, err := h.memberships.ListActiveTenantsForPersons(ctx, ids)
+	current, err := h.memberships.ListCurrentRefsForPersons(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("import members: read active companies: %w", err)
+		return nil, fmt.Errorf("import members: read the persons' companies: %w", err)
 	}
-	for id, tenants := range active {
-		out[id] = slices.ContainsFunc(tenants, func(t tenant.ID) bool { return t != tenantID })
-	}
-	return out, nil
+	return current, nil
 }
 
 // placedRow is a row the decision accepted: the person (new or existing), the membership as it
@@ -502,6 +500,9 @@ func (d *importDecision) row(i, managerRow int, cyclic bool) error {
 	personID := d.h.newPersonID()
 	if existing != nil {
 		personID = existing.ID()
+		if refuseStaff(d.cmd.TenantID, d.cmd.Actor.PlatformTenantID(), d.known.current[existing.ID()]) != nil {
+			d.v.Fail(i, importFieldEmail, ImportCodeStaffEmail)
+		}
 		if !d.cmd.Request.DryRun {
 			state = authority.NewPersonState(existing.IsActive(), existing.IsGloballySuspended())
 		}
@@ -684,7 +685,7 @@ func (d *importDecision) place(i int, in membership.ImportedMember, roles []*rol
 			return fmt.Errorf("import members: row %d: %w", i, err)
 		}
 		row.newPerson = true
-	} else if d.known.activeElsewhere[existing.ID()] {
+	} else if !d.cmd.Request.DryRun && keepsSharedLogin(existing, d.known.current[existing.ID()], d.cmd.TenantID) {
 		d.v.Warn(i, ImportWarningPersonExisted)
 	}
 	d.placed[i] = row

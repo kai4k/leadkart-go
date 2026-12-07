@@ -223,13 +223,13 @@ func (r *MembershipRepository) ListByEmails(ctx context.Context, tenantID tenant
 	return out, nil
 }
 
-// ListActiveTenantsForPersons satisfies [membership.Repository]: one statement for every person
+// ListCurrentRefsForPersons satisfies [membership.Repository]: one statement for every person
 // under the platform scope. It joins the caller's unit of work only when that is platform-scoped
 // (the import's is) and refuses a tenant-scoped one ([pg.ErrJoinNotPlatformTx]), where row-level
 // security would confine the answer to one tenant; without one it opens a platform-scoped
 // transaction.
-func (r *MembershipRepository) ListActiveTenantsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]tenant.ID, error) {
-	out := map[person.ID][]tenant.ID{}
+func (r *MembershipRepository) ListCurrentRefsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]membership.Ref, error) {
+	out := map[person.ID][]membership.Ref{}
 	if len(personIDs) == 0 {
 		return out, nil
 	}
@@ -239,16 +239,24 @@ func (r *MembershipRepository) ListActiveTenantsForPersons(ctx context.Context, 
 	}
 	uids, err := pgconv.ParseUUIDs("person id", pids)
 	if err != nil {
-		return nil, fmt.Errorf("membership repo: active tenants for persons: %w", err)
+		return nil, fmt.Errorf("membership repo: current refs for persons: %w", err)
 	}
 	err = r.tx.JoinTxPgxPlatform(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := r.q.WithTx(tx).ListActiveTenantsForPersons(ctx, uids)
+		rows, err := r.q.WithTx(tx).ListCurrentRefsForPersons(ctx, uids)
 		if err != nil {
-			return fmt.Errorf("membership repo: active tenants for persons: %w", err)
+			return fmt.Errorf("membership repo: current refs for persons: %w", err)
 		}
 		for _, row := range rows {
+			status, err := membership.ParseStatus(row.Status)
+			if err != nil {
+				return fmt.Errorf("membership repo: current refs for persons: %w", err)
+			}
 			pid := person.ID(pgconv.UUIDFromPg(row.PersonID).String())
-			out[pid] = append(out[pid], tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()))
+			out[pid] = append(out[pid], membership.Ref{
+				ID:       membership.ID(pgconv.UUIDFromPg(row.ID).String()),
+				TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+				Status:   status,
+			})
 		}
 		return nil
 	})

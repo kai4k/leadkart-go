@@ -140,17 +140,17 @@ func (f *FakeRepository) ListByEmails(_ context.Context, tenantID tenant.ID, es 
 	return out, nil
 }
 
-// ListActiveTenantsForPersons returns the tenants each person is Active in, ordered by tenant;
-// a person Active nowhere is absent.
-func (f *FakeRepository) ListActiveTenantsForPersons(_ context.Context, personIDs []person.ID) (map[person.ID][]tenant.ID, error) {
-	out := map[person.ID][]tenant.ID{}
+// ListCurrentRefsForPersons returns each person's current (Active or Inactive) memberships,
+// ordered by tenant; a person current nowhere is absent.
+func (f *FakeRepository) ListCurrentRefsForPersons(_ context.Context, personIDs []person.ID) (map[person.ID][]membership.Ref, error) {
+	out := map[person.ID][]membership.Ref{}
 	for _, m := range f.rows {
-		if m.Status() == membership.StatusActive && slices.Contains(personIDs, m.PersonID()) {
-			out[m.PersonID()] = append(out[m.PersonID()], m.TenantID())
+		if m.Status().IsCurrent() && slices.Contains(personIDs, m.PersonID()) {
+			out[m.PersonID()] = append(out[m.PersonID()], membership.RefOf(m))
 		}
 	}
-	for _, ts := range out {
-		slices.Sort(ts)
+	for _, refs := range out {
+		slices.SortFunc(refs, func(a, b membership.Ref) int { return cmp.Compare(a.TenantID.String(), b.TenantID.String()) })
 	}
 	return out, nil
 }

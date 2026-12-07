@@ -436,6 +436,10 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonMembershipsChanging,
 				"the owner's account changed while the company was registered; retry")
 			return
+		case errors.Is(err, command.ErrStaffEmail):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeStaffEmail,
+				"this email belongs to LeadKart staff; it cannot own a company")
+			return
 		case registerFieldRefusal(err):
 			writeRegisterInvalid(w, err)
 			return

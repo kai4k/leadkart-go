@@ -219,6 +219,12 @@ const (
 	// (ADR 0078). 403 surface.
 	ErrCodeNotAllowedCrossCompany = "not_allowed_cross_company"
 
+	// ErrCodeStaffEmail — the address belongs to LeadKart staff (a current
+	// member of the platform tenant): no company adds it as a member or an
+	// owner (owner decision 2026-12-08). 409 surface; an import row carries it
+	// as errors.email ["staff_email"].
+	ErrCodeStaffEmail = "staff_email"
+
 	// ErrCodeStaffAuthorityRequired — the target is the company's owner or a
 	// super-admin member: only LeadKart staff change their sign-in (ADR 0078,
 	// review ACR-M9). 403 surface.

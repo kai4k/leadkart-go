@@ -583,42 +583,6 @@ func (q *Queries) ListActiveMembershipsInTenantPage(ctx context.Context, arg Lis
 	return items, nil
 }
 
-const listActiveTenantsForPersons = `-- name: ListActiveTenantsForPersons :many
-SELECT person_id, tenant_id
-FROM   identity.tenant_memberships
-WHERE  person_id = ANY($1::uuid[])
-  AND  status = 'active'
-ORDER  BY person_id, tenant_id
-`
-
-type ListActiveTenantsForPersonsRow struct {
-	PersonID pgtype.UUID
-	TenantID pgtype.UUID
-}
-
-// The tenants each of the persons is Active in (plan 2026-12-07, pre-flight F7: the bulk import
-// warns person_existed only for a person Active in another company). One statement for every
-// person; idx_memberships_person_active. Cross-tenant: runs under the platform scope.
-func (q *Queries) ListActiveTenantsForPersons(ctx context.Context, personIds []pgtype.UUID) ([]ListActiveTenantsForPersonsRow, error) {
-	rows, err := q.db.Query(ctx, listActiveTenantsForPersons, personIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListActiveTenantsForPersonsRow
-	for rows.Next() {
-		var i ListActiveTenantsForPersonsRow
-		if err := rows.Scan(&i.PersonID, &i.TenantID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listActorsInTenantByPersons = `-- name: ListActorsInTenantByPersons :many
 SELECT m.id AS membership_id, m.person_id, p.first_name, p.last_name
 FROM   identity.tenant_memberships m
@@ -755,6 +719,50 @@ func (q *Queries) ListCurrentMembershipRefsForPerson(ctx context.Context, person
 	for rows.Next() {
 		var i ListCurrentMembershipRefsForPersonRow
 		if err := rows.Scan(&i.ID, &i.TenantID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCurrentRefsForPersons = `-- name: ListCurrentRefsForPersons :many
+SELECT id, person_id, tenant_id, status
+FROM   identity.tenant_memberships
+WHERE  person_id = ANY($1::uuid[])
+  AND  status IN ('active', 'inactive')
+ORDER  BY person_id, tenant_id
+`
+
+type ListCurrentRefsForPersonsRow struct {
+	ID       pgtype.UUID
+	PersonID pgtype.UUID
+	TenantID pgtype.UUID
+	Status   string
+}
+
+// The current (active or inactive) memberships of each of the persons (owner decision
+// 2026-12-08: the bulk import refuses a LeadKart staff row and warns person_existed for a person
+// who keeps their login). One statement for every person. Cross-tenant: runs under the platform
+// scope.
+func (q *Queries) ListCurrentRefsForPersons(ctx context.Context, personIds []pgtype.UUID) ([]ListCurrentRefsForPersonsRow, error) {
+	rows, err := q.db.Query(ctx, listCurrentRefsForPersons, personIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCurrentRefsForPersonsRow
+	for rows.Next() {
+		var i ListCurrentRefsForPersonsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.TenantID,
+			&i.Status,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

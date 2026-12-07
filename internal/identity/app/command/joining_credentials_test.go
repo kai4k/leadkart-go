@@ -505,3 +505,44 @@ func TestCreateUser_PersonSwitchedOffElsewhereKeepsTheirPassword(t *testing.T) {
 		t.Fatal("the login of a person switched off in another company changed")
 	}
 }
+
+// Owner decision 2026-12-08: a LeadKart staff email (a current member of the platform tenant,
+// switched off there or not) is never attached to a company: POST /users answers ErrStaffEmail
+// and writes nothing. LeadKart's own tenant adds its staff as ever.
+func TestCreateUser_LeadKartStaffIsNeverAttached(t *testing.T) {
+	t.Parallel()
+	platform := tenant.ID(awID(9000))
+	for _, status := range []membership.Status{membership.StatusActive, membership.StatusInactive} {
+		t.Run(status.String(), func(t *testing.T) {
+			t.Parallel()
+			cw := newCredWorld(t)
+			m := cw.member(t, cw.admin)
+			personFor(t, cw.persons, m.PersonID())
+			r := authority.RankAdmin.Int()
+			admin, err := authority.NewActor(authority.ActorInput{MembershipID: m.ID(), TenantID: awTenant, Rank: &r,
+				EffectivePermissions: tenantAdminEffective(), OperatorPersonID: m.PersonID(), PlatformTenantID: platform})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := &joinWorld{credWorld: cw, admin: admin, adminPerson: m.PersonID()}
+			staffer := w.returning(t, "staffer@example.test")
+			w.next++
+			if err := w.members.Add(t.Context(), membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(w.next)), PersonID: staffer.ID(),
+				TenantID: platform, Status: status, JoinedAt: testNow})); err != nil {
+				t.Fatal(err)
+			}
+			before := w.got(t, staffer.ID())
+
+			if _, err := w.create(t).Handle(t.Context(), joinCmd(t, "staffer@example.test", admin)); !errors.Is(err, command.ErrStaffEmail) {
+				t.Fatalf("join a staff email: %v, want ErrStaffEmail", err)
+			}
+			all, err := w.members.ListAllForPerson(t.Context(), staffer.ID())
+			if err != nil || len(all) != 1 {
+				t.Fatalf("the staff person's memberships: %d (%v), want only the platform one", len(all), err)
+			}
+			if got := w.got(t, staffer.ID()); got.PasswordHash() != before.PasswordHash() {
+				t.Fatal("the refused join changed the staff login")
+			}
+		})
+	}
+}
