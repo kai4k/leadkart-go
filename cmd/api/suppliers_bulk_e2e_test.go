@@ -20,8 +20,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
+	importsinbox "github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
 
@@ -58,7 +60,7 @@ func newSuppliersWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, buildInventoryApp(pool, nil), crmapp.Application{},
 		buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil),
 		wiring.Issuer, wiring.StampValidator,
-		withPurchase(buildPurchaseApp(pool, time.Now, importDeps{ledger: importLedger(imports), budget: wiring.BulkImport})),
+		withPurchase(buildPurchaseApp(pool, time.Now, importDeps{Ledger: importLedger(imports), Budget: wiring.BulkImport})),
 		withImports(imports))))
 	t.Cleanup(srv.Close)
 	f := e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}
@@ -129,6 +131,9 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	if n := supplierCount(t, f, token); n != 1 {
 		t.Fatalf("after the dry run: %d suppliers, want 1 (nothing written)", n)
 	}
+	if claimed, held := ledgerRows(t, f, owner, rows); claimed != 0 || held != 0 {
+		t.Fatalf("after the dry run: %d claimed keys, %d open inbox rows; want none", claimed, held)
+	}
 
 	// 2. The commit with that id writes the created rows; the log counts 3 created, 2 failed.
 	res := sendSuppliers(t, f, token, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: dry.ImportID, FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
@@ -140,6 +145,9 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	}
 	if n := supplierCount(t, f, token); n != 4 {
 		t.Fatalf("after the commit: %d suppliers, want 4", n)
+	}
+	if claimed, held := ledgerRows(t, f, owner, rows); claimed != 3 || held != 2 {
+		t.Fatalf("after the commit: %d claimed keys, %d open inbox rows; want 3 and 2", claimed, held)
 	}
 	type importLine struct {
 		CreatedCount int    `json:"created_count"`
@@ -173,11 +181,7 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	if n := supplierCount(t, f, token); n != 4 {
 		t.Fatalf("after the rerun: %d suppliers, want 4", n)
 	}
-	inbox := importsadapters.NewInboxRepository(f.Pool, pg.NewTransactor(f.Pool))
-	open, err := inbox.ListOpenByKeys(t.Context(), tenant.ID(owner.TenantID), string(bulkimport.KindSuppliers), []string{"S1", "S2", "S3", "S4", "S5"})
-	if err != nil {
-		t.Fatalf("open inbox rows: %v", err)
-	}
+	open := openInboxRows(t, f, owner, rows)
 	perKey := map[string]int{}
 	for _, row := range open {
 		perKey[row.SourceKey()]++
@@ -185,4 +189,69 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	if len(open) != 2 || perKey["S3"] != 1 || perKey["S5"] != 1 {
 		t.Fatalf("open inbox rows per key = %v, want S3 and S5 once each", perKey)
 	}
+}
+
+// openInboxRows is the Import inbox's open rows under the rows' keys.
+func openInboxRows(t *testing.T, f e2eFixture, owner registeredTenant, rows []command.ImportSupplierRow) []*importsinbox.Row {
+	t.Helper()
+	open, err := importsadapters.NewInboxRepository(f.Pool, pg.NewTransactor(f.Pool)).
+		ListOpenByKeys(t.Context(), tenant.ID(owner.TenantID), string(bulkimport.KindSuppliers), sourceKeys(rows))
+	if err != nil {
+		t.Fatalf("open inbox rows: %v", err)
+	}
+	return open
+}
+
+// ledgerRows counts the rows' keys the source-key ledger holds and their open inbox rows.
+func ledgerRows(t *testing.T, f e2eFixture, owner registeredTenant, rows []command.ImportSupplierRow) (claimed, held int) {
+	t.Helper()
+	keys, err := importsadapters.NewSourceKeyLedger(f.Pool, pg.NewTransactor(f.Pool)).
+		GetByKeys(t.Context(), tenant.ID(owner.TenantID), string(bulkimport.KindSuppliers), sourceKeys(rows))
+	if err != nil {
+		t.Fatalf("claimed keys: %v", err)
+	}
+	return len(keys), len(openInboxRows(t, f, owner, rows))
+}
+
+func sourceKeys(rows []command.ImportSupplierRow) []string {
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.Key)
+	}
+	return out
+}
+
+// The route is gated by purchase.suppliers.import, which only the admin tier holds.
+func TestE2E_SuppliersBulk_BelowAdminTier(t *testing.T) {
+	f, owner := newSuppliersWorld(t)
+	mgr := f.createMember(t, owner, "supmgr")
+	f.assignRole(t, owner.AccessToken, mgr.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesManager))
+	tok := f.loginToken(t, mgr.email, mgr.password)
+	r := f.doWithHeaders(t, http.MethodPost, suppliersBulkURL, tok,
+		bulkimport.LandingRequest[command.ImportSupplierRow]{DryRun: true, FileName: "suppliers.xlsx", Rows: []command.ImportSupplierRow{{Key: "S1", Name: "Medisun Labs", State: "27"}}},
+		map[string]string{"X-Forwarded-For": "198.51.100.21"})
+	if r.status != http.StatusForbidden {
+		t.Fatalf("sales manager: %d %s, want 403", r.status, r.body)
+	}
+}
+
+// A commit is a command: without X-Command-Id it is 400 import_command_id_required naming the header,
+// and nothing is written; a dry run needs none.
+func TestE2E_SuppliersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
+	f, owner := newSuppliersWorld(t)
+	rows := []command.ImportSupplierRow{{Key: "S1", Name: "Medisun Labs", State: "27", DrugLicence: bulkDrugLicence}}
+	send := func(dryRun bool) httpResp {
+		return f.doWithHeaders(t, http.MethodPost, suppliersBulkURL, owner.AccessToken,
+			bulkimport.LandingRequest[command.ImportSupplierRow]{DryRun: dryRun, ImportID: uuid.New(), FileName: "suppliers.xlsx", Rows: rows},
+			map[string]string{"X-Forwarded-For": "198.51.100.22"})
+	}
+	r := send(false)
+	f.wantStatus(t, "commit without X-Command-Id", r, http.StatusBadRequest)
+	if e := decodeError(t, r.body); e.Error != bulkimport.ErrCodeCommandIDRequired || len(e.Errors["X-Command-Id"]) != 1 || e.Errors["X-Command-Id"][0] != "required" {
+		t.Fatalf("400 = %s, want import_command_id_required naming X-Command-Id", r.body)
+	}
+	if n := supplierCount(t, f, owner.AccessToken); n != 0 {
+		t.Fatalf("a commit without a command id wrote %d suppliers", n)
+	}
+	f.wantStatus(t, "dry run without X-Command-Id", send(true), http.StatusOK)
 }

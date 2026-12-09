@@ -415,6 +415,10 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 
 	// Orders module wiring (ADR 0063 — BRD §6.4). Quote→order lifecycle +
 	// gapless FY invoice numbering; saga subscribers live in cmd/worker.
+	// the imports module (the import log; the per-row kinds' ledger), built before the modules whose
+	// workbook kinds land through it
+	importsAppInstance := buildImportsApp(pool, time.Now)
+	imports := importDeps{Ledger: importLedger(importsAppInstance), Budget: wiring.BulkImport}
 	ordersAppInstance := buildOrdersApp(pool, time.Now)
 	notificationsAppInstance := buildNotificationsApp(pool, time.Now)
 
@@ -449,14 +453,12 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	if err != nil {
 		return err
 	}
-	// The import log and ledger (ADR 0080, 0081): the per-row kinds land through its one ledger.
-	importsApp := buildImportsApp(pool, time.Now)
 	publicHandler := otelhttp.NewHandler(
 		mwChain(newServer(logger, wiring.App, platformWiring.App, inventoryAppInstance, crmWiring.App, tasksAppInstance, dispatchAppInstance, ordersAppInstance, notificationsAppInstance, companySettingsAppInstance, wiring.Issuer, wiring.StampValidator,
 			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))),
 			withHome(buildHomeApp(pool, time.Now)),
-			withPurchase(buildPurchaseApp(pool, time.Now, importDeps{ledger: importLedger(importsApp), budget: wiring.BulkImport})),
-			withImports(importsApp))),
+			withPurchase(buildPurchaseApp(pool, time.Now, imports)),
+			withImports(importsAppInstance))),
 		"leadkart-api",
 	)
 	srv := &http.Server{
@@ -722,8 +724,6 @@ type serverConfig struct {
 	home        *homeWiring
 	purchase    *purchaseapp.Application
 	imports     *importsapp.Application
-	// importLedger is the per-row import kinds' ledger (ADR 0081): each kind's bulk route takes it.
-	importLedger bulkimport.Ledger
 }
 
 // serverOption configures newServer; tests that build the tree without a database pass none.
@@ -744,10 +744,7 @@ func withPurchase(a purchaseapp.Application) serverOption {
 // withImports serves the import log (GET /api/v1/imports, ADR 0080). An option, like Purchase, so the
 // test servers that build the tree without it stay as they are.
 func withImports(a importsapp.Application) serverOption {
-	return func(c *serverConfig) {
-		c.imports = &a
-		c.importLedger = importLedger(a)
-	}
+	return func(c *serverConfig) { c.imports = &a }
 }
 
 // withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).
@@ -794,12 +791,12 @@ type identityWiring struct {
 	StampValidator *adapters.SecurityStampValidator
 	Families       *adapters.RefreshTokenFamilyRepository
 	Persons        *adapters.PersonRepository
+	// BulkImport is the per-company bulk import budget every bulk route spends (one instance, shared by
+	// every kind; the per-row kinds outside Identity take it from here).
+	BulkImport bulkimport.Limiter
 	// ArgonGate bounds concurrent Argon2id work for every command that hashes or
 	// verifies a password (exposed so a wiring test can saturate it).
 	ArgonGate *argon2.Gate
-	// BulkImport is the per-company bulk import budget every bulk route spends, the team import and
-	// each workbook kind alike (one instance).
-	BulkImport bulkimport.Limiter
 }
 
 // ----- Identity wiring -------------------------------------------------------
@@ -955,12 +952,12 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 
 	return identityWiring{
 		ArgonGate:      argonGate,
+		BulkImport:     tokenAttempts.bulkImport,
 		Issuer:         issuer,
 		StampCache:     stampCache,
 		StampValidator: stampValidator,
 		Families:       families,
 		Persons:        persons,
-		BulkImport:     tokenAttempts.bulkImport,
 		App: app.Application{
 			Commands: app.Commands{
 				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).

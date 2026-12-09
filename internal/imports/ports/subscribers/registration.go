@@ -13,21 +13,26 @@ import (
 // Handlers returns the imports cqrs handlers. A nil subscriber (a test fixture that opts out) is
 // skipped. The EventProcessor derives each handler's topic from the event alias
 // (identity.members_imported.v1 → identity.events), so this takes no topic strings.
-//
-// Replay-safe: a chunk already in the ledger records nothing, and a chunk older than the newest one
-// recorded adds its counts without moving the status back, so a late delivery is harmless.
-func Handlers(
-	identity *IdentityChunksSubscriber,
-	purchase *PurchaseChunksSubscriber,
-) []cqrs.EventHandler {
-	var hs []cqrs.EventHandler
-	if identity != nil {
-		hs = append(hs,
-			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMembersImported, identity.HandleMembersImported)),
-			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMemberImportRefused, identity.HandleMemberImportRefused)))
+func Handlers(identity *IdentityChunksSubscriber) []cqrs.EventHandler {
+	if identity == nil {
+		return nil
 	}
-	if purchase != nil {
-		hs = append(hs, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerSuppliersImported, purchase.HandleSuppliersImported)))
+	// Replay-safe: a chunk already in the ledger records nothing, and a chunk older than the newest
+	// one recorded adds its counts without moving the status back, so a late delivery is harmless.
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMembersImported, identity.HandleMembersImported)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMemberImportRefused, identity.HandleMemberImportRefused)),
 	}
-	return hs
+}
+
+// PurchaseHandlers returns the imports cqrs handlers of Purchase's workbook kinds (purchase.* chunk
+// events). A nil subscriber (a test fixture that opts out) is skipped.
+func PurchaseHandlers(purchase *PurchaseChunksSubscriber) []cqrs.EventHandler {
+	if purchase == nil {
+		return nil
+	}
+	// Replay-safe for the reasons of Handlers: the chunk ledger records a chunk once.
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerSuppliersImported, purchase.HandleSuppliersImported)),
+	}
 }

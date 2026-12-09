@@ -16,10 +16,11 @@ func TestNormaliseImport_DropsWhatItCannotKeep(t *testing.T) {
 	t.Parallel()
 	long := func(n int) string { return strings.Repeat("a", n) }
 	for _, tc := range []struct {
-		name string
-		in   supplier.Details
-		want supplier.Details
-		note []completeness.Note
+		name  string
+		in    supplier.Details
+		cells supplier.ImportCells
+		want  supplier.Details
+		note  []completeness.Note
 	}{
 		{
 			name: "an invalid GSTIN: the state comes from the state column",
@@ -28,9 +29,17 @@ func TestNormaliseImport_DropsWhatItCannotKeep(t *testing.T) {
 			note: []completeness.Note{{Field: "gstin", Code: "invalid", Original: "27abcde"}},
 		},
 		{
-			name: "a GSTIN fixes the state and the PAN over the state column",
-			in:   supplier.Details{GSTIN: " 29aaacp1234c1z5 ", StateCode: "27"},
-			want: supplier.Details{GSTIN: "29AAACP1234C1Z5", PAN: "AAACP1234C", StateCode: "29"},
+			name:  "a GSTIN fixes the state and the PAN over a state column it contradicts, noted as the file had it",
+			in:    supplier.Details{GSTIN: " 29aaacp1234c1z5 ", StateCode: "27"},
+			cells: supplier.ImportCells{State: "Maharashtra"},
+			want:  supplier.Details{GSTIN: "29AAACP1234C1Z5", PAN: "AAACP1234C", StateCode: "29"},
+			note:  []completeness.Note{{Field: "state", Code: "invalid", Original: "Maharashtra"}},
+		},
+		{
+			name:  "a state column the GSTIN agrees with is kept without a note",
+			in:    supplier.Details{GSTIN: "29AAACP1234C1Z5", StateCode: "29"},
+			cells: supplier.ImportCells{State: "Karnataka"},
+			want:  supplier.Details{GSTIN: "29AAACP1234C1Z5", PAN: "AAACP1234C", StateCode: "29"},
 		},
 		{
 			name: "a PAN the GSTIN contradicts is the GSTIN's",
@@ -69,13 +78,20 @@ func TestNormaliseImport_DropsWhatItCannotKeep(t *testing.T) {
 			},
 		},
 		{
-			name: "a NUL is invalid characters",
+			name: "a NUL is invalid characters, never quoted",
 			in:   supplier.Details{StateCode: "27", Phone: "98\x0001"},
 			want: supplier.Details{StateCode: "27"},
-			note: []completeness.Note{{Field: "phone", Code: "invalid_characters", Original: "98\x0001"}},
+			note: []completeness.Note{{Field: "phone", Code: "invalid_characters"}},
 		},
 		{
-			name: "payment terms outside 0 to 365 days",
+			name:  "payment terms outside 0 to 365 days quote the cell",
+			in:    supplier.Details{StateCode: "27", PaymentTermsDays: 400},
+			cells: supplier.ImportCells{PaymentTermsDays: " 0400 "},
+			want:  supplier.Details{StateCode: "27"},
+			note:  []completeness.Note{{Field: "payment_terms_days", Code: "invalid", Original: " 0400 "}},
+		},
+		{
+			name: "payment terms outside 0 to 365 days, without a cell",
 			in:   supplier.Details{StateCode: "27", PaymentTermsDays: 400},
 			want: supplier.Details{StateCode: "27"},
 			note: []completeness.Note{{Field: "payment_terms_days", Code: "invalid", Original: "400"}},
@@ -90,7 +106,7 @@ func TestNormaliseImport_DropsWhatItCannotKeep(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, notes := supplier.NormaliseImport(tc.in)
+			got, notes := supplier.NormaliseImport(tc.in, tc.cells)
 			require.Equal(t, tc.want, got)
 			require.Equal(t, tc.note, notes)
 		})
@@ -101,7 +117,7 @@ func TestNormaliseImport_DropsWhatItCannotKeep(t *testing.T) {
 func TestNormaliseImport_NewImportedTakesWhatItKeeps(t *testing.T) {
 	t.Parallel()
 	d, _ := supplier.NormaliseImport(supplier.Details{Name: "Medisun Labs", Kind: supplier.KindManufacturer, GSTIN: "bad",
-		StateCode: "27", PAN: "bad", DrugLicence: "x", Phone: strings.Repeat("9", 40), PaymentTermsDays: -1})
+		StateCode: "27", PAN: "bad", DrugLicence: "x", Phone: strings.Repeat("9", 40), PaymentTermsDays: -1}, supplier.ImportCells{})
 	s, err := supplier.NewImported(input(d))
 	require.NoError(t, err)
 	require.Equal(t, []string{"drug_licence", "mfg_licence"}, completeness.Fields(s.MissingFields()))

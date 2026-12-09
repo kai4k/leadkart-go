@@ -3,11 +3,8 @@ package ports
 import (
 	"net/http"
 
-	"github.com/google/uuid"
-
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -45,7 +42,7 @@ func (s server) importSuppliers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.a.Commands.ImportSuppliers.Handle(r.Context(), command.ImportSuppliersCommand{
-		TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandIDOf(r)})
+		TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: bulkimport.CommandIDOf(r)})
 	if err != nil {
 		if bulkimport.WriteError(w, err) {
 			return
@@ -54,14 +51,4 @@ func (s server) importSuppliers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bulkimport.WriteLanded(w, res)
-}
-
-// commandIDOf is the request's X-Command-Id, or zero when it names none (refused on a commit by the
-// command). The idempotency middleware has already refused a malformed one (400).
-func commandIDOf(r *http.Request) uuid.UUID {
-	id, err := uuid.Parse(r.Header.Get(idempotency.CommandIDHeader))
-	if err != nil {
-		return uuid.Nil
-	}
-	return id
 }

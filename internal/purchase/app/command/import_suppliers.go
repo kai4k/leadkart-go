@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
-	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -85,9 +84,10 @@ type ImportEventEnqueuer interface {
 // ImportSuppliersHandler lands a chunk of the Suppliers sheet row by row (ADR 0081): every row ends
 // created, incomplete (its kind's licences missing: [supplier.Supplier.MissingFields], which block only
 // receiving goods), already there, or to fix. bulkimport.Triage applies rules 1 to 3; this handler
-// rule 4 (a live supplier of the GSTIN under another key clashes, and so does a repeat of the GSTIN
-// in the chunk) and rules 6 and 7 (values it cannot keep are dropped with a note, by
-// [supplier.NormaliseImport]; a supplier with no state is to fix). An import never goes through a
+// rule 4 (an active row whose GSTIN a live supplier holds under another key clashes, and so does a
+// repeat of an active row's GSTIN in the chunk; an inactive row never clashes) and rules 6 and 7
+// (values it cannot keep are dropped with a note, by [supplier.NormaliseImport], which every row
+// answers, a to-fix row too; a supplier with no state is to fix). An import never goes through a
 // hand-made supplier's licence refusal: a missing licence lands the row incomplete.
 //
 // A dry run reads only. A commit is one tenant transaction: the created and incomplete suppliers in
@@ -286,16 +286,20 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 	if err != nil {
 		return nil, nil, fmt.Errorf("import suppliers: live gstins: %w", err)
 	}
-	firstOf := map[string]string{} // a GSTIN → the key of the chunk's row that landed it
+	firstOf := map[string]string{} // a GSTIN → the key of the chunk's active row that landed it
 	var made []*supplier.Supplier
 	for i := range rows {
 		if out[i].State != "" {
 			continue
 		}
 		d := drafts[i]
-		reasons := append(clashes(d.details.GSTIN, live, firstOf), d.problems...)
+		var reasons []bulkimport.Reason
+		if !d.inactive {
+			reasons = clashes(d.details.GSTIN, live, firstOf)
+		}
+		reasons = append(reasons, d.problems...)
 		if len(reasons) > 0 {
-			out[i].State, out[i].Reasons = bulkimport.StateToFix, reasons
+			out[i].State, out[i].Reasons, out[i].Notes = bulkimport.StateToFix, reasons, d.notes
 			continue
 		}
 		s, err := supplier.NewImported(supplier.NewInput{ID: h.newID(), TenantID: cmd.TenantID,
@@ -303,7 +307,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 		if err != nil {
 			return nil, nil, fmt.Errorf("import suppliers: row %d: %w", i, err)
 		}
-		if g := d.details.GSTIN; g != "" {
+		if g := d.details.GSTIN; g != "" && !d.inactive {
 			firstOf[g] = rows[i].Key
 		}
 		made = append(made, s)
@@ -316,8 +320,9 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 	return out, made, nil
 }
 
-// clashes is rule 4 for a row's GSTIN: a live supplier of the company holds it (that record), or an
-// earlier row of the chunk landed it (that row).
+// clashes is rule 4 for an active row's GSTIN: a live supplier of the company holds it (that record),
+// or an earlier active row of the chunk landed it (that row). An inactive row never clashes, and never
+// blocks a later row: the live-GSTIN index is WHERE is_active (owner ruling, Task 6 review m4).
 func clashes(gstin string, live map[string]supplier.ID, firstOf map[string]string) []bulkimport.Reason {
 	if gstin == "" {
 		return nil
@@ -350,9 +355,10 @@ type supplierDraft struct {
 }
 
 // readSupplierRow reads the row's cells (rules 6 and 7): the address is Address 1 to 3, City and PIN
-// joined by ", "; the state is the GSTIN's, else the State column (a state name or a GST state code);
-// an unknown Kind is a trading supplier, an unknown Status active, payment terms a whole number, each
-// noted; then [supplier.NormaliseImport] drops what the supplier cannot keep. A name over its bound, and
+// joined by ", "; the state is the GSTIN's (a State column it contradicts is noted), else the State
+// column (a state name or a GST state code); an unknown Kind is a trading supplier, an unknown Status
+// active, payment terms a whole number, each noted; then [supplier.NormaliseImport] drops what the
+// supplier cannot keep. Every note quotes the cell as the file had it. A name over its bound, and
 // a row left with no state, are to fix.
 func readSupplierRow(r ImportSupplierRow) supplierDraft {
 	var dr supplierDraft
@@ -391,12 +397,12 @@ func readSupplierRow(r ImportSupplierRow) supplierDraft {
 		}
 	}
 	var dropped []completeness.Note
-	d, dropped = supplier.NormaliseImport(d)
+	d, dropped = supplier.NormaliseImport(d, supplier.ImportCells{State: r.State, PaymentTermsDays: r.PaymentTermsDays})
 	dr.notes = append(dr.notes, dropped...)
 	if err := textlimit.Chars(importFieldName, d.Name, supplier.MaxNameChars); err != nil {
-		code := humantext.CodeTooLong
+		code := bulkimport.CodeTooLong
 		if errors.Is(err, textlimit.ErrInvalidCharacters) {
-			code = completeness.NoteInvalidCharacters
+			code = bulkimport.CodeInvalidCharacters
 		}
 		dr.problems = append(dr.problems, bulkimport.Reason{Code: code, Field: importFieldName})
 	}

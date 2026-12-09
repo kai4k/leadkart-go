@@ -518,10 +518,8 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, purchasesubscribers.Handlers(purchasePolicyChangedSub)...)
-	cqrsHandlers = append(cqrsHandlers, importssubscribers.Handlers(
-		importsIdentityChunksSub,
-		importsPurchaseChunksSub,
-	)...)
+	cqrsHandlers = append(cqrsHandlers, importssubscribers.Handlers(importsIdentityChunksSub)...)
+	cqrsHandlers = append(cqrsHandlers, importssubscribers.PurchaseHandlers(importsPurchaseChunksSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub,
 		notificationsEmailChangeSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)

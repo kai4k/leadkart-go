@@ -249,8 +249,10 @@ func TestImportSuppliers_NormalisesTheRow(t *testing.T) {
 	row.PaymentTermsDays, row.Phone = "45", "9876543210"
 	odd := supplierRow("N2", "Odd Co", kind("Broker"), state("29"), status("Maybe"))
 	odd.PaymentTermsDays = "4.5"
-	res := commit(t, r, rows(row, odd))
-	require.Equal(t, []bulkimport.State{"created", "incomplete"}, states(res))
+	far := supplierRow("N3", "Far Co", gstin("29AAACP1234C1Z5"), state("Maharashtra"), licences(drugLicence, ""))
+	far.PaymentTermsDays = " 0400 "
+	res := commit(t, r, rows(row, odd, far))
+	require.Equal(t, []bulkimport.State{"created", "incomplete", "created"}, states(res))
 
 	s, err := r.w.suppliers.GetByID(t.Context(), r.w.tenantID, supplier.ID(res.Rows[0].ID))
 	require.NoError(t, err)
@@ -270,6 +272,11 @@ func TestImportSuppliers_NormalisesTheRow(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, supplier.KindSupplier, o.Details().Kind, "an unknown kind is a trading supplier")
 	require.True(t, o.IsActive())
+
+	require.Equal(t, []completeness.Note{
+		{Field: "state", Code: "invalid", Original: "Maharashtra"},
+		{Field: "payment_terms_days", Code: "invalid", Original: " 0400 "},
+	}, res.Rows[2].Notes, "the GSTIN's state wins over the column, noted; each note quotes the cell")
 }
 
 // Two rows of one chunk naming one GSTIN under two keys: the first lands, the second clashes with it.
@@ -291,8 +298,9 @@ func TestImportSuppliers_ANameOverItsBoundIsToFix(t *testing.T) {
 	for i := range long {
 		long[i] = 'a'
 	}
-	res := commit(t, r, rows(supplierRow("L1", string(long), state("27"))))
+	res := commit(t, r, rows(supplierRow("L1", string(long), state("27")), supplierRow("L2", "Nul\x00Co", state("27"))))
 	require.Equal(t, []bulkimport.Reason{{Code: "too_long", Field: "name"}}, res.Rows[0].Reasons)
+	require.Equal(t, []bulkimport.Reason{{Code: "invalid_characters", Field: "name"}}, res.Rows[1].Reasons)
 }
 
 // A supplier entered by hand still holds the licences its kind needs: only an import may leave them
@@ -336,4 +344,40 @@ func TestImportSuppliers_ExactlyOneAuthor(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, operator, s.OperatorPersonID())
 	require.Empty(t, s.CreatedBy())
+}
+
+// The live-GSTIN index refusing the chunk's insert (a supplier took the GSTIN after the chunk read
+// the live ones) is the bulk contract's conflict: the client dry runs the chunk again.
+func TestImportSuppliers_AGSTINTakenUnderTheCommitIsAConflict(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	r.w.suppliers.AddErr = supplier.ErrGSTINTaken
+	_, err := r.run(t, false, rows(supplierRow("C1", "Late Co", gstin(validGSTIN27), licences(drugLicence, ""))))
+	require.ErrorIs(t, err, bulkimport.ErrConflict)
+	require.Empty(t, r.events.events)
+}
+
+// The live-GSTIN rule is about live suppliers (the index is WHERE is_active): an inactive row never
+// clashes on its GSTIN, and never blocks a later row of the chunk.
+func TestImportSuppliers_AnInactiveRowNeverClashesOnItsGSTIN(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	res := commit(t, r, rows(
+		supplierRow("I1", "Old Branch", gstin(takenGSTIN), status("Inactive"), licences(drugLicence, "")),
+		supplierRow("I2", "Closed Co", gstin(validGSTIN27), status("Inactive"), licences(drugLicence, "")),
+		supplierRow("I3", "Open Co", gstin(validGSTIN27), licences(drugLicence, ""))))
+	require.Equal(t, []bulkimport.State{"created", "created", "created"}, states(res))
+	for i := range res.Rows {
+		require.Empty(t, res.Rows[i].Reasons)
+	}
+}
+
+// A to-fix row answers its notes too: a GSTIN dropped as invalid is why the row has no state.
+func TestImportSuppliers_AToFixRowCarriesItsNotes(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	res := commit(t, r, rows(supplierRow("F1", "Lost Co", gstin("27ABCDE"))))
+	require.Equal(t, []bulkimport.State{"to_fix"}, states(res))
+	require.Equal(t, []bulkimport.Reason{{Code: "required", Field: "state"}}, res.Rows[0].Reasons)
+	require.Equal(t, []completeness.Note{{Field: "gstin", Code: "invalid", Original: "27ABCDE"}}, res.Rows[0].Notes)
 }

@@ -34,7 +34,8 @@ import (
 // buildPurchaseApp wires the Purchase module. A goods receipt and a debit note are each ONE tenant
 // transaction that also moves Inventory's stock (ADR 0072 shape): the two stock steps are Inventory's own
 // commands, bound here, and every repository they call joins the transaction the handler opens. The
-// supplier import lands through imports.ledger and spends imports.budget.
+// supplier import lands through imports.Ledger and spends imports.Budget; a zero importDeps (a fixture
+// that imports nothing) leaves it unwired.
 func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time, imports importDeps) purchaseapp.Application {
 	tx := pg.NewTransactor(pool)
 	suppliers := purchaseadapters.NewSupplierRepository(pool, tx)
@@ -87,13 +88,11 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time, imports importDe
 	newChallanID := func() jobwork.ID { return jobwork.ID(ids.NewV7().String()) }
 	newLedgerID := func() string { return ids.NewV7().String() }
 
-	return purchaseapp.Application{
+	app := purchaseapp.Application{
 		Now: now,
 		Commands: purchaseapp.Commands{
-			CreateSupplier: purchasecommand.NewCreateSupplierHandler(suppliers, now, newSupplierID),
-			ChangeSupplier: purchasecommand.NewChangeSupplierHandler(suppliers, now),
-			ImportSuppliers: purchasecommand.NewImportSuppliersHandler(tx, suppliers, imports.ledger, purchaseadapters.NewOutboxEnqueuer(), imports.budget,
-				now, newSupplierID, ids.NewV7),
+			CreateSupplier:      purchasecommand.NewCreateSupplierHandler(suppliers, now, newSupplierID),
+			ChangeSupplier:      purchasecommand.NewChangeSupplierHandler(suppliers, now),
 			CreateMaterial:      purchasecommand.NewCreateMaterialHandler(materials, now, newMaterialID),
 			ChangeMaterial:      purchasecommand.NewChangeMaterialHandler(materials, now, newLedgerID),
 			CreatePurchaseOrder: purchasecommand.NewCreatePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, numbers, now, newOrderID),
@@ -138,4 +137,9 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time, imports importDe
 				purchaseadapters.ReorderReader{Reader: base}),
 		},
 	}
+	if imports.Ledger != nil {
+		app.Commands.ImportSuppliers = purchasecommand.NewImportSuppliersHandler(tx, suppliers, imports.Ledger,
+			purchaseadapters.NewOutboxEnqueuer(), imports.Budget, now, newSupplierID, ids.NewV7)
+	}
+	return app
 }

@@ -393,7 +393,7 @@ func runImportLog(t *testing.T, f e2eFixture) *importsadapters.ImportLogReposito
 	suppliers := importssubscribers.NewPurchaseChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo, repo), log)
 	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
 	t.Cleanup(func() { _ = stack.pubsub.Close() })
-	stack.runRouter(t, importssubscribers.Handlers(sub, suppliers))
+	stack.runRouter(t, append(importssubscribers.Handlers(sub), importssubscribers.PurchaseHandlers(suppliers)...))
 	forwarder, err := messaging.NewOutboxForwarder(f.Pool, stack.pubsub, watermill.NewSlogLogger(log))
 	if err != nil {
 		t.Fatal(err)

@@ -66,7 +66,7 @@ func TestPurchaseChunks_RefuseAnotherTenantsChunk(t *testing.T) {
 func TestPurchaseChunks_HandlerIsNamedAndReplaySafe(t *testing.T) {
 	t.Parallel()
 	sub, _ := newPurchaseSub()
-	hs := subscribers.Handlers(nil, sub)
+	hs := subscribers.PurchaseHandlers(sub)
 	if len(hs) != 1 || hs[0].HandlerName() != "imports.subscribers.SuppliersImported" {
 		t.Fatalf("handlers = %v", hs)
 	}

@@ -1,7 +1,7 @@
 // imports_wiring.go — the composition root of the imports module (the import log, ADR 0080; the
 // source-key ledger and the Import inbox, ADR 0081): its repositories and the handlers built on them.
-// The API serves the reads and, through the one bridges.ImportLedger (importLedger), the per-row
-// kinds' ledger steps; the worker records the chunks.
+// The API serves the reads and builds the one bridges.ImportLedger the per-row kinds land through
+// (importLedger, in the importDeps handed to each kind's app builder); the worker records the chunks.
 package main
 
 import (
@@ -42,15 +42,16 @@ func buildImportsApp(pool *pgxpool.Pool, now func() time.Time) importsapp.Applic
 }
 
 // importLedger is the per-row kinds' view of the imports module (bulkimport.Ledger, ADR 0081): the one
-// bridge over its LandRows command and KnownKeys query. Each per-row kind's bulk route (Purchase,
-// Inventory, Orders) takes it from serverConfig.importLedger.
+// bridge over its LandRows command and KnownKeys query. main builds it once, in importDeps, and each
+// per-row kind's app builder takes it from there; nothing else carries it.
 func importLedger(a importsapp.Application) bulkimport.Ledger {
 	return bridges.ImportLedger{Lands: a.Commands.LandRows, Keys: a.Queries.KnownKeys}
 }
 
-// importDeps is what every per-row kind's import handler takes from the host: the one ledger and the
-// per-company bulk budget every bulk route spends.
+// importDeps are the pieces every per-row import kind shares (ADR 0081), built once in main and passed
+// to each module's app builder: the imports module's ledger and the per-company bulk import budget. A
+// zero importDeps (a fixture that imports nothing) leaves the kinds unwired.
 type importDeps struct {
-	ledger bulkimport.Ledger
-	budget bulkimport.Limiter
+	Ledger bulkimport.Ledger
+	Budget bulkimport.Limiter
 }

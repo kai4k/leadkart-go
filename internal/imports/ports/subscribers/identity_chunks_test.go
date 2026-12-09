@@ -108,14 +108,14 @@ func TestIdentityChunks_RefuseWhatCannotBeRecorded(t *testing.T) {
 func TestIdentityChunks_HandlersAreNamedAndReplaySafe(t *testing.T) {
 	t.Parallel()
 	sub, _ := newSub()
-	hs := subscribers.Handlers(sub, nil)
+	hs := subscribers.Handlers(sub)
 	if len(hs) != 2 || hs[0].HandlerName() != "imports.subscribers.MembersImported" || hs[1].HandlerName() != "imports.subscribers.MemberImportRefused" {
 		t.Fatalf("handlers = %v", hs)
 	}
 	if got := messaging.ReplaySafeHandlerNames(hs); len(got) != 2 {
 		t.Fatalf("replay-safe handlers = %v, want both", got)
 	}
-	if subscribers.Handlers(nil, nil) != nil {
+	if subscribers.Handlers(nil) != nil {
 		t.Fatal("a nil subscriber registers no handler")
 	}
 }
