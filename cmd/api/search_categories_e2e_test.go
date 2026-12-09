@@ -31,10 +31,10 @@ func TestE2E_Search_GatedPerCategory(t *testing.T) {
 	p := permission.IdentityPermissions
 	f.registerAndLogin(t, "srchcat")
 
-	tenantsOnly := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView}, false)
-	usersOnly := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.UsersView}, false)
-	both := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView}, false)
-	none := mintOperatorJWTExact(t, f.Issuer, f.persons, "", nil, false)
+	tenantsOnly := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView}, false)
+	usersOnly := mintOperatorJWTExact(t, f, "", []string{p.Platform.UsersView}, false)
+	both := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.UsersView}, false)
+	none := mintOperatorJWTExact(t, f, "", nil, false)
 
 	cases := []struct {
 		name        string
@@ -84,8 +84,8 @@ func TestE2E_Search_CacheDoesNotCrossCategories(t *testing.T) {
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	f.registerAndLogin(t, "srchcache")
-	both := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView}, false)
-	tenantsOnly := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView}, false)
+	both := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.UsersView}, false)
+	tenantsOnly := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView}, false)
 
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/search?q=srchcache", both, nil); r.status != http.StatusOK {
 		t.Fatalf("warm cache: %d %s", r.status, r.body)
@@ -130,7 +130,7 @@ func bareTenant(t *testing.T, f e2eFixture, namePrefix string) tenant.ID {
 func TestE2E_Search_ReturnsSuspendedTenantsToo(t *testing.T) {
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView}, false)
+	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView}, false)
 
 	live := bareTenant(t, f, "srchlive")
 	suspended := bareTenant(t, f, "srchsusp")

@@ -49,8 +49,8 @@ func TestE2E_Activations_TemporaryPasswordSignsInWithForcedChange(t *testing.T) 
 	f.wantSwitchedOff(t, "the switch-off ended the initial password", m.email, m.password)
 
 	got := f.activatedOne(t, owner.AccessToken, m.membershipID)
-	if len(got.TemporaryPassword) < 16 || got.PersonExisted {
-		t.Fatalf("temporary password of %d characters, person_existed %v, want one and false", len(got.TemporaryPassword), got.PersonExisted)
+	if len(got.TemporaryPassword) < 16 {
+		t.Fatalf("temporary password of %d characters, want one", len(got.TemporaryPassword))
 	}
 	if u := f.getUser(t, owner.AccessToken, m.membershipID); u.Status != "active" {
 		t.Fatalf("status after the activation %q, want active", u.Status)
@@ -66,8 +66,8 @@ func TestE2E_Activations_TemporaryPasswordSignsInWithForcedChange(t *testing.T) 
 	}
 }
 
-// Pre-flight F7: a member who chose their own password, switched off and activated, gets a fresh
-// temporary password like everyone Active nowhere: their own one no longer signs in.
+// A member who chose their own password, switched off and activated, gets a fresh temporary
+// password like everyone (ADR 0079 amendment): their own one no longer signs in.
 func TestE2E_Activations_ActiveNowhereGetsANewPassword(t *testing.T) {
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "activationsown")
@@ -78,8 +78,8 @@ func TestE2E_Activations_ActiveNowhereGetsANewPassword(t *testing.T) {
 	f.wantStatus(t, "switch off", f.switchOff(t, owner.AccessToken, m.membershipID), http.StatusOK)
 
 	got := f.activatedOne(t, owner.AccessToken, m.membershipID)
-	if got.TemporaryPassword == "" || got.PersonExisted {
-		t.Fatalf("temporary password %q, person_existed %v, want one and false", got.TemporaryPassword, got.PersonExisted)
+	if got.TemporaryPassword == "" {
+		t.Fatal("no temporary password")
 	}
 	if got.Email != m.email || got.Name != "ownpass Member" {
 		t.Fatalf("named %q <%s>, want %q <%s>", got.Name, got.Email, "ownpass Member", m.email)

@@ -19,40 +19,33 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
-// ADR 0079: one person, one login, Active in several companies. A right password of a person
-// Active in more than one open company answers 403 company_choice_required with a short-lived
-// token; POST /auth/login/companies lists what it offers and POST /auth/login/company exchanges
-// it for a session in the company chosen.
+// ADR 0079 (amended 2026-12-09: a login is (company, email)): a right password that proves more
+// than one open company answers 403 company_choice_required with a short-lived token;
+// POST /auth/login/companies lists what it offers and POST /auth/login/company exchanges it for a
+// session in the company chosen.
 
-// twoCompanies is a person Active in two companies on one login: zeta (A) and alpha (B), so B is
-// listed first (by name, case-insensitive).
+// twoCompanies is a person Active in two companies whose two logins hold the same password: zeta
+// (A) and alpha (B), so B is listed first (by name, case-insensitive).
 type twoCompanies struct {
 	a, b        registeredTenant
 	person      createdMember // the person and their membership in A
 	membershipB string
 }
 
-// activeInTwo builds the person: a member of A is switched off (Active nowhere), B adds the same
-// email (the person joins B with B's password), then A activates them again. The activation keeps
-// the login, as the person is Active in B (person_existed, no temporary password).
+// activeInTwo builds the person: A adds a member, then B adds the same email and types the same
+// password. The person joins B with a login of B's own (holding the password B typed); A's login
+// is untouched, so the one password proves both companies.
 func (f e2eFixture) activeInTwo(t *testing.T) twoCompanies {
 	t.Helper()
 	a := f.registerAndLogin(t, "zeta")
 	b := f.registerAndLogin(t, "alpha")
 	m := f.createMember(t, a, "twoco")
-	f.wantStatus(t, "switch off in A", f.switchOff(t, a.AccessToken, m.membershipID), http.StatusOK)
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/users", b.AccessToken,
 		ports.CreateUserRequest{Email: m.email, Password: m.password, FirstName: "Two", LastName: "Companies"})
 	f.wantStatus(t, "B adds the same person", r, http.StatusCreated)
 	inB := decodeInto[ports.CreateUserResponse](t, r.body)
-	if inB.PersonID != m.personID || !inB.PersonExisted {
-		t.Fatalf("B's member is person %s person_existed %v, want the same person %s and true (switched off in A is still A's)",
-			inB.PersonID, inB.PersonExisted, m.personID)
-	}
-	got := f.activatedOne(t, a.AccessToken, m.membershipID)
-	if !got.PersonExisted || got.TemporaryPassword != "" {
-		t.Fatalf("activation in A: person_existed %v, temporary password of %d characters; want true and none (Active in B)",
-			got.PersonExisted, len(got.TemporaryPassword))
+	if inB.PersonID != m.personID {
+		t.Fatalf("B's member is person %s, want the same person %s", inB.PersonID, m.personID)
 	}
 	return twoCompanies{a: a, b: b, person: m, membershipB: inB.MembershipID}
 }
@@ -202,24 +195,35 @@ func TestE2E_CompanyChoice_ExpiredToken(t *testing.T) {
 	}
 }
 
-// Task 5 (ADR 0079, pre-flight F7): activating a member whose person is Active in another
-// company keeps their login: person_existed, no temporary password, and B's password now offers
-// both companies.
-func TestE2E_Activations_ActiveElsewhereKeepsCredential(t *testing.T) {
+// ADR 0079 amendment (2026-12-09; F7 superseded): activating a member whose person is Active in
+// another company issues this company's login a temporary password, as for anyone. The other
+// company's login is untouched: its password now proves that company alone, and the temporary
+// password proves A alone.
+func TestE2E_Activations_ActiveElsewhereIssuesThisCompanysLogin(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.activeInTwo(t) // asserts person_existed and no temporary password
+	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
-	if choice := f.choiceRequired(t, w); len(choice.Companies) != 2 {
-		t.Fatalf("the kept login offers %d companies, want both", len(choice.Companies))
+	f.wantStatus(t, "switch off in A", f.switchOff(t, w.a.AccessToken, w.person.membershipID), http.StatusOK)
+	got := f.activatedOne(t, w.a.AccessToken, w.person.membershipID)
+	if len(got.TemporaryPassword) < 16 {
+		t.Fatalf("activation in A of a person Active in B: temporary password of %d characters, want one", len(got.TemporaryPassword))
+	}
+	inB := f.rawLogin(t, w.person.email, w.person.password)
+	if tenant := f.capabilitiesTenant(t, inB.AccessToken); tenant != w.b.TenantID || inB.MustChangePassword {
+		t.Fatalf("B's password after A's activation: signed in to %s (must change %v), want B %s", tenant, inB.MustChangePassword, w.b.TenantID)
+	}
+	inA := f.rawLogin(t, w.person.email, got.TemporaryPassword)
+	if tenant := f.capabilitiesTenant(t, inA.AccessToken); tenant != w.a.TenantID || !inA.MustChangePassword {
+		t.Fatalf("A's temporary password: signed in to %s (must change %v), want A %s and a forced change", tenant, inA.MustChangePassword, w.a.TenantID)
 	}
 }
 
-// Task 4 (ADR 0079): switching off a member whose person is Active in another company keeps
-// their credential, even a temporary one: the same password signs straight in to the other
-// company (the only one left), still to be changed.
+// Task 4 (ADR 0079, as amended 2026-12-09): switching off a member whose person is Active in
+// another company leaves the other company's login, even a temporary one: its password signs
+// straight in to that company, still to be changed.
 func TestE2E_SwitchOff_KeepsTheLoginOfAPersonActiveElsewhere(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.joinedTwo(t) // the password A issued is temporary: must change at first sign-in
+	w, _ := f.joinedTwo(t) // A's password is temporary: must change at first sign-in
 	f.wantStatus(t, "switch off in B", f.switchOff(t, w.b.AccessToken, w.membershipB), http.StatusOK)
 
 	login := f.rawLogin(t, w.person.email, w.person.password)
@@ -241,9 +245,8 @@ func (f e2eFixture) chooseCompany(t *testing.T, w twoCompanies, membershipID str
 }
 
 // Fix round 1, I1 (ADR 0079 F1 as amended): a departure always cancels the departing company's
-// pending email-change request (it belongs to the company it was asked in); only the temporary
-// password, person-wide, stays while the person is Active in another company, and so does that
-// company's session.
+// pending email-change request (it belongs to the company it was asked in); the other company's
+// login, a temporary password included, and that company's session stay.
 func TestE2E_SwitchOff_CancelsTheDepartingCompanysRequestOfAPersonActiveElsewhere(t *testing.T) {
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
@@ -251,8 +254,8 @@ func TestE2E_SwitchOff_CancelsTheDepartingCompanysRequestOfAPersonActiveElsewher
 	inA := f.chooseCompany(t, w, w.person.membershipID)
 	req := f.askEmailChange(t, inA.AccessToken, freshAddress("moving"))
 	inB := f.chooseCompany(t, w, w.membershipB) // one device at a time: A's session ends here
-	// the person holds a temporary password again (a must-change credential with a lifetime)
-	identitytest.RestoreTemporaryPassword(t, f.Pool, w.person.personID, time.Now().Add(24*time.Hour))
+	// B's login holds a temporary password again (a must-change credential with a lifetime)
+	identitytest.RestoreTemporaryPassword(t, f.Pool, w.membershipB, time.Now().Add(24*time.Hour))
 
 	f.wantStatus(t, "switch off in A", f.switchOff(t, w.a.AccessToken, w.person.membershipID), http.StatusOK)
 

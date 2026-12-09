@@ -40,6 +40,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
@@ -139,14 +140,15 @@ func (f e2eFixture) storedRequest(t *testing.T, id string) (state, cancelCause s
 	return state, cancelCause
 }
 
-// staffTokenOf mints a platform-operator token for an existing person (their stored stamp
-// and session), so a test can make a company member act as LeadKart staff too.
-func (f e2eFixture) staffTokenOf(t *testing.T, personID string) string {
+// staffTokenOf mints a platform-operator token for a company's owner (the stamp of their login
+// there and their session in it), so a test can make a company member act as LeadKart staff too.
+func (f e2eFixture) staffTokenOf(t *testing.T, r registeredTenant) string {
 	t.Helper()
 	p := permission.IdentityPermissions
+	session, stamp := identitytest.Session(t, f.Pool, r.PersonID, tenant.ID(r.TenantID))
 	tok, err := f.Issuer.Issue(jwt.IssueArgs{
-		PersonID: personID, TenantID: ids.NewV7().String(), TenantSlug: "platform", MembershipID: ids.NewV7().String(),
-		SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, personID), FamilyID: identitytest.CurrentSession(t, f.Pool, personID),
+		PersonID: r.PersonID, TenantID: r.TenantID, TenantSlug: "platform", MembershipID: r.MembershipID,
+		SecurityStamp: stamp, FamilyID: session,
 		IsPlatform: true, Permissions: []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage},
 	})
 	if err != nil {
@@ -292,7 +294,7 @@ func TestE2E_AccountRecovery_ForeignScopeAndPlatformRoutesAreRefused(t *testing.
 	}
 
 	p := permission.IdentityPermissions
-	noManage := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView}, false)
+	noManage := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.UsersView}, false)
 	for _, rt := range []struct {
 		method, path string
 		body         any
@@ -443,7 +445,7 @@ func TestE2E_AccountRecovery_StaffDecisions(t *testing.T) {
 	// Staff never decide their own request.
 	own := f.askEmailChange(t, w.owner.AccessToken, freshAddress("own"))
 	f.wantForbidden(t, "staff decide their own request", f.authedJSON(t, http.MethodPost, "/api/v1/platform/email-change-requests/"+own.ID+"/approve",
-		f.staffTokenOf(t, w.owner.PersonID), nil), http.StatusForbidden, ports.ErrCodeSelfModificationForbidden)
+		f.staffTokenOf(t, w.owner), nil), http.StatusForbidden, ports.ErrCodeSelfModificationForbidden)
 
 	// Another staff member's request is a super user's only.
 	plat := f.registerPlatformTenant(t)

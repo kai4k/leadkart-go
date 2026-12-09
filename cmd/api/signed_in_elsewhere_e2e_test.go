@@ -90,7 +90,7 @@ func elsewhereNotices(t *testing.T, f e2eFixture, tok string) []elsewhereNotice 
 func TestE2E_SignedInElsewhere_TheOtherCompanyIsTold(t *testing.T) {
 	f := newE2EFixture(t)
 	runSignedInElsewhereNotices(t, f)
-	w := f.joinedTwo(t)
+	w := f.activeInTwo(t) // one password proves both: the choice, then a switch
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
 
 	inB := f.chooseCompany(t, w, w.membershipB)

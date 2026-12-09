@@ -196,7 +196,7 @@ func TestE2E_UsersBulk_OperatorScope(t *testing.T) {
 	f, c, owner := newBulkWorld(t, nil, "bulkop")
 	opPerson := uuid.NewString()
 	p := permission.IdentityPermissions
-	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, opPerson, []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage}, false)
+	operator := mintOperatorJWTExact(t, f, opPerson, []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage}, false)
 	op := bulkClient{f: f, token: operator, roleID: c.roleID,
 		headers: map[string]string{"X-Forwarded-For": "198.51.100.11", "X-Tenant-Id": owner.TenantID}}
 	importID := uuid.New()
@@ -272,7 +272,8 @@ func TestE2E_UsersBulk_PersonInAnotherCompany(t *testing.T) {
 	inB := f.createMember(t, ownerB, "elsewhere")
 	importID := uuid.New()
 
-	// the dry run never says person_existed (it would let a file probe who is someone's sign-in)
+	// neither run says the person exists elsewhere (it would let a file probe who is someone's
+	// sign-in; ADR 0079 amendment: the imported membership gets a login of its own at activation)
 	r := c.dry(t, importID, c.row(inB.email))
 	f.wantStatus(t, "dry run", r, http.StatusOK)
 	if res := wantResults(t, r, 1)[0]; !res.OK || len(res.Warnings) != 0 {
@@ -281,15 +282,18 @@ func TestE2E_UsersBulk_PersonInAnotherCompany(t *testing.T) {
 	r = c.commit(t, importID, c.row(inB.email))
 	f.wantStatus(t, "commit", r, http.StatusOK)
 	res := wantResults(t, r, 1)[0]
-	if !res.OK || len(res.Warnings) != 1 || res.Warnings[0] != command.ImportWarningPersonExisted {
-		t.Fatalf("commit = %+v, want ok with person_existed", res)
+	if !res.OK || len(res.Warnings) != 0 {
+		t.Fatalf("commit = %+v, want ok and no warning", res)
 	}
 	// one person row: the new membership belongs to the person B already knows (emails are unique)
 	imported := c.listed(t, "status=inactive&import_id="+importID.String()).Users
 	if len(imported) != 1 || imported[0].PersonID != inB.personID {
 		t.Fatalf("imported members = %+v, want one of person %s", imported, inB.personID)
 	}
-	f.loginToken(t, inB.email, inB.password) // B's own password still signs in to B (pre-flight F7)
+	// B's own password still signs in to B, and to B alone: the imported membership has no login yet
+	if tok := f.loginToken(t, inB.email, inB.password); tenantOfToken(t, tok) != ownerB.TenantID {
+		t.Fatalf("B's password signed in to %s, want B %s", tenantOfToken(t, tok), ownerB.TenantID)
+	}
 }
 
 // The controller's ruling on the budget: a full chunk of 500 valid rows (250 of them reporting to

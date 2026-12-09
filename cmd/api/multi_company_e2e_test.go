@@ -17,13 +17,15 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
-// ADR 0079: one person, one login, Active in several companies. A company adds a person Active
-// elsewhere with the login they have; a signed-in person switches company with
-// POST /auth/company-switches; leaving one company never touches the other's session or login.
+// ADR 0079 (amended 2026-12-09: a login is (company, email)): a person may be a member of several
+// companies, each with its own login. A signed-in person switches company with
+// POST /auth/company-switches, to a company their sign-in proved only; one company's admin
+// actions and departures never touch another company's login or session.
 
-// joinedTwo is a member of A (zeta) whom B (alpha) adds while they are Active in A: they join B
-// with the login they have (person_existed), and the password B typed is not set.
-func (f e2eFixture) joinedTwo(t *testing.T) twoCompanies {
+// joinedTwo is a member of A (zeta) whom B (alpha) adds, typing another password, while they are
+// Active in A: they join B with a login of B's own holding what B typed (to be changed); A's
+// login is untouched. Each password proves its own company only.
+func (f e2eFixture) joinedTwo(t *testing.T) (twoCompanies, string) {
 	t.Helper()
 	a := f.registerAndLogin(t, "zeta")
 	b := f.registerAndLogin(t, "alpha")
@@ -33,11 +35,10 @@ func (f e2eFixture) joinedTwo(t *testing.T) twoCompanies {
 		ports.CreateUserRequest{Email: m.email, Password: typed, FirstName: "Multi", LastName: "Company"})
 	f.wantStatus(t, "B adds a person Active in A", r, http.StatusCreated)
 	inB := decodeInto[ports.CreateUserResponse](t, r.body)
-	if !inB.PersonExisted || inB.PersonID != m.personID {
-		t.Fatalf("B's member: person %s person_existed %v, want A's person %s and true", inB.PersonID, inB.PersonExisted, m.personID)
+	if inB.PersonID != m.personID {
+		t.Fatalf("B's member: person %s, want A's person %s", inB.PersonID, m.personID)
 	}
-	f.wantSignInRefused(t, "the password B typed", m.email, typed)
-	return twoCompanies{a: a, b: b, person: m, membershipB: inB.MembershipID}
+	return twoCompanies{a: a, b: b, person: m, membershipB: inB.MembershipID}, typed
 }
 
 // switchCompany posts the switch with the access token of the session switched from.
@@ -59,8 +60,8 @@ func (f e2eFixture) wantFieldRefused(t *testing.T, what string, r httpResp, fiel
 	}
 }
 
-// The join keeps the person's login and their session in A; the one password now asks which
-// company.
+// The join gives the person a login in B (what B typed, to be changed) and keeps A's login and
+// their session in A: A's password signs in to A alone, B's to B alone; no choice is asked.
 func TestE2E_MultiCompany_JoinSecondCompany(t *testing.T) {
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "zeta")
@@ -69,22 +70,27 @@ func TestE2E_MultiCompany_JoinSecondCompany(t *testing.T) {
 	identitytest.ClearMustChangePassword(t, f.Pool, m.email)
 	inA := f.rawLogin(t, m.email, m.password)
 
+	typed := "Typed-By-B-2026!" + m.personID[:8]
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/users", b.AccessToken,
-		ports.CreateUserRequest{Email: m.email, Password: "Typed-By-B-2026!" + m.personID[:8], FirstName: "Joining", LastName: "Twice"})
+		ports.CreateUserRequest{Email: m.email, Password: typed, FirstName: "Joining", LastName: "Twice"})
 	f.wantStatus(t, "B adds the person", r, http.StatusCreated)
-	inB := decodeInto[ports.CreateUserResponse](t, r.body)
-	if !inB.PersonExisted || inB.PersonID != m.personID {
-		t.Fatalf("B's member: person %s person_existed %v, want %s and true", inB.PersonID, inB.PersonExisted, m.personID)
+	if inB := decodeInto[ports.CreateUserResponse](t, r.body); inB.PersonID != m.personID {
+		t.Fatalf("B's member: person %s, want %s", inB.PersonID, m.personID)
 	}
 	if s := f.refreshStatus(t, inA.RefreshToken); s != http.StatusOK {
 		t.Fatalf("the session in A after joining B refreshes: %d, want 200", s)
 	}
-	f.choiceRequired(t, twoCompanies{a: a, b: b, person: m, membershipB: inB.MembershipID})
+	if got := f.rawLogin(t, m.email, m.password); got.MustChangePassword || f.capabilitiesTenant(t, got.AccessToken) != a.TenantID {
+		t.Fatalf("A's password after the join: must change %v, want A's session with no change asked", got.MustChangePassword)
+	}
+	if got := f.rawLogin(t, m.email, typed); !got.MustChangePassword || f.capabilitiesTenant(t, got.AccessToken) != b.TenantID {
+		t.Fatalf("the password B typed: must change %v, want B's session and a forced change", got.MustChangePassword)
+	}
 }
 
 func TestE2E_MultiCompany_Switch(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.joinedTwo(t)
+	w := f.activeInTwo(t) // one password proves both companies
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
 	inA := f.chooseCompany(t, w, w.person.membershipID)
 
@@ -136,7 +142,7 @@ func TestE2E_MultiCompany_Switch(t *testing.T) {
 // A temporary password reaches only the forced change: the switch waits for it.
 func TestE2E_Switch_RefusedUntilThePasswordIsChanged(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.joinedTwo(t) // the password A issued is temporary
+	w := f.activeInTwo(t) // both passwords are temporary
 	inA := f.chooseCompany(t, w, w.person.membershipID)
 	f.requirePasswordChangeRequired(t, "a switch with a temporary password", http.MethodPost, "/api/v1/auth/company-switches",
 		inA.AccessToken, ports.SwitchCompanyRequest{MembershipID: w.membershipB})
@@ -146,7 +152,7 @@ func TestE2E_Switch_RefusedUntilThePasswordIsChanged(t *testing.T) {
 // to B.
 func TestE2E_SwitchOff_KeepsTheOtherCompanysSession(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.joinedTwo(t)
+	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
 	inB := f.chooseCompany(t, w, w.membershipB)
 
@@ -158,7 +164,7 @@ func TestE2E_SwitchOff_KeepsTheOtherCompanysSession(t *testing.T) {
 
 func TestE2E_MarkLeft_KeepsTheOtherCompanysSession(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.joinedTwo(t)
+	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
 	inB := f.chooseCompany(t, w, w.membershipB)
 
@@ -184,11 +190,11 @@ func (f e2eFixture) afterADeparture(t *testing.T, w twoCompanies, inB ports.Logi
 // stays pending: only the departing company's request ends.
 func TestE2E_SwitchOff_KeepsTheOtherCompanysCredential(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.activeInTwo(t) // the login A issued (still A's while switched off there)
+	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
 	inB := f.chooseCompany(t, w, w.membershipB)
 	req := f.askEmailChange(t, inB.AccessToken, freshAddress("staying"))
-	identitytest.RestoreTemporaryPassword(t, f.Pool, w.person.personID, time.Now().Add(24*time.Hour))
+	identitytest.RestoreTemporaryPassword(t, f.Pool, w.membershipB, time.Now().Add(24*time.Hour))
 
 	f.wantStatus(t, "switch off in A", f.switchOff(t, w.a.AccessToken, w.person.membershipID), http.StatusOK)
 
@@ -207,7 +213,7 @@ func TestE2E_SwitchOff_KeepsTheOtherCompanysCredential(t *testing.T) {
 // An impersonation session acts as the company, never as a person: no switch, no companies.
 func TestE2E_Switch_RefusedWhileImpersonating(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.joinedTwo(t)
+	w := f.activeInTwo(t)
 	_, sess := f.openImpersonation(t, w.a.TenantID)
 	f.requireImpersonationRefused(t, "switch company", http.MethodPost, "/api/v1/auth/company-switches", sess.AccessToken,
 		ports.SwitchCompanyRequest{MembershipID: w.membershipB})
@@ -226,7 +232,7 @@ func TestE2E_Switch_RefusedWhileImpersonating(t *testing.T) {
 // out and replaying the token opens nothing.
 func TestE2E_CompanyChoice_SignOutDoesNotReviveTheToken(t *testing.T) {
 	f := newE2EFixture(t)
-	w := f.joinedTwo(t)
+	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
 	choice := f.choiceRequired(t, w)
 	r := f.postJSON(t, "/api/v1/auth/login/company", ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: w.person.membershipID, DeviceLabel: "e2e"})
@@ -240,11 +246,11 @@ func TestE2E_CompanyChoice_SignOutDoesNotReviveTheToken(t *testing.T) {
 	}
 }
 
-// Review C1, owner decision 2026-12-08: no company takes over the login of a person another company
-// still has. P is switched off in A (the state of every imported member). B adds P: P keeps A's
-// login (person_existed, the password B typed never signs in), and B may not reset it (P is still
-// A's: only P or LeadKart staff). A activates P: the same login, so B never knew a password of P
-// and cannot enter A as them.
+// Review C1, closed by ADR 0079's 2026-12-09 amendment (the takeover chain): P is switched off in A
+// (the state of every imported member). B adds P and types a password: it is B's login, so it signs
+// in to B only. B resets P's login in B and changes P's email in B, which is B's to do and touches
+// A's login not at all. A activates P: A's login gets a temporary password of A's; the password B
+// typed never signs in to A, a sign-in with it proves B alone, and a switch to A is refused.
 func TestE2E_SwitchedOffElsewhere_NoCompanyTakesTheLoginOver(t *testing.T) {
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "zeta")
@@ -257,21 +263,58 @@ func TestE2E_SwitchedOffElsewhere_NoCompanyTakesTheLoginOver(t *testing.T) {
 		ports.CreateUserRequest{Email: m.email, Password: typed, FirstName: "Take", LastName: "Over"})
 	f.wantStatus(t, "B adds a person switched off in A", r, http.StatusCreated)
 	inB := decodeInto[ports.CreateUserResponse](t, r.body)
-	if !inB.PersonExisted || inB.PersonID != m.personID {
-		t.Fatalf("B's member: person %s person_existed %v, want A's person and true", inB.PersonID, inB.PersonExisted)
+	if inB.PersonID != m.personID {
+		t.Fatalf("B's member: person %s, want A's person", inB.PersonID)
 	}
-	f.wantSignInRefused(t, "the password B typed", m.email, typed)
-	f.wantForbidden(t, "B resets a person still A's",
-		f.authedJSON(t, http.MethodPost, "/api/v1/users/"+inB.MembershipID+"/password-resets", b.AccessToken, nil),
-		http.StatusForbidden, ports.ErrCodeNotAllowedCrossCompany)
-	f.wantForbidden(t, "B changes the email of a person still A's",
-		f.authedJSON(t, http.MethodPut, "/api/v1/users/"+inB.MembershipID+"/email", b.AccessToken, ports.ChangeUserEmailRequest{Email: freshAddress("taken-over")}),
-		http.StatusForbidden, ports.ErrCodeNotAllowedCrossCompany)
+	reset := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+inB.MembershipID+"/password-resets", b.AccessToken, nil)
+	f.wantStatus(t, "B resets its own login of P", reset, http.StatusCreated)
+	bTemp := decodeInto[ports.TemporaryPasswordResponse](t, reset.body).TemporaryPassword
 
-	if got := f.activatedOne(t, a.AccessToken, m.membershipID); !got.PersonExisted || got.TemporaryPassword != "" {
-		t.Fatalf("A activates P: person_existed %v, password of %d characters; want the login P has", got.PersonExisted, len(got.TemporaryPassword))
+	got := f.activatedOne(t, a.AccessToken, m.membershipID)
+	if len(got.TemporaryPassword) < 16 {
+		t.Fatalf("A activates P: password of %d characters, want A's own temporary password", len(got.TemporaryPassword))
 	}
-	f.wantSignInRefused(t, "the password B typed, once A activated P", m.email, typed)
+	f.wantSignInRefused(t, "the password B typed (B reset it)", m.email, typed)
+	inBSession := f.rawLogin(t, m.email, bTemp)
+	if tenant := f.capabilitiesTenant(t, inBSession.AccessToken); tenant != b.TenantID {
+		t.Fatalf("B's temporary password signed in to %s, want B %s alone", tenant, b.TenantID)
+	}
+	identitytest.ClearMustChangePassword(t, f.Pool, m.email)
+	inBSession = f.rawLogin(t, m.email, bTemp)
+	f.wantFieldRefused(t, "a switch to A from a session that proved B alone", f.switchCompany(t, inBSession.AccessToken, m.membershipID),
+		"membership_id", ports.FieldCodeNotYours)
+	r = f.authedJSON(t, http.MethodGet, "/api/v1/auth/me/capabilities", inBSession.AccessToken, nil)
+	f.wantStatus(t, "capabilities in B", r, http.StatusOK)
+	if companies := decodeInto[ports.CapabilitiesDto](t, r.body).Companies; len(companies) != 1 || companies[0].MembershipID != inB.MembershipID {
+		t.Fatalf("companies a session that proved B offers: %+v, want B alone", companies)
+	}
+	if signedIn := f.rawLogin(t, m.email, got.TemporaryPassword); f.capabilitiesTenant(t, signedIn.AccessToken) != a.TenantID {
+		t.Fatal("A's temporary password did not sign in to A")
+	}
+}
+
+// ADR 0079 amendment goal 4: X's admin resets P's password, changes P's email and switches P off,
+// while P is also a member of Y. Each touches X's membership and login only: P's login in Y still
+// signs in, under the old address, and P's session in Y lives on.
+func TestE2E_MultiCompany_OneCompanysAdminActionsLeaveTheOther(t *testing.T) {
+	f := newE2EFixture(t)
+	w, typed := f.joinedTwo(t) // X is A (zeta), Y is B (alpha)
+	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
+	inY := f.rawLogin(t, w.person.email, typed)
+
+	reset := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+w.person.membershipID+"/password-resets", w.a.AccessToken, nil)
+	f.wantStatus(t, "X resets P", reset, http.StatusCreated)
+	f.wantStatus(t, "X changes P's email", f.authedJSON(t, http.MethodPut, "/api/v1/users/"+w.person.membershipID+"/email", w.a.AccessToken,
+		ports.ChangeUserEmailRequest{Email: freshAddress("moved-in-x")}), http.StatusOK)
+	f.wantStatus(t, "X switches P off", f.switchOff(t, w.a.AccessToken, w.person.membershipID), http.StatusOK)
+
+	if s := f.refreshStatus(t, inY.RefreshToken); s != http.StatusOK {
+		t.Fatalf("P's session in Y after X's actions refreshes: %d, want 200", s)
+	}
+	got := f.rawLogin(t, w.person.email, typed)
+	if tenant := f.capabilitiesTenant(t, got.AccessToken); tenant != w.b.TenantID || got.MustChangePassword {
+		t.Fatalf("P's login in Y after X's actions: signed in to %s (must change %v), want Y %s, no change asked", tenant, got.MustChangePassword, w.b.TenantID)
+	}
 }
 
 // Owner decision 2026-12-08: a LeadKart staff email is never attached by a company. A company

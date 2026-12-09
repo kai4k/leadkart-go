@@ -613,8 +613,8 @@ func (w hierarchyWorld) seedMembers(t *testing.T, tenantID string, n int) []stri
 		members[i], persons[i] = uuid.NewString(), uuid.NewString()
 	}
 	w.mustOwnerExec(t, `
-INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
-SELECT p, 'seed-' || p || '@e2e.test', 'Seed', 'Member', 'x', gen_random_uuid(), now() FROM unnest($1::uuid[]) AS p`, persons)
+INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
+SELECT p, 'seed-' || p || '@e2e.test', 'Seed', 'Member', now() FROM unnest($1::uuid[]) AS p`, persons)
 	w.mustOwnerExec(t, `
 INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
 SELECT m, p, $3::uuid, 'active', now() FROM unnest($1::uuid[], $2::uuid[]) AS s(m, p)`, members, persons, tenantID)

@@ -193,7 +193,7 @@ func TestAttack_AddUsers_TheOperatorsStillAddUsers(t *testing.T) {
 	hdr := scopeHdr(w.owner.TenantID)
 	mint := func(super bool, perms ...string) string {
 		// platform.tenants.view is what lets an operator select a foreign tenant at all
-		return mintOperatorJWTExact(t, f.Issuer, f.persons, "", append([]string{p.Platform.TenantsView}, perms...), super)
+		return mintOperatorJWTExact(t, f, "", append([]string{p.Platform.TenantsView}, perms...), super)
 	}
 	for _, tc := range []struct {
 		name string

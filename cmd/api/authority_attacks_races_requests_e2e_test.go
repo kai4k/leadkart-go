@@ -253,20 +253,15 @@ func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
 			res := w.raceOnce(t, w.staffReactivates(t, w.owner.TenantID, m.membershipID), w.staffReactivates(t, w.victim.TenantID, cu.MembershipID))
 			issued := 0
 			for _, r := range res {
-				// the reactivation re-reads the person's Active set under the person lock: the first
-				// finds none and issues a temporary password, the second finds the first and keeps it.
+				// ADR 0079 amendment: a login is (company, email); each reactivation issues its own
+				// company's login a temporary password, whatever the other one does.
 				onlyStatuses(t, "reactivate", r, http.StatusCreated)
-				got := decodeInto[ports.ReactivateUserResponse](t, r.body)
-				if (got.TemporaryPassword != "") == got.PersonExisted {
-					t.Errorf("round %d: temporary password of %d characters with person_existed %v, want exactly one of them",
-						round, len(got.TemporaryPassword), got.PersonExisted)
-				}
-				if got.TemporaryPassword != "" {
+				if got := decodeInto[ports.ReactivateUserResponse](t, r.body); got.TemporaryPassword != "" {
 					issued++
 				}
 			}
-			if issued != 1 {
-				t.Fatalf("round %d: %d reactivations issued a temporary password, want exactly 1", round, issued)
+			if issued != 2 {
+				t.Fatalf("round %d: %d reactivations issued a temporary password, want both", round, issued)
 			}
 			active := 0
 			if u := f.getUser(t, w.owner.AccessToken, m.membershipID); u.Status == "active" {
@@ -367,12 +362,11 @@ func ownerRoleOf2(w *attackWorld, tenantID, opTok string, t *testing.T) string {
 	return ""
 }
 
-// TestAttack_Persons_ReactivatingWhileActiveElsewhereKeepsTheLogin: reactivating a
-// membership of a person who is active in another tenant brings them back with the login they
-// have (ADR 0079): person_existed, no temporary password, and the password the first
-// reactivation issued still signs in. The command re-reads the person's active set under the
-// person lock.
-func TestAttack_Persons_ReactivatingWhileActiveElsewhereKeepsTheLogin(t *testing.T) {
+// TestAttack_Persons_ReactivatingWhileActiveElsewhereLeavesTheOtherLogin: reactivating a
+// membership of a person who is active in another tenant issues this company's login a
+// temporary password (ADR 0079 amendment, 2026-12-09: a login is (company, email)); the other
+// company's login is untouched, and each temporary password signs in to its own company only.
+func TestAttack_Persons_ReactivatingWhileActiveElsewhereLeavesTheOtherLogin(t *testing.T) {
 	w := newAttackWorld(t)
 	f := w.f
 	m := f.createMember(t, w.owner, "twotenants")
@@ -390,20 +384,25 @@ func TestAttack_Persons_ReactivatingWhileActiveElsewhereKeepsTheLogin(t *testing
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/reactivate", w.owner.AccessToken, nil)
 	f.wantStatus(t, "reactivate in T", r, http.StatusCreated)
 	inT := decodeInto[ports.ReactivateUserResponse](t, r.body)
-	if inT.TemporaryPassword == "" || inT.PersonExisted {
-		t.Fatalf("reactivate in T (active nowhere): person_existed %v, want a temporary password", inT.PersonExisted)
+	if inT.TemporaryPassword == "" {
+		t.Fatal("reactivate in T: no temporary password")
 	}
 	r = f.authedJSON(t, http.MethodPost, "/api/v1/users/"+cu.MembershipID+"/reactivate", w.victim.AccessToken, nil)
 	f.wantStatus(t, "reactivate in V while active in T", r, http.StatusCreated)
-	if inV := decodeInto[ports.ReactivateUserResponse](t, r.body); inV.TemporaryPassword != "" || !inV.PersonExisted {
-		t.Errorf("reactivate in V while active in T: temporary password of %d characters, person_existed %v; want none and true",
-			len(inV.TemporaryPassword), inV.PersonExisted)
+	inV := decodeInto[ports.ReactivateUserResponse](t, r.body)
+	if inV.TemporaryPassword == "" {
+		t.Fatal("reactivate in V while active in T: no temporary password")
 	}
 	if u := f.getUser(t, w.victim.AccessToken, cu.MembershipID); u.Status != "active" {
 		t.Errorf("V's membership after the reactivation: %q, want active", u.Status)
 	}
-	// T's password still signs in: a right password of a person active in two companies asks
-	// which one (a replaced credential would be 401 invalid_credentials)
-	login := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: m.email, Password: inT.TemporaryPassword, DeviceLabel: "e2e"})
-	f.wantForbidden(t, "sign in with T's temporary password", login, http.StatusForbidden, ports.ErrCodeCompanyChoiceRequired)
+	// Each temporary password proves its own company only: it signs in there, no choice asked.
+	for _, c := range []struct{ name, password, tenantID string }{
+		{"T's temporary password", inT.TemporaryPassword, w.owner.TenantID},
+		{"V's temporary password", inV.TemporaryPassword, w.victim.TenantID},
+	} {
+		if got := f.rawLogin(t, m.email, c.password); !got.MustChangePassword || tenantOfToken(t, got.AccessToken) != c.tenantID {
+			t.Errorf("%s: tenant %s, must change %v; want %s, change asked", c.name, tenantOfToken(t, got.AccessToken), got.MustChangePassword, c.tenantID)
+		}
+	}
 }

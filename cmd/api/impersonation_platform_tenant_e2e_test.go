@@ -22,7 +22,7 @@ func TestE2E_Impersonation_PlatformTenantTargetIsRefused(t *testing.T) {
 	f := newE2EFixture(t)
 	platform := f.registerPlatformTenant(t)
 	p := permission.IdentityPermissions
-	operatorTok := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
+	operatorTok := mintOperatorJWTExact(t, f, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", operatorTok,
 		ports.CreateImpersonationSessionRequest{TargetTenantID: platform.TenantID, Reason: "ticket 4712 platform tenant session", DurationMinutes: 30})
 	if r.status != http.StatusUnprocessableEntity || errCodeOf(r) != "impersonation_invalid" {

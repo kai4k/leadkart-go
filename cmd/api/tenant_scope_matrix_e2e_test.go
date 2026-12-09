@@ -30,7 +30,7 @@ func TestE2E_TenantScope_NonSuperOperatorIdentityWrites(t *testing.T) {
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "scopenonsuper")
 	p := permission.IdentityPermissions
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{
+	op := mintOperatorJWTExact(t, f, "", []string{
 		p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.RolesView, p.Platform.RolesManage,
 	}, false)
 
@@ -70,7 +70,7 @@ func TestE2E_TenantScope_NonSuperOperatorIdentityWrites(t *testing.T) {
 func TestE2E_TenantScope_RegisterTenantNeedsCreatePermission(t *testing.T) {
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.TenantsManage, p.Platform.UsersManage}, false)
+	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.TenantsManage, p.Platform.UsersManage}, false)
 	r := f.do(t, http.MethodPost, "/api/v1/tenants", op, ports.RegisterTenantRequest{
 		Slug: "no-create-perm", LegalName: "No Create Pvt Ltd", DisplayName: "No Create",
 		AdminEmail: "admin@no-create.test", AdminPassword: "Correct-Horse-Battery-9!", AdminFirstName: "No", AdminLastName: "Create",

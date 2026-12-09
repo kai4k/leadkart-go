@@ -30,7 +30,7 @@ import (
 func (f e2eFixture) openImpersonation(t *testing.T, tenantID string) (operatorTok string, out ports.CreateImpersonationSessionResponse) {
 	t.Helper()
 	p := permission.IdentityPermissions
-	operatorTok = mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
+	operatorTok = mintOperatorJWTExact(t, f, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", operatorTok,
 		ports.CreateImpersonationSessionRequest{TargetTenantID: tenantID, Reason: "ticket 4711 reach e2e session", DurationMinutes: 30})
 	if resp.status != http.StatusCreated {

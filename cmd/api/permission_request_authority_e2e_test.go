@@ -170,7 +170,7 @@ func TestE2E_PermissionRequests_ApprovalDecidedByPolicy(t *testing.T) {
 		_, eTok := w.exec(t)
 		_, id := f.requestElevation(t, eTok, p.Tasks.WorkItems.Reassign)
 		// A real session (the request gate keeps an impersonation token alive only while its session is).
-		opTok := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
+		opTok := mintOperatorJWTExact(t, f, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
 		sess := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", opTok,
 			ports.CreateImpersonationSessionRequest{TargetTenantID: w.owner.TenantID, Reason: "support ticket 4711", DurationMinutes: 30})
 		if sess.status != http.StatusCreated {
@@ -292,10 +292,11 @@ func TestE2E_PermissionRequests_PlatformTenantFollowsRank(t *testing.T) {
 	a := f.createMember(t, plat, "plat-a")
 	b := f.createMember(t, plat, "plat-b")
 	mint := func(m createdMember, perms ...string) string {
+		session, stamp := identitytest.Session(t, f.Pool, m.personID, tenant.ID(plat.TenantID))
 		tok, err := f.Issuer.Issue(jwt.IssueArgs{
 			PersonID: m.personID, TenantID: plat.TenantID, TenantSlug: tenant.PlatformSlug, MembershipID: m.membershipID,
-			SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, m.personID), IsPlatform: true, Permissions: perms,
-			FamilyID: identitytest.CurrentSession(t, f.Pool, m.personID),
+			SecurityStamp: stamp, IsPlatform: true, Permissions: perms,
+			FamilyID: session,
 		})
 		if err != nil {
 			t.Fatalf("mint: %v", err)

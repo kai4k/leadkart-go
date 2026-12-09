@@ -93,7 +93,7 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 
 	// 1. Register tenant.
 	// Tenant registration is operator-only (ADR 0053/0068 D6).
-	opTok := mintOperatorJWT(t, wiring.Issuer, wiring.Persons, "", []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
+	opTok := mintOperatorJWT(t, wiredFixture(pool, wiring), "", []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
 	reg := postJSONWithBearer(t, srv.URL+"/api/v1/tenants", opTok, ports.RegisterTenantRequest{
 		Slug:           registerSlug,
 		LegalName:      "HTTP Acme Pharma Pvt Ltd",

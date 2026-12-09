@@ -27,6 +27,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -41,6 +42,7 @@ const staleProfileMessage = "profile edited under a stale load"
 const (
 	membershipRowLoad = "%GetMembershipByIDForUpdate%"
 	personRowLoad     = "%GetPersonByIDForUpdate%"
+	loginRowLoad      = "%GetMembershipLoginForUpdate%"
 )
 
 // lockHolder is a transaction that holds a row lock under test while it keeps a
@@ -259,35 +261,36 @@ func TestE2E_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError(t *testing.T
 	}
 }
 
-// TestE2E_PersonRowLock_StampRotationCannotRevertAPasswordChange: the person
-// aggregate is persisted whole (UpdatePerson rewrites every column), so a
-// writer holding a stale load — here a stamp rotation — must not write back the
-// old password hash over a password change that committed meanwhile.
-func TestE2E_PersonRowLock_StampRotationCannotRevertAPasswordChange(t *testing.T) {
+// TestE2E_LoginRowLock_StampRotationCannotRevertAPasswordChange: the login aggregate is
+// persisted whole (UpdateMembershipLogin rewrites every column), so a writer holding a stale
+// load — here a stamp rotation — must not write back the old password hash over a password
+// change that committed meanwhile (ADR 0079 amendment: the credential is the company's login).
+func TestE2E_LoginRowLock_StampRotationCannotRevertAPasswordChange(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "personlock")
 	tx := pg.NewTransactor(f.Pool)
-	persons := adapters.NewPersonRepository(f.Pool, tx)
+	logins := adapters.NewLoginRepository(f.Pool, tx)
+	ownerLogin := login.Owner{MembershipID: membership.ID(owner.MembershipID), PersonID: person.ID(owner.PersonID), TenantID: tenant.ID(owner.TenantID)}
 
 	rotation := holdRowLock(t, "slow stamp rotation", func(hold func(context.Context) error) error {
 		return tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-			return persons.UpdateByID(ctx, person.ID(owner.PersonID), func(p *person.Person) (bool, error) {
+			return logins.UpdateByID(ctx, ownerLogin, func(l *login.Login) (bool, error) {
 				if err := hold(ctx); err != nil {
 					return false, err
 				}
-				return true, p.RotateSecurityStamp("role_revoked", time.Now())
+				return true, l.RotateSecurityStamp("role_revoked", time.Now())
 			})
 		})
 	})
 	newPassword := owner.Password + "-v2"
 	r, changed := f.sendInBackground(t, http.MethodPost, "/api/v1/auth/change-password", owner.AccessToken,
 		ports.ChangePasswordRequest{CurrentPassword: owner.Password, NewPassword: newPassword})
-	rotation.requireQueued(t, f, personRowLoad, changed)
+	rotation.requireQueued(t, f, loginRowLoad, changed)
 	if r.status != http.StatusNoContent {
 		t.Fatalf("change-password: %d %s", r.status, r.body)
 	}
 	if lr := f.postJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: owner.Email, Password: newPassword, DeviceLabel: "e2e"}); lr.status != http.StatusOK {
-		t.Fatalf("login with the NEW password: %d %s — a stale person write reverted the password change", lr.status, lr.body)
+		t.Fatalf("login with the NEW password: %d %s — a stale login write reverted the password change", lr.status, lr.body)
 	}
 }
 
@@ -309,7 +312,7 @@ func TestE2E_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChan
 	tx := pg.NewTransactor(f.Pool)
 	memberships := adapters.NewMembershipRepository(f.Pool, tx)
 	guard := command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), memberships, adapters.NewRoleRepository(f.Pool, tx),
-		adapters.NewPersonRepository(f.Pool, tx), time.Now)
+		adapters.NewPersonRepository(f.Pool, tx), adapters.NewLoginRepository(f.Pool, tx), time.Now)
 
 	var activeDuringChange bool
 	change := holdRowLock(t, "guard.Run", func(hold func(context.Context) error) error {
