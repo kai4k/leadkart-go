@@ -424,6 +424,48 @@ func (m *Membership) Reactivate(now time.Time) error {
 	return nil
 }
 
+// EmailMove is how a membership came to sign in with another email (ADR 0079 amendment, goal 5):
+// the address before and after, who applied it (an admin of the company, the approver of the
+// member's request, LeadKart staff deciding a request) and the approved request (empty for a
+// direct edit).
+type EmailMove struct {
+	OldEmail  string
+	NewEmail  string
+	By        person.ID
+	RequestID string
+}
+
+// MoveToPerson makes the membership the membership of person to: a company changed the email its
+// member signs in with (ADR 0079 amendment, goal 5). A login is (company, email), and a person is
+// one email, so the membership moves to the person who holds the new address (created by the
+// caller when there is none); the person it leaves keeps every other company. The login, keyed by
+// the membership, moves with it. Records [MovedToPersonEvent]. Refused with [ErrInvalid] for a
+// zero person, the person it already belongs to, or no author; a Left member is [ErrLeft].
+//
+// CALLER INVARIANT: the target person has no membership in this tenant (one membership per
+// person per tenant); the repository refuses one that races in ([ErrAlreadyMember]).
+func (m *Membership) MoveToPerson(to person.ID, how EmailMove, now time.Time) error {
+	switch {
+	case to.IsZero():
+		return fmt.Errorf("%w: the person to move to is required", ErrInvalid)
+	case to == m.personID:
+		return fmt.Errorf("%w: the membership already belongs to that person", ErrInvalid)
+	case how.By.IsZero():
+		return fmt.Errorf("%w: the person applying the change is required for audit", ErrInvalid)
+	case how.OldEmail == "" || how.NewEmail == "":
+		return fmt.Errorf("%w: both addresses are required for audit", ErrInvalid)
+	case m.status == StatusLeft:
+		return ErrLeft
+	}
+	from := m.personID
+	m.personID = to
+	m.recordEvent(MovedToPersonEvent{
+		MembershipID: m.id, TenantID: m.tenantID, FromPersonID: from, ToPersonID: to,
+		OldEmail: how.OldEmail, NewEmail: how.NewEmail, By: how.By, RequestID: how.RequestID, At: now.UTC(),
+	})
+	return nil
+}
+
 // ----- Authorisation: role assignments --------------------------------------
 
 // AssignRole adds the supplied Role ID to the Membership's assignment

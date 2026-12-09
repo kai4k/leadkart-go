@@ -117,7 +117,7 @@ func newSmallPool(t *testing.T, n int32) smallPool {
 	tx := pg.NewTransactor(pool)
 	members, persons := adapters.NewMembershipRepository(pool, tx), adapters.NewPersonRepository(pool, tx)
 	return smallPool{tx: tx, members: members, persons: persons,
-		guard: command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), members, adapters.NewRoleRepository(pool, tx), persons, func() time.Time { return testNow })}
+		guard: command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), members, adapters.NewRoleRepository(pool, tx), persons, adapters.NewLoginRepository(pool, tx), func() time.Time { return testNow })}
 }
 
 func inTenant(ctx context.Context, tid tenant.ID) context.Context {

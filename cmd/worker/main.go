@@ -750,7 +750,7 @@ func buildSubscriberWiring(pool *pgxpool.Pool, hybridCache *cache.HybridCache) s
 	tx := pg.NewTransactor(pool)
 	persons := adapters.NewPersonRepository(pool, tx)
 	families := adapters.NewRefreshTokenFamilyRepository(pool, tx)
-	stampCache := adapters.NewSecurityStampCache(hybridCache, persons)
+	stampCache := adapters.NewSecurityStampCache(hybridCache, adapters.NewLoginRepository(pool, tx))
 	return subscriberWiring{
 		Persons:    persons,
 		Families:   families,

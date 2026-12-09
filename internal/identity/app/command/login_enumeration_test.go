@@ -183,7 +183,7 @@ func TestLogin_RealAccountWrongPassword_HasTheSameSurfaceAsUnknownEmail(t *testi
 	for name, withMembership := range map[string]bool{"active membership": true, "no active membership": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := newPersonWithPassword(t, "the-real-password")
+			p := newTestPerson(t)
 			var m *membership.Membership
 			if withMembership {
 				m = someMembership(t, p)
@@ -228,8 +228,8 @@ func TestLogin_AttemptsLeft_IsTheSameCountdownOnEveryBranch(t *testing.T) {
 		return got
 	}
 	unknown, _ := email.New("nobody-here@flow.test")
-	active := newPersonWithPassword(t, "the-real-password")
-	noMembership := newPersonWithPassword(t, "the-real-password")
+	active := newTestPerson(t)
+	noMembership := newTestPerson(t)
 	for name, run := range map[string]func(*testing.T) []int{
 		"unknown email": func(t *testing.T) []int {
 			return countdown(t, loginHandlerForFailurePaths(t, &fakeAuthRouter{}, persontestRepo(t)), unknown)
@@ -241,15 +241,15 @@ func TestLogin_AttemptsLeft_IsTheSameCountdownOnEveryBranch(t *testing.T) {
 			return countdown(t, loginHandlerForFailurePaths(t, routerFor(noMembership, nil), seedPersonRepo(t, noMembership)), noMembership.Email())
 		},
 		"no active membership, right password on the 4th try": func(t *testing.T) []int {
-			p := newPersonWithPassword(t, "the-real-password")
-			return countdown(t, loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p)), p.Email(), "the-real-password")
+			p := newTestPerson(t)
+			return countdown(t, loginHandlerForFailurePaths(t, leftRouter(t, p, "the-real-password"), seedPersonRepo(t, p)), p.Email(), "the-real-password")
 		},
 		"deactivated": func(t *testing.T) []int {
-			p := newPersonInactive(t, "pw")
+			p := newPersonInactive(t)
 			return countdown(t, loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p)), p.Email())
 		},
 		"globally suspended": func(t *testing.T) []int {
-			p := newPersonSuspended(t, "pw")
+			p := newPersonSuspended(t)
 			return countdown(t, loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p)), p.Email())
 		},
 	} {
@@ -279,8 +279,8 @@ func TestLogin_NoActiveMembership_RightPasswordCountsLikeAWrongOne(t *testing.T)
 	}
 	t.Run("countdown never resets", func(t *testing.T) {
 		t.Parallel()
-		p := newPersonWithPassword(t, plain)
-		h := loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p))
+		p := newTestPerson(t)
+		h := loginHandlerForFailurePaths(t, leftRouter(t, p, plain), seedPersonRepo(t, p))
 		got := make([]int, 0, 5)
 		for _, pw := range []string{"WRONG-1", "WRONG-2", "WRONG-3", plain, "WRONG-4"} {
 			o, left, _ := answer(t, h, p.Email(), pw)
@@ -299,8 +299,8 @@ func TestLogin_NoActiveMembership_RightPasswordCountsLikeAWrongOne(t *testing.T)
 	t.Run("the threshold attempt answers the same for right and wrong", func(t *testing.T) {
 		t.Parallel()
 		tenth := func(t *testing.T, password string) (outcome, time.Time) {
-			p := newPersonWithPassword(t, plain)
-			h := loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p))
+			p := newTestPerson(t)
+			h := loginHandlerForFailurePaths(t, leftRouter(t, p, plain), seedPersonRepo(t, p))
 			attempts(t, h, p.Email(), person.MaxFailedLogins-1)
 			o, _, until := answer(t, h, p.Email(), password)
 			if !p.IsLocked(testNow) {
@@ -320,8 +320,8 @@ func TestLogin_NoActiveMembership_RightPasswordCountsLikeAWrongOne(t *testing.T)
 func TestLogin_InactiveAndSuspendedPersons_LockLikeAnUnknownEmail(t *testing.T) {
 	t.Parallel()
 	for name, mk := range map[string]func(*testing.T) *person.Person{
-		"inactive":  func(t *testing.T) *person.Person { return newPersonInactive(t, "pw") },
-		"suspended": func(t *testing.T) *person.Person { return newPersonSuspended(t, "pw") },
+		"inactive":  newPersonInactive,
+		"suspended": newPersonSuspended,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -341,17 +341,18 @@ func TestLogin_InactiveAndSuspendedPersons_LockLikeAnUnknownEmail(t *testing.T) 
 // first attempt: that is the one signal an unknown email never produces.
 func TestLogin_InactivePersonWithALeftoverRealLock_AnswersLikeAnUnknownEmail(t *testing.T) {
 	t.Parallel()
-	locked := newPersonAlreadyLocked(t, "pw")
+	locked := newPersonAlreadyLocked(t)
 	p := person.UnmarshalFromDB(person.Snapshot{
 		ID: locked.ID(), Email: locked.Email(), FirstName: locked.FirstName(), LastName: locked.LastName(),
-		PasswordHash: locked.PasswordHash(), SecurityStamp: locked.SecurityStamp(), IsActive: false,
+		IsActive:  false,
 		CreatedAt: locked.CreatedAt(), FailedLoginCount: locked.FailedLoginCount(),
 		LockedUntil: locked.LockedUntil(), LastFailedLoginAt: testNow,
 	})
 	if !p.IsLocked(testNow) {
 		t.Fatal("setup: the deactivated Person's real lock did not survive rehydration")
 	}
-	h := loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p))
+	router, _ := memberRouter(t, p, "the-real-password")
+	h := loginHandlerForFailurePaths(t, router, seedPersonRepo(t, p))
 	if got := attempts(t, h, p.Email(), 1); got[0] != outcomeInvalid {
 		t.Fatalf("first attempt on a deactivated, formerly locked account: %v, want invalid_credentials", got[0])
 	}
@@ -364,7 +365,7 @@ func TestLogin_InactivePersonWithALeftoverRealLock_AnswersLikeAnUnknownEmail(t *
 func TestLogin_LockedRealAccount_CorrectPasswordStaysLocked_LockNeverMoves(t *testing.T) {
 	t.Parallel()
 	const plain = "the-real-password"
-	p := newPersonAlreadyLocked(t, plain)
+	p := newPersonAlreadyLocked(t)
 	before, until := p.FailedLoginCount(), p.LockedUntil()
 	h := loginHandlerForFailurePaths(t, routerFor(p, someMembership(t, p)), seedPersonRepo(t, p))
 	_, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain})
@@ -382,7 +383,7 @@ func TestLogin_LockedRealAccount_CorrectPasswordStaysLocked_LockNeverMoves(t *te
 
 func TestLogin_RealAccounts_NeverTouchThePhantomCounter(t *testing.T) {
 	t.Parallel()
-	p := newPersonWithPassword(t, "the-real-password")
+	p := newTestPerson(t)
 	phantom := newFakePhantomLockout()
 	h := loginHandlerWithPhantom(t, routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), phantom)
 	attempts(t, h, p.Email(), person.MaxFailedLogins+1)
@@ -400,10 +401,16 @@ func TestLogin_EveryFailureBranchRunsExactlyOneVerify_RealHashOnlyForWrongPasswo
 		router command.AuthRouter
 		repo   person.Repository
 		p      *person.Person // nil = unknown email
+		hash   string         // the real hash of the person's login ("" = none)
 		warmup int            // failed attempts to send first (reaches the phantom lock)
 	}
 	realAccount := func(t *testing.T, p *person.Person, m *membership.Membership) rig {
-		return rig{router: routerFor(p, m), repo: seedPersonRepo(t, p), p: p}
+		router := routerFor(p, m)
+		r := rig{router: router, repo: seedPersonRepo(t, p), p: p}
+		if m != nil {
+			r.hash = router.givePassword(t, m, plain).PasswordHash().String()
+		}
+		return r
 	}
 	for _, b := range []struct {
 		name     string
@@ -412,25 +419,30 @@ func TestLogin_EveryFailureBranchRunsExactlyOneVerify_RealHashOnlyForWrongPasswo
 		realHash bool // the single verify targets the Person's real hash
 	}{
 		{"wrong password", func(t *testing.T) rig {
-			p := newPersonWithPassword(t, plain)
+			p := newTestPerson(t)
 			return realAccount(t, p, someMembership(t, p))
 		}, "WRONG", true},
 		{"locked real account, correct password", func(t *testing.T) rig {
-			p := newPersonAlreadyLocked(t, plain)
+			p := newPersonAlreadyLocked(t)
 			return realAccount(t, p, someMembership(t, p))
 		}, plain, false},
 		{"locked real account, wrong password", func(t *testing.T) rig {
-			p := newPersonAlreadyLocked(t, plain)
+			p := newPersonAlreadyLocked(t)
 			return realAccount(t, p, someMembership(t, p))
 		}, "WRONG", false},
-		{"no active membership, wrong password", func(t *testing.T) rig {
-			return realAccount(t, newPersonWithPassword(t, plain), nil)
-		}, "WRONG", true},
+		// ADR 0079 amendment: a password is a membership's login's, so a person with no current
+		// membership has none to check: the dummy.
+		{"no current membership, wrong password", func(t *testing.T) rig {
+			return realAccount(t, newTestPerson(t), nil)
+		}, "WRONG", false},
 		// A terminal person's attempt verifies against the REAL hash (web contract A-2: a
 		// correct password is answered ErrAccountSuspended): still one verify, same cost.
-		{"inactive", func(t *testing.T) rig { return realAccount(t, newPersonInactive(t, plain), nil) }, plain, true},
+		{"inactive", func(t *testing.T) rig {
+			p := newPersonInactive(t)
+			return realAccount(t, p, someMembership(t, p))
+		}, plain, true},
 		{"globally suspended", func(t *testing.T) rig {
-			p := newPersonSuspended(t, plain)
+			p := newPersonSuspended(t)
 			return realAccount(t, p, someMembership(t, p))
 		}, plain, true},
 		{"unknown email", func(t *testing.T) rig {
@@ -460,7 +472,7 @@ func TestLogin_EveryFailureBranchRunsExactlyOneVerify_RealHashOnlyForWrongPasswo
 			if len(targets) != 1 {
 				t.Fatalf("%d password verifies, want exactly 1 (timing parity)", len(targets))
 			}
-			if usedReal := r.p != nil && targets[0] == r.p.PasswordHash().String(); usedReal != b.realHash {
+			if usedReal := r.hash != "" && targets[0] == r.hash; usedReal != b.realHash {
 				t.Fatalf("verify against the real hash = %v, want %v", usedReal, b.realHash)
 			}
 		})

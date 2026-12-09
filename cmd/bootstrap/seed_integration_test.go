@@ -429,7 +429,7 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	lock := &gatedLock{inner: adapters.NewAuthorityLockPG(), held: make(chan struct{}), release: make(chan struct{})}
 	revoke := command.NewRevokeUserRoleHandler(tx, lock, adapters.NewMembershipRepository(pool, tx), adapters.NewRoleRepository(pool, tx),
-		adapters.NewPersonRepository(pool, tx), time.Now)
+		adapters.NewPersonRepository(pool, tx), adapters.NewLoginRepository(pool, tx), time.Now)
 	rank := authority.RankNone.Int()
 	actor, err := authority.NewActor(authority.ActorInput{
 		MembershipID: membership.ID(secondMembership), TenantID: tenant.ID(tenantID), Rank: &rank, IsSuperUser: true,

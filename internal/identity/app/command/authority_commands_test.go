@@ -14,6 +14,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -41,27 +43,42 @@ func (l *fakeAuthorityLock) LockTenantAuthority(_ context.Context, _ tenant.ID) 
 // command tests that do not care about person state need not seed one.
 type anyPersons struct {
 	person.Repository
-	// rotations, when set, collects the reason of every stamp rotation applied through UpdateByID.
-	rotations *[]string
 }
 
-// UpdateByID runs fn on a synthesised person (nothing is persisted) and
-// records the reasons of the stamp rotations it caused.
+// UpdateByID runs fn on a synthesised person (nothing is persisted).
 func (a anyPersons) UpdateByID(ctx context.Context, id person.ID, fn func(*person.Person) (bool, error)) error {
 	p, err := a.GetByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	ok, err := fn(p)
-	if err != nil || !ok {
+	_, err = fn(p)
+	return err
+}
+
+// recordingLogins is a login fake that records the reason of every stamp rotation written
+// through it (ADR 0079 amendment: an authority change rotates the stamp of the member's login).
+type recordingLogins struct {
+	*logintest.FakeRepository
+	rotations *[]string
+}
+
+// UpdateByID writes through the fake and records the rotations the write drained.
+func (r recordingLogins) UpdateByID(ctx context.Context, owner login.Owner, fn func(*login.Login) (bool, error)) error {
+	n := len(r.Events)
+	if err := r.FakeRepository.UpdateByID(ctx, owner, fn); err != nil {
 		return err
 	}
-	for _, e := range p.PullEvents() {
-		if ev, isRotation := e.(person.SecurityStampRotatedEvent); isRotation && a.rotations != nil {
-			*a.rotations = append(*a.rotations, ev.Reason)
+	for _, e := range r.Events[n:] {
+		if ev, ok := e.(login.SecurityStampRotatedEvent); ok {
+			*r.rotations = append(*r.rotations, ev.Reason)
 		}
 	}
 	return nil
+}
+
+// recordingLogins is a fresh login store whose stamp rotations land in w.rotations.
+func (w *authzWorld) recordingLogins() recordingLogins {
+	return recordingLogins{FakeRepository: logintest.NewFakeRepository(), rotations: &w.rotations}
 }
 
 // GetByIDs synthesises every requested person, like GetByID.
@@ -82,11 +99,7 @@ func (anyPersons) GetByID(_ context.Context, id person.ID) (*person.Person, erro
 	if err != nil {
 		return nil, err
 	}
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=4$YWJjZGVmZ2g$ZS1zdHViLWhhc2gtdGVzdC1maXh0dXJlLW9ubHk")
-	if err != nil {
-		return nil, err
-	}
-	return person.New(id, addr, "A", "B", hash, testNow)
+	return person.New(id, addr, "A", "B", testNow)
 }
 
 // authzScopeUoW records the tenant the transaction would be bound to.
@@ -228,15 +241,15 @@ func (r reactivateOnly) Handle(ctx context.Context, cmd command.ReactivateUserCo
 
 func (w *authzWorld) handlersAt(now func() time.Time) handlers {
 	l := command.AuthorityLocker(w.lock)
-	p := anyPersons{rotations: &w.rotations}
+	p, lg := anyPersons{}, w.recordingLogins()
 	return handlers{
-		assign:   command.NewAssignUserRoleHandler(fakeUoW{}, l, w.members, w.roles, p, command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), now),
-		revoke:   command.NewRevokeUserRoleHandler(fakeUoW{}, l, w.members, w.roles, p, now),
-		override: command.NewReplaceUserPermissionOverridesHandler(fakeUoW{}, l, w.members, w.roles, p, now),
+		assign:   command.NewAssignUserRoleHandler(fakeUoW{}, l, w.members, w.roles, p, lg, command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), now),
+		revoke:   command.NewRevokeUserRoleHandler(fakeUoW{}, l, w.members, w.roles, p, lg, now),
+		override: command.NewReplaceUserPermissionOverridesHandler(fakeUoW{}, l, w.members, w.roles, p, lg, now),
 		setMgr:   command.NewAssignUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
 		clearMgr: command.NewRemoveUserManagerHandler(fakeUoW{}, l, w.members, w.roles, p, w.history, now),
-		deact:    newMarkMemberLeft(fakeUoW{}, l, w.members, w.roles, p, now),
-		react:    reactivateOnly{command.NewReactivateUserHandler(fakeUoW{}, l, w.members, w.roles, p, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), unlimitedAttempts{}, now)},
+		deact:    command.NewMarkMemberLeftHandler(fakeUoW{}, l, w.members, w.roles, p, lg, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now),
+		react:    reactivateOnly{command.NewReactivateUserHandler(fakeUoW{}, l, w.members, w.roles, p, lg, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), unlimitedAttempts{}, now)},
 	}
 }
 
@@ -272,7 +285,7 @@ func TestAuthorityCommands_TransactionIsBoundToTheTargetTenant(t *testing.T) {
 	w := newAuthzWorld(t)
 	target := w.member(t)
 	var bound []string
-	h := command.NewAssignUserRoleHandler(authzScopeUoW{tenants: &bound}, w.lock, w.members, w.roles, anyPersons{}, command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), awClock)
+	h := command.NewAssignUserRoleHandler(authzScopeUoW{tenants: &bound}, w.lock, w.members, w.roles, anyPersons{}, logintest.NewFakeRepository(), command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), awClock)
 	// the request context carries ANOTHER tenant (an operator's home tenant)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(awID(4242)))
 	if err := h.Handle(ctx, command.AssignUserRoleCommand{TenantID: awTenant, MembershipID: target.ID(), RoleID: w.exec.ID(), Actor: w.adminActor(t)}); err != nil {
@@ -608,7 +621,7 @@ func TestRemoveUserManager_JuniorCannotUnlinkSenior(t *testing.T) {
 // emptyGuard is a PersonChangeGuard over repositories that hold no
 // memberships: for handler tests that do not exercise the last-owner guard.
 func emptyGuard() command.PersonChangeGuard {
-	return command.NewPersonChangeGuard(fakeUoW{}, &fakeAuthorityLock{}, membershiptest.NewFakeRepository(), roletest.NewFakeRepository(), anyPersons{}, awClock)
+	return command.NewPersonChangeGuard(fakeUoW{}, &fakeAuthorityLock{}, membershiptest.NewFakeRepository(), roletest.NewFakeRepository(), anyPersons{}, logintest.NewFakeRepository(), awClock)
 }
 
 // seedAdmin adds an Administrator role and an active member holding it to the

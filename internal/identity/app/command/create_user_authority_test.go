@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -75,7 +76,7 @@ func awTenantRepo(t *testing.T) *tenanttest.FakeRepository {
 func (w *authzWorld) createUserHandler(t *testing.T) (command.CreateUserHandler, *persontest.FakeRepository) {
 	t.Helper()
 	persons := persontest.NewFakeRepository()
-	h := command.NewCreateUserHandler(fakeUoW{}, createUserPersons{persons}, w.members, awTenantRepo(t), refreshtokentest.NewFakeRepository(), unlimitedAttempts{}, awClock, testNewPersonID, testNewMembershipID).
+	h := command.NewCreateUserHandler(fakeUoW{}, createUserPersons{persons}, w.members, awTenantRepo(t), refreshtokentest.NewFakeRepository(), logintest.NewFakeRepository(), unlimitedAttempts{}, awClock, testNewPersonID, testNewMembershipID).
 		WithAuthority(w.lock, w.roles).WithReportingHistory(w.history).WithBreachChecker(passwordpolicy.Noop{})
 	return h, persons
 }
@@ -183,7 +184,7 @@ func TestCreateUser_ARefusedCallerLearnsNothingAboutTheEmail(t *testing.T) {
 	w := newAuthzWorld(t)
 	h, persons := w.createUserHandler(t)
 	// the email is already an active member elsewhere
-	other := newPersonWithPassword(t, "Sup3r-Secret-Pass!")
+	other := newTestPerson(t)
 	if err := persons.Add(t.Context(), other); err != nil {
 		t.Fatalf("persons.Add: %v", err)
 	}
@@ -214,6 +215,6 @@ func operatorActor(t *testing.T, perms ...string) authority.Actor {
 // users, who are not re-read).
 func newCreateUserHandlerT(uow pg.UnitOfWork, persons person.Repository, members membership.Repository, tenants tenant.Repository,
 	now func() time.Time, newPersonID func() person.ID, newMembershipID func() membership.ID) command.CreateUserHandler {
-	return command.NewCreateUserHandler(uow, persons, members, tenants, refreshtokentest.NewFakeRepository(), unlimitedAttempts{}, now, newPersonID, newMembershipID).
+	return command.NewCreateUserHandler(uow, persons, members, tenants, refreshtokentest.NewFakeRepository(), logintest.NewFakeRepository(), unlimitedAttempts{}, now, newPersonID, newMembershipID).
 		WithAuthority(&fakeAuthorityLock{}, roletest.NewFakeRepository()).WithBreachChecker(passwordpolicy.Noop{})
 }

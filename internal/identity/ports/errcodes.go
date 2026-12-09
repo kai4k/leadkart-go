@@ -221,11 +221,6 @@ const (
 	// denied or cancelled. 409 surface.
 	ErrCodeEmailChangeRequestNotPending = "email_change_request_not_pending"
 
-	// ErrCodeNotAllowedCrossCompany — the person is also active in another
-	// company: their sign-in is global, so only LeadKart staff may change it
-	// (ADR 0078). 403 surface.
-	ErrCodeNotAllowedCrossCompany = "not_allowed_cross_company"
-
 	// ErrCodeStaffEmail — the address belongs to LeadKart staff (a current
 	// member of the platform tenant): no company adds it as a member or an
 	// owner (owner decision 2026-12-08). 409 surface; an import row carries it

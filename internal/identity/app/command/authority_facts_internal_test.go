@@ -25,11 +25,7 @@ func (factsPersons) GetByID(_ context.Context, id person.ID) (*person.Person, er
 	if err != nil {
 		return nil, err
 	}
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=4$YWJjZGVmZ2g$ZS1zdHViLWhhc2gtdGVzdC1maXh0dXJlLW9ubHk")
-	if err != nil {
-		return nil, err
-	}
-	return person.New(id, addr, "A", "B", hash, time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
+	return person.New(id, addr, "A", "B", time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
 }
 
 const factsTenant = tenant.ID("0190c000-0000-7000-8000-00000000000a")

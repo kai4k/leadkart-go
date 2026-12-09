@@ -143,6 +143,7 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"member_handover_results", // 20261130010001 (what each module did with it / ADR 0077)
 		"member_handover_retries", // 20261130010007 (each re-send of a stored plan / ADR 0077, LVR-I4)
 		"email_change_requests",   // 20261203020002 (a member's sign-in email change and its decision / ADR 0078)
+		"membership_logins",       // 20261209000001 (the login of one membership: a login is (company, email) / ADR 0079 amendment)
 	}
 	var count int
 	if err := db.QueryRow(`
@@ -306,9 +307,9 @@ func TestRLSIsolatesTenants(t *testing.T) {
 		email string
 	}{{personA, "alice@example.test"}, {personB, "bob@example.test"}} {
 		if _, err := seedTx.ExecContext(ctx, `
-			INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
-			VALUES ($1, $2, 'First', 'Last', 'argon2id$...', $3, now())
-		`, p.id, p.email, uuid.New()); err != nil {
+			INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
+			VALUES ($1, $2, 'First', 'Last', now())
+		`, p.id, p.email); err != nil {
 			t.Fatalf("insert person: %v", err)
 		}
 	}
@@ -429,9 +430,9 @@ func TestActiveInSeveralTenants(t *testing.T) {
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
-		VALUES ($1, 'p@x.test', 'P', 'X', 'h', $2, now())
-	`, person, uuid.New()); err != nil {
+		INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
+		VALUES ($1, 'p@x.test', 'P', 'X', now())
+	`, person); err != nil {
 		t.Fatalf("insert person: %v", err)
 	}
 
@@ -787,8 +788,8 @@ func seedTwoTenantsWithPermissionRequests(t *testing.T, db *sql.DB) (tenantA, te
 			t.Fatalf("insert tenant: %v", err)
 		}
 		if _, err := db.ExecContext(ctx, `
-			INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
-			VALUES ($1, $2, 'First', 'Last', 'argon2id$...', $3, now())`, person, person.String()+"@example.test", uuid.New()); err != nil {
+			INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
+			VALUES ($1, $2, 'First', 'Last', now())`, person, person.String()+"@example.test"); err != nil {
 			t.Fatalf("insert person: %v", err)
 		}
 		if _, err := db.ExecContext(ctx, `

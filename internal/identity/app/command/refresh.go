@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -89,6 +90,7 @@ func idleLifetime(idle, absolute time.Duration) time.Duration {
 type RefreshHandler struct {
 	families    refreshtoken.Repository
 	persons     person.Repository
+	logins      login.Repository
 	memberships membership.Repository
 	tenants     tenant.Repository
 	resolver    *permissions.Resolver
@@ -147,6 +149,7 @@ const (
 func NewRefreshHandler(
 	families refreshtoken.Repository,
 	persons person.Repository,
+	logins login.Repository,
 	memberships membership.Repository,
 	tenants tenant.Repository,
 	resolver *permissions.Resolver,
@@ -163,6 +166,9 @@ func NewRefreshHandler(
 	}
 	if attempts == nil {
 		panic("command: NewRefreshHandler requires the attempt budget")
+	}
+	if logins == nil {
+		panic("command: NewRefreshHandler requires the logins")
 	}
 	if now == nil {
 		now = time.Now
@@ -181,6 +187,7 @@ func NewRefreshHandler(
 		graceReplays: counter,
 		families:     families,
 		persons:      persons,
+		logins:       logins,
 		memberships:  memberships,
 		tenants:      tenants,
 		resolver:     resolver,
@@ -306,6 +313,10 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 	case err != nil:
 		return RefreshResult{}, fmt.Errorf("refresh: resolve membership: %w", err)
 	}
+	l, err := h.loginForSession(ctx, family, m, now)
+	if err != nil {
+		return RefreshResult{}, err
+	}
 
 	// 6. Resolve effective permissions + SuperUser flag — same shape
 	//    as Login. Refresh re-emits the latest claims so a permission
@@ -345,14 +356,14 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		TenantID:      tn.ID().String(),
 		TenantSlug:    tn.Slug().String(),
 		MembershipID:  m.ID().String(),
-		SecurityStamp: p.SecurityStamp().String(),
+		SecurityStamp: l.SecurityStamp().String(),
 		IsPlatform:    tn.Slug().String() == tenant.PlatformSlug, // match login.go — platform scope must survive refresh
 		IsSuperUser:   authClaims.IsSuperUser,
 		Permissions:   claimPermissionNames(authClaims.Permissions, tn.Slug().String()),
 		Rank:          rankClaim(authClaims.Rank),
-		// Minted from the stored Person, like login: the flag survives refresh and
+		// Minted from the stored login, like sign-in: the flag survives refresh and
 		// is gone with the first token after the password change.
-		MustChangePassword: p.MustChangePassword(),
+		MustChangePassword: l.MustChangePassword(),
 		FamilyID:           family.ID().String(),
 	})
 	if err != nil {
@@ -366,8 +377,32 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		PersonID:             p.ID(),
 		TenantID:             tn.ID(),
 		MembershipID:         m.ID(),
-		MustChangePassword:   p.MustChangePassword(),
+		MustChangePassword:   l.MustChangePassword(),
 	}, nil
+}
+
+// loginForSession reads the login of the session's membership (ADR 0079 amendment: the stamp and
+// the must-change flag are the login's) and refuses, revoking the family, one that is gone or
+// whose temporary password's lifetime ended (re-review 2 RR2-M7: a must-change session cannot
+// outlive the temporary password it signed in with; the person signs in again with a new one).
+func (h RefreshHandler) loginForSession(ctx context.Context, family *refreshtoken.Family, m *membership.Membership, now time.Time) (*login.Login, error) {
+	l, err := h.logins.GetByID(ctx, m.ID())
+	switch {
+	case errors.Is(err, login.ErrNotFound):
+		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
+			return true, f.Revoke(revokeReasonMembershipNotActive, now)
+		})
+		return nil, ErrRefreshRejected
+	case err != nil:
+		return nil, fmt.Errorf("refresh: resolve login: %w", err)
+	}
+	if l.TemporaryPasswordExpired(now) {
+		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
+			return true, f.Revoke(revokeReasonTemporaryPasswordExpired, now)
+		})
+		return nil, fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrTemporaryPasswordExpired)
+	}
+	return l, nil
 }
 
 // revokeReasonTemporaryPasswordExpired is the revocation reason of a must-change session
@@ -399,14 +434,6 @@ func (h RefreshHandler) personForSession(ctx context.Context, family *refreshtok
 			return true, f.Revoke("person-no-longer-active", now)
 		})
 		return nil, ErrRefreshRejected
-	}
-	if p.TemporaryPasswordExpired(now) {
-		// Re-review 2 RR2-M7: a must-change session cannot outlive the temporary password it
-		// signed in with; the person signs in again with a new one.
-		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
-			return true, f.Revoke(revokeReasonTemporaryPasswordExpired, now)
-		})
-		return nil, fmt.Errorf("%w (%w)", ErrRefreshRejected, ErrTemporaryPasswordExpired)
 	}
 	if p.CurrentSession() != person.SessionID(family.ID()) {
 		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {

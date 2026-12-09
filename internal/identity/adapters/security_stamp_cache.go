@@ -11,15 +11,18 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// PersonStampReader is the interface [SecurityStampCache] requires from
-// the PersonRepository. Declared here so tests can inject in-memory fakes.
+// PersonStampReader reads a person's [SessionGuard] on a cache miss ([LoginRepository]).
+// Declared here so tests can inject in-memory fakes. A person who is gone is
+// [person.ErrNotFound].
 type PersonStampReader interface {
-	GetByID(ctx context.Context, id person.ID) (*person.Person, error)
+	GetSessionGuard(ctx context.Context, id person.ID) (SessionGuard, error)
 }
 
 // SessionGuard is what every authenticated request checks its token against, read
-// in ONE cache entry so the second check costs no second round trip: the person's
-// security stamp and their one current session (one device at a time, owner decision
+// in ONE cache entry so the second check costs no second round trip: the security
+// stamp of the login of the person's current session's membership (ADR 0079 amendment:
+// a login is (company, email); "" when the person may not sign in, so every token of
+// theirs is stale) and their one current session (one device at a time, owner decision
 // 2026-11-29: the refresh-token family of the last sign-in; "" before the first).
 type SessionGuard struct {
 	Stamp   string `json:"stamp"`
@@ -40,24 +43,18 @@ type SecurityStampCache struct {
 // and L1+L2 has an Invalidate race (L1 can refill from stale L2 before Del
 // completes). Single-tier L2 is the canonical shape for security-bearing
 // caches (Stripe / GitHub PAT / banking).
-func NewSecurityStampCache(hybrid *cache.HybridCache, persons PersonStampReader) *SecurityStampCache {
+func NewSecurityStampCache(hybrid *cache.HybridCache, guards PersonStampReader) *SecurityStampCache {
 	if hybrid == nil {
 		panic("adapters: NewSecurityStampCache hybrid cache required")
 	}
-	if persons == nil {
-		panic("adapters: NewSecurityStampCache persons reader required")
+	if guards == nil {
+		panic("adapters: NewSecurityStampCache session guard reader required")
 	}
 	facade := cache.NewFacade[person.ID, SessionGuard](
 		hybrid,
 		"identity.session_guard",
 		securityStampKey,
-		func(ctx context.Context, id person.ID) (SessionGuard, error) {
-			p, err := persons.GetByID(ctx, id)
-			if err != nil {
-				return SessionGuard{}, err
-			}
-			return SessionGuard{Stamp: p.SecurityStamp().String(), Session: p.CurrentSession().String()}, nil
-		},
+		guards.GetSessionGuard,
 		cache.WithTTL(cache.SecurityStampTTL()),
 		cache.WithOmitL1(),
 	)

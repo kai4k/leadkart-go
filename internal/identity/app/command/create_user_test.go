@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
@@ -57,19 +58,19 @@ func TestNewCreateUserHandler_PanicsOnNilDeps(t *testing.T) {
 		{
 			name: "nil uow",
 			fn: func() {
-				_ = command.NewCreateUserHandler(nil, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateUserHandler(nil, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), logintest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
 			},
 		},
 		{
 			name: "nil persons",
 			fn: func() {
-				_ = command.NewCreateUserHandler(fakeUoW{}, nil, newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateUserHandler(fakeUoW{}, nil, newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), logintest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
 			},
 		},
 		{
 			name: "nil memberships",
 			fn: func() {
-				_ = command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), nil, defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), nil, defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), logintest.NewFakeRepository(), unlimitedAttempts{}, func() time.Time { return testNow }, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - test fixture setup
 			},
 		},
 	}
@@ -121,7 +122,7 @@ func TestCreateUser_RejectsZeroEmail(t *testing.T) {
 }
 
 // TestCreateUser_BrandNewPerson_HappyPath — new Person + Membership minted in
-// one pass; PersonExisted == false.
+// one pass.
 func TestCreateUser_BrandNewPerson_HappyPath(t *testing.T) {
 	t.Parallel()
 	addr, err := email.New("recruit@example.test")
@@ -141,9 +142,6 @@ func TestCreateUser_BrandNewPerson_HappyPath(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
-	}
-	if res.PersonExisted {
-		t.Error("PersonExisted = true, want false (brand-new Person path)")
 	}
 	if res.PersonID.IsZero() {
 		t.Error("PersonID is zero — handler should mint a fresh person.ID")
@@ -247,8 +245,8 @@ func TestCreateUser_PersonsAdd_EmailTakenEveryTime_GivesUp(t *testing.T) {
 }
 
 // TestCreateUser_PreExistingPerson_NoActiveMembership_AttachesAndReports — a
-// Person between jobs is reused; they sign in with the typed initial password, so
-// PersonExisted (kept their login, ADR 0079) is false.
+// Person between jobs is reused; the new membership's login gets the typed initial
+// password (ADR 0079 amendment: a login is (company, email)).
 func TestCreateUser_PreExistingPerson_NoActiveMembership_AttachesAndReports(t *testing.T) {
 	t.Parallel()
 	addr, err := email.New("recruit@example.test")
@@ -270,9 +268,6 @@ func TestCreateUser_PreExistingPerson_NoActiveMembership_AttachesAndReports(t *t
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if res.PersonExisted {
-		t.Error("PersonExisted = true, want false (active nowhere: the typed password applies)")
-	}
 	if res.PersonID != existing.ID() {
 		t.Errorf("PersonID = %s, want %s (reuse existing)", res.PersonID, existing.ID())
 	}
@@ -282,18 +277,14 @@ func TestCreateUser_PreExistingPerson_NoActiveMembership_AttachesAndReports(t *t
 }
 
 // newPersonWithEmail constructs a Person at the given email (the find-or-create
-// arms need control over it, unlike newPersonWithPassword's fixed address).
+// arms need control over it, unlike newTestPerson's fixed address).
 func newPersonWithEmail(t *testing.T, addrStr, first, last string) *person.Person {
 	t.Helper()
 	addr, err := email.New(addrStr)
 	if err != nil {
 		t.Fatalf("email.New: %v", err)
 	}
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=4$YWJjZGVmZ2g$ZS1zdHViLWhhc2gtdGVzdC1maXh0dXJlLW9ubHk")
-	if err != nil {
-		t.Fatalf("NewPasswordHash: %v", err)
-	}
-	p, err := person.New(person.ID(ids.NewV7().String()), addr, first, last, hash, testNow)
+	p, err := person.New(person.ID(ids.NewV7().String()), addr, first, last, testNow)
 	if err != nil {
 		t.Fatalf("person.New: %v", err)
 	}

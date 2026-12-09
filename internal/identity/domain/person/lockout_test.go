@@ -1,7 +1,6 @@
 package person_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -246,86 +245,3 @@ func TestPerson_IsLocked_ZeroLockedUntil_IsNotLocked(t *testing.T) {
 }
 
 // ----- MustChangePassword (BRD line 241) ------------------------------------
-
-func TestPerson_NewWithMustChangePassword_SetsFlag(t *testing.T) {
-	t.Parallel()
-
-	id := newID(t)
-	p, err := person.NewWithMustChangePassword(id, mustEmail(t, "x@y.io"), "X", "Y", mustHash(t), testNow.Add(time.Hour), testNow)
-	if err != nil {
-		t.Fatalf("NewWithMustChangePassword: %v", err)
-	}
-	if !p.MustChangePassword() {
-		t.Error("MustChangePassword should be true on operator-provisioned factory")
-	}
-}
-
-// Re-review 2 RR2-M6: every initial password an admin types lives the temporary-password
-// lifetime, a brand-new person's too; one without a lifetime is refused.
-func TestPerson_NewWithMustChangePassword_LivesItsLifetime(t *testing.T) {
-	t.Parallel()
-	p, err := person.NewWithMustChangePassword(newID(t), mustEmail(t, "x@y.io"), "X", "Y", mustHash(t), testNow.Add(time.Hour), testNow)
-	if err != nil {
-		t.Fatalf("NewWithMustChangePassword: %v", err)
-	}
-	if !p.TemporaryPasswordExpiresAt().Equal(testNow.Add(time.Hour)) || p.TemporaryPasswordExpired(testNow) || !p.TemporaryPasswordExpired(testNow.Add(time.Hour)) {
-		t.Fatalf("expires %v, want now + 1h (valid before, expired at it)", p.TemporaryPasswordExpiresAt())
-	}
-	if _, err := person.NewWithMustChangePassword(newID(t), mustEmail(t, "x@y.io"), "X", "Y", mustHash(t), testNow, testNow); !errors.Is(err, person.ErrInvalid) {
-		t.Fatalf("an initial password without a lifetime: %v, want ErrInvalid", err)
-	}
-}
-
-func TestPerson_New_DefaultsMustChangePasswordFalse(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	if p.MustChangePassword() {
-		t.Error("MustChangePassword should default false for self-rotated path")
-	}
-}
-
-func TestPerson_ChangePassword_ClearsMustChangePassword(t *testing.T) {
-	t.Parallel()
-
-	p, err := person.NewWithMustChangePassword(newID(t), mustEmail(t, "z@q.io"), "Z", "Q", mustHash(t), testNow.Add(time.Hour), testNow)
-	if err != nil {
-		t.Fatalf("NewWithMustChangePassword: %v", err)
-	}
-	_ = p.PullEvents()
-	if !p.MustChangePassword() {
-		t.Fatal("setup: flag should be true")
-	}
-
-	newHash, err := person.NewPasswordHash(
-		"$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdHNhbHRzYWx0$bmV3aGFzaG5ld2hhc2huZXc",
-	)
-	if err != nil {
-		t.Fatalf("NewPasswordHash: %v", err)
-	}
-	if err := p.ChangePassword(newHash, testNow); err != nil {
-		t.Fatalf("ChangePassword: %v", err)
-	}
-	if p.MustChangePassword() {
-		t.Error("ChangePassword should clear MustChangePassword")
-	}
-}
-
-func TestPerson_MarkPasswordChanged_ClearsFlag_NoEvent(t *testing.T) {
-	t.Parallel()
-
-	p, err := person.NewWithMustChangePassword(newID(t), mustEmail(t, "m@n.io"), "M", "N", mustHash(t), testNow.Add(time.Hour), testNow)
-	if err != nil {
-		t.Fatalf("NewWithMustChangePassword: %v", err)
-	}
-	_ = p.PullEvents()
-
-	p.MarkPasswordChanged()
-	if p.MustChangePassword() {
-		t.Error("MarkPasswordChanged should clear flag")
-	}
-	if got := p.PullEvents(); len(got) != 0 {
-		t.Errorf("MarkPasswordChanged should NOT emit events, got %d", len(got))
-	}
-	// Idempotent.
-	p.MarkPasswordChanged()
-}

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/go-cmp/cmp"
@@ -19,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role/roletest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -377,38 +380,84 @@ func TestCachedGetCapabilities_FactoryMembershipNotFound_Surfaces(t *testing.T) 
 	}
 }
 
-// companyLister answers fixed companies for one person.
+// companyLister answers fixed companies for one person, every login with the stamp "stamp".
 type companyLister struct {
 	who       person.ID
 	companies []signin.Company
 }
 
-func (l companyLister) ListSignInCompanies(_ context.Context, id person.ID) ([]signin.Company, error) {
+func (l companyLister) ListSignInCompanies(_ context.Context, id person.ID) ([]query.StampedCompany, error) {
 	if id != l.who {
 		return nil, nil
 	}
-	return l.companies, nil
+	out := make([]query.StampedCompany, len(l.companies))
+	for i, c := range l.companies {
+		out[i] = query.StampedCompany{Company: c, Stamp: "stamp"}
+	}
+	return out, nil
 }
 
-// ADR 0079: the companies a signed-in person may switch to are the ones they are Active in whose
-// members may sign in now, in the lister's order (by name); a suspended company is not offered.
+// sessionReader answers fixed refresh families by id.
+type sessionReader map[refreshtoken.FamilyID]*refreshtoken.Family
+
+func (r sessionReader) GetByID(_ context.Context, id refreshtoken.FamilyID) (*refreshtoken.Family, error) {
+	if f, ok := r[id]; ok {
+		return f, nil
+	}
+	return nil, refreshtoken.ErrNotFound
+}
+
+func provenFamily(t *testing.T, who person.ID, proven ...refreshtoken.Proof) *refreshtoken.Family {
+	t.Helper()
+	first, err := refreshtoken.NewTokenHash(strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := refreshtoken.NewFamilyWithProof(refreshtoken.FamilyID("0190a000-0000-7000-8000-0000000000f1"), who,
+		tenant.ID("t-alpha"), "web", first, time.Hour, proven, time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// ADR 0079 and its amendment: the companies a signed-in person may switch to are the ones they
+// are Active in whose members may sign in now and whose login the session's sign-in proved, its
+// stamp unchanged since, in the lister's order (by name); a suspended company is not offered.
 func TestCapabilities_Companies(t *testing.T) {
 	t.Parallel()
 	who := person.ID("0190a000-0000-7000-8000-0000000000c1")
 	lister := companyLister{who: who, companies: []signin.Company{
 		{MembershipID: "m-alpha", TenantID: "t-alpha", DisplayName: "alpha labs", TenantStatus: tenant.StatusActive},
 		{MembershipID: "m-beta", TenantID: "t-beta", DisplayName: "Beta", TenantStatus: tenant.StatusSuspended},
+		{MembershipID: "m-gamma", TenantID: "t-gamma", DisplayName: "Gamma", TenantStatus: tenant.StatusActive},
+		{MembershipID: "m-reset", TenantID: "t-reset", DisplayName: "Reset since", TenantStatus: tenant.StatusActive},
 		{MembershipID: "m-zeta", TenantID: "t-zeta", DisplayName: "Zeta Pharma", TenantStatus: tenant.StatusActive},
 	}}
-	got, err := query.NewGetMyCompaniesHandler(lister).Handle(t.Context(), who)
+	session := provenFamily(t, who,
+		refreshtoken.Proof{MembershipID: "m-alpha", Stamp: "stamp"},
+		refreshtoken.Proof{MembershipID: "m-beta", Stamp: "stamp"},
+		refreshtoken.Proof{MembershipID: "m-reset", Stamp: "stamp-before-reset"},
+		refreshtoken.Proof{MembershipID: "m-zeta", Stamp: "stamp"},
+	)
+	sessions := sessionReader{session.ID(): session}
+	got, err := query.NewGetMyCompaniesHandler(lister, sessions).Handle(t.Context(), query.GetMyCompaniesQuery{PersonID: who, Session: session.ID()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0].MembershipID != "m-alpha" || got[1].MembershipID != "m-zeta" {
-		t.Fatalf("companies %+v, want alpha labs then Zeta Pharma", got)
+		t.Fatalf("companies %+v, want alpha labs then Zeta Pharma (gamma never proven, reset stale, beta suspended)", got)
 	}
-	none, err := query.NewGetMyCompaniesHandler(lister).Handle(t.Context(), person.ID("0190a000-0000-7000-8000-0000000000c2"))
-	if err != nil || none == nil || len(none) != 0 {
-		t.Fatalf("a person in no company: %#v %v, want an empty, non-nil list", none, err)
+	for name, c := range map[string]struct {
+		who     person.ID
+		session refreshtoken.FamilyID
+	}{
+		"a person in no company": {person.ID("0190a000-0000-7000-8000-0000000000c2"), session.ID()},
+		"a session gone":         {who, refreshtoken.FamilyID("0190a000-0000-7000-8000-0000000000f2")},
+	} {
+		none, err := query.NewGetMyCompaniesHandler(lister, sessions).Handle(t.Context(), query.GetMyCompaniesQuery{PersonID: c.who, Session: c.session})
+		if err != nil || none == nil || len(none) != 0 {
+			t.Fatalf("%s: %#v %v, want an empty, non-nil list", name, none, err)
+		}
 	}
 }

@@ -1477,13 +1477,15 @@ func (q *Queries) ListRoleAssignmentsByMemberships(ctx context.Context, ids []pg
 }
 
 const listSignInCompaniesForPerson = `-- name: ListSignInCompaniesForPerson :many
-SELECT m.id           AS membership_id,
+SELECT m.id             AS membership_id,
        m.tenant_id,
-       t.slug         AS tenant_slug,
-       t.display_name AS tenant_display_name,
-       t.status       AS tenant_status
+       t.slug           AS tenant_slug,
+       t.display_name   AS tenant_display_name,
+       t.status         AS tenant_status,
+       l.security_stamp AS login_stamp
 FROM   identity.tenant_memberships m
 JOIN   identity.tenants t ON t.id = m.tenant_id
+LEFT   JOIN identity.membership_logins l ON l.membership_id = m.id
 WHERE  m.person_id = $1
   AND  m.status    = 'active'
 ORDER  BY lower(t.display_name), m.id
@@ -1495,11 +1497,14 @@ type ListSignInCompaniesForPersonRow struct {
 	TenantSlug        string
 	TenantDisplayName string
 	TenantStatus      string
+	LoginStamp        pgtype.UUID
 }
 
-// The companies a Person may be offered at sign-in (ADR 0079): every ACTIVE
-// membership with its company's slug, display name and status, ordered like
-// GetPersonAndActiveMembershipsByEmail. Platform scope.
+// The companies a Person may be offered at sign-in or switch to (ADR 0079): every ACTIVE
+// membership with its company's slug, display name and status and its login's stamp (NULL: no
+// login), ordered like GetPersonAndActiveMembershipsByEmail. The company choice and the switch
+// offer only the memberships the sign-in proved, while their stamps are unchanged (ADR 0079
+// amendment). Platform scope.
 func (q *Queries) ListSignInCompaniesForPerson(ctx context.Context, personID pgtype.UUID) ([]ListSignInCompaniesForPersonRow, error) {
 	rows, err := q.db.Query(ctx, listSignInCompaniesForPerson, personID)
 	if err != nil {
@@ -1515,6 +1520,7 @@ func (q *Queries) ListSignInCompaniesForPerson(ctx context.Context, personID pgt
 			&i.TenantSlug,
 			&i.TenantDisplayName,
 			&i.TenantStatus,
+			&i.LoginStamp,
 		); err != nil {
 			return nil, err
 		}
@@ -1576,24 +1582,6 @@ func (q *Queries) ListSuperAdminMembershipsInTenant(ctx context.Context, tenantI
 		return nil, err
 	}
 	return items, nil
-}
-
-const personHasInactiveMembership = `-- name: PersonHasInactiveMembership :one
-SELECT EXISTS (
-    SELECT 1
-    FROM   identity.tenant_memberships
-    WHERE  person_id = $1
-      AND  status    = 'inactive'
-) AS switched_off
-`
-
-// Whether the person is switched off (inactive) in some tenant: the sign-in's answer to a right
-// password of a person Active nowhere (review M7). Platform scope.
-func (q *Queries) PersonHasInactiveMembership(ctx context.Context, personID pgtype.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, personHasInactiveMembership, personID)
-	var switched_off bool
-	err := row.Scan(&switched_off)
-	return switched_off, err
 }
 
 const searchCurrentMembersByName = `-- name: SearchCurrentMembersByName :many
@@ -1665,6 +1653,24 @@ func (q *Queries) SearchCurrentMembersByName(ctx context.Context, arg SearchCurr
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateMembershipPerson = `-- name: UpdateMembershipPerson :exec
+UPDATE identity.tenant_memberships
+SET    person_id = $2
+WHERE  id = $1
+`
+
+type UpdateMembershipPersonParams struct {
+	ID       pgtype.UUID
+	PersonID pgtype.UUID
+}
+
+// An email change moves the membership to the person holding the new address (ADR 0079
+// amendment, goal 5). uq_memberships_person_tenant refuses a person already in the tenant.
+func (q *Queries) UpdateMembershipPerson(ctx context.Context, arg UpdateMembershipPersonParams) error {
+	_, err := q.db.Exec(ctx, updateMembershipPerson, arg.ID, arg.PersonID)
+	return err
 }
 
 const updateMembershipProfile = `-- name: UpdateMembershipProfile :exec

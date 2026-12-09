@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
@@ -35,16 +34,14 @@ func TestPasswordCommands_RefuseWithErrBusyWhenTheGateIsSaturated(t *testing.T) 
 
 	t.Run("change password", func(t *testing.T) {
 		t.Parallel()
-		p := newPersonWithPassword(t, "real-current-pw")
-		before := p.PasswordHash().String()
-		repo := seedPersonRepo(t, p)
-		h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, now).
-			WithArgonGate(saturatedGate(t))
-		err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: "real-current-pw", NewPassword: "A-Brand-New-Passphrase-9"})
+		w := newPasswordMember(t, "real-current-pw")
+		before := w.hash(t)
+		h := w.handler(tenanttest.NewFakeRepository(), passwordpolicy.Noop{}, unlimitedAttempts{}, testNow).WithArgonGate(saturatedGate(t))
+		err := h.Handle(t.Context(), w.change("real-current-pw", "A-Brand-New-Passphrase-9"))
 		if !errors.Is(err, argon2.ErrBusy) {
 			t.Fatalf("err = %v, want ErrBusy", err)
 		}
-		if p.PasswordHash().String() != before {
+		if w.hash(t) != before {
 			t.Fatal("the password changed although the gate refused")
 		}
 	})

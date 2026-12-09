@@ -166,34 +166,24 @@ func (r *PersonRepository) AddMany(ctx context.Context, ps []*person.Person) err
 }
 
 // insertPersonsParams is the column arrays of [PersonRepository.AddMany], one element per
-// person, in order. A zero password hash is "" (the statement stores NULL).
+// person, in order.
 func insertPersonsParams(ps []*person.Person) (db.InsertPersonsParams, error) {
 	n := len(ps)
 	out := db.InsertPersonsParams{
 		Ids: make([]pgtype.UUID, 0, n), Emails: make([]string, 0, n), FirstNames: make([]string, 0, n),
-		LastNames: make([]string, 0, n), PasswordHashes: make([]string, 0, n), SecurityStamps: make([]pgtype.UUID, 0, n),
-		IsActives: make([]bool, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n), MustChangePasswords: make([]bool, 0, n),
-		TemporaryPasswordExpiresAts: make([]pgtype.Timestamptz, 0, n),
+		LastNames: make([]string, 0, n), IsActives: make([]bool, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
 	}
 	for _, p := range ps {
 		uid, err := parsePersonID(p.ID())
 		if err != nil {
 			return db.InsertPersonsParams{}, err
 		}
-		stamp, err := uuid.Parse(p.SecurityStamp().String())
-		if err != nil {
-			return db.InsertPersonsParams{}, fmt.Errorf("person repo: parse security_stamp: %w", err)
-		}
 		out.Ids = append(out.Ids, pgconv.PgUUID(uid))
 		out.Emails = append(out.Emails, p.Email().String())
 		out.FirstNames = append(out.FirstNames, p.FirstName())
 		out.LastNames = append(out.LastNames, p.LastName())
-		out.PasswordHashes = append(out.PasswordHashes, p.PasswordHash().String())
-		out.SecurityStamps = append(out.SecurityStamps, pgconv.PgUUID(stamp))
 		out.IsActives = append(out.IsActives, p.IsActive())
 		out.CreatedAts = append(out.CreatedAts, pgconv.PgRequiredTimestamp(p.CreatedAt()))
-		out.MustChangePasswords = append(out.MustChangePasswords, p.MustChangePassword())
-		out.TemporaryPasswordExpiresAts = append(out.TemporaryPasswordExpiresAts, pgconv.PgTimestamp(p.TemporaryPasswordExpiresAt()))
 	}
 	return out, nil
 }
@@ -219,7 +209,7 @@ func (r *PersonRepository) UpdateByID(
 		if err != nil {
 			return err
 		}
-		stampBefore, sessionBefore := p.SecurityStamp(), p.CurrentSession()
+		maySignInBefore, sessionBefore := p.MaySignIn(), p.CurrentSession()
 		shouldPersist, err := updateFn(p)
 		if err != nil {
 			return err
@@ -230,9 +220,10 @@ func (r *PersonRepository) UpdateByID(
 		if err := persistPerson(ctx, q, p); err != nil {
 			return err
 		}
-		// The cached guard holds both: a rotated stamp or a new current session (one
-		// device at a time) must reach every API instance at once.
-		if p.SecurityStamp() != stampBefore || p.CurrentSession() != sessionBefore {
+		// The cached guard holds both: a person who may no longer sign in (its stamp reads
+		// empty) or a new current session (one device at a time) must reach every API
+		// instance at once.
+		if p.MaySignIn() != maySignInBefore || p.CurrentSession() != sessionBefore {
 			r.evictStampOnCommit(ctx, id)
 		}
 		return drainPersonEvents(ctx, tx, p)
@@ -472,28 +463,19 @@ func insertPersonRow(ctx context.Context, q *db.Queries, p *person.Person) error
 	if err != nil {
 		return err
 	}
-	stampUUID, err := uuid.Parse(p.SecurityStamp().String())
-	if err != nil {
-		return fmt.Errorf("person repo: parse security_stamp: %w", err)
-	}
 	params := db.InsertPersonParams{
 		ID:                     pgconv.PgUUID(uid),
 		Email:                  p.Email().String(),
 		FirstName:              p.FirstName(),
 		LastName:               p.LastName(),
-		PasswordHash:           hashToPg(p.PasswordHash()),
-		SecurityStamp:          pgconv.PgUUID(stampUUID),
 		IsActive:               p.IsActive(),
 		CreatedAt:              pgconv.PgRequiredTimestamp(p.CreatedAt()),
 		IsGloballySuspended:    p.IsGloballySuspended(),
 		GlobalSuspensionReason: p.GlobalSuspensionReason(),
 		GloballySuspendedAt:    pgconv.PgTimestamp(p.GloballySuspendedAt()),
-		MustChangePassword:     p.MustChangePassword(),
 		FailedLoginCount:       int32(p.FailedLoginCount()), //nolint:gosec // bounded by MaxFailedLogins (=10)
 		LockedUntil:            pgconv.PgTimestamp(p.LockedUntil()),
 		LastFailedLoginAt:      pgconv.PgTimestamp(p.LastFailedLoginAt()),
-
-		TemporaryPasswordExpiresAt: pgconv.PgTimestamp(p.TemporaryPasswordExpiresAt()),
 	}
 	if params.CurrentSessionID, err = sessionToPg(p.CurrentSession()); err != nil {
 		return err
@@ -512,27 +494,18 @@ func persistPerson(ctx context.Context, q *db.Queries, p *person.Person) error {
 	if err != nil {
 		return err
 	}
-	stampUUID, err := uuid.Parse(p.SecurityStamp().String())
-	if err != nil {
-		return fmt.Errorf("person repo: parse security_stamp: %w", err)
-	}
 	params := db.UpdatePersonParams{
 		ID:                     pgconv.PgUUID(uid),
 		Email:                  p.Email().String(),
 		FirstName:              p.FirstName(),
 		LastName:               p.LastName(),
-		PasswordHash:           hashToPg(p.PasswordHash()),
-		SecurityStamp:          pgconv.PgUUID(stampUUID),
 		IsActive:               p.IsActive(),
 		IsGloballySuspended:    p.IsGloballySuspended(),
 		GlobalSuspensionReason: p.GlobalSuspensionReason(),
 		GloballySuspendedAt:    pgconv.PgTimestamp(p.GloballySuspendedAt()),
-		MustChangePassword:     p.MustChangePassword(),
 		FailedLoginCount:       int32(p.FailedLoginCount()), //nolint:gosec // bounded by MaxFailedLogins (=10)
 		LockedUntil:            pgconv.PgTimestamp(p.LockedUntil()),
 		LastFailedLoginAt:      pgconv.PgTimestamp(p.LastFailedLoginAt()),
-
-		TemporaryPasswordExpiresAt: pgconv.PgTimestamp(p.TemporaryPasswordExpiresAt()),
 	}
 	if params.CurrentSessionID, err = sessionToPg(p.CurrentSession()); err != nil {
 		return err
@@ -574,33 +547,20 @@ func rowToPerson(row db.IdentityPerson) (*person.Person, error) {
 	if err != nil {
 		return nil, fmt.Errorf("person repo: hydrate email %q: %w", row.Email, err)
 	}
-	hash, err := hashFromPg(row.PasswordHash)
-	if err != nil {
-		return nil, err
-	}
-	stamp, err := person.SecurityStampFromString(pgconv.UUIDFromPg(row.SecurityStamp).String())
-	if err != nil {
-		return nil, fmt.Errorf("person repo: hydrate security_stamp: %w", err)
-	}
 	snap := person.Snapshot{
 		ID:                     id,
 		Email:                  addr,
 		FirstName:              row.FirstName,
 		LastName:               row.LastName,
-		PasswordHash:           hash,
-		SecurityStamp:          stamp,
 		IsActive:               row.IsActive,
 		IsGloballySuspended:    row.IsGloballySuspended,
 		GlobalSuspensionReason: row.GlobalSuspensionReason,
 		GloballySuspendedAt:    pgconv.TimeFromPg(row.GloballySuspendedAt),
-		MustChangePassword:     row.MustChangePassword,
 		FailedLoginCount:       int(row.FailedLoginCount),
 		LockedUntil:            pgconv.TimeFromPg(row.LockedUntil),
 		LastFailedLoginAt:      pgconv.TimeFromPg(row.LastFailedLoginAt),
 		CurrentSession:         sessionFromPg(row.CurrentSessionID),
 		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
-
-		TemporaryPasswordExpiresAt: pgconv.TimeFromPg(row.TemporaryPasswordExpiresAt),
 	}
 	return person.UnmarshalFromDB(snap), nil
 }

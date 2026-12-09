@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 )
@@ -56,7 +57,11 @@ func (s *verifySpy) snapshot() []verifyCall {
 // hash and phantom counter (loginHandlerWithPhantom fixes the first two).
 func handlerWith(t *testing.T, router command.AuthRouter, persons person.Repository, phantom command.PhantomFailureCounter, dummy string, now func() time.Time) command.LoginHandler {
 	t.Helper()
-	return command.NewLoginHandler(router, nil, nil, persons, nil, nil, now, 0, 0, dummy,
+	logins := logintest.NewFakeRepository()
+	if f, ok := router.(*fakeAuthRouter); ok {
+		logins = f.credentials()
+	}
+	return command.NewLoginHandler(router, logins, nil, nil, persons, nil, nil, now, 0, 0, dummy,
 		func() refreshtoken.FamilyID { return refreshtoken.FamilyID("never-minted-on-failure") }, phantom, fakeUoW{})
 }
 
@@ -77,12 +82,14 @@ func TestLogin_DummyVerifyUsesTheDummyHashAndTheSuppliedPassword(t *testing.T) {
 		password string
 	}{
 		{"locked real account, correct password", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
-			p := newPersonAlreadyLocked(t, plain)
-			return routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email()
+			p := newPersonAlreadyLocked(t)
+			router, _ := memberRouter(t, p, plain)
+			return router, seedPersonRepo(t, p), p.Email()
 		}, plain},
 		{"locked real account, wrong password", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
-			p := newPersonAlreadyLocked(t, plain)
-			return routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email()
+			p := newPersonAlreadyLocked(t)
+			router, _ := memberRouter(t, p, plain)
+			return router, seedPersonRepo(t, p), p.Email()
 		}, "WRONG-1"},
 		{"unknown email", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
 			a, _ := email.New("nobody-here@flow.test")
@@ -116,20 +123,21 @@ func TestLogin_WrongPasswordVerifiesTheSuppliedPasswordAgainstTheRealHash(t *tes
 	t.Parallel()
 	const plain = "the-real-password"
 	for name, mk := range map[string]func(*testing.T) *person.Person{
-		"real account":       func(t *testing.T) *person.Person { return newPersonWithPassword(t, plain) },
-		"deactivated":        func(t *testing.T) *person.Person { return newPersonInactive(t, plain) },
-		"globally suspended": func(t *testing.T) *person.Person { return newPersonSuspended(t, plain) },
+		"real account":       newTestPerson,
+		"deactivated":        newPersonInactive,
+		"globally suspended": newPersonSuspended,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := mk(t)
 			spy := &verifySpy{}
-			h := loginHandlerForFailurePaths(t, routerFor(p, someMembership(t, p)), seedPersonRepo(t, p)).WithPasswordVerifier(spy.verify)
+			router, hash := memberRouter(t, p, plain)
+			h := loginHandlerForFailurePaths(t, router, seedPersonRepo(t, p)).WithPasswordVerifier(spy.verify)
 			if _, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "WRONG-5"}); !errors.Is(err, command.ErrInvalidCredentials) {
 				t.Fatalf("err = %v", err)
 			}
 			got := spy.snapshot()
-			if len(got) != 1 || got[0].password != "WRONG-5" || got[0].encoded != p.PasswordHash().String() {
+			if len(got) != 1 || got[0].password != "WRONG-5" || got[0].encoded != hash {
 				t.Fatalf("verify calls = %+v", got)
 			}
 		})
@@ -142,9 +150,9 @@ func TestLogin_CorrectPasswordAtNineFailuresSucceedsAndResetsTheCounter(t *testi
 	t.Parallel()
 	const plain = "the-real-password"
 	rig := newLoginRig(t)
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn), plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -170,7 +178,6 @@ func TestLogin_CorrectPasswordAtNineFailuresSucceedsAndResetsTheCounter(t *testi
 // clock before the verify would differ by exactly the verify's duration.
 func TestLogin_RealAndPhantomLocksStartAtTheSameInstantRelativeToTheVerify(t *testing.T) {
 	t.Parallel()
-	const plain = "the-real-password"
 	dummy, err := argon2.Hash("dummy-for-clock-test")
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +192,7 @@ func TestLogin_RealAndPhantomLocksStartAtTheSameInstantRelativeToTheVerify(t *te
 		repo := persontestRepo(t)
 		addr, _ := email.New("clock-test@flow.test")
 		if real {
-			p := newPersonWithPassword(t, plain)
+			p := newTestPerson(t)
 			router, repo, addr = routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email()
 		}
 		h := handlerWith(t, router, repo, newFakePhantomLockout(), dummy, now).WithPasswordVerifier(spy.verify)
@@ -218,21 +225,20 @@ func TestLogin_RealAndPhantomLocksStartAtTheSameInstantRelativeToTheVerify(t *te
 // is injected at the acquisition; the assertions are unchanged.
 func TestLogin_AGateRefusalIsTheSameOnEveryBranchAndCountsNothing(t *testing.T) {
 	t.Parallel()
-	const plain = "the-real-password"
 	for _, b := range []struct {
 		name  string
 		build func(t *testing.T) (command.AuthRouter, person.Repository, email.Address)
 	}{
 		{"real account, wrong password", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
-			p := newPersonWithPassword(t, plain)
+			p := newTestPerson(t)
 			return routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email()
 		}},
 		{"real account, no membership", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
-			p := newPersonWithPassword(t, plain)
+			p := newTestPerson(t)
 			return routerFor(p, nil), seedPersonRepo(t, p), p.Email()
 		}},
 		{"locked real account", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
-			p := newPersonAlreadyLocked(t, plain)
+			p := newPersonAlreadyLocked(t)
 			return routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email()
 		}},
 		{"unknown email", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
@@ -240,7 +246,7 @@ func TestLogin_AGateRefusalIsTheSameOnEveryBranchAndCountsNothing(t *testing.T) 
 			return &fakeAuthRouter{}, persontestRepo(t), a
 		}},
 		{"deactivated", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
-			p := newPersonInactive(t, plain)
+			p := newPersonInactive(t)
 			return routerFor(p, nil), seedPersonRepo(t, p), p.Email()
 		}},
 	} {
@@ -270,7 +276,7 @@ func TestLogin_AGateRefusalIsTheSameOnEveryBranchAndCountsNothing(t *testing.T) 
 // started its work and is counted: the attempt was registered before the verify.)
 func TestLogin_ACancelledRequestIsNotCountedAsAFailedAttempt(t *testing.T) {
 	t.Parallel()
-	p := newPersonWithPassword(t, "the-real-password")
+	p := newTestPerson(t)
 	repo := seedPersonRepo(t, p)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -287,7 +293,7 @@ func TestLogin_ACancelledRequestIsNotCountedAsAFailedAttempt(t *testing.T) {
 
 func TestLogin_ARequestCancelledMidVerifyIsCountedOnce(t *testing.T) {
 	t.Parallel()
-	p := newPersonWithPassword(t, "the-real-password")
+	p := newTestPerson(t)
 	repo := seedPersonRepo(t, p)
 	ctx, cancel := context.WithCancel(t.Context())
 	spy := &verifySpy{onVerify: cancel, err: context.Canceled}

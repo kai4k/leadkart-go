@@ -82,14 +82,12 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 	strayR := mkRole("Stray Level Zero", false, 0, true) // authority.levelOf ranks it as the user tier
 	goneAdminR := mkRole("Former Admin Role", false, 10, false)
 
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHkx$abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
-	require.NoError(t, err)
 	n := 0
 	mk := func(rs ...*role.Role) *membership.Membership {
 		n++
 		addr, err := email.New(fmt.Sprintf("m%d-%s@fa4.example.test", n, full[len(full)-8:]))
 		require.NoError(t, err)
-		per, err := person.New(person.ID(ids.NewV7().String()), addr, "Member", fmt.Sprintf("No %d", n), hash, base)
+		per, err := person.New(person.ID(ids.NewV7().String()), addr, "Member", fmt.Sprintf("No %d", n), base)
 		require.NoError(t, err)
 		require.NoError(t, persons.Add(ctx, per))
 		rids := make([]role.ID, 0, len(rs))

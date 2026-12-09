@@ -13,14 +13,13 @@ import (
 )
 
 // newPersonSuspended is a Person under a global suspension (the operator's ban).
-// The credential is intact and the person stays "active": the flag is the only
+// Their logins are intact and the person stays "active": the flag is the only
 // thing that says no.
-func newPersonSuspended(t *testing.T, plain string) *person.Person {
+func newPersonSuspended(t *testing.T) *person.Person {
 	t.Helper()
-	live := newPersonWithPassword(t, plain)
+	live := newTestPerson(t)
 	return person.UnmarshalFromDB(person.Snapshot{
 		ID: live.ID(), Email: live.Email(), FirstName: live.FirstName(), LastName: live.LastName(),
-		PasswordHash: live.PasswordHash(), SecurityStamp: live.SecurityStamp(),
 		IsActive: true, IsGloballySuspended: true, GlobalSuspensionReason: "fraud review",
 		GloballySuspendedAt: testNow, CreatedAt: live.CreatedAt(),
 	})
@@ -34,17 +33,17 @@ func newPersonSuspended(t *testing.T, plain string) *person.Person {
 func TestLogin_TerminalPerson_CorrectPassword_AnswersAccountSuspendedWithoutASession(t *testing.T) {
 	t.Parallel()
 	const plain = "correct horse battery staple"
-	for name, mk := range map[string]func(*testing.T, string) *person.Person{
+	for name, mk := range map[string]func(*testing.T) *person.Person{
 		"globally suspended": newPersonSuspended,
 		"deactivated":        newPersonInactive,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			rig := newLoginRig(t)
-			p := mk(t, plain)
+			p := mk(t)
 			tn := newTenantWithSlug(t, "acme")
 			m := activeMembership(t, p, tn)
-			seedLoginCandidate(t, rig, p, m)
+			seedLoginCandidate(t, rig, p, m, plain)
 			if err := rig.tenants.Add(t.Context(), tn); err != nil {
 				t.Fatalf("tenants.Add: %v", err)
 			}
@@ -71,14 +70,17 @@ func TestLogin_TerminalPerson_CorrectPassword_AnswersAccountSuspendedWithoutASes
 // to someone who does not know the password.
 func TestLogin_TerminalPerson_WrongPassword_IsTheOrdinaryRefusal(t *testing.T) {
 	t.Parallel()
-	for name, mk := range map[string]func(*testing.T, string) *person.Person{
+	for name, mk := range map[string]func(*testing.T) *person.Person{
 		"globally suspended": newPersonSuspended,
 		"deactivated":        newPersonInactive,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := mk(t, "the-real-password")
-			h := loginHandlerForFailurePaths(t, routerFor(p, nil), seedPersonRepo(t, p))
+			p := mk(t)
+			m := someMembership(t, p)
+			router := routerFor(p, m)
+			router.givePassword(t, m, "the-real-password")
+			h := loginHandlerForFailurePaths(t, router, seedPersonRepo(t, p))
 			_, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "WRONG-password"})
 			if !errors.Is(err, command.ErrInvalidCredentials) || errors.Is(err, command.ErrAccountSuspended) {
 				t.Fatalf("%s person, wrong password = %v, want ErrInvalidCredentials only", name, err)
@@ -93,10 +95,10 @@ func TestLogin_SuspensionLifted_SignsInAgain(t *testing.T) {
 	rig := newLoginRig(t)
 
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
 	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m)
+	seedLoginCandidate(t, rig, p, m, plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -134,7 +136,6 @@ func TestLogin_PersonBecomesTerminalBetweenVerifyAndInsert_IsRefused(t *testing.
 			t.Helper()
 			*loaded = *person.UnmarshalFromDB(person.Snapshot{
 				ID: loaded.ID(), Email: loaded.Email(), FirstName: loaded.FirstName(), LastName: loaded.LastName(),
-				PasswordHash: loaded.PasswordHash(), SecurityStamp: loaded.SecurityStamp(),
 				IsActive: false, CreatedAt: loaded.CreatedAt(),
 			})
 			return nil
@@ -144,14 +145,14 @@ func TestLogin_PersonBecomesTerminalBetweenVerifyAndInsert_IsRefused(t *testing.
 			t.Parallel()
 			rig := newLoginRig(t)
 			const plain = "correct horse battery staple"
-			p := newPersonWithPassword(t, plain)
+			p := newTestPerson(t)
 			tn := newTenantWithSlug(t, "acme")
 			m := activeMembership(t, p, tn)
-			seedLoginCandidate(t, rig, p, m)
+			seedLoginCandidate(t, rig, p, m, plain)
 			if err := rig.tenants.Add(t.Context(), tn); err != nil {
 				t.Fatalf("tenants.Add: %v", err)
 			}
-			realHash := p.PasswordHash().String()
+			realHash := loginOf(t, rig.logins, m.ID()).PasswordHash().String()
 
 			var fired atomic.Bool
 			h := rig.handler.WithPasswordVerifier(func(password, encoded string) error {
@@ -198,14 +199,14 @@ func TestLogin_MembershipOrTenantChangesBetweenVerifyAndInsert_IsRefused(t *test
 			t.Parallel()
 			rig := newLoginRig(t)
 			const plain = "correct horse battery staple"
-			p := newPersonWithPassword(t, plain)
+			p := newTestPerson(t)
 			tn := newTenantWithSlug(t, "acme")
 			m := activeMembership(t, p, tn)
-			seedLoginCandidate(t, rig, p, m)
+			seedLoginCandidate(t, rig, p, m, plain)
 			if err := rig.tenants.Add(t.Context(), tn); err != nil {
 				t.Fatalf("tenants.Add: %v", err)
 			}
-			realHash := p.PasswordHash().String()
+			realHash := loginOf(t, rig.logins, m.ID()).PasswordHash().String()
 			var fired atomic.Bool
 			h := rig.handler.WithPasswordVerifier(func(password, encoded string) error {
 				verr := argon2.Verify(password, encoded)

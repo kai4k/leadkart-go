@@ -61,22 +61,10 @@ func mustSlug(t *testing.T, raw string) slug.Slug {
 	return s
 }
 
-// passwordHash returns a valid-shaped PasswordHash for projection tests.
-func passwordHash(t *testing.T) person.PasswordHash {
-	t.Helper()
-	// argon2id PHC shape (RFC 9106); satisfies NewPasswordHash's parse.
-	raw := "$argon2id$v=19$m=65536,t=3,p=2$c29tZXNhbHRzb21lc2FsdA$kJiHa+vQqI2/9R8sHnSr5h7vrXxoy0YZv2v5cPmw3lI"
-	h, err := person.NewPasswordHash(raw)
-	if err != nil {
-		t.Fatalf("person.NewPasswordHash: %v", err)
-	}
-	return h
-}
-
 // newPerson builds a canonical Person for projection tests.
 func newPerson(t *testing.T) *person.Person {
 	t.Helper()
-	p, err := person.New(testPersonID, mustEmail(t, testEmail), "Alice", "Liddell", passwordHash(t), testNow)
+	p, err := person.New(testPersonID, mustEmail(t, testEmail), "Alice", "Liddell", testNow)
 	if err != nil {
 		t.Fatalf("person.New: %v", err)
 	}
@@ -86,7 +74,7 @@ func newPerson(t *testing.T) *person.Person {
 // newPersonAt builds a Person with caller-specified ID, email, and names.
 func newPersonAt(t *testing.T, id person.ID, mailAddr, first, last string) *person.Person {
 	t.Helper()
-	p, err := person.New(id, mustEmail(t, mailAddr), first, last, passwordHash(t), testNow)
+	p, err := person.New(id, mustEmail(t, mailAddr), first, last, testNow)
 	if err != nil {
 		t.Fatalf("person.New(%s): %v", id, err)
 	}

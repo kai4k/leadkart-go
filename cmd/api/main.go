@@ -808,6 +808,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	tx := pg.NewTransactor(pool)
 	tenants := adapters.NewTenantRepository(pool, tx)
 	persons := adapters.NewPersonRepository(pool, tx)
+	logins := adapters.NewLoginRepository(pool, tx) // ADR 0079 amendment: a login is (company, email)
 	memberships := adapters.NewMembershipRepository(pool, tx)
 	reportingHistory := adapters.NewReportingHistoryPG(pool, tx)
 	families := adapters.NewRefreshTokenFamilyRepository(pool, tx)
@@ -817,16 +818,16 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	permissionRequests := adapters.NewPermissionRequestRepository(pool, tx)
 	memberHandovers := adapters.NewMemberHandoverPG(pool, tx)
 	authRouter := adapters.NewAuthRouterPG(pool, tx)
-	authorityLock := adapters.NewAuthorityLockPG()                                                         // ADR 0069: per-tenant lock for every authority-changing command
-	personChangeGuard := command.NewPersonChangeGuard(tx, authorityLock, memberships, roles, persons, now) // last-owner guard for person-level changes
+	authorityLock := adapters.NewAuthorityLockPG()                                                                 // ADR 0069: per-tenant lock for every authority-changing command
+	personChangeGuard := command.NewPersonChangeGuard(tx, authorityLock, memberships, roles, persons, logins, now) // last-owner guard for person-level changes
 	permResolver := permissions.NewResolver(memberships, roles, time.Now)
 	// Admin-managed sign-in (ADR 0078): the email-change request workflow; a leaver's pending
 	// request is cancelled in the deactivation's transaction.
 	emailChangeRequests := adapters.NewEmailChangeRequestRepository(pool, tx)
-	emailChanges := command.NewEmailChangeRequestHandlers(personChangeGuard, tx, authorityLock, memberships, roles, persons, families, emailChangeRequests, now,
-		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) })
+	emailChanges := command.NewEmailChangeRequestHandlers(personChangeGuard, tx, authorityLock, memberships, roles, persons, logins, families, emailChangeRequests, now,
+		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, func() person.ID { return person.ID(ids.NewV7().String()) })
 	// One mark-as-left handler decides a hand-over and answers its preview, by the same rules (ADR 0077).
-	markMemberLeft := command.NewMarkMemberLeftHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Leavers, now).WithHandover(command.HandoverDeps{
+	markMemberLeft := command.NewMarkMemberLeftHandler(tx, authorityLock, memberships, roles, persons, logins, emailChanges.Leavers, now).WithHandover(command.HandoverDeps{
 		Requests: permissionRequests, Store: memberHandovers, NewID: func() string { return ids.NewV7().String() },
 		Transfer: command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
 		Team:     newProductionHierarchyReader(tx),
@@ -844,11 +845,12 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	var searchIndex query.SearchIndex = adapters.NewSearchIndexPG(pool, tx)
 	var statsReader query.PlatformStatsReader = adapters.NewPlatformStatsReaderPG(pool, tx)
 
-	stampCache := adapters.NewSecurityStampCache(hybridCache, persons)
+	stampCache := adapters.NewSecurityStampCache(hybridCache, logins)
 	// A committed write that rotates a stamp evicts the cached one right after the
 	// commit, in this process: the old access token stops working at once instead
 	// of up to the 30 s TTL (the cache is the shared L2, so every instance sees it).
 	persons.WithStampEvictor(stampCache)
+	logins.WithStampEvictor(stampCache)
 	// A stamp eviction that fails after the commit is counted and logged (rate-limited),
 	// not swallowed: until the cache expires the old access token still works.
 	persons.WithEvictionTelemetry(slog.Default(), otel.Meter("leadkart/identity"))
@@ -941,7 +943,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 	}
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, lockoutKey)
 	tokenAttempts := newTokenAttemptLimiters(cfg.RateLimit)
-	login := command.NewLoginHandler(authRouter, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate)
+	login := command.NewLoginHandler(authRouter, logins, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate)
 
 	return identityWiring{
 		ArgonGate:      argonGate,
@@ -952,17 +954,17 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 		Persons:        persons,
 		App: app.Application{
 			Commands: app.Commands{
-				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
+				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, logins, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 				Login:         login,
 				ChooseCompany: login.NewChooseCompany(tokenAttempts.companyChoice),
 				// ADR 0079: a signed-in person moves their one session to another company, on the
 				// same per-person company_choice budget.
 				SwitchCompany:     login.NewSwitchCompany(tokenAttempts.companyChoice),
-				Refresh:           command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
+				Refresh:           command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
 				Logout:            command.NewLogoutHandler(families, persons, tx, now),
 				SavePreferences:   command.NewSavePreferencesHandler(preferences, now),
-				ChangePassword:    command.NewChangePasswordHandler(persons, families, tenants, tx, breachChecker, changePasswordAttempts, now).WithArgonGate(argonGate),
+				ChangePassword:    command.NewChangePasswordHandler(persons, logins, families, tenants, tx, breachChecker, changePasswordAttempts, now).WithArgonGate(argonGate),
 				RevokeSession:     command.NewRevokeSessionHandler(families, persons, tx, now),
 				RevokeAllSessions: command.NewRevokeAllSessionsHandler(families, persons, tx, now),
 
@@ -975,36 +977,36 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				ActivateTenant:                 command.NewActivateTenantHandler(tenants, now),
 
 				UpdateUserProfile: command.NewUpdateUserProfileHandler(tx, authorityLock, memberships, roles, persons, now),
-				SwitchOffUser:     command.NewSwitchOffUserHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Leavers, now),
+				SwitchOffUser:     command.NewSwitchOffUserHandler(tx, authorityLock, memberships, roles, persons, logins, emailChanges.Leavers, now),
 				MarkMemberLeft:    markMemberLeft,
 				RetryHandover:     retryHandover,
 				// A reactivation issues a fresh temporary password, on the reset budget (ADR 0078, RR2-C1;
 				// the budget is required, re-review 3 N5).
-				ReactivateUser: command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, families, tenants, tokenAttempts.adminPasswordReset, now).
+				ReactivateUser: command.NewReactivateUserHandler(tx, authorityLock, memberships, roles, persons, logins, families, tenants, tokenAttempts.adminPasswordReset, now).
 					WithArgonGate(argonGate).WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 				// ADR 0079: switched-off members back in bulk, one attempt a call on its own budget.
-				ActivateUsers: command.NewActivateUsersHandler(tx, authorityLock, memberships, roles, persons, families, tenants, tokenAttempts.userActivation, now).
+				ActivateUsers: command.NewActivateUsersHandler(tx, authorityLock, memberships, roles, persons, logins, families, tenants, tokenAttempts.userActivation, now).
 					WithArgonGate(argonGate).WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, emailChanges.Rerouter, now),
-				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, now),
-				ReplaceUserPermissionOverrides: command.NewReplaceUserPermissionOverridesHandler(tx, authorityLock, memberships, roles, persons, now),
+				AssignUserRole:                 command.NewAssignUserRoleHandler(tx, authorityLock, memberships, roles, persons, logins, emailChanges.Rerouter, now),
+				RevokeUserRole:                 command.NewRevokeUserRoleHandler(tx, authorityLock, memberships, roles, persons, logins, now),
+				ReplaceUserPermissionOverrides: command.NewReplaceUserPermissionOverridesHandler(tx, authorityLock, memberships, roles, persons, logins, now),
 				AssignUserManager:              command.NewAssignUserManagerHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
 				RemoveUserManager:              command.NewRemoveUserManagerHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now),
 				TransferReports:                command.NewTransferReportsHandler(tx, authorityLock, memberships, roles, persons, reportingHistory, now, func() string { return ids.NewV7().String() }),
-				// A returning person's credential becomes this company's initial password (ADR 0078, RR-C1).
-				CreateUser: command.NewCreateUserHandler(tx, persons, memberships, tenants, families, tokenAttempts.createUser, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
+				// The new membership's login gets the typed initial password (ADR 0078, RR-C1; ADR 0079 amendment).
+				CreateUser: command.NewCreateUserHandler(tx, persons, memberships, tenants, families, logins, tokenAttempts.createUser, now, newPersonID, newMembershipID).WithAuthority(authorityLock, roles).WithReportingHistory(reportingHistory).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 
 				ImportMembers: command.NewImportMembersHandler(tx, persons, memberships, roles, reportingHistory, authorityLock,
 					adapters.NewOutboxEnqueuer(), tokenAttempts.bulkImport, now, newPersonID, newMembershipID, ids.NewV7),
 
 				CreateRole:             command.NewCreateRoleHandler(tx, authorityLock, memberships, roles, persons, roleHierarchyEdges, now, newRoleID, newRoleHierarchyEdgeID),
-				UpdateRole:             command.NewUpdateRoleHandler(tx, authorityLock, memberships, roles, persons, now),
-				DeactivateRole:         command.NewDeactivateRoleHandler(tx, authorityLock, memberships, roles, persons, now),
-				ReactivateRole:         command.NewReactivateRoleHandler(tx, authorityLock, memberships, roles, persons, now),
-				ReplaceRolePermissions: command.NewReplaceRolePermissionsHandler(tx, authorityLock, memberships, roles, persons, now),
-				GrantRolePermission:    command.NewGrantRolePermissionHandler(tx, authorityLock, memberships, roles, persons, now),
-				RevokeRolePermission:   command.NewRevokeRolePermissionHandler(tx, authorityLock, memberships, roles, persons, now),
+				UpdateRole:             command.NewUpdateRoleHandler(tx, authorityLock, memberships, roles, persons, logins, now),
+				DeactivateRole:         command.NewDeactivateRoleHandler(tx, authorityLock, memberships, roles, persons, logins, now),
+				ReactivateRole:         command.NewReactivateRoleHandler(tx, authorityLock, memberships, roles, persons, logins, now),
+				ReplaceRolePermissions: command.NewReplaceRolePermissionsHandler(tx, authorityLock, memberships, roles, persons, logins, now),
+				GrantRolePermission:    command.NewGrantRolePermissionHandler(tx, authorityLock, memberships, roles, persons, logins, now),
+				RevokeRolePermission:   command.NewRevokeRolePermissionHandler(tx, authorityLock, memberships, roles, persons, logins, now),
 				SetRoleParent:          command.NewSetRoleParentHandler(tx, authorityLock, memberships, roles, persons, roleHierarchyEdges, now, newRoleHierarchyEdgeID), // ADR 0058
 
 				GlobalSuspendPerson:        command.NewGlobalSuspendPersonHandler(personChangeGuard, persons, now),
@@ -1016,7 +1018,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 
 				// Permission-elevation approval workflow (ADR 0055).
 				RequestPermissionElevation: command.NewRequestPermissionElevationHandler(permissionRequests, memberships, now, newPermissionRequestID),
-				ApprovePermissionRequest:   command.NewApprovePermissionRequestHandler(tx, authorityLock, permissionRequests, memberships, roles, persons, now, newOverrideID),
+				ApprovePermissionRequest:   command.NewApprovePermissionRequestHandler(tx, authorityLock, permissionRequests, memberships, roles, persons, logins, now, newOverrideID),
 				DenyPermissionRequest:      command.NewDenyPermissionRequestHandler(tx, authorityLock, permissionRequests, memberships, roles, persons, now),
 				CancelPermissionRequest:    command.NewCancelPermissionRequestHandler(tx, authorityLock, permissionRequests, now),
 
@@ -1026,14 +1028,14 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 				// Admin-managed sign-in (ADR 0078).
 				// The reset and email-change budgets are per acting person; the temporary
 				// password lives cfg.Identity.TemporaryPasswordTTL.
-				AdminResetPassword: command.NewAdminResetPasswordHandler(personChangeGuard, persons, families, tenants, tokenAttempts.adminPasswordReset, now).
+				AdminResetPassword: command.NewAdminResetPasswordHandler(personChangeGuard, persons, logins, families, tenants, tokenAttempts.adminPasswordReset, now).
 					WithArgonGate(argonGate).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				PlatformResetPassword: command.NewPlatformResetPasswordHandler(personChangeGuard, memberships, persons, families, tenants, tokenAttempts.adminPasswordReset, now).
+				PlatformResetPassword: command.NewPlatformResetPasswordHandler(personChangeGuard, memberships, persons, logins, families, tenants, tokenAttempts.adminPasswordReset, now).
 					WithArgonGate(argonGate).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				ChangeUserEmail:                  command.NewChangeUserEmailHandler(personChangeGuard, persons, families, emailChangeRequests, tokenAttempts.emailChange, now),
-				ChangePersonEmail:                command.NewChangePersonEmailHandler(personChangeGuard, memberships, persons, families, emailChangeRequests, tokenAttempts.emailChange, now),
+				ChangeUserEmail:                  command.NewChangeUserEmailHandler(personChangeGuard, memberships, persons, logins, families, emailChangeRequests, tokenAttempts.emailChange, now, newPersonID),
+				ChangePersonEmail:                command.NewChangePersonEmailHandler(personChangeGuard, memberships, persons, logins, families, emailChangeRequests, tokenAttempts.emailChange, now),
 				CreateEmailChangeRequest:         emailChanges.NewCreate(tokenAttempts.emailChange),
 				CancelEmailChangeRequest:         emailChanges.Cancel,
 				DecideEmailChangeRequest:         emailChanges.Decide,
@@ -1044,7 +1046,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 			Queries: app.Queries{
 				ListSessions:   query.NewListSessionsHandler(families),
 				CompanyChoices: query.NewCompanyChoicesHandler(issuer, authRouter, tokenAttempts.companyChoice),
-				GetMyCompanies: query.NewGetMyCompaniesHandler(authRouter),
+				GetMyCompanies: query.NewGetMyCompaniesHandler(authRouter, families),
 				GetPreferences: query.NewGetPreferencesHandler(preferences),
 				GetCapabilities: query.NewCachedGetCapabilitiesHandler(
 					query.NewGetCapabilitiesHandler(persons, memberships, roles),

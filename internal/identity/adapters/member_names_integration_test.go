@@ -37,7 +37,7 @@ func TestMemberNames_StatusOfEachState(t *testing.T) {
 		t.Helper()
 		base := newPerson(t, "nm-"+ids.NewV7().String()+"@example.test")
 		p := person.UnmarshalFromDB(person.Snapshot{ID: base.ID(), Email: base.Email(), FirstName: first, LastName: last,
-			PasswordHash: base.PasswordHash(), SecurityStamp: base.SecurityStamp(), IsActive: true, CreatedAt: testNow})
+			IsActive: true, CreatedAt: testNow})
 		require.NoError(t, persons.Add(t.Context(), p))
 		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn, membership.ID(""), testNow)
 		require.NoError(t, err)

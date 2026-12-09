@@ -6,9 +6,10 @@
 // arch-test:parallel-safe — fresh tenants and a fresh person per test; nothing shared is written.
 //
 // SQL-CONTRACT COVERAGE (ADR 0062): the sign-in lookups of AuthRouterPG (ADR 0079) — the person by
-// email with every company they are Active in (one round trip, LEFT JOINs, ordered by the
-// company's name case-insensitively then the membership id), the same companies by person id,
-// and the person with no Active membership as one row without a company.
+// email with every CURRENT membership and its login (one round trip, LEFT JOINs, ordered by the
+// company's name case-insensitively then the membership id; ADR 0079 amendment), the Active
+// companies with their logins' stamps by person id, and the person with no current membership as
+// one row without a company.
 
 package adapters_test
 
@@ -24,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -57,7 +59,7 @@ func seedNamedTenant(t *testing.T, repo *adapters.TenantRepository, name string,
 	return tn
 }
 
-func TestResolveByEmail_EveryActiveCompany(t *testing.T) {
+func TestResolveByEmail_EveryCurrentMembershipWithItsLogin(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
@@ -87,23 +89,46 @@ func TestResolveByEmail_EveryActiveCompany(t *testing.T) {
 		t.Fatalf("switch off: %v", err)
 	}
 
-	got, companies, err := router.ResolveByEmail(t.Context(), p.Email())
+	// Zeta's login holds a password; alpha's membership has no login yet (an imported member).
+	logins := adapters.NewLoginRepository(pool, tx)
+	hash, err := person.NewPasswordHash(strongHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := logins.UpdateByID(t.Context(), login.OwnerOf(mZeta), func(l *login.Login) (bool, error) {
+		return true, l.ChangePassword(hash, testNow)
+	}); err != nil {
+		t.Fatalf("zeta's login: %v", err)
+	}
+	zetaLogin, err := logins.GetByID(t.Context(), mZeta.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, candidates, err := router.ResolveByEmail(t.Context(), p.Email())
 	if err != nil {
 		t.Fatalf("ResolveByEmail: %v", err)
 	}
-	if got.ID() != p.ID() || got.PasswordHash() != p.PasswordHash() || got.SecurityStamp() != p.SecurityStamp() {
-		t.Fatalf("person %s, want %s with its credential", got.ID(), p.ID())
+	if got.ID() != p.ID() {
+		t.Fatalf("person %s, want %s", got.ID(), p.ID())
 	}
-	if len(companies) != 2 {
-		t.Fatalf("%d companies %+v, want the two Active ones", len(companies), companies)
+	// ADR 0079 amendment: every CURRENT membership (the switched-off one included), by name, each
+	// with its login.
+	if len(candidates) != 3 {
+		t.Fatalf("%d candidates %+v, want the three current memberships", len(candidates), candidates)
 	}
-	first, second := companies[0], companies[1]
-	if first.MembershipID != mAlpha.ID() || first.TenantID != alpha.ID() || first.DisplayName != "alpha labs" ||
-		first.Slug != alpha.Slug().String() || first.TenantStatus != tenant.StatusSuspended {
-		t.Fatalf("first company %+v, want alpha labs (suspended) by name", first)
+	first, middle, last := candidates[0], candidates[1], candidates[2]
+	if first.Company.MembershipID != mAlpha.ID() || first.Company.TenantID != alpha.ID() || first.Company.DisplayName != "alpha labs" ||
+		first.Company.Slug != alpha.Slug().String() || first.Company.TenantStatus != tenant.StatusSuspended || !first.Active ||
+		!first.Hash.IsZero() || first.Stamp != "" {
+		t.Fatalf("first candidate %+v, want alpha labs (suspended), Active, no login", first)
 	}
-	if second.MembershipID != mZeta.ID() || second.DisplayName != "Zeta Pharma" || second.TenantStatus != tenant.StatusActive {
-		t.Fatalf("second company %+v, want Zeta Pharma (active)", second)
+	if middle.Company.MembershipID != mOff.ID() || middle.Active {
+		t.Fatalf("second candidate %+v, want Middle Co, switched off", middle)
+	}
+	if last.Company.MembershipID != mZeta.ID() || last.Company.DisplayName != "Zeta Pharma" || last.Company.TenantStatus != tenant.StatusActive ||
+		!last.Active || last.Hash != hash || last.Stamp != zetaLogin.SecurityStamp().String() || last.MustChangePassword {
+		t.Fatalf("third candidate %+v, want Zeta Pharma (active) with its login", last)
 	}
 
 	state, err := router.SignInState(t.Context(), p.ID())
@@ -112,10 +137,10 @@ func TestResolveByEmail_EveryActiveCompany(t *testing.T) {
 	}
 	byID := state.Companies
 	if len(byID) != 2 || byID[0].MembershipID != mAlpha.ID() || byID[1].MembershipID != mZeta.ID() || byID[0].TenantStatus != tenant.StatusSuspended {
-		t.Fatalf("SignInState companies %+v, want the same two in the same order", byID)
+		t.Fatalf("SignInState companies %+v, want the two Active ones by name", byID)
 	}
-	if state.Stamp != p.SecurityStamp().String() || state.Opened != 0 {
-		t.Fatalf("SignInState stamp %q opened %d, want the person's %q and no session yet", state.Stamp, state.Opened, p.SecurityStamp())
+	if byID[0].Stamp != "" || byID[1].Stamp != zetaLogin.SecurityStamp().String() || state.Opened != 0 {
+		t.Fatalf("SignInState stamps %q %q opened %d, want none for alpha, zeta's login's, and no session yet", byID[0].Stamp, byID[1].Stamp, state.Opened)
 	}
 	// every session the person opens counts, a revoked one included (ADR 0079: a choice is used once)
 	families := adapters.NewRefreshTokenFamilyRepository(pool, tx)
@@ -156,7 +181,7 @@ func TestResolveByEmail_EveryActiveCompany(t *testing.T) {
 		t.Fatalf("SignInState of nobody: %v, want person.ErrNotFound", err)
 	}
 
-	// a person with no Active membership: found, no company
+	// a person with no current membership: found, no company
 	lone := seedPerson(t, persons, "lone-"+ids.NewV7().String()+"@example.test")
 	gotLone, none, err := router.ResolveByEmail(t.Context(), lone.Email())
 	if err != nil || gotLone.ID() != lone.ID() || len(none) != 0 {

@@ -30,6 +30,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -153,6 +154,7 @@ func TestImportWrites_AddManyRoundTrip(t *testing.T) {
 	require.NoError(t, r.writeChunk(t, ps, ms, historyOf(r.tn, ms, imp)))
 
 	ctx := ctxOf(t, r.tn)
+	logins := adapters.NewLoginRepository(r.pool, r.tx)
 	for i, want := range ms {
 		got, err := r.members.GetByID(ctx, r.tn, want.ID())
 		require.NoError(t, err)
@@ -161,12 +163,12 @@ func TestImportWrites_AddManyRoundTrip(t *testing.T) {
 		require.ElementsMatch(t, []role.ID{r.role, role2}, got.RoleAssignments())
 		require.Equal(t, want.ReportsTo(), got.ReportsTo(), "row %d", i)
 
-		// persons.password_hash IS NULL: the read hydrates only NULL as "no credential"; any
-		// stored string, the empty one included, is a hash or a hydration error.
+		// ADR 0079 amendment: an imported member has no login (no membership_logins row) until
+		// activation issues one; the person is active (an eligible reporting manager).
+		_, err = logins.GetByID(t.Context(), want.ID())
+		require.ErrorIs(t, err, login.ErrNotFound)
 		p, err := r.persons.GetByID(t.Context(), ps[i].ID())
 		require.NoError(t, err)
-		require.False(t, p.HasCredential())
-		require.False(t, p.MaySignIn())
 		require.True(t, p.IsActive())
 	}
 	rows, err := r.history.ListForMember(ctx, r.tn, ms[2].ID(), pagination.FirstPageSortValue(), pagination.FirstPageID, 10)
@@ -175,19 +177,18 @@ func TestImportWrites_AddManyRoundTrip(t *testing.T) {
 	require.Equal(t, ms[0].ID(), rows[0].ManagerID)
 	require.Equal(t, imp, rows[0].BatchID)
 
-	// Activation issues the credential: the NULL becomes the issued hash (Plan 1 Task 5 writes it
-	// through UpdateByID, the path exercised here).
+	// Activation issues the credential: the membership's login is written with the issued hash
+	// (Plan 1 Task 5 writes it through UpdateByID, the path exercised here).
 	hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA")
 	require.NoError(t, err)
-	issue := person.InitialPasswordIssue{TenantID: r.tn.String(), MembershipID: ms[0].ID().String()}
-	require.NoError(t, r.persons.UpdateByID(t.Context(), ps[0].ID(), func(p *person.Person) (bool, error) {
-		return true, p.IssueInitialPassword(hash, issue, testNow.Add(72*time.Hour), testNow)
+	require.NoError(t, logins.UpdateByID(t.Context(), login.OwnerOf(ms[0]), func(l *login.Login) (bool, error) {
+		return true, l.IssueInitialPassword(hash, "", testNow.Add(72*time.Hour), testNow)
 	}))
-	p, err := r.persons.GetByID(t.Context(), ps[0].ID())
+	l, err := logins.GetByID(t.Context(), ms[0].ID())
 	require.NoError(t, err)
-	require.True(t, p.HasCredential())
-	require.Equal(t, hash, p.PasswordHash())
-	require.True(t, p.MustChangePassword())
+	require.True(t, l.HasCredential())
+	require.Equal(t, hash, l.PasswordHash())
+	require.True(t, l.MustChangePassword())
 }
 
 func TestImportWrites_AddManyIsOneStatementPerTable(t *testing.T) {

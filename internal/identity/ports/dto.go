@@ -33,9 +33,6 @@ type RegisterTenantResponse struct {
 	TenantID     string `json:"tenant_id"`
 	PersonID     string `json:"person_id"`
 	MembershipID string `json:"membership_id"`
-	// PersonExisted: the owner is an existing person Active in another company, who owns the new
-	// company with the login they have; the typed admin_password was not set (ADR 0079).
-	PersonExisted bool `json:"person_existed"`
 }
 
 // ----- Login -----------------------------------------------------------------
@@ -419,14 +416,13 @@ type ActivateUsersResponse struct {
 	NotAllowed int                `json:"not_allowed"`
 }
 
-// ActivatedUserDto is one activated member. temporary_password is absent when person_existed:
-// the person is Active in another company and keeps their login.
+// ActivatedUserDto is one activated member with the temporary password of their login in the
+// company, shown once (ADR 0079 amendment: every activated member gets one).
 type ActivatedUserDto struct {
 	MembershipID      string `json:"membership_id"`
 	Name              string `json:"name"`
 	Email             string `json:"email"`
-	TemporaryPassword string `json:"temporary_password,omitempty"`
-	PersonExisted     bool   `json:"person_existed"`
+	TemporaryPassword string `json:"temporary_password"`
 }
 
 // SkippedUserDto is one named member not activated: code not_inactive, left, not_found,
@@ -586,16 +582,12 @@ type CreateUserRequest struct {
 	ManagerReason string `json:"manager_reason,omitzero"`
 }
 
-// CreateUserResponse — POST /api/v1/users 201 body. PersonExisted tells
-// the admin whether the email was attached to an existing global
-// identity vs a fresh Person.
-//
-// The body is the new user exactly as GET /users/{id} returns it to this caller
-// (ADR 0074: a mutation answers the resource); a creator who may not read users gets
-// 201 with only {"id"}. person_id, membership_id and person_existed keep their names.
+// CreateUserResponse — POST /api/v1/users 201 body: the new user exactly as GET /users/{id}
+// returns it to this caller (ADR 0074: a mutation answers the resource); a creator who may not
+// read users gets 201 with only {"id"}. The member signs in to the company with the typed
+// password, whoever the person is (ADR 0079 amendment).
 type CreateUserResponse struct {
 	UserDto
-	PersonExisted bool `json:"person_existed"`
 }
 
 // ----- Platform: cross-tenant Person + tenant ops ----------------------------
@@ -1012,12 +1004,17 @@ type TemporaryPasswordResponse struct {
 	MustChangePassword bool   `json:"must_change_password"`
 }
 
-// ReactivateUserResponse — the 201 of a reactivation (ADR 0079): the temporary password, shown
-// once (the person must replace it at the next sign-in), for a person Active in no other company;
-// person_existed and no password for one Active in another company, who keeps their login.
+// PlatformResetPasswordRequest — the optional body of POST /platform/persons/{id}/password-resets
+// (ADR 0079 amendment): the memberships whose login is reset; empty is every current one.
+type PlatformResetPasswordRequest struct {
+	MembershipIDs []string `json:"membership_ids,omitzero"`
+}
+
+// ReactivateUserResponse — the 201 of a reactivation (ADR 0079 and its amendment): the temporary
+// password of the member's login in the company, shown once (the person must replace it at the
+// next sign-in).
 type ReactivateUserResponse struct {
-	TemporaryPassword string `json:"temporary_password,omitempty"`
-	PersonExisted     bool   `json:"person_existed"`
+	TemporaryPassword string `json:"temporary_password"`
 }
 
 // EmailChangeRequestDto — one email-change request. approver is company or platform (who

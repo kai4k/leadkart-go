@@ -6,8 +6,9 @@
 -- name: InsertRefreshTokenFamily :exec
 INSERT INTO identity.refresh_token_families (
     id, person_id, tenant_id, device_label,
-    created_at, last_used_at, revoked_at, revoke_reason
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+    created_at, last_used_at, revoked_at, revoke_reason,
+    proven_membership_ids, proven_stamps
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
 
 -- name: UpsertRefreshToken :exec
 -- INSERT-then-UPDATE-on-conflict by token id. The family aggregate
@@ -29,7 +30,8 @@ ON CONFLICT (id) DO UPDATE SET
 
 -- name: GetRefreshTokenFamilyByID :one
 SELECT id, person_id, tenant_id, device_label,
-       created_at, last_used_at, revoked_at, revoke_reason
+       created_at, last_used_at, revoked_at, revoke_reason,
+       proven_membership_ids, proven_stamps
 FROM   identity.refresh_token_families
 WHERE  id = $1;
 
@@ -43,7 +45,8 @@ WHERE  id = $1;
 -- Lock order (identity): person row first, then family rows. Nothing that holds a
 -- family lock takes a person lock.
 SELECT id, person_id, tenant_id, device_label,
-       created_at, last_used_at, revoked_at, revoke_reason
+       created_at, last_used_at, revoked_at, revoke_reason,
+       proven_membership_ids, proven_stamps
 FROM   identity.refresh_token_families
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -71,7 +74,8 @@ ORDER  BY generation;
 -- (RevokeFamiliesOnSecurityChange) and the user "manage sessions" UI.
 -- Cross-tenant query; non-RLS table per refresh_token canon.
 SELECT id, person_id, tenant_id, device_label,
-       created_at, last_used_at, revoked_at, revoke_reason
+       created_at, last_used_at, revoked_at, revoke_reason,
+       proven_membership_ids, proven_stamps
 FROM   identity.refresh_token_families
 WHERE  person_id  = $1
   AND  revoked_at IS NULL
@@ -94,7 +98,8 @@ WHERE  person_id = $1;
 -- suspension is a rare operator action and the partial index on active families
 -- keeps the scan to the live rows.
 SELECT id, person_id, tenant_id, device_label,
-       created_at, last_used_at, revoked_at, revoke_reason
+       created_at, last_used_at, revoked_at, revoke_reason,
+       proven_membership_ids, proven_stamps
 FROM   identity.refresh_token_families
 WHERE  tenant_id  = $1
   AND  revoked_at IS NULL

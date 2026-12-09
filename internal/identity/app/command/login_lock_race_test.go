@@ -22,13 +22,14 @@ func TestLogin_CorrectPasswordWhileConcurrentFailuresLockTheAccount_IsRefusedAnd
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+	m := activeMembership(t, p, tn)
+	seedLoginCandidate(t, rig, p, m, plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}
-	realHash := p.PasswordHash().String()
+	realHash := loginOf(t, rig.logins, m.ID()).PasswordHash().String()
 
 	var raced atomic.Bool
 	h := rig.handler.WithPasswordVerifier(func(password, encoded string) error {
@@ -68,9 +69,9 @@ func TestLogin_NineWrongThenTheRightOneSignsIn_AndTheLockItSetItselfIsCleared(t 
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn), plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}
@@ -100,24 +101,27 @@ func TestLogin_OverlongPassword_IsAWrongPasswordOnEveryBranch_NeverHashedAgainst
 	}
 	for _, b := range []branch{
 		{"real account", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address, string) {
-			p := newPersonWithPassword(t, plain)
-			return routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email(), p.PasswordHash().String()
+			p := newTestPerson(t)
+			router, hash := memberRouter(t, p, plain)
+			return router, seedPersonRepo(t, p), p.Email(), hash
 		}},
 		{"real account, no membership", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address, string) {
-			p := newPersonWithPassword(t, plain)
-			return routerFor(p, nil), seedPersonRepo(t, p), p.Email(), p.PasswordHash().String()
+			p := newTestPerson(t)
+			return routerFor(p, nil), seedPersonRepo(t, p), p.Email(), ""
 		}},
 		{"locked real account", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address, string) {
-			p := newPersonAlreadyLocked(t, plain)
-			return routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email(), p.PasswordHash().String()
+			p := newPersonAlreadyLocked(t)
+			router, hash := memberRouter(t, p, plain)
+			return router, seedPersonRepo(t, p), p.Email(), hash
 		}},
 		{"unknown email", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address, string) {
 			a, _ := email.New("nobody-here@flow.test")
 			return &fakeAuthRouter{}, persontestRepo(t), a, ""
 		}},
 		{"deactivated", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address, string) {
-			p := newPersonInactive(t, plain)
-			return routerFor(p, nil), seedPersonRepo(t, p), p.Email(), p.PasswordHash().String()
+			p := newPersonInactive(t)
+			router, hash := memberRouter(t, p, plain)
+			return router, seedPersonRepo(t, p), p.Email(), hash
 		}},
 	} {
 		t.Run(b.name, func(t *testing.T) {
@@ -163,9 +167,9 @@ func TestLogin_MembershipIsHydratedOnlyAfterTheVerify(t *testing.T) {
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn), plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}

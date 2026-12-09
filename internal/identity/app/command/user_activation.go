@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -60,14 +61,13 @@ type ActivateUsersCommand struct {
 }
 
 // ActivatedUser is one member the call activated, named from their person (pre-flight F3: the
-// answer alone names everyone it activated). TemporaryPassword is set, shown once, when the person
-// kept no login elsewhere; PersonExisted when they did ([keepsSharedLogin]).
+// answer alone names everyone it activated). TemporaryPassword is this company's login's, shown
+// once (ADR 0079 amendment: every activated member gets one).
 type ActivatedUser struct {
 	MembershipID      membership.ID
 	DisplayName       string
 	Email             string
 	TemporaryPassword string
-	PersonExisted     bool
 }
 
 // SkippedUser is one named member the call did not activate, and why (the Skip* codes), named from
@@ -91,27 +91,27 @@ type ActivateUsersResult struct {
 
 // ActivateUsersHandler activates switched-off members in bulk (ADR 0079). Activation gives a
 // person back a company, so it is decided like a reactivation ([authority.Actor.MayReturnMember])
-// and, for a person who keeps no login elsewhere ([keepsSharedLogin]), issues a fresh temporary password the way a
-// reactivation does ([joiningCredentials], ADR 0078 and pre-flight F7): their own password, an
-// expired temporary one or none at all, it never matters. A person still with another company
-// keeps their login (person_existed): it is theirs and in use there.
+// and issues the membership's login a fresh temporary password the way a reactivation does
+// ([joiningCredentials], ADR 0078 and pre-flight F7; ADR 0079 amendment: whoever the person is,
+// whatever login they have in another company, which is untouched).
 type ActivateUsersHandler struct {
-	w        authorityWriter
-	temp     temporaryPasswords
-	families refreshtoken.Repository
+	w       authorityWriter
+	temp    temporaryPasswords
+	joining joiningCredentials
 }
 
-// NewActivateUsersHandler wires the handler. families (ended with the old credential), tenants
+// NewActivateUsersHandler wires the handler. logins (the members' logins), families (the
+// company's sessions the new password ends), tenants
 // (the company's password policy) and attempts (the per-acting-person budget, config
 // user_activation) are required, as for [NewReactivateUserHandler]. `now` nil → time.Now.
 func NewActivateUsersHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository,
-	families refreshtoken.Repository, tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
+	logins login.Repository, families refreshtoken.Repository, tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) ActivateUsersHandler {
-	if families == nil || tenants == nil || attempts == nil {
-		panic("command: NewActivateUsersHandler families, tenants and the attempt budget required")
+	if logins == nil || families == nil || tenants == nil || attempts == nil {
+		panic("command: NewActivateUsersHandler logins, families, tenants and the attempt budget required")
 	}
 	return ActivateUsersHandler{w: newAuthorityWriter("NewActivateUsersHandler", uow, lock, m, r, p, now),
-		temp: temporaryPasswords{tenants: tenants, attempts: attempts}, families: families}
+		temp: temporaryPasswords{tenants: tenants, attempts: attempts}, joining: joiningCredentials{logins: logins, families: families}}
 }
 
 // WithArgonGate hashes under g; a saturated gate refuses with [argon2.ErrBusy] (503).
@@ -352,49 +352,22 @@ func returnSkipCode(err error) (string, error) {
 	return skipCode(err)
 }
 
-// preparePasswords makes and hashes a temporary password for each taken member whose person keeps
-// no login elsewhere ([keepsSharedLogin]), before the transaction: hashing holds no lock. The person
-// and their other companies are read outside the transaction; the transaction reads them again.
+// preparePasswords makes and hashes a temporary password for each taken member, before the
+// transaction: hashing holds no lock.
 func (h ActivateUsersHandler) preparePasswords(ctx context.Context, tenantID tenant.ID, taken []activationCandidate) error {
-	var policy *tenant.PasswordPolicy
+	if len(taken) == 0 {
+		return nil
+	}
+	policy, err := h.temp.policy(ctx, tenantID)
+	if err != nil {
+		return err
+	}
 	for i := range taken {
-		keeps, err := h.keepsLogin(ctx, taken[i].m.PersonID(), tenantID)
-		if err != nil {
-			return err
-		}
-		if keeps {
-			continue
-		}
-		if policy == nil {
-			p, err := h.temp.policy(ctx, tenantID)
-			if err != nil {
-				return err
-			}
-			policy = &p
-		}
-		if taken[i].plain, taken[i].hash, err = h.temp.issue(ctx, *policy); err != nil {
+		if taken[i].plain, taken[i].hash, err = h.temp.issue(ctx, policy); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// keepsLogin is [keepsSharedLogin] on the person and their memberships as read now, outside any
-// transaction (the transaction decides again under the person row, [lockReturning]).
-func (h ActivateUsersHandler) keepsLogin(ctx context.Context, id person.ID, tenantID tenant.ID) (bool, error) {
-	p, err := h.w.facts.persons.GetByID(ctx, id)
-	if err != nil {
-		return false, fmt.Errorf("activate_users: read the person: %w", err)
-	}
-	all, err := h.w.facts.memberships.ListAllForPerson(ctx, id)
-	if err != nil {
-		return false, fmt.Errorf("activate_users: read the person's companies: %w", err)
-	}
-	refs := make([]membership.Ref, 0, len(all))
-	for _, m := range all {
-		refs = append(refs, membership.RefOf(m))
-	}
-	return keepsSharedLogin(p, refs, tenantID), nil
 }
 
 // activate is the transaction: one, under the tenant authority lock, over every taken member in id
@@ -408,7 +381,8 @@ func (h ActivateUsersHandler) activate(ctx context.Context, cmd ActivateUsersCom
 	slices.SortFunc(taken, func(a, b activationCandidate) int { return cmp.Compare(a.m.ID(), b.m.ID()) })
 	joined := h.w
 	joined.uow = joiningUnitOfWork{h.w.uow}
-	joining := joiningCredentials{families: h.families, ttl: h.temp.ttl}
+	joining := h.joining
+	joining.ttl = h.temp.ttl
 	var activated []ActivatedUser
 	var skipped []SkippedUser
 	err := h.w.locked(ctx, cmd.TenantID, cmd.Actor, now, func(ctx context.Context, _ authority.Actor) error {
@@ -423,25 +397,16 @@ func (h ActivateUsersHandler) activate(ctx context.Context, cmd ActivateUsersCom
 					}
 					return cmp.Or(err, errNothingToWrite)
 				}
-				back, err := lockReturning(ctx, joined.facts.persons, joined.facts.memberships, m.PersonID(), email.Address{}, cmd.TenantID)
+				back, err := lockReturning(ctx, joined.facts.persons, joined.facts.memberships, m.PersonID(), email.Address{})
 				if err != nil {
 					return err
-				}
-				if !back.keepsLogin && c.hash.IsZero() {
-					code = SkipChanged
-					return errNothingToWrite
 				}
 				if err := m.Activate(cmd.Reason, now); err != nil {
 					return err
 				}
 				done = &ActivatedUser{MembershipID: m.ID(), DisplayName: back.person.DisplayName(),
-					Email: back.person.Email().String(), PersonExisted: back.keepsLogin}
-				if back.keepsLogin {
-					return nil
-				}
-				done.TemporaryPassword = c.plain
-				issue := person.InitialPasswordIssue{TenantID: cmd.TenantID.String(), MembershipID: m.ID().String(), By: actor.OperatorPersonID()}
-				return joining.issue(ctx, joined.facts.persons, m.PersonID(), c.hash, issue, now)
+					Email: back.person.Email().String(), TemporaryPassword: c.plain}
+				return joining.issue(ctx, m, c.hash, actor.OperatorPersonID(), now)
 			})
 			switch {
 			case errors.Is(err, membership.ErrNotFound):

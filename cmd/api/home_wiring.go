@@ -19,6 +19,7 @@ import (
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -44,10 +45,11 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 	// of GET /email-change-requests?role=approver: the same handler over the same repositories.
 	memberships, roles, persons := identityadapters.NewMembershipRepository(pool, tx), identityadapters.NewRoleRepository(pool, tx), identityadapters.NewPersonRepository(pool, tx)
 	lock := identityadapters.NewAuthorityLockPG()
+	logins := identityadapters.NewLoginRepository(pool, tx)
 	emailChanges := identitycommand.NewEmailChangeRequestHandlers(
-		identitycommand.NewPersonChangeGuard(tx, lock, memberships, roles, persons, now), tx, lock, memberships, roles, persons,
+		identitycommand.NewPersonChangeGuard(tx, lock, memberships, roles, persons, logins, now), tx, lock, memberships, roles, persons, logins,
 		identityadapters.NewRefreshTokenFamilyRepository(pool, tx), identityadapters.NewEmailChangeRequestRepository(pool, tx), now,
-		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) })
+		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, func() person.ID { return person.ID(ids.NewV7().String()) })
 	return homeWiring{
 		approvals: homeApprovals{
 			queue:        approverQueue,

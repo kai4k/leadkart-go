@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
@@ -124,11 +123,12 @@ func TestChangePassword_EnforcesTheCallersTenantPolicy(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := newPersonWithPassword(t, current)
-			stamp := p.SecurityStamp().String()
-			repo := seedPersonRepo(t, p)
-			h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), lenient, fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, policyNow)
-			err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), TenantID: tc.tenantID, CurrentPassword: current, NewPassword: tc.newPw})
+			w := newPasswordMember(t, current)
+			stamp := loginOf(t, w.logins, w.m.ID()).SecurityStamp()
+			h := w.handler(lenient, passwordpolicy.Noop{}, unlimitedAttempts{}, policyNow())
+			cmd := w.change(current, tc.newPw)
+			cmd.TenantID = tc.tenantID
+			err := h.Handle(t.Context(), cmd)
 			if tc.rules == nil {
 				if err != nil {
 					t.Fatalf("unexpected %v", err)
@@ -136,7 +136,7 @@ func TestChangePassword_EnforcesTheCallersTenantPolicy(t *testing.T) {
 				return
 			}
 			requireViolation(t, err, tc.rules...)
-			if p.SecurityStamp().String() != stamp {
+			if loginOf(t, w.logins, w.m.ID()).SecurityStamp() != stamp {
 				t.Fatal("a refused password must not rotate the stamp")
 			}
 		})
@@ -149,25 +149,23 @@ func TestChangePassword_EnforcesTheCallersTenantPolicy(t *testing.T) {
 func TestChangePassword_PolicyAndSizeBoundComeBeforeAnyHashing(t *testing.T) {
 	t.Parallel()
 	const current = "Real-Current-Pw-9!"
-	p := newPersonWithPassword(t, current)
-	repo := seedPersonRepo(t, p)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, policyNow).
-		WithArgonGate(saturatedGate(t))
+	w := newPasswordMember(t, current)
+	h := w.handler(tenanttest.NewFakeRepository(), passwordpolicy.Noop{}, unlimitedAttempts{}, policyNow()).WithArgonGate(saturatedGate(t))
 
-	err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: current, NewPassword: "weak"})
+	err := h.Handle(t.Context(), w.change(current, "weak"))
 	requireViolation(t, err, tenant.PasswordRuleMinLength, tenant.PasswordRuleUppercase, tenant.PasswordRuleDigit, tenant.PasswordRuleSymbol)
 
-	err = h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: current, NewPassword: strings.Repeat("Ab1!", 600)})
+	err = h.Handle(t.Context(), w.change(current, strings.Repeat("Ab1!", 600)))
 	requireViolation(t, err, tenant.PasswordRuleMaxLength)
 
-	err = h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: strings.Repeat("x", tenant.MaxPasswordBytes+1), NewPassword: "Brand-New-Passphrase-9!"})
+	err = h.Handle(t.Context(), w.change(strings.Repeat("x", tenant.MaxPasswordBytes+1), "Brand-New-Passphrase-9!"))
 	if !errors.Is(err, command.ErrIncorrectCurrentPassword) {
 		t.Fatalf("an oversize current password: %v, want ErrIncorrectCurrentPassword without hashing", err)
 	}
 
 	// A compliant request still meets the saturated gate: the checks above are not
 	// short-circuiting everything.
-	err = h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), CurrentPassword: current, NewPassword: "Brand-New-Passphrase-9!"})
+	err = h.Handle(t.Context(), w.change(current, "Brand-New-Passphrase-9!"))
 	if !errors.Is(err, argon2.ErrBusy) {
 		t.Fatalf("compliant request: %v, want ErrBusy", err)
 	}

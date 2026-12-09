@@ -74,10 +74,15 @@ func NewRevokeFamiliesOnSecurityChange(
 	}
 }
 
-// HandlePasswordChanged handles `identity.person_password_changed.v1`.
+// HandlePasswordChanged handles `identity.person_password_changed.v1`. A login is (company,
+// email) (ADR 0079 amendment): the change ends the person's sessions in the login's company only;
+// an event without a company (none is written any more) ends them all.
 func (h *RevokeFamiliesOnSecurityChange) HandlePasswordChanged(
 	ctx context.Context, evt *integrationevents.PersonPasswordChangedV1,
 ) error {
+	if evt.TenantID != "" {
+		return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantID, "password_changed")
+	}
 	return h.revokeAll(ctx, evt.PersonID.String(), "password_changed")
 }
 
@@ -92,13 +97,16 @@ func (h *RevokeFamiliesOnSecurityChange) HandleGloballySuspended(
 	return h.revokeAll(ctx, evt.PersonID.String(), "globally_suspended")
 }
 
-// HandleEmailChanged handles `identity.person_email_changed.v1`. Email IS
-// the global identity primary; rotating it without invalidating sessions
-// would let stale JWTs continue to authenticate against the new email's
-// account. Auth0/Okta canon: every email change forces a re-login.
+// HandleEmailChanged handles `identity.person_email_changed.v1`. Auth0/Okta canon: every email
+// change forces a re-login. A membership moved to another email (ADR 0079 amendment: the event
+// names the company) ends the old person's sessions in that company only; a staff rename of the
+// person ends them all.
 func (h *RevokeFamiliesOnSecurityChange) HandleEmailChanged(
 	ctx context.Context, evt *integrationevents.PersonEmailChangedV1,
 ) error {
+	if evt.TenantID != "" {
+		return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantID, "email_changed")
+	}
 	return h.revokeAll(ctx, evt.PersonID.String(), "email_changed")
 }
 

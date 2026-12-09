@@ -7,6 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -20,14 +21,14 @@ func TestLogin_PasswordChangedBetweenVerifyAndInsert_IsRefused(t *testing.T) {
 	rig := newLoginRig(t)
 
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
 	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m)
+	seedLoginCandidate(t, rig, p, m, plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
-	oldHash := p.PasswordHash().String()
+	oldHash := loginOf(t, rig.logins, m.ID()).PasswordHash().String()
 
 	newHashStr, err := argon2.Hash("the-new-password-after-change")
 	if err != nil {
@@ -44,7 +45,7 @@ func TestLogin_PasswordChangedBetweenVerifyAndInsert_IsRefused(t *testing.T) {
 		if verr == nil && encoded == oldHash && changed.CompareAndSwap(false, true) {
 			// The victim changes the password right now: after the old one
 			// verified, before the login persisted its session.
-			if err := rig.persons.UpdateByID(t.Context(), p.ID(), func(loaded *person.Person) (bool, error) {
+			if err := rig.logins.UpdateByID(t.Context(), login.OwnerOf(m), func(loaded *login.Login) (bool, error) {
 				return true, loaded.ChangePassword(newHash, testNow)
 			}); err != nil {
 				t.Errorf("password change in the gap: %v", err)

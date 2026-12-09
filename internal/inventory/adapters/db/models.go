@@ -351,6 +351,16 @@ type IdentityMemberHandoverRetry struct {
 	CreatedAt             pgtype.Timestamptz
 }
 
+// ADR 0079 amendment 2026-12-09: the login of one membership (company + email): password hash, security stamp, forced change, temporary-password lifetime. Never deleted.
+type IdentityMembershipLogin struct {
+	MembershipID               pgtype.UUID
+	PasswordHash               *string
+	SecurityStamp              pgtype.UUID
+	MustChangePassword         bool
+	TemporaryPasswordExpiresAt pgtype.Timestamptz
+	UpdatedAt                  pgtype.Timestamptz
+}
+
 // Per-Membership permission overlay. Effective set = role union ∪ granted \ revoked.
 type IdentityMembershipPermissionOverride struct {
 	MembershipID   pgtype.UUID
@@ -382,13 +392,10 @@ type IdentityPermissionRequest struct {
 
 // Person aggregate. Global identity (Auth0/Entra ID pattern). NOT tenant-scoped.
 type IdentityPerson struct {
-	ID        pgtype.UUID
-	Email     string
-	FirstName string
-	LastName  string
-	// Argon2id PHC string. NULL = no credential yet: a person added by a bulk import, until activation issues a temporary password.
-	PasswordHash           *string
-	SecurityStamp          pgtype.UUID
+	ID                     pgtype.UUID
+	Email                  string
+	FirstName              string
+	LastName               string
 	IsActive               bool
 	CreatedAt              pgtype.Timestamptz
 	IsGloballySuspended    bool
@@ -396,8 +403,6 @@ type IdentityPerson struct {
 	GloballySuspendedAt    pgtype.Timestamptz
 	// Audit chain — Person of the user who created this row globally. NULL = system-bootstrapped (SuperAdmin, first-admin via RegisterTenant). Allows cross-tenant lookup of "who originally onboarded this user."
 	CreatedByPersonID pgtype.UUID
-	// BRD line 241 — true when admin/operator provisioned the credential; cleared on self-change/self-reset. Login still succeeds (frontend redirects); strict middleware enforcement is a v0.3 follow-up.
-	MustChangePassword bool
 	// NIST 800-63B §5.2.2 — count of consecutive failed login attempts in the current sliding window. Reset to 0 on successful login OR when LockoutWindow elapses since last_failed_login_at.
 	FailedLoginCount int32
 	// NIST 800-63B §5.2.2 — set to now+LockoutDuration when failed_login_count reaches MaxFailedLogins. NULL once login has succeeded (or never been locked).
@@ -405,8 +410,7 @@ type IdentityPerson struct {
 	// Timestamp of the most recent failed login; drives the sliding-window counter reset. NULL when failed_login_count = 0.
 	LastFailedLoginAt pgtype.Timestamptz
 	// The refresh-token family of the person's one signed-in device (one device at a time); an access token of any other family is refused with session_replaced. NULL until the first sign-in.
-	CurrentSessionID           pgtype.UUID
-	TemporaryPasswordExpiresAt pgtype.Timestamptz
+	CurrentSessionID pgtype.UUID
 }
 
 // A person's saved look (palette, mode, dock, density, transparency). One row per person across all companies; never deleted.
@@ -454,6 +458,10 @@ type IdentityRefreshTokenFamily struct {
 	LastUsedAt   pgtype.Timestamptz
 	RevokedAt    pgtype.Timestamptz
 	RevokeReason *string
+	// The memberships whose password the sign-in that opened this session (or the session it was switched from) proved; a company switch goes only to one of them (ADR 0079 amendment 2026-12-09).
+	ProvenMembershipIds []pgtype.UUID
+	// The security stamp of each proven membership when it was proved, in the same order: a switch is refused once the stamp moved.
+	ProvenStamps []pgtype.UUID
 }
 
 // ADR 0076 L12. Append-only: one row per manager change of a member (previous and new manager, who, why, when). Never updated, never deleted.

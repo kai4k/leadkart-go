@@ -3,16 +3,19 @@
 // `multi-tenancy.md` "Identity model" doctrine).
 //
 // Person is NOT tenant-scoped. One Person can hold many TenantMemberships
-// across tenants over time, but at any moment only ONE Membership is
-// Active (DB-enforced via partial unique index per `database.md`).
+// across tenants, and may be Active in several at once (ADR 0079).
 //
 // Aggregate composition:
 //   - [ID]: UUIDv7 primary key.
 //   - [email.Address]: globally unique system-wide.
 //   - First/last name: profile data; stored on Person not Membership.
-//   - [PasswordHash] + [SecurityStamp]: credential VOs (defined in
-//     credential.go in this package).
+//   - The failed-login counter and lock (a failure counts against the email; a lock blocks
+//     every membership) and the one current session (one device at a time).
 //   - IsActive: rare global suspension (compliance/fraud/operator action).
+//
+// The credential is NOT the person's (ADR 0079 amendment, 2026-12-09): each membership has its
+// own login (login.Login: password, forced change, temporary lifetime, security stamp). The
+// [PasswordHash] and [SecurityStamp] value objects stay defined here (credential.go).
 //
 // Per-tenant context (Status, RoleAssignments, Designation, ReportsTo,
 // JoinedAt) lives on [TenantMembership] in the sibling package.
@@ -68,39 +71,27 @@ type Person struct {
 	email                  email.Address
 	firstName              string
 	lastName               string
-	passwordHash           PasswordHash
-	securityStamp          SecurityStamp
 	isActive               bool
 	isGloballySuspended    bool      // rare global ban — compliance / fraud / cross-tenant abuse
 	globalSuspensionReason string    // populated when isGloballySuspended; cleared on Lift
 	globallySuspendedAt    time.Time // zero unless suspended; reset on Lift
-	mustChangePassword     bool      // BRD line 241 — true when admin/operator provisioned the credential
 	failedLoginCount       int       // NIST 800-63B §5.2.2 sliding-window counter
 	lockedUntil            time.Time // zero unless locked + LockedUntil > now
 	lastFailedLoginAt      time.Time // drives the sliding-window reset
 	currentSession         SessionID // the one signed-in device (zero: never signed in)
 	createdAt              time.Time
-	// temporaryPasswordExpiresAt is the end of an admin-issued temporary password (ADR 0078);
-	// zero for the person's own password.
-	temporaryPasswordExpiresAt time.Time
-	events                     []Event
+	events                 []Event
 }
 
-// New constructs a brand-new Person. Returns [ErrInvalid] (wrapped) on
-// invariant violation. The aggregate emits [CreatedEvent] which the
-// repository drains via [PullEvents] when persisting.
-//
-// `now` is the explicit instant for createdAt + event timestamp per the
-// clock-injection refactor.
-func New(id ID, e email.Address, firstName, lastName string, passwordHash PasswordHash, now time.Time) (*Person, error) {
+// New constructs a brand-new Person: the email and the name. The person holds no credential:
+// since the ADR 0079 amendment (2026-12-09) a login is a membership's (login.Login), so a person
+// signs in to a company with that company's password. Returns [ErrInvalid] (wrapped) on invariant
+// violation; records [CreatedEvent].
+func New(id ID, e email.Address, firstName, lastName string, now time.Time) (*Person, error) {
 	p, err := newPerson(id, e, firstName, lastName, now)
 	if err != nil {
 		return nil, err
 	}
-	if passwordHash.IsZero() {
-		return nil, fmt.Errorf("%w: password hash required", ErrInvalid)
-	}
-	p.passwordHash = passwordHash
 	p.recordEvent(CreatedEvent{
 		PersonID:  id,
 		Email:     e,
@@ -111,13 +102,10 @@ func New(id ID, e email.Address, firstName, lastName string, passwordHash Passwo
 	return p, nil
 }
 
-// NewAwaitingActivation constructs a Person added by a bulk import (plan 2026-12-07): the
-// same id, email and name rules as [New], but no credential. The person cannot sign in
-// ([Person.MaySignIn] is false) until activation issues a temporary password (ADR 0079,
-// pre-flight F7: everyone not Active in another company gets one). The person is active
-// (isActive true, exactly as [New]) so an imported member who is not yet activated is an
-// eligible reporting manager (pre-flight F16). No domain event: the import records one
-// integration event per chunk, never one per person.
+// NewAwaitingActivation constructs a Person added by a bulk import (plan 2026-12-07): the same
+// rules as [New], but no event (the import records one integration event per chunk). Active (an
+// imported member who is not yet activated is an eligible reporting manager, pre-flight F16); the
+// membership has no login until activation issues one.
 func NewAwaitingActivation(id ID, e email.Address, firstName, lastName string, now time.Time) (*Person, error) {
 	return newPerson(id, e, firstName, lastName, now)
 }
@@ -137,8 +125,8 @@ func CheckName(field, name string) error {
 	return humantext.Check(field, name)
 }
 
-// newPerson is the one body of the constructors: the id, email and name invariants, a fresh
-// security stamp, active, no credential and no event.
+// newPerson is the one body of the constructors: the id, email and name invariants, active, no
+// event.
 func newPerson(id ID, e email.Address, firstName, lastName string, now time.Time) (*Person, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
@@ -155,42 +143,13 @@ func newPerson(id ID, e email.Address, firstName, lastName string, now time.Time
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	return &Person{
-		id:            id,
-		email:         e,
-		firstName:     firstName,
-		lastName:      lastName,
-		securityStamp: NewSecurityStamp(),
-		isActive:      true,
-		createdAt:     now.UTC(),
+		id:        id,
+		email:     e,
+		firstName: firstName,
+		lastName:  lastName,
+		isActive:  true,
+		createdAt: now.UTC(),
 	}, nil
-}
-
-// NewWithMustChangePassword constructs a Person whose credential was
-// provisioned by an admin/operator — per BRD line 241 the new Person
-// MUST be forced through the change-password flow on first login.
-//
-// Used by RegisterTenant (the admin Person created during tenant
-// onboarding) and CreateUser (a user Person whose initial password
-// was chosen by the inviting admin). ChangePassword clears the flag;
-// ResetPasswordByAdmin sets it again.
-//
-// The initial password lives until expiresAt, like every password an admin issues (ADR
-// 0078, re-review 2 RR2-M6: one rule whether or not the person existed); one without a
-// lifetime is refused with [ErrInvalid].
-//
-// Wraps [New] so all invariant validation flows through one path —
-// the only difference is the trailing flag and the lifetime.
-func NewWithMustChangePassword(id ID, e email.Address, firstName, lastName string, passwordHash PasswordHash, expiresAt, now time.Time) (*Person, error) {
-	if !expiresAt.After(now) {
-		return nil, fmt.Errorf("%w: an initial password needs a lifetime", ErrInvalid)
-	}
-	p, err := New(id, e, firstName, lastName, passwordHash, now)
-	if err != nil {
-		return nil, err
-	}
-	p.mustChangePassword = true
-	p.temporaryPasswordExpiresAt = expiresAt.UTC()
-	return p, nil
 }
 
 // Snapshot is the persistence-layer DTO consumed by [UnmarshalFromDB].
@@ -199,20 +158,15 @@ type Snapshot struct {
 	Email                  email.Address
 	FirstName              string
 	LastName               string
-	PasswordHash           PasswordHash
-	SecurityStamp          SecurityStamp
 	IsActive               bool
 	IsGloballySuspended    bool
 	GlobalSuspensionReason string
 	GloballySuspendedAt    time.Time
-	MustChangePassword     bool
 	FailedLoginCount       int
 	LockedUntil            time.Time
 	LastFailedLoginAt      time.Time
 	CurrentSession         SessionID
 	CreatedAt              time.Time
-	// TemporaryPasswordExpiresAt: zero when the password is the person's own.
-	TemporaryPasswordExpiresAt time.Time
 }
 
 // UnmarshalFromDB re-hydrates a Person from persistence. Used ONLY by
@@ -223,20 +177,15 @@ func UnmarshalFromDB(s Snapshot) *Person {
 		email:                  s.Email,
 		firstName:              s.FirstName,
 		lastName:               s.LastName,
-		passwordHash:           s.PasswordHash,
-		securityStamp:          s.SecurityStamp,
 		isActive:               s.IsActive,
 		isGloballySuspended:    s.IsGloballySuspended,
 		globalSuspensionReason: s.GlobalSuspensionReason,
 		globallySuspendedAt:    s.GloballySuspendedAt,
-		mustChangePassword:     s.MustChangePassword,
 		failedLoginCount:       s.FailedLoginCount,
 		lockedUntil:            s.LockedUntil,
 		lastFailedLoginAt:      s.LastFailedLoginAt,
 		currentSession:         s.CurrentSession,
 		createdAt:              s.CreatedAt,
-
-		temporaryPasswordExpiresAt: s.TemporaryPasswordExpiresAt,
 	}
 }
 
@@ -261,31 +210,18 @@ func (p *Person) DisplayName() string { return JoinName(p.firstName, p.lastName)
 // aggregate (a list row): space-joined and trimmed, so a missing part leaves no stray space.
 func JoinName(first, last string) string { return strings.TrimSpace(first + " " + last) }
 
-// PasswordHash returns the Argon2id PHC string. Caller must NOT log this. The zero hash
-// when the person has no credential ([Person.HasCredential]).
-func (p *Person) PasswordHash() PasswordHash { return p.passwordHash }
-
-// HasCredential reports whether the person has a password at all. An imported person has
-// none until activation issues a temporary one ([NewAwaitingActivation]).
-func (p *Person) HasCredential() bool { return !p.passwordHash.IsZero() }
-
-// SecurityStamp returns the current per-Person stamp. JWT issuance embeds
-// this; subsequent requests validate against the stored stamp.
-func (p *Person) SecurityStamp() SecurityStamp { return p.securityStamp }
-
 // IsActive reports whether the Person is active. A person is only ever made
 // inactive or active again; nothing is deleted.
 func (p *Person) IsActive() bool { return p.isActive }
 
-// MaySignIn is THE predicate for "this person may be given a session": active,
-// not globally suspended, and holding a credential (an imported person awaiting
-// activation has none). Login (before the verify and again under the
-// session insert's lock) and refresh both ask it, so a state added here cannot be
-// forgotten on one path (a suspended person once signed in again for exactly that
-// reason). Everything that answers "no" does so exactly like an unknown email on
-// the anonymous routes.
+// MaySignIn is THE predicate for "this person may be given a session": active and not
+// globally suspended. The credential is the membership's (login.Login.HasCredential). Login
+// (before the verify and again under the session insert's lock), refresh and the per-request
+// session guard all ask it, so a state added here cannot be forgotten on one path (a suspended
+// person once signed in again for exactly that reason). Everything that answers "no" does so
+// exactly like an unknown email on the anonymous routes.
 func (p *Person) MaySignIn() bool {
-	return p.isActive && !p.isGloballySuspended && p.HasCredential()
+	return p.isActive && !p.isGloballySuspended
 }
 
 // CreatedAt returns the registration timestamp.
@@ -303,11 +239,6 @@ func (p *Person) GlobalSuspensionReason() string { return p.globalSuspensionReas
 // GloballySuspendedAt returns the timestamp of the most recent global
 // suspension. Zero if not currently suspended.
 func (p *Person) GloballySuspendedAt() time.Time { return p.globallySuspendedAt }
-
-// MustChangePassword reports whether the credential was provisioned by
-// an admin/operator (BRD line 241, an admin reset included). True forces
-// the change-password flow on the next sign-in; ChangePassword clears it.
-func (p *Person) MustChangePassword() bool { return p.mustChangePassword }
 
 // FailedLoginCount returns the current sliding-window failure count.
 // Reset to 0 on successful login OR when [LockoutWindow] elapses since
@@ -336,54 +267,6 @@ func (p *Person) IsLocked(now time.Time) bool {
 }
 
 // ----- State transitions ----------------------------------------------------
-
-// ChangePassword updates the password hash AND rotates the SecurityStamp.
-//
-// Stamp rotation invalidates all outstanding JWTs on next request — that's
-// the security guarantee per `security.md` "SecurityStamp rotation triggers".
-//
-// Side-effect: clears [Person.MustChangePassword]. A self-initiated
-// password change satisfies the BRD-line-241 forced-rotation gate.
-//
-// Idempotency: NOT idempotent. Each call rotates the stamp + emits an event.
-func (p *Person) ChangePassword(newHash PasswordHash, now time.Time) error {
-	if newHash.IsZero() {
-		return fmt.Errorf("%w: new password hash required", ErrInvalid)
-	}
-	now = now.UTC()
-	p.passwordHash = newHash
-	p.securityStamp = NewSecurityStamp()
-	p.mustChangePassword = false
-	p.temporaryPasswordExpiresAt = time.Time{}
-	p.recordEvent(PasswordChangedEvent{
-		PersonID: p.id,
-		At:       now,
-	})
-	return nil
-}
-
-// RotateSecurityStamp rotates the SecurityStamp because an authority fact of
-// one of the Person's memberships changed (role assigned or revoked, permission
-// overrides replaced, membership deactivated or reactivated). Every access token
-// minted before now fails the stamp check with 401 stale_token on its next
-// request; refresh-token families are NOT revoked (the event carries no
-// family-revocation subscriber), so the BFF's silent refresh re-mints the token
-// from the current roles and permissions. Credentials are untouched.
-//
-// reason MUST be non-empty (stable machine label for the audit trail).
-// Idempotency: NOT idempotent. Each call rotates the stamp + emits an event.
-func (p *Person) RotateSecurityStamp(reason string, now time.Time) error {
-	if strings.TrimSpace(reason) == "" {
-		return fmt.Errorf("%w: stamp rotation reason required for audit", ErrInvalid)
-	}
-	p.securityStamp = NewSecurityStamp()
-	p.recordEvent(SecurityStampRotatedEvent{
-		PersonID: p.id,
-		Reason:   reason,
-		At:       now.UTC(),
-	})
-	return nil
-}
 
 // UpdateProfile changes the Person's display name (FirstName + LastName).
 //
@@ -445,117 +328,6 @@ func (p *Person) UpdateProfile(firstName, lastName string, now time.Time) error 
 	return nil
 }
 
-// ResetPasswordByAdmin replaces the credential with a temporary password an
-// administrator handed out (ADR 0078; ADR 0069 pending item 27, ADR 0068 D8): the
-// new hash is stored, the SecurityStamp rotates (every access token of the person
-// dies on its next request) and [Person.MustChangePassword] is set, so the person
-// must replace the temporary password at the next sign-in. by is the person who
-// reset it (a company admin or LeadKart staff), kept on the audit event; the
-// temporary password itself never reaches the aggregate.
-//
-// The temporary password lives until expiresAt (review ACR-C2): sign-in refuses it from
-// then on ([Person.TemporaryPasswordExpired]) and the admin resets again; changing the
-// password ends the lifetime. The login lockout is cleared (review ACR-I3): it guarded the
-// old password, which is gone, so the member signs in with the new one at once
-// ([AccountUnlockedEvent] when there was a count or a lock to clear).
-//
-// Records [PasswordResetByAdminEvent] (the audit signal) and [PasswordChangedEvent]
-// (the security signal the family-revocation and stamp-cache subscribers react to).
-// Allowed on an inactive or suspended person: it only ever narrows what the old
-// credential can do. NOT idempotent: each call rotates the stamp.
-func (p *Person) ResetPasswordByAdmin(newHash PasswordHash, by ID, expiresAt, now time.Time) error {
-	if newHash.IsZero() {
-		return fmt.Errorf("%w: new password hash required", ErrInvalid)
-	}
-	if by.IsZero() {
-		return fmt.Errorf("%w: the resetting person is required for audit", ErrInvalid)
-	}
-	if by == p.id {
-		return fmt.Errorf("%w: a person cannot reset their own password; they change it", ErrInvalid)
-	}
-	if !expiresAt.After(now) {
-		return fmt.Errorf("%w: a temporary password needs a lifetime", ErrInvalid)
-	}
-	now = now.UTC()
-	p.passwordHash = newHash
-	p.securityStamp = NewSecurityStamp()
-	p.mustChangePassword = true
-	p.temporaryPasswordExpiresAt = expiresAt.UTC()
-	p.recordEvent(PasswordResetByAdminEvent{PersonID: p.id, By: by, At: now})
-	p.recordEvent(PasswordChangedEvent{PersonID: p.id, At: now})
-	p.RegisterSuccessfulLogin(now) // clears the count and the lock, recording the unlock
-	return nil
-}
-
-// InitialPasswordIssue is where the initial password of a returning person comes from (ADR
-// 0078, re-review RR-C1): the company they join (TenantID, MembershipID, both required) and
-// the person who typed it (By; empty when no person is behind the call, an onboarding run
-// through the command alone). Kept on the audit event; the password never reaches the
-// aggregate.
-type InitialPasswordIssue struct {
-	TenantID     string
-	MembershipID string
-	By           ID
-}
-
-// IssueInitialPassword replaces the credential of a person who joins a company while active
-// in none (ADR 0078, re-review RR-C1, OOS-1): accounts are admin-managed, so the joining
-// company's admin issues the person's password, as for a brand-new person. Whatever the
-// person had (a password they chose, another company's initial or temporary password, known
-// to that company's admin) stops signing in: the new hash is stored, the SecurityStamp
-// rotates, [Person.MustChangePassword] is set and the password lives until expiresAt like an
-// admin reset's; the login lockout is cleared (it guarded the old password). The caller
-// revokes every refresh family in the same transaction.
-//
-// Records [InitialPasswordIssuedEvent] (the audit: whose, by which company, never the value)
-// and [PasswordChangedEvent] (the security signal). Refused with [ErrInvalid] for a zero hash,
-// a missing company or membership, an issuer who is the person, or no lifetime. NOT
-// idempotent: each call rotates the stamp.
-func (p *Person) IssueInitialPassword(newHash PasswordHash, issue InitialPasswordIssue, expiresAt, now time.Time) error {
-	switch {
-	case newHash.IsZero():
-		return fmt.Errorf("%w: new password hash required", ErrInvalid)
-	case issue.TenantID == "" || issue.MembershipID == "":
-		return fmt.Errorf("%w: the joining company and membership are required for audit", ErrInvalid)
-	case issue.By == p.id:
-		return fmt.Errorf("%w: a person cannot issue their own initial password", ErrInvalid)
-	case !expiresAt.After(now):
-		return fmt.Errorf("%w: an initial password needs a lifetime", ErrInvalid)
-	}
-	now = now.UTC()
-	p.passwordHash = newHash
-	p.securityStamp = NewSecurityStamp()
-	p.mustChangePassword = true
-	p.temporaryPasswordExpiresAt = expiresAt.UTC()
-	p.recordEvent(InitialPasswordIssuedEvent{PersonID: p.id, TenantID: issue.TenantID, MembershipID: issue.MembershipID, By: issue.By, At: now})
-	p.recordEvent(PasswordChangedEvent{PersonID: p.id, At: now})
-	p.RegisterSuccessfulLogin(now) // clears the count and the lock, recording the unlock
-	return nil
-}
-
-// TemporaryPasswordExpiresAt is when the admin-issued temporary password stops signing
-// in; zero when the password is the person's own (ADR 0078, review ACR-C2).
-func (p *Person) TemporaryPasswordExpiresAt() time.Time { return p.temporaryPasswordExpiresAt }
-
-// TemporaryPasswordExpired reports whether the person's password is an admin-issued
-// temporary one whose lifetime is over at now: sign-in refuses it.
-func (p *Person) TemporaryPasswordExpired(now time.Time) bool {
-	return !p.temporaryPasswordExpiresAt.IsZero() && !now.Before(p.temporaryPasswordExpiresAt)
-}
-
-// ExpireTemporaryPassword ends a still-valid temporary password at now (the member left
-// the company whose admin issued it; joining another company replaces the whole credential,
-// [Person.IssueInitialPassword]): whoever was told it can
-// no longer sign in with it. Reports whether there was one to end; the caller persists
-// only then.
-func (p *Person) ExpireTemporaryPassword(now time.Time) bool {
-	if p.temporaryPasswordExpiresAt.IsZero() || p.TemporaryPasswordExpired(now) {
-		return false
-	}
-	p.temporaryPasswordExpiresAt = now.UTC()
-	return true
-}
-
 // ErrSameEmail is the refusal of an email change to the address the person
 // already has: nothing would change, so nothing is recorded.
 var ErrSameEmail = errs.New(errs.KindInvalidInput, "person", "the new email is the person's current email")
@@ -572,12 +344,13 @@ type EmailChange struct {
 	NotifyMembershipID string
 }
 
-// ChangeEmail replaces the sign-in email (ADR 0078: an admin's direct edit, or the
-// approval of the person's own request). The SecurityStamp rotates, so every access
-// token of the person dies on its next request; the caller revokes every refresh
-// family in the same unit of work, so the person signs in again everywhere with the
-// new address. Records [EmailChangedEvent] with the old and new address and how the
-// change came about.
+// ChangeEmail replaces the person's email: LeadKart staff re-address the person in every company
+// at once (ADR 0078's platform edit). A company's change of its own member's email moves only that
+// membership to the person holding the new address (ADR 0079 amendment, goal 5;
+// membership.Membership.MoveToPerson), never this. The caller rotates the stamp of every login of
+// the person and revokes every refresh family in the same unit of work, so the person signs in
+// again everywhere with the new address. Records [EmailChangedEvent] with the old and new address
+// and how the change came about.
 //
 // CALLER INVARIANT: emails are globally unique. The caller checks the new address is
 // free before calling; the repository refuses a duplicate that races in
@@ -602,7 +375,6 @@ func (p *Person) ChangeEmail(newEmail email.Address, how EmailChange, now time.T
 	now = now.UTC()
 	old := p.email
 	p.email = newEmail
-	p.securityStamp = NewSecurityStamp()
 	p.recordEvent(EmailChangedEvent{
 		PersonID:           p.id,
 		OldEmail:           old,
@@ -649,7 +421,6 @@ func (p *Person) GloballySuspend(reason string, now time.Time) error {
 	p.isGloballySuspended = true
 	p.globalSuspensionReason = reason
 	p.globallySuspendedAt = now
-	p.securityStamp = NewSecurityStamp()
 	p.recordEvent(GloballySuspendedEvent{
 		PersonID: p.id,
 		Reason:   reason,
@@ -675,24 +446,6 @@ func (p *Person) LiftGlobalSuspension(now time.Time) error {
 		At:       now.UTC(),
 	})
 	return nil
-}
-
-// MarkPasswordChanged clears [Person.MustChangePassword] without
-// rotating the credential or the SecurityStamp.
-//
-// Used by the login flow when an operator-provisioned credential was
-// verified successfully + the v0.3 strict-middleware enforcement
-// (forced redirect to change-password) lands. v0.2 doesn't call this —
-// the flag is cleared via the change-password path instead. Kept on the
-// aggregate so the future middleware lands without re-opening domain.
-//
-// No-op when already false.
-func (p *Person) MarkPasswordChanged() {
-	if !p.mustChangePassword {
-		return
-	}
-	p.mustChangePassword = false
-	p.temporaryPasswordExpiresAt = time.Time{}
 }
 
 // RegisterFailedLogin records a failed login attempt + applies the

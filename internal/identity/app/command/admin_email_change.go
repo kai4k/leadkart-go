@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -31,11 +32,13 @@ type ChangePersonEmailCommand struct {
 }
 
 // ChangeUserEmailHandler is a company admin's direct email edit (ADR 0078): no request,
-// audited by the person's EmailChangedEvent in the outbox (old and new address, who). In
-// ONE transaction: the address is checked free and set, the security stamp rotates, every
-// refresh family of the person ends (they sign in again everywhere with the new address)
-// and the person's pending email-change request, if any, is cancelled (email_changed). The
-// member is told in their inbox. The caller's authority is decided before an attempt is
+// audited by the membership's MovedToPersonEvent in the outbox (old and new address, who). A
+// login is (company, email) (ADR 0079 amendment, goal 5): in ONE transaction the membership
+// moves to the person with the new address (created when there is none; [ErrEmailTaken] when
+// that person is already a member of the company, [ErrStaffEmail] for LeadKart staff's), its
+// login moves with it and its stamp rotates, the old person's sessions in the company end and
+// their pending email-change request there, if any, is cancelled (email_changed). Their other
+// companies keep the old address. The member is told in their inbox. The caller's authority is decided before an attempt is
 // spent or the address looked up; each acting person has an attempt budget (the
 // email-change limit: `email_taken` is no unlimited oracle, review ACR-I1).
 type ChangeUserEmailHandler struct {
@@ -48,16 +51,19 @@ type ChangeUserEmailHandler struct {
 // NewChangeUserEmailHandler wires the handler. attempts bounds the edits per acting person
 // (config email_change) and is required (re-review 4 R4): without it `email_taken` would be an
 // unlimited address oracle, so the handler is never built. `now` nil → time.Now.
-func NewChangeUserEmailHandler(guard PersonChangeGuard, persons person.Repository, families refreshtoken.Repository,
-	requests emailchange.Repository, attempts AttemptLimiter, now func() time.Time,
+// newPersonID mints the person the membership moves to when the new address has none.
+func NewChangeUserEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository,
+	families refreshtoken.Repository, requests emailchange.Repository, attempts AttemptLimiter, now func() time.Time, newPersonID func() person.ID,
 ) ChangeUserEmailHandler {
-	if persons == nil || families == nil || requests == nil || attempts == nil {
-		panic("command: NewChangeUserEmailHandler persons, families, requests and the attempt budget required")
+	if memberships == nil || persons == nil || logins == nil || families == nil || requests == nil || attempts == nil || newPersonID == nil {
+		panic("command: NewChangeUserEmailHandler memberships, persons, logins, families, requests, the attempt budget and newPersonID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ChangeUserEmailHandler{guard: guard, store: newCredentialStore(persons, families, requests), attempts: attempts, now: now}
+	w := newAuthorityWriter("NewChangeUserEmailHandler", guard.w.uow, guard.w.lock, memberships, guard.w.facts.roles, persons, now)
+	return ChangeUserEmailHandler{guard: guard, store: newCredentialStore(persons, logins, families, requests).moving(w, newPersonID),
+		attempts: attempts, now: now}
 }
 
 // Handle changes the member's email.
@@ -73,14 +79,12 @@ func (h ChangeUserEmailHandler) Handle(ctx context.Context, cmd ChangeUserEmailC
 	}
 	now := h.now()
 	err := h.guard.RunCredentialChange(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor,
-		func(ctx context.Context, actor authority.Actor, id person.ID) error {
-			how := person.EmailChange{
-				By: actor.OperatorPersonID(), NotifyTenantID: cmd.TenantID.String(), NotifyMembershipID: cmd.MembershipID.String(),
-			}
-			if err := h.store.applyEmail(ctx, id, cmd.Email, how, now); err != nil {
+		func(ctx context.Context, actor authority.Actor, m *membership.Membership) error {
+			// The pending request is the old person's, cancelled before the move.
+			if err := h.store.cancelPending(ctx, cmd.TenantID, m.PersonID(), actor.MembershipID(), now); err != nil {
 				return err
 			}
-			return h.store.cancelPending(ctx, cmd.TenantID, id, actor.MembershipID(), now)
+			return h.store.moveEmail(ctx, m, cmd.Email, membership.EmailMove{By: actor.OperatorPersonID()}, staffTenantOf(actor), now)
 		})
 	if err != nil {
 		return fmt.Errorf("admin_email_change: %w", err)
@@ -89,8 +93,9 @@ func (h ChangeUserEmailHandler) Handle(ctx context.Context, cmd ChangeUserEmailC
 }
 
 // ChangePersonEmailHandler is the staff email edit (ADR 0078), through the platform
-// surface: the person's first active membership (by company) is told in its inbox; a
-// pending request in any company is cancelled. The person row is written before the
+// surface: the person's address changes in every company (a rename: every login of theirs
+// rotates its stamp and every session ends); the person's first active membership (by company)
+// is told in its inbox; a pending request in any company is cancelled. The person row is written before the
 // request row, the one lock order of every credential change (review ACR-M5).
 type ChangePersonEmailHandler struct {
 	staff    staffScope
@@ -101,17 +106,17 @@ type ChangePersonEmailHandler struct {
 
 // NewChangePersonEmailHandler wires the handler. attempts bounds the edits per acting person and
 // is required (re-review 4 R4), as for [NewChangeUserEmailHandler]. `now` nil → time.Now.
-func NewChangePersonEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, families refreshtoken.Repository,
-	requests emailchange.Repository, attempts AttemptLimiter, now func() time.Time,
+func NewChangePersonEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository,
+	families refreshtoken.Repository, requests emailchange.Repository, attempts AttemptLimiter, now func() time.Time,
 ) ChangePersonEmailHandler {
-	if memberships == nil || persons == nil || families == nil || requests == nil || attempts == nil {
-		panic("command: NewChangePersonEmailHandler memberships, persons, families, requests and the attempt budget required")
+	if memberships == nil || persons == nil || logins == nil || families == nil || requests == nil || attempts == nil {
+		panic("command: NewChangePersonEmailHandler memberships, persons, logins, families, requests and the attempt budget required")
 	}
 	if now == nil {
 		now = time.Now
 	}
 	return ChangePersonEmailHandler{staff: staffScope{memberships: memberships, guard: guard},
-		store: newCredentialStore(persons, families, requests), attempts: attempts, now: now}
+		store: newCredentialStore(persons, logins, families, requests), attempts: attempts, now: now}
 }
 
 // Handle changes the person's email.
@@ -123,7 +128,7 @@ func (h ChangePersonEmailHandler) Handle(ctx context.Context, cmd ChangePersonEm
 	if !cmd.Actor.IsPlatformOperator() && !cmd.Actor.IsSuperUser() {
 		return authority.ErrNoAuthority
 	}
-	active, err := h.staff.decide(ctx, cmd.Actor, cmd.PersonID)
+	current, err := h.staff.decide(ctx, cmd.Actor, cmd.PersonID)
 	if err != nil {
 		return fmt.Errorf("admin_email_change: %w", err)
 	}
@@ -131,13 +136,13 @@ func (h ChangePersonEmailHandler) Handle(ctx context.Context, cmd ChangePersonEm
 		return err
 	}
 	how := person.EmailChange{By: cmd.Actor.OperatorPersonID()}
-	if len(active) > 0 {
+	if active := activeOf(current); len(active) > 0 {
 		first := firstByTenant(active)
 		how.NotifyTenantID, how.NotifyMembershipID = first.TenantID().String(), first.ID().String()
 	}
 	now := h.now()
 	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context) error {
-		if err := h.store.applyEmail(ctx, cmd.PersonID, cmd.Email, how, now); err != nil {
+		if err := h.store.renameEmail(ctx, cmd.PersonID, cmd.Email, how, current, now); err != nil {
 			return err
 		}
 		return h.store.cancelPending(ctx, "", cmd.PersonID, "", now)

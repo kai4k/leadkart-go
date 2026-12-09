@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -32,11 +33,7 @@ func (namedPersons) GetByIDs(_ context.Context, ids []person.ID) (map[person.ID]
 		if err != nil {
 			return nil, err
 		}
-		hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=4$YWJjZGVmZ2g$ZS1zdHViLWhhc2gtdGVzdC1maXh0dXJlLW9ubHk")
-		if err != nil {
-			return nil, err
-		}
-		p, err := person.New(id, addr, nameOf(id), "Holder", hash, testNow)
+		p, err := person.New(id, addr, nameOf(id), "Holder", testNow)
 		if err != nil {
 			return nil, err
 		}
@@ -51,7 +48,7 @@ func TestDeactivateRole_HolderNamesAreInAStableOrder(t *testing.T) {
 	t.Parallel()
 	w := newAuthzWorld(t)
 	l := command.AuthorityLocker(w.lock)
-	del := command.NewDeactivateRoleHandler(fakeUoW{}, l, w.members, w.roles, namedPersons{}, awClock)
+	del := command.NewDeactivateRoleHandler(fakeUoW{}, l, w.members, w.roles, namedPersons{}, logintest.NewFakeRepository(), awClock)
 	custom := w.customRole(t, "Held by many", 60)
 	var ids []person.ID
 	for range 9 {

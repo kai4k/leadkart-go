@@ -122,6 +122,11 @@ func (h *EmailChangeSubscriber) HandleEmailChanged(ctx context.Context, evt *ide
 		return nil
 	}
 	body := "You now sign in with " + evt.NewEmail + ". Every device was signed out."
+	if evt.MovedToPersonID != uuid.Nil {
+		// A company's change (ADR 0079 amendment): only this company's membership moved, and only
+		// its sessions ended; the member's other companies are untouched.
+		body = "You now sign in to this company with " + evt.NewEmail + ". You were signed out of this company."
+	}
 	if evt.RequestID != "" {
 		body = "Your request was approved. " + body
 	}

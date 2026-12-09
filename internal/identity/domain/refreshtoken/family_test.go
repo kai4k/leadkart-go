@@ -787,3 +787,25 @@ func TestRotateWithGrace_ConsumedTokenAfterTheDeadlineIsReuse(t *testing.T) {
 		}
 	})
 }
+
+// ADR 0079 amendment: a session remembers the memberships its sign-in proved and their stamps; a
+// switch goes only to one of them while its stamp is unchanged.
+func TestNewFamilyWithProof_ProvesOnlyWhatTheSignInProved(t *testing.T) {
+	t.Parallel()
+	f, err := refreshtoken.NewFamilyWithProof("f-1", "p-1", "t-1", "Chrome", hash("h"), time.Hour,
+		[]refreshtoken.Proof{{MembershipID: "m-x", Stamp: "s-x"}, {MembershipID: "m-y", Stamp: "s-y"}}, baseTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Proves("m-y", "s-y") || f.Proves("m-y", "s-new") || f.Proves("m-z", "s-y") || f.Proves("m-x", "") {
+		t.Fatalf("proves: %v", f.Proven())
+	}
+	back := refreshtoken.UnmarshalFromDB(refreshtoken.FamilySnapshot{ID: "f-1", Proven: f.Proven()})
+	if !back.Proves("m-x", "s-x") {
+		t.Fatal("rehydration lost the proof")
+	}
+	if _, err := refreshtoken.NewFamilyWithProof("f-2", "p-1", "t-1", "Chrome", hash("h"), time.Hour,
+		[]refreshtoken.Proof{{MembershipID: "m-x"}}, baseTime); !errors.Is(err, refreshtoken.ErrInvalid) {
+		t.Fatalf("a proof without its stamp: %v", err)
+	}
+}

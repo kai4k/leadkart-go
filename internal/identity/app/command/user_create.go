@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -55,15 +56,12 @@ type CreateUserCommand struct {
 	Actor authority.Actor
 }
 
-// CreateUserResult carries the IDs of the (Person, Membership) pair resulting from the flow, and
-// PersonExisted: the person exists already and is Active in another company, so they joined with
-// the login they have there and the typed initial password was not set (ADR 0079, pre-flight F7).
-// A brand-new person, or an existing one Active nowhere, signs in with the typed password
-// (PersonExisted false).
+// CreateUserResult carries the IDs of the (Person, Membership) pair resulting from the flow. The
+// member signs in to the company with the typed initial password, whoever the person is (ADR 0079
+// amendment).
 type CreateUserResult struct {
-	PersonID      person.ID
-	MembershipID  membership.ID
-	PersonExisted bool
+	PersonID     person.ID
+	MembershipID membership.ID
 }
 
 // CreateUserHandler orchestrates the find-or-create-Person +
@@ -124,20 +122,22 @@ func (h CreateUserHandler) WithBreachChecker(c passwordpolicy.Checker) CreateUse
 // `func() <T>.ID { return <T>.ID(ids.NewV7().String()) }`; tests pin
 // deterministic values.
 //
-// families are the refresh families a returning person's sessions end in (re-review 2 RR2-M3:
-// a constructor dependency, so a build that could not end them never starts).
+// logins hold the new membership's login (ADR 0079 amendment); families are the refresh families
+// the join ends in this company (re-review 2 RR2-M3: a constructor dependency, so a build that
+// could not end them never starts).
 func NewCreateUserHandler(
 	uow pg.UnitOfWork,
 	persons person.Repository,
 	memberships membership.Repository,
 	tenants tenant.Repository,
 	families refreshtoken.Repository,
+	logins login.Repository,
 	attempts AttemptLimiter,
 	now func() time.Time,
 	newPersonID func() person.ID,
 	newMembershipID func() membership.ID,
 ) CreateUserHandler {
-	if uow == nil || persons == nil || memberships == nil || tenants == nil || families == nil || attempts == nil {
+	if uow == nil || persons == nil || memberships == nil || tenants == nil || families == nil || logins == nil || attempts == nil {
 		panic("command: NewCreateUserHandler all dependencies required, the attempt budget included")
 	}
 	if newPersonID == nil {
@@ -157,7 +157,7 @@ func NewCreateUserHandler(
 		now:             now,
 		newPersonID:     newPersonID,
 		newMembershipID: newMembershipID,
-		joining:         joiningCredentials{families: families},
+		joining:         joiningCredentials{logins: logins, families: families},
 		attempts:        attempts,
 	}
 }
@@ -168,11 +168,11 @@ func NewCreateUserHandler(
 //     password policy (size bound first), then Argon2id-hash it OUTSIDE the tx.
 //  2. Pre-tx: lookup Person by email globally.
 //  3. Single-tx: find-or-create Person + create Membership in the
-//     supplied tenant. An existing person is locked and read again first:
-//     one Active in another company keeps their login (ADR 0079); one
-//     Active nowhere gets the typed password as this company's initial
-//     password (ADR 0078). Every write's integration events drain to the
-//     outbox same-tx per ADR 0008.
+//     supplied tenant. An existing person is locked and read again first.
+//     The new membership's login gets the typed password as this company's
+//     initial password, whoever the person is (ADR 0079 amendment: a login is
+//     (company, email); ADR 0078). Every write's integration events drain to
+//     the outbox same-tx per ADR 0008.
 func (h CreateUserHandler) Handle(
 	ctx context.Context,
 	cmd CreateUserCommand,
@@ -263,28 +263,17 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 	if err != nil {
 		return CreateUserResult{}, err
 	}
-	// keepsLogin: an existing person still with another company (Active or switched off there)
-	// joins with the login they share with it ([keepsSharedLogin]; ADR 0079, owner decision
-	// 2026-12-08), decided under their row lock.
-	keepsLogin := false
 	if existing != nil {
-		back, err := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.Email, cmd.TenantID)
+		back, err := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.Email)
 		if err != nil {
 			return CreateUserResult{}, err
 		}
 		if err := refuseStaff(cmd.TenantID, staff, back.current); err != nil {
 			return CreateUserResult{}, err
 		}
-		existing, keepsLogin = back.person, back.keepsLogin
-		// Re-review 2 RR2-M1: a returning person's credential is never replaced in an
-		// impersonation session (one who keeps their login is given none).
-		if !keepsLogin {
-			if err := cmd.Actor.MayGiveCredentialOnJoin(); err != nil {
-				return CreateUserResult{}, err
-			}
-		}
+		existing = back.person
 	}
-	p, err := h.buildPerson(cmd, existing, pwd, now)
+	p, err := h.buildPerson(cmd, existing, now)
 	if err != nil {
 		return CreateUserResult{}, err
 	}
@@ -305,20 +294,17 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 	if err := h.addMembership(ctx, m); err != nil {
 		return CreateUserResult{}, err
 	}
-	if existing != nil && !keepsLogin {
-		// A returning person signs in with THIS company's initial password, never with a
-		// credential last set under another company's authority (ADR 0078, re-review RR-C1).
-		issue := person.InitialPasswordIssue{TenantID: cmd.TenantID.String(), MembershipID: m.ID().String(), By: cmd.Actor.OperatorPersonID()}
-		if err := h.joining.issue(ctx, h.persons, p.ID(), pwd, issue, now); err != nil {
-			return CreateUserResult{}, fmt.Errorf("create user: %w", err)
-		}
+	// The member signs in to THIS company with the typed initial password; a login of theirs in
+	// another company is untouched (ADR 0079 amendment, ADR 0078 RR-C1).
+	if err := h.joining.issue(ctx, m, pwd, cmd.Actor.OperatorPersonID(), now); err != nil {
+		return CreateUserResult{}, fmt.Errorf("create user: %w", err)
 	}
 	if placed {
 		if err := newReportingLog("CreateUserHandler", h.history).record(ctx, change); err != nil {
 			return CreateUserResult{}, err
 		}
 	}
-	return CreateUserResult{PersonID: p.ID(), MembershipID: m.ID(), PersonExisted: keepsLogin}, nil
+	return CreateUserResult{PersonID: p.ID(), MembershipID: m.ID()}, nil
 }
 
 // authorise is the decision the caller's authority is asked inside the
@@ -418,19 +404,14 @@ func (h CreateUserHandler) hashPassword(ctx context.Context, plain string) (pers
 func (h CreateUserHandler) buildPerson(
 	cmd CreateUserCommand,
 	existing *person.Person,
-	pwd person.PasswordHash,
 	now time.Time,
 ) (*person.Person, error) {
 	if existing != nil {
 		return existing, nil
 	}
-	// BRD line 241 + ADR 0053 — admin-provisioned credential. The
-	// inviting admin chose this initial password; force the new
-	// Person through the change-password flow on first login.
-	// Re-review 2 RR2-M6: it lives the temporary-password lifetime, like every password an
-	// admin types for someone else.
-	p, err := person.NewWithMustChangePassword(h.newPersonID(),
-		cmd.Email, cmd.FirstName, cmd.LastName, pwd, temporaryPasswordExpiry(h.joining.ttl, now), now)
+	// BRD line 241 + ADR 0053: the credential is the membership's login, issued after the
+	// membership is added ([joiningCredentials.issue]).
+	p, err := person.New(h.newPersonID(), cmd.Email, cmd.FirstName, cmd.LastName, now)
 	if err != nil {
 		return nil, fmt.Errorf("create user: construct person: %w", err)
 	}

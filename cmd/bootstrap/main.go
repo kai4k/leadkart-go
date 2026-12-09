@@ -245,7 +245,7 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 	}
 
 	// 2. SuperAdmin Person.
-	personID, err := superAdminPerson(ctx, tx, tenantID, address, password, firstName, lastName, now)
+	personID, hash, err := superAdminPerson(ctx, tx, tenantID, address, password, firstName, lastName, now)
 	if err != nil {
 		return err
 	}
@@ -291,6 +291,19 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 		return fmt.Errorf("upsert membership: %w", err)
 	}
 
+	// 4b. The membership's login (ADR 0079 amendment: a login is (company, email)): a new
+	// SuperAdmin signs in to the platform company with the configured password; a re-run keeps
+	// the login there is.
+	if hash != "" {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO identity.membership_logins (membership_id, password_hash, security_stamp, updated_at)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (membership_id) DO NOTHING
+		`, membershipID, hash, ids.NewV7().String(), now); err != nil {
+			return fmt.Errorf("upsert login: %w", err)
+		}
+	}
+
 	// 5. Role assignment.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO identity.role_assignments (
@@ -311,9 +324,9 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 	return nil
 }
 
-// superAdminPerson answers the SuperAdmin's person: a new one with the configured password, or
-// the person who has the address when they already are the platform SuperAdmin (a re-run; their
-// credential is theirs, never replaced). A person who has the address and is not the SuperAdmin
+// superAdminPerson answers the SuperAdmin's person: a new one and the configured password's hash
+// (for the platform membership's login), or the person who has the address when they already are
+// the platform SuperAdmin and no hash (a re-run; their credential is theirs, never replaced). A person who has the address and is not the SuperAdmin
 // (the SuperAdmin's old email, freed by an email change and given to a company's member with a
 // password someone else chose) is refused, and nothing is written (re-review 2 RR2-I1): the
 // operator points LEADKART_SUPERADMIN__EMAIL at the SuperAdmin's current email or a new address.
@@ -324,16 +337,16 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 // (FOR UPDATE), both held until the transaction ends: the order every authority command uses
 // (tenant lock, membership, person), so a revoke or deactivation cannot commit between this
 // check and step 5's grant, and the two cannot deadlock (re-review 4 R3).
-func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, address, password, firstName, lastName string, now time.Time) (string, error) {
+func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, address, password, firstName, lastName string, now time.Time) (personID, hash string, err error) {
 	if _, err := tx.ExecContext(ctx, adapters.LockTenantAuthoritySQL, platformTenantID); err != nil {
-		return "", fmt.Errorf("lock the platform tenant's authority: %w", err)
+		return "", "", fmt.Errorf("lock the platform tenant's authority: %w", err)
 	}
 	var (
 		existing  string
 		suspended bool
 		active    bool
 	)
-	err := tx.QueryRowContext(ctx, `SELECT id, is_globally_suspended, is_active FROM identity.persons WHERE email = $1 FOR UPDATE`, address).Scan(&existing, &suspended, &active)
+	err = tx.QueryRowContext(ctx, `SELECT id, is_globally_suspended, is_active FROM identity.persons WHERE email = $1 FOR UPDATE`, address).Scan(&existing, &suspended, &active)
 	switch {
 	case err == nil:
 		var wasSuperAdmin, isSuperAdmin bool
@@ -345,36 +358,35 @@ func superAdminPerson(ctx context.Context, tx *sql.Tx, platformTenantID, address
 			JOIN   identity.roles r ON r.id = ra.role_id AND r.tenant_id = m.tenant_id
 			WHERE  m.person_id = $1 AND m.tenant_id = $2 AND r.is_super_admin
 		`, existing, platformTenantID).Scan(&wasSuperAdmin, &isSuperAdmin); err != nil {
-			return "", fmt.Errorf("check the existing person: %w", err)
+			return "", "", fmt.Errorf("check the existing person: %w", err)
 		}
 		switch {
 		case !wasSuperAdmin:
-			return "", fmt.Errorf("%s names an existing person who is not the platform SuperAdmin; bootstrap attaches nobody: set it to the SuperAdmin's current email or to a new address", envSuperAdminEmail)
+			return "", "", fmt.Errorf("%s names an existing person who is not the platform SuperAdmin; bootstrap attaches nobody: set it to the SuperAdmin's current email or to a new address", envSuperAdminEmail)
 		case !isSuperAdmin:
-			return "", fmt.Errorf("%s names the platform SuperAdmin, deactivated (their platform membership or SuperAdmin role); bootstrap never restores access: reactivate them through the API or set it to a new address", envSuperAdminEmail)
+			return "", "", fmt.Errorf("%s names the platform SuperAdmin, deactivated (their platform membership or SuperAdmin role); bootstrap never restores access: reactivate them through the API or set it to a new address", envSuperAdminEmail)
 		case !active:
-			return "", fmt.Errorf("%s names the platform SuperAdmin, whose person is inactive (they cannot sign in); bootstrap never restores access and no API reactivates a person: set it to a new address", envSuperAdminEmail)
+			return "", "", fmt.Errorf("%s names the platform SuperAdmin, whose person is inactive (they cannot sign in); bootstrap never restores access and no API reactivates a person: set it to a new address", envSuperAdminEmail)
 		case suspended:
-			return "", fmt.Errorf("%s names the platform SuperAdmin, globally suspended (they cannot sign in); bootstrap never restores access: lift the suspension through the API or set it to a new address", envSuperAdminEmail)
+			return "", "", fmt.Errorf("%s names the platform SuperAdmin, globally suspended (they cannot sign in); bootstrap never restores access: lift the suspension through the API or set it to a new address", envSuperAdminEmail)
 		}
-		return existing, nil
+		return existing, "", nil
 	case !errors.Is(err, sql.ErrNoRows):
-		return "", fmt.Errorf("look up person: %w", err)
+		return "", "", fmt.Errorf("look up person: %w", err)
 	}
-	hash, err := argon2.Hash(password)
+	hash, err = argon2.Hash(password)
 	if err != nil {
-		return "", fmt.Errorf("hash password: %w", err)
+		return "", "", fmt.Errorf("hash password: %w", err)
 	}
-	personID := ids.NewV7().String()
+	personID = ids.NewV7().String()
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO identity.persons (
-		    id, email, first_name, last_name,
-		    password_hash, security_stamp, is_active, created_at
-		) VALUES ($1, $2, $3, $4, $5, $6, true, $7)
-	`, personID, address, firstName, lastName, hash, ids.NewV7().String(), now); err != nil {
-		return "", fmt.Errorf("insert person: %w", err)
+		    id, email, first_name, last_name, is_active, created_at
+		) VALUES ($1, $2, $3, $4, true, $5)
+	`, personID, address, firstName, lastName, now); err != nil {
+		return "", "", fmt.Errorf("insert person: %w", err)
 	}
-	return personID, nil
+	return personID, hash, nil
 }
 
 // reportStatus runs read-only queries to confirm whether the

@@ -21,6 +21,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 )
@@ -116,21 +118,30 @@ func (e *evictorSpy) snapshot() []string {
 	return append([]string(nil), e.calls...)
 }
 
-// A committed write that rotates the stamp evicts the cached one AFTER the commit
-// (inside a unit of work too), never when the transaction rolls back, and never for a
-// write that leaves the stamp alone.
-func TestPersonRepository_StampRotation_EvictsAfterTheCommit(t *testing.T) {
+// A committed write that rotates a login's stamp evicts the person's cached session guard AFTER
+// the commit (inside a unit of work too), never when the transaction rolls back, and never for a
+// write that leaves the stamp alone (ADR 0079 amendment: the stamp is the login's).
+func TestLoginRepository_StampRotation_EvictsAfterTheCommit(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
 	persons := adapters.NewPersonRepository(pool, tx)
+	tn := seedTenant(t, adapters.NewTenantRepository(pool, tx))
 	p := seedPerson(t, persons, "evict-"+ids.NewV7().String()+"@example.test")
+	m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tn.ID(), "", testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapters.NewMembershipRepository(pool, tx).Add(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
 	spy := &evictorSpy{read: func(ctx context.Context) (string, error) {
 		var s string
-		err := pool.QueryRow(ctx, `SELECT security_stamp::text FROM identity.persons WHERE id = $1`, p.ID().String()).Scan(&s)
+		err := pool.QueryRow(ctx, `SELECT security_stamp::text FROM identity.membership_logins WHERE membership_id = $1`, m.ID().String()).Scan(&s)
 		return s, err
 	}}
-	persons.WithStampEvictor(spy)
+	logins := adapters.NewLoginRepository(pool, tx).WithStampEvictor(spy)
+	owner := login.OwnerOf(m)
 	storedStamp := func() string {
 		s, err := spy.read(t.Context())
 		if err != nil {
@@ -138,21 +149,21 @@ func TestPersonRepository_StampRotation_EvictsAfterTheCommit(t *testing.T) {
 		}
 		return s
 	}
-	original := storedStamp()
 
-	// A write that does not touch the stamp evicts nothing.
-	if err := persons.UpdateByID(t.Context(), p.ID(), func(loaded *person.Person) (bool, error) { return true, nil }); err != nil {
+	// A write that does not touch the stamp (here the login's first) evicts nothing.
+	if err := logins.UpdateByID(t.Context(), owner, func(*login.Login) (bool, error) { return true, nil }); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(spy.snapshot()); n != 0 {
 		t.Fatalf("%d evictions for a write that left the stamp alone", n)
 	}
+	original := storedStamp()
 
 	// A rotation inside a unit of work that rolls back evicts nothing.
 	boom := errors.New("rollback")
-	err := tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-		if err := persons.UpdateByID(ctx, p.ID(), func(loaded *person.Person) (bool, error) {
-			return true, loaded.RotateSecurityStamp("test", time.Now().UTC())
+	err = tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+		if err := logins.UpdateByID(ctx, owner, func(l *login.Login) (bool, error) {
+			return true, l.RotateSecurityStamp("test", testNow)
 		}); err != nil {
 			return err
 		}
@@ -167,8 +178,8 @@ func TestPersonRepository_StampRotation_EvictsAfterTheCommit(t *testing.T) {
 
 	// A rotation inside a unit of work evicts once, after the commit.
 	if err := tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-		if err := persons.UpdateByID(ctx, p.ID(), func(loaded *person.Person) (bool, error) {
-			return true, loaded.RotateSecurityStamp("test", time.Now().UTC())
+		if err := logins.UpdateByID(ctx, owner, func(l *login.Login) (bool, error) {
+			return true, l.RotateSecurityStamp("test", testNow)
 		}); err != nil {
 			return err
 		}
@@ -184,9 +195,9 @@ func TestPersonRepository_StampRotation_EvictsAfterTheCommit(t *testing.T) {
 		t.Fatalf("evictions = %v, want exactly one that already saw the committed stamp (original %s)", calls, original)
 	}
 
-	// And outside a unit of work (the adapter's own transaction).
-	if err := persons.UpdateByID(t.Context(), p.ID(), func(loaded *person.Person) (bool, error) {
-		return true, loaded.RotateSecurityStamp("test", time.Now().UTC())
+	// And outside a unit of work (the adapter's own transaction, scoped to the login's tenant).
+	if err := logins.UpdateByID(t.Context(), owner, func(l *login.Login) (bool, error) {
+		return true, l.RotateSecurityStamp("test", testNow)
 	}); err != nil {
 		t.Fatal(err)
 	}

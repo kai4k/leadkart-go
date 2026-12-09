@@ -4,67 +4,61 @@
 
 -- name: InsertPerson :exec
 INSERT INTO identity.persons (
-    id, email, first_name, last_name, password_hash, security_stamp,
+    id, email, first_name, last_name,
     is_active, created_at,
     is_globally_suspended, global_suspension_reason, globally_suspended_at,
     created_by_person_id,
-    must_change_password, failed_login_count, locked_until, last_failed_login_at,
-    current_session_id, temporary_password_expires_at
+    failed_login_count, locked_until, last_failed_login_at,
+    current_session_id
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10, $11,
-    $12,
-    $13, $14, $15, $16,
-    $17, $18
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9,
+    $10,
+    $11, $12, $13,
+    $14
 );
 
 -- name: InsertPersons :exec
 -- The bulk import's persons (plan 2026-12-07): one multi-row statement for a whole chunk.
 -- INSERT ... SELECT FROM unnest, never COPY (COPY FROM is refused on row-level-security
--- tables; persons is global, but the import writes every table the same way). An empty
--- password hash is NULL: an imported person has no credential until activation. Every
--- column a brand-new person can carry is listed; the rest keep their defaults
--- (not suspended, no failed logins, no lock, no session).
+-- tables; persons is global, but the import writes every table the same way). A person holds
+-- no credential (ADR 0079 amendment: the login is the membership's). Every column a brand-new
+-- person can carry is listed; the rest keep their defaults (not suspended, no failed logins, no
+-- lock, no session).
 INSERT INTO identity.persons (
-    id, email, first_name, last_name, password_hash, security_stamp,
-    is_active, created_at, must_change_password, temporary_password_expires_at
+    id, email, first_name, last_name, is_active, created_at
 )
-SELECT u.id, u.email, u.first_name, u.last_name, NULLIF(u.password_hash, ''), u.security_stamp,
-       u.is_active, u.created_at, u.must_change_password, u.temporary_password_expires_at
+SELECT u.id, u.email, u.first_name, u.last_name, u.is_active, u.created_at
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(emails)::text[]) AS email,
                unnest(sqlc.arg(first_names)::text[]) AS first_name,
                unnest(sqlc.arg(last_names)::text[]) AS last_name,
-               unnest(sqlc.arg(password_hashes)::text[]) AS password_hash,
-               unnest(sqlc.arg(security_stamps)::uuid[]) AS security_stamp,
                unnest(sqlc.arg(is_actives)::boolean[]) AS is_active,
-               unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at,
-               unnest(sqlc.arg(must_change_passwords)::boolean[]) AS must_change_password,
-               unnest(sqlc.arg(temporary_password_expires_ats)::timestamptz[]) AS temporary_password_expires_at) AS u;
+               unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS u;
 
 -- name: GetPersonByID :one
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       failed_login_count, locked_until, last_failed_login_at,
+       current_session_id
 FROM   identity.persons
 WHERE  id = $1;
 
 -- name: GetPersonByIDForUpdate :one
 -- The aggregate-writer load (UpdateByID): takes the row lock so every writer of
 -- a person serialises on it (UpdatePerson rewrites every column from the
--- loaded snapshot, so an unlocked load can write back a stale password hash,
--- stamp or suspension). FOR NO KEY UPDATE: conflicts with other writers but not
+-- loaded snapshot, so an unlocked load can write back a stale email, session
+-- or suspension). FOR NO KEY UPDATE: conflicts with other writers but not
 -- with the FOR KEY SHARE a foreign-key check takes (memberships, refresh
 -- families referencing the person).
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       failed_login_count, locked_until, last_failed_login_at,
+       current_session_id
 FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -80,12 +74,12 @@ FOR NO KEY UPDATE;
 -- Lock order: person (no key update, share) -> the NEW family row -> (one device at
 -- a time, ADR 0068 D15) the person's current session, under the lock already held ->
 -- each OTHER active family of the person, revoked.
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       failed_login_count, locked_until, last_failed_login_at,
+       current_session_id
 FROM   identity.persons
 WHERE  id = $1
 FOR SHARE;
@@ -94,22 +88,22 @@ FOR SHARE;
 -- Batched hydration — single round-trip via `id = ANY(...)` instead of
 -- N GetPersonByID calls. Column list mirrors GetPersonByID exactly so
 -- it reuses the IdentityPerson model.
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       failed_login_count, locked_until, last_failed_login_at,
+       current_session_id
 FROM   identity.persons
 WHERE  id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: GetPersonByEmail :one
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       failed_login_count, locked_until, last_failed_login_at,
+       current_session_id
 FROM   identity.persons
 WHERE  email = $1;
 
@@ -122,82 +116,78 @@ WHERE  email = $1;
 -- guard), so a chunk naming 500 people never waits for, or holds up, those writers, and an
 -- activation of several of them in another company cannot deadlock with it. Same columns as
 -- GetPersonByID.
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       failed_login_count, locked_until, last_failed_login_at,
+       current_session_id
 FROM   identity.persons
 WHERE  email = ANY(sqlc.arg(emails)::text[])
 ORDER  BY id
 FOR KEY SHARE;
 
 -- name: GetPersonAndActiveMembershipsByEmail :many
--- Single-roundtrip auth-routing lookup for the login flow: the Person by
--- email with every company they are Active in (ADR 0079: one person may be
--- Active in several), one row per Active membership, named and with the
--- company's status. LEFT JOIN so a Person without an Active Membership
--- still surfaces as one row with NULL membership columns; the login handler
--- maps that to the same generic invalid_credentials response. Every login
--- branch runs this one query, whatever it finds.
+-- Single-roundtrip auth-routing lookup for the login flow (ADR 0079 amendment, 2026-12-09: a
+-- login is a membership's): the Person by email with every CURRENT (active or inactive)
+-- membership, its login's credential and its company, one row per membership. LEFT JOIN so a
+-- Person without one still surfaces as one row with NULL membership columns, and a membership
+-- with no login row as NULL credential columns. Every login branch runs this one query,
+-- whatever it finds; the password is checked against each current login that has one.
 --
--- Ordered by the company's display name (case-insensitive) then the
--- membership id, the order the company choice lists them in. Roles and
--- permission overrides are read separately, only once the password
--- verified (LoadMembership).
+-- Ordered by the company's display name (case-insensitive) then the membership id, the order
+-- the company choice lists them in. Roles and permission overrides are read separately, only
+-- once the password verified (LoadMembership).
 SELECT p.id                              AS person_id,
        p.email,
        p.first_name,
        p.last_name,
-       p.password_hash,
-       p.security_stamp,
        p.is_active,
        p.created_at                      AS person_created_at,
        p.is_globally_suspended,
        p.global_suspension_reason,
        p.globally_suspended_at,
        p.created_by_person_id,
-       p.must_change_password,
        p.failed_login_count,
        p.locked_until,
        p.last_failed_login_at,
        p.current_session_id,
-       p.temporary_password_expires_at,
        m.id                              AS membership_id,
        m.tenant_id,
+       m.status                          AS membership_status,
        t.slug                            AS tenant_slug,
        t.display_name                    AS tenant_display_name,
-       t.status                          AS tenant_status
+       t.status                          AS tenant_status,
+       l.password_hash,
+       l.security_stamp,
+       l.must_change_password,
+       l.temporary_password_expires_at
 FROM   identity.persons p
 LEFT   JOIN identity.tenant_memberships m
-       ON  m.person_id = p.id AND m.status = 'active'
+       ON  m.person_id = p.id AND m.status IN ('active', 'inactive')
 LEFT   JOIN identity.tenants t
        ON  t.id = m.tenant_id
+LEFT   JOIN identity.membership_logins l
+       ON  l.membership_id = m.id
 WHERE  p.email = $1
 ORDER  BY lower(t.display_name), m.id;
 
 -- name: UpdatePerson :exec
--- General-purpose update covering ChangePassword, the admin reset, an email
--- change, global suspension / lift and the lockout-state transitions on the
--- self-contained Login success path. Repository writes whatever the aggregate
--- currently says.
+-- General-purpose update covering a staff email change, the profile, global
+-- suspension / lift, the session and the lockout-state transitions. Repository
+-- writes whatever the aggregate currently says.
 UPDATE identity.persons
 SET    email                            = $2,
        first_name                       = $3,
        last_name                        = $4,
-       password_hash                    = $5,
-       security_stamp                   = $6,
-       is_active                        = $7,
-       is_globally_suspended            = $8,
-       global_suspension_reason         = $9,
-       globally_suspended_at            = $10,
-       must_change_password             = $11,
-       failed_login_count               = $12,
-       locked_until                     = $13,
-       last_failed_login_at             = $14,
-       current_session_id               = $15,
-       temporary_password_expires_at    = $16
+       is_active                        = $5,
+       is_globally_suspended            = $6,
+       global_suspension_reason         = $7,
+       globally_suspended_at            = $8,
+       failed_login_count               = $9,
+       locked_until                     = $10,
+       last_failed_login_at             = $11,
+       current_session_id               = $12
 WHERE  id = $1;
 
 -- name: RegisterPersonSuccessfulLogin :one

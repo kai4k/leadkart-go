@@ -18,9 +18,9 @@ func TestLogin_TheGateIsAskedPerPersonNotPerAddress(t *testing.T) {
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "correct horse battery staple"
-	known := newPersonWithPassword(t, plain)
+	known := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, known, activeMembership(t, known, tn))
+	seedLoginCandidate(t, rig, known, activeMembership(t, known, tn), plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}

@@ -88,10 +88,6 @@ const (
 	// ImportCodeStaffEmail: the address is LeadKart staff's (a current member of the platform
 	// tenant); a company never attaches it (owner decision 2026-12-08, [ErrStaffEmail]).
 	ImportCodeStaffEmail = "staff_email"
-	// ImportWarningPersonExisted: the address belongs to a person who holds a login and is still
-	// with another company, so they keep it when activated ([keepsSharedLogin]; ADR 0079, owner
-	// decision 2026-12-08). Commit answers only.
-	ImportWarningPersonExisted = "person_existed"
 )
 
 // ImportMembersHandler imports one chunk of team members (plan 2026-12-07): every row is judged
@@ -664,7 +660,8 @@ func (d *importDecision) projectManager(m *membership.Membership, p *person.Pers
 }
 
 // place builds what a passing row writes: the membership with its roles and manager, and the
-// person when it is new; an existing person Active in another company is warned about (commit).
+// person when it is new. An existing person joins with their names; their login in this company is
+// issued at activation, like a new person's (ADR 0079 amendment, goal 7).
 func (d *importDecision) place(i int, in membership.ImportedMember, roles []*role.Role, mgr rowManager, existing *person.Person, state authority.PersonState) error {
 	p := d.plans[i]
 	in.RoleIDs, in.ReportsTo = roleIDsOf(roles), mgr.id
@@ -685,8 +682,6 @@ func (d *importDecision) place(i int, in membership.ImportedMember, roles []*rol
 			return fmt.Errorf("import members: row %d: %w", i, err)
 		}
 		row.newPerson = true
-	} else if !d.cmd.Request.DryRun && keepsSharedLogin(existing, d.known.current[existing.ID()], d.cmd.TenantID) {
-		d.v.Warn(i, ImportWarningPersonExisted)
 	}
 	d.placed[i] = row
 	return nil

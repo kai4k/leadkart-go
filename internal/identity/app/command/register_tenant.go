@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/seed"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -57,10 +58,6 @@ type RegisterTenantResult struct {
 	TenantID     tenant.ID
 	PersonID     person.ID
 	MembershipID membership.ID
-	// PersonExisted is true when the owner is an existing person Active in another company: they
-	// own the new company with the login they have (ADR 0079), and the typed onboarding password
-	// was not set.
-	PersonExisted bool
 }
 
 // RegisterTenantHandler orchestrates the three-aggregate registration
@@ -124,8 +121,9 @@ func (h RegisterTenantHandler) WithBreachChecker(c passwordpolicy.Checker) Regis
 // `func() <T>.ID { return <T>.ID(ids.NewV7().String()) }`; tests
 // inject deterministic counters so the minted IDs are pinnable.
 //
-// families are the refresh families a returning owner's sessions end in (re-review 2 RR2-M3:
-// a constructor dependency, so a build that could not end them never starts).
+// logins hold the owner membership's login (ADR 0079 amendment); families are the refresh
+// families the join ends in the new company (re-review 2 RR2-M3: a constructor dependency, so a
+// build that could not end them never starts).
 func NewRegisterTenantHandler(
 	uow pg.UnitOfWork,
 	tenants tenant.Repository,
@@ -133,13 +131,14 @@ func NewRegisterTenantHandler(
 	memberships membership.Repository,
 	roles role.Repository,
 	families refreshtoken.Repository,
+	logins login.Repository,
 	now func() time.Time,
 	newTenantID func() tenant.ID,
 	newPersonID func() person.ID,
 	newMembershipID func() membership.ID,
 ) RegisterTenantHandler {
-	if families == nil {
-		panic("command: NewRegisterTenantHandler families required")
+	if families == nil || logins == nil {
+		panic("command: NewRegisterTenantHandler families and logins required")
 	}
 	if newTenantID == nil {
 		panic("command: NewRegisterTenantHandler newTenantID required")
@@ -163,7 +162,7 @@ func NewRegisterTenantHandler(
 		newTenantID:     newTenantID,
 		newPersonID:     newPersonID,
 		newMembershipID: newMembershipID,
-		joining:         joiningCredentials{families: families},
+		joining:         joiningCredentials{logins: logins, families: families},
 	}
 }
 
@@ -178,11 +177,11 @@ func NewRegisterTenantHandler(
 //     connection).
 //  2. Pre-tx lookup of the owner's person by email.
 //  3. Single-tx persist of Tenant + Person (find-or-create) +
-//     Membership. An existing owner is locked and read again first: one
-//     Active in another company owns the new company with the login they
-//     have (ADR 0079); one Active nowhere gets the onboarding password
-//     (ADR 0078). All three integration events fire from one outbox
-//     batch — subscribers see a consistent post-onboarding state.
+//     Membership. An existing owner is locked and read again first. The
+//     owner membership's login gets the onboarding password, whoever the
+//     person is (ADR 0079 amendment, ADR 0078). All three integration events
+//     fire from one outbox batch — subscribers see a consistent
+//     post-onboarding state.
 //  4. Post-commit: idempotent default-role seeding + CompanyOwner
 //     assignment. Split from main tx because role.Repository.Add
 //     opens its own TxScopeTenant tx; each step is independently
@@ -221,7 +220,7 @@ func (h RegisterTenantHandler) Handle(
 // restarts it ([joinRetrying]).
 func (h RegisterTenantHandler) register(ctx context.Context, cmd RegisterTenantCommand, pwd person.PasswordHash, now time.Time) (RegisterTenantResult, error) {
 	// Pre-tx lookup of the owner's person by email; nil-existing = create-fresh path inside the
-	// tx. Whether an existing owner keeps their login is decided under their row lock there.
+	// tx.
 	existing, err := h.persons.GetByEmail(ctx, cmd.AdminEmail)
 	switch {
 	case errors.Is(err, person.ErrNotFound):
@@ -271,12 +270,10 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 	var result RegisterTenantResult
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		tid := h.newTenantID()
-		keepsLogin := false
 		if existing != nil {
 			// Re-review 2 RR2-M4: the returning owner's person row first (one lock order for
-			// every return to a company), read again under it; one still with another company
-			// keeps their login ([keepsSharedLogin]; ADR 0079, owner decision 2026-12-08).
-			back, lerr := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.AdminEmail, tid)
+			// every return to a company), read again under it.
+			back, lerr := lockReturning(ctx, h.persons, h.memberships, existing.ID(), cmd.AdminEmail)
 			if lerr != nil {
 				return lerr
 			}
@@ -284,7 +281,7 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 			if err := refuseStaff(tid, staff, back.current); err != nil {
 				return err
 			}
-			existing, keepsLogin = back.person, back.keepsLogin
+			existing = back.person
 		}
 		t, terr := tenant.New(
 			tid,
@@ -309,7 +306,7 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 		if terr := h.tenants.Add(ctx, t); terr != nil {
 			return fmt.Errorf("persist tenant: %w", terr)
 		}
-		p, perr := h.findOrCreatePerson(ctx, cmd, existing, pwd, now)
+		p, perr := h.findOrCreatePerson(ctx, cmd, existing, now)
 		if perr != nil {
 			return perr
 		}
@@ -317,21 +314,13 @@ func (h RegisterTenantHandler) persistAggregatesInTx(
 		if merr != nil {
 			return merr
 		}
-		if existing != nil && !keepsLogin {
-			// A returning person owns the new company with ITS onboarding password, never
-			// with a credential last set under another company's authority (ADR 0078,
-			// re-review OOS-1), issued by the operator registering the company (RR2-M2).
-			issue := person.InitialPasswordIssue{TenantID: t.ID().String(), MembershipID: m.ID().String(), By: cmd.IssuedBy}
-			if err := h.joining.issue(ctx, h.persons, p.ID(), pwd, issue, now); err != nil {
-				return fmt.Errorf("register tenant: %w", err)
-			}
+		// The owner signs in to the new company with ITS onboarding password; a login of theirs
+		// in another company is untouched (ADR 0079 amendment, ADR 0078 OOS-1), issued by the
+		// operator registering the company (RR2-M2).
+		if err := h.joining.issue(ctx, m, pwd, cmd.IssuedBy, now); err != nil {
+			return fmt.Errorf("register tenant: %w", err)
 		}
-		result = RegisterTenantResult{
-			TenantID:      t.ID(),
-			PersonID:      p.ID(),
-			MembershipID:  m.ID(),
-			PersonExisted: keepsLogin,
-		}
+		result = RegisterTenantResult{TenantID: t.ID(), PersonID: p.ID(), MembershipID: m.ID()}
 		return nil
 	})
 	if err != nil {
@@ -350,22 +339,14 @@ func (h RegisterTenantHandler) findOrCreatePerson(
 	ctx context.Context,
 	cmd RegisterTenantCommand,
 	existing *person.Person,
-	pwd person.PasswordHash,
 	now time.Time,
 ) (*person.Person, error) {
 	if existing != nil {
 		return existing, nil
 	}
-	// BRD line 241 + ADR 0053 — admin/operator-provisioned credential.
-	// The admin chose this initial password during tenant onboarding;
-	// force the new admin Person through the change-password flow on
-	// first login. Cleared on self-change / self-reset paths.
-	// Re-review 2 RR2-M6: it lives the temporary-password lifetime.
-	p, err := person.NewWithMustChangePassword(
-		h.newPersonID(),
-		cmd.AdminEmail, cmd.AdminFirstName, cmd.AdminLastName, pwd,
-		temporaryPasswordExpiry(h.joining.ttl, now), now,
-	)
+	// BRD line 241 + ADR 0053: the credential is the owner membership's login, issued after the
+	// membership is added ([joiningCredentials.issue]).
+	p, err := person.New(h.newPersonID(), cmd.AdminEmail, cmd.AdminFirstName, cmd.AdminLastName, now)
 	if err != nil {
 		return nil, fmt.Errorf("construct person: %w", err)
 	}

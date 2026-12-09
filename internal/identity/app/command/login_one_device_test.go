@@ -16,9 +16,9 @@ func TestLogin_ASignInEndsThePersonsOtherSession(t *testing.T) {
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn), plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}

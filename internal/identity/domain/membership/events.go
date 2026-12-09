@@ -156,3 +156,22 @@ type ManagerRemovedEvent struct {
 }
 
 func (ManagerRemovedEvent) isMembershipEvent() {}
+
+// MovedToPersonEvent fires when [Membership.MoveToPerson] moves the membership to the person who
+// holds its new email (ADR 0079 amendment, goal 5): the company changed the address its member
+// signs in with, and only this company's membership follows it. The stamp-cache subscriber evicts
+// both persons; the family subscriber ends the moved membership's sessions; Notifications tells
+// the membership's inbox.
+type MovedToPersonEvent struct {
+	MembershipID ID
+	TenantID     tenant.ID
+	FromPersonID person.ID
+	ToPersonID   person.ID
+	OldEmail     string
+	NewEmail     string
+	By           person.ID
+	RequestID    string
+	At           time.Time
+}
+
+func (MovedToPersonEvent) isMembershipEvent() {}

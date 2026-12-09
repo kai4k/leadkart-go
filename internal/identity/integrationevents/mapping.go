@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -145,12 +146,6 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
-	case person.PasswordChangedEvent:
-		return PersonPasswordChangedV1{
-			PersonID:      mustParseUUID(e.PersonID.String()),
-			OccurredAtUTC: e.At.UTC(),
-		}, nil
-
 	case person.ProfileUpdatedEvent:
 		return PersonProfileUpdatedV1{
 			PersonID:      mustParseUUID(e.PersonID.String()),
@@ -158,13 +153,6 @@ func FromDomainEvent(d any) (Event, error) {
 			OldLastName:   e.OldLastName,
 			NewFirstName:  e.NewFirstName,
 			NewLastName:   e.NewLastName,
-			OccurredAtUTC: e.At.UTC(),
-		}, nil
-
-	case person.SecurityStampRotatedEvent:
-		return PersonSecurityStampRotatedV1{
-			PersonID:      mustParseUUID(e.PersonID.String()),
-			Reason:        e.Reason,
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
@@ -181,20 +169,55 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
-	case person.PasswordResetByAdminEvent:
+	// ----- Login (ADR 0079 amendment: one login per membership) ------
+
+	case login.PasswordChangedEvent:
+		return PersonPasswordChangedV1{
+			PersonID:      mustParseUUID(e.Owner.PersonID.String()),
+			TenantID:      e.Owner.TenantID.String(),
+			MembershipID:  e.Owner.MembershipID.String(),
+			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case login.SecurityStampRotatedEvent:
+		return PersonSecurityStampRotatedV1{
+			PersonID:      mustParseUUID(e.Owner.PersonID.String()),
+			TenantID:      e.Owner.TenantID.String(),
+			MembershipID:  e.Owner.MembershipID.String(),
+			Reason:        e.Reason,
+			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case login.PasswordResetByAdminEvent:
 		return PersonPasswordResetByAdminV1{
-			PersonID:      mustParseUUID(e.PersonID.String()),
+			PersonID:      mustParseUUID(e.Owner.PersonID.String()),
+			TenantID:      e.Owner.TenantID.String(),
+			MembershipID:  e.Owner.MembershipID.String(),
 			ResetBy:       mustParseUUID(e.By.String()),
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
-	case person.InitialPasswordIssuedEvent:
+	case login.InitialPasswordIssuedEvent:
 		return PersonInitialPasswordIssuedV1{
-			PersonID:      mustParseUUID(e.PersonID.String()),
-			TenantID:      e.TenantID,
-			MembershipID:  e.MembershipID,
+			PersonID:      mustParseUUID(e.Owner.PersonID.String()),
+			TenantID:      e.Owner.TenantID.String(),
+			MembershipID:  e.Owner.MembershipID.String(),
 			IssuedBy:      e.By.String(),
 			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case membership.MovedToPersonEvent:
+		return PersonEmailChangedV1{
+			PersonID:           mustParseUUID(e.FromPersonID.String()),
+			MovedToPersonID:    mustParseUUID(e.ToPersonID.String()),
+			TenantID:           e.TenantID.String(),
+			OldEmail:           e.OldEmail,
+			NewEmail:           e.NewEmail,
+			ChangedBy:          mustParseUUID(e.By.String()),
+			RequestID:          e.RequestID,
+			NotifyTenantID:     e.TenantID.String(),
+			NotifyMembershipID: e.MembershipID.String(),
+			OccurredAtUTC:      e.At.UTC(),
 		}, nil
 
 	case person.EmailChangedEvent:

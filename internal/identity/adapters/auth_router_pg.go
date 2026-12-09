@@ -51,42 +51,23 @@ func derefStr(s *string) string {
 	return *s
 }
 
-// SwitchedOffSomewhere satisfies [command.AuthRouter]: whether the person holds an Inactive
-// membership in any tenant, read under the platform scope (review M7).
-func (r *AuthRouterPG) SwitchedOffSomewhere(ctx context.Context, id person.ID) (bool, error) {
-	pid, err := uuid.Parse(id.String())
-	if err != nil {
-		return false, fmt.Errorf("auth router: parse person id %q: %w", id, err)
-	}
-	var off bool
-	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		off, err = r.q.WithTx(tx).PersonHasInactiveMembership(ctx, pgconv.PgUUID(pid))
-		return err
-	})
-	if err != nil {
-		return false, fmt.Errorf("auth router: switched-off memberships: %w", err)
-	}
-	return off, nil
-}
-
 // ResolveByEmail satisfies the consumer-defined `command.AuthRouter` interface.
 //
 // Returns:
-//   - (*Person, companies, nil) — Person found; companies are every company they are Active in
-//     (ADR 0079), ordered by name, with each company's status; empty when none (the login
-//     handler treats that as invalid_credentials, OWASP enumeration safety).
+//   - (*Person, candidates, nil) — Person found; candidates are their CURRENT (Active or
+//     Inactive) memberships with each one's login (ADR 0079 amendment: a login is a
+//     membership's), ordered by the company's name, with each company's status; empty when none.
 //   - (nil, nil, person.ErrNotFound) — no Person for this email.
 //
 // One query on every branch, under TxScopePlatform so the JOIN sees tenant_memberships
-// (RLS+FORCE) across tenants through the partial index idx_memberships_person_active.
+// (RLS+FORCE) across tenants.
 func (r *AuthRouterPG) ResolveByEmail(
 	ctx context.Context,
 	e email.Address,
-) (*person.Person, []signin.Company, error) {
+) (*person.Person, []signin.Candidate, error) {
 	var (
-		p         *person.Person
-		companies []signin.Company
+		p          *person.Person
+		candidates []signin.Candidate
 	)
 	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).GetPersonAndActiveMembershipsByEmail(ctx, e.String())
@@ -103,20 +84,15 @@ func (r *AuthRouterPG) ResolveByEmail(
 			Email:                  row.Email,
 			FirstName:              row.FirstName,
 			LastName:               row.LastName,
-			PasswordHash:           row.PasswordHash,
-			SecurityStamp:          row.SecurityStamp,
 			IsActive:               row.IsActive,
 			CreatedAt:              row.PersonCreatedAt,
 			IsGloballySuspended:    row.IsGloballySuspended,
 			GlobalSuspensionReason: row.GlobalSuspensionReason,
 			GloballySuspendedAt:    row.GloballySuspendedAt,
-			MustChangePassword:     row.MustChangePassword,
 			FailedLoginCount:       row.FailedLoginCount,
 			LockedUntil:            row.LockedUntil,
 			LastFailedLoginAt:      row.LastFailedLoginAt,
 			CurrentSessionID:       row.CurrentSessionID,
-
-			TemporaryPasswordExpiresAt: row.TemporaryPasswordExpiresAt,
 		})
 		if err != nil {
 			return err
@@ -124,29 +100,59 @@ func (r *AuthRouterPG) ResolveByEmail(
 		p = hp
 		for _, row := range rows {
 			// MembershipID.Valid is the "JOIN matched" indicator; a person with no
-			// Active membership is one row without one.
+			// current membership is one row without one.
 			if !row.MembershipID.Valid {
 				continue
 			}
-			c, err := signInCompany(row.MembershipID, row.TenantID, derefStr(row.TenantSlug), derefStr(row.TenantDisplayName), derefStr(row.TenantStatus))
+			c, err := signInCandidate(row)
 			if err != nil {
 				return err
 			}
-			companies = append(companies, c)
+			candidates = append(candidates, c)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	return p, companies, nil
+	return p, candidates, nil
+}
+
+// signInCandidate maps one membership row of [AuthRouterPG.ResolveByEmail]: the company and the
+// login (no login row, or one without a password, is the zero hash: never matched).
+func signInCandidate(row db.GetPersonAndActiveMembershipsByEmailRow) (signin.Candidate, error) {
+	c, err := signInCompany(row.MembershipID, row.TenantID, derefStr(row.TenantSlug), derefStr(row.TenantDisplayName), derefStr(row.TenantStatus))
+	if err != nil {
+		return signin.Candidate{}, err
+	}
+	hash, err := hashFromPg(row.PasswordHash)
+	if err != nil {
+		return signin.Candidate{}, err
+	}
+	status, err := membership.ParseStatus(derefStr(row.MembershipStatus))
+	if err != nil {
+		return signin.Candidate{}, fmt.Errorf("auth router: membership status: %w", err)
+	}
+	out := signin.Candidate{
+		Company:                    c,
+		Active:                     status == membership.StatusActive,
+		Hash:                       hash,
+		TemporaryPasswordExpiresAt: pgconv.TimeFromPg(row.TemporaryPasswordExpiresAt),
+	}
+	if row.SecurityStamp.Valid {
+		out.Stamp = pgconv.UUIDFromPg(row.SecurityStamp).String()
+	}
+	if row.MustChangePassword != nil {
+		out.MustChangePassword = *row.MustChangePassword
+	}
+	return out, nil
 }
 
 var _ query.SignInCompanyReader = (*AuthRouterPG)(nil)
 
-// SignInState satisfies [query.SignInCompanyReader]: the person's security stamp and how many
-// sessions they ever opened, and the companies they are Active in as ResolveByEmail lists them, by person id
-// (ADR 0079: the company choice), read in one platform-scoped transaction. A person who is gone is
+// SignInState satisfies [query.SignInCompanyReader]: how many sessions the person ever opened and
+// the companies they are Active in with their logins' stamps, by person id (ADR 0079 and its
+// amendment: the company choice), read in one platform-scoped transaction. A person who is gone is
 // [person.ErrNotFound].
 func (r *AuthRouterPG) SignInState(ctx context.Context, personID person.ID) (query.SignInState, error) {
 	pid, err := uuid.Parse(personID.String())
@@ -156,16 +162,12 @@ func (r *AuthRouterPG) SignInState(ctx context.Context, personID person.ID) (que
 	var out query.SignInState
 	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		row, err := q.GetPersonByID(ctx, pgconv.PgUUID(pid))
+		_, err := q.GetPersonByID(ctx, pgconv.PgUUID(pid))
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return person.ErrNotFound
 		case err != nil:
 			return fmt.Errorf("auth router: get person: %w", err)
-		}
-		p, err := rowToPerson(row)
-		if err != nil {
-			return err
 		}
 		opened, err := q.CountFamiliesForPerson(ctx, pgconv.PgUUID(pid))
 		if err != nil {
@@ -175,14 +177,11 @@ func (r *AuthRouterPG) SignInState(ctx context.Context, personID person.ID) (que
 		if err != nil {
 			return fmt.Errorf("auth router: list sign-in companies: %w", err)
 		}
-		out = query.SignInState{Stamp: p.SecurityStamp().String(), Opened: int(opened), Companies: make([]signin.Company, 0, len(rows))}
-		for _, row := range rows {
-			c, err := signInCompany(row.MembershipID, row.TenantID, row.TenantSlug, row.TenantDisplayName, row.TenantStatus)
-			if err != nil {
-				return err
-			}
-			out.Companies = append(out.Companies, c)
+		companies, err := stampedCompanies(rows)
+		if err != nil {
+			return err
 		}
+		out = query.SignInState{Opened: int(opened), Companies: companies}
 		return nil
 	})
 	if err != nil {
@@ -192,31 +191,42 @@ func (r *AuthRouterPG) SignInState(ctx context.Context, personID person.ID) (que
 }
 
 // ListSignInCompanies satisfies [query.SignInCompanyLister]: the companies the person is Active
-// in, as ResolveByEmail lists them, by person id (ADR 0079: the switch-company menu), read in a
+// in, with their logins' stamps, by person id (ADR 0079: the switch-company menu), read in a
 // platform-scoped transaction. A person who is gone or Active nowhere has none.
-func (r *AuthRouterPG) ListSignInCompanies(ctx context.Context, personID person.ID) ([]signin.Company, error) {
+func (r *AuthRouterPG) ListSignInCompanies(ctx context.Context, personID person.ID) ([]query.StampedCompany, error) {
 	pid, err := uuid.Parse(personID.String())
 	if err != nil {
 		return nil, fmt.Errorf("auth router: parse person id %q: %w", personID, err)
 	}
-	var out []signin.Company
+	var out []query.StampedCompany
 	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).ListSignInCompaniesForPerson(ctx, pgconv.PgUUID(pid))
 		if err != nil {
 			return fmt.Errorf("auth router: list sign-in companies: %w", err)
 		}
-		out = make([]signin.Company, 0, len(rows))
-		for _, row := range rows {
-			c, err := signInCompany(row.MembershipID, row.TenantID, row.TenantSlug, row.TenantDisplayName, row.TenantStatus)
-			if err != nil {
-				return err
-			}
-			out = append(out, c)
-		}
-		return nil
+		out, err = stampedCompanies(rows)
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// stampedCompanies maps the company rows of the sign-in reads, each with its login's stamp (""
+// when the membership has no login row).
+func stampedCompanies(rows []db.ListSignInCompaniesForPersonRow) ([]query.StampedCompany, error) {
+	out := make([]query.StampedCompany, 0, len(rows))
+	for _, row := range rows {
+		c, err := signInCompany(row.MembershipID, row.TenantID, row.TenantSlug, row.TenantDisplayName, row.TenantStatus)
+		if err != nil {
+			return nil, err
+		}
+		sc := query.StampedCompany{Company: c}
+		if row.LoginStamp.Valid {
+			sc.Stamp = pgconv.UUIDFromPg(row.LoginStamp).String()
+		}
+		out = append(out, sc)
 	}
 	return out, nil
 }

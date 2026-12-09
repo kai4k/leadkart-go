@@ -31,17 +31,6 @@ type CreatedEvent struct {
 
 func (CreatedEvent) isPersonEvent() {}
 
-// PasswordChangedEvent fires when [Person.ChangePassword] is called.
-//
-// Subscribers (auth, audit, notifications) react to invalidate sessions
-// + send "your password was changed" emails per `security.md` canon.
-type PasswordChangedEvent struct {
-	PersonID ID
-	At       time.Time
-}
-
-func (PasswordChangedEvent) isPersonEvent() {}
-
 // ProfileUpdatedEvent fires when [Person.UpdateProfile] is called.
 //
 // Carries the OLD + NEW values so audit subscribers can render
@@ -59,11 +48,8 @@ type ProfileUpdatedEvent struct {
 
 func (ProfileUpdatedEvent) isPersonEvent() {}
 
-// EmailChangedEvent fires when [Person.ChangeEmail] replaces the sign-in email
-// (ADR 0078: an admin's direct edit or an approved request).
-//
-// SecurityStamp rotates per security.md "SecurityStamp rotation triggers"
-// (the `sub` identity is logically rebound); the stamp-cache and family-revocation
+// EmailChangedEvent fires when [Person.ChangeEmail] re-addresses the person in every company
+// (LeadKart staff, ADR 0078's platform edit). The stamp-cache and family-revocation
 // subscribers react to it. By is who applied the change, RequestID the approved
 // request (empty for a direct edit); NotifyTenantID and NotifyMembershipID name the
 // inbox the Notifications module tells (empty: nobody is told).
@@ -79,33 +65,6 @@ type EmailChangedEvent struct {
 }
 
 func (EmailChangedEvent) isPersonEvent() {}
-
-// PasswordResetByAdminEvent fires when [Person.ResetPasswordByAdmin] replaces the
-// credential with a temporary password (ADR 0078). The audit signal: who reset whose
-// password and when, never the value. The sibling [PasswordChangedEvent] is the
-// security signal.
-type PasswordResetByAdminEvent struct {
-	PersonID ID
-	By       ID
-	At       time.Time
-}
-
-func (PasswordResetByAdminEvent) isPersonEvent() {}
-
-// InitialPasswordIssuedEvent fires when [Person.IssueInitialPassword] replaces a returning
-// person's credential with the initial password of the company they join (ADR 0078,
-// re-review RR-C1). The audit signal: whose credential, by which company and membership, who
-// typed it (empty By: no person behind the call), when; never the value. The sibling
-// [PasswordChangedEvent] is the security signal.
-type InitialPasswordIssuedEvent struct {
-	PersonID     ID
-	TenantID     string
-	MembershipID string
-	By           ID
-	At           time.Time
-}
-
-func (InitialPasswordIssuedEvent) isPersonEvent() {}
 
 // GloballySuspendedEvent fires when [Person.GloballySuspend] is called.
 //
@@ -188,21 +147,3 @@ type SessionEndedEvent struct {
 }
 
 func (SessionEndedEvent) isPersonEvent() {}
-
-// SecurityStampRotatedEvent fires when [Person.RotateSecurityStamp] ends the
-// access tokens minted before an authority change (a role, a permission
-// override or the membership status changed) WITHOUT ending the session:
-// refresh-token families stay valid, so the next refresh re-mints the token
-// from the current facts. Reason is a stable machine label for the audit trail
-// (role_assigned, role_revoked, overrides_replaced, deactivated, ...).
-//
-// Subscribers evict the cached stamp (the 401 stale_token follows on the very
-// next request); NONE revokes families — that is what distinguishes it from
-// the credential events (password change, global suspend).
-type SecurityStampRotatedEvent struct {
-	PersonID ID
-	Reason   string
-	At       time.Time
-}
-
-func (SecurityStampRotatedEvent) isPersonEvent() {}

@@ -1,7 +1,7 @@
-// login_company_choice_test.go — ADR 0079: one person, one login, Active in several companies.
-// A right password of a person who may sign in to more than one company answers a company
-// choice (no session); the choice opens the session in the company chosen; a refresh stays in
-// its family's company.
+// login_company_choice_test.go — ADR 0079 and its amendment (2026-12-09): a login is (company,
+// email). A password that matches the login of more than one company the person may sign in to
+// answers a company choice listing only those (no session); the choice opens the session in the
+// company chosen; a refresh stays in its family's company.
 
 package command_test
 
@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -23,8 +24,9 @@ import (
 
 const choicePassword = "two-companies-pw"
 
-// twoCompanies is a person Active in two companies of the login rig: "Zeta Pharma" (A) and
-// "alpha labs" (B), so by name B is listed first.
+// twoCompanies is a person Active in two companies of the login rig, "Zeta Pharma" (A) and
+// "alpha labs" (B), so by name B is listed first, with choicePassword as the password of both
+// logins.
 type twoCompanies struct {
 	rig    wiredLoginRig
 	person *person.Person
@@ -35,7 +37,7 @@ type twoCompanies struct {
 func newTwoCompanies(t *testing.T) twoCompanies {
 	t.Helper()
 	rig := newLoginRig(t)
-	p := newPersonWithPassword(t, choicePassword)
+	p := newTestPerson(t)
 	a, b := newTenantWithSlug(t, "zeta"), newTenantWithSlug(t, "alpha")
 	for _, tn := range []*tenant.Tenant{a, b} {
 		if err := rig.tenants.Add(t.Context(), tn); err != nil {
@@ -43,13 +45,51 @@ func newTwoCompanies(t *testing.T) twoCompanies {
 		}
 	}
 	mA, mB := activeMembership(t, p, a), activeMembership(t, p, b)
-	seedLoginCandidate(t, rig, p, mA)
+	seedLoginCandidate(t, rig, p, mA, choicePassword)
 	if err := rig.memberships.Add(t.Context(), mB); err != nil {
 		t.Fatalf("a second Active membership: %v", err)
 	}
+	seedPassword(t, rig.logins, mB, choicePassword)
 	rig.router.more = map[email.Address][]*membership.Membership{p.Email(): {mB}}
 	rig.router.names = map[tenant.ID]string{a.ID(): "Zeta Pharma", b.ID(): "alpha labs"}
 	return twoCompanies{rig: rig, person: p, a: a, b: b, mA: mA, mB: mB}
+}
+
+// fingerprint is the stamp of a choice offering ms: the fingerprint of their logins' stamps now.
+func (w twoCompanies) fingerprint(t *testing.T, ms ...*membership.Membership) string {
+	t.Helper()
+	proofs := make([]refreshtoken.Proof, len(ms))
+	for i, m := range ms {
+		proofs[i] = refreshtoken.Proof{MembershipID: m.ID().String(), Stamp: loginOf(t, w.rig.logins, m.ID()).SecurityStamp().String()}
+	}
+	return signin.Fingerprint(proofs)
+}
+
+// join makes the person a member of one more company, named name, with password as its login's.
+func (w twoCompanies) join(t *testing.T, slug, name, password string) (*tenant.Tenant, *membership.Membership) {
+	t.Helper()
+	tn := newTenantWithSlug(t, slug)
+	if err := w.rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatalf("tenants.Add: %v", err)
+	}
+	m := activeMembership(t, w.person, tn)
+	if err := w.rig.memberships.Add(t.Context(), m); err != nil {
+		t.Fatalf("memberships.Add: %v", err)
+	}
+	seedPassword(t, w.rig.logins, m, password)
+	w.rig.router.more[w.person.Email()] = append(w.rig.router.more[w.person.Email()], m)
+	w.rig.router.names[tn.ID()] = name
+	return tn, m
+}
+
+// setPassword makes password the person's own password on m's login.
+func (w twoCompanies) setPassword(t *testing.T, m *membership.Membership, password string) {
+	t.Helper()
+	if err := w.rig.logins.UpdateByID(t.Context(), login.OwnerOf(m), func(l *login.Login) (bool, error) {
+		return true, l.ChangePassword(hashOf(t, password), testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (w twoCompanies) login(t *testing.T, password string) (command.LoginResult, error) {
@@ -103,7 +143,7 @@ func TestLogin_TwoCompaniesAnswersAChoice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the choice token: %v", err)
 	}
-	if claims.Subject != w.person.ID().String() || claims.Stamp != w.person.SecurityStamp().String() || len(claims.Offered) != 2 {
+	if claims.Subject != w.person.ID().String() || claims.Stamp != w.fingerprint(t, w.mA, w.mB) || len(claims.Offered) != 2 {
 		t.Fatalf("choice claims sub %q stamp %q offered %v", claims.Subject, claims.Stamp, claims.Offered)
 	}
 	if fams := w.activeFamilies(t); len(fams) != 0 {
@@ -118,6 +158,107 @@ func TestLogin_TwoCompaniesAnswersAChoice(t *testing.T) {
 	}
 	if stored.CurrentSession() != "" {
 		t.Fatalf("current session %q, want none", stored.CurrentSession())
+	}
+}
+
+// ADR 0079 amendment, goal 1: the choice lists only the companies whose login the password
+// matched; a company where the same email has another password is never named.
+func TestLogin_ChoiceListsOnlyTheCompaniesThePasswordMatched(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	_, other := w.join(t, "gamma", "Gamma Labs", "gamma-own-password")
+
+	choice := w.choice(t)
+	if len(choice.Companies) != 2 || choice.Companies[0].MembershipID != w.mB.ID() || choice.Companies[1].MembershipID != w.mA.ID() {
+		t.Fatalf("companies %+v, want B and A only", choice.Companies)
+	}
+	claims, err := w.rig.issuer.VerifyCompanyChoice(choice.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range claims.Offered {
+		if id == other.ID().String() {
+			t.Fatal("the choice token offers the company whose password did not match")
+		}
+	}
+	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: other.ID(), DeviceLabel: "laptop"}); !errors.Is(err, command.ErrCompanyNotOffered) {
+		t.Fatalf("choose the unmatched company: %v, want ErrCompanyNotOffered", err)
+	}
+}
+
+// ADR 0079 amendment, goal 1: an email in X and Y whose password matches only X's login signs in
+// to X at once (no choice), and the session proves X alone: Y is never offered to switch to.
+func TestLogin_PasswordOfOneCompanySignsInThereOnly(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPassword(t, w.mB, "b-own-password")
+
+	res, err := w.login(t, choicePassword)
+	if err != nil {
+		t.Fatalf("login with A's password: %v", err)
+	}
+	if res.TenantID != w.a.ID() || res.MembershipID != w.mA.ID() {
+		t.Fatalf("session in %s, want A", res.TenantID)
+	}
+	fams := w.activeFamilies(t)
+	if len(fams) != 1 || !fams[0].Proves(w.mA.ID().String(), loginOf(t, w.rig.logins, w.mA.ID()).SecurityStamp().String()) {
+		t.Fatal("the session does not prove A")
+	}
+	if fams[0].Proves(w.mB.ID().String(), loginOf(t, w.rig.logins, w.mB.ID()).SecurityStamp().String()) || len(fams[0].Proven()) != 1 {
+		t.Fatalf("the session proves %v, want A alone", fams[0].Proven())
+	}
+	if _, err := w.switcher().Handle(t.Context(), w.switchCmd(t, res, w.mB.ID())); !errors.Is(err, command.ErrCompanyNotYours) {
+		t.Fatalf("switch to B, whose password was not proved: %v, want ErrCompanyNotYours", err)
+	}
+
+	res, err = w.login(t, "b-own-password")
+	if err != nil || res.TenantID != w.b.ID() {
+		t.Fatalf("login with B's password: %v in %s, want B", err, res.TenantID)
+	}
+}
+
+// ADR 0079 amendment and review M7: no Active login matched but a switched-off one did:
+// membership_switched_off, the attempt not counted; the Active company's own password still
+// signs in there.
+func TestLogin_OnlyASwitchedOffLoginMatched(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPassword(t, w.mB, "b-own-password")
+	if err := w.rig.memberships.UpdateByID(t.Context(), w.b.ID(), w.mB.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.SwitchOff("on leave", testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := w.login(t, "b-own-password"); !errors.Is(err, command.ErrMembershipSwitchedOff) {
+		t.Fatalf("B's password: %v, want ErrMembershipSwitchedOff", err)
+	}
+	if n := w.got(t).FailedLoginCount(); n != 0 {
+		t.Fatalf("failed count %d, want the attempt not counted", n)
+	}
+	if res, err := w.login(t, choicePassword); err != nil || res.TenantID != w.a.ID() {
+		t.Fatalf("A's password: %v in %s, want A", err, res.TenantID)
+	}
+}
+
+// ADR 0079 amendment, goal 2: the lockout is the email's. Once the wrong passwords lock it, the
+// right password of every company is refused until the lock ends.
+func TestLogin_LockoutBlocksEveryCompanyOfTheEmail(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPassword(t, w.mB, "b-own-password")
+	for range person.MaxFailedLogins {
+		if _, err := w.login(t, "wrong-everywhere"); err == nil {
+			t.Fatal("a wrong password signed in")
+		}
+	}
+	for _, password := range []string{choicePassword, "b-own-password"} {
+		if _, err := w.login(t, password); !errors.Is(err, command.ErrAccountLocked) {
+			t.Fatalf("the right password of a company while locked: %v, want ErrAccountLocked", err)
+		}
+	}
+	if fams := w.activeFamilies(t); len(fams) != 0 {
+		t.Fatalf("%d sessions, want none", len(fams))
 	}
 }
 
@@ -212,12 +353,9 @@ func TestChooseCompany_PasswordChangedSince(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
 	choice := w.choice(t)
-	if err := w.rig.persons.UpdateByID(t.Context(), w.person.ID(), func(p *person.Person) (bool, error) {
-		return true, p.ChangePassword(p.PasswordHash(), testNow)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	w.setPassword(t, w.mA, choicePassword) // A's login changed since (its stamp rotated)
 
+	// a change of any offered login ends the whole choice, the other company's included
 	_, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mB.ID(), DeviceLabel: "laptop"})
 	if !errors.Is(err, signin.ErrCompanyChoiceExpired) {
 		t.Fatalf("choose after a password change: %v, want signin.ErrCompanyChoiceExpired", err)
@@ -372,6 +510,7 @@ func refreshInTwo(t *testing.T) (*refreshRig, refreshFixture, *membership.Member
 	if err := rig.memberships.Add(t.Context(), mB); err != nil {
 		t.Fatalf("Active in B too: %v", err)
 	}
+	seedPassword(t, rig.logins, mB, "b-own-password")
 	fx.plaintext = seedFamilyForPerson(t, rig, fx.person, b)
 	fx.tenant = b
 	return rig, fx, mB
@@ -413,5 +552,25 @@ func TestRefresh_SwitchedOffInThatCompany(t *testing.T) {
 		if f.TenantID() == fx.tenant.ID() {
 			t.Fatalf("B's family %s is still active, want it revoked", f.ID())
 		}
+	}
+}
+
+// Owner decision 4 (2026-12-08), unchanged by the ADR 0079 amendment: every sign-in names the
+// company it opens in on the person's SessionStartedEvent, which tells each other company where
+// the person is current that they signed in elsewhere (the notifications subscriber), never which.
+func TestLogin_TheSessionNamesItsCompanyForTheOtherCompanies(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.person.PullEvents()
+	w.signedInTo(t, w.mA)
+	var started []person.SessionCompany
+	for _, e := range w.person.PullEvents() {
+		if ev, ok := e.(person.SessionStartedEvent); ok {
+			started = append(started, ev.Company)
+		}
+	}
+	want := person.SessionCompany{TenantID: w.a.ID().String(), MembershipID: w.mA.ID().String()}
+	if len(started) != 1 || started[0] != want {
+		t.Fatalf("sessions started %+v, want one in A %+v", started, want)
 	}
 }

@@ -61,6 +61,14 @@ func concurrentWrongLogins(t *testing.T, h command.LoginHandler, addr email.Addr
 // registerRealAccount creates a tenant + admin and returns the admin's address.
 func registerRealAccount(t *testing.T, app wiredApp) email.Address {
 	t.Helper()
+	addr, _ := registerRealLogin(t, app)
+	return addr
+}
+
+// registerRealLogin registers a fresh company and answers its owner's address and the
+// registration (whose membership holds the owner's login in that company).
+func registerRealLogin(t *testing.T, app wiredApp) (email.Address, command.RegisterTenantResult) {
+	t.Helper()
 	full := ids.NewV7().String()
 	s, err := slug.New("conc-" + full[len(full)-8:])
 	if err != nil {
@@ -70,13 +78,14 @@ func registerRealAccount(t *testing.T, app wiredApp) email.Address {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.register.Handle(t.Context(), command.RegisterTenantCommand{
+	reg, err := app.register.Handle(t.Context(), command.RegisterTenantCommand{
 		Slug: s, LegalName: "Conc Pharma Pvt Ltd", DisplayName: "Conc", AdminEmail: addr,
 		AdminPassword: "Correct-Horse-Battery-9!", AdminFirstName: "A", AdminLastName: "B",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	return addr
+	return addr, reg
 }
 
 // ADR 0068 D12: ten simultaneous wrong logins are an existence oracle if the real

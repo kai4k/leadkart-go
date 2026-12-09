@@ -42,7 +42,7 @@ func TestHomeFacts_MembersAndNames(t *testing.T) {
 		t.Helper()
 		base := newPerson(t, "hf-"+ids.NewV7().String()+"@example.test")
 		p := person.UnmarshalFromDB(person.Snapshot{ID: base.ID(), Email: base.Email(), FirstName: first, LastName: last,
-			PasswordHash: base.PasswordHash(), SecurityStamp: base.SecurityStamp(), IsActive: true, CreatedAt: testNow})
+			IsActive: true, CreatedAt: testNow})
 		require.NoError(t, persons.Add(t.Context(), p))
 		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tid, membership.ID(""), testNow)
 		require.NoError(t, err)
@@ -82,8 +82,8 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
-		`INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
-		 SELECT md5('hp' || c.k || '-' || g)::uuid, 'hp' || c.k || '-' || g || '@home.test', 'First' || g, 'Last', 'x', gen_random_uuid(), now()
+		`INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
+		 SELECT md5('hp' || c.k || '-' || g)::uuid, 'hp' || c.k || '-' || g || '@home.test', 'First' || g, 'Last', now()
 		 FROM (SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g`,
 		`INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
 		 SELECT md5('hm' || c.k || '-' || g)::uuid, md5('hp' || c.k || '-' || g)::uuid, c.tid,

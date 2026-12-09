@@ -10,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -52,11 +53,11 @@ type AssignUserRoleHandler struct {
 // it a member made an owner would keep a request their company can still decide, so a zero
 // rerouter panics ([NewEmailChangeRerouter] builds one). `now` is the explicit
 // time source per the clock-injection refactor. Nil → time.Now.
-func NewAssignUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, rerouter EmailChangeRerouter, now func() time.Time) AssignUserRoleHandler {
+func NewAssignUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, rerouter EmailChangeRerouter, now func() time.Time) AssignUserRoleHandler {
 	if rerouter.c.requests == nil {
 		panic("command: NewAssignUserRoleHandler the email-change rerouter required")
 	}
-	return AssignUserRoleHandler{w: newAuthorityWriter("NewAssignUserRoleHandler", uow, lock, m, r, p, now), emailChanges: rerouter}
+	return AssignUserRoleHandler{w: newAuthorityWriter("NewAssignUserRoleHandler", uow, lock, m, r, p, now).rotating("NewAssignUserRoleHandler", l), emailChanges: rerouter}
 }
 
 // rerouteEmailChange moves the member's pending request to staff when r is a rank only staff
@@ -130,8 +131,8 @@ type RevokeUserRoleHandler struct{ w authorityWriter }
 
 // NewRevokeUserRoleHandler wires the handler. `now` is the explicit
 // time source per the clock-injection refactor. Nil → time.Now.
-func NewRevokeUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) RevokeUserRoleHandler {
-	return RevokeUserRoleHandler{w: newAuthorityWriter("NewRevokeUserRoleHandler", uow, lock, m, r, p, now)}
+func NewRevokeUserRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) RevokeUserRoleHandler {
+	return RevokeUserRoleHandler{w: newAuthorityWriter("NewRevokeUserRoleHandler", uow, lock, m, r, p, now).rotating("NewRevokeUserRoleHandler", l)}
 }
 
 // Handle decides [authority.Actor.MayRevokeRole] under the tenant lock (the
@@ -238,8 +239,8 @@ type ReplaceUserPermissionOverridesHandler struct{ w authorityWriter }
 
 // NewReplaceUserPermissionOverridesHandler wires the handler. `now` is
 // the explicit time source per the clock-injection refactor. Nil → time.Now.
-func NewReplaceUserPermissionOverridesHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) ReplaceUserPermissionOverridesHandler {
-	return ReplaceUserPermissionOverridesHandler{w: newAuthorityWriter("NewReplaceUserPermissionOverridesHandler", uow, lock, m, r, p, now)}
+func NewReplaceUserPermissionOverridesHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) ReplaceUserPermissionOverridesHandler {
+	return ReplaceUserPermissionOverridesHandler{w: newAuthorityWriter("NewReplaceUserPermissionOverridesHandler", uow, lock, m, r, p, now).rotating("NewReplaceUserPermissionOverridesHandler", l)}
 }
 
 // Handle resolves each permission name through the closed catalogue,

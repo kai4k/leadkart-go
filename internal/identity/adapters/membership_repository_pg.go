@@ -298,12 +298,18 @@ func (r *MembershipRepository) UpdateByID(
 		if err != nil {
 			return err
 		}
+		personBefore := m.PersonID()
 		shouldPersist, err := updateFn(m)
 		if err != nil {
 			return err
 		}
 		if !shouldPersist {
 			return nil
+		}
+		if m.PersonID() != personBefore {
+			if err := persistMembershipPerson(ctx, q, m); err != nil {
+				return err
+			}
 		}
 		if err := persistMembershipStatus(ctx, q, m); err != nil {
 			return err
@@ -1386,4 +1392,25 @@ func (r *MembershipRepository) CountByStatus(ctx context.Context, tenantID tenan
 		return nil
 	})
 	return out, err
+}
+
+// persistMembershipPerson writes the membership's new person (an email change inside the company
+// moved it, ADR 0079 amendment). The person already a member of the tenant is
+// [membership.ErrAlreadyMember] (the unique key of one membership per person and tenant).
+func persistMembershipPerson(ctx context.Context, q *db.Queries, m *membership.Membership) error {
+	id, err := uuid.Parse(m.ID().String())
+	if err != nil {
+		return fmt.Errorf("membership repo: parse id: %w", err)
+	}
+	pid, err := parsePersonIDForMembership(m.PersonID())
+	if err != nil {
+		return err
+	}
+	if err := q.UpdateMembershipPerson(ctx, db.UpdateMembershipPersonParams{ID: pgconv.PgUUID(id), PersonID: pgconv.PgUUID(pid)}); err != nil {
+		if isUniqueViolation(err) {
+			return membership.ErrAlreadyMember
+		}
+		return fmt.Errorf("membership repo: move to person: %w", err)
+	}
+	return nil
 }

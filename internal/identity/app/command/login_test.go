@@ -33,6 +33,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -61,8 +63,8 @@ var loginTestSigningKey = jwt.SigningKey{
 // tests. The contract method `ResolveByEmail` is the single seam the
 // Login handler exercises; the fake mirrors the SQL adapter's
 // observable shape (returns person.ErrNotFound for unknown email;
-// returns the seeded person with the companies of their seeded
-// memberships for a known email).
+// returns the seeded person with a sign-in candidate per current
+// membership, its login read from logins).
 //
 // resolveErr — when non-nil + not ErrNotFound — is propagated so the
 // handler's "non-ErrNotFound" branch can be exercised.
@@ -82,13 +84,76 @@ type fakeAuthRouter struct {
 	more     map[email.Address][]*membership.Membership
 	names    map[tenant.ID]string
 	statuses map[tenant.ID]tenant.Status
-	// switchedOff are the persons with a switched-off (Inactive) membership (review M7).
-	switchedOff map[person.ID]bool
+	// logins are the memberships' logins (ADR 0079 amendment: a login is (company, email)); the
+	// rig's login handler reads the same fake.
+	logins *logintest.FakeRepository
 }
 
-// SwitchedOffSomewhere answers the seeded switchedOff set.
-func (f *fakeAuthRouter) SwitchedOffSomewhere(_ context.Context, id person.ID) (bool, error) {
-	return f.switchedOff[id], nil
+// credentials is the fake's login store, made on first use.
+func (f *fakeAuthRouter) credentials() *logintest.FakeRepository {
+	if f.logins == nil {
+		f.logins = logintest.NewFakeRepository()
+	}
+	return f.logins
+}
+
+// givePassword makes plain the member's own password on m's login (no forced change).
+func (f *fakeAuthRouter) givePassword(t *testing.T, m *membership.Membership, plain string) *login.Login {
+	t.Helper()
+	return seedPassword(t, f.credentials(), m, plain)
+}
+
+// memberRouter is a router for p, a member of one company whose login holds plain, and the
+// stored hash of that login.
+func memberRouter(t *testing.T, p *person.Person, plain string) (*fakeAuthRouter, string) {
+	t.Helper()
+	m := someMembership(t, p)
+	router := routerFor(p, m)
+	return router, router.givePassword(t, m, plain).PasswordHash().String()
+}
+
+// seedPassword stores m's login with plain as the member's own password, no event.
+func seedPassword(t *testing.T, logins *logintest.FakeRepository, m *membership.Membership, plain string) *login.Login {
+	t.Helper()
+	l := login.UnmarshalFromDB(login.Snapshot{Owner: login.OwnerOf(m), PasswordHash: hashOf(t, plain), SecurityStamp: person.NewSecurityStamp()})
+	logins.Seed(l)
+	return l
+}
+
+// seedTemporaryPassword stores m's login with plain as an admin-issued temporary password
+// (forced change) living until expiresAt, no event.
+func seedTemporaryPassword(t *testing.T, logins *logintest.FakeRepository, m *membership.Membership, plain string, expiresAt time.Time) *login.Login {
+	t.Helper()
+	l := login.UnmarshalFromDB(login.Snapshot{
+		Owner: login.OwnerOf(m), PasswordHash: hashOf(t, plain), SecurityStamp: person.NewSecurityStamp(),
+		MustChangePassword: true, TemporaryPasswordExpiresAt: expiresAt,
+	})
+	logins.Seed(l)
+	return l
+}
+
+// loginOf is m's stored login.
+func loginOf(t *testing.T, logins *logintest.FakeRepository, id membership.ID) *login.Login {
+	t.Helper()
+	l, err := logins.GetByID(t.Context(), id)
+	if err != nil {
+		t.Fatalf("login of %s: %v", id, err)
+	}
+	return l
+}
+
+// hashOf is the stored hash of plain.
+func hashOf(t *testing.T, plain string) person.PasswordHash {
+	t.Helper()
+	encoded, err := argon2.Hash(plain)
+	if err != nil {
+		t.Fatalf("argon2.Hash: %v", err)
+	}
+	h, err := person.NewPasswordHash(encoded)
+	if err != nil {
+		t.Fatalf("NewPasswordHash: %v", err)
+	}
+	return h
 }
 
 // status is the status the fake reports for tenant id now.
@@ -130,9 +195,10 @@ func (f *fakeAuthRouter) CheckSessionTarget(_ context.Context, id membership.ID)
 	return command.SessionTarget{}, membership.ErrNotFound
 }
 
-// ResolveByEmail answers the seeded person and a company per seeded membership, ordered by name
-// then membership id like the SQL adapter.
-func (f *fakeAuthRouter) ResolveByEmail(_ context.Context, e email.Address) (*person.Person, []signin.Company, error) {
+// ResolveByEmail answers the seeded person and a candidate per current (Active or Inactive)
+// seeded membership with its login (none: no password), ordered by name then membership id like
+// the SQL adapter.
+func (f *fakeAuthRouter) ResolveByEmail(ctx context.Context, e email.Address) (*person.Person, []signin.Candidate, error) {
 	if f.resolveErr != nil {
 		return nil, nil, f.resolveErr
 	}
@@ -140,22 +206,28 @@ func (f *fakeAuthRouter) ResolveByEmail(_ context.Context, e email.Address) (*pe
 	if !ok {
 		return nil, nil, person.ErrNotFound
 	}
-	var companies []signin.Company
+	var candidates []signin.Candidate
 	for _, m := range append([]*membership.Membership{row.m}, f.more[e]...) {
-		if m == nil {
+		if m == nil || (m.Status() != membership.StatusActive && m.Status() != membership.StatusInactive) {
 			continue
 		}
-		companies = append(companies, signin.Company{
-			MembershipID: m.ID(), TenantID: m.TenantID(), DisplayName: f.names[m.TenantID()], TenantStatus: f.status(m.TenantID()),
-		})
+		c := signin.Candidate{
+			Company: signin.Company{MembershipID: m.ID(), TenantID: m.TenantID(), DisplayName: f.names[m.TenantID()], TenantStatus: f.status(m.TenantID())},
+			Active:  m.Status() == membership.StatusActive,
+		}
+		if l, err := f.credentials().GetByID(ctx, m.ID()); err == nil && l.PersonID() == row.p.ID() {
+			c.Hash, c.Stamp = l.PasswordHash(), l.SecurityStamp().String()
+			c.MustChangePassword, c.TemporaryPasswordExpiresAt = l.MustChangePassword(), l.TemporaryPasswordExpiresAt()
+		}
+		candidates = append(candidates, c)
 	}
-	slices.SortFunc(companies, func(a, b signin.Company) int {
-		if c := strings.Compare(strings.ToLower(a.DisplayName), strings.ToLower(b.DisplayName)); c != 0 {
+	slices.SortFunc(candidates, func(a, b signin.Candidate) int {
+		if c := strings.Compare(strings.ToLower(a.Company.DisplayName), strings.ToLower(b.Company.DisplayName)); c != 0 {
 			return c
 		}
-		return strings.Compare(a.MembershipID.String(), b.MembershipID.String())
+		return strings.Compare(a.Company.MembershipID.String(), b.Company.MembershipID.String())
 	})
-	return row.p, companies, nil
+	return row.p, candidates, nil
 }
 
 // LoadMembership returns the seeded membership by id (the real adapter hydrates
@@ -191,8 +263,12 @@ func loginHandlerWithPhantom(t *testing.T, router command.AuthRouter, persons pe
 	if err != nil {
 		t.Fatalf("dummyHash: %v", err)
 	}
+	logins := logintest.NewFakeRepository()
+	if f, ok := router.(*fakeAuthRouter); ok {
+		logins = f.credentials()
+	}
 	return command.NewLoginHandler(
-		router,
+		router, logins,
 		nil, // families — not reached on failure
 		nil, // tenants — not reached on failure
 		persons,
@@ -219,6 +295,7 @@ type wiredLoginRig struct {
 	persons     *persontest.FakeRepository
 	memberships *membershiptest.FakeRepository
 	roles       *roletest.FakeRepository
+	logins      *logintest.FakeRepository
 	issuer      *jwt.Issuer
 }
 
@@ -239,10 +316,11 @@ func newLoginRig(t *testing.T) wiredLoginRig {
 		t.Fatalf("jwt.NewIssuer: %v", err)
 	}
 
+	logins := logintest.NewFakeRepository()
 	router := &fakeAuthRouter{byEmail: map[email.Address]struct {
 		p *person.Person
 		m *membership.Membership
-	}{}}
+	}{}, logins: logins}
 	persons := persontest.NewFakeRepository()
 	families := refreshtokentest.NewFakeRepository()
 	tenants := tenanttest.NewFakeRepository()
@@ -258,18 +336,19 @@ func newLoginRig(t *testing.T) wiredLoginRig {
 	}
 
 	h := command.NewLoginHandler(
-		router, families, tenants, persons, resolver, issuer,
+		router, logins, families, tenants, persons, resolver, issuer,
 		now, 14*24*time.Hour, 14*24*time.Hour, dummy, mintFamilyID, newFakePhantomLockout(), fakeUoW{},
 	)
 	return wiredLoginRig{
 		handler: h, router: router, families: families, tenants: tenants,
-		persons: persons, memberships: memberships, roles: roles, issuer: issuer,
+		persons: persons, memberships: memberships, roles: roles, logins: logins, issuer: issuer,
 	}
 }
 
 // seedLoginCandidate seeds a Person + (optional) Membership into the
-// rig and registers them with the AuthRouter for resolution by email.
-func seedLoginCandidate(t *testing.T, rig wiredLoginRig, p *person.Person, m *membership.Membership) {
+// rig, gives the membership's login plain as its password, and registers
+// them with the AuthRouter for resolution by email.
+func seedLoginCandidate(t *testing.T, rig wiredLoginRig, p *person.Person, m *membership.Membership, plain string) {
 	t.Helper()
 	if err := rig.persons.Add(t.Context(), p); err != nil {
 		t.Fatalf("persons.Add: %v", err)
@@ -278,6 +357,7 @@ func seedLoginCandidate(t *testing.T, rig wiredLoginRig, p *person.Person, m *me
 		if err := rig.memberships.Add(t.Context(), m); err != nil {
 			t.Fatalf("memberships.Add: %v", err)
 		}
+		seedPassword(t, rig.logins, m, plain)
 	}
 	rig.router.byEmail[p.Email()] = struct {
 		p *person.Person
@@ -289,16 +369,14 @@ func seedLoginCandidate(t *testing.T, rig wiredLoginRig, p *person.Person, m *me
 // Snapshot path (the aggregate doesn't expose a Deactivate mutator —
 // rehydration is the canonical way to construct deactivated state per
 // TDL Wild Workouts canon).
-func newPersonInactive(t *testing.T, plain string) *person.Person {
+func newPersonInactive(t *testing.T) *person.Person {
 	t.Helper()
-	live := newPersonWithPassword(t, plain)
+	live := newTestPerson(t)
 	snap := person.Snapshot{
 		ID:               live.ID(),
 		Email:            live.Email(),
 		FirstName:        live.FirstName(),
 		LastName:         live.LastName(),
-		PasswordHash:     live.PasswordHash(),
-		SecurityStamp:    live.SecurityStamp(),
 		IsActive:         false, // <-- the load-bearing bit
 		CreatedAt:        live.CreatedAt(),
 		FailedLoginCount: live.FailedLoginCount(),
@@ -310,9 +388,9 @@ func newPersonInactive(t *testing.T, plain string) *person.Person {
 // counter is one shy of MaxFailedLogins, so the NEXT failed attempt
 // flips IsLocked to true post-increment. Used by the
 // threshold-crossing test.
-func newPersonAtLockoutThreshold(t *testing.T, plain string) *person.Person {
+func newPersonAtLockoutThreshold(t *testing.T) *person.Person {
 	t.Helper()
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	// Register MaxFailedLogins-1 failures so the next failure trips the
 	// threshold. All within the LockoutWindow.
 	for range person.MaxFailedLogins - 1 {
@@ -323,9 +401,9 @@ func newPersonAtLockoutThreshold(t *testing.T, plain string) *person.Person {
 
 // newPersonAlreadyLocked returns a Person whose lockedUntil is in the
 // future relative to testNow. Used by the lockout-before-verify test.
-func newPersonAlreadyLocked(t *testing.T, plain string) *person.Person {
+func newPersonAlreadyLocked(t *testing.T) *person.Person {
 	t.Helper()
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	// Trip the lockout via the aggregate mutator — same path the
 	// production register-failed-login flow walks.
 	for range person.MaxFailedLogins {
@@ -418,7 +496,7 @@ func TestLogin_UnknownEmail_ReturnsInvalidCredentials(t *testing.T) {
 // by 1 (the canonical post-condition of RegisterFailedLogin).
 func TestLogin_WrongPassword_ReturnsInvalidCredentials(t *testing.T) {
 	t.Parallel()
-	p := newPersonWithPassword(t, "the-real-password")
+	p := newTestPerson(t)
 	persons := seedPersonRepo(t, p)
 
 	// Person needs an Active Membership for the wrong-password branch
@@ -435,12 +513,8 @@ func TestLogin_WrongPassword_ReturnsInvalidCredentials(t *testing.T) {
 		t.Fatalf("membership.New: %v", err)
 	}
 
-	router := &fakeAuthRouter{byEmail: map[email.Address]struct {
-		p *person.Person
-		m *membership.Membership
-	}{
-		p.Email(): {p: p, m: m},
-	}}
+	router := routerFor(p, m)
+	router.givePassword(t, m, "the-real-password")
 	h := loginHandlerForFailurePaths(t, router, persons)
 
 	priorFailed := p.FailedLoginCount()
@@ -480,10 +554,10 @@ func TestLogin_HappyPath_IssuesTokensAndJWT(t *testing.T) {
 	rig := newLoginRig(t)
 
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
 	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m)
+	seedLoginCandidate(t, rig, p, m, plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -538,8 +612,8 @@ func TestLogin_HappyPath_IssuesTokensAndJWT(t *testing.T) {
 	if claims.MembershipID != m.ID().String() {
 		t.Errorf("membership_id = %q, want %q", claims.MembershipID, m.ID().String())
 	}
-	if claims.SecurityStamp != p.SecurityStamp().String() {
-		t.Error("security_stamp claim does not match Person.SecurityStamp()")
+	if claims.SecurityStamp != loginOf(t, rig.logins, m.ID()).SecurityStamp().String() {
+		t.Error("security_stamp claim does not match the login's stamp")
 	}
 	if claims.Subject != p.ID().String() {
 		t.Errorf("sub = %q, want %q", claims.Subject, p.ID().String())
@@ -560,25 +634,15 @@ func TestLogin_HappyPath_PropagatesMustChangePassword(t *testing.T) {
 	rig := newLoginRig(t)
 
 	const plain = "admin-provisioned-pw"
-	hashStr, err := argon2.Hash(plain)
-	if err != nil {
-		t.Fatalf("argon2.Hash: %v", err)
-	}
-	hash, err := person.NewPasswordHash(hashStr)
-	if err != nil {
-		t.Fatalf("NewPasswordHash: %v", err)
-	}
 	addr, _ := email.New("invited@acme.test")
-	p, err := person.NewWithMustChangePassword(
-		person.ID(ids.NewV7().String()),
-		addr, "Invited", "User", hash, testNow.Add(time.Hour), testNow,
-	)
+	p, err := person.New(person.ID(ids.NewV7().String()), addr, "Invited", "User", testNow)
 	if err != nil {
-		t.Fatalf("NewWithMustChangePassword: %v", err)
+		t.Fatalf("person.New: %v", err)
 	}
 	tn := newTenantWithSlug(t, "acme")
 	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m)
+	seedLoginCandidate(t, rig, p, m, plain)
+	seedTemporaryPassword(t, rig.logins, m, plain, testNow.Add(time.Hour))
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -604,30 +668,24 @@ func TestLogin_HappyPath_PropagatesMustChangePassword(t *testing.T) {
 	}
 }
 
-// adminResetPerson is a person whose password an admin reset at resetAt to plain, valid
-// until expiresAt (ADR 0078), after `failures` wrong passwords at resetAt.
-func adminResetPerson(t *testing.T, plain string, failures int, resetAt, expiresAt time.Time) *person.Person {
+// adminResetMember is a member of tn whose password an admin reset at resetAt to plain, valid
+// until expiresAt (ADR 0078), after `failures` wrong passwords at resetAt: the reset clears the
+// email's lockout, as the reset handler does, and the login holds the temporary password.
+func adminResetMember(t *testing.T, rig wiredLoginRig, tn *tenant.Tenant, plain string, failures int, resetAt, expiresAt time.Time) *person.Person {
 	t.Helper()
-	hashStr, err := argon2.Hash(plain)
-	if err != nil {
-		t.Fatalf("argon2.Hash: %v", err)
-	}
-	hash, err := person.NewPasswordHash(hashStr)
-	if err != nil {
-		t.Fatalf("NewPasswordHash: %v", err)
-	}
 	addr, _ := email.New("reset@acme.test")
-	p, err := person.New(person.ID(ids.NewV7().String()), addr, "Reset", "Member", hash, resetAt)
+	p, err := person.New(person.ID(ids.NewV7().String()), addr, "Reset", "Member", resetAt)
 	if err != nil {
 		t.Fatalf("person.New: %v", err)
 	}
 	for range failures {
 		p.RegisterFailedLogin(resetAt)
 	}
-	if err := p.ResetPasswordByAdmin(hash, person.ID(ids.NewV7().String()), expiresAt, resetAt); err != nil {
-		t.Fatalf("ResetPasswordByAdmin: %v", err)
-	}
+	p.RegisterSuccessfulLogin(resetAt)
 	p.PullEvents()
+	m := activeMembership(t, p, tn)
+	seedLoginCandidate(t, rig, p, m, plain)
+	seedTemporaryPassword(t, rig.logins, m, plain, expiresAt)
 	return p
 }
 
@@ -649,9 +707,8 @@ func TestLogin_TemporaryPassword_RefusedAfterItsLifetime(t *testing.T) {
 			t.Parallel()
 			rig := newLoginRig(t)
 			const plain = "Temp-Passw0rd-9xQ"
-			p := adminResetPerson(t, plain, 0, testNow.Add(-25*time.Hour), c.expiresAt)
 			tn := newTenantWithSlug(t, "acme")
-			seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+			p := adminResetMember(t, rig, tn, plain, 0, testNow.Add(-25*time.Hour), c.expiresAt)
 			if err := rig.tenants.Add(t.Context(), tn); err != nil {
 				t.Fatalf("tenants.Add: %v", err)
 			}
@@ -675,12 +732,11 @@ func TestLogin_LockedPersonSignsInWithTheTemporaryPasswordAfterAReset(t *testing
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "Temp-Passw0rd-9xQ"
-	p := adminResetPerson(t, plain, person.MaxFailedLogins, testNow, testNow.Add(24*time.Hour))
+	tn := newTenantWithSlug(t, "acme")
+	p := adminResetMember(t, rig, tn, plain, person.MaxFailedLogins, testNow, testNow.Add(24*time.Hour))
 	if p.IsLocked(testNow) {
 		t.Fatal("the reset left the lockout in place")
 	}
-	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -699,10 +755,10 @@ func TestLogin_HappyPath_PlatformSlug_SetsIsPlatformClaim(t *testing.T) {
 	rig := newLoginRig(t)
 
 	const plain = "platform-op-pw"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "platform")
 	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m)
+	seedLoginCandidate(t, rig, p, m, plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -734,7 +790,7 @@ func TestLogin_HappyPath_PermissionsClaimSorted(t *testing.T) {
 	rig := newLoginRig(t)
 
 	const plain = "complex-pw"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
 	m := activeMembership(t, p, tn)
 
@@ -759,7 +815,7 @@ func TestLogin_HappyPath_PermissionsClaimSorted(t *testing.T) {
 	if err := m.AssignRole(r.ID(), testNow); err != nil {
 		t.Fatalf("AssignRole: %v", err)
 	}
-	seedLoginCandidate(t, rig, p, m)
+	seedLoginCandidate(t, rig, p, m, plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -798,7 +854,7 @@ func TestLogin_RankClaim_FromSameRoleLoadAsPermissions(t *testing.T) {
 			t.Parallel()
 			rig := newLoginRig(t)
 			const plain = "complex-pw"
-			p := newPersonWithPassword(t, plain)
+			p := newTestPerson(t)
 			tn := newTenantWithSlug(t, "acme")
 			m := activeMembership(t, p, tn)
 			for i, lvl := range tc.levels {
@@ -813,7 +869,7 @@ func TestLogin_RankClaim_FromSameRoleLoadAsPermissions(t *testing.T) {
 					t.Fatalf("AssignRole: %v", err)
 				}
 			}
-			seedLoginCandidate(t, rig, p, m)
+			seedLoginCandidate(t, rig, p, m, plain)
 			if err := rig.tenants.Add(t.Context(), tn); err != nil {
 				t.Fatalf("tenants.Add: %v", err)
 			}
@@ -842,7 +898,7 @@ func TestLogin_RankClaim_FromSameRoleLoadAsPermissions(t *testing.T) {
 func TestLogin_AlreadyLocked_ReturnsLockedErrorBeforeVerify(t *testing.T) {
 	t.Parallel()
 	const plain = "the-real-password"
-	p := newPersonAlreadyLocked(t, plain)
+	p := newPersonAlreadyLocked(t)
 	persons := seedPersonRepo(t, p)
 
 	m, err := membership.New(
@@ -853,10 +909,8 @@ func TestLogin_AlreadyLocked_ReturnsLockedErrorBeforeVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}
-	router := &fakeAuthRouter{byEmail: map[email.Address]struct {
-		p *person.Person
-		m *membership.Membership
-	}{p.Email(): {p: p, m: m}}}
+	router := routerFor(p, m)
+	router.givePassword(t, m, plain)
 	h := loginHandlerForFailurePaths(t, router, persons)
 
 	_, err = h.Handle(t.Context(), command.LoginCommand{
@@ -884,7 +938,7 @@ func TestLogin_AlreadyLocked_ReturnsLockedErrorBeforeVerify(t *testing.T) {
 func TestLogin_ThresholdCrossing_LocksAndReturnsLockedError(t *testing.T) {
 	t.Parallel()
 	const plain = "the-real-password"
-	p := newPersonAtLockoutThreshold(t, plain)
+	p := newPersonAtLockoutThreshold(t)
 	persons := seedPersonRepo(t, p)
 	m, err := membership.New(
 		membership.ID(ids.NewV7().String()),
@@ -894,10 +948,8 @@ func TestLogin_ThresholdCrossing_LocksAndReturnsLockedError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}
-	router := &fakeAuthRouter{byEmail: map[email.Address]struct {
-		p *person.Person
-		m *membership.Membership
-	}{p.Email(): {p: p, m: m}}}
+	router := routerFor(p, m)
+	router.givePassword(t, m, plain)
 	h := loginHandlerForFailurePaths(t, router, persons)
 
 	_, err = h.Handle(t.Context(), command.LoginCommand{
@@ -932,7 +984,7 @@ func TestLockedUntilFromError_NonLockedError_ReturnsZero(t *testing.T) {
 // collapse + no counter bump.
 func TestLogin_InactivePerson_ReturnsInvalidCredentials(t *testing.T) {
 	t.Parallel()
-	p := newPersonInactive(t, "anything")
+	p := newPersonInactive(t)
 	persons := seedPersonRepo(t, p)
 	router := &fakeAuthRouter{byEmail: map[email.Address]struct {
 		p *person.Person
@@ -955,18 +1007,27 @@ func TestLogin_InactivePerson_ReturnsInvalidCredentials(t *testing.T) {
 
 // ----- no-active-membership branches ---------------------------------------
 
-// TestLogin_NoActiveMembership_WrongPassword_BumpsCounter — m == nil + wrong
-// password: real verify, counter bumps.
+// leftRouter is a router for p whose only membership left its company, its login still holding
+// plain (ADR 0079 amendment: a left membership's login is no candidate; it signs in nowhere).
+func leftRouter(t *testing.T, p *person.Person, plain string) *fakeAuthRouter {
+	t.Helper()
+	m := someMembership(t, p)
+	if err := m.MarkLeft("left the company", membership.HandoverPlan{}, testNow); err != nil {
+		t.Fatalf("MarkLeft: %v", err)
+	}
+	router := routerFor(p, m)
+	router.givePassword(t, m, plain)
+	return router
+}
+
+// TestLogin_NoActiveMembership_WrongPassword_BumpsCounter — no current
+// membership + wrong password: one (dummy) verify, counter bumps.
 func TestLogin_NoActiveMembership_WrongPassword_BumpsCounter(t *testing.T) {
 	t.Parallel()
 	const plain = "real-pw"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	persons := seedPersonRepo(t, p)
-	router := &fakeAuthRouter{byEmail: map[email.Address]struct {
-		p *person.Person
-		m *membership.Membership
-	}{p.Email(): {p: p, m: nil}}}
-	h := loginHandlerForFailurePaths(t, router, persons)
+	h := loginHandlerForFailurePaths(t, leftRouter(t, p, plain), persons)
 
 	priorFailed := p.FailedLoginCount()
 	_, err := h.Handle(t.Context(), command.LoginCommand{
@@ -981,19 +1042,16 @@ func TestLogin_NoActiveMembership_WrongPassword_BumpsCounter(t *testing.T) {
 	}
 }
 
-// TestLogin_NoActiveMembership_CorrectPassword_StillRejects — m == nil + correct
-// password: still ErrInvalidCredentials, and the attempt counts exactly like a wrong
-// one (review RG1-C1: a reset would tell a guesser the password was right).
+// TestLogin_NoActiveMembership_CorrectPassword_StillRejects — only a left
+// membership, whose login holds the typed password: still ErrInvalidCredentials, and
+// the attempt counts exactly like a wrong one (review RG1-C1: a reset would tell a
+// guesser the password was right).
 func TestLogin_NoActiveMembership_CorrectPassword_StillRejects(t *testing.T) {
 	t.Parallel()
 	const plain = "real-pw"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	persons := seedPersonRepo(t, p)
-	router := &fakeAuthRouter{byEmail: map[email.Address]struct {
-		p *person.Person
-		m *membership.Membership
-	}{p.Email(): {p: p, m: nil}}}
-	h := loginHandlerForFailurePaths(t, router, persons)
+	h := loginHandlerForFailurePaths(t, leftRouter(t, p, plain), persons)
 
 	priorFailed := p.FailedLoginCount()
 	_, err := h.Handle(t.Context(), command.LoginCommand{
@@ -1008,17 +1066,21 @@ func TestLogin_NoActiveMembership_CorrectPassword_StillRejects(t *testing.T) {
 	}
 }
 
-// Review M7: a member switched off in their only company who types the RIGHT password is told so
-// (403 membership_switched_off, like account_suspended: only the owner of the password learns it)
-// instead of "wrong password, N attempts left", and the attempt does not count toward the lockout.
-// A wrong password stays the ordinary refusal, counted.
+// Review M7 and the ADR 0079 amendment: a member whose password matches only the login of a
+// switched-off membership is told so (403 membership_switched_off, like account_suspended: only
+// the owner of the password learns it) instead of "wrong password, N attempts left", and the
+// attempt does not count toward the lockout. A wrong password stays the ordinary refusal, counted.
 func TestLogin_SwitchedOffEverywhere_RightPasswordIsToldAndNotCounted(t *testing.T) {
 	t.Parallel()
 	const plain = "real-pw"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	persons := seedPersonRepo(t, p)
-	router := routerFor(p, nil)
-	router.switchedOff = map[person.ID]bool{p.ID(): true}
+	m := someMembership(t, p)
+	if err := m.SwitchOff("on leave", testNow); err != nil {
+		t.Fatalf("SwitchOff: %v", err)
+	}
+	router := routerFor(p, m)
+	router.givePassword(t, m, plain)
 	h := loginHandlerForFailurePaths(t, router, persons)
 
 	if _, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "WRONG-pw"}); !errors.Is(err, command.ErrInvalidCredentials) {
@@ -1069,7 +1131,7 @@ func TestLogin_TenantLookupError_Wrapped(t *testing.T) {
 	rig := newLoginRig(t)
 
 	const plain = "ok-pw"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	// Membership references an unseeded tenant — the fake returns ErrNotFound.
 	missingTenantID := tenant.ID(ids.NewV7().String())
 	m, err := membership.New(
@@ -1079,7 +1141,7 @@ func TestLogin_TenantLookupError_Wrapped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}
-	seedLoginCandidate(t, rig, p, m)
+	seedLoginCandidate(t, rig, p, m, plain)
 
 	_, err = rig.handler.Handle(t.Context(), command.LoginCommand{
 		Email:    p.Email(),
@@ -1105,13 +1167,12 @@ func TestLogin_CorruptedPasswordHash_WrappedVerifyError(t *testing.T) {
 	// Broken PHC string → argon2.Verify returns ErrFormat.
 	broken, _ := person.NewPasswordHash("$argon2id$broken$$$but-long-enough-to-pass-length-floor-checks")
 	snap := person.Snapshot{
-		ID:           person.ID(ids.NewV7().String()),
-		Email:        addr,
-		FirstName:    "Cor",
-		LastName:     "Rupt",
-		PasswordHash: broken,
-		IsActive:     true,
-		CreatedAt:    testNow,
+		ID:        person.ID(ids.NewV7().String()),
+		Email:     addr,
+		FirstName: "Cor",
+		LastName:  "Rupt",
+		IsActive:  true,
+		CreatedAt: testNow,
 	}
 	p := person.UnmarshalFromDB(snap)
 	persons := seedPersonRepo(t, p)
@@ -1123,10 +1184,8 @@ func TestLogin_CorruptedPasswordHash_WrappedVerifyError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("membership.New: %v", err)
 	}
-	router := &fakeAuthRouter{byEmail: map[email.Address]struct {
-		p *person.Person
-		m *membership.Membership
-	}{p.Email(): {p: p, m: m}}}
+	router := routerFor(p, m)
+	router.credentials().Seed(login.UnmarshalFromDB(login.Snapshot{Owner: login.OwnerOf(m), PasswordHash: broken, SecurityStamp: person.NewSecurityStamp()}))
 	h := loginHandlerForFailurePaths(t, router, persons)
 
 	priorFailed := p.FailedLoginCount()
@@ -1148,10 +1207,10 @@ func TestLogin_AccessTokenNamesItsFamily(t *testing.T) {
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
 	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m)
+	seedLoginCandidate(t, rig, p, m, plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -1172,8 +1231,8 @@ func TestLogin_AccessTokenNamesItsFamily(t *testing.T) {
 	}
 }
 
-// TestLogin_PersonWithoutCredentialIsInvalidCredentials: an imported person has no password until
-// activation issues one (Plan 2). Their attempt answers exactly like a wrong password: the attempt
+// TestLogin_PersonWithoutCredentialIsInvalidCredentials: an imported member's login has no password
+// until activation issues one (Plan 2). Their attempt answers exactly like a wrong password: the attempt
 // is registered, ONE verify runs against the dummy hash (never a compare against a missing hash,
 // which would cost nothing and tell the branch apart), and the answer is invalid credentials.
 func TestLogin_PersonWithoutCredentialIsInvalidCredentials(t *testing.T) {
@@ -1188,7 +1247,8 @@ func TestLogin_PersonWithoutCredentialIsInvalidCredentials(t *testing.T) {
 	}
 	phantom := newFakePhantomLockout()
 	var targets []string
-	h := loginHandlerWithPhantom(t, routerFor(p, nil), seedPersonRepo(t, p), phantom).WithPasswordVerifier(func(pw, enc string) error {
+	persons := seedPersonRepo(t, p)
+	h := loginHandlerWithPhantom(t, routerFor(p, someMembership(t, p)), persons, phantom).WithPasswordVerifier(func(pw, enc string) error {
 		targets = append(targets, enc)
 		return argon2.Verify(pw, enc)
 	})
@@ -1203,7 +1263,13 @@ func TestLogin_PersonWithoutCredentialIsInvalidCredentials(t *testing.T) {
 	if targets[0] == "" {
 		t.Fatal("the verify ran against the missing hash, want the dummy hash")
 	}
-	if n := phantom.registerCount(); n != 1 {
-		t.Fatalf("failed attempts registered = %d, want 1", n)
+	// ADR 0079 amendment, goal 2: the attempt counts once against the email, the person's own
+	// counter (as a wrong password does), never the phantom one.
+	got, err := persons.GetByID(t.Context(), p.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FailedLoginCount() != 1 || phantom.registerCount() != 0 {
+		t.Fatalf("attempts registered: person %d, phantom %d, want 1 and 0", got.FailedLoginCount(), phantom.registerCount())
 	}
 }

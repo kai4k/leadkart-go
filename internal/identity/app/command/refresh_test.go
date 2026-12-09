@@ -29,6 +29,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -133,6 +135,7 @@ type refreshRig struct {
 	memberships *membershipErrRepo
 	tenants     *tenantErrRepo
 	roles       *roletest.FakeRepository
+	logins      *logintest.FakeRepository
 	issuer      *jwt.Issuer
 }
 
@@ -167,17 +170,18 @@ func newRefreshRigIdleGrace(t *testing.T, idle, grace time.Duration, clock *time
 	memberships := &membershipErrRepo{FakeRepository: membershiptest.NewFakeRepository()}
 	tenants := &tenantErrRepo{FakeRepository: tenanttest.NewFakeRepository()}
 	roles := roletest.NewFakeRepository()
+	logins := logintest.NewFakeRepository()
 	resolver := permissions.NewResolver(memberships, roles, now)
 
 	build := func(attempts command.AttemptLimiter) command.RefreshHandler {
 		return command.NewRefreshHandler(
-			families, persons, memberships, tenants, resolver, issuer, attempts,
+			families, persons, logins, memberships, tenants, resolver, issuer, attempts,
 			now, 14*24*time.Hour, idle, grace, refreshTestSuccessorKey,
 		)
 	}
 	return &refreshRig{
 		handler: build(unlimitedAttempts{}), within: build, families: families, persons: persons,
-		memberships: memberships, tenants: tenants, roles: roles, issuer: issuer,
+		memberships: memberships, tenants: tenants, roles: roles, logins: logins, issuer: issuer,
 	}
 }
 
@@ -241,7 +245,7 @@ func seedFullRefreshFixture(t *testing.T, rig *refreshRig) refreshFixture {
 
 func seedFullRefreshFixtureTTL(t *testing.T, rig *refreshRig, ttl time.Duration) refreshFixture {
 	t.Helper()
-	p := newPersonWithPassword(t, "anything")
+	p := newTestPerson(t)
 	if err := rig.persons.Add(t.Context(), p); err != nil {
 		t.Fatalf("persons.Add: %v", err)
 	}
@@ -253,6 +257,7 @@ func seedFullRefreshFixtureTTL(t *testing.T, rig *refreshRig, ttl time.Duration)
 	if err := rig.memberships.Add(t.Context(), m); err != nil {
 		t.Fatalf("memberships.Add: %v", err)
 	}
+	seedPassword(t, rig.logins, m, "refresh-own-password")
 	pt := seedFamilyForPersonTTL(t, rig, p, tn, ttl)
 	return refreshFixture{plaintext: pt, person: p, tenant: tn, mem: m}
 }
@@ -314,14 +319,10 @@ func TestRefresh_HappyPath_RotatesTokensAndReissuesJWT(t *testing.T) {
 func TestRefresh_MustChangePassword_SurvivesRefreshAndClearsAfterChange(t *testing.T) {
 	t.Parallel()
 	rig := newRefreshRig(t)
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHkx$abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
-	if err != nil {
-		t.Fatalf("NewPasswordHash: %v", err)
-	}
 	addr, _ := email.New("invited-refresh@acme.test")
-	p, err := person.NewWithMustChangePassword(person.ID(ids.NewV7().String()), addr, "Invited", "User", hash, testNow.Add(time.Hour), testNow)
+	p, err := person.New(person.ID(ids.NewV7().String()), addr, "Invited", "User", testNow)
 	if err != nil {
-		t.Fatalf("NewWithMustChangePassword: %v", err)
+		t.Fatalf("person.New: %v", err)
 	}
 	if err := rig.persons.Add(t.Context(), p); err != nil {
 		t.Fatalf("persons.Add: %v", err)
@@ -330,9 +331,11 @@ func TestRefresh_MustChangePassword_SurvivesRefreshAndClearsAfterChange(t *testi
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
-	if err := rig.memberships.Add(t.Context(), activeMembership(t, p, tn)); err != nil {
+	m := activeMembership(t, p, tn)
+	if err := rig.memberships.Add(t.Context(), m); err != nil {
 		t.Fatalf("memberships.Add: %v", err)
 	}
+	seedTemporaryPassword(t, rig.logins, m, "Temporary-Pass-1", testNow.Add(time.Hour))
 	plain := seedFamilyForPerson(t, rig, p, tn)
 
 	res, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: plain})
@@ -352,10 +355,10 @@ func TestRefresh_MustChangePassword_SurvivesRefreshAndClearsAfterChange(t *testi
 	if err != nil {
 		t.Fatalf("NewPasswordHash: %v", err)
 	}
-	if err := rig.persons.UpdateByID(t.Context(), p.ID(), func(stored *person.Person) (bool, error) {
+	if err := rig.logins.UpdateByID(t.Context(), login.OwnerOf(m), func(stored *login.Login) (bool, error) {
 		return true, stored.ChangePassword(newHash, testNow)
 	}); err != nil {
-		t.Fatalf("persons.UpdateByID: %v", err)
+		t.Fatalf("logins.UpdateByID: %v", err)
 	}
 	res, err = rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: res.RefreshTokenPlain})
 	if err != nil {
@@ -377,12 +380,8 @@ func TestRefresh_MustChangeSessionEndsWithTheTemporaryPassword(t *testing.T) {
 	t.Parallel()
 	clock := testNow
 	rig := newRefreshRigGrace(t, 0, &clock)
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHkx$abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
-	if err != nil {
-		t.Fatal(err)
-	}
 	addr, _ := email.New("temporary-refresh@acme.test")
-	p, err := person.NewWithMustChangePassword(person.ID(ids.NewV7().String()), addr, "Temp", "User", hash, testNow.Add(time.Hour), testNow)
+	p, err := person.New(person.ID(ids.NewV7().String()), addr, "Temp", "User", testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,9 +392,11 @@ func TestRefresh_MustChangeSessionEndsWithTheTemporaryPassword(t *testing.T) {
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}
-	if err := rig.memberships.Add(t.Context(), activeMembership(t, p, tn)); err != nil {
+	m := activeMembership(t, p, tn)
+	if err := rig.memberships.Add(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
+	seedTemporaryPassword(t, rig.logins, m, "Temporary-Pass-1", testNow.Add(time.Hour))
 	plain := seedFamilyForPerson(t, rig, p, tn)
 
 	clock = testNow.Add(59 * time.Minute)
@@ -615,8 +616,7 @@ func TestRefresh_PersonDeactivated_RevokesFamilyAndRejects(t *testing.T) {
 	// Build Person as deactivated FROM THE START — refresh resolves
 	// Person AFTER rotation, so the inactive flag triggers the revoke
 	// branch.
-	plain := "anything"
-	p := newPersonInactive(t, plain)
+	p := newPersonInactive(t)
 	if err := rig.persons.Add(t.Context(), p); err != nil {
 		t.Fatalf("persons.Add: %v", err)
 	}
@@ -740,7 +740,7 @@ func TestRefresh_ResolverError_Wrapped(t *testing.T) {
 	failRoles := &rolesErrRepo{getByIDsErr: errors.New("pgx: roles down")}
 	resolver := permissions.NewResolver(rig.memberships, failRoles, func() time.Time { return testNow })
 	h := command.NewRefreshHandler(
-		rig.families, rig.persons, rig.memberships, rig.tenants,
+		rig.families, rig.persons, rig.logins, rig.memberships, rig.tenants,
 		resolver, rig.issuer, unlimitedAttempts{}, func() time.Time { return testNow }, 14*24*time.Hour, 14*24*time.Hour,
 		0, refreshTestSuccessorKey,
 	)
@@ -835,10 +835,10 @@ func mustAssignNewRole(t *testing.T, m *membership.Membership) role.ID {
 func TestRefresh_PersonGloballySuspended_RevokesFamilyAndRejects(t *testing.T) {
 	t.Parallel()
 	rig := newRefreshRig(t)
-	base := newPersonWithPassword(t, "suspended-pw")
+	base := newTestPerson(t)
 	p := person.UnmarshalFromDB(person.Snapshot{
 		ID: base.ID(), Email: base.Email(), FirstName: base.FirstName(), LastName: base.LastName(),
-		PasswordHash: base.PasswordHash(), SecurityStamp: base.SecurityStamp(), IsActive: true,
+		IsActive:            true,
 		IsGloballySuspended: true, GlobalSuspensionReason: "fraud review", GloballySuspendedAt: testNow, CreatedAt: base.CreatedAt(),
 	})
 	if err := rig.persons.Add(t.Context(), p); err != nil {
@@ -985,7 +985,7 @@ func TestNewRefreshHandler_ShortSuccessorKeyPanics(t *testing.T) {
 			t.Fatal("a successor key under 32 bytes must panic at construction")
 		}
 	}()
-	_ = command.NewRefreshHandler(nil, nil, nil, nil, nil, nil, unlimitedAttempts{}, nil, time.Hour, time.Hour, time.Second, []byte("short")) // arch-test:ignore-err - test fixture setup
+	_ = command.NewRefreshHandler(nil, nil, logintest.NewFakeRepository(), nil, nil, nil, nil, unlimitedAttempts{}, nil, time.Hour, time.Hour, time.Second, []byte("short")) // arch-test:ignore-err - test fixture setup
 }
 
 // ----- absolute lifetime (fix round 13, item 12) -------------------------------

@@ -13,7 +13,6 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
-	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -39,28 +38,12 @@ func newFakeReader(id person.ID, initialStamp string) *fakePersonReader {
 	return &fakePersonReader{id: id, stamp: stamp, session: session, calls: &atomic.Int64{}}
 }
 
-func (f *fakePersonReader) GetByID(_ context.Context, id person.ID) (*person.Person, error) {
+func (f *fakePersonReader) GetSessionGuard(_ context.Context, id person.ID) (adapters.SessionGuard, error) {
 	f.calls.Add(1)
 	if f.missing || id != f.id {
-		return nil, person.ErrNotFound
+		return adapters.SessionGuard{}, person.ErrNotFound
 	}
-	stampStr := f.stamp.Load().(string)
-	stamp, err := person.SecurityStampFromString(stampStr)
-	if err != nil {
-		return nil, err
-	}
-	addr, _ := email.New("alice@flow.test")
-	pwd, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2g")
-	return person.UnmarshalFromDB(person.Snapshot{
-		ID:             id,
-		Email:          addr,
-		FirstName:      "Alice",
-		LastName:       "Test",
-		PasswordHash:   pwd,
-		SecurityStamp:  stamp,
-		IsActive:       true,
-		CurrentSession: f.session.Load().(person.SessionID),
-	}), nil
+	return adapters.SessionGuard{Stamp: f.stamp.Load().(string), Session: string(f.session.Load().(person.SessionID))}, nil
 }
 
 func (f *fakePersonReader) SetStamp(s string) { f.stamp.Store(s) }

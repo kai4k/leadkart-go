@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person/persontest"
@@ -32,7 +33,7 @@ func TestPersonChangeGuard_LastOwnerCannotBeSuspended(t *testing.T) {
 	persons := persontest.NewFakeRepository()
 	owner1 := w.member(t, w.owner)
 	p1 := personFor(t, persons, owner1.PersonID())
-	guard := command.NewPersonChangeGuard(fakeUoW{}, w.lock, w.members, w.roles, persons, awClock)
+	guard := command.NewPersonChangeGuard(fakeUoW{}, w.lock, w.members, w.roles, persons, logintest.NewFakeRepository(), awClock)
 	suspend := command.NewGlobalSuspendPersonHandler(guard, persons, awClock)
 
 	if err := suspend.Handle(t.Context(), command.GlobalSuspendPersonCommand{PersonID: p1.ID(), Reason: "compliance hold"}); !errors.Is(err, authority.ErrLastOwnerProtected) {
@@ -54,7 +55,7 @@ func TestPersonChangeGuard_SecondOwnerAndNoMembershipsAllowTheChange(t *testing.
 	owner2 := w.member(t, w.owner)
 	p1 := personFor(t, persons, owner1.PersonID())
 	personFor(t, persons, owner2.PersonID())
-	guard := command.NewPersonChangeGuard(fakeUoW{}, w.lock, w.members, w.roles, persons, awClock)
+	guard := command.NewPersonChangeGuard(fakeUoW{}, w.lock, w.members, w.roles, persons, logintest.NewFakeRepository(), awClock)
 	suspend := command.NewGlobalSuspendPersonHandler(guard, persons, awClock)
 	if err := suspend.Handle(t.Context(), command.GlobalSuspendPersonCommand{PersonID: p1.ID(), Reason: "compliance hold"}); err != nil {
 		t.Fatalf("suspend with a second active owner: %v", err)
@@ -159,7 +160,7 @@ func TestPersonChangeGuard_RestartsWhenTheActiveSetChangedAndNeverAppliesOnAStal
 			[][]*membership.Membership{{}, {m}, {}, {m}, {}, {m}}, 0, command.ErrPersonMembershipsChanging, 6},
 	} {
 		repo := &scriptedMemberships{Repository: w.members, lists: c.script}
-		guard := command.NewPersonChangeGuard(markingUoW{}, w.lock, repo, w.roles, persons, awClock)
+		guard := command.NewPersonChangeGuard(markingUoW{}, w.lock, repo, w.roles, persons, logintest.NewFakeRepository(), awClock)
 		applied := 0
 		err := guard.Run(t.Context(), p.ID(), func(context.Context) error { applied++; return nil })
 		if !errors.Is(err, c.wantErr) || (c.wantErr == nil && err != nil) {
