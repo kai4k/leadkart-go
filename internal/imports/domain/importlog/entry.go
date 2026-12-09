@@ -1,8 +1,10 @@
 // Package importlog owns the [Entry] aggregate: one line per bulk import of a company (plan
-// 2026-12-07, ADR 0080), whatever it created (suppliers, products, team members, leads, customer
-// accounts). The line is fed only by the chunk events of the module that owns each kind: a committed
-// chunk adds what it created, a refused chunk adds the rows that failed and stops the import, the
-// last committed chunk finishes it. Nothing here writes or judges the imported records.
+// 2026-12-07, ADR 0080), whatever it created (suppliers, products, batches, team members, leads,
+// customer accounts, opening bills). The line is fed only by the chunk events of the module that owns
+// each kind: a committed chunk adds what it created (and, for a per-row kind, the to-fix rows it held
+// in the Import inbox, ADR 0081), a refused chunk adds the rows that failed and stops the import, the
+// last committed chunk finishes it, a retry from the inbox moves its rows out of failed. Nothing here
+// writes or judges the imported records.
 //
 // The line is never deleted (ADR 0071); it only grows as chunks arrive. Each chunk counts once: the
 // [ChunkLedger] keeps the id of every chunk recorded, and events arrive at least once.
@@ -62,6 +64,10 @@ type Actor struct {
 	OperatorPersonID PersonID
 }
 
+// ExactlyOne reports whether exactly one of the two is set: what an Import inbox row and a claimed
+// source key require of their author (ADR 0081), where the log also takes an actor it could not name.
+func (a Actor) ExactlyOne() bool { return a.MembershipID.IsZero() != a.OperatorPersonID.IsZero() }
+
 // PersonID is a LeadKart staff person's id (UUID).
 type PersonID string
 
@@ -71,34 +77,46 @@ func (i PersonID) String() string { return string(i) }
 // IsZero reports whether the ID is unset.
 func (i PersonID) IsZero() bool { return i == "" }
 
-// Chunk is one chunk's outcome as the log records it: committed (it created Created records) or
-// refused whole (Failed rows did not pass; nothing was written).
+// Chunk is one chunk's outcome as the log records it: committed (it created Created records; a
+// per-row kind's commit also held Failed to-fix rows in the Import inbox, ADR 0081), refused whole
+// (Failed rows did not pass; nothing was written), or a retry from the Import inbox (its Created and
+// AlreadyThere rows left the inbox).
 type Chunk struct {
 	// ID tells the chunks apart; a chunk already in the ledger is not recorded again.
 	ID        string
 	Committed bool
-	Created   int
-	Failed    int
+	// Created counts the created records, the incomplete ones included.
+	Created int
+	// Incomplete is how many of Created are incomplete.
+	Incomplete int
+	// AlreadyThere is how many rows were already there.
+	AlreadyThere int
+	Failed       int
+	// Retry marks a retry from the Import inbox (committed, Failed 0).
+	Retry bool
 	// Last marks the import's final chunk.
 	Last bool
 	// At is when the chunk committed or was refused.
 	At time.Time
 }
 
-// Validate checks the chunk's own invariants: an id, a time, counts that are not negative, and a
-// refused chunk that created nothing (a committed one fails nothing).
+// Validate checks the chunk's own invariants: an id, a time, counts that are not negative, no more
+// incomplete than created, a refused chunk that created nothing, and a retry that is committed and
+// failed nothing (a retried row that is still to fix stays the row it was).
 func (c Chunk) Validate() error {
 	switch {
 	case strings.TrimSpace(c.ID) == "":
 		return fmt.Errorf("%w: chunk id required", ErrInvalid)
 	case c.At.IsZero():
 		return fmt.Errorf("%w: chunk time required", ErrInvalid)
-	case c.Created < 0 || c.Failed < 0:
+	case c.Created < 0 || c.Failed < 0 || c.Incomplete < 0 || c.AlreadyThere < 0:
 		return fmt.Errorf("%w: negative chunk counts", ErrInvalid)
-	case c.Committed && c.Failed != 0:
-		return fmt.Errorf("%w: a committed chunk failed no row", ErrInvalid)
-	case !c.Committed && c.Created != 0:
+	case c.Incomplete > c.Created:
+		return fmt.Errorf("%w: more incomplete than created", ErrInvalid)
+	case !c.Committed && (c.Created != 0 || c.AlreadyThere != 0):
 		return fmt.Errorf("%w: a refused chunk created nothing", ErrInvalid)
+	case c.Retry && (!c.Committed || c.Failed != 0):
+		return fmt.Errorf("%w: a retry is committed and fails no row", ErrInvalid)
 	}
 	return nil
 }
@@ -139,6 +157,13 @@ func New(tenantID tenant.ID, id ID, kind, fileName string, actor Actor, first Ch
 	}
 	e := &Entry{id: id, tenantID: tenantID, kind: kind, fileName: fileName, actor: actor,
 		startedAt: first.At.UTC(), updatedAt: first.At.UTC()}
+	if first.Retry {
+		// The retry arrived before its import's chunks: it only follows a commit, so the line opens
+		// done; the import's own (older) chunks add their counts as they arrive.
+		e.count(first)
+		e.status = StatusDone
+		return e, nil
+	}
 	e.apply(first)
 	return e, nil
 }
@@ -155,8 +180,13 @@ func UnmarshalFromDB(tenantID tenant.ID, id ID, kind, fileName string, actor Act
 // always add. The status follows the NEWEST chunk only: events arrive in no promised order, so a
 // chunk older than the newest one recorded never moves the status back (a late commit cannot reopen
 // a stopped or finished import). A committed chunk runs the import (a commit after a refusal is
-// "Re-check and continue"), the last one finishes it, a refused one stops it.
+// "Re-check and continue"), the last one finishes it, a refused one stops it. A retry from the inbox
+// only moves counts: never the status, the start or the newest chunk's time.
 func (e *Entry) Record(c Chunk) {
+	if c.Retry {
+		e.count(c)
+		return
+	}
 	at := c.At.UTC()
 	if at.Before(e.startedAt) {
 		e.startedAt = at
@@ -181,9 +211,16 @@ func (e *Entry) apply(c Chunk) {
 	}
 }
 
+// count adds a chunk's counts: created from a commit or a retry; failed from a refusal or a
+// per-row commit's to-fix rows. A retry's created and already-there rows left the inbox, so they
+// leave failed, which never goes below zero (a retry is recorded after the chunk that held its
+// row in every real order; were it not, the line overcounts rather than reads negative).
 func (e *Entry) count(c Chunk) {
 	if c.Committed {
 		e.created += c.Created
+	}
+	if c.Retry {
+		e.failed = max(0, e.failed-c.Created-c.AlreadyThere)
 		return
 	}
 	e.failed += c.Failed
@@ -222,7 +259,8 @@ func (e *Entry) UpdatedAt() time.Time { return e.updatedAt }
 // Created returns how many records the committed chunks created.
 func (e *Entry) Created() int { return e.created }
 
-// Failed returns how many rows the refused chunks failed.
+// Failed returns how many rows failed: the refused chunks' rows and the to-fix rows the per-row
+// commits held in the inbox, less those that left it on a retry.
 func (e *Entry) Failed() int { return e.failed }
 
 // Status returns the stored status (see [Entry.StatusAt] for what a reader sees).

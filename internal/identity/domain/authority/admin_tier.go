@@ -39,10 +39,14 @@ import (
 // behind platform.tenants.create; the bootstrap CLI is not a route. The company
 // commerce settings joined it (owner ruling 2026-11-23, ADR 0070): only the
 // company's Owner / Admin tier changes them, so company_settings.manage and
-// company_settings.tax.manage are held and conferred only at that tier too.
+// company_settings.tax.manage are held and conferred only at that tier too. So are the
+// workbook importer's three import permissions (ADR 0081: purchase.suppliers.import,
+// inventory.catalog.import, orders.customers.import): an import moves a company's whole
+// records in, which the spec gives the Company Owner and Admin by default.
 func adminTierOnly() []string {
 	p := permission.IdentityPermissions
-	return []string{p.Users.Create, p.Users.Import, p.CompanySettings.Manage, p.CompanySettings.TaxManage}
+	return []string{p.Users.Create, p.Users.Import, p.CompanySettings.Manage, p.CompanySettings.TaxManage,
+		p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Orders.Customers.Import}
 }
 
 // AdminTierOnlyPermissions is the exact set of permissions that only the

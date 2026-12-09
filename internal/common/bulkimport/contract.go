@@ -1,9 +1,15 @@
-// Package bulkimport is the one contract behind every bulk import endpoint (suppliers,
-// products, team members, leads, customer accounts): the browser parses the file, then sends
-// it in chunks of at most [MaxRows] rows, each under the chain's 1 MiB body limit
+// Package bulkimport is the contract behind every bulk import endpoint (suppliers, products,
+// batches, team members, leads, customer accounts, opening bills): the client parses the file,
+// then sends it in chunks of at most [MaxRows] rows, each under the chain's 1 MiB body limit
 // (httpmw.DefaultMaxBodyBytes), first as a dry run, then for real.
 //
-// A chunk is all-or-nothing. A dry run always answers 200 with a verdict per row and writes
+// Two landing modes share it. The workbook kinds (suppliers, products, batches, customer
+// accounts, opening bills; ADR 0081) land per row: a commit writes the chunk's created and
+// incomplete rows and holds its to-fix rows in the imports module's inbox, in one transaction
+// ([DecodeLanding], [Triage], [Parents], [Ledger], [WriteLanded]). The strict kinds (users,
+// leads) keep the all-or-nothing chunk below.
+//
+// A strict chunk is all-or-nothing. A dry run always answers 200 with a verdict per row and writes
 // nothing. A commit answers 200 with the created ids when every row passes, otherwise 422
 // import_chunk_refused with the same per-row results and nothing written. The caller sends
 // X-Command-Id per chunk, so a chunk retried after a lost answer replays the stored 200; a commit
@@ -43,12 +49,14 @@ type Kind string
 const (
 	KindSuppliers        Kind = "suppliers"
 	KindProducts         Kind = "products"
+	KindBatches          Kind = "batches"
 	KindUsers            Kind = "users"
 	KindLeads            Kind = "leads"
 	KindCustomerAccounts Kind = "customer_accounts"
+	KindOpeningBills     Kind = "opening_bills"
 )
 
-var kinds = []Kind{KindSuppliers, KindProducts, KindUsers, KindLeads, KindCustomerAccounts}
+var kinds = []Kind{KindSuppliers, KindProducts, KindBatches, KindUsers, KindLeads, KindCustomerAccounts, KindOpeningBills}
 
 // Kinds is the closed list of kinds, a fresh copy on each call.
 func Kinds() []Kind { return slices.Clone(kinds) }

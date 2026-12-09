@@ -38,23 +38,32 @@ const (
 
 // kindPermission is the permission that reads each kind's imports: the one that runs them. A kind
 // whose import is not built yet has no entry (400 import_kind_unavailable); later plans add theirs.
+// The workbook kinds (ADR 0081) read by their module's import permission.
 var kindPermission = map[bulkimport.Kind]string{
-	bulkimport.KindUsers: permission.IdentityPermissions.Users.Import,
+	bulkimport.KindUsers:            permission.IdentityPermissions.Users.Import,
+	bulkimport.KindSuppliers:        permission.IdentityPermissions.Purchase.Suppliers.Import,
+	bulkimport.KindProducts:         permission.IdentityPermissions.Inventory.Catalog.Import,
+	bulkimport.KindBatches:          permission.IdentityPermissions.Inventory.Catalog.Import,
+	bulkimport.KindCustomerAccounts: permission.IdentityPermissions.Orders.Customers.Import,
+	bulkimport.KindOpeningBills:     permission.IdentityPermissions.Orders.Customers.Import,
 }
 
 // AddRoutes registers the import log's HTTP reads. When verifier or stampValidator is nil the block
 // stays unregistered (fixtures that only exercise unauthenticated surface pass nil).
 //
-// Gate: the route admits a caller holding the import permission of ANY kind (today only
-// identity.users.import; later plans append theirs); the handler then requires the permission of the
-// kind asked for. Operators read a company's log inside its scope (X-Tenant-Id, the default: reads
-// honoured) through the platform equivalents of those permissions.
+// Gate: the route admits a caller holding the import permission of ANY kind (identity.users.import,
+// purchase.suppliers.import, inventory.catalog.import, orders.customers.import); the handler then
+// requires the permission of the kind asked for. Operators read a company's log inside its scope
+// (X-Tenant-Id, the default: reads honoured) through the platform equivalents of those permissions
+// (identity.users.import only; the workbook kinds are imported and read inside an impersonation
+// session, ADR 0081).
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
 	p := permission.IdentityPermissions
-	importsRead := authn.RequireAnyPermission(verifier, stampValidator, p.Users.Import)
+	importsRead := authn.RequireAnyPermission(verifier, stampValidator,
+		p.Users.Import, p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Orders.Customers.Import)
 
 	mux.Handle("GET /api/v1/imports", importsRead(handleListImports(log, a)))
 	mux.Handle("GET /api/v1/imports/{importId}", importsRead(handleGetImport(log, a)))

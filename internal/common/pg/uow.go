@@ -2,6 +2,7 @@ package pg
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 
@@ -88,4 +89,18 @@ func contextWithTx(ctx context.Context, tx pgx.Tx) context.Context {
 func TxFromContext(ctx context.Context) (pgx.Tx, bool) {
 	tx, ok := ctx.Value(txCtxKey{}).(pgx.Tx)
 	return tx, ok
+}
+
+// ErrNoActiveTx is returned by a step that runs only as one part of a caller's transaction (a
+// composition-root bridge step, ADR 0072, or a command it calls) when ctx carries none. Run on its
+// own, the step's writes would commit apart from the caller's; it fails closed instead.
+// [Transactor.WithinTx] and WithinTenantTx always open a NEW transaction, never join one.
+var ErrNoActiveTx = errors.New("pg: no active transaction in ctx (call from the caller's transaction)")
+
+// RequireTx answers [ErrNoActiveTx] when ctx carries no transaction.
+func RequireTx(ctx context.Context) error {
+	if _, ok := TxFromContext(ctx); !ok {
+		return ErrNoActiveTx
+	}
+	return nil
 }

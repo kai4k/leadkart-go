@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/cmd/import-workbook/workbook"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 )
 
 const docColumns = "| Column | Member | Type | Required |"
@@ -71,11 +72,13 @@ func member(m string) string {
 }
 
 func TestV1_MatchesTheSpecDoc(t *testing.T) {
+	t.Parallel()
 	doc := readDocTables(t, "../../../docs/import/workbook-v1.md")
 	require.Equal(t, sheetsAsRows(workbook.V1()), doc)
 }
 
 func TestV1_LinkOrder(t *testing.T) {
+	t.Parallel()
 	var kinds []string
 	for _, s := range workbook.V1() {
 		kinds = append(kinds, s.Kind)
@@ -84,6 +87,7 @@ func TestV1_LinkOrder(t *testing.T) {
 }
 
 func TestV1_OnlySourceKeyAndTheNameColumnAreRequired(t *testing.T) {
+	t.Parallel()
 	for _, s := range workbook.V1() {
 		require.Equal(t, "Source key", s.Columns[0].Name)
 		for _, c := range s.Columns {
@@ -93,6 +97,7 @@ func TestV1_OnlySourceKeyAndTheNameColumnAreRequired(t *testing.T) {
 }
 
 func TestV1_InformationColumnsComeLastAndCarryNoMember(t *testing.T) {
+	t.Parallel()
 	for _, s := range workbook.V1() {
 		n := len(s.Columns)
 		require.Equal(t, "Notes", s.Columns[n-2].Name, s.Name)
@@ -105,6 +110,7 @@ func TestV1_InformationColumnsComeLastAndCarryNoMember(t *testing.T) {
 }
 
 func TestV1_NamesAndMembersAreUniquePerSheet(t *testing.T) {
+	t.Parallel()
 	for _, s := range workbook.V1() {
 		names, members := map[string]bool{}, map[string]bool{}
 		for _, c := range s.Columns {
@@ -120,6 +126,7 @@ func TestV1_NamesAndMembersAreUniquePerSheet(t *testing.T) {
 }
 
 func TestSheet_Column(t *testing.T) {
+	t.Parallel()
 	s := workbook.V1()[0]
 	c, ok := s.Column("GSTIN")
 	require.True(t, ok)
@@ -129,6 +136,16 @@ func TestSheet_Column(t *testing.T) {
 }
 
 func TestV1_ReadMeLabels(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, 1, workbook.Version)
 	require.Equal(t, "Read me", workbook.ReadMeSheet)
+}
+
+// Every v1 sheet is imported as one bulk-import kind (internal/ never imports cmd/, so the tie lives here).
+func TestV1Kinds_AreImportKinds(t *testing.T) {
+	t.Parallel()
+	for _, s := range workbook.V1() {
+		_, ok := bulkimport.ParseKind(s.Kind)
+		require.True(t, ok, s.Kind)
+	}
 }

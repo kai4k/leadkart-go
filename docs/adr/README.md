@@ -68,6 +68,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0077 | A deactivation hands the leaver's work on: the plan rides the deactivation, requests are cancelled, reports re-parented, leads and tasks move from the outbox to the team lead, a named member or the lightest-loaded teammate (amends 0076 L2, L8) | Accepted |
 | 0078 | Account recovery without email: an admin resets a forgotten password (a temporary password shown once), a sign-in email changes by an admin's edit or an approved request, LeadKart staff decide for owners and multi-company people (supersedes the email flows of 0057) | Accepted |
 | 0080 | Bulk import: browser-driven chunks (approach B), credential-less imported people, `X-Command-Id` on the bulk routes, a per-company budget, and one event-fed import log (`imports` module, `GET /imports?kind=`) | Accepted |
+| 0081 | Workbook importer: the workbook kinds land per row (created, incomplete, already there, to fix), one source-key ledger, the Import inbox for rows to fix, claimed and held in the kind's chunk transaction through a composition-root bridge; `users` keeps the strict contract | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 

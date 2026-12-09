@@ -155,7 +155,7 @@ func TestDecode_BoundsTheBodyWithoutTheChain(t *testing.T) {
 
 func TestKinds_ClosedList(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, []bulkimport.Kind{"suppliers", "products", "users", "leads", "customer_accounts"}, bulkimport.Kinds())
+	require.Equal(t, []bulkimport.Kind{"suppliers", "products", "batches", "users", "leads", "customer_accounts", "opening_bills"}, bulkimport.Kinds())
 	for _, k := range bulkimport.Kinds() {
 		got, ok := bulkimport.ParseKind(string(k))
 		require.True(t, ok, k)

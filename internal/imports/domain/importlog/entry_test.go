@@ -125,7 +125,10 @@ func TestNew_Invariants(t *testing.T) {
 		{"no time", tenantA, importA, "users", fileName, actorA, committed("c1", 1, time.Time{}, false)},
 		{"negative count", tenantA, importA, "users", fileName, actorA, refused("c1", -1, t0)},
 		{"a refused chunk that created", tenantA, importA, "users", fileName, actorA, importlog.Chunk{ID: "c1", Created: 1, Failed: 1, At: t0}},
-		{"a committed chunk that failed", tenantA, importA, "users", fileName, actorA, importlog.Chunk{ID: "c1", Committed: true, Failed: 1, At: t0}},
+		{"a retry chunk that failed", tenantA, importA, "users", fileName, actorA, importlog.Chunk{ID: "c1", Committed: true, Retry: true, Failed: 1, At: t0}},
+		{"a refused retry", tenantA, importA, "users", fileName, actorA, importlog.Chunk{ID: "c1", Retry: true, At: t0}},
+		{"more incomplete than created", tenantA, importA, "users", fileName, actorA, importlog.Chunk{ID: "c1", Committed: true, Created: 1, Incomplete: 2, At: t0}},
+		{"negative already there", tenantA, importA, "users", fileName, actorA, importlog.Chunk{ID: "c1", Committed: true, AlreadyThere: -1, At: t0}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,4 +166,78 @@ func TestUnmarshalFromDB_RoundTrips(t *testing.T) {
 		t.Fatalf("entry = %+v", e)
 	}
 	requireLine(t, e, 7, 2, importlog.StatusStopped)
+}
+
+// A per-row kind's commit lands its good rows and holds its to-fix rows in the inbox: the chunk counts
+// created (incomplete included) and failed (the to-fix rows), and the import keeps running.
+func TestEntry_CommittedPerRowChunkCountsToFix(t *testing.T) {
+	t.Parallel()
+	e := newEntry(t, importlog.Chunk{ID: "c1", Committed: true, Created: 8, Incomplete: 3, AlreadyThere: 1, Failed: 2, At: t0})
+	requireLine(t, e, 8, 2, importlog.StatusRunning)
+
+	e.Record(importlog.Chunk{ID: "c2", Committed: true, Created: 4, Failed: 1, Last: true, At: t0.Add(time.Minute)})
+	requireLine(t, e, 12, 3, importlog.StatusDone)
+}
+
+// A retry from the inbox moves the rows that left it (created, or already there) out of failed; it
+// never moves the status or the newest chunk's time, whenever it arrives.
+func TestEntry_RetryChunkMovesFailedToCreatedAndKeepsStatus(t *testing.T) {
+	t.Parallel()
+	e := newEntry(t, importlog.Chunk{ID: "c1", Committed: true, Created: 5, Failed: 2, Last: true, At: t0})
+	requireLine(t, e, 5, 2, importlog.StatusDone)
+
+	later := t0.Add(time.Hour)
+	e.Record(importlog.Chunk{ID: "r1", Committed: true, Retry: true, Created: 1, At: later})
+	requireLine(t, e, 6, 1, importlog.StatusDone)
+	if !e.UpdatedAt().Equal(t0) {
+		t.Fatalf("updated %v; a retry never moves it from %v", e.UpdatedAt(), t0)
+	}
+	e.Record(importlog.Chunk{ID: "r2", Committed: true, Retry: true, AlreadyThere: 1, At: later})
+	requireLine(t, e, 6, 0, importlog.StatusDone)
+
+	// failed never goes below zero
+	e.Record(importlog.Chunk{ID: "r3", Committed: true, Retry: true, Created: 1, At: later})
+	requireLine(t, e, 7, 0, importlog.StatusDone)
+
+	// a running import stays running, at its newest chunk's time
+	s := newEntry(t, importlog.Chunk{ID: "c1", Committed: true, Created: 5, Failed: 2, At: t0})
+	s.Record(importlog.Chunk{ID: "r1", Committed: true, Retry: true, Created: 2, At: later})
+	requireLine(t, s, 7, 0, importlog.StatusRunning)
+	if !s.UpdatedAt().Equal(t0) {
+		t.Fatalf("updated %v; want %v", s.UpdatedAt(), t0)
+	}
+}
+
+// A retry is the first event of its import to arrive: the line opens done with the retry's created,
+// and the import's own chunks then add their counts.
+func TestNew_FromARetryChunk(t *testing.T) {
+	t.Parallel()
+	e := newEntry(t, importlog.Chunk{ID: "r1", Committed: true, Retry: true, Created: 1, At: t0.Add(time.Hour)})
+	requireLine(t, e, 1, 0, importlog.StatusDone)
+	e.Record(importlog.Chunk{ID: "c1", Committed: true, Created: 5, Failed: 2, Last: true, At: t0})
+	requireLine(t, e, 6, 2, importlog.StatusDone)
+	if !e.StartedAt().Equal(t0) {
+		t.Fatalf("started %v; want %v", e.StartedAt(), t0)
+	}
+}
+
+func TestActor_ExactlyOne(t *testing.T) {
+	t.Parallel()
+	staff := importlog.PersonID("0190a000-0000-7000-8000-0000000000bb")
+	for name, tc := range map[string]struct {
+		a    importlog.Actor
+		want bool
+	}{
+		"a member":            {actorA, true},
+		"an operator":         {importlog.Actor{OperatorPersonID: staff}, true},
+		"neither":             {importlog.Actor{}, false},
+		"both (never stored)": {importlog.Actor{MembershipID: actorA.MembershipID, OperatorPersonID: staff}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.a.ExactlyOne(); got != tc.want {
+				t.Fatalf("ExactlyOne() = %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

@@ -137,7 +137,8 @@ type platformLeadCreditsPermissions struct{ Read, Topup string }
 // inventoryCatalogPermissions cover Product master reads + writes
 // (name, SKU, dosage form, pack size, HSN, gst_rate_bps, is_active,
 // soft-delete). Per BRD §6.5 + ADR 0061 (Inventory Slice 1).
-type inventoryCatalogPermissions struct{ Read, Manage string }
+// Import (ADR 0081) lands products and batches from the workbook importer: admin tier only.
+type inventoryCatalogPermissions struct{ Read, Manage, Import string }
 
 // inventoryStockPermissions cover Batch + StockMovement reads + writes.
 // Manage gates POST /v1/inventory/batches + POST .../movements; Read
@@ -229,6 +230,10 @@ type ordersCreditPermissions struct{ Manage, Override string }
 // does not also clear it.
 type ordersChequesPermissions struct{ Reconcile string }
 
+// ordersCustomersPermissions: Import (ADR 0081) lands customer accounts and opening bills (the
+// customers' and the suppliers') from the workbook importer: admin tier only.
+type ordersCustomersPermissions struct{ Import string }
+
 // ordersPermissions groups the Orders bounded context surface (ADR 0063).
 type ordersPermissions struct {
 	Quotations ordersQuotationsPermissions
@@ -240,13 +245,14 @@ type ordersPermissions struct {
 	WriteOffs  ordersWriteOffsPermissions
 	Credit     ordersCreditPermissions
 	Cheques    ordersChequesPermissions
+	Customers  ordersCustomersPermissions
 }
 
 // purchasePermissions group the Purchase bounded context surface (purchase-design.md, owner answers
 // 2026-11-30). Reading goods receipts takes Orders.Read; debit notes take Bills.Manage. There is no
 // purchase-order approval: placing an order needs only Orders.Manage.
 //
-//   - Suppliers: the supplier master (Read / Manage).
+//   - Suppliers: the supplier master (Read / Manage; Import lands suppliers from a workbook, ADR 0081).
 //   - Orders: purchase orders (Read / Manage).
 //   - Receipts: goods in. Manage books a receipt against an order; Direct also books one without an
 //     order (held by the purchase manager).
@@ -257,7 +263,7 @@ type ordersPermissions struct {
 //   - Materials: packing material as stock (Read / Manage).
 //   - JobWork: material sent to the job worker, its balance and the ITC-04 export (Read / Manage).
 type purchasePermissions struct {
-	Suppliers purchaseReadManagePermissions
+	Suppliers purchaseSuppliersPermissions
 	Orders    purchaseReadManagePermissions
 	Receipts  purchaseReceiptsPermissions
 	Bills     purchaseBillsPermissions
@@ -265,6 +271,10 @@ type purchasePermissions struct {
 	Materials purchaseReadManagePermissions
 	JobWork   purchaseReadManagePermissions
 }
+
+// purchaseSuppliersPermissions: Read / Manage the supplier master; Import (ADR 0081) lands suppliers
+// from the workbook importer: admin tier only.
+type purchaseSuppliersPermissions struct{ Read, Manage, Import string }
 
 // purchaseReadManagePermissions is the Read / Manage pair most Purchase areas hold.
 type purchaseReadManagePermissions struct{ Read, Manage string }
@@ -423,6 +433,7 @@ var IdentityPermissions = struct {
 		Catalog: inventoryCatalogPermissions{
 			Read:   "inventory.catalog.read",
 			Manage: "inventory.catalog.manage",
+			Import: "inventory.catalog.import",
 		},
 		Stock: inventoryStockPermissions{
 			Read:   "inventory.stock.read",
@@ -481,6 +492,9 @@ var IdentityPermissions = struct {
 		},
 		Credit:  ordersCreditPermissions{Manage: "orders.credit.manage", Override: "orders.credit.override"},
 		Cheques: ordersChequesPermissions{Reconcile: "orders.cheques.reconcile"},
+
+		// ADR 0081: the workbook importer's customer accounts and opening bills.
+		Customers: ordersCustomersPermissions{Import: "orders.customers.import"},
 	},
 
 	Notifications: notificationsPermissions{
@@ -497,9 +511,10 @@ var IdentityPermissions = struct {
 	},
 
 	Purchase: purchasePermissions{
-		Suppliers: purchaseReadManagePermissions{
+		Suppliers: purchaseSuppliersPermissions{
 			Read:   "purchase.suppliers.read",
 			Manage: "purchase.suppliers.manage",
+			Import: "purchase.suppliers.import",
 		},
 		Orders: purchaseReadManagePermissions{
 			Read:   "purchase.orders.read",
@@ -554,7 +569,7 @@ func allNames() []string {
 		p.PlatformLeadCredits.Read, p.PlatformLeadCredits.Topup,
 
 		// Inventory bounded context (ADR 0061).
-		p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage,
+		p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Catalog.Import,
 		p.Inventory.Stock.Read, p.Inventory.Stock.Manage,
 
 		// Tasks bounded context (BRD §6.8).
@@ -575,6 +590,7 @@ func allNames() []string {
 		p.Orders.Discounts.Approve,
 		p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve,
 		p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile,
+		p.Orders.Customers.Import,
 
 		// Notifications bounded context (BRD §6.9).
 		p.Notifications.Inbox.Read, p.Notifications.Inbox.Manage,
@@ -583,7 +599,7 @@ func allNames() []string {
 		p.CompanySettings.Read, p.CompanySettings.Manage, p.CompanySettings.TaxManage,
 
 		// Purchase bounded context.
-		p.Purchase.Suppliers.Read, p.Purchase.Suppliers.Manage,
+		p.Purchase.Suppliers.Read, p.Purchase.Suppliers.Manage, p.Purchase.Suppliers.Import,
 		p.Purchase.Orders.Read, p.Purchase.Orders.Manage,
 		p.Purchase.Receipts.Manage, p.Purchase.Receipts.Direct,
 		p.Purchase.Bills.Read, p.Purchase.Bills.Manage, p.Purchase.Bills.AcceptVariance,

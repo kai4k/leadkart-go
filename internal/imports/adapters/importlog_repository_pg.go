@@ -17,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
@@ -72,7 +71,10 @@ func (r *ImportLogRepository) AddChunk(ctx context.Context, tenantID tenant.ID, 
 		return false, err
 	}
 	outcome := "refused"
-	if c.Committed {
+	switch {
+	case c.Retry:
+		outcome = "retried"
+	case c.Committed:
 		outcome = "committed"
 	}
 	var added bool
@@ -255,13 +257,7 @@ func count(n int) (int32, error) {
 }
 
 func entryFromRow(row db.ImportsImportLog) *importlog.Entry {
-	var a importlog.Actor
-	if row.ActorMembershipID.Valid {
-		a.MembershipID = membership.ID(pgconv.UUIDFromPg(row.ActorMembershipID).String())
-	}
-	if row.OperatorPersonID.Valid {
-		a.OperatorPersonID = importlog.PersonID(pgconv.UUIDFromPg(row.OperatorPersonID).String())
-	}
+	a := actorOf(row.ActorMembershipID, row.OperatorPersonID)
 	return importlog.UnmarshalFromDB(tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()), importlog.ID(pgconv.UUIDFromPg(row.ID).String()),
 		row.Kind, row.FileName, a, pgconv.TimeFromPg(row.StartedAt), pgconv.TimeFromPg(row.UpdatedAt),
 		int(row.CreatedCount), int(row.FailedCount), importlog.Status(row.Status))

@@ -1,0 +1,310 @@
+//go:build integration
+
+// SQL-CONTRACT COVERAGE for this file (ADR 0062, ADR 0081): imports.source_keys and imports.inbox_rows
+// against real Postgres under RLS, through the shipped commands (ClaimKeys, HoldRows), query
+// (KnownKeys) and repositories: keys per (company, kind), a taken key refused whole, a claim resolving
+// the open inbox rows of its keys, twins held once, the inbox lists, and the import log's per-row and
+// retry chunks. The grants (no DELETE on either table, no UPDATE on the keys) are pinned by
+// internal/common/pg's privilege matrix.
+//
+// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+//   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
+//
+// arch-test:no-synctest — real Postgres round trips; virtual time cannot model them.
+//
+// arch-test:parallel-safe — every test mints FRESH tenant and import ids and every table is
+// RLS-scoped, so tests are isolated by tenant.
+
+package adapters_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/imports/adapters"
+	"github.com/leadkart/leadkart-go/internal/imports/app/command"
+	"github.com/leadkart/leadkart-go/internal/imports/app/query"
+	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
+	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
+)
+
+// ledgerRig is the imports module's ledger side over the shared pool, for one fresh company.
+type ledgerRig struct {
+	tid   tenant.ID
+	tx    *pg.Transactor
+	rows  *adapters.InboxRepository
+	claim command.ClaimKeysHandler
+	hold  command.HoldRowsHandler
+	known query.KnownKeysHandler
+	actor bulkimport.Actor
+}
+
+func newLedgerRig(t *testing.T) *ledgerRig {
+	t.Helper()
+	p := importsPool(t)
+	tx := pg.NewTransactor(p)
+	keys := adapters.NewSourceKeyLedger(p, tx)
+	rows := adapters.NewInboxRepository(p, tx)
+	now := func() time.Time { return t0 }
+	return &ledgerRig{
+		tid: tenant.ID(uuid.NewString()), tx: tx, rows: rows,
+		claim: command.NewClaimKeysHandler(keys, rows, now),
+		hold:  command.NewHoldRowsHandler(rows, now, func() inbox.ID { return inbox.ID(uuid.NewString()) }),
+		known: query.NewKnownKeysHandler(keys),
+		actor: bulkimport.Actor{OperatorPersonID: uuid.New()},
+	}
+}
+
+// inTx runs fn in one tenant transaction of the rig's company: a chunk's.
+func (r *ledgerRig) inTx(t *testing.T, fn func(ctx context.Context) error) error {
+	t.Helper()
+	return r.tx.WithinTenantTx(t.Context(), r.tid.String(), fn)
+}
+
+func (r *ledgerRig) claimKeys(t *testing.T, importID string, kind bulkimport.Kind, ids map[string]string) error {
+	t.Helper()
+	return r.inTx(t, func(ctx context.Context) error {
+		return r.claim.Handle(ctx, command.ClaimKeysCommand{TenantID: r.tid, ImportID: importID, Kind: kind, Actor: r.actor, IDs: ids})
+	})
+}
+
+func (r *ledgerRig) holdRows(t *testing.T, importID string, kind bulkimport.Kind, rows ...bulkimport.Held) int {
+	t.Helper()
+	var n int
+	require.NoError(t, r.inTx(t, func(ctx context.Context) error {
+		var err error
+		n, err = r.hold.Handle(ctx, command.HoldRowsCommand{TenantID: r.tid, ImportID: importID, Kind: kind, Actor: r.actor, Rows: rows})
+		return err
+	}))
+	return n
+}
+
+func (r *ledgerRig) knownKeys(t *testing.T, kind bulkimport.Kind, keys ...string) map[string]query.KnownKey {
+	t.Helper()
+	got, err := r.known.Handle(t.Context(), query.KnownKeysQuery{TenantID: r.tid, Kind: kind, Keys: keys})
+	require.NoError(t, err)
+	return got
+}
+
+func (r *ledgerRig) open(t *testing.T, kind bulkimport.Kind, keys ...string) []*inbox.Row {
+	t.Helper()
+	got, err := r.rows.ListOpenByKeys(t.Context(), r.tid, string(kind), keys)
+	require.NoError(t, err)
+	return got
+}
+
+func held(key, payload string, reasons ...bulkimport.Reason) bulkimport.Held {
+	if len(reasons) == 0 {
+		reasons = []bulkimport.Reason{{Code: bulkimport.CodeInvalid, Field: "mrp"}}
+	}
+	return bulkimport.Held{SourceKey: key, Payload: json.RawMessage(payload), Reasons: reasons}
+}
+
+// MARG numbers items and accounts apart: product 1001 and supplier 1001 are two keys, and a lookup
+// names its kind only.
+func TestSourceKeyLedger_SameKeyInTwoKinds(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	imp, product, supplier := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	require.NoError(t, r.claimKeys(t, imp, bulkimport.KindProducts, map[string]string{"1001": product}))
+	require.NoError(t, r.claimKeys(t, imp, bulkimport.KindSuppliers, map[string]string{"1001": supplier}))
+
+	require.Equal(t, map[string]query.KnownKey{"1001": {RecordID: product, ImportID: imp}}, r.knownKeys(t, bulkimport.KindProducts, "1001", "1002"))
+	require.Equal(t, map[string]query.KnownKey{"1001": {RecordID: supplier, ImportID: imp}}, r.knownKeys(t, bulkimport.KindSuppliers, "1001"))
+	require.Empty(t, r.knownKeys(t, bulkimport.KindBatches, "1001"))
+
+	// another company sees none of them
+	other := newLedgerRig(t)
+	require.Empty(t, other.knownKeys(t, bulkimport.KindProducts, "1001"))
+	require.NoError(t, other.claimKeys(t, uuid.NewString(), bulkimport.KindProducts, map[string]string{"1001": uuid.NewString()}))
+}
+
+// A key is claimed once: a second claim answers bulkimport.ErrConflict, and nothing of it is written
+// (its other key included).
+func TestSourceKeyLedger_ClaimOfATakenKeyIsAConflict(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	first := uuid.NewString()
+	require.NoError(t, r.claimKeys(t, first, bulkimport.KindProducts, map[string]string{"1001": first}))
+
+	err := r.claimKeys(t, uuid.NewString(), bulkimport.KindProducts, map[string]string{"1000": uuid.NewString(), "1001": uuid.NewString()})
+	require.ErrorIs(t, err, bulkimport.ErrConflict)
+	require.Equal(t, map[string]query.KnownKey{"1001": {RecordID: first, ImportID: first}}, r.knownKeys(t, bulkimport.KindProducts, "1000", "1001"))
+}
+
+// A to-fix row whose key lands later (a re-run, or a retried row) is resolved by the claim, with the
+// record it became; the row is kept.
+func TestSourceKeyLedger_ClaimResolvesTheOpenInboxRow(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	imp := uuid.NewString()
+	require.Equal(t, 1, r.holdRows(t, imp, bulkimport.KindProducts, held("1001", `{"source_key":"1001","name":"NEMOCIN 500"}`)))
+	require.Equal(t, 1, r.holdRows(t, imp, bulkimport.KindSuppliers, held("1001", `{"source_key":"1001","name":"Acme"}`)))
+	row := r.open(t, bulkimport.KindProducts, "1001")[0]
+
+	record := uuid.NewString()
+	require.NoError(t, r.claimKeys(t, uuid.NewString(), bulkimport.KindProducts, map[string]string{"1001": record}))
+	require.Empty(t, r.open(t, bulkimport.KindProducts, "1001"))
+	got, err := r.rows.GetByID(t.Context(), r.tid, row.ID())
+	require.NoError(t, err)
+	require.Equal(t, inbox.StatusResolved, got.Status())
+	require.Equal(t, record, got.RecordID())
+	require.Equal(t, inbox.LandedCreated, got.ResolvedState())
+	require.Equal(t, 1, got.Version())
+	// the supplier 1001 waits on
+	require.Len(t, r.open(t, bulkimport.KindSuppliers, "1001"), 1)
+}
+
+// A re-run never holds a second open row for the same row: the twin (same kind, key and payload) is
+// refreshed under the new import and counts as nothing new. A different payload with the key is a
+// row of its own.
+func TestInbox_HoldTwiceKeepsOneOpenRow(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	first, second := uuid.NewString(), uuid.NewString()
+	payload := `{"source_key":"B1","batch_number":"NX01","product_key":"P9"}`
+	waiting := bulkimport.Reason{Code: bulkimport.CodeWaitingFor, Ref: &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P9"}}
+	row := held("B1", payload, waiting)
+	row.WaitingFor = waiting.Ref
+	require.Equal(t, 1, r.holdRows(t, first, bulkimport.KindBatches, row, row), "an identical row twice in a chunk is held once")
+
+	again := held("B1", `{"product_key":"P9","source_key":"B1","batch_number":"NX01"}`, bulkimport.Reason{Code: bulkimport.CodeInvalid, Field: "mrp"})
+	require.Equal(t, 0, r.holdRows(t, second, bulkimport.KindBatches, again))
+	open := r.open(t, bulkimport.KindBatches, "B1")
+	require.Len(t, open, 1)
+	require.Equal(t, first, open[0].ImportID())
+	require.Equal(t, second, open[0].LastImportID())
+	require.Equal(t, []inbox.Reason{{Code: bulkimport.CodeInvalid, Field: "mrp"}}, open[0].Reasons())
+	require.Nil(t, open[0].WaitingFor())
+	require.JSONEq(t, payload, string(open[0].Payload()))
+
+	require.Equal(t, 1, r.holdRows(t, second, bulkimport.KindBatches, held("B1", `{"source_key":"B1","batch_number":"NX02"}`)))
+	require.Len(t, r.open(t, bulkimport.KindBatches, "B1"), 2)
+
+	// a row whose key is the problem is held without one, the payload keeping what was sent
+	require.Equal(t, 1, r.holdRows(t, second, bulkimport.KindBatches, held("", `{"source_key":"","batch_number":"NX03"}`,
+		bulkimport.Reason{Code: bulkimport.CodeRequired, Field: bulkimport.FieldSourceKey})))
+	require.Len(t, r.open(t, bulkimport.KindBatches, ""), 1)
+}
+
+func TestInbox_ListByKindsAndStatus(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	first, second := uuid.NewString(), uuid.NewString()
+	r.holdRows(t, first, bulkimport.KindProducts, held("P1", `{"source_key":"P1"}`), held("P2", `{"source_key":"P2"}`))
+	r.holdRows(t, first, bulkimport.KindBatches, held("B1", `{"source_key":"B1"}`))
+	r.holdRows(t, second, bulkimport.KindSuppliers, held("S1", `{"source_key":"S1"}`))
+	dismissed := r.open(t, bulkimport.KindProducts, "P2")[0]
+	require.NoError(t, r.rows.UpdateByID(t.Context(), r.tid, dismissed.ID(), func(row *inbox.Row) (bool, error) {
+		return true, row.Dismiss("Duplicate of NEMOCIN 500", importlog.Actor{MembershipID: membership.ID(uuid.NewString())}, t0.Add(time.Minute))
+	}))
+
+	list := func(f inbox.Filter) []string {
+		got, err := r.rows.List(t.Context(), r.tid, f, pagination.Cursor{}, 50)
+		require.NoError(t, err)
+		keys := make([]string, 0, len(got))
+		for _, row := range got {
+			keys = append(keys, row.SourceKey())
+		}
+		return keys
+	}
+	require.ElementsMatch(t, []string{"P1", "P2", "B1"}, list(inbox.Filter{Kinds: []string{"products", "batches"}}))
+	require.ElementsMatch(t, []string{"P1", "B1"}, list(inbox.Filter{Kinds: []string{"products", "batches"}, Status: inbox.StatusOpen}))
+	require.Equal(t, []string{"P2"}, list(inbox.Filter{Status: inbox.StatusDismissed}))
+	require.Equal(t, []string{"S1"}, list(inbox.Filter{ImportID: second}))
+	require.Len(t, list(inbox.Filter{}), 4)
+
+	got, err := r.rows.GetByID(t.Context(), r.tid, dismissed.ID())
+	require.NoError(t, err)
+	require.Equal(t, "Duplicate of NEMOCIN 500", got.DismissReason())
+
+	// newest first, keyset paged
+	page1, err := r.rows.List(t.Context(), r.tid, inbox.Filter{}, pagination.Cursor{}, 3)
+	require.NoError(t, err)
+	require.Len(t, page1, 3)
+	last := page1[2]
+	page2, err := r.rows.List(t.Context(), r.tid, inbox.Filter{}, pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()}, 3)
+	require.NoError(t, err)
+	require.Len(t, page2, 1)
+
+	// another company reads none of them
+	other := newLedgerRig(t)
+	none, err := other.rows.List(t.Context(), other.tid, inbox.Filter{}, pagination.Cursor{}, 50)
+	require.NoError(t, err)
+	require.Empty(t, none)
+	_, err = other.rows.GetByID(t.Context(), other.tid, dismissed.ID())
+	require.ErrorIs(t, err, inbox.ErrNotFound)
+}
+
+func TestInbox_OpenWaitingOn(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	imp := uuid.NewString()
+	wait := func(key, parent string) bulkimport.Held {
+		ref := &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: parent}
+		h := held(key, `{"source_key":"`+key+`"}`, bulkimport.Reason{Code: bulkimport.CodeWaitingFor, Ref: ref})
+		h.WaitingFor = ref
+		return h
+	}
+	r.holdRows(t, imp, bulkimport.KindBatches, wait("B1", "P9"), wait("B2", "P9"), wait("B3", "P8"))
+	r.holdRows(t, imp, bulkimport.KindOpeningBills, held("X1", `{"source_key":"X1"}`))
+
+	got, err := r.rows.ListOpenWaitingOn(t.Context(), r.tid, inbox.Ref{Kind: "products", SourceKey: "P9"})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	for _, row := range got {
+		require.Equal(t, "P9", row.WaitingFor().SourceKey)
+	}
+	none, err := r.rows.ListOpenWaitingOn(t.Context(), r.tid, inbox.Ref{Kind: "suppliers", SourceKey: "P9"})
+	require.NoError(t, err)
+	require.Empty(t, none, "a parent of another kind with the same key has no children here")
+
+	twin, err := r.rows.GetOpenByFingerprint(t.Context(), r.tid, "batches", got[0].SourceKey(), got[0].Fingerprint())
+	require.NoError(t, err)
+	require.Equal(t, got[0].ID(), twin.ID())
+	_, err = r.rows.GetOpenByFingerprint(t.Context(), r.tid, "batches", "B1", make([]byte, 32))
+	require.ErrorIs(t, err, inbox.ErrNotFound)
+
+	// a dismissed parent: the child stays open with parent_dismissed
+	require.NoError(t, r.rows.UpdateByID(t.Context(), r.tid, got[0].ID(), func(row *inbox.Row) (bool, error) {
+		return true, row.ParentDismissed(t0.Add(time.Minute))
+	}))
+	after, err := r.rows.GetByID(t.Context(), r.tid, got[0].ID())
+	require.NoError(t, err)
+	require.Equal(t, []inbox.Reason{{Code: inbox.CodeParentDismissed}}, after.Reasons())
+	require.Equal(t, inbox.StatusOpen, after.Status())
+}
+
+// A per-row commit carries its to-fix rows as failed, and a retry from the inbox is its own outcome
+// in the chunk ledger; both are recorded on the line.
+func TestImportLogRepository_PerRowChunkAndRetry(t *testing.T) {
+	t.Parallel()
+	repo, tx := newRepo(t)
+	tid := tenant.ID(uuid.NewString())
+	h := command.NewRecordChunkHandler(tx, repo, repo)
+	imp := uuid.New()
+	base := bulkimport.ChunkFacts{ImportID: imp, Kind: bulkimport.KindBatches, FileName: "import.xlsx", OperatorPersonID: uuid.New()}
+	commit, retry := base, base
+	commit.ChunkID, commit.Created, commit.Incomplete, commit.AlreadyThere, commit.Failed, commit.LastChunk, commit.At = uuid.New(), 8, 3, 1, 2, true, t0
+	retry.ChunkID, retry.Created, retry.Retry, retry.At = uuid.New(), 1, true, t0.Add(time.Hour)
+	for _, o := range []command.ChunkOutcome{{Facts: commit, TenantID: tid, Committed: true}, {Facts: retry, TenantID: tid, Committed: true}, {Facts: retry, TenantID: tid, Committed: true}} {
+		require.NoError(t, h.Handle(t.Context(), o))
+	}
+	e, err := repo.GetByID(t.Context(), tid, importlog.ID(imp.String()))
+	require.NoError(t, err)
+	require.Equal(t, "batches", e.Kind())
+	require.Equal(t, 9, e.Created())
+	require.Equal(t, 1, e.Failed())
+	require.Equal(t, importlog.StatusDone, e.Status())
+	require.True(t, e.UpdatedAt().Equal(t0))
+}
