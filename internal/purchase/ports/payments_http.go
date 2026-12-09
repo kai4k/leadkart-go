@@ -46,7 +46,7 @@ func (s server) recordPayment(w http.ResponseWriter, r *http.Request) {
 	}
 	allocs := make([]payment.Allocation, 0, len(req.Allocations))
 	for _, a := range req.Allocations {
-		allocs = append(allocs, payment.Allocation{BillID: a.BillID, AmountPaise: a.AmountPaise})
+		allocs = append(allocs, payment.Allocation{BillID: a.BillID, OpeningPayableID: a.OpeningPayableID, AmountPaise: a.AmountPaise})
 	}
 	out, err := s.a.Commands.RecordPayment.Handle(r.Context(), command.RecordPaymentCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
 		AmountPaise: req.AmountPaise, Method: payment.Method(req.Method), Reference: req.Reference, PaidOn: paidOn, Allocations: allocs})
@@ -91,7 +91,7 @@ func (s server) applyAdvance(w http.ResponseWriter, r *http.Request) {
 	}
 	allocs := make([]payment.Allocation, 0, len(req.Allocations))
 	for _, a := range req.Allocations {
-		allocs = append(allocs, payment.Allocation{BillID: a.BillID, AmountPaise: a.AmountPaise})
+		allocs = append(allocs, payment.Allocation{BillID: a.BillID, OpeningPayableID: a.OpeningPayableID, AmountPaise: a.AmountPaise})
 	}
 	_, err := s.a.Commands.ApplyAdvance.Handle(r.Context(), command.ApplyAdvanceCommand{TenantID: tid, PaymentID: payment.ID(id), Allocations: allocs})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Payments.Read, "apply advance", err, func(_ context.Context) (PaymentDto, error) {

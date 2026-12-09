@@ -193,13 +193,14 @@ func listPlan(t *testing.T, tenantID tenant.ID, file, name string, params any) s
 	return plan
 }
 
-// requireIndexWalk requires a plan to read exactly index, never by a sequential scan, with the keyset
-// row comparison in that index's Index Cond (a boundary of the walk, not a filter over rows already
-// read), and no sort of any kind (Sort, Incremental Sort) unless sorts allows one.
-func requireIndexWalk(t *testing.T, plan, index, keyset string, sorts bool) {
+// requireIndexWalk requires a plan to read exactly index and the indexes in also (nothing else), never by
+// a sequential scan, with the keyset row comparison in index's Index Cond (a boundary of the walk, not a
+// filter over rows already read), and no sort of any kind (Sort, Incremental Sort) unless sorts allows one.
+func requireIndexWalk(t *testing.T, plan, index, keyset string, sorts bool, also ...string) {
 	t.Helper()
-	if read := pgtest.IndexNames(plan); !slices.Equal(read, []string{index}) {
-		t.Errorf("the plan reads %v, want exactly %s:\n%s", read, index, plan)
+	want := slices.Compact(slices.Sorted(slices.Values(append([]string{index}, also...))))
+	if read := pgtest.IndexNames(plan); !slices.Equal(read, want) {
+		t.Errorf("the plan reads %v, want exactly %v:\n%s", read, want, plan)
 	}
 	bounded := false
 	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {

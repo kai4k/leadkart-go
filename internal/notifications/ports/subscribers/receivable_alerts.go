@@ -89,30 +89,51 @@ func (h *ReceivableAlertSubscriber) notify(ctx context.Context, tid tenant.ID, l
 
 func rupees(paise int64) string { return fmt.Sprintf("Rs %d.%02d", paise/100, paise%100) }
 
+// dueRecord is what a due alert is about: an invoice, or an opening receivable from the old books
+// (preflight M4), which opens as itself (its own source types, the opening_receivable target).
+type dueRecord struct {
+	label, id, link, dueSoon, overdue string
+}
+
+func dueRecordOf(invoiceID, openingID, number string) dueRecord {
+	if openingID == "" {
+		return dueRecord{label: "Invoice " + number, id: invoiceID, link: "/payments/due/" + invoiceID,
+			dueSoon: SourceInvoiceDueSoon, overdue: SourceInvoiceOverdue}
+	}
+	label := "Opening balance"
+	if number != "" {
+		label = "Opening bill " + number
+	}
+	return dueRecord{label: label, id: openingID, link: "/payments/opening-receivables/" + openingID,
+		dueSoon: SourceOpeningReceivableDueSoon, overdue: SourceOpeningReceivableOverdue}
+}
+
 // HandleDueSoon is the typed cqrs handler for orders.invoice_due_soon.v1.
 func (h *ReceivableAlertSubscriber) HandleDueSoon(ctx context.Context, evt *ordersevents.InvoiceDueSoonV1) error {
-	title := fmt.Sprintf("Invoice %s is due in %d days", evt.InvoiceNumber, evt.DaysToDue)
+	rec := dueRecordOf(evt.InvoiceID, evt.OpeningReceivableID, evt.InvoiceNumber)
+	title := fmt.Sprintf("%s is due in %d days", rec.label, evt.DaysToDue)
 	if evt.DaysToDue == 0 {
-		title = fmt.Sprintf("Invoice %s is due today", evt.InvoiceNumber)
+		title = rec.label + " is due today"
 	}
 	return h.notify(ctx, tenant.ID(evt.TenantID), evt.CustomerLeadID, true, command.CreateNotificationCommand{
 		Category: notification.CategoryInvoiceDueSoon, Title: title,
 		Body:         fmt.Sprintf("%s is outstanding, due %s.", rupees(evt.OutstandingPaise), evt.DueOn.UTC().Format(alertDateLayout)),
-		SourceModule: "orders", SourceEntityType: SourceInvoiceDueSoon,
-		SourceEntityID: fmt.Sprintf("%s:%s", evt.InvoiceID, evt.ScannedAtUTC.UTC().Format("2006-01-02")),
-		DeepLink:       "/payments/due/" + evt.InvoiceID,
+		SourceModule: "orders", SourceEntityType: rec.dueSoon,
+		SourceEntityID: fmt.Sprintf("%s:%s", rec.id, evt.ScannedAtUTC.UTC().Format("2006-01-02")),
+		DeepLink:       rec.link,
 	})
 }
 
 // HandleOverdue is the typed cqrs handler for orders.invoice_overdue.v1.
 func (h *ReceivableAlertSubscriber) HandleOverdue(ctx context.Context, evt *ordersevents.InvoiceOverdueV1) error {
+	rec := dueRecordOf(evt.InvoiceID, evt.OpeningReceivableID, evt.InvoiceNumber)
 	return h.notify(ctx, tenant.ID(evt.TenantID), evt.CustomerLeadID, true, command.CreateNotificationCommand{
 		Category:     notification.CategoryInvoiceOverdue,
-		Title:        fmt.Sprintf("Invoice %s is %d days overdue", evt.InvoiceNumber, evt.DaysPastDue),
+		Title:        fmt.Sprintf("%s is %d days overdue", rec.label, evt.DaysPastDue),
 		Body:         fmt.Sprintf("%s is outstanding, was due %s.", rupees(evt.OutstandingPaise), evt.DueOn.UTC().Format(alertDateLayout)),
-		SourceModule: "orders", SourceEntityType: SourceInvoiceOverdue,
-		SourceEntityID: fmt.Sprintf("%s:%s", evt.InvoiceID, evt.ScannedAtUTC.UTC().Format("2006-01-02")),
-		DeepLink:       "/payments/due/" + evt.InvoiceID,
+		SourceModule: "orders", SourceEntityType: rec.overdue,
+		SourceEntityID: fmt.Sprintf("%s:%s", rec.id, evt.ScannedAtUTC.UTC().Format("2006-01-02")),
+		DeepLink:       rec.link,
 	})
 }
 

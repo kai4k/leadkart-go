@@ -1,0 +1,397 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
+// arch-test:sql-contract — opening receivables in the receivables projection, ageing, balances, exposure and payments on real Postgres under RLS.
+
+package adapters_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+)
+
+// openingAt is one opening entry of a customer: open paise owed (negative: an opening credit) due on due.
+type openingAt struct {
+	due  string
+	open int64
+}
+
+// postOpenings posts the customer's openings in one AddMany (one import chunk) and returns their ids in
+// the order given.
+func postOpenings(t *testing.T, repo *adapters.OpeningReceivableRepository, tid tenant.ID, lead string, entries ...openingAt) []openingreceivable.ID {
+	t.Helper()
+	rs := make([]*openingreceivable.OpeningReceivable, 0, len(entries))
+	for i, e := range entries {
+		due := date(t, e.due)
+		kind, number := openingreceivable.KindBill, "OLD-"+string(rune('A'+i))
+		if e.open < 0 {
+			kind, number = openingreceivable.KindDifference, ""
+		}
+		o, err := openingreceivable.New(openingreceivable.NewInput{
+			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: kind, Number: number,
+			BillDate: due.AddDate(0, 0, -30), DueOn: due, TermsDays: 30, OpenPaise: e.open, ImportID: uuid.NewString(),
+			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+		})
+		require.NoError(t, err)
+		rs = append(rs, o)
+	}
+	require.NoError(t, repo.AddMany(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), tid, rs))
+	ids := make([]openingreceivable.ID, len(rs))
+	for i, o := range rs {
+		ids[i] = o.ID()
+	}
+	return ids
+}
+
+func date(t *testing.T, s string) time.Time {
+	t.Helper()
+	d, err := time.Parse(time.DateOnly, s)
+	require.NoError(t, err)
+	return d
+}
+
+// An opening bill counts like an invoice: due 2026-05-10 and read on 2026-06-20 it is 41 days past due,
+// in the 31-60 bucket of the Home and in the receivables list's 31-60 range, with its document kind and id.
+func TestReceivables_OpeningBillAgesLikeAnInvoice(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(pool, tx), tid, lead, openingAt{"2026-05-10", 80_000})
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	today := date(t, "2026-06-20")
+
+	home, err := adapters.NewHomeFacts(pool, tx).Receivables(ctx, tenancy.ID(tid.String()), homefacts.LeadRestriction{}, today, 5)
+	require.NoError(t, err)
+	require.Equal(t, int64(80_000), home.ToCollectPaise)
+	require.Equal(t, int64(80_000), home.OverduePaise)
+	require.Equal(t, homefacts.ReceivableBuckets{D31to60: 80_000}, home.Buckets)
+	// preflight M4: the Home's oldest-overdue list shows it too, as the opening it opens
+	require.Equal(t, []homefacts.ReceivableRow{{OpeningReceivableID: ids[0].String(), InvoiceNumber: "OLD-A", CustomerLeadID: lead,
+		DueOn: date(t, "2026-05-10"), OutstandingPaise: 80_000}}, home.Oldest)
+
+	from, to := today.AddDate(0, 0, -60), today.AddDate(0, 0, -31)
+	rows, err := adapters.NewReceivableStore(pool, tx).ListOpen(ctx, tid, query.ReceivableFilter{DueFrom: &from, DueTo: &to}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, query.DocumentOpening, rows[0].DocumentKind)
+	require.Equal(t, ids[0].String(), rows[0].DocumentID)
+	require.Equal(t, ids[0].String(), rows[0].OpeningReceivableID)
+	require.Empty(t, rows[0].InvoiceID)
+	require.Empty(t, rows[0].OrderID)
+	require.Equal(t, "OLD-A", rows[0].InvoiceNumber)
+	require.Equal(t, int64(80_000), rows[0].OutstandingPaise)
+	require.Zero(t, rows[0].CreditAppliedPaise)
+
+	ex, err := adapters.NewCustomerAccountRepository(pool, tx).Exposure(ctx, tid, lead, today)
+	require.NoError(t, err)
+	require.Equal(t, int64(80_000), ex.ReceivablePaise)
+	require.Equal(t, int64(80_000), ex.OverduePaise)
+	require.NotNil(t, ex.OldestDueOn)
+	require.Equal(t, "2026-05-10", ex.OldestDueOn.Format(time.DateOnly))
+
+	other := tenant.ID(uuid.NewString())
+	none, err := adapters.NewReceivableStore(pool, tx).ListOpen(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, query.ReceivableFilter{}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Empty(t, none, "another company sees none of it")
+}
+
+// An opening credit (an advance received) nets the customer's balance and credit exposure, but is never
+// aged or listed, and it does not cover an invoice: the invoice ages whole.
+func TestReceivables_OpeningCreditNetsTheBalanceAndExposureButIsNotAged(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	invID := seedInvoiceGraph(t, tx, tid, actor) // due 2027-01-01
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	o, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	lead := o.CustomerLeadID().String()
+	postOpenings(t, adapters.NewOpeningReceivableRepository(pool, tx), tid, lead, openingAt{"2026-03-01", -30_000})
+	billed := inv.GrandTotalPaise()
+	after := date(t, "2027-01-20") // 19 days past the invoice's due date
+
+	ex, err := adapters.NewCustomerAccountRepository(pool, tx).Exposure(ctx, tid, lead, after)
+	require.NoError(t, err)
+	require.Equal(t, billed-30_000, ex.ReceivablePaise, "the credit nets the exposure")
+	require.Equal(t, billed, ex.OverduePaise, "the invoice ages whole")
+	require.Equal(t, "2027-01-01", ex.OldestDueOn.Format(time.DateOnly))
+
+	list, err := adapters.NewCustomerAccountRepository(pool, tx).ListAccounts(ctx, tid, query.CustomerAccountFilter{OverdueBefore: after}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, billed-30_000, list[0].OutstandingPaise, "the credit nets the balance")
+	require.Equal(t, billed, list[0].OverduePaise)
+
+	home, err := adapters.NewHomeFacts(pool, tx).Receivables(ctx, tenancy.ID(tid.String()), homefacts.LeadRestriction{}, after, 5)
+	require.NoError(t, err)
+	require.Equal(t, billed, home.ToCollectPaise, "a credit is never aged")
+	require.Equal(t, homefacts.ReceivableBuckets{D1to30: billed}, home.Buckets)
+	require.Equal(t, int64(1), home.OpenInvoices)
+
+	rows, err := adapters.NewReceivableStore(pool, tx).ListOpen(ctx, tid, query.ReceivableFilter{}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "the credit is not listed")
+	require.Equal(t, query.DocumentInvoice, rows[0].DocumentKind)
+	require.Equal(t, invID.String(), rows[0].InvoiceID)
+
+	// A customer with only a credit is listed among those who owe nothing, its balance negative.
+	alone := uuid.NewString()
+	postOpenings(t, adapters.NewOpeningReceivableRepository(pool, tx), tid, alone, openingAt{"2026-03-01", -5_000})
+	list, err = adapters.NewCustomerAccountRepository(pool, tx).ListAccounts(ctx, tid, query.CustomerAccountFilter{OverdueBefore: after}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	require.Equal(t, alone, list[1].CustomerLeadID)
+	require.Equal(t, int64(-5_000), list[1].OutstandingPaise)
+	require.Nil(t, list[1].OldestDueOn)
+}
+
+// Preflight m16: an opening credit covers its customer's open opening receivables, oldest first, read-side.
+// A credit of 1,000 against bills of 600 (older) and 800 leaves the ageing showing 0 and 400; the list, the
+// customers list, the exposure and the opening's own figures agree.
+func TestReceivables_OpeningCreditCoversTheOldestOpeningsFirst(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(pool, tx), tid, lead,
+		openingAt{"2026-04-01", 60_000}, openingAt{"2026-05-10", 80_000}, openingAt{"2026-02-01", -100_000})
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	today := date(t, "2026-06-20") // the 600 is 80 days past due (61-90), the 800 41 days (31-60)
+
+	home, err := adapters.NewHomeFacts(pool, tx).Receivables(ctx, tenancy.ID(tid.String()), homefacts.LeadRestriction{}, today, 5)
+	require.NoError(t, err)
+	require.Equal(t, homefacts.ReceivableBuckets{D31to60: 40_000}, home.Buckets, "0 in 61-90, 400 in 31-60")
+	require.Equal(t, int64(40_000), home.ToCollectPaise)
+	require.Equal(t, int64(1), home.OpenInvoices, "the covered bill is not counted")
+
+	store := adapters.NewReceivableStore(pool, tx)
+	rows, err := store.ListOpen(ctx, tid, query.ReceivableFilter{}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, ids[1].String(), rows[0].DocumentID)
+	require.Equal(t, int64(40_000), rows[0].OutstandingPaise)
+	require.Equal(t, int64(40_000), rows[0].CreditAppliedPaise)
+
+	accounts := adapters.NewCustomerAccountRepository(pool, tx)
+	ex, err := accounts.Exposure(ctx, tid, lead, today)
+	require.NoError(t, err)
+	require.Equal(t, int64(40_000), ex.ReceivablePaise)
+	require.Equal(t, int64(40_000), ex.OverduePaise)
+	require.Equal(t, "2026-05-10", ex.OldestDueOn.Format(time.DateOnly), "the covered bill is not the oldest owed")
+	list, err := accounts.ListAccounts(ctx, tid, query.CustomerAccountFilter{OverdueBefore: today}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, int64(40_000), list[0].OutstandingPaise)
+	require.Equal(t, int64(40_000), list[0].OverduePaise)
+	require.Equal(t, "2026-05-10", list[0].OldestDueOn.Format(time.DateOnly))
+
+	for i, want := range []query.OpeningFigures{
+		{OutstandingPaise: 60_000, CreditAppliedPaise: 60_000},
+		{OutstandingPaise: 80_000, CreditAppliedPaise: 40_000},
+		{OutstandingPaise: -100_000},
+	} {
+		got, err := store.OpeningFigures(ctx, tid, ids[i])
+		require.NoError(t, err)
+		require.Equal(t, want, got, "opening %d", i)
+	}
+}
+
+// A receipt against an opening receivable is a payment row that names it (no order); the receivable's
+// outstanding moves in the same transaction, a refund puts it back, and an unknown opening (or another
+// company's) is refused with nothing written. A cheque never pays one (ruling 17).
+func TestRecordPayment_AgainstAnOpeningReceivable(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	actor := membership.ID(uuid.NewString())
+	openings := adapters.NewOpeningReceivableRepository(pool, tx)
+	ids := postOpenings(t, openings, tid, lead, openingAt{"2026-05-10", 80_000})
+	payments := adapters.NewPaymentRepository(pool, tx)
+	store := adapters.NewReceivableStore(pool, tx)
+	record := command.NewRecordPaymentHandler(adapters.NewOrderRepository(pool, tx), openings, payments, nowUTC, func() payment.ID { return payment.ID(uuid.NewString()) })
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	pay := func(tid tenant.ID, kind, method string, amount int64) (command.RecordPaymentResult, error) {
+		return record.Handle(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), command.RecordPaymentCommand{
+			TenantID: tid, OpeningReceivableID: ids[0], Kind: kind, Method: method, AmountPaise: amount, RecordedByMembership: actor,
+		})
+	}
+
+	res, err := pay(tid, "full", "neft", 30_000)
+	require.NoError(t, err)
+	got, err := store.OpeningFigures(ctx, tid, ids[0])
+	require.NoError(t, err)
+	require.Equal(t, query.OpeningFigures{ReceivedPaise: 30_000, OutstandingPaise: 50_000}, got)
+
+	_, err = pay(tid, "refund", "neft", 10_000)
+	require.NoError(t, err)
+	got, err = store.OpeningFigures(ctx, tid, ids[0])
+	require.NoError(t, err)
+	require.Equal(t, query.OpeningFigures{ReceivedPaise: 20_000, OutstandingPaise: 60_000}, got)
+
+	ps, err := payments.ListByOpeningReceivable(ctx, tid, ids[0])
+	require.NoError(t, err)
+	require.Len(t, ps, 2)
+	for _, p := range ps {
+		require.Equal(t, ids[0], p.OpeningReceivableID())
+		require.Empty(t, p.OrderID())
+	}
+	byID, err := payments.GetByID(ctx, tid, res.PaymentID)
+	require.NoError(t, err)
+	require.Equal(t, ids[0], byID.OpeningReceivableID())
+
+	_, err = pay(tenant.ID(uuid.NewString()), "full", "neft", 100)
+	require.ErrorIs(t, err, openingreceivable.ErrNotFound, "another company's opening")
+	_, err = pay(tid, "full", "cheque", 100)
+	require.ErrorIs(t, err, payment.ErrChequeUseRegister)
+	ps, err = payments.ListByOpeningReceivable(ctx, tid, ids[0])
+	require.NoError(t, err)
+	require.Len(t, ps, 2, "nothing written by a refusal")
+}
+
+// Review m4: an overpaid opening behaves as an overpaid order always has. Neither is refused; the excess is
+// not a credit: it nets nothing, covers no other opening, and the overpaid document is neither listed nor
+// aged. A receipt against an opening credit does not grow the credit beyond what was imported.
+func TestRecordPayment_AnOverpaidOpeningIsIgnoredLikeAnOverpaidOrder(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	invID := seedInvoiceGraph(t, tx, tid, actor) // due 2027-01-01
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	orders := adapters.NewOrderRepository(pool, tx)
+	o, err := orders.GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	lead := o.CustomerLeadID().String()
+	openings := adapters.NewOpeningReceivableRepository(pool, tx)
+	ids := postOpenings(t, openings, tid, lead, openingAt{"2026-04-01", 60_000}, openingAt{"2026-05-10", 80_000})
+	record := command.NewRecordPaymentHandler(orders, openings, adapters.NewPaymentRepository(pool, tx), nowUTC, func() payment.ID { return payment.ID(uuid.NewString()) })
+	pay := func(cmd command.RecordPaymentCommand) {
+		t.Helper()
+		cmd.TenantID, cmd.Kind, cmd.Method, cmd.RecordedByMembership = tid, "full", "neft", actor
+		_, err := record.Handle(ctx, cmd)
+		require.NoError(t, err, "an overpayment is recorded, never refused")
+	}
+	pay(command.RecordPaymentCommand{OrderID: inv.OrderID(), AmountPaise: inv.GrandTotalPaise() + 5_000})
+	pay(command.RecordPaymentCommand{OpeningReceivableID: ids[0], AmountPaise: 100_000})
+	after := date(t, "2027-01-20")
+
+	store := adapters.NewReceivableStore(pool, tx)
+	got, err := store.OpeningFigures(ctx, tid, ids[0])
+	require.NoError(t, err)
+	require.Equal(t, query.OpeningFigures{ReceivedPaise: 100_000, OutstandingPaise: -40_000}, got)
+	got, err = store.OpeningFigures(ctx, tid, ids[1])
+	require.NoError(t, err)
+	require.Equal(t, query.OpeningFigures{OutstandingPaise: 80_000}, got, "the excess covers no other opening")
+
+	rows, err := store.ListOpen(ctx, tid, query.ReceivableFilter{}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "neither overpaid document is listed")
+	require.Equal(t, ids[1].String(), rows[0].DocumentID)
+	require.Equal(t, int64(80_000), rows[0].OutstandingPaise)
+	require.Zero(t, rows[0].CreditAppliedPaise)
+
+	accounts := adapters.NewCustomerAccountRepository(pool, tx)
+	ex, err := accounts.Exposure(ctx, tid, lead, after)
+	require.NoError(t, err)
+	require.Equal(t, int64(80_000), ex.ReceivablePaise, "neither excess nets the exposure")
+	require.Equal(t, "2026-05-10", ex.OldestDueOn.Format(time.DateOnly))
+	list, err := accounts.ListAccounts(ctx, tid, query.CustomerAccountFilter{OverdueBefore: after}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, int64(80_000), list[0].OutstandingPaise, "neither excess nets the balance")
+
+	home, err := adapters.NewHomeFacts(pool, tx).Receivables(ctx, tenancy.ID(tid.String()), homefacts.LeadRestriction{}, after, 5)
+	require.NoError(t, err)
+	require.Equal(t, int64(80_000), home.ToCollectPaise)
+	require.Equal(t, int64(1), home.OpenInvoices)
+
+	// A credit of 300 that is paid into stays a credit of 300: it covers 300 of the 500 bill, not 400.
+	tid2, lead2 := tenant.ID(uuid.NewString()), uuid.NewString()
+	ctx2 := tenancy.WithID(t.Context(), tenancy.ID(tid2.String()))
+	ids2 := postOpenings(t, openings, tid2, lead2, openingAt{"2026-02-01", -30_000}, openingAt{"2026-04-01", 50_000})
+	_, err = record.Handle(ctx2, command.RecordPaymentCommand{TenantID: tid2, OpeningReceivableID: ids2[0], Kind: "full", Method: "neft",
+		AmountPaise: 10_000, RecordedByMembership: actor})
+	require.NoError(t, err)
+	ex, err = accounts.Exposure(ctx2, tid2, lead2, after)
+	require.NoError(t, err)
+	require.Equal(t, int64(20_000), ex.ReceivablePaise)
+	rows, err = store.ListOpen(ctx2, tid2, query.ReceivableFilter{}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, int64(20_000), rows[0].OutstandingPaise)
+	require.Equal(t, int64(30_000), rows[0].CreditAppliedPaise)
+}
+
+// The credit gate counts what a customer owed at the cut-over: a 100,800 order alone fits a 150,000
+// limit, but not on top of a 100,000 opening bill.
+func TestCreditGate_CountsOpeningReceivables(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	actor := membership.ID(uuid.NewString())
+	storeCreditPolicy(t, tx, tid, 150_000)
+	orders := adapters.NewOrderRepository(pool, tx)
+	accounts := adapters.NewCustomerAccountRepository(pool, tx)
+	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), adapters.NewPaymentRepository(pool, tx),
+		adapters.NewOutboxEnqueuer(), accounts, accounts, adapters.NewPolicyReplicaRepository(pool, tx), time.Now)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+
+	postOpenings(t, adapters.NewOpeningReceivableRepository(pool, tx), tid, lead, openingAt{"2027-12-01", 100_000})
+	_, err := confirm.Handle(ctx, command.ConfirmOrderCommand{TenantID: tid, OrderID: tokenPaidOrder(t, tx, tid, lead, actor), ConfirmedByMembership: actor})
+	var hold *command.CreditHoldError
+	require.ErrorAs(t, err, &hold)
+	require.Equal(t, []customeraccount.Reason{customeraccount.ReasonOverLimit}, hold.Reasons)
+
+	fresh := uuid.NewString()
+	_, err = confirm.Handle(ctx, command.ConfirmOrderCommand{TenantID: tid, OrderID: tokenPaidOrder(t, tx, tid, fresh, actor), ConfirmedByMembership: actor})
+	require.NoError(t, err, "the same order of a customer who owed nothing goes through")
+}
+
+// An import LeadKart staff run inside the company's operator scope names the operator's person, not a
+// membership (ADR 0080, preflight H1): the opening and its receivable row store it, and it reads back.
+func TestOpeningReceivables_AStaffImportNamesTheOperator(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewOpeningReceivableRepository(pool, tx)
+	tid, lead, operator := tenant.ID(uuid.NewString()), uuid.NewString(), uuid.NewString()
+	o, err := openingreceivable.New(openingreceivable.NewInput{
+		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindBill,
+		Number: "OLD-9", BillDate: date(t, "2026-04-01"), TermsDays: 15, OpenPaise: 12_345, ImportID: uuid.NewString(),
+		OperatorPersonID: operator, Now: nowUTC(),
+	})
+	require.NoError(t, err)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	require.NoError(t, repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{o}))
+
+	got, err := repo.GetByID(ctx, tid, o.ID())
+	require.NoError(t, err)
+	require.Empty(t, got.CreatedBy())
+	require.Equal(t, operator, got.OperatorPersonID())
+	require.Equal(t, "2026-04-16", got.DueOn().Format(time.DateOnly), "bill date plus the terms")
+	require.Equal(t, "OLD-9", got.Number())
+
+	_, err = repo.GetByID(ctx, tid, openingreceivable.ID(uuid.NewString()))
+	require.ErrorIs(t, err, openingreceivable.ErrNotFound)
+	_, err = repo.GetByID(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), tenant.ID(uuid.NewString()), o.ID())
+	require.ErrorIs(t, err, openingreceivable.ErrNotFound)
+}

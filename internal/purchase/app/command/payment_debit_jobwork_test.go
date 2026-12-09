@@ -17,7 +17,7 @@ import (
 )
 
 func (w *world) payHandler(cashAlready int64) command.RecordPaymentHandler {
-	return command.NewRecordPaymentHandler(w.uow, w.payments, w.bills, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
+	return command.NewRecordPaymentHandler(w.uow, w.payments, w.bills, w.openings, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
 		func() payment.ID { return payment.ID(newID()) })
 }
 
@@ -100,7 +100,7 @@ func TestApplyAdvanceHandler_SettlesALaterBill(t *testing.T) {
 	sup, b := w.billed() // owes 210000
 	adv, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 300000, payment.MethodNEFT))
 	require.NoError(t, err)
-	h := command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, clock)
+	h := command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, w.openings, clock)
 
 	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
 		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 210001}}})
@@ -117,7 +117,7 @@ func TestApplyAdvanceHandler_SettlesALaterBill(t *testing.T) {
 	fsup, fb := fresh.billed()
 	fadv, err := fresh.payHandler(0).Handle(t.Context(), fresh.pay(fsup, 300000, payment.MethodNEFT))
 	require.NoError(t, err)
-	fh := command.NewApplyAdvanceHandler(fresh.uow, fresh.payments, fresh.bills, clock)
+	fh := command.NewApplyAdvanceHandler(fresh.uow, fresh.payments, fresh.bills, fresh.openings, clock)
 	_, err = fh.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: fresh.tenantID, PaymentID: fadv.PaymentID,
 		Allocations: []payment.Allocation{{BillID: fb.String(), AmountPaise: 210000}}})
 	require.NoError(t, err)

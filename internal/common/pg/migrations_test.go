@@ -600,6 +600,9 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// a claimed source key is never rewritten or deleted; an inbox row is never deleted (ADR 0081)
 		"imports.source_keys": {"SELECT", "INSERT"},
 		"imports.inbox_rows":  {"SELECT", "INSERT", "UPDATE"},
+		// the opening balances are never deleted; an opening receivable is never rewritten (Task 9 H8)
+		"orders.opening_receivables": {"SELECT", "INSERT"},
+		"purchase.opening_payables":  {"SELECT", "INSERT", "UPDATE"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)
@@ -983,7 +986,7 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 		"20261125000003_audit_log_is_kept_forever.sql", "20261125000004_dead_letter_replay.sql",
 		"20261126100013_history_tables_append_only.sql", "20261130070002_backlog_history_tables_append_only.sql",
 		"20261203010005_purchase_bill_receipts_write_once.sql", "20261203020005_identity_email_change_requests_kept.sql",
-		"20261210030002_imports_inbox_grants.sql"} {
+		"20261210030002_imports_inbox_grants.sql", "20261210040003_opening_balances_kept.sql"} {
 		raw, rerr := os.ReadFile(filepath.Join(migrationsDir(t), name))
 		if rerr != nil {
 			t.Fatalf("read %s: %v", name, rerr)

@@ -134,6 +134,16 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 		       1000, CASE WHEN g % 3 = 0 THEN 1000 ELSE 0 END, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	// Task 9 (review I1, preflight M4): the opening receivables of the old books are scanned too, 5,000 a
+	// company over the same customers (one in ten an opening credit, one in ten paid); the cover of each
+	// opening row the walk reaches reads its customer's openings in their index's order
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('rs' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'OLD-' || g, now(),
+		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
+		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
+		FROM generate_series(1, 25000) g`)
+	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)
 	require.NoError(t, err)
 	var tid uuid.UUID
@@ -158,7 +168,7 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)
-			require.Equal(t, []string{"idx_orders_receivables_tenant_open_due"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
+			require.Equal(t, []string{"idx_orders_receivables_openings", "idx_orders_receivables_tenant_open_due"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts instead of walking the index in order:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.name, mode, got)
 		}

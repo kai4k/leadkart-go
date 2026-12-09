@@ -189,6 +189,15 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 		       1000, CASE WHEN g % 10 = 0 THEN 0 ELSE 1000 END, 0, CASE WHEN g % 10 = 0 THEN 1000 ELSE 0 END, now(), gen_random_uuid(), current_date + (g % 90)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	// Task 9 (review I1): 5,000 opening receivables a company from its old books over the same customers,
+	// one in ten an opening credit, one in ten paid: the cover is computed once per customer holding a credit
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('ca' || (g % 5))::uuid, gen_random_uuid(), md5('cal' || (g % 4000))::uuid, 'OLD-' || g, now(),
+		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
+		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90) - 60
+		FROM generate_series(1, 25000) g`)
+	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.customer_accounts (tenant_id, customer_lead_id, terms_days, hold, version,
 			created_by_membership_id, updated_by_membership_id, updated_at)
 		SELECT md5('ca' || (g % 5))::uuid, md5('cal' || g)::uuid, 30, 'auto', 1, gen_random_uuid(), gen_random_uuid(), now()
@@ -217,6 +226,8 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 		names := pgtest.IndexNames(got)
 		require.Contains(t, names, "idx_orders_receivables_tenant_open_due", "%s plan: the open receivables read another index:\n%s", mode, got)
 		require.Contains(t, names, "customer_accounts_pkey", "%s plan: the accounts are not read by key:\n%s", mode, got)
+		require.Contains(t, names, "idx_orders_receivables_tenant_credits", "%s plan: the customers holding a credit are not read by its index:\n%s", mode, got)
+		require.Contains(t, names, "idx_orders_receivables_openings", "%s plan: the cover does not read the customers' openings by its index:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
 	}
 }
@@ -341,6 +352,15 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		       1000, CASE WHEN g % 3 = 0 THEN 1000 ELSE 0 END, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	// Task 9 (review I1): 5,000 opening receivables a company from its old books over the same customers,
+	// one in ten an opening credit, one in ten paid: the cover is computed once per customer holding a credit
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'OLD-' || g, now(),
+		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
+		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90) - 60
+		FROM generate_series(1, 25000) g`)
+	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
 			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq, seller_membership_id,
 			company_state_code, place_of_supply, round_off_rule)
@@ -378,6 +398,7 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		names := pgtest.IndexNames(got)
 		require.Contains(t, names, "idx_orders_receivables_customer", "%s plan: the receivables part reads another index:\n%s", mode, got)
 		require.Contains(t, names, "idx_orders_orders_customer_unbilled", "%s plan: the unbilled-orders part reads another index:\n%s", mode, got)
+		require.Contains(t, names, "idx_orders_receivables_openings", "%s plan: the cover does not read the customer's openings by its index:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
 	}
 }

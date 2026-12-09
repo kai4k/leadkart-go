@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork/jobworktest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material/materialtest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable/openingpayabletest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder/purchaseordertest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -112,6 +113,7 @@ type world struct {
 	receipts  *goodsreceipttest.FakeRepository
 	bills     *billtest.FakeRepository
 	payments  *paymenttest.FakeRepository
+	openings  *openingpayabletest.FakeRepository
 	notes     *debitnotetest.FakeRepository
 	challans  *jobworktest.FakeRepository
 	stock     *fakeStock
@@ -136,7 +138,8 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, tenantID: tenant.ID(newID()), actor: membership.ID(newID()), uow: &passThroughUoW{}, nums: &counter{},
 		suppliers: suppliertest.NewFakeRepository(), materials: materialtest.NewFakeRepository(), orders: purchaseordertest.NewFakeRepository(),
 		receipts: goodsreceipttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
-		notes: debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), stock: &fakeStock{}, productID: newID(),
+		openings: openingpayabletest.NewFakeRepository(),
+		notes:    debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), stock: &fakeStock{}, productID: newID(),
 		limits: defaultTolerances}
 	w.products = fakeCatalogue{products: map[string]command.ItemFacts{
 		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, Active: true},

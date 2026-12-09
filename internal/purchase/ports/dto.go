@@ -403,8 +403,10 @@ type BillRowDto struct {
 	CreatedAt        time.Time `json:"created_at"`
 }
 
-// PayableRowDto is one open bill of the payables list; days_past_due is negative until the due date.
+// PayableRowDto is one open bill of the payables list; days_past_due is negative until the due date. kind is
+// `bill` or `opening_bill` (what was owed at the cut-over: no number, its old number in invoice_no).
 type PayableRowDto struct {
+	Kind             string `json:"kind"`
 	ID               string `json:"id"`
 	Number           string `json:"number"`
 	SupplierID       string `json:"supplier_id"`
@@ -456,10 +458,12 @@ type BillRequest struct {
 
 // ----- payments ---------------------------------------------------------------------------
 
-// AllocationDto is the part of a payment set against one bill.
+// AllocationDto is the part of a payment set against one bill or one opening payable (what was owed at
+// the cut-over): exactly one of bill_id and opening_payable_id.
 type AllocationDto struct {
-	BillID      string `json:"bill_id"`
-	AmountPaise int64  `json:"amount_paise"`
+	BillID           string `json:"bill_id,omitzero"`
+	OpeningPayableID string `json:"opening_payable_id,omitzero"`
+	AmountPaise      int64  `json:"amount_paise"`
 }
 
 // PaymentDto is the wire shape of a supplier payment.

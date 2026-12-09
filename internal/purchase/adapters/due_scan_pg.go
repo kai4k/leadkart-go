@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
@@ -66,15 +67,21 @@ func (r *DueScanRepository) ListLateOrders(ctx context.Context, tenantID uuid.UU
 	return out, nil
 }
 
-// ListDueBills lists the company's bills with money owed due by until (overdue included).
+// ListDueBills lists the company's bills with money owed due by until (overdue included), the open opening
+// payables among them (preflight M4).
 func (r *DueScanRepository) ListDueBills(ctx context.Context, tenantID uuid.UUID, until time.Time) ([]jobs.DueBill, error) {
 	var out []jobs.DueBill
 	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).DueBillAlertRows(ctx, db.DueBillAlertRowsParams{TenantID: pgconv.PgUUID(tenantID), Until: pgconv.PgDate(until)})
 		for _, x := range rows {
-			out = append(out, jobs.DueBill{BillID: uuid.UUID(x.ID.Bytes), SupplierID: uuid.UUID(x.SupplierID.Bytes), SupplierName: x.SupplierName,
-				Number: docnumber.Format(docnumber.KindBill, x.NumberSeq), InvoiceNo: x.InvoiceNo, DueOn: pgconv.TimeFromPgDate(x.DueOn),
-				OutstandingPaise: x.OutstandingPaise})
+			b := jobs.DueBill{SupplierID: uuid.UUID(x.SupplierID.Bytes), SupplierName: x.SupplierName, InvoiceNo: x.InvoiceNo,
+				DueOn: pgconv.TimeFromPgDate(x.DueOn), OutstandingPaise: x.OutstandingPaise}
+			if x.Kind == query.PayableOpeningBill {
+				b.OpeningPayableID = uuid.UUID(x.ID.Bytes)
+			} else {
+				b.BillID, b.Number = uuid.UUID(x.ID.Bytes), docnumber.Format(docnumber.KindBill, x.NumberSeq)
+			}
+			out = append(out, b)
 		}
 		return err
 	})

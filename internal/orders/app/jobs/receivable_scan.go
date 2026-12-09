@@ -1,8 +1,9 @@
 // Package jobs holds the Orders module river background workers (ADR 0010).
 //
 // ReceivableScanJob raises the invoice due-date alerts (design invoice-due-dates-design.md): for every
-// open receivable that crossed a tier on the company's business day (due soon, due today, overdue, then
-// every 7 days while overdue) it emits orders.invoice_due_soon.v1 or orders.invoice_overdue.v1.
+// open receivable (an invoice, or an opening receivable from the old books: preflight M4) that crossed a
+// tier on the company's business day (due soon, due today, overdue, then every 7 days while overdue) it
+// emits orders.invoice_due_soon.v1 or orders.invoice_overdue.v1.
 // The dedup is on the receivable itself (the highest tier alerted and the day, migration 20261130040003):
 // the stamp and the outbox event are written in ONE transaction, so an event is published exactly when
 // its stamp is new, a re-run is a no-op and a river retry is safe. Notifications delivers the events.
@@ -35,13 +36,17 @@ const JobTimeout = 10 * time.Minute
 const pageSize = 500
 
 // AlertCandidate is an open receivable due on or before the scan's bound, with what the scan
-// remembers of its last alert.
+// remembers of its last alert. InvoiceID (with its OrderID) or OpeningReceivableID names it: exactly one
+// (preflight M4: the old books' open bills are reminded of like invoices).
 type AlertCandidate struct {
-	InvoiceID        string
-	OrderID          string
-	CustomerLeadID   string
-	InvoiceNumber    string
-	DueOn            time.Time
+	InvoiceID           string
+	OrderID             string
+	OpeningReceivableID string
+	CustomerLeadID      string
+	// InvoiceNumber is the invoice's number, or the opening's number in the old books (may be empty).
+	InvoiceNumber string
+	DueOn         time.Time
+	// OutstandingPaise is what is still owed; for an opening, what its customer's opening credits leave.
 	OutstandingPaise int64
 	// InChequesPaise is what cheques in hand or at the bank promise against it.
 	InChequesPaise int64
@@ -49,10 +54,19 @@ type AlertCandidate struct {
 	AlertedOn      *time.Time
 }
 
-// AlertCursor is the keyset position of a scan page: the last (due_on, invoice_id) read.
+// Document is the candidate's receivable key: its kind (query.DocumentInvoice or query.DocumentOpening)
+// and its id.
+func (c AlertCandidate) Document() (kind, id string) {
+	if c.OpeningReceivableID != "" {
+		return query.DocumentOpening, c.OpeningReceivableID
+	}
+	return query.DocumentInvoice, c.InvoiceID
+}
+
+// AlertCursor is the keyset position of a scan page: the last (due_on, document id) read.
 type AlertCursor struct {
-	DueOn     time.Time
-	InvoiceID string
+	DueOn      time.Time
+	DocumentID string
 }
 
 // ReceivableScanRepo is the consumer-side port of the scan.
@@ -62,9 +76,9 @@ type ReceivableScanRepo interface {
 	// ListCandidates returns open receivables due on or before dueTo, oldest due date first, after
 	// the cursor (nil = from the start), at most limit.
 	ListCandidates(ctx context.Context, tenantID uuid.UUID, dueTo time.Time, after *AlertCursor, limit int) ([]AlertCandidate, error)
-	// EmitAndStamp writes the alert stamp (tier and business day) and the event to the outbox in ONE
-	// transaction.
-	EmitAndStamp(ctx context.Context, tenantID uuid.UUID, invoiceID string, tier receivable.Tier, today time.Time, event integrationevents.Event) error
+	// EmitAndStamp writes the alert stamp (tier and business day) on the receivable (documentKind,
+	// documentID) and the event to the outbox in ONE transaction.
+	EmitAndStamp(ctx context.Context, tenantID uuid.UUID, documentKind, documentID string, tier receivable.Tier, today time.Time, event integrationevents.Event) error
 }
 
 // Scanner runs the scan for one tenant. The worker shares it with tests.
@@ -115,7 +129,8 @@ func (s *Scanner) ScanTenant(ctx context.Context, tid uuid.UUID) (int, error) {
 			return emitted, nil
 		}
 		last := page[len(page)-1]
-		after = &AlertCursor{DueOn: last.DueOn, InvoiceID: last.InvoiceID}
+		_, lastID := last.Document()
+		after = &AlertCursor{DueOn: last.DueOn, DocumentID: lastID}
 	}
 }
 
@@ -128,20 +143,21 @@ func (s *Scanner) alert(ctx context.Context, tid uuid.UUID, c AlertCandidate, to
 	if !ok || !receivable.AlertDue(tier, c.AlertedTier, c.AlertedOn, today) {
 		return false, nil
 	}
+	kind, docID := c.Document()
 	var ev integrationevents.Event
 	if tier == receivable.TierOverdue {
 		ev = integrationevents.InvoiceOverdueV1{
-			InvoiceID: c.InvoiceID, OrderID: c.OrderID, TenantID: tid.String(), CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
+			DocumentKind: kind, InvoiceID: c.InvoiceID, OrderID: c.OrderID, OpeningReceivableID: c.OpeningReceivableID, TenantID: tid.String(), CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
 			DueOn: c.DueOn, DaysPastDue: receivable.DaysPastDue(c.DueOn, today), OutstandingPaise: c.OutstandingPaise, ScannedAtUTC: at,
 		}
 	} else {
 		ev = integrationevents.InvoiceDueSoonV1{
-			InvoiceID: c.InvoiceID, OrderID: c.OrderID, TenantID: tid.String(), CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
+			DocumentKind: kind, InvoiceID: c.InvoiceID, OrderID: c.OrderID, OpeningReceivableID: c.OpeningReceivableID, TenantID: tid.String(), CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
 			DueOn: c.DueOn, DaysToDue: int(c.DueOn.Sub(today).Hours() / 24), OutstandingPaise: c.OutstandingPaise, ScannedAtUTC: at,
 		}
 	}
-	if err := s.repo.EmitAndStamp(ctx, tid, c.InvoiceID, tier, today, ev); err != nil {
-		return false, fmt.Errorf("receivable scan: emit %s: %w", c.InvoiceID, err)
+	if err := s.repo.EmitAndStamp(ctx, tid, kind, docID, tier, today, ev); err != nil {
+		return false, fmt.Errorf("receivable scan: emit %s %s: %w", kind, docID, err)
 	}
 	return true, nil
 }

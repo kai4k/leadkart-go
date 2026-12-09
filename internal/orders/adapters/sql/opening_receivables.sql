@@ -1,0 +1,49 @@
+-- Orders module — opening receivables (migration 20261210040001): what customers owed at the cut-over,
+-- posted once by an import, never changed. Tenant scoping is enforced by RLS; every WHERE keys on
+-- tenant_id anyway.
+
+-- name: InsertOpeningReceivables :exec
+-- One chunk's entries in ONE statement (ADR 0080: a multi-row INSERT ... SELECT FROM unnest, never
+-- COPY). The arrays are parallel, one element per entry; has_bill_amount says whether bill_amounts
+-- holds the bill's amount (sqlc types an int8[] as []int64, which has no NULL); a NULL element of
+-- created_bys or operator_person_ids is the author that is not set (ADR 0080: exactly one is).
+INSERT INTO orders.opening_receivables (
+    id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days,
+    bill_amount_paise, open_paise, import_id, created_at, created_by_membership_id, operator_person_id
+)
+SELECT u.id, sqlc.arg('tenant_id')::uuid, u.customer_lead_id, u.kind, u.number, u.bill_date, u.due_on, u.terms_days,
+       CASE WHEN u.has_bill_amount THEN u.bill_amount END, u.open_paise, u.import_id, u.created_at, u.created_by,
+       u.operator_person_id
+FROM   (SELECT unnest(sqlc.arg('ids')::uuid[])                AS id,
+               unnest(sqlc.arg('customer_lead_ids')::uuid[])  AS customer_lead_id,
+               unnest(sqlc.arg('kinds')::text[])              AS kind,
+               unnest(sqlc.arg('numbers')::text[])            AS number,
+               unnest(sqlc.arg('bill_dates')::date[])         AS bill_date,
+               unnest(sqlc.arg('due_ons')::date[])            AS due_on,
+               unnest(sqlc.arg('terms_days')::integer[])      AS terms_days,
+               unnest(sqlc.arg('has_bill_amount')::boolean[]) AS has_bill_amount,
+               unnest(sqlc.arg('bill_amounts')::bigint[])     AS bill_amount,
+               unnest(sqlc.arg('open_paise')::bigint[])       AS open_paise,
+               unnest(sqlc.arg('import_ids')::uuid[])         AS import_id,
+               unnest(sqlc.arg('created_ats')::timestamptz[]) AS created_at,
+               unnest(sqlc.arg('created_bys')::uuid[])        AS created_by,
+               unnest(sqlc.arg('operator_person_ids')::uuid[]) AS operator_person_id) AS u;
+
+-- name: GetOpeningReceivable :one
+SELECT id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise,
+       open_paise, import_id, created_at, created_by_membership_id, operator_person_id
+FROM   orders.opening_receivables
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id        = sqlc.arg('id');
+
+-- name: OpeningReceivableBalance :one
+-- The opening's receivable as the projection keeps it (a primary-key probe), and the part of it the
+-- customer's opening credits cover, read-side, oldest first (preflight m16, orders.opening_cover over the
+-- customer's openings, once; 0 for a credit or an opening the credits do not reach).
+SELECT r.received_paise, r.outstanding_paise, COALESCE(oc.applied_paise, 0)::bigint AS credit_applied_paise
+FROM   orders.receivables r
+LEFT   JOIN LATERAL orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise) ON oc.document_id = r.document_id
+WHERE  r.tenant_id     = sqlc.arg('tenant_id')
+AND    r.document_kind = 'opening'
+AND    r.document_id   = sqlc.arg('opening_receivable_id');
+

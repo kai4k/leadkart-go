@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
@@ -116,12 +117,13 @@ func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f qu
 		}
 		for _, r := range rows {
 			out = append(out, query.ReceivableView{
-				InvoiceID: pgconv.UUIDFromPg(r.InvoiceID).String(), OrderID: pgconv.UUIDFromPg(r.OrderID).String(),
+				DocumentKind: r.DocumentKind, DocumentID: optionalID(r.DocumentID), InvoiceID: optionalID(r.InvoiceID),
+				OrderID: optionalID(r.OrderID), OpeningReceivableID: optionalID(r.OpeningReceivableID),
 				CustomerLeadID: pgconv.UUIDFromPg(r.CustomerLeadID).String(), InvoiceNumber: r.InvoiceNumber,
 				IssuedAt: pgconv.TimeFromPg(r.IssuedAt), DueOn: pgconv.TimeFromPgDate(r.DueOn),
 				BilledPaise: r.BilledPaise, ReceivedPaise: r.ReceivedPaise, CreditedPaise: r.CreditedPaise,
 				WrittenOffPaise: r.WrittenOffPaise, ChargesPaise: r.ChargesPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
-				LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
+				CreditAppliedPaise: r.CreditAppliedPaise, LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
 			})
 		}
 		return nil
@@ -151,8 +153,9 @@ func (s *ReceivableStore) Get(ctx context.Context, tenantID tenant.ID, invoiceID
 		if qerr != nil {
 			return fmt.Errorf("orders receivables: get: %w", qerr)
 		}
+		invoiceID := pgconv.UUIDFromPg(r.InvoiceID).String()
 		out = query.ReceivableView{
-			InvoiceID: pgconv.UUIDFromPg(r.InvoiceID).String(), OrderID: pgconv.UUIDFromPg(r.OrderID).String(),
+			DocumentKind: query.DocumentInvoice, DocumentID: invoiceID, InvoiceID: invoiceID, OrderID: pgconv.UUIDFromPg(r.OrderID).String(),
 			CustomerLeadID: pgconv.UUIDFromPg(r.CustomerLeadID).String(), InvoiceNumber: r.InvoiceNumber,
 			IssuedAt: pgconv.TimeFromPg(r.IssuedAt), DueOn: pgconv.TimeFromPgDate(r.DueOn),
 			BilledPaise: r.BilledPaise, ReceivedPaise: r.ReceivedPaise, CreditedPaise: r.CreditedPaise,
@@ -280,5 +283,32 @@ func (s *ReceivableStore) ids(tenantID tenant.ID, invoiceID, rowID, by string) (
 		return out, err
 	}
 	out.by, err = parseUUID("membership id", by)
+	return out, err
+}
+
+// OpeningFigures satisfies [query.OpeningFiguresReader]: the opening's receivable row (a primary-key
+// probe) and the cover of its customer's opening credits. No row (or a malformed id) is
+// [openingreceivable.ErrNotFound].
+func (s *ReceivableStore) OpeningFigures(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID) (query.OpeningFigures, error) {
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return query.OpeningFigures{}, err
+	}
+	oid, err := uuid.Parse(id.String())
+	if err != nil {
+		return query.OpeningFigures{}, openingreceivable.ErrNotFound
+	}
+	var out query.OpeningFigures
+	err = s.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		r, qerr := s.q.WithTx(tx).OpeningReceivableBalance(ctx, db.OpeningReceivableBalanceParams{TenantID: tid, OpeningReceivableID: pgconv.PgUUID(oid)})
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return openingreceivable.ErrNotFound
+		}
+		if qerr != nil {
+			return fmt.Errorf("orders receivables: opening figures: %w", qerr)
+		}
+		out = query.OpeningFigures{ReceivedPaise: r.ReceivedPaise, OutstandingPaise: r.OutstandingPaise, CreditAppliedPaise: r.CreditAppliedPaise}
+		return nil
+	})
 	return out, err
 }

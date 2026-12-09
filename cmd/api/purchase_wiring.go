@@ -42,6 +42,7 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 	receipts := purchaseadapters.NewGoodsReceiptRepository(pool, tx)
 	bills := purchaseadapters.NewBillRepository(pool, tx)
 	payments := purchaseadapters.NewPaymentRepository(pool, tx)
+	openingPayables := purchaseadapters.NewOpeningPayableRepository(pool, tx)
 	notes := purchaseadapters.NewDebitNoteRepository(pool, tx)
 	challans := purchaseadapters.NewJobWorkRepository(pool, tx)
 	numbers := purchaseadapters.NewDocumentNumberAllocator(pool)
@@ -97,8 +98,8 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 			PostGoodsReceipt:    purchasecommand.NewPostGoodsReceiptHandler(tx, receipts, orders, suppliers, materials, catalogue, stock, numbers, limits, now, newReceiptID, newLedgerID),
 			PostBill:            purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
 			AcceptBillVariance:  purchasecommand.NewAcceptBillVarianceHandler(bills, now),
-			RecordPayment:       purchasecommand.NewRecordPaymentHandler(tx, payments, bills, suppliers, paymentReader, numbers, now, newPaymentID),
-			ApplyAdvance:        purchasecommand.NewApplyAdvanceHandler(tx, payments, bills, now),
+			RecordPayment:       purchasecommand.NewRecordPaymentHandler(tx, payments, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID),
+			ApplyAdvance:        purchasecommand.NewApplyAdvanceHandler(tx, payments, bills, openingPayables, now),
 			IssueDebitNote:      purchasecommand.NewIssueDebitNoteHandler(tx, notes, bills, receipts, suppliers, company, stock, numbers, now, newNoteID),
 			RecordCreditNote:    purchasecommand.NewRecordCreditNoteHandler(notes, now),
 			SendJobWork:         purchasecommand.NewSendJobWorkHandler(tx, challans, materials, suppliers, numbers, now, newChallanID, newLedgerID),

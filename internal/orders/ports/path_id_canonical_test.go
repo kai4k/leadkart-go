@@ -25,6 +25,10 @@ func TestPathIDParsers_Canonical(t *testing.T) {
 			id, ok := parseOrderID(w, r)
 			return string(id), ok
 		}, "orderId"},
+		{"openingReceivableId", func(w http.ResponseWriter, r *http.Request) (string, bool) {
+			id, ok := parseOpeningReceivableID(w, r)
+			return string(id), ok
+		}, "openingReceivableId"},
 	}
 	for _, tc := range tests {
 		for _, in := range []string{canon, strings.ToUpper(canon), "urn:uuid:" + canon, "{" + canon + "}", strings.ReplaceAll(canon, "-", "")} {

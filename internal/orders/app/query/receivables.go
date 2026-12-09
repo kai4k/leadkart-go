@@ -19,12 +19,24 @@ import (
 // (it does not exist, or it is outside the caller's lead scope: the same answer, ADR 0075).
 var ErrReceivableNotFound = receivable.ErrNotFound
 
-// ReceivableView is one invoice's receivable as the list and detail show it. The first block is
-// stored; the second is derived on the company's business date by [receivable.StatusOf].
+// The documents a receivable is for (orders.receivables.document_kind, migration 20261210040001).
+const (
+	DocumentInvoice = "invoice"
+	DocumentOpening = "opening" // an opening receivable: what the customer owed at the cut-over
+)
+
+// ReceivableView is one document's receivable as the list and detail show it: an invoice's, or an
+// opening receivable's (the list only). The first block is stored; the second is derived on the
+// company's business date by [receivable.StatusOf].
 type ReceivableView struct {
-	InvoiceID      string
-	OrderID        string
-	CustomerLeadID string
+	// DocumentKind is [DocumentInvoice] or [DocumentOpening]; DocumentID the invoice's or the opening
+	// receivable's id. An opening has no InvoiceID or OrderID; an invoice no OpeningReceivableID.
+	DocumentKind        string
+	DocumentID          string
+	InvoiceID           string
+	OrderID             string
+	OpeningReceivableID string
+	CustomerLeadID      string
 	// CustomerName and CustomerPhoneE164 are the lead's contact, filled by the handler.
 	CustomerName      string
 	CustomerPhoneE164 string
@@ -37,8 +49,11 @@ type ReceivableView struct {
 	WrittenOffPaise   int64
 	ChargesPaise      int64 // bounce charges owed on top of the bill (GOR-M14)
 	OutstandingPaise  int64
-	InChequesPaise    int64
-	LastRemindedAt    *time.Time
+	// CreditAppliedPaise is the part of an opening receivable the customer's opening credits cover,
+	// read-side, oldest first (preflight m16); OutstandingPaise is what is left after it (the list only).
+	CreditAppliedPaise int64
+	InChequesPaise     int64
+	LastRemindedAt     *time.Time
 
 	Status      receivable.Status
 	DaysPastDue int
@@ -68,8 +83,8 @@ type ReceivableFilter struct {
 
 // ReceivableReader is the read side of the receivables projection, declared with its consumer.
 type ReceivableReader interface {
-	// ListOpen returns open receivables (outstanding > 0) by (due_on, invoice_id) after cursor,
-	// at most limit.
+	// ListOpen returns open receivables (outstanding > 0 after the opening credits' cover), invoices and
+	// opening receivables, by (due_on, document_id) after cursor, at most limit.
 	ListOpen(ctx context.Context, tenantID tenant.ID, filter ReceivableFilter, cursor pagination.Cursor, limit int) ([]ReceivableView, error)
 	// Get returns one receivable, paid or open, or [ErrReceivableNotFound].
 	Get(ctx context.Context, tenantID tenant.ID, invoiceID string) (ReceivableView, error)
@@ -187,7 +202,7 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
 	}
 	page := pagination.BuildPage(rows, size, func(v ReceivableView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.DueOn, ID: v.InvoiceID}
+		return pagination.Cursor{SortValue: v.DueOn, ID: v.DocumentID}
 	})
 	if page.Items == nil {
 		page.Items = []ReceivableView{}

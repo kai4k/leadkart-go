@@ -38,13 +38,22 @@ func parseInvoiceID(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 func receivableToDto(v query.ReceivableView) ReceivableDto {
 	return ReceivableDto{
-		InvoiceID: v.InvoiceID, OrderID: v.OrderID, CustomerLeadID: v.CustomerLeadID,
+		DocumentKind: v.DocumentKind, DocumentID: v.DocumentID, InvoiceID: nonEmpty(v.InvoiceID), OrderID: nonEmpty(v.OrderID),
+		OpeningReceivableID: nonEmpty(v.OpeningReceivableID), CustomerLeadID: v.CustomerLeadID,
 		CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164, InvoiceNumber: v.InvoiceNumber,
 		IssuedAt: v.IssuedAt, DueOn: v.DueOn.Format(dateLayout), Status: string(v.Status),
 		DaysPastDue: v.DaysPastDue, Bucket: string(v.Bucket),
 		BilledPaise: v.BilledPaise, ReceivedPaise: v.ReceivedPaise, CreditedPaise: v.CreditedPaise,
-		WrittenOffPaise: v.WrittenOffPaise, ChargesPaise: v.ChargesPaise, OutstandingPaise: v.OutstandingPaise, InChequesPaise: v.InChequesPaise, LastRemindedAt: v.LastRemindedAt,
+		WrittenOffPaise: v.WrittenOffPaise, ChargesPaise: v.ChargesPaise, OutstandingPaise: v.OutstandingPaise, InChequesPaise: v.InChequesPaise, CreditAppliedPaise: v.CreditAppliedPaise, LastRemindedAt: v.LastRemindedAt,
 	}
+}
+
+// nonEmpty is nil for "" (a JSON null) and &s otherwise.
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func handleListReceivables(log *slog.Logger, a app.Application) http.Handler {

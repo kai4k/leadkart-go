@@ -286,6 +286,15 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		 FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 		 LEFT JOIN orders.payments p ON p.tenant_id = i.tenant_id AND p.order_id = i.order_id
 		 WHERE i.tenant_id = $1::uuid OR i.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`,
+		// Task 9 (review I1): the opening receivables of the old books, 5,000 for the company (300 for each
+		// other), over its customers: one in ten an opening credit, one in ten paid, due over the four months
+		// before the cut-over and the month after
+		`INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)
+		 SELECT c.id, gen_random_uuid(), md5('gl' || (g % 1000))::uuid, 'OLD-' || g, timestamptz '2025-12-01',
+		        CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
+		        CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, md5('gm')::uuid, date '2025-09-01' + (g % 150)
+		 FROM (SELECT $1::uuid AS id, 5000 AS n UNION ALL SELECT md5('go' || k)::uuid, 300 FROM generate_series(1, 20) k) c
+		 CROSS JOIN LATERAL generate_series(1, c.n) g`,
 	} {
 		var args []any
 		if strings.Contains(stmt, "$1") {
@@ -393,12 +402,17 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"HomeTopProducts":           {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeSalesBySeller":         {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeReceivablesTotals": {
-			{indexes: []string{"idx_orders_receivables_tenant_open_due"}},
-			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, restricted: true},
+			// the cover: once per customer holding a credit, over that customer's openings (Task 9, review I1)
+			// (a rep's scope: with the old books' openings in the table, the custom plan reads the scope's 40 customers
+			// through the customer index, bounded by the scope, rather than walking the company's open rows; the
+			// bare read of the open rows makes the same choice, so it is the data, not the cover)
+			{indexes: []string{"idx_orders_receivables_tenant_open_due", "idx_orders_receivables_tenant_credits", "idx_orders_receivables_openings"}},
+			{indexes: []string{"idx_orders_receivables_customer", "idx_orders_receivables_tenant_credits", "idx_orders_receivables_openings"}, generic: []string{"idx_orders_receivables_tenant_open_due", "idx_orders_receivables_tenant_credits", "idx_orders_receivables_openings"}, restricted: true},
 		},
 		"HomeOverdueReceivables": {
-			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, noSort: true},
-			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, restricted: true, noSort: true},
+			// the cover of each opening row the walk reaches, through its customer's openings
+			{indexes: []string{"idx_orders_receivables_tenant_open_due", "idx_orders_receivables_openings"}, noSort: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due", "idx_orders_receivables_openings"}, restricted: true, noSort: true},
 		},
 		"HomeCollectedByDay": {{indexes: []string{"idx_orders_payments_tenant_received"}}, {indexes: []string{"idx_orders_payments_tenant_received"}, restricted: true}},
 		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},
