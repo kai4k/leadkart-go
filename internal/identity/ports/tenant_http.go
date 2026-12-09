@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
@@ -513,5 +514,8 @@ func projectViewToDto(v query.TenantView) TenantDto {
 		DateFormat: v.DateFormat,
 		Currency:   v.Currency,
 		Version:    v.Version,
+
+		MissingFields: completeness.GapsOf(completeness.KindCompany, v.MissingFields),
+		Incomplete:    len(v.MissingFields) > 0,
 	}
 }

@@ -185,3 +185,15 @@ func (w *world) carton(onHand int64) material.ID {
 	}
 	return out.MaterialID
 }
+
+// importedTrader adds an imported trading supplier in Maharashtra with the given drug licence ("" is the
+// gap an import may leave).
+func (w *world) importedTrader(drugLicence string) supplier.ID {
+	w.t.Helper()
+	id := supplier.ID(newID())
+	s, err := supplier.NewImported(supplier.NewInput{ID: id, TenantID: w.tenantID, Actor: w.actor, Now: fixedNow,
+		Details: supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27", PaymentTermsDays: 30, DrugLicence: drugLicence}})
+	require.NoError(w.t, err)
+	require.NoError(w.t, w.suppliers.Add(w.t.Context(), s))
+	return id
+}

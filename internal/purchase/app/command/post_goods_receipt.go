@@ -31,6 +31,11 @@ type ReceiptLine struct {
 	ReceivedQty int64
 	FreeQty     int64
 	RejectedQty int64
+	// The maker printed on the batch, read for a new batch of a medicine from a supplier that is not
+	// its manufacturer (a manufacturer is the maker of what it delivers). An empty name falls back to
+	// the product's manufacturer; the licence has no default.
+	ManufacturerName           string
+	ManufacturingLicenceNumber string
 }
 
 // PostGoodsReceiptCommand is the input of POST /purchase/goods-receipts. The caller's right to post
@@ -86,8 +91,10 @@ func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.R
 		stamper: itemStamper{products: products, materials: materials}, numbers: numbers, limits: limits, now: now, newID: newID, newMoveID: newMoveID}
 }
 
-// Handle posts the receipt. Refusals: supplier.ErrNotFound, ErrSupplierInactive, supplier.ErrLicenceRequired
-// (a medicine line of a supplier without its licences), ErrWrongSupplier, purchaseorder.ErrNotReceivable /
+// Handle posts the receipt. Refusals: supplier.ErrNotFound, ErrSupplierInactive, a [*LineError] (a
+// medicine line of a packing or other supplier; a new batch whose maker is unknown), a
+// [*completeness.MissingError] (a medicine line of a supplier without a licence it needs: action
+// receiving_goods), ErrWrongSupplier, purchaseorder.ErrNotReceivable /
 // ErrOverReceipt, ErrItemMismatch, goodsreceipt.ErrInvalid, ErrBatchMismatch, ErrBatchExpired, and the
 // product / material refusals. On any error nothing is written.
 func (h PostGoodsReceiptHandler) Handle(ctx context.Context, cmd PostGoodsReceiptCommand) (PostGoodsReceiptResult, error) {
@@ -183,9 +190,9 @@ func (h PostGoodsReceiptHandler) resolveLines(ctx context.Context, cmd PostGoods
 		}
 	}
 	out := make([]goodsreceipt.LineInput, 0, len(cmd.Lines))
-	for _, l := range cmd.Lines {
-		if l.Kind == goodsreceipt.LineProduct && (sup.Details().DrugLicence == "" || sup.Details().MfgLicence == "") {
-			return nil, supplier.ErrLicenceRequired
+	for i, l := range cmd.Lines {
+		if err := mayDeliver(sup, i, l); err != nil {
+			return nil, err
 		}
 		in := goodsreceipt.LineInput{Kind: l.Kind, ItemID: l.ItemID, POLineNo: l.POLineNo, BatchNumber: l.BatchNumber, MfgDate: l.MfgDate,
 			ExpiryDate: l.ExpiryDate, MRPPaise: l.MRPPaise, RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, FreeQty: l.FreeQty, RejectedQty: l.RejectedQty}
@@ -234,10 +241,15 @@ func (h PostGoodsReceiptHandler) moveStock(ctx context.Context, cmd PostGoodsRec
 		}
 		switch l.Kind {
 		case goodsreceipt.LineProduct:
+			line := cmd.Lines[l.LineNo-1]
+			maker, licence := sup.BatchMaker(line.ManufacturerName, line.ManufacturingLicenceNumber)
 			res, err := h.stock.ReceiveStock(ctx, ReceiveStockRequest{TenantID: cmd.TenantID, Actor: cmd.Actor, ProductID: l.ItemID,
-				BatchNumber: l.BatchNumber, ManufactureDate: l.MfgDate, ExpiryDate: l.ExpiryDate, ManufacturerName: sup.Details().Name,
-				ManufacturingLicenceNumber: sup.Details().MfgLicence, MRPPaise: l.MRPPaise, LandedRatePaise: l.LandedRatePaise(),
+				BatchNumber: l.BatchNumber, ManufactureDate: l.MfgDate, ExpiryDate: l.ExpiryDate, ManufacturerName: maker,
+				ManufacturingLicenceNumber: licence, MRPPaise: l.MRPPaise, LandedRatePaise: l.LandedRatePaise(),
 				Quantity: qty, Reference: number})
+			if me, ok := errors.AsType[*MakerError](err); ok {
+				return nil, &LineError{Index: l.LineNo - 1, Field: me.Field, Code: me.Code}
+			}
 			if err != nil {
 				return nil, fmt.Errorf("line %d: %w", l.LineNo, err)
 			}
@@ -271,4 +283,17 @@ func compareStrings(a, b string) int {
 func dedupe(in []string) []string {
 	slices.Sort(in)
 	return slices.Compact(in)
+}
+
+// mayDeliver is nil when the supplier may deliver line i: a medicine comes only from a kind that sells
+// medicines ([refuseMedicineFrom]) holding the licences its kind needs (the [*completeness.MissingError],
+// action receiving_goods).
+func mayDeliver(sup *supplier.Supplier, i int, l ReceiptLine) error {
+	if l.Kind != goodsreceipt.LineProduct {
+		return nil
+	}
+	if err := refuseMedicineFrom(sup, i, true); err != nil {
+		return err
+	}
+	return sup.RequireLicencesToReceive()
 }

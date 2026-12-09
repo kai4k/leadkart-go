@@ -2,6 +2,7 @@ package ports
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -38,7 +39,6 @@ var refusals = []refusal{
 	{supplier.ErrGSTINTaken, http.StatusConflict, "gstin_taken"},
 	{supplier.ErrAlreadyActive, http.StatusConflict, "supplier_already_active"},
 	{supplier.ErrAlreadyInactive, http.StatusConflict, "supplier_already_inactive"},
-	{supplier.ErrLicenceRequired, http.StatusUnprocessableEntity, "licence_required"},
 	{command.ErrSupplierInactive, http.StatusUnprocessableEntity, "supplier_inactive"},
 	{command.ErrWrongSupplier, http.StatusUnprocessableEntity, "supplier_mismatch"},
 	{command.ErrBillNotOfSupplier, http.StatusUnprocessableEntity, "supplier_mismatch"},
@@ -81,6 +81,7 @@ var refusals = []refusal{
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},
 	{jobwork.ErrClosed, http.StatusConflict, "job_work_closed"},
 	{jobwork.ErrOverReceived, http.StatusConflict, "over_received"},
+	{query.ErrInvalidMissingFilter, http.StatusBadRequest, errCodeInvalidMissingFilter},
 	{query.ErrInvalidFilter, http.StatusBadRequest, errCodeInvalidFilter},
 	{query.ErrSearchTooBroad, http.StatusBadRequest, "search_too_broad"},
 	{query.ErrTooManyRows, http.StatusUnprocessableEntity, "period_too_large"},
@@ -102,7 +103,7 @@ func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err 
 	if writeExtendedRefusal(w, err) {
 		return
 	}
-	if completenesshttp.WriteProblem(w, err) { // a product imported without a GST rate (preflight H2)
+	if completenesshttp.WriteProblem(w, err) { // a product without a GST rate (H2), a supplier without a licence it needs (c2)
 		return
 	}
 	for _, f := range refusals {
@@ -140,6 +141,19 @@ func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
 			Problem: httpanswer.Problem{Type: httpanswer.ProblemType(code), Title: http.StatusText(status), Status: status,
 				Detail: mm.Error(), Error: code, Message: mm.Error()},
 			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise, TolerancePaise: mm.TolerancePaise})
+		return true
+	}
+	if le, ok := errors.AsType[*command.LineError](err); ok {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed,
+			map[string][]string{fmt.Sprintf("lines[%d].%s", le.Index, le.Field): {le.Code}})
+		return true
+	}
+	if lr, ok := errors.AsType[*supplier.LicenceRequiredError](err); ok {
+		errs := make(map[string][]string, len(lr.Fields))
+		for _, f := range lr.Fields {
+			errs[f] = []string{errCodeLicenceRequired}
+		}
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed, errs)
 		return true
 	}
 	var dup *goodsreceipt.DuplicateError

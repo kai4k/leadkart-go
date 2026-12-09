@@ -145,6 +145,8 @@ func TestUpdateLead_RefusalsAreFieldCodes(t *testing.T) {
 		{"phone", `{"phone_e164":"1"}`, "phone_invalid", 422},
 		{"pincode", `{"pincode":"000000"}`, "pincode_invalid", 422},
 		{"name", `{"contact_name":""}`, "contact_name_required", 422},
+		{"gstin", `{"gstin":"27ABCDE1234F1Y5"}`, "gstin_invalid", 422},
+		{"address", `{"address_line1":"` + strings.Repeat("a", 201) + `"}`, "address_line1_too_long", 422},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,4 +169,27 @@ func TestUpdateLead_PhoneOfAnotherLeadIs409(t *testing.T) {
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), `"error":"duplicate_phone"`)
 	require.NotContains(t, rec.Body.String(), "existing_lead_id", "the owner has no scope over the other member's lead")
+}
+
+func TestUpdateLead_TheCustomerColumnsAreEditable(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	rec := w.patch(t, w.claims(w.owner, permission.IdentityPermissions.Crm.Leads.Manage),
+		`{"gstin":"27abcde1234f1z5","address_line1":" Shop 4 ","address_line2":"MG Road","drug_licence_numbers":"20B-1, 21B-1","contact_person":"Ravi"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var got LeadDto
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, []string{"27ABCDE1234F1Z5", "Shop 4", "MG Road", "20B-1, 21B-1", "Ravi"},
+		[]string{got.GSTIN, got.AddressLine1, got.AddressLine2, got.DrugLicenceNumbers, got.ContactPerson})
+}
+
+// A lead never loses its phone, even while a phoneless imported customer exists: no phone is
+// "taken" by a lead that has none.
+func TestUpdateLead_ClearingThePhoneIsRefusedNotADuplicate(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	w.importedCustomer(t)
+	rec := w.patch(t, w.claims(w.owner, permission.IdentityPermissions.Crm.Leads.Manage), `{"phone_e164":""}`)
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"error":"phone_invalid"`)
 }

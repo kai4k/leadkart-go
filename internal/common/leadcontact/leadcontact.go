@@ -16,8 +16,9 @@ import (
 
 // Contact is the part of a lead a document list or a Home row shows: who it is, where, and how to call.
 type Contact struct {
-	Name      string
-	City      string
+	Name string
+	City string
+	// PhoneE164 is "" when the lead has none (a customer a workbook import brought without one).
 	PhoneE164 string
 }
 

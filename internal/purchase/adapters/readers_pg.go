@@ -9,12 +9,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
 // Reader is the base of the Purchase read side: it runs a read on a tenant-scoped transaction,
@@ -188,12 +190,13 @@ func (r SupplierReader) ListPage(ctx context.Context, tenantID tenant.ID, f quer
 		return pagination.Page[query.SupplierRow]{}, err
 	}
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.SupplierRow, error) {
-		rows, err := q.ListSuppliersPage(ctx, db.ListSuppliersPageParams{TenantID: tid, ActiveFilter: f.Active, Kind: f.Kind,
+		rows, err := q.ListSuppliersPage(ctx, db.ListSuppliersPageParams{TenantID: tid, ActiveFilter: f.Active, Kind: f.Kind, Missing: f.Missing,
 			RestrictIds: restrict, Ids: ids, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.SupplierRow, 0, len(rows))
 		for _, x := range rows {
 			out = append(out, query.SupplierRow{ID: idStr(x.ID), Name: x.Name, Kind: x.Kind, GSTIN: derefText(x.Gstin), StateCode: x.StateCode,
-				Phone: x.Phone, PaymentTermsDays: int(x.PaymentTermsDays), MSMECategory: x.MsmeCategory, Active: x.IsActive, CreatedAt: pgconv.TimeFromPg(x.CreatedAt)})
+				Phone: x.Phone, PaymentTermsDays: int(x.PaymentTermsDays), MSMECategory: x.MsmeCategory, Active: x.IsActive, CreatedAt: pgconv.TimeFromPg(x.CreatedAt),
+				MissingFields: completeness.Fields(supplier.Presence{Kind: supplier.Kind(x.Kind), DrugLicence: x.DrugLicence, MfgLicence: x.MfgLicence}.MissingFields())})
 		}
 		return out, err
 	}, func(x query.SupplierRow) pagination.Cursor {

@@ -100,6 +100,11 @@ func (h LogCallHandler) Handle(ctx context.Context, cmd LogCallCommand) (LogCall
 			if !leadInScope(l, cmd.OnlyAssignedTo) {
 				return false, crmlead.ErrNotFound
 			}
+			// A call needs a phone: an imported customer may have none, and it names that gap (422
+			// missing_field) before the stage, since every imported customer is converted.
+			if err := l.RequirePhone(); err != nil {
+				return false, err
+			}
 			if l.Stage().IsTerminal() {
 				return false, crmlead.ErrTerminal
 			}

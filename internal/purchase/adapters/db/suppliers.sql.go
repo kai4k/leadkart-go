@@ -14,7 +14,7 @@ import (
 const getSupplierByID = `-- name: GetSupplierByID :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id, name_key
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id
 FROM   purchase.suppliers
 WHERE  id = $1
 `
@@ -44,6 +44,7 @@ func (q *Queries) GetSupplierByID(ctx context.Context, id pgtype.UUID) (Purchase
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
 		&i.NameKey,
+		&i.OperatorPersonID,
 	)
 	return i, err
 }
@@ -51,7 +52,7 @@ func (q *Queries) GetSupplierByID(ctx context.Context, id pgtype.UUID) (Purchase
 const getSupplierByIDForUpdate = `-- name: GetSupplierByIDForUpdate :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id, name_key
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id
 FROM   purchase.suppliers
 WHERE  id = $1
 FOR UPDATE
@@ -82,6 +83,7 @@ func (q *Queries) GetSupplierByIDForUpdate(ctx context.Context, id pgtype.UUID) 
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
 		&i.NameKey,
+		&i.OperatorPersonID,
 	)
 	return i, err
 }
@@ -91,11 +93,11 @@ const insertSupplier = `-- name: InsertSupplier :exec
 INSERT INTO purchase.suppliers (
     id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
     payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-    is_active, version, created_at, updated_at, created_by_membership_id
+    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
-    $16, $17, $18, $19, $20
+    $16, $17, $18, $19, $20, $21
 )
 `
 
@@ -120,6 +122,7 @@ type InsertSupplierParams struct {
 	CreatedAt             pgtype.Timestamptz
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
 }
 
 // Purchase module — supplier queries. Tenant scoping is enforced by RLS (the adapter binds
@@ -146,6 +149,7 @@ func (q *Queries) InsertSupplier(ctx context.Context, arg InsertSupplierParams) 
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.CreatedByMembershipID,
+		arg.OperatorPersonID,
 	)
 	return err
 }
@@ -199,15 +203,22 @@ func (q *Queries) ListSupplierOptions(ctx context.Context, arg ListSupplierOptio
 }
 
 const listSuppliersPage = `-- name: ListSuppliersPage :many
-SELECT id, name, kind, gstin, state_code, phone, payment_terms_days, msme_category, is_active, created_at
+SELECT id, name, kind, gstin, state_code, phone, payment_terms_days, msme_category, is_active, created_at,
+       drug_licence, mfg_licence
 FROM   purchase.suppliers
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR is_active = ($2::text = 'active'))
 AND    ($3::text = '' OR kind = $3)
 AND    (NOT $4::boolean OR id = ANY($5::uuid[]))
-AND    (created_at, id) < ($6::timestamptz, $7::uuid)
+AND    CASE $6::text
+           WHEN ''             THEN true
+           WHEN 'drug_licence' THEN kind IN ('manufacturer', 'supplier') AND drug_licence = ''
+           WHEN 'mfg_licence'  THEN kind = 'manufacturer' AND mfg_licence = ''
+           ELSE false
+       END
+AND    (created_at, id) < ($7::timestamptz, $8::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $8
+LIMIT  $9
 `
 
 type ListSuppliersPageParams struct {
@@ -216,6 +227,7 @@ type ListSuppliersPageParams struct {
 	Kind            string
 	RestrictIds     bool
 	Ids             []pgtype.UUID
+	Missing         string
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
@@ -232,10 +244,15 @@ type ListSuppliersPageRow struct {
 	MsmeCategory     string
 	IsActive         bool
 	CreatedAt        pgtype.Timestamptz
+	DrugLicence      string
+	MfgLicence       string
 }
 
 // The supplier list, newest first, keyset on (created_at, id) DESC (ADR 0038). active_filter ” = all,
 // 'active' or 'inactive'; kind ” = every kind. restrict_ids narrows to ids (the suppliers a search named).
+// missing ” = no filter, else a supplier gap (supplier.GapFields, supplier.Presence): a licence the kind
+// needs and an imported supplier lacks (drug_licence: a manufacturer or a trading supplier; mfg_licence: a
+// manufacturer); the port refuses any other value.
 func (q *Queries) ListSuppliersPage(ctx context.Context, arg ListSuppliersPageParams) ([]ListSuppliersPageRow, error) {
 	rows, err := q.db.Query(ctx, listSuppliersPage,
 		arg.TenantID,
@@ -243,6 +260,7 @@ func (q *Queries) ListSuppliersPage(ctx context.Context, arg ListSuppliersPagePa
 		arg.Kind,
 		arg.RestrictIds,
 		arg.Ids,
+		arg.Missing,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -265,6 +283,8 @@ func (q *Queries) ListSuppliersPage(ctx context.Context, arg ListSuppliersPagePa
 			&i.MsmeCategory,
 			&i.IsActive,
 			&i.CreatedAt,
+			&i.DrugLicence,
+			&i.MfgLicence,
 		); err != nil {
 			return nil, err
 		}

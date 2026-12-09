@@ -136,6 +136,8 @@ func (q UpdateLeadRequest) patch() crmlead.ProfilePatch {
 	p := crmlead.ProfilePatch{
 		ContactName: q.ContactName, PhoneE164: q.PhoneE164, City: q.City, District: q.District,
 		StateCode: q.StateCode, Pincode: q.Pincode,
+		GSTIN: q.GSTIN, AddressLine1: q.AddressLine1, AddressLine2: q.AddressLine2,
+		DrugLicenceNumbers: q.DrugLicenceNumbers, ContactPerson: q.ContactPerson,
 	}
 	if q.PhoneE164 != nil {
 		trimmed := strings.TrimSpace(*q.PhoneE164)
@@ -194,6 +196,8 @@ func profileErrorCode(err error) string {
 		return errCodeBusinessTypeInvalid
 	case errors.Is(err, crmlead.ErrMedicineSystemInvalid):
 		return errCodeMedicineSystemInvalid
+	case errors.Is(err, crmlead.ErrGSTINInvalid):
+		return errCodeGSTINInvalid
 	default:
 		return errCodeInvalidBody
 	}

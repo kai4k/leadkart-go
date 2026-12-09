@@ -40,6 +40,9 @@ const (
 	// ActionPurchasing is a purchase line (bill, receipt, debit note): it taxes with the
 	// product's GST rate (owner 2026-12-09, preflight H2: never a silent 0% input tax).
 	ActionPurchasing Action = "purchasing"
+	// ActionReceivingGoods is a goods receipt of a medicine: the supplier holds the licences its kind
+	// needs to sell it (controller ruling c2).
+	ActionReceivingGoods Action = "receiving_goods"
 )
 
 // Gap is one missing field of a record and the actions it blocks (none: it is only shown). It is
@@ -62,6 +65,10 @@ var gapTable = map[Kind]map[string][]Action{
 	KindBatch: {
 		"expiry_date": {ActionSelling},
 		"mrp":         {ActionQuoting, ActionInvoicing},
+	},
+	KindSupplier: {
+		"drug_licence": {ActionReceivingGoods},
+		"mfg_licence":  {ActionReceivingGoods},
 	},
 	KindCustomer: {
 		"phone":      {ActionCalling},

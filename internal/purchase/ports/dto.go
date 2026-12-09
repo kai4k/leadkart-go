@@ -5,7 +5,11 @@
 // ISO YYYY-MM-DD, instants are RFC 3339.
 package ports
 
-import "time"
+import (
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+)
 
 // ----- shared ------------------------------------------------------------------
 
@@ -52,6 +56,11 @@ type SupplierDto struct {
 	DrugLicence      string `json:"drug_licence"`
 	MfgLicence       string `json:"mfg_licence"`
 	IsActive         bool   `json:"is_active"`
+	// MissingFields is the supplier's gaps, each with the actions it blocks (a manufacturer a workbook
+	// import brought without its licences: drug_licence, mfg_licence; they block nothing); always an
+	// array. Incomplete is len > 0.
+	MissingFields []completeness.Gap `json:"missing_fields"`
+	Incomplete    bool               `json:"incomplete"`
 	// OutstandingPaise and OnAccountPaise are present only for a caller who reads bills or payments.
 	OutstandingPaise *int64    `json:"outstanding_paise,omitzero"`
 	OnAccountPaise   *int64    `json:"on_account_paise,omitzero"`
@@ -72,6 +81,9 @@ type SupplierRowDto struct {
 	MSMECategory     string    `json:"msme_category"`
 	IsActive         bool      `json:"is_active"`
 	CreatedAt        time.Time `json:"created_at"`
+	// MissingFields and Incomplete: as [SupplierDto].
+	MissingFields []completeness.Gap `json:"missing_fields"`
+	Incomplete    bool               `json:"incomplete"`
 }
 
 // SupplierOptionDto is one entry of the supplier picker.
@@ -323,6 +335,11 @@ type ReceiptLineRequest struct {
 	ReceivedQty int64  `json:"received_qty"`
 	FreeQty     int64  `json:"free_qty"`
 	RejectedQty int64  `json:"rejected_qty"`
+	// The maker printed on the batch, for a new batch of a medicine from a supplier that is not its
+	// manufacturer (a manufacturer's receipt stamps the manufacturer itself). The name defaults to the
+	// product's manufacturer; a new batch without either answers 422 validation_failed on the line.
+	ManufacturerName           string `json:"manufacturer_name,omitempty"`
+	ManufacturingLicenceNumber string `json:"manufacturing_licence_number,omitempty"`
 }
 
 // GoodsReceiptRequest is the body of POST /goods-receipts. purchase_order_id empty = a receipt without

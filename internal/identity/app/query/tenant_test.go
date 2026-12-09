@@ -103,6 +103,9 @@ func TestGetTenant_HappyPath_ProjectsEveryVOField(t *testing.T) {
 	if got.CreatedAt.IsZero() {
 		t.Errorf("CreatedAt zero")
 	}
+	if len(got.MissingFields) != 0 {
+		t.Errorf("MissingFields = %v, want none for a complete company", got.MissingFields)
+	}
 }
 
 func TestGetTenant_DefaultZeroVOsProjectAsEmpty(t *testing.T) {
@@ -126,6 +129,10 @@ func TestGetTenant_DefaultZeroVOsProjectAsEmpty(t *testing.T) {
 	}
 	if got.Locale != "" {
 		t.Errorf("Locale = %q", got.Locale)
+	}
+	wantGaps := []string{"gstin", "state", "pan", "drug_licence", "phone", "address"}
+	if diff := cmp.Diff(wantGaps, got.MissingFields); diff != "" {
+		t.Errorf("MissingFields (-want +got)\n%s", diff)
 	}
 }
 

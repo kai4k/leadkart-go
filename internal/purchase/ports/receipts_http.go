@@ -48,7 +48,8 @@ func receiptLines(w http.ResponseWriter, in []ReceiptLineRequest) ([]command.Rec
 			return nil, false
 		}
 		out = append(out, command.ReceiptLine{Kind: goodsreceipt.LineKind(l.Kind), ItemID: l.ItemID, POLineNo: l.POLineNo, BatchNumber: l.BatchNumber,
-			MfgDate: mfg, ExpiryDate: exp, MRPPaise: l.MRPPaise, RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, FreeQty: l.FreeQty, RejectedQty: l.RejectedQty})
+			MfgDate: mfg, ExpiryDate: exp, MRPPaise: l.MRPPaise, RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, FreeQty: l.FreeQty, RejectedQty: l.RejectedQty,
+			ManufacturerName: l.ManufacturerName, ManufacturingLicenceNumber: l.ManufacturingLicenceNumber})
 	}
 	return out, true
 }

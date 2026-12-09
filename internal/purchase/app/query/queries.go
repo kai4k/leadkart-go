@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
@@ -22,6 +23,10 @@ import (
 
 // ErrInvalidFilter is returned for a filter value outside its closed set (HTTP 400).
 var ErrInvalidFilter = errors.New("purchase query: invalid filter")
+
+// ErrInvalidMissingFilter is a ?missing= value that names no gap of the record listed (HTTP 400
+// invalid_missing_filter, the code every module's ?missing= answers).
+var ErrInvalidMissingFilter = errors.New("purchase query: invalid missing filter")
 
 // Page is the keyset position of a list: the cursor of the row after which the page starts and the
 // page size (already clamped by the caller).
@@ -49,10 +54,12 @@ func supplierName(ctx context.Context, n SupplierNamer, tenantID tenant.ID, id s
 
 // ----- suppliers ---------------------------------------------------------------
 
-// SupplierFilter narrows the supplier list: Active is "", "active" or "inactive"; Kind is "" or a supplier kind.
+// SupplierFilter narrows the supplier list: Active is "", "active" or "inactive"; Kind is "" or a supplier kind;
+// Missing is "" or a supplier gap (supplier.GapFields: the manufacturers that miss that licence).
 type SupplierFilter struct {
-	Active string
-	Kind   string
+	Active  string
+	Kind    string
+	Missing string
 }
 
 // SupplierReader is the read port behind the supplier queries.
@@ -85,6 +92,9 @@ func (h ListSuppliersHandler) Handle(ctx context.Context, q ListSuppliersQuery) 
 	}
 	if q.Filter.Kind != "" && !supplier.Kind(q.Filter.Kind).IsValid() {
 		return pagination.Page[SupplierRow]{}, fmt.Errorf("%w: kind", ErrInvalidFilter)
+	}
+	if q.Filter.Missing != "" && !slices.Contains(supplier.GapFields(), q.Filter.Missing) {
+		return pagination.Page[SupplierRow]{}, fmt.Errorf("%w: missing", ErrInvalidMissingFilter)
 	}
 	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, "")
 	if err != nil {

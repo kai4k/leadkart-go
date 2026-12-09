@@ -462,3 +462,84 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *t
 		t.Fatalf("a receipt from an unknown supplier: %v, want a refusal (not a deadline)", err)
 	}
 }
+
+// A receipt line carries the maker printed on a new batch (controller ruling 3, option c): a trader's
+// line names it, a trader's line without the licence (or over its limit) is refused on that line, a
+// packing supplier is neither ordered nor delivers a medicine, and a supplier made without a licence its
+// kind needs is refused on that licence. Each refusal writes nothing.
+func TestE2E_Purchase_ATradersReceiptCarriesThePrintedMaker(t *testing.T) {
+	r := newPurchaseRig(t)
+	newSupplier := func(name, kind, drugLicence string) string {
+		t.Helper()
+		req := purchaseports.SupplierRequest{Name: ptr(name), Kind: ptr(kind), StateCode: ptr("27"), PaymentTermsDays: intPtr(30)}
+		if drugLicence != "" {
+			req.DrugLicence = ptr(drugLicence)
+		}
+		st, out := r.post(t, "/suppliers", req)
+		if st != http.StatusCreated {
+			t.Fatalf("create %s supplier: %d %v", kind, st, out)
+		}
+		id, _ := out["id"].(string)
+		return id
+	}
+	direct := func(supplierID, ref string, line func(*purchaseports.ReceiptLineRequest)) purchaseports.GoodsReceiptRequest {
+		req := r.receipt("", 10, 0, 0)
+		req.SupplierID, req.SupplierRef = supplierID, ref
+		req.Lines[0].POLineNo, req.Lines[0].RatePaise, req.Lines[0].BatchNumber = 0, 4000, "LOT-"+ref
+		line(&req.Lines[0])
+		return req
+	}
+	// wantFieldError asserts 422 validation_failed with errors[key] = [code]
+	wantFieldError := func(what string, st int, out map[string]any, key, code string) {
+		t.Helper()
+		errs, _ := out["errors"].(map[string]any)
+		if got, _ := errs[key].([]any); st != http.StatusUnprocessableEntity || codeOf(out) != "validation_failed" || len(got) != 1 || got[0] != code {
+			t.Fatalf("%s: %d %v, want 422 validation_failed %s: [%s]", what, st, out, key, code)
+		}
+	}
+	trader := newSupplier("Trade House", "supplier", "MH-W-20B-54321")
+
+	// a trader's new batch without its manufacturing licence: 422 on the line's member
+	st, out := r.post(t, "/goods-receipts", direct(trader, "T-1", func(l *purchaseports.ReceiptLineRequest) { l.ManufacturerName = "Cipla Ltd" }))
+	wantFieldError("a trader's line without the licence", st, out, "lines[0].manufacturing_licence_number", "required")
+	// the product names no manufacturer, so a line without the name is refused on the name
+	st, out = r.post(t, "/goods-receipts", direct(trader, "T-2", func(l *purchaseports.ReceiptLineRequest) { l.ManufacturingLicenceNumber = "MFG/GJ/777" }))
+	wantFieldError("a trader's line without the maker's name", st, out, "lines[0].manufacturer_name", "required")
+	// the maker is bounded as the batch column, answered on the line (never a bare invalid_batch)
+	st, out = r.post(t, "/goods-receipts", direct(trader, "T-4", func(l *purchaseports.ReceiptLineRequest) {
+		l.ManufacturerName, l.ManufacturingLicenceNumber = "Cipla Ltd", strings.Repeat("L", 101)
+	}))
+	wantFieldError("an over-long licence", st, out, "lines[0].manufacturing_licence_number", "too_long")
+
+	// the line's maker is stamped on the new batch
+	st, out = r.post(t, "/goods-receipts", direct(trader, "T-3", func(l *purchaseports.ReceiptLineRequest) {
+		l.ManufacturerName, l.ManufacturingLicenceNumber = "Cipla Ltd", "MFG/GJ/777"
+	}))
+	if st != http.StatusCreated {
+		t.Fatalf("a trader's receipt with the maker: %d %v", st, out)
+	}
+	grn, _ := out["id"].(string)
+	batchID, _, _ := r.batchOf(t, grn)
+	b := r.f.authedJSON(t, http.MethodGet, "/api/v1/inventory/batches/"+batchID, r.tok, nil)
+	var dto invports.BatchDto
+	if err := json.Unmarshal(b.body, &dto); err != nil || dto.ManufacturerName == nil || *dto.ManufacturerName != "Cipla Ltd" ||
+		dto.ManufacturingLicenceNumber == nil || *dto.ManufacturingLicenceNumber != "MFG/GJ/777" {
+		t.Fatalf("batch maker %s (%v), want Cipla Ltd / MFG/GJ/777", b.body, err)
+	}
+
+	// a packing supplier delivers no medicine: refused on the line's item, received or ordered
+	packing := newSupplier("Carton Co", "packing", "")
+	st, out = r.post(t, "/goods-receipts", direct(packing, "P-1", func(*purchaseports.ReceiptLineRequest) {}))
+	wantFieldError("a packing supplier's medicine received", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
+	st, out = r.post(t, "/orders", purchaseports.PurchaseOrderRequest{SupplierID: packing, Lines: []purchaseports.POLineRequest{
+		{Kind: "product", ItemID: r.productID, OrderedQty: 10, RatePaise: 4000}}})
+	wantFieldError("a packing supplier's medicine ordered", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
+
+	// a supplier made by hand without a licence its kind needs is refused on each missing licence
+	st, out = r.post(t, "/suppliers", purchaseports.SupplierRequest{Name: ptr("Medisun Labs"), Kind: ptr("manufacturer"), StateCode: ptr("27"),
+		PaymentTermsDays: intPtr(30), DrugLicence: ptr("MH-W-20B-77777")})
+	wantFieldError("a manufacturer without its manufacturing licence", st, out, "mfg_licence", "licence_required")
+	if items, _ := r.get(t, "/goods-receipts")["items"].([]any); len(items) != 1 {
+		t.Fatalf("receipts %d, want only the accepted one", len(items))
+	}
+}

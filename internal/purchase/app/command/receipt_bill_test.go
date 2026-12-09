@@ -1,11 +1,14 @@
 package command_test
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -127,12 +130,25 @@ func TestPostGoodsReceiptHandler_Refusals(t *testing.T) {
 	require.ErrorIs(t, err, command.ErrBatchMismatch, "Inventory's refusal surfaces")
 	w.stock.recvErr = nil
 
-	// a medicine from a supplier with no licences cannot be stamped on a batch
-	noLicence := w.packingMaker("29")
+	// a packing supplier delivers no medicine: the line is refused on its item (controller ruling 3,
+	// fix round 2), not as a missing licence
+	packing := base
+	packing.PurchaseOrderID, packing.SupplierID = "", w.packingMaker("29").String()
+	_, err = h.Handle(t.Context(), packing)
+	lineErr, ok := errors.AsType[*command.LineError](err)
+	require.True(t, ok, "got %v", err)
+	require.Equal(t, command.LineError{Index: 0, Field: "item_id", Code: command.CodeSupplierKindCannotSupplyMedicine}, *lineErr)
+
+	// a medicine from a trader without its drug licence is not received: the one missing_field problem
+	// names the supplier and the licence (controller ruling c2)
+	noLicence := w.importedTrader("")
 	direct := base
 	direct.PurchaseOrderID, direct.SupplierID = "", noLicence.String()
 	_, err = h.Handle(t.Context(), direct)
-	require.ErrorIs(t, err, supplier.ErrLicenceRequired)
+	missing, ok := errors.AsType[*completeness.MissingError](err)
+	require.True(t, ok, "got %v", err)
+	require.Equal(t, completeness.MissingError{Kind: completeness.KindSupplier, RecordID: noLicence.String(), RecordName: "Trade House",
+		Field: supplier.FieldDrugLicence, Action: completeness.ActionReceivingGoods}, *missing)
 
 	cancelled := w.placedOrder(sup, carton)
 	_, change := w.orderHandlers()
@@ -428,4 +444,62 @@ func TestPostBillHandler_POlessReceiptComparedWithItsRate(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, w.bills.Bills[out.BillID].Taxable(), "an explicit 0 is a free line")
 	require.Equal(t, bill.ReviewNeedsReview, out.Review, "billed free against a rate of 4000 is a variance too")
+}
+
+// A new batch carries the maker printed on it (controller ruling 3, option c): a manufacturer's receipt
+// stamps the manufacturer itself; a trader's stamps the maker the line names (Inventory falls back to
+// the product's manufacturer for an empty name).
+func TestPostGoodsReceiptHandler_StampsTheBatchMaker(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	maker := w.manufacturer(gstinKA)
+	trader := w.importedTrader("MH-W-20B-54321")
+	line := func(name, licence string) command.ReceiptLine {
+		l := w.medicineLine(0, 10, 0, 0)
+		l.RatePaise, l.ManufacturerName, l.ManufacturingLicenceNumber = 4000, name, licence
+		return l
+	}
+	for i, tc := range []struct {
+		name         string
+		sup          supplier.ID
+		line         command.ReceiptLine
+		stampName    string
+		stampLicence string
+	}{
+		{"a manufacturer stamps itself, whatever the line says", maker, line("Other Labs", "MFG/XX/1"), "Sun Remedies", "MFG/KA/123"},
+		{"a trader stamps the line's maker", trader, line("Cipla Ltd", "MFG/GJ/777"), "Cipla Ltd", "MFG/GJ/777"},
+		{"a trader's line without a maker leaves it to Inventory", trader, line("", ""), "", ""},
+	} {
+		_, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: tc.sup.String(),
+			SupplierRef: fmt.Sprintf("INV-%d", i), ReceivedOn: fixedNow, Lines: []command.ReceiptLine{tc.line}})
+		require.NoError(t, err, tc.name)
+		got := w.stock.received[len(w.stock.received)-1]
+		require.Equal(t, tc.stampName, got.ManufacturerName, tc.name)
+		require.Equal(t, tc.stampLicence, got.ManufacturingLicenceNumber, tc.name)
+	}
+}
+
+// A trader's new batch whose maker Inventory refuses (unknown, over its limit) answers on the line that
+// names it: lines[i].<field> with Inventory's code.
+func TestPostGoodsReceiptHandler_ANewBatchWithoutItsMakerIsRefusedOnItsLine(t *testing.T) {
+	t.Parallel()
+	for _, refusal := range []command.MakerError{
+		{Field: "manufacturing_licence_number", Code: "required"},
+		{Field: "manufacturer_name", Code: "too_long"},
+	} {
+		w := newWorld(t)
+		carton := w.carton(0)
+		med := w.medicineLine(0, 10, 0, 0)
+		med.RatePaise = 4000
+		w.stock.recvErr = &refusal
+		_, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor,
+			SupplierID: w.importedTrader("MH-W-20B-54321").String(), SupplierRef: "INV-1", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
+				{Kind: goodsreceipt.LineMaterial, ItemID: carton.String(), ReceivedQty: 5, RatePaise: 200},
+				med,
+			}})
+		lineErr, ok := errors.AsType[*command.LineError](err)
+		require.True(t, ok, "got %v", err)
+		require.Equal(t, command.LineError{Index: 1, Field: refusal.Field, Code: refusal.Code}, *lineErr)
+		require.Empty(t, w.receipts.Receipts, "nothing is written")
+	}
 }

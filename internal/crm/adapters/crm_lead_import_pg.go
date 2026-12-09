@@ -1,0 +1,115 @@
+package adapters
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// AddMany satisfies [crmlead.Repository]: the customers of one workbook import chunk, all of tenantID,
+// in ONE multi-row INSERT ... SELECT FROM unnest (InsertCrmLeads; ADR 0080: never COPY), joining the
+// chunk's transaction when ctx carries one, else its own under [pg.TxScopeTenant] (the GUC bound from
+// the explicit tenantID, ADR 0062). A present phone the company already holds is [crmlead.ErrPhoneTaken].
+func (r *CrmLeadRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
+	if len(ls) == 0 {
+		return nil
+	}
+	rows, err := insertLeadsParams(tenantID, ls)
+	if err != nil {
+		return err
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.q.WithTx(tx).InsertCrmLeads(ctx, rows); err != nil {
+			if taken := mapPhoneTaken(err); errors.Is(taken, crmlead.ErrPhoneTaken) {
+				return taken
+			}
+			return fmt.Errorf("crm lead repo: insert many: %w", err)
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// insertLeadsParams is the column arrays of [CrmLeadRepository.AddMany], one element per lead; a
+// missing optional value is the array's neutral element ("" for a text, NULL for a uuid or an
+// instant), stored NULL by the statement.
+func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmLeadsParams, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return db.InsertCrmLeadsParams{}, fmt.Errorf("crm lead repo: %w", err)
+	}
+	n := len(ls)
+	texts := func() []string { return make([]string, 0, n) }
+	rows := db.InsertCrmLeadsParams{
+		TenantID: tid, Stages: texts(), Temperatures: texts(), ContactNames: texts(), Phones: texts(),
+		Cities: texts(), Districts: texts(), StateCodes: texts(), Pincodes: texts(), BusinessTypes: texts(),
+		MedicineSystems: texts(), OrderValues: texts(), BuyTimelines: texts(), Gstins: texts(),
+		AddressLine1s: texts(), AddressLine2s: texts(), DrugLicenceNumbers: texts(), ContactPersons: texts(),
+	}
+	for _, l := range ls {
+		if err := importableLead(tenantID, l); err != nil {
+			return db.InsertCrmLeadsParams{}, err
+		}
+		id, err := pgconv.ParseUUID("lead id", l.ID().String())
+		if err != nil {
+			return db.InsertCrmLeadsParams{}, fmt.Errorf("crm lead repo: %w", err)
+		}
+		p := l.Profile()
+		rows.Ids = append(rows.Ids, id)
+		rows.Stages = append(rows.Stages, l.Stage().String())
+		rows.Temperatures = append(rows.Temperatures, l.Temperature().String())
+		rows.ContactNames = append(rows.ContactNames, p.ContactName)
+		rows.Phones = append(rows.Phones, p.PhoneE164)
+		rows.Cities = append(rows.Cities, p.City)
+		rows.Districts = append(rows.Districts, p.District)
+		rows.StateCodes = append(rows.StateCodes, p.StateCode)
+		rows.Pincodes = append(rows.Pincodes, p.Pincode)
+		rows.BusinessTypes = append(rows.BusinessTypes, p.BusinessType.String())
+		rows.MedicineSystems = append(rows.MedicineSystems, p.MedicineSystem.String())
+		rows.OrderValues = append(rows.OrderValues, p.OrderValue.String())
+		rows.BuyTimelines = append(rows.BuyTimelines, p.BuyTimeline.String())
+		rows.HasDrugLicences = append(rows.HasDrugLicences, p.HasDrugLicence)
+		rows.HasGsts = append(rows.HasGsts, p.HasGst)
+		rows.GstVerifieds = append(rows.GstVerifieds, p.GstVerified)
+		rows.Gstins = append(rows.Gstins, p.GSTIN)
+		rows.AddressLine1s = append(rows.AddressLine1s, p.AddressLine1)
+		rows.AddressLine2s = append(rows.AddressLine2s, p.AddressLine2)
+		rows.DrugLicenceNumbers = append(rows.DrugLicenceNumbers, p.DrugLicenceNumbers)
+		rows.ContactPersons = append(rows.ContactPersons, p.ContactPerson)
+		rows.ImportIds = append(rows.ImportIds, uuidParamOpt(l.ImportID()))
+		rows.ConvertedAts = append(rows.ConvertedAts, pgconv.PgTimestamp(l.ConvertedAt()))
+		rows.ConvertedByMembershipIds = append(rows.ConvertedByMembershipIds, uuidParamOpt(l.ConvertedByMembershipID()))
+		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(l.CreatedAt()))
+		rows.CreatedByMembershipIds = append(rows.CreatedByMembershipIds, uuidParamOpt(l.CreatedByMembershipID()))
+		rows.OperatorPersonIds = append(rows.OperatorPersonIds, pgconv.PgUUIDOrNull(l.OperatorPersonID()))
+	}
+	return rows, nil
+}
+
+// importableLead refuses a lead the chunk statement would not store whole: of another tenant, with
+// events, an assignee, a purchase, product ranges, dosage forms or extra profile.
+func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
+	p := l.Profile()
+	switch {
+	case l.TenantID() != tenantID:
+		return fmt.Errorf("crm lead repo: insert many: a lead of %s in the chunk of %s", l.TenantID(), tenantID)
+	// draining is safe: a lead with events fails the whole chunk, and one without has nothing to lose
+	case len(l.PullEvents()) > 0:
+		return fmt.Errorf("crm lead repo: insert many: lead %s has events this path would lose", l.ID())
+	case l.AssigneeMembershipID() != "" || l.SourcePurchaseID() != "" || len(p.ProductRanges) > 0 ||
+		len(p.DosageForms) > 0 || p.Extra != (crmlead.ExtraProfile{}):
+		return fmt.Errorf("crm lead repo: insert many: lead %s carries what this path does not store", l.ID())
+	}
+	return nil
+}

@@ -28,6 +28,8 @@ type SupplierRow struct {
 	MSMECategory     string
 	Active           bool
 	CreatedAt        time.Time
+	// MissingFields is the supplier's gaps (completeness field codes: supplier.Presence), in order.
+	MissingFields []string
 }
 
 // SupplierOption is one entry of the supplier picker.
