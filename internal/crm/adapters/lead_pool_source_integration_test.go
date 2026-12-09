@@ -106,7 +106,7 @@ func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *te
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pt0')::uuid`).Scan(&tenantID))
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListUnassignedCrmLeadsPage")
-	args := st.Args(t, []any{tenantID}, map[string]any{"page_size": 51, "purchased_only": false, "manual_only": false})
+	args := st.Args(t, []any{tenantID}, map[string]any{"page_size": 51, "purchased_only": false, "manual_only": false, "imported_only": false, "missing": ""})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
@@ -180,7 +180,7 @@ func TestManualLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testin
 	} {
 		var tenantID uuid.UUID
 		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text)::uuid`, tc.company).Scan(&tenantID))
-		args := st.Args(t, []any{tenantID}, map[string]any{"page_size": 51, "self_unassigned": false})
+		args := st.Args(t, []any{tenantID}, map[string]any{"page_size": 51, "self_unassigned": false, "missing": ""})
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

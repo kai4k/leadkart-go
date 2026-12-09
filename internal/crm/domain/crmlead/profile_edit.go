@@ -36,6 +36,8 @@ type ProfilePatch struct {
 	Pincode        *string
 	BusinessType   *BusinessType
 	MedicineSystem *MedicineSystem
+	// The customer-profile columns (Ruling 11); "" clears one.
+	GSTIN, AddressLine1, AddressLine2, DrugLicenceNumbers, ContactPerson *string
 }
 
 // IsEmpty reports whether the patch names no field at all.
@@ -84,8 +86,20 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 	if patch.MedicineSystem != nil {
 		next.MedicineSystem = *patch.MedicineSystem
 	}
-	if err := validateProfile(next); err != nil {
+	for _, f := range []struct{ dst, in *string }{
+		{&next.GSTIN, patch.GSTIN}, {&next.AddressLine1, patch.AddressLine1}, {&next.AddressLine2, patch.AddressLine2},
+		{&next.DrugLicenceNumbers, patch.DrugLicenceNumbers}, {&next.ContactPerson, patch.ContactPerson},
+	} {
+		if f.in != nil {
+			*f.dst = strings.TrimSpace(*f.in)
+		}
+	}
+	next.GSTIN = strings.ToUpper(next.GSTIN)
+	if err := validateProfile(next, l.phonePolicyOf()); err != nil {
 		return false, err
+	}
+	if patch.PhoneE164 != nil && next.PhoneE164 == "" && l.profile.PhoneE164 != "" {
+		return false, fmt.Errorf("%w: %w: a lead keeps its phone", ErrInvalid, ErrPhoneInvalid)
 	}
 	if patch.Pincode != nil && next.Pincode == "" && l.profile.Pincode != "" {
 		return false, fmt.Errorf("%w: %w: a lead keeps its pincode", ErrInvalid, ErrPincodeInvalid)
@@ -106,7 +120,9 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 func sameProfile(a, b Profile) bool {
 	return a.ContactName == b.ContactName && a.PhoneE164 == b.PhoneE164 && a.City == b.City &&
 		a.District == b.District && a.StateCode == b.StateCode && a.Pincode == b.Pincode &&
-		a.BusinessType == b.BusinessType && a.MedicineSystem == b.MedicineSystem
+		a.BusinessType == b.BusinessType && a.MedicineSystem == b.MedicineSystem &&
+		a.GSTIN == b.GSTIN && a.AddressLine1 == b.AddressLine1 && a.AddressLine2 == b.AddressLine2 &&
+		a.DrugLicenceNumbers == b.DrugLicenceNumbers && a.ContactPerson == b.ContactPerson
 }
 
 // ProfileUpdatedAt is when the contact or profile was last edited by hand; zero when never.

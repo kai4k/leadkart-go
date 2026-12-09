@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -43,9 +44,9 @@ func (r *SupplierRepository) Add(ctx context.Context, s *supplier.Supplier) erro
 		if err != nil {
 			return err
 		}
-		by, err := parseID("created_by", s.CreatedBy().String())
+		by, err := optUUID(s.CreatedBy().String())
 		if err != nil {
-			return err
+			return fmt.Errorf("supplier repo: created_by: %w", err)
 		}
 		d := s.Details()
 		err = r.q.WithTx(tx).InsertSupplier(ctx, db.InsertSupplierParams{
@@ -53,7 +54,8 @@ func (r *SupplierRepository) Add(ctx context.Context, s *supplier.Supplier) erro
 			Gstin: textOrNil(d.GSTIN), Pan: textOrNil(d.PAN), StateCode: d.StateCode, Address: d.Address, Phone: d.Phone, Email: d.Email,
 			PaymentTermsDays: int32(d.PaymentTermsDays), MsmeUdyam: d.MSMEUdyam, MsmeCategory: string(d.MSMECategory), //nolint:gosec // bounded 0..365 by the aggregate
 			DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence, IsActive: s.IsActive(), Version: s.Version(),
-			CreatedAt: pgconv.PgRequiredTimestamp(s.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+			CreatedAt: pgconv.PgRequiredTimestamp(s.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt()), CreatedByMembershipID: by,
+			OperatorPersonID: pgconv.PgUUIDOrNull(s.OperatorPersonID()),
 		})
 		if err != nil {
 			if isUnique(err, uqLiveGSTIN) {
@@ -134,6 +136,15 @@ func rowToSupplier(row db.PurchaseSupplier) *supplier.Supplier {
 			MSMEUdyam: row.MsmeUdyam, MSMECategory: supplier.MSMECategory(row.MsmeCategory), DrugLicence: row.DrugLicence, MfgLicence: row.MfgLicence,
 		},
 		Active: row.IsActive, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy:        membership.ID(uuidOrEmpty(row.CreatedByMembershipID)),
+		OperatorPersonID: pgconv.UUIDFromPg(row.OperatorPersonID),
 	})
+}
+
+// uuidOrEmpty is a nullable uuid column as the domain holds an optional id: "" for NULL.
+func uuidOrEmpty(u pgtype.UUID) string {
+	if !u.Valid {
+		return ""
+	}
+	return idStr(u)
 }

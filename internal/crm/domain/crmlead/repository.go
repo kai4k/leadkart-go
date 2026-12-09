@@ -42,6 +42,13 @@ type Repository interface {
 	// double-Add will surface as a UNIQUE-violation wrapped error.
 	Add(ctx context.Context, l *CrmLead) error
 
+	// AddMany persists the customers of one workbook import chunk (all of tenantID, from [NewImported])
+	// in ONE multi-row statement, joining the ambient transaction (the import's chunk transaction)
+	// when ctx carries one. A lead with events, an assignee, product ranges, dosage forms or extra
+	// profile is refused (the statement would lose them). A phone the company already holds is
+	// [ErrPhoneTaken].
+	AddMany(ctx context.Context, tenantID tenant.ID, ls []*CrmLead) error
+
 	// UpdateByID loads the lead (scoped to tenantID), runs updateFn (which
 	// mutates state via aggregate methods), then persists + emits events —
 	// all in one transaction. TDL Sep 2024 canon.
@@ -106,8 +113,12 @@ type ListFilter struct {
 	// UnassignedOnly narrows to leads with no assignee (LB-1, the pool). The app layer applies it
 	// only inside a scope that sees the pool; the list never widens a scope.
 	UnassignedOnly bool
-	// Source narrows to purchased or hand-entered leads ("" = both, LB-2).
+	// Source narrows to purchased, hand-entered (LB-2) or imported leads ("" = all).
 	Source Source
+
+	// Missing narrows to the customers (converted leads, preflight M13) that miss this field, one of
+	// [GapFields]; "" = no narrowing.
+	Missing string
 
 	// BatchID narrows to the leads one handover or one bulk call moved: the batch id its assignment-
 	// history rows share ("the book X left", ADR 0077). It never combines with UnassignedOnly (the

@@ -3,7 +3,8 @@
 -- current tenant's rows are visible unless app.is_platform=true.
 --
 -- Slice 1 surfaces:
---   InsertCrmLead          → repo Add path (subscriber + future manual import)
+--   InsertCrmLead          → repo Add path (subscriber + hand-entered leads)
+--   InsertCrmLeads         → repo AddMany path (a workbook import chunk of customers)
 --   GetCrmLeadByID         → repo GetByID + UpdateByID load path
 --   GetCrmLeadByPurchaseID → subscriber idempotency check (ADR 0060
 --                             natural-key idempotency)
@@ -26,7 +27,8 @@ INSERT INTO crm.crm_leads (
     converted_at, converted_by_membership_id,
     lost_at, lost_by_membership_id, lost_reason,
     created_at, created_by_membership_id,
-    assignment_version
+    assignment_version,
+    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -38,7 +40,8 @@ INSERT INTO crm.crm_leads (
     $25, $26,
     $27, $28, $29,
     $30, $31,
-    $32
+    $32,
+    $33, $34, $35, $36, $37, $38, $39
 );
 
 -- name: GetCrmLeadByID :one
@@ -52,7 +55,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -69,7 +73,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -88,7 +93,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -124,7 +130,12 @@ SET    stage                      = $2,
        dosage_forms               = $26,
        assignment_version         = $27,
        profile_updated_at         = $28,
-       profile_updated_by_membership_id = $29
+       profile_updated_by_membership_id = $29,
+       gstin                      = $30,
+       address_line1              = $31,
+       address_line2              = $32,
+       drug_licence_numbers       = $33,
+       contact_person             = $34
 WHERE  id = $1;
 
 -- name: ListLeadContactsByIDs :many
@@ -170,7 +181,7 @@ LIMIT  sqlc.arg('row_limit')::int;
 SELECT id, assignee_membership_id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
-  AND  phone_e164 = $2
+  AND  phone_e164 = sqlc.arg('phone')::text
   AND  (sqlc.narg('except')::uuid IS NULL OR id <> sqlc.narg('except')::uuid)
 ORDER  BY created_at, id
 LIMIT  1;
@@ -212,6 +223,10 @@ WHERE  r.tenant_id = $1
 --
 -- pg_trgm name search uses ILIKE so the GIN trgm index lights up
 -- naturally; the adapter wraps the user-supplied query in `%pat%`.
+--
+-- missing (every list statement): '' = no filter, else a customer gap (crmlead.GapFields): the
+-- converted leads (kind customer, preflight M13) without a phone, pincode, address (address_line1) or
+-- state. imported_only (?source=imported): the customers a workbook import brought.
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
        contact_name, phone_e164, city, district, pincode,
@@ -222,7 +237,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
@@ -241,6 +257,15 @@ WHERE  tenant_id = $1
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
   AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
   AND  (NOT sqlc.arg('purchased_only')::bool OR source_purchase_id IS NOT NULL)
+  AND  (NOT sqlc.arg('imported_only')::bool OR import_id IS NOT NULL)
+  AND  CASE sqlc.arg('missing')::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           ELSE false
+       END
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
         (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY created_at DESC, id DESC
@@ -263,10 +288,12 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  source_purchase_id IS NULL
+  AND  import_id IS NULL
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
   AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
   AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
@@ -282,6 +309,14 @@ WHERE  tenant_id = $1
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
   AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  CASE sqlc.arg('missing')::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           ELSE false
+       END
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
         (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY created_at DESC, id DESC
@@ -303,7 +338,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL
@@ -318,7 +354,16 @@ WHERE  tenant_id = $1
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
   AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
   AND  (NOT sqlc.arg('purchased_only')::bool OR source_purchase_id IS NOT NULL)
-  AND  (NOT sqlc.arg('manual_only')::bool OR source_purchase_id IS NULL)
+  AND  (NOT sqlc.arg('imported_only')::bool OR import_id IS NOT NULL)
+  AND  (NOT sqlc.arg('manual_only')::bool OR (source_purchase_id IS NULL AND import_id IS NULL))
+  AND  CASE sqlc.arg('missing')::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           ELSE false
+       END
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
         (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY created_at DESC, id DESC
@@ -341,7 +386,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        converted_at, converted_by_membership_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
 FROM   crm.crm_leads l
 WHERE  l.tenant_id = $1
   AND  l.id IN (SELECT h.lead_id FROM crm.assignment_history h
@@ -362,8 +408,71 @@ WHERE  l.tenant_id = $1
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
   AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
   AND  (NOT sqlc.arg('purchased_only')::bool OR source_purchase_id IS NOT NULL)
-  AND  (NOT sqlc.arg('manual_only')::bool OR source_purchase_id IS NULL)
+  AND  (NOT sqlc.arg('imported_only')::bool OR import_id IS NOT NULL)
+  AND  (NOT sqlc.arg('manual_only')::bool OR (source_purchase_id IS NULL AND import_id IS NULL))
+  AND  CASE sqlc.arg('missing')::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           ELSE false
+       END
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
         (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('page_size')::int;
+
+-- name: InsertCrmLeads :exec
+-- The workbook importer's customers (crmlead.NewImported) through CrmLeadRepository.AddMany: one
+-- multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is
+-- refused on a table with row-level security, and crm_leads has FORCE RLS (ADR 0080). An imported lead
+-- carries no events, no assignee, no product ranges, dosage forms or extra profile (the repository
+-- refuses one that does). A missing optional value travels as the array's neutral element and is
+-- stored NULL: '' for the nullable texts (phone, state code, the customer-profile columns), NULL for
+-- the uuids and the conversion instant. uq_crm_leads_tenant_manual_phone refuses a phone the company
+-- already holds (a present one only).
+INSERT INTO crm.crm_leads (
+    id, tenant_id, stage, temperature,
+    contact_name, phone_e164, city, district, state_code, pincode,
+    business_type, medicine_system, order_value, buy_timeline,
+    has_drug_licence, has_gst, gst_verified,
+    gstin, address_line1, address_line2, drug_licence_numbers, contact_person,
+    import_id, converted_at, converted_by_membership_id,
+    created_at, created_by_membership_id, operator_person_id
+)
+SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
+       u.contact_name, NULLIF(u.phone_e164, ''), u.city, u.district, NULLIF(u.state_code, ''), u.pincode,
+       u.business_type, u.medicine_system, u.order_value, u.buy_timeline,
+       u.has_drug_licence, u.has_gst, u.gst_verified,
+       NULLIF(u.gstin, ''), NULLIF(u.address_line1, ''), NULLIF(u.address_line2, ''),
+       NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''),
+       u.import_id, u.converted_at, u.converted_by_membership_id,
+       u.created_at, u.created_by_membership_id, u.operator_person_id
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(stages)::text[]) AS stage,
+               unnest(sqlc.arg(temperatures)::text[]) AS temperature,
+               unnest(sqlc.arg(contact_names)::text[]) AS contact_name,
+               unnest(sqlc.arg(phones)::text[]) AS phone_e164,
+               unnest(sqlc.arg(cities)::text[]) AS city,
+               unnest(sqlc.arg(districts)::text[]) AS district,
+               unnest(sqlc.arg(state_codes)::text[]) AS state_code,
+               unnest(sqlc.arg(pincodes)::text[]) AS pincode,
+               unnest(sqlc.arg(business_types)::text[]) AS business_type,
+               unnest(sqlc.arg(medicine_systems)::text[]) AS medicine_system,
+               unnest(sqlc.arg(order_values)::text[]) AS order_value,
+               unnest(sqlc.arg(buy_timelines)::text[]) AS buy_timeline,
+               unnest(sqlc.arg(has_drug_licences)::boolean[]) AS has_drug_licence,
+               unnest(sqlc.arg(has_gsts)::boolean[]) AS has_gst,
+               unnest(sqlc.arg(gst_verifieds)::boolean[]) AS gst_verified,
+               unnest(sqlc.arg(gstins)::text[]) AS gstin,
+               unnest(sqlc.arg(address_line1s)::text[]) AS address_line1,
+               unnest(sqlc.arg(address_line2s)::text[]) AS address_line2,
+               unnest(sqlc.arg(drug_licence_numbers)::text[]) AS drug_licence_numbers,
+               unnest(sqlc.arg(contact_persons)::text[]) AS contact_person,
+               unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
+               unnest(sqlc.arg(converted_ats)::timestamptz[]) AS converted_at,
+               unnest(sqlc.arg(converted_by_membership_ids)::uuid[]) AS converted_by_membership_id,
+               unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at,
+               unnest(sqlc.arg(created_by_membership_ids)::uuid[]) AS created_by_membership_id,
+               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id) AS u;

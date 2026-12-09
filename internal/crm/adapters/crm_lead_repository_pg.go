@@ -95,7 +95,7 @@ func (r *CrmLeadRepository) FindByPhone(ctx context.Context, tenantID tenant.ID,
 	var holder crmlead.PhoneHolder
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		row, err := r.q.WithTx(tx).FindLeadHoldingPhone(ctx, db.FindLeadHoldingPhoneParams{
-			TenantID: pgconv.PgUUID(tid), PhoneE164: phone, Except: uuidParamOpt(except.String()),
+			TenantID: pgconv.PgUUID(tid), Phone: phone, Except: uuidParamOpt(except.String()),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return crmlead.ErrNotFound
@@ -265,7 +265,7 @@ func (r *CrmLeadRepository) ListPage(
 // statements of their own so their partial indexes serve them under any plan (see
 // ListUnassignedCrmLeadsPage, ListManualCrmLeadsPage).
 func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant pgtype.UUID, f crmlead.ListFilter, cursor pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
-	purchasedOnly, manualOnly := f.Source == crmlead.SourcePurchased, f.Source == crmlead.SourceManual
+	purchasedOnly, manualOnly, importedOnly := f.Source == crmlead.SourcePurchased, f.Source == crmlead.SourceManual, f.Source == crmlead.SourceImported
 	if f.BatchID != "" {
 		batch, err := uuid.Parse(f.BatchID)
 		if err != nil {
@@ -285,8 +285,10 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
 			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
 			NameQuery:       nameQueryPattern(f.NameQuery),
+			Missing:         f.Missing,
 			PurchasedOnly:   purchasedOnly,
 			ManualOnly:      manualOnly,
+			ImportedOnly:    importedOnly,
 			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
 			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
 			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
@@ -309,6 +311,7 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
 			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
 			NameQuery:       nameQueryPattern(f.NameQuery),
+			Missing:         f.Missing,
 			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
 			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
 			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
@@ -331,8 +334,10 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
 			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
 			NameQuery:       nameQueryPattern(f.NameQuery),
+			Missing:         f.Missing,
 			PurchasedOnly:   purchasedOnly,
 			ManualOnly:      manualOnly,
+			ImportedOnly:    importedOnly,
 			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
 			CursorID:        uuidParamOpt(cursor.ID),
 		})
@@ -350,7 +355,9 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 		BusinessType:    pgconv.ZeroToNil(f.BusinessType),
 		MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
 		NameQuery:       nameQueryPattern(f.NameQuery),
+		Missing:         f.Missing,
 		PurchasedOnly:   purchasedOnly,
+		ImportedOnly:    importedOnly,
 		Assignee:        uuidParamOpt(f.AssigneeMembershipID),
 		SelfAssignees:   uuidArrayOpt(f.SelfFilter),
 		SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
@@ -409,7 +416,7 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		Stage:                   l.Stage().String(),
 		Temperature:             l.Temperature().String(),
 		ContactName:             p.ContactName,
-		PhoneE164:               p.PhoneE164,
+		PhoneE164:               pgconv.ZeroToNil(p.PhoneE164),
 		City:                    p.City,
 		District:                p.District,
 		StateCode:               pgconv.ZeroToNil(p.StateCode),
@@ -434,6 +441,13 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		CreatedAt:               pgconv.PgRequiredTimestamp(l.CreatedAt()),
 		CreatedByMembershipID:   uuidParamOpt(l.CreatedByMembershipID()),
 		AssignmentVersion:       l.AssignmentVersion(),
+		Gstin:                   pgconv.ZeroToNil(p.GSTIN),
+		AddressLine1:            pgconv.ZeroToNil(p.AddressLine1),
+		AddressLine2:            pgconv.ZeroToNil(p.AddressLine2),
+		DrugLicenceNumbers:      pgconv.ZeroToNil(p.DrugLicenceNumbers),
+		ContactPerson:           pgconv.ZeroToNil(p.ContactPerson),
+		ImportID:                uuidParamOpt(l.ImportID()),
+		OperatorPersonID:        pgconv.PgUUIDOrNull(l.OperatorPersonID()),
 	})
 }
 
@@ -461,7 +475,7 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 		LostReason:                   l.LostReason(),
 		ExtraProfile:                 extra,
 		ContactName:                  p.ContactName,
-		PhoneE164:                    p.PhoneE164,
+		PhoneE164:                    pgconv.ZeroToNil(p.PhoneE164),
 		City:                         p.City,
 		District:                     p.District,
 		StateCode:                    pgconv.ZeroToNil(p.StateCode),
@@ -477,6 +491,11 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 		DosageForms:                  notNilStrings(p.DosageForms),
 		ProfileUpdatedAt:             pgconv.PgTimestamp(l.ProfileUpdatedAt()),
 		ProfileUpdatedByMembershipID: uuidParamOpt(l.ProfileUpdatedByMembershipID()),
+		Gstin:                        pgconv.ZeroToNil(p.GSTIN),
+		AddressLine1:                 pgconv.ZeroToNil(p.AddressLine1),
+		AddressLine2:                 pgconv.ZeroToNil(p.AddressLine2),
+		DrugLicenceNumbers:           pgconv.ZeroToNil(p.DrugLicenceNumbers),
+		ContactPerson:                pgconv.ZeroToNil(p.ContactPerson),
 	})
 }
 
@@ -532,22 +551,27 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 		Stage:                stage,
 		Temperature:          temp,
 		Profile: crmlead.Profile{
-			ContactName:    row.ContactName,
-			PhoneE164:      row.PhoneE164,
-			City:           row.City,
-			District:       row.District,
-			StateCode:      deref(row.StateCode),
-			Pincode:        row.Pincode,
-			BusinessType:   crmlead.BusinessType(row.BusinessType),
-			MedicineSystem: crmlead.MedicineSystem(row.MedicineSystem),
-			OrderValue:     crmlead.OrderValue(row.OrderValue),
-			BuyTimeline:    crmlead.BuyTimeline(row.BuyTimeline),
-			HasDrugLicence: row.HasDrugLicence,
-			HasGst:         row.HasGst,
-			GstVerified:    row.GstVerified,
-			ProductRanges:  row.ProductRanges,
-			DosageForms:    row.DosageForms,
-			Extra:          extra,
+			ContactName:        row.ContactName,
+			PhoneE164:          deref(row.PhoneE164),
+			City:               row.City,
+			District:           row.District,
+			StateCode:          deref(row.StateCode),
+			Pincode:            row.Pincode,
+			BusinessType:       crmlead.BusinessType(row.BusinessType),
+			MedicineSystem:     crmlead.MedicineSystem(row.MedicineSystem),
+			OrderValue:         crmlead.OrderValue(row.OrderValue),
+			BuyTimeline:        crmlead.BuyTimeline(row.BuyTimeline),
+			HasDrugLicence:     row.HasDrugLicence,
+			HasGst:             row.HasGst,
+			GstVerified:        row.GstVerified,
+			ProductRanges:      row.ProductRanges,
+			DosageForms:        row.DosageForms,
+			GSTIN:              deref(row.Gstin),
+			AddressLine1:       deref(row.AddressLine1),
+			AddressLine2:       deref(row.AddressLine2),
+			DrugLicenceNumbers: deref(row.DrugLicenceNumbers),
+			ContactPerson:      deref(row.ContactPerson),
+			Extra:              extra,
 		},
 		AssigneeMembershipID:    uuidStringOrEmpty(row.AssigneeMembershipID),
 		AssignedAt:              pgconv.TimeFromPg(row.AssignedAt),
@@ -559,6 +583,8 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 		LostReason:              row.LostReason,
 		CreatedAt:               pgconv.TimeFromPg(row.CreatedAt),
 		CreatedByMembershipID:   uuidStringOrEmpty(row.CreatedByMembershipID),
+		ImportID:                uuidStringOrEmpty(row.ImportID),
+		OperatorPersonID:        pgconv.UUIDFromPg(row.OperatorPersonID),
 
 		ProfileUpdatedAt:             pgconv.TimeFromPg(row.ProfileUpdatedAt),
 		ProfileUpdatedByMembershipID: uuidStringOrEmpty(row.ProfileUpdatedByMembershipID),

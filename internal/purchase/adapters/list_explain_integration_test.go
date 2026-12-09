@@ -119,7 +119,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		want        []string // the index a custom plan reads
 		wantGeneric []string // the index a generic plan reads, when the catch-all term makes it another one
 	}{
-		{"sql/suppliers.sql", "ListSuppliersPage", keyset(map[string]any{"active_filter": "", "kind": ""}), []string{"idx_purchase_suppliers_tenant_created"}, nil},
+		{"sql/suppliers.sql", "ListSuppliersPage", keyset(map[string]any{"active_filter": "", "kind": "", "missing": ""}), []string{"idx_purchase_suppliers_tenant_created"}, nil},
 		{"sql/materials.sql", "ListMaterialsPage", keyset(map[string]any{"active_filter": ""}), []string{"idx_purchase_materials_tenant_created"}, nil},
 		{"sql/purchase_orders.sql", "ListPurchaseOrdersPage", keyset(map[string]any{"states": []string{}}), []string{"idx_purchase_po_tenant_created"}, nil},
 		{"sql/purchase_orders.sql", "ListPurchaseOrdersPage", keyset(map[string]any{"states": []string{"received"}, "supplier_id": sup}),
@@ -169,7 +169,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		// under a custom plan; a document number is its (tenant, number) key.
 		{"sql/suppliers.sql", "SearchSupplierIDsByName", map[string]any{"tenant_id": tid, "name_prefix": "supplier 12", "row_limit": 51},
 			[]string{"idx_purchase_suppliers_tenant_name_key"}, nil},
-		{"sql/suppliers.sql", "ListSuppliersPage", keyset(map[string]any{"active_filter": "", "kind": "", "restrict_ids": true, "ids": []string{sup}}),
+		{"sql/suppliers.sql", "ListSuppliersPage", keyset(map[string]any{"active_filter": "", "kind": "", "missing": "", "restrict_ids": true, "ids": []string{sup}}),
 			// the named suppliers by primary key (drivingIndexes leaves suppliers_pkey out) under a custom plan
 			[]string{}, []string{"idx_purchase_suppliers_tenant_created"}},
 		{"sql/purchase_orders.sql", "ListPurchaseOrdersPage", keyset(map[string]any{"states": []string{}, "restrict_suppliers": true, "supplier_ids": []string{sup}}),

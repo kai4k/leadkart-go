@@ -5,24 +5,24 @@
 INSERT INTO purchase.suppliers (
     id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
     payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-    is_active, version, created_at, updated_at, created_by_membership_id
+    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
-    $16, $17, $18, $19, $20
+    $16, $17, $18, $19, $20, $21
 );
 
 -- name: GetSupplierByID :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id, name_key
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id
 FROM   purchase.suppliers
 WHERE  id = $1;
 
 -- name: GetSupplierByIDForUpdate :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id, name_key
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id
 FROM   purchase.suppliers
 WHERE  id = $1
 FOR UPDATE;
@@ -37,12 +37,21 @@ WHERE id = $1;
 -- name: ListSuppliersPage :many
 -- The supplier list, newest first, keyset on (created_at, id) DESC (ADR 0038). active_filter '' = all,
 -- 'active' or 'inactive'; kind '' = every kind. restrict_ids narrows to ids (the suppliers a search named).
-SELECT id, name, kind, gstin, state_code, phone, payment_terms_days, msme_category, is_active, created_at
+-- missing '' = no filter, else a supplier gap (supplier.GapFields): drug_licence or mfg_licence, which only a
+-- manufacturer misses (an imported one); the port refuses any other value.
+SELECT id, name, kind, gstin, state_code, phone, payment_terms_days, msme_category, is_active, created_at,
+       drug_licence, mfg_licence
 FROM   purchase.suppliers
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('active_filter')::text = '' OR is_active = (sqlc.arg('active_filter')::text = 'active'))
 AND    (sqlc.arg('kind')::text = '' OR kind = sqlc.arg('kind'))
 AND    (NOT sqlc.arg('restrict_ids')::boolean OR id = ANY(sqlc.arg('ids')::uuid[]))
+AND    CASE sqlc.arg('missing')::text
+           WHEN ''             THEN true
+           WHEN 'drug_licence' THEN kind = 'manufacturer' AND drug_licence = ''
+           WHEN 'mfg_licence'  THEN kind = 'manufacturer' AND mfg_licence = ''
+           ELSE false
+       END
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');

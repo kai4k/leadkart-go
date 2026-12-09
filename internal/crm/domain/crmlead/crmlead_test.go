@@ -67,9 +67,9 @@ func validProfile() crmlead.Profile {
 		HasGst:         true,
 		ProductRanges:  []string{"Antibiotics", "Cardiac"},
 		DosageForms:    []string{"Tablet", "Capsule"},
+		AddressLine1:   "MG Road 12",
+		GSTIN:          "27ABCDE1234F1Z5",
 		Extra: crmlead.ExtraProfile{
-			Street:    "MG Road 12",
-			GstNumber: "27ABCDE1234F1Z5",
 			HasPan:    true,
 			PanNumber: "ABCDE1234F",
 			Email:     "owner@sharma.example",

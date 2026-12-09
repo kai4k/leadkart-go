@@ -4531,10 +4531,18 @@ paths:
         - name: source
           in: query
           required: false
-          schema: { type: string, enum: [purchased, manual] }
+          schema: { type: string, enum: [purchased, manual, imported] }
           description: |
             Where the lead came from (LB-2): `purchased` leads were minted from a marketplace
-            purchase, `manual` ones were entered by hand. Any other value is 400 `invalid_source`.
+            purchase, `imported` ones by a workbook import, `manual` ones were entered by hand.
+            Any other value is 400 `invalid_source`.
+        - name: missing
+          in: query
+          required: false
+          schema: { type: string, enum: [phone, pincode, address, state_code] }
+          description: |
+            Keeps the customers (leads at stage `converted`) missing this field (a gap
+            `missing_fields` names). Any other value is 400 `invalid_missing_filter`.
         - name: city
           in: query
           required: false
@@ -4983,6 +4991,8 @@ paths:
       description: |
         Creates a CallLog row + emits `crm.call_logged.v1`. Refused on
         terminal leads (converted / lost).
+        A lead without a phone (an imported customer) answers 422 `missing_field`, before the terminal-stage 409, naming
+        the lead (`missing{kind: customer, record_id, record_name, field: phone, action: calling}`).
         Single-lead access follows the list rule: a caller without `crm.leads.read_all`
         (and without operator reach) reaches only a lead assigned to their own
         membership; any other lead answers 404 `lead_not_found`, exactly like a lead that
@@ -5012,7 +5022,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`notes_too_long` — over 4000 bytes; `notes_invalid_characters` — the notes hold the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`notes_too_long` — over 4000 bytes; `notes_invalid_characters` — the notes hold the NUL character (U+0000); `missing_field` — the lead has no phone: the body names it (`missing{kind, record_id, record_name, field, action}`), fill the phone first", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/crm/leads/{leadId}/convert:
     post:
@@ -8486,7 +8496,12 @@ paths:
         - name: kind
           in: query
           required: false
-          schema: { type: string, enum: [manufacturer, packing, other] }
+          schema: { type: string, enum: [manufacturer, packing, supplier, other] }
+        - name: missing
+          in: query
+          required: false
+          description: 'Keeps the manufacturers missing this licence (a gap `missing_fields` names). Any other value is 400 `invalid_missing_filter`.'
+          schema: { type: string, enum: [drug_licence, mfg_licence] }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -10818,7 +10833,7 @@ components:
 
     TenantDto:
       type: object
-      required: [id, slug, legal_name, display_name, status, created_at, admin_address, password_policy, version]
+      required: [id, slug, legal_name, display_name, status, created_at, admin_address, password_policy, version, missing_fields, incomplete]
       properties:
         id:           { type: string, format: uuid }
         version:      { type: integer, format: int64, minimum: 0, description: "C5-1: how many section edits (profile, statutory, admin contact, settings, display preferences) have changed the company; 0 when never edited. Send it back as `expected_version` on a section PATCH." }
@@ -10839,6 +10854,11 @@ components:
         time_zone:   { type: string }
         date_format: { type: string }
         currency:    { type: string }
+        missing_fields:
+          type: array
+          description: 'The company''s own gaps (gstin, state, pan, drug_licence, phone, address), each with the actions it blocks (no `gstin` or `state` blocks invoicing; the rest are shown); always present, empty when complete.'
+          items: { $ref: '#/components/schemas/MissingFieldGap' }
+        incomplete:  { type: boolean, description: '`missing_fields` is not empty.' }
 
     AdminAddressDto:
       type: object
@@ -11797,15 +11817,17 @@ components:
     # ===== CRM (ADR 0060) ==============================================
     CrmLeadDto:
       type: object
-      required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, source, created_at]
+      required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, source, created_at, missing_fields, incomplete]
+      description: |
+        A customer (a lead at stage `converted`) a workbook import created (`source` `imported`) may be INCOMPLETE: `phone_e164` is then null, and `missing_fields` names each gap with the actions it blocks (no `phone` blocks calling, `POST /crm/leads/{leadId}/calls` answers 422 `missing_field`; no `pincode` or `address` blocks dispatch; no `state_code` blocks quoting and invoicing). A lead at any other stage is not a customer and names no gaps. The PATCH fills a gap; a lead that has a phone keeps one.
       properties:
         id:                          { type: string, format: uuid }
         tenant_id:                   { type: string, format: uuid }
-        source:                      { type: string, enum: [purchased, manual], description: '`purchased` when the lead was minted from a marketplace purchase (source_purchase_id is set), else `manual` (LB-2)' }
+        source:                      { type: string, enum: [purchased, manual, imported], description: '`purchased` when the lead was minted from a marketplace purchase (source_purchase_id is set), `imported` when a workbook import created it (import_id is set), else `manual` (LB-2)' }
         stage:                       { type: string, enum: [new, contacted, interested, negotiation, converted, lost] }
         temperature:                 { type: string, enum: [hot, warm, cold, dead] }
         contact_name:                { type: string }
-        phone_e164:                  { type: string, description: 'BRD §5 — +91 followed by 10 digits' }
+        phone_e164:                  { type: [string, 'null'], description: 'BRD §5 — +91 followed by 10 digits. Null only for an imported customer without a phone.' }
         city:                        { type: string }
         district:                    { type: string }
         state_code:                  { $ref: '#/components/schemas/GstStateCode' }
@@ -11820,14 +11842,20 @@ components:
         gst_verified:                { type: boolean }
         product_ranges:              { type: array, items: { type: string } }
         dosage_forms:                { type: array, items: { type: string } }
+        gstin:                       { type: string, minLength: 15, maxLength: 15, description: 'The customer GSTIN; absent when none.' }
+        address_line1:               { type: string, maxLength: 200 }
+        address_line2:               { type: string, maxLength: 200 }
+        drug_licence_numbers:        { type: string, maxLength: 200, description: 'The drug licence numbers as one text (as the workbook had them).' }
+        contact_person:              { type: string, maxLength: 200 }
         extra_profile:
           type: object
           additionalProperties: true
-          description: 'Non-filterable supplementary fields per BRD §6.3 (street, gst_number, pan_number, email, notes). Never used in WHERE clauses.'
+          description: 'Non-filterable supplementary fields per BRD §6.3 (pan_number, email, notes; a purchase snapshot street and GST number land in `address_line1` and `gstin`). Never used in WHERE clauses.'
         assignee_membership_id:      { type: string, format: uuid }
         assigned_at:                 { type: string, format: date-time }
         source_purchase_id:          { type: string, format: uuid, description: 'platform.lead-purchased.v1 idempotency key' }
         source_platform_lead_id:     { type: string, format: uuid }
+        import_id:                   { type: string, format: uuid, description: 'The workbook import that created the lead (`source` `imported`).' }
         converted_at:                { type: string, format: date-time }
         converted_by_membership_id:  { type: string, format: uuid }
         lost_at:                     { type: string, format: date-time }
@@ -11837,6 +11865,11 @@ components:
         created_by_membership_id:    { type: string, format: uuid }
         profile_updated_at:          { type: string, format: date-time, description: 'when the contact or profile was last edited by hand (LB-4); absent when never' }
         profile_updated_by_membership_id: { type: string, format: uuid }
+        missing_fields:
+          type: array
+          description: 'The customer gaps (phone, pincode, address, state_code), each with the actions it blocks; always present, empty for a complete customer and for any lead not converted.'
+          items: { $ref: '#/components/schemas/MissingFieldGap' }
+        incomplete:                  { type: boolean, description: '`missing_fields` is not empty.' }
 
     GstStateCode:
       type: string
@@ -11887,6 +11920,11 @@ components:
         pincode:         { type: string }
         business_type:   { type: string, enum: ['', PCD, ThirdParty] }
         medicine_system: { type: string, enum: ['', Allopathic, Ayurvedic] }
+        gstin:           { type: string, description: '15 characters (a valid GSTIN, stored upper case; else 422 `gstin_invalid`); "" clears it.' }
+        address_line1:   { type: string, maxLength: 200 }
+        address_line2:   { type: string, maxLength: 200 }
+        drug_licence_numbers: { type: string, maxLength: 200 }
+        contact_person:  { type: string, maxLength: 200 }
 
     ListLeadsResponse:
       type: object
@@ -12278,7 +12316,7 @@ components:
       required: [field, blocks]
       description: 'One missing field of an incomplete record (workbook importer) and the actions it blocks. An action that needs the field answers 422 `missing_field` naming the record and the field.'
       properties:
-        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number).' }
+        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number; supplier: drug_licence, mfg_licence; customer: phone, pincode, address, state_code; company: gstin, state, pan, drug_licence, phone, address).' }
         blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing] }, description: 'Empty: the gap is only shown.' }
 
     ProductDto:
@@ -14151,7 +14189,7 @@ components:
       description: All fields are optional on PATCH; on POST `name`, `kind` and (without a GSTIN) `state_code` are required, and a `manufacturer` needs both licences.
       properties:
         name: { type: string, maxLength: 200 }
-        kind: { type: string, enum: [manufacturer, packing, other] }
+        kind: { type: string, enum: [manufacturer, packing, supplier, other], description: "`supplier`: a trader or distributor the company buys finished goods from." }
         gstin: { type: string, minLength: 15, maxLength: 15 }
         pan: { type: string, minLength: 10, maxLength: 10 }
         state_code: { type: string, minLength: 2, maxLength: 2 }
@@ -14166,11 +14204,13 @@ components:
 
     PurchaseSupplier:
       type: object
-      required: [id, name, kind, state_code, is_active, version, created_at, updated_at]
+      required: [id, name, kind, state_code, is_active, version, created_at, updated_at, missing_fields, incomplete]
+      description: |
+        A manufacturer a workbook import created may be INCOMPLETE: `drug_licence` or `mfg_licence` is then empty, and `missing_fields` names each gap (it blocks nothing; it is shown). A manufacturer's PATCH fills a missing licence and cannot clear a held one; a supplier that becomes a `manufacturer` needs both.
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
-        kind: { type: string, enum: [manufacturer, packing, other] }
+        kind: { type: string, enum: [manufacturer, packing, supplier, other] }
         gstin: { type: string }
         pan: { type: string }
         state_code: { type: string }
@@ -14182,6 +14222,11 @@ components:
         msme_category: { type: string, enum: ['', micro, small, medium] }
         drug_licence: { type: string }
         mfg_licence: { type: string }
+        missing_fields:
+          type: array
+          description: 'The supplier gaps (a manufacturer without `drug_licence` or `mfg_licence`); always present, empty when complete.'
+          items: { $ref: '#/components/schemas/MissingFieldGap' }
+        incomplete: { type: boolean, description: '`missing_fields` is not empty.' }
         is_active: { type: boolean }
         outstanding_paise: { type: integer, format: int64, description: What the company owes it on its open bills. Present only for a holder of purchase.bills.read or purchase.payments.read }
         on_account_paise: { type: integer, format: int64, description: Advances paid on account. Present only for a holder of purchase.bills.read or purchase.payments.read }
@@ -14191,7 +14236,7 @@ components:
 
     PurchaseSupplierRow:
       type: object
-      required: [id, name, kind, state_code, is_active, created_at]
+      required: [id, name, kind, state_code, is_active, created_at, missing_fields, incomplete]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -14201,6 +14246,11 @@ components:
         phone: { type: string }
         payment_terms_days: { type: integer }
         msme_category: { type: string }
+        missing_fields:
+          type: array
+          description: 'As on `PurchaseSupplier`.'
+          items: { $ref: '#/components/schemas/MissingFieldGap' }
+        incomplete: { type: boolean }
         is_active: { type: boolean }
         created_at: { type: string, format: date-time }
 

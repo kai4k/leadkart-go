@@ -78,6 +78,7 @@ var refusals = []refusal{
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},
 	{jobwork.ErrClosed, http.StatusConflict, "job_work_closed"},
 	{jobwork.ErrOverReceived, http.StatusConflict, "over_received"},
+	{query.ErrInvalidMissingFilter, http.StatusBadRequest, errCodeInvalidMissingFilter},
 	{query.ErrInvalidFilter, http.StatusBadRequest, errCodeInvalidFilter},
 	{query.ErrSearchTooBroad, http.StatusBadRequest, "search_too_broad"},
 	{query.ErrTooManyRows, http.StatusUnprocessableEntity, "period_too_large"},

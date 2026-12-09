@@ -169,14 +169,15 @@ type CrmCallLog struct {
 
 // CrmLead aggregate per ADR 0060 + BRD §6.3. Stage state machine + independent temperature axis. source_purchase_id is the idempotency key for the lead-purchased subscriber.
 type CrmCrmLead struct {
-	ID                      pgtype.UUID
-	TenantID                pgtype.UUID
-	SourcePurchaseID        pgtype.UUID
-	SourcePlatformLeadID    pgtype.UUID
-	Stage                   string
-	Temperature             string
-	ContactName             string
-	PhoneE164               string
+	ID                   pgtype.UUID
+	TenantID             pgtype.UUID
+	SourcePurchaseID     pgtype.UUID
+	SourcePlatformLeadID pgtype.UUID
+	Stage                string
+	Temperature          string
+	ContactName          string
+	// The lead's mobile, +91 and 10 digits. NULL only on a customer a workbook import brought without one (it cannot be called until someone adds it).
+	PhoneE164               *string
 	City                    string
 	District                string
 	Pincode                 string
@@ -205,7 +206,17 @@ type CrmCrmLead struct {
 	ProfileUpdatedByMembershipID pgtype.UUID
 	ContactNameKey               *string
 	// The customer's state as a GST state code (common/gststate.Current); NULL = not recorded. The place of supply of its quotations (GOR-I1).
-	StateCode *string
+	StateCode          *string
+	Gstin              *string
+	AddressLine1       *string
+	AddressLine2       *string
+	DrugLicenceNumbers *string
+	// The person to speak to at the customer; contact_name is the customer's own name (Ruling 11).
+	ContactPerson *string
+	// The workbook import that created the lead (a customer, stage converted, source imported); NULL otherwise.
+	ImportID pgtype.UUID
+	// The LeadKart staff person who imported the lead inside operator scope (ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -1384,27 +1395,30 @@ type PurchasePurchaseOrder struct {
 }
 
 type PurchaseSupplier struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	Name                  string
-	Kind                  string
-	Gstin                 *string
-	Pan                   *string
-	StateCode             string
-	Address               string
-	Phone                 string
-	Email                 string
-	PaymentTermsDays      int32
-	MsmeUdyam             string
-	MsmeCategory          string
-	DrugLicence           string
-	MfgLicence            string
-	IsActive              bool
-	Version               int64
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
+	ID               pgtype.UUID
+	TenantID         pgtype.UUID
+	Name             string
+	Kind             string
+	Gstin            *string
+	Pan              *string
+	StateCode        string
+	Address          string
+	Phone            string
+	Email            string
+	PaymentTermsDays int32
+	MsmeUdyam        string
+	MsmeCategory     string
+	DrugLicence      string
+	MfgLicence       string
+	IsActive         bool
+	Version          int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	// The membership that created the supplier (by hand or by an import); NULL only when LeadKart staff imported it inside operator scope (operator_person_id). ADR 0080.
 	CreatedByMembershipID pgtype.UUID
 	NameKey               *string
+	// The LeadKart staff person who imported the supplier inside operator scope (ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
 }
 
 type PurchaseSupplierPayment struct {

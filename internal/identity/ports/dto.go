@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 )
@@ -827,6 +828,11 @@ type TenantDto struct {
 	// Version counts the section edits that changed the company (C5-1; 0 when never edited): send it
 	// back as expected_version on a section PATCH.
 	Version int64 `json:"version"`
+
+	// MissingFields is the company's gaps, each naming what it blocks (always an array); Incomplete
+	// is len > 0.
+	MissingFields []completeness.Gap `json:"missing_fields"`
+	Incomplete    bool               `json:"incomplete"`
 }
 
 // AdminAddressDto is the postal-address slice of [TenantDto].

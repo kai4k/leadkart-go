@@ -108,6 +108,31 @@ func (r *FakeRepository) Add(_ context.Context, l *crmlead.CrmLead) error {
 	return nil
 }
 
+// AddMany mirrors the adapter's chunk insert: every lead of tenantID, all or none; a present phone
+// another lead of the company holds is [crmlead.ErrPhoneTaken].
+func (r *FakeRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
+	seen := map[string]bool{}
+	for _, l := range ls {
+		if l.TenantID() != tenantID {
+			return errors.New("fake: a lead of another tenant in the chunk")
+		}
+		phone := l.Profile().PhoneE164
+		if phone == "" {
+			continue
+		}
+		if _, err := r.FindByPhone(ctx, tenantID, phone, ""); err == nil || seen[phone] {
+			return crmlead.ErrPhoneTaken
+		}
+		seen[phone] = true
+	}
+	for _, l := range ls {
+		if err := r.Add(ctx, l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // UpdateByID loads (scoped to tenantID), mutates via fn, then either
 // persists (commit=true) or rolls back (commit=false / err). Returns
 // [crmlead.ErrNotFound] when the row doesn't exist OR belongs to a
@@ -185,6 +210,9 @@ var _ crmlead.PhoneFinder = (*FakeRepository)(nil)
 // FindByPhone mirrors the adapter: the oldest lead of the tenant holding phone, other than except,
 // or [crmlead.ErrNotFound].
 func (r *FakeRepository) FindByPhone(_ context.Context, tenantID tenant.ID, phone string, except crmlead.ID) (crmlead.PhoneHolder, error) {
+	if phone == "" { // no lead holds "no phone" (the adapter: a NULL phone equals nothing)
+		return crmlead.PhoneHolder{}, crmlead.ErrNotFound
+	}
 	var oldest *crmlead.CrmLead
 	for _, l := range r.ByID {
 		if l.TenantID() != tenantID || l.ID() == except || l.Profile().PhoneE164 != phone {

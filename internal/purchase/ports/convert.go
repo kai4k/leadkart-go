@@ -3,6 +3,7 @@ package ports
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
@@ -64,6 +65,7 @@ func supplierDto(v query.SupplierView) SupplierDto {
 		Phone: d.Phone, Email: d.Email, PaymentTermsDays: d.PaymentTermsDays, MSMEUdyam: d.MSMEUdyam, MSMECategory: string(d.MSMECategory),
 		DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence, IsActive: s.IsActive(),
 		Version: s.Version(), CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt()}
+	out.MissingFields, out.Incomplete = supplierGaps(completeness.Fields(s.MissingFields()))
 	if v.BalanceShown {
 		out.OutstandingPaise, out.OnAccountPaise = &v.OutstandingPaise, &v.OnAccountPaise
 	}
@@ -71,8 +73,15 @@ func supplierDto(v query.SupplierView) SupplierDto {
 }
 
 func supplierRowDto(r query.SupplierRow) SupplierRowDto {
-	return SupplierRowDto{ID: r.ID, Name: r.Name, Kind: r.Kind, GSTIN: r.GSTIN, StateCode: r.StateCode, Phone: r.Phone, PaymentTermsDays: r.PaymentTermsDays,
+	out := SupplierRowDto{ID: r.ID, Name: r.Name, Kind: r.Kind, GSTIN: r.GSTIN, StateCode: r.StateCode, Phone: r.Phone, PaymentTermsDays: r.PaymentTermsDays,
 		MSMECategory: r.MSMECategory, IsActive: r.Active, CreatedAt: r.CreatedAt}
+	out.MissingFields, out.Incomplete = supplierGaps(r.MissingFields)
+	return out
+}
+
+// supplierGaps is the missing_fields and incomplete members of a supplier: each gap with what it blocks.
+func supplierGaps(fields []string) ([]completeness.Gap, bool) {
+	return completeness.GapsOf(completeness.KindSupplier, fields), len(fields) > 0
 }
 
 func ledgerRowDto(r query.LedgerRow) LedgerRowDto {

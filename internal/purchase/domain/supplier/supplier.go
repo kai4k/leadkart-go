@@ -1,9 +1,10 @@
 // Package supplier owns the [Supplier] aggregate: a company the PCD company buys from, a contract
-// manufacturer of finished medicines, a packing-material maker, or anyone else.
+// manufacturer of finished medicines, a trading supplier, a packing-material maker, or anyone else.
 //
 // A manufacturer carries its drug licence and manufacturing licence; they are stamped on every
-// batch it supplies. A supplier is active or inactive, never deleted (ADR 0073); one LIVE GSTIN per
-// company (the unique index is the guard, ErrGSTINTaken the answer).
+// batch it supplies. One entered by hand holds both; one a workbook import created may miss them
+// ([Supplier.MissingFields] names them). A supplier is active or inactive, never deleted (ADR 0073);
+// one LIVE GSTIN per company (the unique index is the guard, ErrGSTINTaken the answer).
 package supplier
 
 import (
@@ -12,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
@@ -57,12 +61,17 @@ type Kind string
 // The closed set of supplier kinds.
 const (
 	KindManufacturer Kind = "manufacturer"
-	KindPacking      Kind = "packing"
-	KindOther        Kind = "other"
+	// KindSupplier is a trading supplier: it sells finished goods it did not make (no licence of its own
+	// is stamped on a batch).
+	KindSupplier Kind = "supplier"
+	KindPacking  Kind = "packing"
+	KindOther    Kind = "other"
 )
 
 // IsValid reports whether k is in the closed set.
-func (k Kind) IsValid() bool { return k == KindManufacturer || k == KindPacking || k == KindOther }
+func (k Kind) IsValid() bool {
+	return k == KindManufacturer || k == KindSupplier || k == KindPacking || k == KindOther
+}
 
 // MSMECategory is the Udyam category of a micro, small or medium supplier ("" when not registered).
 type MSMECategory string
@@ -104,7 +113,11 @@ type Details struct {
 type NewInput struct {
 	ID       ID
 	TenantID tenant.ID
+	// Actor is the member who created the supplier. An import run by LeadKart staff inside operator
+	// scope has none (ADR 0080, preflight H1): Actor is then empty and Operator names the staff person.
+	// [New] takes a member only; [NewImported] exactly one of the two.
 	Actor    membership.ID
+	Operator uuid.UUID
 	Details  Details
 	Now      time.Time
 }
@@ -119,21 +132,24 @@ type Supplier struct {
 	createdAt time.Time
 	updatedAt time.Time
 	createdBy membership.ID
-	events    []Event
+	// operatorPersonID is the LeadKart staff person who imported the supplier inside operator scope;
+	// uuid.Nil otherwise (then createdBy is set).
+	operatorPersonID uuid.UUID
+	events           []Event
 }
 
-// New constructs an active supplier.
+// New constructs an active supplier a member entered by hand: a manufacturer must hold both licences.
 func New(in NewInput) (*Supplier, error) {
-	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
-		return nil, err
-	}
-	if err := validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
+	if err := validateIDs(in); err != nil {
 		return nil, err
 	}
 	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
 		return nil, err
 	}
-	d, err := normalise(in.Details)
+	if in.Operator != uuid.Nil {
+		return nil, fmt.Errorf("%w: a supplier made by hand has a member author, never an operator", ErrInvalid)
+	}
+	d, err := normalise(in.Details, licencePolicy{})
 	if err != nil {
 		return nil, err
 	}
@@ -143,8 +159,42 @@ func New(in NewInput) (*Supplier, error) {
 	return s, nil
 }
 
-// normalise trims and checks the details and derives what the GSTIN states.
-func normalise(d Details) (Details, error) {
+// validateIDs checks the supplier and company ids every constructor takes.
+func validateIDs(in NewInput) error {
+	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
+		return err
+	}
+	return validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String())
+}
+
+// NewImported constructs an active supplier a workbook import created. It keeps every rule of [New]
+// (a GSTIN or a known state code is required: Ruling 12) but one: a manufacturer may come without its
+// licences, and [Supplier.MissingFields] names them. It records no domain event: the import emits one
+// integration event per committed chunk, never one per supplier. Its author is exactly one of
+// in.Actor and in.Operator ([completeness.CheckAuthor], preflight H1). Returns [ErrInvalid] (wrapped)
+// on violation.
+func NewImported(in NewInput) (*Supplier, error) {
+	if err := validateIDs(in); err != nil {
+		return nil, err
+	}
+	if err := completeness.CheckAuthor(in.Actor.String(), in.Operator); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	d, err := normalise(in.Details, licencePolicy{drugMayMiss: true, mfgMayMiss: true})
+	if err != nil {
+		return nil, err
+	}
+	now := in.Now.UTC()
+	return &Supplier{id: in.ID, tenantID: in.TenantID, d: d, active: true, createdAt: now, updatedAt: now,
+		createdBy: in.Actor, operatorPersonID: in.Operator}, nil
+}
+
+// licencePolicy says which of a manufacturer's licences may be missing.
+type licencePolicy struct{ drugMayMiss, mfgMayMiss bool }
+
+// normalise trims and checks the details and derives what the GSTIN states; licences says which of a
+// manufacturer's licences may be missing.
+func normalise(d Details, licences licencePolicy) (Details, error) {
 	var err error
 	if d.Name, err = validate.Text(ErrInvalid, "name", d.Name, MaxNameChars, false); err != nil {
 		return d, err
@@ -170,7 +220,7 @@ func normalise(d Details) (Details, error) {
 	if d, err = normaliseIdentity(d); err != nil {
 		return d, err
 	}
-	return normaliseLicences(d)
+	return normaliseLicences(d, licences)
 }
 
 // normaliseIdentity settles the GSTIN, PAN and state code: the GSTIN fixes the state and carries the PAN.
@@ -214,8 +264,9 @@ func knownStateCode(code string) bool {
 	return (n >= 1 && n <= 38) || (n >= 96 && n <= 99)
 }
 
-// normaliseLicences checks the drug licences; a manufacturer must hold both.
-func normaliseLicences(d Details) (Details, error) {
+// normaliseLicences checks the drug licences; a manufacturer must hold both, but the one licences
+// lets miss.
+func normaliseLicences(d Details, licences licencePolicy) (Details, error) {
 	d.DrugLicence = strings.ToUpper(strings.TrimSpace(d.DrugLicence))
 	d.MfgLicence = strings.TrimSpace(d.MfgLicence)
 	if d.DrugLicence != "" {
@@ -227,15 +278,24 @@ func normaliseLicences(d Details) (Details, error) {
 	if d.MfgLicence, err = validate.Text(ErrInvalid, "mfg_licence", d.MfgLicence, 100, true); err != nil {
 		return d, err
 	}
-	if d.Kind == KindManufacturer && (d.DrugLicence == "" || d.MfgLicence == "") {
-		return d, ErrLicenceRequired
+	if d.Kind == KindManufacturer {
+		if (d.DrugLicence == "" && !licences.drugMayMiss) || (d.MfgLicence == "" && !licences.mfgMayMiss) {
+			return d, ErrLicenceRequired
+		}
 	}
 	return d, nil
 }
 
-// Update replaces the details with a validated whole.
+// Update replaces the details with a validated whole. A manufacturer's licence that is still missing
+// (an imported manufacturer's) may stay missing, so a missing licence never blocks editing the other
+// details (Ruling 12); a licence the supplier holds is never cleared, and a supplier that becomes a
+// manufacturer brings both, as [New].
 func (s *Supplier) Update(d Details, now time.Time) error {
-	nd, err := normalise(d)
+	stillMissing := licencePolicy{}
+	if s.d.Kind == KindManufacturer {
+		stillMissing = licencePolicy{drugMayMiss: s.d.DrugLicence == "", mfgMayMiss: s.d.MfgLicence == ""}
+	}
+	nd, err := normalise(d, stillMissing)
 	if err != nil {
 		return err
 	}
@@ -282,12 +342,14 @@ type Snapshot struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	CreatedBy membership.ID
+	// OperatorPersonID is the LeadKart staff person who imported the supplier; uuid.Nil otherwise.
+	OperatorPersonID uuid.UUID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(sn Snapshot) *Supplier {
 	return &Supplier{id: sn.ID, tenantID: sn.TenantID, d: sn.Details, active: sn.Active, version: sn.Version,
-		createdAt: sn.CreatedAt, updatedAt: sn.UpdatedAt, createdBy: sn.CreatedBy}
+		createdAt: sn.CreatedAt, updatedAt: sn.UpdatedAt, createdBy: sn.CreatedBy, operatorPersonID: sn.OperatorPersonID}
 }
 
 // ID returns the primary key.
@@ -311,8 +373,12 @@ func (s *Supplier) CreatedAt() time.Time { return s.createdAt }
 // UpdatedAt returns the last change.
 func (s *Supplier) UpdatedAt() time.Time { return s.updatedAt }
 
-// CreatedBy returns the member that created the supplier.
+// CreatedBy returns the member that created the supplier; empty when LeadKart staff imported it.
 func (s *Supplier) CreatedBy() membership.ID { return s.createdBy }
+
+// OperatorPersonID returns the LeadKart staff person who imported the supplier inside operator scope;
+// uuid.Nil when a member created it.
+func (s *Supplier) OperatorPersonID() uuid.UUID { return s.operatorPersonID }
 
 // PullEvents drains the recorded domain events.
 func (s *Supplier) PullEvents() []Event {

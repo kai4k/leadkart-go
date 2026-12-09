@@ -1,0 +1,172 @@
+package crmlead
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/gst"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// ErrGSTINInvalid is a customer GSTIN that is not a GSTIN (common/gst); wrapped with [ErrInvalid].
+var ErrGSTINInvalid = errors.New("gstin invalid")
+
+// The customer-profile column bounds (Ruling 11); they mirror the CHECK constraints of crm.crm_leads.
+const (
+	// CustomerTextMax bounds AddressLine1, AddressLine2, DrugLicenceNumbers and ContactPerson, in
+	// characters.
+	CustomerTextMax = 200
+)
+
+// The field codes of a customer's gaps, in the order [CrmLead.MissingFields] lists them.
+const (
+	FieldPhone     = "phone"
+	FieldPincode   = "pincode"
+	FieldAddress   = "address"
+	FieldStateCode = "state_code"
+)
+
+// GapFields is every field a customer may miss, in the order [CrmLead.MissingFields] lists them.
+func GapFields() []string { return []string{FieldPhone, FieldPincode, FieldAddress, FieldStateCode} }
+
+// NewImported constructs a customer a workbook import created (importID): a lead at [StageConverted]
+// (converted at now, by the importing member when there is one), source [SourceImported]. Only the
+// name is required; the phone is optional and checked only when present, and one phone per company
+// still holds when it is (the partial unique index). Every other profile rule of [New] holds. Its
+// author is exactly one of createdByMembershipID and operator, the LeadKart staff person importing
+// inside operator scope ([completeness.CheckAuthor], preflight H1). It records no domain event: the
+// import emits one integration event per committed chunk, never one per customer. Returns
+// [ErrInvalid] (wrapped) on violation.
+func NewImported(id ID, tenantID tenant.ID, p Profile, importID, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
+	if err := validateUUIDString("id", id.String()); err != nil {
+		return nil, err
+	}
+	if err := validateUUIDString("tenant id", strings.TrimSpace(tenantID.String())); err != nil {
+		return nil, err
+	}
+	if err := validateUUIDString("import id", importID); err != nil {
+		return nil, err
+	}
+	if err := completeness.CheckAuthor(createdByMembershipID, operator); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	p = p.trimmed()
+	if err := validateProfile(p, phoneOptional); err != nil {
+		return nil, err
+	}
+	if now.IsZero() {
+		return nil, fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	return &CrmLead{
+		id:                      id,
+		tenantID:                tenantID,
+		profile:                 p,
+		stage:                   StageConverted,
+		temperature:             TemperatureWarm,
+		importID:                importID,
+		convertedAt:             now,
+		convertedByMembershipID: createdByMembershipID,
+		createdAt:               now,
+		createdByMembershipID:   createdByMembershipID,
+		operatorPersonID:        operator,
+	}, nil
+}
+
+// ImportID returns the workbook import that created the lead; "" for a lead not imported.
+func (l *CrmLead) ImportID() string { return l.importID }
+
+// OperatorPersonID returns the LeadKart staff person who imported the lead inside operator scope;
+// uuid.Nil otherwise.
+func (l *CrmLead) OperatorPersonID() uuid.UUID { return l.operatorPersonID }
+
+// MissingFields is the lead's gaps as a customer (computed, never stored), in [GapFields] order,
+// each with what it blocks: no phone (calling), no pincode or address (dispatch), no state (quoting,
+// invoicing). Kind customer is a converted lead (preflight M13): the counts and the ?missing= filter
+// read converted leads only, and a lead at any other stage names none.
+func (l *CrmLead) MissingFields() []completeness.Gap {
+	if l.stage != StageConverted {
+		return nil
+	}
+	p := l.profile
+	var gaps []completeness.Gap
+	for _, f := range []struct {
+		field   string
+		missing bool
+	}{
+		{FieldPhone, p.PhoneE164 == ""},
+		{FieldPincode, p.Pincode == ""},
+		{FieldAddress, p.AddressLine1 == ""},
+		{FieldStateCode, p.StateCode == ""},
+	} {
+		if f.missing {
+			gaps = append(gaps, completeness.GapOf(completeness.KindCustomer, f.field))
+		}
+	}
+	return gaps
+}
+
+// RequirePhone is nil when the lead has a phone, else the [*completeness.MissingError] of a call:
+// a call or a WhatsApp needs a phone (spec, "calls and WhatsApp need a phone").
+func (l *CrmLead) RequirePhone() error {
+	if l.profile.PhoneE164 != "" {
+		return nil
+	}
+	return &completeness.MissingError{
+		Kind: completeness.KindCustomer, RecordID: l.id.String(), RecordName: l.profile.ContactName,
+		Field: FieldPhone, Action: completeness.ActionCalling,
+	}
+}
+
+// phonePolicyOf is the phone rule of an edit: a lead keeps needing its phone, but an imported
+// customer, whose phone is optional until it has one.
+func (l *CrmLead) phonePolicyOf() phonePolicy {
+	if l.importID != "" {
+		return phoneOptional
+	}
+	return phoneRequired
+}
+
+// validateCustomerColumns checks the customer-profile columns (Ruling 11): a GSTIN that is present is
+// a GSTIN; the texts are at most [CustomerTextMax] characters.
+func validateCustomerColumns(p Profile) error {
+	if p.GSTIN != "" {
+		if _, err := gst.New(p.GSTIN); err != nil {
+			return fmt.Errorf("%w: %w: %w", ErrInvalid, ErrGSTINInvalid, err)
+		}
+	}
+	for _, f := range []struct{ name, val string }{
+		{"address_line1", p.AddressLine1}, {"address_line2", p.AddressLine2},
+		{"drug_licence_numbers", p.DrugLicenceNumbers}, {"contact_person", p.ContactPerson},
+	} {
+		if err := textlimit.Chars(f.name, f.val, CustomerTextMax); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
+	return nil
+}
+
+// snapshotStreet is the address line 1 of a purchased lead: the Platform form's street, trimmed, cut
+// to [CustomerTextMax] characters (the form does not bound it, and the ingest must never fail on it).
+func snapshotStreet(street string) string {
+	s := []rune(strings.TrimSpace(street))
+	if len(s) > CustomerTextMax {
+		s = s[:CustomerTextMax]
+	}
+	return strings.TrimSpace(string(s))
+}
+
+// snapshotGSTIN is the GSTIN of a purchased lead: the Platform form's GST number when it is a GSTIN,
+// else "" (the ingest must never fail on it).
+func snapshotGSTIN(number string) string {
+	n := strings.ToUpper(strings.TrimSpace(number))
+	if _, err := gst.New(n); err != nil {
+		return ""
+	}
+	return n
+}
