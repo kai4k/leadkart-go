@@ -47,3 +47,10 @@ func buildImportsApp(pool *pgxpool.Pool, now func() time.Time) importsapp.Applic
 func importLedger(a importsapp.Application) bulkimport.Ledger {
 	return bridges.ImportLedger{Lands: a.Commands.LandRows, Keys: a.Queries.KnownKeys}
 }
+
+// importDeps is what every per-row kind's import handler takes from the host: the one ledger and the
+// per-company bulk budget every bulk route spends.
+type importDeps struct {
+	ledger bulkimport.Ledger
+	budget bulkimport.Limiter
+}

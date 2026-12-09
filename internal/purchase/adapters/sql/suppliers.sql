@@ -82,3 +82,44 @@ LIMIT  sqlc.arg('row_limit')::int;
 SELECT id, name
 FROM   purchase.suppliers
 WHERE  id = ANY(sqlc.arg('ids')::uuid[]);
+
+-- name: InsertSuppliers :exec
+-- The workbook importer's suppliers (supplier.NewImported) through SupplierRepository.AddMany: one
+-- multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is
+-- refused on a table with row-level security (ADR 0080). An imported supplier carries no events. A
+-- missing GSTIN or PAN travels as '' and is stored NULL; a missing author as a NULL uuid.
+-- uq_purchase_suppliers_live_gstin refuses a second live supplier of a GSTIN.
+INSERT INTO purchase.suppliers (
+    id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
+    payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
+    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id
+)
+SELECT u.id, sqlc.arg(tenant_id)::uuid, u.name, u.kind, NULLIF(u.gstin, ''), NULLIF(u.pan, ''), u.state_code,
+       u.address, u.phone, u.email, u.payment_terms_days, '', '', u.drug_licence, u.mfg_licence,
+       u.is_active, 0, u.created_at, u.created_at, u.created_by_membership_id, u.operator_person_id
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(names)::text[]) AS name,
+               unnest(sqlc.arg(kinds)::text[]) AS kind,
+               unnest(sqlc.arg(gstins)::text[]) AS gstin,
+               unnest(sqlc.arg(pans)::text[]) AS pan,
+               unnest(sqlc.arg(state_codes)::text[]) AS state_code,
+               unnest(sqlc.arg(addresses)::text[]) AS address,
+               unnest(sqlc.arg(phones)::text[]) AS phone,
+               unnest(sqlc.arg(emails)::text[]) AS email,
+               unnest(sqlc.arg(payment_terms_days)::int[]) AS payment_terms_days,
+               unnest(sqlc.arg(drug_licences)::text[]) AS drug_licence,
+               unnest(sqlc.arg(mfg_licences)::text[]) AS mfg_licence,
+               unnest(sqlc.arg(actives)::boolean[]) AS is_active,
+               unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at,
+               unnest(sqlc.arg(created_by_membership_ids)::uuid[]) AS created_by_membership_id,
+               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id) AS u;
+
+-- name: ListLiveSupplierGSTINs :many
+-- The live (active) suppliers of the company holding one of the GSTINs: an import's clash check (rule
+-- 4). Served by uq_purchase_suppliers_live_gstin (tenant_id, gstin) WHERE gstin IS NOT NULL AND is_active.
+SELECT gstin::text AS gstin, id
+FROM   purchase.suppliers
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    is_active
+AND    gstin IS NOT NULL
+AND    gstin = ANY(sqlc.arg('gstins')::text[]);

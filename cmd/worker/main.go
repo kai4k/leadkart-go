@@ -432,6 +432,10 @@ func run(ctx context.Context, stdout *os.File) error {
 	importLog := importsadapters.NewImportLogRepository(pool, tx)
 	importsIdentityChunksSub := importssubscribers.NewIdentityChunksSubscriber(
 		importscommand.NewRecordChunkHandler(tx, importLog, importLog), logger)
+	// purchase.suppliers_imported.v1 -> the import log (ADR 0081): a supplier import's committed chunks and
+	// inbox retries.
+	importsPurchaseChunksSub := importssubscribers.NewPurchaseChunksSubscriber(
+		importscommand.NewRecordChunkHandler(tx, importLog, importLog), logger)
 
 	// Notifications module (BRD §6.9 — subscriber-decides fan-out). Cross-module
 	// consumers map source events → recipient notifications:
@@ -514,7 +518,10 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, purchasesubscribers.Handlers(purchasePolicyChangedSub)...)
-	cqrsHandlers = append(cqrsHandlers, importssubscribers.Handlers(importsIdentityChunksSub)...)
+	cqrsHandlers = append(cqrsHandlers, importssubscribers.Handlers(
+		importsIdentityChunksSub,
+		importsPurchaseChunksSub,
+	)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub,
 		notificationsEmailChangeSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)

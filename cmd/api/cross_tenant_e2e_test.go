@@ -184,7 +184,7 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil), buildCrmApp(pool, now).App, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, appsNow), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator,
 		withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.Meter("leadkart/e2e"))),
 		withHome(buildHomeApp(pool, homeNow)),
-		withPurchase(buildPurchaseApp(pool, time.Now)))))
+		withPurchase(buildPurchaseApp(pool, time.Now, importDeps{ledger: importLedger(buildImportsApp(pool, time.Now)), budget: wiring.BulkImport})))))
 	t.Cleanup(srv.Close)
 	return e2eFixture{
 		URL:     srv.URL,

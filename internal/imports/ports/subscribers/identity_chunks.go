@@ -1,6 +1,6 @@
 // Package subscribers holds the imports module's inbound event handlers (TDL ports): the chunk events
-// of each kind's module, recorded on the import log. Today Identity's team import; a later kind adds
-// one handler pair here.
+// of each kind's module, recorded on the import log: Identity's team import and Purchase's supplier
+// import; a later kind adds its handlers here.
 package subscribers
 
 import (
@@ -45,23 +45,24 @@ func NewIdentityChunksSubscriber(record command.RecordChunkHandler, log *slog.Lo
 
 // HandleMembersImported is the typed cqrs handler for `identity.members_imported.v1`.
 func (s *IdentityChunksSubscriber) HandleMembersImported(ctx context.Context, evt *identityevents.MembersImportedV1) error {
-	return s.chunk(ctx, evt.ChunkFacts, evt.TenantIDClaim, true)
+	return recordChunk(ctx, s.record, s.log, evt.ChunkFacts, evt.TenantIDClaim, true)
 }
 
 // HandleMemberImportRefused is the typed cqrs handler for `identity.member_import_refused.v1`.
 func (s *IdentityChunksSubscriber) HandleMemberImportRefused(ctx context.Context, evt *identityevents.MemberImportRefusedV1) error {
-	return s.chunk(ctx, evt.ChunkFacts, evt.TenantIDClaim, false)
+	return recordChunk(ctx, s.record, s.log, evt.ChunkFacts, evt.TenantIDClaim, false)
 }
 
-// chunk records one chunk. The tenant comes from the message ENVELOPE (stamped by the outbox from the
-// writing tenant); a payload naming another tenant, or a chunk the log cannot record, is refused for
-// good (retrying cannot change it) and dead-lettered, never recorded.
-func (s *IdentityChunksSubscriber) chunk(ctx context.Context, f bulkimport.ChunkFacts, payloadTenant uuid.UUID, committed bool) error {
+// recordChunk records one chunk of any kind on the import log. The tenant comes from the message
+// ENVELOPE (stamped by the outbox from the writing tenant); a payload naming another tenant, or a chunk
+// the log cannot record, is refused for good (retrying cannot change it) and dead-lettered, never
+// recorded.
+func recordChunk(ctx context.Context, record command.RecordChunkHandler, log *slog.Logger, f bulkimport.ChunkFacts, payloadTenant uuid.UUID, committed bool) error {
 	envelope, ok := tenancy.FromContext(ctx)
 	if !ok || envelope.String() != payloadTenant.String() {
 		return messaging.NonRetryable(fmt.Errorf("imports: envelope tenant %q does not match payload tenant %s", envelope, payloadTenant))
 	}
-	err := s.record.Handle(ctx, command.ChunkOutcome{Facts: f, TenantID: tenant.ID(payloadTenant.String()), Committed: committed})
+	err := record.Handle(ctx, command.ChunkOutcome{Facts: f, TenantID: tenant.ID(payloadTenant.String()), Committed: committed})
 	switch {
 	case err == nil:
 	case errors.Is(err, command.ErrMalformedChunk):
@@ -69,7 +70,7 @@ func (s *IdentityChunksSubscriber) chunk(ctx context.Context, f bulkimport.Chunk
 	default:
 		return fmt.Errorf("imports: record chunk: %w", err)
 	}
-	s.log.InfoContext(ctx, "imports: chunk recorded", "tenant_id", payloadTenant.String(), "import_id", f.ImportID.String(),
+	log.InfoContext(ctx, "imports: chunk recorded", "tenant_id", payloadTenant.String(), "import_id", f.ImportID.String(),
 		"chunk_id", f.ChunkID.String(), "kind", string(f.Kind), "committed", committed)
 	return nil
 }

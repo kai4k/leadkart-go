@@ -33,8 +33,9 @@ import (
 
 // buildPurchaseApp wires the Purchase module. A goods receipt and a debit note are each ONE tenant
 // transaction that also moves Inventory's stock (ADR 0072 shape): the two stock steps are Inventory's own
-// commands, bound here, and every repository they call joins the transaction the handler opens.
-func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Application {
+// commands, bound here, and every repository they call joins the transaction the handler opens. The
+// supplier import lands through imports.ledger and spends imports.budget.
+func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time, imports importDeps) purchaseapp.Application {
 	tx := pg.NewTransactor(pool)
 	suppliers := purchaseadapters.NewSupplierRepository(pool, tx)
 	materials := purchaseadapters.NewMaterialRepository(pool, tx)
@@ -89,8 +90,10 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 	return purchaseapp.Application{
 		Now: now,
 		Commands: purchaseapp.Commands{
-			CreateSupplier:      purchasecommand.NewCreateSupplierHandler(suppliers, now, newSupplierID),
-			ChangeSupplier:      purchasecommand.NewChangeSupplierHandler(suppliers, now),
+			CreateSupplier: purchasecommand.NewCreateSupplierHandler(suppliers, now, newSupplierID),
+			ChangeSupplier: purchasecommand.NewChangeSupplierHandler(suppliers, now),
+			ImportSuppliers: purchasecommand.NewImportSuppliersHandler(tx, suppliers, imports.ledger, purchaseadapters.NewOutboxEnqueuer(), imports.budget,
+				now, newSupplierID, ids.NewV7),
 			CreateMaterial:      purchasecommand.NewCreateMaterialHandler(materials, now, newMaterialID),
 			ChangeMaterial:      purchasecommand.NewChangeMaterialHandler(materials, now, newLedgerID),
 			CreatePurchaseOrder: purchasecommand.NewCreatePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, numbers, now, newOrderID),

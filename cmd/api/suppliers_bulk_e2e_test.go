@@ -1,0 +1,188 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — every request carries t.Context(); the forwarder stops with the test.
+//
+// arch-test:no-synctest — HTTP round trips, Postgres and the outbox forwarder on the real clock.
+
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/idempotency"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+)
+
+// The supplier import (workbook importer Task 6) through the real public chain (body limit,
+// idempotency) and Postgres: POST /api/v1/purchase/suppliers/bulk, the import log read by
+// GET /api/v1/imports/{id}, and the Import inbox's open rows.
+
+const (
+	bulkGSTIN27      = "27AAACM1234C1Z5"
+	bulkTakenGSTIN   = "27AAACT1234C1Z5"
+	bulkDrugLicence  = "MH-W-20B-54321"
+	bulkMfgLicence   = "ML/MH/1"
+	suppliersBulkURL = "/api/v1/purchase/suppliers/bulk"
+)
+
+// newSuppliersWorld is a fresh company behind the public chain with Purchase and the imports module
+// wired as cmd/api wires them, its owner the importing caller.
+func newSuppliersWorld(t *testing.T) (e2eFixture, registeredTenant) {
+	t.Helper()
+	pool := startWiredPostgresForHTTP(t)
+	cfg := config.Defaults()
+	cfg.JWT = config.JWTConfig{KeyID: "test-k1", SigningKey: "0123456789abcdef0123456789abcdef"}
+	cfg.HTTP.TrustedProxies = "127.0.0.0/8"
+	cfg.RateLimit.Login = config.RouteLimit{PerMinute: 60000, Burst: 1000}
+	wiring, err := buildIdentityApp(pool, newTestHybridCache(t), cfg, time.Now)
+	if err != nil {
+		t.Fatalf("buildIdentityApp: %v", err)
+	}
+	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now)
+	if err != nil {
+		t.Fatalf("buildPublicChain: %v", err)
+	}
+	imports := buildImportsApp(pool, time.Now)
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, buildInventoryApp(pool, nil), crmapp.Application{},
+		buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil),
+		wiring.Issuer, wiring.StampValidator,
+		withPurchase(buildPurchaseApp(pool, time.Now, importDeps{ledger: importLedger(imports), budget: wiring.BulkImport})),
+		withImports(imports))))
+	t.Cleanup(srv.Close)
+	f := e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}
+	return f, f.registerAndLogin(t, "supbulk")
+}
+
+type landedAnswer struct {
+	ImportID uuid.UUID           `json:"import_id"`
+	Results  []bulkimport.Landed `json:"results"`
+}
+
+func sendSuppliers(t *testing.T, f e2eFixture, token string, req bulkimport.LandingRequest[command.ImportSupplierRow]) landedAnswer {
+	t.Helper()
+	r := f.doWithHeaders(t, http.MethodPost, suppliersBulkURL, token, req,
+		map[string]string{"X-Command-Id": uuid.NewString(), "X-Forwarded-For": "198.51.100.20"})
+	f.wantStatus(t, suppliersBulkURL, r, http.StatusOK)
+	out := decodeInto[landedAnswer](t, r.body)
+	if len(out.Results) != len(req.Rows) {
+		t.Fatalf("results = %d, want %d: %s", len(out.Results), len(req.Rows), r.body)
+	}
+	return out
+}
+
+func landedStates(a landedAnswer) []bulkimport.State {
+	out := make([]bulkimport.State, 0, len(a.Results))
+	for _, l := range a.Results {
+		out = append(out, l.State)
+	}
+	return out
+}
+
+func supplierCount(t *testing.T, f e2eFixture, token string) int {
+	t.Helper()
+	r := f.do(t, http.MethodGet, "/api/v1/purchase/suppliers?page_size=100", token, nil)
+	f.wantStatus(t, "GET /purchase/suppliers", r, http.StatusOK)
+	return len(decodeInto[struct {
+		Items []map[string]any `json:"items"`
+	}](t, r.body).Items)
+}
+
+func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
+	f, owner := newSuppliersWorld(t)
+	runImportLog(t, f)
+	token := owner.AccessToken
+	taken := f.do(t, http.MethodPost, "/api/v1/purchase/suppliers", token, map[string]any{"name": "Taken Co", "kind": "packing", "gstin": bulkTakenGSTIN})
+	f.wantStatus(t, "the supplier holding the GSTIN", taken, http.StatusCreated)
+	takenID := decodeInto[struct {
+		ID string `json:"id"`
+	}](t, taken.body).ID
+
+	rows := []command.ImportSupplierRow{
+		{Key: "S1", Name: "Medisun Labs", Kind: "Manufacturer", GSTIN: bulkGSTIN27, DrugLicence: bulkDrugLicence, MfgLicence: bulkMfgLicence},
+		{Key: "S2", Name: "Aster Pharma", Kind: "Manufacturer", State: "27"},
+		{Key: "S3", Name: "Clash Co", GSTIN: bulkTakenGSTIN},
+		{Key: "S4", Name: "Bad GSTIN", GSTIN: "27ABCDE", State: "Maharashtra", DrugLicence: bulkDrugLicence},
+		{Key: "S5", Name: "Nowhere"},
+	}
+	want := []bulkimport.State{"created", "incomplete", "to_fix", "created", "to_fix"}
+
+	// 1. A dry run without an import id: Go mints it, and nothing is written.
+	dry := sendSuppliers(t, f, token, bulkimport.LandingRequest[command.ImportSupplierRow]{DryRun: true, FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
+	if dry.ImportID == uuid.Nil {
+		t.Fatal("a dry run without an import id answers none")
+	}
+	if got := landedStates(dry); !slices.Equal(got, want) {
+		t.Fatalf("dry run states = %v, want %v", got, want)
+	}
+	if n := supplierCount(t, f, token); n != 1 {
+		t.Fatalf("after the dry run: %d suppliers, want 1 (nothing written)", n)
+	}
+
+	// 2. The commit with that id writes the created rows; the log counts 3 created, 2 failed.
+	res := sendSuppliers(t, f, token, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: dry.ImportID, FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
+	if got := landedStates(res); !slices.Equal(got, want) {
+		t.Fatalf("commit states = %v, want %v", got, want)
+	}
+	if c := res.Results[2].Reasons[0]; c.Code != "clashes_with" || c.Field != "gstin" || c.RecordID != takenID {
+		t.Fatalf("S3 reason = %+v, want clashes_with gstin %s", c, takenID)
+	}
+	if n := supplierCount(t, f, token); n != 4 {
+		t.Fatalf("after the commit: %d suppliers, want 4", n)
+	}
+	type importLine struct {
+		CreatedCount int    `json:"created_count"`
+		FailedCount  int    `json:"failed_count"`
+		Kind         string `json:"kind"`
+	}
+	var line importLine
+	waitFor(t, "the chunk is on the import log", func() bool {
+		r := f.do(t, http.MethodGet, "/api/v1/imports/"+dry.ImportID.String(), token, nil)
+		if r.status != http.StatusOK {
+			return false
+		}
+		line = decodeInto[importLine](t, r.body)
+		return line.CreatedCount == 3
+	})
+	if line.FailedCount != 2 || line.Kind != "suppliers" {
+		t.Fatalf("log line = %+v, want 3 created, 2 failed, suppliers", line)
+	}
+
+	// 3. A new run lands nothing twice: every landed row is already there, and each to-fix row has
+	// one open inbox row.
+	rerun := sendSuppliers(t, f, token, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
+	if got := landedStates(rerun); !slices.Equal(got, []bulkimport.State{"already_there", "already_there", "to_fix", "already_there", "to_fix"}) {
+		t.Fatalf("rerun states = %v", got)
+	}
+	for _, i := range []int{0, 1, 3} {
+		if rerun.Results[i].ID != res.Results[i].ID {
+			t.Fatalf("rerun row %d names %s, want the record the first run created, %s", i, rerun.Results[i].ID, res.Results[i].ID)
+		}
+	}
+	if n := supplierCount(t, f, token); n != 4 {
+		t.Fatalf("after the rerun: %d suppliers, want 4", n)
+	}
+	inbox := importsadapters.NewInboxRepository(f.Pool, pg.NewTransactor(f.Pool))
+	open, err := inbox.ListOpenByKeys(t.Context(), tenant.ID(owner.TenantID), string(bulkimport.KindSuppliers), []string{"S1", "S2", "S3", "S4", "S5"})
+	if err != nil {
+		t.Fatalf("open inbox rows: %v", err)
+	}
+	perKey := map[string]int{}
+	for _, row := range open {
+		perKey[row.SourceKey()]++
+	}
+	if len(open) != 2 || perKey["S3"] != 1 || perKey["S5"] != 1 {
+		t.Fatalf("open inbox rows per key = %v, want S3 and S5 once each", perKey)
+	}
+}

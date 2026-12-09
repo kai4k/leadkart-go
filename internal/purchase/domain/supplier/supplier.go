@@ -133,6 +133,9 @@ type NewInput struct {
 	Operator uuid.UUID
 	Details  Details
 	Now      time.Time
+	// Inactive starts the supplier inactive: an import row whose Status is Inactive ([NewImported] only;
+	// a supplier made by hand starts active, and [New] refuses it).
+	Inactive bool
 }
 
 // Supplier is the aggregate root.
@@ -163,6 +166,9 @@ func New(in NewInput) (*Supplier, error) {
 	if in.Operator != uuid.Nil {
 		return nil, fmt.Errorf("%w: a supplier made by hand has a member author, never an operator", ErrInvalid)
 	}
+	if in.Inactive {
+		return nil, fmt.Errorf("%w: a supplier made by hand starts active", ErrInvalid)
+	}
 	d, err := normalise(in.Details, nil)
 	if err != nil {
 		return nil, err
@@ -181,7 +187,8 @@ func validateIDs(in NewInput) error {
 	return validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String())
 }
 
-// NewImported constructs an active supplier a workbook import created. It keeps every rule of [New]
+// NewImported constructs a supplier a workbook import created, active unless in.Inactive (the row's
+// Status). It keeps every rule of [New]
 // (a GSTIN or a known state code is required: Ruling 12) but one: it may come without the licences
 // its kind needs, and [Supplier.MissingFields] names them. It records no domain event: the import emits one
 // integration event per committed chunk, never one per supplier. Its author is exactly one of
@@ -199,7 +206,7 @@ func NewImported(in NewInput) (*Supplier, error) {
 		return nil, err
 	}
 	now := in.Now.UTC()
-	return &Supplier{id: in.ID, tenantID: in.TenantID, d: d, active: true, createdAt: now, updatedAt: now,
+	return &Supplier{id: in.ID, tenantID: in.TenantID, d: d, active: !in.Inactive, createdAt: now, updatedAt: now,
 		createdBy: in.Actor, operatorPersonID: in.Operator}, nil
 }
 
@@ -298,7 +305,7 @@ func normaliseLicences(d Details, mayMiss licencesMayMiss) (Details, error) {
 		}
 	}
 	var err error
-	if d.MfgLicence, err = validate.Text(ErrInvalid, "mfg_licence", d.MfgLicence, 100, true); err != nil {
+	if d.MfgLicence, err = validate.Text(ErrInvalid, FieldMfgLicence, d.MfgLicence, MaxMfgLicenceChars, true); err != nil {
 		return d, err
 	}
 	var refused []string

@@ -37,6 +37,7 @@ type server struct {
 //	materials   purchase.materials.read / .manage
 //	job work    purchase.jobwork.read / .manage
 //	summary     any purchase read permission
+//	import      purchase.suppliers.import (POST /suppliers/bulk)
 //
 // There is no purchase-order approval (owner decision 2026-11-30): placing an order needs only .manage.
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
@@ -57,6 +58,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	s.paymentRoutes(mux, verifier, stampValidator)
 	s.debitNoteRoutes(mux, verifier, stampValidator)
 	s.jobWorkRoutes(mux, verifier, stampValidator)
+	s.importRoutes(mux, verifier, stampValidator)
 	summary := authn.RequireAnyPermission(verifier, stampValidator,
 		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read, pu.Materials.Read, pu.JobWork.Read)
 	mux.Handle("GET /api/v1/purchase/summary", summary(http.HandlerFunc(s.getSummary)))

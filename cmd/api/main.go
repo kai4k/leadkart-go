@@ -449,12 +449,14 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	if err != nil {
 		return err
 	}
+	// The import log and ledger (ADR 0080, 0081): the per-row kinds land through its one ledger.
+	importsApp := buildImportsApp(pool, time.Now)
 	publicHandler := otelhttp.NewHandler(
 		mwChain(newServer(logger, wiring.App, platformWiring.App, inventoryAppInstance, crmWiring.App, tasksAppInstance, dispatchAppInstance, ordersAppInstance, notificationsAppInstance, companySettingsAppInstance, wiring.Issuer, wiring.StampValidator,
 			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))),
 			withHome(buildHomeApp(pool, time.Now)),
-			withPurchase(buildPurchaseApp(pool, time.Now)),
-			withImports(buildImportsApp(pool, time.Now)))),
+			withPurchase(buildPurchaseApp(pool, time.Now, importDeps{ledger: importLedger(importsApp), budget: wiring.BulkImport})),
+			withImports(importsApp))),
 		"leadkart-api",
 	)
 	srv := &http.Server{
@@ -795,6 +797,9 @@ type identityWiring struct {
 	// ArgonGate bounds concurrent Argon2id work for every command that hashes or
 	// verifies a password (exposed so a wiring test can saturate it).
 	ArgonGate *argon2.Gate
+	// BulkImport is the per-company bulk import budget every bulk route spends, the team import and
+	// each workbook kind alike (one instance).
+	BulkImport bulkimport.Limiter
 }
 
 // ----- Identity wiring -------------------------------------------------------
@@ -955,6 +960,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 		StampValidator: stampValidator,
 		Families:       families,
 		Persons:        persons,
+		BulkImport:     tokenAttempts.bulkImport,
 		App: app.Application{
 			Commands: app.Commands{
 				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).

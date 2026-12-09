@@ -11,6 +11,7 @@
 //   - purchase.debit_note_issued.v1    — a debit note was issued (goods or value sent back)
 //   - purchase.{supplier,material,purchase_order,goods_receipt,bill,debit_note,job_work}_changed.v1
 //     — every other change of those documents, with the action named
+//   - purchase.suppliers_imported.v1   — one committed chunk of a supplier import (ADR 0081)
 //
 // Purchase consumes nothing: it is driven by its own HTTP surface. Stock moves through Inventory's own
 // command inside the same transaction (a bridge at the composition root), so Inventory publishes its

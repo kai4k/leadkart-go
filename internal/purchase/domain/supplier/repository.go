@@ -18,6 +18,15 @@ type Repository interface {
 	// Add persists a new supplier and drains its events. [ErrGSTINTaken] on the live-GSTIN unique index.
 	Add(ctx context.Context, s *Supplier) error
 
+	// AddMany persists the suppliers of one workbook import chunk (all of tenantID, from [NewImported]:
+	// no events) in ONE multi-row statement, joining the ambient transaction (the chunk's) when ctx
+	// carries one. [ErrGSTINTaken] when one would be a second live supplier of its GSTIN.
+	AddMany(ctx context.Context, tenantID tenant.ID, ss []*Supplier) error
+
+	// ListLiveGSTINs answers, among gstins, those a live (active) supplier of tenantID holds, each with
+	// that supplier's id.
+	ListLiveGSTINs(ctx context.Context, tenantID tenant.ID, gstins []string) (map[string]ID, error)
+
 	// GetByID returns the supplier or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Supplier, error)
 
