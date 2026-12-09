@@ -121,7 +121,9 @@ func (h ReceivePurchasedStockHandler) inbound(cmd ReceivePurchasedStockCommand) 
 }
 
 func (h ReceivePurchasedStockHandler) addToBatch(ctx context.Context, b *batch.Batch, cmd ReceivePurchasedStockCommand, now time.Time, w sellability.Window) (ReceivePurchasedStockResult, error) {
-	if !b.ExpiryDate().Equal(cmd.ExpiryDate.UTC()) || b.MRPPaise() != cmd.MRPPaise {
+	// A batch missing its expiry or MRP (an imported batch) is not the receipt's batch either: the
+	// printed facts are filled on the batch first (PATCH /inventory/batches/{id}), never guessed here.
+	if mrp, hasMRP := b.MRPPaise(); !b.ExpiryDate().Equal(cmd.ExpiryDate.UTC()) || !hasMRP || mrp != cmd.MRPPaise {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("%w: batch %s", ErrBatchMismatch, cmd.BatchNumber)
 	}
 	var m *stockmovement.Movement

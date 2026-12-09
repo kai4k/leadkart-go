@@ -1,0 +1,314 @@
+package batch
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/errs"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+)
+
+// The field codes of the batch gaps, in the order [Batch.MissingFields] lists them.
+const (
+	FieldExpiryDate                 = "expiry_date"
+	FieldMRP                        = "mrp"
+	FieldPurchasePrice              = "purchase_price"
+	FieldManufacturerName           = "manufacturer_name"
+	FieldManufacturingLicenceNumber = "manufacturing_licence_number"
+	// FieldManufactureDate is fill-only but never a gap: it is optional on every batch.
+	FieldManufactureDate = "manufacture_date"
+)
+
+// GapFields is every field a batch may miss, in the order [Batch.MissingFields] lists them.
+func GapFields() []string {
+	return []string{FieldExpiryDate, FieldMRP, FieldPurchasePrice, FieldManufacturerName, FieldManufacturingLicenceNumber}
+}
+
+// ErrAlreadySet is a fill of a field the batch already has: a fill sets a missing field, it
+// never changes or clears one.
+var ErrAlreadySet = errs.New(errs.KindConflict, "batch", "field already set")
+
+// AlreadySetError names the fields a fill found already set; it matches [ErrAlreadySet].
+type AlreadySetError struct{ Fields []string }
+
+func (e *AlreadySetError) Error() string {
+	return ErrAlreadySet.Error() + ": " + strings.Join(e.Fields, ", ")
+}
+
+// Unwrap makes errors.Is(err, ErrAlreadySet) and the error's kind match.
+func (e *AlreadySetError) Unwrap() error { return ErrAlreadySet }
+
+// ImportSpec is one batch row of a workbook import, as the import handler read it. Only the
+// batch number is required.
+type ImportSpec struct {
+	BatchNumber string
+	// ExpiryDate is the last day of the printed month; ManufactureDate any day before it. The
+	// zero time is none.
+	ExpiryDate, ManufactureDate time.Time
+	// SupplierID is the supplier the manufacturer resolved to (by source key or exact name); ""
+	// when it stays text.
+	ManufacturerName, ManufacturingLicenceNumber, SupplierID string
+	// MRPPaise and PurchasePricePaise are nil when the row has none.
+	MRPPaise, PurchasePricePaise *int64
+}
+
+// NormaliseImport drops each invalid optional value of spec, noting it, and trims the text it
+// keeps; the batch is then created incomplete. An expiry that is not a month end is dropped; a
+// manufacture date not before the expiry is dropped (the expiry is the field that matters). The
+// batch number is [NewImported]'s to judge.
+func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
+	var notes []completeness.Note
+	drop := func(field, code, original string) {
+		notes = append(notes, completeness.Note{Field: field, Code: code, Original: original})
+	}
+	if !spec.ExpiryDate.IsZero() && !expiry.IsMonthEnd(spec.ExpiryDate) {
+		drop(FieldExpiryDate, product.NoteInvalid, spec.ExpiryDate.Format(time.DateOnly))
+		spec.ExpiryDate = time.Time{}
+	}
+	if checkDates(spec.ManufactureDate, spec.ExpiryDate) != nil {
+		drop(FieldManufactureDate, product.NoteInvalid, spec.ManufactureDate.Format(time.DateOnly))
+		spec.ManufactureDate = time.Time{}
+	}
+	text := func(field string, v *string, maxChars int) {
+		t := strings.TrimSpace(*v)
+		if err := textlimit.Chars(field, t, maxChars); err != nil {
+			code := product.NoteTooLong
+			if strings.IndexByte(t, 0) >= 0 {
+				code = product.NoteInvalidCharacters
+			}
+			drop(field, code, *v)
+			t = ""
+		}
+		*v = t
+	}
+	text(FieldManufacturerName, &spec.ManufacturerName, ManufacturerNameMaxLen)
+	text(FieldManufacturingLicenceNumber, &spec.ManufacturingLicenceNumber, ManufacturingLicenceMax)
+	if s := strings.TrimSpace(spec.SupplierID); s != "" {
+		if _, err := uuid.Parse(s); err != nil {
+			drop("supplier_id", product.NoteInvalid, spec.SupplierID)
+			s = ""
+		}
+		spec.SupplierID = s
+	}
+	for _, m := range []struct {
+		field string
+		v     **int64
+	}{{FieldMRP, &spec.MRPPaise}, {FieldPurchasePrice, &spec.PurchasePricePaise}} {
+		if *m.v != nil && **m.v < 0 {
+			drop(m.field, product.NoteInvalid, strconv.FormatInt(**m.v, 10))
+			*m.v = nil
+		}
+	}
+	return spec, notes
+}
+
+// NewImported constructs a batch a workbook import created: only the batch number is required, every
+// printed field may be missing ([Batch.MissingFields] names them); a value that is present must
+// be valid ([NormaliseImport] drops the invalid ones first). It starts with no stock (the import
+// takes the opening stock in as an inbound movement). It records no domain event: the import
+// emits one integration event per committed chunk, never one per batch. actor and operator are
+// its author ([product.CheckImportAuthor]). Returns [ErrInvalid] (wrapped) on violation.
+func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membership.ID, operator uuid.UUID, spec ImportSpec, now time.Time) (*Batch, error) {
+	for _, f := range []struct{ name, val string }{
+		{"id", id.String()}, {"product_id", productID.String()}, {"tenant_id", tenantID.String()},
+	} {
+		if err := validateUUID(f.name, f.val); err != nil {
+			return nil, err
+		}
+	}
+	if err := product.CheckImportAuthor(actor, operator); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	bn := strings.TrimSpace(spec.BatchNumber)
+	if bn == "" {
+		return nil, fmt.Errorf("%w: batch_number required", ErrInvalid)
+	}
+	var texts [3]string
+	for i, f := range []struct {
+		field, in string
+		maxChars  int
+	}{
+		{"batch_number", bn, BatchNumberMaxLen},
+		{FieldManufacturerName, spec.ManufacturerName, ManufacturerNameMaxLen},
+		{FieldManufacturingLicenceNumber, spec.ManufacturingLicenceNumber, ManufacturingLicenceMax},
+	} {
+		texts[i] = strings.TrimSpace(f.in)
+		if err := textlimit.Chars(f.field, texts[i], f.maxChars); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
+	if !spec.ExpiryDate.IsZero() && !expiry.IsMonthEnd(spec.ExpiryDate) {
+		return nil, fmt.Errorf("%w: expiry_date must be the last day of the printed month", ErrInvalid)
+	}
+	if err := checkDates(spec.ManufactureDate, spec.ExpiryDate); err != nil {
+		return nil, err
+	}
+	supplier := strings.TrimSpace(spec.SupplierID)
+	if supplier != "" {
+		if err := validateUUID("supplier_id", supplier); err != nil {
+			return nil, err
+		}
+	}
+	b := &Batch{
+		id: id, productID: productID, tenantID: tenantID, batchNumber: texts[0],
+		manufactureDate: utcOrZero(spec.ManufactureDate), expiryDate: utcOrZero(spec.ExpiryDate),
+		manufacturerName: texts[1], manufacturingLicenceNumber: texts[2], supplierID: supplier,
+		createdBy: actor, operatorPersonID: operator,
+		createdAt: now.UTC(), updatedAt: now.UTC(),
+	}
+	if err := checkMoney(spec.MRPPaise, spec.PurchasePricePaise); err != nil {
+		return nil, err
+	}
+	if spec.MRPPaise != nil {
+		b.mrpPaise, b.hasMRP = *spec.MRPPaise, true
+	}
+	if spec.PurchasePricePaise != nil {
+		b.purchasePricePaise, b.hasPurchasePrice = *spec.PurchasePricePaise, true
+	}
+	return b, nil
+}
+
+// checkMoney checks the given amounts (nil: none): an amount present is never negative.
+func checkMoney(mrp, purchase *int64) error {
+	for _, m := range []struct {
+		field string
+		v     *int64
+	}{{"mrp_paise", mrp}, {"purchase_price_paise", purchase}} {
+		if m.v != nil && *m.v < 0 {
+			return fmt.Errorf("%w: %s must be >= 0 (got %d)", ErrInvalid, m.field, *m.v)
+		}
+	}
+	return nil
+}
+
+// MissingFields is the batch's gaps (computed, never stored), each with what it blocks, in
+// [GapFields] order. Manufacture date is never one.
+func (b *Batch) MissingFields() []completeness.Gap {
+	var gaps []completeness.Gap
+	for _, f := range []struct {
+		field   string
+		missing bool
+	}{
+		{FieldExpiryDate, !b.HasExpiry()},
+		{FieldMRP, !b.hasMRP},
+		{FieldPurchasePrice, !b.hasPurchasePrice},
+		{FieldManufacturerName, b.manufacturerName == ""},
+		{FieldManufacturingLicenceNumber, b.manufacturingLicenceNumber == ""},
+	} {
+		if f.missing {
+			gaps = append(gaps, completeness.GapOf(completeness.KindBatch, f.field))
+		}
+	}
+	return gaps
+}
+
+// BatchFill sets missing printed fields; nil leaves a field alone.
+type BatchFill struct {
+	ExpiryDate, ManufactureDate                  *time.Time
+	ManufacturerName, ManufacturingLicenceNumber *string
+	MRPPaise, PurchasePricePaise                 *int64
+}
+
+// Fill sets the given fields the batch misses, as [product.Product.Fill]: a field it already has
+// is [ErrAlreadySet] (an [*AlreadySetError] naming every such field) unless the value is the
+// same; a fill never clears; every value is checked (the expiry a month end, after the
+// manufacture date when both are known) before any is set, so a refused fill changes nothing.
+// A fill that sets something bumps the version, as every batch write does, and records a
+// [FilledEvent] naming the filled fields and the actor.
+func (b *Batch) Fill(actorID membership.ID, f BatchFill, now time.Time) error {
+	if actorID.IsZero() {
+		return fmt.Errorf("%w: actorID required", ErrInvalid)
+	}
+	next := *b
+	var already, filled []string
+	note := func(field string, isSet, same bool, apply func()) {
+		switch {
+		case !isSet:
+			apply()
+			filled = append(filled, field)
+		case !same:
+			already = append(already, field)
+		}
+	}
+	if f.ExpiryDate != nil {
+		e := utcOrZero(*f.ExpiryDate)
+		if e.IsZero() || !expiry.IsMonthEnd(e) {
+			return fmt.Errorf("%w: expiry_date must be the last day of the printed month", ErrInvalid)
+		}
+		note(FieldExpiryDate, b.HasExpiry(), b.expiryDate.Equal(e), func() { next.expiryDate = e })
+	}
+	if f.ManufactureDate != nil {
+		m := utcOrZero(*f.ManufactureDate)
+		if m.IsZero() {
+			return fmt.Errorf("%w: manufacture_date required", ErrInvalid)
+		}
+		note(FieldManufactureDate, !b.manufactureDate.IsZero(), b.manufactureDate.Equal(m), func() { next.manufactureDate = m })
+	}
+	for _, t := range []struct {
+		field    string
+		in       *string
+		cur      string
+		dst      *string
+		maxChars int
+	}{
+		{FieldManufacturerName, f.ManufacturerName, b.manufacturerName, &next.manufacturerName, ManufacturerNameMaxLen},
+		{FieldManufacturingLicenceNumber, f.ManufacturingLicenceNumber, b.manufacturingLicenceNumber, &next.manufacturingLicenceNumber, ManufacturingLicenceMax},
+	} {
+		if t.in == nil {
+			continue
+		}
+		v := strings.TrimSpace(*t.in)
+		if v == "" {
+			return fmt.Errorf("%w: %s required", ErrInvalid, t.field)
+		}
+		if err := textlimit.Chars(t.field, v, t.maxChars); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		note(t.field, t.cur != "", t.cur == v, func() { *t.dst = v })
+	}
+	for _, m := range []struct {
+		field string
+		in    *int64
+		cur   int64
+		isSet bool
+		apply func(int64)
+	}{
+		{FieldMRP, f.MRPPaise, b.mrpPaise, b.hasMRP, func(v int64) { next.mrpPaise, next.hasMRP = v, true }},
+		{FieldPurchasePrice, f.PurchasePricePaise, b.purchasePricePaise, b.hasPurchasePrice, func(v int64) { next.purchasePricePaise, next.hasPurchasePrice = v, true }},
+	} {
+		if m.in == nil {
+			continue
+		}
+		v := *m.in
+		if v < 0 {
+			return fmt.Errorf("%w: %s must be >= 0 (got %d)", ErrInvalid, m.field, v)
+		}
+		note(m.field, m.isSet, m.cur == v, func() { m.apply(v) })
+	}
+	if len(already) > 0 {
+		return &AlreadySetError{Fields: already}
+	}
+	if err := checkDates(next.manufactureDate, next.expiryDate); err != nil {
+		return err
+	}
+	if len(filled) == 0 {
+		return nil
+	}
+	next.version++
+	next.updatedAt = now.UTC()
+	*b = next
+	b.recordEvent(FilledEvent{
+		BatchID: b.id, ProductID: b.productID, TenantID: b.tenantID, ActorID: actorID,
+		Fields: filled, At: b.updatedAt,
+	})
+	return nil
+}

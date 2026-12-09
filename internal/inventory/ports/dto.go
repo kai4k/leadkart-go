@@ -7,6 +7,7 @@ package ports
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 )
 
@@ -21,24 +22,32 @@ import (
 // matches the domain's "empty manufacturer = absent" semantic without
 // the cross-talk per ADR 0061 amendment 1 (M5).
 type ProductDto struct {
-	ID           string `json:"id"`
-	TenantID     string `json:"tenant_id"`
-	SKU          string `json:"sku"`
-	Name         string `json:"name"`
-	DosageForm   string `json:"dosage_form"`
-	PackSize     string `json:"pack_size"`
-	HSNCode      string `json:"hsn_code"`
-	GSTRateBps   int    `json:"gst_rate_bps"`
-	Manufacturer string `json:"manufacturer,omitzero"`
-	IsActive     bool   `json:"is_active"`
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id"`
+	SKU      string `json:"sku"`
+	Name     string `json:"name"`
+	// DosageForm, PackSize, HSNCode, GSTRateBps and GSTRateID are null when an import left them
+	// missing (missing_fields names them; the PATCH fills the first three once).
+	DosageForm   *string `json:"dosage_form"`
+	PackSize     *string `json:"pack_size"`
+	HSNCode      *string `json:"hsn_code"`
+	GSTRateBps   *int    `json:"gst_rate_bps"`
+	Manufacturer string  `json:"manufacturer,omitzero"`
+	IsActive     bool    `json:"is_active"`
+	// OwnBrand is whether the company sells the product under its own brand; null when not known.
+	OwnBrand *bool `json:"own_brand"`
+	// MissingFields is the product's gaps, each with the actions it blocks (completeness; drug_schedule
+	// only when the company requires a schedule); always an array. Incomplete is len > 0.
+	MissingFields []completeness.Gap `json:"missing_fields"`
+	Incomplete    bool               `json:"incomplete"`
 	// GSTRateID and GSTRateLabel name the entry of the company GST list the product
-	// uses (empty for a product that predates the list, or when the entry is gone).
-	GSTRateID            string `json:"gst_rate_id,omitzero"`
-	GSTRateLabel         string `json:"gst_rate_label,omitzero"`
-	DefaultSaleRatePaise int64  `json:"default_sale_rate_paise"`
-	GenericName          string `json:"generic_name,omitzero"`
-	Composition          string `json:"composition,omitzero"`
-	StorageCondition     string `json:"storage_condition,omitzero"`
+	// uses (null / absent when it has none, or when the entry is gone).
+	GSTRateID            *string `json:"gst_rate_id"`
+	GSTRateLabel         string  `json:"gst_rate_label,omitzero"`
+	DefaultSaleRatePaise int64   `json:"default_sale_rate_paise"`
+	GenericName          string  `json:"generic_name,omitzero"`
+	Composition          string  `json:"composition,omitzero"`
+	StorageCondition     string  `json:"storage_condition,omitzero"`
 	// DrugSchedule is the class id (absent when the product carries none);
 	// DrugScheduleLabel is its current label in the company list.
 	DrugSchedule      string    `json:"drug_schedule,omitzero"`
@@ -130,6 +139,11 @@ type UpdateProductRequest struct {
 	ProductCategory          *string `json:"product_category,omitzero"`
 	ReorderLevel             *int    `json:"reorder_level,omitzero"`
 	ExpiryAlertThresholdDays *int    `json:"expiry_alert_threshold_days,omitzero"`
+	// DosageForm, PackSize and HSNCode fill a field an import left missing: fill-only, so a
+	// product that already has a different value answers 422 field_already_set.
+	DosageForm *string `json:"dosage_form,omitzero"`
+	PackSize   *string `json:"pack_size,omitzero"`
+	HSNCode    *string `json:"hsn_code,omitzero"`
 }
 
 // ProductCategoryDto is one allowed product category. It carries no GST rate: a
@@ -158,19 +172,28 @@ type ListProductsResponse struct {
 
 // BatchDto is the wire shape for a single Batch.
 type BatchDto struct {
-	ID              string    `json:"id"`
-	ProductID       string    `json:"product_id"`
-	TenantID        string    `json:"tenant_id"`
-	BatchNumber     string    `json:"batch_number"`
-	ManufactureDate time.Time `json:"manufacture_date"`
+	ID          string `json:"id"`
+	ProductID   string `json:"product_id"`
+	TenantID    string `json:"tenant_id"`
+	BatchNumber string `json:"batch_number"`
+	// ManufactureDate, ExpiryMonth, ExpiryDate, ManufacturerName, ManufacturingLicenceNumber,
+	// MRPPaise and PurchasePricePaise are null when the batch has none (an import left them
+	// missing; PATCH /inventory/batches/{id} fills them once). A batch without an expiry takes
+	// stock in but is never reserved or sold; one without an MRP is never reserved.
+	ManufactureDate *time.Time `json:"manufacture_date"`
 	// ExpiryMonth is the printed month ("2027-03"); ExpiryDate is its last day.
-	ExpiryMonth                string    `json:"expiry_month"`
-	ExpiryDate                 time.Time `json:"expiry_date"`
-	ManufacturerName           string    `json:"manufacturer_name"`
-	ManufacturingLicenceNumber string    `json:"manufacturing_licence_number"`
-	MRPPaise                   int64     `json:"mrp_paise"`
-	PurchasePricePaise         int64     `json:"purchase_price_paise"`
-	QuantityOnHand             int64     `json:"quantity_on_hand"`
+	ExpiryMonth                *string    `json:"expiry_month"`
+	ExpiryDate                 *time.Time `json:"expiry_date"`
+	ManufacturerName           *string    `json:"manufacturer_name"`
+	ManufacturingLicenceNumber *string    `json:"manufacturing_licence_number"`
+	MRPPaise                   *int64     `json:"mrp_paise"`
+	PurchasePricePaise         *int64     `json:"purchase_price_paise"`
+	// SupplierID is the purchase supplier the manufacturer resolved to on import; null when none.
+	SupplierID *string `json:"supplier_id"`
+	// MissingFields is the batch's gaps, each with the actions it blocks; always an array.
+	MissingFields  []completeness.Gap `json:"missing_fields"`
+	Incomplete     bool               `json:"incomplete"`
+	QuantityOnHand int64              `json:"quantity_on_hand"`
 	// QuantityReserved is the part of QuantityOnHand held for confirmed
 	// orders; only the free units can be sold, moved out or adjusted down.
 	QuantityReserved int64 `json:"quantity_reserved"`
@@ -181,14 +204,28 @@ type BatchDto struct {
 	QuantityAvailable  int64 `json:"quantity_available"`
 	QuantityUnsellable int64 `json:"quantity_unsellable"`
 	// Sellable is the one expiry rule applied to this batch today;
-	// LastSellableDay (YYYY-MM-DD) is the last day it may be sold;
+	// LastSellableDay (YYYY-MM-DD) is the last day it may be sold, null without an expiry;
 	// PastPrintedExpiry is the legal limit (no setting moves it).
 	Sellable          bool      `json:"sellable"`
-	LastSellableDay   string    `json:"last_sellable_day"`
+	LastSellableDay   *string   `json:"last_sellable_day"`
 	PastPrintedExpiry bool      `json:"past_printed_expiry"`
 	Version           int64     `json:"version"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+// FillBatchRequest — PATCH /api/v1/inventory/batches/{batchId}: fills the printed fields an
+// import left missing. Fill-only (owner Ruling 19): a member the batch already has with another
+// value answers 422 field_already_set; the same value again changes nothing. Omitted members are
+// left alone.
+type FillBatchRequest struct {
+	// Expiry is the month printed on the label ("2027-03"); the batch is valid through its last day.
+	Expiry                     *string    `json:"expiry,omitzero"`
+	ManufactureDate            *time.Time `json:"manufacture_date,omitzero"`
+	MRPPaise                   *int64     `json:"mrp_paise,omitzero"`
+	PurchasePricePaise         *int64     `json:"purchase_price_paise,omitzero"`
+	ManufacturerName           *string    `json:"manufacturer_name,omitzero"`
+	ManufacturingLicenceNumber *string    `json:"manufacturing_licence_number,omitzero"`
 }
 
 // AddBatchRequest — POST /api/v1/inventory/products/{productId}/batches.
@@ -330,4 +367,10 @@ const (
 	ErrCodeInvalidStatusFilter     = "invalid_status_filter"
 	ErrCodeConcurrencyConflict     = "concurrency_conflict"
 	ErrCodeInternalError           = "internal_error"
+	// ErrCodeInvalidMissingFilter is a ?missing= value that names no gap (a product field or
+	// batch.<field>).
+	ErrCodeInvalidMissingFilter = "invalid_missing_filter"
+	// ErrCodeFieldAlreadySet is a fill of a field the record already has (fill-only); errors
+	// names each such member.
+	ErrCodeFieldAlreadySet = "field_already_set"
 )

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
@@ -95,6 +96,9 @@ var refusals = []refusal{
 // over its limit answers its field-named code; anything else is logged and answers 500.
 func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	if writeExtendedRefusal(w, err) {
+		return
+	}
+	if completeness.WriteProblem(w, err) { // a product imported without a GST rate (preflight H2)
 		return
 	}
 	for _, f := range refusals {

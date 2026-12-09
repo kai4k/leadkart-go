@@ -37,6 +37,11 @@ type UpdateProductCommand struct {
 	StorageCondition         *string
 	// DrugSchedule is the class id; a pointer to "" clears it. nil leaves it alone.
 	DrugSchedule *string
+	// DosageForm, PackSize and HSNCode fill a field an import left missing ([product.Product.Fill]):
+	// fill-only, so a product that has a different value refuses with [product.ErrAlreadySet].
+	DosageForm *string
+	PackSize   *string
+	HSNCode    *string
 }
 
 // UpdateProductHandler runs load → updateFn → persist plus event drain under
@@ -73,6 +78,12 @@ func (h UpdateProductHandler) Handle(ctx context.Context, cmd UpdateProductComma
 		return fmt.Errorf("update product: read policy: %w", err)
 	}
 	err = h.products.UpdateByID(ctx, cmd.TenantID, cmd.ProductID, func(p *product.Product) (bool, error) {
+		if cmd.DosageForm != nil || cmd.PackSize != nil || cmd.HSNCode != nil {
+			// The fill records its own UpdatedEvent naming the filled fields.
+			if err := p.Fill(cmd.ActorMembershipID, product.ProductFill{DosageForm: cmd.DosageForm, PackSize: cmd.PackSize, HSNCode: cmd.HSNCode}, now); err != nil {
+				return false, err
+			}
+		}
 		var rate *int
 		if cmd.GSTRateID != nil || cmd.DrugSchedule != nil {
 			if cmd.GSTRateID != nil && *cmd.GSTRateID == "" {

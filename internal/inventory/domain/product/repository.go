@@ -48,6 +48,13 @@ type Repository interface {
 	// TenantID is read from the aggregate. Returns [ErrSKUTaken] on unique-index violation.
 	Add(ctx context.Context, p *Product) error
 
+	// AddMany persists the products of one import chunk (all of one tenant) in ONE multi-row
+	// statement, joining the ambient unit of work or opening a tenant transaction of its own.
+	// Imported products carry no events; a product that has some is refused (this path would lose
+	// them). [ErrSKUTaken] when a SKU is taken (by an active or an inactive product). All or
+	// nothing.
+	AddMany(ctx context.Context, tenantID tenant.ID, ps []*Product) error
+
 	// UpdateByID loads (scoped to tenantID), calls updateFn, and persists + emits events in one tx.
 	// updateFn returns (true, nil) to commit, (false, nil) to abort, (_, err) to roll back.
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*Product) (bool, error)) error

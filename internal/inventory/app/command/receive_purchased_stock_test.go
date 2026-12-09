@@ -32,8 +32,8 @@ func TestReceivePurchasedStock_CreatesTheBatchThenAddsToIt(t *testing.T) {
 		t.Fatalf("the first receipt creates the batch: %+v", first)
 	}
 	b := batches.Batches[first.BatchID]
-	if b.QuantityOnHand() != 125 || b.PurchasePricePaise() != 4000 {
-		t.Fatalf("on hand %d cost %d, want 125 at the landed rate 4000", b.QuantityOnHand(), b.PurchasePricePaise())
+	if b.QuantityOnHand() != 125 || costOf(b) != 4000 {
+		t.Fatalf("on hand %d cost %d, want 125 at the landed rate 4000", b.QuantityOnHand(), costOf(b))
 	}
 
 	cmd.Quantity, cmd.SourceReference = 75, "GRN-0002"
@@ -52,7 +52,7 @@ func TestReceivePurchasedStock_CreatesTheBatchThenAddsToIt(t *testing.T) {
 	if _, err := h.Handle(t.Context(), cmd); err != nil {
 		t.Fatalf("third receipt: %v", err)
 	}
-	if got := batches.Batches[first.BatchID].PurchasePricePaise(); got != 4200 {
+	if got := costOf(batches.Batches[first.BatchID]); got != 4200 {
 		t.Fatalf("landed rate %d, want the weighted average 4200", got)
 	}
 }
@@ -91,7 +91,7 @@ func TestReceivePurchasedStock_RefusesAMismatchedExistingBatch(t *testing.T) {
 	base := command.ReceivePurchasedStockCommand{
 		TenantID: tid, ProductID: p.ID(), ActorMembershipID: actor, BatchNumber: "LOT-1",
 		ManufactureDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ExpiryDate: seeded.ExpiryDate(),
-		ManufacturerName: "Acme", ManufacturingLicenceNumber: "ML-1", MRPPaise: seeded.MRPPaise(), Quantity: 10, SourceReference: "GRN-0003",
+		ManufacturerName: "Acme", ManufacturingLicenceNumber: "ML-1", MRPPaise: mrpOf(seeded), Quantity: 10, SourceReference: "GRN-0003",
 	}
 
 	otherMRP := base

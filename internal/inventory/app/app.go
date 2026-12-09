@@ -26,6 +26,8 @@ type Commands struct {
 	ReactivateProduct command.ReactivateProductHandler
 	AddBatch          command.AddBatchHandler
 	LogStockMovement  command.LogStockMovementHandler
+	// FillBatch fills the printed fields an import left missing on a batch (fill-only).
+	FillBatch command.FillBatchHandler
 }
 
 // Queries aggregates all Inventory query handlers.

@@ -14,11 +14,13 @@ package subscribers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
@@ -62,6 +64,14 @@ func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.O
 		ActorMembershipID: membership.ID(evt.ConfirmedByMembershipID),
 		Lines:             lines,
 	})
+	if gap, ok := errors.AsType[*completeness.MissingError](err); ok {
+		// A short order that a batch waiting for its expiry or MRP could fill: the shortfall is
+		// already emitted and nothing is reserved; a redelivery would answer the same, so the
+		// event is handled. The gap is named for whoever fills it.
+		h.log.WarnContext(ctx, "inventory: reservation shortfall — a batch misses a field, fill it to sell",
+			"order_id", evt.OrderID, "batch_id", gap.RecordID, "batch_number", gap.RecordName, "field", gap.Field)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("inventory reserve-stock: %w", err)
 	}

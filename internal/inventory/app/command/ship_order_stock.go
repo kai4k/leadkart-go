@@ -119,6 +119,10 @@ func (h ShipOrderStockHandler) Handle(ctx context.Context, cmd ShipOrderStockCom
 	for _, o := range outstanding {
 		var releaseOnHand, shipOnHand int64
 		updErr := h.batches.UpdateByID(ctx, cmd.TenantID, o.BatchID, func(b *batch.Batch) (bool, error) {
+			if !b.HasExpiry() {
+				// Unreachable through a reservation (one is refused on such a batch), kept as the rule.
+				return false, missingExpiry(b)
+			}
 			if merr := b.ApplyMovement(batch.MovementRelease, o.Quantity, now, w.Today); merr != nil {
 				return false, merr
 			}
