@@ -208,7 +208,11 @@ func TestDeadLetterReplay_ATimedOutEventIsDeliveredOnceTheBlockClears(t *testing
 		t.Fatalf("replay after the backoff: %d, %v; want 1", n, err)
 	}
 	waitUntil(t, 10*time.Second, "the replayed event reaches the handler", func() bool { return successes.Load() == 1 })
-
+	// The inbox row is written after the handler returns (IdempotentReceiver.Wrap), so
+	// the handler's success can be seen before its row exists: wait for the row.
+	waitUntil(t, 10*time.Second, "the replayed event's inbox row is written", func() bool {
+		return messagingtest.InboxCountForMessage(t, pool, msgID, handler) >= 1
+	})
 	if got := messagingtest.InboxCountForMessage(t, pool, msgID, handler); got != 1 {
 		t.Fatalf("inbox rows for the replayed event: %d, want 1", got)
 	}
