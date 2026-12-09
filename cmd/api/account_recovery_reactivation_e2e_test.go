@@ -173,14 +173,19 @@ func TestE2E_AccountRecovery_ARegistrationForAReturningOwnerNamesTheOperator(t *
 
 	operatorID := ids.NewV7().String()
 	op := mintOperatorJWT(t, f, operatorID, []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
+	// Company a issued the returning person's first login when it added them (every join issues
+	// one, ADR 0079 amendment of 2026-12-09): its issuer is a's owner.
+	if got := initialPasswordIssuers(t, f, returning.personID); len(got) != 1 || got[0] != a.PersonID {
+		t.Fatalf("issued_by of company a's login: %v, want a's owner %s", got, a.PersonID)
+	}
 	suffix := ids.NewV7().String()[24:]
 	reg := f.authedJSON(t, http.MethodPost, "/api/v1/tenants", op, ports.RegisterTenantRequest{
 		Slug: "rr3-returning-" + suffix, LegalName: "Returning Owner Pharma Pvt Ltd", DisplayName: "Returning Owner",
 		AdminEmail: returning.email, AdminPassword: "Owner-Again-2026!" + suffix, AdminFirstName: "Returning", AdminLastName: "Owner",
 	})
 	f.wantStatus(t, "register a company for the returning owner", reg, http.StatusCreated)
-	if got := initialPasswordIssuers(t, f, returning.personID); len(got) != 1 || got[0] != operatorID {
-		t.Fatalf("issued_by of the returning owner's initial password: %v, want exactly the operator %s", got, operatorID)
+	if got := initialPasswordIssuers(t, f, returning.personID); len(got) != 2 || got[1] != operatorID {
+		t.Fatalf("issued_by of the returning owner's initial passwords: %v, want a's owner then exactly the operator %s", got, operatorID)
 	}
 }
 

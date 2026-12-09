@@ -594,36 +594,48 @@ func TestE2E_AccountRecovery_ApproveRacingCancelDecidesOnce(t *testing.T) {
 	}
 }
 
-func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddressChangeOneEmail(t *testing.T) {
+// A login is (company, email) (ADR 0079 amendment, 2026-12-09, goal 5): two companies approving
+// the same new address for their members move both memberships to the one person who holds it
+// (created by whichever approval comes first). A racing creation answers 409
+// person_memberships_changing and succeeds when retried; nothing ever makes two persons with the
+// address.
+func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddressMoveBothToItsPerson(t *testing.T) {
 	f := newE2EFixture(t)
 	a := newRecoveryWorld(t, f, "acruqa")
 	b := newRecoveryWorld(t, f, "acruqb")
 	addr := freshAddress("unique")
 	reqA := f.askEmailChange(t, a.execTok, addr)
 	reqB := f.askEmailChange(t, b.execTok, addr)
+	approve := func(ctx context.Context, id, tok string) (httpResp, error) {
+		return f.tryDo(ctx, http.MethodPost, "/api/v1/email-change-requests/"+id+"/approve", tok, nil, nil)
+	}
 	ra, rb := f.raceTwo(t,
-		func(ctx context.Context) (httpResp, error) {
-			return f.tryDo(ctx, http.MethodPost, "/api/v1/email-change-requests/"+reqA.ID+"/approve", a.owner.AccessToken, nil, nil)
-		},
-		func(ctx context.Context) (httpResp, error) {
-			return f.tryDo(ctx, http.MethodPost, "/api/v1/email-change-requests/"+reqB.ID+"/approve", b.owner.AccessToken, nil, nil)
-		})
-	winner, loser, loserID := ra, rb, reqB.ID
-	if rb.status == http.StatusOK {
-		winner, loser, loserID = rb, ra, reqA.ID
+		func(ctx context.Context) (httpResp, error) { return approve(ctx, reqA.ID, a.owner.AccessToken) },
+		func(ctx context.Context) (httpResp, error) { return approve(ctx, reqB.ID, b.owner.AccessToken) })
+	retry := func(r httpResp, id, tok string) httpResp {
+		if r.status == http.StatusConflict && decodeErrorCode(t, r.body) == ports.ErrCodePersonMembershipsChanging {
+			again, err := approve(t.Context(), id, tok)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return again
+		}
+		return r
 	}
-	if winner.status != http.StatusOK || loser.status != http.StatusConflict || decodeErrorCode(t, loser.body) != ports.ErrCodeEmailTaken {
-		t.Fatalf("approvals: %d %s / %d %s, want one 200 and one 409 email_taken", ra.status, ra.body, rb.status, rb.body)
+	ra, rb = retry(ra, reqA.ID, a.owner.AccessToken), retry(rb, reqB.ID, b.owner.AccessToken)
+	if ra.status != http.StatusOK || rb.status != http.StatusOK {
+		t.Fatalf("approvals: %d %s / %d %s, want both 200", ra.status, ra.body, rb.status, rb.body)
 	}
-	if state, _ := f.storedRequest(t, loserID); state != "pending" {
-		t.Fatalf("the losing request: %s, want pending", state)
-	}
-	var holders int
+	var holders, members int
 	f.asPlatform(t, func(tx pgx.Tx) error {
-		return tx.QueryRow(t.Context(), `SELECT count(*) FROM identity.persons WHERE email = $1`, addr).Scan(&holders)
+		if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM identity.persons WHERE email = $1`, addr).Scan(&holders); err != nil {
+			return err
+		}
+		return tx.QueryRow(t.Context(), `SELECT count(*) FROM identity.tenant_memberships m JOIN identity.persons p ON p.id = m.person_id
+			WHERE p.email = $1 AND m.id = ANY($2::uuid[])`, addr, []string{a.exec.membershipID, b.exec.membershipID}).Scan(&members)
 	})
-	if holders != 1 {
-		t.Fatalf("persons signing in with the address: %d, want 1", holders)
+	if holders != 1 || members != 2 {
+		t.Fatalf("persons with the address: %d, memberships moved to them: %d; want 1 and 2", holders, members)
 	}
 }
 

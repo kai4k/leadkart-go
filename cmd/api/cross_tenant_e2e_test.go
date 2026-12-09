@@ -845,9 +845,11 @@ func TestE2E_PlatformStats_ReflectsState(t *testing.T) {
 	}
 	operators := []string{f.mintPlatformToken(t, "")}
 
-	wantTenants := len(admins)
+	// Each minted operator is a real person who is the admin of a company of their own
+	// (mintOperatorJWTExact: a session needs a family and a login, ADR 0079 amendment).
+	wantTenants := len(admins) + len(operators)
 	wantPersons := len(admins) + len(operators)
-	wantActiveMemberships := len(admins)
+	wantActiveMemberships := len(admins) + len(operators)
 
 	resp := f.authedJSON(t, http.MethodGet, "/api/v1/platform/stats", operators[0], nil)
 	if resp.status != http.StatusOK {
@@ -858,16 +860,16 @@ func TestE2E_PlatformStats_ReflectsState(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	if stats.TenantsTotal != wantTenants {
-		t.Errorf("TenantsTotal = %d, want %d (registerAndLogin × %d)",
-			stats.TenantsTotal, wantTenants, len(admins))
+		t.Errorf("TenantsTotal = %d, want %d (registerAndLogin × %d + mintPlatformToken × %d)",
+			stats.TenantsTotal, wantTenants, len(admins), len(operators))
 	}
 	if stats.PersonsTotal != wantPersons {
 		t.Errorf("PersonsTotal = %d, want %d (registerAndLogin × %d + mintPlatformToken × %d)",
 			stats.PersonsTotal, wantPersons, len(admins), len(operators))
 	}
 	if stats.MembershipsActive != wantActiveMemberships {
-		t.Errorf("MembershipsActive = %d, want %d (registerAndLogin × %d)",
-			stats.MembershipsActive, wantActiveMemberships, len(admins))
+		t.Errorf("MembershipsActive = %d, want %d (registerAndLogin × %d + mintPlatformToken × %d)",
+			stats.MembershipsActive, wantActiveMemberships, len(admins), len(operators))
 	}
 }
 

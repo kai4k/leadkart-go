@@ -745,6 +745,9 @@ func TestChangeUserEmail_MovesTheMembershipCancelsThePendingRequestAndEndsTheSes
 	if err := edit(taken.Email()); !errors.Is(err, command.ErrEmailTaken) {
 		t.Fatalf("taken address: %v, want ErrEmailTaken", err)
 	}
+	if err := edit(from.Email()); !errors.Is(err, person.ErrSameEmail) {
+		t.Fatalf("the member's own address: %v, want person.ErrSameEmail (422 email_same)", err)
+	}
 	*w.writes = nil
 	exec.PullEvents()
 	if err := edit(mustAddr(t, "fixed@example.com")); err != nil {

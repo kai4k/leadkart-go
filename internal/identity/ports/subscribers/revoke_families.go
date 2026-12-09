@@ -76,12 +76,14 @@ func NewRevokeFamiliesOnSecurityChange(
 
 // HandlePasswordChanged handles `identity.person_password_changed.v1`. A login is (company,
 // email) (ADR 0079 amendment): the change ends the person's sessions in the login's company only;
-// an event without a company (none is written any more) ends them all.
+// an event without a company (none is written any more) ends them all. Only the sessions opened
+// up to the change end: one the person opened afterwards proved the new password, and the event
+// may be delivered after it (the change already ended the earlier ones in its transaction).
 func (h *RevokeFamiliesOnSecurityChange) HandlePasswordChanged(
 	ctx context.Context, evt *integrationevents.PersonPasswordChangedV1,
 ) error {
 	if evt.TenantID != "" {
-		return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantID, "password_changed")
+		return h.revokeForTenantOpenedBy(ctx, evt.PersonID.String(), evt.TenantID, "password_changed", evt.OccurredAtUTC)
 	}
 	return h.revokeAll(ctx, evt.PersonID.String(), "password_changed")
 }
@@ -198,6 +200,14 @@ func (h *RevokeFamiliesOnSecurityChange) revokeAllForTenant(ctx context.Context,
 func (h *RevokeFamiliesOnSecurityChange) revokeForTenant(
 	ctx context.Context, personID, tenantID, reason string,
 ) error {
+	return h.revokeForTenantOpenedBy(ctx, personID, tenantID, reason, time.Time{})
+}
+
+// revokeForTenantOpenedBy is [revokeForTenant] limited to the families opened at or before
+// openedBy (the zero time: every family).
+func (h *RevokeFamiliesOnSecurityChange) revokeForTenantOpenedBy(
+	ctx context.Context, personID, tenantID, reason string, openedBy time.Time,
+) error {
 	pid := person.ID(personID)
 	actives, err := h.families.ListActiveForPerson(ctx, pid)
 	if err != nil {
@@ -206,7 +216,7 @@ func (h *RevokeFamiliesOnSecurityChange) revokeForTenant(
 	now := h.now()
 	count := 0
 	for _, f := range actives {
-		if f.TenantID().String() != tenantID {
+		if f.TenantID().String() != tenantID || (!openedBy.IsZero() && f.CreatedAt().After(openedBy)) {
 			continue
 		}
 		fid := f.ID()

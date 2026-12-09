@@ -97,7 +97,7 @@ func (s credentialStore) moveEmail(ctx context.Context, m *membership.Membership
 		return fmt.Errorf("credentials: read the member: %w", err)
 	}
 	if from.Email().Equal(addr) {
-		return nil // the address is already theirs: nothing to move
+		return person.ErrSameEmail // the address is already theirs (422 email_same)
 	}
 	to, err := s.moveTarget(ctx, m, from, addr, staff, now)
 	if err != nil {
