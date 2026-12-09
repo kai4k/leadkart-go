@@ -177,7 +177,7 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 		TenantSlug:    target.Slug().String(),
 		MembershipID:  syntheticMembershipID,
 		SecurityStamp: cmd.OperatorSecurityStamp, // operator's stamp — rotation kills session
-		// The operator's device session: a sign-in elsewhere (one device at a time)
+		// The operator's device session: a sign-in elsewhere (one device per login)
 		// kills the impersonation token with it.
 		FamilyID:    cmd.OperatorSessionID,
 		IsPlatform:  false, // DOWNGRADED — no platform bypass during session

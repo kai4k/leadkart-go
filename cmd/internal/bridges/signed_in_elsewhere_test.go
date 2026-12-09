@@ -15,12 +15,7 @@ import (
 )
 
 type personMemberships struct {
-	all  []*membership.Membership
 	byID map[membership.ID]*membership.Membership
-}
-
-func (p personMemberships) ListAllForPerson(context.Context, person.ID) ([]*membership.Membership, error) {
-	return p.all, nil
 }
 
 func (p personMemberships) GetByID(_ context.Context, tid tenant.ID, id membership.ID) (*membership.Membership, error) {
@@ -38,11 +33,13 @@ func (n namedPerson) GetByID(_ context.Context, id person.ID) (*person.Person, e
 
 type fixedDeactivators struct {
 	byTenant map[tenant.ID][]membership.ID
-	asked    [][]string
+	asked    []tenant.ID
+	perms    [][]string
 }
 
 func (d *fixedDeactivators) ActiveMembershipsHoldingAny(_ context.Context, tid tenant.ID, perms []string) ([]membership.ID, error) {
-	d.asked = append(d.asked, perms)
+	d.asked = append(d.asked, tid)
+	d.perms = append(d.perms, perms)
 	return d.byTenant[tid], nil
 }
 
@@ -50,60 +47,55 @@ func member(id string, tid tenant.ID, pid person.ID, s membership.Status, report
 	return membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(id), TenantID: tid, PersonID: pid, Status: s, ReportsTo: reportsTo})
 }
 
-// Owner decision 4 (2026-12-08): every company other than the one signed in to where the person is
-// Active or Inactive (never Left) is told, through its identity.users.deactivate holders and the
-// person's Active manager there; never the person themself; a switched-off manager is not told.
-func TestSignedInElsewhere_TellsEachCompanyThatStillHasThePerson(t *testing.T) {
+// One device per login (ADR 0079 amendment fix round 1, I1): only the company of the login that
+// signed in is told, through its deactivate holders and the member's Active manager there; never
+// the member themself; no other company is read.
+func TestSignedInElsewhere_TellsOnlyTheLoginsCompany(t *testing.T) {
 	t.Parallel()
 	pid := person.ID(uuid.NewString())
-	x, y, z, left := tenant.ID("t-x"), tenant.ID("t-y"), tenant.ID("t-z"), tenant.ID("t-left")
-	inY := member("m-y", y, pid, membership.StatusActive, "boss-y")
-	inZ := member("m-z", z, pid, membership.StatusInactive, "boss-z")
-	bossY := member("boss-y", y, "other", membership.StatusActive, "")
-	bossZ := member("boss-z", z, "other", membership.StatusInactive, "")
-	ms := personMemberships{
-		all: []*membership.Membership{
-			member("m-x", x, pid, membership.StatusActive, ""), inY, inZ,
-			member("m-left", left, pid, membership.StatusLeft, ""),
-		},
-		byID: map[membership.ID]*membership.Membership{"boss-y": bossY, "boss-z": bossZ},
-	}
-	holders := &fixedDeactivators{byTenant: map[tenant.ID][]membership.ID{
-		y: {"admin-y", "boss-y", "m-y"}, z: {"admin-z"}, left: {"admin-left"}, x: {"admin-x"},
+	x, y := tenant.ID("t-x"), tenant.ID("t-y")
+	ms := personMemberships{byID: map[membership.ID]*membership.Membership{
+		"m-x":    member("m-x", x, pid, membership.StatusActive, "boss-x"),
+		"boss-x": member("boss-x", x, "other", membership.StatusActive, ""),
+		"m-y":    member("m-y", y, pid, membership.StatusActive, ""),
 	}}
+	holders := &fixedDeactivators{byTenant: map[tenant.ID][]membership.ID{x: {"admin-x", "boss-x", "m-x"}, y: {"admin-y"}}}
 	b := SignedInElsewhere{Memberships: ms, Persons: namedPerson{"Asha", "Rao"}, Holders: holders}
-	got, err := b.SignedInElsewhere(t.Context(), uuid.MustParse(pid.String()), x)
+	got, err := b.SignedInElsewhere(t.Context(), uuid.MustParse(pid.String()), x, "m-x")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := notificationscommand.SignedInElsewhere{Name: "Asha Rao", Companies: []notificationscommand.ElsewhereCompany{
-		{TenantID: y, MembershipID: "m-y", Tell: []membership.ID{"admin-y", "boss-y"}},
-		{TenantID: z, MembershipID: "m-z", Tell: []membership.ID{"admin-z"}},
-	}}
-	if got.Name != want.Name || !slices.EqualFunc(got.Companies, want.Companies, func(a, b notificationscommand.ElsewhereCompany) bool {
-		return a.TenantID == b.TenantID && a.MembershipID == b.MembershipID && slices.Equal(a.Tell, b.Tell)
-	}) {
+	want := notificationscommand.SignedInElsewhere{Name: "Asha Rao", Tell: []membership.ID{"admin-x", "boss-x"}}
+	if got.Name != want.Name || !slices.Equal(got.Tell, want.Tell) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
-	for _, perms := range holders.asked {
-		p := permission.IdentityPermissions
-		if !slices.Equal(perms, []string{p.Users.Deactivate, p.Meta.TenantAdmin}) {
-			t.Fatalf("asked for %v, want the deactivate holders", perms)
-		}
+	if !slices.Equal(holders.asked, []tenant.ID{x}) {
+		t.Fatalf("asked companies %v, want only the login's own", holders.asked)
+	}
+	p := permission.IdentityPermissions
+	if !slices.Equal(holders.perms[0], []string{p.Users.Deactivate, p.Meta.TenantAdmin}) {
+		t.Fatalf("asked for %v, want the deactivate holders", holders.perms[0])
 	}
 }
 
-// A person current nowhere else costs one read and tells nobody.
-func TestSignedInElsewhere_NowhereElseTellsNobody(t *testing.T) {
+// A member who is no longer current (Left), gone, or someone else's membership tells nobody; a
+// switched-off manager is not told.
+func TestSignedInElsewhere_NotCurrentTellsNobody(t *testing.T) {
 	t.Parallel()
 	pid := person.ID(uuid.NewString())
+	x := tenant.ID("t-x")
+	ms := personMemberships{byID: map[membership.ID]*membership.Membership{
+		"m-left":   member("m-left", x, pid, membership.StatusLeft, ""),
+		"m-other":  member("m-other", x, "someone-else", membership.StatusActive, ""),
+		"m-off":    member("m-off", x, pid, membership.StatusInactive, "boss-off"),
+		"boss-off": member("boss-off", x, "other", membership.StatusInactive, ""),
+	}}
 	holders := &fixedDeactivators{}
-	b := SignedInElsewhere{
-		Memberships: personMemberships{all: []*membership.Membership{member("m-x", "t-x", pid, membership.StatusActive, "")}},
-		Persons:     namedPerson{"Asha", "Rao"}, Holders: holders,
-	}
-	got, err := b.SignedInElsewhere(t.Context(), uuid.MustParse(pid.String()), "t-x")
-	if err != nil || len(got.Companies) != 0 || len(holders.asked) != 0 {
-		t.Fatalf("got %+v, %v; asked %v", got, err, holders.asked)
+	b := SignedInElsewhere{Memberships: ms, Persons: namedPerson{"Asha", "Rao"}, Holders: holders}
+	for _, id := range []membership.ID{"m-left", "m-other", "m-gone", "m-off"} {
+		got, err := b.SignedInElsewhere(t.Context(), uuid.MustParse(pid.String()), x, id)
+		if err != nil || len(got.Tell) != 0 {
+			t.Fatalf("%s: got %+v, %v; want nobody told", id, got, err)
+		}
 	}
 }

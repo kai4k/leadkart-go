@@ -499,10 +499,9 @@ JOIN   identity.tenant_memberships m ON m.person_id = p.id AND m.tenant_id = sql
 WHERE  p.email = ANY(sqlc.arg(emails)::text[]);
 
 -- name: ListCurrentRefsForPersons :many
--- The current (active or inactive) memberships of each of the persons (owner decision
--- 2026-12-08: the bulk import refuses a LeadKart staff row and warns person_existed for a person
--- who keeps their login). One statement for every person. Cross-tenant: runs under the platform
--- scope.
+-- The current (active or inactive) memberships of each of the persons (owner decision 3,
+-- 2026-12-08: the bulk import refuses a LeadKart staff row). One statement for every person.
+-- Cross-tenant: runs under the platform scope.
 SELECT id, person_id, tenant_id, status
 FROM   identity.tenant_memberships
 WHERE  person_id = ANY(sqlc.arg(person_ids)::uuid[])

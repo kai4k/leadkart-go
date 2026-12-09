@@ -9,8 +9,9 @@
 //   - [ID]: UUIDv7 primary key.
 //   - [email.Address]: globally unique system-wide.
 //   - First/last name: profile data; stored on Person not Membership.
-//   - The failed-login counter and lock (a failure counts against the email; a lock blocks
-//     every membership) and the one current session (one device at a time).
+//   - The current session of each company it signs in to (one device per login, ADR 0079
+//     amendment fix round 1, I1). The failed-attempt counter and lock are each login's
+//     (login.Login); the lockout policy constants stay here, shared with the phantom counter.
 //   - IsActive: rare global suspension (compliance/fraud/operator action).
 //
 // The credential is NOT the person's (ADR 0079 amendment, 2026-12-09): each membership has its
@@ -46,14 +47,15 @@ func (i ID) String() string { return string(i) }
 const nameMaxLen = 100
 
 // Account-lockout thresholds per NIST 800-63B §5.2.2 + OWASP
-// Authentication Cheat Sheet 2025 §7.4. Per-account counter (NOT
-// per-IP — IP rate-limit is a separate concern at the HTTP edge).
+// Authentication Cheat Sheet 2025 §7.4. Per-login counter (login.Login; NOT
+// per-IP — IP rate-limit is a separate concern at the HTTP edge), and the
+// phantom counter of an address with no usable account uses the same policy.
 //
 //   - MaxFailedLogins: how many consecutive failed attempts in the
 //     sliding window trigger a lockout.
 //   - LockoutWindow:   how far back we look when deciding "consecutive"
 //     — last_failed_login_at older than this resets the counter.
-//   - LockoutDuration: how long [Person.LockedUntil] is set into the
+//   - LockoutDuration: how long a login's lock is set into the
 //     future once the threshold is crossed.
 //
 // 10/15min/15min are Auth0 + Okta defaults; the values are deliberately
@@ -72,13 +74,10 @@ type Person struct {
 	firstName              string
 	lastName               string
 	isActive               bool
-	isGloballySuspended    bool      // rare global ban — compliance / fraud / cross-tenant abuse
-	globalSuspensionReason string    // populated when isGloballySuspended; cleared on Lift
-	globallySuspendedAt    time.Time // zero unless suspended; reset on Lift
-	failedLoginCount       int       // NIST 800-63B §5.2.2 sliding-window counter
-	lockedUntil            time.Time // zero unless locked + LockedUntil > now
-	lastFailedLoginAt      time.Time // drives the sliding-window reset
-	currentSession         SessionID // the one signed-in device (zero: never signed in)
+	isGloballySuspended    bool                 // rare global ban — compliance / fraud / cross-tenant abuse
+	globalSuspensionReason string               // populated when isGloballySuspended; cleared on Lift
+	globallySuspendedAt    time.Time            // zero unless suspended; reset on Lift
+	sessions               map[string]SessionID // the signed-in device of each company, by tenant id
 	createdAt              time.Time
 	events                 []Event
 }
@@ -162,11 +161,9 @@ type Snapshot struct {
 	IsGloballySuspended    bool
 	GlobalSuspensionReason string
 	GloballySuspendedAt    time.Time
-	FailedLoginCount       int
-	LockedUntil            time.Time
-	LastFailedLoginAt      time.Time
-	CurrentSession         SessionID
-	CreatedAt              time.Time
+	// Sessions is the current session of each company, keyed by tenant id.
+	Sessions  map[string]SessionID
+	CreatedAt time.Time
 }
 
 // UnmarshalFromDB re-hydrates a Person from persistence. Used ONLY by
@@ -181,10 +178,7 @@ func UnmarshalFromDB(s Snapshot) *Person {
 		isGloballySuspended:    s.IsGloballySuspended,
 		globalSuspensionReason: s.GlobalSuspensionReason,
 		globallySuspendedAt:    s.GloballySuspendedAt,
-		failedLoginCount:       s.FailedLoginCount,
-		lockedUntil:            s.LockedUntil,
-		lastFailedLoginAt:      s.LastFailedLoginAt,
-		currentSession:         s.CurrentSession,
+		sessions:               copySessions(s.Sessions),
 		createdAt:              s.CreatedAt,
 	}
 }
@@ -239,32 +233,6 @@ func (p *Person) GlobalSuspensionReason() string { return p.globalSuspensionReas
 // GloballySuspendedAt returns the timestamp of the most recent global
 // suspension. Zero if not currently suspended.
 func (p *Person) GloballySuspendedAt() time.Time { return p.globallySuspendedAt }
-
-// FailedLoginCount returns the current sliding-window failure count.
-// Reset to 0 on successful login OR when [LockoutWindow] elapses since
-// [Person.LastFailedLoginAt].
-func (p *Person) FailedLoginCount() int { return p.failedLoginCount }
-
-// LockedUntil returns the lockout-expiry timestamp; zero when never
-// locked or after a successful login cleared it. The aggregate's
-// [Person.IsLocked] is the canonical predicate — callers should not
-// compare against `now` themselves.
-func (p *Person) LockedUntil() time.Time { return p.lockedUntil }
-
-// LastFailedLoginAt returns the timestamp of the most recent failed
-// login attempt; zero when [Person.FailedLoginCount] is 0.
-func (p *Person) LastFailedLoginAt() time.Time { return p.lastFailedLoginAt }
-
-// IsLocked reports whether the account is currently locked as of `now`.
-// Per security.md "Login flow ordering": login MUST consult this BEFORE
-// bcrypt-verifying the supplied password, otherwise an attacker can
-// distinguish locked-vs-unlocked accounts by timing.
-func (p *Person) IsLocked(now time.Time) bool {
-	if p.lockedUntil.IsZero() {
-		return false
-	}
-	return now.Before(p.lockedUntil)
-}
 
 // ----- State transitions ----------------------------------------------------
 
@@ -446,76 +414,6 @@ func (p *Person) LiftGlobalSuspension(now time.Time) error {
 		At:       now.UTC(),
 	})
 	return nil
-}
-
-// RegisterFailedLogin records a failed login attempt + applies the
-// NIST 800-63B §5.2.2 lockout rule. Caller supplies `now` so the
-// sliding-window arithmetic stays deterministic + testable (no
-// wall-clock lookup inside the aggregate for hot-path counters).
-//
-// Sliding-window semantics:
-//   - If `now` is more than [LockoutWindow] after the last failure,
-//     the counter is RESET to 1 (the current attempt) rather than
-//     incremented — older failures don't accumulate.
-//   - Otherwise, increment.
-//   - If the new count reaches [MaxFailedLogins], set
-//     [Person.LockedUntil] to now+LockoutDuration + emit
-//     [PersonAccountLockedEvent].
-//
-// Does NOT rotate SecurityStamp — a failed login is not a credential
-// change. The outbox event lets SIEM subscribers correlate the
-// lockout with the IP / device.
-//
-// Idempotency: NOT idempotent. Each call advances state.
-func (p *Person) RegisterFailedLogin(now time.Time) {
-	// Sliding-window reset — if the previous failure is outside the
-	// window, the current attempt is "the first" of a fresh window. Also
-	// clear a now-expired lockout left from a prior window: lockedUntil is
-	// otherwise cleared only on successful login, so without this a fresh
-	// run of failures could never re-lock.
-	if !p.lastFailedLoginAt.IsZero() && now.Sub(p.lastFailedLoginAt) > LockoutWindow {
-		p.failedLoginCount = 0
-		if !p.lockedUntil.IsZero() && !now.Before(p.lockedUntil) {
-			p.lockedUntil = time.Time{}
-		}
-	}
-	p.failedLoginCount++
-	p.lastFailedLoginAt = now
-	// Gate on !IsLocked(now), NOT lockedUntil.IsZero(): an expired prior
-	// lockout leaves lockedUntil non-zero-but-past, which must still allow
-	// re-locking. IsLocked goes false once the duration elapses.
-	if p.failedLoginCount >= MaxFailedLogins && !p.IsLocked(now) {
-		p.lockedUntil = now.Add(LockoutDuration)
-		p.recordEvent(AccountLockedEvent{
-			PersonID:    p.id,
-			LockedUntil: p.lockedUntil,
-			FailedCount: p.failedLoginCount,
-			At:          now,
-		})
-	}
-}
-
-// RegisterSuccessfulLogin clears the failed-login counter + the
-// lockout-expiry. If the account was previously locked OR carried a
-// positive failure count, emits [PersonAccountUnlockedEvent] so SIEM
-// subscribers + audit can correlate the recovery.
-//
-// Does NOT rotate SecurityStamp — a successful login doesn't change
-// the credential, only refreshes its statistical state.
-//
-// Idempotency: callable any number of times; no-op when the counter
-// + lockout state is already clear.
-func (p *Person) RegisterSuccessfulLogin(now time.Time) {
-	hadFailures := p.failedLoginCount > 0 || !p.lockedUntil.IsZero()
-	p.failedLoginCount = 0
-	p.lockedUntil = time.Time{}
-	p.lastFailedLoginAt = time.Time{}
-	if hadFailures {
-		p.recordEvent(AccountUnlockedEvent{
-			PersonID: p.id,
-			At:       now.UTC(),
-		})
-	}
 }
 
 // ----- Event handling -------------------------------------------------------

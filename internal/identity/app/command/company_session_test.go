@@ -1,6 +1,6 @@
 // company_session_test.go — ADR 0079 and its amendment: a person Active in several companies
 // switches company while signed in. The switch opens a session in the other company and ends every
-// other one (one device at a time); only an Active membership of the caller whose login the
+// other one (one device per login); only an Active membership of the caller whose login the
 // session's sign-in proved, its stamp unchanged since, is a target.
 
 package command_test
@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -75,7 +76,7 @@ func TestSwitchCompany_OpensTheOtherCompany(t *testing.T) {
 	if got := fams[0].DeviceLabel(); got != switchDevice {
 		t.Fatalf("the switched session's device %q, want the one switched from %q", got, switchDevice)
 	}
-	if got := w.got(t).CurrentSession(); got.String() != claims.FamilyID {
+	if got := onlySession(t, w.got(t)); got.String() != claims.FamilyID {
 		t.Fatalf("current session %q, want the new one %q", got, claims.FamilyID)
 	}
 	if len(before) != 1 {
@@ -268,6 +269,28 @@ func TestSwitchCompany_CarriesTheProvenSet(t *testing.T) {
 	back, err := w.switcher().Handle(t.Context(), w.switchCmd(t, inB, w.mA.ID()))
 	if err != nil || back.TenantID != w.a.ID() {
 		t.Fatalf("switch back to A: %v in %s, want A", err, back.TenantID)
+	}
+}
+
+// Review T15 M3: a role change in the company the session is in rotates that login's stamp after
+// the sign-in; the refreshed session proves it again, so a switch away and back still opens.
+func TestSwitchCompany_ARotatedStampOfTheCurrentCompanyStillSwitchesBack(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	inA := w.signedInTo(t, w.mA)
+	if err := w.rig.logins.UpdateByID(t.Context(), login.OwnerOf(w.mA), func(l *login.Login) (bool, error) {
+		return true, l.RotateSecurityStamp("role_changed", testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	away := w.switchCmd(t, inA, w.mB.ID())
+	away.Stamp = loginOf(t, w.rig.logins, w.mA.ID()).SecurityStamp().String() // the refreshed token's
+	inB, err := w.switcher().Handle(t.Context(), away)
+	if err != nil {
+		t.Fatalf("switch to B: %v", err)
+	}
+	if back, err := w.switcher().Handle(t.Context(), w.switchCmd(t, inB, w.mA.ID())); err != nil || back.TenantID != w.a.ID() {
+		t.Fatalf("switch back to A after its stamp rotated: %v, want A", err)
 	}
 }
 

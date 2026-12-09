@@ -2,9 +2,10 @@ package person
 
 import "time"
 
-// LockoutOutcome is what the atomic failed-login registration returns: the count
-// and the lock as the database decided them for THIS attempt, from the row it
-// just wrote (not from a snapshot read earlier). The login flow answers 423 or
+// LockoutOutcome is what an atomic failed-attempt registration returns (a login's,
+// or the phantom counter's of an address with no usable account): the count and the
+// lock as the database decided them for THIS attempt, from the row it just wrote (not
+// from a snapshot read earlier). The login flow answers 423 or
 // 401 from it, so concurrent attempts cannot disagree with the stored state.
 type LockoutOutcome struct {
 	// FailedCount is the consecutive-failure count after this attempt.

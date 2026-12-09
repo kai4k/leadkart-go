@@ -1,21 +1,21 @@
-package person_test
+package login_test
 
 import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
-// Lockout-policy + must-change-password tests per ADR 0053. Pure
-// aggregate-level coverage — repository / login-flow integration
-// tests live elsewhere.
+// Lockout-policy tests per ADR 0053, per login since the ADR 0079 amendment (fix round 1, C1).
+// Pure aggregate-level coverage; repository / login-flow tests live elsewhere.
 
 // ----- RegisterFailedLogin --------------------------------------------------
 
-func TestPerson_RegisterFailedLogin_BelowThreshold_OnlyIncrements(t *testing.T) {
+func TestLogin_RegisterFailedLogin_BelowThreshold_OnlyIncrements(t *testing.T) {
 	t.Parallel()
-	p := newPerson(t)
+	p := fresh(t)
 	_ = p.PullEvents()
 
 	now := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
@@ -33,9 +33,9 @@ func TestPerson_RegisterFailedLogin_BelowThreshold_OnlyIncrements(t *testing.T) 
 	}
 }
 
-func TestPerson_RegisterFailedLogin_AtThreshold_Locks(t *testing.T) {
+func TestLogin_RegisterFailedLogin_AtThreshold_Locks(t *testing.T) {
 	t.Parallel()
-	p := newPerson(t)
+	p := fresh(t)
 	_ = p.PullEvents()
 
 	base := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
@@ -53,9 +53,9 @@ func TestPerson_RegisterFailedLogin_AtThreshold_Locks(t *testing.T) {
 	}
 
 	events := p.PullEvents()
-	var locked *person.AccountLockedEvent
+	var locked *login.AccountLockedEvent
 	for i := range events {
-		if le, ok := events[i].(person.AccountLockedEvent); ok {
+		if le, ok := events[i].(login.AccountLockedEvent); ok {
 			locked = &le
 			break
 		}
@@ -71,9 +71,9 @@ func TestPerson_RegisterFailedLogin_AtThreshold_Locks(t *testing.T) {
 	}
 }
 
-func TestPerson_RegisterFailedLogin_OutsideWindow_ResetsCounter(t *testing.T) {
+func TestLogin_RegisterFailedLogin_OutsideWindow_ResetsCounter(t *testing.T) {
 	t.Parallel()
-	p := newPerson(t)
+	p := fresh(t)
 	_ = p.PullEvents()
 
 	t0 := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
@@ -97,15 +97,15 @@ func TestPerson_RegisterFailedLogin_OutsideWindow_ResetsCounter(t *testing.T) {
 	}
 }
 
-// TestPerson_RegisterFailedLogin_RelocksAfterExpiry guards the re-lock
+// TestLogin_RegisterFailedLogin_RelocksAfterExpiry guards the re-lock
 // bug: lockedUntil is cleared only on successful login, so after a first
 // lockout EXPIRES (the user never logs in to clear it) a fresh run of
 // failures in a new window must still re-lock. The prior gate
 // (lockedUntil.IsZero()) left it permanently non-zero-but-past, silently
 // suppressing every subsequent lockout — a brute-force bypass.
-func TestPerson_RegisterFailedLogin_RelocksAfterExpiry(t *testing.T) {
+func TestLogin_RegisterFailedLogin_RelocksAfterExpiry(t *testing.T) {
 	t.Parallel()
-	p := newPerson(t)
+	p := fresh(t)
 	_ = p.PullEvents()
 
 	base := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
@@ -139,7 +139,7 @@ func TestPerson_RegisterFailedLogin_RelocksAfterExpiry(t *testing.T) {
 	// A second AccountLockedEvent must fire for SIEM.
 	var relocked bool
 	for _, e := range p.PullEvents() {
-		if _, ok := e.(person.AccountLockedEvent); ok {
+		if _, ok := e.(login.AccountLockedEvent); ok {
 			relocked = true
 			break
 		}
@@ -151,9 +151,9 @@ func TestPerson_RegisterFailedLogin_RelocksAfterExpiry(t *testing.T) {
 
 // ----- RegisterSuccessfulLogin ----------------------------------------------
 
-func TestPerson_RegisterSuccessfulLogin_ClearsCounter(t *testing.T) {
+func TestLogin_RegisterSuccessfulLogin_ClearsCounter(t *testing.T) {
 	t.Parallel()
-	p := newPerson(t)
+	p := fresh(t)
 	_ = p.PullEvents()
 
 	t0 := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
@@ -162,7 +162,7 @@ func TestPerson_RegisterSuccessfulLogin_ClearsCounter(t *testing.T) {
 	}
 	_ = p.PullEvents() // drain any incidental events
 
-	p.RegisterSuccessfulLogin(testNow)
+	p.RegisterSuccessfulLogin(now)
 	if got := p.FailedLoginCount(); got != 0 {
 		t.Errorf("FailedLoginCount = %d, want 0", got)
 	}
@@ -174,19 +174,19 @@ func TestPerson_RegisterSuccessfulLogin_ClearsCounter(t *testing.T) {
 	}
 }
 
-func TestPerson_RegisterSuccessfulLogin_AfterFailures_EmitsUnlockEvent(t *testing.T) {
+func TestLogin_RegisterSuccessfulLogin_AfterFailures_EmitsUnlockEvent(t *testing.T) {
 	t.Parallel()
-	p := newPerson(t)
+	p := fresh(t)
 	_ = p.PullEvents()
 
 	p.RegisterFailedLogin(time.Date(2026, 5, 23, 12, 30, 0, 0, time.UTC))
 	_ = p.PullEvents()
 
-	p.RegisterSuccessfulLogin(testNow)
+	p.RegisterSuccessfulLogin(now)
 	events := p.PullEvents()
 	var found bool
 	for _, e := range events {
-		if _, ok := e.(person.AccountUnlockedEvent); ok {
+		if _, ok := e.(login.AccountUnlockedEvent); ok {
 			found = true
 			break
 		}
@@ -196,14 +196,14 @@ func TestPerson_RegisterSuccessfulLogin_AfterFailures_EmitsUnlockEvent(t *testin
 	}
 }
 
-func TestPerson_RegisterSuccessfulLogin_Clean_NoEvent(t *testing.T) {
+func TestLogin_RegisterSuccessfulLogin_Clean_NoEvent(t *testing.T) {
 	t.Parallel()
-	p := newPerson(t)
+	p := fresh(t)
 	_ = p.PullEvents()
 
 	// No prior failures — successful login should be a silent no-op
 	// (clean accounts don't emit unlock events).
-	p.RegisterSuccessfulLogin(testNow)
+	p.RegisterSuccessfulLogin(now)
 	if got := p.PullEvents(); len(got) != 0 {
 		t.Errorf("expected 0 events on clean success, got %d", len(got))
 	}
@@ -211,9 +211,9 @@ func TestPerson_RegisterSuccessfulLogin_Clean_NoEvent(t *testing.T) {
 
 // ----- IsLocked --------------------------------------------------------------
 
-func TestPerson_IsLocked_RespectsLockedUntil(t *testing.T) {
+func TestLogin_IsLocked_RespectsLockedUntil(t *testing.T) {
 	t.Parallel()
-	p := newPerson(t)
+	p := fresh(t)
 	_ = p.PullEvents()
 
 	base := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
@@ -236,12 +236,53 @@ func TestPerson_IsLocked_RespectsLockedUntil(t *testing.T) {
 	}
 }
 
-func TestPerson_IsLocked_ZeroLockedUntil_IsNotLocked(t *testing.T) {
+func TestLogin_IsLocked_ZeroLockedUntil_IsNotLocked(t *testing.T) {
 	t.Parallel()
-	p := newPerson(t)
-	if p.IsLocked(testNow) {
-		t.Errorf("fresh Person should not be locked")
+	p := fresh(t)
+	if p.IsLocked(now) {
+		t.Errorf("fresh login should not be locked")
 	}
 }
 
-// ----- MustChangePassword (BRD line 241) ------------------------------------
+// An admin-issued password (a reset or an initial one) clears this login's counter and lock, and
+// says so; the member's own change does not touch it (fix round 1, I4: only that company's admin
+// reset, or the login's own success, clears it).
+func TestLogin_AnAdminIssuedPasswordClearsItsOwnLock(t *testing.T) {
+	t.Parallel()
+	for name, issue := range map[string]func(l *login.Login) error{
+		"reset": func(l *login.Login) error {
+			return l.ResetPasswordByAdmin(hash(t, "r"), "admin", now.Add(time.Hour), now)
+		},
+		"initial": func(l *login.Login) error {
+			return l.IssueInitialPassword(hash(t, "i"), "admin", now.Add(time.Hour), now)
+		},
+	} {
+		l := fresh(t)
+		for i := range person.MaxFailedLogins {
+			l.RegisterFailedLogin(now.Add(time.Duration(i-person.MaxFailedLogins) * time.Second))
+		}
+		_ = l.PullEvents()
+		if err := issue(l); err != nil {
+			t.Fatal(err)
+		}
+		if l.IsLocked(now) || l.FailedLoginCount() != 0 {
+			t.Errorf("%s: locked %v, count %d, want cleared", name, l.IsLocked(now), l.FailedLoginCount())
+		}
+		var unlocked bool
+		for _, e := range l.PullEvents() {
+			_, ok := e.(login.AccountUnlockedEvent)
+			unlocked = unlocked || ok
+		}
+		if !unlocked {
+			t.Errorf("%s: no AccountUnlockedEvent", name)
+		}
+	}
+	l := fresh(t)
+	l.RegisterFailedLogin(now)
+	if err := l.ChangePassword(hash(t, "own"), now); err != nil {
+		t.Fatal(err)
+	}
+	if l.FailedLoginCount() != 1 {
+		t.Errorf("the member's own change moved the counter to %d", l.FailedLoginCount())
+	}
+}

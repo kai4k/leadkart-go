@@ -2,9 +2,11 @@ package login
 
 import (
 	"context"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
 // ErrNotFound is returned when the membership has no login (no row), or, for a write, when the
@@ -33,4 +35,21 @@ type Repository interface {
 	// to roll back. [ErrNotFound] when the membership is gone or is no longer owner.PersonID's
 	// in owner.TenantID.
 	UpdateByID(ctx context.Context, owner Owner, updateFn func(*Login) (bool, error)) error
+
+	// UpdateAfterFailedLogins counts one failed password attempt against the login of each of ids
+	// and applies the lock policy, in ONE atomic statement (the rows locked in membership order,
+	// the new count and lock computed from the locked rows, no read-modify-write in Go), so
+	// concurrent attempts neither lose updates nor guess past a lock (ADR 0068 D12; per login
+	// since fix round 1, C1). It implements exactly [Login.RegisterFailedLogin]'s policy and
+	// records [AccountLockedEvent], in the same transaction, for each login it locks. The
+	// answer has one outcome per id that has a login row; a membership with none is absent.
+	UpdateAfterFailedLogins(ctx context.Context, ids []membership.ID, now time.Time) (map[membership.ID]person.LockoutOutcome, error)
+
+	// UpdateAfterSuccessfulLogin undoes this attempt's own count on the login of id after its
+	// password verified, in ONE atomic statement that never clears a lock set by anyone else: the
+	// counter is reset only when no lock is in force at now, or the lock in force is ownLock (the
+	// one this attempt's registration set when it crossed the threshold; zero otherwise). Records
+	// [AccountUnlockedEvent] when failures or an expired lock preceded the attempt. [ErrNotFound]
+	// when the membership has no login.
+	UpdateAfterSuccessfulLogin(ctx context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error)
 }

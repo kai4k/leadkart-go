@@ -84,29 +84,38 @@ func elsewhereNotices(t *testing.T, f e2eFixture, tok string) []elsewhereNotice 
 	return page.Items
 }
 
-// Owner decision 4 (2026-12-08): a person Active in A and B who signs in to B (the company choice)
-// is reported to A, never to B, and the notice names neither company and opens the member in Team;
-// a switch to A then tells B.
-func TestE2E_SignedInElsewhere_TheOtherCompanyIsTold(t *testing.T) {
+// One device per login (ADR 0079 amendment fix round 1, I1): a person Active in A and B signs in
+// to A, then to B, then to B again on another device. Only the second B sign-in ends a session (B's
+// earlier one) and only B is told, its notice opening the member in Team; A's session stays. A switch
+// of the new B session onto A then ends A's earlier session and tells A alone.
+func TestE2E_SignedInElsewhere_OnlyTheLoginsCompanyIsTold(t *testing.T) {
 	f := newE2EFixture(t)
 	runSignedInElsewhereNotices(t, f)
 	w := f.activeInTwo(t) // one password proves both: the choice, then a switch
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
 
-	inB := f.chooseCompany(t, w, w.membershipB)
-	waitFor(t, "A is told", func() bool { return len(elsewhereNotices(t, f, w.a.AccessToken)) == 1 })
-	got := elsewhereNotices(t, f, w.a.AccessToken)[0]
-	if !strings.HasSuffix(got.Body, " signed in to another company. If they have left, mark them as left.") ||
-		strings.Contains(got.Body, "alpha") || got.Target.Kind != notification.TargetTeamMember || got.Target.ID != w.person.membershipID {
-		t.Fatalf("A's notice %+v, want the member %s in Team and no company named", got, w.person.membershipID)
+	inA := f.chooseCompany(t, w, w.person.membershipID)
+	firstB := f.chooseCompany(t, w, w.membershipB)
+	secondB := f.chooseCompany(t, w, w.membershipB)
+	waitFor(t, "B is told", func() bool { return len(elsewhereNotices(t, f, w.b.AccessToken)) == 1 })
+	got := elsewhereNotices(t, f, w.b.AccessToken)[0]
+	if !strings.HasSuffix(got.Body, " signed in on another device, and the earlier session ended.") ||
+		strings.Contains(got.Body, "zeta") || got.Target.Kind != notification.TargetTeamMember || got.Target.ID != w.membershipB {
+		t.Fatalf("B's notice %+v, want the member %s in Team and no company named", got, w.membershipB)
 	}
-	if n := elsewhereNotices(t, f, w.b.AccessToken); len(n) != 0 {
-		t.Fatalf("B, the company signed in to, was told: %+v", n)
+	if s := f.refreshStatus(t, firstB.RefreshToken); s != http.StatusUnauthorized {
+		t.Fatalf("B's earlier session refreshes %d, want 401 (replaced)", s)
+	}
+	if s := f.refreshStatus(t, inA.RefreshToken); s != http.StatusOK {
+		t.Fatalf("A's session after two B sign-ins refreshes %d, want 200 (untouched)", s)
 	}
 
-	f.wantStatus(t, "switch to A", f.switchCompany(t, inB.AccessToken, w.person.membershipID), http.StatusOK)
-	waitFor(t, "B is told", func() bool { return len(elsewhereNotices(t, f, w.b.AccessToken)) == 1 })
-	if n := elsewhereNotices(t, f, w.b.AccessToken)[0]; n.Target.ID != w.membershipB {
-		t.Fatalf("B's notice opens %+v, want B's member %s", n.Target, w.membershipB)
+	f.wantStatus(t, "switch to A", f.switchCompany(t, secondB.AccessToken, w.person.membershipID), http.StatusOK)
+	waitFor(t, "A is told", func() bool { return len(elsewhereNotices(t, f, w.a.AccessToken)) == 1 })
+	if n := elsewhereNotices(t, f, w.a.AccessToken)[0]; n.Target.ID != w.person.membershipID {
+		t.Fatalf("A's notice opens %+v, want A's member %s", n.Target, w.person.membershipID)
+	}
+	if n := elsewhereNotices(t, f, w.b.AccessToken); len(n) != 1 {
+		t.Fatalf("B has %d notices after the switch away, want still 1", len(n))
 	}
 }

@@ -95,7 +95,7 @@ func TestE2E_PasswordPolicy_ChangePassword(t *testing.T) {
 	if s := f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", owner.AccessToken, nil); s.status != http.StatusOK {
 		t.Fatalf("a refused change must leave the session alone: %d %s", s.status, s.body)
 	}
-	// The old password still signs in; one device at a time, that sign-in is now the
+	// The old password still signs in; one device per login, that sign-in is now the
 	// owner's one session, so the rest of the test uses its token.
 	owner.AccessToken = f.loginPair(t, owner.Email, owner.Password).AccessToken
 

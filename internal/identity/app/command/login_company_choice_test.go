@@ -153,11 +153,13 @@ func TestLogin_TwoCompaniesAnswersAChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.FailedLoginCount() != 0 {
-		t.Fatalf("failed count %d after the right password, want the attempt cleared", stored.FailedLoginCount())
+	for _, m := range []*membership.Membership{w.mA, w.mB} {
+		if n := loginOf(t, w.rig.logins, m.ID()).FailedLoginCount(); n != 0 {
+			t.Fatalf("failed count %d on %s after the right password, want the offered logins cleared", n, m.ID())
+		}
 	}
-	if stored.CurrentSession() != "" {
-		t.Fatalf("current session %q, want none", stored.CurrentSession())
+	if onlySession(t, stored) != "" {
+		t.Fatalf("current session %q, want none", onlySession(t, stored))
 	}
 }
 
@@ -218,8 +220,9 @@ func TestLogin_PasswordOfOneCompanySignsInThereOnly(t *testing.T) {
 }
 
 // ADR 0079 amendment and review M7: no Active login matched but a switched-off one did:
-// membership_switched_off, the attempt not counted; the Active company's own password still
-// signs in there.
+// membership_switched_off, the attempt not counted on the switched-off login whose password it is
+// (it still counts on A's, where it was a wrong password); the Active company's own password
+// still signs in there.
 func TestLogin_OnlyASwitchedOffLoginMatched(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
@@ -233,17 +236,21 @@ func TestLogin_OnlyASwitchedOffLoginMatched(t *testing.T) {
 	if _, err := w.login(t, "b-own-password"); !errors.Is(err, command.ErrMembershipSwitchedOff) {
 		t.Fatalf("B's password: %v, want ErrMembershipSwitchedOff", err)
 	}
-	if n := w.got(t).FailedLoginCount(); n != 0 {
-		t.Fatalf("failed count %d, want the attempt not counted", n)
+	if n := loginOf(t, w.rig.logins, w.mB.ID()).FailedLoginCount(); n != 0 {
+		t.Fatalf("failed count %d on B, want the attempt not counted", n)
+	}
+	if n := loginOf(t, w.rig.logins, w.mA.ID()).FailedLoginCount(); n != 1 {
+		t.Fatalf("failed count %d on A, want the wrong password there counted", n)
 	}
 	if res, err := w.login(t, choicePassword); err != nil || res.TenantID != w.a.ID() {
 		t.Fatalf("A's password: %v in %s, want A", err, res.TenantID)
 	}
 }
 
-// ADR 0079 amendment, goal 2: the lockout is the email's. Once the wrong passwords lock it, the
-// right password of every company is refused until the lock ends.
-func TestLogin_LockoutBlocksEveryCompanyOfTheEmail(t *testing.T) {
+// ADR 0079 amendment fix round 1 (C1): a wrong password counts against each current login it
+// was tried on, so wrong passwords for the email lock every login, and the right password of
+// every company is refused until its lock ends.
+func TestLogin_WrongPasswordsLockEveryLoginTheyWereTriedOn(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
 	w.setPassword(t, w.mB, "b-own-password")
@@ -259,6 +266,82 @@ func TestLogin_LockoutBlocksEveryCompanyOfTheEmail(t *testing.T) {
 	}
 	if fams := w.activeFamilies(t); len(fams) != 0 {
 		t.Fatalf("%d sessions, want none", len(fams))
+	}
+}
+
+// ADR 0079 amendment fix round 1 (C1): the counter is the login's. Nine wrong guesses aimed at
+// company B (Z) count on both logins; a right sign-in at A (X) clears A's count only, so B's
+// counter reaches ten and B is locked: a success in one company never resets another company's
+// lockout. B's own password then opens nothing.
+func TestLogin_ASignInAtOneCompanyNeverClearsAnothersLockout(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPassword(t, w.mB, "b-own-password")
+	for range person.MaxFailedLogins - 1 {
+		if _, err := w.login(t, "guess-for-b"); !errors.Is(err, command.ErrInvalidCredentials) {
+			t.Fatalf("a wrong guess: %v", err)
+		}
+	}
+	res, err := w.login(t, choicePassword)
+	if err != nil || res.MembershipID != w.mA.ID() {
+		t.Fatalf("the right password of A: %v in %s, want a session in A", err, res.MembershipID)
+	}
+	if l := loginOf(t, w.rig.logins, w.mA.ID()); l.FailedLoginCount() != 0 || l.IsLocked(testNow) {
+		t.Fatalf("A's login after its own sign-in: count %d locked %v, want cleared", l.FailedLoginCount(), l.IsLocked(testNow))
+	}
+	if !loginOf(t, w.rig.logins, w.mB.ID()).IsLocked(testNow) {
+		t.Fatal("B's login is not locked: the sign-in at A cleared or skipped B's count")
+	}
+	if res, err := w.login(t, "b-own-password"); err == nil || res.MembershipID == w.mB.ID() {
+		t.Fatalf("B's own password while B is locked: %v in %s, want refused", err, res.MembershipID)
+	}
+}
+
+// One device per LOGIN (ADR 0079 amendment fix round 1, I1): a sign-in to company B ends only
+// B's other sessions; the person's session in A stays current, and its family stays active.
+func TestLogin_ASignInToOneCompanyLeavesTheOtherCompanysSession(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPassword(t, w.mB, "b-own-password")
+	inA, err := w.login(t, choicePassword)
+	if err != nil || inA.MembershipID != w.mA.ID() {
+		t.Fatalf("sign in to A: %v", err)
+	}
+	inB, err := w.login(t, "b-own-password")
+	if err != nil || inB.MembershipID != w.mB.ID() {
+		t.Fatalf("sign in to B: %v", err)
+	}
+	claimsA, err := w.rig.issuer.Verify(inA.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimsB, err := w.rig.issuer.Verify(inB.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := w.got(t)
+	if stored.SessionIn(w.a.ID()) != person.SessionID(claimsA.FamilyID) || stored.SessionIn(w.b.ID()) != person.SessionID(claimsB.FamilyID) {
+		t.Fatalf("sessions %v, want A's and B's both current", stored.Sessions())
+	}
+	if fams := w.activeFamilies(t); len(fams) != 2 {
+		t.Fatalf("%d active sessions, want A's and B's", len(fams))
+	}
+	// A second sign-in to B (another device) replaces B's session only.
+	again, err := w.login(t, "b-own-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimsB2, err := w.rig.issuer.Verify(again.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, err := w.rig.families.GetByID(t.Context(), refreshtoken.FamilyID(claimsB.FamilyID))
+	if err != nil || !ended.IsRevoked() || ended.RevokeReason() != refreshtoken.RevokeReasonSessionReplaced {
+		t.Fatalf("B's first session: %v, want revoked as session_replaced", err)
+	}
+	stored = w.got(t)
+	if stored.SessionIn(w.a.ID()) != person.SessionID(claimsA.FamilyID) || stored.SessionIn(w.b.ID()) != person.SessionID(claimsB2.FamilyID) {
+		t.Fatalf("sessions %v, want A's untouched and B's the new one", stored.Sessions())
 	}
 }
 
@@ -296,12 +379,12 @@ func TestLogin_WrongPasswordNeverRevealsCompanies(t *testing.T) {
 func TestChooseCompany_OpensTheSession(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
-	// An earlier session on another device, in company A.
+	// An earlier session on another device, with B's login.
 	pair, err := refreshmint.Mint()
 	if err != nil {
 		t.Fatal(err)
 	}
-	older, err := refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), w.person.ID(), w.a.ID(), "phone", pair.Hash, time.Hour, testNow)
+	older, err := refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), w.person.ID(), w.b.ID(), "phone", pair.Hash, time.Hour, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +487,7 @@ func TestChooseCompany_SignOutDoesNotReviveTheToken(t *testing.T) {
 	if err := logout.Handle(t.Context(), command.LogoutCommand{RefreshTokenPlain: first.RefreshTokenPlain, Reason: "user-logout"}); err != nil {
 		t.Fatalf("sign out: %v", err)
 	}
-	if got := w.got(t).CurrentSession(); got != "" {
+	if got := onlySession(t, w.got(t)); got != "" {
 		t.Fatalf("current session after the sign-out %q, want none (as when the token was offered)", got)
 	}
 

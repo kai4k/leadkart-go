@@ -66,7 +66,7 @@ type ChooseCompanyCommand struct {
 // longer sign in
 // ([ErrAccountSuspended], [ErrTemporaryPasswordExpired]) or when the company's members may no
 // longer sign in ([ErrTenantSuspended], [ErrTenantNotActive]); a membership no longer Active is
-// [signin.ErrCompanyChoiceExpired]. Otherwise it is the login's session: one device at a time, and
+// [signin.ErrCompanyChoiceExpired]. Otherwise it is the login's session: one device per login, and
 // the session remembers every offered membership as proven (ADR 0079 amendment): the switch may
 // move among them only.
 type ChooseCompanyHandler struct {
@@ -129,14 +129,13 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 		},
 		membership:  cmd.MembershipID,
 		deviceLabel: cmd.DeviceLabel,
-		reason:      refreshtoken.RevokeReasonSessionReplaced,
 	})
 }
 
 // ----- Switch company (ADR 0079) ---------------------------------------------
 
-// ErrSessionNotCurrent refuses a company switch asked from a session that is no longer the person's
-// one current session, or with a security stamp that is no longer theirs (a sign-in elsewhere, a
+// ErrSessionNotCurrent refuses a company switch asked from a session that is no longer the current
+// session of its company, or with a security stamp that is no longer theirs (a sign-in elsewhere, a
 // sign-out, a credential change since the access token was minted). Wire shape: 401 stale_token
 // (the refresh that follows names why the session ended).
 var ErrSessionNotCurrent = errors.New("switch company: the session is no longer current")
@@ -176,8 +175,9 @@ type SwitchCompanyCommand struct {
 // re-reads the person, the current session's login and the target's under a SHARE lock and
 // refuses when the access token's stamp or session is no longer theirs ([ErrSessionNotCurrent])
 // or they may no longer sign in. The new session keeps the proven set of the one it replaces.
-// Otherwise it is the login's session in the target company, and every other session of the person,
-// the caller's own included, ends with reason company_switched (one device at a time).
+// Otherwise it is the login's session in the target company: the caller's own session ends with
+// reason company_switched (the device moved), the target login's other sessions with
+// session_replaced (one device per login), and the person's sessions in other companies stay.
 type SwitchCompanyHandler struct {
 	opener   sessionOpener
 	attempts AttemptLimiter
@@ -214,7 +214,7 @@ func (h SwitchCompanyHandler) Handle(ctx context.Context, cmd SwitchCompanyComma
 			person: cmd.PersonID,
 			before: func(ctx context.Context) error { return h.opener.lockPerson(ctx, cmd.PersonID, ErrSessionNotCurrent) },
 			proof: func(ctx context.Context, cur *person.Person, target *login.Login) ([]refreshtoken.Proof, error) {
-				if cur.CurrentSession() != person.SessionID(cmd.CurrentFamily) {
+				if !cur.HoldsSession(person.SessionID(cmd.CurrentFamily)) {
 					return nil, ErrSessionNotCurrent
 				}
 				from, err := h.opener.recheckLogin(ctx, cmd.CurrentMembership, ErrSessionNotCurrent)
@@ -229,13 +229,16 @@ func (h SwitchCompanyHandler) Handle(ctx context.Context, cmd SwitchCompanyComma
 				if !current.Proves(target.MembershipID().String(), target.SecurityStamp().String()) {
 					return nil, ErrCompanyNotYours
 				}
-				return current.Proven(), nil
+				// The company switched away from is proven by the live session itself, at its
+				// login's stamp now (review T15 M3: a role change there since the sign-in rotated it,
+				// and a switch back must still open).
+				return reproved(current.Proven(), cmd.CurrentMembership, from.SecurityStamp().String()), nil
 			},
 			refused: ErrCompanyNotYours,
 		},
 		membership:  cmd.MembershipID,
 		deviceLabel: current.DeviceLabel(),
-		reason:      refreshtoken.RevokeReasonCompanySwitched,
+		from:        cmd.CurrentFamily,
 	})
 }
 
@@ -292,12 +295,13 @@ type credentialCheck struct {
 }
 
 // sessionStart is one session to open: who (check), in which membership, on which device, and
-// the reason the person's other sessions end with (one device at a time).
+// (a switch) the session it moves the device from, which ends with reason company_switched. The
+// person's other sessions in the same company end with session_replaced (one device per login).
 type sessionStart struct {
 	check       credentialCheck
 	membership  membership.ID
 	deviceLabel string
-	reason      string
+	from        refreshtoken.FamilyID
 }
 
 // sessionRead is what the session transaction read under its locks: the new family and the
@@ -440,7 +444,7 @@ func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, member
 			return fmt.Errorf("%s: persist family: %w", o.op, err)
 		}
 		in := person.SessionCompany{TenantID: family.TenantID().String(), MembershipID: membershipID.String()}
-		if err := o.replaceSession(ctx, s.check.person, family.ID(), in, s.reason); err != nil {
+		if err := o.replaceSession(ctx, s.check.person, family.ID(), in, s.from); err != nil {
 			return err
 		}
 		read = sessionRead{family: family, stamp: l.SecurityStamp().String(), mustChange: l.MustChangePassword()}
@@ -537,28 +541,41 @@ func refusalItself(err error) error {
 	return err
 }
 
-// replaceSession makes the new family the person's one session and ends every other one (owner
-// decision 2026-11-29: "1 person can login from 1 device at a time only. If he tries to sign in
-// from other device sign out from other one."), with reason (session_replaced for a sign-in). In
-// the session transaction, after the family insert: the person row (NO KEY UPDATE) records the
-// session, which evicts the cached session guard after the commit, so every access token of the
-// other sessions answers 401 session_replaced on its very next request; then their refresh
-// families are revoked (one outbox event and audit row each). Lock order person → family rows, as
-// the credential changes take them. Two sign-ins of one person serialise on the person row, so
-// the one that commits last is the one session left: the last sign-in wins, deterministically.
-// The session names the company it opens in (in), so the person's other companies are told.
-func (o sessionOpener) replaceSession(ctx context.Context, id person.ID, session refreshtoken.FamilyID, in person.SessionCompany, reason string) error {
+// replaceSession makes the new family the person's session in its company and ends every other
+// session of the same login (owner decision 2026-11-29: "1 person can login from 1 device at a
+// time only. If he tries to sign in from other device sign out from other one."; per login since
+// the ADR 0079 amendment fix round 1, I1: a login is (company, email), so a sign-in to X never
+// ends, or is told to, the person's sessions in another company). In the session transaction,
+// after the family insert: the person row (NO KEY UPDATE) records the session, which evicts the
+// cached session guard after the commit, so every access token of the replaced session answers
+// 401 session_replaced on its very next request; then the person's other refresh families in
+// that company are revoked (session_replaced; one outbox event and audit row each), and, for a
+// switch, the session the device moved from (from, company_switched). Lock order person → family
+// rows, as the credential changes take them. Two sign-ins of one person serialise on the person
+// row, so the one that commits last is the one session left there: the last sign-in wins.
+func (o sessionOpener) replaceSession(ctx context.Context, id person.ID, session refreshtoken.FamilyID, in person.SessionCompany, from refreshtoken.FamilyID) error {
 	now := o.now()
 	if err := o.persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
 		if err := p.StartSession(person.SessionID(session), in, now); err != nil {
 			return false, err
 		}
+		p.EndSession(person.SessionID(from), now)
 		return true, nil
 	}); err != nil {
 		return fmt.Errorf("%s: start session: %w", o.op, err)
 	}
-	if err := revokeFamilies(ctx, o.families, id, session, reason, now); err != nil {
+	sameLogin := func(f *refreshtoken.Family) bool {
+		return f.ID() != session && f.ID() != from && f.TenantID().String() == in.TenantID
+	}
+	if err := revokeFamiliesWhere(ctx, o.families, id, sameLogin, refreshtoken.RevokeReasonSessionReplaced, now); err != nil {
 		return fmt.Errorf("%s: end the other sessions: %w", o.op, err)
+	}
+	if from.IsZero() {
+		return nil
+	}
+	moved := func(f *refreshtoken.Family) bool { return f.ID() == from }
+	if err := revokeFamiliesWhere(ctx, o.families, id, moved, refreshtoken.RevokeReasonCompanySwitched, now); err != nil {
+		return fmt.Errorf("%s: end the session switched from: %w", o.op, err)
 	}
 	return nil
 }
@@ -590,4 +607,15 @@ func (o sessionOpener) checkSessionTarget(ctx context.Context, id person.ID, mem
 	default:
 		return refused
 	}
+}
+
+// reproved is proofs with membership id's proof at stamp, added when it is missing.
+func reproved(proofs []refreshtoken.Proof, id membership.ID, stamp string) []refreshtoken.Proof {
+	for i, p := range proofs {
+		if p.MembershipID == id.String() {
+			proofs[i].Stamp = stamp
+			return proofs
+		}
+	}
+	return append(proofs, refreshtoken.Proof{MembershipID: id.String(), Stamp: stamp})
 }

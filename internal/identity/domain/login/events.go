@@ -53,3 +53,24 @@ type SecurityStampRotatedEvent struct {
 }
 
 func (SecurityStampRotatedEvent) isLoginEvent() {}
+
+// AccountLockedEvent fires when [Login.RegisterFailedLogin] (or the repository's atomic statement)
+// crosses [person.MaxFailedLogins] and locks this login until LockedUntil (NIST 800-63B §5.2.2):
+// SIEM correlates it with the caller. No session ends; the lock expires by itself.
+type AccountLockedEvent struct {
+	Owner       Owner
+	LockedUntil time.Time
+	FailedCount int
+	At          time.Time
+}
+
+func (AccountLockedEvent) isLoginEvent() {}
+
+// AccountUnlockedEvent fires when this login's counter or lock is cleared after failures: its own
+// successful sign-in, or an admin-issued password. Closes the SIEM correlation window.
+type AccountUnlockedEvent struct {
+	Owner Owner
+	At    time.Time
+}
+
+func (AccountUnlockedEvent) isLoginEvent() {}

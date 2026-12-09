@@ -520,7 +520,8 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.PurchaseAlertHandlers(notificationsPurchaseAlertSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.MembersImportedHandlers(notificationssubscribers.NewMembersImportedSubscriber(notificationsCreate, logger))...)
-	// Owner decision 4 (2026-12-08): each sign-in tells the person's other companies (never which one).
+	// One device per login (ADR 0079 amendment fix round 1): a sign-in that ends the login's earlier
+	// session tells that company's admins and the member's manager; no other company.
 	signedInElsewhere := bridges.SignedInElsewhere{
 		Memberships: adapters.NewMembershipRepository(pool, tx),
 		Persons:     adapters.NewPersonRepository(pool, tx),

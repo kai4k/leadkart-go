@@ -267,18 +267,20 @@ paths:
           description: |
             `invalid_credentials`: a password that matches the login of none of the person's
             current memberships, an unknown or malformed email, a person with no usable
-            membership, all in the same shape; the attempt counts ONCE against the email however
-            many companies the person belongs to, and a lockout (`423`) blocks every one of them. The body carries
-            `attempts_left`: how many more wrong passwords this address may try before the
-            account pauses (`423`), counted from the attempt just refused (`9` after the
-            first of ten). It is present for EVERY address, with the same countdown (a
+            membership, all in the same shape. The lockout is per login (ADR 0079 amendment fix
+            round 1): a wrong password counts once against each current login it was tried on, and
+            a sign-in or an admin reset in one company never clears another's. The body carries
+            `attempts_left`: how many more wrong passwords may be tried before the sign-in pauses
+            (`423`), the fewest left among the logins tried, counted from the attempt just refused
+            (`9` after the first of ten). It is present for EVERY address, with the same countdown (a
             real account keeps its own counter, an address with no account a counter keyed
             by a hash of the email, and a malformed email always answers `9`), so it says
             nothing about whether an account exists. The attempt that crosses the threshold
             is the `423`, never a `401` with `0`. A person with no usable membership who
             sends the RIGHT password gets exactly the answer of a wrong one: the attempt
             counts, the countdown goes on, and on the tenth try it is the `423`. Only a
-            sign-in that opens a session clears the count.
+            login's own successful sign-in, or that company's admin reset of it, clears its count.
+            Every answer of this route costs the same work: at least three password verifies.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -344,7 +346,8 @@ paths:
             An email with no usable account (unknown, deactivated, GLOBALLY
             SUSPENDED) locks on the same schedule and answers identically, so 423 does not
             reveal that an account exists (ADR 0068 D12). While locked, even the correct
-            password answers 423.
+            password answers 423. Per login (ADR 0079 amendment fix round 1): `423` only when
+            every login the password was tried on is locked; Retry-After is the earliest unlock.
           headers:
             Retry-After:
               description: Seconds until the account unlocks.
@@ -1386,8 +1389,7 @@ paths:
         login in any other company is untouched, and no password set under another company's
         authority signs in here. They switch between companies their sign-in proved with
         `POST /api/v1/auth/company-switches`. Adding them is never refused for being current
-        elsewhere (owner decision 1): marking them as left is the other company's job, and it is told
-        when they sign in here (`member_signed_in_elsewhere`). An address of LeadKart staff (a current
+        elsewhere (owner decision 1): marking them as left is the other company's job. An address of LeadKart staff (a current
         member of the platform tenant) is never added by a company: `409 staff_email`.
 
         Every initial password, a brand-new person's too, must be changed at the first sign-in and
@@ -2150,9 +2152,11 @@ paths:
         a member's sign-in email in THIS company directly (no confirmation email is sent): the
         membership, with its login, moves to the person who has the new address, created with the
         member's name when there is none; the person's memberships in other companies keep the old
-        address. The address must not be a person already in this company (409 `email_taken`, field
-        `email`) and must differ from the current one (422 `email_same`). The login's security stamp
-        rotates, the old person's refresh sessions in this company end, their pending email-change
+        address. The address's person must be current in no company (409 `email_taken`, field
+        `email`; owner 2026-12-10: a move never joins a person someone signs in as, so when two
+        companies approve one new address the second is refused) and must differ from the current
+        one (422 `email_same`); a person current nowhere is joined. The login's security stamp
+        rotates, the old person's session and refresh sessions in this company end, their pending email-change
         request here (if any) is cancelled (`email_changed`), and the member is told in their inbox
         (notification category `email_change`). Audited (`identity.person_email_changed.v1`, with
         `moved_to_person_id`).
@@ -2195,7 +2199,7 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`email_taken` (with `errors.email`), `user_inactive`, `person_memberships_changing` or `member_roles_inconsistent`; nothing was changed"
+          description: "`email_taken` (with `errors.email`), `user_inactive`, `person_memberships_changing`, `member_roles_inconsistent` or `write_conflict` (a concurrent change deadlocked with this one; retry); nothing was changed"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -2975,7 +2979,7 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`email_change_request_not_pending`, or `email_taken`"
+          description: "`email_change_request_not_pending`, `email_taken`, or `write_conflict` (retry)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -3598,7 +3602,8 @@ paths:
         Approving changes the requester's sign-in email in THIS company in the same transaction (ADR
         0079 amendment, 2026-12-09: the membership, with its login, moves to the person who has the
         new address, created when there is none; the address is checked again: 409 `email_taken`
-        when that person is already in this company, and the request stays pending), rotates the
+        when that person is current in any company (the second of two companies approving one
+        address), and the request stays pending), rotates the
         login's stamp, ends the requester's refresh sessions in this company, and tells the
         requester in their inbox (notification category `email_change`). Their memberships in
         other companies keep the old address.
@@ -3631,7 +3636,7 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`email_change_request_not_pending`, `email_taken`, `user_inactive`, `person_memberships_changing` or `member_roles_inconsistent`; nothing was changed"
+          description: "`email_change_request_not_pending`, `email_taken`, `user_inactive`, `person_memberships_changing`, `member_roles_inconsistent` or `write_conflict` (retry); nothing was changed"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -14042,8 +14047,9 @@ components:
             email-change requests, ADR 0078) and anything that would name a person or a member carry
             none. `email_change_request` (a request waiting for a company approver) and
             `staff_email_change_request` (one waiting for LeadKart staff) carry the request's id.
-            `team_member` (a person still in this company who signed in to another one, category
-            `member_signed_in_elsewhere`, owner decision 4 of 2026-12-08) carries the member's membership id:
+            `team_member` (a member of this company who signed in on another device, ending their
+            earlier session, category `member_signed_in_elsewhere`, ADR 0079 amendment fix round 1)
+            carries the member's membership id:
             the one member id sent, which the web opens as page state in Team and never writes into a URL.
             Absent for a notice with no page (a manual one, or a source this list does not know yet).
           required: [kind]

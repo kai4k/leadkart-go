@@ -4,10 +4,10 @@
 // A person (one row per email) may belong to several companies; each membership has its own
 // login: its own password (an Argon2id hash), its own forced change and temporary-password
 // lifetime, and its own security stamp, which every access token minted for that membership
-// carries. A company's admin therefore changes only their company's login, and a credential
-// change, a reset or a stamp rotation in one company never touches another's. The person keeps
-// what is the email's: the failed-attempt counter and lock (a failure counts against the email,
-// a lock blocks every membership) and the one current session (one device at a time).
+// carries, and its own failed-attempt counter and lock (fix round 1, C1 + I4). A company's admin
+// therefore changes only their company's login, and a credential change, a reset, a stamp
+// rotation or a lock in one company never touches another's. The person keeps one current
+// session per company (one device per login, fix round 1, I1).
 //
 // A membership with no login row has no password and no stamp: it cannot sign in, and nothing
 // it could revoke exists. The repository writes the row with the first credential or stamp
@@ -54,7 +54,11 @@ type Login struct {
 	// temporaryPasswordExpiresAt is the end of an admin-issued temporary password (ADR 0078);
 	// zero for the member's own password.
 	temporaryPasswordExpiresAt time.Time
-	events                     []Event
+	// The failed-attempt counter and lock of this login (lockout.go).
+	failedLoginCount  int
+	lockedUntil       time.Time
+	lastFailedLoginAt time.Time
+	events            []Event
 }
 
 // New is the login of a membership that has none yet: no password, a fresh security stamp, no
@@ -83,6 +87,9 @@ type Snapshot struct {
 	SecurityStamp              person.SecurityStamp
 	MustChangePassword         bool
 	TemporaryPasswordExpiresAt time.Time
+	FailedLoginCount           int
+	LockedUntil                time.Time
+	LastFailedLoginAt          time.Time
 }
 
 // UnmarshalFromDB re-hydrates a Login from persistence. Repository-only; does not re-validate.
@@ -95,6 +102,9 @@ func UnmarshalFromDB(s Snapshot) *Login {
 		securityStamp:              s.SecurityStamp,
 		mustChangePassword:         s.MustChangePassword,
 		temporaryPasswordExpiresAt: s.TemporaryPasswordExpiresAt,
+		failedLoginCount:           s.FailedLoginCount,
+		lockedUntil:                s.LockedUntil,
+		lastFailedLoginAt:          s.LastFailedLoginAt,
 	}
 }
 
@@ -174,7 +184,7 @@ func (l *Login) ResetPasswordByAdmin(newHash person.PasswordHash, by person.ID, 
 		return fmt.Errorf("%w: a temporary password needs a lifetime", ErrInvalid)
 	}
 	now = now.UTC()
-	l.setTemporary(newHash, expiresAt)
+	l.setTemporary(newHash, expiresAt, now)
 	l.recordEvent(PasswordResetByAdminEvent{Owner: l.Owner(), By: by, At: now})
 	l.recordEvent(PasswordChangedEvent{Owner: l.Owner(), At: now})
 	return nil
@@ -197,19 +207,24 @@ func (l *Login) IssueInitialPassword(newHash person.PasswordHash, by person.ID, 
 		return fmt.Errorf("%w: an initial password needs a lifetime", ErrInvalid)
 	}
 	now = now.UTC()
-	l.setTemporary(newHash, expiresAt)
+	l.setTemporary(newHash, expiresAt, now)
 	l.recordEvent(InitialPasswordIssuedEvent{Owner: l.Owner(), By: by, At: now})
 	l.recordEvent(PasswordChangedEvent{Owner: l.Owner(), At: now})
 	return nil
 }
 
 // setTemporary stores an admin-issued password: the hash, a new stamp, the forced change and
-// the lifetime.
-func (l *Login) setTemporary(hash person.PasswordHash, expiresAt time.Time) {
+// the lifetime. It clears this login's failed-attempt counter and lock (the company's admin reset
+// of this login, fix round 1 C1 + I4; never another login's), recording [AccountUnlockedEvent]
+// when there was something to clear.
+func (l *Login) setTemporary(hash person.PasswordHash, expiresAt, now time.Time) {
 	l.passwordHash = hash
 	l.securityStamp = person.NewSecurityStamp()
 	l.mustChangePassword = true
 	l.temporaryPasswordExpiresAt = expiresAt.UTC()
+	if l.clearLockout() {
+		l.recordEvent(AccountUnlockedEvent{Owner: l.Owner(), At: now})
+	}
 }
 
 // RotateSecurityStamp ends every access token of this membership on its next request because an

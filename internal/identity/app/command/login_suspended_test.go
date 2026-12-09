@@ -59,8 +59,8 @@ func TestLogin_TerminalPerson_CorrectPassword_AnswersAccountSuspendedWithoutASes
 			if len(fams) != 0 {
 				t.Fatalf("%d refresh families for a %s person, want 0", len(fams), name)
 			}
-			if p.FailedLoginCount() != 0 {
-				t.Fatalf("a %s person's real counter moved to %d", name, p.FailedLoginCount())
+			if n := loginOf(t, rig.logins, m.ID()).FailedLoginCount(); n != 0 {
+				t.Fatalf("a %s person's login counter moved to %d", name, n)
 			}
 		})
 	}

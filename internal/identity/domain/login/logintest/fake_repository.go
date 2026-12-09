@@ -4,9 +4,11 @@ package logintest
 
 import (
 	"context"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
 // FakeRepository is the in-memory [login.Repository]. Construct with [NewFakeRepository].
@@ -62,6 +64,47 @@ func (f *FakeRepository) UpdateByID(_ context.Context, owner login.Owner, update
 	return nil
 }
 
+// UpdateAfterFailedLogins applies the aggregate's own lockout policy to each stored login of ids, the
+// in-memory twin of the adapter's atomic statement (an integration parity test pins the two).
+func (f *FakeRepository) UpdateAfterFailedLogins(_ context.Context, ids []membership.ID, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
+	out := make(map[membership.ID]person.LockoutOutcome, len(ids))
+	for _, id := range ids {
+		l, ok := f.rows[id]
+		if !ok {
+			continue
+		}
+		was := l.IsLocked(now)
+		l.RegisterFailedLogin(now)
+		f.Events = append(f.Events, l.PullEvents()...)
+		out[id] = person.LockoutOutcome{FailedCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), JustLocked: !was && l.IsLocked(now)}
+	}
+	return out, nil
+}
+
+// UpdateAfterSuccessfulLogin applies the aggregate's own success rule, refusing to clear a lock in
+// force that is not ownLock: the in-memory twin of the adapter's conditional statement.
+func (f *FakeRepository) UpdateAfterSuccessfulLogin(_ context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
+	l, ok := f.rows[id]
+	if !ok {
+		return person.LockoutClear{}, login.ErrNotFound
+	}
+	if l.IsLocked(now) && !l.LockedUntil().Equal(ownLock) {
+		return person.LockoutClear{LockedUntil: l.LockedUntil()}, nil
+	}
+	l.RegisterSuccessfulLogin(now)
+	f.Events = append(f.Events, l.PullEvents()...)
+	return person.LockoutClear{Cleared: true}, nil
+}
+
+// Logins returns a copy of every stored login, in no particular order (test assertions).
+func (f *FakeRepository) Logins() []*login.Login {
+	out := make([]*login.Login, 0, len(f.rows))
+	for _, l := range f.rows {
+		out = append(out, clone(l))
+	}
+	return out
+}
+
 // Seed stores l as it is, no event (test setup: a login that already exists).
 func (f *FakeRepository) Seed(l *login.Login) { f.rows[l.MembershipID()] = clone(l) }
 
@@ -79,5 +122,6 @@ func snapshot(l *login.Login, owner login.Owner) login.Snapshot {
 	return login.Snapshot{
 		Owner: owner, PasswordHash: l.PasswordHash(), SecurityStamp: l.SecurityStamp(),
 		MustChangePassword: l.MustChangePassword(), TemporaryPasswordExpiresAt: l.TemporaryPasswordExpiresAt(),
+		FailedLoginCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), LastFailedLoginAt: l.LastFailedLoginAt(),
 	}
 }

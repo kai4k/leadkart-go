@@ -66,5 +66,19 @@ func currentSession(t *testing.T, rig wiredLoginRig, id person.ID) person.Sessio
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p.CurrentSession()
+	return onlySession(t, p)
+}
+
+// onlySession is the person's one current session (a person signed in to one company), zero when
+// they have none; more than one fails the test.
+func onlySession(t *testing.T, p *person.Person) person.SessionID {
+	t.Helper()
+	all := p.Sessions()
+	if len(all) > 1 {
+		t.Fatalf("the person has %d current sessions (%v), want at most one", len(all), all)
+	}
+	for _, s := range all {
+		return s
+	}
+	return ""
 }

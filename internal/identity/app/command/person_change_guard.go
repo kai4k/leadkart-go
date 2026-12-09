@@ -23,6 +23,19 @@ import (
 // person_memberships_changing, retryable.
 var ErrPersonMembershipsChanging = errors.New("person change guard: the person's memberships kept changing; retry")
 
+// ErrWriteConflict means the change's transaction met a concurrent one in a deadlock and the
+// database rolled it back (pg 40P01, fix round 1); nothing was changed. Wire shape: 409
+// write_conflict, retryable.
+var ErrWriteConflict = errors.New("person change guard: a concurrent change conflicted; retry")
+
+// writeConflict marks a deadlock the database broke as [ErrWriteConflict], keeping the cause.
+func writeConflict(err error) error {
+	if pg.IsDeadlock(err) {
+		return fmt.Errorf("%w: %w", ErrWriteConflict, err)
+	}
+	return err
+}
+
 // errMembershipsChanged is the internal "the set I checked is not the set that
 // is committed now": the guard starts over.
 var errMembershipsChanged = errors.New("person change guard: memberships changed since they were checked")
@@ -141,7 +154,7 @@ func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID ten
 		return err
 	}
 	now := g.w.now()
-	return g.w.locked(ctx, tenantID, actor, now, func(ctx context.Context, fresh authority.Actor) error {
+	return writeConflict(g.w.locked(ctx, tenantID, actor, now, func(ctx context.Context, fresh authority.Actor) error {
 		m, member, err := g.w.facts.memberByID(ctx, tenantID, target, now)
 		if err != nil {
 			return translateAuthorityWrite("credential change", err)
@@ -159,7 +172,7 @@ func (g PersonChangeGuard) RunCredentialChange(ctx context.Context, tenantID ten
 			return err
 		}
 		return change(ctx, fresh, m)
-	})
+	}))
 }
 
 // RunStaffCredentialChange applies change to the sign-in of person personID, decided by
@@ -182,7 +195,7 @@ func (g PersonChangeGuard) run(ctx context.Context, personID person.ID, plan gua
 	for range maxGuardAttempts {
 		err := g.runOnce(ctx, personID, plan, change)
 		if !errors.Is(err, errMembershipsChanged) {
-			return err
+			return writeConflict(err)
 		}
 	}
 	return ErrPersonMembershipsChanging

@@ -317,6 +317,11 @@ func (h DecideEmailChangeRequestHandler) Handle(ctx context.Context, cmd DecideE
 	if req.State() != emailchange.StatePending {
 		return translateRequestWrite("decide_email_change_request", emailchange.ErrNotPending)
 	}
+	if cmd.Approve {
+		if err := c.store.precheckMove(ctx, cmd.TenantID, req.PersonID(), req.NewEmail(), staffTenantOf(cmd.Actor)); err != nil {
+			return translateRequestWrite("decide_email_change_request", err)
+		}
+	}
 	now := c.w.now()
 	err = c.guard.RunCredentialChange(ctx, cmd.TenantID, req.RequesterMembershipID(), cmd.Actor,
 		func(ctx context.Context, actor authority.Actor, _ *membership.Membership) error {
@@ -351,6 +356,11 @@ func (h StaffDecideEmailChangeRequestHandler) Handle(ctx context.Context, cmd De
 	}
 	if _, err := c.staff.decide(ctx, cmd.Actor, req.PersonID()); err != nil {
 		return err
+	}
+	if cmd.Approve {
+		if err := c.store.precheckMove(ctx, req.TenantID(), req.PersonID(), req.NewEmail(), staffTenantOf(cmd.Actor)); err != nil {
+			return translateRequestWrite("decide_email_change_request", err)
+		}
 	}
 	now := c.w.now()
 	by := emailchange.Decider{Person: cmd.Actor.OperatorPersonID()}

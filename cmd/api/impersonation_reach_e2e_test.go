@@ -136,7 +136,7 @@ func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoute
 	// State is unchanged: the password still logs in, the tenant is not suspended
 	// or deleted, the owner's refresh session is intact, the session still lives.
 	// The owner's session was untouched by the session's attempts (checked before the
-	// sign-in below, which, one device at a time, replaces it).
+	// sign-in below, which, one device per login, replaces it).
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", tenantA.AccessToken, nil); r.status != http.StatusOK {
 		t.Errorf("the owner's token and sessions must be untouched: %d %s", r.status, r.body)
 	}

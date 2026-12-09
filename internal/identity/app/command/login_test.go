@@ -112,6 +112,27 @@ func memberRouter(t *testing.T, p *person.Person, plain string) (*fakeAuthRouter
 	return router, router.givePassword(t, m, plain).PasswordHash().String()
 }
 
+// lockedRouter is a router for p, a member of one company whose login holds plain and is locked
+// by MaxFailedLogins earlier wrong passwords, and that login.
+func lockedRouter(t *testing.T, p *person.Person, plain string) (*fakeAuthRouter, *login.Login) {
+	t.Helper()
+	m := someMembership(t, p)
+	router := routerFor(p, m)
+	router.givePassword(t, m, plain)
+	return router, failLogin(t, router.credentials(), m, person.MaxFailedLogins)
+}
+
+// loginCounts is the failed-attempt count of every login the router holds, by membership.
+func loginCounts(router command.AuthRouter) map[membership.ID]int {
+	out := map[membership.ID]int{}
+	if f, ok := router.(*fakeAuthRouter); ok && f.logins != nil {
+		for _, l := range f.logins.Logins() {
+			out[l.MembershipID()] = l.FailedLoginCount()
+		}
+	}
+	return out
+}
+
 // seedPassword stores m's login with plain as the member's own password, no event.
 func seedPassword(t *testing.T, logins *logintest.FakeRepository, m *membership.Membership, plain string) *login.Login {
 	t.Helper()
@@ -140,6 +161,23 @@ func loginOf(t *testing.T, logins *logintest.FakeRepository, id membership.ID) *
 		t.Fatalf("login of %s: %v", id, err)
 	}
 	return l
+}
+
+// failLogin registers n wrong passwords at testNow on m's login (it must hold one) and answers
+// the login after them (the lockout is the login's, ADR 0079 amendment fix round 1, C1).
+func failLogin(t *testing.T, logins *logintest.FakeRepository, m *membership.Membership, n int) *login.Login {
+	t.Helper()
+	err := logins.UpdateByID(t.Context(), login.OwnerOf(m), func(l *login.Login) (bool, error) {
+		for range n {
+			l.RegisterFailedLogin(testNow)
+		}
+		l.PullEvents()
+		return true, nil
+	})
+	if err != nil {
+		t.Fatalf("fail login: %v", err)
+	}
+	return loginOf(t, logins, m.ID())
 }
 
 // hashOf is the stored hash of plain.
@@ -373,46 +411,14 @@ func newPersonInactive(t *testing.T) *person.Person {
 	t.Helper()
 	live := newTestPerson(t)
 	snap := person.Snapshot{
-		ID:               live.ID(),
-		Email:            live.Email(),
-		FirstName:        live.FirstName(),
-		LastName:         live.LastName(),
-		IsActive:         false, // <-- the load-bearing bit
-		CreatedAt:        live.CreatedAt(),
-		FailedLoginCount: live.FailedLoginCount(),
+		ID:        live.ID(),
+		Email:     live.Email(),
+		FirstName: live.FirstName(),
+		LastName:  live.LastName(),
+		IsActive:  false, // <-- the load-bearing bit
+		CreatedAt: live.CreatedAt(),
 	}
 	return person.UnmarshalFromDB(snap)
-}
-
-// newPersonAtLockoutThreshold returns a Person whose failed-login
-// counter is one shy of MaxFailedLogins, so the NEXT failed attempt
-// flips IsLocked to true post-increment. Used by the
-// threshold-crossing test.
-func newPersonAtLockoutThreshold(t *testing.T) *person.Person {
-	t.Helper()
-	p := newTestPerson(t)
-	// Register MaxFailedLogins-1 failures so the next failure trips the
-	// threshold. All within the LockoutWindow.
-	for range person.MaxFailedLogins - 1 {
-		p.RegisterFailedLogin(testNow)
-	}
-	return p
-}
-
-// newPersonAlreadyLocked returns a Person whose lockedUntil is in the
-// future relative to testNow. Used by the lockout-before-verify test.
-func newPersonAlreadyLocked(t *testing.T) *person.Person {
-	t.Helper()
-	p := newTestPerson(t)
-	// Trip the lockout via the aggregate mutator — same path the
-	// production register-failed-login flow walks.
-	for range person.MaxFailedLogins {
-		p.RegisterFailedLogin(testNow)
-	}
-	if !p.IsLocked(testNow) {
-		t.Fatalf("setup: Person not locked after %d failures", person.MaxFailedLogins)
-	}
-	return p
 }
 
 // newTenantWithSlug helper for the slug-driven IsPlatform claim test.
@@ -492,8 +498,8 @@ func TestLogin_UnknownEmail_ReturnsInvalidCredentials(t *testing.T) {
 // ErrMismatch; the handler records the failed attempt via
 // persons.UpdateLockoutState; observable is ErrInvalidCredentials.
 //
-// State assertion: the seeded Person's FailedLoginCount must increment
-// by 1 (the canonical post-condition of RegisterFailedLogin).
+// State assertion: the login's FailedLoginCount must increment by 1 (the canonical
+// post-condition of RegisterFailedLogin).
 func TestLogin_WrongPassword_ReturnsInvalidCredentials(t *testing.T) {
 	t.Parallel()
 	p := newTestPerson(t)
@@ -517,7 +523,7 @@ func TestLogin_WrongPassword_ReturnsInvalidCredentials(t *testing.T) {
 	router.givePassword(t, m, "the-real-password")
 	h := loginHandlerForFailurePaths(t, router, persons)
 
-	priorFailed := p.FailedLoginCount()
+	priorFailed := loginOf(t, router.credentials(), m.ID()).FailedLoginCount()
 	_, err = h.Handle(t.Context(), command.LoginCommand{
 		Email:    p.Email(),
 		Password: "WRONG-password",
@@ -525,7 +531,7 @@ func TestLogin_WrongPassword_ReturnsInvalidCredentials(t *testing.T) {
 	if !errors.Is(err, command.ErrInvalidCredentials) {
 		t.Fatalf("Handle: got %v, want ErrInvalidCredentials", err)
 	}
-	if got := p.FailedLoginCount(); got != priorFailed+1 {
+	if got := loginOf(t, router.credentials(), m.ID()).FailedLoginCount(); got != priorFailed+1 {
 		t.Fatalf("FailedLoginCount: got %d, want %d (RegisterFailedLogin not invoked)", got, priorFailed+1)
 	}
 }
@@ -619,9 +625,9 @@ func TestLogin_HappyPath_IssuesTokensAndJWT(t *testing.T) {
 		t.Errorf("sub = %q, want %q", claims.Subject, p.ID().String())
 	}
 
-	// FailedLoginCount cleared by RegisterSuccessfulLogin.
-	if p.FailedLoginCount() != 0 {
-		t.Errorf("FailedLoginCount = %d, want 0 after successful login", p.FailedLoginCount())
+	// The login's FailedLoginCount cleared by the success.
+	if n := loginOf(t, rig.logins, m.ID()).FailedLoginCount(); n != 0 {
+		t.Errorf("FailedLoginCount = %d, want 0 after successful login", n)
 	}
 }
 
@@ -669,8 +675,8 @@ func TestLogin_HappyPath_PropagatesMustChangePassword(t *testing.T) {
 }
 
 // adminResetMember is a member of tn whose password an admin reset at resetAt to plain, valid
-// until expiresAt (ADR 0078), after `failures` wrong passwords at resetAt: the reset clears the
-// email's lockout, as the reset handler does, and the login holds the temporary password.
+// until expiresAt (ADR 0078), after `failures` wrong passwords: the reset (an admin-issued
+// password) clears that login's lockout, and the login holds the temporary password.
 func adminResetMember(t *testing.T, rig wiredLoginRig, tn *tenant.Tenant, plain string, failures int, resetAt, expiresAt time.Time) *person.Person {
 	t.Helper()
 	addr, _ := email.New("reset@acme.test")
@@ -678,14 +684,15 @@ func adminResetMember(t *testing.T, rig wiredLoginRig, tn *tenant.Tenant, plain 
 	if err != nil {
 		t.Fatalf("person.New: %v", err)
 	}
-	for range failures {
-		p.RegisterFailedLogin(resetAt)
-	}
-	p.RegisterSuccessfulLogin(resetAt)
-	p.PullEvents()
 	m := activeMembership(t, p, tn)
 	seedLoginCandidate(t, rig, p, m, plain)
-	seedTemporaryPassword(t, rig.logins, m, plain, expiresAt)
+	failLogin(t, rig.logins, m, failures)
+	err = rig.logins.UpdateByID(t.Context(), login.OwnerOf(m), func(l *login.Login) (bool, error) {
+		return true, l.ResetPasswordByAdmin(hashOf(t, plain), "admin", expiresAt, resetAt)
+	})
+	if err != nil {
+		t.Fatalf("reset: %v", err)
+	}
 	return p
 }
 
@@ -734,9 +741,6 @@ func TestLogin_LockedPersonSignsInWithTheTemporaryPasswordAfterAReset(t *testing
 	const plain = "Temp-Passw0rd-9xQ"
 	tn := newTenantWithSlug(t, "acme")
 	p := adminResetMember(t, rig, tn, plain, person.MaxFailedLogins, testNow, testNow.Add(24*time.Hour))
-	if p.IsLocked(testNow) {
-		t.Fatal("the reset left the lockout in place")
-	}
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -898,7 +902,7 @@ func TestLogin_RankClaim_FromSameRoleLoadAsPermissions(t *testing.T) {
 func TestLogin_AlreadyLocked_ReturnsLockedErrorBeforeVerify(t *testing.T) {
 	t.Parallel()
 	const plain = "the-real-password"
-	p := newPersonAlreadyLocked(t)
+	p := newTestPerson(t)
 	persons := seedPersonRepo(t, p)
 
 	m, err := membership.New(
@@ -911,6 +915,7 @@ func TestLogin_AlreadyLocked_ReturnsLockedErrorBeforeVerify(t *testing.T) {
 	}
 	router := routerFor(p, m)
 	router.givePassword(t, m, plain)
+	locked := failLogin(t, router.credentials(), m, person.MaxFailedLogins)
 	h := loginHandlerForFailurePaths(t, router, persons)
 
 	_, err = h.Handle(t.Context(), command.LoginCommand{
@@ -920,12 +925,12 @@ func TestLogin_AlreadyLocked_ReturnsLockedErrorBeforeVerify(t *testing.T) {
 	if !errors.Is(err, command.ErrAccountLocked) {
 		t.Fatalf("got %v, want ErrAccountLocked", err)
 	}
-	locked := command.LockedUntilFromError(err)
-	if locked.IsZero() {
+	until := command.LockedUntilFromError(err)
+	if until.IsZero() {
 		t.Error("LockedUntilFromError: zero on ErrAccountLocked — Retry-After header would be blank")
 	}
-	if !locked.Equal(p.LockedUntil()) {
-		t.Errorf("LockedUntil = %v, want %v", locked, p.LockedUntil())
+	if !until.Equal(locked.LockedUntil()) {
+		t.Errorf("LockedUntil = %v, want %v", until, locked.LockedUntil())
 	}
 }
 
@@ -938,7 +943,7 @@ func TestLogin_AlreadyLocked_ReturnsLockedErrorBeforeVerify(t *testing.T) {
 func TestLogin_ThresholdCrossing_LocksAndReturnsLockedError(t *testing.T) {
 	t.Parallel()
 	const plain = "the-real-password"
-	p := newPersonAtLockoutThreshold(t)
+	p := newTestPerson(t)
 	persons := seedPersonRepo(t, p)
 	m, err := membership.New(
 		membership.ID(ids.NewV7().String()),
@@ -950,6 +955,7 @@ func TestLogin_ThresholdCrossing_LocksAndReturnsLockedError(t *testing.T) {
 	}
 	router := routerFor(p, m)
 	router.givePassword(t, m, plain)
+	failLogin(t, router.credentials(), m, person.MaxFailedLogins-1)
 	h := loginHandlerForFailurePaths(t, router, persons)
 
 	_, err = h.Handle(t.Context(), command.LoginCommand{
@@ -959,8 +965,8 @@ func TestLogin_ThresholdCrossing_LocksAndReturnsLockedError(t *testing.T) {
 	if !errors.Is(err, command.ErrAccountLocked) {
 		t.Fatalf("got %v, want ErrAccountLocked (threshold-crossing)", err)
 	}
-	if !p.IsLocked(testNow) {
-		t.Error("Person.IsLocked = false after threshold-crossing failed attempt")
+	if !loginOf(t, router.credentials(), m.ID()).IsLocked(testNow) {
+		t.Error("the login is not locked after the threshold-crossing failed attempt")
 	}
 }
 
@@ -992,16 +998,12 @@ func TestLogin_InactivePerson_ReturnsInvalidCredentials(t *testing.T) {
 	}{p.Email(): {p: p, m: nil}}}
 	h := loginHandlerForFailurePaths(t, router, persons)
 
-	priorFailed := p.FailedLoginCount()
 	_, err := h.Handle(t.Context(), command.LoginCommand{
 		Email:    p.Email(),
 		Password: "not-the-password",
 	})
 	if !errors.Is(err, command.ErrInvalidCredentials) {
 		t.Fatalf("got %v, want ErrInvalidCredentials", err)
-	}
-	if p.FailedLoginCount() != priorFailed {
-		t.Errorf("FailedLoginCount bumped on inactive-Person branch: %d → %d", priorFailed, p.FailedLoginCount())
 	}
 }
 
@@ -1021,15 +1023,16 @@ func leftRouter(t *testing.T, p *person.Person, plain string) *fakeAuthRouter {
 }
 
 // TestLogin_NoActiveMembership_WrongPassword_BumpsCounter — no current
-// membership + wrong password: one (dummy) verify, counter bumps.
+// membership + wrong password: dummy verifies only, and the attempt counts on the address's
+// phantom counter (there is no current login to count against, ADR 0079 amendment fix round 1).
 func TestLogin_NoActiveMembership_WrongPassword_BumpsCounter(t *testing.T) {
 	t.Parallel()
 	const plain = "real-pw"
 	p := newTestPerson(t)
 	persons := seedPersonRepo(t, p)
-	h := loginHandlerForFailurePaths(t, leftRouter(t, p, plain), persons)
+	phantom := newFakePhantomLockout()
+	h := loginHandlerWithPhantom(t, leftRouter(t, p, plain), persons, phantom)
 
-	priorFailed := p.FailedLoginCount()
 	_, err := h.Handle(t.Context(), command.LoginCommand{
 		Email:    p.Email(),
 		Password: "WRONG",
@@ -1037,8 +1040,8 @@ func TestLogin_NoActiveMembership_WrongPassword_BumpsCounter(t *testing.T) {
 	if !errors.Is(err, command.ErrInvalidCredentials) {
 		t.Fatalf("got %v, want ErrInvalidCredentials", err)
 	}
-	if p.FailedLoginCount() != priorFailed+1 {
-		t.Errorf("FailedLoginCount = %d, want %d (m==nil + wrong-password should bump)", p.FailedLoginCount(), priorFailed+1)
+	if phantom.registerCount() != 1 {
+		t.Errorf("phantom registrations = %d, want 1", phantom.registerCount())
 	}
 }
 
@@ -1051,9 +1054,9 @@ func TestLogin_NoActiveMembership_CorrectPassword_StillRejects(t *testing.T) {
 	const plain = "real-pw"
 	p := newTestPerson(t)
 	persons := seedPersonRepo(t, p)
-	h := loginHandlerForFailurePaths(t, leftRouter(t, p, plain), persons)
+	phantom := newFakePhantomLockout()
+	h := loginHandlerWithPhantom(t, leftRouter(t, p, plain), persons, phantom)
 
-	priorFailed := p.FailedLoginCount()
 	_, err := h.Handle(t.Context(), command.LoginCommand{
 		Email:    p.Email(),
 		Password: plain, // correct
@@ -1061,8 +1064,8 @@ func TestLogin_NoActiveMembership_CorrectPassword_StillRejects(t *testing.T) {
 	if !errors.Is(err, command.ErrInvalidCredentials) {
 		t.Fatalf("got %v, want ErrInvalidCredentials", err)
 	}
-	if p.FailedLoginCount() != priorFailed+1 {
-		t.Errorf("FailedLoginCount = %d, want %d (correct-pw + m==nil counts like a wrong one)", p.FailedLoginCount(), priorFailed+1)
+	if phantom.registerCount() != 1 {
+		t.Errorf("phantom registrations = %d, want 1 (correct-pw + no current login counts like a wrong one)", phantom.registerCount())
 	}
 }
 
@@ -1086,14 +1089,14 @@ func TestLogin_SwitchedOffEverywhere_RightPasswordIsToldAndNotCounted(t *testing
 	if _, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "WRONG-pw"}); !errors.Is(err, command.ErrInvalidCredentials) {
 		t.Fatalf("wrong password: %v, want ErrInvalidCredentials", err)
 	}
-	if p.FailedLoginCount() != 1 {
-		t.Fatalf("FailedLoginCount after a wrong password = %d, want 1", p.FailedLoginCount())
+	if n := loginOf(t, router.credentials(), m.ID()).FailedLoginCount(); n != 1 {
+		t.Fatalf("FailedLoginCount after a wrong password = %d, want 1", n)
 	}
 	if _, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain}); !errors.Is(err, command.ErrMembershipSwitchedOff) {
 		t.Fatalf("right password: %v, want ErrMembershipSwitchedOff", err)
 	}
-	if p.FailedLoginCount() != 0 {
-		t.Fatalf("FailedLoginCount after the right password = %d, want 0 (not counted)", p.FailedLoginCount())
+	if n := loginOf(t, router.credentials(), m.ID()).FailedLoginCount(); n != 0 {
+		t.Fatalf("FailedLoginCount after the right password = %d, want 0 (not counted)", n)
 	}
 }
 
@@ -1188,7 +1191,6 @@ func TestLogin_CorruptedPasswordHash_WrappedVerifyError(t *testing.T) {
 	router.credentials().Seed(login.UnmarshalFromDB(login.Snapshot{Owner: login.OwnerOf(m), PasswordHash: broken, SecurityStamp: person.NewSecurityStamp()}))
 	h := loginHandlerForFailurePaths(t, router, persons)
 
-	priorFailed := p.FailedLoginCount()
 	_, err = h.Handle(t.Context(), command.LoginCommand{
 		Email:    p.Email(),
 		Password: "any",
@@ -1196,7 +1198,7 @@ func TestLogin_CorruptedPasswordHash_WrappedVerifyError(t *testing.T) {
 	if !errors.Is(err, command.ErrInvalidCredentials) {
 		t.Fatalf("got %v, want ErrInvalidCredentials (ErrFormat folds into failed-attempt branch)", err)
 	}
-	if p.FailedLoginCount() != priorFailed+1 {
+	if loginOf(t, router.credentials(), m.ID()).FailedLoginCount() != 1 {
 		t.Errorf("FailedLoginCount: ErrFormat branch did not bump counter")
 	}
 }
@@ -1232,9 +1234,10 @@ func TestLogin_AccessTokenNamesItsFamily(t *testing.T) {
 }
 
 // TestLogin_PersonWithoutCredentialIsInvalidCredentials: an imported member's login has no password
-// until activation issues one (Plan 2). Their attempt answers exactly like a wrong password: the attempt
-// is registered, ONE verify runs against the dummy hash (never a compare against a missing hash,
-// which would cost nothing and tell the branch apart), and the answer is invalid credentials.
+// until activation issues one (Plan 2). Their attempt answers exactly like an unknown address: the
+// attempt is registered on the phantom counter (no login to count against), the verify floor runs
+// against the dummy hash (never a compare against a missing hash, which would cost nothing and tell
+// the branch apart), and the answer is invalid credentials.
 func TestLogin_PersonWithoutCredentialIsInvalidCredentials(t *testing.T) {
 	t.Parallel()
 	addr, err := email.New("imported-" + ids.NewV7().String() + "@flow.test")
@@ -1257,19 +1260,16 @@ func TestLogin_PersonWithoutCredentialIsInvalidCredentials(t *testing.T) {
 	if !errors.Is(err, command.ErrInvalidCredentials) {
 		t.Fatalf("err = %v, want ErrInvalidCredentials", err)
 	}
-	if len(targets) != 1 {
-		t.Fatalf("%d password verifies, want exactly 1 (timing parity)", len(targets))
+	if len(targets) != command.SignInVerifyFloor {
+		t.Fatalf("%d password verifies, want exactly %d (timing parity)", len(targets), command.SignInVerifyFloor)
 	}
-	if targets[0] == "" {
-		t.Fatal("the verify ran against the missing hash, want the dummy hash")
+	for _, target := range targets {
+		if target == "" {
+			t.Fatal("a verify ran against the missing hash, want the dummy hash")
+		}
 	}
-	// ADR 0079 amendment, goal 2: the attempt counts once against the email, the person's own
-	// counter (as a wrong password does), never the phantom one.
-	got, err := persons.GetByID(t.Context(), p.ID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.FailedLoginCount() != 1 || phantom.registerCount() != 0 {
-		t.Fatalf("attempts registered: person %d, phantom %d, want 1 and 0", got.FailedLoginCount(), phantom.registerCount())
+	// The attempt counts once against the address, the phantom counter (fix round 1, C1).
+	if phantom.registerCount() != 1 {
+		t.Fatalf("phantom registrations %d, want 1", phantom.registerCount())
 	}
 }

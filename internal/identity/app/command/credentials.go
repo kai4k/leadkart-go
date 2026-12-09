@@ -35,7 +35,8 @@ import (
 var ErrCredentialsMemberInactive = errors.New("credentials: the member is not active in this company")
 
 // ErrEmailTaken means another person signs in with the address in this company, or the move to
-// it cannot be made there. Wire: 409 email_taken.
+// it cannot be made: the address's person is current in a company (owner, 2026-12-10: when two
+// companies approve the same new address, the second change is refused). Wire: 409 email_taken.
 var ErrEmailTaken = errors.New("credentials: the email is already in use")
 
 // Revocation reasons of the refresh families a credential change ends.
@@ -84,10 +85,18 @@ func (s credentialStore) moving(w authorityWriter, newPersonID func() person.ID)
 // m moves to the person who has addr, created (with m's person's name) when there is none, and
 // its login moves with it; the person's other memberships keep the old address. In the caller's
 // transaction, which holds the tenant's authority lock, m and m's person: the address of
-// LeadKart staff is refused ([ErrStaffEmail]) unless m is LeadKart's own; a person who is
-// already a member of m's company is [ErrEmailTaken]; the login's stamp rotates; the old
-// person's sessions in m's company end and their pending email-change request there is
-// cancelled. staff is LeadKart's own tenant (zero when unknown).
+// LeadKart staff is refused ([ErrStaffEmail]) unless m is LeadKart's own; an address whose
+// person is current in any company is [ErrEmailTaken] (fix round 1, I3: a move never joins a
+// person someone else signs in as; joining a person stays the invite's and the import's); the
+// login's stamp rotates; the old person's session in m's company and every family of theirs there
+// end. staff is LeadKart's own tenant (zero when unknown).
+//
+// Lock order: the tenant's authority lock, m's person, then the address's person. Each caller
+// runs [credentialStore.precheckMove] before its transaction, so the address's person is locked
+// only when it was current nowhere; the person of a moved membership is always current, so two
+// moves do not wait on each other's persons in opposite order. A deadlock the database still finds
+// (a person made current between the precheck and the lock) answers 409 write_conflict (the ports
+// map pg 40P01), which the client retries.
 func (s credentialStore) moveEmail(ctx context.Context, m *membership.Membership, addr email.Address, how membership.EmailMove, staff tenant.ID, now time.Time) error {
 	if s.memberships == nil || s.newPersonID == nil {
 		return errors.New("credentials: the store cannot move memberships")
@@ -124,11 +133,19 @@ func (s credentialStore) moveEmail(ctx context.Context, m *membership.Membership
 	}); err != nil {
 		return fmt.Errorf("credentials: rotate the login: %w", err)
 	}
+	// The old person's session in m's company is the moved login's: it ends (and the person row's
+	// write evicts their cached session guard).
+	if err := s.persons.UpdateByID(ctx, from.ID(), func(p *person.Person) (bool, error) {
+		return p.EndSessionIn(m.TenantID(), now), nil
+	}); err != nil {
+		return fmt.Errorf("credentials: end the old session: %w", err)
+	}
 	return revokeTenantFamilies(ctx, s.families, from.ID(), m.TenantID(), revokeReasonEmailChanged, now)
 }
 
-// moveTarget is the person m moves to: the one who has addr (not LeadKart staff, not a member of
-// m's company already), else a new person with from's name.
+// moveTarget is the person m moves to: the one who has addr when they are current nowhere (not
+// LeadKart staff), else a new person with from's name. A holder current in any company is
+// [ErrEmailTaken], decided under the holder's lock.
 func (s credentialStore) moveTarget(ctx context.Context, m *membership.Membership, from *person.Person, addr email.Address, staff tenant.ID, now time.Time) (person.ID, error) {
 	holder, err := s.persons.GetByEmail(ctx, addr)
 	switch {
@@ -139,7 +156,9 @@ func (s credentialStore) moveTarget(ctx context.Context, m *membership.Membershi
 		}
 		if err := s.persons.Add(ctx, p); err != nil {
 			if errors.Is(err, person.ErrEmailTaken) {
-				return "", ErrPersonMembershipsChanging // created by a racing write: retry
+				// Created by a racing write: another company's move (or a join) now holds the address.
+				s.countTaken(ctx)
+				return "", ErrEmailTaken
 			}
 			return "", fmt.Errorf("credentials: add the person: %w", err)
 		}
@@ -156,15 +175,51 @@ func (s credentialStore) moveTarget(ctx context.Context, m *membership.Membershi
 	case err != nil:
 		return "", fmt.Errorf("credentials: %w", err)
 	}
-	refs := back.current
-	if err := refuseStaff(m.TenantID(), staff, refs); err != nil {
+	if err := s.refuseCurrent(ctx, m.TenantID(), staff, back.current); err != nil {
 		return "", err
 	}
-	if membership.CurrentIn(refs, m.TenantID()) {
-		s.countTaken(ctx)
-		return "", ErrEmailTaken
-	}
 	return holder.ID(), nil
+}
+
+// precheckMove is the move's refusal read before its transaction, on connections of its own (no
+// lock is held yet): a move in tenantID of self's membership onto addr whose person is current in
+// any company is refused here, as under the lock, so the move's transaction never locks a current
+// person it would refuse (the lock order of [credentialStore.moveEmail]).
+func (s credentialStore) precheckMove(ctx context.Context, tenantID tenant.ID, self person.ID, addr email.Address, staff tenant.ID) error {
+	holder, err := s.persons.GetByEmail(ctx, addr)
+	switch {
+	case errors.Is(err, person.ErrNotFound):
+		return nil
+	case err != nil:
+		return fmt.Errorf("credentials: look up email: %w", err)
+	case holder.ID() == self:
+		return nil // the move itself answers email_same
+	}
+	all, err := s.memberships.ListAllForPerson(ctx, holder.ID())
+	if err != nil {
+		return fmt.Errorf("credentials: read the address's companies: %w", err)
+	}
+	refs := make([]membership.Ref, 0, len(all))
+	for _, m := range all {
+		if m.Status().IsCurrent() {
+			refs = append(refs, membership.Ref{ID: m.ID(), TenantID: m.TenantID(), Status: m.Status()})
+		}
+	}
+	return s.refuseCurrent(ctx, tenantID, staff, refs)
+}
+
+// refuseCurrent refuses a move in tenantID onto a person current in refs: LeadKart staff's
+// address ([ErrStaffEmail], unless tenantID is LeadKart's own), else any current company
+// ([ErrEmailTaken]).
+func (s credentialStore) refuseCurrent(ctx context.Context, tenantID, staff tenant.ID, refs []membership.Ref) error {
+	if err := refuseStaff(tenantID, staff, refs); err != nil {
+		return err
+	}
+	if len(refs) > 0 {
+		s.countTaken(ctx)
+		return ErrEmailTaken
+	}
+	return nil
 }
 
 func (s credentialStore) countTaken(ctx context.Context) {
@@ -257,25 +312,15 @@ func (s credentialStore) cancelPending(ctx context.Context, tenantID tenant.ID, 
 }
 
 // applyPassword replaces the login of membership m with the temporary password's hash (rotating
-// its stamp, forcing a change at the next sign-in, living until expiresAt), clears the person's
-// sign-in lockout (the email's: the member could not use the password otherwise) and ends the
-// person's refresh families in m's company. The person's logins and sessions in other companies
-// are untouched (ADR 0079 amendment, goal 4).
+// its stamp, forcing a change at the next sign-in, living until expiresAt, and clearing that
+// login's failed-attempt counter and lock: the member could not use the password otherwise) and
+// ends the person's refresh families in m's company. The person's logins, locks and sessions in
+// other companies are untouched (ADR 0079 amendment, goal 4; fix round 1, I4).
 func (s credentialStore) applyPassword(ctx context.Context, m *membership.Membership, hash person.PasswordHash, by person.ID, expiresAt, now time.Time) error {
 	err := s.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
 		return true, l.ResetPasswordByAdmin(hash, by, expiresAt, now)
 	})
 	if errors.Is(err, login.ErrNotFound) {
-		return ErrPersonNotFound
-	}
-	if err != nil {
-		return err
-	}
-	err = s.persons.UpdateByID(ctx, m.PersonID(), func(p *person.Person) (bool, error) {
-		p.RegisterSuccessfulLogin(now)
-		return true, nil
-	})
-	if errors.Is(err, person.ErrNotFound) {
 		return ErrPersonNotFound
 	}
 	if err != nil {

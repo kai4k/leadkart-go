@@ -215,8 +215,8 @@ func TestAttack_Races_RolesAgainstTheirHoldersAndLinks(t *testing.T) {
 }
 
 // TestAttack_Races_PersonsAgainstTheirMemberships: (1) one person, left in two
-// tenants, is reactivated in both at once: both end active (ADR 0079), exactly one answer
-// issues a temporary password and the other keeps it (person_existed), and no deadlock
+// tenants, is reactivated in both at once: both end active (ADR 0079), each answer issues
+// its company's login a temporary password (a login per company), and no deadlock
 // victim surfaces as a 500; (2) a global suspension races reactivating the other owner of the only owner's
 // tenant: the tenant never ends without an active owner who can act.
 func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {

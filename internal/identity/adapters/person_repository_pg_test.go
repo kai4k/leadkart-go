@@ -32,6 +32,7 @@ package adapters_test
 
 import (
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -206,32 +207,39 @@ func mustEmailAddr(t *testing.T, s string) email.Address {
 	return a
 }
 
-// SQL-contract: the person's one current session (current_session_id; one device at a
-// time) is written by StartSession, read back by every load (the login's email lookup
-// included), and replaced by the next start; a new person has none (NULL).
+// SQL-contract: the person's current sessions (current_sessions, one per company: one device
+// per login) are written by StartSession, read back by every load (the login's email lookup
+// included); a start replaces only the same company's entry, and EndSession removes it; a new
+// person has none ('{}').
 //
 // arch-test:parallel-safe — shared pgtest container; the test owns its person (a
 // unique email) and touches no other row. No TruncateAll, no cross-tenant scan, no
 // process-global mutation.
-func TestPersonRepository_UpdateByID_CurrentSessionRoundTrip(t *testing.T) {
+func TestPersonRepository_UpdateByID_CurrentSessionsRoundTrip(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
 
-	p := newPerson(t, "one-device@example.test")
+	p := newPerson(t, "one-device-"+ids.NewV7().String()[24:]+"@example.test")
 	if err := repo.Add(ctx, p); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	if got, err := repo.GetByID(ctx, p.ID()); err != nil || !got.CurrentSession().IsZero() {
-		t.Fatalf("a new person: session %q (%v), want none", got.CurrentSession(), err)
+	if got, err := repo.GetByID(ctx, p.ID()); err != nil || len(got.Sessions()) != 0 {
+		t.Fatalf("a new person: sessions %v (%v), want none", got.Sessions(), err)
 	}
-	for _, s := range []person.SessionID{"0190a000-0000-7000-8000-00000000f0a1", "0190a000-0000-7000-8000-00000000f0a2"} {
-		if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-			return true, p2.StartSession(s, person.SessionCompany{TenantID: "0190a000-0000-7000-8000-00000000f0b1", MembershipID: "0190a000-0000-7000-8000-00000000f0b2"}, testNow)
-		}); err != nil {
-			t.Fatalf("StartSession %s: %v", s, err)
-		}
+	const x, z = "0190a000-0000-7000-8000-00000000f0b1", "0190a000-0000-7000-8000-00000000f0c1"
+	steps := []struct {
+		session person.SessionID
+		in      string
+		want    map[string]person.SessionID
+	}{
+		{"0190a000-0000-7000-8000-00000000f0a1", x, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a1"}},
+		{"0190a000-0000-7000-8000-00000000f0a2", z, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a1", z: "0190a000-0000-7000-8000-00000000f0a2"}},
+		{"0190a000-0000-7000-8000-00000000f0a3", x, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a3", z: "0190a000-0000-7000-8000-00000000f0a2"}},
+	}
+	readBack := func(want map[string]person.SessionID) {
+		t.Helper()
 		byID, err := repo.GetByID(ctx, p.ID())
 		if err != nil {
 			t.Fatal(err)
@@ -240,8 +248,22 @@ func TestPersonRepository_UpdateByID_CurrentSessionRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if byID.CurrentSession() != s || byEmail.CurrentSession() != s {
-			t.Fatalf("read back %q / %q, want %q", byID.CurrentSession(), byEmail.CurrentSession(), s)
+		if !maps.Equal(byID.Sessions(), want) || !maps.Equal(byEmail.Sessions(), want) {
+			t.Fatalf("read back %v / %v, want %v", byID.Sessions(), byEmail.Sessions(), want)
 		}
 	}
+	for _, st := range steps {
+		if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+			return true, p2.StartSession(st.session, person.SessionCompany{TenantID: st.in, MembershipID: "0190a000-0000-7000-8000-00000000f0d1"}, testNow)
+		}); err != nil {
+			t.Fatalf("StartSession %s: %v", st.session, err)
+		}
+		readBack(st.want)
+	}
+	if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+		return p2.EndSession("0190a000-0000-7000-8000-00000000f0a2", testNow), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	readBack(map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a3"})
 }

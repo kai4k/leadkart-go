@@ -435,7 +435,9 @@ func TestCapabilities_Companies(t *testing.T) {
 		{MembershipID: "m-zeta", TenantID: "t-zeta", DisplayName: "Zeta Pharma", TenantStatus: tenant.StatusActive},
 	}}
 	session := provenFamily(t, who,
-		refreshtoken.Proof{MembershipID: "m-alpha", Stamp: "stamp"},
+		// The session is in alpha: a role change there since rotated its stamp (review T15 M3),
+		// and the session's own company is still listed.
+		refreshtoken.Proof{MembershipID: "m-alpha", Stamp: "stamp-before-a-role-change"},
 		refreshtoken.Proof{MembershipID: "m-beta", Stamp: "stamp"},
 		refreshtoken.Proof{MembershipID: "m-reset", Stamp: "stamp-before-reset"},
 		refreshtoken.Proof{MembershipID: "m-zeta", Stamp: "stamp"},

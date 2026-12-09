@@ -90,41 +90,14 @@ type GlobalSuspensionLiftedEvent struct {
 
 func (GlobalSuspensionLiftedEvent) isPersonEvent() {}
 
-// AccountLockedEvent fires when [Person.RegisterFailedLogin]
-// crosses the [MaxFailedLogins] threshold and sets [Person.LockedUntil].
-//
-// Per NIST 800-63B §5.2.2 + OWASP Authentication Cheat Sheet 2025 §7.4
-// brute-force defense — SIEM subscribers correlate the lockout with
-// the calling IP / device label to spot enumeration sweeps. Auth
-// subscribers do NOT need to revoke refresh-token families on lockout
-// (no credential change); the lockout self-expires per LockoutDuration.
-type AccountLockedEvent struct {
-	PersonID    ID
-	LockedUntil time.Time
-	FailedCount int
-	At          time.Time
-}
-
-func (AccountLockedEvent) isPersonEvent() {}
-
-// AccountUnlockedEvent fires when [Person.RegisterSuccessfulLogin]
-// runs against a previously-locked OR positive-failure-counter account.
-// Marks the recovery; audit + SIEM subscribers use this to close out
-// the lockout correlation window.
-type AccountUnlockedEvent struct {
-	PersonID ID
-	At       time.Time
-}
-
-func (AccountUnlockedEvent) isPersonEvent() {}
-
 // SessionStartedEvent fires when [Person.StartSession] makes SessionID the person's
-// one session (a sign-in; one device at a time). PreviousSessionID is the session it
-// replaced (zero for the first): its access tokens are refused from now on and the
-// login revoked its refresh family in the same transaction (that revocation, reason
-// session_replaced, is the audit row of the device that was signed out). Company is where the
-// session opened. Subscribers evict the cached session guard and tell the person's other
-// companies they signed in elsewhere.
+// session in Company (a sign-in, a choice or a switch; one device per login).
+// PreviousSessionID is the session of the same company it replaced (zero when there was
+// none): its access tokens are refused from now on and the session step revoked its refresh
+// family in the same transaction (reason session_replaced, the audit row of the device that
+// was signed out). Sessions in the person's other companies are untouched. Subscribers evict
+// the cached session guard and, when a session was replaced, tell that company's admins the
+// member signed in elsewhere (on another device).
 type SessionStartedEvent struct {
 	PersonID          ID
 	SessionID         SessionID
@@ -136,9 +109,9 @@ type SessionStartedEvent struct {
 func (SessionStartedEvent) isPersonEvent() {}
 
 // SessionEndedEvent fires when [Person.EndSession] signs the person out of SessionID,
-// their current session (sign-out, revoking that device, signing out everywhere): the
-// person has no session until the next sign-in, and the session's access tokens are
-// refused from now on. The revocation of its refresh family, in the same transaction,
+// the current session of one of their companies (sign-out, revoking that device, signing
+// out everywhere, a switch away): that company has no session of theirs until the next
+// sign-in, and the session's access tokens are refused from now on. The revocation of its refresh family, in the same transaction,
 // is its own audit row. Subscribers evict the cached session guard.
 type SessionEndedEvent struct {
 	PersonID  ID

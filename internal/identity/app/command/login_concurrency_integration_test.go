@@ -15,9 +15,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
@@ -96,7 +94,7 @@ func registerRealLogin(t *testing.T, app wiredApp) (email.Address, command.Regis
 func TestLogin_ConcurrentWrongPasswords_RealAndUnknownAddressesAnswerIdentically(t *testing.T) {
 	t.Parallel()
 	app := newWiredApp(t)
-	realAddr := registerRealAccount(t, app)
+	realAddr, reg := registerRealLogin(t, app)
 	unknownAddr, _ := email.New("nobody-" + ids.NewV7().String()[24:] + "@flow.test")
 
 	want := map[outcome]int{outcomeInvalid: person.MaxFailedLogins - 1, outcomeLocked: 1}
@@ -109,13 +107,12 @@ func TestLogin_ConcurrentWrongPasswords_RealAndUnknownAddressesAnswerIdentically
 		t.Errorf("unknown address: %v, want %v", gotUnknown, want)
 	}
 
-	persons := adapters.NewPersonRepository(app.pool, pg.NewTransactor(app.pool))
-	p, err := persons.GetByEmail(t.Context(), realAddr)
+	l, err := app.logins.GetByID(t.Context(), reg.MembershipID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.FailedLoginCount() != person.MaxFailedLogins {
-		t.Fatalf("stored failed count = %d, want exactly %d (a lost update)", p.FailedLoginCount(), person.MaxFailedLogins)
+	if l.FailedLoginCount() != person.MaxFailedLogins {
+		t.Fatalf("stored failed count = %d, want exactly %d (a lost update)", l.FailedLoginCount(), person.MaxFailedLogins)
 	}
 
 	// A batch that arrives after the lock is refused whole, on both.

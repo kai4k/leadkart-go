@@ -61,8 +61,8 @@ var ErrRefreshRejected = errors.New("refresh: rejected")
 var ErrSessionExpired = errors.New("refresh: session reached its absolute lifetime")
 
 // ErrSessionReplaced accompanies [ErrRefreshRejected] (both match errors.Is) when the
-// refused token's session is no longer the person's one session: they signed in on
-// another device, which ended this one (one device at a time, owner decision
+// refused token's session is no longer its login's session: they signed in with it on
+// another device, which ended this one (one device per login, owner decision
 // 2026-11-29), or switched company (ADR 0079). The BFF maps it to "You were signed out because you signed in on
 // another device". It is only given for a token the caller already holds.
 var ErrSessionReplaced = errors.New("refresh: the person signed in on another device")
@@ -122,7 +122,8 @@ type RefreshHandler struct {
 
 	// attempts is the per-session budget of refreshes, required by the constructor: the
 	// handler refreshes a session at most as often as it allows, keyed by the person whose
-	// family the presented token belongs to (one device at a time, so that is the session;
+	// family the presented token belongs to (one device per login, so at most one session per
+	// company the person is in;
 	// review PSR-M1; owner decision 2026-11-29: the credential routes meet no per-address
 	// limit). A refused refresh rotates nothing and answers [signin.TooManyAttemptsError]; a token
 	// that names no session spends nothing.
@@ -417,9 +418,9 @@ func refreshReplaced() error {
 
 // personForSession reads the family's person after the rotation and refuses (revoking
 // the family) a person who may not sign in any more, or a family that is not the
-// person's one current session: a sign-in on another device committed meanwhile (its
-// own revocation of this family may not be visible yet), or the session predates the
-// person's current-session record. A session that is not current never gets a token,
+// person's current session in its company (one device per login): a sign-in to that
+// company on another device, or a switch away, committed meanwhile (its own revocation
+// of this family may not be visible yet), or the session predates the record. A session that is not current never gets a token,
 // whose every request would be refused anyway.
 func (h RefreshHandler) personForSession(ctx context.Context, family *refreshtoken.Family, now time.Time) (*person.Person, error) {
 	p, err := h.persons.GetByID(ctx, family.PersonID())
@@ -435,7 +436,7 @@ func (h RefreshHandler) personForSession(ctx context.Context, family *refreshtok
 		})
 		return nil, ErrRefreshRejected
 	}
-	if p.CurrentSession() != person.SessionID(family.ID()) {
+	if p.SessionIn(family.TenantID()) != person.SessionID(family.ID()) {
 		_ = h.families.UpdateByID(ctx, family.ID(), func(f *refreshtoken.Family) (bool, error) {
 			return true, f.Revoke(refreshtoken.RevokeReasonSessionReplaced, now)
 		})
@@ -462,7 +463,7 @@ func (h RefreshHandler) presentedFamily(ctx context.Context, plain string) (refr
 		}
 		return refreshtoken.TokenHash{}, nil, fmt.Errorf("refresh: lookup family: %w", err)
 	}
-	// Keyed by the person (one device at a time: the person IS the session), not the
+	// Keyed by the person (one device per login: a session per company at most), not the
 	// family id, so the limiter's keys are bounded by the number of people: refresh
 	// tokens kept from revoked families cannot fill its key table (review PSR-M1).
 	if err := spendAttempt(h.attempts, family.PersonID().String()); err != nil {

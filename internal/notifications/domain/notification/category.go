@@ -98,9 +98,10 @@ const (
 	// manager), one summary per chunk (identity.members_imported.v1).
 	CategoryMembersImported Category = "members_imported"
 
-	// CategoryMemberSignedInElsewhere — a person still current in the recipient's company signed in to
-	// another company (owner decision 4, 2026-12-08; identity.person_session_started.v1), told to the
-	// members who may mark them as left and their manager. Never names the other company.
+	// CategoryMemberSignedInElsewhere — a member of the recipient's company signed in on another device,
+	// ending their login's earlier session (one device per login, ADR 0079 amendment fix round 1;
+	// identity.person_session_started.v1), told to the members who may switch them off or mark them as
+	// left and their manager. Other companies of the person are never told.
 	CategoryMemberSignedInElsewhere Category = "member_signed_in_elsewhere"
 )
 

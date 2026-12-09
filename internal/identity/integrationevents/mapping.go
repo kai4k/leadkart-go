@@ -232,17 +232,21 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC:      e.At.UTC(),
 		}, nil
 
-	case person.AccountLockedEvent:
+	case login.AccountLockedEvent:
 		return PersonAccountLockedV1{
-			PersonID:       mustParseUUID(e.PersonID.String()),
+			PersonID:       mustParseUUID(e.Owner.PersonID.String()),
+			TenantID:       e.Owner.TenantID.String(),
+			MembershipID:   e.Owner.MembershipID.String(),
 			LockedUntilUTC: e.LockedUntil.UTC(),
 			FailedCount:    e.FailedCount,
 			OccurredAtUTC:  e.At.UTC(),
 		}, nil
 
-	case person.AccountUnlockedEvent:
+	case login.AccountUnlockedEvent:
 		return PersonAccountUnlockedV1{
-			PersonID:      mustParseUUID(e.PersonID.String()),
+			PersonID:      mustParseUUID(e.Owner.PersonID.String()),
+			TenantID:      e.Owner.TenantID.String(),
+			MembershipID:  e.Owner.MembershipID.String(),
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 

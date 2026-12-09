@@ -46,28 +46,11 @@ type Ref struct {
 // RefOf is m's [Ref].
 func RefOf(m *Membership) Ref { return Ref{ID: m.ID(), TenantID: m.TenantID(), Status: m.Status()} }
 
-// CurrentElsewhere reports whether refs hold a CURRENT membership (Active or Inactive, never Left)
-// in a company other than t (owner decision 2026-12-08, review C1(a) and M9): the person is still
-// with that company, so the one login they share is that company's too. It is the one predicate of
-// every check that guards a credential, an email or a security stamp a company would change: such a
-// person keeps their login when a company joins or activates them, and no company admin resets,
-// re-issues or re-addresses it (only the person, or LeadKart staff).
-func CurrentElsewhere(refs []Ref, t tenant.ID) bool {
-	return slices.ContainsFunc(refs, func(r Ref) bool { return r.TenantID != t && r.Status.IsCurrent() })
-}
-
 // CurrentIn reports whether refs hold a current membership (Active or Inactive) in t: the
 // person is still with that company. LeadKart staff are the current members of the platform
 // tenant, whose emails no company attaches (owner decision 2026-12-08).
 func CurrentIn(refs []Ref, t tenant.ID) bool {
 	return slices.ContainsFunc(refs, func(r Ref) bool { return r.TenantID == t && r.Status.IsCurrent() })
-}
-
-// ActiveElsewhere reports whether refs hold an ACTIVE membership in a company other than t: the
-// person signs in there. Only a departure asks it (whether the person-wide temporary password stays
-// usable); every credential guard asks [CurrentElsewhere].
-func ActiveElsewhere(refs []Ref, t tenant.ID) bool {
-	return slices.ContainsFunc(refs, func(r Ref) bool { return r.TenantID != t && r.Status == StatusActive })
 }
 
 // Repository persists Membership aggregates.
@@ -106,8 +89,7 @@ type Repository interface {
 	// ListCurrentRefsForPersons returns, for each person who is a current (Active or Inactive)
 	// member of some tenant, those memberships (one statement over every person, ordered by
 	// tenant); a person current nowhere is absent. Cross-tenant read under the platform scope.
-	// The bulk import refuses a LeadKart staff row on it and warns person_existed for a person who
-	// keeps their login (owner decision 2026-12-08).
+	// The bulk import refuses a LeadKart staff row on it (owner decision 3, 2026-12-08).
 	ListCurrentRefsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]Ref, error)
 
 	// UpdateByID loads, mutates via updateFn, persists, drains events.

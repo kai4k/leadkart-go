@@ -8,14 +8,12 @@ INSERT INTO identity.persons (
     is_active, created_at,
     is_globally_suspended, global_suspension_reason, globally_suspended_at,
     created_by_person_id,
-    failed_login_count, locked_until, last_failed_login_at,
-    current_session_id
+    current_sessions
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9,
     $10,
-    $11, $12, $13,
-    $14
+    $11
 );
 
 -- name: InsertPersons :exec
@@ -23,8 +21,7 @@ INSERT INTO identity.persons (
 -- INSERT ... SELECT FROM unnest, never COPY (COPY FROM is refused on row-level-security
 -- tables; persons is global, but the import writes every table the same way). A person holds
 -- no credential (ADR 0079 amendment: the login is the membership's). Every column a brand-new
--- person can carry is listed; the rest keep their defaults (not suspended, no failed logins, no
--- lock, no session).
+-- person can carry is listed; the rest keep their defaults (not suspended, no session).
 INSERT INTO identity.persons (
     id, email, first_name, last_name, is_active, created_at
 )
@@ -41,8 +38,7 @@ SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_sessions
 FROM   identity.persons
 WHERE  id = $1;
 
@@ -57,8 +53,7 @@ SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_sessions
 FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -71,15 +66,14 @@ FOR NO KEY UPDATE;
 -- that starts afterwards waits for this transaction (which ends right after the
 -- family insert) and then revokes the family it finds. Two logins of one person
 -- serialise on the success clear's lock, which the same transaction takes first.
--- Lock order: person (no key update, share) -> the NEW family row -> (one device at
--- a time, ADR 0068 D15) the person's current session, under the lock already held ->
--- each OTHER active family of the person, revoked.
+-- Lock order: person (no key update, share) -> the NEW family row -> (one device per
+-- login, ADR 0068 D15 as amended by ADR 0079) the person's current session in that
+-- company, under the lock already held -> each OTHER active family of that login, revoked.
 SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_sessions
 FROM   identity.persons
 WHERE  id = $1
 FOR SHARE;
@@ -92,8 +86,7 @@ SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_sessions
 FROM   identity.persons
 WHERE  id = ANY(sqlc.arg(ids)::uuid[]);
 
@@ -102,8 +95,7 @@ SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_sessions
 FROM   identity.persons
 WHERE  email = $1;
 
@@ -120,8 +112,7 @@ SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       failed_login_count, locked_until, last_failed_login_at,
-       current_session_id
+       current_sessions
 FROM   identity.persons
 WHERE  email = ANY(sqlc.arg(emails)::text[])
 ORDER  BY id
@@ -148,10 +139,7 @@ SELECT p.id                              AS person_id,
        p.global_suspension_reason,
        p.globally_suspended_at,
        p.created_by_person_id,
-       p.failed_login_count,
-       p.locked_until,
-       p.last_failed_login_at,
-       p.current_session_id,
+       p.current_sessions,
        m.id                              AS membership_id,
        m.tenant_id,
        m.status                          AS membership_status,
@@ -174,8 +162,8 @@ ORDER  BY lower(t.display_name), m.id;
 
 -- name: UpdatePerson :exec
 -- General-purpose update covering a staff email change, the profile, global
--- suspension / lift, the session and the lockout-state transitions. Repository
--- writes whatever the aggregate currently says.
+-- suspension / lift and the sessions (one per company). Repository writes whatever
+-- the aggregate currently says.
 UPDATE identity.persons
 SET    email                            = $2,
        first_name                       = $3,
@@ -184,89 +172,8 @@ SET    email                            = $2,
        is_globally_suspended            = $6,
        global_suspension_reason         = $7,
        globally_suspended_at            = $8,
-       failed_login_count               = $9,
-       locked_until                     = $10,
-       last_failed_login_at             = $11,
-       current_session_id               = $12
+       current_sessions                 = $9
 WHERE  id = $1;
-
--- name: RegisterPersonSuccessfulLogin :one
--- The success half of the lockout (ADR 0068 D12). A login registers its attempt
--- BEFORE it verifies (RegisterPersonFailedLogin), so a correct password has to
--- undo that count - and it must never undo a LOCK: the row is locked, and the
--- counters are cleared only when no lock is in force at sqlc.arg(now) - or the lock
--- in force is sqlc.narg(own_lock), the one this very attempt's registration set when
--- it crossed the threshold (NULL for every other attempt), so that nine wrong
--- passwords plus the right one still sign in while a right password arriving after
--- SOMEONE ELSE's lock never does. Zero
--- cleared = a concurrent failure locked the account while this attempt was being
--- verified; the caller answers 423 with the returned lock and opens no session.
--- Returns what the row held before the clear, so the caller can tell a real
--- unlock from the attempt's own count.
-WITH cur AS (
-    SELECT t.id, t.failed_login_count, t.locked_until
-    FROM   identity.persons AS t
-    WHERE  t.id = sqlc.arg(id)
-    FOR NO KEY UPDATE OF t
-), cleared AS (
-    UPDATE identity.persons p
-    SET    failed_login_count   = 0,
-           locked_until         = NULL,
-           last_failed_login_at = NULL
-    FROM   cur
-    WHERE  p.id = cur.id
-      AND  (cur.locked_until IS NULL
-            OR cur.locked_until <= sqlc.arg(now)::timestamptz
-            OR cur.locked_until = sqlc.narg(own_lock)::timestamptz)
-    RETURNING p.id
-)
-SELECT cur.failed_login_count AS prev_failed_count,
-       cur.locked_until       AS prev_locked_until,
-       EXISTS (SELECT 1 FROM cleared) AS cleared
-FROM   cur;
-
-
--- name: RegisterPersonFailedLogin :one
--- ONE atomic statement decides the failed-login count and the lock (ADR 0068
--- D12). The old flow read the row, bumped the counter in Go ~30 ms of argon2
--- later and wrote an absolute value, so concurrent wrong passwords lost updates
--- and a batch could guess past the lock. Here the row is locked FOR NO KEY UPDATE
--- (compatible with the key-share lock a login's refresh-family insert takes; it conflicts with the FOR SHARE the login's session insert takes, which is why the two never share a transaction), the
--- new count and lock are computed from the locked version, and the caller decides
--- "locked" from the RETURNING row.
---
--- Mirrors person.RegisterFailedLogin exactly (a parity test pins it): the window
--- resets the count to 1 when the previous failure is OLDER than sqlc.arg(window_secs); a
--- lock still in force is kept; otherwise reaching sqlc.arg(max_failed) locks for
--- sqlc.arg(lock_secs); an expired lock is cleared only when the window has elapsed.
--- prev_locked_until lets the repository emit the account-locked event only for
--- the attempt that actually crossed the threshold.
-UPDATE identity.persons p
-SET    failed_login_count   = c.cnt,
-       last_failed_login_at = sqlc.arg(now)::timestamptz,
-       locked_until         = CASE
-           WHEN c.prev_locked > sqlc.arg(now)::timestamptz THEN c.prev_locked
-           WHEN c.cnt >= sqlc.arg(max_failed)::int         THEN sqlc.arg(now)::timestamptz + (sqlc.arg(lock_secs)::float8 * interval '1 second')
-           WHEN c.elapsed                         THEN NULL
-           ELSE c.prev_locked
-       END
-FROM (
-    SELECT s.id, s.prev_locked, s.elapsed,
-           CASE WHEN s.elapsed THEN 1 ELSE s.cur_count + 1 END AS cnt
-    FROM (
-        SELECT cur.id,
-               cur.locked_until       AS prev_locked,
-               cur.failed_login_count AS cur_count,
-               (cur.last_failed_login_at IS NOT NULL
-                AND cur.last_failed_login_at < sqlc.arg(now)::timestamptz - (sqlc.arg(window_secs)::float8 * interval '1 second')) AS elapsed
-        FROM   identity.persons AS cur
-        WHERE  cur.id = sqlc.arg(id)
-        FOR NO KEY UPDATE OF cur
-    ) s
-) c
-WHERE  p.id = c.id
-RETURNING p.failed_login_count, p.last_failed_login_at, p.locked_until, c.prev_locked AS prev_locked_until;
-
 
 -- name: SearchPersonsByText :many
 -- Cross-tenant person search per ADR 0040 (pg_trgm). Backed by

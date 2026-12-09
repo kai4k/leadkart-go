@@ -74,7 +74,7 @@ func (h RevokeSessionHandler) Handle(ctx context.Context, cmd RevokeSessionComma
 	// (ErrSessionNotFound) rolls the whole transaction back.
 	this := person.SessionID(cmd.FamilyID)
 	err := h.sessions.signOut(ctx, cmd.PersonID, now,
-		func(person.SessionID) person.SessionID { return this },
+		func(current person.SessionID) bool { return current == this },
 		func(ctx context.Context) error { return h.revoke(ctx, cmd, reason, now) })
 	if err != nil {
 		if errors.Is(err, refreshtoken.ErrNotFound) {
@@ -166,12 +166,7 @@ func (h RevokeAllSessionsHandler) Handle(ctx context.Context, cmd RevokeAllSessi
 	kept := person.SessionID(cmd.ExceptFamilyID)
 	revoked := 0
 	err := h.sessions.signOut(ctx, cmd.PersonID, now,
-		func(current person.SessionID) person.SessionID {
-			if current == kept {
-				return ""
-			}
-			return current
-		},
+		func(current person.SessionID) bool { return current != kept },
 		func(ctx context.Context) error {
 			n, err := h.revokeAll(ctx, cmd, reason, now)
 			revoked = n

@@ -9,6 +9,7 @@ package command_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -66,7 +67,8 @@ func handlerWith(t *testing.T, router command.AuthRouter, persons person.Reposit
 }
 
 // Every branch that has no real hash to check runs its one verify against the
-// handler's dummy hash WITH THE PASSWORD THE CALLER SENT: a verify of some other
+// handler's dummy hash WITH THE PASSWORD THE CALLER SENT, [command.SignInVerifyFloor] times
+// (fix round 1, I2): a verify of some other
 // string would be cheaper or costlier and tell the branches apart. Counting the
 // calls (the sibling test) cannot catch that; the arguments can.
 func TestLogin_DummyVerifyUsesTheDummyHashAndTheSuppliedPassword(t *testing.T) {
@@ -82,13 +84,13 @@ func TestLogin_DummyVerifyUsesTheDummyHashAndTheSuppliedPassword(t *testing.T) {
 		password string
 	}{
 		{"locked real account, correct password", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
-			p := newPersonAlreadyLocked(t)
-			router, _ := memberRouter(t, p, plain)
+			p := newTestPerson(t)
+			router, _ := lockedRouter(t, p, plain)
 			return router, seedPersonRepo(t, p), p.Email()
 		}, plain},
 		{"locked real account, wrong password", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
-			p := newPersonAlreadyLocked(t)
-			router, _ := memberRouter(t, p, plain)
+			p := newTestPerson(t)
+			router, _ := lockedRouter(t, p, plain)
 			return router, seedPersonRepo(t, p), p.Email()
 		}, "WRONG-1"},
 		{"unknown email", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
@@ -106,11 +108,13 @@ func TestLogin_DummyVerifyUsesTheDummyHashAndTheSuppliedPassword(t *testing.T) {
 				t.Fatal("login unexpectedly succeeded")
 			}
 			got := spy.snapshot()
-			if len(got) != 1 {
-				t.Fatalf("%d verifies, want 1", len(got))
+			if len(got) != command.SignInVerifyFloor {
+				t.Fatalf("%d verifies, want %d (the floor)", len(got), command.SignInVerifyFloor)
 			}
-			if got[0].password != b.password || got[0].encoded != dummy {
-				t.Fatalf("verify(%q, <dummy=%v>), want (%q, dummy hash)", got[0].password, got[0].encoded == dummy, b.password)
+			for _, v := range got {
+				if v.password != b.password || v.encoded != dummy {
+					t.Fatalf("verify(%q, <dummy=%v>), want (%q, dummy hash)", v.password, v.encoded == dummy, b.password)
+				}
 			}
 		})
 	}
@@ -137,8 +141,13 @@ func TestLogin_WrongPasswordVerifiesTheSuppliedPasswordAgainstTheRealHash(t *tes
 				t.Fatalf("err = %v", err)
 			}
 			got := spy.snapshot()
-			if len(got) != 1 || got[0].password != "WRONG-5" || got[0].encoded != hash {
+			if len(got) != command.SignInVerifyFloor || got[0].password != "WRONG-5" || got[0].encoded != hash {
 				t.Fatalf("verify calls = %+v", got)
+			}
+			for _, v := range got[1:] {
+				if v.password != "WRONG-5" || v.encoded == hash {
+					t.Fatalf("padding verify %+v, want the dummy hash", v)
+				}
 			}
 		})
 	}
@@ -152,7 +161,8 @@ func TestLogin_CorrectPasswordAtNineFailuresSucceedsAndResetsTheCounter(t *testi
 	rig := newLoginRig(t)
 	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn), plain)
+	m := activeMembership(t, p, tn)
+	seedLoginCandidate(t, rig, p, m, plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -161,14 +171,14 @@ func TestLogin_CorrectPasswordAtNineFailuresSucceedsAndResetsTheCounter(t *testi
 			t.Fatalf("failure: %v", err)
 		}
 	}
-	if got := p.FailedLoginCount(); got != person.MaxFailedLogins-1 {
+	if got := loginOf(t, rig.logins, m.ID()).FailedLoginCount(); got != person.MaxFailedLogins-1 {
 		t.Fatalf("failed count before the correct login = %d, want %d", got, person.MaxFailedLogins-1)
 	}
 	if _, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "test"}); err != nil {
 		t.Fatalf("the correct password at %d failures was refused: %v", person.MaxFailedLogins-1, err)
 	}
-	if p.FailedLoginCount() != 0 || p.IsLocked(testNow) {
-		t.Fatalf("after success: count=%d locked=%v, want 0 / unlocked", p.FailedLoginCount(), p.IsLocked(testNow))
+	if l := loginOf(t, rig.logins, m.ID()); l.FailedLoginCount() != 0 || l.IsLocked(testNow) {
+		t.Fatalf("after success: count=%d locked=%v, want 0 / unlocked", l.FailedLoginCount(), l.IsLocked(testNow))
 	}
 }
 
@@ -193,7 +203,8 @@ func TestLogin_RealAndPhantomLocksStartAtTheSameInstantRelativeToTheVerify(t *te
 		addr, _ := email.New("clock-test@flow.test")
 		if real {
 			p := newTestPerson(t)
-			router, repo, addr = routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email()
+			r, _ := memberRouter(t, p, "the-real-password")
+			router, repo, addr = r, seedPersonRepo(t, p), p.Email()
 		}
 		h := handlerWith(t, router, repo, newFakePhantomLockout(), dummy, now).WithPasswordVerifier(spy.verify)
 		var until time.Time
@@ -231,15 +242,17 @@ func TestLogin_AGateRefusalIsTheSameOnEveryBranchAndCountsNothing(t *testing.T) 
 	}{
 		{"real account, wrong password", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
 			p := newTestPerson(t)
-			return routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email()
+			router, _ := memberRouter(t, p, "the-real-password")
+			return router, seedPersonRepo(t, p), p.Email()
 		}},
 		{"real account, no membership", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
 			p := newTestPerson(t)
 			return routerFor(p, nil), seedPersonRepo(t, p), p.Email()
 		}},
 		{"locked real account", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
-			p := newPersonAlreadyLocked(t)
-			return routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email()
+			p := newTestPerson(t)
+			router, _ := lockedRouter(t, p, "the-real-password")
+			return router, seedPersonRepo(t, p), p.Email()
 		}},
 		{"unknown email", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address) {
 			a, _ := email.New("nobody-here@flow.test")
@@ -253,6 +266,7 @@ func TestLogin_AGateRefusalIsTheSameOnEveryBranchAndCountsNothing(t *testing.T) 
 		t.Run(b.name, func(t *testing.T) {
 			t.Parallel()
 			router, repo, addr := b.build(t)
+			before := loginCounts(router)
 			phantom := newFakePhantomLockout()
 			spy := &verifySpy{}
 			h := loginHandlerWithPhantom(t, router, repo, phantom).WithPasswordVerifier(spy.verify).
@@ -264,8 +278,8 @@ func TestLogin_AGateRefusalIsTheSameOnEveryBranchAndCountsNothing(t *testing.T) 
 			if phantom.registerCount() != 0 {
 				t.Fatalf("a refused attempt registered %d phantom failures", phantom.registerCount())
 			}
-			if p, e := repo.GetByEmail(t.Context(), addr); e == nil && p.FailedLoginCount() != 0 && !p.IsLocked(testNow) {
-				t.Fatalf("a refused attempt bumped the real counter to %d", p.FailedLoginCount())
+			if after := loginCounts(router); !maps.Equal(after, before) {
+				t.Fatalf("a refused attempt moved a login's counter: %v -> %v", before, after)
 			}
 		})
 	}
@@ -280,14 +294,15 @@ func TestLogin_ACancelledRequestIsNotCountedAsAFailedAttempt(t *testing.T) {
 	repo := seedPersonRepo(t, p)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	h := loginHandlerForFailurePaths(t, routerFor(p, someMembership(t, p)), repo).
+	router, _ := memberRouter(t, p, "the-real-password")
+	h := loginHandlerForFailurePaths(t, router, repo).
 		WithGateAcquire(func(ctx context.Context) (func(), error) { return nil, ctx.Err() })
 	_, err := h.Handle(ctx, command.LoginCommand{Email: p.Email(), Password: "WRONG-9"})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
-	if p.FailedLoginCount() != 0 {
-		t.Fatalf("a cancelled request counted as a failure: %d", p.FailedLoginCount())
+	if n := onlyLoginCount(t, router); n != 0 {
+		t.Fatalf("a cancelled request counted as a failure: %d", n)
 	}
 }
 
@@ -297,12 +312,26 @@ func TestLogin_ARequestCancelledMidVerifyIsCountedOnce(t *testing.T) {
 	repo := seedPersonRepo(t, p)
 	ctx, cancel := context.WithCancel(t.Context())
 	spy := &verifySpy{onVerify: cancel, err: context.Canceled}
-	h := loginHandlerForFailurePaths(t, routerFor(p, someMembership(t, p)), repo).WithPasswordVerifier(spy.verify)
+	router, _ := memberRouter(t, p, "the-real-password")
+	h := loginHandlerForFailurePaths(t, router, repo).WithPasswordVerifier(spy.verify)
 	_, err := h.Handle(ctx, command.LoginCommand{Email: p.Email(), Password: "WRONG-9"})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
-	if p.FailedLoginCount() != 1 {
-		t.Fatalf("a request cancelled mid-verify was registered %d times, want exactly once", p.FailedLoginCount())
+	if n := onlyLoginCount(t, router); n != 1 {
+		t.Fatalf("a request cancelled mid-verify was registered %d times, want exactly once", n)
 	}
+}
+
+// onlyLoginCount is the failed-attempt count of the router's one login.
+func onlyLoginCount(t *testing.T, router *fakeAuthRouter) int {
+	t.Helper()
+	counts := loginCounts(router)
+	if len(counts) != 1 {
+		t.Fatalf("%d logins, want one", len(counts))
+	}
+	for _, n := range counts {
+		return n
+	}
+	return 0
 }

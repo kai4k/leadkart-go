@@ -21,8 +21,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// Session makes the person's one current session a session in tenantID and answers its id and
-// the security stamp of the person's login in that company (ADR 0079 amendment, 2026-12-09: a
+// Session ensures the person has an open current session in tenantID (one per company: one
+// device per login, persons.current_sessions) and answers its id and the security stamp of the
+// person's login in that company (ADR 0079 amendment, 2026-12-09: a
 // login is (company, email); the session guard checks the stamp of the login of the company the
 // session is in). For E2E fixtures that mint an access token by hand: the token's family_id and
 // security_stamp must be these or every authenticated route answers 401. A current session in
@@ -51,15 +52,17 @@ func Session(t testing.TB, pool *pgxpool.Pool, personID string, tenantID tenant.
 		t.Fatalf("identitytest.Session(%s): no membership in %s: %v", personID, tenantID, err)
 	}
 	const current = `SELECT f.id::text FROM identity.persons p
-		JOIN identity.refresh_token_families f ON f.id = p.current_session_id
-		WHERE p.id = $1 AND f.tenant_id = $2 AND f.revoked_at IS NULL`
+		JOIN identity.refresh_token_families f ON f.id = (p.current_sessions ->> $2::text)::uuid
+		WHERE p.id = $1 AND f.tenant_id = $2::text::uuid AND f.revoked_at IS NULL`
 	err = tx.QueryRow(t.Context(), current, personID, tenantID.String()).Scan(&session)
 	if errors.Is(err, pgx.ErrNoRows) {
 		const open = `WITH f AS (
 			INSERT INTO identity.refresh_token_families (id, person_id, tenant_id, device_label, created_at, last_used_at)
-			VALUES (gen_random_uuid(), $1, $2, 'identitytest', now(), now()) RETURNING id)
-			UPDATE identity.persons SET current_session_id = (SELECT id FROM f) WHERE id = $1
-			RETURNING current_session_id::text`
+			VALUES (gen_random_uuid(), $1, $2::text::uuid, 'identitytest', now(), now()) RETURNING id)
+			UPDATE identity.persons
+			SET    current_sessions = current_sessions || jsonb_build_object($2::text, (SELECT id::text FROM f))
+			WHERE  id = $1
+			RETURNING current_sessions ->> $2::text`
 		err = tx.QueryRow(t.Context(), open, personID, tenantID.String()).Scan(&session)
 	}
 	if err != nil {

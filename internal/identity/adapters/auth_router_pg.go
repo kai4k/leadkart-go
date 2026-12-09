@@ -89,10 +89,7 @@ func (r *AuthRouterPG) ResolveByEmail(
 			IsGloballySuspended:    row.IsGloballySuspended,
 			GlobalSuspensionReason: row.GlobalSuspensionReason,
 			GloballySuspendedAt:    row.GloballySuspendedAt,
-			FailedLoginCount:       row.FailedLoginCount,
-			LockedUntil:            row.LockedUntil,
-			LastFailedLoginAt:      row.LastFailedLoginAt,
-			CurrentSessionID:       row.CurrentSessionID,
+			CurrentSessions:        row.CurrentSessions,
 		})
 		if err != nil {
 			return err

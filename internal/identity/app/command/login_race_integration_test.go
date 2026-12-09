@@ -109,7 +109,7 @@ func TestLogin_PasswordChangeCommitsBetweenVerifyAndInsert_NoSessionExists(t *te
 	if left, ok := command.AttemptsLeftFromError(err); !ok || left != person.MaxFailedLogins-1 {
 		t.Fatalf("tries left = %d (carried %v), want %d", left, ok, person.MaxFailedLogins-1)
 	}
-	if got := personOf(t, app, addr).FailedLoginCount(); got != 1 {
+	if got := realLoginOf(t, app, reg).FailedLoginCount(); got != 1 {
 		t.Fatalf("failed_login_count after a refused session = %d, want 1 (the attempt stays counted)", got)
 	}
 }

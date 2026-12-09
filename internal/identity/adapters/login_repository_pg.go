@@ -149,6 +149,9 @@ func (r *LoginRepository) UpdateByID(ctx context.Context, owner login.Owner, upd
 			SecurityStamp:              stamp,
 			MustChangePassword:         l.MustChangePassword(),
 			TemporaryPasswordExpiresAt: pgconv.PgTimestamp(l.TemporaryPasswordExpiresAt()),
+			FailedLoginCount:           int32(l.FailedLoginCount()), //nolint:gosec // bounded by MaxFailedLogins (=10)
+			LockedUntil:                pgconv.PgTimestamp(l.LockedUntil()),
+			LastFailedLoginAt:          pgconv.PgTimestamp(l.LastFailedLoginAt()),
 			Now:                        pgconv.PgRequiredTimestamp(now),
 			MembershipID:               pgconv.PgUUID(uid),
 		}); err != nil {
@@ -166,26 +169,33 @@ func (r *LoginRepository) UpdateByID(ctx context.Context, owner login.Owner, upd
 	return r.tx.WithinTxPgxTenant(ctx, owner.TenantID.String(), update)
 }
 
-// GetSessionGuard satisfies [PersonStampReader]: the person's current session and the stamp of
-// its membership's login, "" when the person may not sign in (deactivated, globally suspended),
-// read in a platform-scoped transaction. A person who is gone is [person.ErrNotFound].
+// GetSessionGuard satisfies [PersonStampReader]: the person's current session in each company and
+// the stamp of their login there ("" when the person may not sign in, deactivated or globally
+// suspended, or the membership has no login any more), read in a platform-scoped transaction. A
+// person who is gone is [person.ErrNotFound].
 func (r *LoginRepository) GetSessionGuard(ctx context.Context, id person.ID) (SessionGuard, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return SessionGuard{}, person.ErrNotFound
 	}
-	var out SessionGuard
+	out := SessionGuard{Sessions: map[string]string{}}
 	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
-		row, err := r.q.WithTx(tx).GetSessionGuard(ctx, pgconv.PgUUID(uid))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return person.ErrNotFound
-		}
+		rows, err := r.q.WithTx(tx).GetSessionGuard(ctx, pgconv.PgUUID(uid))
 		if err != nil {
 			return fmt.Errorf("login repo: session guard: %w", err)
 		}
-		out.Session = sessionFromPg(row.CurrentSessionID).String()
-		if row.IsActive && !row.IsGloballySuspended && row.SecurityStamp.Valid {
-			out.Stamp = pgconv.UUIDFromPg(row.SecurityStamp).String()
+		if len(rows) == 0 {
+			return person.ErrNotFound
+		}
+		for _, row := range rows {
+			if !row.SessionID.Valid {
+				continue
+			}
+			stamp := ""
+			if row.IsActive && !row.IsGloballySuspended && row.SecurityStamp.Valid {
+				stamp = pgconv.UUIDFromPg(row.SecurityStamp).String()
+			}
+			out.Sessions[pgconv.UUIDFromPg(row.SessionID).String()] = stamp
 		}
 		return nil
 	})
@@ -193,6 +203,115 @@ func (r *LoginRepository) GetSessionGuard(ctx context.Context, id person.ID) (Se
 		return SessionGuard{}, err
 	}
 	return out, nil
+}
+
+// UpdateAfterFailedLogins satisfies [login.Repository]: one atomic statement counts the attempt on
+// each login (see sql/logins.sql), in a platform-scoped transaction of its own (or the ambient
+// one). The policy constants come from the person package, so Go and SQL cannot drift apart (an
+// integration test replays sequences through both). Each login the attempt locks also records
+// [login.AccountLockedEvent], in the same transaction, under its company.
+func (r *LoginRepository) UpdateAfterFailedLogins(ctx context.Context, ids []membership.ID, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
+	uids := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		if uid, err := uuid.Parse(id.String()); err == nil {
+			uids = append(uids, pgconv.PgUUID(uid))
+		}
+	}
+	out := make(map[membership.ID]person.LockoutOutcome, len(uids))
+	if len(uids) == 0 {
+		return out, nil
+	}
+	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).RegisterLoginFailedLogins(ctx, db.RegisterLoginFailedLoginsParams{
+			MembershipIds: uids,
+			Now:           pgconv.PgRequiredTimestamp(now),
+			WindowSecs:    person.LockoutWindow.Seconds(),
+			MaxFailed:     person.MaxFailedLogins,
+			LockSecs:      person.LockoutDuration.Seconds(),
+		})
+		if err != nil {
+			return fmt.Errorf("login repo: register failed logins: %w", err)
+		}
+		for _, row := range rows {
+			owner := ownerFromPg(row.MembershipID, row.PersonID, row.TenantID)
+			o := person.LockoutOutcome{FailedCount: int(row.FailedLoginCount), LockedUntil: pgconv.TimeFromPg(row.LockedUntil)}
+			prevActive := row.PrevLockedUntil.Valid && row.PrevLockedUntil.Time.After(now)
+			o.JustLocked = o.LockedAt(now) && !prevActive
+			out[owner.MembershipID] = o
+			if !o.JustLocked {
+				continue
+			}
+			ev := login.AccountLockedEvent{Owner: owner, LockedUntil: o.LockedUntil, FailedCount: o.FailedCount, At: now}
+			if err := writeLoginEvent(ctx, tx, owner, ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UpdateAfterSuccessfulLogin satisfies [login.Repository]: one conditional statement (see
+// sql/logins.sql) clears the login's counter unless a lock other than ownLock is in force.
+func (r *LoginRepository) UpdateAfterSuccessfulLogin(ctx context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
+	uid, err := uuid.Parse(id.String())
+	if err != nil {
+		return person.LockoutClear{}, login.ErrNotFound
+	}
+	var out person.LockoutClear
+	err = r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row, err := r.q.WithTx(tx).RegisterLoginSuccessfulLogin(ctx, db.RegisterLoginSuccessfulLoginParams{
+			MembershipID: pgconv.PgUUID(uid),
+			Now:          pgconv.PgRequiredTimestamp(now),
+			OwnLock:      pgconv.PgTimestamp(ownLock),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return login.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("login repo: register successful login: %w", err)
+		}
+		if !row.Cleared {
+			out = person.LockoutClear{LockedUntil: pgconv.TimeFromPg(row.PrevLockedUntil)}
+			return nil
+		}
+		out = person.LockoutClear{Cleared: true}
+		// The attempt registered itself (count 1) before it was verified; anything beyond that,
+		// or a lock that has expired, is a real unlock.
+		if row.PrevFailedCount <= 1 && !row.PrevLockedUntil.Valid {
+			return nil
+		}
+		owner := ownerFromPg(pgconv.PgUUID(uid), row.PersonID, row.TenantID)
+		return writeLoginEvent(ctx, tx, owner, login.AccountUnlockedEvent{Owner: owner, At: now.UTC()})
+	})
+	if err != nil {
+		return person.LockoutClear{}, err
+	}
+	return out, nil
+}
+
+func ownerFromPg(m, p, t pgtype.UUID) login.Owner {
+	return login.Owner{
+		MembershipID: membership.ID(pgconv.UUIDFromPg(m).String()),
+		PersonID:     person.ID(pgconv.UUIDFromPg(p).String()),
+		TenantID:     tenant.ID(pgconv.UUIDFromPg(t).String()),
+	}
+}
+
+// writeLoginEvent maps one login event and writes it to the outbox under the login's company.
+func writeLoginEvent(ctx context.Context, tx pgx.Tx, owner login.Owner, ev login.Event) error {
+	mapped, err := mapDomainEvents([]any{ev})
+	if err != nil {
+		return fmt.Errorf("login repo: map events: %w", err)
+	}
+	tid, err := uuid.Parse(owner.TenantID.String())
+	if err != nil {
+		return fmt.Errorf("login repo: parse tenant id: %w", err)
+	}
+	return writeOutboxEvents(ctx, tx, tid, mapped)
 }
 
 var _ PersonStampReader = (*LoginRepository)(nil)
@@ -219,6 +338,9 @@ type loginRow struct {
 	SecurityStamp              pgtype.UUID
 	MustChangePassword         bool
 	TemporaryPasswordExpiresAt pgtype.Timestamptz
+	FailedLoginCount           int32
+	LockedUntil                pgtype.Timestamptz
+	LastFailedLoginAt          pgtype.Timestamptz
 }
 
 func rowToLogin(row loginRow) (*login.Login, error) {
@@ -240,6 +362,9 @@ func rowToLogin(row loginRow) (*login.Login, error) {
 		SecurityStamp:              stamp,
 		MustChangePassword:         row.MustChangePassword,
 		TemporaryPasswordExpiresAt: pgconv.TimeFromPg(row.TemporaryPasswordExpiresAt),
+		FailedLoginCount:           int(row.FailedLoginCount),
+		LockedUntil:                pgconv.TimeFromPg(row.LockedUntil),
+		LastFailedLoginAt:          pgconv.TimeFromPg(row.LastFailedLoginAt),
 	}), nil
 }
 

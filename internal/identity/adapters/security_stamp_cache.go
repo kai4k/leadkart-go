@@ -19,14 +19,14 @@ type PersonStampReader interface {
 }
 
 // SessionGuard is what every authenticated request checks its token against, read
-// in ONE cache entry so the second check costs no second round trip: the security
-// stamp of the login of the person's current session's membership (ADR 0079 amendment:
-// a login is (company, email); "" when the person may not sign in, so every token of
-// theirs is stale) and their one current session (one device at a time, owner decision
-// 2026-11-29: the refresh-token family of the last sign-in; "" before the first).
+// in ONE cache entry so the second check costs no second round trip: the person's
+// current session in each company (one device per login, owner decision 2026-11-29 and
+// the ADR 0079 amendment fix round 1, I1: the refresh-token family of the last sign-in to
+// that company), each with the security stamp of the person's login there ("" when the
+// person may not sign in, so every token of theirs is stale).
 type SessionGuard struct {
-	Stamp   string `json:"stamp"`
-	Session string `json:"session"`
+	// Sessions maps each current session (family id) to its login's stamp.
+	Sessions map[string]string `json:"sessions"`
 }
 
 // SecurityStampCache is the typed cache facade for the
@@ -65,7 +65,7 @@ func NewSecurityStampCache(hybrid *cache.HybridCache, guards PersonStampReader) 
 // names the value's shape (a [SessionGuard]), so an entry written by an earlier build
 // (a bare stamp string) is never decoded as one.
 func securityStampKey(id person.ID) string {
-	return fmt.Sprintf("identity:session_guard:person=%s", id)
+	return fmt.Sprintf("identity:session_guards:person=%s", id)
 }
 
 // Get returns the current [SessionGuard] for the PersonID, populating from
@@ -97,9 +97,10 @@ func NewSecurityStampValidator(c *SecurityStampCache) *SecurityStampValidator {
 	return &SecurityStampValidator{cache: c}
 }
 
-// IsFresh reports, from ONE cached read, whether claimStamp matches the stored stamp
-// and whether claimSession (the token's family_id) is the person's one current session.
-// A token that names no session, or a person with none, is never current (fail closed).
+// IsFresh reports, from ONE cached read, whether claimSession (the token's family_id) is
+// the current session of one of the person's companies and whether claimStamp matches the
+// stamp of the person's login there. A token that names no session, or a session that is
+// not current, is never current nor fresh (fail closed).
 // Returns (false, false, nil) for an empty personID without a lookup, and (_, _, err)
 // for lookup failures (caller treats as 401 per "fail closed on auth").
 func (v *SecurityStampValidator) IsFresh(
@@ -115,7 +116,9 @@ func (v *SecurityStampValidator) IsFresh(
 	if err != nil {
 		return false, false, fmt.Errorf("security stamp validate: %w", err)
 	}
-	return stored.Stamp == claimStamp, claimSession != "" && stored.Session == claimSession, nil
+	stamp, current := stored.Sessions[claimSession]
+	current = current && claimSession != ""
+	return current && stamp != "" && stamp == claimStamp, current, nil
 }
 
 // WithImpersonationSessions gives the validator the impersonation session store

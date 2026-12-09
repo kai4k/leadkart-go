@@ -15,10 +15,8 @@ import (
 	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
 )
 
-// PersonMemberships reads a person's memberships in every company, and one member of a company
-// (Identity).
+// PersonMemberships reads one member of a company (Identity).
 type PersonMemberships interface {
-	ListAllForPerson(ctx context.Context, personID person.ID) ([]*membership.Membership, error)
 	GetByID(ctx context.Context, tenantID tenant.ID, id membership.ID) (*membership.Membership, error)
 }
 
@@ -32,12 +30,11 @@ type PermissionHolders interface {
 	ActiveMembershipsHoldingAny(ctx context.Context, tenantID tenant.ID, permissions []string) ([]membership.ID, error)
 }
 
-// SignedInElsewhere binds the Notifications port of a sign-in elsewhere (owner decision 4,
-// 2026-12-08) to Identity reads: the person's memberships (one read), and for each other company
-// where one is current (Active or Inactive, never Left, [membership.Status.IsCurrent]) its members
-// who may switch off or mark a member as left ([deactivators]) and the person's
-// manager there when Active; never the person themself. A person current nowhere else costs that
-// one read.
+// SignedInElsewhere binds the Notifications port of a sign-in on another device to Identity reads
+// (one device per login, ADR 0079 amendment fix round 1, I1): only the company of the login that
+// signed in is told, through its members who may switch off or mark a member as left
+// ([deactivators]) and the member's manager there when Active; never the member themself, and no
+// other company. A member no longer current there (Left, or gone) tells nobody.
 type SignedInElsewhere struct {
 	Memberships PersonMemberships
 	Persons     PersonReader
@@ -47,32 +44,27 @@ type SignedInElsewhere struct {
 var _ notificationscommand.SignedInElsewhereResolver = SignedInElsewhere{}
 
 // SignedInElsewhere satisfies [notificationscommand.SignedInElsewhereResolver].
-func (b SignedInElsewhere) SignedInElsewhere(ctx context.Context, personID uuid.UUID, in tenant.ID) (notificationscommand.SignedInElsewhere, error) {
+func (b SignedInElsewhere) SignedInElsewhere(ctx context.Context, personID uuid.UUID, in tenant.ID, member membership.ID) (notificationscommand.SignedInElsewhere, error) {
+	m, err := b.Memberships.GetByID(ctx, in, member)
+	switch {
+	case errors.Is(err, membership.ErrNotFound):
+		return notificationscommand.SignedInElsewhere{}, nil
+	case err != nil:
+		return notificationscommand.SignedInElsewhere{}, fmt.Errorf("signed in elsewhere: membership: %w", err)
+	}
 	pid := person.ID(personID.String())
-	all, err := b.Memberships.ListAllForPerson(ctx, pid)
-	if err != nil {
-		return notificationscommand.SignedInElsewhere{}, fmt.Errorf("signed in elsewhere: memberships: %w", err)
+	if m.PersonID() != pid || !m.Status().IsCurrent() {
+		return notificationscommand.SignedInElsewhere{}, nil
 	}
-	out := notificationscommand.SignedInElsewhere{}
-	for _, m := range all {
-		if m.TenantID() == in || !m.Status().IsCurrent() {
-			continue
-		}
-		tell, err := b.tell(ctx, m)
-		if err != nil {
-			return notificationscommand.SignedInElsewhere{}, err
-		}
-		out.Companies = append(out.Companies, notificationscommand.ElsewhereCompany{TenantID: m.TenantID(), MembershipID: m.ID(), Tell: tell})
-	}
-	if len(out.Companies) == 0 {
-		return out, nil
+	tell, err := b.tell(ctx, m)
+	if err != nil || len(tell) == 0 {
+		return notificationscommand.SignedInElsewhere{}, err
 	}
 	p, err := b.Persons.GetByID(ctx, pid)
 	if err != nil {
 		return notificationscommand.SignedInElsewhere{}, fmt.Errorf("signed in elsewhere: person: %w", err)
 	}
-	out.Name = p.DisplayName()
-	return out, nil
+	return notificationscommand.SignedInElsewhere{Name: p.DisplayName(), Tell: tell}, nil
 }
 
 // deactivators are the permissions of a member who may switch off or mark a member as left:

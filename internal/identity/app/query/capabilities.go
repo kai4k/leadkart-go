@@ -233,7 +233,9 @@ func (h GetMyCompaniesHandler) Handle(ctx context.Context, q GetMyCompaniesQuery
 	}
 	var proven []signin.Company
 	for _, c := range all {
-		if f.Proves(c.MembershipID.String(), c.Stamp) {
+		// The session's own company is proven by the session itself (review T15 M3: a role change
+		// there rotates its login's stamp, and it must still be listed).
+		if c.TenantID == f.TenantID() || f.Proves(c.MembershipID.String(), c.Stamp) {
 			proven = append(proven, c.Company)
 		}
 	}

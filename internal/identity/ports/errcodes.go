@@ -311,6 +311,11 @@ const (
 	// kept racing membership changes and was not applied; retry. 409 surface.
 	ErrCodePersonMembershipsChanging = "person_memberships_changing"
 
+	// ErrCodeWriteConflict — the change met a concurrent one in a database deadlock and was
+	// rolled back whole (pg 40P01; ADR 0079 amendment fix round 1: two email moves crossing).
+	// 409 surface, retryable: nothing was changed.
+	ErrCodeWriteConflict = "write_conflict"
+
 	// ErrCodeOwnershipAuthorityRequired — a cross-tenant operator under the
 	// operator exemption tried to change who owns the tenant (assign or revoke
 	// Company Owner, confer or remove tenant.admin, deactivate an owner) without

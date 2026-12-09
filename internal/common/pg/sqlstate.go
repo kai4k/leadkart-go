@@ -1,5 +1,11 @@
 package pg
 
+import (
+	"errors"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
 // PostgreSQL SQLSTATE codes used in repository / handler error
 // classification. Mirror of `lib/pq.ErrorCode` style — pgx's
 // `*pgconn.PgError.Code` field carries the same SQLSTATE strings.
@@ -36,9 +42,22 @@ const (
 	// Caller should retry the transaction.
 	SQLStateSerializationFailure = "40001"
 
+	// SQLStateDeadlockDetected — Class 40 (Transaction Rollback),
+	// "deadlock_detected" 40P01. Two transactions waited on each other's
+	// row locks and the server rolled one back. Caller should retry the
+	// transaction.
+	SQLStateDeadlockDetected = "40P01"
+
 	// SQLStateUndefinedFunction — Class 42 (Syntax Error or Access Rule
 	// Violation), "undefined_function" 42883. Common signal of Marten /
 	// pgx codegen drift (e.g. `mt_upsert_*` function missing because
 	// schema bootstrap didn't run). Always a programmer / deploy bug.
 	SQLStateUndefinedFunction = "42883"
 )
+
+// IsDeadlock reports whether err is (or wraps) the server's deadlock_detected error: the
+// transaction was rolled back and may be retried whole.
+func IsDeadlock(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == SQLStateDeadlockDetected
+}

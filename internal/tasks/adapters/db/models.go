@@ -351,7 +351,7 @@ type IdentityMemberHandoverRetry struct {
 	CreatedAt             pgtype.Timestamptz
 }
 
-// ADR 0079 amendment 2026-12-09: the login of one membership (company + email): password hash, security stamp, forced change, temporary-password lifetime. Never deleted.
+// ADR 0079 amendment 2026-12-09: the login of one membership (company + email): password hash, security stamp, forced change, temporary-password lifetime, failed-attempt counter and lock. Never deleted.
 type IdentityMembershipLogin struct {
 	MembershipID               pgtype.UUID
 	PasswordHash               *string
@@ -359,6 +359,12 @@ type IdentityMembershipLogin struct {
 	MustChangePassword         bool
 	TemporaryPasswordExpiresAt pgtype.Timestamptz
 	UpdatedAt                  pgtype.Timestamptz
+	// NIST 800-63B §5.2.2: consecutive failed attempts against this login in the sliding window. Cleared by this login's own successful sign-in or an admin-issued password (fix round 1, C1 + I4).
+	FailedLoginCount int32
+	// Set to now + LockoutDuration when failed_login_count reaches MaxFailedLogins; blocks this login only.
+	LockedUntil pgtype.Timestamptz
+	// The most recent failed attempt; drives the sliding-window reset.
+	LastFailedLoginAt pgtype.Timestamptz
 }
 
 // Per-Membership permission overlay. Effective set = role union ∪ granted \ revoked.
@@ -403,14 +409,8 @@ type IdentityPerson struct {
 	GloballySuspendedAt    pgtype.Timestamptz
 	// Audit chain — Person of the user who created this row globally. NULL = system-bootstrapped (SuperAdmin, first-admin via RegisterTenant). Allows cross-tenant lookup of "who originally onboarded this user."
 	CreatedByPersonID pgtype.UUID
-	// NIST 800-63B §5.2.2 — count of consecutive failed login attempts in the current sliding window. Reset to 0 on successful login OR when LockoutWindow elapses since last_failed_login_at.
-	FailedLoginCount int32
-	// NIST 800-63B §5.2.2 — set to now+LockoutDuration when failed_login_count reaches MaxFailedLogins. NULL once login has succeeded (or never been locked).
-	LockedUntil pgtype.Timestamptz
-	// Timestamp of the most recent failed login; drives the sliding-window counter reset. NULL when failed_login_count = 0.
-	LastFailedLoginAt pgtype.Timestamptz
-	// The refresh-token family of the person's one signed-in device (one device at a time); an access token of any other family is refused with session_replaced. NULL until the first sign-in.
-	CurrentSessionID pgtype.UUID
+	// ADR 0079 amendment fix round 1 (I1): one signed-in device per login. Object tenant id -> the refresh-token family of the person's current session in that company; a sign-in replaces only its own company's entry.
+	CurrentSessions []byte
 }
 
 // A person's saved look (palette, mode, dock, density, transparency). One row per person across all companies; never deleted.

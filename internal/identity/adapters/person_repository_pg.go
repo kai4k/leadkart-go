@@ -2,9 +2,11 @@ package adapters
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync/atomic"
 	"time"
 
@@ -209,7 +211,7 @@ func (r *PersonRepository) UpdateByID(
 		if err != nil {
 			return err
 		}
-		maySignInBefore, sessionBefore := p.MaySignIn(), p.CurrentSession()
+		maySignInBefore, sessionsBefore := p.MaySignIn(), p.Sessions()
 		shouldPersist, err := updateFn(p)
 		if err != nil {
 			return err
@@ -221,9 +223,9 @@ func (r *PersonRepository) UpdateByID(
 			return err
 		}
 		// The cached guard holds both: a person who may no longer sign in (its stamp reads
-		// empty) or a new current session (one device at a time) must reach every API
+		// empty) or a new or ended session (one device per login) must reach every API
 		// instance at once.
-		if p.MaySignIn() != maySignInBefore || p.CurrentSession() != sessionBefore {
+		if p.MaySignIn() != maySignInBefore || !maps.Equal(p.Sessions(), sessionsBefore) {
 			r.evictStampOnCommit(ctx, id)
 		}
 		return drainPersonEvents(ctx, tx, p)
@@ -274,48 +276,6 @@ func (r *PersonRepository) GetByIDs(ctx context.Context, ids []person.ID) (map[p
 	return out, nil
 }
 
-// UpdateAfterSuccessfulLogin satisfies [person.Repository]: one conditional
-// statement (see sql/persons.sql) clears the counters unless a lock is in force.
-func (r *PersonRepository) UpdateAfterSuccessfulLogin(ctx context.Context, id person.ID, now, ownLock time.Time) (person.LockoutClear, error) {
-	uid, err := parsePersonID(id)
-	if err != nil {
-		return person.LockoutClear{}, err
-	}
-	var out person.LockoutClear
-	err = r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		row, err := r.q.WithTx(tx).RegisterPersonSuccessfulLogin(ctx, db.RegisterPersonSuccessfulLoginParams{
-			ID:      pgconv.PgUUID(uid),
-			Now:     pgconv.PgRequiredTimestamp(now),
-			OwnLock: pgconv.PgTimestamp(ownLock),
-		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return person.ErrNotFound
-			}
-			return fmt.Errorf("person repo: register successful login: %w", err)
-		}
-		if !row.Cleared {
-			out = person.LockoutClear{LockedUntil: pgconv.TimeFromPg(row.PrevLockedUntil)}
-			return nil
-		}
-		out = person.LockoutClear{Cleared: true}
-		// The attempt registered itself (count 1) before it was verified; anything
-		// beyond that, or a lock that has expired, is a real unlock.
-		if row.PrevFailedCount <= 1 && !row.PrevLockedUntil.Valid {
-			return nil
-		}
-		mapped, err := mapDomainEvents([]any{person.AccountUnlockedEvent{PersonID: id, At: now.UTC()}})
-		if err != nil {
-			return fmt.Errorf("person repo: map events: %w", err)
-		}
-		return writeOutboxEvents(ctx, tx, uuid.Nil, mapped)
-	})
-	if err != nil {
-		return person.LockoutClear{}, err
-	}
-	return out, nil
-}
-
 // GetByIDForShare satisfies [person.Repository]: the read takes a SHARE lock, so
 // it belongs inside the unit of work whose lifetime the lock should cover.
 func (r *PersonRepository) GetByIDForShare(ctx context.Context, id person.ID) (*person.Person, error) {
@@ -331,57 +291,6 @@ func (r *PersonRepository) GetByIDForShare(ctx context.Context, id person.ID) (*
 		return nil, fmt.Errorf("person repo: get by id for share: %w", err)
 	}
 	return rowToPerson(row)
-}
-
-// UpdateAfterFailedLogin satisfies [person.Repository]: one atomic statement counts
-// the attempt and applies the lock policy (see sql/persons.sql). The policy
-// constants come from the aggregate, so Go and SQL cannot drift apart (an
-// integration test replays sequences through both). The attempt that crosses the
-// threshold also records [person.AccountLockedEvent] in the same transaction.
-func (r *PersonRepository) UpdateAfterFailedLogin(ctx context.Context, id person.ID, now time.Time) (person.LockoutOutcome, error) {
-	uid, err := parsePersonID(id)
-	if err != nil {
-		return person.LockoutOutcome{}, err
-	}
-	var out person.LockoutOutcome
-	err = r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		row, err := r.q.WithTx(tx).RegisterPersonFailedLogin(ctx, db.RegisterPersonFailedLoginParams{
-			ID:         pgconv.PgUUID(uid),
-			Now:        pgconv.PgRequiredTimestamp(now),
-			WindowSecs: person.LockoutWindow.Seconds(),
-			MaxFailed:  person.MaxFailedLogins,
-			LockSecs:   person.LockoutDuration.Seconds(),
-		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return person.ErrNotFound
-			}
-			return fmt.Errorf("person repo: register failed login: %w", err)
-		}
-		out = person.LockoutOutcome{
-			FailedCount: int(row.FailedLoginCount),
-			LockedUntil: pgconv.TimeFromPg(row.LockedUntil),
-		}
-		prevActive := row.PrevLockedUntil.Valid && row.PrevLockedUntil.Time.After(now)
-		out.JustLocked = out.LockedAt(now) && !prevActive
-		if !out.JustLocked {
-			return nil
-		}
-		mapped, err := mapDomainEvents([]any{person.AccountLockedEvent{
-			PersonID:    id,
-			LockedUntil: out.LockedUntil,
-			FailedCount: out.FailedCount,
-			At:          now,
-		}})
-		if err != nil {
-			return fmt.Errorf("person repo: map events: %w", err)
-		}
-		return writeOutboxEvents(ctx, tx, uuid.Nil, mapped)
-	})
-	if err != nil {
-		return person.LockoutOutcome{}, err
-	}
-	return out, nil
 }
 
 // GetByEmail satisfies [person.Repository]. Looks up by globally-unique email, on the ambient
@@ -473,11 +382,8 @@ func insertPersonRow(ctx context.Context, q *db.Queries, p *person.Person) error
 		IsGloballySuspended:    p.IsGloballySuspended(),
 		GlobalSuspensionReason: p.GlobalSuspensionReason(),
 		GloballySuspendedAt:    pgconv.PgTimestamp(p.GloballySuspendedAt()),
-		FailedLoginCount:       int32(p.FailedLoginCount()), //nolint:gosec // bounded by MaxFailedLogins (=10)
-		LockedUntil:            pgconv.PgTimestamp(p.LockedUntil()),
-		LastFailedLoginAt:      pgconv.PgTimestamp(p.LastFailedLoginAt()),
 	}
-	if params.CurrentSessionID, err = sessionToPg(p.CurrentSession()); err != nil {
+	if params.CurrentSessions, err = sessionsToPg(p.Sessions()); err != nil {
 		return err
 	}
 	if err := q.InsertPerson(ctx, params); err != nil {
@@ -503,11 +409,8 @@ func persistPerson(ctx context.Context, q *db.Queries, p *person.Person) error {
 		IsGloballySuspended:    p.IsGloballySuspended(),
 		GlobalSuspensionReason: p.GlobalSuspensionReason(),
 		GloballySuspendedAt:    pgconv.PgTimestamp(p.GloballySuspendedAt()),
-		FailedLoginCount:       int32(p.FailedLoginCount()), //nolint:gosec // bounded by MaxFailedLogins (=10)
-		LockedUntil:            pgconv.PgTimestamp(p.LockedUntil()),
-		LastFailedLoginAt:      pgconv.PgTimestamp(p.LastFailedLoginAt()),
 	}
-	if params.CurrentSessionID, err = sessionToPg(p.CurrentSession()); err != nil {
+	if params.CurrentSessions, err = sessionsToPg(p.Sessions()); err != nil {
 		return err
 	}
 	if err := q.UpdatePerson(ctx, params); err != nil {
@@ -547,6 +450,10 @@ func rowToPerson(row db.IdentityPerson) (*person.Person, error) {
 	if err != nil {
 		return nil, fmt.Errorf("person repo: hydrate email %q: %w", row.Email, err)
 	}
+	sessions, err := sessionsFromPg(row.CurrentSessions)
+	if err != nil {
+		return nil, err
+	}
 	snap := person.Snapshot{
 		ID:                     id,
 		Email:                  addr,
@@ -556,10 +463,7 @@ func rowToPerson(row db.IdentityPerson) (*person.Person, error) {
 		IsGloballySuspended:    row.IsGloballySuspended,
 		GlobalSuspensionReason: row.GlobalSuspensionReason,
 		GloballySuspendedAt:    pgconv.TimeFromPg(row.GloballySuspendedAt),
-		FailedLoginCount:       int(row.FailedLoginCount),
-		LockedUntil:            pgconv.TimeFromPg(row.LockedUntil),
-		LastFailedLoginAt:      pgconv.TimeFromPg(row.LastFailedLoginAt),
-		CurrentSession:         sessionFromPg(row.CurrentSessionID),
+		Sessions:               sessions,
 		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
 	}
 	return person.UnmarshalFromDB(snap), nil
@@ -587,25 +491,40 @@ func hashFromPg(v *string) (person.PasswordHash, error) {
 	return h, nil
 }
 
-// sessionToPg maps the person's current session (a refresh-token family id) onto the
-// nullable current_session_id column: zero is NULL.
-func sessionToPg(s person.SessionID) (pgtype.UUID, error) {
-	if s.IsZero() {
-		return pgtype.UUID{}, nil
+// sessionsToPg maps the person's current sessions (tenant id -> refresh-token family id; one
+// device per login) onto the current_sessions JSON object. Every id is checked to be a UUID, so
+// the guard's read (a ::uuid cast) never fails on a stored value.
+func sessionsToPg(in map[string]person.SessionID) ([]byte, error) {
+	out := make(map[string]string, len(in))
+	for tenantID, s := range in {
+		if _, err := uuid.Parse(tenantID); err != nil {
+			return nil, fmt.Errorf("person repo: parse session tenant %q: %w", tenantID, err)
+		}
+		if _, err := uuid.Parse(s.String()); err != nil {
+			return nil, fmt.Errorf("person repo: parse session %q: %w", s, err)
+		}
+		out[tenantID] = s.String()
 	}
-	u, err := uuid.Parse(s.String())
+	b, err := json.Marshal(out)
 	if err != nil {
-		return pgtype.UUID{}, fmt.Errorf("person repo: parse current_session_id %q: %w", s, err)
+		return nil, fmt.Errorf("person repo: encode current_sessions: %w", err)
 	}
-	return pgconv.PgUUID(u), nil
+	return b, nil
 }
 
-// sessionFromPg is the read side of [sessionToPg]: NULL is no session.
-func sessionFromPg(v pgtype.UUID) person.SessionID {
-	if !v.Valid {
-		return ""
+// sessionsFromPg is the read side of [sessionsToPg].
+func sessionsFromPg(v []byte) (map[string]person.SessionID, error) {
+	var raw map[string]string
+	if len(v) > 0 {
+		if err := json.Unmarshal(v, &raw); err != nil {
+			return nil, fmt.Errorf("person repo: hydrate current_sessions: %w", err)
+		}
 	}
-	return person.SessionID(pgconv.UUIDFromPg(v).String())
+	out := make(map[string]person.SessionID, len(raw))
+	for tenantID, s := range raw {
+		out[tenantID] = person.SessionID(s)
+	}
+	return out, nil
 }
 
 func parsePersonID(id person.ID) (uuid.UUID, error) {

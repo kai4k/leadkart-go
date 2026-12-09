@@ -6,8 +6,10 @@ import (
 	"log/slog"
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/notifications/app/command"
@@ -19,20 +21,21 @@ const HandlerMemberSignedInElsewhere = "notifications.subscribers.MemberSignedIn
 
 const (
 	signedInElsewhereDeepLink = "/settings/users"
-	// maxSignedInElsewhereNotice caps the members told in one company (the email-change cap).
+	// maxSignedInElsewhereNotice caps the members told (the email-change cap).
 	maxSignedInElsewhereNotice = 20
 )
 
 // arch-test:idempotency-via-dedup-window — each notice routes through CreateNotification →
 // repository.Add, whose time-windowed dedup probe (recipient, category, source module/type/id) suppresses
-// a re-delivered event (ErrDuplicateInDedupWindow → success); the source id is the person's membership in
-// the company told and the session, so a redelivery of one sign-in is one row and each sign-in its own.
+// a re-delivered event (ErrDuplicateInDedupWindow → success); the source id is the member's membership and
+// the session, so a redelivery of one sign-in is one row and each sign-in its own.
 
-// SignedInElsewhereSubscriber tells a company that one of its people signed in to another company
-// (owner decision 4, 2026-12-08): a person still current (Active or Inactive) in company Y who signs in
-// to company X (a password sign-in, the company choice or a switch: every session start) is reported to
-// Y's members who may mark them as left and to their Active manager there, so Y can mark them Left. It
-// never names X (cross-company privacy). The notice opens the member in Team.
+// SignedInElsewhereSubscriber tells a company that one of its members signed in on another device
+// (one device per login, ADR 0079 amendment fix round 1, I1): a session start that ended the same
+// login's earlier session (a password sign-in, the company choice or a switch onto that login) is
+// reported to that company's members who may switch off or mark the member as left and to their Active
+// manager there. A first session of a login ends nothing and tells nobody; no other company is told
+// (a person's logins in other companies keep their sessions). The notice opens the member in Team.
 type SignedInElsewhereSubscriber struct {
 	create   command.CreateNotificationHandler
 	resolver command.SignedInElsewhereResolver
@@ -49,7 +52,11 @@ func NewSignedInElsewhereSubscriber(create command.CreateNotificationHandler, re
 
 // Handle is the typed cqrs handler for identity.person_session_started.v1.
 func (h *SignedInElsewhereSubscriber) Handle(ctx context.Context, evt *identityevents.PersonSessionStartedV1) error {
-	got, err := h.resolver.SignedInElsewhere(ctx, evt.PersonID, tenant.ID(evt.SessionTenantID.String()))
+	if evt.PreviousSessionID == uuid.Nil {
+		return nil
+	}
+	in, member := tenant.ID(evt.SessionTenantID.String()), membership.ID(evt.SessionMembershipID.String())
+	got, err := h.resolver.SignedInElsewhere(ctx, evt.PersonID, in, member)
 	if err != nil {
 		return fmt.Errorf("notifications signed-in-elsewhere: resolve: %w", err)
 	}
@@ -57,21 +64,19 @@ func (h *SignedInElsewhereSubscriber) Handle(ctx context.Context, evt *identitye
 	if name == "" {
 		name = "A member"
 	}
-	for _, c := range got.Companies {
-		for _, to := range c.Tell[:min(len(c.Tell), maxSignedInElsewhereNotice)] {
-			if _, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-				TenantID:              c.TenantID,
-				RecipientMembershipID: to,
-				Category:              notification.CategoryMemberSignedInElsewhere,
-				Title:                 "Signed in to another company",
-				Body:                  name + " signed in to another company. If they have left, mark them as left.",
-				SourceModule:          "identity",
-				SourceEntityType:      SourceMemberSignedInElsewhere,
-				SourceEntityID:        c.MembershipID.String() + ":" + evt.SessionID.String(),
-				DeepLink:              signedInElsewhereDeepLink,
-			}); err != nil {
-				return fmt.Errorf("notifications signed-in-elsewhere: %w", err)
-			}
+	for _, to := range got.Tell[:min(len(got.Tell), maxSignedInElsewhereNotice)] {
+		if _, err := h.create.Handle(ctx, command.CreateNotificationCommand{
+			TenantID:              in,
+			RecipientMembershipID: to,
+			Category:              notification.CategoryMemberSignedInElsewhere,
+			Title:                 "Signed in on another device",
+			Body:                  name + " signed in on another device, and the earlier session ended.",
+			SourceModule:          "identity",
+			SourceEntityType:      SourceMemberSignedInElsewhere,
+			SourceEntityID:        member.String() + ":" + evt.SessionID.String(),
+			DeepLink:              signedInElsewhereDeepLink,
+		}); err != nil {
+			return fmt.Errorf("notifications signed-in-elsewhere: %w", err)
 		}
 	}
 	return nil

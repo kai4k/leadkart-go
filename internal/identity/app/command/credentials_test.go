@@ -155,18 +155,28 @@ func (w *credWorld) ownerOf(t *testing.T, m *membership.Membership) *person.Pers
 	return w.got(t, cur.PersonID())
 }
 
-// lockOut registers MaxFailedLogins wrong passwords of id.
-func (w *credWorld) lockOut(t *testing.T, id person.ID) {
+// lockOut registers MaxFailedLogins wrong passwords on m's login.
+func (w *credWorld) lockOut(t *testing.T, m *membership.Membership) {
 	t.Helper()
-	err := w.persons.UpdateByID(t.Context(), id, func(p *person.Person) (bool, error) {
+	err := w.logins.UpdateByID(t.Context(), login.OwnerOf(m), func(l *login.Login) (bool, error) {
 		for range person.MaxFailedLogins {
-			p.RegisterFailedLogin(testNow)
+			l.RegisterFailedLogin(testNow)
 		}
 		return true, nil
 	})
-	if err != nil || !w.got(t, id).IsLocked(testNow) {
+	if err != nil || !w.locked(t, m) {
 		t.Fatalf("lock out: %v", err)
 	}
+}
+
+// locked reports whether m's login is locked now.
+func (w *credWorld) locked(t *testing.T, m *membership.Membership) bool {
+	t.Helper()
+	l, err := w.logins.GetByID(t.Context(), m.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l.IsLocked(testNow) || l.FailedLoginCount() != 0
 }
 
 // budget allows the first `allow` attempts and records the keys asked.
@@ -383,21 +393,29 @@ func TestAdminResetPassword_TemporaryPasswordLivesTheConfiguredLifetime(t *testi
 	}
 }
 
-// The reset lifts the member's login lockout (review ACR-I3).
-func TestAdminResetPassword_ClearsTheLoginLockout(t *testing.T) {
+// The reset lifts the member's lockout on this company's login (review ACR-I3) and never on
+// their login in another company (ADR 0079 amendment, fix round 1, I4: the lock is per login, and
+// only that company's admin reset clears it).
+func TestAdminResetPassword_ClearsThisCompanysLoginLockoutOnly(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
 	admin := w.member(t, w.admin)
 	exec := w.member(t, w.exec)
 	personFor(t, w.persons, admin.PersonID())
 	personFor(t, w.persons, exec.PersonID())
-	w.lockOut(t, exec.PersonID())
+	z := w.elsewhere(t, exec, membership.StatusActive)
+	w.withPassword(t, z)
+	w.lockOut(t, exec)
+	w.lockOut(t, z)
 	if _, err := w.resetter().Handle(t.Context(), command.AdminResetPasswordCommand{
 		TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)}); err != nil {
 		t.Fatal(err)
 	}
-	if got := w.got(t, exec.PersonID()); got.IsLocked(testNow) || got.FailedLoginCount() != 0 {
-		t.Fatalf("after the reset: locked %v, %d failures", got.IsLocked(testNow), got.FailedLoginCount())
+	if w.locked(t, exec) {
+		t.Fatal("after the reset this company's login is still locked")
+	}
+	if !w.locked(t, z) {
+		t.Fatal("the reset in this company cleared the member's lock in another company")
 	}
 }
 
@@ -781,6 +799,91 @@ func TestChangeUserEmail_MovesTheMembershipCancelsThePendingRequestAndEndsTheSes
 	}
 	if !notified {
 		t.Fatal("MovedToPersonEvent does not name both persons, the new address and the admin")
+	}
+}
+
+// currentIn makes a person of their own, current (status s) only in company tid, and answers them.
+func (w *credWorld) currentIn(t *testing.T, tid tenant.ID, s membership.Status) *person.Person {
+	t.Helper()
+	p := personFor(t, w.persons, newTestPersonID())
+	w.next++
+	if err := w.members.Add(t.Context(), membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(w.next)), PersonID: p.ID(),
+		TenantID: tid, Status: s, JoinedAt: testNow})); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// Fix round 1, I3 (owner (b), 2026-12-10): an email change never moves a member onto a person who
+// is current in another company (409 email_taken); a person current nowhere (only Left, or no
+// membership at all) is joined. The moved login's session in the company ends with the old person's
+// entry for it.
+func TestChangeUserEmail_RefusesAnAddressCurrentInAnotherCompany(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.member(t, w.admin)
+	exec := w.member(t, w.exec)
+	personFor(t, w.persons, admin.PersonID())
+	from := personFor(t, w.persons, exec.PersonID())
+	w.withPassword(t, exec)
+	adminActor := w.adminOf(t, admin)
+	edit := func(addr email.Address) error {
+		return w.emailEditor().Handle(t.Context(), command.ChangeUserEmailCommand{TenantID: awTenant, MembershipID: exec.ID(), Email: addr, Actor: adminActor})
+	}
+	z := tenant.ID(awID(8100))
+	for _, s := range []membership.Status{membership.StatusActive, membership.StatusInactive} {
+		if err := edit(w.currentIn(t, z, s).Email()); !errors.Is(err, command.ErrEmailTaken) {
+			t.Fatalf("an address %s in another company: %v, want ErrEmailTaken", s, err)
+		}
+	}
+	if got := w.ownerOf(t, exec); got.ID() != from.ID() {
+		t.Fatalf("a refused move moved the membership to %s", got.ID())
+	}
+	if err := w.persons.UpdateByID(t.Context(), from.ID(), func(p *person.Person) (bool, error) {
+		return true, p.StartSession("family-in-aw", person.SessionCompany{TenantID: awTenant.String(), MembershipID: exec.ID().String()}, testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	left := w.currentIn(t, z, membership.StatusLeft)
+	if err := edit(left.Email()); err != nil {
+		t.Fatalf("an address whose person only left another company: %v, want the move", err)
+	}
+	if got := w.ownerOf(t, exec); got.ID() != left.ID() {
+		t.Fatalf("the membership is %s's, want the person current nowhere %s", got.ID(), left.ID())
+	}
+	if s := w.got(t, from.ID()).SessionIn(awTenant); !s.IsZero() {
+		t.Fatalf("the old person keeps session %q in the company the login moved out of", s)
+	}
+}
+
+// Owner (b), 2026-12-10: when two companies approve the same new address, the second change is
+// refused 409 email_taken and its request stays pending (the approver may deny it).
+func TestEmailChangeRequests_TheSecondApprovalOfOneAddressIsRefused(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.member(t, w.admin)
+	exec := w.member(t, w.exec)
+	personFor(t, w.persons, admin.PersonID())
+	personFor(t, w.persons, exec.PersonID())
+	wf := w.workflow()
+	id, err := wf.Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
+		NewEmail: mustAddr(t, "shared@example.com"), Reason: "new address", Actor: credActor(t, exec, authority.RankUser)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another company approved the same address first: its member's person now holds it.
+	first := w.currentIn(t, tenant.ID(awID(8200)), membership.StatusActive)
+	if err := w.persons.UpdateByID(t.Context(), first.ID(), func(p *person.Person) (bool, error) {
+		return true, p.ChangeEmail(mustAddr(t, "shared@example.com"), person.EmailChange{By: admin.PersonID()}, testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err = wf.Decide.Handle(t.Context(), command.DecideEmailChangeRequestCommand{TenantID: awTenant, RequestID: id, Approve: true, Actor: w.adminOf(t, admin)})
+	if !errors.Is(err, command.ErrEmailTaken) {
+		t.Fatalf("the second approval: %v, want ErrEmailTaken", err)
+	}
+	if r, _ := w.requests.GetByID(t.Context(), awTenant, id); r.State() != emailchange.StatePending {
+		t.Fatalf("the refused request is %s, want still pending", r.State())
 	}
 }
 

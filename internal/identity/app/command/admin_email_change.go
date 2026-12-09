@@ -71,14 +71,18 @@ func (h ChangeUserEmailHandler) Handle(ctx context.Context, cmd ChangeUserEmailC
 	if cmd.TenantID.IsZero() || cmd.MembershipID.IsZero() {
 		return ErrUserNotFound
 	}
-	if _, err := h.guard.PrecheckCredentialChange(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor); err != nil {
+	self, err := h.guard.PrecheckCredentialChange(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor)
+	if err != nil {
 		return fmt.Errorf("admin_email_change: %w", err)
 	}
 	if err := spendAttempt(h.attempts, actingKey(cmd.Actor)); err != nil {
 		return err
 	}
+	if err := h.store.precheckMove(ctx, cmd.TenantID, self, cmd.Email, staffTenantOf(cmd.Actor)); err != nil {
+		return fmt.Errorf("admin_email_change: %w", err)
+	}
 	now := h.now()
-	err := h.guard.RunCredentialChange(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor,
+	err = h.guard.RunCredentialChange(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor,
 		func(ctx context.Context, actor authority.Actor, m *membership.Membership) error {
 			// The pending request is the old person's, cancelled before the move.
 			if err := h.store.cancelPending(ctx, cmd.TenantID, m.PersonID(), actor.MembershipID(), now); err != nil {
