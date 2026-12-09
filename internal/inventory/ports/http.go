@@ -64,6 +64,16 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		permission.IdentityPermissions.Inventory.Stock.Manage)
 	stockManage := authn.RequirePermission(verifier, stampValidator,
 		permission.IdentityPermissions.Inventory.Stock.Manage)
+	// The workbook importer's catalogue kinds (products, and batches with their opening stock) ride
+	// one permission of their own.
+	catalogImport := authn.RequirePermission(verifier, stampValidator,
+		permission.IdentityPermissions.Inventory.Catalog.Import)
+
+	// ----- Workbook import (per-row chunks, ADR 0081) -------------------------
+	mux.Handle("POST /api/v1/inventory/products/bulk",
+		catalogImport(handleImportProducts(log, a)))
+	mux.Handle("POST /api/v1/inventory/batches/bulk",
+		catalogImport(handleImportBatches(log, a)))
 
 	// ----- Products -----------------------------------------------------------
 	mux.Handle("POST /api/v1/inventory/products",
@@ -1074,6 +1084,7 @@ func movementViewToDto(v query.MovementView) MovementDto {
 		QuantityOnHandAfter: v.QuantityOnHandAfter,
 		Reason:              v.Reason,
 		ActorMembershipID:   v.ActorMembershipID,
+		OperatorPersonID:    v.OperatorPersonID,
 		// *string round-trip preserves absent-vs-empty distinction per
 		// ADR 0061 amendment 1 (M3) — View stores *string.
 		SourceReference: v.SourceReference,

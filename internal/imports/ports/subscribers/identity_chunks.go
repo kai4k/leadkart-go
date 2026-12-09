@@ -1,20 +1,12 @@
 // Package subscribers holds the imports module's inbound event handlers (TDL ports): the chunk events
-// of each kind's module, recorded on the import log. Today Identity's team import; a later kind adds
-// one handler pair here.
+// of each kind's module, recorded on the import log: Identity's team import and each workbook kind's
+// module (ADR 0081). A later kind adds its subscriber here.
 package subscribers
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 
-	"github.com/google/uuid"
-
-	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 )
@@ -31,8 +23,7 @@ const HandlerMemberImportRefused = "imports.subscribers.MemberImportRefused"
 // identity.members_imported.v1 (a committed chunk) and identity.member_import_refused.v1 (a chunk
 // refused whole).
 type IdentityChunksSubscriber struct {
-	record command.RecordChunkHandler
-	log    *slog.Logger
+	chunkRecorder
 }
 
 // NewIdentityChunksSubscriber wires the subscriber. log is required.
@@ -40,36 +31,15 @@ func NewIdentityChunksSubscriber(record command.RecordChunkHandler, log *slog.Lo
 	if log == nil {
 		panic("imports subscribers: NewIdentityChunksSubscriber log required")
 	}
-	return &IdentityChunksSubscriber{record: record, log: log}
+	return &IdentityChunksSubscriber{chunkRecorder{record: record, log: log}}
 }
 
 // HandleMembersImported is the typed cqrs handler for `identity.members_imported.v1`.
 func (s *IdentityChunksSubscriber) HandleMembersImported(ctx context.Context, evt *identityevents.MembersImportedV1) error {
-	return s.chunk(ctx, evt.ChunkFacts, evt.TenantIDClaim, true)
+	return s.chunk(ctx, evt.ChunkFacts, evt.TenantIDClaim.String(), true)
 }
 
 // HandleMemberImportRefused is the typed cqrs handler for `identity.member_import_refused.v1`.
 func (s *IdentityChunksSubscriber) HandleMemberImportRefused(ctx context.Context, evt *identityevents.MemberImportRefusedV1) error {
-	return s.chunk(ctx, evt.ChunkFacts, evt.TenantIDClaim, false)
-}
-
-// chunk records one chunk. The tenant comes from the message ENVELOPE (stamped by the outbox from the
-// writing tenant); a payload naming another tenant, or a chunk the log cannot record, is refused for
-// good (retrying cannot change it) and dead-lettered, never recorded.
-func (s *IdentityChunksSubscriber) chunk(ctx context.Context, f bulkimport.ChunkFacts, payloadTenant uuid.UUID, committed bool) error {
-	envelope, ok := tenancy.FromContext(ctx)
-	if !ok || envelope.String() != payloadTenant.String() {
-		return messaging.NonRetryable(fmt.Errorf("imports: envelope tenant %q does not match payload tenant %s", envelope, payloadTenant))
-	}
-	err := s.record.Handle(ctx, command.ChunkOutcome{Facts: f, TenantID: tenant.ID(payloadTenant.String()), Committed: committed})
-	switch {
-	case err == nil:
-	case errors.Is(err, command.ErrMalformedChunk):
-		return messaging.NonRetryable(fmt.Errorf("imports: %w", err))
-	default:
-		return fmt.Errorf("imports: record chunk: %w", err)
-	}
-	s.log.InfoContext(ctx, "imports: chunk recorded", "tenant_id", payloadTenant.String(), "import_id", f.ImportID.String(),
-		"chunk_id", f.ChunkID.String(), "kind", string(f.Kind), "committed", committed)
-	return nil
+	return s.chunk(ctx, evt.ChunkFacts, evt.TenantIDClaim.String(), false)
 }

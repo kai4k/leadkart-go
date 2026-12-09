@@ -196,3 +196,19 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*pr
 	}
 	return nil
 }
+
+// ListIDsBySKU answers the tenant's products (active or inactive) holding any of skus, keyed by
+// their SKU, as the adapter's read.
+func (r *FakeRepository) ListIDsBySKU(_ context.Context, tenantID tenant.ID, skus []string) (map[string]product.ID, error) {
+	want := make(map[string]bool, len(skus))
+	for _, s := range skus {
+		want[s] = true
+	}
+	out := map[string]product.ID{}
+	for _, p := range r.Products {
+		if p.TenantID() == tenantID && want[p.SKU()] {
+			out[p.SKU()] = p.ID()
+		}
+	}
+	return out, nil
+}

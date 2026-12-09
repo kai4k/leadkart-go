@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -300,7 +301,10 @@ func rowToMovement(row db.InventoryStockMovement) *stockmovement.Movement {
 	bid := batch.ID(pgconv.UUIDFromPg(row.BatchID).String())
 	pid := product.ID(pgconv.UUIDFromPg(row.ProductID).String())
 	tid := tenant.ID(pgconv.UUIDFromPg(row.TenantID).String())
-	aid := membership.ID(pgconv.UUIDFromPg(row.ActorMembershipID).String())
+	var aid membership.ID // NULL when LeadKart staff posted an imported opening stock (operator_person_id)
+	if row.ActorMembershipID.Valid {
+		aid = membership.ID(pgconv.UUIDFromPg(row.ActorMembershipID).String())
+	}
 	return stockmovement.UnmarshalFromDB(stockmovement.Snapshot{
 		ID:                  mid,
 		BatchID:             bid,
@@ -311,7 +315,73 @@ func rowToMovement(row db.InventoryStockMovement) *stockmovement.Movement {
 		QuantityOnHandAfter: row.QuantityOnHandAfter,
 		Reason:              row.Reason,
 		ActorMembershipID:   aid,
+		OperatorPersonID:    pgconv.UUIDFromPg(row.OperatorPersonID),
 		SourceReference:     row.SourceReference,
 		OccurredAt:          pgconv.TimeFromPg(row.OccurredAt),
 	})
+}
+
+// AddMany satisfies [stockmovement.Repository]: the opening stock of one import chunk
+// (stockmovement.NewImported, inbound only) in ONE multi-row statement (INSERT ... SELECT FROM unnest;
+// never COPY, which row-level security refuses), in the ambient unit of work or a tenant-scoped
+// transaction of its own. Each movement opens its batch, so its on-hand after is its quantity. A
+// movement with events is refused (this path would lose them).
+func (r *StockMovementRepository) AddMany(ctx context.Context, tenantID tenant.ID, ms []*stockmovement.Movement) error {
+	if len(ms) == 0 {
+		return nil
+	}
+	rows, err := insertMovementsParams(tenantID, ms)
+	if err != nil {
+		return err
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.q.WithTx(tx).InsertStockMovements(ctx, rows); err != nil {
+			return fmt.Errorf("movement repo: insert many: %w", err)
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// insertMovementsParams is the column arrays of [StockMovementRepository.AddMany], one element per
+// movement; the author not set travels NULL.
+func insertMovementsParams(tenantID tenant.ID, ms []*stockmovement.Movement) (db.InsertStockMovementsParams, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return db.InsertStockMovementsParams{}, fmt.Errorf("movement repo: %w", err)
+	}
+	n := len(ms)
+	rows := db.InsertStockMovementsParams{
+		TenantID: tid, Ids: make([]pgtype.UUID, 0, n), BatchIds: make([]pgtype.UUID, 0, n), ProductIds: make([]pgtype.UUID, 0, n),
+		Quantities: make([]int64, 0, n), Reasons: make([]string, 0, n), ActorMembershipIds: make([]pgtype.UUID, 0, n),
+		OperatorPersonIds: make([]pgtype.UUID, 0, n), OccurredAts: make([]pgtype.Timestamptz, 0, n),
+	}
+	for _, m := range ms {
+		switch {
+		case m.TenantID() != tenantID:
+			return db.InsertStockMovementsParams{}, fmt.Errorf("movement repo: insert many: a movement of %s in the batch of %s", m.TenantID(), tenantID)
+		case len(m.PullEvents()) > 0:
+			return db.InsertStockMovementsParams{}, fmt.Errorf("movement repo: insert many: movement %s has events this path would lose", m.ID())
+		case m.Type() != batch.MovementInbound || m.QuantityOnHandAfter() != m.Quantity():
+			return db.InsertStockMovementsParams{}, fmt.Errorf("movement repo: insert many: movement %s is not the opening stock of its batch", m.ID())
+		}
+		ids := make([]pgtype.UUID, 3)
+		for i, s := range []struct{ name, val string }{{"movement id", m.ID().String()}, {"batch id", m.BatchID().String()}, {"product id", m.ProductID().String()}} {
+			if ids[i], err = pgconv.ParseUUID(s.name, s.val); err != nil {
+				return db.InsertStockMovementsParams{}, fmt.Errorf("movement repo: %w", err)
+			}
+		}
+		rows.Ids = append(rows.Ids, ids[0])
+		rows.BatchIds = append(rows.BatchIds, ids[1])
+		rows.ProductIds = append(rows.ProductIds, ids[2])
+		rows.Quantities = append(rows.Quantities, m.Quantity())
+		rows.Reasons = append(rows.Reasons, m.Reason())
+		rows.ActorMembershipIds = append(rows.ActorMembershipIds, optionalUUID(m.ActorMembershipID().String()))
+		rows.OperatorPersonIds = append(rows.OperatorPersonIds, pgconv.PgUUIDOrNull(m.OperatorPersonID()))
+		rows.OccurredAts = append(rows.OccurredAts, pgconv.PgRequiredTimestamp(m.OccurredAt()))
+	}
+	return rows, nil
 }

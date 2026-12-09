@@ -14,11 +14,32 @@ INSERT INTO inventory.stock_movements (
     $11
 );
 
+-- name: InsertStockMovements :exec
+-- The workbook importer's opening stock (stockmovement.NewImported): one inbound row per imported batch
+-- that has stock, ONE multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest,
+-- never COPY: COPY FROM is refused on a table with row-level security (ADR 0080). Exactly one author
+-- is set (chk_stock_movements_one_author): the membership, or the LeadKart staff person of an operator
+-- import; the other travels NULL. The composite foreign key refuses a batch of another tenant.
+INSERT INTO inventory.stock_movements (
+    id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after,
+    reason, actor_membership_id, operator_person_id, occurred_at
+)
+SELECT u.id, u.batch_id, u.product_id, sqlc.arg(tenant_id)::uuid, 'inbound', u.quantity, u.quantity,
+       u.reason, u.actor_membership_id, u.operator_person_id, u.occurred_at
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(batch_ids)::uuid[]) AS batch_id,
+               unnest(sqlc.arg(product_ids)::uuid[]) AS product_id,
+               unnest(sqlc.arg(quantities)::bigint[]) AS quantity,
+               unnest(sqlc.arg(reasons)::text[]) AS reason,
+               unnest(sqlc.arg(actor_membership_ids)::uuid[]) AS actor_membership_id,
+               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg(occurred_ats)::timestamptz[]) AS occurred_at) AS u;
+
 -- name: GetStockMovementByID :one
 SELECT id, batch_id, product_id, tenant_id,
        type, quantity, quantity_on_hand_after,
        reason, actor_membership_id, source_reference,
-       occurred_at
+       occurred_at, operator_person_id
 FROM   inventory.stock_movements
 WHERE  id = $1;
 
@@ -29,7 +50,7 @@ WHERE  id = $1;
 SELECT id, batch_id, product_id, tenant_id,
        type, quantity, quantity_on_hand_after,
        reason, actor_membership_id, source_reference,
-       occurred_at
+       occurred_at, operator_person_id
 FROM   inventory.stock_movements
 WHERE  batch_id = $1
 AND    (sqlc.arg(type)::text = '' OR type = sqlc.arg(type))
@@ -47,7 +68,7 @@ LIMIT  sqlc.arg('limit');
 SELECT m.id, m.batch_id, m.product_id, m.tenant_id,
        m.type, m.quantity, m.quantity_on_hand_after,
        m.reason, m.actor_membership_id, m.source_reference,
-       m.occurred_at, b.batch_number
+       m.occurred_at, m.operator_person_id, b.batch_number
 FROM   inventory.stock_movements m
 JOIN   inventory.batches b ON b.id = m.batch_id AND b.tenant_id = m.tenant_id AND b.product_id = m.product_id
 WHERE  m.tenant_id = sqlc.arg('tenant_id')

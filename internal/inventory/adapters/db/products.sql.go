@@ -410,6 +410,46 @@ func (q *Queries) InsertProducts(ctx context.Context, arg InsertProductsParams) 
 	return err
 }
 
+const listProductIDsBySKUs = `-- name: ListProductIDsBySKUs :many
+SELECT id, sku
+FROM   inventory.products
+WHERE  tenant_id = $1::uuid
+AND    sku = ANY($2::text[])
+`
+
+type ListProductIDsBySKUsParams struct {
+	TenantID pgtype.UUID
+	Skus     []string
+}
+
+type ListProductIDsBySKUsRow struct {
+	ID  pgtype.UUID
+	Sku string
+}
+
+// The products (active or inactive: a SKU never frees up) holding one of the SKUs asked: an import
+// names the record a row's SKU clashes with (rule 4). Bounded by the SKUs asked (one chunk's rows);
+// served by uq_products_tenant_sku.
+func (q *Queries) ListProductIDsBySKUs(ctx context.Context, arg ListProductIDsBySKUsParams) ([]ListProductIDsBySKUsRow, error) {
+	rows, err := q.db.Query(ctx, listProductIDsBySKUs, arg.TenantID, arg.Skus)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductIDsBySKUsRow
+	for rows.Next() {
+		var i ListProductIDsBySKUsRow
+		if err := rows.Scan(&i.ID, &i.Sku); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProductPrices = `-- name: ListProductPrices :many
 SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_paise,
        COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise, p.hsn_code

@@ -154,6 +154,94 @@ func (q *Queries) InsertSupplier(ctx context.Context, arg InsertSupplierParams) 
 	return err
 }
 
+const listSupplierFactsByIDs = `-- name: ListSupplierFactsByIDs :many
+SELECT id, name, mfg_licence
+FROM   purchase.suppliers
+WHERE  tenant_id = $1
+AND    id = ANY($2::uuid[])
+`
+
+type ListSupplierFactsByIDsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+type ListSupplierFactsByIDsRow struct {
+	ID         pgtype.UUID
+	Name       string
+	MfgLicence string
+}
+
+// The maker facts of the given suppliers (the workbook importer's products and batches, through the
+// SupplierFacts bridge): who a manufacturer key resolved to, its name and manufacturing licence (empty when
+// it has none). Bounded by the ids asked (one chunk's keys).
+func (q *Queries) ListSupplierFactsByIDs(ctx context.Context, arg ListSupplierFactsByIDsParams) ([]ListSupplierFactsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierFactsByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierFactsByIDsRow
+	for rows.Next() {
+		var i ListSupplierFactsByIDsRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.MfgLicence); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSupplierFactsByNames = `-- name: ListSupplierFactsByNames :many
+SELECT n.asked::text AS asked, s.id, s.name, s.mfg_licence
+FROM   unnest($1::text[]) AS n(asked)
+JOIN   purchase.suppliers s ON s.tenant_id = $2 AND s.name_key = lower(btrim(n.asked))
+`
+
+type ListSupplierFactsByNamesParams struct {
+	Names    []string
+	TenantID pgtype.UUID
+}
+
+type ListSupplierFactsByNamesRow struct {
+	Asked      string
+	ID         pgtype.UUID
+	Name       string
+	MfgLicence string
+}
+
+// The suppliers whose name equals one of the names asked, as the purchase list compares names: trimmed
+// and lower-cased (name_key), each row naming the name it matched as asked. A name two suppliers share
+// answers both; the caller resolves only a name with one match. Served by
+// idx_purchase_suppliers_tenant_name_key; bounded by the names asked (one chunk's cells).
+func (q *Queries) ListSupplierFactsByNames(ctx context.Context, arg ListSupplierFactsByNamesParams) ([]ListSupplierFactsByNamesRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierFactsByNames, arg.Names, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierFactsByNamesRow
+	for rows.Next() {
+		var i ListSupplierFactsByNamesRow
+		if err := rows.Scan(
+			&i.Asked,
+			&i.ID,
+			&i.Name,
+			&i.MfgLicence,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSupplierOptions = `-- name: ListSupplierOptions :many
 SELECT id, name, kind, state_code, is_active
 FROM   purchase.suppliers

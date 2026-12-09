@@ -31,6 +31,12 @@ type Repository interface {
 	// pg.TxFromContext when present.
 	Add(ctx context.Context, m *Movement) error
 
+	// AddMany appends the opening stock of one import chunk (all of one tenant, [NewImported]) in
+	// ONE multi-row statement, joining the ambient unit of work or opening a tenant transaction of
+	// its own. Imported movements carry no events; one that has some is refused (this path would
+	// lose them). All or nothing.
+	AddMany(ctx context.Context, tenantID tenant.ID, ms []*Movement) error
+
 	// GetByID returns a movement by ID in the supplied tenant scope or
 	// ErrNotFound.
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Movement, error)

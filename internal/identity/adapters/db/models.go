@@ -727,9 +727,12 @@ type InventoryStockMovement struct {
 	Quantity            int64
 	QuantityOnHandAfter int64
 	Reason              string
-	ActorMembershipID   pgtype.UUID
-	SourceReference     *string
-	OccurredAt          pgtype.Timestamptz
+	// The membership that posted the movement; NULL only when LeadKart staff posted an imported batch's opening stock inside operator scope (operator_person_id). ADR 0080.
+	ActorMembershipID pgtype.UUID
+	SourceReference   *string
+	OccurredAt        pgtype.Timestamptz
+	// The LeadKart staff person who posted the movement inside operator scope (an imported batch's opening stock, ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
 }
 
 // Notification aggregate. Tenant-scoped, FORCE RLS. Recipient-scoped at query time. unread → read/dismissed lifecycle. Kept, never purged; the default inbox reads the live rows off idx_notifications_recipient_live_keyset.

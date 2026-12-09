@@ -55,6 +55,11 @@ type Repository interface {
 	// nothing.
 	AddMany(ctx context.Context, tenantID tenant.ID, ps []*Product) error
 
+	// ListIDsBySKU answers the products of the tenant (active or inactive: a SKU never frees up)
+	// holding any of skus, keyed by their canonical (upper-case) SKU. An import reads it to name the
+	// record a row's SKU clashes with. Joins the ambient unit of work.
+	ListIDsBySKU(ctx context.Context, tenantID tenant.ID, skus []string) (map[string]ID, error)
+
 	// UpdateByID loads (scoped to tenantID), calls updateFn, and persists + emits events in one tx.
 	// updateFn returns (true, nil) to commit, (false, nil) to abort, (_, err) to roll back.
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*Product) (bool, error)) error

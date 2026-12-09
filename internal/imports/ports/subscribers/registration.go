@@ -24,3 +24,16 @@ func Handlers(identity *IdentityChunksSubscriber) []cqrs.EventHandler {
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMemberImportRefused, identity.HandleMemberImportRefused)),
 	}
 }
+
+// InventoryHandlers returns the cqrs handlers of Inventory's catalogue-import chunks
+// (inventory.products_imported.v1 and inventory.batches_imported.v1 → inventory.events). A nil
+// subscriber is skipped. Replay-safe as [Handlers].
+func InventoryHandlers(inventory *InventoryChunksSubscriber) []cqrs.EventHandler {
+	if inventory == nil {
+		return nil
+	}
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerProductsImported, inventory.HandleProductsImported)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerBatchesImported, inventory.HandleBatchesImported)),
+	}
+}

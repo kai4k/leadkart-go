@@ -93,6 +93,7 @@ func (r *ProductMovementReader) ListProductMovements(ctx context.Context, tenant
 					ID: row.ID, BatchID: row.BatchID, ProductID: row.ProductID, TenantID: row.TenantID, Type: row.Type,
 					Quantity: row.Quantity, QuantityOnHandAfter: row.QuantityOnHandAfter, Reason: row.Reason,
 					ActorMembershipID: row.ActorMembershipID, SourceReference: row.SourceReference, OccurredAt: row.OccurredAt,
+					OperatorPersonID: row.OperatorPersonID,
 				})),
 				BatchNumber: row.BatchNumber,
 			})

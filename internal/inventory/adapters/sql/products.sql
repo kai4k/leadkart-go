@@ -318,3 +318,12 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(created_by_membership_ids)::uuid[]) AS created_by_membership_id,
                unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
                unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS u;
+
+-- name: ListProductIDsBySKUs :many
+-- The products (active or inactive: a SKU never frees up) holding one of the SKUs asked: an import
+-- names the record a row's SKU clashes with (rule 4). Bounded by the SKUs asked (one chunk's rows);
+-- served by uq_products_tenant_sku.
+SELECT id, sku
+FROM   inventory.products
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+AND    sku = ANY(sqlc.arg(skus)::text[]);

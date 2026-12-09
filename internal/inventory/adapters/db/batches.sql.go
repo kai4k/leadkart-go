@@ -177,7 +177,7 @@ INSERT INTO inventory.batches (
 SELECT u.id, u.product_id, $1::uuid, u.batch_number, u.manufacture_date, u.expiry_date,
        NULLIF(u.manufacturer_name, ''), NULLIF(u.manufacturing_licence_number, ''),
        NULLIF(u.mrp_paise, -1), NULLIF(u.purchase_price_paise, -1),
-       u.supplier_id, u.created_by_membership_id, u.operator_person_id, 0, 0, u.created_at, u.created_at
+       u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.quantity_on_hand, u.version, u.created_at, u.created_at
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::uuid[]) AS product_id,
                unnest($4::text[]) AS batch_number,
@@ -190,7 +190,9 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($11::uuid[]) AS supplier_id,
                unnest($12::uuid[]) AS created_by_membership_id,
                unnest($13::uuid[]) AS operator_person_id,
-               unnest($14::timestamptz[]) AS created_at) AS u
+               unnest($14::bigint[]) AS quantity_on_hand,
+               unnest($15::bigint[]) AS version,
+               unnest($16::timestamptz[]) AS created_at) AS u
 `
 
 type InsertBatchesParams struct {
@@ -207,13 +209,17 @@ type InsertBatchesParams struct {
 	SupplierIds                 []pgtype.UUID
 	CreatedByMembershipIds      []pgtype.UUID
 	OperatorPersonIds           []pgtype.UUID
+	QuantitiesOnHand            []int64
+	Versions                    []int64
 	CreatedAts                  []pgtype.Timestamptz
 }
 
 // The workbook importer's batches (batch.NewImported): one multi-row statement for a chunk of ONE
 // tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is refused on a table with
-// row-level security, and batches has FORCE RLS (ADR 0080). An imported batch starts empty
-// (the opening stock is an inbound movement) at version 0 and carries no events. A missing
+// row-level security, and batches has FORCE RLS (ADR 0080). An imported batch carries no events and
+// holds its opening stock already (quantity_on_hand at the version ApplyMovement left; 0 and 0 for
+// none): the chunk posts that stock as one inbound movement in the same transaction
+// (InsertStockMovements), as a hand-made batch is inserted holding its opening stock. A missing
 // optional value travels as the array's neutral element and is stored NULL: ” for the texts,
 // -1 for the amounts, NULL for the dates, the supplier and the author not set (exactly one of
 // created_by_membership_id and operator_person_id is, ADR 0080). The composite foreign key refuses a
@@ -233,9 +239,54 @@ func (q *Queries) InsertBatches(ctx context.Context, arg InsertBatchesParams) er
 		arg.SupplierIds,
 		arg.CreatedByMembershipIds,
 		arg.OperatorPersonIds,
+		arg.QuantitiesOnHand,
+		arg.Versions,
 		arg.CreatedAts,
 	)
 	return err
+}
+
+const listBatchIDsByNumbers = `-- name: ListBatchIDsByNumbers :many
+SELECT b.id, b.product_id, b.batch_number
+FROM   (SELECT unnest($1::uuid[]) AS product_id,
+               unnest($2::text[]) AS batch_number) AS k
+JOIN   inventory.batches b ON b.product_id = k.product_id AND b.batch_number = k.batch_number
+WHERE  b.tenant_id = $3::uuid
+`
+
+type ListBatchIDsByNumbersParams struct {
+	ProductIds   []pgtype.UUID
+	BatchNumbers []string
+	TenantID     pgtype.UUID
+}
+
+type ListBatchIDsByNumbersRow struct {
+	ID          pgtype.UUID
+	ProductID   pgtype.UUID
+	BatchNumber string
+}
+
+// The batches holding one of the (product, batch number) pairs asked (uq_batches_product_number): an
+// import names the record a row's batch number clashes with (rule 4). Bounded by the pairs asked (one
+// chunk's rows); served by uq_batches_product_number.
+func (q *Queries) ListBatchIDsByNumbers(ctx context.Context, arg ListBatchIDsByNumbersParams) ([]ListBatchIDsByNumbersRow, error) {
+	rows, err := q.db.Query(ctx, listBatchIDsByNumbers, arg.ProductIds, arg.BatchNumbers, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBatchIDsByNumbersRow
+	for rows.Next() {
+		var i ListBatchIDsByNumbersRow
+		if err := rows.Scan(&i.ID, &i.ProductID, &i.BatchNumber); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listBatchesByProductPage = `-- name: ListBatchesByProductPage :many

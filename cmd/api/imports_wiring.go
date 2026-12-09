@@ -47,3 +47,11 @@ func buildImportsApp(pool *pgxpool.Pool, now func() time.Time) importsapp.Applic
 func importLedger(a importsapp.Application) bulkimport.Ledger {
 	return bridges.ImportLedger{Lands: a.Commands.LandRows, Keys: a.Queries.KnownKeys}
 }
+
+// importDeps are the pieces every per-row import kind shares (ADR 0081), built once in main and passed
+// to each module's app builder: the imports module's ledger and the per-company bulk import budget. A
+// zero importDeps (a fixture that imports nothing) leaves the kinds unwired.
+type importDeps struct {
+	Ledger bulkimport.Ledger
+	Budget bulkimport.Limiter
+}

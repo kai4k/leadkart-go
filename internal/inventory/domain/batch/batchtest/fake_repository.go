@@ -298,3 +298,19 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, bs []*ba
 	}
 	return nil
 }
+
+// ListIDsByNumber answers the tenant's batches holding one of keys, as the adapter's read.
+func (r *FakeRepository) ListIDsByNumber(_ context.Context, tenantID tenant.ID, keys []batch.NumberKey) (map[batch.NumberKey]batch.ID, error) {
+	want := make(map[batch.NumberKey]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := map[batch.NumberKey]batch.ID{}
+	for _, b := range r.Batches {
+		k := batch.NumberKey{ProductID: b.ProductID(), BatchNumber: b.BatchNumber()}
+		if b.TenantID() == tenantID && want[k] {
+			out[k] = b.ID()
+		}
+	}
+	return out, nil
+}

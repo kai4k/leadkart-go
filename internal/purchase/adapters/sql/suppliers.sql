@@ -82,3 +82,21 @@ LIMIT  sqlc.arg('row_limit')::int;
 SELECT id, name
 FROM   purchase.suppliers
 WHERE  id = ANY(sqlc.arg('ids')::uuid[]);
+
+-- name: ListSupplierFactsByIDs :many
+-- The maker facts of the given suppliers (the workbook importer's products and batches, through the
+-- SupplierFacts bridge): who a manufacturer key resolved to, its name and manufacturing licence (empty when
+-- it has none). Bounded by the ids asked (one chunk's keys).
+SELECT id, name, mfg_licence
+FROM   purchase.suppliers
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id = ANY(sqlc.arg('ids')::uuid[]);
+
+-- name: ListSupplierFactsByNames :many
+-- The suppliers whose name equals one of the names asked, as the purchase list compares names: trimmed
+-- and lower-cased (name_key), each row naming the name it matched as asked. A name two suppliers share
+-- answers both; the caller resolves only a name with one match. Served by
+-- idx_purchase_suppliers_tenant_name_key; bounded by the names asked (one chunk's cells).
+SELECT n.asked::text AS asked, s.id, s.name, s.mfg_licence
+FROM   unnest(sqlc.arg('names')::text[]) AS n(asked)
+JOIN   purchase.suppliers s ON s.tenant_id = sqlc.arg('tenant_id') AND s.name_key = lower(btrim(n.asked));
