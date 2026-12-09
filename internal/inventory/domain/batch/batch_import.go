@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -32,20 +31,6 @@ const (
 func GapFields() []string {
 	return []string{FieldExpiryDate, FieldMRP, FieldPurchasePrice, FieldManufacturerName, FieldManufacturingLicenceNumber}
 }
-
-// ErrAlreadySet is a fill of a field the batch already has: a fill sets a missing field, it
-// never changes or clears one.
-var ErrAlreadySet = errs.New(errs.KindConflict, "batch", "field already set")
-
-// AlreadySetError names the fields a fill found already set; it matches [ErrAlreadySet].
-type AlreadySetError struct{ Fields []string }
-
-func (e *AlreadySetError) Error() string {
-	return ErrAlreadySet.Error() + ": " + strings.Join(e.Fields, ", ")
-}
-
-// Unwrap makes errors.Is(err, ErrAlreadySet) and the error's kind match.
-func (e *AlreadySetError) Unwrap() error { return ErrAlreadySet }
 
 // ImportSpec is one batch row of a workbook import, as the import handler read it. Only the
 // batch number is required.
@@ -71,19 +56,19 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 		notes = append(notes, completeness.Note{Field: field, Code: code, Original: original})
 	}
 	if !spec.ExpiryDate.IsZero() && !expiry.IsMonthEnd(spec.ExpiryDate) {
-		drop(FieldExpiryDate, product.NoteInvalid, spec.ExpiryDate.Format(time.DateOnly))
+		drop(FieldExpiryDate, completeness.NoteInvalid, spec.ExpiryDate.Format(time.DateOnly))
 		spec.ExpiryDate = time.Time{}
 	}
 	if checkDates(spec.ManufactureDate, spec.ExpiryDate) != nil {
-		drop(FieldManufactureDate, product.NoteInvalid, spec.ManufactureDate.Format(time.DateOnly))
+		drop(FieldManufactureDate, completeness.NoteInvalid, spec.ManufactureDate.Format(time.DateOnly))
 		spec.ManufactureDate = time.Time{}
 	}
 	text := func(field string, v *string, maxChars int) {
 		t := strings.TrimSpace(*v)
 		if err := textlimit.Chars(field, t, maxChars); err != nil {
-			code := product.NoteTooLong
+			code := completeness.NoteTooLong
 			if strings.IndexByte(t, 0) >= 0 {
-				code = product.NoteInvalidCharacters
+				code = completeness.NoteInvalidCharacters
 			}
 			drop(field, code, *v)
 			t = ""
@@ -94,7 +79,7 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	text(FieldManufacturingLicenceNumber, &spec.ManufacturingLicenceNumber, ManufacturingLicenceMax)
 	if s := strings.TrimSpace(spec.SupplierID); s != "" {
 		if _, err := uuid.Parse(s); err != nil {
-			drop("supplier_id", product.NoteInvalid, spec.SupplierID)
+			drop("supplier_id", completeness.NoteInvalid, spec.SupplierID)
 			s = ""
 		}
 		spec.SupplierID = s
@@ -104,7 +89,7 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 		v     **int64
 	}{{FieldMRP, &spec.MRPPaise}, {FieldPurchasePrice, &spec.PurchasePricePaise}} {
 		if *m.v != nil && **m.v < 0 {
-			drop(m.field, product.NoteInvalid, strconv.FormatInt(**m.v, 10))
+			drop(m.field, completeness.NoteInvalid, strconv.FormatInt(**m.v, 10))
 			*m.v = nil
 		}
 	}
@@ -116,7 +101,7 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 // be valid ([NormaliseImport] drops the invalid ones first). It starts with no stock (the import
 // takes the opening stock in as an inbound movement). It records no domain event: the import
 // emits one integration event per committed chunk, never one per batch. actor and operator are
-// its author ([product.CheckImportAuthor]). Returns [ErrInvalid] (wrapped) on violation.
+// its author ([completeness.CheckAuthor]). Returns [ErrInvalid] (wrapped) on violation.
 func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membership.ID, operator uuid.UUID, spec ImportSpec, now time.Time) (*Batch, error) {
 	for _, f := range []struct{ name, val string }{
 		{"id", id.String()}, {"product_id", productID.String()}, {"tenant_id", tenantID.String()},
@@ -125,7 +110,7 @@ func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membersh
 			return nil, err
 		}
 	}
-	if err := product.CheckImportAuthor(actor, operator); err != nil {
+	if err := completeness.CheckAuthor(actor.String(), operator); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	bn := strings.TrimSpace(spec.BatchNumber)
@@ -219,9 +204,10 @@ type BatchFill struct {
 }
 
 // Fill sets the given fields the batch misses, as [product.Product.Fill]: a field it already has
-// is [ErrAlreadySet] (an [*AlreadySetError] naming every such field) unless the value is the
-// same; a fill never clears; every value is checked (the expiry a month end, after the
-// manufacture date when both are known) before any is set, so a refused fill changes nothing.
+// is [completeness.ErrAlreadySet] (an [*completeness.AlreadySetError] naming every such field)
+// unless the value is the same; a fill never clears; every value is checked (the expiry a month
+// end, after the manufacture date when both are known) before any is set, so a refused fill
+// changes nothing. The business-day bound on the manufacture date is the caller's (as create).
 // A fill that sets something bumps the version, as every batch write does, and records a
 // [FilledEvent] naming the filled fields and the actor.
 func (b *Batch) Fill(actorID membership.ID, f BatchFill, now time.Time) error {
@@ -295,7 +281,7 @@ func (b *Batch) Fill(actorID membership.ID, f BatchFill, now time.Time) error {
 		note(m.field, m.isSet, m.cur == v, func() { m.apply(v) })
 	}
 	if len(already) > 0 {
-		return &AlreadySetError{Fields: already}
+		return &completeness.AlreadySetError{Kind: completeness.KindBatch, Fields: already}
 	}
 	if err := checkDates(next.manufactureDate, next.expiryDate); err != nil {
 		return err

@@ -99,6 +99,7 @@ Five wire-stable V1 events, all `TenantScoped` per Identity's pattern:
 - `inventory.product_deactivated.v1`
 - `inventory.batch_added.v1`
 - `inventory.stock_movement_logged.v1` — carries `quantity` (signed) + `new_quantity_on_hand` so downstream can reconcile without re-query.
+- `inventory.batch_filled.v1` (added 2026-12-09, workbook importer) — `BatchFilledV1`, produced by `Batch.Fill` (`PATCH /inventory/batches/{batchId}`) when a fill sets at least one missing field: `batch_id`, `product_id`, `tenant_id`, `filled_fields[]`, `filled_at`, `filled_by_membership_id`, `occurred_at_utc`. Consumers: none yet (the outbox row is the audit trail of who completed the batch). A product fill reuses `inventory.product_updated.v1` (`changed_fields[]`).
 
 Topic = `inventory.events` (single-topic-per-module per Watermill canon). Aggregate-event drain → `integrationevents.FromDomainEvent` mapper → `writeOutboxEvents` to `inventory.outbox` same-tx as the state change. The `act_*` columns from migration 20260524000001 flow through the same `actclaim.FromContext` mechanism per ADR 0056.
 

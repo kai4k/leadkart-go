@@ -75,16 +75,16 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 	ctx := t.Context()
 	owner := seedOwner(t, "pp", "inventory.batches", "inventory.products")
 	_, err := owner.Exec(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,
-			default_sale_rate_paise, created_at, updated_at)
+			default_sale_rate_paise, created_at, updated_at, created_by_membership_id)
 		SELECT md5('ppp' || g)::uuid, md5('pp' || (g % 6))::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
-		       900, now() - (g || ' minutes')::interval, now()
+		       900, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
 		FROM generate_series(1, 12000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
-			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, quantity_reserved, created_at, updated_at)
+			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, quantity_reserved, created_at, updated_at, created_by_membership_id)
 		SELECT md5('ppb' || g)::uuid, md5('ppp' || (g / 5))::uuid, md5('pp' || ((g / 5) % 6))::uuid, 'LOT-' || g,
 		       DATE '2025-01-01', DATE '2026-01-31' + ((g % 5) * 6 || ' months')::interval, 'Maker', 'LIC-1',
-		       1000 + (g % 5) * 10, 500, 100, CASE WHEN g % 7 = 0 THEN 100 ELSE 0 END, now(), now()
+		       1000 + (g % 5) * 10, 500, 100, CASE WHEN g % 7 = 0 THEN 100 ELSE 0 END, now(), now(), gen_random_uuid()
 		FROM generate_series(5, 60004) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE inventory.products; ANALYZE inventory.batches`)

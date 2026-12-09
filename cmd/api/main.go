@@ -1183,7 +1183,7 @@ func buildInventoryApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache) inven
 			ReactivateProduct: inventorycommand.NewReactivateProductHandler(products, time.Now),
 			AddBatch:          inventorycommand.NewAddBatchHandler(tx, products, batches, movements, window, time.Now, newBatchID, newMovementID),
 			LogStockMovement:  inventorycommand.NewLogStockMovementHandler(tx, batches, movements, window, time.Now, newMovementID),
-			FillBatch:         inventorycommand.NewFillBatchHandler(batches, time.Now),
+			FillBatch:         inventorycommand.NewFillBatchHandler(batches, window, time.Now),
 		},
 		Queries: inventoryapp.Queries{
 			GetProduct:               inventoryquery.NewGetProductHandler(productReader, window),

@@ -38,7 +38,7 @@ func TestUpdateProductHandler_FillsAMissingFieldOnce(t *testing.T) {
 
 	require.NoError(t, h.Handle(t.Context(), fill), "the same values again change nothing")
 	err = h.Handle(t.Context(), command.UpdateProductCommand{TenantID: tid, ProductID: p.ID(), ActorMembershipID: actor, HSNCode: ptrTo("3003")})
-	require.ErrorIs(t, err, product.ErrAlreadySet)
+	require.ErrorIs(t, err, completeness.ErrAlreadySet)
 }
 
 func TestFillBatchHandler_FillsTheExpiryOnceThenTheBatchMaySell(t *testing.T) {
@@ -49,7 +49,7 @@ func TestFillBatchHandler_FillsTheExpiryOnceThenTheBatchMaySell(t *testing.T) {
 	b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, batch.ImportSpec{BatchNumber: "NB1"}, fixedNow)
 	require.NoError(t, err)
 	require.NoError(t, batches.Add(t.Context(), b))
-	h := command.NewFillBatchHandler(batches, func() time.Time { return fixedNow })
+	h := command.NewFillBatchHandler(batches, sellabilitytest.Resolver(fixedNow), func() time.Time { return fixedNow })
 	fill := func(f batch.BatchFill) command.FillBatchCommand {
 		return command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: b.ID(), Fill: f}
 	}
@@ -63,7 +63,7 @@ func TestFillBatchHandler_FillsTheExpiryOnceThenTheBatchMaySell(t *testing.T) {
 
 	other := time.Date(2031, 1, 31, 0, 0, 0, 0, time.UTC)
 	err = h.Handle(t.Context(), fill(batch.BatchFill{ExpiryDate: &other}))
-	require.ErrorIs(t, err, batch.ErrAlreadySet)
+	require.ErrorIs(t, err, completeness.ErrAlreadySet)
 	err = h.Handle(t.Context(), command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: batch.ID(uuid.NewString()), Fill: batch.BatchFill{ExpiryDate: &exp}})
 	require.ErrorIs(t, err, batch.ErrNotFound)
 }
@@ -93,4 +93,27 @@ func TestLogStockMovementHandler_ABatchWithoutExpiryNeverLeavesAsASale(t *testin
 	require.True(t, ok, "err = %v", err)
 	require.Equal(t, completeness.MissingError{Kind: completeness.KindBatch, RecordID: b.ID().String(), RecordName: "NB1",
 		Field: "expiry_date", Action: completeness.ActionSelling}, *gap)
+}
+
+// A fill refuses a manufacture date after the company business day, as create does: fill-only
+// would make the bad date permanent.
+func TestFillBatchHandler_RefusesAManufactureDateInTheFuture(t *testing.T) {
+	t.Parallel()
+	products, batches := newFakeProductRepo(), newFakeBatchRepo()
+	tid, actor := newTenantID(t), newMembershipID(t)
+	p := seedProduct(t, products, tid, actor, "FILL-2")
+	b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, batch.ImportSpec{BatchNumber: "NB2"}, fixedNow)
+	require.NoError(t, err)
+	require.NoError(t, batches.Add(t.Context(), b))
+	h := command.NewFillBatchHandler(batches, sellabilitytest.Resolver(fixedNow), func() time.Time { return fixedNow })
+
+	tomorrow := time.Date(fixedNow.Year(), fixedNow.Month(), fixedNow.Day()+1, 0, 0, 0, 0, time.UTC)
+	err = h.Handle(t.Context(), command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: b.ID(), Fill: batch.BatchFill{ManufactureDate: &tomorrow}})
+	require.ErrorIs(t, err, batch.ErrManufactureDateInFuture)
+	got, err := batches.GetByID(t.Context(), tid, b.ID())
+	require.NoError(t, err)
+	require.True(t, got.ManufactureDate().IsZero(), "a refused fill changes nothing")
+
+	today := time.Date(fixedNow.Year(), fixedNow.Month(), fixedNow.Day(), 0, 0, 0, 0, time.UTC)
+	require.NoError(t, h.Handle(t.Context(), command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: b.ID(), Fill: batch.BatchFill{ManufactureDate: &today}}))
 }

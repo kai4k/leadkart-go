@@ -370,7 +370,4 @@ const (
 	// ErrCodeInvalidMissingFilter is a ?missing= value that names no gap (a product field or
 	// batch.<field>).
 	ErrCodeInvalidMissingFilter = "invalid_missing_filter"
-	// ErrCodeFieldAlreadySet is a fill of a field the record already has (fill-only); errors
-	// names each such member.
-	ErrCodeFieldAlreadySet = "field_already_set"
 )

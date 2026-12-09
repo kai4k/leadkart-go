@@ -166,8 +166,8 @@ type Product struct {
 	composition              string
 	storageCondition         string
 	drugScheduleClassID      string
-	// createdBy is the importing member; operatorPersonID the LeadKart staff person who imported
-	// inside operator scope (ADR 0080). Set only by [NewImported]: exactly one of the two.
+	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
+	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
 	createdBy        membership.ID
 	operatorPersonID uuid.UUID
 	createdAt        time.Time
@@ -255,6 +255,7 @@ func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.T
 	}
 	now = now.UTC()
 	p := &Product{
+		createdBy:                actorID,
 		gstRateID:                extra.gstRateID,
 		defaultSaleRatePaise:     spec.DefaultSaleRatePaise,
 		genericName:              extra.genericName,
@@ -349,8 +350,8 @@ func (p *Product) OwnBrand() *bool {
 	return &v
 }
 
-// CreatedBy is the member who imported the product; zero when staff did, or for a product
-// created by hand (its author is in the created event).
+// CreatedBy is the member who created the product (by hand or by import); zero only when
+// LeadKart staff imported it ([Product.OperatorPersonID]).
 func (p *Product) CreatedBy() membership.ID { return p.createdBy }
 
 // OperatorPersonID is the LeadKart staff person who imported the product inside operator scope;

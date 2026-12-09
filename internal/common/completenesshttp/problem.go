@@ -1,9 +1,13 @@
-package completeness
+// Package completenesshttp is the HTTP side of [completeness]: the one 422 problem of an action
+// stopped by a missing field (missing_field) and of a fill of a field already set
+// (field_already_set). Ports import it; domains import only completeness, which stays stdlib-pure.
+package completenesshttp
 
 import (
 	"errors"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 )
 
@@ -13,11 +17,11 @@ const ErrCodeMissingField = "missing_field"
 
 // missing is the problem member naming the record and the field.
 type missing struct {
-	Kind       Kind   `json:"kind"`
-	RecordID   string `json:"record_id"`
-	RecordName string `json:"record_name"`
-	Field      string `json:"field"`
-	Action     Action `json:"action"`
+	Kind       completeness.Kind   `json:"kind"`
+	RecordID   string              `json:"record_id"`
+	RecordName string              `json:"record_name"`
+	Field      string              `json:"field"`
+	Action     completeness.Action `json:"action"`
 }
 
 // problem is the 422 missing_field body: the RFC 9457 members and "missing".
@@ -26,11 +30,11 @@ type problem struct {
 	Missing missing `json:"missing"`
 }
 
-// WriteProblem answers 422 missing_field when err is (or wraps) a [*MissingError], with the
-// member "missing": {kind, record_id, record_name, field, action}, plus errors{Path:
+// WriteProblem answers 422 missing_field when err is (or wraps) a [*completeness.MissingError],
+// with the member "missing": {kind, record_id, record_name, field, action}, plus errors{Path:
 // ["missing_field"]} when Path is set; it reports false and writes nothing for any other error.
 func WriteProblem(w http.ResponseWriter, err error) bool {
-	m, ok := errors.AsType[*MissingError](err)
+	m, ok := errors.AsType[*completeness.MissingError](err)
 	if !ok {
 		return false
 	}
@@ -45,6 +49,6 @@ func WriteProblem(w http.ResponseWriter, err error) bool {
 }
 
 // message is the human text: what to add to which record to do what.
-func message(m *MissingError) string {
+func message(m *completeness.MissingError) string {
 	return "add " + m.Field + " to " + m.RecordName + " to continue " + string(m.Action)
 }

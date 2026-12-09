@@ -59,7 +59,7 @@ func TestInventoryHTTP_PatchBatchIsFillOnly(t *testing.T) {
 	require.NoError(t, repo.Add(t.Context(), b))
 	window := sellabilitytest.Resolver(time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC))
 	a := app.Application{
-		Commands: app.Commands{FillBatch: command.NewFillBatchHandler(repo, nil)},
+		Commands: app.Commands{FillBatch: command.NewFillBatchHandler(repo, window, nil)},
 		Queries:  app.Queries{GetBatch: query.NewGetBatchHandler(repo, window)},
 	}
 	manage, read := permission.IdentityPermissions.Inventory.Stock.Manage, permission.IdentityPermissions.Inventory.Stock.Read
@@ -93,6 +93,12 @@ func TestInventoryHTTP_PatchBatchIsFillOnly(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, patch(`{"expiry":"2030-05"}`).Code, "the same value again is a no-op")
 	require.Equal(t, http.StatusUnprocessableEntity, patch(`{"expiry":"2030-5"}`).Code, "not a YYYY-MM month")
+
+	rec = patch(`{"manufacture_date":"2026-12-10T00:00:00Z"}`)
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	p.Errors = nil
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+	require.Equal(t, map[string][]string{"manufacture_date": {"in_future"}}, p.Errors, "after the business day, as create")
 }
 
 func TestProductDto_CarriesMissingFields(t *testing.T) {

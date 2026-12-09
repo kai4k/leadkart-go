@@ -6,7 +6,6 @@
 package adapters_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -137,7 +137,7 @@ func TestBatchRepository_ImportedBatchRoundTrips(t *testing.T) {
 
 	// The fill persists: the batch may now sell.
 	exp := monthEnd(2029, time.May)
-	require.NoError(t, command.NewFillBatchHandler(rig.batches, nil).Handle(rig.ctx, command.FillBatchCommand{
+	require.NoError(t, command.NewFillBatchHandler(rig.batches, sellabilitytest.Resolver(fixedNow), nil).Handle(rig.ctx, command.FillBatchCommand{
 		TenantID: rig.tid, ActorMembershipID: rig.actor, BatchID: bare.ID(), Fill: batch.BatchFill{ExpiryDate: &exp, MRPPaise: &mrp},
 	}))
 	filled, err := rig.batches.GetByID(rig.ctx, rig.tid, bare.ID())
@@ -219,12 +219,13 @@ func TestReserveStock_ShortBecauseOfABatchWithoutExpiryNamesIt(t *testing.T) {
 		TenantID: rig.tid, OrderID: uuid.NewString(), ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: pid, Quantity: 5}},
 	})
-	gap, ok := errors.AsType[*completeness.MissingError](err)
-	require.True(t, ok, "err = %v", err)
+	require.NoError(t, err, "a short order is handled: the shortfall is emitted, the gap is in the result")
+	require.NotNil(t, res.Gap)
+	require.NoError(t, res.GapUnknown)
 	require.Equal(t, completeness.MissingError{
 		Kind: completeness.KindBatch, RecordID: waiting.ID().String(), RecordName: waiting.BatchNumber(),
 		Field: "expiry_date", Action: completeness.ActionSelling,
-	}, *gap)
+	}, *res.Gap)
 	require.False(t, res.Reserved)
 	require.Len(t, res.Shortfalls, 1, "the shortfall is still answered (and emitted)")
 	got, err := rig.batches.GetByID(rig.ctx, rig.tid, waiting.ID())
@@ -234,12 +235,13 @@ func TestReserveStock_ShortBecauseOfABatchWithoutExpiryNamesIt(t *testing.T) {
 	// A batch with an expiry but no MRP is named for invoicing.
 	other := stock.product(t, product.Spec{DosageForm: "Tablet"})
 	noMRP := stock.importedBatch(t, other, batch.ImportSpec{ExpiryDate: monthEnd(2028, time.January)}, 10)
-	_, err = rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
+	res, err = rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
 		TenantID: rig.tid, OrderID: uuid.NewString(), ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: other, Quantity: 5}},
 	})
-	gap, ok = errors.AsType[*completeness.MissingError](err)
-	require.True(t, ok, "err = %v", err)
+	require.NoError(t, err)
+	require.NotNil(t, res.Gap)
+	gap := res.Gap
 	require.Equal(t, noMRP.ID().String(), gap.RecordID)
 	require.Equal(t, "mrp", gap.Field)
 	require.Equal(t, completeness.ActionInvoicing, gap.Action)

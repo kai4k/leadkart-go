@@ -159,15 +159,15 @@ func TestFill_BatchIsFillOnly(t *testing.T) {
 
 	other := exp.AddDate(0, 2, 0)
 	err := b.Fill(filler, batch.BatchFill{ExpiryDate: &other, MRPPaise: ptr(int64(1))}, later)
-	require.ErrorIs(t, err, batch.ErrAlreadySet)
-	var set *batch.AlreadySetError
+	require.ErrorIs(t, err, completeness.ErrAlreadySet)
+	var set *completeness.AlreadySetError
 	require.ErrorAs(t, err, &set)
 	require.Equal(t, []string{"expiry_date", "mrp"}, set.Fields)
 	require.NoError(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &exp}, later), "the same value is no change")
 	// Manufacture date is fill-only too, and must come before the expiry.
 	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ManufactureDate: &exp}, later), batch.ErrInvalid)
 	require.NoError(t, b.Fill(filler, batch.BatchFill{ManufactureDate: &mfg}, later))
-	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ManufactureDate: ptr(mfg.AddDate(0, 0, 1))}, later), batch.ErrAlreadySet)
+	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ManufactureDate: ptr(mfg.AddDate(0, 0, 1))}, later), completeness.ErrAlreadySet)
 }
 
 func TestFill_BatchValidatesAndChangesNothingOnRefusal(t *testing.T) {
@@ -225,4 +225,15 @@ func TestFill_BatchRecordsAFilledEventNamingTheFields(t *testing.T) {
 	}, ev)
 	require.NoError(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &exp}, later))
 	require.Empty(t, b.PullEvents(), "a fill that changes nothing records nothing")
+}
+
+// A batch made by hand (or by a goods receipt) records its creator too (H1: every row has exactly
+// one author).
+func TestNew_RecordsTheCreator(t *testing.T) {
+	t.Parallel()
+	bid, pid, tid, actor := freshIDs(t)
+	b, err := batch.New(bid, pid, tid, actor, validBatchSpec(), fixedNow)
+	require.NoError(t, err)
+	require.Equal(t, actor, b.CreatedBy())
+	require.Equal(t, uuid.Nil, b.OperatorPersonID())
 }

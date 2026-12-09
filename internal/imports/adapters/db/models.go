@@ -614,7 +614,7 @@ type InventoryBatch struct {
 	Version                    int64
 	CreatedAt                  pgtype.Timestamptz
 	UpdatedAt                  pgtype.Timestamptz
-	// Audit chain — Membership that created this batch. NULL = system-bootstrapped (seed / import). Wave 1.5 ADR 0027.
+	// Audit chain: the membership that created the batch (by hand, by a goods receipt or by an import); NULL only when LeadKart staff imported it inside operator scope (operator_person_id). ADR 0027, ADR 0080.
 	CreatedByMembershipID pgtype.UUID
 	// Units soft-committed to confirmed orders but not yet shipped (ADR 0063 §4 true-hold). available = quantity_on_hand − quantity_reserved.
 	QuantityReserved int64
@@ -648,7 +648,7 @@ type InventoryProduct struct {
 	IsActive     bool
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
-	// Audit chain — Membership that created this product. NULL = system-bootstrapped (seed / import). Wave 1.5 ADR 0027.
+	// Audit chain: the membership that created the product (by hand or by an import); NULL only when LeadKart staff imported it inside operator scope (operator_person_id). ADR 0027, ADR 0080.
 	CreatedByMembershipID pgtype.UUID
 	// When SUM(batches.quantity_on_hand, quarantined excluded, of sellable batches) < reorder_level, the daily ReorderScanJob emits ProductBelowReorderLevelV1 for an ACTIVE product. 0 disables the alert (BRD §6.5).
 	ReorderLevel int32

@@ -5,7 +5,9 @@
 // computes its record's gaps ([Gap]) from its own state, never stores them. [GapOf] is the one
 // table of what each missing field blocks; a field it does not list blocks nothing. An action
 // that stops for a missing field answers [*MissingError], which every HTTP port writes as the
-// one problem, 422 missing_field ([WriteProblem]).
+// one problem, 422 missing_field (completenesshttp.WriteProblem). A fill sets a missing field
+// once ([*AlreadySetError]); an import has one author ([CheckAuthor]). Stdlib, errs and uuid only:
+// the HTTP side lives in completenesshttp, so a domain may import this package.
 package completeness
 
 import (

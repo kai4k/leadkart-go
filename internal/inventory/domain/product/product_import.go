@@ -11,7 +11,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/hsncode"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -31,27 +30,6 @@ const (
 func GapFields() []string {
 	return []string{FieldDosageForm, FieldPackSize, FieldHSNCode, FieldGSTRate, FieldDrugSchedule}
 }
-
-// The codes of a [completeness.Note] an import drops a value with.
-const (
-	NoteInvalid           = "invalid"
-	NoteTooLong           = "too_long"
-	NoteInvalidCharacters = "invalid_characters"
-)
-
-// ErrAlreadySet is a fill of a field the record already has: a fill sets a missing field, it
-// never changes or clears one (fill-only fields keep today's immutability).
-var ErrAlreadySet = errs.New(errs.KindConflict, "product", "field already set")
-
-// AlreadySetError names the fields a fill found already set; it matches [ErrAlreadySet].
-type AlreadySetError struct{ Fields []string }
-
-func (e *AlreadySetError) Error() string {
-	return ErrAlreadySet.Error() + ": " + strings.Join(e.Fields, ", ")
-}
-
-// Unwrap makes errors.Is(err, ErrAlreadySet) and the error's kind match.
-func (e *AlreadySetError) Unwrap() error { return ErrAlreadySet }
 
 // ImportSpec is one product row of a workbook import, as the import handler read it. Only SKU
 // and Name are required; every other field may be empty (missing).
@@ -90,7 +68,7 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	if h := strings.TrimSpace(spec.HSNCode); h != "" {
 		code, err := hsncode.New(h)
 		if err != nil {
-			drop(FieldHSNCode, NoteInvalid, spec.HSNCode)
+			drop(FieldHSNCode, completeness.NoteInvalid, spec.HSNCode)
 		}
 		spec.HSNCode = code.String()
 	} else {
@@ -101,23 +79,23 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	case spec.GSTRateID == "":
 		spec.GSTRateBps = 0
 	case !isUUID(spec.GSTRateID):
-		drop(FieldGSTRate, NoteInvalid, spec.GSTRateID)
+		drop(FieldGSTRate, completeness.NoteInvalid, spec.GSTRateID)
 		spec.GSTRateID, spec.GSTRateBps = "", 0
 	case !commercepolicy.IsGSTSlab(spec.GSTRateBps):
-		drop(FieldGSTRate, NoteInvalid, strconv.Itoa(spec.GSTRateBps))
+		drop(FieldGSTRate, completeness.NoteInvalid, strconv.Itoa(spec.GSTRateBps))
 		spec.GSTRateID, spec.GSTRateBps = "", 0
 	}
 	text("product_category", &spec.ProductCategory, ProductCategoryMaxLength)
 	text("manufacturer", &spec.Manufacturer, ManufacturerMaxLen)
 	text("composition", &spec.Composition, CompositionMaxLen)
 	if c := strings.TrimSpace(spec.DrugScheduleClassID); c != "" && !isUUID(c) {
-		drop(FieldDrugSchedule, NoteInvalid, spec.DrugScheduleClassID)
+		drop(FieldDrugSchedule, completeness.NoteInvalid, spec.DrugScheduleClassID)
 		spec.DrugScheduleClassID = ""
 	} else {
 		spec.DrugScheduleClassID = c
 	}
 	if spec.DefaultSaleRatePaise < 0 || spec.DefaultSaleRatePaise > DefaultSaleRateMaxPaise {
-		drop("default_sale_rate_paise", NoteInvalid, strconv.FormatInt(spec.DefaultSaleRatePaise, 10))
+		drop("default_sale_rate_paise", completeness.NoteInvalid, strconv.FormatInt(spec.DefaultSaleRatePaise, 10))
 		spec.DefaultSaleRatePaise = 0
 	}
 	return spec, notes
@@ -126,9 +104,9 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 // textNoteCode is the note code of a textlimit refusal.
 func textNoteCode(err error) string {
 	if errors.Is(err, textlimit.ErrInvalidCharacters) {
-		return NoteInvalidCharacters
+		return completeness.NoteInvalidCharacters
 	}
-	return NoteTooLong
+	return completeness.NoteTooLong
 }
 
 func isUUID(s string) bool {
@@ -136,25 +114,12 @@ func isUUID(s string) bool {
 	return err == nil
 }
 
-// CheckImportAuthor is the one rule of who imported a record (ADR 0080, preflight H1): a member of
-// the company (actor) or LeadKart staff inside operator scope (operator, whose membership is
-// another company's), exactly one of the two. Returns [ErrInvalid] (wrapped) otherwise.
-func CheckImportAuthor(actor membership.ID, operator uuid.UUID) error {
-	switch {
-	case actor.IsZero() == (operator == uuid.Nil):
-		return fmt.Errorf("%w: exactly one of actor and operator imports the record", ErrInvalid)
-	case !actor.IsZero():
-		return validateUUID("actorID", actor.String())
-	}
-	return nil
-}
-
 // NewImported constructs a product a workbook import created: SKU and Name are required, every
 // catalogue field may be missing ([Product.MissingFields] names them), the product starts
 // active or inactive as the row says, with the default alert threshold. A value that is
 // present must be valid ([NormaliseImport] drops the invalid ones first). It records no domain
 // event: the import emits one integration event per committed chunk, never one per product (as
-// membership.NewImported). actor and operator are its author ([CheckImportAuthor]). Returns
+// membership.NewImported). actor and operator are its author ([completeness.CheckAuthor]). Returns
 // [ErrInvalid] (wrapped) on violation.
 func NewImported(id ID, tenantID tenant.ID, actor membership.ID, operator uuid.UUID, spec ImportSpec, now time.Time) (*Product, error) {
 	for _, f := range []struct{ name, val string }{{"id", id.String()}, {"tenantID", tenantID.String()}} {
@@ -162,8 +127,8 @@ func NewImported(id ID, tenantID tenant.ID, actor membership.ID, operator uuid.U
 			return nil, err
 		}
 	}
-	if err := CheckImportAuthor(actor, operator); err != nil {
-		return nil, err
+	if err := completeness.CheckAuthor(actor.String(), operator); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	sku, err := validateSKU(spec.SKU)
 	if err != nil {
@@ -276,11 +241,12 @@ type ProductFill struct {
 	DosageForm, PackSize, HSNCode *string
 }
 
-// Fill sets the given fields the product misses. A field it already has is [ErrAlreadySet]
-// (an [*AlreadySetError] naming every such field) unless the value is the same; a fill never
-// clears (an empty value is [ErrInvalid]). Every value is checked before any is set, so a
-// refused fill changes nothing. A fill that sets a field records an UpdatedEvent naming the
-// filled fields, by actorID; the same values again change nothing and record nothing.
+// Fill sets the given fields the product misses. A field it already has is
+// [completeness.ErrAlreadySet] (an [*completeness.AlreadySetError] naming every such field)
+// unless the value is the same; a fill never clears (an empty value is [ErrInvalid]). Every
+// value is checked before any is set, so a refused fill changes nothing. A fill that sets a
+// field records an UpdatedEvent naming the filled fields, by actorID; the same values again
+// change nothing and record nothing.
 func (p *Product) Fill(actorID membership.ID, f ProductFill, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
@@ -324,7 +290,7 @@ func (p *Product) Fill(actorID membership.ID, f ProductFill, now time.Time) erro
 		next[i] = v
 	}
 	if len(already) > 0 {
-		return &AlreadySetError{Fields: already}
+		return &completeness.AlreadySetError{Kind: completeness.KindProduct, Fields: already}
 	}
 	var filled []string
 	for i, s := range steps {

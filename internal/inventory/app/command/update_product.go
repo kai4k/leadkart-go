@@ -38,7 +38,7 @@ type UpdateProductCommand struct {
 	// DrugSchedule is the class id; a pointer to "" clears it. nil leaves it alone.
 	DrugSchedule *string
 	// DosageForm, PackSize and HSNCode fill a field an import left missing ([product.Product.Fill]):
-	// fill-only, so a product that has a different value refuses with [product.ErrAlreadySet].
+	// fill-only, so a product that has a different value refuses with [completeness.ErrAlreadySet].
 	DosageForm *string
 	PackSize   *string
 	HSNCode    *string

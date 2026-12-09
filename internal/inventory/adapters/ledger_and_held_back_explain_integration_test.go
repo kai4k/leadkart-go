@@ -104,16 +104,16 @@ func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testi
 	owner := seedOwner(t, "lt", "inventory.stock_movements", "inventory.batches")
 	// 6 companies x 10 products x 1,000 movements, 3 batches per product
 	_, err := owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
-			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at)
+			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
 		SELECT md5('lb' || g)::uuid, md5('lp' || (g / 3))::uuid, md5('lt' || ((g / 3) % 6))::uuid, 'LOT-' || g,
-		       DATE '2026-01-01', DATE '2028-01-31', 'Maker', 'LIC-1', 1000, 500, 100, now(), now()
+		       DATE '2026-01-01', DATE '2028-01-31', 'Maker', 'LIC-1', 1000, 500, 100, now(), now(), gen_random_uuid()
 		FROM generate_series(0, 179) g`)
 	require.NoError(t, err)
 	// and 1,000 more batches per company with no movement: a company's batch table is not tiny
 	_, err = owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
-			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at)
+			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
 		SELECT md5('lb' || g)::uuid, md5('lp' || (g / 3))::uuid, md5('lt' || ((g / 3) % 6))::uuid, 'LOT-' || g,
-		       DATE '2026-01-01', DATE '2028-01-31', 'Maker', 'LIC-1', 1000, 500, 100, now(), now()
+		       DATE '2026-01-01', DATE '2028-01-31', 'Maker', 'LIC-1', 1000, 500, 100, now(), now(), gen_random_uuid()
 		FROM generate_series(180, 6179) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO inventory.stock_movements (id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after,
@@ -146,15 +146,15 @@ func TestQuarantinedProductsRead_UsesThePartialIndexUnderCustomAndGenericPlans(t
 	ctx := t.Context()
 	owner := seedOwner(t, "qt", "inventory.batches", "inventory.products")
 	// 6 companies x 2,000 products with one batch each; one product in 100 holds quarantined units
-	_, err := owner.Exec(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at)
+	_, err := owner.Exec(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at, created_by_membership_id)
 		SELECT md5('qp' || g)::uuid, md5('qt' || (g % 6))::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
-		       now() - (g || ' minutes')::interval, now()
+		       now() - (g || ' minutes')::interval, now(), gen_random_uuid()
 		FROM generate_series(1, 12000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
-			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, quantity_quarantined, created_at, updated_at)
+			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, quantity_quarantined, created_at, updated_at, created_by_membership_id)
 		SELECT md5('qb' || g)::uuid, md5('qp' || g)::uuid, md5('qt' || (g % 6))::uuid, 'LOT-' || g,
-		       DATE '2026-01-01', DATE '2028-01-31', 'Maker', 'LIC-1', 1000, 500, 100, CASE WHEN g % 100 = 0 THEN 10 ELSE 0 END, now(), now()
+		       DATE '2026-01-01', DATE '2028-01-31', 'Maker', 'LIC-1', 1000, 500, 100, CASE WHEN g % 100 = 0 THEN 10 ELSE 0 END, now(), now(), gen_random_uuid()
 		FROM generate_series(1, 12000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE inventory.products; ANALYZE inventory.batches`)

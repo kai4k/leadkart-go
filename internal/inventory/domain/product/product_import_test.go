@@ -158,7 +158,7 @@ func TestFill_SetsOnlyMissingFields(t *testing.T) {
 	t.Parallel()
 	id, tid, actor := freshIDs(t)
 	p := freshProduct(t) // HSN "30049099"
-	require.ErrorIs(t, p.Fill(actor, product.ProductFill{HSNCode: ptr("3003")}, fixedNow), product.ErrAlreadySet)
+	require.ErrorIs(t, p.Fill(actor, product.ProductFill{HSNCode: ptr("3003")}, fixedNow), completeness.ErrAlreadySet)
 	require.Equal(t, "30049099", p.HSNCode())
 
 	imported, err := product.NewImported(id, tid, actor, uuid.Nil, product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
@@ -169,7 +169,7 @@ func TestFill_SetsOnlyMissingFields(t *testing.T) {
 	require.Equal(t, "Tablet", imported.DosageForm())
 	require.Equal(t, later, imported.UpdatedAt())
 	require.Equal(t, []string{"pack_size", "gst_rate"}, completeness.Fields(imported.MissingFields(false)))
-	require.ErrorIs(t, imported.Fill(actor, product.ProductFill{DosageForm: ptr("Capsule")}, later), product.ErrAlreadySet)
+	require.ErrorIs(t, imported.Fill(actor, product.ProductFill{DosageForm: ptr("Capsule")}, later), completeness.ErrAlreadySet)
 	require.NoError(t, imported.Fill(actor, product.ProductFill{DosageForm: ptr("Tablet")}, later), "the same value is no change")
 }
 
@@ -191,7 +191,7 @@ func TestFill_NamesTheFieldsAlreadySet(t *testing.T) {
 	_, _, actor := freshIDs(t)
 	p := freshProduct(t)
 	err := p.Fill(actor, product.ProductFill{HSNCode: ptr("3003"), PackSize: ptr("1x1")}, fixedNow)
-	var set *product.AlreadySetError
+	var set *completeness.AlreadySetError
 	require.ErrorAs(t, err, &set)
 	require.Equal(t, []string{"pack_size", "hsn_code"}, set.Fields)
 }
@@ -249,4 +249,14 @@ func TestImport_RecordsExactlyOneAuthor(t *testing.T) {
 	require.ErrorIs(t, err, product.ErrInvalid, "two authors")
 	_, err = product.NewImported(id, tid, "", uuid.Nil, spec, fixedNow)
 	require.ErrorIs(t, err, product.ErrInvalid, "no author")
+}
+
+// A product made by hand records its creator too (H1: every row has exactly one author).
+func TestNew_RecordsTheCreator(t *testing.T) {
+	t.Parallel()
+	id, tid, actor := freshIDs(t)
+	p, err := product.New(id, tid, actor, validSpec(), fixedNow)
+	require.NoError(t, err)
+	require.Equal(t, actor, p.CreatedBy())
+	require.Equal(t, uuid.Nil, p.OperatorPersonID())
 }

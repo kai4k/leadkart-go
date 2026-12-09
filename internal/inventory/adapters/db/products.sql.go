@@ -153,6 +153,7 @@ LEFT   JOIN LATERAL (
                   SUM(CASE WHEN b.expiry_date >= $1::date AND b.mrp_paise IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= $1::date
+                                              AND  b.mrp_paise IS NOT NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id
@@ -503,6 +504,7 @@ LEFT   JOIN LATERAL (
                   SUM(CASE WHEN b.expiry_date >= $1::date AND b.mrp_paise IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= $1::date
+                                              AND  b.mrp_paise IS NOT NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id

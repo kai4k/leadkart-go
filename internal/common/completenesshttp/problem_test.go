@@ -1,4 +1,4 @@
-package completeness_test
+package completenesshttp_test
 
 import (
 	"encoding/json"
@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 )
 
 func TestWriteProblem_Answers422MissingField(t *testing.T) {
@@ -20,7 +21,7 @@ func TestWriteProblem_Answers422MissingField(t *testing.T) {
 		Kind: completeness.KindProduct, RecordID: "p1", RecordName: "NEMOCIN 500 INJ", Field: "hsn_code",
 		Action: completeness.ActionInvoicing, Path: "items[2].product_id",
 	})
-	require.True(t, completeness.WriteProblem(rec, err))
+	require.True(t, completenesshttp.WriteProblem(rec, err))
 	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	var body struct {
 		Type    string `json:"type"`
@@ -37,7 +38,7 @@ func TestWriteProblem_Answers422MissingField(t *testing.T) {
 		Errors map[string][]string `json:"errors"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	require.Equal(t, completeness.ErrCodeMissingField, body.Error)
+	require.Equal(t, completenesshttp.ErrCodeMissingField, body.Error)
 	require.Equal(t, "missing_field", body.Error)
 	require.Equal(t, http.StatusUnprocessableEntity, body.Status)
 	require.Equal(t, "https://leadkart.api/errors/missing_field", body.Type)
@@ -53,7 +54,7 @@ func TestWriteProblem_Answers422MissingField(t *testing.T) {
 func TestWriteProblem_NoPathNoErrors(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
-	require.True(t, completeness.WriteProblem(rec, &completeness.MissingError{
+	require.True(t, completenesshttp.WriteProblem(rec, &completeness.MissingError{
 		Kind: completeness.KindBatch, RecordID: "b1", RecordName: "NB24", Field: "expiry_date", Action: completeness.ActionSelling,
 	}))
 	var body map[string]any
@@ -66,7 +67,7 @@ func TestWriteProblem_NoPathNoErrors(t *testing.T) {
 func TestWriteProblem_FalseForAnotherError(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
-	require.False(t, completeness.WriteProblem(rec, errors.New("boom")))
-	require.False(t, completeness.WriteProblem(rec, nil))
+	require.False(t, completenesshttp.WriteProblem(rec, errors.New("boom")))
+	require.False(t, completenesshttp.WriteProblem(rec, nil))
 	require.Equal(t, 0, rec.Body.Len())
 }

@@ -12278,7 +12278,7 @@ components:
       required: [field, blocks]
       description: 'One missing field of an incomplete record (workbook importer) and the actions it blocks. An action that needs the field answers 422 `missing_field` naming the record and the field.'
       properties:
-        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number, manufacture_date).' }
+        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number).' }
         blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing] }, description: 'Empty: the gap is only shown.' }
 
     ProductDto:
@@ -12451,7 +12451,7 @@ components:
         Fills the printed fields an import left missing. Fill-only: a member the batch already has with another value answers 422 `field_already_set`, `errors{<member>: [field_already_set]}`, and nothing is changed; the same value again changes nothing. Omitted members are left alone; a value is never cleared. Other refusals: `errors.expiry: [invalid_format]` (not a `YYYY-MM` month), 422 `validation_failed` (an empty text, a negative amount, an expiry not after the manufacture date).
       properties:
         expiry:                        { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: 'The month printed on the label, `2027-03`; the batch is valid through its last day.' }
-        manufacture_date:              { type: string, format: date-time }
+        manufacture_date:              { type: string, format: date-time, description: 'Not after the company business day (422 `validation_failed`, `errors.manufacture_date: [in_future]`, as create).' }
         mrp_paise:                     { type: integer, format: int64, minimum: 0 }
         purchase_price_paise:          { type: integer, format: int64, minimum: 0 }
         manufacturer_name:             { type: string, minLength: 1, maxLength: 200 }

@@ -148,8 +148,9 @@ var ErrInsufficientQuarantined = errs.New(errs.KindConflict, "batch", "insuffici
 var ErrManufactureDateInFuture = errs.New(errs.KindInvalidInput, "batch", "manufacture_date is in the future")
 
 // ErrExpiryMissing — the movement would reserve or sell units of a batch that has no printed
-// expiry (an imported batch, its expiry_date missing): it takes stock in, may be set apart or
-// corrected up, but nothing is reserved, shipped or adjusted down until the expiry is filled.
+// expiry (an imported batch, its expiry_date missing): it takes stock in and may be corrected,
+// quarantined, written off or returned to the maker, but nothing is reserved or shipped until the
+// expiry is filled (preflight M11).
 var ErrExpiryMissing = errs.New(errs.KindConflict, "batch", "batch has no expiry; it cannot be reserved or sold")
 
 // ErrConcurrencyConflict — the optimistic concurrency check failed:
@@ -213,8 +214,8 @@ type Batch struct {
 	// supplierID is the supplier an import resolved the manufacturer to; "" when none
 	// (a soft reference: the supplier lives in Purchase).
 	supplierID string
-	// createdBy is the importing member; operatorPersonID the LeadKart staff person who imported
-	// inside operator scope (ADR 0080). Set only by [NewImported]: exactly one of the two.
+	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
+	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
 	createdBy           membership.ID
 	operatorPersonID    uuid.UUID
 	quantityOnHand      int64
@@ -292,6 +293,7 @@ func New(id ID, productID product.ID, tenantID tenant.ID, actorID membership.ID,
 	now = now.UTC()
 	b := &Batch{
 		id:                         id,
+		createdBy:                  actorID,
 		productID:                  productID,
 		tenantID:                   tenantID,
 		batchNumber:                bn,
@@ -347,8 +349,8 @@ func (b *Batch) ExpiryDate() time.Time { return b.expiryDate }
 // but is never reserved or sold ([ErrExpiryMissing]).
 func (b *Batch) HasExpiry() bool { return !b.expiryDate.IsZero() }
 
-// CreatedBy is the member who imported the batch; zero when staff did, or for a batch created by
-// hand (its author is in the created event).
+// CreatedBy is the member who created the batch (by hand, by a goods receipt or by import); zero
+// only when LeadKart staff imported it ([Batch.OperatorPersonID]).
 func (b *Batch) CreatedBy() membership.ID { return b.createdBy }
 
 // OperatorPersonID is the LeadKart staff person who imported the batch inside operator scope;

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 )
 
 // A purchase line for a product imported without a GST rate answers the one missing_field problem
@@ -25,7 +26,7 @@ func TestWriteRefusal_AMissingFieldIsTheOneProblem(t *testing.T) {
 		t.Fatalf("status %d, body %s", rec.Code, rec.Body.String())
 	}
 	var p struct{ Error string }
-	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil || p.Error != completeness.ErrCodeMissingField {
-		t.Fatalf("error %q (%v), want %q", p.Error, err, completeness.ErrCodeMissingField)
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil || p.Error != completenesshttp.ErrCodeMissingField {
+		t.Fatalf("error %q (%v), want %q", p.Error, err, completenesshttp.ErrCodeMissingField)
 	}
 }

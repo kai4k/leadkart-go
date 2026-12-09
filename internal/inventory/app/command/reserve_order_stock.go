@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -58,13 +59,16 @@ type ReserveOrderStockCommand struct {
 // lines were fully reserved; AlreadyReserved signals an idempotent no-op (the
 // order was reserved by a prior delivery); Shortfalls is non-empty when stock
 // was insufficient (nothing reserved — a StockReservationFailedV1 was emitted).
-// When a short line has units in a batch without an expiry (an imported batch,
-// which FEFO never offers), Handle also answers a [*completeness.MissingError]
-// naming that batch: the gap to fill for the order to be served.
+// When a short line has units in a batch without an expiry or an MRP (an imported
+// batch, which FEFO never offers), Gap names that batch: the gap to fill for the
+// order to be served. The shortfall is handled either way (never an error, so a
+// redelivery cannot emit it twice); GapUnknown is a failed gap lookup, for the log.
 type ReserveOrderStockResult struct {
 	Reserved        bool
 	AlreadyReserved bool
 	Shortfalls      []integrationevents.ReservationShortfall
+	Gap             *completeness.MissingError
+	GapUnknown      error
 }
 
 // ReserveOrderStockHandler reserves stock for a confirmed order. Multi-batch,
@@ -144,8 +148,9 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 		if eerr := h.emitShortfall(ctx, cmd, shortfalls, now); eerr != nil {
 			return ReserveOrderStockResult{}, eerr
 		}
-		// The shortfall is answered either way; a batch waiting for its expiry or MRP is named as the error.
-		return ReserveOrderStockResult{Shortfalls: shortfalls}, h.gapOf(ctx, cmd.TenantID, shortfalls, w.MinSellable)
+		// The shortfall is committed; a batch waiting for its expiry or MRP is named in the result.
+		gap, gerr := h.gapOf(ctx, cmd.TenantID, shortfalls, w.MinSellable)
+		return ReserveOrderStockResult{Shortfalls: shortfalls, Gap: gap, GapUnknown: gerr}, nil
 	}
 
 	if err := h.apply(ctx, cmd, plan, now, w.Today); err != nil {
@@ -272,20 +277,19 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 }
 
 // gapOf names a batch that holds free units of the first short product that has one but lacks an
-// expiry or an MRP, as a [*completeness.MissingError]: FEFO never offers such a batch (the invoice
-// would refuse it), so it is the gap that stopped the order. nil when no short product has one
-// (the stock is simply not there).
-func (h ReserveOrderStockHandler) gapOf(ctx context.Context, tenantID tenant.ID, shortfalls []integrationevents.ReservationShortfall, minSellable time.Time) error {
+// expiry or an MRP: FEFO never offers such a batch (the invoice would refuse it), so it is the gap
+// that stopped the order. nil when no short product has one (the stock is simply not there).
+func (h ReserveOrderStockHandler) gapOf(ctx context.Context, tenantID tenant.ID, shortfalls []integrationevents.ReservationShortfall, minSellable time.Time) (*completeness.MissingError, error) {
 	for _, s := range shortfalls {
 		waiting, err := h.batches.ListIncompleteForProduct(ctx, tenantID, product.ID(s.ProductID.String()), minSellable)
 		if err != nil {
-			return fmt.Errorf("reserve order stock: incomplete batches %s: %w", s.ProductID, err)
+			return nil, fmt.Errorf("reserve order stock: incomplete batches %s: %w", s.ProductID, err)
 		}
 		if len(waiting) > 0 {
-			return missingOnBatch(waiting[0])
+			return missingOnBatch(waiting[0]), nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // emitShortfall publishes StockReservationFailedV1 to the outbox (nothing was

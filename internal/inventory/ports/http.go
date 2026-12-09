@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
@@ -392,12 +393,10 @@ func writeProductResult(w http.ResponseWriter, log *slog.Logger, r *http.Request
 		Log: log, What: "read product after " + op, Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) {
 			var refusal *command.FieldRefusal
-			var set *product.AlreadySetError
 			switch {
 			case errors.As(err, &refusal):
 				httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
-			case errors.As(err, &set):
-				alreadySet(w, set.Fields, nil)
+			case completenesshttp.WriteAlreadySet(w, err, nil):
 			case errors.Is(err, product.ErrNotFound):
 				httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "")
 			case errors.Is(err, product.ErrInvalid):
@@ -682,10 +681,11 @@ func handleFillBatch(log *slog.Logger, a app.Application) http.Handler {
 		httpanswer.Answer(w, r, httpanswer.Mutation[BatchDto]{
 			Log: log, What: "read batch after fill", Status: http.StatusOK, Err: err,
 			MapErr: func(w http.ResponseWriter, err error) {
-				var set *batch.AlreadySetError
 				switch {
-				case errors.As(err, &set):
-					alreadySet(w, set.Fields, batchFillMembers)
+				case completenesshttp.WriteAlreadySet(w, err, batchFillMembers):
+				case errors.Is(err, batch.ErrManufactureDateInFuture):
+					httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
+						map[string][]string{"manufacture_date": {ruleInFuture}})
 				case errors.Is(err, batch.ErrNotFound):
 					httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "")
 				case errors.Is(err, batch.ErrConcurrencyConflict):
@@ -755,7 +755,7 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, code, err.Error())
 			return
 		}
-		if completeness.WriteProblem(w, err) { // an outbound from a batch without an expiry
+		if completenesshttp.WriteProblem(w, err) { // an outbound from a batch without an expiry
 			return
 		}
 		switch {
@@ -924,21 +924,6 @@ func timeOrNil(t time.Time) *time.Time {
 		return nil
 	}
 	return &t
-}
-
-// alreadySet answers a fill of members the record already has (fill-only, owner Ruling 19):
-// 422 field_already_set, errors keyed by each member's wire name (wire maps a domain field
-// whose member is named otherwise). An explicit 422, not the 409 of the errors' conflict kind
-// (preflight m2): the request is valid JSON the record cannot take.
-func alreadySet(w http.ResponseWriter, fields []string, wire map[string]string) {
-	errs := make(map[string][]string, len(fields))
-	for _, f := range fields {
-		if name, ok := wire[f]; ok {
-			f = name
-		}
-		errs[f] = []string{ErrCodeFieldAlreadySet}
-	}
-	httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeFieldAlreadySet, errs)
 }
 
 // batchFillMembers is the wire member of each batch field a fill names, where they differ.
