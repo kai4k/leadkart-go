@@ -450,7 +450,7 @@ INSERT INTO crm.crm_leads (
     contact_name, phone_e164, city, district, state_code, pincode,
     business_type, medicine_system, order_value, buy_timeline,
     has_drug_licence, has_gst, gst_verified,
-    gstin, address_line1, address_line2, drug_licence_numbers, contact_person,
+    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, extra_profile,
     import_id, converted_at, converted_by_membership_id,
     created_at, created_by_membership_id, operator_person_id
 )
@@ -459,7 +459,7 @@ SELECT u.id, $1::uuid, u.stage, u.temperature,
        u.business_type, u.medicine_system, u.order_value, u.buy_timeline,
        u.has_drug_licence, u.has_gst, u.gst_verified,
        NULLIF(u.gstin, ''), NULLIF(u.address_line1, ''), NULLIF(u.address_line2, ''),
-       NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''),
+       NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''), u.extra_profile::jsonb,
        u.import_id, u.converted_at, u.converted_by_membership_id,
        u.created_at, u.created_by_membership_id, u.operator_person_id
 FROM   (SELECT unnest($2::uuid[]) AS id,
@@ -483,12 +483,13 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($20::text[]) AS address_line2,
                unnest($21::text[]) AS drug_licence_numbers,
                unnest($22::text[]) AS contact_person,
-               unnest($23::uuid[]) AS import_id,
-               unnest($24::timestamptz[]) AS converted_at,
-               unnest($25::uuid[]) AS converted_by_membership_id,
-               unnest($26::timestamptz[]) AS created_at,
-               unnest($27::uuid[]) AS created_by_membership_id,
-               unnest($28::uuid[]) AS operator_person_id) AS u
+               unnest($23::text[]) AS extra_profile,
+               unnest($24::uuid[]) AS import_id,
+               unnest($25::timestamptz[]) AS converted_at,
+               unnest($26::uuid[]) AS converted_by_membership_id,
+               unnest($27::timestamptz[]) AS created_at,
+               unnest($28::uuid[]) AS created_by_membership_id,
+               unnest($29::uuid[]) AS operator_person_id) AS u
 `
 
 type InsertCrmLeadsParams struct {
@@ -514,6 +515,7 @@ type InsertCrmLeadsParams struct {
 	AddressLine2s            []string
 	DrugLicenceNumbers       []string
 	ContactPersons           []string
+	ExtraProfiles            []string
 	ImportIds                []pgtype.UUID
 	ConvertedAts             []pgtype.Timestamptz
 	ConvertedByMembershipIds []pgtype.UUID
@@ -525,11 +527,11 @@ type InsertCrmLeadsParams struct {
 // The workbook importer's customers (crmlead.NewImported) through CrmLeadRepository.AddMany: one
 // multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is
 // refused on a table with row-level security, and crm_leads has FORCE RLS (ADR 0080). An imported lead
-// carries no events, no assignee, no product ranges, dosage forms or extra profile (the repository
-// refuses one that does). A missing optional value travels as the array's neutral element and is
-// stored NULL: ” for the nullable texts (phone, state code, the customer-profile columns), NULL for
-// the uuids and the conversion instant. uq_crm_leads_tenant_manual_phone refuses a phone the company
-// already holds (a present one only).
+// carries no events, no assignee, no product ranges or dosage forms (the repository refuses one
+// that does); its extra profile (PAN, email) travels as JSON text, "{}" for none. A missing optional
+// value travels as the array's neutral element and is stored NULL: ” for the nullable texts (phone,
+// state code, the customer-profile columns), NULL for the uuids and the conversion instant.
+// uq_crm_leads_tenant_manual_phone refuses a phone the company already holds (a present one only).
 func (q *Queries) InsertCrmLeads(ctx context.Context, arg InsertCrmLeadsParams) error {
 	_, err := q.db.Exec(ctx, insertCrmLeads,
 		arg.TenantID,
@@ -554,6 +556,7 @@ func (q *Queries) InsertCrmLeads(ctx context.Context, arg InsertCrmLeadsParams) 
 		arg.AddressLine2s,
 		arg.DrugLicenceNumbers,
 		arg.ContactPersons,
+		arg.ExtraProfiles,
 		arg.ImportIds,
 		arg.ConvertedAts,
 		arg.ConvertedByMembershipIds,
@@ -1085,6 +1088,46 @@ func (q *Queries) ListLeadContactsByIDs(ctx context.Context, arg ListLeadContact
 			&i.City,
 			&i.PhoneE164,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLeadsHoldingPhones = `-- name: ListLeadsHoldingPhones :many
+SELECT DISTINCT ON (phone_e164) phone_e164::text AS phone, id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  phone_e164 = ANY($2::text[])
+ORDER  BY phone_e164, created_at, id
+`
+
+type ListLeadsHoldingPhonesParams struct {
+	TenantID pgtype.UUID
+	Phones   []string
+}
+
+type ListLeadsHoldingPhonesRow struct {
+	Phone string
+	ID    pgtype.UUID
+}
+
+// For each of the phones some lead of the company holds, the oldest such lead (purchased leads included):
+// the workbook import's pre-check, one statement for a chunk. Served by idx_crm_leads_tenant_phone.
+func (q *Queries) ListLeadsHoldingPhones(ctx context.Context, arg ListLeadsHoldingPhonesParams) ([]ListLeadsHoldingPhonesRow, error) {
+	rows, err := q.db.Query(ctx, listLeadsHoldingPhones, arg.TenantID, arg.Phones)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLeadsHoldingPhonesRow
+	for rows.Next() {
+		var i ListLeadsHoldingPhonesRow
+		if err := rows.Scan(&i.Phone, &i.ID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

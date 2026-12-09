@@ -186,6 +186,15 @@ WHERE  tenant_id = $1
 ORDER  BY created_at, id
 LIMIT  1;
 
+-- name: ListLeadsHoldingPhones :many
+-- For each of the phones some lead of the company holds, the oldest such lead (purchased leads included):
+-- the workbook import's pre-check, one statement for a chunk. Served by idx_crm_leads_tenant_phone.
+SELECT DISTINCT ON (phone_e164) phone_e164::text AS phone, id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  phone_e164 = ANY(sqlc.arg('phones')::text[])
+ORDER  BY phone_e164, created_at, id;
+
 -- name: CountCrmLeadsByStageForAssignee :many
 -- The handover summary (ADR 0076 section 5.2): what one member holds, by stage.
 SELECT stage, count(*)::bigint AS leads
@@ -470,17 +479,17 @@ LIMIT  sqlc.arg('page_size')::int;
 -- The workbook importer's customers (crmlead.NewImported) through CrmLeadRepository.AddMany: one
 -- multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is
 -- refused on a table with row-level security, and crm_leads has FORCE RLS (ADR 0080). An imported lead
--- carries no events, no assignee, no product ranges, dosage forms or extra profile (the repository
--- refuses one that does). A missing optional value travels as the array's neutral element and is
--- stored NULL: '' for the nullable texts (phone, state code, the customer-profile columns), NULL for
--- the uuids and the conversion instant. uq_crm_leads_tenant_manual_phone refuses a phone the company
--- already holds (a present one only).
+-- carries no events, no assignee, no product ranges or dosage forms (the repository refuses one
+-- that does); its extra profile (PAN, email) travels as JSON text, "{}" for none. A missing optional
+-- value travels as the array's neutral element and is stored NULL: '' for the nullable texts (phone,
+-- state code, the customer-profile columns), NULL for the uuids and the conversion instant.
+-- uq_crm_leads_tenant_manual_phone refuses a phone the company already holds (a present one only).
 INSERT INTO crm.crm_leads (
     id, tenant_id, stage, temperature,
     contact_name, phone_e164, city, district, state_code, pincode,
     business_type, medicine_system, order_value, buy_timeline,
     has_drug_licence, has_gst, gst_verified,
-    gstin, address_line1, address_line2, drug_licence_numbers, contact_person,
+    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, extra_profile,
     import_id, converted_at, converted_by_membership_id,
     created_at, created_by_membership_id, operator_person_id
 )
@@ -489,7 +498,7 @@ SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
        u.business_type, u.medicine_system, u.order_value, u.buy_timeline,
        u.has_drug_licence, u.has_gst, u.gst_verified,
        NULLIF(u.gstin, ''), NULLIF(u.address_line1, ''), NULLIF(u.address_line2, ''),
-       NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''),
+       NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''), u.extra_profile::jsonb,
        u.import_id, u.converted_at, u.converted_by_membership_id,
        u.created_at, u.created_by_membership_id, u.operator_person_id
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
@@ -513,6 +522,7 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(address_line2s)::text[]) AS address_line2,
                unnest(sqlc.arg(drug_licence_numbers)::text[]) AS drug_licence_numbers,
                unnest(sqlc.arg(contact_persons)::text[]) AS contact_person,
+               unnest(sqlc.arg(extra_profiles)::text[]) AS extra_profile,
                unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
                unnest(sqlc.arg(converted_ats)::timestamptz[]) AS converted_at,
                unnest(sqlc.arg(converted_by_membership_ids)::uuid[]) AS converted_by_membership_id,

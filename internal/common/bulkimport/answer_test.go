@@ -144,5 +144,5 @@ func TestAnswerOversized_OnlyTheBulkRoutes(t *testing.T) {
 		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 		require.Equal(t, bulkimport.ErrCodeTooLarge, readProblem(t, rec).Error)
 	}
-	require.Equal(t, []string{"/api/v1/users/bulk"}, bulkimport.Paths())
+	require.Equal(t, []string{"/api/v1/users/bulk", "/api/v1/orders/customer-accounts/bulk"}, bulkimport.Paths())
 }

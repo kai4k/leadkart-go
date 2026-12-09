@@ -72,6 +72,7 @@ import (
 //	POST invoices/{invoiceId}/reminders      log a reminder (payments.record)
 //	GET customer-accounts                    the customers who owe or have an account, longest overdue first (payments.read)
 //	GET/PUT customer-accounts/{leadId}       a customer's credit terms, limit and hold (payments.read / credit.manage)
+//	POST customer-accounts/bulk              a chunk of the workbook importer's customers (customers.import)
 //	GET  cheques, cheques/{chequeId}         the cheque register (payments.read)
 //	POST cheques, PUT cheques/{id}/allocations   log a cheque, set what it pays (payments.record)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
@@ -151,6 +152,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/customer-accounts", paymentRead(handleListCustomerAccounts(log, a)))
 	mux.Handle("GET /api/v1/orders/customer-accounts/{leadId}", paymentRead(handleGetCustomerAccount(log, a)))
 	mux.Handle("PUT /api/v1/orders/customer-accounts/{leadId}", creditManage(handleSetCustomerAccount(log, a)))
+	// the workbook importer's Customers sheet (ADR 0081): customers with their credit accounts, row by row
+	customersImport := authn.RequirePermission(verifier, stampValidator, p.Customers.Import)
+	mux.Handle("POST /api/v1/orders/customer-accounts/bulk", customersImport(handleImportCustomerAccounts(log, a)))
 
 	// the cheque register: logging is payments.record (a rep logs a cheque in the field), every
 	// step that moves it through the bank is orders.cheques.reconcile (accounts)

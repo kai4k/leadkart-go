@@ -44,8 +44,8 @@ type Repository interface {
 
 	// AddMany persists the customers of one workbook import chunk (all of tenantID, from [NewImported])
 	// in ONE multi-row statement, joining the ambient transaction (the import's chunk transaction)
-	// when ctx carries one. A lead with events, an assignee, product ranges, dosage forms or extra
-	// profile is refused (the statement would lose them). A phone the company already holds is
+	// when ctx carries one. A lead with events, an assignee, product ranges or dosage forms is refused
+	// (the statement would lose them). A phone the company already holds is
 	// [ErrPhoneTaken].
 	AddMany(ctx context.Context, tenantID tenant.ID, ls []*CrmLead) error
 
@@ -91,6 +91,10 @@ type PhoneFinder interface {
 	// FindByPhone returns the oldest lead of tenantID holding phone other than except (the lead being
 	// edited; "" when creating), or [ErrNotFound] when no lead holds it.
 	FindByPhone(ctx context.Context, tenantID tenant.ID, phone string, except ID) (PhoneHolder, error)
+	// ListByPhones answers, for each of phones a lead of tenantID holds, the oldest such lead: every lead,
+	// purchased ones included (a workbook import never lands a second lead on a phone). A phone nobody
+	// holds, and "", are absent from the map.
+	ListByPhones(ctx context.Context, tenantID tenant.ID, phones []string) (map[string]ID, error)
 }
 
 // ListFilter narrows the lead-list result set per BRD §6.3. All fields

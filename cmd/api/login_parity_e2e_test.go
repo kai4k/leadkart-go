@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -35,6 +36,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
+	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 )
 
 // newE2EChainFixture is newE2EFixtureWith behind buildPublicChain: trusted BFF at
@@ -42,6 +44,17 @@ import (
 // caller's own config tweaks. Each caller picks a distinct X-Forwarded-For so its
 // requests land in its own limiter bucket.
 func newE2EChainFixture(t *testing.T, mutate func(*config.AppConfig)) (e2eFixture, identityWiring) {
+	t.Helper()
+	return newE2EChainFixtureOf(t, mutate, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+		return crmapp.Application{}, buildOrdersApp(pool, nil, importDeps{}), nil
+	})
+}
+
+// newE2EChainFixtureOf is newE2EChainFixture with the CRM and Orders modules and the server options
+// compose builds (a test that needs the real CRM, or a module wired over another).
+func newE2EChainFixtureOf(t *testing.T, mutate func(*config.AppConfig),
+	compose func(*pgxpool.Pool, identityWiring) (crmapp.Application, ordersapp.Application, []serverOption),
+) (e2eFixture, identityWiring) {
 	t.Helper()
 	pool := startWiredPostgresForHTTP(t)
 	cfg := config.Defaults()
@@ -59,7 +72,8 @@ func newE2EChainFixture(t *testing.T, mutate func(*config.AppConfig)) (e2eFixtur
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, buildInventoryApp(pool, nil), crmapp.Application{}, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator)))
+	crm, orders, opts := compose(pool, wiring)
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, buildInventoryApp(pool, nil), crm, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), orders, buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator, opts...)))
 	t.Cleanup(srv.Close)
 	return e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}, wiring
 }

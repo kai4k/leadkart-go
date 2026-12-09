@@ -153,6 +153,94 @@ func (q *Queries) InsertCustomerAccountHistory(ctx context.Context, arg InsertCu
 	return err
 }
 
+const insertImportedCustomerAccountHistory = `-- name: InsertImportedCustomerAccountHistory :exec
+INSERT INTO orders.customer_account_history (
+    id, tenant_id, customer_lead_id, version, terms_days, limit_paise, hold, hold_reason, reason,
+    created_by_membership_id, operator_person_id, changed_at
+)
+SELECT u.id, $1::uuid, u.customer_lead_id, 1, NULLIF(u.terms_days, -1), NULLIF(u.limit_paise, -1),
+       'auto', '', $2::text, u.created_by, u.operator_person_id, u.changed_at
+FROM   (SELECT unnest($3::uuid[]) AS id,
+               unnest($4::uuid[]) AS customer_lead_id,
+               unnest($5::int[]) AS terms_days,
+               unnest($6::bigint[]) AS limit_paise,
+               unnest($7::uuid[]) AS created_by,
+               unnest($8::uuid[]) AS operator_person_id,
+               unnest($9::timestamptz[]) AS changed_at) AS u
+`
+
+type InsertImportedCustomerAccountHistoryParams struct {
+	TenantID          pgtype.UUID
+	Reason            string
+	Ids               []pgtype.UUID
+	CustomerLeadIds   []pgtype.UUID
+	TermsDays         []int32
+	LimitPaise        []int64
+	CreatedBy         []pgtype.UUID
+	OperatorPersonIds []pgtype.UUID
+	ChangedAts        []pgtype.Timestamptz
+}
+
+// The history row of each account InsertImportedCustomerAccounts wrote (reason "Imported", version 1),
+// one multi-row statement for the chunk.
+func (q *Queries) InsertImportedCustomerAccountHistory(ctx context.Context, arg InsertImportedCustomerAccountHistoryParams) error {
+	_, err := q.db.Exec(ctx, insertImportedCustomerAccountHistory,
+		arg.TenantID,
+		arg.Reason,
+		arg.Ids,
+		arg.CustomerLeadIds,
+		arg.TermsDays,
+		arg.LimitPaise,
+		arg.CreatedBy,
+		arg.OperatorPersonIds,
+		arg.ChangedAts,
+	)
+	return err
+}
+
+const insertImportedCustomerAccounts = `-- name: InsertImportedCustomerAccounts :exec
+INSERT INTO orders.customer_accounts (
+    tenant_id, customer_lead_id, terms_days, limit_paise, hold, hold_reason, version,
+    created_by_membership_id, updated_by_membership_id, operator_person_id, updated_at
+)
+SELECT $1::uuid, u.customer_lead_id, NULLIF(u.terms_days, -1), NULLIF(u.limit_paise, -1),
+       'auto', '', 1, u.created_by, u.created_by, u.operator_person_id, u.updated_at
+FROM   (SELECT unnest($2::uuid[]) AS customer_lead_id,
+               unnest($3::int[]) AS terms_days,
+               unnest($4::bigint[]) AS limit_paise,
+               unnest($5::uuid[]) AS created_by,
+               unnest($6::uuid[]) AS operator_person_id,
+               unnest($7::timestamptz[]) AS updated_at) AS u
+`
+
+type InsertImportedCustomerAccountsParams struct {
+	TenantID          pgtype.UUID
+	CustomerLeadIds   []pgtype.UUID
+	TermsDays         []int32
+	LimitPaise        []int64
+	CreatedBy         []pgtype.UUID
+	OperatorPersonIds []pgtype.UUID
+	UpdatedAts        []pgtype.Timestamptz
+}
+
+// The accounts of one workbook import chunk (customeraccount.NewImported) through
+// CustomerAccountRepository.AddMany: one multi-row statement for ONE tenant, INSERT ... SELECT FROM
+// unnest, never COPY (ADR 0080: COPY is refused under FORCE RLS). Each is a new customer lead's first
+// account, version 1, hold auto. A missing term or limit travels as -1 and is stored NULL (the company
+// default); the author is a membership or the importing operator's person, the other NULL.
+func (q *Queries) InsertImportedCustomerAccounts(ctx context.Context, arg InsertImportedCustomerAccountsParams) error {
+	_, err := q.db.Exec(ctx, insertImportedCustomerAccounts,
+		arg.TenantID,
+		arg.CustomerLeadIds,
+		arg.TermsDays,
+		arg.LimitPaise,
+		arg.CreatedBy,
+		arg.OperatorPersonIds,
+		arg.UpdatedAts,
+	)
+	return err
+}
+
 const listCustomerAccountsPage = `-- name: ListCustomerAccountsPage :many
 WITH credits AS (
     SELECT r.customer_lead_id, SUM(GREATEST(r.outstanding_paise, r.billed_paise))::bigint AS credit_paise

@@ -222,3 +222,60 @@ func TestLeadRepository_OneChunkWithOnePhoneTwiceWritesNothing(t *testing.T) {
 	_, err := repo.GetByID(ctx, tid, a.ID())
 	require.ErrorIs(t, err, crmlead.ErrNotFound)
 }
+
+// The adapter and crmleadtest.FakeRepository agree on phones (the fake's tests run the same cases):
+// uq_crm_leads_tenant_manual_phone leaves purchased leads out, so an imported customer lands beside a
+// purchased lead of the same phone, and ListByPhones names the oldest holder, the purchased one
+// included (the workbook import asks it first and sends such a row back to be fixed).
+func TestLeadRepository_AnImportedCustomerMayShareAPurchasedLeadsPhone(t *testing.T) {
+	repo := importedLeadRepo(t)
+	ctx := t.Context()
+	tid := tenant.ID(ids.NewV7().String())
+	snap := newSnapshot(t, ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String())
+	snap.MobileE164 = "+919829012345"
+	bought, err := crmlead.NewFromPurchaseSnapshot(crmlead.ID(ids.NewV7().String()), tid, snap, importedAt.Add(-time.Hour))
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(ctx, bought))
+
+	c := importedCustomer(t, tid, crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "+919829012345"}, ids.NewV7().String(), uuid.NewString(), uuid.Nil)
+	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{c}))
+
+	held, err := repo.ListByPhones(ctx, tid, []string{"+919829012345", "", "+919000000000"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]crmlead.ID{"+919829012345": bought.ID()}, held, "the oldest holder, the purchased lead")
+
+	other := tenant.ID(ids.NewV7().String())
+	held, err = repo.ListByPhones(ctx, other, []string{"+919829012345"})
+	require.NoError(t, err)
+	require.Empty(t, held, "another company's leads are not named")
+}
+
+// A chunk whose phone an earlier chunk landed is refused whole by the index (the import pre-checks it
+// with ListByPhones and names the row instead).
+func TestLeadRepository_APhoneAnEarlierChunkLandedIsTaken(t *testing.T) {
+	repo := importedLeadRepo(t)
+	ctx := t.Context()
+	tid := tenant.ID(ids.NewV7().String())
+	member := uuid.NewString()
+	first := importedCustomer(t, tid, crmlead.Profile{ContactName: "First", PhoneE164: "+919829012346"}, ids.NewV7().String(), member, uuid.Nil)
+	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{first}))
+	second := importedCustomer(t, tid, crmlead.Profile{ContactName: "Second", PhoneE164: "+919829012346"}, ids.NewV7().String(), member, uuid.Nil)
+	require.ErrorIs(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{second}), crmlead.ErrPhoneTaken)
+
+	held, err := repo.ListByPhones(ctx, tid, []string{"+919829012346"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]crmlead.ID{"+919829012346": first.ID()}, held)
+}
+
+// An imported customer keeps its PAN and email (the extra profile).
+func TestLeadRepository_AnImportedCustomerKeepsItsPANAndEmail(t *testing.T) {
+	repo := importedLeadRepo(t)
+	ctx := t.Context()
+	tid := tenant.ID(ids.NewV7().String())
+	c := importedCustomer(t, tid, crmlead.Profile{ContactName: "Sharma Medicals",
+		Extra: crmlead.ExtraProfile{PanNumber: "ABCDE1234F", HasPan: true, Email: "accounts@sharma.test"}}, ids.NewV7().String(), uuid.NewString(), uuid.Nil)
+	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{c}))
+	got, err := repo.GetByID(ctx, tid, c.ID())
+	require.NoError(t, err)
+	require.Equal(t, crmlead.ExtraProfile{PanNumber: "ABCDE1234F", HasPan: true, Email: "accounts@sharma.test"}, got.Profile().Extra)
+}

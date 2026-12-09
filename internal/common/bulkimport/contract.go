@@ -31,7 +31,7 @@ import (
 
 // paths are the bulk import routes (POST), one per kind built: the idempotency middleware's
 // oversize answer ([AnswerOversized]) names them. A new kind's route joins the list.
-var paths = []string{"/api/v1/users/bulk"}
+var paths = []string{"/api/v1/users/bulk", "/api/v1/orders/customer-accounts/bulk"}
 
 // Paths is the bulk import routes' paths, a fresh copy on each call.
 func Paths() []string { return slices.Clone(paths) }

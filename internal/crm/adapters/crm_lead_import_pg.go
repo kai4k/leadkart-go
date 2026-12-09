@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -55,7 +56,7 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		TenantID: tid, Stages: texts(), Temperatures: texts(), ContactNames: texts(), Phones: texts(),
 		Cities: texts(), Districts: texts(), StateCodes: texts(), Pincodes: texts(), BusinessTypes: texts(),
 		MedicineSystems: texts(), OrderValues: texts(), BuyTimelines: texts(), Gstins: texts(),
-		AddressLine1s: texts(), AddressLine2s: texts(), DrugLicenceNumbers: texts(), ContactPersons: texts(),
+		AddressLine1s: texts(), AddressLine2s: texts(), DrugLicenceNumbers: texts(), ContactPersons: texts(), ExtraProfiles: texts(),
 	}
 	for _, l := range ls {
 		if err := importableLead(tenantID, l); err != nil {
@@ -87,6 +88,11 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		rows.AddressLine2s = append(rows.AddressLine2s, p.AddressLine2)
 		rows.DrugLicenceNumbers = append(rows.DrugLicenceNumbers, p.DrugLicenceNumbers)
 		rows.ContactPersons = append(rows.ContactPersons, p.ContactPerson)
+		extra, err := json.Marshal(p.Extra)
+		if err != nil {
+			return db.InsertCrmLeadsParams{}, fmt.Errorf("crm lead repo: marshal extra profile: %w", err)
+		}
+		rows.ExtraProfiles = append(rows.ExtraProfiles, string(extra))
 		rows.ImportIds = append(rows.ImportIds, uuidParamOpt(l.ImportID()))
 		rows.ConvertedAts = append(rows.ConvertedAts, pgconv.PgTimestamp(l.ConvertedAt()))
 		rows.ConvertedByMembershipIds = append(rows.ConvertedByMembershipIds, uuidParamOpt(l.ConvertedByMembershipID()))
@@ -98,7 +104,7 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 }
 
 // importableLead refuses a lead the chunk statement would not store whole: of another tenant, with
-// events, an assignee, a purchase, product ranges, dosage forms or extra profile.
+// events, an assignee, a purchase, product ranges or dosage forms.
 func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
 	p := l.Profile()
 	switch {
@@ -108,8 +114,42 @@ func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
 	case len(l.PullEvents()) > 0:
 		return fmt.Errorf("crm lead repo: insert many: lead %s has events this path would lose", l.ID())
 	case l.AssigneeMembershipID() != "" || l.SourcePurchaseID() != "" || len(p.ProductRanges) > 0 ||
-		len(p.DosageForms) > 0 || p.Extra != (crmlead.ExtraProfile{}):
+		len(p.DosageForms) > 0:
 		return fmt.Errorf("crm lead repo: insert many: lead %s carries what this path does not store", l.ID())
 	}
 	return nil
+}
+
+// ListByPhones satisfies [crmlead.PhoneFinder]: for each of phones some lead of the company holds, the
+// oldest such lead, purchased leads included, in one statement (ListLeadsHoldingPhones), joining the
+// transaction on ctx when there is one (the import chunk's pre-check sees its own transaction).
+func (r *CrmLeadRepository) ListByPhones(ctx context.Context, tenantID tenant.ID, phones []string) (map[string]crmlead.ID, error) {
+	out := map[string]crmlead.ID{}
+	wanted := make([]string, 0, len(phones))
+	for _, p := range phones {
+		if p != "" {
+			wanted = append(wanted, p)
+		}
+	}
+	if len(wanted) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("crm lead repo: %w", err)
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListLeadsHoldingPhones(ctx, db.ListLeadsHoldingPhonesParams{TenantID: tid, Phones: wanted})
+		if err != nil {
+			return fmt.Errorf("crm lead repo: list by phones: %w", err)
+		}
+		for _, row := range rows {
+			out[row.Phone] = crmlead.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return out, run(ctx, tx)
+	}
+	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
 }

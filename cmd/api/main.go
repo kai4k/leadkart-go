@@ -415,7 +415,11 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 
 	// Orders module wiring (ADR 0063 — BRD §6.4). Quote→order lifecycle +
 	// gapless FY invoice numbering; saga subscribers live in cmd/worker.
-	ordersAppInstance := buildOrdersApp(pool, time.Now)
+	// the imports module (the import log; the per-row kinds' ledger), built before the modules whose
+	// workbook kinds land through it
+	importsAppInstance := buildImportsApp(pool, time.Now)
+	imports := importDeps{Ledger: importLedger(importsAppInstance), Budget: wiring.BulkImport}
+	ordersAppInstance := buildOrdersApp(pool, time.Now, imports)
 	notificationsAppInstance := buildNotificationsApp(pool, time.Now)
 
 	// NOTE: outbox forwarder + messaging.Router + subscribers.Register
@@ -792,6 +796,9 @@ type identityWiring struct {
 	StampValidator *adapters.SecurityStampValidator
 	Families       *adapters.RefreshTokenFamilyRepository
 	Persons        *adapters.PersonRepository
+	// BulkImport is the per-company bulk import budget every bulk route spends (one instance, shared by
+	// every kind; the per-row kinds outside Identity take it from here).
+	BulkImport bulkimport.Limiter
 	// ArgonGate bounds concurrent Argon2id work for every command that hashes or
 	// verifies a password (exposed so a wiring test can saturate it).
 	ArgonGate *argon2.Gate
@@ -950,6 +957,7 @@ func buildIdentityApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, cfg co
 
 	return identityWiring{
 		ArgonGate:      argonGate,
+		BulkImport:     tokenAttempts.bulkImport,
 		Issuer:         issuer,
 		StampCache:     stampCache,
 		StampValidator: stampValidator,
@@ -1447,7 +1455,10 @@ func buildOrdersApprovalReads(pool *pgxpool.Pool, tx *pg.Transactor) ordersquery
 		ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx)))
 }
 
-func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Application {
+// buildOrdersApp wires Orders; imports carries the per-row import kinds' shared pieces (the ledger, the
+// budget), built once in main: a zero importDeps (a fixture that imports nothing) leaves the
+// customer_accounts import unwired.
+func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time, imports importDeps) ordersapp.Application {
 	tx := pg.NewTransactor(pool)
 	quotations := ordersadapters.NewQuotationRepository(pool, tx)
 	orders := ordersadapters.NewOrderRepository(pool, tx)
@@ -1520,7 +1531,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	// an order confirmed past a credit hold names its overrider (Identity's member directory, RCV-M27)
 	overriders := ordersquery.WithMemberNames(bridges.MemberNames{Identity: adapters.NewHomeFacts(pool, tx)})
 
-	return ordersapp.Application{
+	ordersApp := ordersapp.Application{
 		LeadTeam: team,
 		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
@@ -1593,6 +1604,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			ListCustomerAccounts:     ordersquery.NewListCustomerAccountsHandler(customerAccounts, leadAssignments, customers, businessDay),
 		},
 	}
+	return withCustomerAccountsImport(ordersApp, pool, imports, now)
 }
 
 // buildNotificationsApp wires the Notifications module per BRD §6.9. The HTTP

@@ -4,6 +4,7 @@ package customeraccounttest
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -32,6 +33,28 @@ func (r *FakeRepository) Get(_ context.Context, tid tenant.ID, lead string) (*cu
 	return customeraccount.NewAccount(tid, lead)
 }
 
+// AddMany stores imported accounts, all or none; an account already stored for a lead is refused (the
+// table's primary key).
+func (r *FakeRepository) AddMany(_ context.Context, tid tenant.ID, accounts []*customeraccount.Account) error {
+	for _, a := range accounts {
+		if _, taken := r.rows[key(tid, a.LeadID())]; taken || a.TenantID() != tid {
+			return fmt.Errorf("fake customer accounts: lead %s has an account, or is of another company", a.LeadID())
+		}
+	}
+	for _, a := range accounts {
+		_ = a.PullChanges()
+		r.rows[key(tid, a.LeadID())] = snapshotOf(tid, a)
+	}
+	return nil
+}
+
+func snapshotOf(tid tenant.ID, a *customeraccount.Account) customeraccount.Snapshot {
+	return customeraccount.Snapshot{
+		TenantID: tid, LeadID: a.LeadID(), TermsDays: a.TermsDays(), LimitPaise: a.LimitPaise(), Hold: a.Hold(),
+		HoldReason: a.HoldReason(), Version: a.Version(), UpdatedBy: a.UpdatedBy(), UpdatedAt: a.UpdatedAt(),
+	}
+}
+
 // UpdateByID runs fn on the account and stores it when fn says so.
 func (r *FakeRepository) UpdateByID(ctx context.Context, tid tenant.ID, lead string, expectedVersion int64, fn func(*customeraccount.Account) (bool, error)) error {
 	a, err := r.Get(ctx, tid, lead)
@@ -46,10 +69,7 @@ func (r *FakeRepository) UpdateByID(ctx context.Context, tid tenant.ID, lead str
 		return err
 	}
 	_ = a.PullChanges()
-	r.rows[key(tid, lead)] = customeraccount.Snapshot{
-		TenantID: tid, LeadID: lead, TermsDays: a.TermsDays(), LimitPaise: a.LimitPaise(), Hold: a.Hold(),
-		HoldReason: a.HoldReason(), Version: a.Version(), UpdatedBy: a.UpdatedBy(), UpdatedAt: a.UpdatedAt(),
-	}
+	r.rows[key(tid, lead)] = snapshotOf(tid, a)
 	return nil
 }
 
