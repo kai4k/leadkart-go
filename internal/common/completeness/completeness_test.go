@@ -116,4 +116,9 @@ func TestNote_WireShape(t *testing.T) {
 	b, err := json.Marshal(completeness.Note{Field: "hsn_code", Code: "invalid", Original: "12"})
 	require.NoError(t, err)
 	require.JSONEq(t, `{"field":"hsn_code","code":"invalid","original":"12"}`, string(b))
+
+	// a dropped empty value has no original (the API's "original?")
+	b, err = json.Marshal(completeness.Note{Field: "pack_size", Code: "invalid"})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"field":"pack_size","code":"invalid"}`, string(b))
 }

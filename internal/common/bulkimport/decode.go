@@ -27,14 +27,7 @@ const messageMalformed = "the body is not an import chunk: dry_run, import_id, f
 // (humantext), rows empty or more than [MaxRows]. The file name comes back trimmed.
 func Decode[R any](w http.ResponseWriter, r *http.Request) (Request[R], bool) { // arch-test:bare-any-generic — see Request.
 	var req Request[R]
-	var body io.Reader
-	if r.Body != nil {
-		body = http.MaxBytesReader(w, r.Body, httpmw.DefaultMaxBodyBytes)
-	}
-	if err := decodeStrict(body, &req); err != nil {
-		if !WriteError(w, err) {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidRequest, messageMalformed)
-		}
+	if !readChunk(w, r, &req) {
 		return Request[R]{}, false
 	}
 	req.FileName = strings.TrimSpace(req.FileName)
@@ -43,6 +36,21 @@ func Decode[R any](w http.ResponseWriter, r *http.Request) (Request[R], bool) { 
 		return Request[R]{}, false
 	}
 	return req, true
+}
+
+// readChunk decodes the body strictly into v under the body limit, or answers 413 / 400 and false.
+func readChunk(w http.ResponseWriter, r *http.Request, v any) bool {
+	var body io.Reader
+	if r.Body != nil {
+		body = http.MaxBytesReader(w, r.Body, httpmw.DefaultMaxBodyBytes)
+	}
+	if err := decodeStrict(body, v); err != nil {
+		if !WriteError(w, err) {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidRequest, messageMalformed)
+		}
+		return false
+	}
+	return true
 }
 
 // errTrailingData is a body that holds more than the one JSON chunk.

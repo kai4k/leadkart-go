@@ -135,11 +135,12 @@ func TestRecordChunk_MalformedFactsAreRefused(t *testing.T) {
 	t.Parallel()
 	good := facts(uuid.New(), 1, 0, false, at)
 	cases := map[string]command.ChunkOutcome{
-		"no tenant":       {Facts: good, Committed: true},
-		"no import id":    {Facts: func() bulkimport.ChunkFacts { f := good; f.ImportID = uuid.Nil; return f }(), TenantID: tenantA, Committed: true},
-		"no chunk id":     {Facts: func() bulkimport.ChunkFacts { f := good; f.ChunkID = uuid.Nil; return f }(), TenantID: tenantA, Committed: true},
-		"unknown kind":    {Facts: func() bulkimport.ChunkFacts { f := good; f.Kind = "staff"; return f }(), TenantID: tenantA, Committed: true},
-		"refused created": {Facts: good, TenantID: tenantA},
+		"no tenant":         {Facts: good, Committed: true},
+		"no import id":      {Facts: func() bulkimport.ChunkFacts { f := good; f.ImportID = uuid.Nil; return f }(), TenantID: tenantA, Committed: true},
+		"no chunk id":       {Facts: func() bulkimport.ChunkFacts { f := good; f.ChunkID = uuid.Nil; return f }(), TenantID: tenantA, Committed: true},
+		"unknown kind":      {Facts: func() bulkimport.ChunkFacts { f := good; f.Kind = "staff"; return f }(), TenantID: tenantA, Committed: true},
+		"refused created":   {Facts: good, TenantID: tenantA},
+		"retry that failed": {Facts: func() bulkimport.ChunkFacts { f := good; f.Retry, f.Failed = true, 1; return f }(), TenantID: tenantA, Committed: true},
 	}
 	for name, o := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -159,5 +160,25 @@ func TestRecordChunk_TheFileNameBoundIsTheContracts(t *testing.T) {
 	t.Parallel()
 	if importlog.MaxFileNameRunes != bulkimport.MaxFileNameRunes {
 		t.Fatalf("importlog.MaxFileNameRunes = %d, bulkimport.MaxFileNameRunes = %d", importlog.MaxFileNameRunes, bulkimport.MaxFileNameRunes)
+	}
+}
+
+// A per-row kind's commit counts its to-fix rows as failed and keeps running; a retry from the inbox
+// moves its rows out of failed and leaves the status and the newest time alone.
+func TestRecordChunk_PerRowCommitAndRetry(t *testing.T) {
+	t.Parallel()
+	r := newRig()
+	h := r.handler()
+	commit := facts(uuid.New(), 8, 2, true, at)
+	commit.Kind, commit.Incomplete, commit.AlreadyThere = bulkimport.KindBatches, 3, 1
+	retry := facts(uuid.New(), 1, 0, false, at.Add(time.Hour))
+	retry.Kind, retry.Retry = bulkimport.KindBatches, true
+	for _, o := range []command.ChunkOutcome{{Facts: commit, TenantID: tenantA, Committed: true}, {Facts: retry, TenantID: tenantA, Committed: true}} {
+		if err := h.Handle(t.Context(), o); err != nil {
+			t.Fatalf("Handle: %v", err)
+		}
+	}
+	if e := r.entry(t); e.Kind() != "batches" || e.Created() != 9 || e.Failed() != 1 || e.Status() != importlog.StatusDone || !e.UpdatedAt().Equal(at) {
+		t.Fatalf("entry = %s created %d failed %d %s updated %v; want batches, 9, 1, done at %v", e.Kind(), e.Created(), e.Failed(), e.Status(), e.UpdatedAt(), at)
 	}
 }

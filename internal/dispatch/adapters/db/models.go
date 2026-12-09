@@ -598,6 +598,44 @@ type ImportsImportLog struct {
 	Status            string
 }
 
+// Import inbox: the to-fix rows of per-row imports; resolved or dismissed, never deleted (ADR 0081).
+type ImportsInboxRow struct {
+	ID                          pgtype.UUID
+	TenantID                    pgtype.UUID
+	ImportID                    pgtype.UUID
+	LastImportID                pgtype.UUID
+	Kind                        string
+	SourceKey                   string
+	Fingerprint                 []byte
+	Payload                     []byte
+	Reasons                     []byte
+	WaitingForKind              *string
+	WaitingForKey               *string
+	Status                      string
+	RecordID                    pgtype.UUID
+	ResolvedState               *string
+	DismissReason               *string
+	DismissedByMembershipID     pgtype.UUID
+	DismissedByOperatorPersonID pgtype.UUID
+	CreatedByMembershipID       pgtype.UUID
+	OperatorPersonID            pgtype.UUID
+	CreatedAt                   pgtype.Timestamptz
+	UpdatedAt                   pgtype.Timestamptz
+	Version                     int32
+}
+
+// Source-key ledger: (company, kind, source key) → the record an imported row became; claimed once, never changed or deleted (ADR 0081).
+type ImportsSourceKey struct {
+	TenantID              pgtype.UUID
+	Kind                  string
+	SourceKey             string
+	RecordID              pgtype.UUID
+	ImportID              pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+}
+
 // Dedup ledger for the expiry and reorder scans. PK (tenant, kind, subject, emission_key): one expiry alert per warning tier, one reorder alert per business day, one expired-on-hand alert per batch.
 type InventoryAlertEmission struct {
 	TenantID    pgtype.UUID

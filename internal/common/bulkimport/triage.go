@@ -1,0 +1,117 @@
+package bulkimport
+
+import (
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+)
+
+// FieldSourceKey is the source key's member on every per-row kind's row (workbook v1).
+const FieldSourceKey = "source_key"
+
+// defaultLabelField is the name cell's member when the row does not name its own.
+const defaultLabelField = "name"
+
+// Keyed is a per-row kind's row as [Triage] sees it.
+type Keyed interface {
+	// SourceKey is the row's source key, as sent (Go compares keys exactly).
+	SourceKey() string
+	// Label is the name column's value.
+	Label() string
+}
+
+// LabelFielder is implemented by a row whose name column's member is not "name" (batches:
+// batch_number); [Triage] names that member in a required reason.
+type LabelFielder interface {
+	LabelField() string
+}
+
+// Triage applies the spec's row rules 1 to 3, in order, to a chunk's rows:
+//
+//  1. an empty source key or name cell, or a key over [MaxSourceKeyRunes] runes, is to fix;
+//  2. a key on an earlier row of the chunk, claimed by this import already (an earlier chunk) or
+//     in assumed (a dry run's earlier chunks) is to fix, duplicate_in_workbook: the first row wins;
+//  3. a key an earlier import claimed is already there, with its record.
+//
+// known is what the ledger knows of the chunk's keys ([Ledger.Known]); assumed is the request's
+// assume_keys of kind. A row Triage leaves with State "" is the kind's to decide (rules 4 to 7).
+func Triage[R Keyed](kind Kind, importID uuid.UUID, rows []R, known map[string]Known, assumed []string) []Landed {
+	out := make([]Landed, len(rows))
+	seen := make(map[string]bool, len(rows)+len(assumed))
+	for _, k := range assumed {
+		seen[k] = true
+	}
+	for i, row := range rows {
+		key := row.SourceKey()
+		l := Landed{Index: i, SourceKey: key}
+		var reasons []Reason
+		switch {
+		case strings.TrimSpace(key) == "":
+			reasons = append(reasons, Reason{Code: CodeRequired, Field: FieldSourceKey})
+		case utf8.RuneCountInString(key) > MaxSourceKeyRunes:
+			reasons = append(reasons, Reason{Code: CodeTooLong, Field: FieldSourceKey})
+		}
+		if strings.TrimSpace(row.Label()) == "" {
+			reasons = append(reasons, Reason{Code: CodeRequired, Field: labelField(row)})
+		}
+		k, claimed := known[key]
+		switch {
+		case len(reasons) > 0:
+			l.State, l.Reasons = StateToFix, reasons
+		case seen[key] || (claimed && k.ImportID == importID):
+			l.State, l.Reasons = StateToFix, []Reason{{Code: CodeDuplicateInWorkbook, Ref: &Ref{Kind: kind, SourceKey: key}}}
+		case claimed:
+			seen[key] = true
+			l.State, l.ID = StateAlreadyThere, k.RecordID
+		default:
+			seen[key] = true
+		}
+		out[i] = l
+	}
+	return out
+}
+
+func labelField(row any) string {
+	if f, ok := row.(LabelFielder); ok {
+		return f.LabelField()
+	}
+	return defaultLabelField
+}
+
+// Parents are the source keys of one parent kind that a chunk's rows link to (rule 5).
+type Parents struct {
+	// Resolved maps a parent's key to its record id ([Ledger.Known]).
+	Resolved map[string]string
+	// Assumed are keys the dry run takes as landed (the request's assume_keys of the parent kind).
+	Assumed map[string]bool
+}
+
+// Link resolves ref: its record id; "" with no reason when the dry run assumes it; otherwise a
+// waiting_for reason naming it (a parent missing, or still to fix in the inbox: both wait).
+func (p Parents) Link(ref Ref) (recordID string, reason *Reason) {
+	if id, ok := p.Resolved[ref.SourceKey]; ok {
+		return id, nil
+	}
+	if p.Assumed[ref.SourceKey] {
+		return "", nil
+	}
+	return "", &Reason{Code: CodeWaitingFor, Ref: &ref}
+}
+
+// Tally counts the rows in each state; a row with no state counts nowhere.
+func Tally(rows []Landed) (created, incomplete, alreadyThere, toFix int) {
+	for _, r := range rows {
+		switch r.State {
+		case StateCreated:
+			created++
+		case StateIncomplete:
+			incomplete++
+		case StateAlreadyThere:
+			alreadyThere++
+		case StateToFix:
+			toFix++
+		}
+	}
+	return created, incomplete, alreadyThere, toFix
+}

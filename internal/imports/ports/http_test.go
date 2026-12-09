@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/imports/app"
@@ -227,4 +228,33 @@ func TestImportsHTTP_ListPagesNewestFirst(t *testing.T) {
 	if first.Imports[0].Status != "stopped" {
 		t.Fatalf("an import idle since %v read %q at %v", first.Imports[0].UpdatedAt, first.Imports[0].Status, httpNow)
 	}
+}
+
+// The workbook kinds (ADR 0081) are read by whoever may import them (admin tier): suppliers by
+// purchase.suppliers.import, products and batches by inventory.catalog.import, customer accounts and
+// opening bills by orders.customers.import. One import permission never reads another's kinds.
+func TestImportsHTTP_WorkbookKindsReadByTheirImportPermission(t *testing.T) {
+	t.Parallel()
+	repo := importlogtest.NewFakeRepository()
+	h := handleListImports(silentLogFn(), appOver(repo))
+	admin, clerk := 10, 40
+	holderAt := func(rank int, perm string) *jwt.Claims {
+		c := memberClaims(false)
+		c.Permissions, c.Rank = []string{perm}, &rank
+		return c
+	}
+	holder := func(perm string) *jwt.Claims { return holderAt(admin, perm) }
+	p := permission.IdentityPermissions
+	for kind, perm := range map[string]string{
+		"suppliers": p.Purchase.Suppliers.Import, "products": p.Inventory.Catalog.Import, "batches": p.Inventory.Catalog.Import,
+		"customer_accounts": p.Orders.Customers.Import, "opening_bills": p.Orders.Customers.Import,
+	} {
+		if rec := serve(t, h, holder(perm), "/api/v1/imports?kind="+kind, ""); rec.Code != http.StatusOK {
+			t.Fatalf("%s with %s: %d %s", kind, perm, rec.Code, rec.Body.String())
+		}
+		wantProblem(t, serve(t, h, holder(p.Users.Import), "/api/v1/imports?kind="+kind, ""), http.StatusForbidden, ErrCodeForbidden)
+	}
+	wantProblem(t, serve(t, h, holder(p.Inventory.Catalog.Import), "/api/v1/imports?kind=suppliers", ""), http.StatusForbidden, ErrCodeForbidden)
+	// the import permissions are admin tier only: a stale grant below the tier reads nothing
+	wantProblem(t, serve(t, h, holderAt(clerk, p.Purchase.Suppliers.Import), "/api/v1/imports?kind=suppliers", ""), http.StatusForbidden, ErrCodeForbidden)
 }

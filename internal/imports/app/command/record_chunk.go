@@ -51,7 +51,8 @@ func (h RecordChunkHandler) Handle(ctx context.Context, o ChunkOutcome) error {
 	f := o.Facts
 	id := importlog.ID(f.ImportID.String())
 	kind, known := bulkimport.ParseKind(string(f.Kind))
-	chunk := importlog.Chunk{ID: f.ChunkID.String(), Committed: o.Committed, Created: f.Created, Failed: f.Failed, Last: f.LastChunk, At: f.At}
+	chunk := importlog.Chunk{ID: f.ChunkID.String(), Committed: o.Committed, Created: f.Created, Incomplete: f.Incomplete,
+		AlreadyThere: f.AlreadyThere, Failed: f.Failed, Retry: f.Retry, Last: f.LastChunk, At: f.At}
 	switch {
 	case o.TenantID.IsZero() || f.ImportID == uuid.Nil || f.ChunkID == uuid.Nil:
 		return fmt.Errorf("%w: tenant, import and chunk ids required", ErrMalformedChunk)
@@ -73,7 +74,7 @@ func (h RecordChunkHandler) Handle(ctx context.Context, o ChunkOutcome) error {
 		if !errors.Is(err, importlog.ErrNotFound) {
 			return err
 		}
-		e, err := importlog.New(o.TenantID, id, string(kind), f.FileName, actorOf(f), chunk)
+		e, err := importlog.New(o.TenantID, id, string(kind), f.FileName, logActor(f.ActorMembershipID, f.OperatorPersonID), chunk)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrMalformedChunk, err)
 		}
@@ -81,14 +82,15 @@ func (h RecordChunkHandler) Handle(ctx context.Context, o ChunkOutcome) error {
 	})
 }
 
-// actorOf is who ran the import, as the chunk names them.
-func actorOf(f bulkimport.ChunkFacts) importlog.Actor {
+// logActor is who ran or landed an import: a member of the company, or LeadKart staff (uuid.Nil
+// for the one not set).
+func logActor(membershipID, operatorPersonID uuid.UUID) importlog.Actor {
 	var a importlog.Actor
-	if f.ActorMembershipID != uuid.Nil {
-		a.MembershipID = membership.ID(f.ActorMembershipID.String())
+	if membershipID != uuid.Nil {
+		a.MembershipID = membership.ID(membershipID.String())
 	}
-	if f.OperatorPersonID != uuid.Nil {
-		a.OperatorPersonID = importlog.PersonID(f.OperatorPersonID.String())
+	if operatorPersonID != uuid.Nil {
+		a.OperatorPersonID = importlog.PersonID(operatorPersonID.String())
 	}
 	return a
 }

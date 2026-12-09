@@ -106,11 +106,12 @@ func GapsOf(kind Kind, fields []string) []Gap {
 
 // Note is a value an import dropped and why: the field, a code (invalid, too_long, ...) and the
 // value as the file had it. The record is created without the field (it is then a gap); the note
-// tells the importer what was dropped. One type for every kind (preflight m3).
+// tells the importer what was dropped. One type for every kind (preflight m3); an empty value dropped
+// has no original.
 type Note struct {
 	Field    string `json:"field"`
 	Code     string `json:"code"`
-	Original string `json:"original"`
+	Original string `json:"original,omitzero"`
 }
 
 // Fields is the field codes of gaps, in their order; never nil.

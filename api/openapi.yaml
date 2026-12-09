@@ -9651,18 +9651,23 @@ paths:
         module that owns the kind: a committed chunk adds the records it created (`created_count`), a refused chunk adds
         the rows that failed (`failed_count`) and stops the import, the last committed chunk finishes it; a commit after
         a refusal ("Re-check and continue") runs it again. Each chunk counts once, a refused chunk retried under the
-        same `X-Command-Id` included. A `running` import no chunk has reached for 30 minutes reads `stopped` (the tab
+        same `X-Command-Id` included. A workbook kind (ADR 0081) lands row by row: its committed chunk adds the rows it
+        created (`created_count`) and the rows it held to fix (`failed_count`) without stopping the import; a retry from
+        the Import inbox moves the rows it landed from `failed_count` (floored at 0) and never changes `status`. A `running` import no chunk has reached for 30 minutes reads `stopped` (the tab
         that drove it is gone). Lines are never deleted.
 
         `kind` is required (400 `invalid_filter` without it or for a value outside `ImportKind`); a kind whose import is
-        not built yet is 400 `import_kind_unavailable`; reading a kind needs that kind's import permission (today
-        `users`: `identity.users.import`), else 403 `forbidden`. The route admits a caller holding the import permission
-        of any kind. LeadKart staff read a company's log inside its operator scope (`X-Tenant-Id`) through the platform
-        equivalents (`platform.users.create`, `platform.users.manage`).
+        not built yet is 400 `import_kind_unavailable` (today `leads`); reading a kind needs that kind's import permission
+        (`users`: `identity.users.import`; `suppliers`: `purchase.suppliers.import`; `products`, `batches`:
+        `inventory.catalog.import`; `customer_accounts`, `opening_bills`: `orders.customers.import`), else 403
+        `forbidden`. The route admits a caller holding the import permission of any kind. LeadKart staff read a
+        company's `users` log inside its operator scope (`X-Tenant-Id`) through the platform equivalents
+        (`platform.users.create`, `platform.users.manage`); the workbook kinds have none: staff import and read them
+        inside an impersonation session (ADR 0081).
 
         An import LeadKart staff ran reads `by_support: true` with no `actor_membership_id`; `operator_person_id` (the
         staff person) is answered to a platform operator only, never to the company (ADR 0076).
-      x-required-permissions: [identity.users.import, platform.users.create, platform.users.manage]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import, platform.users.create, platform.users.manage]
       parameters:
         - name: kind
           in: query
@@ -9690,7 +9695,7 @@ paths:
       description: |
         One line of the import log (see `GET /imports`). Another company's import, and an import of a kind the caller
         may not read, are both 404 `import_not_found`: neither is the caller's to see.
-      x-required-permissions: [identity.users.import, platform.users.create, platform.users.manage]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import, platform.users.create, platform.users.manage]
       parameters:
         - name: importId
           in: path
@@ -10414,7 +10419,7 @@ components:
 
     ImportKind:
       type: string
-      enum: [suppliers, products, users, leads, customer_accounts]
+      enum: [suppliers, products, batches, users, leads, customer_accounts, opening_bills]
       description: What an import creates (the closed list of bulk import kinds).
 
     ImportStatus:
@@ -10435,7 +10440,7 @@ components:
         started_at: { type: string, format: date-time, description: "The earliest chunk recorded." }
         updated_at: { type: string, format: date-time, description: "The newest chunk recorded." }
         created_count: { type: integer, minimum: 0, description: "Records the committed chunks created." }
-        failed_count: { type: integer, minimum: 0, description: "Rows the refused chunks failed (each refused chunk once)." }
+        failed_count: { type: integer, minimum: 0, description: "Rows the refused chunks failed (each refused chunk once); for a workbook kind (ADR 0081), the rows held in the Import inbox to fix, less those a retry landed." }
         status: { $ref: '#/components/schemas/ImportStatus' }
 
     ListImportsResponse:

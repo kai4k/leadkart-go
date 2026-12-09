@@ -720,6 +720,8 @@ type serverConfig struct {
 	home        *homeWiring
 	purchase    *purchaseapp.Application
 	imports     *importsapp.Application
+	// importLedger is the per-row import kinds' ledger (ADR 0081): each kind's bulk route takes it.
+	importLedger bulkimport.Ledger
 }
 
 // serverOption configures newServer; tests that build the tree without a database pass none.
@@ -740,7 +742,10 @@ func withPurchase(a purchaseapp.Application) serverOption {
 // withImports serves the import log (GET /api/v1/imports, ADR 0080). An option, like Purchase, so the
 // test servers that build the tree without it stay as they are.
 func withImports(a importsapp.Application) serverOption {
-	return func(c *serverConfig) { c.imports = &a }
+	return func(c *serverConfig) {
+		c.imports = &a
+		c.importLedger = importLedger(a)
+	}
 }
 
 // withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).
