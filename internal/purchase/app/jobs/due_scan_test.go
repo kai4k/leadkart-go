@@ -60,3 +60,29 @@ func TestScan_RaisesEachAlertOnceADay(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, n, "a second run on the same business day raises nothing")
 }
+
+// Preflight M4: an opening payable from the old books is reminded of like a bill, keyed in the ledger by
+// its own id; the event names it as such, with its old number and no LeadKart number.
+func TestScan_RaisesTheDueAlertOfAnOpeningPayable(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 30, 3, 0, 0, 0, time.UTC)
+	opening := uuid.New()
+	repo := &fakeRepo{ledger: map[string]bool{},
+		due: []jobs.DueBill{{OpeningPayableID: opening, InvoiceNo: "OLD-7", DueOn: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), OutstandingPaise: 8000}}}
+	s := jobs.NewScanner(repo, func() time.Time { return now })
+	n, err := s.Scan(t.Context(), uuid.New())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	evt := repo.emitted[0].(integrationevents.BillDueV1)
+	require.Equal(t, integrationevents.PayableOpeningBill, evt.Kind)
+	require.Equal(t, opening, evt.OpeningPayableID)
+	require.Equal(t, uuid.Nil, evt.BillID)
+	require.Empty(t, evt.Number)
+	require.Equal(t, "OLD-7", evt.InvoiceNo)
+	require.Equal(t, 10, evt.DaysPastDue)
+	require.True(t, repo.ledger[jobs.AlertKindBillDue+opening.String()+"day:2026-11-30"])
+
+	n, err = s.Scan(t.Context(), uuid.New())
+	require.NoError(t, err)
+	require.Zero(t, n, "once a business day")
+}

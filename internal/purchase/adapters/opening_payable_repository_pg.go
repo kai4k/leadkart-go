@@ -1,0 +1,190 @@
+// opening_payable_repository_pg.go — the pgx/sqlc-backed [openingpayable.Repository] (migration
+// 20261210040002). A chunk of openings is one multi-row insert (ADR 0080: unnest, never COPY); the row is
+// its own payables projection, so a payment's allocation settles it under its row lock.
+
+package adapters
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
+)
+
+// OpeningPayableRepository is the pgx/sqlc-backed [openingpayable.Repository].
+type OpeningPayableRepository struct {
+	tx *pg.Transactor
+	q  *db.Queries
+}
+
+// NewOpeningPayableRepository wires the repository.
+func NewOpeningPayableRepository(pool *pgxpool.Pool, tx *pg.Transactor) *OpeningPayableRepository {
+	return &OpeningPayableRepository{tx: tx, q: db.New(pool)}
+}
+
+var _ openingpayable.Repository = (*OpeningPayableRepository)(nil)
+
+// AddMany satisfies [openingpayable.Repository]: one insert of every entry. It joins the transaction on
+// ctx (an import chunk's), else runs in its own tenant transaction.
+func (r *OpeningPayableRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps []*openingpayable.OpeningPayable) error {
+	if len(ps) == 0 {
+		return nil
+	}
+	params, err := insertOpeningPayablesParams(tenantID, ps)
+	if err != nil {
+		return err
+	}
+	return runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.q.WithTx(tx).InsertOpeningPayables(ctx, params); err != nil {
+			return fmt.Errorf("opening payable repo: insert: %w", err)
+		}
+		return nil
+	})
+}
+
+func insertOpeningPayablesParams(tenantID tenant.ID, ps []*openingpayable.OpeningPayable) (db.InsertOpeningPayablesParams, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return db.InsertOpeningPayablesParams{}, err
+	}
+	n := len(ps)
+	p := db.InsertOpeningPayablesParams{
+		TenantID: tid, Ids: make([]pgtype.UUID, n), SupplierIds: make([]pgtype.UUID, n), Kinds: make([]string, n),
+		Numbers: make([]string, n), BillDates: make([]pgtype.Date, n), DueOns: make([]pgtype.Date, n), TermsDays: make([]int32, n),
+		HasBillAmount: make([]bool, n), BillAmounts: make([]int64, n), OpenPaise: make([]int64, n), ImportIds: make([]pgtype.UUID, n),
+		CreatedAts: make([]pgtype.Timestamptz, n), CreatedBys: make([]pgtype.UUID, n), OperatorPersonIds: make([]pgtype.UUID, n),
+	}
+	for i, o := range ps {
+		if o.TenantID() != tenantID {
+			return db.InsertOpeningPayablesParams{}, fmt.Errorf("opening payable repo: entry %s belongs to another company", o.ID())
+		}
+		for _, f := range [...]struct {
+			what, v string
+			dst     *pgtype.UUID
+		}{
+			{"opening payable id", o.ID().String(), &p.Ids[i]}, {"supplier id", o.SupplierID(), &p.SupplierIds[i]},
+			{"import id", o.ImportID(), &p.ImportIds[i]},
+		} {
+			if *f.dst, err = pgconv.ParseUUID(f.what, f.v); err != nil {
+				return db.InsertOpeningPayablesParams{}, err
+			}
+		}
+		if p.CreatedBys[i], err = optionalUUID("created by", o.CreatedBy().String()); err != nil {
+			return db.InsertOpeningPayablesParams{}, err
+		}
+		if p.OperatorPersonIds[i], err = optionalUUID("operator person id", o.OperatorPersonID()); err != nil {
+			return db.InsertOpeningPayablesParams{}, err
+		}
+		p.Kinds[i], p.Numbers[i] = string(o.Kind()), o.Number()
+		p.BillDates[i], p.DueOns[i] = pgconv.PgDate(o.BillDate()), pgconv.PgDate(o.DueOn())
+		p.TermsDays[i] = int32(o.TermsDays()) //nolint:gosec // 0..365, checked by the aggregate
+		if amount := o.BillAmountPaise(); amount != nil {
+			p.HasBillAmount[i], p.BillAmounts[i] = true, *amount
+		}
+		p.OpenPaise[i] = o.OpenPaise()
+		p.CreatedAts[i] = pgconv.PgRequiredTimestamp(o.CreatedAt())
+	}
+	return p, nil
+}
+
+// optionalUUID is NULL for "" and the parsed id otherwise.
+func optionalUUID(what, s string) (pgtype.UUID, error) {
+	if s == "" {
+		return pgtype.UUID{}, nil
+	}
+	return pgconv.ParseUUID(what, s)
+}
+
+// GetByID satisfies [openingpayable.Repository]; a malformed id names nothing ([openingpayable.ErrNotFound]).
+func (r *OpeningPayableRepository) GetByID(ctx context.Context, tenantID tenant.ID, id openingpayable.ID) (*openingpayable.OpeningPayable, error) {
+	key, err := openingPayableKey(tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	var out *openingpayable.OpeningPayable
+	err = runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		row, qerr := r.q.WithTx(tx).GetOpeningPayable(ctx, db.GetOpeningPayableParams(key))
+		if qerr != nil {
+			return openingPayableLookupErr(qerr)
+		}
+		out = openingPayableFromRow(row)
+		return nil
+	})
+	return out, err
+}
+
+// UpdateByID satisfies [openingpayable.Repository]: the row locked FOR UPDATE, the mutator run, the
+// settlement written when it asks to. It joins the caller's transaction (a payment's).
+func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id openingpayable.ID, mutator func(*openingpayable.OpeningPayable) (bool, error)) error {
+	key, err := openingPayableKey(tenantID, id)
+	if err != nil {
+		return err
+	}
+	return runInTxUpdate(ctx, r.tx, tenantID,
+		func(ctx context.Context, tx pgx.Tx) (*openingpayable.OpeningPayable, error) {
+			row, lerr := r.q.WithTx(tx).GetOpeningPayableForUpdate(ctx, db.GetOpeningPayableForUpdateParams(key))
+			if lerr != nil {
+				return nil, openingPayableLookupErr(lerr)
+			}
+			return openingPayableFromRow(row), nil
+		},
+		mutator,
+		func(ctx context.Context, tx pgx.Tx, o *openingpayable.OpeningPayable) error {
+			if perr := r.q.WithTx(tx).UpdateOpeningPayableSettlement(ctx, db.UpdateOpeningPayableSettlementParams{
+				PaidPaise: o.PaidPaise(), OutstandingPaise: o.OutstandingPaise(), Version: o.Version(),
+				UpdatedAt: pgconv.PgRequiredTimestamp(o.UpdatedAt()), TenantID: key.TenantID, ID: key.ID,
+			}); perr != nil {
+				return fmt.Errorf("opening payable repo: update: %w", perr)
+			}
+			return nil
+		})
+}
+
+type openingPayableKeyOf struct{ TenantID, ID pgtype.UUID }
+
+func openingPayableKey(tenantID tenant.ID, id openingpayable.ID) (openingPayableKeyOf, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return openingPayableKeyOf{}, err
+	}
+	oid, err := uuid.Parse(id.String())
+	if err != nil {
+		return openingPayableKeyOf{}, openingpayable.ErrNotFound
+	}
+	return openingPayableKeyOf{TenantID: tid, ID: pgconv.PgUUID(oid)}, nil
+}
+
+func openingPayableLookupErr(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return openingpayable.ErrNotFound
+	}
+	return fmt.Errorf("opening payable repo: get: %w", err)
+}
+
+func openingPayableFromRow(row db.PurchaseOpeningPayable) *openingpayable.OpeningPayable {
+	optional := func(u pgtype.UUID) string {
+		if !u.Valid {
+			return ""
+		}
+		return pgconv.UUIDFromPg(u).String()
+	}
+	return openingpayable.UnmarshalFromDB(openingpayable.Snapshot{
+		ID: openingpayable.ID(idStr(row.ID)), TenantID: tenant.ID(idStr(row.TenantID)), SupplierID: idStr(row.SupplierID),
+		Kind: openingpayable.Kind(row.Kind), Number: row.Number, BillDate: pgconv.TimeFromPgDate(row.BillDate),
+		DueOn: pgconv.TimeFromPgDate(row.DueOn), TermsDays: int(row.TermsDays), BillAmountPaise: row.BillAmountPaise,
+		OpenPaise: row.OpenPaise, PaidPaise: row.PaidPaise, OutstandingPaise: row.OutstandingPaise, ImportID: idStr(row.ImportID),
+		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+		CreatedBy: membership.ID(optional(row.CreatedByMembershipID)), OperatorPerson: optional(row.OperatorPersonID),
+	})
+}

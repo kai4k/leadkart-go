@@ -203,7 +203,7 @@ func (r BillReader) Payables(ctx context.Context, tenantID tenant.ID, f query.Pa
 		got, qerr := q.ListPayablesPage(ctx, db.ListPayablesPageParams{Today: pgconv.PgDate(f.Today), TenantID: tid, SupplierID: sid,
 			MinDaysPastDue: intPtr32(f.MinDays), MaxDaysPastDue: intPtr32(f.MaxDays), CursorDueOn: pgconv.PgDate(due), CursorID: cid, RowLimit: limit(p)})
 		for _, x := range got {
-			rows = append(rows, query.PayableRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
+			rows = append(rows, query.PayableRow{Kind: x.Kind, ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
 				InvoiceNo: x.InvoiceNo, BillDate: pgconv.TimeFromPgDate(x.BillDate), DueOn: pgconv.TimeFromPgDate(x.DueOn), Review: x.Review,
 				TotalPaise: x.TotalPaise, OutstandingPaise: x.OutstandingPaise, DaysPastDue: int(x.DaysPastDue)})
 		}
@@ -341,7 +341,7 @@ func (r StatementReader) Statement(ctx context.Context, tenantID tenant.ID, supp
 		rows, qerr := q.SupplierStatement(ctx, db.SupplierStatementParams{TenantID: tid, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.LedgerRow, 0, len(rows))
 		for _, x := range rows {
-			out = append(out, query.LedgerRow{Kind: x.Kind, DocID: idStr(x.DocID), Number: x.NumberSeq, DocDate: pgconv.TimeFromPgDate(x.DocDate),
+			out = append(out, query.LedgerRow{Kind: x.Kind, DocNumber: x.DocNumber, DocID: idStr(x.DocID), Number: x.NumberSeq, DocDate: pgconv.TimeFromPgDate(x.DocDate),
 				DebitPaise: x.DebitPaise, CreditPaise: x.CreditPaise, CreatedAt: pgconv.TimeFromPg(x.CreatedAt)})
 		}
 		return out, qerr

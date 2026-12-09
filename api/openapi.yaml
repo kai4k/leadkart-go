@@ -6150,15 +6150,18 @@ paths:
       tags: [orders]
       summary: What customers owe, oldest due date first (cursor-paginated)
       description: |
-        Open receivables (outstanding above zero), one row per invoice, with the due date and the
+        Open receivables (outstanding above zero), one row per invoice or opening receivable (what a
+        customer owed at the cut-over to LeadKart, `document_kind: opening`), with the due date and the
         due status derived on the company's business date (`expiry.business_day_utc_offset_minutes`):
         `not_due`, `due_soon` (within `credit.due_soon_days`), `due_today`, `overdue`. Only `overdue`
         is red. `bucket` is the ageing bucket in days PAST due: `not_due`, `1-30`, `31-60`, `61-90`,
-        `90+`. Ordered by `(due_on, invoice_id)`; keyset. Follows the caller's orders lead scope
+        `90+`. Ordered by `(due_on, document_id)`; keyset. Follows the caller's orders lead scope
         (ADR 0075); the `customer_lead_id` filter cannot reach past it. Filters (all optional):
         `status` (400 `invalid_status_filter`), `bucket` (400 `invalid_bucket_filter`),
         `customer_lead_id` (400 `invalid_customer_lead_id`), `customer` (starts-with, same rules as the
-        order list). Gate `orders.payments.read`.
+        order list). An opening credit (an advance received) is never listed: it covers its customer's open
+        opening receivables oldest first (`credit_applied_paise`), and a row it clears is not listed.
+        Gate `orders.payments.read`.
       x-required-permissions: [orders.payments.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
@@ -6203,6 +6206,69 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/opening-receivables/{openingReceivableId}:
+    get:
+      tags: [orders]
+      summary: One opening receivable with its payments
+      description: |
+        What a customer owed at the cut-over to LeadKart, imported from the old books (workbook
+        importer): one open bill (`kind: bill`) or the ledger difference (`kind: difference`). With what
+        was received against it, the part the customer's opening credits cover (`credit_applied_paise`,
+        oldest first, read-side), what is still owed, the due status on the business date and its
+        payments. A negative `open_paise` is an opening credit (an advance received): never aged, no
+        `bucket`. Unknown, or its customer outside the caller's lead scope: 404
+        `opening_receivable_not_found`. Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { $ref: '#/components/parameters/OpeningReceivableId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The opening receivable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpeningReceivableDto' }
+        '400': { description: "`invalid_opening_receivable_id`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`opening_receivable_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/opening-receivables/{openingReceivableId}/payments:
+    post:
+      tags: [orders]
+      summary: Record a receipt against an opening receivable
+      description: |
+        Kinds `full` (a receipt) and `refund` only, never by cheque (ruling 17: an opening receivable
+        takes payments, not cheque allocations). The receivable's outstanding moves in the same
+        transaction. Unknown, or its customer outside the caller's lead scope: 404
+        `opening_receivable_not_found`, nothing written. Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/OpeningReceivableId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordPaymentRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Recorded (the new payment id)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPaymentResponse' }
+        '400': { description: "`invalid_opening_receivable_id`, or a malformed body", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`opening_receivable_not_found`; nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`payment_duplicate_reference`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (a token or cheque payment, or another validation); `external_reference_too_long`, `notes_too_long` and the invalid-character codes as for an order's payment", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/invoices/{invoiceId}/due-date-changes:
@@ -9104,7 +9170,10 @@ paths:
       description: |
         Allocated bill by bill; what is not allocated stays on account (an advance). Each allocation is
         checked against the bill's outstanding amount under the bill's lock (409 `exceeds_outstanding`),
-        and a bill held for a rate variance takes none (409 `bill_needs_review`). Cash above 10,000 rupees
+        and a bill held for a rate variance takes none (409 `bill_needs_review`). An allocation may name an
+        opening payable (`opening_payable_id`: what was owed at the cut-over to LeadKart) instead of a bill:
+        it is settled the same way under its lock (404 `opening_payable_not_found`; an advance paid takes
+        nothing, 409 `exceeds_outstanding`). Cash above 10,000 rupees
         to one supplier in a day answers a `cash_over_limit` warning, never a refusal (Income Tax Act
         s.40A(3)). A supplier switched off can still be paid. Gate `purchase.payments.record`.
       parameters:
@@ -9168,7 +9237,8 @@ paths:
         Sets money the payment holds on account against bills of its supplier (Tally's Agst Ref from On
         Account). One transaction: the payment is locked first (the sum is at most `on_account_paise`,
         else 409 `exceeds_on_account`), then each bill in id order (at most what it owes, else 409
-        `exceeds_outstanding`; a held bill takes none, 409 `bill_needs_review`). Gate
+        `exceeds_outstanding`; a held bill takes none, 409 `bill_needs_review`); an allocation may name an
+        opening payable (`opening_payable_id`) instead, settled after the bills, in id order. Gate
         `purchase.payments.record`; answers the payment to a holder of `purchase.payments.read` (ADR 0074).
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
@@ -9245,7 +9315,8 @@ paths:
       tags: [purchase]
       summary: What the company owes, by due date
       description: |
-        The open bills, earliest due first (keyset on `(due_on, id)`). `bucket` narrows to an ageing
+        The open bills and the open opening payables (what was owed at the cut-over to LeadKart, `kind:
+        opening_bill`), earliest due first (keyset on `(due_on, id)`). `bucket` narrows to an ageing
         bucket by days past due at `as_of` (default today in IST): `not_due`, `1_15`, `16_30`, `31_60`,
         `over_60`. Red means overdue only. Gate `purchase.payments.read`.
       parameters:
@@ -9830,6 +9901,11 @@ components:
       schema: { type: string, format: uuid }
     InvoiceId:
       name: invoiceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    OpeningReceivableId:
+      name: openingReceivableId
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -13333,12 +13409,20 @@ components:
             - { type: 'null' }
         subject: { $ref: '#/components/schemas/HomeSubject' }
         amount_paise: { type: [integer, 'null'], format: int64 }
+        document_kind:
+          type: string
+          enum: [opening]
+          description: '`opening` when id is an opening receivable (the overdue row; preflight M4): open it with GET /orders/opening-receivables/{openingReceivableId}. Absent: an invoice, or a row of another kind.'
 
     HomePeekRow:
       type: object
       required: [id, name]
       properties:
         id: { type: string }
+        document_kind:
+          type: string
+          enum: [opening]
+          description: '`opening` when id is an opening receivable (the payments card; preflight M4): open it with GET /orders/opening-receivables/{openingReceivableId}. Absent: an invoice, or a row of another card.'
         name: { type: string }
         ref: { type: string }
         place: { type: string }
@@ -13585,10 +13669,12 @@ components:
 
     PaymentDto:
       type: object
-      required: [id, order_id, kind, method, amount_paise, received_at]
+      description: '`order_id` or `opening_receivable_id` names what the receipt pays; exactly one is present.'
+      required: [id, kind, method, amount_paise, received_at]
       properties:
         id:                 { type: string, format: uuid }
         order_id:           { type: string, format: uuid }
+        opening_receivable_id: { type: string, format: uuid }
         kind:               { type: string, enum: [token, full, refund, cheque_return], description: '`cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand.' }
         method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline] }
         amount_paise:       { type: integer, format: int64 }
@@ -13603,10 +13689,14 @@ components:
 
     ReceivableDto:
       type: object
-      required: [invoice_id, order_id, customer_lead_id, customer_name, customer_phone_e164, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise, last_reminded_at]
+      description: 'One invoice''s receivable (`document_kind: invoice`, `invoice_id` and `order_id` set) or one opening receivable''s (`document_kind: opening`, `opening_receivable_id` set; `invoice_number` is the old books'' bill number, empty for a ledger difference).'
+      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, customer_phone_e164, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, credit_applied_paise, in_cheques_paise, last_reminded_at]
       properties:
-        invoice_id:          { type: string, format: uuid }
-        order_id:            { type: string, format: uuid }
+        document_kind:       { type: string, enum: [invoice, opening] }
+        document_id:         { type: string, format: uuid, description: 'The invoice''s or the opening receivable''s id; the list''s keyset.' }
+        invoice_id:          { type: [string, 'null'], format: uuid }
+        order_id:            { type: [string, 'null'], format: uuid }
+        opening_receivable_id: { type: [string, 'null'], format: uuid }
         customer_lead_id:    { type: string, format: uuid }
         customer_name:       { type: string }
         customer_phone_e164: { type: string }
@@ -13622,8 +13712,34 @@ components:
         written_off_paise:   { type: integer, format: int64 }
         charges_paise:       { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on the order, on top of the bill; the row adds up: billed − received − credited − written off + charges = outstanding.' }
         outstanding_paise:   { type: integer, format: int64, description: 'billed − received (refunds and cheque returns negative) − credited − written off + bounce charges owed on the order.' }
+        credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The part of an opening receivable its customer''s opening credits cover, oldest first, read-side; already taken off `outstanding_paise` in the list. 0 for an invoice.' }
         in_cheques_paise:    { type: integer, format: int64, description: 'Allocated by cheques still in hand or deposited; NOT subtracted from outstanding.' }
         last_reminded_at:    { type: [string, 'null'], format: date-time }
+
+    OpeningReceivableDto:
+      type: object
+      required: [id, customer_lead_id, customer_name, customer_phone_e164, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, received_paise, credit_applied_paise, outstanding_paise, status, days_past_due, import_id, created_at, payments]
+      properties:
+        id:                   { type: string, format: uuid }
+        customer_lead_id:     { type: string, format: uuid }
+        customer_name:        { type: string }
+        customer_phone_e164:  { type: string }
+        kind:                 { type: string, enum: [bill, difference] }
+        number:               { type: string, description: 'The old books'' bill number; empty for a difference.' }
+        bill_date:            { type: string, format: date }
+        due_on:               { type: string, format: date }
+        terms_days:           { type: integer, minimum: 0, maximum: 365 }
+        bill_amount_paise:    { type: [integer, 'null'], format: int64, description: The bill's full amount when the old books had it (information only). }
+        open_paise:           { type: integer, format: int64, description: 'Open at the cut-over; negative is an opening credit (an advance received).' }
+        received_paise:       { type: integer, format: int64, description: Payments received less refunds. }
+        credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The part the customer''s opening credits cover, oldest first, read-side.' }
+        outstanding_paise:    { type: integer, format: int64, description: 'open − received − credit_applied; negative for an unused credit.' }
+        status:               { type: string, enum: [paid, not_due, due_soon, due_today, overdue] }
+        days_past_due:        { type: integer, minimum: 0 }
+        bucket:               { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+], description: 'Absent for a credit: it is never aged.' }
+        import_id:            { type: string, format: uuid }
+        created_at:           { type: string, format: date-time }
+        payments:             { type: array, items: { $ref: '#/components/schemas/PaymentDto' } }
 
     PaymentReminderDto:
       type: object
@@ -14095,10 +14211,14 @@ components:
             `team_member` (a person still in this company who signed in to another one, category
             `member_signed_in_elsewhere`, owner decision 4 of 2026-12-08) carries the member's membership id:
             the one member id sent, which the web opens as page state in Team and never writes into a URL.
+            `opening_receivable` (the due-soon and overdue alerts of an opening receivable, what a customer owed at
+            the cut-over; categories `invoice_due_soon` / `invoice_overdue`, preflight M4) carries its id: open it
+            with GET /orders/opening-receivables/{openingReceivableId}. `purchase_payables` (the due alert of an
+            opening payable, category `purchase_bill_due`) is the payables page, no id.
             Absent for a notice with no page (a manual one, or a source this list does not know yet).
           required: [kind]
           properties:
-            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member] }
+            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, purchase_payables] }
             id:   { type: string, format: uuid }
         created_at:         { type: string, format: date-time }
         read_at:            { type: string, format: date-time }
@@ -14183,8 +14303,8 @@ components:
         drug_licence: { type: string }
         mfg_licence: { type: string }
         is_active: { type: boolean }
-        outstanding_paise: { type: integer, format: int64, description: What the company owes it on its open bills. Present only for a holder of purchase.bills.read or purchase.payments.read }
-        on_account_paise: { type: integer, format: int64, description: Advances paid on account. Present only for a holder of purchase.bills.read or purchase.payments.read }
+        outstanding_paise: { type: integer, format: int64, description: What the company owes it on its open bills and opening payables. Present only for a holder of purchase.bills.read or purchase.payments.read }
+        on_account_paise: { type: integer, format: int64, description: "Advances paid on account, the opening advances (an advance paid before the cut-over) and the debit notes that lowered no bill. Present only for a holder of purchase.bills.read or purchase.payments.read" }
         version: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -14238,7 +14358,7 @@ components:
             type: object
             required: [kind, document_id, number, date, debit_paise, credit_paise, created_at]
             properties:
-              kind: { type: string, enum: [bill, payment, debit_note] }
+              kind: { type: string, enum: [bill, payment, debit_note, opening_bill], description: '`opening_bill` is an opening payable: owed at the cut-over (credit) or an advance paid (debit); its `number` is the old books'' number.' }
               document_id: { type: string, format: uuid }
               number: { type: string }
               date: { type: string, format: date }
@@ -14617,8 +14737,10 @@ components:
 
     PurchasePayableRow:
       type: object
-      required: [id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, total_paise, outstanding_paise, days_past_due]
+      description: 'An open bill (`kind: bill`) or an open opening payable (`kind: opening_bill`, what was owed at the cut-over: `number` empty, the old books'' number in `invoice_no`, `review` ok). An advance paid is never listed.'
+      required: [kind, id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, total_paise, outstanding_paise, days_past_due]
       properties:
+        kind: { type: string, enum: [bill, opening_bill] }
         id: { type: string, format: uuid }
         number: { type: string }
         supplier_id: { type: string, format: uuid }
@@ -14662,9 +14784,11 @@ components:
 
     PurchaseAllocation:
       type: object
-      required: [bill_id, amount_paise]
+      description: 'Set against a bill (`bill_id`) or an opening payable (`opening_payable_id`, what was owed at the cut-over); exactly one.'
+      required: [amount_paise]
       properties:
         bill_id: { type: string, format: uuid }
+        opening_payable_id: { type: string, format: uuid }
         amount_paise: { type: integer, format: int64, minimum: 1 }
 
     PurchasePaymentRequest:

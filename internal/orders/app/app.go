@@ -109,6 +109,8 @@ type Queries struct {
 	// row with its reminder log.
 	ListReceivables query.ListReceivablesPageHandler
 	GetReceivable   query.GetReceivableHandler
+	// GetOpeningReceivable is one opening receivable (what a customer owed at the cut-over) with its payments.
+	GetOpeningReceivable query.GetOpeningReceivableHandler
 	// GetCustomerAccount is a customer's credit account with the exposure the gate judges it by.
 	GetCustomerAccount query.GetCustomerAccountHandler
 	// ListCustomerAccounts is the Payments > Customers list: who owes something or has an account,

@@ -1449,6 +1449,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	invoices := ordersadapters.NewInvoiceRepository(pool, tx)
 	creditNotes := ordersadapters.NewCreditNoteRepository(pool, tx)
 	payments := ordersadapters.NewPaymentRepository(pool, tx)
+	openingReceivables := ordersadapters.NewOpeningReceivableRepository(pool, tx)
 	allocator := ordersadapters.NewInvoiceNumberAllocator(pool)
 	documentNumbers := ordersadapters.NewDocumentNumberAllocator(pool)
 	// the customer's name and phone on every order and quotation, and the customer-name search, come
@@ -1534,7 +1535,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			MarkOrderDelivered: orderscommand.NewMarkOrderDeliveredHandler(orders, now),
 			CompleteOrder:      orderscommand.NewCompleteOrderHandler(orders, now),
 			CancelOrder:        orderscommand.NewCancelOrderHandler(orders, now),
-			RecordPayment:      orderscommand.NewRecordPaymentHandler(orders, payments, now, newPaymentID),
+			RecordPayment:      orderscommand.NewRecordPaymentHandler(orders, openingReceivables, payments, now, newPaymentID),
 			MintCreditNote:     orderscommand.NewMintCreditNoteHandler(tx, creditNotes, invoices, orders, allocator, now, newCreditNoteID),
 			SetTargets:         orderscommand.NewSetTargetsHandler(tx, ordersadapters.NewTargetPlanRepository(pool, tx), people, products, businessOffset, now),
 			ChangeDueDate:      orderscommand.NewChangeDueDateHandler(tx, receivables, policyReplica, now, newRowID),
@@ -1578,6 +1579,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),
 			ListReceivables:          ordersquery.NewListReceivablesPageHandler(receivables, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetReceivable:            ordersquery.NewGetReceivableHandler(receivables, leadAssignments, customers, businessDay),
+			GetOpeningReceivable:     ordersquery.NewGetOpeningReceivableHandler(openingReceivables, receivables, payments, leadAssignments, customers, businessDay),
 			ListCheques:              ordersquery.NewListChequesPageHandler(cheques, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetCheque:                ordersquery.NewGetChequeHandler(cheques, cheques, leadAssignments, customers, businessDay),
 			ListDepositSlips:         ordersquery.NewListDepositSlipsPageHandler(depositSlips),

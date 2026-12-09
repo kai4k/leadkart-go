@@ -1,6 +1,7 @@
 package payment_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -76,4 +77,43 @@ func TestApplyAdvance(t *testing.T) {
 	ev := p.PullEvents()
 	require.Len(t, ev, 1)
 	require.Equal(t, payment.ActionAdvanceApplied, ev[0].(payment.ChangedEvent).Action)
+}
+
+// An allocation names a bill or an opening payable (what was owed at the cut-over), exactly one; the
+// same opening twice is refused like the same bill twice, and a bill and an opening of the same id are
+// different targets. Money on account is set against an opening too, adding to its allocation.
+func TestAllocation_ToAnOpeningPayable(t *testing.T) {
+	t.Parallel()
+	opening := payment.Allocation{OpeningPayableID: ids.NewV7().String(), AmountPaise: 40000}
+	p, err := payment.New(input(100000, alloc(50000), opening))
+	require.NoError(t, err)
+	require.EqualValues(t, 10000, p.OnAccountPaise())
+
+	for name, a := range map[string]payment.Allocation{
+		"neither":         {AmountPaise: 10},
+		"both":            {BillID: ids.NewV7().String(), OpeningPayableID: ids.NewV7().String(), AmountPaise: 10},
+		"not a uuid":      {OpeningPayableID: "op-1", AmountPaise: 10},
+		"nothing applied": {OpeningPayableID: ids.NewV7().String()},
+	} {
+		_, err := payment.New(input(100, a))
+		require.ErrorIs(t, err, payment.ErrInvalid, name)
+	}
+	_, err = payment.New(input(100, payment.Allocation{OpeningPayableID: opening.OpeningPayableID, AmountPaise: 10},
+		payment.Allocation{OpeningPayableID: opening.OpeningPayableID, AmountPaise: 10}))
+	require.ErrorIs(t, err, payment.ErrInvalid, "one opening twice")
+	same := ids.NewV7().String()
+	_, err = payment.New(input(100, payment.Allocation{BillID: same, AmountPaise: 10}, payment.Allocation{OpeningPayableID: same, AmountPaise: 10}))
+	require.NoError(t, err, "a bill and an opening are different targets")
+
+	require.NoError(t, p.ApplyAdvance([]payment.Allocation{{OpeningPayableID: opening.OpeningPayableID, AmountPaise: 5000}}, now))
+	require.EqualValues(t, 5000, p.OnAccountPaise())
+	require.Equal(t, payment.Allocation{OpeningPayableID: opening.OpeningPayableID, AmountPaise: 45000}, p.Allocations()[1])
+}
+
+// The stored JSON keeps a bill allocation as it always was and names an opening by its own key.
+func TestAllocation_JSON(t *testing.T) {
+	t.Parallel()
+	got, err := json.Marshal([]payment.Allocation{{BillID: "b", AmountPaise: 1}, {OpeningPayableID: "o", AmountPaise: 2}})
+	require.NoError(t, err)
+	require.JSONEq(t, `[{"bill_id":"b","amount_paise":1},{"opening_payable_id":"o","amount_paise":2}]`, string(got))
 }

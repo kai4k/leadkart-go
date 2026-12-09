@@ -83,7 +83,11 @@ func ledgerRowDto(r query.LedgerRow) LedgerRowDto {
 	case "debit_note":
 		kind = docnumber.KindDebitNote
 	}
-	return LedgerRowDto{Kind: r.Kind, DocumentID: r.DocID, Number: number(kind, r.Number), Date: day(r.DocDate), DebitPaise: r.DebitPaise,
+	num := number(kind, r.Number)
+	if r.Kind == query.PayableOpeningBill {
+		num = r.DocNumber // the old books' number: an opening has no LeadKart number
+	}
+	return LedgerRowDto{Kind: r.Kind, DocumentID: r.DocID, Number: num, Date: day(r.DocDate), DebitPaise: r.DebitPaise,
 		CreditPaise: r.CreditPaise, CreatedAt: r.CreatedAt}
 }
 
@@ -168,7 +172,11 @@ func billRowDto(r query.BillRow) BillRowDto {
 }
 
 func payableRowDto(r query.PayableRow) PayableRowDto {
-	return PayableRowDto{ID: r.ID, Number: number(docnumber.KindBill, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, InvoiceNo: r.InvoiceNo,
+	num := number(docnumber.KindBill, r.Number)
+	if r.Kind == query.PayableOpeningBill {
+		num = ""
+	}
+	return PayableRowDto{Kind: r.Kind, ID: r.ID, Number: num, SupplierID: r.SupplierID, SupplierName: r.SupplierName, InvoiceNo: r.InvoiceNo,
 		BillDate: day(r.BillDate), DueOn: day(r.DueOn), Review: r.Review, TotalPaise: r.TotalPaise, OutstandingPaise: r.OutstandingPaise, DaysPastDue: r.DaysPastDue}
 }
 
@@ -185,7 +193,7 @@ func paymentDto(v query.PaymentView) PaymentDto {
 	p := v.Payment
 	allocs := make([]AllocationDto, 0, len(p.Allocations()))
 	for _, a := range p.Allocations() {
-		allocs = append(allocs, AllocationDto{BillID: a.BillID, AmountPaise: a.AmountPaise})
+		allocs = append(allocs, AllocationDto{BillID: a.BillID, OpeningPayableID: a.OpeningPayableID, AmountPaise: a.AmountPaise})
 	}
 	return PaymentDto{ID: p.ID().String(), Number: number(docnumber.KindPayment, p.NumberSeq()), SupplierID: p.SupplierID(), SupplierName: v.SupplierName,
 		AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: day(p.PaidOn()), Allocations: allocs,

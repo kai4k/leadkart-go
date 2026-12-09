@@ -191,14 +191,24 @@ func (e OrderOverdueV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 // TenantID satisfies [TenantScoped].
 func (e OrderOverdueV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
+// The kinds of a payable in [BillDueV1]: a purchase bill, or an opening payable from the old books.
+const (
+	PayableBill        = "bill"
+	PayableOpeningBill = "opening_bill"
+)
+
 // BillDueV1 — the daily scan: a bill with money owed falls due within the window or is overdue (at most
-// once a day per bill). Wire alias `purchase.bill_due.v1`.
+// once a day per bill). Wire alias `purchase.bill_due.v1`. Kind `bill` names a purchase bill (bill_id,
+// number); `opening_bill` an opening payable from the old books (opening_payable_id, no number, its old
+// number as invoice_no; preflight M4).
 type BillDueV1 struct {
-	BillID           uuid.UUID `json:"bill_id"`
+	Kind             string    `json:"kind"`
+	BillID           uuid.UUID `json:"bill_id,omitzero"`
+	OpeningPayableID uuid.UUID `json:"opening_payable_id,omitzero"`
 	TenantIDClaim    uuid.UUID `json:"tenant_id"`
 	SupplierID       uuid.UUID `json:"supplier_id"`
 	SupplierName     string    `json:"supplier_name"`
-	Number           string    `json:"number"`
+	Number           string    `json:"number,omitzero"`
 	InvoiceNo        string    `json:"invoice_no"`
 	DueOn            time.Time `json:"due_on"`
 	DaysPastDue      int       `json:"days_past_due"` // negative = due in that many days
