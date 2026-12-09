@@ -1,0 +1,134 @@
+package workbook_test
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/cmd/import-workbook/workbook"
+)
+
+const docColumns = "| Column | Member | Type | Required |"
+
+// readDocTables returns, per sheet heading ("## <sheet> (`<kind>`)"), the rows
+// of the "| Column | Member | Type | Required |" table beneath it, each row as
+// "column|member|type|required".
+func readDocTables(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var out []string
+	heading, inTable := "", false
+	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		switch {
+		case strings.HasPrefix(line, "## "):
+			heading, inTable = strings.TrimPrefix(line, "## "), false
+		case strings.TrimSpace(line) == docColumns:
+			inTable = true
+			out = append(out, "# "+heading)
+		case inTable && strings.HasPrefix(line, "|"):
+			cells := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), "|")
+			for i := range cells {
+				cells[i] = strings.TrimSpace(cells[i])
+			}
+			if strings.HasPrefix(cells[0], "---") || strings.HasPrefix(cells[0], ":--") {
+				continue
+			}
+			out = append(out, strings.Join(cells, "|"))
+		default:
+			inTable = false
+		}
+	}
+	return out
+}
+
+func sheetsAsRows(sheets []workbook.Sheet) []string {
+	var out []string
+	for _, s := range sheets {
+		out = append(out, "# "+s.Name+" (`"+s.Kind+"`)")
+		for _, c := range s.Columns {
+			typ := string(c.Type)
+			if c.Type == workbook.Choice {
+				typ += ": " + strings.Join(c.Choices, ", ")
+			}
+			req := ""
+			if c.Required {
+				req = "Yes"
+			}
+			out = append(out, strings.Join([]string{"`" + c.Name + "`", member(c.Member), typ, req}, "|"))
+		}
+	}
+	return out
+}
+
+func member(m string) string {
+	if m == "" {
+		return ""
+	}
+	return "`" + m + "`"
+}
+
+func TestV1_MatchesTheSpecDoc(t *testing.T) {
+	doc := readDocTables(t, "../../../docs/import/workbook-v1.md")
+	require.Equal(t, sheetsAsRows(workbook.V1()), doc)
+}
+
+func TestV1_LinkOrder(t *testing.T) {
+	var kinds []string
+	for _, s := range workbook.V1() {
+		kinds = append(kinds, s.Kind)
+	}
+	require.Equal(t, []string{"suppliers", "products", "batches", "customer_accounts", "opening_bills"}, kinds)
+}
+
+func TestV1_OnlySourceKeyAndTheNameColumnAreRequired(t *testing.T) {
+	for _, s := range workbook.V1() {
+		require.Equal(t, "Source key", s.Columns[0].Name)
+		for _, c := range s.Columns {
+			require.Equal(t, c.Name == "Source key" || c.Name == s.NameColumn, c.Required, s.Name+"/"+c.Name)
+		}
+	}
+}
+
+func TestV1_InformationColumnsComeLastAndCarryNoMember(t *testing.T) {
+	for _, s := range workbook.V1() {
+		n := len(s.Columns)
+		require.Equal(t, "Notes", s.Columns[n-2].Name, s.Name)
+		require.Equal(t, "Filled from", s.Columns[n-1].Name, s.Name)
+		for _, c := range s.Columns {
+			info := c.Name == "Notes" || c.Name == "Filled from"
+			require.Equal(t, info, c.Member == "", s.Name+"/"+c.Name)
+		}
+	}
+}
+
+func TestV1_NamesAndMembersAreUniquePerSheet(t *testing.T) {
+	for _, s := range workbook.V1() {
+		names, members := map[string]bool{}, map[string]bool{}
+		for _, c := range s.Columns {
+			require.False(t, names[c.Name], s.Name+"/"+c.Name)
+			names[c.Name] = true
+			if c.Member != "" {
+				require.False(t, members[c.Member], s.Name+"/"+c.Member)
+				members[c.Member] = true
+			}
+			require.Equal(t, c.Type == workbook.Choice, len(c.Choices) > 0, s.Name+"/"+c.Name)
+		}
+	}
+}
+
+func TestSheet_Column(t *testing.T) {
+	s := workbook.V1()[0]
+	c, ok := s.Column("GSTIN")
+	require.True(t, ok)
+	require.Equal(t, "gstin", c.Member)
+	_, ok = s.Column("Nope")
+	require.False(t, ok)
+}
+
+func TestV1_ReadMeLabels(t *testing.T) {
+	require.Equal(t, 1, workbook.Version)
+	require.Equal(t, "Read me", workbook.ReadMeSheet)
+}

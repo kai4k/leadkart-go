@@ -1,0 +1,156 @@
+# LeadKart import workbook v1
+
+This is the contract between whatever builds an import workbook (a MARG exporter today, Tally later) and the importer (`cmd/import-workbook`). The sheet and column names below are exact. `cmd/import-workbook/workbook/layout.go` carries the same tables, and a test fails if the two differ.
+
+## The file
+
+- The workbook is an `.xlsx` file. No other format is read.
+- The sheets are, in link order: Suppliers, Products, Batches, Customers, Open bills. A link only points at an earlier sheet.
+- Each sheet is imported on its own as one import of one bulk-import kind.
+- Unknown sheets and unknown columns are ignored with a warning. Missing optional columns are fine.
+- A missing `Source key` column or a missing name column refuses that sheet only, not the workbook.
+- Importer columns hold values, never formulas. A formula cell with no stored value reads as empty, and the importer names the sheet and cell in a warning. It never sends formula text.
+- `Notes` and `Filled from` are information columns. They are never sent to the server. The importer writes its own notes and the server's notes into the result workbook.
+
+## Read me
+
+The `Read me` sheet holds one label per row: the label in column A, its value in column B.
+
+| Label | Value |
+|---|---|
+| `Workbook version` | `1`. The importer refuses any other version. |
+| `Source system` | The system the data came from, for example MARG. |
+| `Financial year` | The financial year of the export, for example 2026-27. |
+| `Cut-over date` | The date opening stock and open bills are as of. |
+
+## Value formats
+
+- Text cells are trimmed of surrounding whitespace, source keys included.
+- Dates are ISO `YYYY-MM-DD` or Excel dates. Expiry is a month, `YYYY-MM`.
+- Money is in rupees with at most 2 decimals. Indian digit grouping (`1,23,456.50`) and the `₹` sign are accepted in text cells. A negative amount is kept.
+- Whole numbers have no decimals.
+- Yes/No columns read `Yes` or `No`.
+- Choice columns read one of the listed values.
+- HSN, mobile, PIN and GSTIN are text. The importer turns an Excel number into its digits (no decimals, no exponent) and warns that a leading zero may have been lost.
+- The server parses and judges every value. The importer only undoes Excel formatting.
+
+## Source key
+
+Every sheet starts with `Source key`: required, opaque, at most 200 characters, unique within its sheet and stable across exports, so that running a workbook again is safe. The exporter keeps it stable. For MARG it is the MARG code, and a batch's key is `<item>|<batch>|<expiry>|<mrp>`. Keys are unique per sheet only: product `1001` and supplier `1001` can both exist. A link column (`Product key`, `Manufacturer key`, `Contract manufacturer key`, `Party key`) names a source key on its parent sheet.
+
+Only `Source key` and each sheet's name column are required. On Open bills, `Bill number` is required only when `Entry` is `Bill`.
+
+## Suppliers (`suppliers`)
+
+| Column | Member | Type | Required |
+|---|---|---|---|
+| `Source key` | `source_key` | text | Yes |
+| `Name` | `name` | text | Yes |
+| `Kind` | `kind` | choice: Manufacturer, Supplier, Packing, Other |  |
+| `Address 1` | `address_1` | text |  |
+| `Address 2` | `address_2` | text |  |
+| `Address 3` | `address_3` | text |  |
+| `City` | `city` | text |  |
+| `PIN` | `pincode` | text |  |
+| `State` | `state` | text |  |
+| `GSTIN` | `gstin` | text |  |
+| `PAN` | `pan` | text |  |
+| `Drug licence` | `drug_licence` | text |  |
+| `Manufacturing licence` | `mfg_licence` | text |  |
+| `Mobile` | `phone` | text |  |
+| `Email` | `email` | text |  |
+| `Payment terms (days)` | `payment_terms_days` | whole |  |
+| `Status` | `status` | choice: Active, Inactive |  |
+| `Notes` |  | text |  |
+| `Filled from` |  | text |  |
+
+Defaults: `Kind` is Supplier when empty. `State` is a state name or a GST state code. A supplier with neither a `GSTIN` nor a `State` is sent back to be fixed. Missing licences never block editing other details.
+
+## Products (`products`)
+
+| Column | Member | Type | Required |
+|---|---|---|---|
+| `Source key` | `source_key` | text | Yes |
+| `Name` | `name` | text | Yes |
+| `SKU` | `sku` | text |  |
+| `Packing` | `pack_size` | text |  |
+| `Dosage form` | `dosage_form` | text |  |
+| `HSN` | `hsn_code` | text |  |
+| `GST %` | `gst_percent` | text |  |
+| `Own brand` | `own_brand` | yesno |  |
+| `Status` | `status` | text |  |
+| `Category` | `category` | text |  |
+| `Salt / composition` | `composition` | text |  |
+| `Drug schedule` | `drug_schedule` | text |  |
+| `Sale rate (₹)` | `default_sale_rate` | money |  |
+| `Contract manufacturer` | `manufacturer` | text |  |
+| `Contract manufacturer key` | `manufacturer_key` | text |  |
+| `Notes` |  | text |  |
+| `Filled from` |  | text |  |
+
+Defaults: `SKU` is the source key when empty. `Drug schedule` is the schedule class name. `Contract manufacturer` is information unless it matches a supplier by source key or exact name; `Contract manufacturer key` is that supplier's key.
+
+## Batches (`batches`)
+
+| Column | Member | Type | Required |
+|---|---|---|---|
+| `Source key` | `source_key` | text | Yes |
+| `Product key` | `product_key` | text |  |
+| `Batch number` | `batch_number` | text | Yes |
+| `Expiry (YYYY-MM)` | `expiry` | month |  |
+| `Mfg date` | `manufacture_date` | date |  |
+| `MRP (₹)` | `mrp` | money |  |
+| `Purchase rate (₹)` | `purchase_price` | money |  |
+| `Opening stock` | `opening_stock` | whole |  |
+| `Manufacturer` | `manufacturer_name` | text |  |
+| `Manufacturer key` | `manufacturer_key` | text |  |
+| `Manufacturing licence` | `manufacturing_licence_number` | text |  |
+| `Notes` |  | text |  |
+| `Filled from` |  | text |  |
+
+A batch names its product by `Product key`. `Manufacturer` and `Manufacturer key` link to a supplier when one matches and otherwise stay text. `Mfg date` is optional on every batch. `Opening stock` must be a whole number; a fraction is sent back to be fixed, never rounded.
+
+## Customers (`customer_accounts`)
+
+| Column | Member | Type | Required |
+|---|---|---|---|
+| `Source key` | `source_key` | text | Yes |
+| `Name` | `name` | text | Yes |
+| `Contact name` | `contact_person` | text |  |
+| `Address 1` | `address_line1` | text |  |
+| `Address 2` | `address_line2` | text |  |
+| `City` | `city` | text |  |
+| `District` | `district` | text |  |
+| `PIN` | `pincode` | text |  |
+| `State` | `state` | text |  |
+| `GSTIN` | `gstin` | text |  |
+| `PAN` | `pan` | text |  |
+| `Drug licence numbers` | `drug_licence_numbers` | text |  |
+| `Mobile` | `phone` | text |  |
+| `Email` | `email` | text |  |
+| `Credit limit (₹)` | `credit_limit` | money |  |
+| `Terms (days)` | `terms_days` | whole |  |
+| `Business type` | `business_type` | text |  |
+| `Medicine system` | `medicine_system` | text |  |
+| `Notes` |  | text |  |
+| `Filled from` |  | text |  |
+
+The customer `Name` is the lead's title. `Contact name` is the person to speak to. A customer without a mobile number is identified by its source key.
+
+## Open bills (`opening_bills`)
+
+| Column | Member | Type | Required |
+|---|---|---|---|
+| `Source key` | `source_key` | text | Yes |
+| `Party kind` | `party_kind` | choice: Customer, Supplier |  |
+| `Party key` | `party_key` | text |  |
+| `Entry` | `entry` | choice: Bill, Opening difference |  |
+| `Bill number` | `bill_number` | text | Yes |
+| `Bill date` | `bill_date` | date |  |
+| `Due date` | `due_date` | date |  |
+| `Bill amount (₹)` | `bill_amount` | money |  |
+| `Open amount (₹)` | `open_amount` | money |  |
+| `Notes` |  | text |  |
+| `Filled from` |  | text |  |
+
+Defaults: `Entry` is Bill when empty. `Party kind` says whether `Party key` names a customer or a supplier. `Open amount (₹)` is positive when the party is owed to us or we owe them, and negative for an advance. There is one `Opening difference` entry per party whose ledger total differs from the sum of its open bills.
