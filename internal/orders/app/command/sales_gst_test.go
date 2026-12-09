@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -96,7 +97,7 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 		return true, nil
 	}))
 	invoices := invoicetest.NewFakeRepository()
-	res, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), stockFresh(), terms30(), now, invID).
+	res, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh()), now, invID).
 		Handle(ctx, command.InvoiceOrderCommand{TenantID: tid, OrderID: o.ID(), IssuedByMembership: actor})
 	require.NoError(t, err)
 	inv, err := invoices.GetByOrderID(ctx, tid, o.ID())
@@ -115,10 +116,10 @@ func TestSalesGST_NoStateNoGSTINNoQuotation(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		states quotationtest.SupplyStates
-		want   error
+		want   completeness.MissingError
 	}{
-		"a customer without a state": {quotationtest.SupplyStates{NoCustomerState: true}, quotation.ErrCustomerStateMissing},
-		"a company without a GSTIN":  {quotationtest.SupplyStates{NoGSTIN: true}, quotation.ErrCompanyGSTINMissing},
+		"a customer without a state": {quotationtest.SupplyStates{NoCustomerState: true}, completeness.MissingError{Kind: "customer", RecordName: quotationtest.CustomerName, Field: "state_code", Action: "quoting", Path: "customer_lead_id"}},
+		"a company without a GSTIN":  {quotationtest.SupplyStates{NoGSTIN: true}, completeness.MissingError{Kind: "company", RecordName: quotationtest.CompanyName, Field: "gstin", Action: "quoting"}},
 	} {
 		product, lead := uuid.NewString(), uuid.NewString()
 		catalog := quotationtest.NewFakeCatalog()
@@ -128,7 +129,9 @@ func TestSalesGST_NoStateNoGSTINNoQuotation(t *testing.T) {
 		lines := []command.QuotationLine{{ProductID: product, Quantity: 1}}
 		_, err := command.NewCreateQuotationHandler(fakeUoW{}, quotes, documentnumbertest.NewFakeAllocator(), catalog, quotationtest.Policy{}, tc.states, std30(), now, qID).
 			Handle(t.Context(), command.CreateQuotationCommand{TenantID: tid, CustomerLeadID: lead, CreatedByMembershipID: actor, Items: lines})
-		require.ErrorIs(t, err, tc.want, name)
+		want := tc.want
+		want.RecordID = map[completeness.Kind]string{completeness.KindCustomer: lead, completeness.KindCompany: tid.String()}[want.Kind]
+		requireMissing(t, want, err)
 		require.Empty(t, quotes.Store, name)
 
 		// a quotation made while both were known cannot be revised once either is gone
@@ -137,7 +140,7 @@ func TestSalesGST_NoStateNoGSTINNoQuotation(t *testing.T) {
 		require.NoError(t, err, name)
 		err = command.NewReviseQuotationHandler(fakeUoW{}, quotes, approvaltest.NewFakeRepository(), catalog, quotationtest.Policy{}, tc.states, std30(), now).
 			Handle(t.Context(), command.ReviseQuotationCommand{TenantID: tid, QuotationID: qid, CustomerLeadID: lead, RevisedByMembership: actor, Items: lines})
-		require.ErrorIs(t, err, tc.want, name)
+		requireMissing(t, want, err)
 		q, err := quotes.GetByID(t.Context(), tid, qid)
 		require.NoError(t, err, name)
 		require.Len(t, q.Revisions(), 1, name)
@@ -185,10 +188,7 @@ func TestSalesGST_AProductWithoutAnHSNIsNotQuoted(t *testing.T) {
 		TenantID: tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: membership.ID(uuid.NewString()),
 		Items: []command.QuotationLine{{ProductID: good, Quantity: 1}, {ProductID: bare, Quantity: 1}},
 	})
-	var missing *quotation.HSNMissingError
-	require.ErrorAs(t, err, &missing)
-	require.Equal(t, 1, missing.Line)
-	require.Equal(t, bare, missing.ProductID)
+	requireMissing(t, completeness.MissingError{Kind: "product", RecordID: bare, RecordName: "Item", Field: "hsn_code", Action: "quoting", Path: "items[1].product_id"}, err)
 	require.Empty(t, quotes.Store, "a refused quotation stores nothing")
 }
 
@@ -214,4 +214,12 @@ func TestSalesGST_TheFortyPercentSlabQuotesAndAboveItIsRefused(t *testing.T) {
 			require.ErrorIs(t, err, quotation.ErrInvalid, "rate %d", rate)
 		}
 	}
+}
+
+// requireMissing asserts err is (or wraps) the missing-field problem want.
+func requireMissing(t *testing.T, want completeness.MissingError, err error) {
+	t.Helper()
+	var m *completeness.MissingError
+	require.ErrorAs(t, err, &m)
+	require.Equal(t, want, *m)
 }

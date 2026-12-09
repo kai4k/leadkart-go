@@ -43,6 +43,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
+	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
@@ -119,7 +120,10 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	stockGuard := bridges.HeldStockExpiry{Held: inventoryquery.NewOrderHoldExpiryHandler(
 		movements, inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now))}
 	invoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, orderRepo, ordersadapters.NewInvoiceRepository(pool, tx),
-		ordersadapters.NewInvoiceNumberAllocator(pool), stockGuard, ordersadapters.NewPolicyReplicaRepository(pool, tx), time.Now, func() invoice.ID { return invoice.ID(ids.NewV7().String()) })
+		ordersadapters.NewInvoiceNumberAllocator(pool), orderscommand.InvoiceOrderDeps{
+			Stock: stockGuard, MRP: bridges.HeldStockMRP{Held: inventoryquery.NewOrderHoldMRPHandler(movements)},
+			Parties: bridges.SupplyStates{Tenants: identityadapters.NewTenantRepository(pool, tx), Tx: tx}, Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
+		}, time.Now, func() invoice.ID { return invoice.ID(ids.NewV7().String()) })
 	attach := orderscommand.NewAttachConsignmentHandler(orderRepo)
 
 	release := inventorysubscribers.NewReleaseStockSubscriber(

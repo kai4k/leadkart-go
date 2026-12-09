@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -383,6 +384,8 @@ func writeNoteResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a
 // mapMutationErr maps a failed consignment-note write (err is never nil); success is [writeNoteResult].
 func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
+	case completenesshttp.WriteProblem(w, err):
+		// the customer has no address or pincode (422 missing_field naming the lead)
 	case errors.Is(err, consignmentnote.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
 	case errors.Is(err, consignmentnote.ErrInvalidTransition):

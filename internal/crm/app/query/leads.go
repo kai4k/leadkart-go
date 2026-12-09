@@ -70,7 +70,7 @@ type LeadView struct {
 	CreatedByMembershipID                                                string
 	// ImportID is the workbook import that created the lead (source imported); "" otherwise.
 	ImportID string
-	// MissingFields is the lead's gaps as a customer (completeness field codes: crmlead), in order;
+	// MissingFields is the lead's gaps at any stage (completeness field codes: crmlead), in order;
 	// never nil.
 	MissingFields []string
 

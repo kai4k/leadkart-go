@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -62,6 +63,11 @@ func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationeven
 	case errors.Is(err, order.ErrStockExpired):
 		// The held stock passed its printed expiry: retrying cannot change that. The
 		// order stays packed (cancellable) and this stays in the dead letters for a person.
+		return messaging.NonRetryable(fmt.Errorf("orders auto-invoice: %w", err))
+	case errors.Is(err, completeness.ErrMissingField):
+		// The company, the buyer or a held batch misses a field invoicing needs: a retry cannot add
+		// it. The order stays packed; once the field is added, a person invoices it on the manual
+		// route, and this stays in the dead letters.
 		return messaging.NonRetryable(fmt.Errorf("orders auto-invoice: %w", err))
 	default:
 		return fmt.Errorf("orders auto-invoice: %w", err)

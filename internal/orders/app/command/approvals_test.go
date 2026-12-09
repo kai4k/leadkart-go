@@ -146,7 +146,7 @@ func TestQuotationLines_ArePricedFromTheProductMaster(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	pid := uuid.NewString()
-	w.catalog.Prices[pid] = quotation.CatalogPrice{ProductID: pid, SKU: "PCM-650", Name: "Paracetamol 650", Active: true, MrpPaise: 3000, DefaultSaleRatePaise: 2500, GstRateBps: 1800, HSN: "30049099"}
+	w.catalog.Prices[pid] = quotation.CatalogPrice{ProductID: pid, SKU: "PCM-650", Name: "Paracetamol 650", Active: true, MrpPaise: 3000, DefaultSaleRatePaise: 2500, GstRateBps: 1800, GSTRateSet: true, HSN: "30049099"}
 	id, err := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID).Handle(t.Context(), command.CreateQuotationCommand{
 		TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep,
 		Items: []command.QuotationLine{{ProductID: pid, Quantity: 4, DiscountBps: 400}},

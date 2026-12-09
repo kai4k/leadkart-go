@@ -74,7 +74,7 @@ func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts
 	return PostBillHandler{uow: uow, bills: bills, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, limits: limits, now: now, newID: newID}
 }
 
-// Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, ErrCompanyGSTINMissing,
+// Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, a company without a GSTIN (*completeness.MissingError),
 // goodsreceipt.ErrNotFound, ErrWrongSupplier, goodsreceipt.ErrOverBilled, bill.ErrInvalid, bill.ErrDuplicate.
 func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostBillResult, error) {
 	if err := requireTenant("post bill", cmd.TenantID); err != nil {
@@ -82,7 +82,7 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 	}
 	// The company's state is read BEFORE the transaction opens: it comes from Identity on a connection
 	// of its own, and taking a second connection inside the bill's transaction is the pool-deadlock shape.
-	companyState, err := h.company.StateCode(ctx, cmd.TenantID)
+	companyState, err := companyStateOf(ctx, h.company, cmd.TenantID)
 	if err != nil {
 		return PostBillResult{}, err
 	}

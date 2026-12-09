@@ -42,7 +42,7 @@ func TestGapOf_EveryRowOfTheTable(t *testing.T) {
 		{completeness.KindCustomer, "pincode", []completeness.Action{completeness.ActionDispatch}},
 		{completeness.KindCustomer, "address", []completeness.Action{completeness.ActionDispatch}},
 		{completeness.KindCustomer, "state_code", quoteInvoice},
-		{completeness.KindCompany, "gstin", []completeness.Action{completeness.ActionInvoicing}},
+		{completeness.KindCompany, "gstin", []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing, completeness.ActionPurchasing}},
 		{completeness.KindCompany, "state", []completeness.Action{completeness.ActionInvoicing}},
 		{completeness.KindCompany, "pan", nil},
 		{completeness.KindCompany, "drug_licence", nil},

@@ -382,7 +382,12 @@ func run(ctx context.Context, stdout *os.File) error {
 	ordersStockGuard := bridges.HeldStockExpiry{Held: inventoryquery.NewOrderHoldExpiryHandler(
 		inventoryadapters.NewStockMovementRepository(pool, tx),
 		inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now))}
-	ordersInvoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, ordersOrderRepo, ordersInvoiceRepo, ordersAllocator, ordersStockGuard, ordersadapters.NewPolicyReplicaRepository(pool, tx), time.Now, newOrdersInvoiceID)
+	// It also asks what invoicing needs of the parties (Identity's company, CRM's lead) and of the held
+	// batches (an MRP): an imported record may miss a field (completeness).
+	ordersInvoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, ordersOrderRepo, ordersInvoiceRepo, ordersAllocator, orderscommand.InvoiceOrderDeps{
+		Stock: ordersStockGuard, MRP: bridges.HeldStockMRP{Held: inventoryquery.NewOrderHoldMRPHandler(inventoryadapters.NewStockMovementRepository(pool, tx))},
+		Parties: bridges.SupplyStates{Tenants: adapters.NewTenantRepository(pool, tx), Tx: tx}, Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
+	}, time.Now, newOrdersInvoiceID)
 	ordersAttach := orderscommand.NewAttachConsignmentHandler(ordersOrderRepo)
 	ordersDeliver := orderscommand.NewMarkOrderDeliveredHandler(ordersOrderRepo, time.Now)
 	ordersMint := orderscommand.NewMintCreditNoteHandler(tx, ordersCreditNoteRepo, ordersInvoiceRepo, ordersOrderRepo, ordersAllocator, time.Now, newOrdersCreditNoteID)

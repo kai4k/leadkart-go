@@ -5595,7 +5595,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`docket_number_too_long` — over 100 characters; otherwise `invalid_body`; `docket_number_invalid_characters` — the docket number holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`docket_number_too_long` — over 100 characters; otherwise `invalid_body`; `docket_number_invalid_characters` — the docket number holds the NUL character (U+0000); `missing_field` — the customer has no address (`missing{kind: customer, field: address}`) or, with one, no pincode (`customer` `pincode`): the body names the customer (`missing{kind, record_id, record_name, field, action: dispatch}`), fill it first; the note stays `pending` and nothing changes", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/dispatch/consignment-notes/{consignmentNoteId}/in-transit:
@@ -5711,13 +5711,18 @@ paths:
         anything after the JSON object, is 400 `invalid_body`, and nothing is written. The company's discount rules
         bind everyone: with `pricing.discount_enabled` off any discount is 422 `discount_disabled`; a
         line above `pricing.discount_max_bps` is 422 `discount_over_company_cap`. Unknown, inactive
-        and unpriced products are 422 `product_not_found`, `product_inactive`, `product_unpriced`.
-        GSTR-1 needs an HSN on every taxable sale: a product without an HSN code is 422
-        `product_hsn_missing` with `errors: {"items[i].product_id": ["product_hsn_missing"]}` naming
-        the line (0-based), and nothing is written. The place of supply is never inferred (GOR-I1,
-        GOR-I2): a customer lead with no state recorded is 422 `customer_state_missing` with
-        `errors: {"customer_lead_id": ["customer_state_missing"]}`, and a company without a GSTIN is 422
-        `company_gstin_missing` (it may not charge GST); nothing is written.
+        and unpriced products are 422 `product_not_found`, `product_inactive`, `product_unpriced` (a complete
+        product with neither a sale rate nor sellable stock; a missing field is answered first).
+        A field a quote needs that a record misses (workbook importer: an imported record may be
+        incomplete) is 422 `missing_field` with `missing: {kind, record_id, record_name, field, action:
+        quoting}` naming the record, and nothing is written: a product without an HSN code (`product`
+        `hsn_code`) or a GST rate (`product` `gst_rate`), or whose sellable batches all lack an MRP (`batch`
+        `mrp`, naming the oldest such batch: the MRP is filled on the batch), with `errors:
+        {"items[i].product_id": ["missing_field"]}` naming the line (0-based); a company without a GSTIN
+        (`company` `gstin`: it may not charge GST, and its state is the GSTIN's); a customer lead with no
+        state recorded (`customer` `state_code`, `errors: {"customer_lead_id": ["missing_field"]}`): the
+        place of supply is never inferred (GOR-I1, GOR-I2). A product with no sellable stock quotes from
+        its sale rate.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -5738,7 +5743,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/TenantNotActive' }
-        '422': { description: "`note_invalid_characters`, `sku_invalid_characters`, `description_invalid_characters` — the note, or an item's SKU or description, holds the NUL character (U+0000; it used to be a 500); otherwise validation (`validation_failed`). Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`note_invalid_characters`, `sku_invalid_characters`, `description_invalid_characters` — the note, or an item's SKU or description, holds the NUL character (U+0000; it used to be a 500); `missing_field` (see the description); otherwise validation (`validation_failed`). Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
       tags: [orders]
@@ -5808,9 +5813,9 @@ paths:
         canonical form); a malformed one is 400 `invalid_body`. Lines are priced from the product
         master exactly as on create (a client price is 400 `invalid_body`). A revision supersedes
         the quotation's pending and approved discount requests in the same transaction: an approval
-        is tied to one revision. Each revision reads the two states again: 422 `customer_state_missing`
-        (on `customer_lead_id`, the quotation's customer) when the lead's state is no longer recorded,
-        422 `company_gstin_missing` when the company has no GSTIN; nothing is written.
+        is tied to one revision. Each revision reads the products and the two parties again: 422
+        `missing_field` as on create (the customer's on `customer_lead_id`, the quotation's customer);
+        nothing is written.
       parameters:
         - { $ref: '#/components/parameters/QuotationId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -5837,7 +5842,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`note_invalid_characters`, `sku_invalid_characters`, `description_invalid_characters` — the note, or an item's SKU or description, holds the NUL character (U+0000; it used to be a 500); `customer_state_missing`, `company_gstin_missing` (see the description); the pricing refusals of create; otherwise validation (`validation_failed`). Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`note_invalid_characters`, `sku_invalid_characters`, `description_invalid_characters` — the note, or an item's SKU or description, holds the NUL character (U+0000; it used to be a 500); `missing_field` (see the description); the pricing refusals of create; otherwise validation (`validation_failed`). Nothing is written.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/quotations/{quotationId}/approve:
@@ -7300,6 +7305,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { description: "`missing_field` — a record the invoice needs has a gap, checked in this order: the company has no GSTIN (`missing{kind: company, field: gstin}`) or no state (`company` `state`); the customer has no state (`customer` `state_code`); a batch the order holds has no MRP (`batch` `mrp`, the invoice prints it). The body names the record (`missing{kind, record_id, record_name, field, action: invoicing}`); fill it first. The order stays `packed` and no invoice number is taken.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders/{orderId}/cancel:
@@ -8884,7 +8890,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { description: "`invalid_purchase_order`, `validation_failed` with `errors['lines[i].item_id'] = [supplier_kind_cannot_supply_medicine]` (a medicine line to a `packing` or `other` supplier; a licence gap does not stop an order, only receiving), `supplier_inactive`, `product_not_found`, `product_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_purchase_order`, `validation_failed` with `errors['lines[i].item_id'] = [supplier_kind_cannot_supply_medicine]` (a medicine line to a `packing` or `other` supplier; a licence gap does not stop an order, only receiving), `supplier_inactive`, `product_not_found`, `product_inactive`, `material_inactive`, `missing_field` (a product line without a GST rate, an imported product: `missing{kind: product, field: gst_rate, action: purchasing}`, set the rate first)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -8948,7 +8954,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`invalid_state_transition`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_purchase_order`, `validation_failed` with `errors['lines[i].item_id'] = [supplier_kind_cannot_supply_medicine]` (a medicine line to a `packing` or `other` supplier; a licence gap does not stop an order, only receiving), `supplier_inactive`, `product_not_found`, `product_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_purchase_order`, `validation_failed` with `errors['lines[i].item_id'] = [supplier_kind_cannot_supply_medicine]` (a medicine line to a `packing` or `other` supplier; a licence gap does not stop an order, only receiving), `supplier_inactive`, `product_not_found`, `product_inactive`, `material_inactive`, `missing_field` (a product line without a GST rate, an imported product: `missing{kind: product, field: gst_rate, action: purchasing}`, set the rate first)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/orders/{orderId}/placements:
@@ -9053,7 +9059,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`po_not_receivable`, `over_receipt` (accepted units above the order plus the company's `purchase.over_receipt_bps` allowance, default 0, or free units above the scheme), `batch_mismatch` (the batch exists with another expiry or MRP), `batch_expired`, `batch_conflict` (another receipt created the same new batch at the same moment: post again), `insufficient_material_stock`, `duplicate_receipt` (this challan's line is already booked; `existing_number` names the receipt)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed` with `errors` keyed by the line (0-based): `errors['lines[i].item_id'] = [supplier_kind_cannot_supply_medicine]` (a medicine line from a `packing` or `other` supplier), `errors['lines[i].manufacturer_name']` or `errors['lines[i].manufacturing_licence_number'] = [required | too_long | invalid_characters]` (the printed maker of a new batch from a supplier that is not its manufacturer: missing, over its limit or holding a refused character; one line per answer), `invalid_goods_receipt`, `invalid_batch` (a manufacture date after today, a bad batch spec), `missing_field` (a medicine line from a supplier without a licence its kind needs: the body names the supplier and the licence, `missing{kind: supplier, record_id, record_name, field, action: receiving_goods}`), `supplier_inactive`, `supplier_mismatch`, `item_mismatch`, `product_not_found`, `product_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors` keyed by the line (0-based): `errors['lines[i].item_id'] = [supplier_kind_cannot_supply_medicine]` (a medicine line from a `packing` or `other` supplier), `errors['lines[i].manufacturer_name']` or `errors['lines[i].manufacturing_licence_number'] = [required | too_long | invalid_characters]` (the printed maker of a new batch from a supplier that is not its manufacturer: missing, over its limit or holding a refused character; one line per answer), `invalid_goods_receipt`, `invalid_batch` (a manufacture date after today, a bad batch spec), `missing_field` (a medicine line from a supplier without a licence its kind needs: the body names the supplier and the licence, `missing{kind: supplier, record_id, record_name, field, action: receiving_goods}`; a product line without a GST rate: `missing{kind: product, field: gst_rate, action: purchasing}`), `supplier_inactive`, `supplier_mismatch`, `item_mismatch`, `product_not_found`, `product_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -9122,7 +9128,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`duplicate_bill`, `over_billed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise` and the company's `tolerance_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `company_gstin_missing` (record the company GSTIN; the code the sales side answers too)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise` and the company's `tolerance_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN, the problem the sales side answers too)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -9404,7 +9410,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`not_quarantined`, `exceeds_outstanding`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_debit_note`, `supplier_mismatch`, `batch_not_from_supplier`, `item_mismatch`, `bill_line_required`, `company_gstin_missing`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_debit_note`, `supplier_mismatch`, `batch_not_from_supplier`, `item_mismatch`, `bill_line_required`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -9571,6 +9577,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_large`; `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: the tax heads need the company's GST state, read from its GSTIN; record it first)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/job-work-challans/{challanId}:
@@ -10942,7 +10949,7 @@ components:
         currency:    { type: string }
         missing_fields:
           type: array
-          description: 'The company''s own gaps (gstin, state, pan, drug_licence, phone, address), each with the actions it blocks (no `gstin` or `state` blocks invoicing; the rest are shown); always present, empty when complete.'
+          description: 'The company''s own gaps (gstin, state, pan, drug_licence, phone, address), each with the actions it blocks (no `gstin` blocks quoting, invoicing and purchasing; no `state` blocks invoicing; the rest are shown); always present, empty when complete.'
           items: { $ref: '#/components/schemas/MissingFieldGap' }
         incomplete:  { type: boolean, description: '`missing_fields` is not empty.' }
 
@@ -11905,7 +11912,7 @@ components:
       type: object
       required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, source, created_at, missing_fields, incomplete]
       description: |
-        A customer (a lead at stage `converted`) a workbook import created (`source` `imported`) may be INCOMPLETE: `phone_e164` is then null, and `missing_fields` names each gap with the actions it blocks (no `phone` blocks calling, `POST /crm/leads/{leadId}/calls` answers 422 `missing_field`; no `pincode` or `address` blocks dispatch; no `state_code` blocks quoting and invoicing). A lead at any other stage is not a customer and names no gaps. The PATCH fills a gap; a lead that has a phone keeps one.
+        A customer (a lead at stage `converted`) a workbook import created (`source` `imported`) may be INCOMPLETE: `phone_e164` is then null, and `missing_fields` names each gap with the actions it blocks (no `phone` blocks calling, `POST /crm/leads/{leadId}/calls` answers 422 `missing_field`; no `pincode` or `address` blocks dispatch; no `state_code` blocks quoting and invoicing). A lead at ANY stage names the gaps its actions enforce, since calling, quoting, invoicing and dispatch refuse on them at any stage (an order's customer need not be converted); `GET /crm/leads?missing=` and the counts keep the customers (stage `converted`) only. The PATCH fills a gap; a lead that has a phone keeps one.
       properties:
         id:                          { type: string, format: uuid }
         tenant_id:                   { type: string, format: uuid }
@@ -11953,7 +11960,7 @@ components:
         profile_updated_by_membership_id: { type: string, format: uuid }
         missing_fields:
           type: array
-          description: 'The customer gaps (phone, pincode, address, state_code), each with the actions it blocks; always present, empty for a complete customer and for any lead not converted.'
+          description: 'The lead''s gaps (phone, pincode, address, state_code), each with the actions it blocks, named at any stage (the actions refuse on them at any stage); always present, empty for a complete lead.'
           items: { $ref: '#/components/schemas/MissingFieldGap' }
         incomplete:                  { type: boolean, description: '`missing_fields` is not empty.' }
 
@@ -12825,7 +12832,7 @@ components:
         discount_bps:    { type: integer, format: int32, minimum: 0, maximum: 9999 }
         unit_sale_paise: { type: integer, format: int64, minimum: 1 }
         gst_rate_bps:    { type: integer, format: int32, enum: [0, 500, 1800, 4000], description: 'From the product master: a GST 2.0 slab (0, 5, 18 or 40%), the only rates the tax rule takes.' }
-        hsn:             { type: string, example: '30049099', description: 'PUR-I26: the product''s HSN code from the product master, stamped when the line is priced. Every priced line carries one (a product without an HSN is 422 `product_hsn_missing`).' }
+        hsn:             { type: string, example: '30049099', description: 'PUR-I26: the product''s HSN code from the product master, stamped when the line is priced. Every priced line carries one (a product without an HSN is 422 `missing_field`).' }
         rate_overridden: { type: boolean, description: 'A quotation line whose sale rate a permitted member typed (`unit_rate_paise`); its `discount_bps` is measured from it. Absent otherwise.' }
 
     QuotationLineRequest:
@@ -13028,8 +13035,8 @@ components:
             approved revision's and the invoice its order's, so the three print the same figures. `place_of_supply`
             is the state recorded on the customer lead (`CrmLeadDto.state_code`); `company_state_code` is the
             first two digits of the company's GSTIN. Both are always set: a lead with no state is never quoted
-            (422 `customer_state_missing`), nor is anything quoted by a company without a GSTIN (422
-            `company_gstin_missing`); neither side is ever inferred (GOR-I1, GOR-I2). IGST when they differ,
+            (422 `missing_field`, `customer` `state_code`), nor is anything quoted by a company without a GSTIN (422
+            `missing_field`, `company` `gstin`); neither side is ever inferred (GOR-I1, GOR-I2). IGST when they differ,
             else CGST + SGST. Each head is worked out per line on its own and rounded half up to the paisa (the
             purchase bill's rule). `round_off_paise` (-50..50) takes the total to the rupee when the company's
             `invoice.round_off` is `nearest_rupee` (else 0).
@@ -13738,7 +13745,7 @@ components:
     ReceivableDto:
       type: object
       description: 'One invoice''s receivable (`document_kind: invoice`, `invoice_id` and `order_id` set) or one opening receivable''s (`document_kind: opening`, `opening_receivable_id` set; `invoice_number` is the old books'' bill number, empty for a ledger difference).'
-      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, customer_phone_e164, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, credit_applied_paise, in_cheques_paise, last_reminded_at]
+      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, credit_applied_paise, in_cheques_paise, last_reminded_at]
       properties:
         document_kind:       { type: string, enum: [invoice, opening] }
         document_id:         { type: string, format: uuid, description: 'The invoice''s or the opening receivable''s id; the list''s keyset.' }
@@ -13747,7 +13754,7 @@ components:
         opening_receivable_id: { type: [string, 'null'], format: uuid }
         customer_lead_id:    { type: string, format: uuid }
         customer_name:       { type: string }
-        customer_phone_e164: { type: string }
+        customer_phone_e164: { type: string, description: 'Absent for a customer imported without a phone (workbook importer).' }
         invoice_number:      { type: string }
         issued_at:           { type: string, format: date-time }
         due_on:              { type: string, format: date, description: 'The current due date (an extension moves it; the date printed on the invoice does not change).' }
@@ -13766,12 +13773,12 @@ components:
 
     OpeningReceivableDto:
       type: object
-      required: [id, customer_lead_id, customer_name, customer_phone_e164, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, received_paise, credit_applied_paise, outstanding_paise, status, days_past_due, import_id, created_at, payments]
+      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, received_paise, credit_applied_paise, outstanding_paise, status, days_past_due, import_id, created_at, payments]
       properties:
         id:                   { type: string, format: uuid }
         customer_lead_id:     { type: string, format: uuid }
         customer_name:        { type: string }
-        customer_phone_e164:  { type: string }
+        customer_phone_e164:  { type: string, description: 'Absent for a customer imported without a phone (workbook importer).' }
         kind:                 { type: string, enum: [bill, difference] }
         number:               { type: string, description: 'The old books'' bill number; empty for a difference.' }
         bill_date:            { type: string, format: date }
@@ -14214,7 +14221,7 @@ components:
             on the lines. Each head is the sum of the lines' heads (each line rounded half up to
             the paisa), so the rows add up to `subtotal_paise`, `cgst_paise`, `sgst_paise`,
             `igst_paise` and `tax_paise`. Every row has an HSN: a product without one is never
-            priced onto a line (422 `product_hsn_missing`), and the invoice refuses a line without one.
+            priced onto a line (422 `missing_field`), and the invoice refuses a line without one.
           items: { $ref: '#/components/schemas/InvoiceTaxLineDto' }
         issued_at:         { type: string, format: date-time }
 

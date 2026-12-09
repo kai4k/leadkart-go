@@ -44,13 +44,16 @@ type QuotationLine struct {
 	RatePaise   int64
 }
 
-// SupplyStatesReader answers the two GST state codes a sale is taxed between (PUR-I26): the
-// company's (the first two digits of its GSTIN) and the customer lead's (its recorded state as a GST
-// state code); "" where it is not known. Orders owns the question; the composition root binds it to
-// Identity's company record and CRM's lead. Asked before a transaction opens: Identity answers on a
-// connection of its own.
+// SupplyStatesReader answers the two parties a sale is taxed between (PUR-I26), as recorded now: the
+// company (its GSTIN's state, whether its address names a state) and the customer lead (its recorded
+// state as a GST state code). Orders owns the question; the composition root binds it to Identity's
+// company record and CRM's lead.
 type SupplyStatesReader interface {
-	SupplyStates(ctx context.Context, tenantID tenant.ID, leadID string) (company, customer string, err error)
+	// Seller is asked before a transaction opens: Identity answers on a connection of its own.
+	Seller(ctx context.Context, tenantID tenant.ID) (quotation.Seller, error)
+	// Buyer joins the transaction in ctx when there is one. A lead the company does not have answers
+	// a buyer with no state.
+	Buyer(ctx context.Context, tenantID tenant.ID, leadID string) (quotation.Buyer, error)
 }
 
 // salesTax is the GST rule the sales documents are given: common/gsttax, the one rule of the buy and
@@ -73,11 +76,15 @@ func priceRevision(
 	if err != nil {
 		return pricedRevision{}, err
 	}
-	company, customer, err := states.SupplyStates(ctx, tenantID, leadID)
+	seller, err := states.Seller(ctx, tenantID)
 	if err != nil {
-		return pricedRevision{}, fmt.Errorf("read supply states: %w", err)
+		return pricedRevision{}, fmt.Errorf("read the company: %w", err)
 	}
-	basis, err := quotation.NewTaxBasis(company, customer, p.Policy.Invoice.RoundOff == commercepolicy.RoundOffNearestRupee)
+	buyer, err := states.Buyer(ctx, tenantID, leadID)
+	if err != nil {
+		return pricedRevision{}, fmt.Errorf("read the customer: %w", err)
+	}
+	basis, err := quotation.QuoteBasis(seller, buyer, p.Policy.Invoice.RoundOff == commercepolicy.RoundOffNearestRupee)
 	if err != nil {
 		return pricedRevision{}, err
 	}

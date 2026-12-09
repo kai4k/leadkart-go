@@ -357,6 +357,7 @@ type TaxLineDto struct {
 // (opening_receivable_id set; invoice_number is the old books' bill number, empty for a difference).
 // outstanding_paise is what is left after credit_applied_paise, the part an opening receivable's
 // customer's opening credits cover (preflight m16; 0 for an invoice).
+// customer_phone_e164 is absent for a customer imported without a phone (workbook importer).
 type ReceivableDto struct {
 	DocumentKind        string     `json:"document_kind"`
 	DocumentID          string     `json:"document_id"`
@@ -365,7 +366,7 @@ type ReceivableDto struct {
 	OpeningReceivableID *string    `json:"opening_receivable_id"`
 	CustomerLeadID      string     `json:"customer_lead_id"`
 	CustomerName        string     `json:"customer_name"`
-	CustomerPhoneE164   string     `json:"customer_phone_e164"`
+	CustomerPhoneE164   string     `json:"customer_phone_e164,omitzero"`
 	InvoiceNumber       string     `json:"invoice_number"`
 	IssuedAt            time.Time  `json:"issued_at"`
 	DueOn               string     `json:"due_on"`
@@ -387,11 +388,12 @@ type ReceivableDto struct {
 // owed at the cut-over, from the old books, with what was received since and what is still owed after
 // the cover of the customer's opening credits (credit_applied_paise, preflight m16), the due status on the
 // business date and its payments. A credit (open_paise < 0) has no bucket: it is never aged.
+// customer_phone_e164 is absent for a customer imported without a phone (workbook importer).
 type OpeningReceivableDto struct {
 	ID                 string       `json:"id"`
 	CustomerLeadID     string       `json:"customer_lead_id"`
 	CustomerName       string       `json:"customer_name"`
-	CustomerPhoneE164  string       `json:"customer_phone_e164"`
+	CustomerPhoneE164  string       `json:"customer_phone_e164,omitzero"`
 	Kind               string       `json:"kind"`
 	Number             string       `json:"number"`
 	BillDate           string       `json:"bill_date"`

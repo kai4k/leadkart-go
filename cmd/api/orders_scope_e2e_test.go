@@ -34,15 +34,17 @@ import (
 
 // seedLeadAssignedTo inserts a CRM lead assigned to membershipID and returns its id. It is a customer
 // the company can quote: the lead's state is recorded (Karnataka, 29) and the company has a GSTIN
-// ([e2eFixture.gstRegister]), the two facts a sale's GST needs (GOR-I1, GOR-I2).
+// ([e2eFixture.gstRegister]), the two facts a sale's GST needs (GOR-I1, GOR-I2); the lead's address
+// and pincode let its goods be dispatched (workbook importer Task 4).
 func (f e2eFixture) seedLeadAssignedTo(t *testing.T, tenantID, membershipID string) string {
 	t.Helper()
 	f.gstRegister(t, tenantID)
 	id := uuid.NewString()
 	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
-INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, assigned_at, created_at, state_code)
-VALUES ($1, $2, 'new', 'warm', 'Scope Lead', $4, $3, now(), now(), '29')`, id, tenantID, membershipID, uniquePhone())
+INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, assigned_at, created_at, state_code,
+                           address_line1, pincode)
+VALUES ($1, $2, 'new', 'warm', 'Scope Lead', $4, $3, now(), now(), '29', '12 MG Road', '560001')`, id, tenantID, membershipID, uniquePhone())
 		return err
 	})
 	if err != nil {
@@ -55,12 +57,22 @@ VALUES ($1, $2, 'new', 'warm', 'Scope Lead', $4, $3, now(), now(), '29')`, id, t
 const e2eGSTIN = "29ABCPE1234F1Z5"
 
 // gstRegister records [e2eGSTIN] on the company when it has no GSTIN: a company charges GST, and so
-// quotes, only with one (GOR-I2). A fixture shortcut on the company row; the statutory route has its
-// own tests. A company that already has a GSTIN keeps it.
+// quotes, only with one (GOR-I2). It also records the company's address in Karnataka when it has none:
+// an invoice needs the company's state (workbook importer Task 4). A fixture shortcut on the company row;
+// the statutory and profile routes have their own tests. A company that already has a GSTIN or an
+// address keeps it.
 func (f e2eFixture) gstRegister(t *testing.T, tenantID string) {
 	t.Helper()
 	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE identity.tenants SET gst_number = $2 WHERE id = $1 AND gst_number = ''`, tenantID, e2eGSTIN)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+UPDATE identity.tenants
+SET    admin_address_street = '12 MG Road', admin_address_city = 'Bengaluru', admin_address_district = 'Bengaluru Urban',
+       admin_address_state = 'Karnataka', admin_address_state_code = 'KA', admin_address_pincode = '560001'
+WHERE  id = $1 AND admin_address_street = '' AND admin_address_city = '' AND admin_address_pincode = ''`, tenantID)
 		return err
 	})
 	if err != nil {

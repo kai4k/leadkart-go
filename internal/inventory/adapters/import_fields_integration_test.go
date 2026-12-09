@@ -22,6 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
 // importedProduct is a product an import created with only its SKU and name, by LeadKart staff
@@ -245,4 +246,81 @@ func TestReserveStock_ShortBecauseOfABatchWithoutExpiryNamesIt(t *testing.T) {
 	require.Equal(t, noMRP.ID().String(), gap.RecordID)
 	require.Equal(t, "mrp", gap.Field)
 	require.Equal(t, completeness.ActionInvoicing, gap.Action)
+}
+
+// hold records a reservation of qty units of b for the order ref (the ledger rows the held-stock reads
+// sum), as the reservation command writes it.
+func (r *stockRig) hold(t *testing.T, b *batch.Batch, ref string, typ batch.MovementType, qty int64) {
+	t.Helper()
+	m, err := stockmovement.New(stockmovement.ID(ids.NewV7().String()), stockmovement.Spec{
+		BatchID: b.ID(), ProductID: b.ProductID(), TenantID: r.tid, Type: typ, Quantity: qty,
+		QuantityOnHandAfter: b.QuantityOnHand(), Reason: "order reservation: " + ref, ActorMembershipID: r.actor, SourceReference: &ref,
+	}, fixedNow)
+	require.NoError(t, err)
+	movements := adapters.NewStockMovementRepository(repoFixture(t), pg.NewTransactor(repoFixture(t)))
+	require.NoError(t, movements.Add(r.ctx, m))
+}
+
+// Ruling 9: the invoice asks for a held batch without a printed MRP. A batch the order no longer holds
+// (released), another order's hold and a held batch with an MRP are never named; of two, the lowest
+// batch number is.
+func TestHeldStock_FirstHeldBatchWithoutMRP(t *testing.T) {
+	rig := newStockRig(t)
+	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	mrp := int64(25000)
+	exp := monthEnd(2027, time.June)
+	withMRP := rig.importedBatch(t, pid, batch.ImportSpec{ExpiryDate: exp, MRPPaise: &mrp}, 30)
+	noMRP := rig.importedBatch(t, pid, batch.ImportSpec{ExpiryDate: exp}, 30)
+	released := rig.importedBatch(t, pid, batch.ImportSpec{ExpiryDate: exp}, 30)
+	order, other := uuid.NewString(), uuid.NewString()
+	rig.hold(t, withMRP, order, batch.MovementReservation, 5)
+	rig.hold(t, released, order, batch.MovementReservation, 5)
+	rig.hold(t, released, order, batch.MovementRelease, 5)
+	movements := adapters.NewStockMovementRepository(repoFixture(t), pg.NewTransactor(repoFixture(t)))
+
+	_, ok, err := movements.FirstHeldBatchWithoutMRP(rig.ctx, rig.tid, order)
+	require.NoError(t, err)
+	require.False(t, ok, "the held batch has an MRP; the one without was released")
+
+	rig.hold(t, noMRP, order, batch.MovementReservation, 5)
+	rig.hold(t, released, other, batch.MovementReservation, 5)
+	got, ok, err := movements.FirstHeldBatchWithoutMRP(rig.ctx, rig.tid, order)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, query.BatchRef{ID: noMRP.ID().String(), Number: noMRP.BatchNumber()}, got)
+}
+
+// Ruling 9: a product whose sellable batches all lack an MRP is answered MRPMissing (it is not
+// quoted); one with no sellable batch is not (it quotes from its sale rate), and one whose cheapest
+// sellable batch has an MRP is priced from it.
+func TestProductPrices_MRPMissingOnlyWhenSellableStockCarriesNone(t *testing.T) {
+	rig := newStockRig(t)
+	mrp := int64(25000)
+	exp := monthEnd(2027, time.June)
+	noMRP := rig.product(t, product.Spec{DosageForm: "Tablet", DefaultSaleRatePaise: 9000})
+	first, second := rig.importedBatch(t, noMRP, batch.ImportSpec{ExpiryDate: exp}, 10), rig.importedBatch(t, noMRP, batch.ImportSpec{ExpiryDate: exp}, 10)
+	if second.ID().String() < first.ID().String() {
+		first = second
+	}
+	mixed := rig.product(t, product.Spec{DosageForm: "Tablet", DefaultSaleRatePaise: 9000})
+	rig.importedBatch(t, mixed, batch.ImportSpec{ExpiryDate: exp}, 10)
+	rig.importedBatch(t, mixed, batch.ImportSpec{ExpiryDate: exp, MRPPaise: &mrp}, 10)
+	noStock := rig.product(t, product.Spec{DosageForm: "Tablet", DefaultSaleRatePaise: 9000})
+	rig.importedBatch(t, noStock, batch.ImportSpec{ExpiryDate: exp}, 0)
+
+	prices, err := adapters.NewProductReader(repoFixture(t), pg.NewTransactor(repoFixture(t))).
+		ProductPrices(rig.ctx, rig.tid, []string{noMRP.String(), mixed.String(), noStock.String()}, fixedNow)
+	require.NoError(t, err)
+	byID := map[string]query.ProductPrice{}
+	for _, p := range prices {
+		byID[p.ProductID] = p
+	}
+	require.True(t, byID[noMRP.String()].MRPMissing)
+	require.Zero(t, byID[noMRP.String()].MrpPaise)
+	require.Equal(t, query.BatchRef{ID: first.ID().String(), Number: first.BatchNumber()}, byID[noMRP.String()].MRPMissingBatch,
+		"the sellable batch to fill: the oldest, its lowest id (review t4 m2)")
+	require.False(t, byID[mixed.String()].MRPMissing)
+	require.Zero(t, byID[mixed.String()].MRPMissingBatch, "names a batch only when the MRP is missing")
+	require.Equal(t, mrp, byID[mixed.String()].MrpPaise, "the lowest MRP among the batches that carry one")
+	require.False(t, byID[noStock.String()].MRPMissing, "no sellable stock: quoted as before")
 }

@@ -67,11 +67,15 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, i
 			return fmt.Errorf("product reader: prices: %w", qerr)
 		}
 		for _, row := range rows {
-			out = append(out, query.ProductPrice{
+			p := query.ProductPrice{
 				ProductID: uuid.UUID(row.ID.Bytes).String(), SKU: row.Sku, Name: row.Name, Active: row.IsActive,
-				MrpPaise: row.MrpPaise, DefaultSaleRatePaise: row.DefaultSaleRatePaise,
+				MrpPaise: row.MrpPaise, MRPMissing: row.MrpMissing, DefaultSaleRatePaise: row.DefaultSaleRatePaise,
 				GstRateBps: derefInt32(row.GstRateBps), GSTRateSet: row.GstRateBps != nil, HSN: derefText(row.HsnCode),
-			})
+			}
+			if row.MrpMissing {
+				p.MRPMissingBatch = query.BatchRef{ID: row.NoMrpBatchID, Number: row.NoMrpBatchNumber}
+			}
+			out = append(out, p)
 		}
 		return nil
 	})

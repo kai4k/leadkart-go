@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -21,4 +22,18 @@ type HeldStockExpiry struct {
 // HoldsExpiredStock answers Orders' question from Inventory's read.
 func (b HeldStockExpiry) HoldsExpiredStock(ctx context.Context, tenantID tenant.ID, orderID order.ID) (bool, error) {
 	return b.Held.Handle(ctx, inventoryquery.OrderHoldExpiryQuery{TenantID: tenantID, OrderID: orderID.String()})
+}
+
+// HeldStockMRP binds the Orders invoice guard (does this order hold a batch without a printed MRP) to
+// the Inventory query; the read joins the invoice's transaction.
+type HeldStockMRP struct {
+	Held inventoryquery.OrderHoldMRPHandler
+}
+
+var _ orderscommand.HeldStockMRPReader = HeldStockMRP{}
+
+// HeldBatchWithoutMRP answers Orders' question from Inventory's read.
+func (b HeldStockMRP) HeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderID order.ID) (orderscommand.HeldBatch, bool, error) {
+	got, err := b.Held.Handle(ctx, inventoryquery.OrderHoldMRPQuery{TenantID: tenantID, OrderID: orderID.String()})
+	return orderscommand.HeldBatch{ID: got.Batch.ID, Number: got.Batch.Number}, got.Found, err
 }

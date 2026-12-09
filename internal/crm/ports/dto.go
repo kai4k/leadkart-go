@@ -64,8 +64,8 @@ type LeadDto struct {
 	ProfileUpdatedAt             time.Time `json:"profile_updated_at,omitzero"`
 	ProfileUpdatedByMembershipID string    `json:"profile_updated_by_membership_id,omitzero"`
 
-	// MissingFields is the lead's gaps as a customer, each naming what it blocks (a converted lead
-	// only; always an array). Incomplete is len > 0.
+	// MissingFields is the lead's gaps, each naming what it blocks, at any stage (the actions refuse on
+	// them at any stage; always an array). Incomplete is len > 0.
 	MissingFields []completeness.Gap `json:"missing_fields"`
 	Incomplete    bool               `json:"incomplete"`
 }

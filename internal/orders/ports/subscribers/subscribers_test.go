@@ -10,7 +10,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -29,8 +31,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
 
-// fakeStock answers the Inventory expiry question with a switchable answer.
-type fakeStock struct{ expired bool }
+// fakeStock answers the Inventory expiry and MRP questions with switchable answers.
+type fakeStock struct {
+	expired bool
+	noMRP   *command.HeldBatch
+}
 
 // fakeTerms: 30 days on a UTC business day.
 type fakeTerms struct{}
@@ -39,6 +44,14 @@ func (fakeTerms) InvoiceTerms(context.Context, tenant.ID) (int, int, error) { re
 
 func (g *fakeStock) HoldsExpiredStock(context.Context, tenant.ID, order.ID) (bool, error) {
 	return g.expired, nil
+}
+
+// HeldBatchWithoutMRP: noMRP, else every held batch has its MRP.
+func (g *fakeStock) HeldBatchWithoutMRP(context.Context, tenant.ID, order.ID) (command.HeldBatch, bool, error) {
+	if g.noMRP != nil {
+		return *g.noMRP, true, nil
+	}
+	return command.HeldBatch{}, false, nil
 }
 
 type fakeUoW struct{}
@@ -83,7 +96,7 @@ func newFixture(t *testing.T) *fixture {
 	newInvoiceID := func() invoice.ID { return invoice.ID(uuid.NewString()) }
 	newNoteID := func() creditnote.ID { return creditnote.ID(uuid.NewString()) }
 
-	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, f.stock, fakeTerms{}, now, newInvoiceID)
+	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, MRP: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}}, now, newInvoiceID)
 	attach := command.NewAttachConsignmentHandler(f.orders)
 	deliver := command.NewMarkOrderDeliveredHandler(f.orders, now)
 	mint := command.NewMintCreditNoteHandler(uow, f.notes, f.invoices, f.orders, alloc, now, newNoteID)
@@ -320,4 +333,22 @@ func TestAutoInvoice_ReplayAcks(t *testing.T) {
 	require.NoError(t, f.autoInvoice.Handle(t.Context(), evt))
 	require.NoError(t, f.autoInvoice.Handle(t.Context(), evt), "replay must ack")
 	require.Equal(t, order.StateInvoiced, f.orderState(t))
+}
+
+// Review t4 m7: an auto-invoice stopped by a missing field is not retried (a retry cannot fill the
+// record): the handler answers a NonRetryable missing_field, the order stays packed and no invoice
+// is issued. It is issued by hand once the batch has its MRP.
+func TestAutoInvoice_MissingFieldIsNonRetryable(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.stock.noMRP = &command.HeldBatch{ID: uuid.NewString(), Number: "NB24"}
+	err := f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
+		OrderID: f.orderID.String(), TenantID: f.tenantID.String(),
+		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
+		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
+	})
+	require.ErrorIs(t, err, completeness.ErrMissingField)
+	require.True(t, messaging.IsNonRetryable(err), "a retry cannot fill the record: %v", err)
+	require.Equal(t, order.StatePacked, f.orderState(t))
+	require.Empty(t, f.invoices.Store, "no invoice is issued")
 }

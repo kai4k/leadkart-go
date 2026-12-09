@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -580,6 +581,8 @@ func handleInvoiceOrder(log *slog.Logger, a app.Application) http.Handler {
 		case err == nil:
 			answerOrderChildWrite(w, log, r, a, tid, id, "invoice order", http.StatusOK,
 				InvoiceOrderResponse{InvoiceID: res.InvoiceID.String(), NumberDisplay: res.NumberDisplay})
+		case completenesshttp.WriteProblem(w, err):
+			// the company, the buyer or a held batch misses a field invoicing needs (422 missing_field)
 		case errors.Is(err, order.ErrNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case errors.Is(err, invoice.ErrAlreadyExistsForOrder):

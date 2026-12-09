@@ -92,7 +92,9 @@ type fakeCompany struct {
 	err   error
 }
 
-func (c fakeCompany) StateCode(context.Context, tenant.ID) (string, error) { return c.state, c.err }
+func (c fakeCompany) CompanyGST(_ context.Context, tid tenant.ID) (command.CompanyGST, error) {
+	return command.CompanyGST{ID: tid.String(), Name: "Medisun Pharma", StateCode: c.state}, c.err
+}
 
 type fakeCash struct{ paid int64 }
 
@@ -142,7 +144,7 @@ func newWorld(t *testing.T) *world {
 		notes:    debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), stock: &fakeStock{}, productID: newID(),
 		limits: defaultTolerances}
 	w.products = fakeCatalogue{products: map[string]command.ItemFacts{
-		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, Active: true},
+		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, GSTRateSet: true, Active: true},
 	}}
 	return w
 }

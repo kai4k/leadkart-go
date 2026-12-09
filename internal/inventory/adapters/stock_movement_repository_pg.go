@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -235,6 +236,32 @@ func (r *StockMovementRepository) CountExpiredBatchesHeldByOrder(ctx context.Con
 		return nil
 	})
 	return n, err
+}
+
+// FirstHeldBatchWithoutMRP answers a batch the order still holds units on that carries no printed
+// MRP (the lowest batch number). Joins the ambient tx when present, else opens its own tenant-scoped
+// read tx. Satisfies query.HeldMRPReader.
+func (r *StockMovementRepository) FirstHeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderRef string) (query.BatchRef, bool, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return query.BatchRef{}, false, fmt.Errorf("movement repo: parse tenant id: %w", err)
+	}
+	ref := orderRef
+	var (
+		out   query.BatchRef
+		found bool
+	)
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).FirstHeldBatchWithoutMRP(ctx, db.FirstHeldBatchWithoutMRPParams{TenantID: pgconv.PgUUID(tid), SourceReference: &ref})
+		if qerr != nil {
+			return fmt.Errorf("movement repo: held batch without mrp: %w", qerr)
+		}
+		if len(rows) > 0 {
+			out, found = query.BatchRef{ID: pgconv.UUIDFromPg(rows[0].ID).String(), Number: rows[0].BatchNumber}, true
+		}
+		return nil
+	})
+	return out, found, err
 }
 
 // ----- Helpers ---------------------------------------------------------------

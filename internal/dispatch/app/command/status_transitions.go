@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -83,30 +84,71 @@ type StockShipper interface {
 	ShipOrderStock(ctx context.Context, tenantID tenant.ID, orderID string, confirmed []ProductQuantity, actor membership.ID) error
 }
 
-// MarkDispatchedHandler runs the pending → dispatched transition.
-type MarkDispatchedHandler struct {
-	uow    pg.TenantUnitOfWork
-	notes  consignmentnote.Repository
-	orders OrderShipper
-	stock  StockShipper
-	now    func() time.Time
+// AddressFacts is what goods leaving need of the customer lead: its name (to name it in a refusal) and
+// whether it has an address and a pincode. A customer imported without them is incomplete (workbook
+// importer); the courier needs both.
+type AddressFacts struct {
+	Name       string
+	HasAddress bool
+	HasPincode bool
 }
 
-// NewMarkDispatchedHandler wires the handler. uow, orders and stock are required.
-func NewMarkDispatchedHandler(uow pg.TenantUnitOfWork, notes consignmentnote.Repository, orders OrderShipper, stock StockShipper, now func() time.Time) MarkDispatchedHandler {
-	if uow == nil || orders == nil || stock == nil {
-		panic("command: NewMarkDispatchedHandler uow, order and stock steps required")
+// The customer fields dispatch needs (completeness codes).
+const (
+	fieldAddress = "address"
+	fieldPincode = "pincode"
+)
+
+// require answers the first field dispatch needs that the lead misses, address then pincode, as the
+// [*completeness.MissingError] of dispatch.
+func (f AddressFacts) require(leadID string) error {
+	field := ""
+	switch {
+	case !f.HasAddress:
+		field = fieldAddress
+	case !f.HasPincode:
+		field = fieldPincode
+	default:
+		return nil
+	}
+	return &completeness.MissingError{
+		Kind: completeness.KindCustomer, RecordID: leadID, RecordName: f.Name, Field: field, Action: completeness.ActionDispatch,
+	}
+}
+
+// CustomerAddressReader is Dispatch's port to CRM for the moment goods leave: the address facts of the
+// note's customer lead. Same transaction rule as [OrderShipper]: it reads through the transaction in
+// ctx and fails closed without one.
+type CustomerAddressReader interface {
+	AddressFacts(ctx context.Context, tenantID tenant.ID, leadID string) (AddressFacts, error)
+}
+
+// MarkDispatchedHandler runs the pending → dispatched transition.
+type MarkDispatchedHandler struct {
+	uow     pg.TenantUnitOfWork
+	notes   consignmentnote.Repository
+	orders  OrderShipper
+	stock   StockShipper
+	address CustomerAddressReader
+	now     func() time.Time
+}
+
+// NewMarkDispatchedHandler wires the handler. uow, orders, stock and address are required.
+func NewMarkDispatchedHandler(uow pg.TenantUnitOfWork, notes consignmentnote.Repository, orders OrderShipper, stock StockShipper, address CustomerAddressReader, now func() time.Time) MarkDispatchedHandler {
+	if uow == nil || orders == nil || stock == nil || address == nil {
+		panic("command: NewMarkDispatchedHandler uow, order, stock and address steps required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return MarkDispatchedHandler{uow: uow, notes: notes, orders: orders, stock: stock, now: now}
+	return MarkDispatchedHandler{uow: uow, notes: notes, orders: orders, stock: stock, address: address, now: now}
 }
 
 // Handle dispatches the note in ONE tenant-scoped transaction (ADR 0072), in this lock order:
 //
 //  1. lock the note (a note already past pending touches nothing: the same docket is a
-//     no-op, another docket is the domain's refusal);
+//     no-op, another docket is the domain's refusal), and read the customer's address: no address
+//     or no pincode is the [*completeness.MissingError] of dispatch, before anything moves;
 //  2. lock the order and move it invoiced → dispatched, its event in the outbox (not
 //     invoiced / wrong state: 409);
 //  3. lock the order's batches in batch-id order, read the hold under the locks, refuse when
@@ -125,6 +167,15 @@ func (h MarkDispatchedHandler) Handle(ctx context.Context, cmd MarkDispatchedCom
 			if priorStatus == consignmentnote.StatusPending {
 				// A docket the note will refuse is refused before the order or the stock move.
 				if err := consignmentnote.ValidateDocketNumber(cmd.DocketNumber); err != nil {
+					return false, fmt.Errorf("mark dispatched: %w", err)
+				}
+				// The courier needs the customer's address and pincode: an imported customer may lack them.
+				lead := cn.CustomerLeadID().String()
+				facts, err := h.address.AddressFacts(ctx, cmd.TenantID, lead)
+				if err != nil {
+					return false, fmt.Errorf("mark dispatched: read the customer's address: %w", err)
+				}
+				if err := facts.require(lead); err != nil {
 					return false, fmt.Errorf("mark dispatched: %w", err)
 				}
 				orderID := string(cn.OrderID())

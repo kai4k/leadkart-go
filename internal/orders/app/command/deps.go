@@ -25,6 +25,19 @@ type StockExpiryChecker interface {
 	HoldsExpiredStock(ctx context.Context, tenantID tenant.ID, orderID order.ID) (bool, error)
 }
 
+// HeldBatch names a batch an order holds units on: its id and its printed batch number.
+type HeldBatch struct {
+	ID     string
+	Number string
+}
+
+// HeldStockMRPReader asks Inventory for a batch the order holds units on that carries no printed MRP:
+// the invoice prints each batch's MRP and checks the sale rate against it (DPCO, Ruling 9). ok is
+// false when every held batch has one (or nothing is held). Joins the transaction in ctx.
+type HeldStockMRPReader interface {
+	HeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderID order.ID) (b HeldBatch, ok bool, err error)
+}
+
 // InvoiceTermsReader answers the two company rules an invoice's due date is made from: the
 // default credit terms (days) and the business day's UTC offset (minutes). Orders reads them
 // from its replica of the commerce policy; the pg adapter joins the transaction on ctx.

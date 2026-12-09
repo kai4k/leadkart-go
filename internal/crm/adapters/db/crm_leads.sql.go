@@ -309,6 +309,50 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 	return i, err
 }
 
+const getLeadAddressFacts = `-- name: GetLeadAddressFacts :many
+SELECT contact_name,
+       (COALESCE(address_line1, '') <> '')::boolean AS has_address,
+       (COALESCE(pincode, '') <> '')::boolean       AS has_pincode
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  id = $2
+`
+
+type GetLeadAddressFactsParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+type GetLeadAddressFactsRow struct {
+	ContactName string
+	HasAddress  bool
+	HasPincode  bool
+}
+
+// What a dispatch needs of a customer lead's address (workbook importer: an imported customer may
+// have neither): its name, and whether it has an address line and a pincode, by the rule of the
+// lead's own gaps (crmlead.MissingFields). A primary-key lookup; no row for a lead the company does
+// not have.
+func (q *Queries) GetLeadAddressFacts(ctx context.Context, arg GetLeadAddressFactsParams) ([]GetLeadAddressFactsRow, error) {
+	rows, err := q.db.Query(ctx, getLeadAddressFacts, arg.TenantID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetLeadAddressFactsRow
+	for rows.Next() {
+		var i GetLeadAddressFactsRow
+		if err := rows.Scan(&i.ContactName, &i.HasAddress, &i.HasPincode); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertCrmLead = `-- name: InsertCrmLead :exec
 
 INSERT INTO crm.crm_leads (

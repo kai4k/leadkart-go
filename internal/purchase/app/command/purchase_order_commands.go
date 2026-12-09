@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -43,10 +44,12 @@ func (s itemStamper) facts(ctx context.Context, tenantID tenant.ID, kind, itemID
 		return itemFacts{}, err
 	}
 	d := m.Details()
-	return itemFacts{ItemFacts: ItemFacts{Name: d.Name, HSN: d.HSN, GSTRateBps: d.GSTRateBps, Active: m.IsActive()}, Unit: d.Unit}, nil
+	return itemFacts{ItemFacts: ItemFacts{Name: d.Name, HSN: d.HSN, GSTRateBps: d.GSTRateBps, GSTRateSet: true, Active: m.IsActive()}, Unit: d.Unit}, nil
 }
 
-// activeFacts is [itemStamper.facts] refused when the item is inactive.
+// activeFacts is [itemStamper.facts] refused when the item is inactive, and when it has no GST rate: a
+// purchase line taxes with it, so a product imported without one is the one missing_field problem,
+// never a silent 0% input tax (preflight H2). A missing HSN alone does not stop purchasing.
 func (s itemStamper) activeFacts(ctx context.Context, tenantID tenant.ID, kind, itemID string) (itemFacts, error) {
 	f, err := s.facts(ctx, tenantID, kind, itemID)
 	if err != nil {
@@ -57,6 +60,11 @@ func (s itemStamper) activeFacts(ctx context.Context, tenantID tenant.ID, kind, 
 			return itemFacts{}, ErrProductInactive
 		}
 		return itemFacts{}, material.ErrInactive
+	}
+	if !f.GSTRateSet {
+		return itemFacts{}, &completeness.MissingError{
+			Kind: completeness.KindProduct, RecordID: itemID, RecordName: f.Name, Field: fieldGSTRate, Action: completeness.ActionPurchasing,
+		}
 	}
 	return f, nil
 }

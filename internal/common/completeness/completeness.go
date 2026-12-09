@@ -77,7 +77,9 @@ var gapTable = map[Kind]map[string][]Action{
 		"state_code": {ActionQuoting, ActionInvoicing},
 	},
 	KindCompany: {
-		"gstin": {ActionInvoicing},
+		// A quote is taxed from the GSTIN's state and an unregistered person may not collect GST (CGST Act
+		// s.32(1)); a purchase document takes its tax heads from the same state (preflight M5).
+		"gstin": {ActionQuoting, ActionInvoicing, ActionPurchasing},
 		"state": {ActionInvoicing},
 	},
 }

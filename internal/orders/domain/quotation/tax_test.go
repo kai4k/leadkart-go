@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
@@ -79,12 +80,11 @@ func TestNewTaxBasis(t *testing.T) {
 	require.False(t, b.Interstate())
 
 	_, err = quotation.NewTaxBasis("29", "", false)
-	require.ErrorIs(t, err, quotation.ErrCustomerStateMissing, "no customer state: never the company's own")
-	require.ErrorIs(t, err, quotation.ErrInvalid)
+	require.ErrorIs(t, err, quotation.ErrInvalid, "no customer state: never the company's own")
 	_, err = quotation.NewTaxBasis("", "27", false)
-	require.ErrorIs(t, err, quotation.ErrCompanyGSTINMissing, "no GSTIN: no GST")
+	require.ErrorIs(t, err, quotation.ErrInvalid, "no company state: no GST")
 	_, err = quotation.NewTaxBasis("", "", false)
-	require.ErrorIs(t, err, quotation.ErrCompanyGSTINMissing)
+	require.ErrorIs(t, err, quotation.ErrInvalid)
 
 	for _, bad := range [][2]string{{"2", "29"}, {"29", "KA"}, {"AB", "29"}} {
 		_, err := quotation.NewTaxBasis(bad[0], bad[1], false)
@@ -95,5 +95,61 @@ func TestNewTaxBasis(t *testing.T) {
 	for _, basis := range []quotation.TaxBasis{{PlaceOfSupply: "27"}, {CompanyState: "29"}, {}} {
 		_, err := quotation.ComputeTotals(items, basis, rule)
 		require.ErrorIs(t, err, quotation.ErrInvalid, "%+v", basis)
+	}
+}
+
+var (
+	seller = quotation.Seller{ID: "t1", Name: "Medisun Pharma", GSTState: "29", HasState: true}
+	buyer  = quotation.Buyer{LeadID: "l1", Name: "City Medicos", State: "27"}
+)
+
+// A quotation is taxed between the company's GSTIN state and the customer's recorded state; a party
+// missing either answers the missing field of quoting, the customer's on customer_lead_id. The
+// company's recorded address state is not needed to quote.
+func TestQuoteBasis(t *testing.T) {
+	t.Parallel()
+	b, err := quotation.QuoteBasis(quotation.Seller{ID: "t1", Name: "Medisun Pharma", GSTState: "29"}, buyer, true)
+	require.NoError(t, err)
+	require.Equal(t, quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true}, b)
+
+	noGSTIN := seller
+	noGSTIN.GSTState = ""
+	_, err = quotation.QuoteBasis(noGSTIN, buyer, false)
+	var m *completeness.MissingError
+	require.ErrorAs(t, err, &m)
+	require.Equal(t, completeness.MissingError{Kind: "company", RecordID: "t1", RecordName: "Medisun Pharma", Field: "gstin", Action: "quoting"}, *m)
+
+	noState := buyer
+	noState.State = ""
+	_, err = quotation.QuoteBasis(seller, noState, false)
+	require.ErrorAs(t, err, &m)
+	require.Equal(t, completeness.MissingError{Kind: "customer", RecordID: "l1", RecordName: "City Medicos", Field: "state_code", Action: "quoting", Path: "customer_lead_id"}, *m)
+}
+
+// Invoicing needs, in this order, the company's GSTIN, the company's state and the buyer's state.
+func TestCheckInvoiceParties(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, quotation.CheckInvoiceParties(seller, buyer))
+	noState := buyer
+	noState.State = ""
+	cases := map[string]struct {
+		s    quotation.Seller
+		b    quotation.Buyer
+		want completeness.MissingError
+	}{
+		"no GSTIN (and nothing else)": {quotation.Seller{ID: "t1", Name: "Medisun Pharma"}, noState,
+			completeness.MissingError{Kind: "company", RecordID: "t1", RecordName: "Medisun Pharma", Field: "gstin", Action: "invoicing"}},
+		"no company state": {quotation.Seller{ID: "t1", Name: "Medisun Pharma", GSTState: "29"}, noState,
+			completeness.MissingError{Kind: "company", RecordID: "t1", RecordName: "Medisun Pharma", Field: "state", Action: "invoicing"}},
+		"no buyer state": {seller, noState,
+			completeness.MissingError{Kind: "customer", RecordID: "l1", RecordName: "City Medicos", Field: "state_code", Action: "invoicing"}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var m *completeness.MissingError
+			require.ErrorAs(t, quotation.CheckInvoiceParties(c.s, c.b), &m)
+			require.Equal(t, c.want, *m)
+		})
 	}
 }

@@ -197,11 +197,15 @@ func TestUnmarshalFromDB_KeepsTheImport(t *testing.T) {
 	require.Equal(t, crmlead.SourceImported, l.Source())
 }
 
-// Kind customer is a converted lead (preflight M13): a prospect names no customer gaps, so the
-// lead DTO and the counts agree with the ?missing= filter.
-func TestMissingFields_AProspectIsNoCustomerYet(t *testing.T) {
+// Review t4 I1 (controller ruling, supersedes preflight M13 for the DTO): a lead names every gap that
+// blocks an action at ANY stage, because the actions enforce them at any stage (an order's customer
+// need not be converted). A prospect without an address shows the gap dispatch refuses on.
+func TestMissingFields_AProspectNamesTheGapsItsActionsEnforce(t *testing.T) {
 	t.Parallel()
 	l, _ := handLead(t)
 	require.NotEqual(t, crmlead.StageConverted, l.Stage())
-	require.Empty(t, l.MissingFields())
+	require.Equal(t, []completeness.Gap{
+		{Field: "address", Blocks: []completeness.Action{completeness.ActionDispatch}},
+		{Field: "state_code", Blocks: []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing}},
+	}, l.MissingFields())
 }

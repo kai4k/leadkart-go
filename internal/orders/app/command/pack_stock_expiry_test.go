@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -19,11 +20,27 @@ type fakeStockGuard struct {
 	expired bool
 	err     error
 	asked   int
+	// noMRP is a held batch without a printed MRP (nil: every held batch has one).
+	noMRP *command.HeldBatch
 }
 
 func (g *fakeStockGuard) HoldsExpiredStock(context.Context, tenant.ID, order.ID) (bool, error) {
 	g.asked++
 	return g.expired, g.err
+}
+
+// HeldBatchWithoutMRP answers noMRP.
+func (g *fakeStockGuard) HeldBatchWithoutMRP(context.Context, tenant.ID, order.ID) (command.HeldBatch, bool, error) {
+	if g.noMRP == nil {
+		return command.HeldBatch{}, false, nil
+	}
+	return *g.noMRP, true, nil
+}
+
+// invoiceDeps are the invoice guards: stock (expiry and MRP) and the default parties (a registered
+// company and a customer, both with their states).
+func invoiceDeps(stock *fakeStockGuard) command.InvoiceOrderDeps {
+	return command.InvoiceOrderDeps{Stock: stock, MRP: stock, Parties: quotationtest.SupplyStates{}, Terms: terms30()}
 }
 
 // fakeTerms is the company's credit terms and business-day offset, fixed.

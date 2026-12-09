@@ -38,17 +38,25 @@ func TestE2E_SalesGST_PlaceOfSupplyAndHeads(t *testing.T) {
 		t.Helper()
 		return f.authedJSON(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{CustomerLeadID: lead, Items: ordersSampleItems(t, f, tok)})
 	}
-	refused := func(r httpResp, code, field string) {
+	// refused asserts the 422 missing_field problem: the kind of record and the field it misses, quoting,
+	// and (path != "") the request member it concerns.
+	refused := func(r httpResp, kind, field, path string) {
 		t.Helper()
 		var er struct {
-			Error  string              `json:"error"`
-			Errors map[string][]string `json:"errors"`
+			Error   string              `json:"error"`
+			Errors  map[string][]string `json:"errors"`
+			Missing struct {
+				Kind, Field, Action string
+			} `json:"missing"`
 		}
-		if r.status != http.StatusUnprocessableEntity || json.Unmarshal(r.body, &er) != nil || er.Error != code {
-			t.Fatalf("quote: %d %s, want 422 %s", r.status, r.body, code)
+		if r.status != http.StatusUnprocessableEntity || json.Unmarshal(r.body, &er) != nil || er.Error != "missing_field" {
+			t.Fatalf("quote: %d %s, want 422 missing_field", r.status, r.body)
 		}
-		if field != "" && (len(er.Errors[field]) != 1 || er.Errors[field][0] != code) {
-			t.Fatalf("quote: errors %v, want %s: [%s]", er.Errors, field, code)
+		if er.Missing.Kind != kind || er.Missing.Field != field || er.Missing.Action != "quoting" {
+			t.Fatalf("quote: missing %+v, want %s %s quoting", er.Missing, kind, field)
+		}
+		if path != "" && (len(er.Errors[path]) != 1 || er.Errors[path][0] != "missing_field") {
+			t.Fatalf("quote: errors %v, want %s: [missing_field]", er.Errors, path)
 		}
 	}
 	quote := func(lead string) ordersports.QuotationDto {
@@ -68,7 +76,7 @@ func TestE2E_SalesGST_PlaceOfSupplyAndHeads(t *testing.T) {
 
 	// GOR-I2: before the company records its GSTIN, nothing is quoted with GST
 	pune := newLead("Pune Medicos", "+919800000021", "27")
-	refused(post(pune), "company_gstin_missing", "")
+	refused(post(pune), "company", "gstin", "")
 	if x := f.authedJSON(t, http.MethodPatch, "/api/v1/tenants/"+owner.TenantID+"/statutory", tok,
 		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}); x.status != http.StatusOK {
 		t.Fatalf("company statutory: %d %s", x.status, x.body)
@@ -94,7 +102,7 @@ func TestE2E_SalesGST_PlaceOfSupplyAndHeads(t *testing.T) {
 
 	// GOR-I1: a lead with no state is refused on customer_lead_id, never taxed where the company is
 	noState := newLead("No State Stores", "+919800000023", "")
-	refused(post(noState), "customer_state_missing", "customer_lead_id")
+	refused(post(noState), "customer", "state_code", "customer_lead_id")
 	// a misspelt state is no state: the lead refuses it on its field and nothing is guessed
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", tok, map[string]any{
 		"contact_name": "Typo Traders", "phone_e164": "+919800000024", "pincode": "411001", "state_code": "Maharastra",

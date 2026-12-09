@@ -75,7 +75,9 @@ func TestLeadDto_SourceImportedAndMissingFields(t *testing.T) {
 	}, got["missing_fields"])
 }
 
-func TestLeadDto_AProspectIsCompleteWithItsPhone(t *testing.T) {
+// Review t4 I1: a prospect names the gaps its actions enforce, at any stage (dispatch refuses a lead
+// without an address or a pincode, quoting and invoicing one without a state).
+func TestLeadDto_AProspectNamesTheGapsItsActionsEnforce(t *testing.T) {
 	t.Parallel()
 	w := newAccessWorld(t)
 	r := httptest.NewRequestWithContext(h8Ctx(t.Context(), w.claims(w.owner)), http.MethodGet, "/", nil)
@@ -87,6 +89,10 @@ func TestLeadDto_AProspectIsCompleteWithItsPhone(t *testing.T) {
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, "+919812345678", got["phone_e164"])
-	require.Equal(t, false, got["incomplete"])
-	require.Equal(t, []any{}, got["missing_fields"])
+	require.Equal(t, true, got["incomplete"])
+	require.Equal(t, []any{
+		map[string]any{"field": "pincode", "blocks": []any{"dispatch"}},
+		map[string]any{"field": "address", "blocks": []any{"dispatch"}},
+		map[string]any{"field": "state_code", "blocks": []any{"quoting", "invoicing"}},
+	}, got["missing_fields"])
 }
