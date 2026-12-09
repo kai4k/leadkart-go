@@ -38,27 +38,6 @@ type ReceiptLine struct {
 	ManufacturingLicenceNumber string
 }
 
-// The codes of a refused receipt line ([ReceiptLineError]).
-const (
-	// CodeSupplierKindCannotSupplyMedicine — a packing or other supplier delivers no medicine.
-	CodeSupplierKindCannotSupplyMedicine = "supplier_kind_cannot_supply_medicine"
-	// CodeRequired — the line lacks a member its new batch needs (the printed maker).
-	CodeRequired = "required"
-)
-
-// ReceiptLineError refuses one line of a goods receipt on one of its members: Index is the line's
-// position in the request (0-based), Field the member, Code why (422 validation_failed,
-// errors["lines[Index].Field"] = [Code]).
-type ReceiptLineError struct {
-	Index int
-	Field string
-	Code  string
-}
-
-func (e *ReceiptLineError) Error() string {
-	return fmt.Sprintf("post goods receipt: lines[%d].%s: %s", e.Index, e.Field, e.Code)
-}
-
 // PostGoodsReceiptCommand is the input of POST /purchase/goods-receipts. The caller's right to post
 // without an order (purchase.receipts.direct) is decided at the route.
 type PostGoodsReceiptCommand struct {
@@ -112,7 +91,7 @@ func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.R
 		stamper: itemStamper{products: products, materials: materials}, numbers: numbers, limits: limits, now: now, newID: newID, newMoveID: newMoveID}
 }
 
-// Handle posts the receipt. Refusals: supplier.ErrNotFound, ErrSupplierInactive, a [*ReceiptLineError] (a
+// Handle posts the receipt. Refusals: supplier.ErrNotFound, ErrSupplierInactive, a [*LineError] (a
 // medicine line of a packing or other supplier; a new batch whose maker is unknown), a
 // [*completeness.MissingError] (a medicine line of a supplier without a licence it needs: action
 // receiving_goods), ErrWrongSupplier, purchaseorder.ErrNotReceivable /
@@ -262,13 +241,14 @@ func (h PostGoodsReceiptHandler) moveStock(ctx context.Context, cmd PostGoodsRec
 		}
 		switch l.Kind {
 		case goodsreceipt.LineProduct:
-			maker, licence := batchMaker(sup, cmd.Lines[l.LineNo-1])
+			line := cmd.Lines[l.LineNo-1]
+			maker, licence := sup.BatchMaker(line.ManufacturerName, line.ManufacturingLicenceNumber)
 			res, err := h.stock.ReceiveStock(ctx, ReceiveStockRequest{TenantID: cmd.TenantID, Actor: cmd.Actor, ProductID: l.ItemID,
 				BatchNumber: l.BatchNumber, ManufactureDate: l.MfgDate, ExpiryDate: l.ExpiryDate, ManufacturerName: maker,
 				ManufacturingLicenceNumber: licence, MRPPaise: l.MRPPaise, LandedRatePaise: l.LandedRatePaise(),
 				Quantity: qty, Reference: number})
-			if mr, ok := errors.AsType[*MakerRequiredError](err); ok {
-				return nil, &ReceiptLineError{Index: l.LineNo - 1, Field: mr.Field, Code: CodeRequired}
+			if me, ok := errors.AsType[*MakerError](err); ok {
+				return nil, &LineError{Index: l.LineNo - 1, Field: me.Field, Code: me.Code}
 			}
 			if err != nil {
 				return nil, fmt.Errorf("line %d: %w", l.LineNo, err)
@@ -306,23 +286,14 @@ func dedupe(in []string) []string {
 }
 
 // mayDeliver is nil when the supplier may deliver line i: a medicine comes only from a kind that sells
-// medicines ([*ReceiptLineError] on product_id) holding the licences its kind needs (the
-// [*completeness.MissingError], action receiving_goods).
+// medicines ([refuseMedicineFrom]) holding the licences its kind needs (the [*completeness.MissingError],
+// action receiving_goods).
 func mayDeliver(sup *supplier.Supplier, i int, l ReceiptLine) error {
 	if l.Kind != goodsreceipt.LineProduct {
 		return nil
 	}
-	if !sup.Details().Kind.SuppliesMedicine() {
-		return &ReceiptLineError{Index: i, Field: "product_id", Code: CodeSupplierKindCannotSupplyMedicine}
+	if err := refuseMedicineFrom(sup, i, true); err != nil {
+		return err
 	}
 	return sup.RequireLicencesToReceive()
-}
-
-// batchMaker is the maker a new batch of a medicine line carries: a manufacturer is the maker of what
-// it delivers; any other supplier's line names the maker printed on the batch.
-func batchMaker(sup *supplier.Supplier, l ReceiptLine) (name, licence string) {
-	if d := sup.Details(); d.Kind == supplier.KindManufacturer {
-		return d.Name, d.MfgLicence
-	}
-	return l.ManufacturerName, l.ManufacturingLicenceNumber
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/humantext"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
@@ -20,14 +22,14 @@ import (
 // cannot both be right and the receipt is refused rather than merged.
 var ErrBatchMismatch = errors.New("inventory: the batch exists with another expiry or MRP")
 
-// MakerRequiredError refuses a NEW batch from a goods receipt whose printed maker is unknown: the
-// manufacturer name (when neither the receipt nor the product names one) or the manufacturing licence
-// (it has no default). Field is the batch member: manufacturer_name or manufacturing_licence_number.
-// An existing batch keeps its maker and needs neither.
-type MakerRequiredError struct{ Field string }
+// MakerError refuses the printed maker of a NEW batch from a goods receipt. Field is the batch member
+// (manufacturer_name or manufacturing_licence_number); Code is the humantext wire code: required (the
+// name when neither the receipt nor the product names one, the licence: it has no default), too_long
+// (over the batch column) or invalid_characters. An existing batch keeps its maker and needs neither.
+type MakerError struct{ Field, Code string }
 
-func (e *MakerRequiredError) Error() string {
-	return "inventory: a new batch needs its " + e.Field
+func (e *MakerError) Error() string {
+	return "inventory: the new batch's " + e.Field + ": " + e.Code
 }
 
 // ReceivePurchasedStockCommand takes goods from a supplier into stock: the quantity (accepted plus
@@ -94,7 +96,7 @@ func NewReceivePurchasedStockHandler(products product.Repository, batches batch.
 
 // Handle receives the stock. Refusals: product.ErrNotFound / product.ErrInactive, batch.ErrInvalid
 // (a bad spec or quantity), batch.ErrManufactureDateInFuture, batch.ErrExpired (the batch is past its
-// printed expiry), [ErrBatchMismatch], [*MakerRequiredError] (a new batch whose maker is unknown),
+// printed expiry), [ErrBatchMismatch], [*MakerError] (a new batch whose maker is unknown or over its limit),
 // batch.ErrBatchNumberTaken (another receipt created the same new batch at the same moment). On any
 // error the caller's transaction rolls back.
 func (h ReceivePurchasedStockHandler) Handle(ctx context.Context, cmd ReceivePurchasedStockCommand) (ReceivePurchasedStockResult, error) {
@@ -189,17 +191,31 @@ func sellableWarnings(w sellability.Window, expiryDate time.Time) []string {
 }
 
 // printedMaker answers the maker a new batch carries: the receipt's, the name falling back to the
-// product's manufacturer. A missing one is a [*MakerRequiredError], never a guess.
+// product's manufacturer. A missing or over-long one is a [*MakerError], never a guess or a bare
+// invalid_batch.
 func printedMaker(p *product.Product, cmd ReceivePurchasedStockCommand) (name, licence string, err error) {
 	name, licence = strings.TrimSpace(cmd.ManufacturerName), strings.TrimSpace(cmd.ManufacturingLicenceNumber)
 	if name == "" {
 		name = p.Manufacturer()
 	}
-	switch {
-	case name == "":
-		return "", "", &MakerRequiredError{Field: "manufacturer_name"}
-	case licence == "":
-		return "", "", &MakerRequiredError{Field: "manufacturing_licence_number"}
+	if err := makerMember("manufacturer_name", name, batch.ManufacturerNameMaxLen); err != nil {
+		return "", "", err
+	}
+	if err := makerMember("manufacturing_licence_number", licence, batch.ManufacturingLicenceMax); err != nil {
+		return "", "", err
 	}
 	return name, licence, nil
+}
+
+// makerMember checks one member of the printed maker by the batch column's rule (textlimit.Chars).
+func makerMember(field, v string, maxChars int) error {
+	switch err := textlimit.Chars(field, v, maxChars); {
+	case v == "":
+		return &MakerError{Field: field, Code: humantext.CodeRequired}
+	case errors.Is(err, textlimit.ErrInvalidCharacters):
+		return &MakerError{Field: field, Code: humantext.Code}
+	case err != nil:
+		return &MakerError{Field: field, Code: humantext.CodeTooLong}
+	}
+	return nil
 }

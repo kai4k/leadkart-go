@@ -74,3 +74,13 @@ func (s *Supplier) RequireLicencesToReceive() error {
 	return &completeness.MissingError{Kind: completeness.KindSupplier, RecordID: s.id.String(), RecordName: s.d.Name,
 		Field: gaps[0].Field, Action: completeness.ActionReceivingGoods}
 }
+
+// BatchMaker is the maker a new batch of a medicine it delivers carries: a manufacturer is the maker of
+// what it delivers (its name and manufacturing licence); any other supplier's receipt line names the
+// maker printed on the batch (lineName, lineLicence).
+func (s *Supplier) BatchMaker(lineName, lineLicence string) (name, licence string) {
+	if s.d.Kind == KindManufacturer {
+		return s.d.Name, s.d.MfgLicence
+	}
+	return lineName, lineLicence
+}

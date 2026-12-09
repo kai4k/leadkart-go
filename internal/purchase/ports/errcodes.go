@@ -17,6 +17,8 @@ const (
 	errCodeInternalError        = "internal_error"
 	// errCodeValidationFailed is a refused body member, keyed in errors (a goods-receipt line: lines[i].field).
 	errCodeValidationFailed = "validation_failed"
+	// errCodeLicenceRequired keys a licence a supplier's kind needs and the request lacks (errors.drug_licence, errors.mfg_licence).
+	errCodeLicenceRequired = "licence_required"
 
 	// the lists' search box (`q`), the identity directory's codes
 	errCodeSearchQueryTooShort = "search_query_too_short"

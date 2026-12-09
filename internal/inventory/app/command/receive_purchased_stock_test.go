@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,7 +138,8 @@ func TestReceivePurchasedStock_Refusals(t *testing.T) {
 }
 
 // A new batch carries the maker printed on it (ruling c on the trader's receipt): the name defaults to
-// the product's manufacturer, the licence has no default, and an existing batch needs neither.
+// the product's manufacturer, the licence has no default, each is bounded as the batch column, and an
+// existing batch needs neither.
 func TestReceivePurchasedStock_TheNewBatchCarriesItsPrintedMaker(t *testing.T) {
 	t.Parallel()
 	products, batches, movements := newFakeProductRepo(), newFakeBatchRepo(), newFakeMovementRepo()
@@ -162,14 +164,31 @@ func TestReceivePurchasedStock_TheNewBatchCarriesItsPrintedMaker(t *testing.T) {
 	noLicence := base
 	noLicence.ManufacturingLicenceNumber = ""
 	_, err = h.Handle(t.Context(), noLicence)
-	if got, ok := errors.AsType[*command.MakerRequiredError](err); !ok || got.Field != "manufacturing_licence_number" {
-		t.Fatalf("a new batch without its licence: got %v, want MakerRequiredError on manufacturing_licence_number", err)
+	if got, ok := errors.AsType[*command.MakerError](err); !ok || *got != (command.MakerError{Field: "manufacturing_licence_number", Code: "required"}) {
+		t.Fatalf("a new batch without its licence: got %v, want manufacturing_licence_number required", err)
 	}
 	noName := base
 	noName.ProductID = unnamed.ID()
 	_, err = h.Handle(t.Context(), noName)
-	if got, ok := errors.AsType[*command.MakerRequiredError](err); !ok || got.Field != "manufacturer_name" {
-		t.Fatalf("a new batch of a product without a manufacturer: got %v, want MakerRequiredError on manufacturer_name", err)
+	if got, ok := errors.AsType[*command.MakerError](err); !ok || *got != (command.MakerError{Field: "manufacturer_name", Code: "required"}) {
+		t.Fatalf("a new batch of a product without a manufacturer: got %v, want manufacturer_name required", err)
+	}
+	for field, tooLong := range map[string]command.ReceivePurchasedStockCommand{
+		"manufacturer_name": func() command.ReceivePurchasedStockCommand {
+			c := base
+			c.ManufacturerName = strings.Repeat("m", 201)
+			return c
+		}(),
+		"manufacturing_licence_number": func() command.ReceivePurchasedStockCommand {
+			c := base
+			c.ManufacturingLicenceNumber = strings.Repeat("l", 101)
+			return c
+		}(),
+	} {
+		_, err = h.Handle(t.Context(), tooLong)
+		if got, ok := errors.AsType[*command.MakerError](err); !ok || *got != (command.MakerError{Field: field, Code: "too_long"}) {
+			t.Fatalf("an over-long %s: got %v, want %s too_long", field, err, field)
+		}
 	}
 	if len(batches.Batches) != 0 {
 		t.Fatalf("a refused receipt leaves no batch behind")

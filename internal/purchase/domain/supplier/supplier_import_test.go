@@ -235,21 +235,39 @@ func TestKind_SuppliesMedicine(t *testing.T) {
 	}
 }
 
-// Create and edit refuse by the same per-kind rule the gaps are judged on, naming the licence.
+// Create and edit refuse by the same per-kind rule the gaps are judged on, naming every licence missing
+// (a typed error: the form marks each field without reading the message).
 func TestNew_RefusesTheLicenceItsKindNeedsByTheGapRule(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name  string
-		d     supplier.Details
-		field string
+		name   string
+		d      supplier.Details
+		fields []string
 	}{
-		{"a trader without its drug licence", supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}, "drug_licence"},
-		{"a manufacturer without its manufacturing licence", func() supplier.Details { d := manufacturer(); d.MfgLicence = ""; return d }(), "mfg_licence"},
+		{"a trader without its drug licence", supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}, []string{"drug_licence"}},
+		{"a manufacturer without its manufacturing licence", func() supplier.Details { d := manufacturer(); d.MfgLicence = ""; return d }(), []string{"mfg_licence"}},
+		{"a manufacturer without both", supplier.Details{Name: "Medisun Labs", Kind: supplier.KindManufacturer, StateCode: "27"}, []string{"drug_licence", "mfg_licence"}},
 	} {
 		_, err := supplier.New(input(tc.d))
 		require.ErrorIs(t, err, supplier.ErrLicenceRequired, tc.name)
-		require.ErrorContains(t, err, tc.field, tc.name)
+		lre, ok := errors.AsType[*supplier.LicenceRequiredError](err)
+		require.True(t, ok, tc.name)
+		require.Equal(t, tc.fields, lre.Fields, tc.name)
 	}
 	_, err := supplier.New(input(supplier.Details{Name: "Box Co", Kind: supplier.KindPacking, StateCode: "27"}))
 	require.NoError(t, err, "a packing supplier needs no licence")
+}
+
+// A manufacturer is the maker of what it delivers; any other supplier's receipt line names the maker
+// printed on the batch.
+func TestBatchMaker(t *testing.T) {
+	t.Parallel()
+	maker, err := supplier.New(input(manufacturer()))
+	require.NoError(t, err)
+	name, licence := maker.BatchMaker("Other Labs", "MFG/XX/1")
+	require.Equal(t, [2]string{"Sun Remedies", "MFG/KA/123"}, [2]string{name, licence})
+	tr, err := supplier.New(input(trader()))
+	require.NoError(t, err)
+	name, licence = tr.BatchMaker("Cipla Ltd", "MFG/GJ/777")
+	require.Equal(t, [2]string{"Cipla Ltd", "MFG/GJ/777"}, [2]string{name, licence})
 }

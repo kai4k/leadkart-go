@@ -27,9 +27,21 @@ import (
 // ErrInvalid is the sentinel for constructor and mutator invariant violations (HTTP 422).
 var ErrInvalid = errors.New("supplier: invalid")
 
-// ErrLicenceRequired is returned for a supplier made or edited by hand without a licence its kind needs
-// (422): a manufacturer its drug and manufacturing licence, a trading supplier its drug licence.
+// ErrLicenceRequired matches the refusal of a supplier made or edited by hand without a licence its kind
+// needs (a manufacturer its drug and manufacturing licence, a trading supplier its drug licence); it is
+// returned as a [*LicenceRequiredError].
 var ErrLicenceRequired = errors.New("supplier: a licence the kind needs is missing (a manufacturer: drug and manufacturing; a trading supplier: drug)")
+
+// LicenceRequiredError is the [ErrLicenceRequired] refusal naming every licence missing (the request
+// members drug_licence, mfg_licence, in [GapFields] order), so the answer keys each field.
+type LicenceRequiredError struct{ Fields []string }
+
+func (e *LicenceRequiredError) Error() string {
+	return ErrLicenceRequired.Error() + ": " + strings.Join(e.Fields, ", ")
+}
+
+// Is makes errors.Is(err, ErrLicenceRequired) true.
+func (e *LicenceRequiredError) Is(target error) bool { return target == ErrLicenceRequired }
 
 // ErrAlreadyActive and ErrAlreadyInactive refuse a no-op status change (409).
 var (
@@ -289,10 +301,14 @@ func normaliseLicences(d Details, mayMiss licencesMayMiss) (Details, error) {
 	if d.MfgLicence, err = validate.Text(ErrInvalid, "mfg_licence", d.MfgLicence, 100, true); err != nil {
 		return d, err
 	}
+	var refused []string
 	for _, g := range presenceOf(d).MissingFields() {
 		if !mayMiss[g.Field] {
-			return d, fmt.Errorf("%w: %s", ErrLicenceRequired, g.Field)
+			refused = append(refused, g.Field)
 		}
+	}
+	if refused != nil {
+		return d, &LicenceRequiredError{Fields: refused}
 	}
 	return d, nil
 }

@@ -70,9 +70,14 @@ type POLine struct {
 	RatePaise  int64
 }
 
-func stampPOLines(ctx context.Context, st itemStamper, tenantID tenant.ID, in []POLine) ([]purchaseorder.LineInput, error) {
+// stampPOLines stamps the lines from the masters, refusing a medicine the supplier's kind does not
+// supply ([refuseMedicineFrom]).
+func stampPOLines(ctx context.Context, st itemStamper, tenantID tenant.ID, sup *supplier.Supplier, in []POLine) ([]purchaseorder.LineInput, error) {
 	out := make([]purchaseorder.LineInput, 0, len(in))
-	for _, l := range in {
+	for i, l := range in {
+		if err := refuseMedicineFrom(sup, i, l.Kind == purchaseorder.LineProduct); err != nil {
+			return nil, err
+		}
 		f, err := st.activeFacts(ctx, tenantID, string(l.Kind), l.ItemID)
 		if err != nil {
 			return nil, err
@@ -157,7 +162,8 @@ func NewCreatePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder
 		numbers: numbers, now: now, newID: newID}
 }
 
-// Handle creates the draft. supplier.ErrNotFound / ErrSupplierInactive, ErrProductNotFound /
+// Handle creates the draft. supplier.ErrNotFound / ErrSupplierInactive, a [*LineError] (a medicine from a
+// packing or other supplier), ErrProductNotFound /
 // ErrProductInactive, material.ErrNotFound / ErrInactive, purchaseorder.ErrInvalid.
 func (h CreatePurchaseOrderHandler) Handle(ctx context.Context, cmd CreatePurchaseOrderCommand) (CreatePurchaseOrderResult, error) {
 	if err := requireTenant("create purchase order", cmd.TenantID); err != nil {
@@ -165,10 +171,11 @@ func (h CreatePurchaseOrderHandler) Handle(ctx context.Context, cmd CreatePurcha
 	}
 	var out CreatePurchaseOrderResult
 	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
-		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID); err != nil {
+		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID)
+		if err != nil {
 			return err
 		}
-		lines, err := stampPOLines(ctx, h.stamper, cmd.TenantID, cmd.Lines)
+		lines, err := stampPOLines(ctx, h.stamper, cmd.TenantID, sup, cmd.Lines)
 		if err != nil {
 			return err
 		}
@@ -253,17 +260,25 @@ func (h ChangePurchaseOrderHandler) Handle(ctx context.Context, cmd ChangePurcha
 func (h ChangePurchaseOrderHandler) apply(ctx context.Context, po *purchaseorder.PurchaseOrder, cmd ChangePurchaseOrderCommand, now time.Time) error {
 	switch cmd.Change {
 	case POEdit:
-		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.Edit.SupplierID); err != nil {
+		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.Edit.SupplierID)
+		if err != nil {
 			return err
 		}
-		lines, err := stampPOLines(ctx, h.stamper, cmd.TenantID, cmd.Edit.Lines)
+		lines, err := stampPOLines(ctx, h.stamper, cmd.TenantID, sup, cmd.Edit.Lines)
 		if err != nil {
 			return err
 		}
 		return po.Edit(purchaseorder.Details{SupplierID: cmd.Edit.SupplierID, ExpectedOn: cmd.Edit.ExpectedOn, Notes: cmd.Edit.Notes, Lines: lines}, now)
 	case POPlace:
-		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, po.SupplierID()); err != nil {
+		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, po.SupplierID())
+		if err != nil {
 			return err
+		}
+		// the supplier's kind may have changed since the draft was written
+		for i, l := range po.Lines() {
+			if err := refuseMedicineFrom(sup, i, l.Kind == purchaseorder.LineProduct); err != nil {
+				return err
+			}
 		}
 		return po.Place(now)
 	case POCancel:

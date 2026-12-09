@@ -38,7 +38,6 @@ var refusals = []refusal{
 	{supplier.ErrGSTINTaken, http.StatusConflict, "gstin_taken"},
 	{supplier.ErrAlreadyActive, http.StatusConflict, "supplier_already_active"},
 	{supplier.ErrAlreadyInactive, http.StatusConflict, "supplier_already_inactive"},
-	{supplier.ErrLicenceRequired, http.StatusUnprocessableEntity, "licence_required"},
 	{command.ErrSupplierInactive, http.StatusUnprocessableEntity, "supplier_inactive"},
 	{command.ErrWrongSupplier, http.StatusUnprocessableEntity, "supplier_mismatch"},
 	{command.ErrBillNotOfSupplier, http.StatusUnprocessableEntity, "supplier_mismatch"},
@@ -140,9 +139,17 @@ func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
 			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise, TolerancePaise: mm.TolerancePaise})
 		return true
 	}
-	if le, ok := errors.AsType[*command.ReceiptLineError](err); ok {
+	if le, ok := errors.AsType[*command.LineError](err); ok {
 		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed,
 			map[string][]string{fmt.Sprintf("lines[%d].%s", le.Index, le.Field): {le.Code}})
+		return true
+	}
+	if lr, ok := errors.AsType[*supplier.LicenceRequiredError](err); ok {
+		errs := make(map[string][]string, len(lr.Fields))
+		for _, f := range lr.Fields {
+			errs[f] = []string{errCodeLicenceRequired}
+		}
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed, errs)
 		return true
 	}
 	var dup *goodsreceipt.DuplicateError
