@@ -35,6 +35,9 @@ const joinRaceRounds = 5
 //     the join that created them, or by the one initial password a join of the existing person
 //     issued), and that join's password is the one that signs in. The other join found the
 //     person Active in the first company and kept their login (person_existed, ADR 0079).
+//
+// The existing person has LEFT their home company: current nowhere (owner decision 2 of
+// 2026-12-08: a switched-off membership elsewhere is current, and keeps the login for both joins).
 func TestE2E_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "joina")
@@ -43,7 +46,7 @@ func TestE2E_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		existing bool
-	}{{"a new address", false}, {"a person active nowhere", true}} {
+	}{{"a new address", false}, {"a person current nowhere", true}} {
 		// arch-test:serial — the two races share the companies and their admins' attempt budgets; each
 		// runs its rounds to completion first.
 		t.Run(c.name, func(t *testing.T) {
@@ -51,7 +54,8 @@ func TestE2E_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 				addr := freshAddress("joiner")
 				if c.existing {
 					m := f.createMember(t, home, "joiner")
-					f.wantStatus(t, "switch off at home", f.switchOff(t, home.AccessToken, m.membershipID), http.StatusOK)
+					f.wantStatus(t, "marked as left at home", f.authedJSON(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures",
+						home.AccessToken, ports.MarkUserLeftRequest{Reason: "left before the race"}), http.StatusOK)
 					addr = m.email
 				}
 				suffix := ids.NewV7().String()[24:]
