@@ -44,6 +44,7 @@ import (
 	notificationsapp "github.com/leadkart/leadkart-go/internal/notifications/app"
 	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	platformapp "github.com/leadkart/leadkart-go/internal/platform/app"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
@@ -88,7 +89,8 @@ func (liveValidator) IsSessionLive(context.Context, string, string, tenant.ID) (
 }
 
 // allRoutesMux registers every module's routes exactly as cmd/api newServer
-// does (same AddRoutes), against zero-value applications.
+// does (same AddRoutes), against zero-value applications (a route served only once
+// wired, mounted wired).
 func allRoutesMux(verifier authn.Verifier, validator authn.StampValidator) http.Handler {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
@@ -98,7 +100,9 @@ func allRoutesMux(verifier authn.Verifier, validator authn.StampValidator) http.
 	crmports.AddRoutes(mux, log, crmapp.Application{}, verifier, validator)
 	tasksports.AddRoutes(mux, log, tasksapp.Application{}, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchapp.Application{}, verifier, validator)
-	ordersports.AddRoutes(mux, log, ordersapp.Application{}, verifier, validator)
+	// Orders serves its customer import only when wired (cmd/api, importDeps): mounted wired, as in production
+	ordersports.AddRoutes(mux, log, ordersapp.Application{Commands: ordersapp.Commands{
+		ImportCustomerAccounts: &orderscommand.ImportCustomerAccountsHandler{}}}, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
 	purchaseports.AddRoutes(mux, log, purchaseapp.Application{}, verifier, validator)

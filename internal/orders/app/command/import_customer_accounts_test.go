@@ -244,14 +244,31 @@ func TestImportCustomerAccounts_TwoRowsOfOnePhoneLandTheFirst(t *testing.T) {
 		Ref: &bulkimport.Ref{Kind: bulkimport.KindCustomerAccounts, SourceKey: "C1"}, RecordID: res.Rows[0].ID}}, res.Rows[1].Reasons)
 }
 
+// The GSTIN's state wins over the State column; a cell that names another state (or none) is noted,
+// quoting the cell.
 func TestImportCustomerAccounts_StateFromGSTIN(t *testing.T) {
 	t.Parallel()
-	ci := newCustomerImport(t)
-	res := ci.commit(t, customerRow("C1", "Sharma Medicals", gstinOf(validGSTIN08), state("Maharashtra")))
-	p := ci.leads.profileOf(t, res.Rows[0].ID)
-	require.Equal(t, "08", p.StateCode)
-	require.Equal(t, validGSTIN08, p.GSTIN)
-	require.Empty(t, res.Rows[0].Notes)
+	for _, tc := range []struct {
+		cell  string
+		notes []completeness.Note
+	}{
+		{"", nil},
+		{"Rajasthan", nil},
+		{" rj ", nil},
+		{"Maharashtra", []completeness.Note{{Field: "state", Code: "invalid", Original: "Maharashtra"}}},
+		{" Atlantis ", []completeness.Note{{Field: "state", Code: "invalid", Original: " Atlantis "}}},
+	} {
+		ci := newCustomerImport(t)
+		res := ci.commit(t, customerRow("C1", "Sharma Medicals", gstinOf(validGSTIN08), state(tc.cell)))
+		p := ci.leads.profileOf(t, res.Rows[0].ID)
+		require.Equal(t, "08", p.StateCode, tc.cell)
+		require.Equal(t, validGSTIN08, p.GSTIN, tc.cell)
+		if tc.notes == nil {
+			require.Empty(t, res.Rows[0].Notes, tc.cell)
+			continue
+		}
+		require.Equal(t, tc.notes, res.Rows[0].Notes, tc.cell)
+	}
 }
 
 func TestImportCustomerAccounts_StateFromTheStateColumn(t *testing.T) {

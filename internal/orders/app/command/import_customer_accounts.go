@@ -84,13 +84,20 @@ func NewImportCustomerAccountsHandler(uow pg.TenantUnitOfWork, leads CustomerLea
 // the row rules, the leads then the accounts, the ledger's claims then holds, one event) or a retry
 // (the same steps inside the caller's transaction, holding nothing). A commit without a command id is
 // [bulkimport.ErrCommandIDRequired]; a phone taken by a lead written during the commit is retried
-// once (the row then answers its clash), else [bulkimport.ErrConflict].
+// once (the row then answers its clash), else [bulkimport.ErrConflict]; in a retry, whose transaction
+// the refused insert spoilt, it is [bulkimport.ErrConflict] at once. A phone a lead held before the
+// chunk is that row's clash in all three.
 func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCustomerAccountsCommand) (bulkimport.LandingResult, error) {
 	if cmd.Retry {
 		if err := pg.RequireTx(ctx); err != nil {
 			return bulkimport.LandingResult{}, err
 		}
-		return h.land(ctx, cmd)
+		res, err := h.land(ctx, cmd)
+		if errors.Is(err, ErrCustomerPhoneTaken) {
+			// the refused insert spoilt the inbox's transaction: it cannot run the chunk again; its caller may
+			return bulkimport.LandingResult{}, fmt.Errorf("%w: %w", bulkimport.ErrConflict, err)
+		}
+		return res, err
 	}
 	if !cmd.Request.DryRun && cmd.CommandID == uuid.Nil {
 		return bulkimport.LandingResult{}, bulkimport.ErrCommandIDRequired

@@ -21,10 +21,10 @@ import (
 
 // withCustomerAccountsImport is orders with its customer_accounts import wired (POST
 // /api/v1/orders/customer-accounts/bulk): the customers land as CRM leads through the bridge, in the
-// chunk's transaction, with their accounts and the ledger's steps. A zero imports (no ledger) leaves
-// orders as it is. now nil is time.Now.
+// chunk's transaction, with their accounts and the ledger's steps. Without the ledger or the budget it
+// leaves orders as it is (the handler nil, so no route is served). now nil is time.Now.
 func withCustomerAccountsImport(orders ordersapp.Application, pool *pgxpool.Pool, imports importDeps, now func() time.Time) ordersapp.Application {
-	if imports.Ledger == nil {
+	if imports.Ledger == nil || imports.Budget == nil {
 		return orders
 	}
 	if now == nil {
@@ -32,9 +32,10 @@ func withCustomerAccountsImport(orders ordersapp.Application, pool *pgxpool.Pool
 	}
 	tx := pg.NewTransactor(pool)
 	leads := crmadapters.NewCrmLeadRepository(pool, tx)
-	orders.Commands.ImportCustomerAccounts = orderscommand.NewImportCustomerAccountsHandler(tx,
+	h := orderscommand.NewImportCustomerAccountsHandler(tx,
 		bridges.CustomerLeads{Phones: crmquery.NewLeadsByPhoneHandler(leads), Import: crmcommand.NewImportCustomerLeadsHandler(leads, now)},
 		ordersadapters.NewCustomerAccountRepository(pool, tx), imports.Ledger, ordersadapters.NewOutboxEnqueuer(), imports.Budget, now,
 		func() string { return ids.NewV7().String() }, ids.NewV7)
+	orders.Commands.ImportCustomerAccounts = &h
 	return orders
 }

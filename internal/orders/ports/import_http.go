@@ -4,8 +4,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/google/uuid"
-
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -30,7 +28,7 @@ func handleImportCustomerAccounts(log *slog.Logger, a app.Application) http.Hand
 			return
 		}
 		tid := tenant.ID(effTenant)
-		actor, ok := importActor(r, tid)
+		actor, ok := authn.ImportActor(r.Context())
 		if !ok {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
@@ -52,20 +50,4 @@ func handleImportCustomerAccounts(log *slog.Logger, a app.Application) http.Hand
 		}
 		bulkimport.WriteLanded(w, res)
 	})
-}
-
-// importActor is who lands the rows: the caller's own membership when it acts as a member of tid,
-// else the operator person behind an impersonation session (LeadKart staff hold no membership in the
-// company). false when it is neither.
-func importActor(r *http.Request, tid tenant.ID) (bulkimport.Actor, bool) {
-	a := authn.AuthorityFrom(r.Context())
-	if a.ActsAsMemberOf(tid) {
-		id, err := uuid.Parse(a.MembershipID().String())
-		return bulkimport.Actor{MembershipID: id}, err == nil
-	}
-	if !a.IsImpersonation() {
-		return bulkimport.Actor{}, false
-	}
-	id, err := uuid.Parse(string(a.OperatorPersonID()))
-	return bulkimport.Actor{OperatorPersonID: id}, err == nil
 }

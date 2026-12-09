@@ -207,11 +207,11 @@ func (c *customerRow) pincode(raw string) {
 }
 
 // gstinAndState keeps a valid GSTIN (else "" with a note) and takes the state from it; without one
-// the State column decides (a name, a former name, an alpha or a GST code), an unknown state being
-// "" with a note. No state at all is a gap (state_code).
+// the State column decides (a name, a former name, an alpha or a GST code). A State cell that is
+// unknown, or that names another state than the GSTIN's, is noted (quoting the cell); the GSTIN wins.
+// No state at all is a gap (state_code).
 func (c *customerRow) gstinAndState(rawGSTIN, rawState string) {
-	g := strings.ToUpper(strings.TrimSpace(rawGSTIN))
-	if g != "" {
+	if g := strings.ToUpper(strings.TrimSpace(rawGSTIN)); g != "" {
 		n, err := gst.New(g)
 		if err != nil {
 			c.note(fieldGSTIN, completeness.NoteInvalid, g)
@@ -219,7 +219,6 @@ func (c *customerRow) gstinAndState(rawGSTIN, rawState string) {
 			c.profile.GSTIN = n.String()
 			if s, err := gststate.CurrentByCode(fmt.Sprintf("%02d", n.StateCode())); err == nil {
 				c.profile.StateCode = s.GSTCode
-				return
 			}
 		}
 	}
@@ -228,11 +227,12 @@ func (c *customerRow) gstinAndState(rawGSTIN, rawState string) {
 		return
 	}
 	s, ok := gststate.Resolve(st)
-	if !ok {
-		c.note(fieldState, completeness.NoteInvalid, st)
-		return
+	switch {
+	case !ok || (c.profile.StateCode != "" && s.GSTCode != c.profile.StateCode):
+		c.note(fieldState, completeness.NoteInvalid, rawState)
+	case c.profile.StateCode == "":
+		c.profile.StateCode = s.GSTCode
 	}
-	c.profile.StateCode = s.GSTCode
 }
 
 // credit reads the credit limit (rupees, not negative) and the terms (whole days, 0 to 365); a value

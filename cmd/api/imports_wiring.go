@@ -42,15 +42,16 @@ func buildImportsApp(pool *pgxpool.Pool, now func() time.Time) importsapp.Applic
 }
 
 // importLedger is the per-row kinds' view of the imports module (bulkimport.Ledger, ADR 0081): the one
-// bridge over its LandRows command and KnownKeys query. Each per-row kind's bulk route (Purchase,
-// Inventory, Orders) takes it from serverConfig.importLedger.
+// bridge over its LandRows command and KnownKeys query. main builds it once and hands it to each
+// module's app builder in importDeps, the one path by which a per-row kind (Purchase, Inventory, Orders)
+// takes it.
 func importLedger(a importsapp.Application) bulkimport.Ledger {
 	return bridges.ImportLedger{Lands: a.Commands.LandRows, Keys: a.Queries.KnownKeys}
 }
 
 // importDeps are the pieces every per-row import kind shares (ADR 0081), built once in main and passed
-// to each module's app builder: the imports module's ledger and the per-company bulk import budget. A
-// zero importDeps (a fixture that imports nothing) leaves the kinds unwired.
+// to each module's app builder: the imports module's ledger and the per-company bulk import budget.
+// Without both (a fixture that imports nothing has neither) the kinds stay unwired and register no route.
 type importDeps struct {
 	Ledger bulkimport.Ledger
 	Budget bulkimport.Limiter

@@ -15,7 +15,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -23,15 +25,21 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
+	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -342,5 +350,68 @@ func TestImportCustomerAccounts_RetryJoinsTheTransactionAndHoldsNothing(t *testi
 	}
 	if retries != 1 {
 		t.Fatalf("retry events = %d, want 1", retries)
+	}
+}
+
+// A retry from the Import inbox meets a phone a lead holds exactly as a landing does: the row is to fix,
+// clashing with the lead that holds it, and the inbox's transaction goes on (no error).
+func TestImportCustomerAccounts_ARetryWhosePhoneALeadHoldsIsToFix(t *testing.T) {
+	w := newCustomersWorld(t, "custretryphone")
+	holder := w.commit(t, uuid.New(), orderscommand.ImportCustomerRow{Key: "H1", Name: "Sharma Medicals", Phone: "9829012345"}).Results[0].ID
+	tid := tenant.ID(w.owner.TenantID)
+	var res bulkimport.LandingResult
+	err := pg.NewTransactor(w.f.Pool).WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+		var err error
+		res, err = w.orders.Commands.ImportCustomerAccounts.Handle(ctx, retryOf(w, tid,
+			orderscommand.ImportCustomerRow{Key: "R1", Name: "Sharma Medicals Branch", Phone: "+91 98290 12345"}))
+		return err
+	})
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got := res.Rows[0]; got.State != bulkimport.StateToFix || len(got.Reasons) != 1 || got.Reasons[0].Code != bulkimport.CodeClashesWith ||
+		got.Reasons[0].Field != "phone" || got.Reasons[0].RecordID != holder {
+		t.Fatalf("row = %+v, want to_fix, clashes_with %s on phone", got, holder)
+	}
+}
+
+// A retry whose phone a lead takes after the pre-check (the bridge's pre-check sees nothing here) is
+// bulkimport.ErrConflict, answered 409: the inbox's transaction is spoilt and cannot run the chunk again,
+// so the caller retries; never a 500.
+func TestImportCustomerAccounts_ARetryThatLosesItsPhoneIsAConflict(t *testing.T) {
+	w := newCustomersWorld(t, "custretryrace")
+	w.commit(t, uuid.New(), orderscommand.ImportCustomerRow{Key: "H1", Name: "Sharma Medicals", Phone: "9829012345"})
+	tid := tenant.ID(w.owner.TenantID)
+	tx := pg.NewTransactor(w.f.Pool)
+	leads := crmadapters.NewCrmLeadRepository(w.f.Pool, tx)
+	h := orderscommand.NewImportCustomerAccountsHandler(tx,
+		blindToPhones{bridges.CustomerLeads{Phones: crmquery.NewLeadsByPhoneHandler(leads), Import: crmcommand.NewImportCustomerLeadsHandler(leads, time.Now)}},
+		ordersadapters.NewCustomerAccountRepository(w.f.Pool, tx), importLedger(buildImportsApp(w.f.Pool, time.Now)),
+		ordersadapters.NewOutboxEnqueuer(), openBudget{}, time.Now, func() string { return ids.NewV7().String() }, ids.NewV7)
+	err := tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+		_, err := h.Handle(ctx, retryOf(w, tid, orderscommand.ImportCustomerRow{Key: "R1", Name: "Sharma Medicals Branch", Phone: "9829012345"}))
+		return err
+	})
+	if !errors.Is(err, bulkimport.ErrConflict) {
+		t.Fatalf("retry = %v, want bulkimport.ErrConflict", err)
+	}
+	rec := httptest.NewRecorder()
+	if !bulkimport.WriteError(rec, err) || rec.Code != http.StatusConflict {
+		t.Fatalf("answered %d, want 409", rec.Code)
+	}
+}
+
+// blindToPhones is the bridge with a pre-check that finds no phone taken: a lead that took one after it.
+type blindToPhones struct{ bridges.CustomerLeads }
+
+func (blindToPhones) PhonesTaken(context.Context, tenant.ID, []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
+// retryOf is a retry from the Import inbox of rows, by the owner.
+func retryOf(w *customersWorld, tid tenant.ID, rows ...orderscommand.ImportCustomerRow) orderscommand.ImportCustomerAccountsCommand {
+	return orderscommand.ImportCustomerAccountsCommand{
+		TenantID: tid, Actor: bulkimport.Actor{MembershipID: uuid.MustParse(w.owner.MembershipID)}, Retry: true,
+		Request: bulkimport.LandingRequest[orderscommand.ImportCustomerRow]{ImportID: uuid.New(), FileName: "customers.xlsx", Rows: rows},
 	}
 }

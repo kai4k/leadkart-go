@@ -458,7 +458,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))),
 			withHome(buildHomeApp(pool, time.Now)),
 			withPurchase(buildPurchaseApp(pool, time.Now)),
-			withImports(buildImportsApp(pool, time.Now)))),
+			withImports(importsAppInstance))),
 		"leadkart-api",
 	)
 	srv := &http.Server{

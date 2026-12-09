@@ -11,6 +11,7 @@ package adapters_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -278,4 +279,40 @@ func TestLeadRepository_AnImportedCustomerKeepsItsPANAndEmail(t *testing.T) {
 	got, err := repo.GetByID(ctx, tid, c.ID())
 	require.NoError(t, err)
 	require.Equal(t, crmlead.ExtraProfile{PanNumber: "ABCDE1234F", HasPan: true, Email: "accounts@sharma.test"}, got.Profile().Extra)
+}
+
+// The workbook import's phone pre-check (a chunk's phones at once) reads the (tenant, phone) index, under a
+// custom and a generic plan: never a scan of the company's leads.
+func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	owner := crmSeedOwner(t, "hp")
+	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
+		SELECT gen_random_uuid(), md5('hp' || (g % 6))::uuid, 'new', 'warm', 'Phone Lead ' || g,
+		       '+9197' || lpad((g % 100000000)::text, 8, '0'), now() - (g || ' minutes')::interval
+		FROM generate_series(1, 60000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
+	require.NoError(t, err)
+	var tenantID uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hp0')::uuid`).Scan(&tenantID))
+
+	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListLeadsHoldingPhones")
+	phones := make([]string, 0, 500) // a chunk's worth
+	for i := range 500 {
+		phones = append(phones, "+9197"+fmt.Sprintf("%08d", i*6))
+	}
+	args := st.Args(t, []any{tenantID}, map[string]any{"phones": phones})
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
+		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
+	} {
+		tx, err := sharedPG.Pool().Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+		got, err := plan(tx)
+		require.NoError(t, tx.Rollback(ctx))
+		require.NoError(t, err)
+		require.Equal(t, []string{"idx_crm_leads_tenant_phone"}, pgtest.IndexNames(got), "%s plan does not read the phone index:\n%s", mode, got)
+		require.NotContains(t, got, "Seq Scan", "%s plan scans the whole table:\n%s", mode, got)
+	}
 }

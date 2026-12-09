@@ -40,6 +40,11 @@ func (b CustomerLeads) AddImported(ctx context.Context, tenantID tenant.ID, acto
 	if err := pg.RequireTx(ctx); err != nil {
 		return err
 	}
+	return b.addImported(ctx, tenantID, actor, importID, leads)
+}
+
+// addImported is AddImported once the transaction is known to be there.
+func (b CustomerLeads) addImported(ctx context.Context, tenantID tenant.ID, actor bulkimport.Actor, importID string, leads []orderscommand.ImportedCustomer) error {
 	if len(leads) == 0 {
 		return nil
 	}

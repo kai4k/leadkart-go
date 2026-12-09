@@ -11332,7 +11332,7 @@ components:
         city: { type: string }
         district: { type: string }
         pincode: { type: string, description: "Six digits, not starting with 0." }
-        state: { type: string, description: "A state name, former name, alpha or GST code; the GSTIN's state wins." }
+        state: { type: string, description: "A state name, former name, alpha or GST code; the GSTIN's state wins, and a cell naming another state is noted." }
         gstin: { type: string }
         pan: { type: string }
         drug_licence_numbers: { type: string }
