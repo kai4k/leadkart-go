@@ -28,7 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
-// An invoice's due date lands on its receivable; the list is keyset on (due_on, invoice_id) under
+// An invoice's due date lands on its receivable; the list is keyset on (due_on, document_id) under
 // RLS; an extension rewrites only the receivable and leaves a history row; a reminder is logged.
 func TestReceivableStore_ListExtendRemind(t *testing.T) {
 	pool := ordersPool(t)
@@ -134,7 +134,7 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	// the open-due index in order from the keyset (an index boundary; the first page binds the low sentinel):
 	// no Sort, no Seq Scan. One customer, or a rep's scope, reads the customer index and sorts that
 	// customer's or scope's open receivables (a handful each): the open-due index does not lead with the customer.
-	const keyset = "ROW(due_on, invoice_id) > ROW("
+	const keyset = "ROW(due_on, document_id) > ROW("
 	cases := []struct {
 		name   string
 		filter query.ReceivableFilter

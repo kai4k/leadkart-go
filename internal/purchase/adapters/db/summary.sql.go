@@ -104,6 +104,8 @@ type DueBillAlertRowsRow struct {
 }
 
 // The daily scan: bills with money owed due by the window's end, overdue included (idx_purchase_bills_payables).
+// An opening payable is not alerted (Task 9: its due date is the old books', a follow-up decides whether the
+// scan should remind of it).
 func (q *Queries) DueBillAlertRows(ctx context.Context, arg DueBillAlertRowsParams) ([]DueBillAlertRowsRow, error) {
 	rows, err := q.db.Query(ctx, dueBillAlertRows, arg.TenantID, arg.Until)
 	if err != nil {
@@ -133,13 +135,22 @@ func (q *Queries) DueBillAlertRows(ctx context.Context, arg DueBillAlertRowsPara
 }
 
 const dueBillRows = `-- name: DueBillRows :many
-SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise,
+SELECT b.kind, b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise,
        ($1::date - b.due_on)::integer AS days_past_due
-FROM   purchase.bills b
+FROM (
+    (SELECT 'bill'::text AS kind, bb.id, bb.number_seq, bb.supplier_id, bb.invoice_no, bb.due_on, bb.outstanding_paise
+    FROM   purchase.bills bb
+    WHERE  bb.tenant_id = $2 AND bb.outstanding_paise > 0 AND bb.due_on <= $3::date
+    ORDER  BY bb.due_on, bb.id
+    LIMIT  $4)
+    UNION ALL
+    (SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.due_on, o.outstanding_paise
+    FROM   purchase.opening_payables o
+    WHERE  o.tenant_id = $2 AND o.outstanding_paise > 0 AND o.due_on <= $3::date
+    ORDER  BY o.due_on, o.id
+    LIMIT  $4)
+) b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
-WHERE  b.tenant_id = $2
-AND    b.outstanding_paise > 0
-AND    b.due_on <= $3::date
 ORDER  BY b.due_on, b.id
 LIMIT  $4
 `
@@ -152,6 +163,7 @@ type DueBillRowsParams struct {
 }
 
 type DueBillRowsRow struct {
+	Kind             string
 	ID               pgtype.UUID
 	NumberSeq        int64
 	SupplierID       pgtype.UUID
@@ -162,7 +174,10 @@ type DueBillRowsRow struct {
 	DaysPastDue      int32
 }
 
-// The bills to pay first: overdue and due within the window, the earliest due first.
+// The bills to pay first: overdue and due within the window, the earliest due first. The open opening
+// payables (what was owed at the cut-over, migration 20261210040002) are among them, kind `opening_bill`
+// (their old number as invoice_no); each arm stops at the limit by its own payables index. The daily
+// due-bill alert (DueBillAlertRows) reads bills only.
 func (q *Queries) DueBillRows(ctx context.Context, arg DueBillRowsParams) ([]DueBillRowsRow, error) {
 	rows, err := q.db.Query(ctx, dueBillRows,
 		arg.Today,
@@ -178,6 +193,7 @@ func (q *Queries) DueBillRows(ctx context.Context, arg DueBillRowsParams) ([]Due
 	for rows.Next() {
 		var i DueBillRowsRow
 		if err := rows.Scan(
+			&i.Kind,
 			&i.ID,
 			&i.NumberSeq,
 			&i.SupplierID,

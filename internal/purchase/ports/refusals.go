@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -70,6 +71,8 @@ var refusals = []refusal{
 	{bill.ErrNeedsReview, http.StatusConflict, "bill_needs_review"},
 	{bill.ErrNothingToAccept, http.StatusConflict, "no_variance_to_accept"},
 	{bill.ErrOwnBill, http.StatusForbidden, "own_bill"},
+	{openingpayable.ErrNotFound, http.StatusNotFound, "opening_payable_not_found"},
+	{openingpayable.ErrExceedsOutstanding, http.StatusConflict, "exceeds_outstanding"},
 	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
 	{payment.ErrExceedsOnAccount, http.StatusConflict, "exceeds_on_account"},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
@@ -86,6 +89,7 @@ var refusals = []refusal{
 	{purchaseorder.ErrInvalid, http.StatusUnprocessableEntity, "invalid_purchase_order"},
 	{goodsreceipt.ErrInvalid, http.StatusUnprocessableEntity, "invalid_goods_receipt"},
 	{bill.ErrInvalid, http.StatusUnprocessableEntity, "invalid_bill"},
+	{openingpayable.ErrInvalid, http.StatusUnprocessableEntity, "invalid_opening_payable"},
 	{payment.ErrInvalid, http.StatusUnprocessableEntity, "invalid_payment"},
 	{debitnote.ErrInvalid, http.StatusUnprocessableEntity, "invalid_debit_note"},
 	{jobwork.ErrInvalid, http.StatusUnprocessableEntity, "invalid_job_work"},

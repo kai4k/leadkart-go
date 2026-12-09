@@ -152,8 +152,16 @@ type BillView struct {
 	SupplierName string
 }
 
-// PayableRow is one open bill in the payables list, with how late it is (negative = not yet due).
+// The kinds of payable: a purchase bill, or an opening payable (what was owed at the cut-over to LeadKart).
+const (
+	PayableBill        = "bill"
+	PayableOpeningBill = "opening_bill"
+)
+
+// PayableRow is one open bill in the payables list, with how late it is (negative = not yet due). Kind is
+// [PayableBill] or [PayableOpeningBill]; an opening has no Number (0) and its old books' number is InvoiceNo.
 type PayableRow struct {
+	Kind             string
 	ID               string
 	Number           int64
 	SupplierID       string
@@ -255,9 +263,11 @@ type BalanceRow struct {
 	OldestChallanDate *time.Time
 }
 
-// LedgerRow is one entry of a supplier's statement: a bill (credit), a payment or a debit note (debit).
+// LedgerRow is one entry of a supplier's statement: a bill (credit), a payment or a debit note (debit), or an
+// opening payable (`opening_bill`: owed is a credit, an advance paid a debit; DocNumber its old number).
 type LedgerRow struct {
 	Kind        string
+	DocNumber   string
 	DocID       string
 	Number      int64
 	DocDate     time.Time

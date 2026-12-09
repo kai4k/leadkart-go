@@ -1,0 +1,214 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
+// whose startup is bounded in TestMain.
+// arch-test:sql-contract — opening payables in the payables list, ageing, statement and balance, and settled by payments, on real Postgres under RLS.
+
+package adapters_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+)
+
+// openingBooks is one company with one supplier and the purchase adapters over the shared pool.
+type openingBooks struct {
+	t        *testing.T
+	tx       *pg.Transactor
+	tid      tenant.ID
+	actor    membership.ID
+	supplier supplier.ID
+	openings *adapters.OpeningPayableRepository
+	reader   *adapters.Reader
+}
+
+func newOpeningBooks(t *testing.T) openingBooks {
+	t.Helper()
+	pool := purchasePool(t)
+	b := openingBooks{t: t, tx: pg.NewTransactor(pool), tid: tenant.ID(ids.NewV7().String()), actor: membership.ID(ids.NewV7().String())}
+	b.openings, b.reader = adapters.NewOpeningPayableRepository(pool, b.tx), adapters.NewReader(pool, b.tx)
+	b.supplier = b.newSupplier()
+	return b
+}
+
+func (b openingBooks) newSupplier() supplier.ID {
+	b.t.Helper()
+	s, err := supplier.New(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: b.tid, Actor: b.actor,
+		Details: supplier.Details{Name: "Carton Co " + ids.NewV7().String()[:8], Kind: supplier.KindPacking, StateCode: "29", PaymentTermsDays: 30},
+		Now:     time.Now().UTC()})
+	require.NoError(b.t, err)
+	require.NoError(b.t, adapters.NewSupplierRepository(purchasePool(b.t), b.tx).Add(b.t.Context(), s))
+	return s.ID()
+}
+
+// post posts what the company owed the supplier at the cut-over, due on due (negative: an advance paid).
+func (b openingBooks) post(sup supplier.ID, number, due string, open int64) openingpayable.ID {
+	b.t.Helper()
+	kind := openingpayable.KindBill
+	if number == "" {
+		kind = openingpayable.KindDifference
+	}
+	dueOn, err := time.Parse(time.DateOnly, due)
+	require.NoError(b.t, err)
+	o, err := openingpayable.New(openingpayable.NewInput{
+		ID: openingpayable.ID(ids.NewV7().String()), TenantID: b.tid, SupplierID: sup.String(), Kind: kind, Number: number,
+		BillDate: dueOn.AddDate(0, 0, -30), DueOn: dueOn, TermsDays: 30, OpenPaise: open, ImportID: ids.NewV7().String(),
+		Actor: b.actor, Now: time.Now().UTC(),
+	})
+	require.NoError(b.t, err)
+	require.NoError(b.t, b.openings.AddMany(b.t.Context(), b.tid, []*openingpayable.OpeningPayable{o}))
+	return o.ID()
+}
+
+// An opening payable is listed and aged like a bill: due 2026-05-10 and read on 2026-06-20 it is 41 days
+// past due (31-60), kind opening_bill, its old number as the invoice number; the not-yet-due one is not due;
+// an advance paid is never listed or aged.
+func TestPayables_OpeningPayableIsListedAndAged(t *testing.T) {
+	b := newOpeningBooks(t)
+	late := b.post(b.supplier, "OLD-7", "2026-05-10", 80_000)
+	notDue := b.post(b.supplier, "OLD-8", "2026-07-01", 20_000)
+	b.post(b.supplier, "", "2026-04-01", -15_000)
+	today := time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC)
+
+	page, err := adapters.BillReader{Reader: b.reader}.Payables(t.Context(), b.tid, query.PayablesFilter{Today: today}, query.Page{PageSize: 50})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2, "the advance is not listed")
+	first := page.Items[0]
+	require.Equal(t, query.PayableOpeningBill, first.Kind)
+	require.Equal(t, late.String(), first.ID)
+	require.Equal(t, "OLD-7", first.InvoiceNo)
+	require.Zero(t, first.Number)
+	require.Equal(t, int64(80_000), first.OutstandingPaise)
+	require.Equal(t, 41, first.DaysPastDue)
+	require.Equal(t, notDue.String(), page.Items[1].ID)
+
+	bucket := query.PayablesFilter{Today: today, Bucket: "31_60"}
+	require.True(t, bucket.ResolveBucket())
+	page, err = adapters.BillReader{Reader: b.reader}.Payables(t.Context(), b.tid, bucket, query.Page{PageSize: 50})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	require.Equal(t, late.String(), page.Items[0].ID)
+
+	ageing, err := adapters.BillReader{Reader: b.reader}.Ageing(t.Context(), b.tid, today)
+	require.NoError(t, err)
+	require.Equal(t, query.Bucket{Count: 1, AmountPaise: 80_000}, ageing.Days31To60)
+	require.Equal(t, query.Bucket{Count: 1, AmountPaise: 20_000}, ageing.NotDue)
+	require.Zero(t, ageing.Over60.Count, "the advance is never aged")
+
+	ledger, err := adapters.StatementReader{Reader: b.reader}.Statement(t.Context(), b.tid, b.supplier.String(), query.Page{PageSize: 50})
+	require.NoError(t, err)
+	require.Len(t, ledger.Items, 3)
+	byNumber := map[string]query.LedgerRow{}
+	for _, r := range ledger.Items {
+		require.Equal(t, query.PayableOpeningBill, r.Kind)
+		byNumber[r.DocNumber] = r
+	}
+	require.Equal(t, int64(80_000), byNumber["OLD-7"].CreditPaise, "owed is a credit to the supplier")
+	require.Equal(t, int64(15_000), byNumber[""].DebitPaise, "an advance paid is a debit")
+
+	other := newOpeningBooks(t)
+	page, err = adapters.BillReader{Reader: other.reader}.Payables(t.Context(), other.tid, query.PayablesFilter{Today: today}, query.Page{PageSize: 50})
+	require.NoError(t, err)
+	require.Empty(t, page.Items, "another company sees none of it")
+}
+
+// What the company paid a supplier before the cut-over stands on account in the supplier's balance; what
+// it owed is outstanding.
+func TestSupplierBalance_OpeningAdvanceIsOnAccount(t *testing.T) {
+	b := newOpeningBooks(t)
+	b.post(b.supplier, "OLD-1", "2026-05-10", 50_000)
+	b.post(b.supplier, "", "2026-04-01", -12_000)
+	outstanding, onAccount, err := adapters.SupplierReader{Reader: b.reader}.Balance(t.Context(), b.tid, b.supplier.String())
+	require.NoError(t, err)
+	require.Equal(t, int64(50_000), outstanding)
+	require.Equal(t, int64(12_000), onAccount)
+}
+
+// A payment's allocation settles an opening payable under its lock, in the payment's transaction; never
+// more than it owes, never an advance, never one of another supplier, and a refusal writes nothing. An
+// advance held on account is applied to one too.
+func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
+	b := newOpeningBooks(t)
+	op := b.post(b.supplier, "OLD-1", "2026-05-10", 50_000)
+	advance := b.post(b.supplier, "", "2026-04-01", -12_000)
+	pool := purchasePool(t)
+	payments := adapters.NewPaymentRepository(pool, b.tx)
+	bills := adapters.NewBillRepository(pool, b.tx)
+	record := command.NewRecordPaymentHandler(b.tx, payments, bills, b.openings, adapters.NewSupplierRepository(pool, b.tx),
+		adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
+		func() payment.ID { return payment.ID(ids.NewV7().String()) })
+	pay := func(sup supplier.ID, amount int64, allocs ...payment.Allocation) (command.RecordPaymentResult, error) {
+		return record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, SupplierID: sup.String(),
+			AmountPaise: amount, Method: payment.MethodNEFT, PaidOn: time.Now().UTC(), Allocations: allocs})
+	}
+
+	out, err := pay(b.supplier, 40_000, payment.Allocation{OpeningPayableID: op.String(), AmountPaise: 30_000})
+	require.NoError(t, err)
+	got, err := b.openings.GetByID(t.Context(), b.tid, op)
+	require.NoError(t, err)
+	require.Equal(t, int64(30_000), got.PaidPaise())
+	require.Equal(t, int64(20_000), got.OutstandingPaise())
+	require.Equal(t, int64(1), got.Version())
+	stored, err := payments.GetByID(t.Context(), b.tid, out.PaymentID)
+	require.NoError(t, err)
+	require.Equal(t, []payment.Allocation{{OpeningPayableID: op.String(), AmountPaise: 30_000}}, stored.Allocations())
+	require.Equal(t, int64(10_000), stored.OnAccountPaise())
+
+	_, err = pay(b.supplier, 20_001, payment.Allocation{OpeningPayableID: op.String(), AmountPaise: 20_001})
+	require.ErrorIs(t, err, openingpayable.ErrExceedsOutstanding)
+	_, err = pay(b.supplier, 1, payment.Allocation{OpeningPayableID: advance.String(), AmountPaise: 1})
+	require.ErrorIs(t, err, openingpayable.ErrExceedsOutstanding, "an advance paid owes nothing")
+	_, err = pay(b.newSupplier(), 1, payment.Allocation{OpeningPayableID: op.String(), AmountPaise: 1})
+	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
+	_, err = pay(b.supplier, 1, payment.Allocation{OpeningPayableID: ids.NewV7().String(), AmountPaise: 1})
+	require.ErrorIs(t, err, openingpayable.ErrNotFound)
+	got, err = b.openings.GetByID(t.Context(), b.tid, op)
+	require.NoError(t, err)
+	require.Equal(t, int64(20_000), got.OutstandingPaise(), "nothing written by a refusal")
+
+	apply := command.NewApplyAdvanceHandler(b.tx, payments, bills, b.openings, time.Now)
+	_, err = apply.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: b.tid, PaymentID: out.PaymentID,
+		Allocations: []payment.Allocation{{OpeningPayableID: op.String(), AmountPaise: 10_000}}})
+	require.NoError(t, err)
+	got, err = b.openings.GetByID(t.Context(), b.tid, op)
+	require.NoError(t, err)
+	require.Equal(t, int64(10_000), got.OutstandingPaise())
+	outstanding, onAccount, err := adapters.SupplierReader{Reader: b.reader}.Balance(t.Context(), b.tid, b.supplier.String())
+	require.NoError(t, err)
+	require.Equal(t, int64(10_000), outstanding)
+	require.Equal(t, int64(12_000), onAccount, "the payment's advance is used up; the opening advance stays")
+}
+
+// An import LeadKart staff run inside the company's operator scope names the operator's person, not a
+// membership (ADR 0080, preflight H1).
+func TestOpeningPayables_AStaffImportNamesTheOperator(t *testing.T) {
+	b := newOpeningBooks(t)
+	operator := ids.NewV7().String()
+	o, err := openingpayable.New(openingpayable.NewInput{
+		ID: openingpayable.ID(ids.NewV7().String()), TenantID: b.tid, SupplierID: b.supplier.String(), Kind: openingpayable.KindBill,
+		Number: "OLD-9", BillDate: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC), TermsDays: 15, OpenPaise: 9_000,
+		ImportID: ids.NewV7().String(), OperatorPersonID: operator, Now: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, b.openings.AddMany(t.Context(), b.tid, []*openingpayable.OpeningPayable{o}))
+	got, err := b.openings.GetByID(t.Context(), b.tid, o.ID())
+	require.NoError(t, err)
+	require.Empty(t, got.CreatedBy())
+	require.Equal(t, operator, got.OperatorPersonID())
+	require.Equal(t, "2026-04-16", got.DueOn().Format(time.DateOnly))
+	_, err = b.openings.GetByID(t.Context(), tenant.ID(ids.NewV7().String()), o.ID())
+	require.ErrorIs(t, err, openingpayable.ErrNotFound)
+}

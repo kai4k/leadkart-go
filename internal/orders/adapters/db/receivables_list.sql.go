@@ -182,18 +182,24 @@ func (q *Queries) ListPaymentReminders(ctx context.Context, arg ListPaymentRemin
 
 const listReceivablesPage = `-- name: ListReceivablesPage :many
 
-SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
-       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
-       last_reminded_at
-FROM   orders.receivables
-WHERE  tenant_id         = $1
-AND    outstanding_paise >= 1
-AND    (NOT $2::boolean OR customer_lead_id = ANY($3::uuid[]))
-AND    ($4::uuid IS NULL OR customer_lead_id = $4::uuid)
-AND    ($5::date IS NULL OR due_on >= $5::date)
-AND    ($6::date   IS NULL OR due_on <= $6::date)
-AND    (due_on, invoice_id) > ($7::date, $8::uuid)
-ORDER  BY due_on, invoice_id
+SELECT r.document_kind, r.document_id, r.invoice_id, r.order_id, r.opening_receivable_id, r.customer_lead_id, r.invoice_number,
+       r.issued_at, r.due_on, r.billed_paise, r.received_paise, r.credited_paise, r.written_off_paise, r.charges_paise,
+       (r.outstanding_paise - c.applied)::bigint AS outstanding_paise, c.applied AS credit_applied_paise, r.in_cheques_paise,
+       r.last_reminded_at
+FROM   orders.receivables r
+CROSS  JOIN LATERAL (
+         SELECT (CASE WHEN r.document_kind = 'opening'
+                      THEN orders.opening_credit_applied(r.tenant_id, r.customer_lead_id, r.due_on, r.document_id, r.outstanding_paise)
+                      ELSE 0 END)::bigint AS applied) c
+WHERE  r.tenant_id         = $1
+AND    r.outstanding_paise >= 1
+AND    CASE WHEN r.document_kind = 'opening' THEN r.outstanding_paise - c.applied >= 1 ELSE true END
+AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
+AND    ($4::uuid IS NULL OR r.customer_lead_id = $4::uuid)
+AND    ($5::date IS NULL OR r.due_on >= $5::date)
+AND    ($6::date   IS NULL OR r.due_on <= $6::date)
+AND    (r.due_on, r.document_id) > ($7::date, $8::uuid)
+ORDER  BY r.due_on, r.document_id
 LIMIT  $9
 `
 
@@ -210,27 +216,35 @@ type ListReceivablesPageParams struct {
 }
 
 type ListReceivablesPageRow struct {
-	InvoiceID        pgtype.UUID
-	OrderID          pgtype.UUID
-	CustomerLeadID   pgtype.UUID
-	InvoiceNumber    string
-	IssuedAt         pgtype.Timestamptz
-	DueOn            pgtype.Date
-	BilledPaise      int64
-	ReceivedPaise    int64
-	CreditedPaise    int64
-	WrittenOffPaise  int64
-	ChargesPaise     int64
-	OutstandingPaise int64
-	InChequesPaise   int64
-	LastRemindedAt   pgtype.Timestamptz
+	DocumentKind        string
+	DocumentID          pgtype.UUID
+	InvoiceID           pgtype.UUID
+	OrderID             pgtype.UUID
+	OpeningReceivableID pgtype.UUID
+	CustomerLeadID      pgtype.UUID
+	InvoiceNumber       string
+	IssuedAt            pgtype.Timestamptz
+	DueOn               pgtype.Date
+	BilledPaise         int64
+	ReceivedPaise       int64
+	CreditedPaise       int64
+	WrittenOffPaise     int64
+	ChargesPaise        int64
+	OutstandingPaise    int64
+	CreditAppliedPaise  int64
+	InChequesPaise      int64
+	LastRemindedAt      pgtype.Timestamptz
 }
 
 // Orders module — the receivables list and the due-date / reminder writers (backlog
 // receivables, migration 20261130040001). Reads the projection only; the status (not due,
 // due soon, due today, overdue) and the ageing bucket are derived in Go from due_on, so the
 // statement filters on a due-date RANGE the handler computed on the company's business day.
-// Open receivables (outstanding > 0), oldest due date first. Keyset on (due_on, invoice_id)
+// Open receivables (outstanding > 0), invoices and opening receivables alike (migration 20261210040001),
+// oldest due date first. A credit (outstanding < 0) is never listed or aged; it covers its customer's open
+// opening receivables oldest first, read-side (preflight m16, orders.opening_credit_applied): a row's
+// outstanding_paise is what is left after that cover (credit_applied_paise), and a row the cover clears is
+// not listed. Only opening rows call the function (one customer's rows each). Keyset on (due_on, document_id)
 // through idx_orders_receivables_tenant_open_due; the first page binds the low sentinel (-infinity, the
 // nil uuid), so the keyset is always a row comparison the walk starts from. The lead scope is bound as a
 // uuid array (restrict_leads false = the whole company). The filters are catch-all arms, so the reader
@@ -255,8 +269,11 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 	for rows.Next() {
 		var i ListReceivablesPageRow
 		if err := rows.Scan(
+			&i.DocumentKind,
+			&i.DocumentID,
 			&i.InvoiceID,
 			&i.OrderID,
+			&i.OpeningReceivableID,
 			&i.CustomerLeadID,
 			&i.InvoiceNumber,
 			&i.IssuedAt,
@@ -267,6 +284,7 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 			&i.WrittenOffPaise,
 			&i.ChargesPaise,
 			&i.OutstandingPaise,
+			&i.CreditAppliedPaise,
 			&i.InChequesPaise,
 			&i.LastRemindedAt,
 		); err != nil {
@@ -281,14 +299,15 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 }
 
 const listReceivablesToAlert = `-- name: ListReceivablesToAlert :many
-SELECT invoice_id, order_id, customer_lead_id, invoice_number, due_on, outstanding_paise, in_cheques_paise, alert_tier, alert_on
+SELECT document_id AS invoice_id, order_id, customer_lead_id, invoice_number, due_on, outstanding_paise, in_cheques_paise, alert_tier, alert_on
 FROM   orders.receivables
 WHERE  tenant_id         = $1
 AND    outstanding_paise >= 1
+AND    document_kind     = 'invoice'
 AND    due_on            <= $2::date
 AND    (NOT $3::boolean
-        OR (due_on, invoice_id) > ($4::date, $5::uuid))
-ORDER  BY due_on, invoice_id
+        OR (due_on, document_id) > ($4::date, $5::uuid))
+ORDER  BY due_on, document_id
 LIMIT  $6
 `
 
@@ -314,9 +333,10 @@ type ListReceivablesToAlertRow struct {
 }
 
 // Open receivables due on or before the bound (due soon, due today, overdue), oldest due date first,
-// keyset on (due_on, invoice_id) through idx_orders_receivables_tenant_open_due. in_cheques_paise comes
-// back so the job skips an invoice that cheques in hand or at the bank already cover (it is not a WHERE
-// term: a column-to-column filter would turn the index walk into a sort).
+// keyset on (due_on, document_id) through idx_orders_receivables_tenant_open_due (an invoice's document_id
+// is its invoice_id; opening receivables are filtered out of the walk: never alerted). in_cheques_paise
+// comes back so the job skips an invoice that cheques in hand or at the bank already cover (it is not a
+// WHERE term: a column-to-column filter would turn the index walk into a sort).
 func (q *Queries) ListReceivablesToAlert(ctx context.Context, arg ListReceivablesToAlertParams) ([]ListReceivablesToAlertRow, error) {
 	rows, err := q.db.Query(ctx, listReceivablesToAlert,
 		arg.TenantID,
@@ -358,9 +378,11 @@ const listTenantsWithOpenReceivables = `-- name: ListTenantsWithOpenReceivables 
 SELECT DISTINCT tenant_id
 FROM   orders.receivables
 WHERE  outstanding_paise >= 1
+AND    document_kind = 'invoice'
 `
 
-// The one cross-tenant read of the scan job (platform scope): the companies that have something owed.
+// The one cross-tenant read of the scan job (platform scope): the companies that have an invoice owed.
+// An opening receivable is never alerted: an imported old bill is not a reminder the company asked for.
 func (q *Queries) ListTenantsWithOpenReceivables(ctx context.Context) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listTenantsWithOpenReceivables)
 	if err != nil {

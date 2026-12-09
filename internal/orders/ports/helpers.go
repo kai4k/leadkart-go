@@ -559,7 +559,7 @@ func taxLinesToDto(lines []query.TaxLineView) []TaxLineDto {
 
 func paymentToDto(v query.PaymentView) PaymentDto {
 	return PaymentDto{
-		ID: v.ID, OrderID: v.OrderID, Kind: v.Kind, Method: v.Method,
+		ID: v.ID, OrderID: v.OrderID, OpeningReceivableID: v.OpeningReceivableID, Kind: v.Kind, Method: v.Method,
 		AmountPaise: v.AmountPaise, ExternalReference: v.ExternalReference, ReceivedAt: v.ReceivedAt,
 	}
 }

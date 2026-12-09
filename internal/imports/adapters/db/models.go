@@ -899,6 +899,24 @@ type OrdersInvoiceNumberSequence struct {
 	LastUsed      int64
 }
 
+// What a customer owed at the cut-over to LeadKart, from the old books: one open bill or the ledger difference. Posted once by an import, never changed or deleted; negative = an advance received. Counts in receivables like an invoice.
+type OrdersOpeningReceivable struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	Kind                  string
+	Number                string
+	BillDate              pgtype.Date
+	DueOn                 pgtype.Date
+	TermsDays             int32
+	BillAmountPaise       *int64
+	OpenPaise             int64
+	ImportID              pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+}
+
 // Order aggregate per BRD §6.4 + ADR 0063 fulfillment saga. Strict state machine quotation_approved → … → complete | cancelled. Confirmed items + totals snapshotted at creation.
 type OrdersOrder struct {
 	ID                           pgtype.UUID
@@ -954,6 +972,7 @@ type OrdersPayment struct {
 	RecordedByMembershipID pgtype.UUID
 	ChequeID               pgtype.UUID
 	ChequePresentation     *int32
+	OpeningReceivableID    pgtype.UUID
 }
 
 type OrdersPaymentReminderLog struct {
@@ -1013,7 +1032,13 @@ type OrdersReceivable struct {
 	AlertTier             *string
 	AlertOn               pgtype.Date
 	// Bounce charges the customer owes on this order's invoice, on top of the bill (cheque returns charged to the order).
-	ChargesPaise int64
+	ChargesPaise        int64
+	OpeningReceivableID pgtype.UUID
+	OperatorPersonID    pgtype.UUID
+	// invoice or opening, generated from which document id is set.
+	DocumentKind string
+	// The invoice or the opening receivable the row is for, generated.
+	DocumentID pgtype.UUID
 }
 
 // What a member billed: one row per invoice line and per credit note (negative), pre-tax. A projection written in the transaction that issues the document; read by the sales-target roll-up and the Home sales numbers.
@@ -1347,6 +1372,28 @@ type PurchaseMaterialMovement struct {
 	Reference             string
 	OccurredAt            pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+}
+
+// What the company owed a supplier at the cut-over to LeadKart, from the old books: one open bill or the ledger difference. Imported values written once; paid and outstanding move as payments are allocated. Negative = an advance paid. Never deleted.
+type PurchaseOpeningPayable struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	SupplierID            pgtype.UUID
+	Kind                  string
+	Number                string
+	BillDate              pgtype.Date
+	DueOn                 pgtype.Date
+	TermsDays             int32
+	BillAmountPaise       *int64
+	OpenPaise             int64
+	PaidPaise             int64
+	OutstandingPaise      int64
+	ImportID              pgtype.UUID
+	Version               int64
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070 D6, G4). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.

@@ -15,13 +15,9 @@ const customerExposure = `-- name: CustomerExposure :one
 SELECT
     COALESCE((SELECT SUM(r.outstanding_paise) FROM orders.receivables r
               WHERE r.tenant_id = $1 AND r.customer_lead_id = $2
-              AND   r.outstanding_paise >= 1), 0)::bigint AS receivable_paise,
-    (SELECT MIN(r.due_on) FROM orders.receivables r
-     WHERE r.tenant_id = $1 AND r.customer_lead_id = $2
-     AND   r.outstanding_paise >= 1)::date AS oldest_due_on,
-    COALESCE((SELECT SUM(r.outstanding_paise) FROM orders.receivables r
-              WHERE r.tenant_id = $1 AND r.customer_lead_id = $2
-              AND   r.outstanding_paise >= 1 AND r.due_on < $3::date), 0)::bigint AS overdue_paise,
+              AND   (r.outstanding_paise >= 1 OR (r.outstanding_paise < 0 AND r.document_kind = 'opening'))), 0)::bigint AS receivable_paise,
+    owed.oldest_due_on::date AS oldest_due_on,
+    owed.overdue_paise::bigint AS overdue_paise,
     COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net, 0))
               FROM orders.orders o
               CROSS JOIN LATERAL (
@@ -30,6 +26,16 @@ SELECT
                   WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id) pay
               WHERE o.tenant_id = $1 AND o.customer_lead_id = $2
               AND   o.state IN ('confirmed', 'packed')), 0)::bigint AS unbilled_paise
+FROM (
+    SELECT MIN(r.due_on) AS oldest_due_on,
+           COALESCE(SUM(n.owed) FILTER (WHERE r.due_on < $3::date), 0) AS overdue_paise
+    FROM   orders.receivables r
+    CROSS  JOIN LATERAL (
+             SELECT (r.outstanding_paise - CASE WHEN r.document_kind = 'opening'
+                         THEN orders.opening_credit_applied(r.tenant_id, r.customer_lead_id, r.due_on, r.document_id, r.outstanding_paise)
+                         ELSE 0 END)::bigint AS owed) n
+    WHERE  r.tenant_id = $1 AND r.customer_lead_id = $2
+    AND    r.outstanding_paise >= 1 AND n.owed >= 1) owed
 `
 
 type CustomerExposureParams struct {
@@ -46,7 +52,11 @@ type CustomerExposureRow struct {
 }
 
 // What one customer owes or will owe: open receivables (their oldest due date too) and the
-// unpaid part of orders confirmed or packed but not yet invoiced. Each part reads one partial index.
+// unpaid part of orders confirmed or packed but not yet invoiced. Each part reads one index.
+// Opening receivables count like invoices (migration 20261210040001); an opening credit (an advance
+// received, outstanding < 0) nets the receivable part and is never aged; it covers the customer's open
+// openings oldest first (preflight m16), so the oldest due date and the overdue part count only what the
+// cover leaves (one aggregate over the customer's open rows).
 func (q *Queries) CustomerExposure(ctx context.Context, arg CustomerExposureParams) (CustomerExposureRow, error) {
 	row := q.db.QueryRow(ctx, customerExposure, arg.TenantID, arg.CustomerLeadID, arg.OverdueBefore)
 	var i CustomerExposureRow
@@ -147,15 +157,29 @@ const listCustomerAccountsPage = `-- name: ListCustomerAccountsPage :many
 WITH open AS (
     SELECT r.customer_lead_id,
            SUM(r.outstanding_paise)::bigint AS outstanding_paise,
-           COALESCE(SUM(r.outstanding_paise) FILTER (WHERE r.due_on < $5::date), 0)::bigint AS overdue_paise,
-           MIN(r.due_on)::date AS oldest_due_on
+           COALESCE(SUM(n.owed) FILTER (WHERE r.due_on < $5::date AND n.owed >= 1), 0)::bigint AS overdue_paise,
+           MIN(r.due_on) FILTER (WHERE n.owed >= 1)::date AS oldest_due_on
     FROM   orders.receivables r
+    CROSS  JOIN LATERAL (
+             SELECT (r.outstanding_paise - CASE WHEN r.document_kind = 'opening'
+                         THEN orders.opening_credit_applied(r.tenant_id, r.customer_lead_id, r.due_on, r.document_id, r.outstanding_paise)
+                         ELSE 0 END)::bigint AS owed) n
     WHERE  r.tenant_id = $1
     AND    r.outstanding_paise >= 1
     AND    (NOT $6::boolean OR r.customer_lead_id = ANY($7::uuid[]))
     GROUP  BY r.customer_lead_id
+), credits AS (
+    SELECT r.customer_lead_id, SUM(r.outstanding_paise)::bigint AS credit_paise
+    FROM   orders.receivables r
+    WHERE  r.tenant_id = $1
+    AND    r.outstanding_paise < 0
+    AND    r.document_kind = 'opening'
+    AND    (NOT $6::boolean OR r.customer_lead_id = ANY($7::uuid[]))
+    GROUP  BY r.customer_lead_id
 ), customers AS (
     SELECT o.customer_lead_id FROM open o
+    UNION
+    SELECT cr.customer_lead_id FROM credits cr
     UNION
     SELECT a.customer_lead_id
     FROM   orders.customer_accounts a
@@ -163,7 +187,7 @@ WITH open AS (
     AND    (NOT $6::boolean OR a.customer_lead_id = ANY($7::uuid[]))
 )
 SELECT c.customer_lead_id,
-       COALESCE(o.outstanding_paise, 0)::bigint                  AS outstanding_paise,
+       (COALESCE(o.outstanding_paise, 0) + COALESCE(cr.credit_paise, 0))::bigint AS outstanding_paise,
        COALESCE(o.overdue_paise, 0)::bigint                      AS overdue_paise,
        o.oldest_due_on,
        COALESCE(o.oldest_due_on, DATE '9999-12-31')::date        AS sort_due_on,
@@ -173,6 +197,7 @@ SELECT c.customer_lead_id,
        COALESCE(a.version, 0)::bigint                            AS version
 FROM   customers c
 LEFT   JOIN open o ON o.customer_lead_id = c.customer_lead_id
+LEFT   JOIN credits cr ON cr.customer_lead_id = c.customer_lead_id
 LEFT   JOIN orders.customer_accounts a ON a.tenant_id = $1 AND a.customer_lead_id = c.customer_lead_id
 WHERE  (COALESCE(o.oldest_due_on, DATE '9999-12-31'), c.customer_lead_id) > ($2::date, $3::uuid)
 ORDER  BY sort_due_on, c.customer_lead_id
@@ -215,6 +240,14 @@ type ListCustomerAccountsPageRow struct {
 // unpaid invoices open at most; the plan gate (TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans)
 // seeds 12,000 invoices per company, 1,200 of them open over 800 customers, and holds the statement to the
 // partial index with no Seq Scan.
+//
+// Opening receivables (migration 20261210040001) are rows of the projection like invoices: an open one is in
+// `open` and ages by its due date. An opening credit (outstanding < 0, an advance received) is never aged:
+// it covers the customer's open openings oldest first, read-side (preflight m16, orders.opening_credit_applied,
+// called for opening rows only), so the overdue amount and the oldest due date count only what the cover
+// leaves, and it nets the customer's outstanding balance: `credits` reads the company's open
+// credits through the partial idx_orders_receivables_tenant_credits, and a customer who has only a credit is
+// listed too (it owes nothing, so it sorts with the customers who owe nothing).
 func (q *Queries) ListCustomerAccountsPage(ctx context.Context, arg ListCustomerAccountsPageParams) ([]ListCustomerAccountsPageRow, error) {
 	rows, err := q.db.Query(ctx, listCustomerAccountsPage,
 		arg.TenantID,

@@ -11,6 +11,30 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const lockOpeningReceivable = `-- name: LockOpeningReceivable :one
+SELECT customer_lead_id
+FROM   orders.receivables
+WHERE  tenant_id     = $1
+AND    document_kind = 'opening'
+AND    document_id   = $2
+FOR    NO KEY UPDATE
+`
+
+type LockOpeningReceivableParams struct {
+	TenantID            pgtype.UUID
+	OpeningReceivableID pgtype.UUID
+}
+
+// Serialises the payments of ONE opening receivable (each recomputes the receivable from a new snapshot
+// after its insert): its receivable row, locked FOR NO KEY UPDATE like an order's (the opening itself is
+// never updated, so it has no UPDATE policy to lock under). No row: no such opening in the company.
+func (q *Queries) LockOpeningReceivable(ctx context.Context, arg LockOpeningReceivableParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockOpeningReceivable, arg.TenantID, arg.OpeningReceivableID)
+	var customer_lead_id pgtype.UUID
+	err := row.Scan(&customer_lead_id)
+	return customer_lead_id, err
+}
+
 const lockOrderForReceivable = `-- name: LockOrderForReceivable :exec
 
 SELECT 1
@@ -25,7 +49,7 @@ type LockOrderForReceivableParams struct {
 	OrderID  pgtype.UUID
 }
 
-// Orders module — the receivables projection (what customers owe, one row per invoice).
+// Orders module — the receivables projection (what customers owe, one row per invoice or opening receivable).
 // Written in the transaction of the invoice, payment or credit note that changes it; read
 // by the Home summary (home_facts.sql). See migration 20261126100016.
 // Serialises the projection writers of ONE order: an invoice, a payment and a credit note
@@ -56,6 +80,45 @@ func (q *Queries) OrderOfInvoice(ctx context.Context, arg OrderOfInvoiceParams) 
 	var order_id pgtype.UUID
 	err := row.Scan(&order_id)
 	return order_id, err
+}
+
+const refreshOpeningReceivable = `-- name: RefreshOpeningReceivable :exec
+INSERT INTO orders.receivables (
+    tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at, due_on,
+    billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, in_cheques_paise,
+    outstanding_paise, updated_at, created_by_membership_id, operator_person_id
+)
+SELECT r.tenant_id, r.id, r.customer_lead_id, r.number, (r.bill_date::timestamp AT TIME ZONE 'UTC'), r.due_on,
+       r.open_paise, pay.net, 0, 0, 0, 0,
+       r.open_paise - pay.net, now(), r.created_by_membership_id, r.operator_person_id
+FROM   orders.opening_receivables r
+CROSS  JOIN LATERAL (
+         SELECT COALESCE(SUM(CASE WHEN p.kind = 'refund' THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
+         FROM   orders.payments p
+         WHERE  p.tenant_id = r.tenant_id AND p.opening_receivable_id = r.id) pay
+WHERE  r.tenant_id = $1
+AND    r.id = ANY($2::uuid[])
+ON CONFLICT (tenant_id, document_kind, document_id) DO UPDATE SET
+    received_paise    = EXCLUDED.received_paise,
+    outstanding_paise = EXCLUDED.outstanding_paise,
+    updated_at        = EXCLUDED.updated_at
+`
+
+type RefreshOpeningReceivableParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+// Recomputes the receivable of each named opening receivable (migration 20261210040001) from its source
+// rows, in the transaction of the openings' insert or of a payment of one (bounded: each opening's own
+// payments, through idx_orders_payments_tenant_opening_received): outstanding = open - net payments
+// (refunds negative). An opening takes no credit note, write-off, bounce charge or cheque, so those stay
+// 0 and the row adds up (orders_receivables_adds_up_check); a negative open amount (a credit) stays
+// negative until refunded. The bill date is the row's issue instant: midnight UTC of it, whatever the
+// session's time zone.
+func (q *Queries) RefreshOpeningReceivable(ctx context.Context, arg RefreshOpeningReceivableParams) error {
+	_, err := q.db.Exec(ctx, refreshOpeningReceivable, arg.TenantID, arg.Ids)
+	return err
 }
 
 const refreshReceivable = `-- name: RefreshReceivable :exec
