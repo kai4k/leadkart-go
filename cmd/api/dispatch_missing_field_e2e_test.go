@@ -77,9 +77,39 @@ func TestE2E_Dispatch_CustomerWithoutAddressOrPincode(t *testing.T) {
 		}
 	}
 
+	// The lead shows the gap the dispatch refuses on, at its stage (a prospect, never converted:
+	// review t4 I1): one gap table drives the DTO and the action.
+	shows := func(field string) {
+		t.Helper()
+		var lead struct {
+			Stage         string `json:"stage"`
+			MissingFields []struct {
+				Field  string   `json:"field"`
+				Blocks []string `json:"blocks"`
+			} `json:"missing_fields"`
+		}
+		if r := f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads/"+order.CustomerLeadID, tok, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &lead) != nil {
+			t.Fatalf("read the lead: %d %s", r.status, r.body)
+		}
+		if lead.Stage == "converted" {
+			t.Fatal("the fixture's customer is a prospect; this proves the gap shows before conversion")
+		}
+		for _, g := range lead.MissingFields {
+			if g.Field == field {
+				if len(g.Blocks) != 1 || g.Blocks[0] != "dispatch" {
+					t.Fatalf("gap %s blocks %v, want [dispatch]", field, g.Blocks)
+				}
+				return
+			}
+		}
+		t.Fatalf("the lead's missing_fields %+v name no %s", lead.MissingFields, field)
+	}
+
 	setAddress("", "")
+	shows("address")
 	refused("address")
 	setAddress("12 MG Road", "")
+	shows("pincode")
 	refused("pincode")
 	setAddress("12 MG Road", "560001")
 	if r := f.authedJSON(t, http.MethodPost, base+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BD-ADDR-1"}); r.status != http.StatusOK {

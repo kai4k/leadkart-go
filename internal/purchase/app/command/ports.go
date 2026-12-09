@@ -49,8 +49,11 @@ type MakerError struct{ Field, Code string }
 
 func (e *MakerError) Error() string { return "purchase: the new batch's " + e.Field + ": " + e.Code }
 
-// fieldGSTRate is the product field a purchase line needs (completeness code).
-const fieldGSTRate = "gst_rate"
+// The fields purchasing needs (completeness codes): a product line's GST rate, the company's GSTIN.
+const (
+	fieldGSTRate = "gst_rate"
+	fieldGSTIN   = "gstin"
+)
 
 // ItemFacts are the catalogue facts a document line stamps from the master.
 type ItemFacts struct {
@@ -128,7 +131,7 @@ type CompanyGST struct {
 func (c CompanyGST) State() (string, error) {
 	if c.StateCode == "" {
 		return "", &completeness.MissingError{
-			Kind: completeness.KindCompany, RecordID: c.ID, RecordName: c.Name, Field: "gstin", Action: completeness.ActionPurchasing,
+			Kind: completeness.KindCompany, RecordID: c.ID, RecordName: c.Name, Field: fieldGSTIN, Action: completeness.ActionPurchasing,
 		}
 	}
 	return c.StateCode, nil

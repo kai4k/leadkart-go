@@ -85,14 +85,13 @@ func (l *CrmLead) ImportID() string { return l.importID }
 // uuid.Nil otherwise.
 func (l *CrmLead) OperatorPersonID() uuid.UUID { return l.operatorPersonID }
 
-// MissingFields is the lead's gaps as a customer (computed, never stored), in [GapFields] order,
-// each with what it blocks: no phone (calling), no pincode or address (dispatch), no state (quoting,
-// invoicing). Kind customer is a converted lead (preflight M13): the counts and the ?missing= filter
-// read converted leads only, and a lead at any other stage names none.
+// MissingFields is the lead's gaps (computed, never stored), in [GapFields] order, each with what it
+// blocks: no phone (calling), no pincode or address (dispatch), no state (quoting, invoicing). Named
+// at ANY stage, because the actions enforce them at any stage (an order's customer need not be
+// converted): the DTO's blocks are what the actions refuse on (review t4 I1, superseding preflight
+// M13 for the DTO). The ?missing= filter and the counts still read the customers only (stage
+// converted, their own partial index).
 func (l *CrmLead) MissingFields() []completeness.Gap {
-	if l.stage != StageConverted {
-		return nil
-	}
 	p := l.profile
 	var gaps []completeness.Gap
 	for _, f := range []struct {

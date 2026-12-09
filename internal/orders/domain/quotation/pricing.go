@@ -68,6 +68,9 @@ type CatalogPrice struct {
 	// MRPMissing: sellable batches exist and none carries an MRP (Ruling 9). A product with no
 	// sellable batch quotes as before; one whose stock carries no MRP does not.
 	MRPMissing bool
+	// MRPMissingBatch is, when MRPMissing, a sellable batch to fill (the oldest, as Inventory reads it): the
+	// MRP is printed on the batch, so the refusal names the batch the user opens.
+	MRPMissingBatch BatchRef
 	// HSN is the product's HSN code: the line carries it to the invoice.
 	HSN string
 }
@@ -79,8 +82,13 @@ func (p CatalogPrice) missing(field string) *completeness.MissingError {
 	}
 }
 
-// requireComplete answers the first field of the master a line needs and the product misses: its
-// HSN, its GST rate, then the MRP of its stock.
+// BatchRef names a batch: its id and its printed batch number.
+type BatchRef struct {
+	ID, Number string
+}
+
+// requireComplete answers the first field a line needs that the records miss: the product's HSN, its
+// GST rate, then the MRP of its stock (named on the batch, where it is filled; the batch gap table row).
 func (p CatalogPrice) requireComplete() error {
 	switch {
 	case strings.TrimSpace(p.HSN) == "":
@@ -88,7 +96,10 @@ func (p CatalogPrice) requireComplete() error {
 	case !p.GSTRateSet:
 		return p.missing(FieldGSTRate)
 	case p.MRPMissing:
-		return p.missing(FieldMRP)
+		return &completeness.MissingError{
+			Kind: completeness.KindBatch, RecordID: p.MRPMissingBatch.ID, RecordName: p.MRPMissingBatch.Number,
+			Field: FieldMRP, Action: completeness.ActionQuoting,
+		}
 	}
 	return nil
 }
@@ -127,12 +138,14 @@ func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 	if !price.Active {
 		return LineItem{}, fmt.Errorf("%w: %s", ErrProductInactive, req.ProductID)
 	}
+	// A gap is answered before the price: an imported product without a sale rate names its missing
+	// field; product_unpriced is a complete product with no price at all (no sale rate, no stock).
+	if err := price.requireComplete(); err != nil {
+		return LineItem{}, err
+	}
 	list := price.ListRatePaise()
 	if list <= 0 {
 		return LineItem{}, fmt.Errorf("%w: %s", ErrProductUnpriced, req.ProductID)
-	}
-	if err := price.requireComplete(); err != nil {
-		return LineItem{}, err
 	}
 	if req.DiscountBps < 0 || req.DiscountBps >= FullDiscountBps {
 		return LineItem{}, fmt.Errorf("%w: line.discount_bps must be 0..%d (got %d)", ErrInvalid, FullDiscountBps-1, req.DiscountBps)

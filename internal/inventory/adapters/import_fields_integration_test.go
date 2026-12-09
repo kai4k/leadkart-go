@@ -287,7 +287,7 @@ func TestHeldStock_FirstHeldBatchWithoutMRP(t *testing.T) {
 	got, ok, err := movements.FirstHeldBatchWithoutMRP(rig.ctx, rig.tid, order)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, query.HeldBatch{ID: noMRP.ID().String(), Number: noMRP.BatchNumber()}, got)
+	require.Equal(t, query.BatchRef{ID: noMRP.ID().String(), Number: noMRP.BatchNumber()}, got)
 }
 
 // Ruling 9: a product whose sellable batches all lack an MRP is answered MRPMissing (it is not
@@ -298,7 +298,10 @@ func TestProductPrices_MRPMissingOnlyWhenSellableStockCarriesNone(t *testing.T) 
 	mrp := int64(25000)
 	exp := monthEnd(2027, time.June)
 	noMRP := rig.product(t, product.Spec{DosageForm: "Tablet", DefaultSaleRatePaise: 9000})
-	rig.importedBatch(t, noMRP, batch.ImportSpec{ExpiryDate: exp}, 10)
+	first, second := rig.importedBatch(t, noMRP, batch.ImportSpec{ExpiryDate: exp}, 10), rig.importedBatch(t, noMRP, batch.ImportSpec{ExpiryDate: exp}, 10)
+	if second.ID().String() < first.ID().String() {
+		first = second
+	}
 	mixed := rig.product(t, product.Spec{DosageForm: "Tablet", DefaultSaleRatePaise: 9000})
 	rig.importedBatch(t, mixed, batch.ImportSpec{ExpiryDate: exp}, 10)
 	rig.importedBatch(t, mixed, batch.ImportSpec{ExpiryDate: exp, MRPPaise: &mrp}, 10)
@@ -314,7 +317,10 @@ func TestProductPrices_MRPMissingOnlyWhenSellableStockCarriesNone(t *testing.T) 
 	}
 	require.True(t, byID[noMRP.String()].MRPMissing)
 	require.Zero(t, byID[noMRP.String()].MrpPaise)
+	require.Equal(t, query.BatchRef{ID: first.ID().String(), Number: first.BatchNumber()}, byID[noMRP.String()].MRPMissingBatch,
+		"the sellable batch to fill: the oldest, its lowest id (review t4 m2)")
 	require.False(t, byID[mixed.String()].MRPMissing)
+	require.Zero(t, byID[mixed.String()].MRPMissingBatch, "names a batch only when the MRP is missing")
 	require.Equal(t, mrp, byID[mixed.String()].MrpPaise, "the lowest MRP among the batches that carry one")
 	require.False(t, byID[noStock.String()].MRPMissing, "no sellable stock: quoted as before")
 }

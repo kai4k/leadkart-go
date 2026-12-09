@@ -241,14 +241,14 @@ func (r *StockMovementRepository) CountExpiredBatchesHeldByOrder(ctx context.Con
 // FirstHeldBatchWithoutMRP answers a batch the order still holds units on that carries no printed
 // MRP (the lowest batch number). Joins the ambient tx when present, else opens its own tenant-scoped
 // read tx. Satisfies query.HeldMRPReader.
-func (r *StockMovementRepository) FirstHeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderRef string) (query.HeldBatch, bool, error) {
+func (r *StockMovementRepository) FirstHeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderRef string) (query.BatchRef, bool, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
-		return query.HeldBatch{}, false, fmt.Errorf("movement repo: parse tenant id: %w", err)
+		return query.BatchRef{}, false, fmt.Errorf("movement repo: parse tenant id: %w", err)
 	}
 	ref := orderRef
 	var (
-		out   query.HeldBatch
+		out   query.BatchRef
 		found bool
 	)
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
@@ -257,7 +257,7 @@ func (r *StockMovementRepository) FirstHeldBatchWithoutMRP(ctx context.Context, 
 			return fmt.Errorf("movement repo: held batch without mrp: %w", qerr)
 		}
 		if len(rows) > 0 {
-			out, found = query.HeldBatch{ID: pgconv.UUIDFromPg(rows[0].ID).String(), Number: rows[0].BatchNumber}, true
+			out, found = query.BatchRef{ID: pgconv.UUIDFromPg(rows[0].ID).String(), Number: rows[0].BatchNumber}, true
 		}
 		return nil
 	})

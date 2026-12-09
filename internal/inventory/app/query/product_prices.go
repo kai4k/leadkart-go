@@ -26,7 +26,9 @@ type ProductPrice struct {
 	MrpPaise int64
 	// MRPMissing: the product has sellable batches and none of them carries an MRP (an imported
 	// batch): Orders does not quote it (Ruling 9).
-	MRPMissing           bool
+	MRPMissing bool
+	// MRPMissingBatch is, when MRPMissing, a sellable batch to fill (the oldest: its lowest id).
+	MRPMissingBatch      BatchRef
 	DefaultSaleRatePaise int64
 	GstRateBps           int32
 	// GSTRateSet is false for a product imported without a rate (GstRateBps is then 0, not a

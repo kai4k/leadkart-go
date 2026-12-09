@@ -58,15 +58,15 @@ func (h OrderHoldExpiryHandler) Handle(ctx context.Context, q OrderHoldExpiryQue
 	return n > 0, nil
 }
 
-// HeldBatch names a batch an order holds units on: its id and its printed batch number.
-type HeldBatch struct {
+// BatchRef names a batch: its id and its printed batch number.
+type BatchRef struct {
 	ID     string
 	Number string
 }
 
 // HeldMRPReader answers a batch an order still holds units on that carries no printed MRP.
 type HeldMRPReader interface {
-	FirstHeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderRef string) (HeldBatch, bool, error)
+	FirstHeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderRef string) (BatchRef, bool, error)
 }
 
 // OrderHoldMRPHandler answers Orders' pre-invoice question: does this order hold a batch without a
@@ -85,16 +85,23 @@ func NewOrderHoldMRPHandler(reader HeldMRPReader) OrderHoldMRPHandler {
 	return OrderHoldMRPHandler{reader: reader}
 }
 
+// OrderHoldMRPQuery is the input of [OrderHoldMRPHandler]: the company and the order (its id, the
+// movements' source reference).
+type OrderHoldMRPQuery struct {
+	TenantID tenant.ID
+	OrderID  string
+}
+
 // HeldWithoutMRP is the answer of [OrderHoldMRPHandler]: Found and the batch when the order holds
 // one without a printed MRP.
 type HeldWithoutMRP struct {
-	Batch HeldBatch
+	Batch BatchRef
 	Found bool
 }
 
 // Handle answers the held batch without an MRP (the lowest batch number); Found is false when every
 // held batch has one, or the order holds nothing.
-func (h OrderHoldMRPHandler) Handle(ctx context.Context, q OrderHoldExpiryQuery) (HeldWithoutMRP, error) {
+func (h OrderHoldMRPHandler) Handle(ctx context.Context, q OrderHoldMRPQuery) (HeldWithoutMRP, error) {
 	if q.TenantID.IsZero() {
 		return HeldWithoutMRP{}, errors.New("order hold mrp: tenant id required")
 	}

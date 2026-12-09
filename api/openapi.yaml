@@ -5711,11 +5711,13 @@ paths:
         anything after the JSON object, is 400 `invalid_body`, and nothing is written. The company's discount rules
         bind everyone: with `pricing.discount_enabled` off any discount is 422 `discount_disabled`; a
         line above `pricing.discount_max_bps` is 422 `discount_over_company_cap`. Unknown, inactive
-        and unpriced products are 422 `product_not_found`, `product_inactive`, `product_unpriced`.
+        and unpriced products are 422 `product_not_found`, `product_inactive`, `product_unpriced` (a complete
+        product with neither a sale rate nor sellable stock; a missing field is answered first).
         A field a quote needs that a record misses (workbook importer: an imported record may be
         incomplete) is 422 `missing_field` with `missing: {kind, record_id, record_name, field, action:
-        quoting}` naming the record, and nothing is written: a product without an HSN code, a GST rate
-        (`gst_rate`), or (its sellable batches all lacking one) an MRP (`mrp`), with `errors:
+        quoting}` naming the record, and nothing is written: a product without an HSN code (`product`
+        `hsn_code`) or a GST rate (`product` `gst_rate`), or whose sellable batches all lack an MRP (`batch`
+        `mrp`, naming the oldest such batch: the MRP is filled on the batch), with `errors:
         {"items[i].product_id": ["missing_field"]}` naming the line (0-based); a company without a GSTIN
         (`company` `gstin`: it may not charge GST, and its state is the GSTIN's); a customer lead with no
         state recorded (`customer` `state_code`, `errors: {"customer_lead_id": ["missing_field"]}`): the
@@ -9575,6 +9577,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`period_too_large`; `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: the tax heads need the company's GST state, read from its GSTIN; record it first)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/job-work-challans/{challanId}:
@@ -11909,7 +11912,7 @@ components:
       type: object
       required: [id, tenant_id, stage, temperature, contact_name, phone_e164, has_drug_licence, has_gst, gst_verified, source, created_at, missing_fields, incomplete]
       description: |
-        A customer (a lead at stage `converted`) a workbook import created (`source` `imported`) may be INCOMPLETE: `phone_e164` is then null, and `missing_fields` names each gap with the actions it blocks (no `phone` blocks calling, `POST /crm/leads/{leadId}/calls` answers 422 `missing_field`; no `pincode` or `address` blocks dispatch; no `state_code` blocks quoting and invoicing). A lead at any other stage is not a customer and names no gaps. The PATCH fills a gap; a lead that has a phone keeps one.
+        A customer (a lead at stage `converted`) a workbook import created (`source` `imported`) may be INCOMPLETE: `phone_e164` is then null, and `missing_fields` names each gap with the actions it blocks (no `phone` blocks calling, `POST /crm/leads/{leadId}/calls` answers 422 `missing_field`; no `pincode` or `address` blocks dispatch; no `state_code` blocks quoting and invoicing). A lead at ANY stage names the gaps its actions enforce, since calling, quoting, invoicing and dispatch refuse on them at any stage (an order's customer need not be converted); `GET /crm/leads?missing=` and the counts keep the customers (stage `converted`) only. The PATCH fills a gap; a lead that has a phone keeps one.
       properties:
         id:                          { type: string, format: uuid }
         tenant_id:                   { type: string, format: uuid }

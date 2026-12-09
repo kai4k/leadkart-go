@@ -25,7 +25,8 @@ func (b CatalogPrices) CatalogPrices(ctx context.Context, tenantID tenant.ID, pr
 	for id, p := range got {
 		out[id] = quotation.CatalogPrice{
 			ProductID: p.ProductID, SKU: p.SKU, Name: p.Name, Active: p.Active,
-			MrpPaise: p.MrpPaise, MRPMissing: p.MRPMissing, DefaultSaleRatePaise: p.DefaultSaleRatePaise,
+			MrpPaise: p.MrpPaise, DefaultSaleRatePaise: p.DefaultSaleRatePaise,
+			MRPMissing: p.MRPMissing, MRPMissingBatch: quotation.BatchRef{ID: p.MRPMissingBatch.ID, Number: p.MRPMissingBatch.Number},
 			GstRateBps: p.GstRateBps, GSTRateSet: p.GSTRateSet, HSN: p.HSN,
 		}
 	}

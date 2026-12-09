@@ -34,6 +34,6 @@ var _ orderscommand.HeldStockMRPReader = HeldStockMRP{}
 
 // HeldBatchWithoutMRP answers Orders' question from Inventory's read.
 func (b HeldStockMRP) HeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderID order.ID) (orderscommand.HeldBatch, bool, error) {
-	got, err := b.Held.Handle(ctx, inventoryquery.OrderHoldExpiryQuery{TenantID: tenantID, OrderID: orderID.String()})
+	got, err := b.Held.Handle(ctx, inventoryquery.OrderHoldMRPQuery{TenantID: tenantID, OrderID: orderID.String()})
 	return orderscommand.HeldBatch{ID: got.Batch.ID, Number: got.Batch.Number}, got.Found, err
 }

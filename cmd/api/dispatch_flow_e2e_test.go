@@ -218,6 +218,17 @@ func startStockStack(t *testing.T, pool *pgxpool.Pool) *fulfilmentStack {
 // G2d B1) and a hold to ship (ADR 0072).
 func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
 	t.Helper()
+	orderID, orderPath := packedOrderID(t, f, tok, sku)
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil); r.status != http.StatusOK {
+		t.Fatalf("invoice: %d %s", r.status, r.body)
+	}
+	return orderID
+}
+
+// packedOrderID is [invoicedOrderID] up to the pack: a real order that holds 10 units of valid stock,
+// packed and not yet invoiced; it returns its id and path.
+func packedOrderID(t *testing.T, f e2eFixture, tok, sku string) (orderID, orderPath string) {
+	t.Helper()
 	startStockStack(t, f.Pool)
 	productID := invCreateProduct(t, f, tok, sku, nil)
 	now := time.Now().UTC()
@@ -226,7 +237,7 @@ func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
 		t.Fatalf("add batch: %d %s", add.status, add.body)
 	}
 	batchID, _ := invObj(t, add.body)["batch_id"].(string)
-	orderID, orderPath := confirmedOrderOn(t, f, tok, productID, sku)
+	orderID, orderPath = confirmedOrderOn(t, f, tok, productID, sku)
 	waitFor(t, "the confirmed order reserves 10 units", func() bool {
 		b := invObj(t, f.authedJSON(t, http.MethodGet, "/api/v1/inventory/batches/"+batchID, tok, nil).body)
 		r, _ := b["quantity_reserved"].(float64)
@@ -235,8 +246,5 @@ func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil); r.status != http.StatusOK {
-		t.Fatalf("invoice: %d %s", r.status, r.body)
-	}
-	return orderID
+	return orderID, orderPath
 }

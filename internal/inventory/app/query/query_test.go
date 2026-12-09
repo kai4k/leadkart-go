@@ -497,15 +497,15 @@ func TestOrderHoldExpiry_NothingExpiredAndErrors(t *testing.T) {
 // ----- order hold MRP -------------------------------------------------------
 
 type fakeHeldMRP struct {
-	batch  *query.HeldBatch
+	batch  *query.BatchRef
 	err    error
 	gotRef string
 }
 
-func (f *fakeHeldMRP) FirstHeldBatchWithoutMRP(_ context.Context, _ tenant.ID, ref string) (query.HeldBatch, bool, error) {
+func (f *fakeHeldMRP) FirstHeldBatchWithoutMRP(_ context.Context, _ tenant.ID, ref string) (query.BatchRef, bool, error) {
 	f.gotRef = ref
 	if f.batch == nil {
-		return query.HeldBatch{}, false, f.err
+		return query.BatchRef{}, false, f.err
 	}
 	return *f.batch, true, f.err
 }
@@ -513,19 +513,19 @@ func (f *fakeHeldMRP) FirstHeldBatchWithoutMRP(_ context.Context, _ tenant.ID, r
 // Ruling 9: the invoice asks for a held batch without an MRP; the reader's answer is passed on.
 func TestOrderHoldMRP_NamesTheHeldBatchWithoutAnMRP(t *testing.T) {
 	t.Parallel()
-	reader := &fakeHeldMRP{batch: &query.HeldBatch{ID: "b1", Number: "NB24"}}
-	got, err := query.NewOrderHoldMRPHandler(reader).Handle(t.Context(), query.OrderHoldExpiryQuery{TenantID: "t", OrderID: "order-1"})
-	if err != nil || got != (query.HeldWithoutMRP{Batch: query.HeldBatch{ID: "b1", Number: "NB24"}, Found: true}) || reader.gotRef != "order-1" {
+	reader := &fakeHeldMRP{batch: &query.BatchRef{ID: "b1", Number: "NB24"}}
+	got, err := query.NewOrderHoldMRPHandler(reader).Handle(t.Context(), query.OrderHoldMRPQuery{TenantID: "t", OrderID: "order-1"})
+	if err != nil || got != (query.HeldWithoutMRP{Batch: query.BatchRef{ID: "b1", Number: "NB24"}, Found: true}) || reader.gotRef != "order-1" {
 		t.Fatalf("got %+v %v (asked %q); want NB24 for order-1", got, err, reader.gotRef)
 	}
-	if got, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{}).Handle(t.Context(), query.OrderHoldExpiryQuery{TenantID: "t", OrderID: "o"}); err != nil || got.Found {
+	if got, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{}).Handle(t.Context(), query.OrderHoldMRPQuery{TenantID: "t", OrderID: "o"}); err != nil || got.Found {
 		t.Fatalf("every held batch has an MRP: got %+v, %v", got, err)
 	}
 	boom := errors.New("db down")
-	if _, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{err: boom}).Handle(t.Context(), query.OrderHoldExpiryQuery{TenantID: "t", OrderID: "o"}); !errors.Is(err, boom) {
+	if _, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{err: boom}).Handle(t.Context(), query.OrderHoldMRPQuery{TenantID: "t", OrderID: "o"}); !errors.Is(err, boom) {
 		t.Fatalf("reader error lost: %v", err)
 	}
-	for _, q := range []query.OrderHoldExpiryQuery{{OrderID: "o"}, {TenantID: "t"}} {
+	for _, q := range []query.OrderHoldMRPQuery{{OrderID: "o"}, {TenantID: "t"}} {
 		if _, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{}).Handle(t.Context(), q); err == nil {
 			t.Fatalf("%+v: tenant and order required", q)
 		}

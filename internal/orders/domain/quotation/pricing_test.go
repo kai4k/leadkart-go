@@ -78,11 +78,38 @@ func TestPriceLine_MissingGSTRate(t *testing.T) {
 // against the printed price).
 func TestPriceLine_SellableBatchesWithoutMRP(t *testing.T) {
 	t.Parallel()
-	p := priced("NEMOCIN 500 INJ", func(p *quotation.CatalogPrice) { p.MrpPaise, p.MRPMissing = 0, true })
-	_, err := quotation.PriceLines([]quotation.LineRequest{{ProductID: "p1", Quantity: 1}}, map[string]quotation.CatalogPrice{"p1": p})
+	withoutMRP := func(p *quotation.CatalogPrice) {
+		p.MrpPaise, p.MRPMissing, p.MRPMissingBatch = 0, true, quotation.BatchRef{ID: "b1", Number: "NB24"}
+	}
+	want := completeness.MissingError{Kind: "batch", RecordID: "b1", RecordName: "NB24", Field: "mrp", Action: "quoting", Path: "items[0].product_id"}
+	// The MRP is filled on the batch, so the refusal names the batch the user opens to fill it (review
+	// t4 m2: the batch gap table row, mrp blocks quoting).
+	_, err := quotation.PriceLines([]quotation.LineRequest{{ProductID: "p1", Quantity: 1}}, map[string]quotation.CatalogPrice{"p1": priced("NEMOCIN 500 INJ", withoutMRP)})
 	var m *completeness.MissingError
 	require.ErrorAs(t, err, &m)
-	require.Equal(t, completeness.MissingError{Kind: "product", RecordID: "p1", RecordName: "NEMOCIN 500 INJ", Field: "mrp", Action: "quoting", Path: "items[0].product_id"}, *m)
+	require.Equal(t, want, *m)
+	require.Equal(t, []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing}, completeness.GapOf(completeness.KindBatch, m.Field).Blocks)
+
+	// Review t4 m1: without a sale rate either, the gap is still the answer, never product_unpriced.
+	noRate := priced("NEMOCIN 500 INJ", withoutMRP, func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise = 0 })
+	_, err = quotation.PriceLines([]quotation.LineRequest{{ProductID: "p1", Quantity: 1}}, map[string]quotation.CatalogPrice{"p1": noRate})
+	require.ErrorAs(t, err, &m)
+	require.Equal(t, want, *m)
+}
+
+// Review t4 m1: a gap in the master is answered before the price, so an imported product without a
+// sale rate names its missing field; product_unpriced is left for a complete product with no price
+// at all (no sale rate and no sellable stock).
+func TestPriceLine_AGapIsAnsweredBeforeTheMissingPrice(t *testing.T) {
+	t.Parallel()
+	noPrice := func(p *quotation.CatalogPrice) { p.DefaultSaleRatePaise, p.MrpPaise = 0, 0 }
+	_, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p1", Quantity: 1}, priced("NEMOCIN 500 INJ", noPrice, withHSN("")))
+	var m *completeness.MissingError
+	require.ErrorAs(t, err, &m)
+	require.Equal(t, "hsn_code", m.Field)
+
+	_, err = quotation.PriceLine(quotation.LineRequest{ProductID: "p1", Quantity: 1}, priced("NEMOCIN 500 INJ", noPrice))
+	require.ErrorIs(t, err, quotation.ErrProductUnpriced)
 }
 
 // Ruling 9: a product with no sellable stock quotes as before, from its sale rate.
