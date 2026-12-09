@@ -91,6 +91,66 @@ func (c chunkMeta) author() (membership.ID, uuid.UUID) {
 	return membership.ID(c.actor.MembershipID.String()), c.actor.OperatorPersonID
 }
 
+// metaOf is the facts of one chunk of req. A retry is never a dry run.
+func metaOf[R any](tid tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[R], commandID uuid.UUID, retry bool) chunkMeta {
+	return chunkMeta{tenantID: tid, actor: actor, importID: req.ImportID, fileName: req.FileName,
+		dryRun: req.DryRun && !retry, lastChunk: req.LastChunk, retry: retry, commandID: commandID}
+}
+
+// sourceReference is what a record the chunk posts says it came from: its import.
+func (c chunkMeta) sourceReference() string { return "import:" + c.importID.String() }
+
+// draft is a judged row of any catalogue kind: the earlier row of the chunk whose value it repeats
+// (-1 for none) and whether it built its record.
+type draft interface {
+	clashIndex() int
+	built() bool
+}
+
+// runChunk is the one shape of a catalogue kind's chunk: begin, then in the chunk's transaction
+// judge every row and, on a commit, name the records the repeated rows clash with and write; a
+// unique clash met on the write (clashes) is [bulkimport.ErrConflict]. A dry run answers no ids but
+// the records already there. name prefixes every error.
+func runChunk[D draft](ctx context.Context, d importDeps, name string, c chunkMeta,
+	judge func(ctx context.Context) ([]bulkimport.Landed, []D, error),
+	write func(ctx context.Context, res []bulkimport.Landed, drafts []D) error,
+	clashes ...error,
+) (bulkimport.LandingResult, error) {
+	if err := d.begin(c); err != nil {
+		return bulkimport.LandingResult{}, fmt.Errorf("%s: %w", name, err)
+	}
+	var res []bulkimport.Landed
+	err := d.within(ctx, c, func(ctx context.Context) error {
+		var (
+			drafts []D
+			err    error
+		)
+		if res, drafts, err = judge(ctx); err != nil {
+			return err
+		}
+		if c.dryRun {
+			return nil
+		}
+		for i, dr := range drafts {
+			if j := dr.clashIndex(); j >= 0 && drafts[j].built() {
+				res[i].Reasons[0].RecordID = res[j].ID
+			}
+		}
+		return write(ctx, res, drafts)
+	})
+	if err != nil {
+		return bulkimport.LandingResult{}, fmt.Errorf("%s: %w", name, mapConflict(err, clashes...))
+	}
+	if c.dryRun {
+		for i := range res {
+			if res[i].State != bulkimport.StateAlreadyThere {
+				res[i].ID = ""
+			}
+		}
+	}
+	return bulkimport.LandingResult{ImportID: c.importID, Rows: res}, nil
+}
+
 // begin checks what a chunk needs before anything is read: exactly one author, a commit's command
 // id, and the company's budget (a retry from the inbox runs inside another command and spends none).
 func (d importDeps) begin(c chunkMeta) error {
@@ -131,11 +191,25 @@ func (d importDeps) known(ctx context.Context, tenantID tenant.ID, kind bulkimpo
 	return k, nil
 }
 
-// makers resolves the manufacturers rows name: by supplier source key (a landed supplier) first,
-// else by exact name. Only rows still to decide are asked.
+// makerRef is how a row names its manufacturer: a supplier source key, a name, or both.
 type makerRef struct{ key, name string }
 
-func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []makerRef) (func(makerRef) (SupplierFact, bool), error) {
+// makerLink is how a row's manufacturer resolved.
+type makerLink int
+
+const (
+	// makerUnknown: no supplier.
+	makerUnknown makerLink = iota
+	// makerLanded: a supplier of the company, by a landed key or by its exact name.
+	makerLanded
+	// makerAssumed: on a dry run, a key the importer assumes an earlier chunk lands; the supplier
+	// is not known yet.
+	makerAssumed
+)
+
+// makers resolves the manufacturers rows name: by supplier source key (a landed supplier) first,
+// then, on a dry run, by a key in assumed, else by exact name. Only rows still to decide are asked.
+func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []makerRef, assumed []string) (func(makerRef) (SupplierFact, makerLink), error) {
 	var keys, names []string
 	for _, r := range refs {
 		if r.key != "" {
@@ -159,17 +233,25 @@ func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []maker
 			return nil, fmt.Errorf("read the suppliers: %w", err)
 		}
 	}
-	return func(r makerRef) (SupplierFact, bool) {
+	assumedKeys := make(map[string]bool, len(assumed))
+	for _, k := range assumed {
+		assumedKeys[k] = true
+	}
+	return func(r makerRef) (SupplierFact, makerLink) {
 		if k, ok := known[r.key]; ok && r.key != "" {
 			if f, ok := set.ByID[k.RecordID]; ok {
-				return f, true
+				return f, makerLanded
 			}
+		} else if r.key != "" && assumedKeys[r.key] {
+			return SupplierFact{}, makerAssumed
 		}
 		if r.name == "" {
-			return SupplierFact{}, false
+			return SupplierFact{}, makerUnknown
 		}
-		f, ok := set.ByName[r.name]
-		return f, ok
+		if f, ok := set.ByName[r.name]; ok {
+			return f, makerLanded
+		}
+		return SupplierFact{}, makerUnknown
 	}, nil
 }
 
@@ -269,7 +351,7 @@ func textReason(field, v string, maxChars int) (bulkimport.Reason, bool) {
 	case err == nil:
 		return bulkimport.Reason{}, false
 	case errors.Is(err, textlimit.ErrInvalidCharacters):
-		return bulkimport.Reason{Code: completeness.NoteInvalidCharacters, Field: field}, true
+		return bulkimport.Reason{Code: bulkimport.CodeInvalidCharacters, Field: field}, true
 	default:
 		return bulkimport.Reason{Code: bulkimport.CodeTooLong, Field: field}, true
 	}

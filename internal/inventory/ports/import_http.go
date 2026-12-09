@@ -1,7 +1,6 @@
 package ports
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 
@@ -75,23 +74,12 @@ func importCaller(w http.ResponseWriter, r *http.Request) (tenant.ID, bulkimport
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 		return "", bulkimport.Actor{}, false
 	}
-	actor, ok := importActor(r.Context())
+	actor, ok := authn.ImportActor(r.Context())
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
 		return "", bulkimport.Actor{}, false
 	}
 	return tenant.ID(effTenant), actor, true
-}
-
-// importActor is the author of an import request: exactly one of the membership and the operator
-// person; false when neither reads as a UUID.
-func importActor(ctx context.Context) (bulkimport.Actor, bool) {
-	if m := authn.ActorMembershipID(ctx); m != "" {
-		id, err := uuid.Parse(m)
-		return bulkimport.Actor{MembershipID: id}, err == nil
-	}
-	id, err := uuid.Parse(authn.AuthorityFrom(ctx).OperatorPersonID().String())
-	return bulkimport.Actor{OperatorPersonID: id}, err == nil && id != uuid.Nil
 }
 
 // writeImportError answers the bulk refusals (429, 409, 413, and 400 for a commit without a command

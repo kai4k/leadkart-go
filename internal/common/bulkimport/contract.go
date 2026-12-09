@@ -110,6 +110,7 @@ const CommandIDField = "X-Command-Id"
 const (
 	CodeRequired          = humantext.CodeRequired // a blank value
 	CodeTooLong           = humantext.CodeTooLong  // a value over its length limit
+	CodeInvalidCharacters = humantext.Code         // a value holding a refused character (U+0000)
 	CodeInvalid           = "invalid"              // a value that is not of its kind (an email, a number)
 	CodeDuplicateInImport = "duplicate_in_import"  // the value appears on an earlier row of the import
 	CodeTooMany           = "too_many"             // more than [MaxRows] rows

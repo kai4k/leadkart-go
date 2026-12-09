@@ -11380,7 +11380,7 @@ components:
       type: object
       required: [code]
       properties:
-        code: { type: string, description: "`required`, `too_long`, `invalid`, `duplicate_in_workbook`, `clashes_with`, `waiting_for`, `parent_dismissed`, `not_whole`." }
+        code: { type: string, description: "`required`, `too_long`, `invalid`, `invalid_characters`, `duplicate_in_workbook`, `clashes_with`, `waiting_for`, `parent_dismissed`, `not_whole`." }
         field: { type: string, description: "The row member at fault." }
         ref:
           type: object
@@ -12582,7 +12582,7 @@ components:
       additionalProperties: false
       description: One row of the Products sheet (workbook v1); every value is the cell's text.
       properties:
-        source_key: { type: string, maxLength: 200 }
+        source_key: { type: string, description: "The exporter's stable key of the product (at most 200 characters); required. A longer key is `to_fix` `too_long` on the row, not a refused chunk." }
         name: { type: string }
         sku: { type: string }
         pack_size: { type: string }
@@ -12615,7 +12615,7 @@ components:
       additionalProperties: false
       description: One row of the Batches sheet (workbook v1); every value is the cell's text.
       properties:
-        source_key: { type: string, maxLength: 200 }
+        source_key: { type: string, description: "The exporter's stable key of the batch (at most 200 characters); required. A longer key is `to_fix` `too_long` on the row, not a refused chunk." }
         product_key: { type: string }
         batch_number: { type: string }
         expiry: { type: string, description: "`YYYY-MM`." }
@@ -12842,7 +12842,7 @@ components:
         reason:                   { type: string, minLength: 1, maxLength: 500 }
         actor_membership_id:      { type: string, format: uuid, description: 'The member who posted it. Absent when LeadKart staff did (an opening stock imported inside the operator scope): then `operator_person_id`.' }
         operator_person_id:       { type: string, format: uuid, description: 'The LeadKart staff person who posted it (an imported opening stock); absent when a member did. Exactly one of the two is present.' }
-        source_reference:         { type: string, maxLength: 200, description: 'Optional opaque external reference (future OrderID, PurchaseOrderID).' }
+        source_reference:         { type: string, maxLength: 200, description: 'Optional opaque reference to where the movement came from. An opening stock a workbook import posted carries `import:<import_id>` (the import log line, `GET /api/v1/imports/{importId}`).' }
         occurred_at:              { type: string, format: date-time }
         direction:                { type: string, enum: [up, down], description: 'Only on an `adjustment` row (C-6): `up` when the count added stock, `down` when it took stock away (the sign of `quantity`). Absent on every other type.' }
 

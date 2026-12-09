@@ -19,13 +19,15 @@ INSERT INTO inventory.stock_movements (
 -- that has stock, ONE multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest,
 -- never COPY: COPY FROM is refused on a table with row-level security (ADR 0080). Exactly one author
 -- is set (chk_stock_movements_one_author): the membership, or the LeadKart staff person of an operator
--- import; the other travels NULL. The composite foreign key refuses a batch of another tenant.
+-- import; the other travels NULL. The composite foreign key refuses a batch of another tenant. Each
+-- movement names the import that posted it in source_reference ("import:<import_id>"); an empty
+-- element travels NULL.
 INSERT INTO inventory.stock_movements (
     id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after,
-    reason, actor_membership_id, operator_person_id, occurred_at
+    reason, actor_membership_id, operator_person_id, source_reference, occurred_at
 )
 SELECT u.id, u.batch_id, u.product_id, sqlc.arg(tenant_id)::uuid, 'inbound', u.quantity, u.quantity,
-       u.reason, u.actor_membership_id, u.operator_person_id, u.occurred_at
+       u.reason, u.actor_membership_id, u.operator_person_id, NULLIF(u.source_reference, ''), u.occurred_at
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(batch_ids)::uuid[]) AS batch_id,
                unnest(sqlc.arg(product_ids)::uuid[]) AS product_id,
@@ -33,6 +35,7 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(reasons)::text[]) AS reason,
                unnest(sqlc.arg(actor_membership_ids)::uuid[]) AS actor_membership_id,
                unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg(source_references)::text[]) AS source_reference,
                unnest(sqlc.arg(occurred_ats)::timestamptz[]) AS occurred_at) AS u;
 
 -- name: GetStockMovementByID :one

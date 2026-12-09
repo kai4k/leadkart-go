@@ -46,18 +46,19 @@ func TestImportedStock_BatchesAndOpeningMovementsLandInOneStatementEach(t *testi
 	pid, otherPID := rig.product(t, product.Spec{DosageForm: "Tablet"}), rig.product(t, product.Spec{DosageForm: "Tablet"})
 	expiry := time.Date(2099, 3, 31, 0, 0, 0, 0, time.UTC)
 	operator := uuid.New()
+	importRef := "import:" + uuid.NewString()
 	build := func(number string, stock int64, byStaff bool) (*batch.Batch, *stockmovement.Movement) {
 		t.Helper()
-		actor, op := rig.actor, uuid.Nil
+		actor, op, ref := rig.actor, uuid.Nil, &importRef
 		if byStaff {
-			actor, op = "", operator
+			actor, op, ref = "", operator, nil
 		}
 		b, err := batch.NewImported(batch.ID(ids.NewV7().String()), pid, rig.tid, actor, op, batch.ImportSpec{BatchNumber: number, ExpiryDate: expiry}, fixedNow)
 		require.NoError(t, err)
 		require.NoError(t, b.ApplyMovement(batch.MovementInbound, stock, fixedNow, fixedNow))
 		m, err := stockmovement.NewImported(stockmovement.ID(ids.NewV7().String()), stockmovement.Spec{
 			BatchID: b.ID(), ProductID: pid, TenantID: rig.tid, Type: batch.MovementInbound, Quantity: stock,
-			QuantityOnHandAfter: b.QuantityOnHand(), Reason: "Opening stock", ActorMembershipID: actor,
+			QuantityOnHandAfter: b.QuantityOnHand(), Reason: "Opening stock", ActorMembershipID: actor, SourceReference: ref,
 		}, op, fixedNow)
 		require.NoError(t, err)
 		return b, m
@@ -77,10 +78,13 @@ func TestImportedStock_BatchesAndOpeningMovementsLandInOneStatementEach(t *testi
 	require.Equal(t, rig.actor, byMember.ActorMembershipID())
 	require.Equal(t, uuid.Nil, byMember.OperatorPersonID())
 	require.Equal(t, int64(10), byMember.QuantityOnHandAfter())
+	require.NotNil(t, byMember.SourceReference(), "the movement names the import that posted it")
+	require.Equal(t, importRef, *byMember.SourceReference())
 	byStaff, err := movements.GetByID(rig.ctx, rig.tid, m2.ID())
 	require.NoError(t, err)
 	require.True(t, byStaff.ActorMembershipID().IsZero())
 	require.Equal(t, operator, byStaff.OperatorPersonID())
+	require.Nil(t, byStaff.SourceReference(), "no reference travels NULL")
 
 	held, err := rig.batches.ListIDsByNumber(rig.ctx, rig.tid, []batch.NumberKey{
 		{ProductID: pid, BatchNumber: "NB1"}, {ProductID: otherPID, BatchNumber: "NB2"}, {ProductID: pid, BatchNumber: "NB9"},

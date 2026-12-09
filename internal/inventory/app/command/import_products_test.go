@@ -271,6 +271,22 @@ func TestImportProducts_TheBudgetIsSpentFirst(t *testing.T) {
 	require.True(t, errors.As(err, &limited))
 }
 
+// A product the domain refuses after the import normalised its values is a defect: the chunk fails
+// whole and nothing is written, rather than a to-fix reason naming no field (review m4).
+func TestImportProducts_ARecordTheDomainRefusesFailsTheChunk(t *testing.T) {
+	t.Parallel()
+	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
+	products, ledger, events := newFakeProductRepo(), newFakeLedger(), &fakeEvents{}
+	h := command.NewImportProductsHandler(&fakeUoW{}, products, pol, fakeSuppliers{}, ledger, events, openBudget{},
+		func() time.Time { return fixedNow }, func() product.ID { return "not-a-uuid" }, uuid.New)
+	_, err := h.Handle(t.Context(), command.ImportProductsCommand{TenantID: newTenantID(t), Actor: bulkimport.Actor{MembershipID: uuid.New()}, CommandID: uuid.New(),
+		Request: bulkimport.LandingRequest[command.ImportProductRow]{ImportID: uuid.New(), Rows: []command.ImportProductRow{productRow("1", "X")}}})
+	require.ErrorIs(t, err, product.ErrInvalid)
+	require.Empty(t, products.Products)
+	require.Empty(t, ledger.lands)
+	require.Empty(t, events.got)
+}
+
 func TestImportProducts_ARetryRunsOnlyInsideTheCallersTransaction(t *testing.T) {
 	t.Parallel()
 	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)

@@ -68,3 +68,34 @@ func TestInventoryChunks_TheEnvelopeTenantDecides(t *testing.T) {
 		t.Fatalf("err = %v; want a non-retryable refusal", err)
 	}
 }
+
+// The worker routes Inventory's two chunk events to these handlers: each handler decodes the event
+// whose wire alias the inventory outbox stamps (the event processor picks a handler by that name),
+// and both are named and replay-safe.
+func TestInventoryChunks_HandlersRouteTheCatalogueChunkEvents(t *testing.T) {
+	t.Parallel()
+	repo := importlogtest.NewFakeRepository()
+	hs := subscribers.InventoryHandlers(subscribers.NewInventoryChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo, repo), silentLog()))
+	names := messaging.NewWireAliasMarshaler()
+	want := []struct{ handler, alias string }{
+		{"imports.subscribers.ProductsImported", names.Name(inventoryevents.ProductsImportedV1{})},
+		{"imports.subscribers.BatchesImported", names.Name(inventoryevents.BatchesImportedV1{})},
+	}
+	if len(hs) != len(want) {
+		t.Fatalf("handlers = %d, want %d", len(hs), len(want))
+	}
+	for i, w := range want {
+		if hs[i].HandlerName() != w.handler || names.Name(hs[i].NewEvent()) != w.alias {
+			t.Fatalf("handler %d = %s for %s, want %s for %s", i, hs[i].HandlerName(), names.Name(hs[i].NewEvent()), w.handler, w.alias)
+		}
+	}
+	if want[0].alias != "inventory.products_imported.v1" || want[1].alias != "inventory.batches_imported.v1" {
+		t.Fatalf("aliases = %s, %s", want[0].alias, want[1].alias)
+	}
+	if got := messaging.ReplaySafeHandlerNames(hs); len(got) != 2 {
+		t.Fatalf("replay-safe handlers = %v, want both", got)
+	}
+	if subscribers.InventoryHandlers(nil) != nil {
+		t.Fatal("a nil subscriber registers no handler")
+	}
+}

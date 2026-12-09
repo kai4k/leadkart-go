@@ -3,6 +3,8 @@ package command
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -94,41 +96,19 @@ func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, moveme
 // commit). Errors as [ImportProductsHandler.Handle]; nothing is written then.
 func (h ImportBatchesHandler) Handle(ctx context.Context, cmd ImportBatchesCommand) (bulkimport.LandingResult, error) {
 	req := cmd.Request
-	c := chunkMeta{tenantID: cmd.TenantID, actor: cmd.Actor, importID: req.ImportID, fileName: req.FileName,
-		dryRun: req.DryRun && !cmd.Retry, lastChunk: req.LastChunk, retry: cmd.Retry, commandID: cmd.CommandID}
-	if err := h.d.begin(c); err != nil {
-		return bulkimport.LandingResult{}, fmt.Errorf("import batches: %w", err)
-	}
-	var res []bulkimport.Landed
-	err := h.d.within(ctx, c, func(ctx context.Context) error {
-		var (
-			drafts []batchDraft
-			err    error
-		)
-		if res, drafts, err = h.judge(ctx, c, req); err != nil {
-			return err
-		}
-		if c.dryRun {
-			return nil
-		}
-		return h.write(ctx, c, req.Rows, res, drafts)
-	})
-	if err != nil {
-		return bulkimport.LandingResult{}, fmt.Errorf("import batches: %w", mapConflict(err, batch.ErrBatchNumberTaken))
-	}
-	if c.dryRun {
-		for i := range res {
-			if res[i].State != bulkimport.StateAlreadyThere {
-				res[i].ID = ""
-			}
-		}
-	}
-	return bulkimport.LandingResult{ImportID: req.ImportID, Rows: res}, nil
+	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry)
+	return runChunk(ctx, h.d, "import batches", c,
+		func(ctx context.Context) ([]bulkimport.Landed, []batchDraft, error) { return h.judge(ctx, c, req) },
+		func(ctx context.Context, res []bulkimport.Landed, drafts []batchDraft) error {
+			return h.write(ctx, c, req.Rows, res, drafts)
+		},
+		batch.ErrBatchNumberTaken)
 }
 
 // batchDraft is a row being judged: its product (the record, or on a dry run the assumed key's
-// placeholder), its opening stock, the batch and movement it builds, and the earlier row of the
-// chunk whose number it repeats under the same product (-1 for none).
+// placeholder), its opening stock, the batch and movement it builds, the earlier row of the chunk
+// whose number it repeats under the same product (-1 for none), and on a dry run the maker fields an
+// assumed supplier fills on commit.
 type batchDraft struct {
 	productID   product.ID
 	assumed     bool
@@ -136,7 +116,11 @@ type batchDraft struct {
 	b           *batch.Batch
 	opening     *stockmovement.Movement
 	clashesWith int
+	makerFills  []string
 }
+
+func (d batchDraft) clashIndex() int { return d.clashesWith }
+func (d batchDraft) built() bool     { return d.b != nil }
 
 // assumedProduct stands in for a product a dry run assumes an earlier chunk lands: the batch is
 // built (for its gaps) and never written.
@@ -185,7 +169,11 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the company policy: %w", err)
 	}
-	maker, err := h.d.makers(ctx, c.tenantID, refs)
+	var assumedMakers []string
+	if c.dryRun {
+		assumedMakers = req.AssumeKeys[bulkimport.KindSuppliers]
+	}
+	maker, err := h.d.makers(ctx, c.tenantID, refs, assumedMakers)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -196,21 +184,26 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 		}
 		notes, err := h.build(c, w, r, maker, &drafts[i])
 		if err != nil {
-			drafts[i].b, drafts[i].opening = nil, nil
-			toFix(res, i, bulkimport.Reason{Code: bulkimport.CodeInvalid})
-			continue
+			return nil, nil, fmt.Errorf("row %d: %w", i, err)
 		}
-		gaps := drafts[i].b.MissingFields()
+		gaps := withoutFields(drafts[i].b.MissingFields(), drafts[i].makerFills)
 		res[i].State, res[i].ID, res[i].MissingFields, res[i].Notes = landedState(gaps), drafts[i].b.ID().String(), gaps, notes
 	}
-	if !c.dryRun {
-		for i, d := range drafts {
-			if j := d.clashesWith; j >= 0 && drafts[j].b != nil {
-				res[i].Reasons[0].RecordID = res[j].ID
-			}
+	return res, drafts, nil
+}
+
+// withoutFields is gaps without the ones of fields.
+func withoutFields(gaps []completeness.Gap, fields []string) []completeness.Gap {
+	if len(fields) == 0 {
+		return gaps
+	}
+	out := gaps[:0:0]
+	for _, g := range gaps {
+		if !slices.Contains(fields, g.Field) {
+			out = append(out, g)
 		}
 	}
-	return res, drafts, nil
+	return out
 }
 
 // parents is how the chunk's product keys link: the products earlier imports landed, and on a dry
@@ -241,7 +234,9 @@ func (h ImportBatchesHandler) parentAndStock(parents bulkimport.Parents, r Impor
 	}
 	id, waiting := parents.Link(bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: pk})
 	if waiting != nil {
-		return *waiting, true
+		reason := *waiting
+		reason.Field = importFieldProductKey
+		return reason, true
 	}
 	d.productID, d.assumed = product.ID(id), id == ""
 	if d.assumed {
@@ -306,17 +301,10 @@ func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenant.ID, rows [
 
 // build reads the row's printed values, links its maker and builds the batch with its opening
 // stock into d, answering the notes of every value it dropped or changed.
-func (h ImportBatchesHandler) build(c chunkMeta, w sellability.Window, r ImportBatchRow, maker func(makerRef) (SupplierFact, bool), d *batchDraft) ([]completeness.Note, error) {
+func (h ImportBatchesHandler) build(c chunkMeta, w sellability.Window, r ImportBatchRow, maker func(makerRef) (SupplierFact, makerLink), d *batchDraft) ([]completeness.Note, error) {
 	spec, notes := batchSpec(w, r)
-	if f, ok := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.ManufacturerName)}); ok {
-		spec.SupplierID = f.ID
-		if spec.ManufacturerName == "" {
-			spec.ManufacturerName = f.Name
-		}
-		if spec.ManufacturingLicenceNumber == "" {
-			spec.ManufacturingLicenceNumber = f.MfgLicence
-		}
-	}
+	f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.ManufacturerName)})
+	linkMaker(&spec, f, link, d)
 	spec, dropped := batch.NormaliseImport(spec)
 	notes = append(notes, dropped...)
 	m, op := c.author()
@@ -340,14 +328,39 @@ func (h ImportBatchesHandler) build(c chunkMeta, w sellability.Window, r ImportB
 	if err := b.ApplyMovement(batch.MovementInbound, stock, now, w.Today); err != nil {
 		return nil, fmt.Errorf("opening stock: %w", err)
 	}
+	ref := c.sourceReference()
 	d.opening, err = stockmovement.NewImported(h.newMovementID(), stockmovement.Spec{
 		BatchID: b.ID(), ProductID: b.ProductID(), TenantID: b.TenantID(), Type: batch.MovementInbound,
 		Quantity: stock, QuantityOnHandAfter: b.QuantityOnHand(), Reason: OpeningStockReason, ActorMembershipID: m,
+		SourceReference: &ref,
 	}, op, now)
 	if err != nil {
 		return nil, fmt.Errorf("opening stock movement: %w", err)
 	}
 	return notes, nil
+}
+
+// linkMaker links the batch's maker into spec. A supplier of the company is the batch's supplier;
+// an empty printed name takes its name, and an empty licence takes its manufacturing licence only
+// beside its own name (the printed one empty or the same, case ignored): a licence never lands
+// beside another maker's name. On a dry run, a supplier the importer assumes lands fills on commit
+// what it would fill now, as far as can be known: with no printed name, the name and the licence.
+func linkMaker(spec *batch.ImportSpec, f SupplierFact, link makerLink, d *batchDraft) {
+	switch link {
+	case makerLanded:
+		spec.SupplierID = f.ID
+		sameMaker := spec.ManufacturerName == "" || strings.EqualFold(spec.ManufacturerName, f.Name)
+		if spec.ManufacturerName == "" {
+			spec.ManufacturerName = f.Name
+		}
+		if sameMaker && spec.ManufacturingLicenceNumber == "" {
+			spec.ManufacturingLicenceNumber = f.MfgLicence
+		}
+	case makerAssumed:
+		if spec.ManufacturerName == "" {
+			d.makerFills = []string{batch.FieldManufacturerName, batch.FieldManufacturingLicenceNumber}
+		}
+	}
 }
 
 // batchSpec reads a row's printed values into the import spec, noting each it cannot take: an

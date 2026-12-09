@@ -95,39 +95,17 @@ func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, po
 // Handle lands the chunk and answers every row's state, in row order (with the record ids on a
 // commit). Errors: completeness.ErrAuthor, bulkimport.ErrCommandIDRequired,
 // *bulkimport.RateLimitedError, bulkimport.ErrConflict (the company changed under the commit),
-// pg.ErrNoActiveTx (a retry without its caller's transaction); nothing is written then.
+// pg.ErrNoActiveTx (a retry without its caller's transaction), and a product the domain refuses
+// once its values are normalised (a defect, never the row's fault); nothing is written then.
 func (h ImportProductsHandler) Handle(ctx context.Context, cmd ImportProductsCommand) (bulkimport.LandingResult, error) {
 	req := cmd.Request
-	c := chunkMeta{tenantID: cmd.TenantID, actor: cmd.Actor, importID: req.ImportID, fileName: req.FileName,
-		dryRun: req.DryRun && !cmd.Retry, lastChunk: req.LastChunk, retry: cmd.Retry, commandID: cmd.CommandID}
-	if err := h.d.begin(c); err != nil {
-		return bulkimport.LandingResult{}, fmt.Errorf("import products: %w", err)
-	}
-	var res []bulkimport.Landed
-	err := h.d.within(ctx, c, func(ctx context.Context) error {
-		var (
-			drafts []productDraft
-			err    error
-		)
-		if res, drafts, err = h.judge(ctx, c, req); err != nil {
-			return err
-		}
-		if c.dryRun {
-			return nil
-		}
-		return h.write(ctx, c, req.Rows, res, drafts)
-	})
-	if err != nil {
-		return bulkimport.LandingResult{}, fmt.Errorf("import products: %w", mapConflict(err, product.ErrSKUTaken, product.ErrSKUTakenByInactive))
-	}
-	if c.dryRun {
-		for i := range res {
-			if res[i].State != bulkimport.StateAlreadyThere {
-				res[i].ID = ""
-			}
-		}
-	}
-	return bulkimport.LandingResult{ImportID: req.ImportID, Rows: res}, nil
+	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry)
+	return runChunk(ctx, h.d, "import products", c,
+		func(ctx context.Context) ([]bulkimport.Landed, []productDraft, error) { return h.judge(ctx, c, req) },
+		func(ctx context.Context, res []bulkimport.Landed, drafts []productDraft) error {
+			return h.write(ctx, c, req.Rows, res, drafts)
+		},
+		product.ErrSKUTaken, product.ErrSKUTakenByInactive)
 }
 
 // productDraft is a row being judged: its SKU, the product it builds once it is built, and the
@@ -137,6 +115,9 @@ type productDraft struct {
 	p           *product.Product
 	clashesWith int
 }
+
+func (d productDraft) clashIndex() int { return d.clashesWith }
+func (d productDraft) built() bool     { return d.p != nil }
 
 // judge decides every row: the shared triage, then the product rules.
 func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulkimport.LandingRequest[ImportProductRow]) ([]bulkimport.Landed, []productDraft, error) {
@@ -182,7 +163,8 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the company policy: %w", err)
 	}
-	maker, err := h.d.makers(ctx, c.tenantID, refs)
+	// a product's contract manufacturer is text only: an assumed supplier changes nothing on it
+	maker, err := h.d.makers(ctx, c.tenantID, refs, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -194,25 +176,17 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 			continue
 		}
 		spec, notes := productSpec(versioned.Policy, r, drafts[i].sku)
-		if f, ok := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)}); ok {
+		if f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)}); link == makerLanded {
 			spec.Manufacturer = f.Name
 		}
 		spec, dropped := product.NormaliseImport(spec)
 		p, err := product.NewImported(h.newProductID(), c.tenantID, m, op, spec, now)
 		if err != nil {
-			toFix(res, i, bulkimport.Reason{Code: bulkimport.CodeInvalid})
-			continue
+			return nil, nil, fmt.Errorf("row %d: %w", i, err)
 		}
 		drafts[i].p = p
 		gaps := p.MissingFields(required)
 		res[i].State, res[i].ID, res[i].MissingFields, res[i].Notes = landedState(gaps), p.ID().String(), gaps, append(notes, dropped...)
-	}
-	if !c.dryRun {
-		for i, d := range drafts {
-			if j := d.clashesWith; j >= 0 && drafts[j].p != nil {
-				res[i].Reasons[0].RecordID = res[j].ID
-			}
-		}
 	}
 	return res, drafts, nil
 }

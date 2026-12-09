@@ -347,7 +347,7 @@ func (r *StockMovementRepository) AddMany(ctx context.Context, tenantID tenant.I
 }
 
 // insertMovementsParams is the column arrays of [StockMovementRepository.AddMany], one element per
-// movement; the author not set travels NULL.
+// movement; the author not set travels NULL, as a movement without a source reference.
 func insertMovementsParams(tenantID tenant.ID, ms []*stockmovement.Movement) (db.InsertStockMovementsParams, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
@@ -357,7 +357,7 @@ func insertMovementsParams(tenantID tenant.ID, ms []*stockmovement.Movement) (db
 	rows := db.InsertStockMovementsParams{
 		TenantID: tid, Ids: make([]pgtype.UUID, 0, n), BatchIds: make([]pgtype.UUID, 0, n), ProductIds: make([]pgtype.UUID, 0, n),
 		Quantities: make([]int64, 0, n), Reasons: make([]string, 0, n), ActorMembershipIds: make([]pgtype.UUID, 0, n),
-		OperatorPersonIds: make([]pgtype.UUID, 0, n), OccurredAts: make([]pgtype.Timestamptz, 0, n),
+		OperatorPersonIds: make([]pgtype.UUID, 0, n), SourceReferences: make([]string, 0, n), OccurredAts: make([]pgtype.Timestamptz, 0, n),
 	}
 	for _, m := range ms {
 		switch {
@@ -381,6 +381,11 @@ func insertMovementsParams(tenantID tenant.ID, ms []*stockmovement.Movement) (db
 		rows.Reasons = append(rows.Reasons, m.Reason())
 		rows.ActorMembershipIds = append(rows.ActorMembershipIds, optionalUUID(m.ActorMembershipID().String()))
 		rows.OperatorPersonIds = append(rows.OperatorPersonIds, pgconv.PgUUIDOrNull(m.OperatorPersonID()))
+		var ref string // none travels NULL (NULLIF)
+		if r := m.SourceReference(); r != nil {
+			ref = *r
+		}
+		rows.SourceReferences = append(rows.SourceReferences, ref)
 		rows.OccurredAts = append(rows.OccurredAts, pgconv.PgRequiredTimestamp(m.OccurredAt()))
 	}
 	return rows, nil

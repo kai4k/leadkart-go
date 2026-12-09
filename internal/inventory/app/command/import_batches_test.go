@@ -115,7 +115,8 @@ func TestImportBatches_OwnerRulesForProblemRows(t *testing.T) {
 	require.Equal(t, []completeness.Note{{Field: "opening_stock", Code: "negative_stock_zeroed", Original: "-5"}}, res.Rows[0].Notes)
 	require.Equal(t, []completeness.Note{{Field: "opening_stock", Code: "expired_no_stock", Original: "10"}}, res.Rows[1].Notes)
 	require.Equal(t, bulkimport.Reason{Code: "not_whole", Field: "opening_stock"}, res.Rows[2].Reasons[0])
-	require.Equal(t, bulkimport.Reason{Code: "waiting_for", Ref: &bulkimport.Ref{Kind: "products", SourceKey: "P9"}}, res.Rows[3].Reasons[0])
+	require.Equal(t, bulkimport.Reason{Code: "waiting_for", Field: "product_key", Ref: &bulkimport.Ref{Kind: "products", SourceKey: "P9"}}, res.Rows[3].Reasons[0])
+	require.Equal(t, bulkimport.StateIncomplete, res.Rows[1].State, "an expired batch still lands, without its stock")
 	require.Equal(t, bulkimport.StateIncomplete, res.Rows[4].State)
 	require.Contains(t, fieldsOf(res.Rows[4]), "expiry_date")
 
@@ -130,6 +131,8 @@ func TestImportBatches_OwnerRulesForProblemRows(t *testing.T) {
 	require.Equal(t, int64(10), moves[0].QuantityOnHandAfter())
 	require.Equal(t, batch.MovementInbound, moves[0].Type())
 	require.Equal(t, command.OpeningStockReason, moves[0].Reason())
+	require.NotNil(t, moves[0].SourceReference(), "the movement names the import that posted it")
+	require.Equal(t, "import:"+res.ImportID.String(), *moves[0].SourceReference())
 	require.Equal(t, w.product, b5.ProductID())
 	require.Equal(t, []string{"B3", "B4"}, w.ledger.heldKeys())
 	require.Equal(t, &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P9"}, w.ledger.lands[0].landing.Holds[1].WaitingFor)
@@ -196,7 +199,7 @@ func TestImportBatches_AProductKeyNeverResolvesToASupplier(t *testing.T) {
 	w.ledger.claimed(bulkimport.KindSuppliers, "3003", uuid.NewString())
 	res := w.commit(t, batchRow("B1", "3003", "NB1"))
 	require.Equal(t, bulkimport.StateToFix, res.Rows[0].State)
-	require.Equal(t, bulkimport.Reason{Code: "waiting_for", Ref: &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "3003"}}, res.Rows[0].Reasons[0])
+	require.Equal(t, bulkimport.Reason{Code: "waiting_for", Field: "product_key", Ref: &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "3003"}}, res.Rows[0].Reasons[0])
 }
 
 func TestImportBatches_DryRunTrustsAssumedProducts(t *testing.T) {
@@ -246,6 +249,69 @@ func TestImportBatches_SupplierLinkIsInformation(t *testing.T) {
 	b4 := w.stored(t, res.Rows[3].ID)
 	require.Empty(t, b4.SupplierID())
 	require.Equal(t, "Unknown Maker", b4.ManufacturerName())
+}
+
+// The supplier's licence is the supplier's maker's: it fills an empty licence only when the printed
+// name is empty or is the supplier's own (case ignored), never beside another maker's name (review m1).
+func TestImportBatches_TheSuppliersLicenceGoesOnlyWithItsName(t *testing.T) {
+	t.Parallel()
+	medisun := command.SupplierFact{ID: uuid.NewString(), Name: "Medisun Labs", MfgLicence: "ML-77"}
+	w := newBatchWorld(t, medisun)
+	w.ledger.claimed(bulkimport.KindSuppliers, "S1", medisun.ID)
+	full := func(r *command.ImportBatchRow) { r.Expiry, r.MRP, r.PurchasePrice = "2027-03", "10", "5" }
+	res := w.commit(t,
+		batchRow("B1", "1001", "NB1", full, batchMaker("MEDISUN LABS", "S1", "")),
+		batchRow("B2", "1001", "NB2", full, batchMaker("Other Maker", "S1", "")))
+	require.Equal(t, []bulkimport.State{"created", "incomplete"}, states(res))
+
+	same := w.stored(t, res.Rows[0].ID)
+	require.Equal(t, "MEDISUN LABS", same.ManufacturerName(), "the printed text stays")
+	require.Equal(t, "ML-77", same.ManufacturingLicenceNumber(), "the same maker takes the supplier's licence")
+
+	other := w.stored(t, res.Rows[1].ID)
+	require.Equal(t, medisun.ID, other.SupplierID(), "the key still links the supplier")
+	require.Equal(t, "Other Maker", other.ManufacturerName())
+	require.Empty(t, other.ManufacturingLicenceNumber(), "another maker's name never gets this supplier's licence")
+	require.Equal(t, []string{"manufacturing_licence_number"}, fieldsOf(res.Rows[1]))
+}
+
+// A dry run takes a maker key the importer assumes an earlier chunk lands (assume_keys[suppliers])
+// as a supplier it links on commit (review m2): with no printed maker, the supplier's name (and, its
+// name being the batch's, its licence) is not reported missing. Beside a printed name the licence
+// cannot be known, so it stays a gap. A commit never assumes.
+func TestImportBatches_ADryRunHonoursAssumedMakers(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	full := func(r *command.ImportBatchRow) { r.Expiry, r.MRP, r.PurchasePrice = "2027-03", "10", "5" }
+	rows := []command.ImportBatchRow{
+		batchRow("B1", "1001", "NB1", full, batchMaker("", "S5", "")),
+		batchRow("B2", "1001", "NB2", full, batchMaker("Other Maker", "S5", "")),
+		batchRow("B3", "1001", "NB3", full, batchMaker("", "S6", "")),
+	}
+	dry := w.run(t, true, map[bulkimport.Kind][]string{bulkimport.KindSuppliers: {"S5"}}, rows...)
+	require.Equal(t, []bulkimport.State{"created", "incomplete", "incomplete"}, states(dry))
+	require.Equal(t, []string{"manufacturing_licence_number"}, fieldsOf(dry.Rows[1]))
+	require.Equal(t, []string{"manufacturer_name", "manufacturing_licence_number"}, fieldsOf(dry.Rows[2]), "an unknown key resolves nothing")
+
+	commit := w.run(t, false, map[bulkimport.Kind][]string{bulkimport.KindSuppliers: {"S5"}}, rows...)
+	require.Equal(t, []bulkimport.State{"incomplete", "incomplete", "incomplete"}, states(commit), "a commit links only landed suppliers")
+}
+
+// A record the domain refuses after the import normalised its values is a defect, never the row's
+// fault: the chunk fails whole and nothing is written, rather than a to-fix reason naming no field
+// (review m4).
+func TestImportBatches_ARecordTheDomainRefusesFailsTheChunk(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
+	h := command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.movements, pol, fakeSuppliers{}, w.ledger, w.events, openBudget{},
+		func() time.Time { return fixedNow }, func() batch.ID { return "not-a-uuid" }, testNewMovementID, uuid.New)
+	_, err := h.Handle(t.Context(), command.ImportBatchesCommand{TenantID: w.tid, Actor: w.actor, CommandID: uuid.New(),
+		Request: bulkimport.LandingRequest[command.ImportBatchRow]{ImportID: uuid.New(), Rows: []command.ImportBatchRow{batchRow("B1", "1001", "NB1", printed)}}})
+	require.ErrorIs(t, err, batch.ErrInvalid)
+	require.Empty(t, w.batches.Batches)
+	require.Empty(t, w.ledger.lands)
+	require.Empty(t, w.events.got)
 }
 
 func TestImportBatches_CommitClaimsAndEmitsOneEvent(t *testing.T) {

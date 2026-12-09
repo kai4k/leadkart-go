@@ -17,7 +17,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 )
 
@@ -30,10 +32,16 @@ type catalogClient struct {
 	owner registeredTenant
 }
 
+// send posts one chunk as token under the command id cmdID.
+func (c catalogClient) send(t *testing.T, path, token, cmdID string, body any) httpResp {
+	t.Helper()
+	return c.f.doWithHeaders(t, http.MethodPost, path, token, body,
+		map[string]string{"X-Command-Id": cmdID, "X-Forwarded-For": "198.51.100.11"})
+}
+
 func (c catalogClient) land(t *testing.T, path string, importID uuid.UUID, dryRun bool, body any) []bulkimport.Landed {
 	t.Helper()
-	r := c.f.doWithHeaders(t, http.MethodPost, path, c.owner.AccessToken, body,
-		map[string]string{"X-Command-Id": uuid.NewString(), "X-Forwarded-For": "198.51.100.11"})
+	r := c.send(t, path, c.owner.AccessToken, uuid.NewString(), body)
 	c.f.wantStatus(t, path, r, http.StatusOK)
 	out := decodeInto[struct {
 		ImportID uuid.UUID           `json:"import_id"`
@@ -123,6 +131,9 @@ func TestE2E_CatalogBulk_StockIsPostedOnce(t *testing.T) {
 	if moves[0]["actor_membership_id"] != c.owner.MembershipID {
 		t.Fatalf("opening stock posted by %v, want the owner %s", moves[0]["actor_membership_id"], c.owner.MembershipID)
 	}
+	if moves[0]["source_reference"] != "import:"+importID.String() {
+		t.Fatalf("opening stock source_reference = %v, want the import that posted it", moves[0]["source_reference"])
+	}
 
 	again := c.batches(t, uuid.New(), batchRows...)
 	wantCatalogStates(t, "re-run", again, bulkimport.StateAlreadyThere, bulkimport.StateToFix)
@@ -132,6 +143,64 @@ func TestE2E_CatalogBulk_StockIsPostedOnce(t *testing.T) {
 	stock, moves = c.onHand(t, first[0].ID)
 	if stock != 10 || len(moves) != 1 {
 		t.Fatalf("after the re-run: on hand %d, %d movements; want 10 and still one", stock, len(moves))
+	}
+}
+
+// A committed chunk sent again under its X-Command-Id is the first answer replayed: no second batch,
+// no second opening movement.
+func TestE2E_CatalogBulk_ARetriedCommandReplays(t *testing.T) {
+	fx, _ := newE2EChainFixture(t, nil)
+	c := catalogClient{f: fx, owner: fx.registerAndLogin(t, "catalogreplay")}
+	importID := uuid.New()
+	c.products(t, importID, inventorycommand.ImportProductRow{Key: "1001", Name: "NEMOCIN 500 INJ"})
+	body := bulkimport.LandingRequest[inventorycommand.ImportBatchRow]{ImportID: importID, FileName: "nemo.xlsx", LastChunk: true,
+		Rows: []inventorycommand.ImportBatchRow{{Key: "B1", ProductKey: "1001", BatchNumber: "NB1", Expiry: "2099-03", OpeningStock: "6"}}}
+	cmdID := uuid.NewString()
+
+	first := c.send(t, "/api/v1/inventory/batches/bulk", c.owner.AccessToken, cmdID, body)
+	fx.wantStatus(t, "first", first, http.StatusOK)
+	if first.header.Get("X-Idempotent-Replay") != "" {
+		t.Fatal("the first answer is marked as a replay")
+	}
+	again := c.send(t, "/api/v1/inventory/batches/bulk", c.owner.AccessToken, cmdID, body)
+	fx.wantStatus(t, "retry", again, http.StatusOK)
+	if again.header.Get("X-Idempotent-Replay") != "true" || string(again.body) != string(first.body) {
+		t.Fatalf("retry: replay=%q body %s, want the first answer replayed", again.header.Get("X-Idempotent-Replay"), again.body)
+	}
+	landed := decodeInto[struct {
+		Results []bulkimport.Landed `json:"results"`
+	}](t, first.body).Results
+	if stock, moves := c.onHand(t, landed[0].ID); stock != 6 || len(moves) != 1 {
+		t.Fatalf("after a replayed chunk: on hand %d, %d movements; want 6 and one", stock, len(moves))
+	}
+}
+
+// LeadKart staff import inside an impersonation session: the batch's opening stock is the operator's,
+// and the ledger says so over the wire (operator_person_id, no member).
+func TestE2E_CatalogBulk_ByAnOperator(t *testing.T) {
+	fx, _ := newE2EChainFixture(t, nil)
+	c := catalogClient{f: fx, owner: fx.registerAndLogin(t, "catalogop")}
+	importID := uuid.New()
+	c.products(t, importID, inventorycommand.ImportProductRow{Key: "1001", Name: "NEMOCIN 500 INJ"})
+
+	p := permission.IdentityPermissions
+	opPerson := uuid.NewString()
+	opTok := mintOperatorJWTExact(t, fx.Issuer, fx.persons, opPerson, []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
+	sess := fx.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", opTok,
+		ports.CreateImpersonationSessionRequest{TargetTenantID: c.owner.TenantID, Reason: "catalogue import", DurationMinutes: 30})
+	fx.wantStatus(t, "create session", sess, http.StatusCreated)
+	session := decodeInto[ports.CreateImpersonationSessionResponse](t, sess.body)
+
+	r := c.send(t, "/api/v1/inventory/batches/bulk", session.AccessToken, uuid.NewString(),
+		bulkimport.LandingRequest[inventorycommand.ImportBatchRow]{ImportID: importID, FileName: "nemo.xlsx", LastChunk: true,
+			Rows: []inventorycommand.ImportBatchRow{{Key: "B1", ProductKey: "1001", BatchNumber: "NB1", Expiry: "2099-03", OpeningStock: "3"}}})
+	fx.wantStatus(t, "operator commit", r, http.StatusOK)
+	landed := decodeInto[struct {
+		Results []bulkimport.Landed `json:"results"`
+	}](t, r.body).Results
+	_, moves := c.onHand(t, landed[0].ID)
+	if len(moves) != 1 || moves[0]["operator_person_id"] != opPerson || moves[0]["actor_membership_id"] != nil {
+		t.Fatalf("movements = %+v, want one opening stock by the operator %s and no member", moves, opPerson)
 	}
 }
 

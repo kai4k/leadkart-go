@@ -153,10 +153,10 @@ func (q *Queries) InsertStockMovement(ctx context.Context, arg InsertStockMoveme
 const insertStockMovements = `-- name: InsertStockMovements :exec
 INSERT INTO inventory.stock_movements (
     id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after,
-    reason, actor_membership_id, operator_person_id, occurred_at
+    reason, actor_membership_id, operator_person_id, source_reference, occurred_at
 )
 SELECT u.id, u.batch_id, u.product_id, $1::uuid, 'inbound', u.quantity, u.quantity,
-       u.reason, u.actor_membership_id, u.operator_person_id, u.occurred_at
+       u.reason, u.actor_membership_id, u.operator_person_id, NULLIF(u.source_reference, ''), u.occurred_at
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::uuid[]) AS batch_id,
                unnest($4::uuid[]) AS product_id,
@@ -164,7 +164,8 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($6::text[]) AS reason,
                unnest($7::uuid[]) AS actor_membership_id,
                unnest($8::uuid[]) AS operator_person_id,
-               unnest($9::timestamptz[]) AS occurred_at) AS u
+               unnest($9::text[]) AS source_reference,
+               unnest($10::timestamptz[]) AS occurred_at) AS u
 `
 
 type InsertStockMovementsParams struct {
@@ -176,6 +177,7 @@ type InsertStockMovementsParams struct {
 	Reasons            []string
 	ActorMembershipIds []pgtype.UUID
 	OperatorPersonIds  []pgtype.UUID
+	SourceReferences   []string
 	OccurredAts        []pgtype.Timestamptz
 }
 
@@ -183,7 +185,9 @@ type InsertStockMovementsParams struct {
 // that has stock, ONE multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest,
 // never COPY: COPY FROM is refused on a table with row-level security (ADR 0080). Exactly one author
 // is set (chk_stock_movements_one_author): the membership, or the LeadKart staff person of an operator
-// import; the other travels NULL. The composite foreign key refuses a batch of another tenant.
+// import; the other travels NULL. The composite foreign key refuses a batch of another tenant. Each
+// movement names the import that posted it in source_reference ("import:<import_id>"); an empty
+// element travels NULL.
 func (q *Queries) InsertStockMovements(ctx context.Context, arg InsertStockMovementsParams) error {
 	_, err := q.db.Exec(ctx, insertStockMovements,
 		arg.TenantID,
@@ -194,6 +198,7 @@ func (q *Queries) InsertStockMovements(ctx context.Context, arg InsertStockMovem
 		arg.Reasons,
 		arg.ActorMembershipIds,
 		arg.OperatorPersonIds,
+		arg.SourceReferences,
 		arg.OccurredAts,
 	)
 	return err
