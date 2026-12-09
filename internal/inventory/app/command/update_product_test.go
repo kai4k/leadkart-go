@@ -106,8 +106,8 @@ func TestUpdateProductHandler_GSTMovesToAnotherListEntry(t *testing.T) {
 		t.Fatalf("Handle: %v", err)
 	}
 	got, _ := repo.GetByID(t.Context(), tid, p.ID())
-	if got.GSTRateBps() != 0 || got.GSTRateID() != l.nilRated {
-		t.Fatalf("rate %d id %s after choosing the nil entry", got.GSTRateBps(), got.GSTRateID())
+	if rateOf(got) != 0 || got.GSTRateID() != l.nilRated {
+		t.Fatalf("rate %d id %s after choosing the nil entry", rateOf(got), got.GSTRateID())
 	}
 }
 

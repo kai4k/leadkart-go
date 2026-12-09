@@ -49,15 +49,15 @@ func TestMigration_InactiveNotDeletedKeepsDeletedDuplicates(t *testing.T) {
 	}
 	product := func(sku string, deleted bool) string {
 		id := uuid.NewString()
-		exec(ctx, t, db, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at, is_deleted, deleted_at)
-			VALUES ($1, $2, $3, 'Product', 'Tablet', '10', '3004', 500, $4, $4, $5, CASE WHEN $5 THEN $4::timestamptz END)`, id, tenantID, sku, at, deleted)
+		exec(ctx, t, db, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at, is_deleted, deleted_at, created_by_membership_id)
+			VALUES ($1, $2, $3, 'Product', 'Tablet', '10', '3004', 500, $4, $4, $5, CASE WHEN $5 THEN $4::timestamptz END, gen_random_uuid())`, id, tenantID, sku, at, deleted)
 		return id
 	}
 	batch := func(productID, number string, deleted bool) string {
 		id := uuid.NewString()
 		exec(ctx, t, db, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name,
-			manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, is_deleted, deleted_at)
-			VALUES ($1, $2, $3, $4, '2025-01-01', '2026-10-31', 'Acme', 'ML-1', 100, 50, 0, $5, $5, $6, CASE WHEN $6 THEN $5::timestamptz END)`, id, productID, tenantID, number, at, deleted)
+			manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, is_deleted, deleted_at, created_by_membership_id)
+			VALUES ($1, $2, $3, $4, '2025-01-01', '2026-10-31', 'Acme', 'ML-1', 100, 50, 0, $5, $5, $6, CASE WHEN $6 THEN $5::timestamptz END, gen_random_uuid())`, id, productID, tenantID, number, at, deleted)
 		return id
 	}
 	liveRole, goneRole := role("Sales", false), role("Sales", true)

@@ -151,3 +151,12 @@ func ZeroToNil[T comparable](v T) *T {
 	}
 	return &v
 }
+
+// PtrIf is the column value of an optional domain value read as (v, ok): NULL when !ok, else
+// &v. Unlike [ZeroToNil] a known zero stays a value (a purchase price of 0 is not unknown).
+func PtrIf[T comparable](v T, ok bool) *T {
+	if !ok {
+		return nil
+	}
+	return &v
+}

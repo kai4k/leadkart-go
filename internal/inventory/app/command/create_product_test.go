@@ -73,8 +73,8 @@ func TestCreateProductHandler_HappyPath_TakesTheRateOfTheChosenListEntry(t *test
 		t.Fatalf("Handle: %v", err)
 	}
 	p, _ := repo.GetByID(t.Context(), cmd.TenantID, out.ProductID)
-	if p.GSTRateBps() != 1800 || p.GSTRateID() != l.eighteen || p.DefaultSaleRatePaise() != 12500 || p.GenericName() != "amoxicillin" || p.StorageCondition() != "Below 25 C" {
-		t.Fatalf("stored rate %d id %s default %d generic %q storage %q", p.GSTRateBps(), p.GSTRateID(), p.DefaultSaleRatePaise(), p.GenericName(), p.StorageCondition())
+	if rateOf(p) != 1800 || p.GSTRateID() != l.eighteen || p.DefaultSaleRatePaise() != 12500 || p.GenericName() != "amoxicillin" || p.StorageCondition() != "Below 25 C" {
+		t.Fatalf("stored rate %d id %s default %d generic %q storage %q", rateOf(p), p.GSTRateID(), p.DefaultSaleRatePaise(), p.GenericName(), p.StorageCondition())
 	}
 	if p.DrugScheduleClassID() != "" {
 		t.Fatal("a product carries no schedule unless one is chosen (nullable)")
@@ -107,8 +107,8 @@ func TestCreateProductHandler_GSTComesOnlyFromTheCompanyList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a nil rate: %v", err)
 	}
-	if p, _ := repo.GetByID(t.Context(), nilCmd.TenantID, out.ProductID); p.GSTRateBps() != 0 {
-		t.Fatalf("the nil-rated entry stores 0%%, got %d", p.GSTRateBps())
+	if p, _ := repo.GetByID(t.Context(), nilCmd.TenantID, out.ProductID); rateOf(p) != 0 {
+		t.Fatalf("the nil-rated entry stores 0%%, got %d", rateOf(p))
 	}
 }
 

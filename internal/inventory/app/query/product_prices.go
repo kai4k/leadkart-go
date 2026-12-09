@@ -25,7 +25,11 @@ type ProductPrice struct {
 	MrpPaise             int64
 	DefaultSaleRatePaise int64
 	GstRateBps           int32
-	// HSN is the product's HSN code: the sales line carries it to the invoice (PUR-I26).
+	// GSTRateSet is false for a product imported without a rate (GstRateBps is then 0, not a
+	// 0% rate): its gst_rate is missing (completeness).
+	GSTRateSet bool
+	// HSN is the product's HSN code: the sales line carries it to the invoice (PUR-I26); "" when
+	// an import left it missing.
 	HSN string
 }
 

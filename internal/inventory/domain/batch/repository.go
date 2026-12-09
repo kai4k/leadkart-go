@@ -77,4 +77,17 @@ type Repository interface {
 	// dispatch picker needs the full set to compute multi-batch
 	// allocations against a single order quantity.
 	ListFefoForProduct(ctx context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*Batch, error)
+
+	// ListIncompleteForProduct returns the product's batches FEFO leaves out only for a gap: they
+	// hold free units and have no expiry, or a sellable expiry (>= minSellable) and no MRP
+	// (imported batches). A missing expiry first, then oldest first: a short reservation names the
+	// first as the gap to fill.
+	ListIncompleteForProduct(ctx context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*Batch, error)
+
+	// AddMany persists the batches of one import chunk (all of one tenant) in ONE multi-row
+	// statement, joining the ambient unit of work or opening a tenant transaction of its own.
+	// Imported batches carry no events; a batch that has some is refused (this path would lose
+	// them). ErrBatchNumberTaken when a batch number is taken; product.ErrNotFound when a product
+	// is not the tenant's. All or nothing.
+	AddMany(ctx context.Context, tenantID tenant.ID, bs []*Batch) error
 }

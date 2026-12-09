@@ -34,6 +34,7 @@ package producttest
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -164,4 +165,34 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id produ
 // a list fake nobody exercises from the command layer.
 func (r *FakeRepository) ListPage(_ context.Context, _ tenant.ID, _ product.ListFilter, _ pagination.Cursor, _ int) (pagination.Page[*product.Product], error) {
 	return pagination.Page[*product.Product]{Items: []*product.Product{}}, nil
+}
+
+// AddMany persists the products of one import chunk all or nothing, as the adapter's one
+// statement: a SKU the tenant (or the chunk) already has is [product.ErrSKUTaken] and nothing is
+// added; a product of another tenant or with events is refused.
+func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*product.Product) error {
+	seen := map[string]bool{}
+	for _, existing := range r.Products {
+		if existing.TenantID() == tenantID {
+			seen[existing.SKU()] = true
+		}
+	}
+	for _, p := range ps {
+		if p.TenantID() != tenantID {
+			return fmt.Errorf("fake product repo: add many: a product of %s in the batch of %s", p.TenantID(), tenantID)
+		}
+		if seen[p.SKU()] {
+			return product.ErrSKUTaken
+		}
+		seen[p.SKU()] = true
+	}
+	for _, p := range ps {
+		if len(p.PullEvents()) > 0 {
+			return fmt.Errorf("fake product repo: add many: product %s has events this path would lose", p.ID())
+		}
+	}
+	for _, p := range ps {
+		r.Products[p.ID()] = p
+	}
+	return nil
 }

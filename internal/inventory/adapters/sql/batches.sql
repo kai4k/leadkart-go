@@ -9,14 +9,16 @@ INSERT INTO inventory.batches (
     manufacturer_name, manufacturing_licence_number,
     mrp_paise, purchase_price_paise,
     quantity_on_hand, version,
-    created_at, updated_at
+    created_at, updated_at,
+    supplier_id, created_by_membership_id, operator_person_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
     $7, $8,
     $9, $10,
     $11, $12,
-    $13, $14
+    $13, $14,
+    $15, $16, $17
 );
 
 -- name: GetBatchByID :one
@@ -27,7 +29,8 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_on_hand, version,
        created_at, updated_at,
        created_by_membership_id,
-       quantity_reserved, quantity_quarantined
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id
 FROM   inventory.batches
 WHERE  id = $1;
 
@@ -41,7 +44,8 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_on_hand, version,
        created_at, updated_at,
        created_by_membership_id,
-       quantity_reserved, quantity_quarantined
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    batch_number = $2;
@@ -69,7 +73,10 @@ SET    quantity_on_hand = $2,
        manufacturing_licence_number = $7,
        quantity_reserved = sqlc.arg(quantity_reserved),
        quantity_quarantined = sqlc.arg(quantity_quarantined),
-       purchase_price_paise = sqlc.arg(purchase_price_paise)
+       purchase_price_paise = sqlc.narg(purchase_price_paise),
+       expiry_date      = sqlc.narg(expiry_date),
+       manufacture_date = sqlc.narg(manufacture_date),
+       mrp_paise        = sqlc.narg(mrp_paise)
 WHERE  id = $1
 AND    version = sqlc.arg(version_expected);
 
@@ -79,6 +86,10 @@ AND    version = sqlc.arg(version_expected);
 -- would be natural, but to keep the canonical "(sort_value, id) <"
 -- predicate consistent with the rest of the platform, we order DESC
 -- on (expiry_date, id) — the frontend can reverse for FEFO display.
+-- A batch without an expiry (NULL: an imported batch) sorts as 9999-12-31, the first-page sentinel
+-- (pagination.FirstPageSortValue), so it leads the list (it waits for its expiry to be filled) and
+-- the keyset stays a plain row comparison; it is listed whatever include_expired says (it is not
+-- expired, only not sellable).
 SELECT id, product_id, tenant_id, batch_number,
        manufacture_date, expiry_date,
        manufacturer_name, manufacturing_licence_number,
@@ -86,12 +97,13 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_on_hand, version,
        created_at, updated_at,
        created_by_membership_id,
-       quantity_reserved, quantity_quarantined
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id
 FROM   inventory.batches
 WHERE  product_id = $1
-AND    (sqlc.arg(include_expired)::boolean OR expiry_date >= sqlc.arg(min_sellable)::date)
-AND    (expiry_date, id) < (sqlc.arg(cursor_expiry_date)::date, sqlc.arg(cursor_id)::uuid)
-ORDER  BY expiry_date DESC, id DESC
+AND    (sqlc.arg(include_expired)::boolean OR expiry_date IS NULL OR expiry_date >= sqlc.arg(min_sellable)::date)
+AND    (COALESCE(expiry_date, '9999-12-31'::date), id) < (sqlc.arg(cursor_expiry_date)::date, sqlc.arg(cursor_id)::uuid)
+ORDER  BY COALESCE(expiry_date, '9999-12-31'::date) DESC, id DESC
 LIMIT  sqlc.arg('limit');
 
 -- name: ListFefoBatchesForProduct :many
@@ -101,8 +113,11 @@ LIMIT  sqlc.arg('limit');
 -- ASC, id ASC. No pagination — the dispatch picker needs the FULL set.
 -- min_sellable is the ONE expiry bound (common/expiry.MinSellableExpiry): a batch
 -- is sellable exactly when expiry_date >= min_sellable. Only batches with FREE
--- units (on hand minus reserved minus quarantined) are returned. Column order
--- MUST match inventory.batches so sqlc returns the db.InventoryBatch model.
+-- units (on hand minus reserved minus quarantined) are returned. A batch without
+-- an expiry (NULL) is never returned: it cannot be reserved or sold (the NULL
+-- comparison is false; IS NOT NULL says so). Nor is a batch without an MRP: the
+-- invoice refuses it, so a reservation must not take it (preflight M12). Column order MUST match
+-- inventory.batches so sqlc returns the db.InventoryBatch model.
 SELECT id, product_id, tenant_id, batch_number,
        manufacture_date, expiry_date,
        manufacturer_name, manufacturing_licence_number,
@@ -110,18 +125,22 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_on_hand, version,
        created_at, updated_at,
        created_by_membership_id,
-       quantity_reserved, quantity_quarantined
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
+AND    expiry_date IS NOT NULL
 AND    expiry_date >= sqlc.arg('min_sellable')::date
+AND    mrp_paise IS NOT NULL
 ORDER  BY expiry_date ASC, id ASC;
 
 -- name: ListBatchesForExpiryScan :many
 -- ExpiryScanJob workhorse. Every live batch of the tenant that still holds units
 -- not set apart (on hand minus quarantined > 0), with its product. The scan
 -- decides the tier and whether the printed expiry has passed in Go with
--- common/expiry, the one rule; this query only narrows to batches with stock.
+-- common/expiry, the one rule; this query only narrows to batches with stock and
+-- an expiry (a batch without one, an imported batch, has nothing to alert on).
 -- $1 = tenant_id.
 SELECT b.id AS batch_id, b.product_id, b.batch_number, b.expiry_date,
        b.quantity_on_hand, b.quantity_reserved, b.quantity_quarantined,
@@ -132,13 +151,15 @@ JOIN   inventory.products p
    AND p.tenant_id = b.tenant_id
 WHERE  b.tenant_id = $1
 AND    b.quantity_on_hand - b.quantity_quarantined > 0
+AND    b.expiry_date IS NOT NULL
 ORDER  BY b.expiry_date ASC, b.id ASC;
 
 -- name: ListProductsBelowReorderForTenant :many
 -- ReorderScanJob workhorse. Per-tenant scan returning products where
 --   reorder_level > 0 AND
 --   SUM(sellable batches' on-hand units, quarantined excluded) < reorder_level
--- A sellable batch is one with expiry_date >= min_sellable (the one bound).
+-- A sellable batch is one with expiry_date >= min_sellable (the one bound) and an MRP (FEFO
+-- leaves a batch without one out, preflight M12).
 -- LEFT JOIN so products with NO sellable stock still surface.
 -- $1 = tenant_id, min_sellable = common/expiry.MinSellableExpiry.
 SELECT p.id, p.sku, p.reorder_level,
@@ -149,9 +170,62 @@ LEFT JOIN inventory.batches b
     AND b.tenant_id  = p.tenant_id
     AND b.quantity_on_hand - b.quantity_quarantined > 0
     AND b.expiry_date >= sqlc.arg('min_sellable')::date
+    AND b.mrp_paise IS NOT NULL
 WHERE  p.tenant_id = $1
 AND    p.is_active
 AND    p.reorder_level > 0
 GROUP  BY p.id, p.sku, p.reorder_level
 HAVING COALESCE(SUM(b.quantity_on_hand - b.quantity_quarantined), 0) < p.reorder_level
 ORDER  BY p.id ASC;
+
+-- name: ListIncompleteBatchesForProduct :many
+-- The product's batches FEFO leaves out only for a gap: free units, and no expiry, or a sellable
+-- expiry but no MRP (imported batches). A reservation that falls short names the first as the gap
+-- to fill (completeness.MissingError): a missing expiry before a missing MRP, then oldest first.
+-- Column order MUST match inventory.batches so sqlc returns the db.InventoryBatch model.
+SELECT id, product_id, tenant_id, batch_number,
+       manufacture_date, expiry_date,
+       manufacturer_name, manufacturing_licence_number,
+       mrp_paise, purchase_price_paise,
+       quantity_on_hand, version,
+       created_at, updated_at,
+       created_by_membership_id,
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id
+FROM   inventory.batches
+WHERE  product_id = $1
+AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
+AND    (expiry_date IS NULL OR (mrp_paise IS NULL AND expiry_date >= sqlc.arg('min_sellable')::date))
+ORDER  BY expiry_date IS NOT NULL, created_at ASC, id ASC;
+
+-- name: InsertBatches :exec
+-- The workbook importer's batches (batch.NewImported): one multi-row statement for a chunk of ONE
+-- tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is refused on a table with
+-- row-level security, and batches has FORCE RLS (ADR 0080). An imported batch starts empty
+-- (the opening stock is an inbound movement) at version 0 and carries no events. A missing
+-- optional value travels as the array's neutral element and is stored NULL: '' for the texts,
+-- -1 for the amounts, NULL for the dates, the supplier and the author not set (exactly one of
+-- created_by_membership_id and operator_person_id is, ADR 0080). The composite foreign key refuses a
+-- product of another tenant; uq_batches_product_number a batch number the product already has.
+INSERT INTO inventory.batches (
+    id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
+    manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise,
+    supplier_id, created_by_membership_id, operator_person_id, quantity_on_hand, version, created_at, updated_at
+)
+SELECT u.id, u.product_id, sqlc.arg(tenant_id)::uuid, u.batch_number, u.manufacture_date, u.expiry_date,
+       NULLIF(u.manufacturer_name, ''), NULLIF(u.manufacturing_licence_number, ''),
+       NULLIF(u.mrp_paise, -1), NULLIF(u.purchase_price_paise, -1),
+       u.supplier_id, u.created_by_membership_id, u.operator_person_id, 0, 0, u.created_at, u.created_at
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(product_ids)::uuid[]) AS product_id,
+               unnest(sqlc.arg(batch_numbers)::text[]) AS batch_number,
+               unnest(sqlc.arg(manufacture_dates)::date[]) AS manufacture_date,
+               unnest(sqlc.arg(expiry_dates)::date[]) AS expiry_date,
+               unnest(sqlc.arg(manufacturer_names)::text[]) AS manufacturer_name,
+               unnest(sqlc.arg(manufacturing_licence_numbers)::text[]) AS manufacturing_licence_number,
+               unnest(sqlc.arg(mrp_paise)::bigint[]) AS mrp_paise,
+               unnest(sqlc.arg(purchase_price_paise)::bigint[]) AS purchase_price_paise,
+               unnest(sqlc.arg(supplier_ids)::uuid[]) AS supplier_id,
+               unnest(sqlc.arg(created_by_membership_ids)::uuid[]) AS created_by_membership_id,
+               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS u;

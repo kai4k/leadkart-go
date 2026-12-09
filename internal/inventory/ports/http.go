@@ -5,11 +5,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
@@ -87,6 +90,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		stockRead(handleFefoBatches(log, a)))
 	mux.Handle("GET /api/v1/inventory/batches/{batchId}",
 		stockRead(handleGetBatch(log, a)))
+	mux.Handle("PATCH /api/v1/inventory/batches/{batchId}",
+		stockManage(handleFillBatch(log, a)))
 
 	// ----- Stock movements ---------------------------------------------------
 	mux.Handle("POST /api/v1/inventory/batches/{batchId}/movements",
@@ -246,11 +251,18 @@ func handleListProducts(log *slog.Logger, a app.Application) http.Handler {
 				return
 			}
 		}
+		missing, ok := missingFilter(q.Get("missing"))
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidMissingFilter,
+				"missing must be a product field ("+strings.Join(product.GapFields(), ", ")+") or batch.<field> ("+strings.Join(batch.GapFields(), ", ")+")")
+			return
+		}
 		filter := query.ProductListFilter{
 			Status:       status,
 			DosageForm:   strings.TrimSpace(q.Get("dosage_form")),
 			Manufacturer: strings.TrimSpace(q.Get("manufacturer")),
 			Search:       strings.TrimSpace(q.Get("search")),
+			Missing:      missing,
 		}
 		if errs := productStockFilters(q, &filter); errs != nil {
 			httpanswer.WriteFieldErrors(w, http.StatusBadRequest, ErrCodeInvalidQuery, errs)
@@ -355,6 +367,9 @@ func handleUpdateProduct(log *slog.Logger, a app.Application) http.Handler {
 			ReorderLevel:             req.ReorderLevel,
 			ExpiryAlertThresholdDays: req.ExpiryAlertThresholdDays,
 			ProductCategory:          req.ProductCategory,
+			DosageForm:               req.DosageForm,
+			PackSize:                 req.PackSize,
+			HSNCode:                  req.HSNCode,
 		})
 		writeProductResult(w, log, r, a, tenant.ID(effTenant), product.ID(id.String()), "update product", err)
 	})
@@ -381,6 +396,7 @@ func writeProductResult(w http.ResponseWriter, log *slog.Logger, r *http.Request
 			switch {
 			case errors.As(err, &refusal):
 				httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
+			case completenesshttp.WriteAlreadySet(w, err, nil):
 			case errors.Is(err, product.ErrNotFound):
 				httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "")
 			case errors.Is(err, product.ErrInvalid):
@@ -621,6 +637,82 @@ func handleGetBatch(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
+// handleFillBatch is PATCH /inventory/batches/{batchId}: fills the printed fields an import left
+// missing, fill-only (owner Ruling 19). It answers the batch as GET returns it to a caller who
+// holds inventory.stock.read, else 204 (ADR 0074).
+func handleFillBatch(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			return
+		}
+		c, signedIn := authn.ClaimsFromContext(r.Context())
+		if !signedIn {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			return
+		}
+		id, ok := parsePathUUID(w, r, "batchId")
+		if !ok {
+			return
+		}
+		var req FillBatchRequest
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		fill := batch.BatchFill{
+			MRPPaise: req.MRPPaise, PurchasePricePaise: req.PurchasePricePaise,
+			ManufacturerName: req.ManufacturerName, ManufacturingLicenceNumber: req.ManufacturingLicenceNumber,
+			ManufactureDate: req.ManufactureDate,
+		}
+		if req.Expiry != nil {
+			exp, err := expiry.ParsePrintedMonth(*req.Expiry)
+			if err != nil {
+				httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
+					map[string][]string{"expiry": {ruleInvalidFormat}})
+				return
+			}
+			fill.ExpiryDate = &exp
+		}
+		tid, bid := tenant.ID(effTenant), batch.ID(id.String())
+		err := a.Commands.FillBatch.Handle(r.Context(), command.FillBatchCommand{
+			TenantID: tid, ActorMembershipID: membership.ID(c.MembershipID), BatchID: bid, Fill: fill,
+		})
+		httpanswer.Answer(w, r, httpanswer.Mutation[BatchDto]{
+			Log: log, What: "read batch after fill", Status: http.StatusOK, Err: err,
+			MapErr: func(w http.ResponseWriter, err error) {
+				switch {
+				case completenesshttp.WriteAlreadySet(w, err, batchFillMembers):
+				case errors.Is(err, batch.ErrManufactureDateInFuture):
+					httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
+						map[string][]string{"manufacture_date": {ruleInFuture}})
+				case errors.Is(err, batch.ErrNotFound):
+					httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "")
+				case errors.Is(err, batch.ErrConcurrencyConflict):
+					httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeConcurrencyConflict, "batch was modified concurrently; retry")
+				case errors.Is(err, batch.ErrInvalid):
+					httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, err.Error())
+				default:
+					log.ErrorContext(r.Context(), "fill batch failed", "err", err)
+					httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+				}
+			},
+			MayRead: func(ctx context.Context) bool {
+				return authn.Satisfies(ctx, permission.IdentityPermissions.Inventory.Stock.Read)
+			},
+			Read: func(ctx context.Context) (BatchDto, error) {
+				v, err := a.Queries.GetBatch.Handle(ctx, query.GetBatchQuery{TenantID: tid, BatchID: bid})
+				if err != nil {
+					return BatchDto{}, err
+				}
+				return batchViewToDto(v), nil
+			},
+			Hidden:    func(err error) bool { return errors.Is(err, batch.ErrNotFound) },
+			WriteJSON: httpanswer.WriteJSON,
+		})
+	})
+}
+
 func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		effTenant, ok := authn.EffectiveTenantID(r.Context())
@@ -661,6 +753,9 @@ func handleLogStockMovement(log *slog.Logger, a app.Application) http.Handler {
 		})
 		if code := directionCode(err); code != "" { // the value object's typed refusals (C-6, RG2-M13)
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, code, err.Error())
+			return
+		}
+		if completenesshttp.WriteProblem(w, err) { // an outbound from a batch without an expiry
 			return
 		}
 		switch {
@@ -815,6 +910,44 @@ func trimmed(p *string) *string {
 	return &v
 }
 
+// textOrNil is an optional text member: null when the record has none ("").
+func textOrNil(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// timeOrNil is an optional date member: null when the record has none (the zero time).
+func timeOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+// batchFillMembers is the wire member of each batch field a fill names, where they differ.
+//
+//nolint:gochecknoglobals // read-only lookup
+var batchFillMembers = map[string]string{
+	batch.FieldExpiryDate:    "expiry",
+	batch.FieldMRP:           "mrp_paise",
+	batch.FieldPurchasePrice: "purchase_price_paise",
+}
+
+// missingFilter reads ?missing=: "" (no filter), a product gap field or "batch." and a batch
+// gap field; ok is false for anything else.
+func missingFilter(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", true
+	}
+	if f, isBatch := strings.CutPrefix(v, "batch."); isBatch {
+		return v, slices.Contains(batch.GapFields(), f)
+	}
+	return v, slices.Contains(product.GapFields(), v)
+}
+
 // derefOr returns *p, or fallback when the request did not send the field.
 func derefOr[T comparable](p *T, fallback T) T {
 	if p == nil {
@@ -830,24 +963,27 @@ func derefOr[T comparable](p *T, fallback T) T {
 // projection lives in query.projectProduct; this is a trivial copy.
 func productViewToDto(v query.ProductView) ProductDto {
 	return ProductDto{
-		ID:           v.ID,
-		TenantID:     v.TenantID,
-		SKU:          v.SKU,
-		Name:         v.Name,
-		DosageForm:   v.DosageForm,
-		PackSize:     v.PackSize,
-		HSNCode:      v.HSNCode,
-		GSTRateBps:   v.GSTRateBps,
-		Manufacturer: v.Manufacturer,
-		IsActive:     v.IsActive,
-		CreatedAt:    v.CreatedAt,
-		UpdatedAt:    v.UpdatedAt,
+		ID:            v.ID,
+		TenantID:      v.TenantID,
+		SKU:           v.SKU,
+		Name:          v.Name,
+		DosageForm:    textOrNil(v.DosageForm),
+		PackSize:      textOrNil(v.PackSize),
+		HSNCode:       textOrNil(v.HSNCode),
+		GSTRateBps:    v.GSTRateBps,
+		Manufacturer:  v.Manufacturer,
+		IsActive:      v.IsActive,
+		OwnBrand:      v.OwnBrand,
+		MissingFields: completeness.GapsOf(completeness.KindProduct, v.MissingFields),
+		Incomplete:    len(v.MissingFields) > 0,
+		CreatedAt:     v.CreatedAt,
+		UpdatedAt:     v.UpdatedAt,
 
 		ProductCategory:          v.ProductCategory,
 		ReorderLevel:             v.ReorderLevel,
 		ExpiryAlertThresholdDays: v.ExpiryAlertThresholdDays,
 
-		GSTRateID:            v.GSTRateID,
+		GSTRateID:            textOrNil(v.GSTRateID),
 		GSTRateLabel:         v.GSTRateLabel,
 		DefaultSaleRatePaise: v.DefaultSaleRatePaise,
 		GenericName:          v.GenericName,
@@ -867,25 +1003,37 @@ func productViewToDto(v query.ProductView) ProductDto {
 
 // batchViewToDto maps the app-layer read View to the wire DTO (1:1).
 func batchViewToDto(v query.BatchView) BatchDto {
+	var month, lastDay *string
+	if !v.ExpiryDate.IsZero() {
+		m := expiry.PrintedMonth(v.ExpiryDate)
+		month = &m
+	}
+	if !v.LastSellableDay.IsZero() {
+		d := v.LastSellableDay.Format(time.DateOnly)
+		lastDay = &d
+	}
 	return BatchDto{
 		ID:                         v.ID,
 		ProductID:                  v.ProductID,
 		TenantID:                   v.TenantID,
 		BatchNumber:                v.BatchNumber,
-		ManufactureDate:            v.ManufactureDate,
-		ExpiryMonth:                expiry.PrintedMonth(v.ExpiryDate),
-		ExpiryDate:                 v.ExpiryDate,
-		ManufacturerName:           v.ManufacturerName,
-		ManufacturingLicenceNumber: v.ManufacturingLicenceNumber,
+		ManufactureDate:            timeOrNil(v.ManufactureDate),
+		ExpiryMonth:                month,
+		ExpiryDate:                 timeOrNil(v.ExpiryDate),
+		ManufacturerName:           textOrNil(v.ManufacturerName),
+		ManufacturingLicenceNumber: textOrNil(v.ManufacturingLicenceNumber),
 		MRPPaise:                   v.MRPPaise,
 		PurchasePricePaise:         v.PurchasePricePaise,
+		SupplierID:                 textOrNil(v.SupplierID),
+		MissingFields:              completeness.GapsOf(completeness.KindBatch, v.MissingFields),
+		Incomplete:                 len(v.MissingFields) > 0,
 		QuantityOnHand:             v.QuantityOnHand,
 		QuantityReserved:           v.QuantityReserved,
 		QuantityQuarantined:        v.QuantityQuarantined,
 		QuantityAvailable:          v.QuantityAvailable,
 		QuantityUnsellable:         v.QuantityUnsellable,
 		Sellable:                   v.Sellable,
-		LastSellableDay:            v.LastSellableDay.Format(time.DateOnly),
+		LastSellableDay:            lastDay,
 		PastPrintedExpiry:          v.PastPrintedExpiry,
 		Version:                    v.Version,
 		CreatedAt:                  v.CreatedAt,

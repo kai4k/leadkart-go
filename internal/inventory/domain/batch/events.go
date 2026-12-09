@@ -27,3 +27,16 @@ type AddedEvent struct {
 }
 
 func (AddedEvent) isBatchEvent() {}
+
+// FilledEvent fires on [Batch.Fill] when the fill set at least one missing field. The wire
+// counterpart is BatchFilledV1. Fields lists the filled field codes (FieldExpiryDate, ...).
+type FilledEvent struct {
+	BatchID   ID
+	ProductID product.ID
+	TenantID  tenant.ID
+	ActorID   membership.ID
+	Fields    []string
+	At        time.Time
+}
+
+func (FilledEvent) isBatchEvent() {}

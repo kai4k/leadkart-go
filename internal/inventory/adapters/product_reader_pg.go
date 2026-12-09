@@ -69,8 +69,8 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, i
 		for _, row := range rows {
 			out = append(out, query.ProductPrice{
 				ProductID: uuid.UUID(row.ID.Bytes).String(), SKU: row.Sku, Name: row.Name, Active: row.IsActive,
-				MrpPaise: row.MrpPaise, DefaultSaleRatePaise: row.DefaultSaleRatePaise, GstRateBps: row.GstRateBps,
-				HSN: row.HsnCode,
+				MrpPaise: row.MrpPaise, DefaultSaleRatePaise: row.DefaultSaleRatePaise,
+				GstRateBps: derefInt32(row.GstRateBps), GSTRateSet: row.GstRateBps != nil, HSN: derefText(row.HsnCode),
 			})
 		}
 		return nil
@@ -143,6 +143,7 @@ func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, fi
 			Manufacturer:    filter.Manufacturer,
 			LowStock:        filter.LowStock,
 			Quarantined:     filter.Quarantined,
+			Missing:         filter.Missing,
 			ExpiringFilter:  expiringFilter,
 			ExpiringUpper:   pgconv.PgDate(expiringUpper),
 			CursorCreatedAt: pgconv.PgRequiredTimestamp(cursorCreatedAt),
@@ -175,10 +176,11 @@ func productStockRowToView(row db.ListProductStockPageRow) query.ProductView {
 		TenantID:     pgconv.UUIDFromPg(row.TenantID).String(),
 		SKU:          row.Sku,
 		Name:         row.Name,
-		DosageForm:   row.DosageForm,
-		PackSize:     row.PackSize,
-		HSNCode:      row.HsnCode,
-		GSTRateBps:   int(row.GstRateBps),
+		DosageForm:   derefText(row.DosageForm),
+		PackSize:     derefText(row.PackSize),
+		HSNCode:      derefText(row.HsnCode),
+		GSTRateBps:   intOrNil(row.GstRateBps),
+		OwnBrand:     row.OwnBrand,
 		Manufacturer: row.Manufacturer,
 		IsActive:     row.IsActive,
 		CreatedAt:    pgconv.TimeFromPg(row.CreatedAt),
@@ -224,4 +226,12 @@ func (r *ProductReader) CountByStatus(ctx context.Context, tenantID tenant.ID) (
 		return nil
 	})
 	return out, err
+}
+
+// derefInt32 is the value of an optional int column: 0 when NULL (the caller keeps the NULL apart).
+func derefInt32(p *int32) int32 {
+	if p == nil {
+		return 0
+	}
+	return *p
 }

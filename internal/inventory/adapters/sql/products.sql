@@ -8,12 +8,14 @@ INSERT INTO inventory.products (
     id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
     gst_rate_bps, manufacturer, is_active, created_at, updated_at,
     reorder_level, expiry_alert_threshold_days, product_category,
-    gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id
+    gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+    own_brand, created_by_membership_id, operator_person_id
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12,
     $13, $14, $15,
-    $16, $17, $18, $19, $20, $21
+    $16, $17, $18, $19, $20, $21,
+    $22, $23, $24
 );
 
 -- name: GetProductSkuHolderActive :many
@@ -33,13 +35,15 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        created_at, updated_at,
        created_by_membership_id, reorder_level, expiry_alert_threshold_days,
        product_category,
-       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id
 FROM   inventory.products
 WHERE  id = $1;
 
 -- name: UpdateProduct :exec
--- General-purpose update covering the Product.Update mutator and the activate / deactivate
--- transitions.
+-- General-purpose update covering the Product.Update and Product.Fill mutators and the activate /
+-- deactivate transitions. dosage_form, pack_size and hsn_code only ever go from NULL to a value
+-- (Product.Fill: fill-only); the aggregate writes its whole state.
 -- The aggregate persists ALL its current state on every write; the
 -- repo doesn't try to compute a partial UPDATE.
 UPDATE inventory.products
@@ -56,7 +60,10 @@ SET    name                        = $2,
        generic_name                = $12,
        composition                 = $13,
        storage_condition           = $14,
-       drug_schedule_class_id      = $15
+       drug_schedule_class_id      = $15,
+       dosage_form                 = sqlc.narg(dosage_form),
+       pack_size                   = sqlc.narg(pack_size),
+       hsn_code                    = sqlc.narg(hsn_code)
 WHERE  id = $1;
 
 -- name: ListProductsByTenantPage :many
@@ -70,7 +77,8 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        created_at, updated_at,
        created_by_membership_id, reorder_level, expiry_alert_threshold_days,
        product_category,
-       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id
 FROM   inventory.products
 WHERE  tenant_id = $1
 AND    (NOT sqlc.arg(active_only)::boolean OR is_active = true)
@@ -86,7 +94,8 @@ LIMIT  sqlc.arg('limit');
 -- Read model for the product detail: the product row plus its stock buckets,
 -- in ONE statement (no per-product follow-up read). min_sellable is the ONE
 -- expiry bound (common/expiry.MinSellableExpiry): a batch is sellable exactly
--- when expiry_date >= min_sellable. The buckets sum to on-hand:
+-- when expiry_date >= min_sellable and it has an MRP; a batch without an expiry or an MRP (an
+-- imported batch) is never sellable (FEFO leaves it out), so its free units are unsellable. The buckets sum to on-hand:
 -- reserved + available + unsellable + quarantined. earliest_expiry is the
 -- soonest expiry among SELLABLE batches that hold stock; NULL when none does.
 -- RLS scopes both tables to the caller's tenant.
@@ -94,6 +103,7 @@ SELECT p.id, p.tenant_id, p.sku, p.name, p.dosage_form, p.pack_size, p.hsn_code,
        p.gst_rate_bps, p.manufacturer, p.is_active, p.created_at, p.updated_at,
        p.reorder_level, p.expiry_alert_threshold_days, p.product_category,
        p.gst_rate_id, p.default_sale_rate_paise, p.generic_name, p.composition, p.storage_condition, p.drug_schedule_class_id,
+       p.own_brand,
        COALESCE(s.stock_on_hand, 0)::bigint     AS stock_on_hand,
        COALESCE(s.stock_reserved, 0)::bigint    AS stock_reserved,
        COALESCE(s.stock_quarantined, 0)::bigint AS stock_quarantined,
@@ -105,13 +115,14 @@ LEFT   JOIN LATERAL (
            SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
                   SUM(b.quantity_reserved)   AS stock_reserved,
                   SUM(b.quantity_quarantined) AS stock_quarantined,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
-                  SUM(CASE WHEN b.expiry_date <  sqlc.arg('min_sellable')::date
-                           THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_unsellable,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL THEN 0
+                           ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= sqlc.arg('min_sellable')::date
+                                              AND  b.mrp_paise IS NOT NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id
@@ -137,18 +148,26 @@ WHERE  p.id = sqlc.arg('id');
 --   quarantined          false; true = at least one batch with units set apart
 --                        (quantity_quarantined > 0), found through the partial index
 --                        idx_batches_tenant_quarantined (C-7)
+--   missing              ''   a gap (completeness): a product field missing (dosage_form,
+--                        pack_size, hsn_code, gst_rate, drug_schedule), or batch.<field>: the
+--                        product has a batch missing it (batch.expiry_date, batch.mrp,
+--                        batch.purchase_price, batch.manufacturer_name,
+--                        batch.manufacturing_licence_number). The port refuses any other value.
 --   expiring_filter      false; true = a sellable batch with stock whose LAST
 --                        SELLABLE DAY is on or before the window's end:
 --                        expiry_date <= expiring_upper
 --                        (common/expiry.LatestExpiryBy(today + n days, N))
 --
 -- min_sellable is the ONE expiry bound (common/expiry.MinSellableExpiry): a
--- batch is sellable exactly when expiry_date >= min_sellable. The buckets sum
--- to on-hand: reserved + available + unsellable + quarantined.
+-- batch is sellable exactly when expiry_date >= min_sellable and it has an MRP (an imported
+-- batch without either is never: FEFO leaves it out, preflight M12; its free units are
+-- unsellable). The
+-- buckets sum to on-hand: reserved + available + unsellable + quarantined.
 SELECT p.id, p.tenant_id, p.sku, p.name, p.dosage_form, p.pack_size, p.hsn_code,
        p.gst_rate_bps, p.manufacturer, p.is_active, p.created_at, p.updated_at,
        p.reorder_level, p.expiry_alert_threshold_days, p.product_category,
        p.gst_rate_id, p.default_sale_rate_paise, p.generic_name, p.composition, p.storage_condition, p.drug_schedule_class_id,
+       p.own_brand,
        COALESCE(s.stock_on_hand, 0)::bigint     AS stock_on_hand,
        COALESCE(s.stock_reserved, 0)::bigint    AS stock_reserved,
        COALESCE(s.stock_quarantined, 0)::bigint AS stock_quarantined,
@@ -160,13 +179,14 @@ LEFT   JOIN LATERAL (
            SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
                   SUM(b.quantity_reserved)   AS stock_reserved,
                   SUM(b.quantity_quarantined) AS stock_quarantined,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
-                  SUM(CASE WHEN b.expiry_date <  sqlc.arg('min_sellable')::date
-                           THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_unsellable,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL THEN 0
+                           ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= sqlc.arg('min_sellable')::date
+                                              AND  b.mrp_paise IS NOT NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id
@@ -197,6 +217,25 @@ AND    (
         OR EXISTS (SELECT 1 FROM inventory.batches qb
                    WHERE  qb.tenant_id = p.tenant_id AND qb.product_id = p.id AND qb.quantity_quarantined > 0)
        )
+AND    CASE sqlc.arg('missing')::text
+           WHEN ''              THEN true
+           WHEN 'dosage_form'   THEN p.dosage_form IS NULL
+           WHEN 'pack_size'     THEN p.pack_size IS NULL
+           WHEN 'hsn_code'      THEN p.hsn_code IS NULL
+           WHEN 'gst_rate'      THEN p.gst_rate_bps IS NULL
+           WHEN 'drug_schedule' THEN p.drug_schedule_class_id IS NULL
+           ELSE EXISTS (
+               SELECT 1 FROM inventory.batches mb
+               WHERE  mb.tenant_id = p.tenant_id AND mb.product_id = p.id
+               AND    CASE sqlc.arg('missing')::text
+                          WHEN 'batch.expiry_date'                  THEN mb.expiry_date IS NULL
+                          WHEN 'batch.mrp'                          THEN mb.mrp_paise IS NULL
+                          WHEN 'batch.purchase_price'               THEN mb.purchase_price_paise IS NULL
+                          WHEN 'batch.manufacturer_name'            THEN mb.manufacturer_name IS NULL
+                          WHEN 'batch.manufacturing_licence_number' THEN mb.manufacturing_licence_number IS NULL
+                          ELSE false
+                      END)
+       END
 AND    (p.created_at, p.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY p.created_at DESC, p.id DESC
 LIMIT  sqlc.arg('limit');
@@ -239,3 +278,43 @@ SELECT (count(*) FILTER (WHERE is_active))::bigint     AS active,
        (count(*) FILTER (WHERE NOT is_active))::bigint AS inactive
 FROM   inventory.products
 WHERE  tenant_id = $1;
+
+-- name: InsertProducts :exec
+-- The workbook importer's products (product.NewImported): one multi-row statement for a chunk of ONE
+-- tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is refused on a table with
+-- row-level security, and products has FORCE RLS (ADR 0080). An imported product carries no
+-- events and no alert level: reorder_level, generic_name and storage_condition take their defaults.
+-- A missing optional value travels as the array's neutral element and is stored NULL: '' for
+-- the texts, -1 for the rate, '' for own_brand (else 'true' or 'false'), NULL for the uuids (the
+-- author not set: exactly one of created_by_membership_id and operator_person_id is, ADR 0080).
+-- uq_products_tenant_sku refuses a SKU the company already has.
+INSERT INTO inventory.products (
+    id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, gst_rate_id,
+    manufacturer, is_active, own_brand, product_category, expiry_alert_threshold_days,
+    default_sale_rate_paise, composition, drug_schedule_class_id, created_by_membership_id, operator_person_id,
+    created_at, updated_at
+)
+SELECT u.id, sqlc.arg(tenant_id)::uuid, u.sku, u.name, NULLIF(u.dosage_form, ''), NULLIF(u.pack_size, ''),
+       NULLIF(u.hsn_code, ''), NULLIF(u.gst_rate_bps, -1), u.gst_rate_id,
+       u.manufacturer, u.is_active, NULLIF(u.own_brand, '')::boolean, u.product_category, u.expiry_alert_threshold_days,
+       u.default_sale_rate_paise, u.composition, u.drug_schedule_class_id, u.created_by_membership_id, u.operator_person_id,
+       u.created_at, u.created_at
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(skus)::text[]) AS sku,
+               unnest(sqlc.arg(names)::text[]) AS name,
+               unnest(sqlc.arg(dosage_forms)::text[]) AS dosage_form,
+               unnest(sqlc.arg(pack_sizes)::text[]) AS pack_size,
+               unnest(sqlc.arg(hsn_codes)::text[]) AS hsn_code,
+               unnest(sqlc.arg(gst_rate_bps)::int[]) AS gst_rate_bps,
+               unnest(sqlc.arg(gst_rate_ids)::uuid[]) AS gst_rate_id,
+               unnest(sqlc.arg(manufacturers)::text[]) AS manufacturer,
+               unnest(sqlc.arg(is_active)::boolean[]) AS is_active,
+               unnest(sqlc.arg(own_brands)::text[]) AS own_brand,
+               unnest(sqlc.arg(product_categories)::text[]) AS product_category,
+               unnest(sqlc.arg(expiry_alert_threshold_days)::int[]) AS expiry_alert_threshold_days,
+               unnest(sqlc.arg(default_sale_rate_paise)::bigint[]) AS default_sale_rate_paise,
+               unnest(sqlc.arg(compositions)::text[]) AS composition,
+               unnest(sqlc.arg(drug_schedule_class_ids)::uuid[]) AS drug_schedule_class_id,
+               unnest(sqlc.arg(created_by_membership_ids)::uuid[]) AS created_by_membership_id,
+               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS u;

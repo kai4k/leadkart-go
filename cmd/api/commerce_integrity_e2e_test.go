@@ -165,7 +165,10 @@ func TestE2E_Inventory_ZeroGSTRateIsKept(t *testing.T) {
 		if err := json.Unmarshal(resp.body, &dto); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		return dto.GSTRateBps
+		if dto.GSTRateBps == nil {
+			t.Fatalf("product %s has no GST rate", id)
+		}
+		return *dto.GSTRateBps
 	}
 
 	// The rate comes from the company list ONLY: a nil-rated entry (0%) is a rate like

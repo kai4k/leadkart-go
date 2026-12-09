@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
@@ -104,7 +105,17 @@ func (b PurchaseProducts) Product(ctx context.Context, tenantID tenant.ID, produ
 		}
 		return purchasecommand.ItemFacts{}, fmt.Errorf("purchase products: %w", err)
 	}
-	return purchasecommand.ItemFacts{Name: p.Name(), HSN: p.HSNCode(), GSTRateBps: p.GSTRateBps(), Active: p.IsActive()}, nil
+	rate, ok := p.GSTRateBps()
+	if !ok {
+		// A product imported without a rate: a purchase line taxes with it, so it is the one
+		// missing_field problem, never a silent 0% input tax (preflight H2). A missing HSN alone
+		// does not stop purchasing.
+		return purchasecommand.ItemFacts{}, &completeness.MissingError{
+			Kind: completeness.KindProduct, RecordID: p.ID().String(), RecordName: p.Name(),
+			Field: product.FieldGSTRate, Action: completeness.ActionPurchasing,
+		}
+	}
+	return purchasecommand.ItemFacts{Name: p.Name(), HSN: p.HSNCode(), GSTRateBps: rate, Active: p.IsActive()}, nil
 }
 
 // PurchaseLowStock binds Purchase's reorder suggestions to Inventory's low-stock read (the query of the

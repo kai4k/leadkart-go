@@ -9,11 +9,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -215,6 +217,10 @@ func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenant
 		return pagination.Page[*batch.Batch]{}, err
 	}
 	page := pagination.BuildPage(out, pageSize, func(b *batch.Batch) pagination.Cursor {
+		// A batch without an expiry sorts as the first-page sentinel date (ListBatchesByProductPage).
+		if !b.HasExpiry() {
+			return pagination.Cursor{SortValue: pagination.FirstPageSortValue(), ID: b.ID().String()}
+		}
 		return pagination.Cursor{SortValue: b.ExpiryDate(), ID: b.ID().String()}
 	})
 	if page.Items == nil {
@@ -291,14 +297,17 @@ func insertBatchRow(ctx context.Context, q *db.Queries, b *batch.Batch) error {
 		BatchNumber:                b.BatchNumber(),
 		ManufactureDate:            pgconv.PgDate(b.ManufactureDate()),
 		ExpiryDate:                 pgconv.PgDate(b.ExpiryDate()),
-		ManufacturerName:           b.ManufacturerName(),
-		ManufacturingLicenceNumber: b.ManufacturingLicenceNumber(),
-		MrpPaise:                   b.MRPPaise(),
-		PurchasePricePaise:         b.PurchasePricePaise(),
+		ManufacturerName:           pgconv.ZeroToNil(b.ManufacturerName()),
+		ManufacturingLicenceNumber: pgconv.ZeroToNil(b.ManufacturingLicenceNumber()),
+		MrpPaise:                   pgconv.PtrIf(b.MRPPaise()),
+		PurchasePricePaise:         pgconv.PtrIf(b.PurchasePricePaise()),
 		QuantityOnHand:             b.QuantityOnHand(),
 		Version:                    b.Version(),
 		CreatedAt:                  pgconv.PgRequiredTimestamp(b.CreatedAt()),
 		UpdatedAt:                  pgconv.PgRequiredTimestamp(b.UpdatedAt()),
+		SupplierID:                 optionalUUID(b.SupplierID()),
+		CreatedByMembershipID:      optionalUUID(b.CreatedBy().String()),
+		OperatorPersonID:           pgconv.PgUUIDOrNull(b.OperatorPersonID()),
 	})
 	if err != nil {
 		if isBatchNumberUniqueViolation(err) {
@@ -328,9 +337,12 @@ func persistBatchState(ctx context.Context, q *db.Queries, b *batch.Batch, expec
 		Version:                    b.Version(),
 		UpdatedAt:                  pgconv.PgRequiredTimestamp(b.UpdatedAt()),
 		BatchNumber:                b.BatchNumber(),
-		ManufacturerName:           b.ManufacturerName(),
-		ManufacturingLicenceNumber: b.ManufacturingLicenceNumber(),
-		PurchasePricePaise:         b.PurchasePricePaise(),
+		ManufacturerName:           pgconv.ZeroToNil(b.ManufacturerName()),
+		ManufacturingLicenceNumber: pgconv.ZeroToNil(b.ManufacturingLicenceNumber()),
+		PurchasePricePaise:         pgconv.PtrIf(b.PurchasePricePaise()),
+		MrpPaise:                   pgconv.PtrIf(b.MRPPaise()),
+		ExpiryDate:                 pgconv.PgDate(b.ExpiryDate()),
+		ManufactureDate:            pgconv.PgDate(b.ManufactureDate()),
 		VersionExpected:            expectedVersion,
 	})
 	if err != nil {
@@ -370,10 +382,13 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 		BatchNumber:                row.BatchNumber,
 		ManufactureDate:            pgconv.TimeFromPgDate(row.ManufactureDate),
 		ExpiryDate:                 pgconv.TimeFromPgDate(row.ExpiryDate),
-		ManufacturerName:           row.ManufacturerName,
-		ManufacturingLicenceNumber: row.ManufacturingLicenceNumber,
+		ManufacturerName:           derefText(row.ManufacturerName),
+		ManufacturingLicenceNumber: derefText(row.ManufacturingLicenceNumber),
 		MRPPaise:                   row.MrpPaise,
 		PurchasePricePaise:         row.PurchasePricePaise,
+		SupplierID:                 uuidString(row.SupplierID),
+		CreatedBy:                  membership.ID(uuidString(row.CreatedByMembershipID)),
+		OperatorPersonID:           pgconv.UUIDFromPg(row.OperatorPersonID),
 		QuantityOnHand:             row.QuantityOnHand,
 		QuantityReserved:           row.QuantityReserved,
 		QuantityQuarantined:        row.QuantityQuarantined,
@@ -407,4 +422,118 @@ func isFKViolation(err error) bool {
 		return false
 	}
 	return pgErr.Code == pg.SQLStateForeignKeyViolation
+}
+
+// ListIncompleteForProduct satisfies [batch.Repository]: the product's batches FEFO leaves out
+// only for a gap (no expiry, or no MRP). GUC bound from tenantID (ADR 0062); joins the
+// transaction in ctx.
+func (r *BatchRepository) ListIncompleteForProduct(ctx context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
+	pid, err := pgconv.ParseUUID("product id", productID.String())
+	if err != nil {
+		return nil, fmt.Errorf("batch repo: %w", err)
+	}
+	var out []*batch.Batch
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListIncompleteBatchesForProduct(ctx, db.ListIncompleteBatchesForProductParams{ProductID: pid, MinSellable: pgconv.PgDate(minSellable)})
+		if qerr != nil {
+			return fmt.Errorf("batch repo: list incomplete: %w", qerr)
+		}
+		for _, row := range rows {
+			b, perr := rowToBatch(row)
+			if perr != nil {
+				return perr
+			}
+			out = append(out, b)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// AddMany satisfies [batch.Repository]: the batches of one import chunk in ONE multi-row
+// statement (INSERT ... SELECT FROM unnest; never COPY, which row-level security refuses), in
+// the ambient unit of work or a tenant-scoped transaction of its own. An imported batch starts
+// empty and has no events; a batch that has events is refused (this path would lose them).
+func (r *BatchRepository) AddMany(ctx context.Context, tenantID tenant.ID, bs []*batch.Batch) error {
+	if len(bs) == 0 {
+		return nil
+	}
+	rows, err := insertBatchesParams(tenantID, bs)
+	if err != nil {
+		return err
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.q.WithTx(tx).InsertBatches(ctx, rows); err != nil {
+			switch {
+			case isBatchNumberUniqueViolation(err):
+				return batch.ErrBatchNumberTaken
+			case isFKViolation(err):
+				return product.ErrNotFound
+			}
+			return fmt.Errorf("batch repo: insert many: %w", err)
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// insertBatchesParams is the column arrays of [BatchRepository.AddMany], one element per batch;
+// a missing value is the array's neutral element (” for the texts, -1 for the amounts, NULL for
+// the dates and the supplier), stored NULL by the statement.
+func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatchesParams, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return db.InsertBatchesParams{}, fmt.Errorf("batch repo: %w", err)
+	}
+	n := len(bs)
+	rows := db.InsertBatchesParams{
+		TenantID: tid, Ids: make([]pgtype.UUID, 0, n), ProductIds: make([]pgtype.UUID, 0, n), BatchNumbers: make([]string, 0, n),
+		ManufactureDates: make([]pgtype.Date, 0, n), ExpiryDates: make([]pgtype.Date, 0, n),
+		ManufacturerNames: make([]string, 0, n), ManufacturingLicenceNumbers: make([]string, 0, n),
+		MrpPaise: make([]int64, 0, n), PurchasePricePaise: make([]int64, 0, n), SupplierIds: make([]pgtype.UUID, 0, n),
+		CreatedByMembershipIds: make([]pgtype.UUID, 0, n), OperatorPersonIds: make([]pgtype.UUID, 0, n),
+		CreatedAts: make([]pgtype.Timestamptz, 0, n),
+	}
+	amount := func(v int64, ok bool) int64 {
+		if !ok {
+			return -1
+		}
+		return v
+	}
+	for _, b := range bs {
+		if b.TenantID() != tenantID {
+			return db.InsertBatchesParams{}, fmt.Errorf("batch repo: insert many: a batch of %s in the batch of %s", b.TenantID(), tenantID)
+		}
+		if len(b.PullEvents()) > 0 {
+			return db.InsertBatchesParams{}, fmt.Errorf("batch repo: insert many: batch %s has events this path would lose", b.ID())
+		}
+		if b.QuantityOnHand() != 0 || b.Version() != 0 {
+			return db.InsertBatchesParams{}, fmt.Errorf("batch repo: insert many: batch %s is not new (stock goes in as a movement)", b.ID())
+		}
+		id, err := pgconv.ParseUUID("batch id", b.ID().String())
+		if err != nil {
+			return db.InsertBatchesParams{}, fmt.Errorf("batch repo: %w", err)
+		}
+		pid, err := pgconv.ParseUUID("product id", b.ProductID().String())
+		if err != nil {
+			return db.InsertBatchesParams{}, fmt.Errorf("batch repo: %w", err)
+		}
+		rows.Ids = append(rows.Ids, id)
+		rows.ProductIds = append(rows.ProductIds, pid)
+		rows.BatchNumbers = append(rows.BatchNumbers, b.BatchNumber())
+		rows.ManufactureDates = append(rows.ManufactureDates, pgconv.PgDate(b.ManufactureDate()))
+		rows.ExpiryDates = append(rows.ExpiryDates, pgconv.PgDate(b.ExpiryDate()))
+		rows.ManufacturerNames = append(rows.ManufacturerNames, b.ManufacturerName())
+		rows.ManufacturingLicenceNumbers = append(rows.ManufacturingLicenceNumbers, b.ManufacturingLicenceNumber())
+		rows.MrpPaise = append(rows.MrpPaise, amount(b.MRPPaise()))
+		rows.PurchasePricePaise = append(rows.PurchasePricePaise, amount(b.PurchasePricePaise()))
+		rows.SupplierIds = append(rows.SupplierIds, optionalUUID(b.SupplierID()))
+		rows.CreatedByMembershipIds = append(rows.CreatedByMembershipIds, optionalUUID(b.CreatedBy().String()))
+		rows.OperatorPersonIds = append(rows.OperatorPersonIds, pgconv.PgUUIDOrNull(b.OperatorPersonID()))
+		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(b.CreatedAt()))
+	}
+	return rows, nil
 }

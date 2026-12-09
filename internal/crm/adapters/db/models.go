@@ -637,26 +637,31 @@ type InventoryAlertEmission struct {
 
 // Batch aggregate. Tenant-scoped, FORCE RLS. Composite-FK to products enforces same-tenant linkage. `version` column drives optimistic-concurrency retry.
 type InventoryBatch struct {
-	ID                         pgtype.UUID
-	ProductID                  pgtype.UUID
-	TenantID                   pgtype.UUID
-	BatchNumber                string
-	ManufactureDate            pgtype.Date
+	ID              pgtype.UUID
+	ProductID       pgtype.UUID
+	TenantID        pgtype.UUID
+	BatchNumber     string
+	ManufactureDate pgtype.Date
+	// Last day of the printed expiry month. NULL only on an imported batch that had none: such a batch takes stock in but is never reserved or sold.
 	ExpiryDate                 pgtype.Date
-	ManufacturerName           string
-	ManufacturingLicenceNumber string
-	MrpPaise                   int64
-	PurchasePricePaise         int64
+	ManufacturerName           *string
+	ManufacturingLicenceNumber *string
+	MrpPaise                   *int64
+	PurchasePricePaise         *int64
 	QuantityOnHand             int64
 	Version                    int64
 	CreatedAt                  pgtype.Timestamptz
 	UpdatedAt                  pgtype.Timestamptz
-	// Audit chain — Membership that created this batch. NULL = system-bootstrapped (seed / import). Wave 1.5 ADR 0027.
+	// Audit chain: the membership that created the batch (by hand, by a goods receipt or by an import); NULL only when LeadKart staff imported it inside operator scope (operator_person_id). ADR 0027, ADR 0080.
 	CreatedByMembershipID pgtype.UUID
 	// Units soft-committed to confirmed orders but not yet shipped (ADR 0063 §4 true-hold). available = quantity_on_hand − quantity_reserved.
 	QuantityReserved int64
 	// Units set apart as "Not for sale" (expired or otherwise held). Part of quantity_on_hand; never reservable. Moved by quarantine / release_quarantine / write_off ledger rows.
 	QuantityQuarantined int64
+	// The purchase supplier an import resolved the batch manufacturer to; NULL when it stayed text. A soft reference: no cross-schema foreign key.
+	SupplierID pgtype.UUID
+	// The LeadKart staff person who imported the batch inside operator scope (ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
@@ -673,15 +678,15 @@ type InventoryProduct struct {
 	TenantID     pgtype.UUID
 	Sku          string
 	Name         string
-	DosageForm   string
-	PackSize     string
-	HsnCode      string
-	GstRateBps   int32
+	DosageForm   *string
+	PackSize     *string
+	HsnCode      *string
+	GstRateBps   *int32
 	Manufacturer string
 	IsActive     bool
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
-	// Audit chain — Membership that created this product. NULL = system-bootstrapped (seed / import). Wave 1.5 ADR 0027.
+	// Audit chain: the membership that created the product (by hand or by an import); NULL only when LeadKart staff imported it inside operator scope (operator_person_id). ADR 0027, ADR 0080.
 	CreatedByMembershipID pgtype.UUID
 	// When SUM(batches.quantity_on_hand, quarantined excluded, of sellable batches) < reorder_level, the daily ReorderScanJob emits ProductBelowReorderLevelV1 for an ACTIVE product. 0 disables the alert (BRD §6.5).
 	ReorderLevel int32
@@ -695,6 +700,10 @@ type InventoryProduct struct {
 	Composition          string
 	StorageCondition     string
 	DrugScheduleClassID  pgtype.UUID
+	// Whether the company sells the product under its own brand; NULL when not known (workbook importer).
+	OwnBrand *bool
+	// The LeadKart staff person who imported the product inside operator scope (ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
 }
 
 // Append-only stock-movement ledger. Tenant-scoped, FORCE RLS. NO update/delete policies (Vernon IDDD append-only aggregate).

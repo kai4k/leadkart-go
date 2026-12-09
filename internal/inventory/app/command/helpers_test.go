@@ -147,3 +147,19 @@ func countMovements(repo *stockmovementtest.FakeRepository, mt batch.MovementTyp
 	}
 	return n
 }
+
+// rateOf, mrpOf and costOf are the product's rate and the batch's amounts, 0 when missing.
+func rateOf(p *product.Product) int {
+	v, _ := p.GSTRateBps()
+	return v
+}
+
+func mrpOf(b *batch.Batch) int64 {
+	v, _ := b.MRPPaise()
+	return v
+}
+
+func costOf(b *batch.Batch) int64 {
+	v, _ := b.PurchasePricePaise()
+	return v
+}

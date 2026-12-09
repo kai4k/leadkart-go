@@ -61,8 +61,8 @@ func TestNew_HappyPath_SetsFieldsAndEmitsCreated(t *testing.T) {
 	if p.SKU() != "AMOX-500" || p.Name() != "Amoxicillin 500 mg" {
 		t.Fatalf("sku/name: %q %q", p.SKU(), p.Name())
 	}
-	if p.GSTRateBps() != 500 || p.HSNCode() != "30049099" {
-		t.Fatalf("hsn/gst: %q %d", p.HSNCode(), p.GSTRateBps())
+	if bps, ok := p.GSTRateBps(); !ok || bps != 500 || p.HSNCode() != "30049099" {
+		t.Fatalf("hsn/gst: %q %d %v", p.HSNCode(), bps, ok)
 	}
 	if !p.IsActive() {
 		t.Fatal("IsActive: want true on construction")
@@ -175,8 +175,8 @@ func TestUpdate_PartialUpdate_EmitsUpdatedEventWithChangedFields(t *testing.T) {
 	if p.Name() != "Amoxicillin 500 mg Capsules" {
 		t.Fatalf("Name not updated: %q", p.Name())
 	}
-	if p.GSTRateBps() != 1800 {
-		t.Fatalf("GST not updated: %d", p.GSTRateBps())
+	if bps, _ := p.GSTRateBps(); bps != 1800 {
+		t.Fatalf("GST not updated: %d", bps)
 	}
 	if p.UpdatedAt().Before(createdAt) {
 		t.Fatalf("UpdatedAt regressed: %v vs %v", p.UpdatedAt(), createdAt)
@@ -243,8 +243,8 @@ func TestUpdate_RejectsInvalidField(t *testing.T) {
 			t.Fatalf("rate %d: want ErrInvalid, got %v", rate, err)
 		}
 	}
-	if p.GSTRateBps() != 500 {
-		t.Fatalf("a refused rate changed the product to %d", p.GSTRateBps())
+	if bps, _ := p.GSTRateBps(); bps != 500 {
+		t.Fatalf("a refused rate changed the product to %d", bps)
 	}
 }
 
