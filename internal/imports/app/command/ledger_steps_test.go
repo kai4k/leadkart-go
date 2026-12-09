@@ -28,28 +28,38 @@ func (keysSpy) GetByKeys(context.Context, tenant.ID, string, []string) ([]source
 	return nil, nil
 }
 
-// The ledger steps are one part of a chunk's transaction: called without one they write nothing and
+func landRows(t *testing.T, kind bulkimport.Kind) (command.LandRowsHandler, *inboxtest.FakeRepository, *int, command.LandRowsCommand) {
+	t.Helper()
+	rows, adds := inboxtest.NewFakeRepository(), new(int)
+	h := command.NewLandRowsHandler(keysSpy{adds: adds}, rows, func() time.Time { return at },
+		func() inbox.ID { return "0190d000-0000-7000-8000-000000000001" })
+	cmd := command.LandRowsCommand{TenantID: tenantA, ImportID: importID.String(), Kind: kind, Actor: bulkimport.Actor{MembershipID: actor},
+		Claims: map[string]string{"B1": "0190e000-0000-7000-8000-000000000001"},
+		Holds: []bulkimport.Held{{SourceKey: "B2", Payload: json.RawMessage(`{"source_key":"B2"}`),
+			Reasons: []bulkimport.Reason{{Code: bulkimport.CodeInvalid, Field: "mrp"}}}}}
+	return h, rows, adds, cmd
+}
+
+// A chunk's ledger steps are one part of its transaction: called without one they write nothing and
 // fail closed (a claim or a held row committed apart from the chunk's records would outlive a
 // rollback of them).
-func TestLedgerSteps_RefuseWithoutATransaction(t *testing.T) {
+func TestLandRows_RefusesWithoutATransaction(t *testing.T) {
 	t.Parallel()
-	rows := inboxtest.NewFakeRepository()
-	now := func() time.Time { return at }
-	by := bulkimport.Actor{MembershipID: actor}
-
-	hold := command.NewHoldRowsHandler(rows, now, func() inbox.ID { return "0190d000-0000-7000-8000-000000000001" })
-	n, err := hold.Handle(t.Context(), command.HoldRowsCommand{TenantID: tenantA, ImportID: importID.String(), Kind: bulkimport.KindBatches,
-		Actor: by, Rows: []bulkimport.Held{{SourceKey: "B1", Payload: json.RawMessage(`{"source_key":"B1"}`),
-			Reasons: []bulkimport.Reason{{Code: bulkimport.CodeInvalid, Field: "mrp"}}}}})
-	if !errors.Is(err, pg.ErrNoActiveTx) || n != 0 || rows.Len() != 0 {
-		t.Fatalf("hold = %d, %v (rows %d); want 0, ErrNoActiveTx, nothing held", n, err, rows.Len())
+	h, rows, adds, cmd := landRows(t, bulkimport.KindBatches)
+	n, err := h.Handle(t.Context(), cmd)
+	if !errors.Is(err, pg.ErrNoActiveTx) || n != 0 || *adds != 0 || rows.Len() != 0 {
+		t.Fatalf("land = %d, %v (claims %d, rows %d); want 0, ErrNoActiveTx, nothing written", n, err, *adds, rows.Len())
 	}
+}
 
-	adds := 0
-	claim := command.NewClaimKeysHandler(keysSpy{adds: &adds}, rows, now)
-	err = claim.Handle(t.Context(), command.ClaimKeysCommand{TenantID: tenantA, ImportID: importID.String(), Kind: bulkimport.KindBatches,
-		Actor: by, IDs: map[string]string{"B1": "0190e000-0000-7000-8000-000000000001"}})
-	if !errors.Is(err, pg.ErrNoActiveTx) || adds != 0 {
-		t.Fatalf("claim = %v (adds %d); want ErrNoActiveTx, nothing claimed", err, adds)
+// users and leads keep the all-or-nothing contract: they have no ledger steps.
+func TestLandRows_RefusesAStrictKind(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []bulkimport.Kind{bulkimport.KindUsers, bulkimport.KindLeads, "orders"} {
+		h, rows, adds, cmd := landRows(t, kind)
+		n, err := h.Handle(t.Context(), cmd)
+		if !errors.Is(err, command.ErrNotPerRow) || n != 0 || *adds != 0 || rows.Len() != 0 {
+			t.Fatalf("%s: land = %d, %v; want 0, ErrNotPerRow, nothing written", kind, n, err)
+		}
 	}
 }

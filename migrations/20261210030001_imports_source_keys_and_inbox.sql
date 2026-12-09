@@ -8,10 +8,14 @@
 --    writes nothing (INSERT ... ON CONFLICT DO NOTHING, the row count compared): the chunk rolls
 --    back whole.
 -- 2. imports.inbox_rows: the to-fix rows a per-row commit could not place, each with a copy of its
---    payload, its reasons and the parent it waits for. Open rows are looked up by key (a twin, or a
---    claim resolving them) and by parent (a fixed parent's waiting children), through partial
+--    payload, its reasons and the parent it waits for. At most one open row per (company, kind, key,
+--    payload fingerprint): a hold upserts against that unique partial index, so a re-run, or two
+--    imports holding the same row at once, refresh one open twin. Open rows are looked up by key (a
+--    claim resolving them) and by parent (a fixed parent's waiting children) through the partial
 --    indexes on open rows. A row is resolved (the record it became) or dismissed (with a reason),
 --    never deleted (no DELETE for the application).
+--    Both tables take only the five kinds that land per row; users and leads keep the all-or-nothing
+--    contract and never reach them.
 -- 3. imports.import_log and imports.import_chunks: the kinds gain batches and opening_bills; a
 --    committed chunk may now carry failed rows (a per-row commit's to-fix rows), and a retry from the
 --    inbox is its own outcome, 'retried' (failed 0).
@@ -23,7 +27,8 @@
 --
 -- Tenant RLS with FORCE, policies on tenant_id, as every module table; no DELETE policy.
 --
--- Pre-launch: no backfill; both tables are new and the CHECK swaps only widen what is allowed.
+-- Pre-launch: no backfill; both tables are new and the CHECK swaps on the log only widen what is
+-- allowed.
 --
 -- +goose Up
 -- +goose StatementBegin
@@ -43,7 +48,7 @@ ALTER TABLE imports.import_chunks ADD CONSTRAINT chk_imports_import_chunks_outco
 CREATE TABLE imports.source_keys (
     tenant_id                uuid        NOT NULL,
     kind                     text        NOT NULL
-        CHECK (kind IN ('suppliers','products','batches','users','leads','customer_accounts','opening_bills')),
+        CHECK (kind IN ('suppliers','products','batches','customer_accounts','opening_bills')),
     -- opaque, compared exactly (the exporter keeps it stable)
     source_key               text        NOT NULL CHECK (char_length(source_key) BETWEEN 1 AND 200),
     record_id                uuid        NOT NULL,
@@ -65,7 +70,7 @@ CREATE TABLE imports.inbox_rows (
     import_id                       uuid        NOT NULL,
     last_import_id                  uuid        NOT NULL,
     kind                            text        NOT NULL
-        CHECK (kind IN ('suppliers','products','batches','users','leads','customer_accounts','opening_bills')),
+        CHECK (kind IN ('suppliers','products','batches','customer_accounts','opening_bills')),
     -- '' when the key itself is to fix (blank, or over 200 characters): the payload keeps it
     source_key                      text        NOT NULL CHECK (char_length(source_key) <= 200),
     -- SHA-256 of the payload's canonical JSON: an open row with the same kind, key and fingerprint
@@ -73,7 +78,8 @@ CREATE TABLE imports.inbox_rows (
     fingerprint                     bytea       NOT NULL CHECK (octet_length(fingerprint) = 32),
     payload                         jsonb       NOT NULL CHECK (jsonb_typeof(payload) = 'object'),
     reasons                         jsonb       NOT NULL CHECK (jsonb_typeof(reasons) = 'array' AND jsonb_array_length(reasons) >= 1),
-    waiting_for_kind                varchar(32) NULL,
+    waiting_for_kind                varchar(32) NULL
+        CHECK (waiting_for_kind IN ('suppliers','products','batches','customer_accounts','opening_bills')),
     waiting_for_key                 text        NULL CHECK (char_length(waiting_for_key) BETWEEN 1 AND 200),
     status                          text        NOT NULL CHECK (status IN ('open','resolved','dismissed')),
     record_id                       uuid        NULL,
@@ -97,8 +103,9 @@ CREATE TABLE imports.inbox_rows (
             AND num_nonnulls(dismissed_by_membership_id, dismissed_by_operator_person_id) = 1)),
     CONSTRAINT chk_imports_inbox_rows_times CHECK (updated_at >= created_at)
 );
--- open rows by key: a twin, and a claim resolving them
-CREATE INDEX idx_imports_inbox_rows_open_key ON imports.inbox_rows (tenant_id, kind, source_key)
+-- one open twin per (company, kind, key, payload): the hold's upsert target; also open rows by key, for a
+-- claim resolving them
+CREATE UNIQUE INDEX uq_imports_inbox_rows_open_twin ON imports.inbox_rows (tenant_id, kind, source_key, fingerprint)
     WHERE status = 'open';
 -- open rows by the parent they wait for: a fixed or dismissed parent's children
 CREATE INDEX idx_imports_inbox_rows_open_waiting ON imports.inbox_rows (tenant_id, waiting_for_kind, waiting_for_key)

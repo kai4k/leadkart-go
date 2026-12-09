@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
@@ -221,22 +222,27 @@ func TestNew_FromARetryChunk(t *testing.T) {
 	}
 }
 
-func TestActor_ExactlyOne(t *testing.T) {
+// An imported record's author is completeness.CheckAuthor's: exactly one of a member or an operator
+// person, each a UUID.
+func TestActor_CheckAuthor(t *testing.T) {
 	t.Parallel()
 	staff := importlog.PersonID("0190a000-0000-7000-8000-0000000000bb")
 	for name, tc := range map[string]struct {
-		a    importlog.Actor
-		want bool
+		a  importlog.Actor
+		ok bool
 	}{
-		"a member":            {actorA, true},
-		"an operator":         {importlog.Actor{OperatorPersonID: staff}, true},
-		"neither":             {importlog.Actor{}, false},
-		"both (never stored)": {importlog.Actor{MembershipID: actorA.MembershipID, OperatorPersonID: staff}, false},
+		"a member":               {actorA, true},
+		"an operator":            {importlog.Actor{OperatorPersonID: staff}, true},
+		"neither":                {importlog.Actor{}, false},
+		"both (never stored)":    {importlog.Actor{MembershipID: actorA.MembershipID, OperatorPersonID: staff}, false},
+		"an operator not a uuid": {importlog.Actor{OperatorPersonID: "staff-1"}, false},
+		"a member not a uuid":    {importlog.Actor{MembershipID: "m-1"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if got := tc.a.ExactlyOne(); got != tc.want {
-				t.Fatalf("ExactlyOne() = %v, want %v", got, tc.want)
+			err := tc.a.CheckAuthor()
+			if tc.ok != (err == nil) || (err != nil && !errors.Is(err, completeness.ErrAuthor)) {
+				t.Fatalf("CheckAuthor() = %v, want ok=%v (else completeness.ErrAuthor)", err, tc.ok)
 			}
 		})
 	}

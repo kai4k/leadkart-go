@@ -159,10 +159,11 @@ func checkNew(in NewRowInput) error {
 		return fmt.Errorf("%w: source key longer than %d characters", ErrInvalid, sourcekey.MaxRunes)
 	case len(in.Payload) == 0 || len(in.Fingerprint) != FingerprintBytes:
 		return fmt.Errorf("%w: a payload and its fingerprint required", ErrInvalid)
-	case !in.Actor.ExactlyOne():
-		return fmt.Errorf("%w: a row is held by one actor", ErrInvalid)
 	case in.Now.IsZero():
 		return fmt.Errorf("%w: time required", ErrInvalid)
+	}
+	if err := in.Actor.CheckAuthor(); err != nil {
+		return fmt.Errorf("%w: held by: %w", ErrInvalid, err)
 	}
 	if err := checkReasons(in.Reasons); err != nil {
 		return err
@@ -296,8 +297,9 @@ func (r *Row) Dismiss(reason string, actor importlog.Actor, now time.Time) error
 		return fmt.Errorf("%w: %w", ErrInvalid, humantext.Required("reason"))
 	case utf8.RuneCountInString(reason) > MaxDismissReasonRunes:
 		return fmt.Errorf("%w: %w", ErrInvalid, humantext.TooLong("reason"))
-	case !actor.ExactlyOne():
-		return fmt.Errorf("%w: a row is dismissed by one actor", ErrInvalid)
+	}
+	if err := actor.CheckAuthor(); err != nil {
+		return fmt.Errorf("%w: dismissed by: %w", ErrInvalid, err)
 	}
 	if err := humantext.Check("reason", reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -306,13 +308,14 @@ func (r *Row) Dismiss(reason string, actor importlog.Actor, now time.Time) error
 	return nil
 }
 
-// ParentDismissed marks the open row's parent as dismissed: its reasons become [CodeParentDismissed]
-// and it stays open (re-importing the parent's row, never claimed, lets it link again).
+// ParentDismissed marks the open row's parent as dismissed: its reasons become [CodeParentDismissed],
+// naming the parent it waited for, and it stays open (re-importing the parent's row, never claimed,
+// lets it link again).
 func (r *Row) ParentDismissed(now time.Time) error {
 	if err := r.open(); err != nil {
 		return err
 	}
-	r.s.Reasons, r.s.UpdatedAt = []Reason{{Code: CodeParentDismissed}}, now.UTC()
+	r.s.Reasons, r.s.UpdatedAt = []Reason{{Code: CodeParentDismissed, Ref: cloneRef(r.s.WaitingFor)}}, now.UTC()
 	return nil
 }
 

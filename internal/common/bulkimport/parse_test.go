@@ -16,7 +16,7 @@ func TestParseRupees(t *testing.T) {
 		require.True(t, ok, in)
 		require.Equal(t, want, got, in)
 	}
-	for _, bad := range []string{"12.345", "1,200", "abc", "", "-", ".", ".5", "7.", "+5", " 5", "1e3", "--1", "5-", "99999999999999999999"} {
+	for _, bad := range []string{"12.345", "1,200", "1,23,456.50", "₹ 1,200", "₹1200", "abc", "", "-", ".", ".5", "7.", "+5", " 5", "1e3", "--1", "5-", "99999999999999999999"} {
 		_, ok := bulkimport.ParseRupees(bad)
 		require.False(t, ok, bad)
 	}

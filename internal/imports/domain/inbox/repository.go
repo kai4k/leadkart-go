@@ -22,8 +22,13 @@ type Filter struct {
 // Repository persists [Row] aggregates. Every method joins the tenant transaction on ctx (a chunk's
 // commit), else opens a tenant transaction of its own. No row is ever deleted.
 type Repository interface {
-	// Add stores new rows, one statement for all of them.
-	Add(ctx context.Context, rows ...*Row) error
+	// AddOrRefreshTwins stores new rows, one statement for all of them, all of one company and kind.
+	// A row whose open twin (same company, kind, source key and fingerprint) is held already
+	// refreshes the twin instead, as [Row.Refresh] does: its reasons, the parent it waits for, its
+	// last import and time. It answers how many rows were added. Two concurrent calls holding one
+	// row leave one open row (the open-twin unique index of imports.inbox_rows). rows holds no two
+	// twins.
+	AddOrRefreshTwins(ctx context.Context, rows ...*Row) (added int, err error)
 
 	// GetByID returns the row or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Row, error)
@@ -35,10 +40,6 @@ type Repository interface {
 	// UpdateOpenByKeys row-locks the open rows of kind with any of keys, runs fn on each and stores
 	// those it answers true for, one statement for all of them; an error rolls back.
 	UpdateOpenByKeys(ctx context.Context, tenantID tenant.ID, kind string, keys []string, fn func(*Row) (bool, error)) error
-
-	// GetOpenByFingerprint returns the open twin of a row (same kind, key and fingerprint), or
-	// [ErrNotFound].
-	GetOpenByFingerprint(ctx context.Context, tenantID tenant.ID, kind string, key string, fingerprint []byte) (*Row, error)
 
 	// ListOpenByKeys returns the open rows of kind with any of keys.
 	ListOpenByKeys(ctx context.Context, tenantID tenant.ID, kind string, keys []string) ([]*Row, error)

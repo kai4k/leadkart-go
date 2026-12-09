@@ -98,118 +98,6 @@ func (q *Queries) GetInboxRowForUpdate(ctx context.Context, arg GetInboxRowForUp
 	return i, err
 }
 
-const getOpenInboxRowByFingerprint = `-- name: GetOpenInboxRowByFingerprint :one
-SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
-       waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
-FROM   imports.inbox_rows
-WHERE  tenant_id = $1 AND kind = $2 AND status = 'open'
-AND    source_key = $3 AND fingerprint = $4
-ORDER  BY created_at, id
-LIMIT  1
-`
-
-type GetOpenInboxRowByFingerprintParams struct {
-	TenantID    pgtype.UUID
-	Kind        string
-	SourceKey   string
-	Fingerprint []byte
-}
-
-// A row's open twin (same kind, key and payload); served by idx_imports_inbox_rows_open_key.
-func (q *Queries) GetOpenInboxRowByFingerprint(ctx context.Context, arg GetOpenInboxRowByFingerprintParams) (ImportsInboxRow, error) {
-	row := q.db.QueryRow(ctx, getOpenInboxRowByFingerprint,
-		arg.TenantID,
-		arg.Kind,
-		arg.SourceKey,
-		arg.Fingerprint,
-	)
-	var i ImportsInboxRow
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.ImportID,
-		&i.LastImportID,
-		&i.Kind,
-		&i.SourceKey,
-		&i.Fingerprint,
-		&i.Payload,
-		&i.Reasons,
-		&i.WaitingForKind,
-		&i.WaitingForKey,
-		&i.Status,
-		&i.RecordID,
-		&i.ResolvedState,
-		&i.DismissReason,
-		&i.DismissedByMembershipID,
-		&i.DismissedByOperatorPersonID,
-		&i.CreatedByMembershipID,
-		&i.OperatorPersonID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.Version,
-	)
-	return i, err
-}
-
-const insertInboxRows = `-- name: InsertInboxRows :exec
-INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons,
-                                waiting_for_kind, waiting_for_key, status, created_by_membership_id, operator_person_id,
-                                created_at, updated_at)
-SELECT r.id, $1, r.import_id, r.import_id, r.kind, r.source_key, r.fingerprint, r.payload::jsonb, r.reasons::jsonb,
-       NULLIF(r.waiting_for_kind, ''), NULLIF(r.waiting_for_key, ''), 'open', r.membership_id, r.operator_person_id,
-       r.created_at, r.created_at
-FROM   (SELECT unnest($2::uuid[]) AS id,
-               unnest($3::uuid[]) AS import_id,
-               unnest($4::text[]) AS kind,
-               unnest($5::text[]) AS source_key,
-               unnest($6::bytea[]) AS fingerprint,
-               unnest($7::text[]) AS payload,
-               unnest($8::text[]) AS reasons,
-               unnest($9::text[]) AS waiting_for_kind,
-               unnest($10::text[]) AS waiting_for_key,
-               unnest($11::uuid[]) AS membership_id,
-               unnest($12::uuid[]) AS operator_person_id,
-               unnest($13::timestamptz[]) AS created_at) AS r
-`
-
-type InsertInboxRowsParams struct {
-	TenantID          pgtype.UUID
-	Ids               []pgtype.UUID
-	ImportIds         []pgtype.UUID
-	Kinds             []string
-	SourceKeys        []string
-	Fingerprints      [][]byte
-	Payloads          []string
-	Reasons           []string
-	WaitingForKinds   []string
-	WaitingForKeys    []string
-	MembershipIds     []pgtype.UUID
-	OperatorPersonIds []pgtype.UUID
-	CreatedAts        []pgtype.Timestamptz
-}
-
-// One chunk's held rows, one statement (ADR 0080: never COPY under RLS). An empty waiting-for kind is
-// no parent.
-func (q *Queries) InsertInboxRows(ctx context.Context, arg InsertInboxRowsParams) error {
-	_, err := q.db.Exec(ctx, insertInboxRows,
-		arg.TenantID,
-		arg.Ids,
-		arg.ImportIds,
-		arg.Kinds,
-		arg.SourceKeys,
-		arg.Fingerprints,
-		arg.Payloads,
-		arg.Reasons,
-		arg.WaitingForKinds,
-		arg.WaitingForKeys,
-		arg.MembershipIds,
-		arg.OperatorPersonIds,
-		arg.CreatedAts,
-	)
-	return err
-}
-
 const listInboxRowsPage = `-- name: ListInboxRowsPage :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
@@ -538,4 +426,86 @@ func (q *Queries) UpdateInboxRows(ctx context.Context, arg UpdateInboxRowsParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const upsertInboxRows = `-- name: UpsertInboxRows :many
+INSERT INTO imports.inbox_rows AS t (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons,
+                                     waiting_for_kind, waiting_for_key, status, created_by_membership_id, operator_person_id,
+                                     created_at, updated_at)
+SELECT r.id, $1, r.import_id, r.import_id, r.kind, r.source_key, r.fingerprint, r.payload::jsonb, r.reasons::jsonb,
+       NULLIF(r.waiting_for_kind, ''), NULLIF(r.waiting_for_key, ''), 'open', r.membership_id, r.operator_person_id,
+       r.created_at, r.created_at
+FROM   (SELECT unnest($2::uuid[]) AS id,
+               unnest($3::uuid[]) AS import_id,
+               unnest($4::text[]) AS kind,
+               unnest($5::text[]) AS source_key,
+               unnest($6::bytea[]) AS fingerprint,
+               unnest($7::text[]) AS payload,
+               unnest($8::text[]) AS reasons,
+               unnest($9::text[]) AS waiting_for_kind,
+               unnest($10::text[]) AS waiting_for_key,
+               unnest($11::uuid[]) AS membership_id,
+               unnest($12::uuid[]) AS operator_person_id,
+               unnest($13::timestamptz[]) AS created_at) AS r
+ON CONFLICT (tenant_id, kind, source_key, fingerprint) WHERE status = 'open'
+DO UPDATE SET reasons = EXCLUDED.reasons, waiting_for_kind = EXCLUDED.waiting_for_kind,
+              waiting_for_key = EXCLUDED.waiting_for_key, last_import_id = EXCLUDED.last_import_id,
+              updated_at = GREATEST(t.updated_at, EXCLUDED.updated_at), version = t.version + 1
+RETURNING t.id
+`
+
+type UpsertInboxRowsParams struct {
+	TenantID          pgtype.UUID
+	Ids               []pgtype.UUID
+	ImportIds         []pgtype.UUID
+	Kinds             []string
+	SourceKeys        []string
+	Fingerprints      [][]byte
+	Payloads          []string
+	Reasons           []string
+	WaitingForKinds   []string
+	WaitingForKeys    []string
+	MembershipIds     []pgtype.UUID
+	OperatorPersonIds []pgtype.UUID
+	CreatedAts        []pgtype.Timestamptz
+}
+
+// One chunk's held rows, one statement (ADR 0080: never COPY under RLS). A row whose open twin (same
+// company, kind, key and fingerprint: uq_imports_inbox_rows_open_twin) is held already refreshes it
+// instead: its reasons, the parent it waits for, its last import and time, its version. A concurrent
+// hold of the same row waits on the index and then refreshes, so there is never a second open twin.
+// Answers the id of every row written: a new row's own id, or the twin's. An empty waiting-for kind
+// is no parent.
+func (q *Queries) UpsertInboxRows(ctx context.Context, arg UpsertInboxRowsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, upsertInboxRows,
+		arg.TenantID,
+		arg.Ids,
+		arg.ImportIds,
+		arg.Kinds,
+		arg.SourceKeys,
+		arg.Fingerprints,
+		arg.Payloads,
+		arg.Reasons,
+		arg.WaitingForKinds,
+		arg.WaitingForKeys,
+		arg.MembershipIds,
+		arg.OperatorPersonIds,
+		arg.CreatedAts,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -43,38 +43,42 @@ func (r *InboxRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn fu
 	})
 }
 
-// Add satisfies [inbox.Repository]: one INSERT ... SELECT FROM unnest for every row, all of one company.
-func (r *InboxRepository) Add(ctx context.Context, rows ...*inbox.Row) error {
+// AddOrRefreshTwins satisfies [inbox.Repository]: one INSERT ... SELECT FROM unnest ... ON CONFLICT on
+// the open-twin unique index, for every row, all of one company. The ids it returns are the new
+// rows' own, or the refreshed twins'; the new ones are counted.
+func (r *InboxRepository) AddOrRefreshTwins(ctx context.Context, rows ...*inbox.Row) (int, error) {
 	if len(rows) == 0 {
-		return nil
+		return 0, nil
 	}
 	tenantID := rows[0].TenantID()
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
-		return err
+		return 0, err
 	}
-	p := db.InsertInboxRowsParams{TenantID: tid}
+	p := db.UpsertInboxRowsParams{TenantID: tid}
+	fresh := make(map[pgtype.UUID]bool, len(rows))
 	for _, row := range rows {
 		s := row.Snapshot()
 		if s.TenantID != tenantID {
-			return fmt.Errorf("inbox: add: rows of two companies in one call")
+			return 0, fmt.Errorf("inbox: add: rows of two companies in one call")
 		}
 		id, err := pgconv.ParseUUID("row id", s.ID.String())
 		if err != nil {
-			return err
+			return 0, err
 		}
 		imp, err := pgconv.ParseUUID("import id", s.ImportID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		reasons, err := reasonsJSON(s.Reasons)
 		if err != nil {
-			return fmt.Errorf("inbox: add: %w", err)
+			return 0, fmt.Errorf("inbox: add: %w", err)
 		}
 		member, operator, err := actorColumns(s.CreatedBy)
 		if err != nil {
-			return err
+			return 0, err
 		}
+		fresh[id] = true
 		wk, wkey := waiting(s.WaitingFor)
 		p.Ids = append(p.Ids, id)
 		p.ImportIds = append(p.ImportIds, imp)
@@ -89,10 +93,22 @@ func (r *InboxRepository) Add(ctx context.Context, rows ...*inbox.Row) error {
 		p.OperatorPersonIds = append(p.OperatorPersonIds, operator)
 		p.CreatedAts = append(p.CreatedAts, pgconv.PgRequiredTimestamp(s.CreatedAt))
 	}
-	if err := r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries) error { return q.InsertInboxRows(ctx, p) }); err != nil {
-		return fmt.Errorf("inbox: add: %w", err)
+	var written []pgtype.UUID
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries) error {
+		var qerr error
+		written, qerr = q.UpsertInboxRows(ctx, p)
+		return qerr
+	})
+	if err != nil {
+		return 0, fmt.Errorf("inbox: add: %w", err)
 	}
-	return nil
+	added := 0
+	for _, id := range written {
+		if fresh[id] {
+			added++
+		}
+	}
+	return added, nil
 }
 
 // GetByID satisfies [inbox.Repository].
@@ -235,32 +251,6 @@ func appendUpdate(p *db.UpdateInboxRowsParams, s inbox.RowSnapshot) error {
 	p.DismissedByOperatorPersonIds = append(p.DismissedByOperatorPersonIds, operator)
 	p.UpdatedAts = append(p.UpdatedAts, pgconv.PgRequiredTimestamp(s.UpdatedAt))
 	return nil
-}
-
-// GetOpenByFingerprint satisfies [inbox.Repository].
-func (r *InboxRepository) GetOpenByFingerprint(ctx context.Context, tenantID tenant.ID, kind string, key string, fingerprint []byte) (*inbox.Row, error) {
-	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
-	if err != nil {
-		return nil, err
-	}
-	var out *inbox.Row
-	err = r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries) error {
-		row, qerr := q.GetOpenInboxRowByFingerprint(ctx, db.GetOpenInboxRowByFingerprintParams{
-			TenantID: tid, Kind: kind, SourceKey: key, Fingerprint: fingerprint,
-		})
-		if qerr != nil {
-			return qerr
-		}
-		out, qerr = rowFromDB(row)
-		return qerr
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, inbox.ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("inbox: get twin: %w", err)
-	}
-	return out, nil
 }
 
 // ListOpenByKeys satisfies [inbox.Repository].

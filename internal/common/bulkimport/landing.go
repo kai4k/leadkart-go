@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 )
 
@@ -15,6 +16,16 @@ const MaxSourceKeyRunes = 200
 
 // MaxAssumeKeys is the most keys one request's assume_keys carries, all kinds together.
 const MaxAssumeKeys = 2 * MaxRows
+
+// LandsPerRow reports whether k lands row by row (ADR 0081): the workbook kinds. users and leads
+// keep the all-or-nothing contract.
+func (k Kind) LandsPerRow() bool {
+	switch k {
+	case KindSuppliers, KindProducts, KindBatches, KindCustomerAccounts, KindOpeningBills:
+		return true
+	}
+	return false
+}
 
 // State is where a row of a per-row kind landed.
 type State string
@@ -65,14 +76,6 @@ type Reason struct {
 	RecordID string `json:"record_id,omitzero"`
 }
 
-// Note is what Go did to a value it could not keep (an invalid optional field left empty, the
-// original kept here) on a created or incomplete row.
-type Note struct {
-	Field    string `json:"field"`
-	Code     string `json:"code"`
-	Original string `json:"original,omitzero"`
-}
-
 // Landed is one row's outcome, as the answer carries it.
 type Landed struct {
 	// Index is the row's place in the chunk's rows, from 0.
@@ -81,12 +84,13 @@ type Landed struct {
 	State     State  `json:"state"`
 	// ID is the record's id: the one created (a commit), or the one already there.
 	ID string `json:"id,omitzero"`
-	// MissingFields are the record's gaps (incomplete rows).
-	MissingFields []string `json:"missing_fields,omitzero"`
+	// MissingFields are the record's gaps and what each blocks (incomplete rows): the record DTOs'
+	// missing_fields shape (completeness.GapsOf).
+	MissingFields []completeness.Gap `json:"missing_fields,omitzero"`
 	// Reasons say why a row is to fix.
 	Reasons []Reason `json:"reasons,omitzero"`
-	// Notes say what Go did to values it could not keep.
-	Notes []Note `json:"notes,omitzero"`
+	// Notes say what Go did to values it could not keep (an invalid optional field left empty).
+	Notes []completeness.Note `json:"notes,omitzero"`
 }
 
 // Actor is who lands rows: a member of the company, or a LeadKart operator importing through an

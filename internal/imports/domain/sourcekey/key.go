@@ -64,10 +64,11 @@ func NewKey(in NewKeyInput) (Key, error) {
 		return Key{}, fmt.Errorf("%w: source key longer than %d characters", ErrInvalid, MaxRunes)
 	case strings.TrimSpace(in.RecordID) == "" || strings.TrimSpace(in.ImportID) == "":
 		return Key{}, fmt.Errorf("%w: record and import required", ErrInvalid)
-	case !in.Actor.ExactlyOne():
-		return Key{}, fmt.Errorf("%w: a key is claimed by one actor", ErrInvalid)
 	case in.Now.IsZero():
 		return Key{}, fmt.Errorf("%w: time required", ErrInvalid)
+	}
+	if err := in.Actor.CheckAuthor(); err != nil {
+		return Key{}, fmt.Errorf("%w: claimed by: %w", ErrInvalid, err)
 	}
 	return Key{tenantID: in.TenantID, kind: in.Kind, sourceKey: in.SourceKey, recordID: in.RecordID,
 		importID: in.ImportID, actor: in.Actor, createdAt: in.Now.UTC()}, nil

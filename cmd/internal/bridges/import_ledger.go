@@ -16,15 +16,14 @@ import (
 
 // ImportLedger binds bulkimport.Ledger, the imports module's store as every per-row import kind sees
 // it (the source-key ledger and the Import inbox, ADR 0081), to the imports module's handlers. Each
-// owning module (Purchase, Inventory, Orders) claims its landed keys and holds its to-fix rows through
-// it inside the chunk's transaction (the precedent of ADR 0072): the records, the claims and the held
-// rows commit or roll back together. Claim and Hold fail closed with [pg.ErrNoActiveTx] without one
+// owning module (Purchase, Inventory, Orders) lands its chunk's keys and to-fix rows through it
+// inside the chunk's transaction (the precedent of ADR 0072): the records, the claims and the held
+// rows commit or roll back together. Land fails closed with [pg.ErrNoActiveTx] without one
 // (pg.Transactor.WithinTx always opens a NEW transaction, so a step that opened its own would commit
-// apart from the chunk).
+// apart from the chunk). cmd/api builds the one instance (importLedger).
 type ImportLedger struct {
-	Claims importscommand.ClaimKeysHandler
-	Holds  importscommand.HoldRowsHandler
-	Keys   importsquery.KnownKeysHandler
+	Lands importscommand.LandRowsHandler
+	Keys  importsquery.KnownKeysHandler
 }
 
 var _ bulkimport.Ledger = ImportLedger{}
@@ -47,23 +46,14 @@ func (b ImportLedger) Known(ctx context.Context, tenantID tenancy.ID, kind bulki
 	return out, nil
 }
 
-// Claim records the chunk's landed keys and resolves their open inbox rows; a taken key is
-// bulkimport.ErrConflict.
-func (b ImportLedger) Claim(ctx context.Context, tenantID tenancy.ID, importID uuid.UUID, kind bulkimport.Kind, actor bulkimport.Actor, ids map[string]string) error {
-	if err := pg.RequireTx(ctx); err != nil {
-		return err
-	}
-	return b.Claims.Handle(ctx, importscommand.ClaimKeysCommand{
-		TenantID: tenant.ID(tenantID.String()), ImportID: importID.String(), Kind: kind, Actor: actor, IDs: ids,
-	})
-}
-
-// Hold keeps the chunk's to-fix rows in the inbox and answers how many are new there.
-func (b ImportLedger) Hold(ctx context.Context, tenantID tenancy.ID, importID uuid.UUID, kind bulkimport.Kind, actor bulkimport.Actor, rows []bulkimport.Held) (int, error) {
+// Land claims the chunk's landed keys, then holds its to-fix rows, and answers how many held rows are
+// new to the inbox; a taken key is bulkimport.ErrConflict.
+func (b ImportLedger) Land(ctx context.Context, tenantID tenancy.ID, importID uuid.UUID, kind bulkimport.Kind, actor bulkimport.Actor, l bulkimport.Landing) (int, error) {
 	if err := pg.RequireTx(ctx); err != nil {
 		return 0, err
 	}
-	return b.Holds.Handle(ctx, importscommand.HoldRowsCommand{
-		TenantID: tenant.ID(tenantID.String()), ImportID: importID.String(), Kind: kind, Actor: actor, Rows: rows,
+	return b.Lands.Handle(ctx, importscommand.LandRowsCommand{
+		TenantID: tenant.ID(tenantID.String()), ImportID: importID.String(), Kind: kind, Actor: actor,
+		Claims: l.Claims, Holds: l.Holds,
 	})
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
@@ -57,4 +58,13 @@ func TestNewKey_Invariants(t *testing.T) {
 		_, err := sourcekey.NewKey(in)
 		require.ErrorIs(t, err, sourcekey.ErrInvalid, name)
 	}
+}
+
+// The author rule is completeness.CheckAuthor's.
+func TestNewKey_AuthorIsCheckAuthors(t *testing.T) {
+	t.Parallel()
+	in := input()
+	in.Actor = importlog.Actor{}
+	_, err := sourcekey.NewKey(in)
+	require.ErrorIs(t, err, completeness.ErrAuthor)
 }

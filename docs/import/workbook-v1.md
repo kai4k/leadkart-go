@@ -40,6 +40,15 @@ Every sheet starts with `Source key`: required, opaque, at most 200 characters, 
 
 Only `Source key` and each sheet's name column are required. On Open bills, `Bill number` is required only when `Entry` is `Bill`.
 
+## Dry run of the whole workbook
+
+A dry run writes nothing, so a sheet's dry run cannot see the rows earlier sheets would land. Each dry-run chunk may carry `assume_keys` (ADR 0081): the source keys, per kind, that the run takes as landed. At most 1,000 keys a chunk, all kinds together, so the importer sends only what the chunk needs, never a whole earlier sheet:
+
+- the parent keys its rows reference that passed the earlier sheets' dry runs (a Batches chunk: the `Product key` values of its rows; an Open bills chunk: its `Party key` values);
+- the keys of its own sheet that passed earlier chunks of this sheet and that this chunk repeats (the server answers the repeat `duplicate_in_workbook`).
+
+A chunk of 500 rows references at most 500 parents and repeats at most 500 of its own keys, so the cap always fits. A commit never carries `assume_keys`: it sees what earlier commits landed.
+
 ## Suppliers (`suppliers`)
 
 | Column | Member | Type | Required |

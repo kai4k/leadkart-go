@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
@@ -180,7 +181,7 @@ func TestRow_ParentDismissed(t *testing.T) {
 	t.Parallel()
 	r := newRow(t)
 	require.NoError(t, r.ParentDismissed(t0.Add(time.Minute)))
-	require.Equal(t, []inbox.Reason{{Code: inbox.CodeParentDismissed}}, r.Reasons())
+	require.Equal(t, []inbox.Reason{{Code: inbox.CodeParentDismissed, Ref: parent}}, r.Reasons(), "the reason names the dismissed parent")
 	require.Equal(t, inbox.StatusOpen, r.Status())
 	require.Equal(t, t0.Add(time.Minute), r.UpdatedAt())
 }
@@ -192,4 +193,14 @@ func TestUnmarshalFromDB_RoundTrips(t *testing.T) {
 	back := inbox.UnmarshalFromDB(r.Snapshot())
 	require.Equal(t, r, back)
 	require.Equal(t, 0, back.Version())
+}
+
+// The author rule is completeness.CheckAuthor's, for the row's holder and its dismisser alike.
+func TestRow_AuthorIsCheckAuthors(t *testing.T) {
+	t.Parallel()
+	in := input()
+	in.Actor = importlog.Actor{}
+	_, err := inbox.NewRow(in)
+	require.ErrorIs(t, err, completeness.ErrAuthor)
+	require.ErrorIs(t, newRow(t).Dismiss("Duplicate", importlog.Actor{OperatorPersonID: "not-a-uuid"}, t0), completeness.ErrAuthor)
 }

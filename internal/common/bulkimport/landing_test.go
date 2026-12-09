@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 )
 
 // minted is the id the tests' factory mints for a dry run without one.
@@ -112,14 +113,14 @@ func TestWriteLanded_WireShape(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
 	bulkimport.WriteLanded(rec, bulkimport.LandingResult{ImportID: minted, Rows: []bulkimport.Landed{
-		{Index: 0, SourceKey: "S1", State: bulkimport.StateIncomplete, ID: "r1", MissingFields: []string{"hsn_code"},
-			Notes: []bulkimport.Note{{Field: "gst_rate", Code: "gst_rate_not_active", Original: "12"}}},
+		{Index: 0, SourceKey: "S1", State: bulkimport.StateIncomplete, ID: "r1", MissingFields: completeness.GapsOf(completeness.KindProduct, []string{"hsn_code"}),
+			Notes: []completeness.Note{{Field: "gst_rate", Code: "gst_rate_not_active", Original: "12"}}},
 		{Index: 1, SourceKey: "B1", State: bulkimport.StateToFix, Reasons: []bulkimport.Reason{{Code: bulkimport.CodeWaitingFor, Ref: &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P9"}}}},
 		{Index: 2, SourceKey: "S2", State: bulkimport.StateToFix, Reasons: []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "gstin", RecordID: "r7"}}},
 	}})
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.JSONEq(t, `{"import_id":"0190c000-0000-7000-8000-000000000001","results":[
-		{"index":0,"source_key":"S1","state":"incomplete","id":"r1","missing_fields":["hsn_code"],"notes":[{"field":"gst_rate","code":"gst_rate_not_active","original":"12"}]},
+		{"index":0,"source_key":"S1","state":"incomplete","id":"r1","missing_fields":[{"field":"hsn_code","blocks":["quoting","invoicing"]}],"notes":[{"field":"gst_rate","code":"gst_rate_not_active","original":"12"}]},
 		{"index":1,"source_key":"B1","state":"to_fix","reasons":[{"code":"waiting_for","ref":{"kind":"products","source_key":"P9"}}]},
 		{"index":2,"source_key":"S2","state":"to_fix","reasons":[{"code":"clashes_with","field":"gstin","record_id":"r7"}]}]}`, rec.Body.String())
 
@@ -140,4 +141,14 @@ func TestLandingCodes_WireValues(t *testing.T) {
 	} {
 		require.Equal(t, want, got)
 	}
+}
+
+// The workbook kinds land per row; users and leads keep the all-or-nothing contract (ADR 0081).
+func TestKind_LandsPerRow(t *testing.T) {
+	t.Parallel()
+	for _, k := range bulkimport.Kinds() {
+		want := k != bulkimport.KindUsers && k != bulkimport.KindLeads
+		require.Equal(t, want, k.LandsPerRow(), k)
+	}
+	require.False(t, bulkimport.Kind("orders").LandsPerRow())
 }

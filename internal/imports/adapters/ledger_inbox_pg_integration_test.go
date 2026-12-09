@@ -1,10 +1,11 @@
 //go:build integration
 
 // SQL-CONTRACT COVERAGE for this file (ADR 0062, ADR 0081): imports.source_keys and imports.inbox_rows
-// against real Postgres under RLS, through the shipped commands (ClaimKeys, HoldRows), query
-// (KnownKeys) and repositories: keys per (company, kind), a taken key refused whole, a claim resolving
-// the open inbox rows of its keys, twins held once, the inbox lists, and the import log's per-row and
-// retry chunks. The grants (no DELETE on either table, no UPDATE on the keys) are pinned by
+// against real Postgres under RLS, through the shipped command (LandRows), query (KnownKeys) and
+// repositories: keys per (company, kind), a taken key refused whole, a claim resolving the open inbox
+// rows of its keys, claims before holds in a chunk, twins held once (concurrent holds included), the
+// inbox lists, and the import log's per-row and retry chunks. The grants (no DELETE on either table,
+// no UPDATE on the keys) are pinned by
 // internal/common/pg's privilege matrix.
 //
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
@@ -20,6 +21,7 @@ package adapters_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,8 +45,7 @@ type ledgerRig struct {
 	tid   tenant.ID
 	tx    *pg.Transactor
 	rows  *adapters.InboxRepository
-	claim command.ClaimKeysHandler
-	hold  command.HoldRowsHandler
+	land  command.LandRowsHandler
 	known query.KnownKeysHandler
 	actor bulkimport.Actor
 }
@@ -58,8 +59,7 @@ func newLedgerRig(t *testing.T) *ledgerRig {
 	now := func() time.Time { return t0 }
 	return &ledgerRig{
 		tid: tenant.ID(uuid.NewString()), tx: tx, rows: rows,
-		claim: command.NewClaimKeysHandler(keys, rows, now),
-		hold:  command.NewHoldRowsHandler(rows, now, func() inbox.ID { return inbox.ID(uuid.NewString()) }),
+		land:  command.NewLandRowsHandler(keys, rows, now, func() inbox.ID { return inbox.ID(uuid.NewString()) }),
 		known: query.NewKnownKeysHandler(keys),
 		actor: bulkimport.Actor{OperatorPersonID: uuid.New()},
 	}
@@ -74,7 +74,8 @@ func (r *ledgerRig) inTx(t *testing.T, fn func(ctx context.Context) error) error
 func (r *ledgerRig) claimKeys(t *testing.T, importID string, kind bulkimport.Kind, ids map[string]string) error {
 	t.Helper()
 	return r.inTx(t, func(ctx context.Context) error {
-		return r.claim.Handle(ctx, command.ClaimKeysCommand{TenantID: r.tid, ImportID: importID, Kind: kind, Actor: r.actor, IDs: ids})
+		_, err := r.land.Handle(ctx, command.LandRowsCommand{TenantID: r.tid, ImportID: importID, Kind: kind, Actor: r.actor, Claims: ids})
+		return err
 	})
 }
 
@@ -83,7 +84,7 @@ func (r *ledgerRig) holdRows(t *testing.T, importID string, kind bulkimport.Kind
 	var n int
 	require.NoError(t, r.inTx(t, func(ctx context.Context) error {
 		var err error
-		n, err = r.hold.Handle(ctx, command.HoldRowsCommand{TenantID: r.tid, ImportID: importID, Kind: kind, Actor: r.actor, Rows: rows})
+		n, err = r.land.Handle(ctx, command.LandRowsCommand{TenantID: r.tid, ImportID: importID, Kind: kind, Actor: r.actor, Holds: rows})
 		return err
 	}))
 	return n
@@ -269,20 +270,70 @@ func TestInbox_OpenWaitingOn(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, none, "a parent of another kind with the same key has no children here")
 
-	twin, err := r.rows.GetOpenByFingerprint(t.Context(), r.tid, "batches", got[0].SourceKey(), got[0].Fingerprint())
-	require.NoError(t, err)
-	require.Equal(t, got[0].ID(), twin.ID())
-	_, err = r.rows.GetOpenByFingerprint(t.Context(), r.tid, "batches", "B1", make([]byte, 32))
-	require.ErrorIs(t, err, inbox.ErrNotFound)
-
 	// a dismissed parent: the child stays open with parent_dismissed
 	require.NoError(t, r.rows.UpdateByID(t.Context(), r.tid, got[0].ID(), func(row *inbox.Row) (bool, error) {
 		return true, row.ParentDismissed(t0.Add(time.Minute))
 	}))
 	after, err := r.rows.GetByID(t.Context(), r.tid, got[0].ID())
 	require.NoError(t, err)
-	require.Equal(t, []inbox.Reason{{Code: inbox.CodeParentDismissed}}, after.Reasons())
+	require.Equal(t, []inbox.Reason{{Code: inbox.CodeParentDismissed, Ref: &inbox.Ref{Kind: "products", SourceKey: "P9"}}}, after.Reasons())
 	require.Equal(t, inbox.StatusOpen, after.Status())
+}
+
+// Claims run before holds in a chunk (ADR 0081): a chunk that lands S1 and holds a later S1 row as a
+// duplicate in the workbook leaves that duplicate open (one held, the chunk's one failed row), never
+// resolved with the landed row's record.
+func TestLandRows_ClaimsBeforeHolds(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	imp, record := uuid.NewString(), uuid.NewString()
+	dup := held("S1", `{"source_key":"S1","name":"Acme again"}`, bulkimport.Reason{Code: bulkimport.CodeDuplicateInWorkbook, Field: bulkimport.FieldSourceKey})
+	var n int
+	require.NoError(t, r.inTx(t, func(ctx context.Context) error {
+		var err error
+		n, err = r.land.Handle(ctx, command.LandRowsCommand{TenantID: r.tid, ImportID: imp, Kind: bulkimport.KindSuppliers, Actor: r.actor,
+			Claims: map[string]string{"S1": record}, Holds: []bulkimport.Held{dup}})
+		return err
+	}))
+	require.Equal(t, 1, n, "the duplicate is the chunk's one failed row")
+	open := r.open(t, bulkimport.KindSuppliers, "S1")
+	require.Len(t, open, 1)
+	require.Equal(t, inbox.StatusOpen, open[0].Status())
+	require.Equal(t, []inbox.Reason{{Code: bulkimport.CodeDuplicateInWorkbook, Field: bulkimport.FieldSourceKey}}, open[0].Reasons())
+	require.Equal(t, map[string]query.KnownKey{"S1": {RecordID: record, ImportID: imp}}, r.knownKeys(t, bulkimport.KindSuppliers, "S1"))
+}
+
+// Two imports holding the same row at once leave one open row: the second waits on the open-twin
+// index and refreshes the first's row; only one of them counts it new.
+func TestInbox_ConcurrentHoldsKeepOneOpenTwin(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	row := held("B1", `{"source_key":"B1","batch_number":"NX01"}`)
+	var wg sync.WaitGroup
+	counts := make([]int, 2)
+	errs := make([]error, 2)
+	start := make(chan struct{})
+	for i := range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[i] = r.inTx(t, func(ctx context.Context) error {
+				var err error
+				counts[i], err = r.land.Handle(ctx, command.LandRowsCommand{TenantID: r.tid, ImportID: uuid.NewString(),
+					Kind: bulkimport.KindBatches, Actor: r.actor, Holds: []bulkimport.Held{row}})
+				return err
+			})
+		}()
+	}
+	close(start)
+	wg.Wait()
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	require.Equal(t, 1, counts[0]+counts[1])
+	open := r.open(t, bulkimport.KindBatches, "B1")
+	require.Len(t, open, 1)
+	require.Equal(t, 1, open[0].Version(), "the second hold refreshed the first's row")
 }
 
 // A per-row commit carries its to-fix rows as failed, and a retry from the inbox is its own outcome

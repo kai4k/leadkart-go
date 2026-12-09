@@ -17,6 +17,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -64,9 +67,20 @@ type Actor struct {
 	OperatorPersonID PersonID
 }
 
-// ExactlyOne reports whether exactly one of the two is set: what an Import inbox row and a claimed
-// source key require of their author (ADR 0081), where the log also takes an actor it could not name.
-func (a Actor) ExactlyOne() bool { return a.MembershipID.IsZero() != a.OperatorPersonID.IsZero() }
+// CheckAuthor is [completeness.CheckAuthor] of the actor: exactly one of a member or an operator
+// person, each a UUID, else [completeness.ErrAuthor]. An Import inbox row and a claimed source key
+// require it of their author (ADR 0081); the log itself also takes an actor an event could not name.
+func (a Actor) CheckAuthor() error {
+	operator := uuid.Nil
+	if !a.OperatorPersonID.IsZero() {
+		id, err := uuid.Parse(a.OperatorPersonID.String())
+		if err != nil {
+			return fmt.Errorf("%w: operator %q is not a uuid", completeness.ErrAuthor, a.OperatorPersonID)
+		}
+		operator = id
+	}
+	return completeness.CheckAuthor(a.MembershipID.String(), operator)
+}
 
 // PersonID is a LeadKart staff person's id (UUID).
 type PersonID string

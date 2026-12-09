@@ -35,10 +35,31 @@ func NewFakeRepository() *FakeRepository {
 // Len returns how many rows the fake holds, every company and status.
 func (f *FakeRepository) Len() int { return len(f.rows) }
 
-// Add satisfies [inbox.Repository].
-func (f *FakeRepository) Add(_ context.Context, rows ...*inbox.Row) error {
+// AddOrRefreshTwins satisfies [inbox.Repository]: a row with an open twin refreshes it (Row.Refresh,
+// as the adapter's upsert does), every other row is added.
+func (f *FakeRepository) AddOrRefreshTwins(_ context.Context, rows ...*inbox.Row) (int, error) {
+	added := 0
 	for _, r := range rows {
-		f.rows[key{r.TenantID(), r.ID()}] = r.Snapshot()
+		twin := f.openTwin(r)
+		if twin == nil {
+			f.rows[key{r.TenantID(), r.ID()}] = r.Snapshot()
+			added++
+			continue
+		}
+		was := twin.Snapshot()
+		twin.Refresh(r.Reasons(), r.WaitingFor(), r.ImportID(), r.CreatedAt())
+		f.store(was, twin)
+	}
+	return added, nil
+}
+
+// openTwin answers r's open twin (same company, kind, key and fingerprint), or nil.
+func (f *FakeRepository) openTwin(r *inbox.Row) *inbox.Row {
+	for _, s := range f.rows {
+		if s.TenantID == r.TenantID() && s.Status == inbox.StatusOpen && s.Kind == r.Kind() &&
+			s.SourceKey == r.SourceKey() && bytes.Equal(s.Fingerprint, r.Fingerprint()) {
+			return inbox.UnmarshalFromDB(s)
+		}
 	}
 	return nil
 }
@@ -99,17 +120,6 @@ func (f *FakeRepository) UpdateOpenByKeys(ctx context.Context, tenantID tenant.I
 		f.store(c.was, c.row)
 	}
 	return nil
-}
-
-// GetOpenByFingerprint satisfies [inbox.Repository].
-func (f *FakeRepository) GetOpenByFingerprint(ctx context.Context, tenantID tenant.ID, kind string, k string, fingerprint []byte) (*inbox.Row, error) {
-	rows, _ := f.ListOpenByKeys(ctx, tenantID, kind, []string{k})
-	for _, r := range rows {
-		if bytes.Equal(r.Fingerprint(), fingerprint) {
-			return r, nil
-		}
-	}
-	return nil, inbox.ErrNotFound
 }
 
 // ListOpenByKeys satisfies [inbox.Repository].

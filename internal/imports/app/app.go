@@ -1,6 +1,6 @@
 // Package app holds the imports module Application facade (TDL Wild Workouts layout): the subscriber
 // calls RecordChunk, the HTTP ports call Queries, and the bulkimport.Ledger bridge (cmd/internal/
-// bridges) calls ClaimKeys, HoldRows and KnownKeys inside each per-row chunk's transaction.
+// bridges) calls LandRows and KnownKeys inside each per-row chunk's transaction.
 package app
 
 import (
@@ -17,8 +17,7 @@ type Application struct {
 // Commands aggregates the imports command handlers.
 type Commands struct {
 	RecordChunk command.RecordChunkHandler
-	ClaimKeys   command.ClaimKeysHandler
-	HoldRows    command.HoldRowsHandler
+	LandRows    command.LandRowsHandler
 }
 
 // Queries aggregates the imports query handlers.

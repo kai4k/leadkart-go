@@ -1,9 +1,13 @@
--- name: InsertInboxRows :exec
--- One chunk's held rows, one statement (ADR 0080: never COPY under RLS). An empty waiting-for kind is
--- no parent.
-INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons,
-                                waiting_for_kind, waiting_for_key, status, created_by_membership_id, operator_person_id,
-                                created_at, updated_at)
+-- name: UpsertInboxRows :many
+-- One chunk's held rows, one statement (ADR 0080: never COPY under RLS). A row whose open twin (same
+-- company, kind, key and fingerprint: uq_imports_inbox_rows_open_twin) is held already refreshes it
+-- instead: its reasons, the parent it waits for, its last import and time, its version. A concurrent
+-- hold of the same row waits on the index and then refreshes, so there is never a second open twin.
+-- Answers the id of every row written: a new row's own id, or the twin's. An empty waiting-for kind
+-- is no parent.
+INSERT INTO imports.inbox_rows AS t (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons,
+                                     waiting_for_kind, waiting_for_key, status, created_by_membership_id, operator_person_id,
+                                     created_at, updated_at)
 SELECT r.id, sqlc.arg('tenant_id'), r.import_id, r.import_id, r.kind, r.source_key, r.fingerprint, r.payload::jsonb, r.reasons::jsonb,
        NULLIF(r.waiting_for_kind, ''), NULLIF(r.waiting_for_key, ''), 'open', r.membership_id, r.operator_person_id,
        r.created_at, r.created_at
@@ -18,7 +22,12 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(waiting_for_keys)::text[]) AS waiting_for_key,
                unnest(sqlc.arg(membership_ids)::uuid[]) AS membership_id,
                unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
-               unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS r;
+               unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS r
+ON CONFLICT (tenant_id, kind, source_key, fingerprint) WHERE status = 'open'
+DO UPDATE SET reasons = EXCLUDED.reasons, waiting_for_kind = EXCLUDED.waiting_for_kind,
+              waiting_for_key = EXCLUDED.waiting_for_key, last_import_id = EXCLUDED.last_import_id,
+              updated_at = GREATEST(t.updated_at, EXCLUDED.updated_at), version = t.version + 1
+RETURNING t.id;
 
 -- name: UpdateInboxRows :execrows
 -- The changed rows, one statement; each row's version moves on by one. The caller has locked them.
@@ -82,17 +91,6 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND kind = sqlc.arg('kind') AND status 
 AND    source_key = ANY(sqlc.arg('source_keys')::text[])
 ORDER  BY id
 FOR UPDATE;
-
--- name: GetOpenInboxRowByFingerprint :one
--- A row's open twin (same kind, key and payload); served by idx_imports_inbox_rows_open_key.
-SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
-       waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
-FROM   imports.inbox_rows
-WHERE  tenant_id = sqlc.arg('tenant_id') AND kind = sqlc.arg('kind') AND status = 'open'
-AND    source_key = sqlc.arg('source_key') AND fingerprint = sqlc.arg('fingerprint')
-ORDER  BY created_at, id
-LIMIT  1;
 
 -- name: ListOpenInboxRowsWaitingOn :many
 -- A parent's open children (one level deep); served by idx_imports_inbox_rows_open_waiting.
