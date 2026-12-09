@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -80,16 +81,27 @@ func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purcha
 	if err != nil {
 		return fmt.Errorf("notifications purchase alert: recipients: %w", err)
 	}
-	title := fmt.Sprintf("%s (%s, %s) is due on %s", evt.Number, evt.SupplierName, evt.InvoiceNo, evt.DueOn.UTC().Format(alertDateLayout))
+	// a purchase bill opens as itself; an opening payable from the old books (preflight M4) has no page of
+	// its own, so it opens the payables list
+	label := fmt.Sprintf("%s (%s, %s)", evt.Number, evt.SupplierName, evt.InvoiceNo)
+	source, entity, link := SourcePurchaseBillDue, evt.BillID, "/purchase/bills/"+evt.BillID.String()
+	if evt.OpeningPayableID != uuid.Nil {
+		label = fmt.Sprintf("Opening bill %s (%s)", evt.InvoiceNo, evt.SupplierName)
+		if evt.InvoiceNo == "" {
+			label = fmt.Sprintf("The opening balance of %s", evt.SupplierName)
+		}
+		source, entity, link = SourcePurchaseOpeningPayableDue, evt.OpeningPayableID, "/purchase/payables"
+	}
+	title := fmt.Sprintf("%s is due on %s", label, evt.DueOn.UTC().Format(alertDateLayout))
 	if evt.DaysPastDue > 0 {
-		title = fmt.Sprintf("%s (%s, %s) is %d days overdue", evt.Number, evt.SupplierName, evt.InvoiceNo, evt.DaysPastDue)
+		title = fmt.Sprintf("%s is %d days overdue", label, evt.DaysPastDue)
 	}
 	return h.notify(ctx, tid, people, command.CreateNotificationCommand{
 		Category: notification.CategoryPurchaseBillDue, Title: title,
 		Body:         fmt.Sprintf("Rs %d.%02d is still owed.", evt.OutstandingPaise/100, evt.OutstandingPaise%100),
-		SourceModule: "purchase", SourceEntityType: SourcePurchaseBillDue,
-		SourceEntityID: fmt.Sprintf("%s:%s", evt.BillID, evt.OccurredAtUTC.UTC().Format(time.DateOnly)),
-		DeepLink:       "/purchase/bills/" + evt.BillID.String(),
+		SourceModule: "purchase", SourceEntityType: source,
+		SourceEntityID: fmt.Sprintf("%s:%s", entity, evt.OccurredAtUTC.UTC().Format(time.DateOnly)),
+		DeepLink:       link,
 	})
 }
 

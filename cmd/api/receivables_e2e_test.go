@@ -63,7 +63,7 @@ func TestE2E_Receivables_DueDateStatusExtendRemind(t *testing.T) {
 	rep := f.createMember(t, owner, "rep")
 	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	repTok := f.loginToken(t, rep.email, rep.password)
-	path := "/api/v1/orders/invoices/" + rec.InvoiceID
+	path := "/api/v1/orders/invoices/" + *rec.InvoiceID
 	newDue := time.Now().UTC().AddDate(0, 0, 60).Format(time.DateOnly)
 	if r := f.authedJSON(t, http.MethodPost, path+"/due-date-changes", repTok, ordersports.ChangeDueDateRequest{DueOn: newDue, Reason: "x"}); r.status != http.StatusForbidden {
 		t.Errorf("rep extension: %d %s, want 403", r.status, r.body)
@@ -88,7 +88,7 @@ func TestE2E_Receivables_DueDateStatusExtendRemind(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodPost, path+"/reminders", owner.AccessToken, ordersports.LogReminderRequest{Channel: "pigeon"}); r.status != http.StatusUnprocessableEntity {
 		t.Errorf("unknown channel: %d %s", r.status, r.body)
 	}
-	r = f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables/"+rec.InvoiceID, owner.AccessToken, nil)
+	r = f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables/"+*rec.InvoiceID, owner.AccessToken, nil)
 	var detail ordersports.ReceivableDetailDto
 	if r.status != http.StatusOK || json.Unmarshal(r.body, &detail) != nil || len(detail.Reminders) != 1 || detail.LastRemindedAt == nil {
 		t.Fatalf("detail: %d %s", r.status, r.body)

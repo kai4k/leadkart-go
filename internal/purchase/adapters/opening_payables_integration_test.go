@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -211,4 +212,29 @@ func TestOpeningPayables_AStaffImportNamesTheOperator(t *testing.T) {
 	require.Equal(t, "2026-04-16", got.DueOn().Format(time.DateOnly))
 	_, err = b.openings.GetByID(t.Context(), tenant.ID(ids.NewV7().String()), o.ID())
 	require.ErrorIs(t, err, openingpayable.ErrNotFound)
+}
+
+// Preflight M4: the due-bill alert reads an open opening payable as a bill due, keyed by its own id; a
+// company whose only open purchase work is an opening payable is scanned; an advance paid is never due.
+func TestDueScan_ListsAnOpenOpeningPayable(t *testing.T) {
+	b := newOpeningBooks(t)
+	late := b.post(b.supplier, "OLD-7", "2026-05-10", 80_000)
+	b.post(b.supplier, "", "2026-04-01", -15_000)
+	b.post(b.supplier, "OLD-9", "2026-09-01", 5_000) // due after the window
+	repo := adapters.NewDueScanRepository(purchasePool(t), b.tx)
+	tid := uuid.MustParse(b.tid.String())
+
+	tenants, err := repo.ListTenants(t.Context())
+	require.NoError(t, err)
+	require.Contains(t, tenants, tid)
+
+	due, err := repo.ListDueBills(t.Context(), tid, time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	require.Equal(t, late.String(), due[0].OpeningPayableID.String())
+	require.Equal(t, uuid.Nil, due[0].BillID)
+	require.Equal(t, "OLD-7", due[0].InvoiceNo)
+	require.Empty(t, due[0].Number)
+	require.Equal(t, b.supplier.String(), due[0].SupplierID.String())
+	require.Equal(t, int64(80_000), due[0].OutstandingPaise)
 }

@@ -28,6 +28,7 @@ type fakeRepo struct {
 	rows    []jobs.AlertCandidate
 	emitted []integrationevents.Event
 	tiers   map[string]receivable.Tier
+	kinds   map[string]string
 }
 
 func (r *fakeRepo) ListTenants(context.Context) ([]uuid.UUID, error) { return nil, nil }
@@ -38,7 +39,8 @@ func (r *fakeRepo) ListCandidates(_ context.Context, _ uuid.UUID, dueTo time.Tim
 		if c.DueOn.After(dueTo) {
 			continue
 		}
-		if after != nil && (c.DueOn.Before(after.DueOn) || (c.DueOn.Equal(after.DueOn) && c.InvoiceID <= after.InvoiceID)) {
+		_, id := c.Document()
+		if after != nil && (c.DueOn.Before(after.DueOn) || (c.DueOn.Equal(after.DueOn) && id <= after.DocumentID)) {
 			continue
 		}
 		out = append(out, c)
@@ -49,12 +51,16 @@ func (r *fakeRepo) ListCandidates(_ context.Context, _ uuid.UUID, dueTo time.Tim
 	return out, nil
 }
 
-func (r *fakeRepo) EmitAndStamp(_ context.Context, _ uuid.UUID, invoiceID string, tier receivable.Tier, _ time.Time, ev integrationevents.Event) error {
+func (r *fakeRepo) EmitAndStamp(_ context.Context, _ uuid.UUID, kind, documentID string, tier receivable.Tier, _ time.Time, ev integrationevents.Event) error {
 	r.emitted = append(r.emitted, ev)
 	if r.tiers == nil {
 		r.tiers = map[string]receivable.Tier{}
 	}
-	r.tiers[invoiceID] = tier
+	r.tiers[documentID] = tier
+	if r.kinds == nil {
+		r.kinds = map[string]string{}
+	}
+	r.kinds[documentID] = kind
 	return nil
 }
 
@@ -111,6 +117,33 @@ func TestScanTenant_RaisesOneAlertPerTierCrossed(t *testing.T) {
 	}
 	require.Equal(t, 0, byInvoice["b"].(integrationevents.InvoiceDueSoonV1).DaysToDue)
 	require.Equal(t, 2, byInvoice["c"].(integrationevents.InvoiceDueSoonV1).DaysToDue)
+}
+
+// An opening receivable from the old books is reminded of like an invoice (preflight M4): its own event
+// fields and its own stamp key; one its customer's opening credits clear (outstanding 0) is left alone.
+func TestScanTenant_AlertsAnOpeningReceivable(t *testing.T) {
+	t.Parallel()
+	repo := &fakeRepo{rows: []jobs.AlertCandidate{
+		{OpeningReceivableID: "o1", DueOn: day("2026-12-05"), OutstandingPaise: 400, CustomerLeadID: "l1", InvoiceNumber: "OLD-7"},
+		{OpeningReceivableID: "o2", DueOn: day("2026-12-06"), OutstandingPaise: 0, CustomerLeadID: "l1", InvoiceNumber: "OLD-8"},
+		{InvoiceID: "i1", OrderID: "ord1", DueOn: day("2026-12-21"), OutstandingPaise: 100, CustomerLeadID: "l1", InvoiceNumber: "INV/1"},
+	}}
+	n, err := scanner(repo, 3, "2026-12-20T09:00:00Z").ScanTenant(t.Context(), uuid.New())
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	require.Equal(t, map[string]string{"o1": "opening", "i1": "invoice"}, repo.kinds)
+	require.Equal(t, receivable.TierOverdue, repo.tiers["o1"])
+	over := repo.emitted[0].(integrationevents.InvoiceOverdueV1)
+	require.Equal(t, "opening", over.DocumentKind)
+	require.Equal(t, "o1", over.OpeningReceivableID)
+	require.Empty(t, over.InvoiceID)
+	require.Empty(t, over.OrderID)
+	require.Equal(t, "OLD-7", over.InvoiceNumber)
+	require.Equal(t, int64(400), over.OutstandingPaise)
+	soon := repo.emitted[1].(integrationevents.InvoiceDueSoonV1)
+	require.Equal(t, "invoice", soon.DocumentKind)
+	require.Equal(t, "i1", soon.InvoiceID)
+	require.Empty(t, soon.OpeningReceivableID)
 }
 
 func TestScanTenant_IsIdempotentAndRepeatsWeeklyWhileOverdue(t *testing.T) {

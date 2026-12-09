@@ -240,7 +240,8 @@ for f in migrations/20260606000001_application_role_grants.sql migrations/202611
          migrations/20261126100013_history_tables_append_only.sql \
          migrations/20261130070002_backlog_history_tables_append_only.sql \
          migrations/20261203010005_purchase_bill_receipts_write_once.sql \
-         migrations/20261203020005_identity_email_change_requests_kept.sql \n         migrations/20261210040003_opening_balances_kept.sql; do
+         migrations/20261203020005_identity_email_change_requests_kept.sql \
+         migrations/20261210040003_opening_balances_kept.sql; do
   sed -n '/^-- +goose Up/,/^-- +goose Down/p' "$f" | psql -v ON_ERROR_STOP=1 "$OWNER_DATABASE_URL"
 done
 ```

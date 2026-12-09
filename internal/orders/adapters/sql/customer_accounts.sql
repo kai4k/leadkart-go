@@ -44,31 +44,34 @@ ON CONFLICT (tenant_id, customer_lead_id) DO UPDATE SET
 --
 -- Opening receivables (migration 20261210040001) are rows of the projection like invoices: an open one is in
 -- `open` and ages by its due date. An opening credit (outstanding < 0, an advance received) is never aged:
--- it covers the customer's open openings oldest first, read-side (preflight m16, orders.opening_credit_applied,
--- called for opening rows only), so the overdue amount and the oldest due date count only what the cover
--- leaves, and it nets the customer's outstanding balance: `credits` reads the company's open
--- credits through the partial idx_orders_receivables_tenant_credits, and a customer who has only a credit is
--- listed too (it owes nothing, so it sorts with the customers who owe nothing).
-WITH open AS (
+-- it covers the customer's open openings oldest first, read-side (preflight m16), so the overdue amount and
+-- the oldest due date count only what the cover leaves, and it nets the customer's outstanding balance.
+-- `credits` reads the company's open credits through the partial idx_orders_receivables_tenant_credits (a
+-- credit is an opening imported below zero, at most what it was imported at: an overpayment of an opening
+-- or an invoice is ignored, as an order's always was); `cover` is computed once per customer holding one
+-- (orders.opening_cover over that customer's openings) and joined to the open rows by document id. A
+-- customer who has only a credit is listed too (it owes nothing, so it sorts with those who owe nothing).
+WITH credits AS (
+    SELECT r.customer_lead_id, SUM(GREATEST(r.outstanding_paise, r.billed_paise))::bigint AS credit_paise
+    FROM   orders.receivables r
+    WHERE  r.tenant_id = sqlc.arg('tenant_id')
+    AND    r.billed_paise < 0 AND r.outstanding_paise < 0
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    GROUP  BY r.customer_lead_id
+), cover AS MATERIALIZED (
+    SELECT oc.document_id, oc.applied_paise
+    FROM   credits cr
+    CROSS  JOIN LATERAL orders.opening_cover(sqlc.arg('tenant_id'), cr.customer_lead_id) AS oc(document_id, applied_paise)
+), open AS (
     SELECT r.customer_lead_id,
            SUM(r.outstanding_paise)::bigint AS outstanding_paise,
            COALESCE(SUM(n.owed) FILTER (WHERE r.due_on < sqlc.arg('overdue_before')::date AND n.owed >= 1), 0)::bigint AS overdue_paise,
            MIN(r.due_on) FILTER (WHERE n.owed >= 1)::date AS oldest_due_on
     FROM   orders.receivables r
-    CROSS  JOIN LATERAL (
-             SELECT (r.outstanding_paise - CASE WHEN r.document_kind = 'opening'
-                         THEN orders.opening_credit_applied(r.tenant_id, r.customer_lead_id, r.due_on, r.document_id, r.outstanding_paise)
-                         ELSE 0 END)::bigint AS owed) n
+    LEFT   JOIN cover c ON c.document_id = r.document_id
+    CROSS  JOIN LATERAL (SELECT (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS owed) n
     WHERE  r.tenant_id = sqlc.arg('tenant_id')
     AND    r.outstanding_paise >= 1
-    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-    GROUP  BY r.customer_lead_id
-), credits AS (
-    SELECT r.customer_lead_id, SUM(r.outstanding_paise)::bigint AS credit_paise
-    FROM   orders.receivables r
-    WHERE  r.tenant_id = sqlc.arg('tenant_id')
-    AND    r.outstanding_paise < 0
-    AND    r.document_kind = 'opening'
     AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     GROUP  BY r.customer_lead_id
 ), customers AS (
@@ -112,13 +115,15 @@ INSERT INTO orders.customer_account_history (
 -- What one customer owes or will owe: open receivables (their oldest due date too) and the
 -- unpaid part of orders confirmed or packed but not yet invoiced. Each part reads one index.
 -- Opening receivables count like invoices (migration 20261210040001); an opening credit (an advance
--- received, outstanding < 0) nets the receivable part and is never aged; it covers the customer's open
--- openings oldest first (preflight m16), so the oldest due date and the overdue part count only what the
--- cover leaves (one aggregate over the customer's open rows).
+-- received: an opening imported below zero, at most what it was imported at) nets the receivable part and
+-- is never aged; it covers the customer's open openings oldest first (preflight m16, orders.opening_cover
+-- over this customer's openings, once), so the oldest due date and the overdue part count only what the
+-- cover leaves. An overpayment of an opening or an invoice is ignored, as an order's always was.
 SELECT
-    COALESCE((SELECT SUM(r.outstanding_paise) FROM orders.receivables r
+    COALESCE((SELECT SUM(CASE WHEN r.outstanding_paise >= 1 THEN r.outstanding_paise ELSE GREATEST(r.outstanding_paise, r.billed_paise) END)
+              FROM orders.receivables r
               WHERE r.tenant_id = sqlc.arg('tenant_id') AND r.customer_lead_id = sqlc.arg('customer_lead_id')
-              AND   (r.outstanding_paise >= 1 OR (r.outstanding_paise < 0 AND r.document_kind = 'opening'))), 0)::bigint AS receivable_paise,
+              AND   (r.outstanding_paise >= 1 OR (r.billed_paise < 0 AND r.outstanding_paise < 0))), 0)::bigint AS receivable_paise,
     owed.oldest_due_on::date AS oldest_due_on,
     owed.overdue_paise::bigint AS overdue_paise,
     COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net, 0))
@@ -133,9 +138,7 @@ FROM (
     SELECT MIN(r.due_on) AS oldest_due_on,
            COALESCE(SUM(n.owed) FILTER (WHERE r.due_on < sqlc.arg('overdue_before')::date), 0) AS overdue_paise
     FROM   orders.receivables r
-    CROSS  JOIN LATERAL (
-             SELECT (r.outstanding_paise - CASE WHEN r.document_kind = 'opening'
-                         THEN orders.opening_credit_applied(r.tenant_id, r.customer_lead_id, r.due_on, r.document_id, r.outstanding_paise)
-                         ELSE 0 END)::bigint AS owed) n
+    LEFT   JOIN orders.opening_cover(sqlc.arg('tenant_id'), sqlc.arg('customer_lead_id')) AS oc(document_id, applied_paise) ON oc.document_id = r.document_id
+    CROSS  JOIN LATERAL (SELECT (r.outstanding_paise - COALESCE(oc.applied_paise, 0))::bigint AS owed) n
     WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.customer_lead_id = sqlc.arg('customer_lead_id')
     AND    r.outstanding_paise >= 1 AND n.owed >= 1) owed;

@@ -465,15 +465,19 @@ func (q *Queries) HomeOrderStateCounts(ctx context.Context, arg HomeOrderStateCo
 }
 
 const homeOverdueReceivables = `-- name: HomeOverdueReceivables :many
-SELECT document_id AS invoice_id, invoice_number, customer_lead_id, due_on, outstanding_paise
-FROM   orders.receivables
-WHERE  tenant_id = $1
-AND    outstanding_paise >= 1
-AND    document_kind = 'invoice'
-AND    outstanding_paise > in_cheques_paise
-AND    due_on < $2::date
-AND    (NOT $3::boolean OR customer_lead_id = ANY($4::uuid[]))
-ORDER  BY due_on, document_id
+SELECT r.document_kind, r.document_id, r.invoice_number, r.customer_lead_id, r.due_on,
+       (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise
+FROM   orders.receivables r
+LEFT   JOIN LATERAL (
+         SELECT oc.applied_paise FROM orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise)
+         WHERE  r.document_kind = 'opening' AND oc.document_id = r.document_id
+         OFFSET 0) c ON true
+WHERE  r.tenant_id = $1
+AND    r.outstanding_paise >= 1
+AND    r.outstanding_paise - COALESCE(c.applied_paise, 0) > r.in_cheques_paise
+AND    r.due_on < $2::date
+AND    (NOT $3::boolean OR r.customer_lead_id = ANY($4::uuid[]))
+ORDER  BY r.due_on, r.document_id
 LIMIT  $5
 `
 
@@ -486,16 +490,20 @@ type HomeOverdueReceivablesParams struct {
 }
 
 type HomeOverdueReceivablesRow struct {
-	InvoiceID        pgtype.UUID
+	DocumentKind     string
+	DocumentID       pgtype.UUID
 	InvoiceNumber    string
 	CustomerLeadID   pgtype.UUID
 	DueOn            pgtype.Date
 	OutstandingPaise int64
 }
 
-// The longest-overdue invoices: the same partial index, due date order, LIMIT. An invoice a cheque in
-// hand or at the bank already covers (outstanding <= in_cheques_paise) needs no reminder: it is not here.
-// An opening receivable counts in the totals above but is not listed here: the rows open an invoice.
+// The longest-overdue receivables, invoices and opening receivables alike (preflight M4): the same partial
+// index, due date order, LIMIT. What a cheque in hand or at the bank already covers (outstanding <=
+// in_cheques_paise) needs no reminder, nor what the customer's opening credits cover (preflight m16,
+// orders.opening_cover, read for the opening rows the walk reaches, gated as in ListReceivablesPage):
+// it is not here. document_kind says
+// which record a row opens.
 func (q *Queries) HomeOverdueReceivables(ctx context.Context, arg HomeOverdueReceivablesParams) ([]HomeOverdueReceivablesRow, error) {
 	rows, err := q.db.Query(ctx, homeOverdueReceivables,
 		arg.TenantID,
@@ -512,7 +520,8 @@ func (q *Queries) HomeOverdueReceivables(ctx context.Context, arg HomeOverdueRec
 	for rows.Next() {
 		var i HomeOverdueReceivablesRow
 		if err := rows.Scan(
-			&i.InvoiceID,
+			&i.DocumentKind,
+			&i.DocumentID,
 			&i.InvoiceNumber,
 			&i.CustomerLeadID,
 			&i.DueOn,
@@ -619,26 +628,35 @@ func (q *Queries) HomeQueues(ctx context.Context, arg HomeQueuesParams) ([]HomeQ
 }
 
 const homeReceivablesTotals = `-- name: HomeReceivablesTotals :one
+WITH cover AS MATERIALIZED (
+    SELECT oc.document_id, oc.applied_paise
+    FROM  (SELECT DISTINCT cr.customer_lead_id
+           FROM   orders.receivables cr
+           WHERE  cr.tenant_id = $2
+           AND    cr.billed_paise < 0 AND cr.outstanding_paise < 0
+           AND    (NOT $3::boolean OR cr.customer_lead_id = ANY($4::uuid[]))) cu
+    CROSS  JOIN LATERAL orders.opening_cover($2, cu.customer_lead_id) AS oc(document_id, applied_paise)
+), owed AS (
+    SELECT r.customer_lead_id, r.due_on, (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS owed
+    FROM   orders.receivables r
+    LEFT   JOIN cover c ON c.document_id = r.document_id
+    WHERE  r.tenant_id = $2
+    AND    r.outstanding_paise >= 1
+    AND    (NOT $3::boolean OR r.customer_lead_id = ANY($4::uuid[]))
+)
 SELECT COALESCE(sum(n.owed), 0)::bigint AS to_collect,
-       (COALESCE(sum(n.owed) FILTER (WHERE r.due_on < $1::date), 0))::bigint AS overdue,
-       (COALESCE(sum(n.owed) FILTER (WHERE r.due_on >= $1::date), 0))::bigint AS age_not_due,
-       (COALESCE(sum(n.owed) FILTER (WHERE r.due_on < $1::date AND r.due_on >= $1::date - 30), 0))::bigint AS age_1_30,
-       (COALESCE(sum(n.owed) FILTER (WHERE r.due_on < $1::date - 30 AND r.due_on >= $1::date - 60), 0))::bigint AS age_31_60,
-       (COALESCE(sum(n.owed) FILTER (WHERE r.due_on < $1::date - 60 AND r.due_on >= $1::date - 90), 0))::bigint AS age_61_90,
-       (COALESCE(sum(n.owed) FILTER (WHERE r.due_on < $1::date - 90), 0))::bigint AS age_over_90,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on < $1::date), 0))::bigint AS overdue,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on >= $1::date), 0))::bigint AS age_not_due,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on < $1::date AND n.due_on >= $1::date - 30), 0))::bigint AS age_1_30,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on < $1::date - 30 AND n.due_on >= $1::date - 60), 0))::bigint AS age_31_60,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on < $1::date - 60 AND n.due_on >= $1::date - 90), 0))::bigint AS age_61_90,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on < $1::date - 90), 0))::bigint AS age_over_90,
        (count(*))::bigint AS open_invoices,
-       (count(*) FILTER (WHERE r.due_on < $1::date))::bigint AS overdue_invoices,
-       (count(DISTINCT r.customer_lead_id) FILTER (WHERE r.due_on < $1::date))::bigint AS overdue_customers,
-       (count(DISTINCT r.customer_lead_id) FILTER (WHERE r.due_on < $1::date - 30))::bigint AS customers_over_30
-FROM   orders.receivables r
-CROSS  JOIN LATERAL (
-         SELECT (r.outstanding_paise - CASE WHEN r.document_kind = 'opening'
-                     THEN orders.opening_credit_applied(r.tenant_id, r.customer_lead_id, r.due_on, r.document_id, r.outstanding_paise)
-                     ELSE 0 END)::bigint AS owed) n
-WHERE  r.tenant_id = $2
-AND    r.outstanding_paise >= 1
-AND    n.owed >= 1
-AND    (NOT $3::boolean OR r.customer_lead_id = ANY($4::uuid[]))
+       (count(*) FILTER (WHERE n.due_on < $1::date))::bigint AS overdue_invoices,
+       (count(DISTINCT n.customer_lead_id) FILTER (WHERE n.due_on < $1::date))::bigint AS overdue_customers,
+       (count(DISTINCT n.customer_lead_id) FILTER (WHERE n.due_on < $1::date - 30))::bigint AS customers_over_30
+FROM   owed n
+WHERE  n.owed >= 1
 `
 
 type HomeReceivablesTotalsParams struct {
@@ -667,8 +685,9 @@ type HomeReceivablesTotalsRow struct {
 // by whole days PAST DUE (not due, 1-30, 31-60, 61-90, over 90; `today` is the business date),
 // and the distinct customers behind them. `>= 1` spells the index's predicate. Opening receivables
 // (migration 20261210040001) count like invoices; an opening credit first covers its customer's open
-// openings, oldest first (preflight m16, orders.opening_credit_applied, called for opening rows only), and a
-// row it clears is not counted.
+// openings, oldest first (preflight m16), and a row it clears is not counted. The cover is computed once
+// per customer holding a credit (idx_orders_receivables_tenant_credits, then orders.opening_cover over
+// that customer's openings), and joined to the open rows by document id.
 func (q *Queries) HomeReceivablesTotals(ctx context.Context, arg HomeReceivablesTotalsParams) (HomeReceivablesTotalsRow, error) {
 	row := q.db.QueryRow(ctx, homeReceivablesTotals,
 		arg.Today,

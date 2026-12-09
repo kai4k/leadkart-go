@@ -116,29 +116,48 @@ CREATE INDEX idx_orders_receivables_tenant_open_due
 DROP INDEX orders.idx_orders_receivables_customer;
 CREATE INDEX idx_orders_receivables_customer
     ON orders.receivables (customer_lead_id, tenant_id, document_id);
--- The open opening credits of a company, per customer: the customers list nets them into the balance.
+-- The open opening credits of a company, per customer: the customers that have one are the only ones whose
+-- openings a credit covers (m16), and the customers list nets them into the balance. A credit is an
+-- opening imported below zero (billed_paise < 0: only an opening may be) that still stands; an opening or
+-- an invoice paid past what it owed is not one: the overpayment is ignored, as an order's always was.
 CREATE INDEX idx_orders_receivables_tenant_credits
     ON orders.receivables (tenant_id, customer_lead_id)
-    WHERE outstanding_paise < 0 AND document_kind = 'opening';
+    WHERE billed_paise < 0 AND outstanding_paise < 0;
+-- One customer's openings, oldest due first: the cover below reads them in its own order, bounded by the
+-- customer's openings (never its invoice history), index-only.
+CREATE INDEX idx_orders_receivables_openings
+    ON orders.receivables (tenant_id, customer_lead_id, due_on, document_id) INCLUDE (outstanding_paise, billed_paise)
+    WHERE document_kind = 'opening';
 
--- The part of an open opening receivable that its customer's unallocated opening credits cover (preflight
--- m16, superseding ruling 16's "never allocated" for the ageing and overdue reads): read-side, oldest
--- first by (due_on, document_id), against the same customer's open OPENING receivables only; no allocation
--- is recorded. With a credit of 1,000 and openings of 600 (older) and 800 open, the 600 is covered whole
--- and 400 of the 800 is left. A customer with no credit pays only the probe of its rows; an invoice row is
--- never passed in (callers guard on document_kind). One customer's rows through
--- idx_orders_receivables_customer. SECURITY INVOKER: the receivables' RLS applies. COST 1: the callers call
--- it for opening rows only (a CASE on document_kind), which the planner cannot see (it costs every arm of
--- a CASE for every row); at the default cost of 100 it would steer the EXPLAIN-gated invoice reads off
--- their index walks to pay for calls that never happen.
-CREATE FUNCTION orders.opening_credit_applied(p_tenant uuid, p_customer uuid, p_due date, p_doc uuid, p_outstanding bigint)
-RETURNS bigint LANGUAGE sql STABLE PARALLEL SAFE COST 1 AS $fn$
-    SELECT GREATEST(0, LEAST(p_outstanding,
-               COALESCE(-SUM(o.outstanding_paise) FILTER (WHERE o.outstanding_paise < 0), 0)
-             - COALESCE(SUM(o.outstanding_paise) FILTER (WHERE o.outstanding_paise >= 1
-                                                           AND (o.due_on, o.document_id) < (p_due, p_doc)), 0)))::bigint
-    FROM   orders.receivables o
-    WHERE  o.tenant_id = p_tenant AND o.customer_lead_id = p_customer AND o.document_kind = 'opening'
+-- The part of each open opening receivable of ONE customer that the customer's opening credits cover
+-- (preflight m16, superseding ruling 16's "never allocated" for the ageing and overdue reads): read-side,
+-- oldest first by (due_on, document_id), against the customer's open OPENING receivables only; no
+-- allocation is recorded. With a credit of 1,000 and openings of 600 (older) and 800 open, the 600 is
+-- covered whole and 400 of the 800 is left. A credit is an opening imported below zero that still stands,
+-- never more than it was imported at (a receipt against it is an overpayment, ignored as an order's is);
+-- an opening or an invoice paid past what it owed is not a credit.
+--
+-- Set-based: one pass over the customer's openings through idx_orders_receivables_openings, in the
+-- index's order (a running sum, no sort), answering only the openings the credit reaches; a customer with
+-- no credit answers nothing. A plain SQL set-returning function (STABLE, not STRICT, no SET clause): the
+-- planner inlines it into the calling statement, so it is planned, costed and EXPLAIN-gated with its
+-- caller, and the receivables' row-level security applies (SECURITY INVOKER). Callers evaluate it once
+-- per customer: the aggregates for the customers holding a credit (idx_orders_receivables_tenant_credits),
+-- a page or a single opening for the rows they show.
+CREATE FUNCTION orders.opening_cover(p_tenant uuid, p_customer uuid)
+RETURNS TABLE (document_id uuid, applied_paise bigint) LANGUAGE sql STABLE PARALLEL SAFE AS $fn$
+    SELECT x.document_id, LEAST(x.outstanding_paise, x.credit - (x.running - x.outstanding_paise))::bigint
+    FROM (
+        SELECT o.document_id, o.outstanding_paise,
+               (SUM(o.outstanding_paise) FILTER (WHERE o.outstanding_paise >= 1)
+                   OVER (ORDER BY o.due_on, o.document_id))::bigint AS running,
+               (COALESCE(-SUM(GREATEST(o.outstanding_paise, o.billed_paise))
+                   FILTER (WHERE o.billed_paise < 0 AND o.outstanding_paise < 0) OVER (), 0))::bigint AS credit
+        FROM   orders.receivables o
+        WHERE  o.tenant_id = p_tenant AND o.customer_lead_id = p_customer AND o.document_kind = 'opening'
+    ) x
+    WHERE  x.outstanding_paise >= 1
+    AND    x.credit - (x.running - x.outstanding_paise) > 0
 $fn$;
 
 -- ---- payments against an opening receivable --------------------------------------------------------
@@ -168,13 +187,14 @@ COMMENT ON COLUMN orders.receivables.document_id IS
 -- +goose StatementBegin
 
 DROP INDEX IF EXISTS orders.idx_orders_payments_tenant_opening_received;
-DROP FUNCTION IF EXISTS orders.opening_credit_applied(uuid, uuid, date, uuid, bigint);
+DROP FUNCTION IF EXISTS orders.opening_cover(uuid, uuid);
 ALTER TABLE orders.payments DROP CONSTRAINT IF EXISTS fk_orders_payments_opening;
 ALTER TABLE orders.payments DROP CONSTRAINT IF EXISTS orders_payments_opening_check;
 ALTER TABLE orders.payments DROP CONSTRAINT IF EXISTS orders_payments_one_target_check;
 ALTER TABLE orders.payments ALTER COLUMN order_id SET NOT NULL;
 ALTER TABLE orders.payments DROP COLUMN IF EXISTS opening_receivable_id;
 
+DROP INDEX IF EXISTS orders.idx_orders_receivables_openings;
 DROP INDEX IF EXISTS orders.idx_orders_receivables_tenant_credits;
 DROP INDEX IF EXISTS orders.idx_orders_receivables_customer;
 CREATE INDEX idx_orders_receivables_customer ON orders.receivables (customer_lead_id, tenant_id, invoice_id);

@@ -71,14 +71,16 @@ type BusinessPolicy struct {
 // not yet due, 1-30, 31-60, 61-90 and over 90.
 type ReceivableBuckets struct{ NotDue, D1to30, D31to60, D61to90, Over90 int64 }
 
-// ReceivableRow is one invoice that is past its due date.
+// ReceivableRow is one receivable that is past its due date: an invoice (InvoiceID) or an opening
+// receivable from the old books (OpeningReceivableID, preflight M4); exactly one is set.
 type ReceivableRow struct {
-	InvoiceID      string
-	InvoiceNumber  string
-	CustomerLeadID string
+	InvoiceID           string
+	OpeningReceivableID string
+	InvoiceNumber       string
+	CustomerLeadID      string
 	// DueOn is the invoice's stored due date (a UTC-midnight calendar date).
 	DueOn time.Time
-	// OutstandingPaise is what is still owed on the invoice.
+	// OutstandingPaise is what is still owed on it (an opening's after its customer's opening credits).
 	OutstandingPaise int64
 }
 

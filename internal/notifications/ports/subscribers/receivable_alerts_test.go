@@ -109,3 +109,35 @@ func TestReceivableAlerts_NobodyToTellIsAcknowledged(t *testing.T) {
 		ChequeID: uuid.NewString(), TenantID: uuid.NewString(), CustomerLeadID: uuid.NewString(), Reason: "technical", AmountPaise: 1, BouncedAtUTC: alertNow,
 	}))
 }
+
+// Preflight M4: an opening receivable's alert is the invoice alert's category, but it opens the opening
+// (target opening_receivable, its id), and its title names the old bill.
+func TestReceivableAlerts_AnOpeningReceivableOpensAsItself(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := uuid.New()
+	acct := membership.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}})
+	opening := uuid.NewString()
+	require.NoError(t, sub.HandleOverdue(t.Context(), &ordersevents.InvoiceOverdueV1{
+		DocumentKind: "opening", OpeningReceivableID: opening, TenantID: tid.String(), CustomerLeadID: uuid.NewString(),
+		InvoiceNumber: "OLD-7", DueOn: alertNow, DaysPastDue: 40, OutstandingPaise: 40000, ScannedAtUTC: alertNow,
+	}))
+	require.NoError(t, sub.HandleDueSoon(t.Context(), &ordersevents.InvoiceDueSoonV1{
+		DocumentKind: "opening", OpeningReceivableID: uuid.NewString(), TenantID: tid.String(), CustomerLeadID: uuid.NewString(),
+		DueOn: alertNow, DaysToDue: 0, OutstandingPaise: 100, ScannedAtUTC: alertNow,
+	}))
+	byTitle := map[string]*notification.Notification{}
+	for _, n := range inbox(t, repo, tid, acct) {
+		byTitle[n.Title()] = n
+	}
+	over := byTitle["Opening bill OLD-7 is 40 days overdue"]
+	require.NotNil(t, over, "titles: %v", byTitle)
+	require.Equal(t, notification.CategoryInvoiceOverdue, over.Category())
+	target, ok := over.Target()
+	require.True(t, ok)
+	require.Equal(t, notification.Target{Kind: notification.TargetOpeningReceivable, ID: opening}, target)
+	soon := byTitle["Opening balance is due today"]
+	require.NotNil(t, soon, "an opening without a number is the opening balance: %v", byTitle)
+	require.Equal(t, notification.CategoryInvoiceDueSoon, soon.Category())
+}

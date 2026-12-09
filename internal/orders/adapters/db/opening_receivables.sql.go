@@ -118,12 +118,12 @@ func (q *Queries) InsertOpeningReceivables(ctx context.Context, arg InsertOpenin
 }
 
 const openingReceivableBalance = `-- name: OpeningReceivableBalance :one
-SELECT received_paise, outstanding_paise,
-       orders.opening_credit_applied(tenant_id, customer_lead_id, due_on, document_id, outstanding_paise)::bigint AS credit_applied_paise
-FROM   orders.receivables
-WHERE  tenant_id     = $1
-AND    document_kind = 'opening'
-AND    document_id   = $2
+SELECT r.received_paise, r.outstanding_paise, COALESCE(oc.applied_paise, 0)::bigint AS credit_applied_paise
+FROM   orders.receivables r
+LEFT   JOIN LATERAL orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise) ON oc.document_id = r.document_id
+WHERE  r.tenant_id     = $1
+AND    r.document_kind = 'opening'
+AND    r.document_id   = $2
 `
 
 type OpeningReceivableBalanceParams struct {
@@ -138,7 +138,8 @@ type OpeningReceivableBalanceRow struct {
 }
 
 // The opening's receivable as the projection keeps it (a primary-key probe), and the part of it the
-// customer's opening credits cover, read-side, oldest first (preflight m16; 0 for a credit).
+// customer's opening credits cover, read-side, oldest first (preflight m16, orders.opening_cover over the
+// customer's openings, once; 0 for a credit or an opening the credits do not reach).
 func (q *Queries) OpeningReceivableBalance(ctx context.Context, arg OpeningReceivableBalanceParams) (OpeningReceivableBalanceRow, error) {
 	row := q.db.QueryRow(ctx, openingReceivableBalance, arg.TenantID, arg.OpeningReceivableID)
 	var i OpeningReceivableBalanceRow

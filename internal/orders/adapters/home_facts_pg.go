@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
@@ -191,10 +192,16 @@ func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r home
 			return homefacts.Receivables{}, fmt.Errorf("orders home: overdue receivables: %w", err)
 		}
 		for _, row := range list {
-			out.Oldest = append(out.Oldest, homefacts.ReceivableRow{
-				InvoiceID: id(row.InvoiceID), InvoiceNumber: row.InvoiceNumber, CustomerLeadID: id(row.CustomerLeadID),
+			rr := homefacts.ReceivableRow{
+				InvoiceNumber: row.InvoiceNumber, CustomerLeadID: id(row.CustomerLeadID),
 				DueOn: pgconv.TimeFromPgDate(row.DueOn), OutstandingPaise: row.OutstandingPaise,
-			})
+			}
+			if row.DocumentKind == query.DocumentOpening {
+				rr.OpeningReceivableID = id(row.DocumentID)
+			} else {
+				rr.InvoiceID = id(row.DocumentID)
+			}
+			out.Oldest = append(out.Oldest, rr)
 		}
 		return out, nil
 	})

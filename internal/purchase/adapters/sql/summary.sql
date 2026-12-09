@@ -68,11 +68,13 @@ ORDER  BY b.due_on, b.id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListTenantsWithOpenPurchaseWork :many
--- The daily scan's companies: those with an open order (idx_purchase_po_awaiting) or an unpaid bill
--- (idx_purchase_bills_payables). Read as the platform.
+-- The daily scan's companies: those with an open order (idx_purchase_po_awaiting), an unpaid bill
+-- (idx_purchase_bills_payables) or an open opening payable (preflight M4). Read as the platform.
 SELECT DISTINCT tenant_id FROM purchase.purchase_orders WHERE state IN ('placed', 'part_received')
 UNION
-SELECT DISTINCT tenant_id FROM purchase.bills WHERE outstanding_paise > 0;
+SELECT DISTINCT tenant_id FROM purchase.bills WHERE outstanding_paise > 0
+UNION
+SELECT DISTINCT tenant_id FROM purchase.opening_payables WHERE outstanding_paise > 0;
 
 -- name: LateOrderAlertRows :many
 -- The daily scan: open orders past their expected date (idx_purchase_po_awaiting).
@@ -85,16 +87,23 @@ AND    o.expected_on < sqlc.arg('today')::date
 ORDER  BY o.expected_on, o.id;
 
 -- name: DueBillAlertRows :many
--- The daily scan: bills with money owed due by the window's end, overdue included (idx_purchase_bills_payables).
--- An opening payable is not alerted (Task 9: its due date is the old books', a follow-up decides whether the
--- scan should remind of it).
-SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise
-FROM   purchase.bills b
-JOIN   purchase.suppliers s ON s.id = b.supplier_id
-WHERE  b.tenant_id = sqlc.arg('tenant_id')
-AND    b.outstanding_paise > 0
-AND    b.due_on <= sqlc.arg('until')::date
-ORDER  BY b.due_on, b.id;
+-- The daily scan: what is owed and due by the window's end, overdue included: the bills with money owed
+-- (idx_purchase_bills_payables) and the open opening payables (idx_purchase_opening_payables_payables;
+-- preflight M4: the old books' open bills are reminded of too), kind `bill` or `opening_bill` (an opening
+-- has no LeadKart number, 0, and its old number as invoice_no).
+SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.due_on, p.outstanding_paise
+FROM (
+    SELECT 'bill'::text AS kind, b.id, b.number_seq, b.supplier_id, b.invoice_no, b.due_on, b.outstanding_paise
+    FROM   purchase.bills b
+    WHERE  b.tenant_id = sqlc.arg('tenant_id') AND b.outstanding_paise > 0 AND b.due_on <= sqlc.arg('until')::date
+    UNION ALL
+    SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.due_on, o.outstanding_paise
+    FROM   purchase.opening_payables o
+    WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.outstanding_paise > 0 AND o.due_on <= sqlc.arg('until')::date
+) p
+JOIN   purchase.suppliers s ON s.id = p.supplier_id
+ORDER  BY p.due_on, p.id;
+
 
 -- name: InsertPurchaseAlertEmission :execrows
 INSERT INTO purchase.alert_emissions (tenant_id, kind, subject_id, emission_key, emitted_on)

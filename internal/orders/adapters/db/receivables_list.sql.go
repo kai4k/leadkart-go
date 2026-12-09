@@ -184,16 +184,16 @@ const listReceivablesPage = `-- name: ListReceivablesPage :many
 
 SELECT r.document_kind, r.document_id, r.invoice_id, r.order_id, r.opening_receivable_id, r.customer_lead_id, r.invoice_number,
        r.issued_at, r.due_on, r.billed_paise, r.received_paise, r.credited_paise, r.written_off_paise, r.charges_paise,
-       (r.outstanding_paise - c.applied)::bigint AS outstanding_paise, c.applied AS credit_applied_paise, r.in_cheques_paise,
-       r.last_reminded_at
+       (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise,
+       COALESCE(c.applied_paise, 0)::bigint AS credit_applied_paise, r.in_cheques_paise, r.last_reminded_at
 FROM   orders.receivables r
-CROSS  JOIN LATERAL (
-         SELECT (CASE WHEN r.document_kind = 'opening'
-                      THEN orders.opening_credit_applied(r.tenant_id, r.customer_lead_id, r.due_on, r.document_id, r.outstanding_paise)
-                      ELSE 0 END)::bigint AS applied) c
+LEFT   JOIN LATERAL (
+         SELECT oc.applied_paise FROM orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise)
+         WHERE  r.document_kind = 'opening' AND oc.document_id = r.document_id
+         OFFSET 0) c ON true
 WHERE  r.tenant_id         = $1
 AND    r.outstanding_paise >= 1
-AND    CASE WHEN r.document_kind = 'opening' THEN r.outstanding_paise - c.applied >= 1 ELSE true END
+AND    r.outstanding_paise - COALESCE(c.applied_paise, 0) >= 1
 AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
 AND    ($4::uuid IS NULL OR r.customer_lead_id = $4::uuid)
 AND    ($5::date IS NULL OR r.due_on >= $5::date)
@@ -242,13 +242,16 @@ type ListReceivablesPageRow struct {
 // statement filters on a due-date RANGE the handler computed on the company's business day.
 // Open receivables (outstanding > 0), invoices and opening receivables alike (migration 20261210040001),
 // oldest due date first. A credit (outstanding < 0) is never listed or aged; it covers its customer's open
-// opening receivables oldest first, read-side (preflight m16, orders.opening_credit_applied): a row's
+// opening receivables oldest first, read-side (preflight m16, orders.opening_cover): a row's
 // outstanding_paise is what is left after that cover (credit_applied_paise), and a row the cover clears is
-// not listed. Only opening rows call the function (one customer's rows each). Keyset on (due_on, document_id)
-// through idx_orders_receivables_tenant_open_due; the first page binds the low sentinel (-infinity, the
-// nil uuid), so the keyset is always a row comparison the walk starts from. The lead scope is bound as a
-// uuid array (restrict_leads false = the whole company). The filters are catch-all arms, so the reader
-// plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans; EXPLAIN-gated per filter shape).
+// not listed. The cover is read for the opening rows the walk reaches, each through its customer's
+// openings (idx_orders_receivables_openings); OFFSET 0 keeps the lateral subquery whole, so its
+// document_kind test gates it (an invoice row reads nothing) instead of filtering the joined rows. Keyset on (due_on, document_id) through
+// idx_orders_receivables_tenant_open_due; the first page binds the low sentinel (-infinity, the nil uuid),
+// so the keyset is always a row comparison the walk starts from. The lead scope is bound as a uuid array
+// (restrict_leads false = the whole company). The filters are catch-all arms, so the reader plans it
+// custom (pg.Transactor.JoinTxPgxTenantCustomPlans; EXPLAIN-gated per filter shape, openings and credits
+// seeded).
 func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPageParams) ([]ListReceivablesPageRow, error) {
 	rows, err := q.db.Query(ctx, listReceivablesPage,
 		arg.TenantID,
@@ -299,15 +302,19 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 }
 
 const listReceivablesToAlert = `-- name: ListReceivablesToAlert :many
-SELECT document_id AS invoice_id, order_id, customer_lead_id, invoice_number, due_on, outstanding_paise, in_cheques_paise, alert_tier, alert_on
-FROM   orders.receivables
-WHERE  tenant_id         = $1
-AND    outstanding_paise >= 1
-AND    document_kind     = 'invoice'
-AND    due_on            <= $2::date
+SELECT r.document_kind, r.document_id, r.order_id, r.customer_lead_id, r.invoice_number, r.due_on,
+       (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise, r.in_cheques_paise, r.alert_tier, r.alert_on
+FROM   orders.receivables r
+LEFT   JOIN LATERAL (
+         SELECT oc.applied_paise FROM orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise)
+         WHERE  r.document_kind = 'opening' AND oc.document_id = r.document_id
+         OFFSET 0) c ON true
+WHERE  r.tenant_id         = $1
+AND    r.outstanding_paise >= 1
+AND    r.due_on            <= $2::date
 AND    (NOT $3::boolean
-        OR (due_on, document_id) > ($4::date, $5::uuid))
-ORDER  BY due_on, document_id
+        OR (r.due_on, r.document_id) > ($4::date, $5::uuid))
+ORDER  BY r.due_on, r.document_id
 LIMIT  $6
 `
 
@@ -321,7 +328,8 @@ type ListReceivablesToAlertParams struct {
 }
 
 type ListReceivablesToAlertRow struct {
-	InvoiceID        pgtype.UUID
+	DocumentKind     string
+	DocumentID       pgtype.UUID
 	OrderID          pgtype.UUID
 	CustomerLeadID   pgtype.UUID
 	InvoiceNumber    string
@@ -332,11 +340,14 @@ type ListReceivablesToAlertRow struct {
 	AlertOn          pgtype.Date
 }
 
-// Open receivables due on or before the bound (due soon, due today, overdue), oldest due date first,
-// keyset on (due_on, document_id) through idx_orders_receivables_tenant_open_due (an invoice's document_id
-// is its invoice_id; opening receivables are filtered out of the walk: never alerted). in_cheques_paise
-// comes back so the job skips an invoice that cheques in hand or at the bank already cover (it is not a
-// WHERE term: a column-to-column filter would turn the index walk into a sort).
+// Open receivables due on or before the bound (due soon, due today, overdue), invoices and opening
+// receivables alike (preflight M4), oldest due date first, keyset on (due_on, document_id) through
+// idx_orders_receivables_tenant_open_due. An opening's outstanding_paise is what its customer's opening
+// credits leave (preflight m16, orders.opening_cover, read for the opening rows the walk reaches, gated
+// as in ListReceivablesPage); one they
+// clear comes back at 0 and the job skips it, as it skips an invoice that cheques in hand or at the bank
+// already cover (in_cheques_paise). Neither is a WHERE term: a column-to-column filter would turn the
+// index walk into a sort.
 func (q *Queries) ListReceivablesToAlert(ctx context.Context, arg ListReceivablesToAlertParams) ([]ListReceivablesToAlertRow, error) {
 	rows, err := q.db.Query(ctx, listReceivablesToAlert,
 		arg.TenantID,
@@ -354,7 +365,8 @@ func (q *Queries) ListReceivablesToAlert(ctx context.Context, arg ListReceivable
 	for rows.Next() {
 		var i ListReceivablesToAlertRow
 		if err := rows.Scan(
-			&i.InvoiceID,
+			&i.DocumentKind,
+			&i.DocumentID,
 			&i.OrderID,
 			&i.CustomerLeadID,
 			&i.InvoiceNumber,
@@ -378,11 +390,10 @@ const listTenantsWithOpenReceivables = `-- name: ListTenantsWithOpenReceivables 
 SELECT DISTINCT tenant_id
 FROM   orders.receivables
 WHERE  outstanding_paise >= 1
-AND    document_kind = 'invoice'
 `
 
-// The one cross-tenant read of the scan job (platform scope): the companies that have an invoice owed.
-// An opening receivable is never alerted: an imported old bill is not a reminder the company asked for.
+// The one cross-tenant read of the scan job (platform scope): the companies that have something owed, an
+// invoice or an opening receivable (preflight M4: the old books' open bills are reminded of too).
 func (q *Queries) ListTenantsWithOpenReceivables(ctx context.Context) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listTenantsWithOpenReceivables)
 	if err != nil {
@@ -450,24 +461,28 @@ func (q *Queries) SetReceivableDueOn(ctx context.Context, arg SetReceivableDueOn
 const stampReceivableAlert = `-- name: StampReceivableAlert :execrows
 UPDATE orders.receivables
 SET    alert_tier = $1, alert_on = $2::date
-WHERE  tenant_id  = $3
-AND    invoice_id = $4
+WHERE  tenant_id     = $3
+AND    document_kind = $4
+AND    document_id   = $5
 `
 
 type StampReceivableAlertParams struct {
-	AlertTier *string
-	AlertOn   pgtype.Date
-	TenantID  pgtype.UUID
-	InvoiceID pgtype.UUID
+	AlertTier    *string
+	AlertOn      pgtype.Date
+	TenantID     pgtype.UUID
+	DocumentKind string
+	DocumentID   pgtype.UUID
 }
 
-// Records the tier the scan alerted for and the business day, in the transaction that wrote the event.
+// Records the tier the scan alerted for and the business day, in the transaction that wrote the event:
+// the receivable by its key (an invoice's or an opening receivable's).
 func (q *Queries) StampReceivableAlert(ctx context.Context, arg StampReceivableAlertParams) (int64, error) {
 	result, err := q.db.Exec(ctx, stampReceivableAlert,
 		arg.AlertTier,
 		arg.AlertOn,
 		arg.TenantID,
-		arg.InvoiceID,
+		arg.DocumentKind,
+		arg.DocumentID,
 	)
 	if err != nil {
 		return 0, err
