@@ -1,7 +1,6 @@
 package supplier
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -48,9 +47,7 @@ type ImportCells struct {
 // state is to fix, never created.
 func NormaliseImport(d Details, cells ImportCells) (Details, []completeness.Note) {
 	var notes []completeness.Note
-	drop := func(field, code, original string) {
-		notes = append(notes, completeness.Note{Field: field, Code: code, Original: original})
-	}
+	drop := func(field, code, original string) { notes = append(notes, DroppedNote(field, code, original)) }
 	d = importIdentity(d, cells.State, drop)
 	if dl := strings.ToUpper(strings.TrimSpace(d.DrugLicence)); dl != "" {
 		if _, err := druglicence.New(dl); err != nil {
@@ -69,7 +66,7 @@ func NormaliseImport(d Details, cells ImportCells) (Details, []completeness.Note
 	} {
 		t := strings.TrimSpace(*f.v)
 		if err := textlimit.Chars(f.field, t, f.maxChars); err != nil {
-			drop(textNote(f.field, *f.v, err))
+			drop(f.field, completeness.NoteTooLong, *f.v) // a NUL makes it invalid characters (DroppedNote)
 			t = ""
 		}
 		*f.v = t
@@ -126,11 +123,12 @@ func cellOr(cell, value string) string {
 	return value
 }
 
-// textNote is the note on a text [textlimit] refused: a NUL is invalid characters and never quoted
-// (the value may carry spoofing characters; ImportNote leaves `original` out), else too long.
-func textNote(field, original string, err error) (string, string, string) {
-	if errors.Is(err, textlimit.ErrInvalidCharacters) {
-		return field, completeness.NoteInvalidCharacters, ""
+// DroppedNote is the note on a value an import left empty: a value holding U+0000 is invalid characters
+// and never quoted, whatever else is wrong with it (it may carry spoofing characters, and the bulk
+// contract's ImportNote leaves its original out).
+func DroppedNote(field, code, original string) completeness.Note {
+	if textlimit.NoNUL(field, original) != nil {
+		return completeness.Note{Field: field, Code: completeness.NoteInvalidCharacters}
 	}
-	return field, completeness.NoteTooLong, original
+	return completeness.Note{Field: field, Code: code, Original: original}
 }

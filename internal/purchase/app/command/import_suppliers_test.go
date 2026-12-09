@@ -381,3 +381,26 @@ func TestImportSuppliers_AToFixRowCarriesItsNotes(t *testing.T) {
 	require.Equal(t, []bulkimport.Reason{{Code: "required", Field: "state"}}, res.Rows[0].Reasons)
 	require.Equal(t, []completeness.Note{{Field: "gstin", Code: "invalid", Original: "27ABCDE"}}, res.Rows[0].Notes)
 }
+
+// A row holding U+0000 is to fix and held, never a failed chunk: a key holding one is the key's own
+// problem, a name holding one the name's, and the held copy loses each NUL, noted on its member.
+func TestImportSuppliers_ARowHoldingNULIsHeldWithoutIt(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	res := commit(t, r, rows(
+		supplierRow("S\x001", "Key Co", state("27"), licences(drugLicence, "")),
+		supplierRow("N1", "Nul\x00Co", state("27"), licences(drugLicence, ""))))
+	require.Equal(t, []bulkimport.State{"to_fix", "to_fix"}, states(res))
+	require.Equal(t, []bulkimport.Reason{{Code: "invalid_characters", Field: "source_key"}}, res.Rows[0].Reasons)
+	require.Equal(t, []bulkimport.Reason{{Code: "invalid_characters", Field: "name"}}, res.Rows[1].Reasons)
+	require.Equal(t, []completeness.Note{{Field: "source_key", Code: "invalid_characters"}}, res.Rows[0].Notes)
+	require.Equal(t, []completeness.Note{{Field: "name", Code: "invalid_characters"}}, res.Rows[1].Notes)
+
+	require.Len(t, r.ledger.lands, 1)
+	for _, h := range r.ledger.lands[0].Holds {
+		require.NotContains(t, string(h.Payload), `\u0000`)
+	}
+
+	kinded := commit(t, r, rows(supplierRow("K1", "Kind Co", kind("Bro\x00ker"), state("27"), licences(drugLicence, ""))))
+	require.Equal(t, []completeness.Note{{Field: "kind", Code: "invalid_characters"}}, kinded.Rows[0].Notes, "a note never quotes a NUL")
+}

@@ -7,6 +7,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -254,4 +256,44 @@ func TestE2E_SuppliersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
 		t.Fatalf("a commit without a command id wrote %d suppliers", n)
 	}
 	f.wantStatus(t, "dry run without X-Command-Id", send(true), http.StatusOK)
+}
+
+// A committed chunk whose rows hold U+0000 (no Postgres text or jsonb value can) answers 200 with
+// per-row reasons, and the inbox holds each row without the NUL: a key holding one is held with no
+// key, its payload keeping the rest. Never a 500.
+func TestE2E_SuppliersBulk_RowsHoldingNULAreHeld(t *testing.T) {
+	f, owner := newSuppliersWorld(t)
+	runImportLog(t, f)
+	importID := uuid.New()
+	rows := []command.ImportSupplierRow{
+		{Key: "S\x001", Name: "Key Co", State: "27", DrugLicence: bulkDrugLicence},
+		{Key: "N1", Name: "Nul\x00Co", State: "27", DrugLicence: bulkDrugLicence},
+		{Key: "N2", Name: "Phone Co", State: "27", DrugLicence: bulkDrugLicence, Phone: "98\x0001"},
+	}
+	res := sendSuppliers(t, f, owner.AccessToken, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: importID, FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
+	if got := landedStates(res); !slices.Equal(got, []bulkimport.State{"to_fix", "to_fix", "created"}) {
+		t.Fatalf("states = %v, want to_fix, to_fix, created", got)
+	}
+	if r := res.Results[0].Reasons; len(r) != 1 || r[0].Code != "invalid_characters" || r[0].Field != "source_key" {
+		t.Fatalf("row 0 reasons = %+v, want invalid_characters on source_key", r)
+	}
+	if r := res.Results[1].Reasons; len(r) != 1 || r[0].Code != "invalid_characters" || r[0].Field != "name" {
+		t.Fatalf("row 1 reasons = %+v, want invalid_characters on name", r)
+	}
+	held, err := importsadapters.NewInboxRepository(f.Pool, pg.NewTransactor(f.Pool)).
+		List(t.Context(), tenant.ID(owner.TenantID), importsinbox.Filter{ImportID: importID.String(), Status: importsinbox.StatusOpen}, pagination.Cursor{}, 10)
+	if err != nil {
+		t.Fatalf("held rows: %v", err)
+	}
+	keys := map[string]map[string]string{}
+	for _, row := range held {
+		var p map[string]string
+		if err := json.Unmarshal(row.Payload(), &p); err != nil {
+			t.Fatalf("held payload: %v", err)
+		}
+		keys[row.SourceKey()] = p
+	}
+	if len(held) != 2 || keys[""]["source_key"] != "S1" || keys["N1"]["name"] != "NulCo" {
+		t.Fatalf("held rows = %v, want the keyless S1 row and N1, without NUL", keys)
+	}
 }

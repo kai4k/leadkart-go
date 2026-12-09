@@ -2,9 +2,9 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -216,7 +216,7 @@ func held(rows []ImportSupplierRow, out []bulkimport.Landed) ([]bulkimport.Held,
 		if row.State != bulkimport.StateToFix {
 			continue
 		}
-		payload, err := json.Marshal(rows[i])
+		payload, _, err := bulkimport.HeldPayload(rows[i]) // its notes are on the row already (decide)
 		if err != nil {
 			return nil, fmt.Errorf("import suppliers: row %d payload: %w", i, err)
 		}
@@ -317,6 +317,9 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 			out[i].State = bulkimport.StateIncomplete
 		}
 	}
+	if err := noteHeldCopies(rows, out); err != nil {
+		return nil, nil, err
+	}
 	return out, made, nil
 }
 
@@ -363,7 +366,7 @@ type supplierDraft struct {
 func readSupplierRow(r ImportSupplierRow) supplierDraft {
 	var dr supplierDraft
 	note := func(field, original string) {
-		dr.notes = append(dr.notes, completeness.Note{Field: field, Code: completeness.NoteInvalid, Original: original})
+		dr.notes = append(dr.notes, supplier.DroppedNote(field, completeness.NoteInvalid, original))
 	}
 	d := supplier.Details{Name: strings.TrimSpace(r.Name), Kind: supplier.KindSupplier, GSTIN: r.GSTIN, PAN: r.PAN,
 		Address: joinAddress(r.Address1, r.Address2, r.Address3, r.City, r.Pincode), Phone: r.Phone, Email: r.Email,
@@ -422,4 +425,24 @@ func joinAddress(parts ...string) string {
 		}
 	}
 	return strings.Join(kept, ", ")
+}
+
+// noteHeldCopies notes, on each to-fix row, the members its held copy loses (U+0000, which the inbox
+// cannot keep: bulkimport.HeldPayload), a dry run's rows too, so a dry run answers as its commit will.
+func noteHeldCopies(rows []ImportSupplierRow, out []bulkimport.Landed) error {
+	for i := range out {
+		if out[i].State != bulkimport.StateToFix {
+			continue
+		}
+		_, notes, err := bulkimport.HeldPayload(rows[i])
+		if err != nil {
+			return fmt.Errorf("import suppliers: row %d payload: %w", i, err)
+		}
+		for _, n := range notes {
+			if !slices.Contains(out[i].Notes, n) {
+				out[i].Notes = append(out[i].Notes, n)
+			}
+		}
+	}
+	return nil
 }

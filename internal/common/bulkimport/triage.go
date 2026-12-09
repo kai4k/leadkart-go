@@ -2,7 +2,6 @@ package bulkimport
 
 import (
 	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -29,7 +28,8 @@ type LabelFielder interface {
 
 // Triage applies the spec's row rules 1 to 3, in order, to a chunk's rows:
 //
-//  1. an empty source key or name cell, or a key over [MaxSourceKeyRunes] runes, is to fix;
+//  1. an empty source key or name cell, or a key no ledger can hold ([SourceKeyCode]: over
+//     [MaxSourceKeyRunes] runes, or holding U+0000), is to fix;
 //  2. a key on an earlier row of the chunk, claimed by this import already (an earlier chunk) or
 //     in assumed (a dry run's earlier chunks) is to fix, duplicate_in_workbook: the first row wins;
 //  3. a key an earlier import claimed is already there, with its record.
@@ -46,11 +46,8 @@ func Triage[R Keyed](kind Kind, importID uuid.UUID, rows []R, known map[string]K
 		key := row.SourceKey()
 		l := Landed{Index: i, SourceKey: key}
 		var reasons []Reason
-		switch {
-		case strings.TrimSpace(key) == "":
-			reasons = append(reasons, Reason{Code: CodeRequired, Field: FieldSourceKey})
-		case utf8.RuneCountInString(key) > MaxSourceKeyRunes:
-			reasons = append(reasons, Reason{Code: CodeTooLong, Field: FieldSourceKey})
+		if code := SourceKeyCode(key); code != "" {
+			reasons = append(reasons, Reason{Code: code, Field: FieldSourceKey})
 		}
 		if strings.TrimSpace(row.Label()) == "" {
 			reasons = append(reasons, Reason{Code: CodeRequired, Field: labelField(row)})

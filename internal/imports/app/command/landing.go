@@ -11,7 +11,7 @@ import (
 )
 
 // canonicalPayload re-encodes a held row's payload canonically (one JSON object, members sorted, no
-// spacing, numbers kept as sent) and answers it with its fingerprint, the SHA-256 of that encoding:
+// spacing, numbers kept as sent, U+0000 removed) and answers it with its fingerprint, the SHA-256 of that encoding:
 // twins in the inbox are rows of the same kind, key and fingerprint. Anything but one JSON object is
 // [inbox.ErrInvalid].
 func canonicalPayload(payload json.RawMessage) (canon, fingerprint []byte, err error) {
@@ -21,6 +21,7 @@ func canonicalPayload(payload json.RawMessage) (canon, fingerprint []byte, err e
 	if err := dec.Decode(&obj); err != nil || obj == nil || dec.More() {
 		return nil, nil, fmt.Errorf("%w: the payload is one JSON object", inbox.ErrInvalid)
 	}
+	bulkimport.WithoutNUL(obj) // no jsonb value holds U+0000: the kind noted the members (bulkimport.HeldPayload)
 	canon, err = json.Marshal(obj)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: payload: %w", inbox.ErrInvalid, err)

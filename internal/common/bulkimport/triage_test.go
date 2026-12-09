@@ -68,3 +68,14 @@ func TestTally_CountsEachState(t *testing.T) {
 	created, incomplete, alreadyThere, toFix := bulkimport.Tally(rows)
 	require.Equal(t, []int{2, 1, 1, 3}, []int{created, incomplete, alreadyThere, toFix})
 }
+
+// A source key holding U+0000 is the key's own problem, as a blank or over-long one: no ledger column
+// can hold it, so the row is to fix (and held with no key).
+func TestTriage_AKeyHoldingNULIsToFix(t *testing.T) {
+	t.Parallel()
+	got := bulkimport.Triage(bulkimport.KindSuppliers, uuid.New(), []keyed{{"S\x001", "Alpha"}}, nil, nil)
+	require.Equal(t, bulkimport.StateToFix, got[0].State)
+	require.Equal(t, []bulkimport.Reason{{Code: "invalid_characters", Field: "source_key"}}, got[0].Reasons)
+	require.Equal(t, "invalid_characters", bulkimport.SourceKeyCode("S\x001"))
+	require.Empty(t, bulkimport.SourceKeyCode("S1"))
+}

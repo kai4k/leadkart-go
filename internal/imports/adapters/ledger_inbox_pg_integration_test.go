@@ -402,3 +402,18 @@ func TestImportLogRepository_PerRowChunkAndRetry(t *testing.T) {
 	require.Equal(t, importlog.StatusDone, e.Status())
 	require.True(t, e.UpdatedAt().Equal(t0))
 }
+
+// No Postgres text or jsonb value holds U+0000, whichever kind built the payload: the hold stores the
+// row without it, a key holding one is held as no key, and the ledger never reads such a key.
+func TestLandRows_NeverHandsPostgresANUL(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	n := r.holdRows(t, uuid.NewString(), bulkimport.KindSuppliers,
+		held("S\x001", `{"source_key":"S\u00001","name":"Key Co"}`, bulkimport.Reason{Code: bulkimport.CodeInvalidCharacters, Field: bulkimport.FieldSourceKey}),
+		held("N1", `{"source_key":"N1","name":"Nul\u0000Co"}`, bulkimport.Reason{Code: bulkimport.CodeInvalidCharacters, Field: "name"}))
+	require.Equal(t, 2, n)
+	open := r.open(t, bulkimport.KindSuppliers, "N1")
+	require.Len(t, open, 1)
+	require.JSONEq(t, `{"source_key":"N1","name":"NulCo"}`, string(open[0].Payload()))
+	require.Empty(t, r.knownKeys(t, bulkimport.KindSuppliers, "S\x001", "N1"))
+}

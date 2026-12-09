@@ -84,6 +84,12 @@ func TestNormaliseImport_DropsWhatItCannotKeep(t *testing.T) {
 			note: []completeness.Note{{Field: "phone", Code: "invalid_characters"}},
 		},
 		{
+			name: "an invalid value holding a NUL is invalid characters, never quoted",
+			in:   supplier.Details{GSTIN: "27\x00ABC", StateCode: "27"},
+			want: supplier.Details{StateCode: "27"},
+			note: []completeness.Note{{Field: "gstin", Code: "invalid_characters"}},
+		},
+		{
 			name:  "payment terms outside 0 to 365 days quote the cell",
 			in:    supplier.Details{StateCode: "27", PaymentTermsDays: 400},
 			cells: supplier.ImportCells{PaymentTermsDays: " 0400 "},

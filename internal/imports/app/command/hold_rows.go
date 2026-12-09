@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
@@ -18,7 +16,7 @@ import (
 // already refreshes the twin (its reasons, the parent it waits for, its last import) and is not new:
 // the import that first held it still counts it (pre-flight m19). The repository does both in one
 // statement against the open-twin unique index, so two concurrent holds of one row leave one open
-// row. A row whose key is the problem (blank, or too long) is held without one, its payload keeping
+// row. A row whose key is the problem (blank, too long, or holding U+0000) is held without one, its payload keeping
 // what was sent.
 func (h LandRowsHandler) hold(ctx context.Context, cmd LandRowsCommand, by importlog.Actor, now time.Time) (int, error) {
 	var fresh []*inbox.Row
@@ -47,9 +45,9 @@ func (h LandRowsHandler) hold(ctx context.Context, cmd LandRowsCommand, by impor
 	return added, nil
 }
 
-// heldKey is the key a row is held under: "" when the key itself is to fix.
+// heldKey is the key a row is held under: "" when the key itself is to fix ([bulkimport.SourceKeyCode]).
 func heldKey(key string) string {
-	if strings.TrimSpace(key) == "" || utf8.RuneCountInString(key) > bulkimport.MaxSourceKeyRunes {
+	if bulkimport.SourceKeyCode(key) != "" {
 		return ""
 	}
 	return key

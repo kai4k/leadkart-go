@@ -68,3 +68,14 @@ func TestLogActor(t *testing.T) {
 	require.Equal(t, importlog.Actor{MembershipID: membership.ID(m.String())}, logActor(m, uuid.Nil))
 	require.Equal(t, importlog.Actor{OperatorPersonID: importlog.PersonID(m.String())}, logActor(uuid.Nil, m))
 }
+
+// The hold never hands Postgres a U+0000 (no jsonb or text value holds one), whichever kind built the
+// payload: it is removed from the stored payload, and a key holding one is held as no key.
+func TestHold_NeverStoresNUL(t *testing.T) {
+	t.Parallel()
+	canon, _, err := canonicalPayload(json.RawMessage(`{"source_key":"S\u00001","name":"Nul\u0000Co","n":[ "a\u0000" ]}`))
+	require.NoError(t, err)
+	require.Equal(t, `{"n":["a"],"name":"NulCo","source_key":"S1"}`, string(canon))
+	require.Empty(t, heldKey("S\x001"))
+	require.Equal(t, "S1", heldKey("S1"))
+}

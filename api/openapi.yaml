@@ -8600,7 +8600,8 @@ paths:
           answers the hand-made supplier's `licence_required`.
         - `already_there`: its source key was imported before; skipped, `id` names that supplier.
         - `to_fix`: `reasons` say why, and its `notes` too; a commit holds the row in the Import inbox. `required` /
-          `too_long` on `source_key` or `name`; `invalid_characters` on `name` (a NUL); `duplicate_in_workbook` (the
+          `too_long` on `source_key` or `name`; `invalid_characters` on `source_key` or `name` (U+0000; the inbox holds
+          the row without it, each member that lost one noted); `duplicate_in_workbook` (the
           key on an earlier row of the import; `ref` names it); `clashes_with` on `gstin` for an active row (a live
           supplier of the company holds it: `record_id`; or an earlier active row of the chunk: `ref`; an inactive row
           never clashes, as only live suppliers hold a GSTIN); `required` on `state` (no valid GSTIN and no readable
