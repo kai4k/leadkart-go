@@ -245,7 +245,7 @@ func TestImportCustomerAccounts_TwoRowsOfOnePhoneLandTheFirst(t *testing.T) {
 }
 
 // The GSTIN's state wins over the State column; a cell that names another state (or none) is noted,
-// quoting the cell.
+// quoting the cell trimmed, as every note does.
 func TestImportCustomerAccounts_StateFromGSTIN(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -256,7 +256,7 @@ func TestImportCustomerAccounts_StateFromGSTIN(t *testing.T) {
 		{"Rajasthan", nil},
 		{" rj ", nil},
 		{"Maharashtra", []completeness.Note{{Field: "state", Code: "invalid", Original: "Maharashtra"}}},
-		{" Atlantis ", []completeness.Note{{Field: "state", Code: "invalid", Original: " Atlantis "}}},
+		{" Atlantis ", []completeness.Note{{Field: "state", Code: "invalid", Original: "Atlantis"}}},
 	} {
 		ci := newCustomerImport(t)
 		res := ci.commit(t, customerRow("C1", "Sharma Medicals", gstinOf(validGSTIN08), state(tc.cell)))

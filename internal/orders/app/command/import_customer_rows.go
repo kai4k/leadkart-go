@@ -208,7 +208,7 @@ func (c *customerRow) pincode(raw string) {
 
 // gstinAndState keeps a valid GSTIN (else "" with a note) and takes the state from it; without one
 // the State column decides (a name, a former name, an alpha or a GST code). A State cell that is
-// unknown, or that names another state than the GSTIN's, is noted (quoting the cell); the GSTIN wins.
+// unknown, or that names another state than the GSTIN's, is noted (quoting the trimmed cell); the GSTIN wins.
 // No state at all is a gap (state_code).
 func (c *customerRow) gstinAndState(rawGSTIN, rawState string) {
 	if g := strings.ToUpper(strings.TrimSpace(rawGSTIN)); g != "" {
@@ -229,7 +229,7 @@ func (c *customerRow) gstinAndState(rawGSTIN, rawState string) {
 	s, ok := gststate.Resolve(st)
 	switch {
 	case !ok || (c.profile.StateCode != "" && s.GSTCode != c.profile.StateCode):
-		c.note(fieldState, completeness.NoteInvalid, rawState)
+		c.note(fieldState, completeness.NoteInvalid, st)
 	case c.profile.StateCode == "":
 		c.profile.StateCode = s.GSTCode
 	}
