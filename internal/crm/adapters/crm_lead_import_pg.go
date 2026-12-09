@@ -104,6 +104,7 @@ func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
 	switch {
 	case l.TenantID() != tenantID:
 		return fmt.Errorf("crm lead repo: insert many: a lead of %s in the chunk of %s", l.TenantID(), tenantID)
+	// draining is safe: a lead with events fails the whole chunk, and one without has nothing to lose
 	case len(l.PullEvents()) > 0:
 		return fmt.Errorf("crm lead repo: insert many: lead %s has events this path would lose", l.ID())
 	case l.AssigneeMembershipID() != "" || l.SourcePurchaseID() != "" || len(p.ProductRanges) > 0 ||

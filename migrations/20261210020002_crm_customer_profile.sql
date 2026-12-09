@@ -2,8 +2,8 @@
 -- plan Ruling 11).
 --
 -- A customer is a lead at stage converted. An imported one may have no phone: phone_e164 becomes
--- nullable (NULL only on an imported customer; the domain still requires a phone of every other lead,
--- and a lead keeps its phone once it has one). Its CHECK passes on NULL, so a phone that is present
+-- nullable (NULL only on an imported customer; chk_crm_leads_phone_unless_imported, and the domain,
+-- require a phone of every other lead; a lead keeps its phone once it has one). Its CHECK passes on NULL, so a phone that is present
 -- keeps the +91 rule.
 --
 -- One phone per company still holds, but only when a phone is present: uq_crm_leads_tenant_manual_phone
@@ -19,6 +19,10 @@
 -- scope have no membership of the company; an imported lead has exactly one author, a membership or
 -- the staff person (chk_crm_leads_import_one_author), and only an import records an operator. An
 -- imported lead is never a purchased one.
+--
+-- idx_crm_leads_tenant_customers_created is the keyset walk of ListCustomerCrmLeadsPage (?missing= and
+-- ?source=imported: the converted leads, a slice of a company that buys many prospects), under custom
+-- and generic plans alike (the RG2-M14 pattern).
 --
 -- The Down migration fails, deliberately, while a lead has no phone: a rollback must not invent one.
 
@@ -38,12 +42,17 @@ ALTER TABLE crm.crm_leads
     ADD CONSTRAINT chk_crm_leads_import_one_author
         CHECK (import_id IS NULL OR num_nonnulls(created_by_membership_id, operator_person_id) = 1),
     ADD CONSTRAINT chk_crm_leads_operator_only_imports CHECK (operator_person_id IS NULL OR import_id IS NOT NULL),
-    ADD CONSTRAINT chk_crm_leads_import_not_purchased CHECK (import_id IS NULL OR source_purchase_id IS NULL);
+    ADD CONSTRAINT chk_crm_leads_import_not_purchased CHECK (import_id IS NULL OR source_purchase_id IS NULL),
+    ADD CONSTRAINT chk_crm_leads_phone_unless_imported CHECK (phone_e164 IS NOT NULL OR import_id IS NOT NULL);
 
 DROP INDEX crm.uq_crm_leads_tenant_manual_phone;
 CREATE UNIQUE INDEX uq_crm_leads_tenant_manual_phone
     ON crm.crm_leads (tenant_id, phone_e164)
     WHERE source_purchase_id IS NULL AND phone_e164 IS NOT NULL;
+
+CREATE INDEX idx_crm_leads_tenant_customers_created
+    ON crm.crm_leads (tenant_id, created_at DESC, id DESC)
+    WHERE stage = 'converted';
 
 COMMENT ON COLUMN crm.crm_leads.phone_e164 IS
     'The lead''s mobile, +91 and 10 digits. NULL only on a customer a workbook import brought without one (it cannot be called until someone adds it).';
@@ -59,6 +68,7 @@ COMMENT ON COLUMN crm.crm_leads.contact_person IS
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
+DROP INDEX crm.idx_crm_leads_tenant_customers_created;
 DROP INDEX crm.uq_crm_leads_tenant_manual_phone;
 CREATE UNIQUE INDEX uq_crm_leads_tenant_manual_phone
     ON crm.crm_leads (tenant_id, phone_e164)
@@ -66,6 +76,7 @@ CREATE UNIQUE INDEX uq_crm_leads_tenant_manual_phone
 
 COMMENT ON COLUMN crm.crm_leads.phone_e164 IS NULL;
 ALTER TABLE crm.crm_leads
+    DROP CONSTRAINT chk_crm_leads_phone_unless_imported,
     DROP CONSTRAINT chk_crm_leads_import_not_purchased,
     DROP CONSTRAINT chk_crm_leads_operator_only_imports,
     DROP CONSTRAINT chk_crm_leads_import_one_author,

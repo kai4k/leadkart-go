@@ -99,7 +99,7 @@ func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err 
 	if writeExtendedRefusal(w, err) {
 		return
 	}
-	if completenesshttp.WriteProblem(w, err) { // a product imported without a GST rate (preflight H2)
+	if completenesshttp.WriteProblem(w, err) { // a product without a GST rate (H2), a supplier without a licence it needs (c2)
 		return
 	}
 	for _, f := range refusals {

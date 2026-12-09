@@ -1,11 +1,13 @@
 package command_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -127,12 +129,16 @@ func TestPostGoodsReceiptHandler_Refusals(t *testing.T) {
 	require.ErrorIs(t, err, command.ErrBatchMismatch, "Inventory's refusal surfaces")
 	w.stock.recvErr = nil
 
-	// a medicine from a supplier with no licences cannot be stamped on a batch
+	// a medicine from a supplier without a drug licence is not received: the one missing_field problem
+	// names the supplier and the licence (controller ruling c2)
 	noLicence := w.packingMaker("29")
 	direct := base
 	direct.PurchaseOrderID, direct.SupplierID = "", noLicence.String()
 	_, err = h.Handle(t.Context(), direct)
-	require.ErrorIs(t, err, supplier.ErrLicenceRequired)
+	missing, ok := errors.AsType[*completeness.MissingError](err)
+	require.True(t, ok, "got %v", err)
+	require.Equal(t, completeness.MissingError{Kind: completeness.KindSupplier, RecordID: noLicence.String(), RecordName: "Carton Co",
+		Field: supplier.FieldDrugLicence, Action: completeness.ActionReceivingGoods}, *missing)
 
 	cancelled := w.placedOrder(sup, carton)
 	_, change := w.orderHandlers()

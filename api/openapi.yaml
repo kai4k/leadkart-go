@@ -8461,9 +8461,9 @@ paths:
       tags: [purchase]
       summary: Add a supplier
       description: |
-        A contract manufacturer, a packing-material maker or anyone else the company buys from.
-        A `manufacturer` needs its drug licence and manufacturing licence (`licence_required`); they
-        are stamped on every batch it supplies. The GSTIN fixes the state and the PAN; without one a
+        A contract manufacturer, a trading supplier, a packing-material maker or anyone else the company
+        buys from. A `manufacturer` needs its drug licence and manufacturing licence, a `supplier` (trader,
+        wholesaler) its drug licence (`licence_required`). The GSTIN fixes the state and the PAN; without one a
         `state_code` is required. One live GSTIN per company (409 `gstin_taken`). Gate
         `purchase.suppliers.manage`.
       parameters:
@@ -8500,7 +8500,7 @@ paths:
         - name: missing
           in: query
           required: false
-          description: 'Keeps the manufacturers missing this licence (a gap `missing_fields` names). Any other value is 400 `invalid_missing_filter`.'
+          description: 'Keeps the suppliers missing this licence their kind needs (a gap `missing_fields` names). Any other value is 400 `invalid_missing_filter`.'
           schema: { type: string, enum: [drug_licence, mfg_licence] }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -8982,7 +8982,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`po_not_receivable`, `over_receipt` (accepted units above the order plus the company's `purchase.over_receipt_bps` allowance, default 0, or free units above the scheme), `batch_mismatch` (the batch exists with another expiry or MRP), `batch_expired`, `batch_conflict` (another receipt created the same new batch at the same moment: post again), `insufficient_material_stock`, `duplicate_receipt` (this challan's line is already booked; `existing_number` names the receipt)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_goods_receipt`, `invalid_batch` (a manufacture date after today, a bad batch spec), `licence_required`, `supplier_inactive`, `supplier_mismatch`, `item_mismatch`, `product_not_found`, `product_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_goods_receipt`, `invalid_batch` (a manufacture date after today, a bad batch spec), `missing_field` (a medicine line from a supplier without a licence its kind needs, or without a drug licence: the body names the supplier and the licence, `missing{kind: supplier, record_id, record_name, field, action: receiving_goods}`), `supplier_inactive`, `supplier_mismatch`, `item_mismatch`, `product_not_found`, `product_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -12317,7 +12317,7 @@ components:
       description: 'One missing field of an incomplete record (workbook importer) and the actions it blocks. An action that needs the field answers 422 `missing_field` naming the record and the field.'
       properties:
         field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number; supplier: drug_licence, mfg_licence; customer: phone, pincode, address, state_code; company: gstin, state, pan, drug_licence, phone, address).' }
-        blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing] }, description: 'Empty: the gap is only shown.' }
+        blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing, receiving_goods] }, description: 'Empty: the gap is only shown.' }
 
     ProductDto:
       type: object
@@ -14186,7 +14186,7 @@ components:
 
     PurchaseSupplierRequest:
       type: object
-      description: All fields are optional on PATCH; on POST `name`, `kind` and (without a GSTIN) `state_code` are required, and a `manufacturer` needs both licences.
+      description: All fields are optional on PATCH; on POST `name`, `kind` and (without a GSTIN) `state_code` are required; a `manufacturer` needs both licences and a `supplier` its `drug_licence`.
       properties:
         name: { type: string, maxLength: 200 }
         kind: { type: string, enum: [manufacturer, packing, supplier, other], description: "`supplier`: a trader or distributor the company buys finished goods from." }
@@ -14206,7 +14206,7 @@ components:
       type: object
       required: [id, name, kind, state_code, is_active, version, created_at, updated_at, missing_fields, incomplete]
       description: |
-        A manufacturer a workbook import created may be INCOMPLETE: `drug_licence` or `mfg_licence` is then empty, and `missing_fields` names each gap (it blocks nothing; it is shown). A manufacturer's PATCH fills a missing licence and cannot clear a held one; a supplier that becomes a `manufacturer` needs both.
+        A supplier a workbook import created may be INCOMPLETE: a licence its kind needs is empty (a `manufacturer` needs `drug_licence` and `mfg_licence`, a `supplier` `drug_licence`), and `missing_fields` names each gap; it blocks `receiving_goods` (a goods receipt of a medicine from it answers 422 `missing_field`). The PATCH fills a missing licence and cannot clear a held one; a supplier whose new kind needs a licence brings it.
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -14224,7 +14224,7 @@ components:
         mfg_licence: { type: string }
         missing_fields:
           type: array
-          description: 'The supplier gaps (a manufacturer without `drug_licence` or `mfg_licence`); always present, empty when complete.'
+          description: 'The supplier gaps (a licence its kind needs: `drug_licence` for a manufacturer or a supplier, `mfg_licence` for a manufacturer), each blocking `receiving_goods`; always present, empty when complete.'
           items: { $ref: '#/components/schemas/MissingFieldGap' }
         incomplete: { type: boolean, description: '`missing_fields` is not empty.' }
         is_active: { type: boolean }

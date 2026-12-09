@@ -25,8 +25,9 @@ import (
 
 var supplierImportedAt = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 
-// An operator imports a manufacturer without licences and a trader (kind supplier): both land, the
-// author is the operator, and ?missing= finds the manufacturer by the licence it lacks.
+// An operator imports a manufacturer and a trader (kind supplier) without the drug licence their kinds
+// need, and a packing supplier: all land, the author is the operator, and ?missing= finds the
+// manufacturer and the trader by the licence they lack (controller ruling c2).
 func TestListSuppliers_MissingFilter(t *testing.T) {
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
@@ -46,6 +47,8 @@ func TestListSuppliers_MissingFilter(t *testing.T) {
 		Details: supplier.Details{Name: "Nemo Labs", Kind: supplier.KindManufacturer, StateCode: "27", MfgLicence: "MH-MFG-0001"}, Now: supplierImportedAt}))
 	add(supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: operator,
 		Details: supplier.Details{Name: "Trade Link", Kind: supplier.KindSupplier, StateCode: "27"}, Now: supplierImportedAt}))
+	add(supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: operator,
+		Details: supplier.Details{Name: "Box Co", Kind: supplier.KindPacking, StateCode: "27"}, Now: supplierImportedAt}))
 	add(supplier.New(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Actor: membership.ID(uuid.NewString()),
 		Details: supplier.Details{Name: "Full Maker", Kind: supplier.KindManufacturer, StateCode: "27", DrugLicence: "MH-DL-20B-0001", MfgLicence: "MH-MFG-0002"}, Now: supplierImportedAt}))
 
@@ -65,10 +68,11 @@ func TestListSuppliers_MissingFilter(t *testing.T) {
 		}
 		return out
 	}
-	require.Equal(t, map[string][]string{"Nemo Labs": {supplier.FieldDrugLicence}}, list(supplier.FieldDrugLicence))
+	require.Equal(t, map[string][]string{"Nemo Labs": {supplier.FieldDrugLicence}, "Trade Link": {supplier.FieldDrugLicence}},
+		list(supplier.FieldDrugLicence), "a trader needs its drug licence too")
 	require.Empty(t, list(supplier.FieldMfgLicence))
 	all := list("")
-	require.Len(t, all, 3)
-	require.Empty(t, all["Trade Link"], "a trader needs no licences")
+	require.Len(t, all, 4)
 	require.Empty(t, all["Full Maker"])
+	require.Empty(t, all["Box Co"], "a packing supplier needs no licence")
 }

@@ -342,6 +342,33 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 			CursorID:        uuidParamOpt(cursor.ID),
 		})
 	}
+	if f.Missing != "" || importedOnly {
+		// the customers (converted leads) through their own partial index; the pool and ?source=manual
+		// went to their own statements above
+		return q.ListCustomerCrmLeadsPage(ctx, db.ListCustomerCrmLeadsPageParams{
+			TenantID:        tenant,
+			PageSize:        limit,
+			ProductRanges:   nullableTextArray(f.ProductRanges),
+			DosageForms:     nullableTextArray(f.DosageForms),
+			Stage:           pgconv.ZeroToNil(f.Stage.String()),
+			Stages:          stagesParam(f.Stages),
+			Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
+			City:            pgconv.ZeroToNil(f.City),
+			Pincode:         pgconv.ZeroToNil(f.Pincode),
+			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
+			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
+			NameQuery:       nameQueryPattern(f.NameQuery),
+			Missing:         f.Missing,
+			PurchasedOnly:   purchasedOnly,
+			ImportedOnly:    importedOnly,
+			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
+			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
+			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
+			AssigneeIn:      uuidArrayOpt(f.AssigneeIn),
+			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
+			CursorID:        uuidParamOpt(cursor.ID),
+		})
+	}
 	return q.ListCrmLeadsPage(ctx, db.ListCrmLeadsPageParams{
 		TenantID:        tenant,
 		PageSize:        limit,
@@ -355,9 +382,7 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 		BusinessType:    pgconv.ZeroToNil(f.BusinessType),
 		MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
 		NameQuery:       nameQueryPattern(f.NameQuery),
-		Missing:         f.Missing,
 		PurchasedOnly:   purchasedOnly,
-		ImportedOnly:    importedOnly,
 		Assignee:        uuidParamOpt(f.AssigneeMembershipID),
 		SelfAssignees:   uuidArrayOpt(f.SelfFilter),
 		SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),

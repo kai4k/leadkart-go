@@ -1,6 +1,7 @@
 package supplier_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -24,27 +25,79 @@ func TestNewImported_ManufacturerWithoutLicencesIsIncomplete(t *testing.T) {
 	require.True(t, s.IsActive())
 }
 
-func TestNewImported_GapsBlockNothing(t *testing.T) {
+// The licences a kind needs follow the drug trade (controller ruling c2): a manufacturer holds its
+// manufacturing and its drug (sale) licence, a trading supplier its wholesale drug licence, a packing
+// or other supplier none. A missing one blocks receiving goods from the supplier.
+func TestNewImported_GapsByKindBlockReceivingGoods(t *testing.T) {
 	t.Parallel()
-	s, err := supplier.NewImported(manufacturerWithoutLicences())
-	require.NoError(t, err)
-	for _, g := range s.MissingFields() {
-		require.Empty(t, g.Blocks, g.Field)
+	receiving := []completeness.Action{completeness.ActionReceivingGoods}
+	for _, tc := range []struct {
+		kind supplier.Kind
+		want []completeness.Gap
+	}{
+		{supplier.KindManufacturer, []completeness.Gap{{Field: "drug_licence", Blocks: receiving}, {Field: "mfg_licence", Blocks: receiving}}},
+		{supplier.KindSupplier, []completeness.Gap{{Field: "drug_licence", Blocks: receiving}}},
+		{supplier.KindPacking, nil},
+		{supplier.KindOther, nil},
+	} {
+		in := manufacturerWithoutLicences()
+		in.Details.Kind = tc.kind
+		s, err := supplier.NewImported(in)
+		require.NoError(t, err, tc.kind)
+		require.Equal(t, tc.want, s.MissingFields(), tc.kind)
 	}
 }
 
-func TestNewImported_OnlyAManufacturerMissesLicences(t *testing.T) {
+func TestNewImported_ATraderWithItsDrugLicenceIsComplete(t *testing.T) {
 	t.Parallel()
-	for _, k := range []supplier.Kind{supplier.KindSupplier, supplier.KindPacking, supplier.KindOther} {
-		in := manufacturerWithoutLicences()
-		in.Details.Kind = k
-		s, err := supplier.NewImported(in)
-		require.NoError(t, err, k)
-		require.Empty(t, s.MissingFields(), k)
-	}
+	s, err := supplier.NewImported(input(trader()))
+	require.NoError(t, err)
+	require.Empty(t, s.MissingFields(), "a trader needs no manufacturing licence")
 	full, err := supplier.NewImported(input(manufacturer()))
 	require.NoError(t, err)
 	require.Empty(t, full.MissingFields(), "a manufacturer with both licences is complete")
+}
+
+func trader() supplier.Details {
+	return supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27", DrugLicence: "MH-W-20B-54321"}
+}
+
+// RequireLicencesToReceive is the goods-receipt guard: the first licence a medicine line needs and the
+// supplier lacks, as the one missing_field problem naming the supplier.
+func TestRequireLicencesToReceive(t *testing.T) {
+	t.Parallel()
+	maker := manufacturer()
+	maker.DrugLicence = ""
+	for _, tc := range []struct {
+		name  string
+		d     supplier.Details
+		field string
+	}{
+		{"a manufacturer without its drug licence", maker, "drug_licence"},
+		{"a trader without its drug licence", supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}, "drug_licence"},
+		{"a packing supplier selling a medicine still needs a drug licence", supplier.Details{Name: "Box Co", Kind: supplier.KindPacking, StateCode: "27"}, "drug_licence"},
+		{"a trader with its licence", trader(), ""},
+		{"a manufacturer with both", manufacturer(), ""},
+	} {
+		s, err := supplier.NewImported(input(tc.d))
+		require.NoError(t, err, tc.name)
+		err = s.RequireLicencesToReceive()
+		if tc.field == "" {
+			require.NoError(t, err, tc.name)
+			continue
+		}
+		m, ok := errors.AsType[*completeness.MissingError](err)
+		require.True(t, ok, tc.name)
+		require.Equal(t, completeness.MissingError{Kind: completeness.KindSupplier, RecordID: s.ID().String(),
+			RecordName: s.Details().Name, Field: tc.field, Action: completeness.ActionReceivingGoods}, *m, tc.name)
+	}
+	noMfg := manufacturer()
+	noMfg.MfgLicence = ""
+	s, err := supplier.NewImported(input(noMfg))
+	require.NoError(t, err)
+	m, ok := errors.AsType[*completeness.MissingError](s.RequireLicencesToReceive())
+	require.True(t, ok)
+	require.Equal(t, "mfg_licence", m.Field)
 }
 
 func TestNewImported_OneMissingLicenceIsOneGap(t *testing.T) {
@@ -105,9 +158,11 @@ func TestKind_SupplierIsValid(t *testing.T) {
 	t.Parallel()
 	require.True(t, supplier.KindSupplier.IsValid())
 	require.Equal(t, supplier.Kind("supplier"), supplier.KindSupplier)
-	s, err := supplier.New(input(supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}))
-	require.NoError(t, err, "a trading supplier needs no licence")
+	s, err := supplier.New(input(trader()))
+	require.NoError(t, err, "a trading supplier needs its drug licence only")
 	require.Empty(t, s.MissingFields())
+	_, err = supplier.New(input(supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}))
+	require.ErrorIs(t, err, supplier.ErrLicenceRequired, "made by hand, a trader brings its drug licence")
 }
 
 func TestUpdate_ImportedManufacturerKeepsItsMissingLicences(t *testing.T) {
@@ -136,18 +191,31 @@ func TestUpdate_ALicenceHeldIsNeverCleared(t *testing.T) {
 
 func TestUpdate_BecomingAManufacturerNeedsTheLicences(t *testing.T) {
 	t.Parallel()
-	s, err := supplier.New(input(supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}))
+	s, err := supplier.New(input(trader()))
 	require.NoError(t, err)
 	d := s.Details()
 	d.Kind = supplier.KindManufacturer
-	require.ErrorIs(t, s.Update(d, now), supplier.ErrLicenceRequired)
+	require.ErrorIs(t, s.Update(d, now), supplier.ErrLicenceRequired, "the manufacturing licence the kind now needs")
+	d.MfgLicence = "MFG/MH/77"
+	require.NoError(t, s.Update(d, now))
+}
+
+func TestUpdate_AnImportedTraderKeepsItsMissingDrugLicence(t *testing.T) {
+	t.Parallel()
+	s, err := supplier.NewImported(input(supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}))
+	require.NoError(t, err)
+	d := s.Details()
+	d.Phone = "+91 98765 43210"
+	require.NoError(t, s.Update(d, now))
+	require.Equal(t, []string{"drug_licence"}, completeness.Fields(s.MissingFields()))
 }
 
 func TestPresence_JudgesARowByTheSameRule(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, []string{"drug_licence", "mfg_licence"},
 		completeness.Fields(supplier.Presence{Kind: supplier.KindManufacturer}.MissingFields()))
-	require.Empty(t, supplier.Presence{Kind: supplier.KindSupplier}.MissingFields())
+	require.Equal(t, []string{"drug_licence"}, completeness.Fields(supplier.Presence{Kind: supplier.KindSupplier}.MissingFields()))
+	require.Empty(t, supplier.Presence{Kind: supplier.KindPacking}.MissingFields())
 	require.Equal(t, []string{"drug_licence", "mfg_licence"}, supplier.GapFields())
 }
 

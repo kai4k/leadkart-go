@@ -212,7 +212,7 @@ AND    ($3::text = '' OR kind = $3)
 AND    (NOT $4::boolean OR id = ANY($5::uuid[]))
 AND    CASE $6::text
            WHEN ''             THEN true
-           WHEN 'drug_licence' THEN kind = 'manufacturer' AND drug_licence = ''
+           WHEN 'drug_licence' THEN kind IN ('manufacturer', 'supplier') AND drug_licence = ''
            WHEN 'mfg_licence'  THEN kind = 'manufacturer' AND mfg_licence = ''
            ELSE false
        END
@@ -250,8 +250,9 @@ type ListSuppliersPageRow struct {
 
 // The supplier list, newest first, keyset on (created_at, id) DESC (ADR 0038). active_filter ” = all,
 // 'active' or 'inactive'; kind ” = every kind. restrict_ids narrows to ids (the suppliers a search named).
-// missing ” = no filter, else a supplier gap (supplier.GapFields): drug_licence or mfg_licence, which only a
-// manufacturer misses (an imported one); the port refuses any other value.
+// missing ” = no filter, else a supplier gap (supplier.GapFields, supplier.Presence): a licence the kind
+// needs and an imported supplier lacks (drug_licence: a manufacturer or a trading supplier; mfg_licence: a
+// manufacturer); the port refuses any other value.
 func (q *Queries) ListSuppliersPage(ctx context.Context, arg ListSuppliersPageParams) ([]ListSuppliersPageRow, error) {
 	rows, err := q.db.Query(ctx, listSuppliersPage,
 		arg.TenantID,

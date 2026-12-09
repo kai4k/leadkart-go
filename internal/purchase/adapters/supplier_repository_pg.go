@@ -6,12 +6,10 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -136,15 +134,7 @@ func rowToSupplier(row db.PurchaseSupplier) *supplier.Supplier {
 			MSMEUdyam: row.MsmeUdyam, MSMECategory: supplier.MSMECategory(row.MsmeCategory), DrugLicence: row.DrugLicence, MfgLicence: row.MfgLicence,
 		},
 		Active: row.IsActive, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy:        membership.ID(uuidOrEmpty(row.CreatedByMembershipID)),
+		CreatedBy:        optionalMembership(row.CreatedByMembershipID),
 		OperatorPersonID: pgconv.UUIDFromPg(row.OperatorPersonID),
 	})
-}
-
-// uuidOrEmpty is a nullable uuid column as the domain holds an optional id: "" for NULL.
-func uuidOrEmpty(u pgtype.UUID) string {
-	if !u.Valid {
-		return ""
-	}
-	return idStr(u)
 }

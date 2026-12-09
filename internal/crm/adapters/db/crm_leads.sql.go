@@ -763,13 +763,167 @@ WHERE  tenant_id = $1
   AND  ($14::text[] IS NULL OR dosage_forms @> $14::text[])
   AND  ($15::text IS NULL OR contact_name ILIKE $15::text)
   AND  (NOT $16::bool OR source_purchase_id IS NOT NULL)
+  AND  ($17::timestamptz IS NULL OR
+        (created_at, id) < ($17::timestamptz, $18::uuid))
+ORDER  BY created_at DESC, id DESC
+LIMIT  $19::int
+`
+
+type ListCrmLeadsPageParams struct {
+	TenantID        pgtype.UUID
+	Stage           *string
+	Stages          []string
+	Temperature     *string
+	Assignee        pgtype.UUID
+	SelfAssignees   []pgtype.UUID
+	SelfUnassigned  bool
+	AssigneeIn      []pgtype.UUID
+	City            *string
+	Pincode         *string
+	BusinessType    *string
+	MedicineSystem  *string
+	ProductRanges   []string
+	DosageForms     []string
+	NameQuery       *string
+	PurchasedOnly   bool
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	PageSize        int32
+}
+
+// Cursor (keyset) pagination on (created_at, id) DESC per ADR 0038.
+// Composite filter columns supplied as nullable params — pass NULL /
+// empty to disable a given filter.
+//
+// LIMIT is $page_size + 1 (peek-one-extra) — adapter strips the extra
+// row + sets HasMore based on the returned row count.
+//
+// pg_trgm name search uses ILIKE so the GIN trgm index lights up
+// naturally; the adapter wraps the user-supplied query in `%pat%`.
+//
+// ?missing= and ?source=imported read ListCustomerCrmLeadsPage (the customers' own partial index).
+func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPageParams) ([]CrmCrmLead, error) {
+	rows, err := q.db.Query(ctx, listCrmLeadsPage,
+		arg.TenantID,
+		arg.Stage,
+		arg.Stages,
+		arg.Temperature,
+		arg.Assignee,
+		arg.SelfAssignees,
+		arg.SelfUnassigned,
+		arg.AssigneeIn,
+		arg.City,
+		arg.Pincode,
+		arg.BusinessType,
+		arg.MedicineSystem,
+		arg.ProductRanges,
+		arg.DosageForms,
+		arg.NameQuery,
+		arg.PurchasedOnly,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmCrmLead
+	for rows.Next() {
+		var i CrmCrmLead
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.SourcePurchaseID,
+			&i.SourcePlatformLeadID,
+			&i.Stage,
+			&i.Temperature,
+			&i.ContactName,
+			&i.PhoneE164,
+			&i.City,
+			&i.District,
+			&i.Pincode,
+			&i.BusinessType,
+			&i.MedicineSystem,
+			&i.OrderValue,
+			&i.BuyTimeline,
+			&i.HasDrugLicence,
+			&i.HasGst,
+			&i.GstVerified,
+			&i.ProductRanges,
+			&i.DosageForms,
+			&i.ExtraProfile,
+			&i.AssigneeMembershipID,
+			&i.AssignedAt,
+			&i.ConvertedAt,
+			&i.ConvertedByMembershipID,
+			&i.LostAt,
+			&i.LostByMembershipID,
+			&i.LostReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.AssignmentVersion,
+			&i.ProfileUpdatedAt,
+			&i.ProfileUpdatedByMembershipID,
+			&i.ContactNameKey,
+			&i.StateCode,
+			&i.Gstin,
+			&i.AddressLine1,
+			&i.AddressLine2,
+			&i.DrugLicenceNumbers,
+			&i.ContactPerson,
+			&i.ImportID,
+			&i.OperatorPersonID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerCrmLeadsPage = `-- name: ListCustomerCrmLeadsPage :many
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  stage = 'converted'
+  AND  ($2::text IS NULL OR stage = $2::text)
+  AND  ($3::text[] IS NULL OR stage = ANY($3::text[]))
+  AND  ($4::text IS NULL OR temperature = $4::text)
+  AND  ($5::uuid IS NULL OR assignee_membership_id = $5::uuid)
+  AND  ($6::uuid[] IS NULL
+        OR assignee_membership_id = ANY($6::uuid[])
+        OR ($7::bool AND assignee_membership_id IS NULL))
+  AND  ($8::uuid[] IS NULL OR assignee_membership_id = ANY($8::uuid[]))
+  AND  ($9::text IS NULL OR city = $9::text)
+  AND  ($10::text IS NULL OR pincode = $10::text)
+  AND  ($11::text IS NULL OR business_type = $11::text)
+  AND  ($12::text IS NULL OR medicine_system = $12::text)
+  AND  ($13::text[] IS NULL OR product_ranges @> $13::text[])
+  AND  ($14::text[] IS NULL OR dosage_forms @> $14::text[])
+  AND  ($15::text IS NULL OR contact_name ILIKE $15::text)
+  AND  (NOT $16::bool OR source_purchase_id IS NOT NULL)
   AND  (NOT $17::bool OR import_id IS NOT NULL)
   AND  CASE $18::text
            WHEN ''           THEN true
-           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
-           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
-           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
-           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'phone'      THEN phone_e164 IS NULL
+           WHEN 'pincode'    THEN pincode = ''
+           WHEN 'address'    THEN address_line1 IS NULL
+           WHEN 'state_code' THEN state_code IS NULL
            ELSE false
        END
   AND  ($19::timestamptz IS NULL OR
@@ -778,7 +932,7 @@ ORDER  BY created_at DESC, id DESC
 LIMIT  $21::int
 `
 
-type ListCrmLeadsPageParams struct {
+type ListCustomerCrmLeadsPageParams struct {
 	TenantID        pgtype.UUID
 	Stage           *string
 	Stages          []string
@@ -802,21 +956,16 @@ type ListCrmLeadsPageParams struct {
 	PageSize        int32
 }
 
-// Cursor (keyset) pagination on (created_at, id) DESC per ADR 0038.
-// Composite filter columns supplied as nullable params — pass NULL /
-// empty to disable a given filter.
-//
-// LIMIT is $page_size + 1 (peek-one-extra) — adapter strips the extra
-// row + sets HasMore based on the returned row count.
-//
-// pg_trgm name search uses ILIKE so the GIN trgm index lights up
-// naturally; the adapter wraps the user-supplied query in `%pat%`.
-//
-// missing (every list statement): ” = no filter, else a customer gap (crmlead.GapFields): the
-// converted leads (kind customer, preflight M13) without a phone, pincode, address (address_line1) or
-// state. imported_only (?source=imported): the customers a workbook import brought.
-func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPageParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsPage,
+// The customers (kind customer: a lead at stage converted, preflight M13) of ?missing= (the customers
+// without a phone, pincode, address (address_line1) or state, crmlead.GapFields) and of
+// ?source=imported (the customers a workbook import brought; every imported lead lands converted, and
+// converted is terminal). A statement of its own so `stage = 'converted'` is a literal and the partial
+// index idx_crm_leads_tenant_customers_created serves it under a generic plan too: inside
+// ListCrmLeadsPage both were switches no index can serve, and a page of old customers under many newer
+// prospects walked the whole company (RG2-M14 class). Otherwise the same filters, keyset and order as
+// ListCrmLeadsPage. The adapter routes the pool and ?source=manual to their own statements first.
+func (q *Queries) ListCustomerCrmLeadsPage(ctx context.Context, arg ListCustomerCrmLeadsPageParams) ([]CrmCrmLead, error) {
+	rows, err := q.db.Query(ctx, listCustomerCrmLeadsPage,
 		arg.TenantID,
 		arg.Stage,
 		arg.Stages,

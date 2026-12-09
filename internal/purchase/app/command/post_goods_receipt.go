@@ -86,8 +86,8 @@ func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.R
 		stamper: itemStamper{products: products, materials: materials}, numbers: numbers, limits: limits, now: now, newID: newID, newMoveID: newMoveID}
 }
 
-// Handle posts the receipt. Refusals: supplier.ErrNotFound, ErrSupplierInactive, supplier.ErrLicenceRequired
-// (a medicine line of a supplier without its licences), ErrWrongSupplier, purchaseorder.ErrNotReceivable /
+// Handle posts the receipt. Refusals: supplier.ErrNotFound, ErrSupplierInactive, a [*completeness.MissingError]
+// (a medicine line of a supplier without a licence it needs: action receiving_goods), ErrWrongSupplier, purchaseorder.ErrNotReceivable /
 // ErrOverReceipt, ErrItemMismatch, goodsreceipt.ErrInvalid, ErrBatchMismatch, ErrBatchExpired, and the
 // product / material refusals. On any error nothing is written.
 func (h PostGoodsReceiptHandler) Handle(ctx context.Context, cmd PostGoodsReceiptCommand) (PostGoodsReceiptResult, error) {
@@ -184,8 +184,10 @@ func (h PostGoodsReceiptHandler) resolveLines(ctx context.Context, cmd PostGoods
 	}
 	out := make([]goodsreceipt.LineInput, 0, len(cmd.Lines))
 	for _, l := range cmd.Lines {
-		if l.Kind == goodsreceipt.LineProduct && (sup.Details().DrugLicence == "" || sup.Details().MfgLicence == "") {
-			return nil, supplier.ErrLicenceRequired
+		if l.Kind == goodsreceipt.LineProduct {
+			if err := sup.RequireLicencesToReceive(); err != nil {
+				return nil, err // 422 missing_field: the supplier, the licence, receiving_goods
+			}
 		}
 		in := goodsreceipt.LineInput{Kind: l.Kind, ItemID: l.ItemID, POLineNo: l.POLineNo, BatchNumber: l.BatchNumber, MfgDate: l.MfgDate,
 			ExpiryDate: l.ExpiryDate, MRPPaise: l.MRPPaise, RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, FreeQty: l.FreeQty, RejectedQty: l.RejectedQty}

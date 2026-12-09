@@ -63,19 +63,19 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 	}
 	next := l.profile
 	if patch.ContactName != nil {
-		next.ContactName = strings.TrimSpace(*patch.ContactName)
+		next.ContactName = *patch.ContactName
 	}
 	if patch.PhoneE164 != nil {
 		next.PhoneE164 = *patch.PhoneE164
 	}
 	if patch.City != nil {
-		next.City = strings.TrimSpace(*patch.City)
+		next.City = *patch.City
 	}
 	if patch.District != nil {
-		next.District = strings.TrimSpace(*patch.District)
+		next.District = *patch.District
 	}
 	if patch.StateCode != nil {
-		next.StateCode = strings.TrimSpace(*patch.StateCode)
+		next.StateCode = *patch.StateCode
 	}
 	if patch.Pincode != nil {
 		next.Pincode = *patch.Pincode
@@ -91,10 +91,10 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 		{&next.DrugLicenceNumbers, patch.DrugLicenceNumbers}, {&next.ContactPerson, patch.ContactPerson},
 	} {
 		if f.in != nil {
-			*f.dst = strings.TrimSpace(*f.in)
+			*f.dst = *f.in
 		}
 	}
-	next.GSTIN = strings.ToUpper(next.GSTIN)
+	next = next.trimmed() // the one normalisation of New and the edit (trim; GSTIN upper case)
 	if err := validateProfile(next, l.phonePolicyOf()); err != nil {
 		return false, err
 	}

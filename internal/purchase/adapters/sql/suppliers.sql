@@ -37,8 +37,9 @@ WHERE id = $1;
 -- name: ListSuppliersPage :many
 -- The supplier list, newest first, keyset on (created_at, id) DESC (ADR 0038). active_filter '' = all,
 -- 'active' or 'inactive'; kind '' = every kind. restrict_ids narrows to ids (the suppliers a search named).
--- missing '' = no filter, else a supplier gap (supplier.GapFields): drug_licence or mfg_licence, which only a
--- manufacturer misses (an imported one); the port refuses any other value.
+-- missing '' = no filter, else a supplier gap (supplier.GapFields, supplier.Presence): a licence the kind
+-- needs and an imported supplier lacks (drug_licence: a manufacturer or a trading supplier; mfg_licence: a
+-- manufacturer); the port refuses any other value.
 SELECT id, name, kind, gstin, state_code, phone, payment_terms_days, msme_category, is_active, created_at,
        drug_licence, mfg_licence
 FROM   purchase.suppliers
@@ -48,7 +49,7 @@ AND    (sqlc.arg('kind')::text = '' OR kind = sqlc.arg('kind'))
 AND    (NOT sqlc.arg('restrict_ids')::boolean OR id = ANY(sqlc.arg('ids')::uuid[]))
 AND    CASE sqlc.arg('missing')::text
            WHEN ''             THEN true
-           WHEN 'drug_licence' THEN kind = 'manufacturer' AND drug_licence = ''
+           WHEN 'drug_licence' THEN kind IN ('manufacturer', 'supplier') AND drug_licence = ''
            WHEN 'mfg_licence'  THEN kind = 'manufacturer' AND mfg_licence = ''
            ELSE false
        END

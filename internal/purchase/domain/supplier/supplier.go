@@ -27,8 +27,9 @@ import (
 // ErrInvalid is the sentinel for constructor and mutator invariant violations (HTTP 422).
 var ErrInvalid = errors.New("supplier: invalid")
 
-// ErrLicenceRequired is returned for a manufacturer without its drug and manufacturing licence (422).
-var ErrLicenceRequired = errors.New("supplier: a manufacturer needs its drug licence and manufacturing licence")
+// ErrLicenceRequired is returned for a supplier made or edited by hand without a licence its kind needs
+// (422): a manufacturer its drug and manufacturing licence, a trading supplier its drug licence.
+var ErrLicenceRequired = errors.New("supplier: a licence the kind needs is missing (a manufacturer: drug and manufacturing; a trading supplier: drug)")
 
 // ErrAlreadyActive and ErrAlreadyInactive refuse a no-op status change (409).
 var (
@@ -61,8 +62,8 @@ type Kind string
 // The closed set of supplier kinds.
 const (
 	KindManufacturer Kind = "manufacturer"
-	// KindSupplier is a trading supplier: it sells finished goods it did not make (no licence of its own
-	// is stamped on a batch).
+	// KindSupplier is a trading supplier (trader, wholesaler): it sells finished goods it did not make
+	// under its wholesale drug licence, and holds no manufacturing licence.
 	KindSupplier Kind = "supplier"
 	KindPacking  Kind = "packing"
 	KindOther    Kind = "other"
@@ -138,7 +139,8 @@ type Supplier struct {
 	events           []Event
 }
 
-// New constructs an active supplier a member entered by hand: a manufacturer must hold both licences.
+// New constructs an active supplier a member entered by hand: it holds every licence its kind needs
+// (a manufacturer both, a trading supplier its drug licence).
 func New(in NewInput) (*Supplier, error) {
 	if err := validateIDs(in); err != nil {
 		return nil, err
@@ -168,8 +170,8 @@ func validateIDs(in NewInput) error {
 }
 
 // NewImported constructs an active supplier a workbook import created. It keeps every rule of [New]
-// (a GSTIN or a known state code is required: Ruling 12) but one: a manufacturer may come without its
-// licences, and [Supplier.MissingFields] names them. It records no domain event: the import emits one
+// (a GSTIN or a known state code is required: Ruling 12) but one: it may come without the licences
+// its kind needs, and [Supplier.MissingFields] names them. It records no domain event: the import emits one
 // integration event per committed chunk, never one per supplier. Its author is exactly one of
 // in.Actor and in.Operator ([completeness.CheckAuthor], preflight H1). Returns [ErrInvalid] (wrapped)
 // on violation.
@@ -189,11 +191,11 @@ func NewImported(in NewInput) (*Supplier, error) {
 		createdBy: in.Actor, operatorPersonID: in.Operator}, nil
 }
 
-// licencePolicy says which of a manufacturer's licences may be missing.
+// licencePolicy says which of the licences a kind needs may be missing.
 type licencePolicy struct{ drugMayMiss, mfgMayMiss bool }
 
-// normalise trims and checks the details and derives what the GSTIN states; licences says which of a
-// manufacturer's licences may be missing.
+// normalise trims and checks the details and derives what the GSTIN states; licences says which of the
+// licences the kind needs may be missing.
 func normalise(d Details, licences licencePolicy) (Details, error) {
 	var err error
 	if d.Name, err = validate.Text(ErrInvalid, "name", d.Name, MaxNameChars, false); err != nil {
@@ -264,8 +266,8 @@ func knownStateCode(code string) bool {
 	return (n >= 1 && n <= 38) || (n >= 96 && n <= 99)
 }
 
-// normaliseLicences checks the drug licences; a manufacturer must hold both, but the one licences
-// lets miss.
+// normaliseLicences checks the drug licences: a supplier holds the ones its kind needs
+// ([Kind.NeedsDrugLicence], [Kind.NeedsMfgLicence]), but the ones licences lets miss.
 func normaliseLicences(d Details, licences licencePolicy) (Details, error) {
 	d.DrugLicence = strings.ToUpper(strings.TrimSpace(d.DrugLicence))
 	d.MfgLicence = strings.TrimSpace(d.MfgLicence)
@@ -278,22 +280,26 @@ func normaliseLicences(d Details, licences licencePolicy) (Details, error) {
 	if d.MfgLicence, err = validate.Text(ErrInvalid, "mfg_licence", d.MfgLicence, 100, true); err != nil {
 		return d, err
 	}
-	if d.Kind == KindManufacturer {
-		if (d.DrugLicence == "" && !licences.drugMayMiss) || (d.MfgLicence == "" && !licences.mfgMayMiss) {
-			return d, ErrLicenceRequired
-		}
+	if (d.Kind.NeedsDrugLicence() && d.DrugLicence == "" && !licences.drugMayMiss) ||
+		(d.Kind.NeedsMfgLicence() && d.MfgLicence == "" && !licences.mfgMayMiss) {
+		return d, ErrLicenceRequired
 	}
 	return d, nil
 }
 
-// Update replaces the details with a validated whole. A manufacturer's licence that is still missing
-// (an imported manufacturer's) may stay missing, so a missing licence never blocks editing the other
-// details (Ruling 12); a licence the supplier holds is never cleared, and a supplier that becomes a
-// manufacturer brings both, as [New].
+// Update replaces the details with a validated whole. A licence that is a gap today (an imported
+// supplier's, [Supplier.MissingFields]) may stay missing, so a missing licence never blocks editing the
+// other details (Ruling 12); a licence the supplier holds is never cleared, and a supplier whose new
+// kind needs a licence it never needed brings it, as [New].
 func (s *Supplier) Update(d Details, now time.Time) error {
 	stillMissing := licencePolicy{}
-	if s.d.Kind == KindManufacturer {
-		stillMissing = licencePolicy{drugMayMiss: s.d.DrugLicence == "", mfgMayMiss: s.d.MfgLicence == ""}
+	for _, g := range s.MissingFields() {
+		switch g.Field {
+		case FieldDrugLicence:
+			stillMissing.drugMayMiss = true
+		case FieldMfgLicence:
+			stillMissing.mfgMayMiss = true
+		}
 	}
 	nd, err := normalise(d, stillMissing)
 	if err != nil {
