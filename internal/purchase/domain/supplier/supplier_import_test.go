@@ -75,7 +75,7 @@ func TestRequireLicencesToReceive(t *testing.T) {
 	}{
 		{"a manufacturer without its drug licence", maker, "drug_licence"},
 		{"a trader without its drug licence", supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}, "drug_licence"},
-		{"a packing supplier selling a medicine still needs a drug licence", supplier.Details{Name: "Box Co", Kind: supplier.KindPacking, StateCode: "27"}, "drug_licence"},
+		{"a packing supplier holds no licence (it delivers no medicine: Kind.SuppliesMedicine)", supplier.Details{Name: "Box Co", Kind: supplier.KindPacking, StateCode: "27"}, ""},
 		{"a trader with its licence", trader(), ""},
 		{"a manufacturer with both", manufacturer(), ""},
 	} {
@@ -224,4 +224,32 @@ func TestUnmarshalFromDB_KeepsTheOperator(t *testing.T) {
 	op := uuid.New()
 	s := supplier.UnmarshalFromDB(supplier.Snapshot{ID: "x", OperatorPersonID: op, CreatedBy: membership.ID("")})
 	require.Equal(t, op, s.OperatorPersonID())
+}
+
+// A packing or other supplier delivers no medicine; the goods receipt refuses its medicine line.
+func TestKind_SuppliesMedicine(t *testing.T) {
+	t.Parallel()
+	for kind, want := range map[supplier.Kind]bool{supplier.KindManufacturer: true, supplier.KindSupplier: true,
+		supplier.KindPacking: false, supplier.KindOther: false} {
+		require.Equal(t, want, kind.SuppliesMedicine(), kind)
+	}
+}
+
+// Create and edit refuse by the same per-kind rule the gaps are judged on, naming the licence.
+func TestNew_RefusesTheLicenceItsKindNeedsByTheGapRule(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		d     supplier.Details
+		field string
+	}{
+		{"a trader without its drug licence", supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}, "drug_licence"},
+		{"a manufacturer without its manufacturing licence", func() supplier.Details { d := manufacturer(); d.MfgLicence = ""; return d }(), "mfg_licence"},
+	} {
+		_, err := supplier.New(input(tc.d))
+		require.ErrorIs(t, err, supplier.ErrLicenceRequired, tc.name)
+		require.ErrorContains(t, err, tc.field, tc.name)
+	}
+	_, err := supplier.New(input(supplier.Details{Name: "Box Co", Kind: supplier.KindPacking, StateCode: "27"}))
+	require.NoError(t, err, "a packing supplier needs no licence")
 }

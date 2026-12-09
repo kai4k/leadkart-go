@@ -48,6 +48,10 @@ func (b PurchaseStock) ReceiveStock(ctx context.Context, r purchasecommand.Recei
 		ManufacturingLicenceNumber: r.ManufacturingLicenceNumber, MRPPaise: r.MRPPaise, LandedRatePaise: r.LandedRatePaise,
 		Quantity: r.Quantity, SourceReference: r.Reference,
 	})
+	if mr, ok := errors.AsType[*inventorycommand.MakerRequiredError](err); ok {
+		// a new batch without its printed maker: the receipt answers it on the line (422 validation_failed)
+		return purchasecommand.ReceiveStockResult{}, &purchasecommand.MakerRequiredError{Field: mr.Field}
+	}
 	switch {
 	case err == nil:
 		return purchasecommand.ReceiveStockResult{BatchID: res.BatchID.String(), Warnings: res.Warnings}, nil

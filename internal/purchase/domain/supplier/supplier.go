@@ -151,7 +151,7 @@ func New(in NewInput) (*Supplier, error) {
 	if in.Operator != uuid.Nil {
 		return nil, fmt.Errorf("%w: a supplier made by hand has a member author, never an operator", ErrInvalid)
 	}
-	d, err := normalise(in.Details, licencePolicy{})
+	d, err := normalise(in.Details, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +182,7 @@ func NewImported(in NewInput) (*Supplier, error) {
 	if err := completeness.CheckAuthor(in.Actor.String(), in.Operator); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	d, err := normalise(in.Details, licencePolicy{drugMayMiss: true, mfgMayMiss: true})
+	d, err := normalise(in.Details, everyLicence())
 	if err != nil {
 		return nil, err
 	}
@@ -191,12 +191,21 @@ func NewImported(in NewInput) (*Supplier, error) {
 		createdBy: in.Actor, operatorPersonID: in.Operator}, nil
 }
 
-// licencePolicy says which of the licences a kind needs may be missing.
-type licencePolicy struct{ drugMayMiss, mfgMayMiss bool }
+// licencesMayMiss names the licences a kind holds that may stay a gap: none on [New], every one on
+// [NewImported], today's gaps on [Supplier.Update].
+type licencesMayMiss map[string]bool
 
-// normalise trims and checks the details and derives what the GSTIN states; licences says which of the
-// licences the kind needs may be missing.
-func normalise(d Details, licences licencePolicy) (Details, error) {
+func everyLicence() licencesMayMiss {
+	all := licencesMayMiss{}
+	for _, f := range GapFields() {
+		all[f] = true
+	}
+	return all
+}
+
+// normalise trims and checks the details and derives what the GSTIN states; mayMiss names the
+// licences the kind needs that may be missing.
+func normalise(d Details, mayMiss licencesMayMiss) (Details, error) {
 	var err error
 	if d.Name, err = validate.Text(ErrInvalid, "name", d.Name, MaxNameChars, false); err != nil {
 		return d, err
@@ -222,7 +231,7 @@ func normalise(d Details, licences licencePolicy) (Details, error) {
 	if d, err = normaliseIdentity(d); err != nil {
 		return d, err
 	}
-	return normaliseLicences(d, licences)
+	return normaliseLicences(d, mayMiss)
 }
 
 // normaliseIdentity settles the GSTIN, PAN and state code: the GSTIN fixes the state and carries the PAN.
@@ -266,9 +275,9 @@ func knownStateCode(code string) bool {
 	return (n >= 1 && n <= 38) || (n >= 96 && n <= 99)
 }
 
-// normaliseLicences checks the drug licences: a supplier holds the ones its kind needs
-// ([Kind.NeedsDrugLicence], [Kind.NeedsMfgLicence]), but the ones licences lets miss.
-func normaliseLicences(d Details, licences licencePolicy) (Details, error) {
+// normaliseLicences checks the drug licences: a supplier holds the ones its kind needs, by the one
+// per-kind rule its gaps are judged on ([Presence.MissingFields]), but the ones mayMiss names.
+func normaliseLicences(d Details, mayMiss licencesMayMiss) (Details, error) {
 	d.DrugLicence = strings.ToUpper(strings.TrimSpace(d.DrugLicence))
 	d.MfgLicence = strings.TrimSpace(d.MfgLicence)
 	if d.DrugLicence != "" {
@@ -280,9 +289,10 @@ func normaliseLicences(d Details, licences licencePolicy) (Details, error) {
 	if d.MfgLicence, err = validate.Text(ErrInvalid, "mfg_licence", d.MfgLicence, 100, true); err != nil {
 		return d, err
 	}
-	if (d.Kind.NeedsDrugLicence() && d.DrugLicence == "" && !licences.drugMayMiss) ||
-		(d.Kind.NeedsMfgLicence() && d.MfgLicence == "" && !licences.mfgMayMiss) {
-		return d, ErrLicenceRequired
+	for _, g := range presenceOf(d).MissingFields() {
+		if !mayMiss[g.Field] {
+			return d, fmt.Errorf("%w: %s", ErrLicenceRequired, g.Field)
+		}
 	}
 	return d, nil
 }
@@ -292,14 +302,9 @@ func normaliseLicences(d Details, licences licencePolicy) (Details, error) {
 // other details (Ruling 12); a licence the supplier holds is never cleared, and a supplier whose new
 // kind needs a licence it never needed brings it, as [New].
 func (s *Supplier) Update(d Details, now time.Time) error {
-	stillMissing := licencePolicy{}
+	stillMissing := licencesMayMiss{}
 	for _, g := range s.MissingFields() {
-		switch g.Field {
-		case FieldDrugLicence:
-			stillMissing.drugMayMiss = true
-		case FieldMfgLicence:
-			stillMissing.mfgMayMiss = true
-		}
+		stillMissing[g.Field] = true
 	}
 	nd, err := normalise(d, stillMissing)
 	if err != nil {

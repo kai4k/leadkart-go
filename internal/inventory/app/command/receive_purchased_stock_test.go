@@ -5,9 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
 func TestReceivePurchasedStock_CreatesTheBatchThenAddsToIt(t *testing.T) {
@@ -131,5 +133,59 @@ func TestReceivePurchasedStock_Refusals(t *testing.T) {
 	zero.Quantity = 0
 	if _, err := h.Handle(t.Context(), zero); !errors.Is(err, batch.ErrInvalid) {
 		t.Fatalf("zero quantity: got %v, want batch.ErrInvalid", err)
+	}
+}
+
+// A new batch carries the maker printed on it (ruling c on the trader's receipt): the name defaults to
+// the product's manufacturer, the licence has no default, and an existing batch needs neither.
+func TestReceivePurchasedStock_TheNewBatchCarriesItsPrintedMaker(t *testing.T) {
+	t.Parallel()
+	products, batches, movements := newFakeProductRepo(), newFakeBatchRepo(), newFakeMovementRepo()
+	tid, actor := newTenantID(t), newMembershipID(t)
+	named, err := product.New(product.ID(ids.NewV7().String()), tid, actor, product.Spec{SKU: "RC-M", Name: "Test Drug", DosageForm: "Tablet",
+		PackSize: "10", HSNCode: "3004", GSTRateBps: 500, Manufacturer: "Cipla Ltd"}, fixedNow)
+	if err != nil {
+		t.Fatalf("product.New: %v", err)
+	}
+	if err := products.Add(t.Context(), named); err != nil {
+		t.Fatalf("products.Add: %v", err)
+	}
+	unnamed := seedProduct(t, products, tid, actor, "RC-U")
+	h := command.NewReceivePurchasedStockHandler(products, batches, movements, sellabilitytest.Resolver(fixedNow),
+		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
+	base := command.ReceivePurchasedStockCommand{
+		TenantID: tid, ProductID: named.ID(), ActorMembershipID: actor, BatchNumber: "LOT-T",
+		ManufactureDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ExpiryDate: time.Date(2028, 1, 31, 0, 0, 0, 0, time.UTC),
+		ManufacturingLicenceNumber: "MFG/GJ/777", MRPPaise: 12000, LandedRatePaise: 4000, Quantity: 10, SourceReference: "GRN-0001",
+	}
+
+	noLicence := base
+	noLicence.ManufacturingLicenceNumber = ""
+	_, err = h.Handle(t.Context(), noLicence)
+	if got, ok := errors.AsType[*command.MakerRequiredError](err); !ok || got.Field != "manufacturing_licence_number" {
+		t.Fatalf("a new batch without its licence: got %v, want MakerRequiredError on manufacturing_licence_number", err)
+	}
+	noName := base
+	noName.ProductID = unnamed.ID()
+	_, err = h.Handle(t.Context(), noName)
+	if got, ok := errors.AsType[*command.MakerRequiredError](err); !ok || got.Field != "manufacturer_name" {
+		t.Fatalf("a new batch of a product without a manufacturer: got %v, want MakerRequiredError on manufacturer_name", err)
+	}
+	if len(batches.Batches) != 0 {
+		t.Fatalf("a refused receipt leaves no batch behind")
+	}
+
+	out, err := h.Handle(t.Context(), base)
+	if err != nil {
+		t.Fatalf("the name defaults to the product's manufacturer: %v", err)
+	}
+	b := batches.Batches[out.BatchID]
+	if b.ManufacturerName() != "Cipla Ltd" || b.ManufacturingLicenceNumber() != "MFG/GJ/777" {
+		t.Fatalf("maker %q %q, want the product's manufacturer and the line's licence", b.ManufacturerName(), b.ManufacturingLicenceNumber())
+	}
+	again := noLicence
+	again.SourceReference = "GRN-0002"
+	if _, err := h.Handle(t.Context(), again); err != nil {
+		t.Fatalf("an existing batch needs no maker: %v", err)
 	}
 }

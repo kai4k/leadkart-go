@@ -31,6 +31,32 @@ type ReceiptLine struct {
 	ReceivedQty int64
 	FreeQty     int64
 	RejectedQty int64
+	// The maker printed on the batch, read for a new batch of a medicine from a supplier that is not
+	// its manufacturer (a manufacturer is the maker of what it delivers). An empty name falls back to
+	// the product's manufacturer; the licence has no default.
+	ManufacturerName           string
+	ManufacturingLicenceNumber string
+}
+
+// The codes of a refused receipt line ([ReceiptLineError]).
+const (
+	// CodeSupplierKindCannotSupplyMedicine — a packing or other supplier delivers no medicine.
+	CodeSupplierKindCannotSupplyMedicine = "supplier_kind_cannot_supply_medicine"
+	// CodeRequired — the line lacks a member its new batch needs (the printed maker).
+	CodeRequired = "required"
+)
+
+// ReceiptLineError refuses one line of a goods receipt on one of its members: Index is the line's
+// position in the request (0-based), Field the member, Code why (422 validation_failed,
+// errors["lines[Index].Field"] = [Code]).
+type ReceiptLineError struct {
+	Index int
+	Field string
+	Code  string
+}
+
+func (e *ReceiptLineError) Error() string {
+	return fmt.Sprintf("post goods receipt: lines[%d].%s: %s", e.Index, e.Field, e.Code)
 }
 
 // PostGoodsReceiptCommand is the input of POST /purchase/goods-receipts. The caller's right to post
@@ -86,8 +112,10 @@ func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.R
 		stamper: itemStamper{products: products, materials: materials}, numbers: numbers, limits: limits, now: now, newID: newID, newMoveID: newMoveID}
 }
 
-// Handle posts the receipt. Refusals: supplier.ErrNotFound, ErrSupplierInactive, a [*completeness.MissingError]
-// (a medicine line of a supplier without a licence it needs: action receiving_goods), ErrWrongSupplier, purchaseorder.ErrNotReceivable /
+// Handle posts the receipt. Refusals: supplier.ErrNotFound, ErrSupplierInactive, a [*ReceiptLineError] (a
+// medicine line of a packing or other supplier; a new batch whose maker is unknown), a
+// [*completeness.MissingError] (a medicine line of a supplier without a licence it needs: action
+// receiving_goods), ErrWrongSupplier, purchaseorder.ErrNotReceivable /
 // ErrOverReceipt, ErrItemMismatch, goodsreceipt.ErrInvalid, ErrBatchMismatch, ErrBatchExpired, and the
 // product / material refusals. On any error nothing is written.
 func (h PostGoodsReceiptHandler) Handle(ctx context.Context, cmd PostGoodsReceiptCommand) (PostGoodsReceiptResult, error) {
@@ -183,11 +211,9 @@ func (h PostGoodsReceiptHandler) resolveLines(ctx context.Context, cmd PostGoods
 		}
 	}
 	out := make([]goodsreceipt.LineInput, 0, len(cmd.Lines))
-	for _, l := range cmd.Lines {
-		if l.Kind == goodsreceipt.LineProduct {
-			if err := sup.RequireLicencesToReceive(); err != nil {
-				return nil, err // 422 missing_field: the supplier, the licence, receiving_goods
-			}
+	for i, l := range cmd.Lines {
+		if err := mayDeliver(sup, i, l); err != nil {
+			return nil, err
 		}
 		in := goodsreceipt.LineInput{Kind: l.Kind, ItemID: l.ItemID, POLineNo: l.POLineNo, BatchNumber: l.BatchNumber, MfgDate: l.MfgDate,
 			ExpiryDate: l.ExpiryDate, MRPPaise: l.MRPPaise, RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, FreeQty: l.FreeQty, RejectedQty: l.RejectedQty}
@@ -236,10 +262,14 @@ func (h PostGoodsReceiptHandler) moveStock(ctx context.Context, cmd PostGoodsRec
 		}
 		switch l.Kind {
 		case goodsreceipt.LineProduct:
+			maker, licence := batchMaker(sup, cmd.Lines[l.LineNo-1])
 			res, err := h.stock.ReceiveStock(ctx, ReceiveStockRequest{TenantID: cmd.TenantID, Actor: cmd.Actor, ProductID: l.ItemID,
-				BatchNumber: l.BatchNumber, ManufactureDate: l.MfgDate, ExpiryDate: l.ExpiryDate, ManufacturerName: sup.Details().Name,
-				ManufacturingLicenceNumber: sup.Details().MfgLicence, MRPPaise: l.MRPPaise, LandedRatePaise: l.LandedRatePaise(),
+				BatchNumber: l.BatchNumber, ManufactureDate: l.MfgDate, ExpiryDate: l.ExpiryDate, ManufacturerName: maker,
+				ManufacturingLicenceNumber: licence, MRPPaise: l.MRPPaise, LandedRatePaise: l.LandedRatePaise(),
 				Quantity: qty, Reference: number})
+			if mr, ok := errors.AsType[*MakerRequiredError](err); ok {
+				return nil, &ReceiptLineError{Index: l.LineNo - 1, Field: mr.Field, Code: CodeRequired}
+			}
 			if err != nil {
 				return nil, fmt.Errorf("line %d: %w", l.LineNo, err)
 			}
@@ -273,4 +303,26 @@ func compareStrings(a, b string) int {
 func dedupe(in []string) []string {
 	slices.Sort(in)
 	return slices.Compact(in)
+}
+
+// mayDeliver is nil when the supplier may deliver line i: a medicine comes only from a kind that sells
+// medicines ([*ReceiptLineError] on product_id) holding the licences its kind needs (the
+// [*completeness.MissingError], action receiving_goods).
+func mayDeliver(sup *supplier.Supplier, i int, l ReceiptLine) error {
+	if l.Kind != goodsreceipt.LineProduct {
+		return nil
+	}
+	if !sup.Details().Kind.SuppliesMedicine() {
+		return &ReceiptLineError{Index: i, Field: "product_id", Code: CodeSupplierKindCannotSupplyMedicine}
+	}
+	return sup.RequireLicencesToReceive()
+}
+
+// batchMaker is the maker a new batch of a medicine line carries: a manufacturer is the maker of what
+// it delivers; any other supplier's line names the maker printed on the batch.
+func batchMaker(sup *supplier.Supplier, l ReceiptLine) (name, licence string) {
+	if d := sup.Details(); d.Kind == supplier.KindManufacturer {
+		return d.Name, d.MfgLicence
+	}
+	return l.ManufacturerName, l.ManufacturingLicenceNumber
 }

@@ -1,6 +1,10 @@
 package supplier
 
-import "github.com/leadkart/leadkart-go/internal/common/completeness"
+import (
+	"slices"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+)
 
 // The field codes of the supplier gaps, in the order [Supplier.MissingFields] lists them.
 const (
@@ -11,12 +15,18 @@ const (
 // GapFields is every field a supplier may miss, in the order [Supplier.MissingFields] lists them.
 func GapFields() []string { return []string{FieldDrugLicence, FieldMfgLicence} }
 
-// NeedsDrugLicence reports whether a supplier of kind k sells medicines under its own drug (sale)
-// licence: a manufacturer and a trading supplier (the Indian drug-trade norm, controller ruling c2).
-func (k Kind) NeedsDrugLicence() bool { return k == KindManufacturer || k == KindSupplier }
+// licencesByKind is the one per-kind licence rule, in [GapFields] order: a manufacturer holds its drug
+// (sale) and manufacturing licences, a trading supplier its drug licence (the Indian drug-trade norm,
+// controller ruling c2); a packing or other supplier sells no medicine and holds none. The gaps
+// ([Presence.MissingFields]), create and edit ([normaliseLicences]) all read it.
+var licencesByKind = map[Kind][]string{
+	KindManufacturer: {FieldDrugLicence, FieldMfgLicence},
+	KindSupplier:     {FieldDrugLicence},
+}
 
-// NeedsMfgLicence reports whether a supplier of kind k holds a manufacturing licence: a manufacturer.
-func (k Kind) NeedsMfgLicence() bool { return k == KindManufacturer }
+// SuppliesMedicine reports whether a supplier of kind k may deliver a medicine: a kind that sells
+// under a drug licence. A packing or other supplier delivers packing material only.
+func (k Kind) SuppliesMedicine() bool { return slices.Contains(licencesByKind[k], FieldDrugLicence) }
 
 // Presence is what a supplier's gaps are judged on: its kind and licences. A read model that holds
 // the row (not the aggregate) judges its gaps with it, by the one rule.
@@ -25,47 +35,42 @@ type Presence struct {
 	DrugLicence, MfgLicence string
 }
 
-// MissingFields is the gaps of the supplier, in [GapFields] order: a licence its kind needs and it
-// lacks. Each blocks receiving goods from it.
+// MissingFields is the gaps of the supplier, in [GapFields] order: a licence its kind holds
+// ([licencesByKind]) and it lacks. Each blocks receiving goods from it.
 func (p Presence) MissingFields() []completeness.Gap {
 	var gaps []completeness.Gap
-	if p.Kind.NeedsDrugLicence() && p.DrugLicence == "" {
-		gaps = append(gaps, completeness.GapOf(completeness.KindSupplier, FieldDrugLicence))
-	}
-	if p.Kind.NeedsMfgLicence() && p.MfgLicence == "" {
-		gaps = append(gaps, completeness.GapOf(completeness.KindSupplier, FieldMfgLicence))
+	for _, field := range licencesByKind[p.Kind] {
+		if p.licence(field) == "" {
+			gaps = append(gaps, completeness.GapOf(completeness.KindSupplier, field))
+		}
 	}
 	return gaps
 }
 
+func (p Presence) licence(field string) string {
+	if field == FieldMfgLicence {
+		return p.MfgLicence
+	}
+	return p.DrugLicence
+}
+
+func presenceOf(d Details) Presence {
+	return Presence{Kind: d.Kind, DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence}
+}
+
 // MissingFields is the supplier's gaps (computed, never stored), each with what it blocks.
 func (s *Supplier) MissingFields() []completeness.Gap {
-	return s.presence().MissingFields()
+	return presenceOf(s.d).MissingFields()
 }
 
-func (s *Supplier) presence() Presence {
-	return Presence{Kind: s.d.Kind, DrugLicence: s.d.DrugLicence, MfgLicence: s.d.MfgLicence}
-}
-
-// RequireLicencesToReceive is nil when the supplier may deliver a medicine, else the
-// [*completeness.MissingError] of the first licence it lacks (action receiving_goods): every kind
-// needs a drug licence to sell a medicine, and a manufacturer its manufacturing licence too.
+// RequireLicencesToReceive is nil when the supplier holds every licence its kind needs, else the
+// [*completeness.MissingError] of the first it lacks (action receiving_goods). Whether the kind may
+// deliver a medicine at all is [Kind.SuppliesMedicine].
 func (s *Supplier) RequireLicencesToReceive() error {
-	field := s.licenceMissingToReceive()
-	if field == "" {
+	gaps := s.MissingFields()
+	if len(gaps) == 0 {
 		return nil
 	}
 	return &completeness.MissingError{Kind: completeness.KindSupplier, RecordID: s.id.String(), RecordName: s.d.Name,
-		Field: field, Action: completeness.ActionReceivingGoods}
-}
-
-// licenceMissingToReceive is the first licence a medicine delivery needs and the supplier lacks; "" when none.
-func (s *Supplier) licenceMissingToReceive() string {
-	switch {
-	case s.d.DrugLicence == "":
-		return FieldDrugLicence
-	case s.d.Kind.NeedsMfgLicence() && s.d.MfgLicence == "":
-		return FieldMfgLicence
-	}
-	return ""
+		Field: gaps[0].Field, Action: completeness.ActionReceivingGoods}
 }

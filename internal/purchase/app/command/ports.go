@@ -44,6 +44,13 @@ var (
 	ErrBillNotOfSupplier = errors.New("purchase: the bill belongs to another supplier")
 )
 
+// MakerRequiredError — Inventory refused a NEW batch whose printed maker is unknown; Field is the
+// receipt line member (manufacturer_name or manufacturing_licence_number). The receipt answers it as a
+// [*ReceiptLineError] on the line.
+type MakerRequiredError struct{ Field string }
+
+func (e *MakerRequiredError) Error() string { return "purchase: a new batch needs its " + e.Field }
+
 // ItemFacts are the catalogue facts a document line stamps from the master.
 type ItemFacts struct {
 	Name       string

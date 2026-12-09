@@ -8967,6 +8967,10 @@ paths:
         units never enter stock. Without `purchase_order_id` the caller also needs
         `purchase.receipts.direct` (403 `direct_receipt_not_allowed`). Both the purchase team and the
         godown hold `purchase.receipts.manage`. Non-fatal `warnings`: `past_sellable_cutoff`.
+        A new batch carries the maker printed on it: a `manufacturer`'s receipt stamps the manufacturer
+        itself (its name and manufacturing licence); any other supplier's line names it in
+        `manufacturer_name` (default: the product's manufacturer) and `manufacturing_licence_number`. An
+        existing batch keeps its maker. A `packing` or `other` supplier delivers no medicine.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -8982,7 +8986,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`po_not_receivable`, `over_receipt` (accepted units above the order plus the company's `purchase.over_receipt_bps` allowance, default 0, or free units above the scheme), `batch_mismatch` (the batch exists with another expiry or MRP), `batch_expired`, `batch_conflict` (another receipt created the same new batch at the same moment: post again), `insufficient_material_stock`, `duplicate_receipt` (this challan's line is already booked; `existing_number` names the receipt)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_goods_receipt`, `invalid_batch` (a manufacture date after today, a bad batch spec), `missing_field` (a medicine line from a supplier without a licence its kind needs, or without a drug licence: the body names the supplier and the licence, `missing{kind: supplier, record_id, record_name, field, action: receiving_goods}`), `supplier_inactive`, `supplier_mismatch`, `item_mismatch`, `product_not_found`, `product_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors` keyed by the line (0-based): `errors['lines[i].product_id'] = [supplier_kind_cannot_supply_medicine]` (a medicine line from a `packing` or `other` supplier), `errors['lines[i].manufacturer_name']` or `errors['lines[i].manufacturing_licence_number'] = [required]` (a new batch from a supplier that is not its manufacturer, without its printed maker), `invalid_goods_receipt`, `invalid_batch` (a manufacture date after today, a bad batch spec), `missing_field` (a medicine line from a supplier without a licence its kind needs, or without a drug licence: the body names the supplier and the licence, `missing{kind: supplier, record_id, record_name, field, action: receiving_goods}`), `supplier_inactive`, `supplier_mismatch`, `item_mismatch`, `product_not_found`, `product_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -14486,6 +14490,8 @@ components:
         received_qty: { type: integer, format: int64, description: Accepted units }
         free_qty: { type: integer, format: int64 }
         rejected_qty: { type: integer, format: int64, description: Goes back with the truck; never enters stock }
+        manufacturer_name: { type: string, maxLength: 200, description: "The maker printed on a NEW batch of a medicine from a supplier that is not its manufacturer (a manufacturer's receipt stamps itself). Default: the product's manufacturer. Ignored for an existing batch." }
+        manufacturing_licence_number: { type: string, maxLength: 100, description: "The maker's manufacturing licence printed on a NEW batch of a medicine from a supplier that is not its manufacturer; no default (422 `validation_failed` on the line without it). Ignored for an existing batch." }
 
     PurchaseGoodsReceiptRequest:
       type: object

@@ -335,6 +335,11 @@ type ReceiptLineRequest struct {
 	ReceivedQty int64  `json:"received_qty"`
 	FreeQty     int64  `json:"free_qty"`
 	RejectedQty int64  `json:"rejected_qty"`
+	// The maker printed on the batch, for a new batch of a medicine from a supplier that is not its
+	// manufacturer (a manufacturer's receipt stamps the manufacturer itself). The name defaults to the
+	// product's manufacturer; a new batch without either answers 422 validation_failed on the line.
+	ManufacturerName           string `json:"manufacturer_name,omitempty"`
+	ManufacturingLicenceNumber string `json:"manufacturing_licence_number,omitempty"`
 }
 
 // GoodsReceiptRequest is the body of POST /goods-receipts. purchase_order_id empty = a receipt without

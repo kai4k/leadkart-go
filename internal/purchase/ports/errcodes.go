@@ -15,6 +15,8 @@ const (
 	errCodeForbidden            = "forbidden"
 	errCodeUnauthenticated      = "unauthenticated"
 	errCodeInternalError        = "internal_error"
+	// errCodeValidationFailed is a refused body member, keyed in errors (a goods-receipt line: lines[i].field).
+	errCodeValidationFailed = "validation_failed"
 
 	// the lists' search box (`q`), the identity directory's codes
 	errCodeSearchQueryTooShort = "search_query_too_short"

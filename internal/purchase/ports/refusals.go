@@ -2,6 +2,7 @@ package ports
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -137,6 +138,11 @@ func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
 			Problem: httpanswer.Problem{Type: httpanswer.ProblemType(code), Title: http.StatusText(status), Status: status,
 				Detail: mm.Error(), Error: code, Message: mm.Error()},
 			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise, TolerancePaise: mm.TolerancePaise})
+		return true
+	}
+	if le, ok := errors.AsType[*command.ReceiptLineError](err); ok {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed,
+			map[string][]string{fmt.Sprintf("lines[%d].%s", le.Index, le.Field): {le.Code}})
 		return true
 	}
 	var dup *goodsreceipt.DuplicateError

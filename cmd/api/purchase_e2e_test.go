@@ -462,3 +462,74 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *t
 		t.Fatalf("a receipt from an unknown supplier: %v, want a refusal (not a deadline)", err)
 	}
 }
+
+// A receipt line carries the maker printed on a new batch (controller ruling 3, option c): a trader's
+// line names it, a trader's line without the licence is refused on that line, and a packing supplier
+// delivers no medicine. Each refusal writes nothing.
+func TestE2E_Purchase_ATradersReceiptCarriesThePrintedMaker(t *testing.T) {
+	r := newPurchaseRig(t)
+	newSupplier := func(name, kind, drugLicence string) string {
+		t.Helper()
+		req := purchaseports.SupplierRequest{Name: ptr(name), Kind: ptr(kind), StateCode: ptr("27"), PaymentTermsDays: intPtr(30)}
+		if drugLicence != "" {
+			req.DrugLicence = ptr(drugLicence)
+		}
+		st, out := r.post(t, "/suppliers", req)
+		if st != http.StatusCreated {
+			t.Fatalf("create %s supplier: %d %v", kind, st, out)
+		}
+		id, _ := out["id"].(string)
+		return id
+	}
+	direct := func(supplierID, ref string, line func(*purchaseports.ReceiptLineRequest)) purchaseports.GoodsReceiptRequest {
+		req := r.receipt("", 10, 0, 0)
+		req.SupplierID, req.SupplierRef = supplierID, ref
+		req.Lines[0].POLineNo, req.Lines[0].RatePaise, req.Lines[0].BatchNumber = 0, 4000, "LOT-"+ref
+		line(&req.Lines[0])
+		return req
+	}
+	lineErrors := func(out map[string]any) map[string]any {
+		errs, _ := out["errors"].(map[string]any)
+		return errs
+	}
+	trader := newSupplier("Trade House", "supplier", "MH-W-20B-54321")
+
+	// a trader's new batch without its manufacturing licence: 422 on the line's member
+	st, out := r.post(t, "/goods-receipts", direct(trader, "T-1", func(l *purchaseports.ReceiptLineRequest) { l.ManufacturerName = "Cipla Ltd" }))
+	if got, _ := lineErrors(out)["lines[0].manufacturing_licence_number"].([]any); st != http.StatusUnprocessableEntity ||
+		codeOf(out) != "validation_failed" || len(got) != 1 || got[0] != "required" {
+		t.Fatalf("a trader's line without the licence: %d %v, want 422 validation_failed lines[0].manufacturing_licence_number", st, out)
+	}
+	// the product names no manufacturer, so a line without the name is refused on the name
+	st, out = r.post(t, "/goods-receipts", direct(trader, "T-2", func(l *purchaseports.ReceiptLineRequest) { l.ManufacturingLicenceNumber = "MFG/GJ/777" }))
+	if _, ok := lineErrors(out)["lines[0].manufacturer_name"]; st != http.StatusUnprocessableEntity || !ok {
+		t.Fatalf("a trader's line without the maker's name: %d %v, want 422 lines[0].manufacturer_name", st, out)
+	}
+
+	// the line's maker is stamped on the new batch
+	st, out = r.post(t, "/goods-receipts", direct(trader, "T-3", func(l *purchaseports.ReceiptLineRequest) {
+		l.ManufacturerName, l.ManufacturingLicenceNumber = "Cipla Ltd", "MFG/GJ/777"
+	}))
+	if st != http.StatusCreated {
+		t.Fatalf("a trader's receipt with the maker: %d %v", st, out)
+	}
+	grn, _ := out["id"].(string)
+	batchID, _, _ := r.batchOf(t, grn)
+	b := r.f.authedJSON(t, http.MethodGet, "/api/v1/inventory/batches/"+batchID, r.tok, nil)
+	var dto invports.BatchDto
+	if err := json.Unmarshal(b.body, &dto); err != nil || dto.ManufacturerName == nil || *dto.ManufacturerName != "Cipla Ltd" ||
+		dto.ManufacturingLicenceNumber == nil || *dto.ManufacturingLicenceNumber != "MFG/GJ/777" {
+		t.Fatalf("batch maker %s (%v), want Cipla Ltd / MFG/GJ/777", b.body, err)
+	}
+
+	// a packing supplier delivers no medicine: refused on the line's product
+	packing := newSupplier("Carton Co", "packing", "")
+	st, out = r.post(t, "/goods-receipts", direct(packing, "P-1", func(*purchaseports.ReceiptLineRequest) {}))
+	if got, _ := lineErrors(out)["lines[0].product_id"].([]any); st != http.StatusUnprocessableEntity || codeOf(out) != "validation_failed" ||
+		len(got) != 1 || got[0] != "supplier_kind_cannot_supply_medicine" {
+		t.Fatalf("a packing supplier's medicine: %d %v, want 422 lines[0].product_id supplier_kind_cannot_supply_medicine", st, out)
+	}
+	if items, _ := r.get(t, "/goods-receipts")["items"].([]any); len(items) != 1 {
+		t.Fatalf("receipts %d, want only the accepted one", len(items))
+	}
+}
