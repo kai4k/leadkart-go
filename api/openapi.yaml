@@ -11960,7 +11960,7 @@ components:
         profile_updated_by_membership_id: { type: string, format: uuid }
         missing_fields:
           type: array
-          description: 'The customer gaps (phone, pincode, address, state_code), each with the actions it blocks; always present, empty for a complete customer and for any lead not converted.'
+          description: 'The lead''s gaps (phone, pincode, address, state_code), each with the actions it blocks, named at any stage (the actions refuse on them at any stage); always present, empty for a complete lead.'
           items: { $ref: '#/components/schemas/MissingFieldGap' }
         incomplete:                  { type: boolean, description: '`missing_fields` is not empty.' }
 
