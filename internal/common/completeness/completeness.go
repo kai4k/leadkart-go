@@ -1,0 +1,142 @@
+// Package completeness is the shared kernel of incomplete records (workbook importer, owner
+// 2026-12-09: "import incomplete, and block only the action that needs the field").
+//
+// A record imported without an optional field is created, incomplete: each module's domain
+// computes its record's gaps ([Gap]) from its own state, never stores them. [GapOf] is the one
+// table of what each missing field blocks; a field it does not list blocks nothing. An action
+// that stops for a missing field answers [*MissingError], which every HTTP port writes as the
+// one problem, 422 missing_field (completenesshttp.WriteProblem). A fill sets a missing field
+// once ([*AlreadySetError]); an import has one author ([CheckAuthor]). Stdlib, errs and uuid only:
+// the HTTP side lives in completenesshttp, so a domain may import this package.
+package completeness
+
+import (
+	"errors"
+	"slices"
+)
+
+// Kind is the kind of record a gap belongs to.
+type Kind string
+
+// The kinds of record that carry gaps.
+const (
+	KindProduct  Kind = "product"
+	KindBatch    Kind = "batch"
+	KindSupplier Kind = "supplier"
+	KindCustomer Kind = "customer"
+	KindCompany  Kind = "company"
+)
+
+// Action is an action a missing field blocks.
+type Action string
+
+// The actions a missing field may block.
+const (
+	ActionQuoting   Action = "quoting"
+	ActionInvoicing Action = "invoicing"
+	ActionSelling   Action = "selling"
+	ActionCalling   Action = "calling"
+	ActionDispatch  Action = "dispatch"
+	// ActionPurchasing is a purchase line (bill, receipt, debit note): it taxes with the
+	// product's GST rate (owner 2026-12-09, preflight H2: never a silent 0% input tax).
+	ActionPurchasing Action = "purchasing"
+)
+
+// Gap is one missing field of a record and the actions it blocks (none: it is only shown). It is
+// also the wire shape of a record DTO's missing_fields member ([GapsOf]).
+type Gap struct {
+	Field  string   `json:"field"`
+	Blocks []Action `json:"blocks"`
+}
+
+// gapTable is the one table of what each missing field blocks, per kind. A field of the kind
+// that is not listed here blocks nothing.
+//
+//nolint:gochecknoglobals // the one read-only table; GapOf hands out copies
+var gapTable = map[Kind]map[string][]Action{
+	KindProduct: {
+		"hsn_code": {ActionQuoting, ActionInvoicing},
+		// A purchase line taxes with the rate; a missing HSN alone does not stop it (owner, H2).
+		"gst_rate": {ActionQuoting, ActionInvoicing, ActionPurchasing},
+	},
+	KindBatch: {
+		"expiry_date": {ActionSelling},
+		"mrp":         {ActionQuoting, ActionInvoicing},
+	},
+	KindCustomer: {
+		"phone":      {ActionCalling},
+		"pincode":    {ActionDispatch},
+		"address":    {ActionDispatch},
+		"state_code": {ActionQuoting, ActionInvoicing},
+	},
+	KindCompany: {
+		"gstin": {ActionInvoicing},
+		"state": {ActionInvoicing},
+	},
+}
+
+// GapOf is the gap of a missing field of a record of kind: the field and what it blocks, from
+// the one table. A field the table does not list blocks nothing (Blocks is nil). The Blocks
+// slice is the caller's own.
+func GapOf(kind Kind, field string) Gap {
+	return Gap{Field: field, Blocks: slices.Clone(gapTable[kind][field])}
+}
+
+// GapsOf is the gaps of a record's missing fields, in their order, each naming what it blocks:
+// the missing_fields member of a record DTO. Never nil, and no Blocks is nil (a field that blocks
+// nothing answers "blocks": []).
+func GapsOf(kind Kind, fields []string) []Gap {
+	out := make([]Gap, 0, len(fields))
+	for _, f := range fields {
+		g := GapOf(kind, f)
+		if g.Blocks == nil {
+			g.Blocks = []Action{}
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+// Note is a value an import dropped and why: the field, a code (invalid, too_long, ...) and the
+// value as the file had it. The record is created without the field (it is then a gap); the note
+// tells the importer what was dropped. One type for every kind (preflight m3).
+type Note struct {
+	Field    string `json:"field"`
+	Code     string `json:"code"`
+	Original string `json:"original"`
+}
+
+// Fields is the field codes of gaps, in their order; never nil.
+func Fields(gaps []Gap) []string {
+	out := make([]string, 0, len(gaps))
+	for _, g := range gaps {
+		out = append(out, g.Field)
+	}
+	return out
+}
+
+// ErrMissingField is matched (errors.Is) by every [*MissingError].
+var ErrMissingField = errors.New("completeness: a field the action needs is missing")
+
+// MissingError is an action stopped because a record misses a field the action needs. It names
+// the record (so the message can link to it) and the field to add.
+type MissingError struct {
+	Kind       Kind
+	RecordID   string
+	RecordName string
+	Field      string
+	Action     Action
+	// Path is the request field it concerns ("items[2].product_id"); "" for none.
+	Path string
+}
+
+// Error is the log text: the record, the field it misses and the action that needs it.
+func (e *MissingError) Error() string {
+	return "completeness: " + string(e.Kind) + " " + quoted(e.RecordName) + " (" + e.RecordID + ") has no " +
+		e.Field + ", needed for " + string(e.Action)
+}
+
+// Is makes errors.Is(err, ErrMissingField) match.
+func (e *MissingError) Is(target error) bool { return target == ErrMissingField }
+
+func quoted(s string) string { return "\"" + s + "\"" }

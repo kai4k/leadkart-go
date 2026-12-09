@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -24,18 +26,26 @@ import (
 // are read by a [ProductReader] in one statement, not assembled from
 // repositories.
 type ProductView struct {
-	ID           string
-	TenantID     string
-	SKU          string
-	Name         string
+	ID       string
+	TenantID string
+	SKU      string
+	Name     string
+	// DosageForm, PackSize and HSNCode are "" and GSTRateBps nil when an import left them missing
+	// (MissingFields names them).
 	DosageForm   string
 	PackSize     string
 	HSNCode      string
-	GSTRateBps   int
+	GSTRateBps   *int
 	Manufacturer string
 	IsActive     bool
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// OwnBrand is whether the company sells it under its own brand; nil when not known.
+	OwnBrand  *bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	// MissingFields is the product's gaps (completeness), computed by the query handlers from the
+	// row and the company policy (drug_schedule only when the company requires a schedule); never
+	// nil.
+	MissingFields []string
 
 	ProductCategory          string
 	ReorderLevel             int
@@ -88,6 +98,10 @@ type ProductListFilter struct {
 	// ExpiringWithinDays, when set, keeps products whose EarliestExpiry is
 	// on or before today plus that many days.
 	ExpiringWithinDays *int
+	// Missing, when set, keeps the products with that gap: a product field ([product.GapFields])
+	// or "batch." and a batch field ([batch.GapFields]), a batch of the product missing it. The
+	// port refuses any other value.
+	Missing string
 }
 
 // ProductReader is the read side of the product screens, declared with its
@@ -192,6 +206,10 @@ func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQ
 	if err != nil {
 		return pagination.Page[ProductView]{}, fmt.Errorf("list products: %w", err)
 	}
+	if q.Filter.Missing == product.FieldDrugSchedule && !scheduleRequired(w) {
+		// No schedule required: no product misses one (the gap does not exist).
+		return pagination.Page[ProductView]{Items: []ProductView{}}, nil
+	}
 	rows, err := h.products.ListProducts(ctx, q.TenantID, q.Filter, w, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[ProductView]{}, fmt.Errorf("list products: %w", err)
@@ -208,8 +226,13 @@ func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQ
 	return page, nil
 }
 
-// labelled fills the labels of the company lists the product ids point into.
+// labelled fills the labels of the company lists the product ids point into, and the product's
+// gaps (drug_schedule is a gap only when the company requires a schedule).
 func labelled(v ProductView, w sellability.Window) ProductView {
+	v.MissingFields = completeness.Fields(product.Presence{
+		DosageForm: v.DosageForm, PackSize: v.PackSize, HSNCode: v.HSNCode,
+		HasGSTRate: v.GSTRateBps != nil, DrugScheduleClassID: v.DrugScheduleClassID,
+	}.MissingFields(scheduleRequired(w)))
 	for _, r := range w.Policy.Tax.GSTRates {
 		if r.ID == v.GSTRateID {
 			v.GSTRateLabel = r.Label
@@ -219,4 +242,10 @@ func labelled(v ProductView, w sellability.Window) ProductView {
 		v.DrugScheduleLabel = c.Label
 	}
 	return v
+}
+
+// scheduleRequired reports whether the company requires a drug schedule on every product: only
+// then is a missing schedule a gap.
+func scheduleRequired(w sellability.Window) bool {
+	return w.Policy.DrugSchedule.Mode == commercepolicy.DrugScheduleRequired
 }

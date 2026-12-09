@@ -1,0 +1,239 @@
+package batch_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
+)
+
+func ptr[T any](v T) *T { return &v }
+
+func importedBatch(t *testing.T, spec batch.ImportSpec) *batch.Batch {
+	t.Helper()
+	id, pid, tid, actor := freshIDs(t)
+	b, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, spec, fixedNow)
+	require.NoError(t, err)
+	return b
+}
+
+func TestImport_BatchWithoutExpiryTakesStockButCannotBeReserved(t *testing.T) {
+	t.Parallel()
+	today := fixedNow
+	b := importedBatch(t, batch.ImportSpec{BatchNumber: "NB24"})
+	require.NoError(t, b.ApplyMovement(batch.MovementInbound, 10, fixedNow, today))
+	require.ErrorIs(t, b.ApplyMovement(batch.MovementReservation, 1, fixedNow, today), batch.ErrExpiryMissing)
+	require.Equal(t, []string{"expiry_date", "mrp", "purchase_price", "manufacturer_name", "manufacturing_licence_number"}, completeness.Fields(b.MissingFields()))
+	require.Empty(t, b.PullEvents())
+	require.False(t, b.HasExpiry())
+}
+
+func TestImport_BatchWithoutExpiryNeverLeavesAsASale(t *testing.T) {
+	t.Parallel()
+	b := importedBatch(t, batch.ImportSpec{BatchNumber: "NB24"})
+	require.NoError(t, b.ApplyMovement(batch.MovementInbound, 10, fixedNow, fixedNow))
+	require.ErrorIs(t, b.ApplyMovement(batch.MovementOutbound, 1, fixedNow, fixedNow), batch.ErrExpiryMissing)
+	require.NoError(t, b.ApplyMovement(batch.MovementAdjustment, -1, fixedNow, fixedNow), "a count correction down is allowed (preflight M11)")
+	require.NoError(t, b.ApplyMovement(batch.MovementAdjustment, 2, fixedNow, fixedNow), "a count correction up is allowed")
+	require.NoError(t, b.ApplyMovement(batch.MovementQuarantine, 3, fixedNow, fixedNow), "it may be set apart")
+	require.NoError(t, b.ApplyMovement(batch.MovementWriteOff, 1, fixedNow, fixedNow))
+	require.Equal(t, int64(10), b.QuantityOnHand())
+	require.False(t, b.IsPastPrintedExpiry(fixedNow.AddDate(50, 0, 0)), "no expiry is never past it")
+}
+
+func TestImport_MissingFieldsCarryWhatTheyBlock(t *testing.T) {
+	t.Parallel()
+	b := importedBatch(t, batch.ImportSpec{BatchNumber: "NB24"})
+	for _, g := range b.MissingFields() {
+		require.Equal(t, completeness.GapOf(completeness.KindBatch, g.Field), g)
+	}
+}
+
+func TestImport_KeepsEveryGivenField(t *testing.T) {
+	t.Parallel()
+	mfg, exp := farFutureDates()
+	supplier := ids.NewV7().String()
+	b := importedBatch(t, batch.ImportSpec{
+		BatchNumber: " NB24 ", ExpiryDate: exp, ManufactureDate: mfg, ManufacturerName: "Nemo Labs",
+		ManufacturingLicenceNumber: "ML-1", SupplierID: supplier, MRPPaise: ptr(int64(0)), PurchasePricePaise: ptr(int64(900)),
+	})
+	require.Empty(t, b.MissingFields())
+	require.Equal(t, "NB24", b.BatchNumber())
+	require.Equal(t, supplier, b.SupplierID())
+	mrp, ok := b.MRPPaise()
+	require.True(t, ok, "an MRP of 0 is an MRP")
+	require.Equal(t, int64(0), mrp)
+	require.Equal(t, mfg, b.ManufactureDate())
+	require.True(t, b.HasExpiry())
+}
+
+func TestImport_RefusesAnInvalidValue(t *testing.T) {
+	t.Parallel()
+	mfg, exp := farFutureDates()
+	id, pid, tid, actor := freshIDs(t)
+	for name, spec := range map[string]batch.ImportSpec{
+		"no batch number":         {},
+		"expiry not a month end":  {BatchNumber: "B", ExpiryDate: time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC)},
+		"expiry before mfg":       {BatchNumber: "B", ExpiryDate: exp, ManufactureDate: exp.AddDate(1, 0, 0)},
+		"negative mrp":            {BatchNumber: "B", MRPPaise: ptr(int64(-1))},
+		"supplier not a uuid":     {BatchNumber: "B", SupplierID: "S1"},
+		"manufacturer too long":   {BatchNumber: "B", ManufacturerName: strings.Repeat("m", 201)},
+		"negative purchase price": {BatchNumber: "B", ManufactureDate: mfg, PurchasePricePaise: ptr(int64(-1))},
+	} {
+		_, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, spec, fixedNow)
+		require.ErrorIs(t, err, batch.ErrInvalid, name)
+	}
+}
+
+func TestNew_ManufactureDateIsOptional(t *testing.T) {
+	t.Parallel()
+	bid, pid, tid, actor := freshIDs(t)
+	spec := validBatchSpec()
+	spec.ManufactureDate = time.Time{}
+	b, err := batch.New(bid, pid, tid, actor, spec, fixedNow)
+	require.NoError(t, err)
+	require.True(t, b.ManufactureDate().IsZero())
+	require.Empty(t, b.MissingFields(), "manufacture date is never a missing field")
+}
+
+func TestNormaliseImport_DropsInvalidOptionalWithANote(t *testing.T) {
+	t.Parallel()
+	_, exp := farFutureDates()
+	notMonthEnd := time.Date(2028, 1, 15, 0, 0, 0, 0, time.UTC)
+	spec, notes := batch.NormaliseImport(batch.ImportSpec{
+		BatchNumber: "NB24", ExpiryDate: notMonthEnd, ManufactureDate: exp.AddDate(0, 1, 0),
+		ManufacturerName: strings.Repeat("m", 201), ManufacturingLicenceNumber: strings.Repeat("l", 101),
+		SupplierID: "S1", MRPPaise: ptr(int64(-1)), PurchasePricePaise: ptr(int64(-2)),
+	})
+	require.Equal(t, "NB24", spec.BatchNumber)
+	require.True(t, spec.ExpiryDate.IsZero())
+	require.False(t, spec.ManufactureDate.IsZero(), "without an expiry the manufacture date stands")
+	require.Equal(t, "", spec.ManufacturerName)
+	require.Equal(t, "", spec.ManufacturingLicenceNumber)
+	require.Equal(t, "", spec.SupplierID)
+	require.Nil(t, spec.MRPPaise)
+	require.Nil(t, spec.PurchasePricePaise)
+	require.Equal(t, []completeness.Note{
+		{Field: "expiry_date", Code: "invalid", Original: "2028-01-15"},
+		{Field: "manufacturer_name", Code: "too_long", Original: strings.Repeat("m", 201)},
+		{Field: "manufacturing_licence_number", Code: "too_long", Original: strings.Repeat("l", 101)},
+		{Field: "supplier_id", Code: "invalid", Original: "S1"},
+		{Field: "mrp", Code: "invalid", Original: "-1"},
+		{Field: "purchase_price", Code: "invalid", Original: "-2"},
+	}, notes)
+	id, pid, tid, actor := freshIDs(t)
+	_, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, spec, fixedNow)
+	require.NoError(t, err, "a normalised spec always imports")
+}
+
+func TestNormaliseImport_DropsAManufactureDateNotBeforeTheExpiry(t *testing.T) {
+	t.Parallel()
+	_, exp := farFutureDates()
+	spec, notes := batch.NormaliseImport(batch.ImportSpec{BatchNumber: "NB24", ExpiryDate: exp, ManufactureDate: exp})
+	require.Equal(t, exp, spec.ExpiryDate)
+	require.True(t, spec.ManufactureDate.IsZero())
+	require.Equal(t, []completeness.Note{{Field: "manufacture_date", Code: "invalid", Original: "2028-01-31"}}, notes)
+}
+
+func TestFill_BatchIsFillOnly(t *testing.T) {
+	t.Parallel()
+	_, _, _, filler := freshIDs(t)
+	b := importedBatch(t, batch.ImportSpec{BatchNumber: "NB24"})
+	require.NoError(t, b.ApplyMovement(batch.MovementInbound, 10, fixedNow, fixedNow))
+	mfg, exp := farFutureDates()
+	later := fixedNow.Add(1)
+	version := b.Version()
+	require.NoError(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &exp, MRPPaise: ptr(int64(5000)), ManufacturerName: ptr(" Nemo ")}, later))
+	require.Equal(t, exp, b.ExpiryDate())
+	require.Equal(t, "Nemo", b.ManufacturerName())
+	require.Equal(t, later, b.UpdatedAt())
+	require.Equal(t, version+1, b.Version())
+	require.Equal(t, []string{"purchase_price", "manufacturing_licence_number"}, completeness.Fields(b.MissingFields()))
+	require.NoError(t, b.ApplyMovement(batch.MovementReservation, 1, later, fixedNow), "with an expiry it can be reserved")
+
+	other := exp.AddDate(0, 2, 0)
+	err := b.Fill(filler, batch.BatchFill{ExpiryDate: &other, MRPPaise: ptr(int64(1))}, later)
+	require.ErrorIs(t, err, completeness.ErrAlreadySet)
+	var set *completeness.AlreadySetError
+	require.ErrorAs(t, err, &set)
+	require.Equal(t, []string{"expiry_date", "mrp"}, set.Fields)
+	require.NoError(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &exp}, later), "the same value is no change")
+	// Manufacture date is fill-only too, and must come before the expiry.
+	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ManufactureDate: &exp}, later), batch.ErrInvalid)
+	require.NoError(t, b.Fill(filler, batch.BatchFill{ManufactureDate: &mfg}, later))
+	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ManufactureDate: ptr(mfg.AddDate(0, 0, 1))}, later), completeness.ErrAlreadySet)
+}
+
+func TestFill_BatchValidatesAndChangesNothingOnRefusal(t *testing.T) {
+	t.Parallel()
+	_, _, _, filler := freshIDs(t)
+	b := importedBatch(t, batch.ImportSpec{BatchNumber: "NB24"})
+	notMonthEnd := time.Date(2028, 1, 15, 0, 0, 0, 0, time.UTC)
+	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &notMonthEnd}, fixedNow), batch.ErrInvalid)
+	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ManufacturerName: ptr("  ")}, fixedNow), batch.ErrInvalid, "a fill never clears")
+	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{MRPPaise: ptr(int64(5)), PurchasePricePaise: ptr(int64(-1))}, fixedNow), batch.ErrInvalid)
+	_, hasMRP := b.MRPPaise()
+	require.False(t, hasMRP)
+	require.Len(t, b.MissingFields(), 5)
+}
+
+// Imports run as a member of the company or as LeadKart staff inside operator scope (ADR 0080,
+// preflight H1): exactly one of the two is the author.
+func TestImport_RecordsExactlyOneAuthor(t *testing.T) {
+	t.Parallel()
+	id, pid, tid, actor := freshIDs(t)
+	operator := uuid.New()
+	spec := batch.ImportSpec{BatchNumber: "B1"}
+
+	byStaff, err := batch.NewImported(id, pid, tid, "", operator, spec, fixedNow)
+	require.NoError(t, err)
+	require.True(t, byStaff.CreatedBy().IsZero())
+	require.Equal(t, operator, byStaff.OperatorPersonID())
+
+	byMember, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, spec, fixedNow)
+	require.NoError(t, err)
+	require.Equal(t, actor, byMember.CreatedBy())
+
+	_, err = batch.NewImported(id, pid, tid, actor, operator, spec, fixedNow)
+	require.ErrorIs(t, err, batch.ErrInvalid, "two authors")
+	_, err = batch.NewImported(id, pid, tid, "", uuid.Nil, spec, fixedNow)
+	require.ErrorIs(t, err, batch.ErrInvalid, "no author")
+}
+
+func TestFill_BatchRecordsAFilledEventNamingTheFields(t *testing.T) {
+	t.Parallel()
+	b := importedBatch(t, batch.ImportSpec{BatchNumber: "NB24"})
+	_ = b.PullEvents()
+	_, _, _, filler := freshIDs(t)
+	_, exp := farFutureDates()
+	later := fixedNow.Add(1)
+	require.ErrorIs(t, b.Fill("", batch.BatchFill{ExpiryDate: &exp}, later), batch.ErrInvalid)
+	require.NoError(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &exp, MRPPaise: ptr(int64(5000))}, later))
+	evs := b.PullEvents()
+	require.Len(t, evs, 1)
+	ev, ok := evs[0].(batch.FilledEvent)
+	require.True(t, ok, "got %T", evs[0])
+	require.Equal(t, batch.FilledEvent{
+		BatchID: b.ID(), ProductID: b.ProductID(), TenantID: b.TenantID(), ActorID: filler,
+		Fields: []string{"expiry_date", "mrp"}, At: later,
+	}, ev)
+	require.NoError(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &exp}, later))
+	require.Empty(t, b.PullEvents(), "a fill that changes nothing records nothing")
+}
+
+// A batch made by hand (or by a goods receipt) records its creator too (H1: every row has exactly
+// one author).
+func TestNew_RecordsTheCreator(t *testing.T) {
+	t.Parallel()
+	bid, pid, tid, actor := freshIDs(t)
+	b, err := batch.New(bid, pid, tid, actor, validBatchSpec(), fixedNow)
+	require.NoError(t, err)
+	require.Equal(t, actor, b.CreatedBy())
+	require.Equal(t, uuid.Nil, b.OperatorPersonID())
+}

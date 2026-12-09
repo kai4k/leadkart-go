@@ -63,17 +63,17 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		   FROM generate_series(1, 2000) g`,
 		`CREATE TEMP TABLE perf_leads ON COMMIT DROP AS
 		   SELECT id, row_number() OVER (ORDER BY id) AS rn FROM crm.crm_leads WHERE tenant_id = $1::uuid`,
-		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, reorder_level, created_at, updated_at)
-		   SELECT gen_random_uuid(), $1::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10', '3004', 500, CASE WHEN g % 10 = 0 THEN 500 ELSE 0 END, timestamptz '2025-05-01', timestamptz '2025-05-01'
+		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, reorder_level, created_at, updated_at, created_by_membership_id)
+		   SELECT gen_random_uuid(), $1::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10', '3004', 500, CASE WHEN g % 10 = 0 THEN 500 ELSE 0 END, timestamptz '2025-05-01', timestamptz '2025-05-01', gen_random_uuid()
 		   FROM generate_series(1, 300) g`,
 		`CREATE TEMP TABLE perf_products ON COMMIT DROP AS
 		   SELECT id, row_number() OVER (ORDER BY id) AS rn FROM inventory.products WHERE tenant_id = $1::uuid`,
 		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name,
-		                                manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, quantity_quarantined, created_at, updated_at)
+		                                manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, quantity_quarantined, created_at, updated_at, created_by_membership_id)
 		   SELECT gen_random_uuid(), p.id, $1::uuid, 'B' || p.rn || '-' || k, date '2025-01-01',
 		          (date_trunc('month', current_date +((p.rn * k * 17) % 900 - 100) * interval '1 day') + interval '1 month - 1 day')::date,
 		          'Acme', 'ML-1', 1000, 500, CASE WHEN (p.rn + k) % 4 = 0 THEN 0 ELSE 50 END, CASE WHEN (p.rn + k) % 60 = 0 AND (p.rn + k) % 4 <> 0 THEN 10 ELSE 0 END,
-		          timestamptz '2025-05-01', timestamptz '2025-05-01'
+		          timestamptz '2025-05-01', timestamptz '2025-05-01', gen_random_uuid()
 		   FROM perf_products p CROSS JOIN generate_series(1, 5) k`,
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
 		                                confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id,

@@ -4024,6 +4024,11 @@ paths:
           required: false
           schema: { type: integer, minimum: 0, maximum: 36500 }
           description: 'Only products with a SELLABLE batch holding stock whose LAST SELLABLE DAY (not the printed expiry) is on or before the business day plus this many days; the bound is inclusive. 400 `invalid_query`, `errors.expiring_within_days`: `invalid_type` (not an integer), `too_small` (below 0), `too_large` (above 36500).'
+        - name: missing
+          in: query
+          required: false
+          schema: { type: string, enum: [dosage_form, pack_size, hsn_code, gst_rate, drug_schedule, batch.expiry_date, batch.mrp, batch.purchase_price, batch.manufacturer_name, batch.manufacturing_licence_number] }
+          description: 'Only the products with that gap (workbook importer): a product field the product misses, or `batch.<field>`: the product has a batch that misses it. `drug_schedule` answers no product unless the company requires a schedule. Any other value: 400 `invalid_missing_filter`.'
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -4032,7 +4037,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListProductsResponse' }
-        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_query` — a malformed cursor, or a `search`, `dosage_form` or `manufacturer` filter holding the NUL character (`%00`; it used to be a 500); or a `category`, `low_stock` or `expiring_within_days` value the server cannot read, named in `errors{<param>: [<rule>]}` (rules on each parameter); `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_query` — a malformed cursor, or a `search`, `dosage_form` or `manufacturer` filter holding the NUL character (`%00`; it used to be a 500); or a `category`, `low_stock` or `expiring_within_days` value the server cannot read, named in `errors{<param>: [<rule>]}` (rules on each parameter); `invalid_missing_filter` — a `missing` value that names no gap; `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -4314,6 +4319,35 @@ paths:
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [inventory]
+      summary: Fill the missing fields of a Batch
+      description: |
+        Requires `inventory.stock.manage`. Fills the printed fields a workbook import left missing
+        (`FillBatchRequest`): fill-only, a value is never changed or cleared. Once the batch has an
+        expiry it may be reserved and sold (and, with an MRP, FEFO offers it).
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/BatchId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FillBatchRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The batch, as `GET /inventory/batches/{batchId}` returns it (ADR 0074)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: '`concurrency_conflict`: the batch changed at the same moment; retry.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: '`field_already_set` (`errors{<member>: [field_already_set]}`) or `validation_failed` (rules on `FillBatchRequest`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/inventory/batches/{batchId}/movements:
     post:
@@ -4365,7 +4399,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`invalid_movement_type` — type is not one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker (`reservation` and `release` are not public); otherwise validation (`validation_failed`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_movement_type` — type is not one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker (`reservation` and `release` are not public); `missing_field` — an `outbound` from a batch without an expiry (an imported batch): the body names the batch and the field (`missing{kind, record_id, record_name, field, action}`), fill it first; otherwise validation (`validation_failed`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
     get:
       tags: [inventory]
@@ -12239,18 +12273,34 @@ components:
       properties:
         tenant_id: { type: string, format: uuid }
         balance:   { type: integer, format: int64 }
+    MissingFieldGap:
+      type: object
+      required: [field, blocks]
+      description: 'One missing field of an incomplete record (workbook importer) and the actions it blocks. An action that needs the field answers 422 `missing_field` naming the record and the field.'
+      properties:
+        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number).' }
+        blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing] }, description: 'Empty: the gap is only shown.' }
+
     ProductDto:
       type: object
-      required: [id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, is_active, created_at, updated_at, product_category, reorder_level, expiry_alert_threshold_days, stock_on_hand, stock_reserved, stock_available, stock_unsellable, stock_quarantined, default_sale_rate_paise]
+      required: [id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, is_active, created_at, updated_at, product_category, reorder_level, expiry_alert_threshold_days, stock_on_hand, stock_reserved, stock_available, stock_unsellable, stock_quarantined, default_sale_rate_paise, gst_rate_id, own_brand, missing_fields, incomplete]
+      description: |
+        A product a workbook import created may be INCOMPLETE: `dosage_form`, `pack_size`, `hsn_code`, `gst_rate_bps` and `gst_rate_id` are then null, and `missing_fields` names each gap with the actions it blocks (a missing `hsn_code` or `gst_rate` blocks quoting and invoicing; `gst_rate` also purchasing). `drug_schedule` is a gap only where the company requires a schedule. `PATCH /inventory/products/{productId}` fills `dosage_form`, `pack_size` and `hsn_code` once.
       properties:
         id:            { type: string, format: uuid }
         tenant_id:     { type: string, format: uuid }
         sku:           { type: string, minLength: 1, maxLength: 64 }
         name:          { type: string, minLength: 1, maxLength: 200 }
-        dosage_form:   { type: string, minLength: 1, maxLength: 50 }
-        pack_size:     { type: string, minLength: 1, maxLength: 100 }
-        hsn_code:      { type: string, minLength: 4, maxLength: 10, description: 'Indian HSN code; 4..10 digits' }
-        gst_rate_bps:  { type: integer, enum: [0, 500, 1800, 4000], description: 'GST rate in basis points, a GST 2.0 slab (0, 5, 18 or 40%): the product master refuses any other.' }
+        dosage_form:   { type: [string, 'null'], minLength: 1, maxLength: 50, description: 'Null when an import left it missing.' }
+        pack_size:     { type: [string, 'null'], minLength: 1, maxLength: 100, description: 'Null when an import left it missing.' }
+        hsn_code:      { type: [string, 'null'], minLength: 4, maxLength: 10, description: 'Indian HSN code; 4..10 digits. Null when an import left it missing.' }
+        gst_rate_bps:  { oneOf: [{ type: integer, enum: [0, 500, 1800, 4000] }, { type: 'null' }], description: 'GST rate in basis points, a GST 2.0 slab (0, 5, 18 or 40%): the product master refuses any other. Null when an import left the rate missing (never read as 0%).' }
+        own_brand:     { type: [boolean, 'null'], description: 'Whether the company sells the product under its own brand; null when not known.' }
+        missing_fields:
+          type: array
+          description: 'The product gaps, each with the actions it blocks; always present, empty when complete.'
+          items: { $ref: '#/components/schemas/MissingFieldGap' }
+        incomplete:    { type: boolean, description: '`missing_fields` is not empty.' }
         manufacturer:  { type: string, maxLength: 200 }
         is_active:     { type: boolean }
         created_at:    { type: string, format: date-time }
@@ -12263,7 +12313,7 @@ components:
         stock_available:             { type: integer, format: int64, minimum: 0, description: 'The free units (not reserved, not quarantined) of batches still SELLABLE today under the company expiry rule (`expiry.stop_months_before`; the business day follows the market offset, which is not a company setting). What can be sold.' }
         stock_unsellable:            { type: integer, format: int64, minimum: 0, description: 'Free units of batches past the company sellable cut-off that are not quarantined yet. Never sold; they should be set apart (`quarantine` movement).' }
         stock_quarantined:           { type: integer, format: int64, minimum: 0, description: 'Units set apart as "Not for sale" (Drugs Rules, Rule 65(17)). Part of `stock_on_hand`, never available.' }
-        gst_rate_id:                 { type: string, format: uuid, description: 'The entry of the company GST list the product uses. Absent for a product that predates the list.' }
+        gst_rate_id:                 { type: [string, 'null'], format: uuid, description: 'The entry of the company GST list the product uses. Null when the product has no rate (an import left it missing).' }
         gst_rate_label:              { type: string, description: 'The current label of that entry; absent when the entry is gone.' }
         default_sale_rate_paise:     { type: integer, format: int64, minimum: 0, description: 'The rate offered on a quotation line (0: none).' }
         generic_name:                { type: string }
@@ -12316,6 +12366,9 @@ components:
         product_category:            { type: string, maxLength: 64, description: 'A blank value stores `General`. Changing the category never changes the GST rate. 422 `validation_failed`, `errors.product_category`: `too_long` (over 64 characters), `invalid_characters` (holds the NUL character).' }
         reorder_level:               { type: integer, minimum: 0, maximum: 2147483647, description: '0 switches the low-stock alert off. 422 `validation_failed`, `errors.reorder_level`: `too_small`, `too_large`.' }
         expiry_alert_threshold_days: { type: integer, minimum: 0, maximum: 36500, description: '0 switches the expiry alert off. 422 `validation_failed`, `errors.expiry_alert_threshold_days`: `too_small`, `too_large`.' }
+        dosage_form:   { type: string, minLength: 1, maxLength: 50, description: 'Fill-only: fills a dosage form an import left missing. A product that has another one answers 422 `field_already_set` (`errors.dosage_form: [field_already_set]`); the same value again changes nothing.' }
+        pack_size:     { type: string, minLength: 1, maxLength: 100, description: 'Fill-only, as `dosage_form`.' }
+        hsn_code:      { type: string, minLength: 4, maxLength: 8, pattern: '^([0-9]{4}|[0-9]{6}|[0-9]{8})$', description: 'Fill-only, as `dosage_form`.' }
 
     ProductCategoryDto:
       type: object
@@ -12344,26 +12397,34 @@ components:
 
     BatchDto:
       type: object
-      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at]
+      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, supplier_id, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at]
+      description: |
+        A batch a workbook import created may be INCOMPLETE: the printed fields it had none of are null and `missing_fields` names them. A batch without an expiry takes stock in but is never reserved or sold (`sellable` false, its free units unsellable); one without an MRP is never reserved (the invoice prints it). `PATCH /inventory/batches/{batchId}` fills them once.
       properties:
         id:                            { type: string, format: uuid }
         product_id:                    { type: string, format: uuid }
         tenant_id:                     { type: string, format: uuid }
         batch_number:                  { type: string, minLength: 1, maxLength: 100 }
-        manufacture_date:              { type: string, format: date-time }
-        expiry_month:                  { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: 'The month printed on the label, `2027-03`.' }
-        expiry_date:                   { type: string, format: date-time, description: 'The LAST DAY of the printed month (midnight UTC): a batch is valid through it (Drugs Rules, Rule 96). The database refuses any other date.' }
-        manufacturer_name:             { type: string, minLength: 1, maxLength: 200 }
-        manufacturing_licence_number:  { type: string, minLength: 1, maxLength: 100 }
-        mrp_paise:                     { type: integer, format: int64, minimum: 0, description: 'Maximum Retail Price in paise (1 INR = 100 paise; Stripe canon)' }
-        purchase_price_paise:          { type: integer, format: int64, minimum: 0 }
+        manufacture_date:              { type: [string, 'null'], format: date-time, description: 'Null when the batch has none (optional on every batch).' }
+        expiry_month:                  { type: [string, 'null'], pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: 'The month printed on the label, `2027-03`. Null when an import left it missing.' }
+        expiry_date:                   { type: [string, 'null'], format: date-time, description: 'The LAST DAY of the printed month (midnight UTC): a batch is valid through it (Drugs Rules, Rule 96). The database refuses any other date. Null when an import left it missing.' }
+        manufacturer_name:             { type: [string, 'null'], minLength: 1, maxLength: 200 }
+        manufacturing_licence_number:  { type: [string, 'null'], minLength: 1, maxLength: 100 }
+        mrp_paise:                     { type: [integer, 'null'], format: int64, minimum: 0, description: 'Maximum Retail Price in paise (1 INR = 100 paise; Stripe canon). Null when an import left it missing (0 is a real MRP).' }
+        purchase_price_paise:          { type: [integer, 'null'], format: int64, minimum: 0 }
+        supplier_id:                   { type: [string, 'null'], format: uuid, description: 'The purchase supplier an import resolved the manufacturer to; null when none.' }
+        missing_fields:
+          type: array
+          description: 'The batch gaps, each with the actions it blocks; always present, empty when complete.'
+          items: { $ref: '#/components/schemas/MissingFieldGap' }
+        incomplete:                    { type: boolean, description: '`missing_fields` is not empty.' }
         quantity_on_hand:              { type: integer, format: int64, minimum: 0 }
         quantity_reserved:             { type: integer, format: int64, minimum: 0, description: 'Of `quantity_on_hand`, the units held for confirmed orders. Only `quantity_on_hand - quantity_reserved` can be sold, moved out (`outbound`) or adjusted away; asking for more is 409 `insufficient_stock`.' }
         quantity_quarantined:          { type: integer, format: int64, minimum: 0, description: 'Of `quantity_on_hand`, the units set apart as "Not for sale". Never available, reservable or shippable.' }
         quantity_available:            { type: integer, format: int64, minimum: 0, description: 'The free units (on hand minus reserved minus quarantined) while the batch is sellable today; 0 once it is past the cut-off.' }
         quantity_unsellable:           { type: integer, format: int64, minimum: 0, description: 'The free units once the batch is past the company cut-off (not quarantined yet); 0 while it is sellable.' }
         sellable:                      { type: boolean, description: 'The company expiry rule applied to this batch today: today (the business day) is not after `last_sellable_day`.' }
-        last_sellable_day:             { type: string, format: date, description: 'The last day this batch may be sold: the last day of (printed month minus `expiry.stop_months_before` months).' }
+        last_sellable_day:             { type: [string, 'null'], format: date, description: 'The last day this batch may be sold: the last day of (printed month minus `expiry.stop_months_before` months). Null without an expiry.' }
         past_printed_expiry:           { type: boolean, description: 'The printed month is over. The legal limit, whatever the setting: such stock can only be quarantined, returned to the maker or written off.' }
         version:                       { type: integer, format: int64, description: 'Optimistic-concurrency token (Vernon IDDD ch.10)' }
         created_at:                    { type: string, format: date-time }
@@ -12383,6 +12444,18 @@ components:
         mrp_paise:                     { type: integer, format: int64, minimum: 0 }
         purchase_price_paise:          { type: integer, format: int64, minimum: 0 }
         initial_quantity:              { type: integer, format: int64, minimum: 0, description: 'Optional. Opening stock in units, received with the batch: written as one `inbound` movement in the same transaction as the batch. Absent or 0: an empty batch (the earlier behaviour). 422 `validation_failed`, `errors.initial_quantity: [too_small]` when negative; 409 `batch_expired` when above 0 and the batch is already expired.' }
+
+    FillBatchRequest:
+      type: object
+      description: |
+        Fills the printed fields an import left missing. Fill-only: a member the batch already has with another value answers 422 `field_already_set`, `errors{<member>: [field_already_set]}`, and nothing is changed; the same value again changes nothing. Omitted members are left alone; a value is never cleared. Other refusals: `errors.expiry: [invalid_format]` (not a `YYYY-MM` month), 422 `validation_failed` (an empty text, a negative amount, an expiry not after the manufacture date).
+      properties:
+        expiry:                        { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: 'The month printed on the label, `2027-03`; the batch is valid through its last day.' }
+        manufacture_date:              { type: string, format: date-time, description: 'Not after the company business day (422 `validation_failed`, `errors.manufacture_date: [in_future]`, as create).' }
+        mrp_paise:                     { type: integer, format: int64, minimum: 0 }
+        purchase_price_paise:          { type: integer, format: int64, minimum: 0 }
+        manufacturer_name:             { type: string, minLength: 1, maxLength: 200 }
+        manufacturing_licence_number:  { type: string, minLength: 1, maxLength: 100 }
 
     AddBatchResponse:
       type: object

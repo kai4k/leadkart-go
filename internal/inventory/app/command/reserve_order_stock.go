@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -31,9 +32,13 @@ type ReserveLine struct {
 }
 
 // mayAllocate is the DPCO rule at the point stock is allocated: the batch's printed MRP covers the
-// line's sale rate.
+// line's sale rate. A batch without an MRP (an imported batch, its mrp missing) covers no rate.
 func (l ReserveLine) mayAllocate(b *batch.Batch) bool {
-	return l.UnitSalePaise <= 0 || b.MRPPaise() >= l.UnitSalePaise
+	if l.UnitSalePaise <= 0 {
+		return true
+	}
+	mrp, ok := b.MRPPaise()
+	return ok && mrp >= l.UnitSalePaise
 }
 
 // ErrSaleAboveMrp is an allocation of a batch whose printed MRP is below the line's sale rate
@@ -54,10 +59,16 @@ type ReserveOrderStockCommand struct {
 // lines were fully reserved; AlreadyReserved signals an idempotent no-op (the
 // order was reserved by a prior delivery); Shortfalls is non-empty when stock
 // was insufficient (nothing reserved — a StockReservationFailedV1 was emitted).
+// When a short line has units in a batch without an expiry or an MRP (an imported
+// batch, which FEFO never offers), Gap names that batch: the gap to fill for the
+// order to be served. The shortfall is handled either way (never an error, so a
+// redelivery cannot emit it twice); GapUnknown is a failed gap lookup, for the log.
 type ReserveOrderStockResult struct {
 	Reserved        bool
 	AlreadyReserved bool
 	Shortfalls      []integrationevents.ReservationShortfall
+	Gap             *completeness.MissingError
+	GapUnknown      error
 }
 
 // ReserveOrderStockHandler reserves stock for a confirmed order. Multi-batch,
@@ -137,7 +148,9 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 		if eerr := h.emitShortfall(ctx, cmd, shortfalls, now); eerr != nil {
 			return ReserveOrderStockResult{}, eerr
 		}
-		return ReserveOrderStockResult{Shortfalls: shortfalls}, nil
+		// The shortfall is committed; a batch waiting for its expiry or MRP is named in the result.
+		gap, gerr := h.gapOf(ctx, cmd.TenantID, shortfalls, w.MinSellable)
+		return ReserveOrderStockResult{Shortfalls: shortfalls, Gap: gap, GapUnknown: gerr}, nil
 	}
 
 	if err := h.apply(ctx, cmd, plan, now, w.Today); err != nil {
@@ -217,15 +230,19 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 		for _, a := range ordered {
 			var loaded *batch.Batch
 			updErr := h.batches.UpdateByID(ctx, cmd.TenantID, a.batchID, func(b *batch.Batch) (bool, error) {
+				if !b.HasExpiry() {
+					return false, missingExpiry(b)
+				}
 				if !w.IsSellable(b.ExpiryDate()) {
 					return false, fmt.Errorf("%w: batch %s is no longer sellable", batch.ErrExpired, a.batchID)
 				}
 				// DPCO, re-checked on the locked row: the printed MRP covers the sale rate.
 				if !(ReserveLine{UnitSalePaise: a.unitSalePaise}).mayAllocate(b) {
-					return false, fmt.Errorf("%w: batch %s is printed at %d paise, below the sale rate %d", ErrSaleAboveMrp, a.batchID, b.MRPPaise(), a.unitSalePaise)
+					mrp, _ := b.MRPPaise()
+					return false, fmt.Errorf("%w: batch %s is printed at %d paise, below the sale rate %d", ErrSaleAboveMrp, a.batchID, mrp, a.unitSalePaise)
 				}
 				if merr := b.ApplyMovement(batch.MovementReservation, a.quantity, now, today); merr != nil {
-					return false, merr
+					return false, namedExpiryGap(b, merr)
 				}
 				loaded = b
 				return true, nil
@@ -257,6 +274,22 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 		return err
 	}
 	return nil
+}
+
+// gapOf names a batch that holds free units of the first short product that has one but lacks an
+// expiry or an MRP: FEFO never offers such a batch (the invoice would refuse it), so it is the gap
+// that stopped the order. nil when no short product has one (the stock is simply not there).
+func (h ReserveOrderStockHandler) gapOf(ctx context.Context, tenantID tenant.ID, shortfalls []integrationevents.ReservationShortfall, minSellable time.Time) (*completeness.MissingError, error) {
+	for _, s := range shortfalls {
+		waiting, err := h.batches.ListIncompleteForProduct(ctx, tenantID, product.ID(s.ProductID.String()), minSellable)
+		if err != nil {
+			return nil, fmt.Errorf("reserve order stock: incomplete batches %s: %w", s.ProductID, err)
+		}
+		if len(waiting) > 0 {
+			return missingOnBatch(waiting[0]), nil
+		}
+	}
+	return nil, nil
 }
 
 // emitShortfall publishes StockReservationFailedV1 to the outbox (nothing was

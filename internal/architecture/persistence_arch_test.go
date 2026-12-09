@@ -589,6 +589,7 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 		"parcel":         true, // the pack rules Orders and Dispatch must agree on; stdlib only
 		"commercepolicy": true, // the one company commerce policy value object + setting registry that companysettings, Orders and Inventory share (ADR 0070); stdlib + humantext + textlimit only
 		"gststate":       true, // the one list of Indian states and union territories with their GST codes, a customer's state is picked from (GOR-I1, ADR 0070 GST addendum); a frozen table, stdlib only
+		"completeness":   true, // the one gap table, import note, fill-only and import-author rule and missing_field error every module's incomplete records share (workbook importer); stdlib + errs + uuid only (its HTTP writers live in completenesshttp, ports only)
 	}
 
 	type violation struct {
@@ -632,7 +633,7 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 		t.Logf("DOMAIN-PURITY VIOLATIONS — %d", len(violations))
 		t.Logf("Per ADR 0002 + 0047 + Vernon IDDD ch. 4: domain is pure Go.")
 		t.Logf("Allowed common/* leaves: errs, ids, slug, email, phone, pan,")
-		t.Logf("gst, postaladdress, druglicence, pagination, tenancy, humantext, parcel, textlimit, hsncode, expiry, commercepolicy, lifecycle, gststate.")
+		t.Logf("gst, postaladdress, druglicence, pagination, tenancy, humantext, parcel, textlimit, hsncode, expiry, commercepolicy, lifecycle, gststate, completeness.")
 		for _, v := range violations {
 			t.Errorf("%s\n  imports: %s\n  why: %s", v.file, v.imp, v.reason)
 		}

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -89,7 +91,11 @@ func newFakeBatchRepo() *fakeBatchRepo {
 	return &fakeBatchRepo{batches: make(map[batch.ID]*batch.Batch)}
 }
 
-func (r *fakeBatchRepo) Add(context.Context, *batch.Batch) error { return nil }
+func (r *fakeBatchRepo) Add(context.Context, *batch.Batch) error                  { return nil }
+func (r *fakeBatchRepo) AddMany(context.Context, tenant.ID, []*batch.Batch) error { return nil }
+func (r *fakeBatchRepo) ListIncompleteForProduct(context.Context, tenant.ID, product.ID, time.Time) ([]*batch.Batch, error) {
+	return nil, nil
+}
 func (r *fakeBatchRepo) GetByProductAndNumber(context.Context, tenant.ID, product.ID, string) (*batch.Batch, error) {
 	return nil, batch.ErrNotFound
 }
@@ -174,8 +180,10 @@ func TestGetProductHandler_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if got != want {
-		t.Fatalf("got %+v, want %+v", got, want)
+	// The handler names the gaps: a row without the catalogue fields misses all four.
+	want.MissingFields = []string{"dosage_form", "pack_size", "hsn_code", "gst_rate"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("view mismatch (-want +got):\n%s", diff)
 	}
 	if !reader.gotToday.Equal(time.Date(2026, 5, 24, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("expiry judged at %v, want the handler's clock %v", reader.gotToday, time.Date(2026, 5, 24, 0, 0, 0, 0, time.UTC))

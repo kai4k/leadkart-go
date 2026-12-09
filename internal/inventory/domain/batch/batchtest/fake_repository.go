@@ -39,6 +39,7 @@ package batchtest
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -215,8 +216,11 @@ func (r *FakeRepository) ListFefoForProduct(_ context.Context, tenantID tenant.I
 		if b.AvailableQuantity() <= 0 {
 			continue
 		}
-		if b.ExpiryDate().Before(minSellable) {
+		if !b.HasExpiry() || b.ExpiryDate().Before(minSellable) {
 			continue
+		}
+		if _, ok := b.MRPPaise(); !ok {
+			continue // the invoice refuses a batch without an MRP (preflight M12)
 		}
 		out = append(out, b)
 	}
@@ -230,4 +234,67 @@ func (r *FakeRepository) ListFefoForProduct(_ context.Context, tenantID tenant.I
 		return cmp.Compare(a.ID(), b.ID())
 	})
 	return out, nil
+}
+
+// ListIncompleteForProduct returns the product's batches FEFO leaves out only for a gap (free
+// units; no expiry, or a sellable expiry and no MRP): a missing expiry first, then oldest first,
+// as the adapter's query.
+func (r *FakeRepository) ListIncompleteForProduct(_ context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
+	out := make([]*batch.Batch, 0)
+	for _, b := range r.Batches {
+		if b.TenantID() != tenantID || b.ProductID() != productID || b.AvailableQuantity() <= 0 {
+			continue
+		}
+		_, hasMRP := b.MRPPaise()
+		if !b.HasExpiry() || (!hasMRP && !b.ExpiryDate().Before(minSellable)) {
+			out = append(out, b)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b *batch.Batch) int {
+		if a.HasExpiry() != b.HasExpiry() {
+			if !a.HasExpiry() {
+				return -1
+			}
+			return 1
+		}
+		if c := a.CreatedAt().Compare(b.CreatedAt()); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID(), b.ID())
+	})
+	return out, nil
+}
+
+// AddMany persists the batches of one import chunk all or nothing, as the adapter's one
+// statement: a batch number the product (or the chunk) already has is
+// [batch.ErrBatchNumberTaken] and nothing is added; a batch of another tenant or with events is
+// refused.
+func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, bs []*batch.Batch) error {
+	type key struct {
+		product product.ID
+		number  string
+	}
+	seen := map[key]bool{}
+	for _, existing := range r.Batches {
+		seen[key{existing.ProductID(), existing.BatchNumber()}] = true
+	}
+	for _, b := range bs {
+		if b.TenantID() != tenantID {
+			return fmt.Errorf("fake batch repo: add many: a batch of %s in the batch of %s", b.TenantID(), tenantID)
+		}
+		k := key{b.ProductID(), b.BatchNumber()}
+		if seen[k] {
+			return batch.ErrBatchNumberTaken
+		}
+		seen[k] = true
+	}
+	for _, b := range bs {
+		if len(b.PullEvents()) > 0 {
+			return fmt.Errorf("fake batch repo: add many: batch %s has events this path would lose", b.ID())
+		}
+	}
+	for _, b := range bs {
+		r.Batches[b.ID()] = b
+	}
+	return nil
 }

@@ -122,9 +122,9 @@ func (h LogStockMovementHandler) persist(ctx context.Context, cmd LogStockMoveme
 		var loaded *batch.Batch
 		updateErr := h.batches.UpdateByID(ctx, cmd.TenantID, cmd.BatchID, func(b *batch.Batch) (bool, error) {
 			if err := b.ApplyMovement(cmd.Type, appliedQuantity(cmd, magnitude), now, w.Today); err != nil {
-				return false, err
+				return false, namedExpiryGap(b, err)
 			}
-			if cmd.Type == batch.MovementInbound && !w.IsSellable(b.ExpiryDate()) {
+			if cmd.Type == batch.MovementInbound && b.HasExpiry() && !w.IsSellable(b.ExpiryDate()) {
 				warnings = []string{WarningPastSellableCutoff}
 			}
 			loaded = b
