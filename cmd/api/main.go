@@ -1412,6 +1412,8 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 	if hooks.stock != nil {
 		stockStep = hooks.stock(stockStep)
 	}
+	// goods leave only for a customer with an address and a pincode (CRM, inside the dispatch tx)
+	customerAddress := bridges.CustomerAddress{Facts: crmquery.NewLeadAddressFactsHandler(crmadapters.NewLeadDirectory(pool, tx))}
 
 	return dispatchapp.Application{
 		// a consignment note follows its order's lead scope (ADR 0076 N-9)
@@ -1420,7 +1422,7 @@ func buildDispatchAppWith(pool *pgxpool.Pool, now func() time.Time, hooks dispat
 		OrderLeads:      orderLeadLookup{tx: tx},
 		Commands: dispatchapp.Commands{
 			CreateConsignmentNote: dispatchcommand.NewCreateConsignmentNoteHandler(tx, repo, now, newID),
-			MarkDispatched:        dispatchcommand.NewMarkDispatchedHandler(tx, notes, orderStep, stockStep, now),
+			MarkDispatched:        dispatchcommand.NewMarkDispatchedHandler(tx, notes, orderStep, stockStep, customerAddress, now),
 			MarkInTransit:         dispatchcommand.NewMarkInTransitHandler(repo, now),
 			MarkDelivered:         dispatchcommand.NewMarkDeliveredHandler(repo, now),
 			MarkFailed:            dispatchcommand.NewMarkFailedHandler(repo, now),
@@ -1517,6 +1519,12 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	// a quotation is taxed between the company's state (Identity: its GSTIN) and the customer lead's
 	// (CRM: the state on the lead), read when each revision is made (PUR-I26)
 	supplyStates := bridges.SupplyStates{Tenants: adapters.NewTenantRepository(pool, tx), Tx: tx}
+	// an invoice is issued only on held batches with an MRP, by a company with its GSTIN and state, to a
+	// customer with a state, as each is recorded when it is issued (an imported record may lack one)
+	invoiceGuards := orderscommand.InvoiceOrderDeps{
+		Stock: stockGuard, MRP: bridges.HeldStockMRP{Held: inventoryquery.NewOrderHoldMRPHandler(heldStock)},
+		Parties: supplyStates, Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
+	}
 	// an order confirmed past a credit hold names its overrider (Identity's member directory, RCV-M27)
 	overriders := ordersquery.WithMemberNames(bridges.MemberNames{Identity: adapters.NewHomeFacts(pool, tx)})
 
@@ -1535,7 +1543,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			RecordTokenPayment: orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
 			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, enqueuer, customerAccounts, customerAccounts, policyReplica, now),
 			PackOrder:          orderscommand.NewPackOrderHandler(tx, orders, enqueuer, stockGuard, now),
-			InvoiceOrder:       orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, stockGuard, ordersadapters.NewPolicyReplicaRepository(pool, tx), now, newInvoiceID),
+			InvoiceOrder:       orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, invoiceGuards, now, newInvoiceID),
 			AttachConsignment:  orderscommand.NewAttachConsignmentHandler(orders),
 			MarkOrderDelivered: orderscommand.NewMarkOrderDeliveredHandler(orders, now),
 			CompleteOrder:      orderscommand.NewCompleteOrderHandler(orders, now),

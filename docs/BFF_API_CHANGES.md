@@ -1045,6 +1045,21 @@ What a customer owed the company, and what the company owed a supplier, on the d
 - **Paying an opening payable.** `PurchaseAllocation` gains `opening_payable_id`: an allocation names exactly one of `bill_id` or `opening_payable_id` (`bill_id` is now omitted on an opening allocation). On `POST /purchase/payments` and `POST /purchase/payments/{paymentId}/allocations`: `404 opening_payable_not_found`, `409 exceeds_outstanding` (more than it owes, or an advance), `422 supplier_mismatch` for another supplier's opening.
 - **Due-bill alert (preflight M4).** The daily due-bill alert includes open opening payables, keyed by the opening's own id. `purchase.bill_due.v1` gains `kind` (`bill` | `opening_bill`) and `opening_payable_id`; `bill_id` and `number` are omitted on an opening (`invoice_no` is its old number). The notification keeps its category (`purchase_bill_due`), titled "Opening bill OLD-7 (Supplier)" (or "The opening balance of Supplier"), with `target: {kind: "purchase_payables"}` (new kind, no id): open the payables list.
 
+## 5r. Workbook importer: the kinds and the guarded actions (workbook importer plan 2026-12-09)
+
+### 5r, Task 4: quoting, invoicing and dispatch answer `missing_field` (branch `feat/wbi-order-gaps`)
+
+- **Three codes are gone (pre-launch, replaced): `product_hsn_missing`, `customer_state_missing`, `company_gstin_missing`.** Each is now `422 missing_field` with `missing: {kind, record_id, record_name, field, action}` (5q, Task 2). Match `missing_field` and read `missing`, never the message.
+- **Quoting** (`POST /orders/quotations`, `POST /orders/quotations/{quotationId}/revisions`, `action: quoting`). Checked per line in request order, then the parties:
+  - a product without an HSN (`product`, `hsn_code`), without a GST rate (`product`, `gst_rate`; never priced at 0%), or whose sellable batches all lack an MRP (`product`, `mrp`; a product with no sellable stock still quotes): `errors{"items[i].product_id": ["missing_field"]}` names the line (0-based);
+  - a company without a GSTIN (`company`, `gstin`; the tax basis needs its GST state, read from the GSTIN), no `errors`;
+  - a customer without a state (`customer`, `state_code`): `errors{"customer_lead_id": ["missing_field"]}`.
+- **`POST /orders/orders/{orderId}/invoice`** (`action: invoicing`), in this order: the company without a GSTIN (`company`, `gstin`) or without a state (`company`, `state`); the customer without a state (`customer`, `state_code`); a batch the order holds without an MRP (`batch`, `mrp`; the invoice prints it). The order stays `packed`, no invoice number is taken. An auto-invoice that meets a gap is not retried: issue it by hand once the record is filled.
+- **`POST /dispatch/consignment-notes/{consignmentNoteId}/dispatch`** (`action: dispatch`): a customer without an address (`customer`, `address`), else without a pincode (`customer`, `pincode`). The note stays `pending` and nothing changes.
+- **Purchasing.** `POST /purchase/bills`, `POST /purchase/debit-notes` and the ITC-04 read by a company without a GSTIN answer `422 missing_field` (`company`, `gstin`, `purchasing`), replacing `company_gstin_missing`. A purchase-order or goods-receipt line for a product without a GST rate is unchanged (`product`, `gst_rate`, `purchasing`, 5q Task 2).
+- **Gap table change.** The company `gstin` gap now blocks `quoting`, `invoicing` and `purchasing` (`TenantDto.missing_fields`); `state` still blocks `invoicing` only. Render from `blocks`, as before.
+- **`customer_phone_e164` is optional** on `ReceivableDto` and `OpeningReceivableDto`: absent for a customer imported without a phone. Show no phone action then.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

@@ -21,8 +21,12 @@ type ProductPrice struct {
 	Active    bool
 	// MrpPaise is the lowest printed MRP among the product's sellable batches (free units, an
 	// expiry the company may still sell): the batches FEFO may allocate, so a rate at most this
-	// MRP is at most the MRP of any pack that can ship (DPCO). 0 when the product has none.
-	MrpPaise             int64
+	// MRP is at most the MRP of any pack that can ship (DPCO). 0 when the product has none, or none
+	// of them carries an MRP.
+	MrpPaise int64
+	// MRPMissing: the product has sellable batches and none of them carries an MRP (an imported
+	// batch): Orders does not quote it (Ruling 9).
+	MRPMissing           bool
 	DefaultSaleRatePaise int64
 	GstRateBps           int32
 	// GSTRateSet is false for a product imported without a rate (GstRateBps is then 0, not a

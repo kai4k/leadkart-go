@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
@@ -72,9 +73,30 @@ func (f fakeStockStep) ShipOrderStock(ctx context.Context, _ tenant.ID, _ string
 	return f.err
 }
 
+// fakeAddress is CRM's step: the customer's address facts. It logs only a read outside the
+// transaction.
+type fakeAddress struct {
+	log   *stepLog
+	facts command.AddressFacts
+	asked *string
+}
+
+func (f fakeAddress) AddressFacts(ctx context.Context, _ tenant.ID, leadID string) (command.AddressFacts, error) {
+	if ctx.Value(txMarker{}) == nil {
+		f.log.add("address-outside-tx")
+	}
+	if f.asked != nil {
+		*f.asked = leadID
+	}
+	return f.facts, nil
+}
+
+// addressed is a customer with an address and a pincode.
+var addressed = command.AddressFacts{Name: "City Medicos", HasAddress: true, HasPincode: true}
+
 func newDispatchHandler(repo *consignmentnotetest.FakeRepository, log *stepLog, orderErr, stockErr error) command.MarkDispatchedHandler {
 	return command.NewMarkDispatchedHandler(fakeTenantUoW{log: log}, repo,
-		fakeOrderStep{log: log, err: orderErr}, fakeStockStep{log: log, err: stockErr}, fixedNow)
+		fakeOrderStep{log: log, err: orderErr}, fakeStockStep{log: log, err: stockErr}, fakeAddress{log: log, facts: addressed}, fixedNow)
 }
 
 func dispatch(t *testing.T, h command.MarkDispatchedHandler, tID tenant.ID, cnID consignmentnote.ID, actor membership.ID) error {
@@ -149,7 +171,7 @@ func TestMarkDispatchedHandler_AnOrderWithNoConfirmedItemsIsAMismatchNotAnIntern
 	tID, cnID, actor := seedPending(t, repo)
 	log := &stepLog{}
 	h := command.NewMarkDispatchedHandler(fakeTenantUoW{log: log}, repo,
-		fakeOrderStep{log: log, empty: true}, fakeStockStep{log: log}, fixedNow)
+		fakeOrderStep{log: log, empty: true}, fakeStockStep{log: log}, fakeAddress{log: log, facts: addressed}, fixedNow)
 
 	err := dispatch(t, h, tID, cnID, actor)
 
@@ -210,4 +232,38 @@ func TestMarkDispatchedHandler_ABadDocketIsRefusedBeforeAnyStepRuns(t *testing.T
 	require.ErrorIs(t, err, consignmentnote.ErrInvalid)
 	require.Equal(t, []string{"begin", "rollback"}, log.events, "neither the order step nor the stock step ran")
 	requireStatus(t, repo, tID, cnID, consignmentnote.StatusPending)
+}
+
+// An imported customer may have no address or pincode: goods do not leave for it. The refusal names
+// the customer and the field (address first, then pincode), and nothing moves: the order and the stock
+// steps are never asked and the note stays pending.
+func TestDispatch_CustomerWithoutAddressOrPincode(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		facts command.AddressFacts
+		field string
+	}{
+		{command.AddressFacts{Name: "City Medicos"}, "address"},
+		{command.AddressFacts{Name: "City Medicos", HasPincode: true}, "address"},
+		{command.AddressFacts{Name: "City Medicos", HasAddress: true}, "pincode"},
+	} {
+		repo := consignmentnotetest.NewFakeRepository()
+		tID, cnID, actor := seedPending(t, repo)
+		cn, err := repo.GetByID(t.Context(), tID, cnID)
+		require.NoError(t, err)
+		log := &stepLog{}
+		var asked string
+		h := command.NewMarkDispatchedHandler(fakeTenantUoW{log: log}, repo,
+			fakeOrderStep{log: log}, fakeStockStep{log: log}, fakeAddress{log: log, facts: c.facts, asked: &asked}, fixedNow)
+
+		err = dispatch(t, h, tID, cnID, actor)
+
+		var m *completeness.MissingError
+		require.ErrorAs(t, err, &m)
+		require.Equal(t, completeness.MissingError{Kind: completeness.KindCustomer, RecordID: cn.CustomerLeadID().String(), RecordName: "City Medicos",
+			Field: c.field, Action: completeness.ActionDispatch}, *m)
+		require.Equal(t, cn.CustomerLeadID().String(), asked, "the note's customer is asked")
+		require.Equal(t, []string{"begin", "rollback"}, log.events, "read inside the transaction; nothing else moved")
+		requireStatus(t, repo, tID, cnID, consignmentnote.StatusPending)
+	}
 }

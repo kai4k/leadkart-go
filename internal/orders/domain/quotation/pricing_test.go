@@ -5,14 +5,29 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 func catalogPrice() quotation.CatalogPrice {
 	return quotation.CatalogPrice{
 		ProductID: "p-1", SKU: "AMOX-500", Name: "Amoxicillin 500", Active: true,
-		MrpPaise: 10000, DefaultSaleRatePaise: 8000, GstRateBps: 500, HSN: "3004",
+		MrpPaise: 10000, DefaultSaleRatePaise: 8000, GstRateBps: 500, GSTRateSet: true, HSN: "3004",
 	}
+}
+
+// priced is a complete catalogue entry named name, changed by each option.
+func priced(name string, opts ...func(*quotation.CatalogPrice)) quotation.CatalogPrice {
+	p := catalogPrice()
+	p.ProductID, p.Name = "p1", name
+	for _, o := range opts {
+		o(&p)
+	}
+	return p
+}
+
+func withHSN(hsn string) func(*quotation.CatalogPrice) {
+	return func(p *quotation.CatalogPrice) { p.HSN = hsn }
 }
 
 // PUR-I26: the line's HSN and GST rate come from the product master with its price.
@@ -26,25 +41,58 @@ func TestPriceLine_StampsHSNAndRateFromTheMaster(t *testing.T) {
 	require.Equal(t, int32(500), li.GstRateBps)
 }
 
-// GSTR-1 needs an HSN on every taxable sale: a product without one cannot be priced onto a line, and the
-// refusal names the line (items[i].product_id) so the form can point at it.
-func TestPriceLines_AProductWithoutAnHSNIsRefusedOnItsLine(t *testing.T) {
+// GSTR-1 needs an HSN on every taxable sale: a product without one stops quoting, and the refusal
+// names the product (to link to it) and the line (items[i].product_id).
+func TestPriceLine_MissingHSNNamesTheProduct(t *testing.T) {
 	t.Parallel()
-	p := catalogPrice()
-	for _, hsn := range []string{"", "   "} {
-		bare := p
-		bare.ProductID, bare.HSN = "p-2", hsn
-		_, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p-2", Quantity: 1}, bare)
-		require.ErrorIs(t, err, quotation.ErrProductHSNMissing, "hsn %q", hsn)
+	_, err := quotation.PriceLines([]quotation.LineRequest{{ProductID: "p1", Quantity: 1}}, map[string]quotation.CatalogPrice{"p1": priced("NEMOCIN 500 INJ", withHSN(""))})
+	var m *completeness.MissingError
+	require.ErrorAs(t, err, &m)
+	require.Equal(t, completeness.MissingError{Kind: "product", RecordID: "p1", RecordName: "NEMOCIN 500 INJ", Field: "hsn_code", Action: "quoting", Path: "items[0].product_id"}, *m)
 
-		_, err = quotation.PriceLines([]quotation.LineRequest{{ProductID: "p-1", Quantity: 1}, {ProductID: "p-2", Quantity: 1}},
-			map[string]quotation.CatalogPrice{"p-1": p, "p-2": bare})
-		require.ErrorIs(t, err, quotation.ErrProductHSNMissing)
-		var missing *quotation.HSNMissingError
-		require.ErrorAs(t, err, &missing)
-		require.Equal(t, 1, missing.Line)
-		require.Equal(t, "p-2", missing.ProductID)
-	}
+	// blank is missing too, and the path names the line it is on
+	_, err = quotation.PriceLines([]quotation.LineRequest{{ProductID: "p-1", Quantity: 1}, {ProductID: "p1", Quantity: 1}},
+		map[string]quotation.CatalogPrice{"p-1": catalogPrice(), "p1": priced("NEMOCIN 500 INJ", withHSN("   "))})
+	require.ErrorAs(t, err, &m)
+	require.Equal(t, "items[1].product_id", m.Path)
+	require.ErrorIs(t, err, completeness.ErrMissingField)
+}
+
+// A product imported without a GST rate is never quoted at a silent 0%.
+func TestPriceLine_MissingGSTRate(t *testing.T) {
+	t.Parallel()
+	p := priced("NEMOCIN 500 INJ", func(p *quotation.CatalogPrice) { p.GSTRateSet, p.GstRateBps = false, 0 })
+	_, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p1", Quantity: 1}, p)
+	var m *completeness.MissingError
+	require.ErrorAs(t, err, &m)
+	require.Equal(t, completeness.MissingError{Kind: "product", RecordID: "p1", RecordName: "NEMOCIN 500 INJ", Field: "gst_rate", Action: "quoting"}, *m)
+
+	// a set 0% rate is a rate
+	zero := priced("NEMOCIN 500 INJ", func(p *quotation.CatalogPrice) { p.GstRateBps = 0 })
+	li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p1", Quantity: 1}, zero)
+	require.NoError(t, err)
+	require.Zero(t, li.GstRateBps)
+}
+
+// Ruling 9: a product whose sellable batches carry no MRP cannot be quoted (no rate can be checked
+// against the printed price).
+func TestPriceLine_SellableBatchesWithoutMRP(t *testing.T) {
+	t.Parallel()
+	p := priced("NEMOCIN 500 INJ", func(p *quotation.CatalogPrice) { p.MrpPaise, p.MRPMissing = 0, true })
+	_, err := quotation.PriceLines([]quotation.LineRequest{{ProductID: "p1", Quantity: 1}}, map[string]quotation.CatalogPrice{"p1": p})
+	var m *completeness.MissingError
+	require.ErrorAs(t, err, &m)
+	require.Equal(t, completeness.MissingError{Kind: "product", RecordID: "p1", RecordName: "NEMOCIN 500 INJ", Field: "mrp", Action: "quoting", Path: "items[0].product_id"}, *m)
+}
+
+// Ruling 9: a product with no sellable stock quotes as before, from its sale rate.
+func TestPriceLine_AProductWithoutStockStillQuotes(t *testing.T) {
+	t.Parallel()
+	p := priced("NEMOCIN 500 INJ", func(p *quotation.CatalogPrice) { p.MrpPaise, p.MRPMissing = 0, false })
+	li, err := quotation.PriceLine(quotation.LineRequest{ProductID: "p1", Quantity: 1}, p)
+	require.NoError(t, err)
+	require.Equal(t, int64(8000), li.UnitSalePaise)
+	require.Zero(t, li.UnitMrpPaise)
 }
 
 // GST 2.0 is the only rate rule: a line carries 0, 5, 18 or 40%, never the retired 12% or 28%.

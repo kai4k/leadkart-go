@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -31,9 +32,6 @@ var (
 	ErrNotQuarantined = errors.New("purchase: the units are not in quarantine")
 	// ErrBatchNotFound — the batch to send back does not exist (404 batch_not_found).
 	ErrBatchNotFound = errors.New("purchase: batch not found")
-	// ErrCompanyGSTINMissing — the company has no GSTIN, so its state is unknown and no tax head can be
-	// chosen (422 company_gstin_missing, the code Orders answers for the same company, GOR-I2).
-	ErrCompanyGSTINMissing = errors.New("purchase: the company has no GSTIN (record it to know its state)")
 	// ErrSupplierInactive — an inactive supplier takes no new document (422 supplier_inactive).
 	ErrSupplierInactive = errors.New("purchase: supplier is inactive")
 	// ErrWrongSupplier — the document names another supplier than the one it refers to (422 supplier_mismatch).
@@ -51,11 +49,18 @@ type MakerError struct{ Field, Code string }
 
 func (e *MakerError) Error() string { return "purchase: the new batch's " + e.Field + ": " + e.Code }
 
+// fieldGSTRate is the product field a purchase line needs (completeness code).
+const fieldGSTRate = "gst_rate"
+
 // ItemFacts are the catalogue facts a document line stamps from the master.
 type ItemFacts struct {
-	Name       string
-	HSN        string
+	Name string
+	HSN  string
+	// GSTRateBps is the item's GST rate; meaningful only when GSTRateSet.
 	GSTRateBps int
+	// GSTRateSet is false for a product imported without a rate: a line of it is refused, never taxed
+	// at 0% (preflight H2).
+	GSTRateSet bool
 	Active     bool
 }
 
@@ -110,9 +115,28 @@ type StockReturner interface {
 	ReturnStock(ctx context.Context, r ReturnStockRequest) error
 }
 
-// CompanyStateResolver answers the company's own GST state code (the first two digits of its GSTIN).
+// CompanyGST is the company as a purchase document's tax needs it, as Identity records it now.
+type CompanyGST struct {
+	ID, Name string
+	// StateCode is the GST state code of its GSTIN (the first two digits); "" when it has no GSTIN.
+	StateCode string
+}
+
+// State is the company's GST state code, the tax heads of a purchase document are chosen by. A
+// company without a GSTIN answers the [*completeness.MissingError] of purchasing (preflight M5): its
+// state is unknown and it may not take input tax.
+func (c CompanyGST) State() (string, error) {
+	if c.StateCode == "" {
+		return "", &completeness.MissingError{
+			Kind: completeness.KindCompany, RecordID: c.ID, RecordName: c.Name, Field: "gstin", Action: completeness.ActionPurchasing,
+		}
+	}
+	return c.StateCode, nil
+}
+
+// CompanyStateResolver answers the company's own GST facts (Identity's record).
 type CompanyStateResolver interface {
-	StateCode(ctx context.Context, tenantID tenant.ID) (string, error)
+	CompanyGST(ctx context.Context, tenantID tenant.ID) (CompanyGST, error)
 }
 
 // CashLedger answers how much cash a supplier was already paid on a day (Income Tax s.40A(3) warning).
@@ -137,4 +161,13 @@ type Tolerances struct {
 // (purchase.policy_replica, ADR 0070 D6 and its 2026-12-03 addendum G4); no module reads another's.
 type TolerancesReader interface {
 	PurchaseTolerances(ctx context.Context, tenantID tenant.ID) (Tolerances, error)
+}
+
+// companyStateOf reads the company and answers its GST state ([CompanyGST.State]).
+func companyStateOf(ctx context.Context, r CompanyStateResolver, tenantID tenant.ID) (string, error) {
+	c, err := r.CompanyGST(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
+	return c.State()
 }

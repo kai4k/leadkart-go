@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
@@ -109,17 +108,9 @@ func (b PurchaseProducts) Product(ctx context.Context, tenantID tenant.ID, produ
 		}
 		return purchasecommand.ItemFacts{}, fmt.Errorf("purchase products: %w", err)
 	}
-	rate, ok := p.GSTRateBps()
-	if !ok {
-		// A product imported without a rate: a purchase line taxes with it, so it is the one
-		// missing_field problem, never a silent 0% input tax (preflight H2). A missing HSN alone
-		// does not stop purchasing.
-		return purchasecommand.ItemFacts{}, &completeness.MissingError{
-			Kind: completeness.KindProduct, RecordID: p.ID().String(), RecordName: p.Name(),
-			Field: product.FieldGSTRate, Action: completeness.ActionPurchasing,
-		}
-	}
-	return purchasecommand.ItemFacts{Name: p.Name(), HSN: p.HSNCode(), GSTRateBps: rate, Active: p.IsActive()}, nil
+	// A product imported without a rate answers GSTRateSet false: Purchase refuses the line (H2).
+	rate, set := p.GSTRateBps()
+	return purchasecommand.ItemFacts{Name: p.Name(), HSN: p.HSNCode(), GSTRateBps: rate, GSTRateSet: set, Active: p.IsActive()}, nil
 }
 
 // PurchaseLowStock binds Purchase's reorder suggestions to Inventory's low-stock read (the query of the
@@ -149,17 +140,30 @@ type PurchaseCompany struct {
 	Tenants tenant.Repository
 }
 
-var _ purchasecommand.CompanyStateResolver = PurchaseCompany{}
+var (
+	_ purchasecommand.CompanyStateResolver = PurchaseCompany{}
+	_ purchasequery.CompanyStateReader     = PurchaseCompany{}
+)
 
-// StateCode answers the company's GST state code, or ErrCompanyGSTINMissing when it has no GSTIN.
-func (b PurchaseCompany) StateCode(ctx context.Context, tenantID tenant.ID) (string, error) {
+// CompanyGST answers the company as recorded: StateCode "" when it has no GSTIN (Purchase refuses).
+func (b PurchaseCompany) CompanyGST(ctx context.Context, tenantID tenant.ID) (purchasecommand.CompanyGST, error) {
 	t, err := b.Tenants.GetByID(ctx, tenantID)
 	if err != nil {
-		return "", fmt.Errorf("purchase company state: %w", err)
+		return purchasecommand.CompanyGST{}, fmt.Errorf("purchase company state: %w", err)
 	}
-	g := t.Statutory().GST()
-	if g.IsZero() {
-		return "", purchasecommand.ErrCompanyGSTINMissing
+	out := purchasecommand.CompanyGST{ID: tenantID.String(), Name: t.DisplayName()}
+	if g := t.Statutory().GST(); !g.IsZero() {
+		out.StateCode = fmt.Sprintf("%02d", g.StateCode())
 	}
-	return fmt.Sprintf("%02d", g.StateCode()), nil
+	return out, nil
+}
+
+// StateCode answers the ITC-04 report's question with Purchase's own rule ([purchasecommand.CompanyGST.State]):
+// a company without a GSTIN answers the missing_field problem.
+func (b PurchaseCompany) StateCode(ctx context.Context, tenantID tenant.ID) (string, error) {
+	c, err := b.CompanyGST(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
+	return c.State()
 }

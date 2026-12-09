@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
@@ -361,26 +361,16 @@ func creditNoteToDto(v query.CreditNoteView) CreditNoteDto {
 	}
 }
 
-// mapPricing answers a pricing refusal of a quotation line (the product master and the company's
-// discount rules) and reports whether err was one.
+// mapPricing answers a pricing refusal of a quotation (the product master, the parties and the
+// company's discount rules) and reports whether err was one. A field the quote needs and a record
+// misses (a product's HSN, GST rate or MRP; the company's GSTIN; the customer's state) is the one 422
+// missing_field naming the record.
 func mapPricing(w http.ResponseWriter, err error) bool {
-	var missing *quotation.HSNMissingError
-	if errors.As(err, &missing) {
-		field := fmt.Sprintf("items[%d].product_id", missing.Line)
-		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, errCodeProductHSNMissing, err.Error(),
-			map[string][]string{field: {errCodeProductHSNMissing}})
-		return true
-	}
-	if errors.Is(err, quotation.ErrCustomerStateMissing) {
-		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, errCodeCustomerStateMissing,
-			"the customer's state is not recorded: pick it on the lead before quoting",
-			map[string][]string{"customer_lead_id": {errCodeCustomerStateMissing}})
+	if completenesshttp.WriteProblem(w, err) {
 		return true
 	}
 	code := ""
 	switch {
-	case errors.Is(err, quotation.ErrCompanyGSTINMissing):
-		code = errCodeCompanyGSTINMissing
 	case errors.Is(err, quotation.ErrProductNotFound):
 		code = errCodeProductNotFound
 	case errors.Is(err, quotation.ErrProductInactive):

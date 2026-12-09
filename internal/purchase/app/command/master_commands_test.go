@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
@@ -147,7 +148,15 @@ func TestCreatePurchaseOrderHandler_Refusals(t *testing.T) {
 	w.products.products[w.productID] = command.ItemFacts{Name: "Old", Active: false}
 	_, err = create.Handle(t.Context(), cmd(sup.String(), line))
 	require.ErrorIs(t, err, command.ErrProductInactive)
-	w.products.products[w.productID] = command.ItemFacts{Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, Active: true}
+	// H2: a product imported without a GST rate is refused here, in the app layer, never taxed at 0%;
+	// a missing HSN alone does not stop it
+	w.products.products[w.productID] = command.ItemFacts{Name: "NEMOCIN 500 INJ", Active: true}
+	_, err = create.Handle(t.Context(), cmd(sup.String(), line))
+	gap, isGap := errors.AsType[*completeness.MissingError](err)
+	require.True(t, isGap, "%v", err)
+	require.Equal(t, completeness.MissingError{Kind: completeness.KindProduct, RecordID: w.productID, RecordName: "NEMOCIN 500 INJ",
+		Field: "gst_rate", Action: completeness.ActionPurchasing}, *gap)
+	w.products.products[w.productID] = command.ItemFacts{Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, GSTRateSet: true, Active: true}
 
 	ok, err := create.Handle(t.Context(), cmd(sup.String(), line))
 	require.NoError(t, err)

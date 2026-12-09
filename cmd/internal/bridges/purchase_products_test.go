@@ -1,22 +1,19 @@
 package bridges
 
 import (
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product/producttest"
 )
 
-// A purchase line taxes with the product's GST rate: a product imported without one is refused
-// with the one missing_field problem, action purchasing (preflight H2), never stamped at 0%. A
-// missing HSN alone does not stop it.
-func TestPurchaseProducts_AProductWithoutAGSTRateCannotBePurchased(t *testing.T) {
+// The bridge answers the catalogue as it is: a product imported without a GST rate is GSTRateSet false
+// (never a 0% rate), and Purchase's app layer refuses the line (preflight H2).
+func TestPurchaseProducts_AProductWithoutAGSTRateIsAnsweredUnset(t *testing.T) {
 	t.Parallel()
 	repo := producttest.NewFakeRepository()
 	tid := tenant.ID(uuid.NewString())
@@ -28,14 +25,11 @@ func TestPurchaseProducts_AProductWithoutAGSTRateCannotBePurchased(t *testing.T)
 		t.Fatal(err)
 	}
 
-	_, err = PurchaseProducts{Products: repo}.Product(t.Context(), tid, p.ID().String())
-	gap, ok := errors.AsType[*completeness.MissingError](err)
-	if !ok {
-		t.Fatalf("err = %v, want a *completeness.MissingError", err)
+	got, err := PurchaseProducts{Products: repo}.Product(t.Context(), tid, p.ID().String())
+	if err != nil {
+		t.Fatal(err)
 	}
-	want := completeness.MissingError{Kind: completeness.KindProduct, RecordID: p.ID().String(), RecordName: "Imported",
-		Field: "gst_rate", Action: completeness.ActionPurchasing}
-	if *gap != want {
-		t.Fatalf("gap = %+v, want %+v", *gap, want)
+	if got.GSTRateSet || got.GSTRateBps != 0 || got.Name != "Imported" {
+		t.Fatalf("facts = %+v, want the name and no rate", got)
 	}
 }

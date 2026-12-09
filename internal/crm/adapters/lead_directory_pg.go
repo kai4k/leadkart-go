@@ -15,6 +15,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LeadDirectory is the pgx/sqlc-backed [leadcontact.Directory]: the contact of a page of leads in one
@@ -131,4 +134,32 @@ func (d *LeadDirectory) SearchByNameAssignedTo(ctx context.Context, tenantID ten
 		return nil, err
 	}
 	return out, nil
+}
+
+var _ query.LeadAddressReader = (*LeadDirectory)(nil)
+
+// LeadAddressFacts satisfies [query.LeadAddressReader]: one primary-key read, joining the transaction
+// in ctx (the dispatch's) when there is one.
+func (d *LeadDirectory) LeadAddressFacts(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (query.LeadAddressFacts, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return query.LeadAddressFacts{}, fmt.Errorf("crm lead directory: parse tenant id %q: %w", tenantID, err)
+	}
+	lid, err := uuid.Parse(leadID.String())
+	if err != nil {
+		return query.LeadAddressFacts{}, fmt.Errorf("crm lead directory: parse lead id %q: %w", leadID, err)
+	}
+	var out query.LeadAddressFacts
+	err = d.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := d.q.WithTx(tx).GetLeadAddressFacts(ctx, db.GetLeadAddressFactsParams{TenantID: pgconv.PgUUID(tid), ID: pgconv.PgUUID(lid)})
+		if qerr != nil {
+			return fmt.Errorf("crm lead directory: address facts: %w", qerr)
+		}
+		if len(rows) == 0 {
+			return query.ErrLeadNotFound
+		}
+		out = query.LeadAddressFacts{Name: rows[0].ContactName, HasAddress: rows[0].HasAddress, HasPincode: rows[0].HasPincode}
+		return nil
+	})
+	return out, err
 }

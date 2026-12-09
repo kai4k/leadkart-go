@@ -88,10 +88,12 @@ func TestOrder_New_TaxesOnTheQuotationsBasis(t *testing.T) {
 	// GOR-I1/I2: an order is never made on a basis missing either state
 	in.TaxBasis = quotation.TaxBasis{CompanyState: "29"}
 	_, err = order.New(in)
-	require.ErrorIs(t, err, quotation.ErrCustomerStateMissing)
+	require.ErrorIs(t, err, quotation.ErrInvalid)
+	require.ErrorContains(t, err, "place_of_supply required")
 	in.TaxBasis = quotation.TaxBasis{PlaceOfSupply: "29"}
 	_, err = order.New(in)
-	require.ErrorIs(t, err, quotation.ErrCompanyGSTINMissing)
+	require.ErrorIs(t, err, quotation.ErrInvalid)
+	require.ErrorContains(t, err, "company_state required")
 
 	// the rule is injected by the app layer (the domain is free of common/gsttax): no rule, no order
 	in.TaxBasis, in.TaxRule = quotationtest.Within, nil

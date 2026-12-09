@@ -41,6 +41,11 @@ func (g *fakeStock) HoldsExpiredStock(context.Context, tenant.ID, order.ID) (boo
 	return g.expired, nil
 }
 
+// HeldBatchWithoutMRP: every held batch has its MRP.
+func (*fakeStock) HeldBatchWithoutMRP(context.Context, tenant.ID, order.ID) (command.HeldBatch, bool, error) {
+	return command.HeldBatch{}, false, nil
+}
+
 type fakeUoW struct{}
 
 func (fakeUoW) WithinTx(ctx context.Context, _ pg.TxScope, fn func(context.Context) error) error {
@@ -83,7 +88,7 @@ func newFixture(t *testing.T) *fixture {
 	newInvoiceID := func() invoice.ID { return invoice.ID(uuid.NewString()) }
 	newNoteID := func() creditnote.ID { return creditnote.ID(uuid.NewString()) }
 
-	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, f.stock, fakeTerms{}, now, newInvoiceID)
+	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, MRP: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}}, now, newInvoiceID)
 	attach := command.NewAttachConsignmentHandler(f.orders)
 	deliver := command.NewMarkOrderDeliveredHandler(f.orders, now)
 	mint := command.NewMintCreditNoteHandler(uow, f.notes, f.invoices, f.orders, alloc, now, newNoteID)

@@ -73,6 +73,62 @@ func (q *Queries) CountReservationsForSource(ctx context.Context, arg CountReser
 	return count, err
 }
 
+const firstHeldBatchWithoutMRP = `-- name: FirstHeldBatchWithoutMRP :many
+SELECT b.id, b.batch_number
+FROM   inventory.batches b
+WHERE  b.tenant_id = $1
+AND    b.mrp_paise IS NULL
+AND    b.id IN (
+           SELECT m.batch_id
+           FROM   inventory.stock_movements m
+           WHERE  m.tenant_id = $1
+           AND    m.source_reference = $2
+           GROUP  BY m.batch_id
+           HAVING COALESCE(SUM(
+                      CASE m.type
+                          WHEN 'reservation' THEN m.quantity
+                          WHEN 'release'     THEN -m.quantity
+                          ELSE 0
+                      END), 0) > 0
+       )
+ORDER  BY b.batch_number, b.id
+LIMIT  1
+`
+
+type FirstHeldBatchWithoutMRPParams struct {
+	TenantID        pgtype.UUID
+	SourceReference *string
+}
+
+type FirstHeldBatchWithoutMRPRow struct {
+	ID          pgtype.UUID
+	BatchNumber string
+}
+
+// A batch the order still holds units on that carries no printed MRP (an imported batch): the
+// invoice prints each batch's MRP and checks the sale rate against it (Ruling 9), so Orders asks
+// this before it issues the invoice. Held is the rule of CountExpiredBatchesHeldByOrder. At most one
+// row, the lowest batch number, so the answer is stable.
+func (q *Queries) FirstHeldBatchWithoutMRP(ctx context.Context, arg FirstHeldBatchWithoutMRPParams) ([]FirstHeldBatchWithoutMRPRow, error) {
+	rows, err := q.db.Query(ctx, firstHeldBatchWithoutMRP, arg.TenantID, arg.SourceReference)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FirstHeldBatchWithoutMRPRow
+	for rows.Next() {
+		var i FirstHeldBatchWithoutMRPRow
+		if err := rows.Scan(&i.ID, &i.BatchNumber); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getStockMovementByID = `-- name: GetStockMovementByID :one
 SELECT id, batch_id, product_id, tenant_id,
        type, quantity, quantity_on_hand_after,

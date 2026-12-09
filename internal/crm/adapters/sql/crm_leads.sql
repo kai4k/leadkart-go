@@ -146,6 +146,18 @@ FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  id = ANY(sqlc.arg('lead_ids')::uuid[]);
 
+-- name: GetLeadAddressFacts :many
+-- What a dispatch needs of a customer lead's address (workbook importer: an imported customer may
+-- have neither): its name, and whether it has an address line and a pincode, by the rule of the
+-- lead's own gaps (crmlead.MissingFields). A primary-key lookup; no row for a lead the company does
+-- not have.
+SELECT contact_name,
+       (COALESCE(address_line1, '') <> '')::boolean AS has_address,
+       (COALESCE(pincode, '') <> '')::boolean       AS has_pincode
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  id = $2;
+
 -- name: SearchLeadIDsByName :many
 -- Leads whose name STARTS with the typed text, case-insensitively, returning ids only (LB-10). A range
 -- over the stored key lower(btrim(contact_name)), [lower(q), lower(q) || U+10FFFF): both bounds are

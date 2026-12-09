@@ -14,7 +14,8 @@ type CatalogPrices struct {
 	Prices inventoryquery.ProductPricesHandler
 }
 
-// CatalogPrices answers Orders' question from Inventory's read.
+// CatalogPrices answers Orders' question from Inventory's read. A missing GST rate stays missing
+// (GSTRateSet false), never a 0% rate: Orders refuses to quote it.
 func (b CatalogPrices) CatalogPrices(ctx context.Context, tenantID tenant.ID, productIDs []string) (map[string]quotation.CatalogPrice, error) {
 	got, err := b.Prices.Handle(ctx, inventoryquery.ProductPricesQuery{TenantID: tenantID, ProductIDs: productIDs})
 	if err != nil {
@@ -24,8 +25,8 @@ func (b CatalogPrices) CatalogPrices(ctx context.Context, tenantID tenant.ID, pr
 	for id, p := range got {
 		out[id] = quotation.CatalogPrice{
 			ProductID: p.ProductID, SKU: p.SKU, Name: p.Name, Active: p.Active,
-			MrpPaise: p.MrpPaise, DefaultSaleRatePaise: p.DefaultSaleRatePaise, GstRateBps: p.GstRateBps,
-			HSN: p.HSN,
+			MrpPaise: p.MrpPaise, MRPMissing: p.MRPMissing, DefaultSaleRatePaise: p.DefaultSaleRatePaise,
+			GstRateBps: p.GstRateBps, GSTRateSet: p.GSTRateSet, HSN: p.HSN,
 		}
 	}
 	return out, nil

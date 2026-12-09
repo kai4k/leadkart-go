@@ -63,7 +63,6 @@ var refusals = []refusal{
 	{command.ErrBatchInvalid, http.StatusUnprocessableEntity, "invalid_batch"},
 	{command.ErrNotQuarantined, http.StatusConflict, "not_quarantined"},
 	{command.ErrBatchNotFound, http.StatusNotFound, "batch_not_found"},
-	{command.ErrCompanyGSTINMissing, http.StatusUnprocessableEntity, "company_gstin_missing"},
 	{goodsreceipt.ErrNotFound, http.StatusNotFound, "goods_receipt_not_found"},
 	{goodsreceipt.ErrOverBilled, http.StatusConflict, "over_billed"},
 	{bill.ErrNotFound, http.StatusNotFound, "bill_not_found"},
@@ -103,7 +102,7 @@ func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err 
 	if writeExtendedRefusal(w, err) {
 		return
 	}
-	if completenesshttp.WriteProblem(w, err) { // a product without a GST rate (H2), a supplier without a licence it needs (c2)
+	if completenesshttp.WriteProblem(w, err) { // a product without a GST rate (H2), a company without a GSTIN (M5), a supplier without a licence it needs (c2)
 		return
 	}
 	for _, f := range refusals {

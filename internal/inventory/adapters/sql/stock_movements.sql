@@ -120,3 +120,28 @@ AND    b.id IN (
                           ELSE 0
                       END), 0) > 0
        );
+
+-- name: FirstHeldBatchWithoutMRP :many
+-- A batch the order still holds units on that carries no printed MRP (an imported batch): the
+-- invoice prints each batch's MRP and checks the sale rate against it (Ruling 9), so Orders asks
+-- this before it issues the invoice. Held is the rule of CountExpiredBatchesHeldByOrder. At most one
+-- row, the lowest batch number, so the answer is stable.
+SELECT b.id, b.batch_number
+FROM   inventory.batches b
+WHERE  b.tenant_id = $1
+AND    b.mrp_paise IS NULL
+AND    b.id IN (
+           SELECT m.batch_id
+           FROM   inventory.stock_movements m
+           WHERE  m.tenant_id = $1
+           AND    m.source_reference = sqlc.arg(source_reference)
+           GROUP  BY m.batch_id
+           HAVING COALESCE(SUM(
+                      CASE m.type
+                          WHEN 'reservation' THEN m.quantity
+                          WHEN 'release'     THEN -m.quantity
+                          ELSE 0
+                      END), 0) > 0
+       )
+ORDER  BY b.batch_number, b.id
+LIMIT  1;

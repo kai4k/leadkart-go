@@ -90,7 +90,7 @@ func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, notes debitnote.Repositor
 		stock: stock, numbers: numbers, now: now, newID: newID}
 }
 
-// Handle issues the note. Refusals: supplier.ErrNotFound, ErrCompanyGSTINMissing, debitnote.ErrInvalid,
+// Handle issues the note. Refusals: supplier.ErrNotFound, a company without a GSTIN (*completeness.MissingError), debitnote.ErrInvalid,
 // bill.ErrNotFound, ErrBillNotOfSupplier, ErrBillLineRequired, ErrBatchNotOfSupplier, ErrItemMismatch,
 // bill.ErrExceedsOutstanding, ErrBatchNotFound, ErrNotQuarantined.
 func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCommand) (IssueDebitNoteResult, error) {
@@ -98,7 +98,7 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		return IssueDebitNoteResult{}, err
 	}
 	// the company's state comes from Identity on a connection of its own: read before the transaction
-	companyState, err := h.company.StateCode(ctx, cmd.TenantID)
+	companyState, err := companyStateOf(ctx, h.company, cmd.TenantID)
 	if err != nil {
 		return IssueDebitNoteResult{}, err
 	}

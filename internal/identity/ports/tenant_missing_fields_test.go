@@ -18,7 +18,7 @@ func TestTenantDto_NamesItsGaps(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &got))
 	require.Equal(t, true, got["incomplete"])
 	require.Equal(t, []any{
-		map[string]any{"field": "gstin", "blocks": []any{"invoicing"}},
+		map[string]any{"field": "gstin", "blocks": []any{"quoting", "invoicing", "purchasing"}},
 		map[string]any{"field": "phone", "blocks": []any{}},
 	}, got["missing_fields"])
 

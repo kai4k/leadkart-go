@@ -412,10 +412,12 @@ func (q *Queries) InsertProducts(ctx context.Context, arg InsertProductsParams) 
 
 const listProductPrices = `-- name: ListProductPrices :many
 SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_paise,
-       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise, p.hsn_code
+       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise,
+       (b.sellable > 0 AND b.mrp_paise IS NULL)::boolean AS mrp_missing,
+       p.hsn_code
 FROM   inventory.products p
 LEFT   JOIN LATERAL (
-           SELECT min(sb.mrp_paise) AS mrp_paise
+           SELECT min(sb.mrp_paise) AS mrp_paise, count(*) AS sellable
            FROM   inventory.batches sb
            WHERE  sb.tenant_id   = p.tenant_id
            AND    sb.product_id  = p.id
@@ -440,6 +442,7 @@ type ListProductPricesRow struct {
 	GstRateBps           *int32
 	DefaultSaleRatePaise int64
 	MrpPaise             int64
+	MrpMissing           bool
 	HsnCode              *string
 }
 
@@ -449,8 +452,10 @@ type ListProductPricesRow struct {
 // batches FEFO may allocate: free units (on hand less reserved less quarantined) and an expiry on
 // or after min_sellable, the one expiry bound (common/expiry.MinSellableExpiry) — so a rate that
 // passes "sale <= MRP" here is at most the MRP of any pack that can ship (DPCO). 0 when the product
-// has no sellable batch. The lateral is one product's batches through idx_batches_product
-// (product_id, then expiry_date bounded below by min_sellable); MIN needs no order.
+// has no sellable batch, or none of them carries an MRP (an imported batch); mrp_missing is the
+// second case (Ruling 9: such a product is not quoted). The lateral is one product's batches through
+// idx_batches_product (product_id, then expiry_date bounded below by min_sellable); MIN and COUNT need
+// no order.
 func (q *Queries) ListProductPrices(ctx context.Context, arg ListProductPricesParams) ([]ListProductPricesRow, error) {
 	rows, err := q.db.Query(ctx, listProductPrices, arg.MinSellable, arg.TenantID, arg.Ids)
 	if err != nil {
@@ -468,6 +473,7 @@ func (q *Queries) ListProductPrices(ctx context.Context, arg ListProductPricesPa
 			&i.GstRateBps,
 			&i.DefaultSaleRatePaise,
 			&i.MrpPaise,
+			&i.MrpMissing,
 			&i.HsnCode,
 		); err != nil {
 			return nil, err
