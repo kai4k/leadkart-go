@@ -3,8 +3,10 @@
 -- company, kind, key and fingerprint: uq_imports_inbox_rows_open_twin) is held already refreshes it
 -- instead: its reasons, the parent it waits for, its last import and time, its version. A concurrent
 -- hold of the same row waits on the index and then refreshes, so there is never a second open twin.
--- Answers the id of every row written: a new row's own id, or the twin's. An empty waiting-for kind
--- is no parent.
+-- Rows are written in array order, which the caller sorts by the index's columns (kind, source_key,
+-- fingerprint): two holds of the same rows then lock them in one order and never deadlock. This
+-- statement is the one spec of a refresh; the in-memory fake mirrors it. Answers the id of every
+-- row written: a new row's own id, or the twin's. An empty waiting-for kind is no parent.
 INSERT INTO imports.inbox_rows AS t (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons,
                                      waiting_for_kind, waiting_for_key, status, created_by_membership_id, operator_person_id,
                                      created_at, updated_at)

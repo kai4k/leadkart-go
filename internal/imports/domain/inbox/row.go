@@ -237,19 +237,6 @@ func (r *Row) open() error {
 	return nil
 }
 
-// Refresh records a later judgement of the open row: a twin held again by lastImportID, or a retry
-// still to fix. A closed row is left as it is.
-func (r *Row) Refresh(reasons []Reason, waitingFor *Ref, lastImportID string, now time.Time) {
-	if r.open() != nil {
-		return
-	}
-	r.s.Reasons, r.s.WaitingFor = cloneReasons(reasons), cloneRef(waitingFor)
-	if lastImportID != "" {
-		r.s.LastImportID = lastImportID
-	}
-	r.s.UpdatedAt = now.UTC()
-}
-
 // Edit replaces the open row's payload (a retry's edited row: its canonical JSON, fingerprint and
 // source_key member). Every member is editable but the source key: the payload keeps the row's key,
 // or, when the key was the problem, names a valid one, which becomes the row's.

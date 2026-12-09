@@ -101,18 +101,6 @@ func TestNewRow_Invariants(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestRow_Refresh(t *testing.T) {
-	t.Parallel()
-	r := newRow(t)
-	clash := []inbox.Reason{{Code: "clashes_with", Field: "batch_number", RecordID: "r7"}}
-	r.Refresh(clash, nil, "0190b000-0000-7000-8000-000000000002", t0.Add(time.Hour))
-	require.Equal(t, clash, r.Reasons())
-	require.Nil(t, r.WaitingFor())
-	require.Equal(t, "0190b000-0000-7000-8000-000000000002", r.LastImportID())
-	require.Equal(t, "0190b000-0000-7000-8000-000000000001", r.ImportID())
-	require.Equal(t, t0.Add(time.Hour), r.UpdatedAt())
-}
-
 func TestRow_EditKeepsTheSourceKey(t *testing.T) {
 	t.Parallel()
 	r := newRow(t)
@@ -171,10 +159,6 @@ func TestRow_DismissKeepsTheRowWithItsReason(t *testing.T) {
 	require.ErrorIs(t, r.Edit([]byte(`{"source_key":"B1"}`), fp2, "B1", t0), inbox.ErrClosed)
 	require.ErrorIs(t, r.Dismiss("again", member, t0), inbox.ErrClosed)
 	require.ErrorIs(t, r.ParentDismissed(t0), inbox.ErrClosed)
-
-	// a closed row is not refreshed
-	r.Refresh(nil, nil, "other", t0.Add(time.Hour))
-	require.Equal(t, waiting, r.Reasons())
 }
 
 func TestRow_ParentDismissed(t *testing.T) {

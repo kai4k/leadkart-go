@@ -14,8 +14,10 @@ import (
 // characters, kept stable by the exporter). Go compares keys exactly.
 const MaxSourceKeyRunes = 200
 
-// MaxAssumeKeys is the most keys one request's assume_keys carries, all kinds together.
-const MaxAssumeKeys = 2 * MaxRows
+// MaxAssumeKeys is the most keys one request's assume_keys carries, all kinds together: a full
+// chunk's worst case, a Batches chunk naming a parent in each of its two link columns on every row
+// (product, manufacturer) and repeating a key of its own sheet on every row.
+const MaxAssumeKeys = 3 * MaxRows
 
 // LandsPerRow reports whether k lands row by row (ADR 0081): the workbook kinds. users and leads
 // keep the all-or-nothing contract.

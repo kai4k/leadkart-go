@@ -21,6 +21,7 @@ package adapters_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -334,6 +335,48 @@ func TestInbox_ConcurrentHoldsKeepOneOpenTwin(t *testing.T) {
 	open := r.open(t, bulkimport.KindBatches, "B1")
 	require.Len(t, open, 1)
 	require.Equal(t, 1, open[0].Version(), "the second hold refreshed the first's row")
+}
+
+// Two chunks that hold the same new rows in opposite order both succeed: the repository writes in
+// (kind, source key, fingerprint) order, so the two inserts lock the open-twin index in one order
+// and the second waits instead of deadlocking (40P01). A full chunk (500 rows) widens the window in
+// which an unordered pair of inserts would cross.
+func TestInbox_ConcurrentHoldsInOppositeOrderNeverDeadlock(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	const n = 500
+	asc := make([]bulkimport.Held, n)
+	desc := make([]bulkimport.Held, n)
+	keys := make([]string, n)
+	for i := range n {
+		keys[i] = fmt.Sprintf("B%04d", i)
+		asc[i] = held(keys[i], fmt.Sprintf(`{"source_key":%q,"batch_number":"NX%04d"}`, keys[i], i))
+		desc[n-1-i] = asc[i]
+	}
+	var wg sync.WaitGroup
+	counts := make([]int, 2)
+	errs := make([]error, 2)
+	start := make(chan struct{})
+	for i, rows := range [][]bulkimport.Held{asc, desc} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[i] = r.inTx(t, func(ctx context.Context) error {
+				var err error
+				counts[i], err = r.land.Handle(ctx, command.LandRowsCommand{TenantID: r.tid, ImportID: uuid.NewString(),
+					Kind: bulkimport.KindBatches, Actor: r.actor, Holds: rows})
+				return err
+			})
+		}()
+	}
+	close(start)
+	wg.Wait()
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	require.Equal(t, n, counts[0]+counts[1])
+	open := r.open(t, bulkimport.KindBatches, keys...)
+	require.Len(t, open, n, "one open row per held row")
 }
 
 // A per-row commit carries its to-fix rows as failed, and a retry from the inbox is its own outcome

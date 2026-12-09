@@ -63,21 +63,27 @@ func TestDecodeLanding_CommitNeedsImportID(t *testing.T) {
 	require.Equal(t, map[string][]string{"import_id": {"required"}}, p.Errors)
 }
 
+// assumed answers n keys spread over the kinds a Batches chunk assumes: its two link columns
+// (products, the manufacturers' suppliers) and its own sheet's earlier chunks.
 func assumed(n int) map[string][]string {
 	keys := make([]string, n)
 	for i := range keys {
 		keys[i] = fmt.Sprintf("K%d", i)
 	}
-	return map[string][]string{"suppliers": keys[:n/2], "products": keys[n/2:]}
+	return map[string][]string{"products": keys[:n/3], "suppliers": keys[n/3 : 2*n/3], "batches": keys[2*n/3:]}
 }
 
+// The worst chunk is a full Batches chunk: 500 product keys and 500 manufacturer keys (one per
+// link column per row) and 500 keys of its own sheet it repeats. The cap fits it exactly.
 func TestDecodeLanding_AssumeKeysBounded(t *testing.T) {
 	t.Parallel()
-	_, got, ok := decodeLanding(t, body(t, 1, map[string]any{"assume_keys": assumed(2 * bulkimport.MaxRows)}))
+	_, got, ok := decodeLanding(t, body(t, 1, map[string]any{"assume_keys": assumed(3 * bulkimport.MaxRows)}))
 	require.True(t, ok)
-	require.Len(t, got.AssumeKeys[bulkimport.KindSuppliers], bulkimport.MaxRows)
+	for _, k := range []bulkimport.Kind{bulkimport.KindProducts, bulkimport.KindSuppliers, bulkimport.KindBatches} {
+		require.Len(t, got.AssumeKeys[k], bulkimport.MaxRows, k)
+	}
 
-	rec, _, ok := decodeLanding(t, body(t, 1, map[string]any{"assume_keys": assumed(2*bulkimport.MaxRows + 1)}))
+	rec, _, ok := decodeLanding(t, body(t, 1, map[string]any{"assume_keys": assumed(3*bulkimport.MaxRows + 1)}))
 	require.False(t, ok)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Equal(t, map[string][]string{"assume_keys": {"too_many"}}, readProblem(t, rec).Errors)

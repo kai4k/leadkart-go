@@ -35,33 +35,39 @@ func NewFakeRepository() *FakeRepository {
 // Len returns how many rows the fake holds, every company and status.
 func (f *FakeRepository) Len() int { return len(f.rows) }
 
-// AddOrRefreshTwins satisfies [inbox.Repository]: a row with an open twin refreshes it (Row.Refresh,
-// as the adapter's upsert does), every other row is added.
+// AddOrRefreshTwins satisfies [inbox.Repository]: a row with an open twin refreshes it, every other
+// row is added. The refresh is the adapter's upsert, column for column (inbox.sql UpsertInboxRows, the
+// one spec): the later hold's reasons, parent and import; updated_at the later of the two; version + 1.
 func (f *FakeRepository) AddOrRefreshTwins(_ context.Context, rows ...*inbox.Row) (int, error) {
 	added := 0
 	for _, r := range rows {
-		twin := f.openTwin(r)
-		if twin == nil {
-			f.rows[key{r.TenantID(), r.ID()}] = r.Snapshot()
+		s := r.Snapshot()
+		k, ok := f.openTwin(s)
+		if !ok {
+			f.rows[key{s.TenantID, s.ID}] = s
 			added++
 			continue
 		}
-		was := twin.Snapshot()
-		twin.Refresh(r.Reasons(), r.WaitingFor(), r.ImportID(), r.CreatedAt())
-		f.store(was, twin)
+		twin := f.rows[k]
+		twin.Reasons, twin.WaitingFor, twin.LastImportID = s.Reasons, s.WaitingFor, s.ImportID
+		if s.CreatedAt.After(twin.UpdatedAt) {
+			twin.UpdatedAt = s.CreatedAt
+		}
+		twin.Version++
+		f.rows[k] = twin
 	}
 	return added, nil
 }
 
-// openTwin answers r's open twin (same company, kind, key and fingerprint), or nil.
-func (f *FakeRepository) openTwin(r *inbox.Row) *inbox.Row {
-	for _, s := range f.rows {
-		if s.TenantID == r.TenantID() && s.Status == inbox.StatusOpen && s.Kind == r.Kind() &&
-			s.SourceKey == r.SourceKey() && bytes.Equal(s.Fingerprint, r.Fingerprint()) {
-			return inbox.UnmarshalFromDB(s)
+// openTwin answers the key of s's open twin (same company, kind, key and fingerprint), if any.
+func (f *FakeRepository) openTwin(s inbox.RowSnapshot) (key, bool) {
+	for k, o := range f.rows {
+		if o.TenantID == s.TenantID && o.Status == inbox.StatusOpen && o.Kind == s.Kind &&
+			o.SourceKey == s.SourceKey && bytes.Equal(o.Fingerprint, s.Fingerprint) {
+			return k, true
 		}
 	}
-	return nil
+	return key{}, false
 }
 
 // GetByID satisfies [inbox.Repository].

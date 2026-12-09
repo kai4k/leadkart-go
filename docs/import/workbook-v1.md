@@ -42,12 +42,12 @@ Only `Source key` and each sheet's name column are required. On Open bills, `Bil
 
 ## Dry run of the whole workbook
 
-A dry run writes nothing, so a sheet's dry run cannot see the rows earlier sheets would land. Each dry-run chunk may carry `assume_keys` (ADR 0081): the source keys, per kind, that the run takes as landed. At most 1,000 keys a chunk, all kinds together, so the importer sends only what the chunk needs, never a whole earlier sheet:
+A dry run writes nothing, so a sheet's dry run cannot see the rows earlier sheets would land. Each dry-run chunk may carry `assume_keys` (ADR 0081): the source keys, per kind, that the run takes as landed. At most 1,500 keys a chunk, all kinds together (more is `400 import_request_invalid`, `errors: {assume_keys: ["too_many"]}`), so the importer sends only what the chunk needs, never a whole earlier sheet:
 
-- the parent keys its rows reference that passed the earlier sheets' dry runs (a Batches chunk: the `Product key` values of its rows; an Open bills chunk: its `Party key` values);
+- the parent keys its rows reference that passed the earlier sheets' dry runs, per link column (a Batches chunk: the `Product key` and `Manufacturer key` values of its rows; a Products chunk: its `Contract manufacturer key` values; an Open bills chunk: its `Party key` values);
 - the keys of its own sheet that passed earlier chunks of this sheet and that this chunk repeats (the server answers the repeat `duplicate_in_workbook`).
 
-A chunk of 500 rows references at most 500 parents and repeats at most 500 of its own keys, so the cap always fits. A commit never carries `assume_keys`: it sees what earlier commits landed.
+The bound is per link column: a chunk of 500 rows references at most 500 parents in each of its link columns (two on Batches, one on Products and Open bills) and repeats at most 500 of its own keys, so the worst chunk, a full Batches chunk, needs 1,500 and the cap always fits. The keys count toward the 1 MiB body limit like the rows (`413 import_chunk_too_large`); a chunk with long keys is sent in fewer rows. A commit never carries `assume_keys`: it sees what earlier commits landed.
 
 ## Suppliers (`suppliers`)
 

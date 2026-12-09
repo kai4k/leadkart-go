@@ -24,10 +24,12 @@ type Filter struct {
 type Repository interface {
 	// AddOrRefreshTwins stores new rows, one statement for all of them, all of one company and kind.
 	// A row whose open twin (same company, kind, source key and fingerprint) is held already
-	// refreshes the twin instead, as [Row.Refresh] does: its reasons, the parent it waits for, its
-	// last import and time. It answers how many rows were added. Two concurrent calls holding one
-	// row leave one open row (the open-twin unique index of imports.inbox_rows). rows holds no two
-	// twins.
+	// refreshes the twin instead: its reasons, the parent it waits for, its last import, the later
+	// of the two times, its version (the adapter's upsert is the one spec; the fake mirrors it). It
+	// answers how many rows were added. Two concurrent calls holding one row leave one open row (the
+	// open-twin unique index of imports.inbox_rows); the rows are written in (kind, source key,
+	// fingerprint) order, whatever the order given, so two calls holding the same rows never
+	// deadlock. rows holds no two twins.
 	AddOrRefreshTwins(ctx context.Context, rows ...*Row) (added int, err error)
 
 	// GetByID returns the row or [ErrNotFound].

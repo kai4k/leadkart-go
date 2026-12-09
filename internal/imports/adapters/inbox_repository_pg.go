@@ -1,11 +1,15 @@
 package adapters
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -45,7 +49,9 @@ func (r *InboxRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn fu
 
 // AddOrRefreshTwins satisfies [inbox.Repository]: one INSERT ... SELECT FROM unnest ... ON CONFLICT on
 // the open-twin unique index, for every row, all of one company. The ids it returns are the new
-// rows' own, or the refreshed twins'; the new ones are counted.
+// rows' own, or the refreshed twins'; the new ones are counted. The rows are written in (kind, source
+// key, fingerprint) order, the open-twin index's, so two holds of the same rows lock its entries in
+// one order: the second waits for the first instead of deadlocking (40P01).
 func (r *InboxRepository) AddOrRefreshTwins(ctx context.Context, rows ...*inbox.Row) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
@@ -55,10 +61,17 @@ func (r *InboxRepository) AddOrRefreshTwins(ctx context.Context, rows ...*inbox.
 	if err != nil {
 		return 0, err
 	}
+	snaps := make([]inbox.RowSnapshot, len(rows))
+	for i, row := range rows {
+		snaps[i] = row.Snapshot()
+	}
+	slices.SortFunc(snaps, func(a, b inbox.RowSnapshot) int {
+		return cmp.Or(strings.Compare(a.Kind, b.Kind), strings.Compare(a.SourceKey, b.SourceKey),
+			bytes.Compare(a.Fingerprint, b.Fingerprint))
+	})
 	p := db.UpsertInboxRowsParams{TenantID: tid}
 	fresh := make(map[pgtype.UUID]bool, len(rows))
-	for _, row := range rows {
-		s := row.Snapshot()
+	for _, s := range snaps {
 		if s.TenantID != tenantID {
 			return 0, fmt.Errorf("inbox: add: rows of two companies in one call")
 		}
