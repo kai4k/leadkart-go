@@ -146,7 +146,7 @@ func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersC
 	case cmd.Retry:
 		out, err = h.land(ctx, cmd, now)
 	case cmd.Request.DryRun:
-		out, _, err = h.decide(ctx, cmd, now)
+		out, _, _, err = h.decide(ctx, cmd, now)
 		forgetNewIDs(out)
 	default:
 		err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
@@ -176,7 +176,7 @@ func forgetNewIDs(rows []bulkimport.Landed) {
 // land writes what decide judged, in the transaction on ctx: the new suppliers, the ledger's one Land
 // (no holds on a retry) and the chunk's event.
 func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCommand, now time.Time) ([]bulkimport.Landed, error) {
-	out, made, err := h.decide(ctx, cmd, now)
+	out, made, holds, err := h.decide(ctx, cmd, now)
 	if err != nil {
 		return nil, err
 	}
@@ -190,9 +190,7 @@ func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCom
 		}
 	}
 	if !cmd.Retry {
-		if l.Holds, err = held(cmd.Request.Rows, out); err != nil {
-			return nil, err
-		}
+		l.Holds = holds
 	}
 	tid := tenancy.ID(cmd.TenantID.String())
 	failed, err := h.ledger.Land(ctx, tid, cmd.Request.ImportID, bulkimport.KindSuppliers, cmd.Actor, l)
@@ -207,22 +205,6 @@ func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCom
 		return nil, fmt.Errorf("import suppliers: enqueue: %w", err)
 	}
 	return out, nil
-}
-
-// held is the chunk's to-fix rows as the inbox keeps them: the row as sent and its reasons.
-func held(rows []ImportSupplierRow, out []bulkimport.Landed) ([]bulkimport.Held, error) {
-	var hs []bulkimport.Held
-	for i, row := range out {
-		if row.State != bulkimport.StateToFix {
-			continue
-		}
-		payload, _, err := bulkimport.HeldPayload(rows[i]) // its notes are on the row already (decide)
-		if err != nil {
-			return nil, fmt.Errorf("import suppliers: row %d payload: %w", i, err)
-		}
-		hs = append(hs, bulkimport.Held{SourceKey: row.SourceKey, Payload: payload, Reasons: row.Reasons})
-	}
-	return hs, nil
 }
 
 // chunkEvent is the chunk's one SuppliersImportedV1: its counts, its author and the suppliers it made.
@@ -254,8 +236,8 @@ func chunkEvent(cmd ImportSuppliersCommand, out []bulkimport.Landed, made []*sup
 }
 
 // decide judges every row of the chunk (rules 1 to 7) and builds the suppliers of the rows that land,
-// in row order. It reads only.
-func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersCommand, now time.Time) ([]bulkimport.Landed, []*supplier.Supplier, error) {
+// in row order, and the to-fix rows as the inbox would hold them. It reads only.
+func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersCommand, now time.Time) ([]bulkimport.Landed, []*supplier.Supplier, []bulkimport.Held, error) {
 	rows := cmd.Request.Rows
 	keys := make([]string, 0, len(rows))
 	for _, r := range rows {
@@ -263,7 +245,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 	}
 	known, err := h.ledger.Known(ctx, tenancy.ID(cmd.TenantID.String()), bulkimport.KindSuppliers, keys)
 	if err != nil {
-		return nil, nil, fmt.Errorf("import suppliers: known keys: %w", err)
+		return nil, nil, nil, fmt.Errorf("import suppliers: known keys: %w", err)
 	}
 	// A retry lands a row its import held: a key that import claimed since (another row of it) is already
 	// there, not a repeat in the workbook.
@@ -284,7 +266,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 	}
 	live, err := h.suppliers.ListLiveGSTINs(ctx, cmd.TenantID, gstins)
 	if err != nil {
-		return nil, nil, fmt.Errorf("import suppliers: live gstins: %w", err)
+		return nil, nil, nil, fmt.Errorf("import suppliers: live gstins: %w", err)
 	}
 	firstOf := map[string]string{} // a GSTIN → the key of the chunk's active row that landed it
 	var made []*supplier.Supplier
@@ -305,7 +287,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 		s, err := supplier.NewImported(supplier.NewInput{ID: h.newID(), TenantID: cmd.TenantID,
 			Actor: membershipOf(cmd.Actor), Operator: cmd.Actor.OperatorPersonID, Details: d.details, Now: now, Inactive: d.inactive})
 		if err != nil {
-			return nil, nil, fmt.Errorf("import suppliers: row %d: %w", i, err)
+			return nil, nil, nil, fmt.Errorf("import suppliers: row %d: %w", i, err)
 		}
 		if g := d.details.GSTIN; g != "" && !d.inactive {
 			firstOf[g] = rows[i].Key
@@ -317,10 +299,11 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 			out[i].State = bulkimport.StateIncomplete
 		}
 	}
-	if err := noteHeldCopies(rows, out); err != nil {
-		return nil, nil, err
+	holds, err := holdToFix(rows, out)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	return out, made, nil
+	return out, made, holds, nil
 }
 
 // clashes is rule 4 for an active row's GSTIN: a live supplier of the company holds it (that record),
@@ -427,22 +410,42 @@ func joinAddress(parts ...string) string {
 	return strings.Join(kept, ", ")
 }
 
-// noteHeldCopies notes, on each to-fix row, the members its held copy loses (U+0000, which the inbox
-// cannot keep: bulkimport.HeldPayload), a dry run's rows too, so a dry run answers as its commit will.
-func noteHeldCopies(rows []ImportSupplierRow, out []bulkimport.Landed) error {
+// holdToFix is the chunk's to-fix rows as the Import inbox keeps them (the row as sent, marshalled
+// once, and its reasons), each noting the members its held copy loses (U+0000, which the inbox's hold
+// removes: bulkimport.HeldPayload) unless its reasons or notes name that NUL already, a dry run's rows
+// too, so a dry run answers as its commit will.
+func holdToFix(rows []ImportSupplierRow, out []bulkimport.Landed) ([]bulkimport.Held, error) {
+	var hs []bulkimport.Held
 	for i := range out {
 		if out[i].State != bulkimport.StateToFix {
 			continue
 		}
-		_, notes, err := bulkimport.HeldPayload(rows[i])
+		payload, notes, err := bulkimport.HeldPayload(rows[i])
 		if err != nil {
-			return fmt.Errorf("import suppliers: row %d payload: %w", i, err)
+			return nil, fmt.Errorf("import suppliers: row %d payload: %w", i, err)
 		}
 		for _, n := range notes {
-			if !slices.Contains(out[i].Notes, n) {
-				out[i].Notes = append(out[i].Notes, n)
+			if !names(out[i], fieldOfMember(n.Field)) {
+				out[i].Notes = append(out[i].Notes, completeness.Note{Field: fieldOfMember(n.Field), Code: n.Code})
 			}
 		}
+		hs = append(hs, bulkimport.Held{SourceKey: out[i].SourceKey, Payload: payload, Reasons: out[i].Reasons})
 	}
-	return nil
+	return hs, nil
+}
+
+// fieldOfMember is the field a row member feeds: the address parts feed the address; every other
+// member is its own field.
+func fieldOfMember(member string) string {
+	switch member {
+	case "address_1", "address_2", "address_3", "city", "pincode":
+		return supplier.FieldAddress
+	}
+	return member
+}
+
+// names reports whether a row's reasons or notes name field.
+func names(l bulkimport.Landed, field string) bool {
+	return slices.ContainsFunc(l.Reasons, func(r bulkimport.Reason) bool { return r.Field == field }) ||
+		slices.ContainsFunc(l.Notes, func(n completeness.Note) bool { return n.Field == field })
 }

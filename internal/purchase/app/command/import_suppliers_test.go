@@ -383,22 +383,35 @@ func TestImportSuppliers_AToFixRowCarriesItsNotes(t *testing.T) {
 }
 
 // A row holding U+0000 is to fix and held, never a failed chunk: a key holding one is the key's own
-// problem, a name holding one the name's, and the held copy loses each NUL, noted on its member.
-func TestImportSuppliers_ARowHoldingNULIsHeldWithoutIt(t *testing.T) {
+// problem, a name holding one the name's. The held copy is the row as sent (the inbox's hold removes
+// each NUL), and every lost NUL is named once: by its reason or note, else by a held-copy note.
+func TestImportSuppliers_ARowHoldingNULIsHeld(t *testing.T) {
 	t.Parallel()
 	r := newImportRig(t)
-	res := commit(t, r, rows(
+	addressed := supplierRow("A1", "Addr Co", licences(drugLicence, ""))
+	addressed.Address1 = "Plot\x004"
+	unnamed := supplierRow("U1", "")
+	unnamed.Phone = "98\x0001"
+	sent := rows(
 		supplierRow("S\x001", "Key Co", state("27"), licences(drugLicence, "")),
-		supplierRow("N1", "Nul\x00Co", state("27"), licences(drugLicence, ""))))
-	require.Equal(t, []bulkimport.State{"to_fix", "to_fix"}, states(res))
+		supplierRow("N1", "Nul\x00Co", state("27"), licences(drugLicence, "")),
+		addressed, unnamed)
+	res := commit(t, r, sent)
+	require.Equal(t, []bulkimport.State{"to_fix", "to_fix", "to_fix", "to_fix"}, states(res))
 	require.Equal(t, []bulkimport.Reason{{Code: "invalid_characters", Field: "source_key"}}, res.Rows[0].Reasons)
 	require.Equal(t, []bulkimport.Reason{{Code: "invalid_characters", Field: "name"}}, res.Rows[1].Reasons)
-	require.Equal(t, []completeness.Note{{Field: "source_key", Code: "invalid_characters"}}, res.Rows[0].Notes)
-	require.Equal(t, []completeness.Note{{Field: "name", Code: "invalid_characters"}}, res.Rows[1].Notes)
+	require.Empty(t, res.Rows[0].Notes, "the reason names the NUL")
+	require.Empty(t, res.Rows[1].Notes, "the reason names the NUL")
+	require.Equal(t, []completeness.Note{{Field: "address", Code: "invalid_characters"}}, res.Rows[2].Notes, "address_1 feeds the address, noted once")
+	require.Equal(t, []completeness.Note{{Field: "phone", Code: "invalid_characters"}}, res.Rows[3].Notes, "a row Triage stopped: the held copy names it")
 
 	require.Len(t, r.ledger.lands, 1)
-	for _, h := range r.ledger.lands[0].Holds {
-		require.NotContains(t, string(h.Payload), `\u0000`)
+	holds := r.ledger.lands[0].Holds
+	require.Len(t, holds, 4)
+	for i, h := range holds {
+		want, err := json.Marshal(sent[i])
+		require.NoError(t, err)
+		require.Equal(t, string(want), string(h.Payload), "the row as sent, marshalled once: the hold strips")
 	}
 
 	kinded := commit(t, r, rows(supplierRow("K1", "Kind Co", kind("Bro\x00ker"), state("27"), licences(drugLicence, ""))))

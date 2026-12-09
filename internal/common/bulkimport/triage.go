@@ -84,9 +84,14 @@ type Parents struct {
 	Assumed map[string]bool
 }
 
-// Link resolves ref: its record id; "" with no reason when the dry run assumes it; otherwise a
-// waiting_for reason naming it (a parent missing, or still to fix in the inbox: both wait).
+// Link resolves ref: its record id; "" with no reason when the dry run assumes it; a to-fix reason
+// with [SourceKeyCode]'s code (the caller names the link field) when no ledger can hold its key, as
+// no claim could ever end the wait; otherwise a waiting_for reason naming it (a parent missing, or
+// still to fix in the inbox: both wait).
 func (p Parents) Link(ref Ref) (recordID string, reason *Reason) {
+	if code := SourceKeyCode(ref.SourceKey); code != "" {
+		return "", &Reason{Code: code}
+	}
 	if id, ok := p.Resolved[ref.SourceKey]; ok {
 		return id, nil
 	}

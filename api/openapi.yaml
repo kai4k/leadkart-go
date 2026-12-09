@@ -8601,7 +8601,7 @@ paths:
         - `already_there`: its source key was imported before; skipped, `id` names that supplier.
         - `to_fix`: `reasons` say why, and its `notes` too; a commit holds the row in the Import inbox. `required` /
           `too_long` on `source_key` or `name`; `invalid_characters` on `source_key` or `name` (U+0000; the inbox holds
-          the row without it, each member that lost one noted); `duplicate_in_workbook` (the
+          the row without it, a member that lost one noted unless a reason or note names it); `duplicate_in_workbook` (the
           key on an earlier row of the import; `ref` names it); `clashes_with` on `gstin` for an active row (a live
           supplier of the company holds it: `record_id`; or an earlier active row of the chunk: `ref`; an inactive row
           never clashes, as only live suppliers hold a GSTIN); `required` on `state` (no valid GSTIN and no readable
@@ -11339,7 +11339,7 @@ components:
       type: object
       required: [code]
       properties:
-        code: { type: string, description: "`required`, `too_long`, `invalid`, `duplicate_in_workbook`, `clashes_with`, `waiting_for`, `parent_dismissed`, `not_whole`." }
+        code: { type: string, description: "`required`, `too_long`, `invalid`, `invalid_characters`, `duplicate_in_workbook`, `clashes_with`, `waiting_for`, `parent_dismissed`, `not_whole`." }
         field: { type: string, description: "The row member at fault." }
         ref:
           type: object

@@ -6,67 +6,78 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 )
 
-// SourceKeyCode is the reason code of a source key no ledger can hold, or "" for one it can: blank
-// ([CodeRequired]), over [MaxSourceKeyRunes] runes ([CodeTooLong]), or holding U+0000, which no
-// Postgres text value can hold ([CodeInvalidCharacters]). [Triage] refuses such a key as the row's
-// own problem; the ledger never reads or stores one.
-func SourceKeyCode(key string) string {
-	switch {
-	case strings.TrimSpace(key) == "":
-		return CodeRequired
-	case utf8.RuneCountInString(key) > MaxSourceKeyRunes:
-		return CodeTooLong
-	case strings.IndexByte(key, 0) >= 0:
-		return CodeInvalidCharacters
-	}
-	return ""
-}
-
-// HeldPayload is a to-fix row as the Import inbox keeps it ([Held.Payload]): its JSON object, with
-// every U+0000 removed (no Postgres jsonb value holds one), and an invalid_characters note, never
-// quoted, on each member that lost one, which the kind answers on the row. A row without one is kept
-// exactly as marshalled.
+// HeldPayload is a to-fix row's [Held.Payload], marshalled once, and an invalid_characters note, never
+// quoted, on each member holding U+0000 (in its name or its value): the inbox's hold removes every one
+// ([Held.WithoutNUL]; no Postgres jsonb value holds it), and the kind answers the notes on the row.
 func HeldPayload(row any) (json.RawMessage, []completeness.Note, error) {
 	payload, err := json.Marshal(row)
 	if err != nil {
 		return nil, nil, fmt.Errorf("bulkimport: held payload: %w", err)
 	}
-	if !bytes.Contains(payload, []byte(`\u0000`)) {
+	if !bytes.Contains(payload, []byte(`\u0000`)) { // json.Marshal writes every U+0000 so
 		return payload, nil, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(payload))
-	dec.UseNumber()
-	var obj map[string]any
-	if err := dec.Decode(&obj); err != nil || obj == nil {
-		return nil, nil, fmt.Errorf("bulkimport: held payload: the row is not a JSON object")
-	}
-	fields := WithoutNUL(obj)
-	if len(fields) == 0 {
-		return payload, nil, nil // a literal `\u0000` text, escaped: no NUL
-	}
-	if payload, err = json.Marshal(obj); err != nil {
+	obj, err := decodeObject(payload)
+	if err != nil {
 		return nil, nil, fmt.Errorf("bulkimport: held payload: %w", err)
 	}
-	notes := make([]completeness.Note, len(fields))
-	for i, f := range fields {
-		notes[i] = completeness.Note{Field: f, Code: completeness.NoteInvalidCharacters}
+	var notes []completeness.Note
+	for _, f := range WithoutNUL(obj) { // a decoded copy: the payload stays as marshalled
+		notes = append(notes, completeness.Note{Field: f, Code: completeness.NoteInvalidCharacters})
 	}
 	return payload, notes, nil
 }
 
-// WithoutNUL removes every U+0000 from the strings of a decoded JSON object, nested values included,
-// and answers the object's members that held one, sorted. The inbox's hold applies it to every payload
-// it stores, so no kind can hand Postgres a NUL.
+// WithoutNUL is h as the Import inbox stores it, U+0000 removed from everything the hold writes
+// (Postgres text and jsonb hold none): the payload's values and member names, the reasons' strings. A
+// wait on a parent key no ledger holds ([SourceKeyCode]) waits on nothing: stripping it would wait on
+// another parent. The row's own key is the hold's to judge (held with no key). h is not changed.
+func (h Held) WithoutNUL() (Held, error) {
+	if bytes.Contains(h.Payload, []byte(`\u0000`)) {
+		obj, err := decodeObject(h.Payload)
+		if err != nil {
+			return Held{}, fmt.Errorf("bulkimport: held row: %w", err)
+		}
+		WithoutNUL(obj)
+		if h.Payload, err = json.Marshal(obj); err != nil {
+			return Held{}, fmt.Errorf("bulkimport: held row: %w", err)
+		}
+	}
+	if h.Reasons != nil {
+		rs := make([]Reason, len(h.Reasons))
+		for i, r := range h.Reasons {
+			rs[i] = Reason{Code: withoutNUL(r.Code), Field: withoutNUL(r.Field), RecordID: withoutNUL(r.RecordID), Ref: refWithoutNUL(r.Ref)}
+		}
+		h.Reasons = rs
+	}
+	if h.WaitingFor != nil {
+		if SourceKeyCode(h.WaitingFor.SourceKey) != "" {
+			h.WaitingFor = nil
+		} else {
+			h.WaitingFor = refWithoutNUL(h.WaitingFor)
+		}
+	}
+	return h, nil
+}
+
+// WithoutNUL removes every U+0000 from a decoded JSON object, its member names and its values, nested
+// ones included, and answers the members (as named before) that held one, sorted.
 func WithoutNUL(obj map[string]any) []string {
 	var fields []string
 	for k, v := range obj {
-		if nv, changed := withoutNUL(v); changed {
-			obj[k] = nv
+		nv, changed := valueWithoutNUL(v)
+		nk := withoutNUL(k)
+		if nk != k {
+			delete(obj, k) // a member added while ranging holds no NUL: a visit leaves it as it is
+			changed = true
+		}
+		if changed {
+			obj[nk] = nv
 			fields = append(fields, k)
 		}
 	}
@@ -74,17 +85,15 @@ func WithoutNUL(obj map[string]any) []string {
 	return fields
 }
 
-func withoutNUL(v any) (any, bool) {
+func valueWithoutNUL(v any) (any, bool) {
 	switch t := v.(type) {
 	case string:
-		if strings.IndexByte(t, 0) < 0 {
-			return t, false
-		}
-		return strings.ReplaceAll(t, "\x00", ""), true
+		s := withoutNUL(t)
+		return s, s != t
 	case []any:
 		changed := false
 		for i, e := range t {
-			if ne, c := withoutNUL(e); c {
+			if ne, c := valueWithoutNUL(e); c {
 				t[i], changed = ne, true
 			}
 		}
@@ -93,4 +102,30 @@ func withoutNUL(v any) (any, bool) {
 		return t, len(WithoutNUL(t)) > 0
 	}
 	return v, false
+}
+
+// withoutNUL is s without U+0000.
+func withoutNUL(s string) string {
+	if textlimit.NoNUL("", s) == nil {
+		return s
+	}
+	return strings.ReplaceAll(s, "\x00", "")
+}
+
+func refWithoutNUL(r *Ref) *Ref {
+	if r == nil {
+		return nil
+	}
+	return &Ref{Kind: Kind(withoutNUL(string(r.Kind))), SourceKey: withoutNUL(r.SourceKey)}
+}
+
+// decodeObject decodes one JSON object, numbers kept as sent.
+func decodeObject(payload []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	var obj map[string]any
+	if err := dec.Decode(&obj); err != nil || obj == nil {
+		return nil, fmt.Errorf("the row is not a JSON object")
+	}
+	return obj, nil
 }

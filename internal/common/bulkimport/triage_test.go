@@ -62,6 +62,18 @@ func TestParents_Link(t *testing.T) {
 	require.Equal(t, &bulkimport.Reason{Code: "waiting_for", Ref: &bulkimport.Ref{Kind: "products", SourceKey: "P9"}}, r)
 }
 
+// A parent key no ledger can hold (over 200 runes, holding U+0000) is the link cell's own problem: a
+// to-fix reason the caller names the field of, never a wait no claim could end (and Postgres would
+// refuse the NUL). A dry run and its commit answer alike.
+func TestParents_LinkRefusesAKeyNoLedgerHolds(t *testing.T) {
+	t.Parallel()
+	var p bulkimport.Parents
+	_, r := p.Link(bulkimport.Ref{Kind: "products", SourceKey: "P\x001"})
+	require.Equal(t, &bulkimport.Reason{Code: "invalid_characters"}, r)
+	_, r = p.Link(bulkimport.Ref{Kind: "products", SourceKey: strings.Repeat("p", 201)})
+	require.Equal(t, &bulkimport.Reason{Code: "too_long"}, r)
+}
+
 func TestTally_CountsEachState(t *testing.T) {
 	t.Parallel()
 	rows := []bulkimport.Landed{{State: "created"}, {State: "created"}, {State: "incomplete"}, {State: "already_there"}, {State: "to_fix"}, {State: "to_fix"}, {State: "to_fix"}, {}}

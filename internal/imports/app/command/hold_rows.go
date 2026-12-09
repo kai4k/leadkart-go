@@ -16,11 +16,15 @@ import (
 // already refreshes the twin (its reasons, the parent it waits for, its last import) and is not new:
 // the import that first held it still counts it (pre-flight m19). The repository does both in one
 // statement against the open-twin unique index, so two concurrent holds of one row leave one open
-// row. A row whose key is the problem (blank, too long, or holding U+0000) is held without one, its payload keeping
-// what was sent.
+// row. A row whose key is the problem (blank, too long, or holding U+0000) is held without one, its
+// payload keeping what was sent; no U+0000 reaches Postgres (bulkimport.Held.WithoutNUL).
 func (h LandRowsHandler) hold(ctx context.Context, cmd LandRowsCommand, by importlog.Actor, now time.Time) (int, error) {
 	var fresh []*inbox.Row
 	for _, held := range cmd.Holds {
+		held, err := held.WithoutNUL() // no Postgres text or jsonb value holds U+0000, whichever kind built the row
+		if err != nil {
+			return 0, fmt.Errorf("hold rows: %w", err)
+		}
 		payload, fingerprint, err := canonicalPayload(held.Payload)
 		if err != nil {
 			return 0, fmt.Errorf("hold rows: %w", err)
