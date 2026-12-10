@@ -33,8 +33,8 @@ func TestE2E_PlatformAccess_PathTenantRoutesNeedAReasonAndLeaveARow(t *testing.T
 		operatorID = "0190a000-0000-7000-8000-0000000000d1"
 		auditorID  = "0190a000-0000-7000-8000-0000000000d2"
 	)
-	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, operatorID, []string{p.TenantsView, p.TenantsManage}, false)
-	auditor := mintOperatorJWTExact(t, f.Issuer, f.persons, auditorID, []string{p.TenantsView, p.AuditView}, false)
+	operator := mintOperatorJWTExact(t, f, operatorID, []string{p.TenantsView, p.TenantsManage}, false)
+	auditor := mintOperatorJWTExact(t, f, auditorID, []string{p.TenantsView, p.AuditView}, false)
 	feedPath := "/api/v1/tenants/" + company.TenantID + "/audit/events"
 	profilePath := "/api/v1/tenants/" + company.TenantID + "/profile"
 	noReason := map[string]string{"X-Tenant-Scope-Reason": ""}
@@ -97,8 +97,8 @@ func TestE2E_PlatformAccess_OperatorReadsTheCommercePolicyButCannotWriteIt(t *te
 		operatorID = "0190a000-0000-7000-8000-0000000000f1"
 		auditorID  = "0190a000-0000-7000-8000-0000000000f2"
 	)
-	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, operatorID, []string{p.TenantsView}, false)
-	auditor := mintOperatorJWTExact(t, f.Issuer, f.persons, auditorID, []string{p.TenantsView, p.AuditView}, false)
+	operator := mintOperatorJWTExact(t, f, operatorID, []string{p.TenantsView}, false)
+	auditor := mintOperatorJWTExact(t, f, auditorID, []string{p.TenantsView, p.AuditView}, false)
 	inside := map[string]string{"X-Tenant-Id": company.TenantID, "X-Tenant-Scope-Reason": "support ticket 7301"}
 
 	if r := f.doWithHeaders(t, http.MethodGet, "/api/v1/company/commerce-settings", operator, nil, inside); r.status != http.StatusOK {
@@ -133,8 +133,8 @@ func TestE2E_PlatformAccess_BySlugReadNeedsAReasonAndLeavesARow(t *testing.T) {
 		operatorID = "0190a000-0000-7000-8000-0000000000e1"
 		auditorID  = "0190a000-0000-7000-8000-0000000000e2"
 	)
-	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, operatorID, []string{p.TenantsView}, false)
-	auditor := mintOperatorJWTExact(t, f.Issuer, f.persons, auditorID, []string{p.TenantsView, p.AuditView}, false)
+	operator := mintOperatorJWTExact(t, f, operatorID, []string{p.TenantsView}, false)
+	auditor := mintOperatorJWTExact(t, f, auditorID, []string{p.TenantsView, p.AuditView}, false)
 	path := "/api/v1/tenants/by-slug/" + company.Slug
 	trail := func() []ports.PlatformAccessDto {
 		t.Helper()
@@ -178,8 +178,8 @@ func TestE2E_PlatformAccess_ReasonRowAndWhoMayRead(t *testing.T) {
 		operatorID = "0190a000-0000-7000-8000-0000000000c1"
 		auditorID  = "0190a000-0000-7000-8000-0000000000c2"
 	)
-	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, operatorID, []string{p.TenantsView, p.UsersView}, false)
-	auditor := mintOperatorJWTExact(t, f.Issuer, f.persons, auditorID, []string{p.TenantsView, p.AuditView}, false)
+	operator := mintOperatorJWTExact(t, f, operatorID, []string{p.TenantsView, p.UsersView}, false)
+	auditor := mintOperatorJWTExact(t, f, auditorID, []string{p.TenantsView, p.AuditView}, false)
 	userPath := "/api/v1/users/" + company.MembershipID
 
 	enter := func(tok, tenantID, reason string) httpResp {
@@ -204,7 +204,7 @@ func TestE2E_PlatformAccess_ReasonRowAndWhoMayRead(t *testing.T) {
 		}
 	}
 	// P-4: an operator without platform.tenants.view does not enter at all, reason or not
-	bare := mintOperatorJWTExact(t, f.Issuer, f.persons, "0190a000-0000-7000-8000-0000000000c3", []string{p.UsersView}, false)
+	bare := mintOperatorJWTExact(t, f, "0190a000-0000-7000-8000-0000000000c3", []string{p.UsersView}, false)
 	if r := enter(bare, company.TenantID, "support ticket 4412"); r.status != http.StatusForbidden || errCodeOf(r) != "tenant_scope_forbidden" {
 		t.Errorf("an operator without platform.tenants.view: %d %s, want 403 tenant_scope_forbidden", r.status, r.body)
 	}

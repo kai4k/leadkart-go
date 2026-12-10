@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -30,7 +31,7 @@ func (w *credWorld) reactivator() command.ReactivateUserHandler {
 
 // reactivatorWithin is the reactivation on the budget attempts.
 func (w *credWorld) reactivatorWithin(attempts command.AttemptLimiter) command.ReactivateUserHandler {
-	return command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), attempts, awClock)
+	return command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.logins, w.families, tenanttest.NewFakeRepository(), attempts, awClock)
 }
 
 // unlimitedAttempts is the budget of a test that is not about the budget: every attempt allowed.
@@ -38,21 +39,14 @@ type unlimitedAttempts struct{}
 
 func (unlimitedAttempts) Allow(string) (bool, time.Duration) { return true, 0 }
 
-// inactiveExec is an inactive Sales Executive whose person holds a password of their own
-// (one another company's admin could have chosen) and one live refresh session.
-func (w *credWorld) inactiveExec(t *testing.T) (*membership.Membership, person.SecurityStamp) {
+// inactiveExec is a Sales Executive who left, whose login in the company holds a password of
+// their own (memberPassword).
+func (w *credWorld) inactiveExec(t *testing.T) *membership.Membership {
 	t.Helper()
 	m := w.memberSnap(t, membership.Snapshot{RoleAssignments: roleIDs([]*role.Role{w.exec}), Status: membership.StatusLeft})
 	personFor(t, w.persons, m.PersonID())
-	err := w.persons.UpdateByID(t.Context(), m.PersonID(), func(p *person.Person) (bool, error) {
-		return true, p.ChangePassword(p.PasswordHash(), testNow.Add(-time.Hour))
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := w.got(t, m.PersonID())
-	got.PullEvents()
-	return m, got.SecurityStamp()
+	w.withPassword(t, m)
+	return m
 }
 
 func TestReactivateUser_IssuesAFreshTemporaryPassword(t *testing.T) {
@@ -60,9 +54,8 @@ func TestReactivateUser_IssuesAFreshTemporaryPassword(t *testing.T) {
 	w := newCredWorld(t)
 	admin := w.member(t, w.admin)
 	personFor(t, w.persons, admin.PersonID())
-	exec, before := w.inactiveExec(t)
-	old := w.got(t, exec.PersonID()).PasswordHash()
-	fam := seedActiveFamily(t, w.families, exec.PersonID())
+	exec := w.inactiveExec(t)
+	fam := seedFamilyIn(t, w.families, exec.PersonID(), awTenant)
 
 	res, err := w.reactivator().WithTemporaryPasswordTTL(2*time.Hour).Handle(t.Context(), command.ReactivateUserCommand{
 		TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
@@ -70,9 +63,6 @@ func TestReactivateUser_IssuesAFreshTemporaryPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	temp := res.TemporaryPassword
-	if res.PersonExisted {
-		t.Fatal("PersonExisted for a person active nowhere")
-	}
 	if len(temp) < 16 || !strings.ContainsFunc(temp, unicode.IsUpper) || !strings.ContainsFunc(temp, unicode.IsLower) ||
 		!strings.ContainsFunc(temp, unicode.IsDigit) || strings.ContainsAny(temp, "0O1lI*_`~") {
 		t.Fatalf("temporary password %q does not meet the rules", temp)
@@ -80,42 +70,43 @@ func TestReactivateUser_IssuesAFreshTemporaryPassword(t *testing.T) {
 	if m, _ := w.members.GetByID(t.Context(), awTenant, exec.ID()); m.Status() != membership.StatusActive {
 		t.Fatalf("status %s, want active", m.Status())
 	}
-	got := w.got(t, exec.PersonID())
-	if got.PasswordHash() == old {
-		t.Fatal("the person's own password still signs in after the reactivation")
+	if w.signsIn(t, exec.ID(), memberPassword) {
+		t.Fatal("the member's own password still signs in after the reactivation")
 	}
-	wantInitialPassword(t, got, before, temp, 2*time.Hour, w.families, fam, awTenant, exec.ID(), admin.PersonID())
+	wantInitialPassword(t, w.logins, exec.ID(), temp, 2*time.Hour, w.families, fam, admin.PersonID())
 }
 
-// ADR 0079 (pre-flight F7): a person Active in another company comes back with the login they have
-// there: no temporary password (PersonExisted), their password, temporary password, stamp and
-// sessions untouched. Decided under the person row lock.
-func TestReactivate_PersonActiveElsewhereGetsNoPassword(t *testing.T) {
+// ADR 0079 amendment (supersedes pre-flight F7 and owner decision 2026-12-08 C1(a)): a person who
+// signs in to another company, Active or switched off there, comes back with a fresh temporary
+// password on this company's login; their login and session in the other company are untouched.
+func TestReactivate_PersonKnownElsewhereGetsThisCompanysTemporaryPassword(t *testing.T) {
 	t.Parallel()
-	w := newCredWorld(t)
-	admin := w.member(t, w.admin)
-	personFor(t, w.persons, admin.PersonID())
-	exec, _ := w.inactiveExec(t)
-	w.elsewhere(t, exec, membership.StatusActive)
-	before := w.got(t, exec.PersonID())
-	fam := seedActiveFamily(t, w.families, exec.PersonID())
+	for _, status := range []membership.Status{membership.StatusActive, membership.StatusInactive} {
+		t.Run(status.String(), func(t *testing.T) {
+			t.Parallel()
+			w := newCredWorld(t)
+			admin := w.member(t, w.admin)
+			personFor(t, w.persons, admin.PersonID())
+			exec := w.inactiveExec(t)
+			inY := w.elsewhere(t, exec, status)
+			seedPassword(t, w.logins, inY, "Y-Own-Passw0rd")
+			yBefore := w.loginOf(t, inY.ID())
+			yFamily := seedFamilyIn(t, w.families, exec.PersonID(), inY.TenantID())
 
-	res, err := w.reactivator().Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
-	if err != nil {
-		t.Fatalf("reactivate: %v", err)
-	}
-	if res.TemporaryPassword != "" || !res.PersonExisted {
-		t.Fatalf("answer %+v, want no password and PersonExisted", res)
-	}
-	if m, _ := w.members.GetByID(t.Context(), awTenant, exec.ID()); m.Status() != membership.StatusActive {
-		t.Fatalf("status %s, want active", m.Status())
-	}
-	got := w.got(t, exec.PersonID())
-	if got.PasswordHash() != before.PasswordHash() || !got.SecurityStamp().Equal(before.SecurityStamp()) || got.MustChangePassword() {
-		t.Fatal("the credential of a person active elsewhere changed")
-	}
-	if f, _ := w.families.GetByID(t.Context(), fam); f == nil || f.IsRevoked() {
-		t.Fatal("the sessions of a person active elsewhere ended")
+			res, err := w.reactivator().Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
+			if err != nil {
+				t.Fatalf("reactivate: %v", err)
+			}
+			if res.TemporaryPassword == "" || !w.signsIn(t, exec.ID(), res.TemporaryPassword) {
+				t.Fatalf("answer %+v, want this company's temporary password on its login", res)
+			}
+			if w.loginOf(t, inY.ID()) != yBefore {
+				t.Fatal("the reactivation changed the login of the other company")
+			}
+			if f, _ := w.families.GetByID(t.Context(), yFamily); f == nil || f.IsRevoked() {
+				t.Fatal("the reactivation ended the session of the other company")
+			}
+		})
 	}
 }
 
@@ -132,7 +123,7 @@ func TestReactivateUser_Refusals(t *testing.T) {
 	hr := w.member(t, w.hr)
 	active := w.member(t, w.exec)
 	user := w.member(t, w.exec)
-	exec, _ := w.inactiveExec(t)
+	exec := w.inactiveExec(t)
 	for _, m := range []*membership.Membership{owner, admin, peer, hr, active, user} {
 		personFor(t, w.persons, m.PersonID())
 	}
@@ -176,7 +167,7 @@ func TestReactivateUser_Refusals(t *testing.T) {
 		if got, _ := w.members.GetByID(t.Context(), awTenant, m.ID()); got.Status() != membership.StatusLeft {
 			t.Errorf("a refused reactivation reactivated %s", m.ID())
 		}
-		if w.got(t, m.PersonID()).MustChangePassword() {
+		if w.loginOf(t, m.ID()).mustChange {
 			t.Errorf("a refused reactivation changed the password of %s", m.ID())
 		}
 	}
@@ -189,7 +180,7 @@ func TestReactivateUser_SpendsTheResetBudget(t *testing.T) {
 	w := newCredWorld(t)
 	admin := w.member(t, w.admin)
 	personFor(t, w.persons, admin.PersonID())
-	exec, _ := w.inactiveExec(t)
+	exec := w.inactiveExec(t)
 	_, err := w.reactivatorWithin(&budget{allow: 0}).Handle(t.Context(), command.ReactivateUserCommand{
 		TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
 	var tooMany *signin.TooManyAttemptsError
@@ -207,18 +198,18 @@ func TestReactivateUser_SpendsTheResetBudget(t *testing.T) {
 func TestReactivateUser_StaffReactivation(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
-	exec, _ := w.inactiveExec(t)
+	exec := w.inactiveExec(t)
 	if _, err := w.reactivator().Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: exec.ID(),
 		Actor: staffActor(t, false, person.ID(awID(9002)))}); err != nil {
 		t.Fatalf("operator scope reactivation: %v", err)
 	}
-	if !w.got(t, exec.PersonID()).MustChangePassword() {
+	if !w.loginOf(t, exec.ID()).mustChange {
 		t.Fatal("the operator's reactivation issued no temporary password")
 	}
 
 	// awTenant as LeadKart's own tenant: its members are staff, the acting one among them (a
 	// member acting in their own tenant is read again under the lock).
-	staffMember, _ := w.inactiveExec(t)
+	staffMember := w.inactiveExec(t)
 	superRole := w.addRoleSnap(t, role.Snapshot{ID: role.ID(awID(61)), TenantID: awTenant, Name: "Super Admin", IsSystemDefault: true, IsSuperAdmin: true,
 		HierarchyLevel: role.HierarchyLevelOwner, CreatedAt: testNow, IsActive: true})
 	acting := w.member(t, superRole)
@@ -250,19 +241,19 @@ func TestReactivateUser_StaffReactivation(t *testing.T) {
 
 // The handler cannot be built without what the temporary password needs.
 // Re-review 3 N5: the budget is a constructor dependency too: a reactivation without one would be
-// an unbudgeted temporary-password mint and person_existed probe, so it is never built.
+// an unbudgeted temporary-password mint, so it is never built.
 func TestNewReactivateUserHandler_RequiresFamiliesTenantsAndTheBudget(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
 	for name, build := range map[string]func(){
 		"families": func() {
-			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), nil, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), logintest.NewFakeRepository(), nil, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"tenants": func() {
-			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, nil, unlimitedAttempts{}, awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), logintest.NewFakeRepository(), w.families, nil, unlimitedAttempts{}, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"the budget": func() {
-			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewReactivateUserHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), logintest.NewFakeRepository(), w.families, tenanttest.NewFakeRepository(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -286,31 +277,31 @@ func TestAttemptBudgetedHandlers_AreNeverBuiltWithoutTheirBudget(t *testing.T) {
 	w := newCredWorld(t)
 	for name, build := range map[string]func(){
 		"PlatformResetPassword": func() {
-			_ = command.NewPlatformResetPasswordHandler(w.guard, w.members, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewPlatformResetPasswordHandler(w.guard, w.members, w.personsRepo(), logintest.NewFakeRepository(), w.families, tenanttest.NewFakeRepository(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"ChangeUserEmail": func() {
-			_ = command.NewChangeUserEmailHandler(w.guard, w.personsRepo(), w.families, w.requestsRepo(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewChangeUserEmailHandler(w.guard, w.members, w.personsRepo(), logintest.NewFakeRepository(), w.families, w.requestsRepo(), nil, awClock, newTestPersonID) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"ChangePersonEmail": func() {
-			_ = command.NewChangePersonEmailHandler(w.guard, w.members, w.personsRepo(), w.families, w.requestsRepo(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewChangePersonEmailHandler(w.guard, w.members, w.personsRepo(), logintest.NewFakeRepository(), w.families, w.requestsRepo(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"CreateEmailChangeRequest": func() {
 			_ = w.workflow().NewCreate(nil) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"AdminResetPassword": func() {
-			_ = command.NewAdminResetPasswordHandler(w.guard, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewAdminResetPasswordHandler(w.guard, w.personsRepo(), logintest.NewFakeRepository(), w.families, tenanttest.NewFakeRepository(), nil, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"ChangePassword": func() {
-			_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), w.families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, nil, awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewChangePasswordHandler(persontest.NewFakeRepository(), logintest.NewFakeRepository(), w.families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, nil, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"Refresh": func() {
-			_ = command.NewRefreshHandler(nil, nil, nil, nil, nil, nil, nil, awClock, time.Hour, time.Hour, time.Second, refreshTestSuccessorKey) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewRefreshHandler(nil, nil, logintest.NewFakeRepository(), nil, nil, nil, nil, nil, awClock, time.Hour, time.Hour, time.Second, refreshTestSuccessorKey) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"CreateUser": func() {
-			_ = command.NewCreateUserHandler(fakeUoW{}, w.personsRepo(), w.members, tenanttest.NewFakeRepository(), w.families, nil, awClock, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewCreateUserHandler(fakeUoW{}, w.personsRepo(), w.members, tenanttest.NewFakeRepository(), w.families, logintest.NewFakeRepository(), nil, awClock, testNewPersonID, testNewMembershipID) // arch-test:ignore-err - constructor panics, return unused
 		},
 		"AssignUserRole (the rerouter)": func() {
-			_ = command.NewAssignUserRoleHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), command.EmailChangeRerouter{}, awClock) // arch-test:ignore-err - constructor panics, return unused
+			_ = command.NewAssignUserRoleHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), logintest.NewFakeRepository(), command.EmailChangeRerouter{}, awClock) // arch-test:ignore-err - constructor panics, return unused
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -322,29 +313,5 @@ func TestAttemptBudgetedHandlers_AreNeverBuiltWithoutTheirBudget(t *testing.T) {
 			}()
 			build()
 		})
-	}
-}
-
-// Owner decision 2026-12-08 (review C1(a)): a person switched off in another company is still with
-// it, so a reactivation keeps their login (PersonExisted) rather than issuing one the other
-// company's admins would not know.
-func TestReactivate_PersonSwitchedOffElsewhereKeepsTheLogin(t *testing.T) {
-	t.Parallel()
-	w := newCredWorld(t)
-	admin := w.member(t, w.admin)
-	personFor(t, w.persons, admin.PersonID())
-	exec, _ := w.inactiveExec(t)
-	w.elsewhere(t, exec, membership.StatusInactive)
-	before := w.got(t, exec.PersonID())
-
-	res, err := w.reactivator().Handle(t.Context(), command.ReactivateUserCommand{TenantID: awTenant, MembershipID: exec.ID(), Actor: w.adminOf(t, admin)})
-	if err != nil {
-		t.Fatalf("reactivate: %v", err)
-	}
-	if res.TemporaryPassword != "" || !res.PersonExisted {
-		t.Fatalf("answer %+v, want no password and PersonExisted", res)
-	}
-	if got := w.got(t, exec.PersonID()); got.PasswordHash() != before.PasswordHash() || !got.SecurityStamp().Equal(before.SecurityStamp()) {
-		t.Fatal("the login of a person switched off in another company changed")
 	}
 }

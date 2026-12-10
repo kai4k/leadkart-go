@@ -105,12 +105,12 @@ func TestE2E_UserMutations_AnswerTheUpdatedUser(t *testing.T) {
 	if got.Status != "left" {
 		t.Errorf("deactivate: status = %q", got.Status)
 	}
-	// reactivation answers the fresh temporary password of a person active nowhere else, shown
-	// once (re-review 2 RR2-C1, ADR 0079); the user is active again.
+	// reactivation answers the fresh temporary password of this company's login, shown once
+	// (re-review 2 RR2-C1, ADR 0079 as amended 2026-12-09); the user is active again.
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+id+"/reactivate", tok, nil)
 	f.wantStatus(t, "reactivate", r, http.StatusCreated)
-	if tp := decodeInto[ports.ReactivateUserResponse](t, r.body); tp.TemporaryPassword == "" || tp.PersonExisted {
-		t.Errorf("reactivate: want a temporary password, person_existed false")
+	if tp := decodeInto[ports.ReactivateUserResponse](t, r.body); tp.TemporaryPassword == "" {
+		t.Errorf("reactivate: want a temporary password")
 	}
 	if got := f.userDto(t, tok, id).Status; got != "active" {
 		t.Errorf("reactivate: status = %q", got)

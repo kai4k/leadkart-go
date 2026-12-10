@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
@@ -246,6 +247,7 @@ func NewApprovePermissionRequestHandler(
 	m membership.Repository,
 	r role.Repository,
 	p person.Repository,
+	l login.Repository,
 	now func() time.Time,
 	newOverrideID func() uuid.UUID,
 ) ApprovePermissionRequestHandler {
@@ -256,7 +258,7 @@ func NewApprovePermissionRequestHandler(
 		panic("command: NewApprovePermissionRequestHandler newOverrideID required")
 	}
 	return ApprovePermissionRequestHandler{
-		w:        newAuthorityWriter("NewApprovePermissionRequestHandler", uow, lock, m, r, p, now),
+		w:        newAuthorityWriter("NewApprovePermissionRequestHandler", uow, lock, m, r, p, now).rotating("NewApprovePermissionRequestHandler", l),
 		requests: requests, newOverrideID: newOverrideID,
 	}
 }

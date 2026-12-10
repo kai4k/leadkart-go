@@ -16,9 +16,9 @@ func TestLogin_ASignInEndsThePersonsOtherSession(t *testing.T) {
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn), plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}
@@ -66,5 +66,19 @@ func currentSession(t *testing.T, rig wiredLoginRig, id person.ID) person.Sessio
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p.CurrentSession()
+	return onlySession(t, p)
+}
+
+// onlySession is the person's one current session (a person signed in to one company), zero when
+// they have none; more than one fails the test.
+func onlySession(t *testing.T, p *person.Person) person.SessionID {
+	t.Helper()
+	all := p.Sessions()
+	if len(all) > 1 {
+		t.Fatalf("the person has %d current sessions (%v), want at most one", len(all), all)
+	}
+	for _, s := range all {
+		return s
+	}
+	return ""
 }

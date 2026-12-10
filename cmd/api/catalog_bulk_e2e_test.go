@@ -174,7 +174,7 @@ func TestE2E_CatalogBulk_ByAnOperator(t *testing.T) {
 
 	p := permission.IdentityPermissions
 	opPerson := uuid.NewString()
-	opTok := mintOperatorJWTExact(t, fx.Issuer, fx.persons, opPerson, []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
+	opTok := mintOperatorJWTExact(t, fx, opPerson, []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
 	sess := fx.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", opTok,
 		ports.CreateImpersonationSessionRequest{TargetTenantID: c.owner.TenantID, Reason: "catalogue import", DurationMinutes: 30})
 	fx.wantStatus(t, "create session", sess, http.StatusCreated)

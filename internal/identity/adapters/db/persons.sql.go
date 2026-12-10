@@ -16,30 +16,31 @@ SELECT p.id                              AS person_id,
        p.email,
        p.first_name,
        p.last_name,
-       p.password_hash,
-       p.security_stamp,
        p.is_active,
        p.created_at                      AS person_created_at,
        p.is_globally_suspended,
        p.global_suspension_reason,
        p.globally_suspended_at,
        p.created_by_person_id,
-       p.must_change_password,
-       p.failed_login_count,
-       p.locked_until,
-       p.last_failed_login_at,
-       p.current_session_id,
-       p.temporary_password_expires_at,
+       p.current_sessions,
        m.id                              AS membership_id,
        m.tenant_id,
+       m.status                          AS membership_status,
        t.slug                            AS tenant_slug,
        t.display_name                    AS tenant_display_name,
-       t.status                          AS tenant_status
+       t.status                          AS tenant_status,
+       l.password_hash,
+       l.security_stamp,
+       l.must_change_password,
+       l.temporary_password_expires_at,
+       l.password_set_at
 FROM   identity.persons p
 LEFT   JOIN identity.tenant_memberships m
-       ON  m.person_id = p.id AND m.status = 'active'
+       ON  m.person_id = p.id AND m.status IN ('active', 'inactive')
 LEFT   JOIN identity.tenants t
        ON  t.id = m.tenant_id
+LEFT   JOIN identity.membership_logins l
+       ON  l.membership_id = m.id
 WHERE  p.email = $1
 ORDER  BY lower(t.display_name), m.id
 `
@@ -49,39 +50,36 @@ type GetPersonAndActiveMembershipsByEmailRow struct {
 	Email                      string
 	FirstName                  string
 	LastName                   string
-	PasswordHash               *string
-	SecurityStamp              pgtype.UUID
 	IsActive                   bool
 	PersonCreatedAt            pgtype.Timestamptz
 	IsGloballySuspended        bool
 	GlobalSuspensionReason     string
 	GloballySuspendedAt        pgtype.Timestamptz
 	CreatedByPersonID          pgtype.UUID
-	MustChangePassword         bool
-	FailedLoginCount           int32
-	LockedUntil                pgtype.Timestamptz
-	LastFailedLoginAt          pgtype.Timestamptz
-	CurrentSessionID           pgtype.UUID
-	TemporaryPasswordExpiresAt pgtype.Timestamptz
+	CurrentSessions            []byte
 	MembershipID               pgtype.UUID
 	TenantID                   pgtype.UUID
+	MembershipStatus           *string
 	TenantSlug                 *string
 	TenantDisplayName          *string
 	TenantStatus               *string
+	PasswordHash               *string
+	SecurityStamp              pgtype.UUID
+	MustChangePassword         *bool
+	TemporaryPasswordExpiresAt pgtype.Timestamptz
+	PasswordSetAt              pgtype.Timestamptz
 }
 
-// Single-roundtrip auth-routing lookup for the login flow: the Person by
-// email with every company they are Active in (ADR 0079: one person may be
-// Active in several), one row per Active membership, named and with the
-// company's status. LEFT JOIN so a Person without an Active Membership
-// still surfaces as one row with NULL membership columns; the login handler
-// maps that to the same generic invalid_credentials response. Every login
-// branch runs this one query, whatever it finds.
+// Single-roundtrip auth-routing lookup for the login flow (ADR 0079 amendment, 2026-12-09: a
+// login is a membership's): the Person by email with every CURRENT (active or inactive)
+// membership, its login's credential and its company, one row per membership. LEFT JOIN so a
+// Person without one still surfaces as one row with NULL membership columns, and a membership
+// with no login row as NULL credential columns. Every login branch runs this one query,
+// whatever it finds; the password is checked against each current login that has one.
 //
-// Ordered by the company's display name (case-insensitive) then the
-// membership id, the order the company choice lists them in. Roles and
-// permission overrides are read separately, only once the password
-// verified (LoadMembership).
+// Ordered by the company's display name (case-insensitive) then the membership id, the order
+// the company choice lists them in. Roles and permission overrides are read separately, only
+// once the password verified (LoadMembership).
 func (q *Queries) GetPersonAndActiveMembershipsByEmail(ctx context.Context, email string) ([]GetPersonAndActiveMembershipsByEmailRow, error) {
 	rows, err := q.db.Query(ctx, getPersonAndActiveMembershipsByEmail, email)
 	if err != nil {
@@ -96,25 +94,24 @@ func (q *Queries) GetPersonAndActiveMembershipsByEmail(ctx context.Context, emai
 			&i.Email,
 			&i.FirstName,
 			&i.LastName,
-			&i.PasswordHash,
-			&i.SecurityStamp,
 			&i.IsActive,
 			&i.PersonCreatedAt,
 			&i.IsGloballySuspended,
 			&i.GlobalSuspensionReason,
 			&i.GloballySuspendedAt,
 			&i.CreatedByPersonID,
-			&i.MustChangePassword,
-			&i.FailedLoginCount,
-			&i.LockedUntil,
-			&i.LastFailedLoginAt,
-			&i.CurrentSessionID,
-			&i.TemporaryPasswordExpiresAt,
+			&i.CurrentSessions,
 			&i.MembershipID,
 			&i.TenantID,
+			&i.MembershipStatus,
 			&i.TenantSlug,
 			&i.TenantDisplayName,
 			&i.TenantStatus,
+			&i.PasswordHash,
+			&i.SecurityStamp,
+			&i.MustChangePassword,
+			&i.TemporaryPasswordExpiresAt,
+			&i.PasswordSetAt,
 		); err != nil {
 			return nil, err
 		}
@@ -127,12 +124,11 @@ func (q *Queries) GetPersonAndActiveMembershipsByEmail(ctx context.Context, emai
 }
 
 const getPersonByEmail = `-- name: GetPersonByEmail :one
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       current_sessions
 FROM   identity.persons
 WHERE  email = $1
 `
@@ -145,31 +141,23 @@ func (q *Queries) GetPersonByEmail(ctx context.Context, email string) (IdentityP
 		&i.Email,
 		&i.FirstName,
 		&i.LastName,
-		&i.PasswordHash,
-		&i.SecurityStamp,
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.IsGloballySuspended,
 		&i.GlobalSuspensionReason,
 		&i.GloballySuspendedAt,
 		&i.CreatedByPersonID,
-		&i.MustChangePassword,
-		&i.FailedLoginCount,
-		&i.LockedUntil,
-		&i.LastFailedLoginAt,
-		&i.CurrentSessionID,
-		&i.TemporaryPasswordExpiresAt,
+		&i.CurrentSessions,
 	)
 	return i, err
 }
 
 const getPersonByID = `-- name: GetPersonByID :one
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       current_sessions
 FROM   identity.persons
 WHERE  id = $1
 `
@@ -182,31 +170,23 @@ func (q *Queries) GetPersonByID(ctx context.Context, id pgtype.UUID) (IdentityPe
 		&i.Email,
 		&i.FirstName,
 		&i.LastName,
-		&i.PasswordHash,
-		&i.SecurityStamp,
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.IsGloballySuspended,
 		&i.GlobalSuspensionReason,
 		&i.GloballySuspendedAt,
 		&i.CreatedByPersonID,
-		&i.MustChangePassword,
-		&i.FailedLoginCount,
-		&i.LockedUntil,
-		&i.LastFailedLoginAt,
-		&i.CurrentSessionID,
-		&i.TemporaryPasswordExpiresAt,
+		&i.CurrentSessions,
 	)
 	return i, err
 }
 
 const getPersonByIDForShare = `-- name: GetPersonByIDForShare :one
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       current_sessions
 FROM   identity.persons
 WHERE  id = $1
 FOR SHARE
@@ -219,9 +199,9 @@ FOR SHARE
 // that starts afterwards waits for this transaction (which ends right after the
 // family insert) and then revokes the family it finds. Two logins of one person
 // serialise on the success clear's lock, which the same transaction takes first.
-// Lock order: person (no key update, share) -> the NEW family row -> (one device at
-// a time, ADR 0068 D15) the person's current session, under the lock already held ->
-// each OTHER active family of the person, revoked.
+// Lock order: person (no key update, share) -> the NEW family row -> (one device per
+// login, ADR 0068 D15 as amended by ADR 0079) the person's current session in that
+// company, under the lock already held -> each OTHER active family of that login, revoked.
 func (q *Queries) GetPersonByIDForShare(ctx context.Context, id pgtype.UUID) (IdentityPerson, error) {
 	row := q.db.QueryRow(ctx, getPersonByIDForShare, id)
 	var i IdentityPerson
@@ -230,31 +210,23 @@ func (q *Queries) GetPersonByIDForShare(ctx context.Context, id pgtype.UUID) (Id
 		&i.Email,
 		&i.FirstName,
 		&i.LastName,
-		&i.PasswordHash,
-		&i.SecurityStamp,
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.IsGloballySuspended,
 		&i.GlobalSuspensionReason,
 		&i.GloballySuspendedAt,
 		&i.CreatedByPersonID,
-		&i.MustChangePassword,
-		&i.FailedLoginCount,
-		&i.LockedUntil,
-		&i.LastFailedLoginAt,
-		&i.CurrentSessionID,
-		&i.TemporaryPasswordExpiresAt,
+		&i.CurrentSessions,
 	)
 	return i, err
 }
 
 const getPersonByIDForUpdate = `-- name: GetPersonByIDForUpdate :one
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       current_sessions
 FROM   identity.persons
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -262,8 +234,8 @@ FOR NO KEY UPDATE
 
 // The aggregate-writer load (UpdateByID): takes the row lock so every writer of
 // a person serialises on it (UpdatePerson rewrites every column from the
-// loaded snapshot, so an unlocked load can write back a stale password hash,
-// stamp or suspension). FOR NO KEY UPDATE: conflicts with other writers but not
+// loaded snapshot, so an unlocked load can write back a stale email, session
+// or suspension). FOR NO KEY UPDATE: conflicts with other writers but not
 // with the FOR KEY SHARE a foreign-key check takes (memberships, refresh
 // families referencing the person).
 func (q *Queries) GetPersonByIDForUpdate(ctx context.Context, id pgtype.UUID) (IdentityPerson, error) {
@@ -274,31 +246,23 @@ func (q *Queries) GetPersonByIDForUpdate(ctx context.Context, id pgtype.UUID) (I
 		&i.Email,
 		&i.FirstName,
 		&i.LastName,
-		&i.PasswordHash,
-		&i.SecurityStamp,
 		&i.IsActive,
 		&i.CreatedAt,
 		&i.IsGloballySuspended,
 		&i.GlobalSuspensionReason,
 		&i.GloballySuspendedAt,
 		&i.CreatedByPersonID,
-		&i.MustChangePassword,
-		&i.FailedLoginCount,
-		&i.LockedUntil,
-		&i.LastFailedLoginAt,
-		&i.CurrentSessionID,
-		&i.TemporaryPasswordExpiresAt,
+		&i.CurrentSessions,
 	)
 	return i, err
 }
 
 const getPersonsByEmailsForKeyShare = `-- name: GetPersonsByEmailsForKeyShare :many
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       current_sessions
 FROM   identity.persons
 WHERE  email = ANY($1::text[])
 ORDER  BY id
@@ -327,20 +291,13 @@ func (q *Queries) GetPersonsByEmailsForKeyShare(ctx context.Context, emails []st
 			&i.Email,
 			&i.FirstName,
 			&i.LastName,
-			&i.PasswordHash,
-			&i.SecurityStamp,
 			&i.IsActive,
 			&i.CreatedAt,
 			&i.IsGloballySuspended,
 			&i.GlobalSuspensionReason,
 			&i.GloballySuspendedAt,
 			&i.CreatedByPersonID,
-			&i.MustChangePassword,
-			&i.FailedLoginCount,
-			&i.LockedUntil,
-			&i.LastFailedLoginAt,
-			&i.CurrentSessionID,
-			&i.TemporaryPasswordExpiresAt,
+			&i.CurrentSessions,
 		); err != nil {
 			return nil, err
 		}
@@ -353,12 +310,11 @@ func (q *Queries) GetPersonsByEmailsForKeyShare(ctx context.Context, emails []st
 }
 
 const getPersonsByIDs = `-- name: GetPersonsByIDs :many
-SELECT id, email, first_name, last_name, password_hash, security_stamp,
+SELECT id, email, first_name, last_name,
        is_active, created_at,
        is_globally_suspended, global_suspension_reason, globally_suspended_at,
        created_by_person_id,
-       must_change_password, failed_login_count, locked_until, last_failed_login_at,
-       current_session_id, temporary_password_expires_at
+       current_sessions
 FROM   identity.persons
 WHERE  id = ANY($1::uuid[])
 `
@@ -380,20 +336,13 @@ func (q *Queries) GetPersonsByIDs(ctx context.Context, ids []pgtype.UUID) ([]Ide
 			&i.Email,
 			&i.FirstName,
 			&i.LastName,
-			&i.PasswordHash,
-			&i.SecurityStamp,
 			&i.IsActive,
 			&i.CreatedAt,
 			&i.IsGloballySuspended,
 			&i.GlobalSuspensionReason,
 			&i.GloballySuspendedAt,
 			&i.CreatedByPersonID,
-			&i.MustChangePassword,
-			&i.FailedLoginCount,
-			&i.LockedUntil,
-			&i.LastFailedLoginAt,
-			&i.CurrentSessionID,
-			&i.TemporaryPasswordExpiresAt,
+			&i.CurrentSessions,
 		); err != nil {
 			return nil, err
 		}
@@ -408,40 +357,31 @@ func (q *Queries) GetPersonsByIDs(ctx context.Context, ids []pgtype.UUID) ([]Ide
 const insertPerson = `-- name: InsertPerson :exec
 
 INSERT INTO identity.persons (
-    id, email, first_name, last_name, password_hash, security_stamp,
+    id, email, first_name, last_name,
     is_active, created_at,
     is_globally_suspended, global_suspension_reason, globally_suspended_at,
     created_by_person_id,
-    must_change_password, failed_login_count, locked_until, last_failed_login_at,
-    current_session_id, temporary_password_expires_at
+    current_sessions
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10, $11,
-    $12,
-    $13, $14, $15, $16,
-    $17, $18
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9,
+    $10,
+    $11
 )
 `
 
 type InsertPersonParams struct {
-	ID                         pgtype.UUID
-	Email                      string
-	FirstName                  string
-	LastName                   string
-	PasswordHash               *string
-	SecurityStamp              pgtype.UUID
-	IsActive                   bool
-	CreatedAt                  pgtype.Timestamptz
-	IsGloballySuspended        bool
-	GlobalSuspensionReason     string
-	GloballySuspendedAt        pgtype.Timestamptz
-	CreatedByPersonID          pgtype.UUID
-	MustChangePassword         bool
-	FailedLoginCount           int32
-	LockedUntil                pgtype.Timestamptz
-	LastFailedLoginAt          pgtype.Timestamptz
-	CurrentSessionID           pgtype.UUID
-	TemporaryPasswordExpiresAt pgtype.Timestamptz
+	ID                     pgtype.UUID
+	Email                  string
+	FirstName              string
+	LastName               string
+	IsActive               bool
+	CreatedAt              pgtype.Timestamptz
+	IsGloballySuspended    bool
+	GlobalSuspensionReason string
+	GloballySuspendedAt    pgtype.Timestamptz
+	CreatedByPersonID      pgtype.UUID
+	CurrentSessions        []byte
 }
 
 // Person queries — identity.persons is non-RLS (global identity).
@@ -453,74 +393,52 @@ func (q *Queries) InsertPerson(ctx context.Context, arg InsertPersonParams) erro
 		arg.Email,
 		arg.FirstName,
 		arg.LastName,
-		arg.PasswordHash,
-		arg.SecurityStamp,
 		arg.IsActive,
 		arg.CreatedAt,
 		arg.IsGloballySuspended,
 		arg.GlobalSuspensionReason,
 		arg.GloballySuspendedAt,
 		arg.CreatedByPersonID,
-		arg.MustChangePassword,
-		arg.FailedLoginCount,
-		arg.LockedUntil,
-		arg.LastFailedLoginAt,
-		arg.CurrentSessionID,
-		arg.TemporaryPasswordExpiresAt,
+		arg.CurrentSessions,
 	)
 	return err
 }
 
 const insertPersons = `-- name: InsertPersons :exec
 INSERT INTO identity.persons (
-    id, email, first_name, last_name, password_hash, security_stamp,
-    is_active, created_at, must_change_password, temporary_password_expires_at
+    id, email, first_name, last_name, is_active, created_at
 )
-SELECT u.id, u.email, u.first_name, u.last_name, NULLIF(u.password_hash, ''), u.security_stamp,
-       u.is_active, u.created_at, u.must_change_password, u.temporary_password_expires_at
+SELECT u.id, u.email, u.first_name, u.last_name, u.is_active, u.created_at
 FROM   (SELECT unnest($1::uuid[]) AS id,
                unnest($2::text[]) AS email,
                unnest($3::text[]) AS first_name,
                unnest($4::text[]) AS last_name,
-               unnest($5::text[]) AS password_hash,
-               unnest($6::uuid[]) AS security_stamp,
-               unnest($7::boolean[]) AS is_active,
-               unnest($8::timestamptz[]) AS created_at,
-               unnest($9::boolean[]) AS must_change_password,
-               unnest($10::timestamptz[]) AS temporary_password_expires_at) AS u
+               unnest($5::boolean[]) AS is_active,
+               unnest($6::timestamptz[]) AS created_at) AS u
 `
 
 type InsertPersonsParams struct {
-	Ids                         []pgtype.UUID
-	Emails                      []string
-	FirstNames                  []string
-	LastNames                   []string
-	PasswordHashes              []string
-	SecurityStamps              []pgtype.UUID
-	IsActives                   []bool
-	CreatedAts                  []pgtype.Timestamptz
-	MustChangePasswords         []bool
-	TemporaryPasswordExpiresAts []pgtype.Timestamptz
+	Ids        []pgtype.UUID
+	Emails     []string
+	FirstNames []string
+	LastNames  []string
+	IsActives  []bool
+	CreatedAts []pgtype.Timestamptz
 }
 
 // The bulk import's persons (plan 2026-12-07): one multi-row statement for a whole chunk.
 // INSERT ... SELECT FROM unnest, never COPY (COPY FROM is refused on row-level-security
-// tables; persons is global, but the import writes every table the same way). An empty
-// password hash is NULL: an imported person has no credential until activation. Every
-// column a brand-new person can carry is listed; the rest keep their defaults
-// (not suspended, no failed logins, no lock, no session).
+// tables; persons is global, but the import writes every table the same way). A person holds
+// no credential (ADR 0079 amendment: the login is the membership's). Every column a brand-new
+// person can carry is listed; the rest keep their defaults (not suspended, no session).
 func (q *Queries) InsertPersons(ctx context.Context, arg InsertPersonsParams) error {
 	_, err := q.db.Exec(ctx, insertPersons,
 		arg.Ids,
 		arg.Emails,
 		arg.FirstNames,
 		arg.LastNames,
-		arg.PasswordHashes,
-		arg.SecurityStamps,
 		arg.IsActives,
 		arg.CreatedAts,
-		arg.MustChangePasswords,
-		arg.TemporaryPasswordExpiresAts,
 	)
 	return err
 }
@@ -557,136 +475,6 @@ func (q *Queries) ListPersonNamesByIDs(ctx context.Context, personIds []pgtype.U
 		return nil, err
 	}
 	return items, nil
-}
-
-const registerPersonFailedLogin = `-- name: RegisterPersonFailedLogin :one
-UPDATE identity.persons p
-SET    failed_login_count   = c.cnt,
-       last_failed_login_at = $1::timestamptz,
-       locked_until         = CASE
-           WHEN c.prev_locked > $1::timestamptz THEN c.prev_locked
-           WHEN c.cnt >= $2::int         THEN $1::timestamptz + ($3::float8 * interval '1 second')
-           WHEN c.elapsed                         THEN NULL
-           ELSE c.prev_locked
-       END
-FROM (
-    SELECT s.id, s.prev_locked, s.elapsed,
-           CASE WHEN s.elapsed THEN 1 ELSE s.cur_count + 1 END AS cnt
-    FROM (
-        SELECT cur.id,
-               cur.locked_until       AS prev_locked,
-               cur.failed_login_count AS cur_count,
-               (cur.last_failed_login_at IS NOT NULL
-                AND cur.last_failed_login_at < $1::timestamptz - ($4::float8 * interval '1 second')) AS elapsed
-        FROM   identity.persons AS cur
-        WHERE  cur.id = $5
-        FOR NO KEY UPDATE OF cur
-    ) s
-) c
-WHERE  p.id = c.id
-RETURNING p.failed_login_count, p.last_failed_login_at, p.locked_until, c.prev_locked AS prev_locked_until
-`
-
-type RegisterPersonFailedLoginParams struct {
-	Now        pgtype.Timestamptz
-	MaxFailed  int32
-	LockSecs   float64
-	WindowSecs float64
-	ID         pgtype.UUID
-}
-
-type RegisterPersonFailedLoginRow struct {
-	FailedLoginCount  int32
-	LastFailedLoginAt pgtype.Timestamptz
-	LockedUntil       pgtype.Timestamptz
-	PrevLockedUntil   pgtype.Timestamptz
-}
-
-// ONE atomic statement decides the failed-login count and the lock (ADR 0068
-// D12). The old flow read the row, bumped the counter in Go ~30 ms of argon2
-// later and wrote an absolute value, so concurrent wrong passwords lost updates
-// and a batch could guess past the lock. Here the row is locked FOR NO KEY UPDATE
-// (compatible with the key-share lock a login's refresh-family insert takes; it conflicts with the FOR SHARE the login's session insert takes, which is why the two never share a transaction), the
-// new count and lock are computed from the locked version, and the caller decides
-// "locked" from the RETURNING row.
-//
-// Mirrors person.RegisterFailedLogin exactly (a parity test pins it): the window
-// resets the count to 1 when the previous failure is OLDER than sqlc.arg(window_secs); a
-// lock still in force is kept; otherwise reaching sqlc.arg(max_failed) locks for
-// sqlc.arg(lock_secs); an expired lock is cleared only when the window has elapsed.
-// prev_locked_until lets the repository emit the account-locked event only for
-// the attempt that actually crossed the threshold.
-func (q *Queries) RegisterPersonFailedLogin(ctx context.Context, arg RegisterPersonFailedLoginParams) (RegisterPersonFailedLoginRow, error) {
-	row := q.db.QueryRow(ctx, registerPersonFailedLogin,
-		arg.Now,
-		arg.MaxFailed,
-		arg.LockSecs,
-		arg.WindowSecs,
-		arg.ID,
-	)
-	var i RegisterPersonFailedLoginRow
-	err := row.Scan(
-		&i.FailedLoginCount,
-		&i.LastFailedLoginAt,
-		&i.LockedUntil,
-		&i.PrevLockedUntil,
-	)
-	return i, err
-}
-
-const registerPersonSuccessfulLogin = `-- name: RegisterPersonSuccessfulLogin :one
-WITH cur AS (
-    SELECT t.id, t.failed_login_count, t.locked_until
-    FROM   identity.persons AS t
-    WHERE  t.id = $1
-    FOR NO KEY UPDATE OF t
-), cleared AS (
-    UPDATE identity.persons p
-    SET    failed_login_count   = 0,
-           locked_until         = NULL,
-           last_failed_login_at = NULL
-    FROM   cur
-    WHERE  p.id = cur.id
-      AND  (cur.locked_until IS NULL
-            OR cur.locked_until <= $2::timestamptz
-            OR cur.locked_until = $3::timestamptz)
-    RETURNING p.id
-)
-SELECT cur.failed_login_count AS prev_failed_count,
-       cur.locked_until       AS prev_locked_until,
-       EXISTS (SELECT 1 FROM cleared) AS cleared
-FROM   cur
-`
-
-type RegisterPersonSuccessfulLoginParams struct {
-	ID      pgtype.UUID
-	Now     pgtype.Timestamptz
-	OwnLock pgtype.Timestamptz
-}
-
-type RegisterPersonSuccessfulLoginRow struct {
-	PrevFailedCount int32
-	PrevLockedUntil pgtype.Timestamptz
-	Cleared         bool
-}
-
-// The success half of the lockout (ADR 0068 D12). A login registers its attempt
-// BEFORE it verifies (RegisterPersonFailedLogin), so a correct password has to
-// undo that count - and it must never undo a LOCK: the row is locked, and the
-// counters are cleared only when no lock is in force at sqlc.arg(now) - or the lock
-// in force is sqlc.narg(own_lock), the one this very attempt's registration set when
-// it crossed the threshold (NULL for every other attempt), so that nine wrong
-// passwords plus the right one still sign in while a right password arriving after
-// SOMEONE ELSE's lock never does. Zero
-// cleared = a concurrent failure locked the account while this attempt was being
-// verified; the caller answers 423 with the returned lock and opens no session.
-// Returns what the row held before the clear, so the caller can tell a real
-// unlock from the attempt's own count.
-func (q *Queries) RegisterPersonSuccessfulLogin(ctx context.Context, arg RegisterPersonSuccessfulLoginParams) (RegisterPersonSuccessfulLoginRow, error) {
-	row := q.db.QueryRow(ctx, registerPersonSuccessfulLogin, arg.ID, arg.Now, arg.OwnLock)
-	var i RegisterPersonSuccessfulLoginRow
-	err := row.Scan(&i.PrevFailedCount, &i.PrevLockedUntil, &i.Cleared)
-	return i, err
 }
 
 const searchPersonsByText = `-- name: SearchPersonsByText :many
@@ -759,62 +547,40 @@ UPDATE identity.persons
 SET    email                            = $2,
        first_name                       = $3,
        last_name                        = $4,
-       password_hash                    = $5,
-       security_stamp                   = $6,
-       is_active                        = $7,
-       is_globally_suspended            = $8,
-       global_suspension_reason         = $9,
-       globally_suspended_at            = $10,
-       must_change_password             = $11,
-       failed_login_count               = $12,
-       locked_until                     = $13,
-       last_failed_login_at             = $14,
-       current_session_id               = $15,
-       temporary_password_expires_at    = $16
+       is_active                        = $5,
+       is_globally_suspended            = $6,
+       global_suspension_reason         = $7,
+       globally_suspended_at            = $8,
+       current_sessions                 = $9
 WHERE  id = $1
 `
 
 type UpdatePersonParams struct {
-	ID                         pgtype.UUID
-	Email                      string
-	FirstName                  string
-	LastName                   string
-	PasswordHash               *string
-	SecurityStamp              pgtype.UUID
-	IsActive                   bool
-	IsGloballySuspended        bool
-	GlobalSuspensionReason     string
-	GloballySuspendedAt        pgtype.Timestamptz
-	MustChangePassword         bool
-	FailedLoginCount           int32
-	LockedUntil                pgtype.Timestamptz
-	LastFailedLoginAt          pgtype.Timestamptz
-	CurrentSessionID           pgtype.UUID
-	TemporaryPasswordExpiresAt pgtype.Timestamptz
+	ID                     pgtype.UUID
+	Email                  string
+	FirstName              string
+	LastName               string
+	IsActive               bool
+	IsGloballySuspended    bool
+	GlobalSuspensionReason string
+	GloballySuspendedAt    pgtype.Timestamptz
+	CurrentSessions        []byte
 }
 
-// General-purpose update covering ChangePassword, the admin reset, an email
-// change, global suspension / lift and the lockout-state transitions on the
-// self-contained Login success path. Repository writes whatever the aggregate
-// currently says.
+// General-purpose update covering a staff email change, the profile, global
+// suspension / lift and the sessions (one per company). Repository writes whatever
+// the aggregate currently says.
 func (q *Queries) UpdatePerson(ctx context.Context, arg UpdatePersonParams) error {
 	_, err := q.db.Exec(ctx, updatePerson,
 		arg.ID,
 		arg.Email,
 		arg.FirstName,
 		arg.LastName,
-		arg.PasswordHash,
-		arg.SecurityStamp,
 		arg.IsActive,
 		arg.IsGloballySuspended,
 		arg.GlobalSuspensionReason,
 		arg.GloballySuspendedAt,
-		arg.MustChangePassword,
-		arg.FailedLoginCount,
-		arg.LockedUntil,
-		arg.LastFailedLoginAt,
-		arg.CurrentSessionID,
-		arg.TemporaryPasswordExpiresAt,
+		arg.CurrentSessions,
 	)
 	return err
 }

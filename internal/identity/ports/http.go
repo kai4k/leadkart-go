@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -450,10 +451,9 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 		}
 
 		httpanswer.WriteJSON(w, http.StatusCreated, RegisterTenantResponse{
-			TenantID:      out.TenantID.String(),
-			PersonID:      out.PersonID.String(),
-			MembershipID:  out.MembershipID.String(),
-			PersonExisted: out.PersonExisted,
+			TenantID:     out.TenantID.String(),
+			PersonID:     out.PersonID.String(),
+			MembershipID: out.MembershipID.String(),
 		})
 	})
 }
@@ -804,7 +804,10 @@ func handleChangePassword(log *slog.Logger, a app.Application) http.Handler {
 			PersonID: person.ID(c.Subject),
 			// The caller's OWN tenant from the token, not an operator's acted-on
 			// scope: change-password is self-service.
-			TenantID:        tenant.ID(c.TenantID),
+			TenantID: tenant.ID(c.TenantID),
+			// ADR 0079 amendment: the password changed is the login of the token's own
+			// membership (a login is (company, email)); the other companies' are untouched.
+			MembershipID:    membership.ID(c.MembershipID),
 			CurrentPassword: req.CurrentPassword,
 			NewPassword:     req.NewPassword,
 		})

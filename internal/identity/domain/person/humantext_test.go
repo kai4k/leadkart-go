@@ -22,16 +22,15 @@ func requireInvalidCharacters(t *testing.T, err error, field string) {
 
 func TestNew_RefusesNamesWithDirectionOverrideOrControlCharacters(t *testing.T) {
 	t.Parallel()
-	_, err := person.New(newID(t), mustEmail(t, "a@b.io"), rloName, "B", mustHash(t), testNow)
+	_, err := person.New(newID(t), mustEmail(t, "a@b.io"), rloName, "B", testNow)
 	requireInvalidCharacters(t, err, "first_name")
-	_, err = person.New(newID(t), mustEmail(t, "a@b.io"), "A", "B\x00", mustHash(t), testNow)
+	_, err = person.New(newID(t), mustEmail(t, "a@b.io"), "A", "B\x00", testNow)
 	requireInvalidCharacters(t, err, "last_name")
 }
 
 func TestUpdateProfile_RefusesAChangedNameButAcceptsAnUnchangedLegacyOne(t *testing.T) {
 	t.Parallel()
-	p := person.UnmarshalFromDB(person.Snapshot{ID: newID(t), Email: mustEmail(t, "a@b.io"), FirstName: rloName, LastName: "Rao",
-		PasswordHash: mustHash(t), IsActive: true, CreatedAt: testNow})
+	p := person.UnmarshalFromDB(person.Snapshot{ID: newID(t), Email: mustEmail(t, "a@b.io"), FirstName: rloName, LastName: "Rao", IsActive: true, CreatedAt: testNow})
 
 	if err := p.UpdateProfile(rloName, "Rao", testNow); err != nil {
 		t.Fatalf("unchanged legacy first name must be accepted: %v", err)

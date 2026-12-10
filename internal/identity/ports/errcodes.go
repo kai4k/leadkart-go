@@ -221,11 +221,6 @@ const (
 	// denied or cancelled. 409 surface.
 	ErrCodeEmailChangeRequestNotPending = "email_change_request_not_pending"
 
-	// ErrCodeNotAllowedCrossCompany — the person is also active in another
-	// company: their sign-in is global, so only LeadKart staff may change it
-	// (ADR 0078). 403 surface.
-	ErrCodeNotAllowedCrossCompany = "not_allowed_cross_company"
-
 	// ErrCodeStaffEmail — the address belongs to LeadKart staff (a current
 	// member of the platform tenant): no company adds it as a member or an
 	// owner (owner decision 2026-12-08). 409 surface; an import row carries it
@@ -315,6 +310,11 @@ const (
 	// ErrCodePersonMembershipsChanging — a person-level change (global suspend)
 	// kept racing membership changes and was not applied; retry. 409 surface.
 	ErrCodePersonMembershipsChanging = "person_memberships_changing"
+
+	// ErrCodeWriteConflict — the change met a concurrent one in a database deadlock and was
+	// rolled back whole (pg 40P01; ADR 0079 amendment fix round 1: two email moves crossing).
+	// 409 surface, retryable: nothing was changed.
+	ErrCodeWriteConflict = "write_conflict"
 
 	// ErrCodeOwnershipAuthorityRequired — a cross-tenant operator under the
 	// operator exemption tried to change who owns the tenant (assign or revoke

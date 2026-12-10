@@ -40,6 +40,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
@@ -139,14 +140,15 @@ func (f e2eFixture) storedRequest(t *testing.T, id string) (state, cancelCause s
 	return state, cancelCause
 }
 
-// staffTokenOf mints a platform-operator token for an existing person (their stored stamp
-// and session), so a test can make a company member act as LeadKart staff too.
-func (f e2eFixture) staffTokenOf(t *testing.T, personID string) string {
+// staffTokenOf mints a platform-operator token for a company's owner (the stamp of their login
+// there and their session in it), so a test can make a company member act as LeadKart staff too.
+func (f e2eFixture) staffTokenOf(t *testing.T, r registeredTenant) string {
 	t.Helper()
 	p := permission.IdentityPermissions
+	session, stamp := identitytest.Session(t, f.Pool, r.PersonID, tenant.ID(r.TenantID))
 	tok, err := f.Issuer.Issue(jwt.IssueArgs{
-		PersonID: personID, TenantID: ids.NewV7().String(), TenantSlug: "platform", MembershipID: ids.NewV7().String(),
-		SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, personID), FamilyID: identitytest.CurrentSession(t, f.Pool, personID),
+		PersonID: r.PersonID, TenantID: r.TenantID, TenantSlug: "platform", MembershipID: r.MembershipID,
+		SecurityStamp: stamp, FamilyID: session,
 		IsPlatform: true, Permissions: []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage},
 	})
 	if err != nil {
@@ -292,7 +294,7 @@ func TestE2E_AccountRecovery_ForeignScopeAndPlatformRoutesAreRefused(t *testing.
 	}
 
 	p := permission.IdentityPermissions
-	noManage := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView}, false)
+	noManage := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.UsersView}, false)
 	for _, rt := range []struct {
 		method, path string
 		body         any
@@ -443,7 +445,7 @@ func TestE2E_AccountRecovery_StaffDecisions(t *testing.T) {
 	// Staff never decide their own request.
 	own := f.askEmailChange(t, w.owner.AccessToken, freshAddress("own"))
 	f.wantForbidden(t, "staff decide their own request", f.authedJSON(t, http.MethodPost, "/api/v1/platform/email-change-requests/"+own.ID+"/approve",
-		f.staffTokenOf(t, w.owner.PersonID), nil), http.StatusForbidden, ports.ErrCodeSelfModificationForbidden)
+		f.staffTokenOf(t, w.owner), nil), http.StatusForbidden, ports.ErrCodeSelfModificationForbidden)
 
 	// Another staff member's request is a super user's only.
 	plat := f.registerPlatformTenant(t)
@@ -592,37 +594,62 @@ func TestE2E_AccountRecovery_ApproveRacingCancelDecidesOnce(t *testing.T) {
 	}
 }
 
-func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddressChangeOneEmail(t *testing.T) {
+// Owner (b), 2026-12-10 (ADR 0079 amendment fix round 1, I3): when two companies approve the same
+// new address for their members, the first moves its member to the new person and the second is
+// refused 409 email_taken (the address's person is current in the first company); its request stays
+// pending, and a new request for the address is refused at creation (fix round 2). Nothing ever
+// makes two persons with the address.
+func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddress_TheSecondIsRefused(t *testing.T) {
 	f := newE2EFixture(t)
 	a := newRecoveryWorld(t, f, "acruqa")
 	b := newRecoveryWorld(t, f, "acruqb")
 	addr := freshAddress("unique")
 	reqA := f.askEmailChange(t, a.execTok, addr)
 	reqB := f.askEmailChange(t, b.execTok, addr)
-	ra, rb := f.raceTwo(t,
-		func(ctx context.Context) (httpResp, error) {
-			return f.tryDo(ctx, http.MethodPost, "/api/v1/email-change-requests/"+reqA.ID+"/approve", a.owner.AccessToken, nil, nil)
-		},
-		func(ctx context.Context) (httpResp, error) {
-			return f.tryDo(ctx, http.MethodPost, "/api/v1/email-change-requests/"+reqB.ID+"/approve", b.owner.AccessToken, nil, nil)
-		})
-	winner, loser, loserID := ra, rb, reqB.ID
-	if rb.status == http.StatusOK {
-		winner, loser, loserID = rb, ra, reqA.ID
+	approve := func(ctx context.Context, id, tok string) (httpResp, error) {
+		return f.tryDo(ctx, http.MethodPost, "/api/v1/email-change-requests/"+id+"/approve", tok, nil, nil)
 	}
-	if winner.status != http.StatusOK || loser.status != http.StatusConflict || decodeErrorCode(t, loser.body) != ports.ErrCodeEmailTaken {
+	ra, rb := f.raceTwo(t,
+		func(ctx context.Context) (httpResp, error) { return approve(ctx, reqA.ID, a.owner.AccessToken) },
+		func(ctx context.Context) (httpResp, error) { return approve(ctx, reqB.ID, b.owner.AccessToken) })
+	// The two retryable answers (nothing was changed) are retried once, as a client does.
+	retry := func(r httpResp, id, tok string) httpResp {
+		if code := decodeErrorCode(t, r.body); r.status == http.StatusConflict &&
+			(code == ports.ErrCodePersonMembershipsChanging || code == ports.ErrCodeWriteConflict) {
+			again, err := approve(t.Context(), id, tok)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return again
+		}
+		return r
+	}
+	ra, rb = retry(ra, reqA.ID, a.owner.AccessToken), retry(rb, reqB.ID, b.owner.AccessToken)
+	won, lost, loserReq, loserTok := ra, rb, reqB.ID, b.execTok
+	if ra.status != http.StatusOK {
+		won, lost, loserReq, loserTok = rb, ra, reqA.ID, a.execTok
+	}
+	if won.status != http.StatusOK || lost.status != http.StatusConflict || decodeErrorCode(t, lost.body) != ports.ErrCodeEmailTaken {
 		t.Fatalf("approvals: %d %s / %d %s, want one 200 and one 409 email_taken", ra.status, ra.body, rb.status, rb.body)
 	}
-	if state, _ := f.storedRequest(t, loserID); state != "pending" {
-		t.Fatalf("the losing request: %s, want pending", state)
+	if state, _ := f.storedRequest(t, loserReq); state != "pending" {
+		t.Fatalf("the refused request is %s, want still pending (its approver may deny it)", state)
 	}
-	var holders int
+	var holders, members int
 	f.asPlatform(t, func(tx pgx.Tx) error {
-		return tx.QueryRow(t.Context(), `SELECT count(*) FROM identity.persons WHERE email = $1`, addr).Scan(&holders)
+		if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM identity.persons WHERE email = $1`, addr).Scan(&holders); err != nil {
+			return err
+		}
+		return tx.QueryRow(t.Context(), `SELECT count(*) FROM identity.tenant_memberships m JOIN identity.persons p ON p.id = m.person_id
+			WHERE p.email = $1 AND m.id = ANY($2::uuid[])`, addr, []string{a.exec.membershipID, b.exec.membershipID}).Scan(&members)
 	})
-	if holders != 1 {
-		t.Fatalf("persons signing in with the address: %d, want 1", holders)
+	if holders != 1 || members != 1 {
+		t.Fatalf("persons with the address: %d, memberships moved to them: %d; want 1 and 1", holders, members)
 	}
+	// Fix round 2 (refuse early): asking again for the address, now current in the winner's company,
+	// is refused at creation.
+	f.wantForbidden(t, "a new request for an address current elsewhere", f.authedJSON(t, http.MethodPost, "/api/v1/email-change-requests", loserTok,
+		ports.CreateEmailChangeRequestRequest{NewEmail: addr, Reason: "Again"}), http.StatusConflict, ports.ErrCodeEmailTaken)
 }
 
 func TestE2E_AccountRecovery_ResetBudgetLockoutAndNoPasswordInTheOutbox(t *testing.T) {

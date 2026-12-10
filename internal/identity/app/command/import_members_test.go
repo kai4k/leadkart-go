@@ -150,14 +150,10 @@ func (w *importWorld) run(t *testing.T, actor authority.Actor, dryRun bool, rows
 	return res.Results, err
 }
 
-// seedPerson stores a person with a credential of their own.
+// seedPerson stores a person (a credential is a membership's login's, ADR 0079 amendment).
 func (w *importWorld) seedPerson(t *testing.T, id person.ID, addr, first, last string) *person.Person {
 	t.Helper()
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=4$YWJjZGVmZ2g$ZS1zdHViLWhhc2gtdGVzdC1maXh0dXJlLW9ubHk")
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
-	p, err := person.New(id, mustEmail(t, addr), first, last, hash, testNow)
+	p, err := person.New(id, mustEmail(t, addr), first, last, testNow)
 	if err != nil {
 		t.Fatalf("person.New: %v", err)
 	}
@@ -303,8 +299,8 @@ func TestImportMembers_CommitCreatesInactiveMembers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("row %d: person not stored: %v", i, err)
 		}
-		if p.HasCredential() || p.FirstName() != "Asha" {
-			t.Errorf("row %d: person credential %v name %q, want none and Asha", i, p.HasCredential(), p.FirstName())
+		if p.FirstName() != "Asha" {
+			t.Errorf("row %d: person name %q, want Asha", i, p.FirstName())
 		}
 		ids = append(ids, uuid.MustParse(r.ID))
 	}
@@ -448,12 +444,14 @@ func TestImportMembers_AlreadyMemberOfThisCompany(t *testing.T) {
 	}
 }
 
+// ADR 0079 amendment, goal 7: a person known elsewhere joins like anyone else, no warning: the
+// membership is the company's own and gets its own password at activation. The person's names
+// stay theirs.
 func TestImportMembers_PersonInAnotherCompanyJoins(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
 	p := w.seedPerson(t, person.ID(awID(600)), "elsewhere@import.test", "Kept", "Name")
 	w.membershipElsewhere(t, p, membership.StatusActive)
-	hash := p.PasswordHash()
 	row := importRow("elsewhere@import.test", w.exec)
 	row.FirstName, row.LastName = "Other", "Spelling"
 	results, err := w.run(t, w.adminActor(t), false, row, importRow("fresh@import.test", w.exec))
@@ -461,8 +459,8 @@ func TestImportMembers_PersonInAnotherCompanyJoins(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 	requireAllOK(t, results, 2)
-	if !slices.Equal(results[0].Warnings, []string{"person_existed"}) || len(results[1].Warnings) != 0 {
-		t.Errorf("warnings = %v / %v, want person_existed on the first row only", results[0].Warnings, results[1].Warnings)
+	if len(results[0].Warnings) != 0 || len(results[1].Warnings) != 0 {
+		t.Errorf("warnings = %v / %v, want none", results[0].Warnings, results[1].Warnings)
 	}
 	m, err := w.members.GetByID(t.Context(), awTenant, membership.ID(results[0].ID))
 	if err != nil || m.PersonID() != p.ID() || m.Status() != membership.StatusInactive {
@@ -472,18 +470,16 @@ func TestImportMembers_PersonInAnotherCompanyJoins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("person: %v", err)
 	}
-	if got.PasswordHash() != hash || got.FirstName() != "Kept" || got.LastName() != "Name" {
-		t.Errorf("the existing person changed: names %q %q, credential kept %v", got.FirstName(), got.LastName(), got.PasswordHash() == hash)
+	if got.FirstName() != "Kept" || got.LastName() != "Name" {
+		t.Errorf("the existing person changed: names %q %q", got.FirstName(), got.LastName())
 	}
 	if len(w.added) != 1 || !slices.Equal(w.added[0], []string{"fresh@import.test"}) {
 		t.Errorf("persons added = %v, want only the new one", w.added)
 	}
 }
 
-// Pre-flight F7 as amended (owner decision 2026-12-08): a person still with no other company joins
-// without the warning, credential untouched (activation issues them a temporary password later);
-// one switched off in another company is still with it and keeps their login: warned, as for
-// an Active one.
+// A person who left another company, is switched off there or is in none joins the same way: no
+// warning, no new person.
 func TestImportMembers_PersonCurrentNowhereJoinsWithoutWarning(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
@@ -499,16 +495,12 @@ func TestImportMembers_PersonCurrentNowhereJoinsWithoutWarning(t *testing.T) {
 	}
 	requireAllOK(t, results, 3)
 	for i, want := range []*person.Person{p, q, r} {
-		if warned := slices.Equal(results[i].Warnings, []string{"person_existed"}); warned != (want == q) || (!warned && len(results[i].Warnings) != 0) {
-			t.Errorf("row %d: warnings %v, want person_existed only for the switched-off person", i, results[i].Warnings)
+		if len(results[i].Warnings) != 0 {
+			t.Errorf("row %d: warnings %v, want none", i, results[i].Warnings)
 		}
 		m, err := w.members.GetByID(t.Context(), awTenant, membership.ID(results[i].ID))
 		if err != nil || m.PersonID() != want.ID() {
 			t.Errorf("row %d: membership %v (err %v), want one of %s", i, m, err, want.ID())
-		}
-		got, _ := w.persons.GetByID(t.Context(), want.ID())
-		if got.PasswordHash() != want.PasswordHash() {
-			t.Errorf("row %d: the credential changed", i)
 		}
 	}
 	if len(w.added) != 0 {
@@ -516,7 +508,7 @@ func TestImportMembers_PersonCurrentNowhereJoinsWithoutWarning(t *testing.T) {
 	}
 }
 
-func TestImportMembers_DryRunHidesPersonExisted(t *testing.T) {
+func TestImportMembers_DryRunOfAKnownPersonIsPlain(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
 	p := w.seedPerson(t, person.ID(awID(600)), "elsewhere@import.test", "Kept", "Name")

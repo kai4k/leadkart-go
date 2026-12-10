@@ -87,7 +87,7 @@ func (f e2eFixture) tenantStatus(t *testing.T, v registeredTenant) string {
 // and cross-tenant platform route, with and without X-Tenant-Id; nothing changes.
 func TestE2E_PlatformGates_ZeroPermissionMemberRefused(t *testing.T) {
 	f := newE2EFixture(t)
-	zero := mintOperatorJWTExact(t, f.Issuer, f.persons, "", nil, false)
+	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	for _, rt := range platformGateRoutes() {
 		for _, withHeader := range []bool{false, true} {
 			v := f.registerAndLogin(t, "gatevictim")
@@ -107,7 +107,7 @@ func TestE2E_PlatformGates_ZeroPermissionMemberRefused(t *testing.T) {
 		}
 	}
 	// None of the attempts above may have opened an impersonation session.
-	lister := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{permission.IdentityPermissions.Platform.ImpersonationManage}, false)
+	lister := mintOperatorJWTExact(t, f, "", []string{permission.IdentityPermissions.Platform.ImpersonationManage}, false)
 	lr := f.authedJSON(t, http.MethodGet, "/api/v1/platform/impersonation/sessions", lister, nil)
 	var sessions ports.ListImpersonationSessionsResponse
 	if err := json.Unmarshal(lr.body, &sessions); err != nil || lr.status != http.StatusOK {
@@ -132,7 +132,7 @@ func (f e2eFixture) assertPersonNamesUnchanged(t *testing.T, what string, v regi
 // through the header as a platform member with no permissions.
 func TestE2E_PlatformGates_DeactivateViaHeaderRefusedAndUniform(t *testing.T) {
 	f := newE2EFixture(t)
-	zero := mintOperatorJWTExact(t, f.Issuer, f.persons, "", nil, false)
+	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	v := f.registerAndLogin(t, "deactvictim")
 	r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+v.MembershipID+"/departures", zero, ports.MarkUserLeftRequest{Reason: "gate test reason"}, scopeHdr(v.TenantID))
 	if r.status != http.StatusForbidden || decodeErrorCode(t, r.body) != "tenant_scope_forbidden" {
@@ -145,7 +145,7 @@ func TestE2E_PlatformGates_DeactivateViaHeaderRefusedAndUniform(t *testing.T) {
 // 403 whether the tenant exists, is unknown or is suspended: no enumeration oracle.
 func TestE2E_PlatformGates_ScopeForbiddenIsUniform(t *testing.T) {
 	f := newE2EFixture(t)
-	zero := mintOperatorJWTExact(t, f.Issuer, f.persons, "", nil, false)
+	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	active := f.registerAndLogin(t, "unifactive")
 	suspended := f.registerAndLogin(t, "unifsusp")
 	su := f.mintPlatformTokenWith(t, nil, true)
@@ -173,14 +173,14 @@ func TestE2E_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 	p := permission.IdentityPermissions
 	scope := p.Platform.TenantsView
 
-	deact := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{scope, p.Platform.UsersManage}, false)
+	deact := mintOperatorJWTExact(t, f, "", []string{scope, p.Platform.UsersManage}, false)
 	v := f.registerAndLogin(t, "okdeact")
 	m := f.createMember(t, v, "okdeactm") // a plain member: deactivating an owner needs platform.tenants.ownership
 	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+m.membershipID+"/departures", deact, ports.MarkUserLeftRequest{Reason: "gate test reason"}, scopeHdr(v.TenantID)); r.status != http.StatusOK {
 		t.Errorf("operator with platform.users.manage: %d %s, want 200", r.status, r.body)
 	}
 
-	susp := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Tenants.Suspend, p.Tenants.Activate}, false)
+	susp := mintOperatorJWTExact(t, f, "", []string{p.Tenants.Suspend, p.Tenants.Activate}, false)
 	w := f.registerAndLogin(t, "oksusp")
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+w.TenantID+"/suspend", susp, ports.SuspendTenantRequest{Reason: "gate test reason"}); r.status != http.StatusNoContent { // no tenants.view: committed, no body (ADR 0074)
 		t.Errorf("operator with identity.tenants.suspend: %d %s, want 204", r.status, r.body)
@@ -189,7 +189,7 @@ func TestE2E_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 		t.Errorf("operator with identity.tenants.activate: %d %s, want 204", r.status, r.body)
 	}
 
-	users := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.UsersManage}, false)
+	users := mintOperatorJWTExact(t, f, "", []string{p.Platform.UsersManage}, false)
 	x := f.registerAndLogin(t, "okperson")
 	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/platform/persons/"+x.PersonID+"/profile", users, ports.UpdatePersonProfileRequest{FirstName: "Renamed", LastName: "Person"}); r.status >= 300 {
 		t.Errorf("operator with platform.users.manage updating person profile: %d %s", r.status, r.body)
@@ -198,14 +198,14 @@ func TestE2E_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 		t.Errorf("platform.users.manage must not open impersonation: %d %s", r.status, r.body)
 	}
 	// Being allowed to edit tenants is not being allowed to become their admin.
-	tenants := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.TenantsManage}, false)
+	tenants := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.TenantsManage}, false)
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", tenants, ports.CreateImpersonationSessionRequest{TargetTenantID: x.TenantID, Reason: "ticket #3 gate test", DurationMinutes: 30}); r.status != http.StatusForbidden {
 		t.Errorf("platform.tenants.manage without platform.impersonation.manage: impersonation create %d %s, want 403", r.status, r.body)
 	}
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/impersonation/sessions", tenants, nil); r.status != http.StatusForbidden {
 		t.Errorf("platform.tenants.manage without platform.impersonation.manage: impersonation list %d %s, want 403", r.status, r.body)
 	}
-	imp := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.ImpersonationManage}, false)
+	imp := mintOperatorJWTExact(t, f, "", []string{p.Platform.ImpersonationManage}, false)
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", imp, ports.CreateImpersonationSessionRequest{TargetTenantID: x.TenantID, Reason: "ticket #4 gate test", DurationMinutes: 30}); r.status != http.StatusCreated {
 		t.Errorf("platform.impersonation.manage impersonation create: %d %s, want 201", r.status, r.body)
 	}

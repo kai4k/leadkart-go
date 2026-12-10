@@ -16,18 +16,24 @@ package command_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const raceAdminPassword = "Correct-Horse-Battery-9!"
@@ -37,6 +43,7 @@ func changePasswordFor(app wiredApp) command.ChangePasswordHandler {
 	tx := pg.NewTransactor(app.pool)
 	return command.NewChangePasswordHandler(
 		adapters.NewPersonRepository(app.pool, tx),
+		app.logins,
 		adapters.NewRefreshTokenFamilyRepository(app.pool, tx),
 		adapters.NewTenantRepository(app.pool, tx),
 		tx, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC) },
@@ -50,6 +57,16 @@ func personOf(t *testing.T, app wiredApp, addr email.Address) *person.Person {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// realLoginOf reads the login the registration's membership holds.
+func realLoginOf(t *testing.T, app wiredApp, reg command.RegisterTenantResult) *login.Login {
+	t.Helper()
+	l, err := app.logins.GetByID(t.Context(), reg.MembershipID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
 }
 
 func activeFamilies(t *testing.T, app wiredApp, addr email.Address) int {
@@ -67,9 +84,9 @@ func activeFamilies(t *testing.T, app wiredApp, addr email.Address) int {
 func TestLogin_PasswordChangeCommitsBetweenVerifyAndInsert_NoSessionExists(t *testing.T) {
 	t.Parallel()
 	app := newWiredApp(t)
-	addr := registerRealAccount(t, app)
+	addr, reg := registerRealLogin(t, app)
 	p := personOf(t, app, addr)
-	oldHash := p.PasswordHash().String()
+	oldHash := realLoginOf(t, app, reg).PasswordHash().String()
 	change := changePasswordFor(app)
 
 	var raced atomic.Bool
@@ -77,7 +94,7 @@ func TestLogin_PasswordChangeCommitsBetweenVerifyAndInsert_NoSessionExists(t *te
 		verr := argon2.Verify(password, encoded)
 		if verr == nil && encoded == oldHash && raced.CompareAndSwap(false, true) {
 			if err := change.Handle(t.Context(), command.ChangePasswordCommand{
-				PersonID: p.ID(), CurrentPassword: raceAdminPassword, NewPassword: "Brand-New-Passphrase-77!",
+				PersonID: p.ID(), MembershipID: reg.MembershipID, CurrentPassword: raceAdminPassword, NewPassword: "Brand-New-Passphrase-77!",
 			}); err != nil {
 				t.Errorf("password change in the gap: %v", err)
 			}
@@ -97,21 +114,101 @@ func TestLogin_PasswordChangeCommitsBetweenVerifyAndInsert_NoSessionExists(t *te
 	if left, ok := command.AttemptsLeftFromError(err); !ok || left != person.MaxFailedLogins-1 {
 		t.Fatalf("tries left = %d (carried %v), want %d", left, ok, person.MaxFailedLogins-1)
 	}
-	if got := personOf(t, app, addr).FailedLoginCount(); got != 1 {
+	if got := realLoginOf(t, app, reg).FailedLoginCount(); got != 1 {
 		t.Fatalf("failed_login_count after a refused session = %d, want 1 (the attempt stays counted)", got)
 	}
 }
 
-// The share lock itself: a password writer holds the row; the login's session-insert
-// read waits for it and then sees the NEW hash. Proven with the database's own view of
-// who waits (pg_stat_activity), not with a sleep.
-func TestPersonShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) {
+// lockEventsInOutbox counts the identity.person_account_locked.v1 rows the outbox holds for the
+// login of id (other tests' rows name other memberships).
+func lockEventsInOutbox(t *testing.T, app wiredApp, id membership.ID) int {
+	t.Helper()
+	n := 0
+	for _, r := range messagingtest.DrainOutbox(t.Context(), t, app.pool) {
+		if r.Message.Metadata.Get(messaging.HeaderEventType) == "identity.person_account_locked.v1" && strings.Contains(string(r.Message.Payload), id.String()) {
+			n++
+		}
+	}
+	return n
+}
+
+// Fix round 4, R3-5 (the branch R3-1 rests on), against Postgres: the tenth attempt is the right
+// password, so it locks the login on registration and its session transaction clears that lock;
+// then the session is refused (the company was suspended while the password was verified), the
+// transaction rolls back, and the lock stands. It is announced exactly once.
+func TestLogin_ASessionRefusedAfterTheClearAnnouncesTheLockThatStandsOnce(t *testing.T) {
 	t.Parallel()
 	app := newWiredApp(t)
-	addr := registerRealAccount(t, app)
+	addr, reg := registerRealLogin(t, app)
+	for range person.MaxFailedLogins - 1 {
+		if _, err := app.login.Handle(t.Context(), command.LoginCommand{Email: addr, Password: "WRONG-guess", DeviceLabel: "t"}); !errors.Is(err, command.ErrInvalidCredentials) {
+			t.Fatalf("a wrong guess: %v", err)
+		}
+	}
+	tenants := adapters.NewTenantRepository(app.pool, pg.NewTransactor(app.pool))
+	var suspended atomic.Bool
+	h := app.login.WithPasswordVerifier(func(password, encoded string) error {
+		verr := argon2.Verify(password, encoded)
+		if verr == nil && suspended.CompareAndSwap(false, true) {
+			if err := tenants.UpdateByID(t.Context(), reg.TenantID, func(tn *tenant.Tenant) (bool, error) {
+				return true, tn.Suspend("suspended mid sign-in", app.now())
+			}); err != nil {
+				t.Errorf("suspend the company: %v", err)
+			}
+		}
+		return verr
+	})
+
+	if _, err := h.Handle(t.Context(), command.LoginCommand{Email: addr, Password: raceAdminPassword, DeviceLabel: "t"}); err == nil {
+		t.Fatal("a sign-in to a company suspended mid sign-in opened a session")
+	}
+	if n := activeFamilies(t, app, addr); n != 0 {
+		t.Fatalf("%d active families for a refused session, want 0", n)
+	}
+	if !realLoginOf(t, app, reg).IsLocked(app.now()) {
+		t.Fatal("the refused session's rollback did not leave the attempt's lock standing")
+	}
+	if n := lockEventsInOutbox(t, app, reg.MembershipID); n != 1 {
+		t.Fatalf("%d lock events, want exactly 1", n)
+	}
+}
+
+// Fix round 4, R3-1, against Postgres: the tenth wrong guess locks the login, and the caller hangs
+// up while its password is verified. The registration committed the lock, so the lock is
+// announced, exactly once, although the request's context is gone.
+func TestLogin_ALockIsAnnouncedOnceWhenTheCallerHangsUpDuringTheVerify(t *testing.T) {
+	t.Parallel()
+	app := newWiredApp(t)
+	addr, reg := registerRealLogin(t, app)
+	for range person.MaxFailedLogins - 1 {
+		if _, err := app.login.Handle(t.Context(), command.LoginCommand{Email: addr, Password: "WRONG-guess", DeviceLabel: "t"}); !errors.Is(err, command.ErrInvalidCredentials) {
+			t.Fatalf("a wrong guess: %v", err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h := app.login.WithPasswordVerifier(func(string, string) error { cancel(); return context.Canceled })
+
+	if _, err := h.Handle(ctx, command.LoginCommand{Email: addr, Password: "WRONG-tenth", DeviceLabel: "t"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the tenth guess, its caller gone: %v, want context.Canceled", err)
+	}
+	if !realLoginOf(t, app, reg).IsLocked(app.now()) {
+		t.Fatal("the tenth guess did not lock the login")
+	}
+	if n := lockEventsInOutbox(t, app, reg.MembershipID); n != 1 {
+		t.Fatalf("%d lock events, want exactly 1", n)
+	}
+}
+
+// The share lock itself: a password writer holds the company's login row; the login's
+// session-insert read waits for it and then sees the NEW hash. Proven with the database's
+// own view of who waits (pg_stat_activity), not with a sleep.
+func TestLoginShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) {
+	t.Parallel()
+	app := newWiredApp(t)
+	_, reg := registerRealLogin(t, app)
 	tx := pg.NewTransactor(app.pool)
-	persons := adapters.NewPersonRepository(app.pool, tx)
-	p := personOf(t, app, addr)
+	owner := realLoginOf(t, app, reg).Owner()
 	newHashStr, err := argon2.Hash("another-strong-passphrase-1!")
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +221,7 @@ func TestPersonShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) 
 	holding, release := make(chan struct{}), make(chan struct{})
 	writerDone := make(chan error, 1)
 	go func() {
-		writerDone <- persons.UpdateByID(t.Context(), p.ID(), func(loaded *person.Person) (bool, error) {
+		writerDone <- app.logins.UpdateByID(t.Context(), owner, func(loaded *login.Login) (bool, error) {
 			close(holding) // the row is locked FOR NO KEY UPDATE from here
 			<-release
 			return true, loaded.ChangePassword(newHash, time.Now())
@@ -140,7 +237,7 @@ func TestPersonShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) 
 	go func() {
 		var r read
 		r.err = tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-			cur, err := persons.GetByIDForShare(ctx, p.ID())
+			cur, err := app.logins.GetByIDForShare(ctx, reg.MembershipID)
 			if err == nil {
 				r.hash = cur.PasswordHash().String()
 			}
@@ -154,7 +251,7 @@ func TestPersonShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) 
 	for { // arch-test:wait-justified polling the server's own wait state, bounded by the deadline
 		var waiting int
 		if err := app.pool.QueryRow(t.Context(),
-			`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%' AND query LIKE '%identity.persons%'`,
+			`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%' AND query LIKE '%identity.membership_logins%'`,
 		).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +287,7 @@ func TestPersonShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) 
 func TestLogin_RaceWithPasswordChange_LeavesNoSurvivingSession(t *testing.T) {
 	t.Parallel()
 	app := newWiredApp(t)
-	addr := registerRealAccount(t, app)
+	addr, reg := registerRealLogin(t, app)
 	p := personOf(t, app, addr)
 	change := changePasswordFor(app)
 
@@ -232,7 +329,7 @@ func TestLogin_RaceWithPasswordChange_LeavesNoSurvivingSession(t *testing.T) {
 		t.Fatal("no old-password login succeeded before the change")
 	}
 	err := change.Handle(t.Context(), command.ChangePasswordCommand{
-		PersonID: p.ID(), CurrentPassword: raceAdminPassword, NewPassword: "Brand-New-Passphrase-77!",
+		PersonID: p.ID(), MembershipID: reg.MembershipID, CurrentPassword: raceAdminPassword, NewPassword: "Brand-New-Passphrase-77!",
 	})
 	changed.Store(true)
 	wg.Wait()
@@ -257,8 +354,8 @@ func TestLogin_RaceWithPasswordChange_LeavesNoSurvivingSession(t *testing.T) {
 func TestLogin_ABatchWithOneCorrectPassword_CannotLogInAndRunsAtMostThresholdRealVerifies(t *testing.T) {
 	t.Parallel()
 	app := newWiredApp(t)
-	addr := registerRealAccount(t, app)
-	realHash := personOf(t, app, addr).PasswordHash().String()
+	addr, reg := registerRealLogin(t, app)
+	realHash := realLoginOf(t, app, reg).PasswordHash().String()
 
 	const wrong = 39
 	var (
@@ -316,8 +413,8 @@ func TestLogin_ABatchWithOneCorrectPassword_CannotLogInAndRunsAtMostThresholdRea
 func TestLogin_CorrectPasswordStraddlingLockingFailures_NeverClearsTheLock(t *testing.T) {
 	t.Parallel()
 	app := newWiredApp(t)
-	addr := registerRealAccount(t, app)
-	realHash := personOf(t, app, addr).PasswordHash().String()
+	addr, reg := registerRealLogin(t, app)
+	realHash := realLoginOf(t, app, reg).PasswordHash().String()
 
 	var raced atomic.Bool
 	h := app.login.WithPasswordVerifier(func(password, encoded string) error {

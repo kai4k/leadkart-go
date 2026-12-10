@@ -98,8 +98,8 @@ func TestE2E_PlatformAccess_NamesTheOperatorAndTheCompanyFeedDoesNot(t *testing.
 		operatorID = "0190a000-0000-7000-8000-0000000000e1"
 		auditorID  = "0190a000-0000-7000-8000-0000000000e2"
 	)
-	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, operatorID, []string{p.TenantsView, p.TenantsManage}, false)
-	auditor := mintOperatorJWTExact(t, f.Issuer, f.persons, auditorID, []string{p.TenantsView, p.AuditView}, false)
+	operator := mintOperatorJWTExact(t, f, operatorID, []string{p.TenantsView, p.TenantsManage}, false)
+	auditor := mintOperatorJWTExact(t, f, auditorID, []string{p.TenantsView, p.AuditView}, false)
 	if r := f.doWithHeaders(t, http.MethodGet, "/api/v1/tenants/"+company.TenantID+"/audit/events", operator, nil,
 		map[string]string{"X-Tenant-Scope-Reason": "support ticket 7101"}); r.status != http.StatusOK {
 		t.Fatalf("operator reads the feed: %d %s", r.status, r.body)

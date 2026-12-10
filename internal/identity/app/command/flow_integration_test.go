@@ -67,6 +67,7 @@ type wiredApp struct {
 	logout   command.LogoutHandler
 	issuer   *jwt.Issuer
 	stamps   *adapters.SecurityStampValidator
+	logins   *adapters.LoginRepository
 	// now is the clock every handler above runs on: a handler a test adds uses it too, so an
 	// initial password's lifetime is measured on one clock.
 	now func() time.Time
@@ -82,6 +83,7 @@ func newWiredApp(t *testing.T) wiredApp {
 	memberships := adapters.NewMembershipRepository(pool, tx)
 	families := adapters.NewRefreshTokenFamilyRepository(pool, tx)
 	roles := adapters.NewRoleRepository(pool, tx)
+	logins := adapters.NewLoginRepository(pool, tx)
 
 	now := func() time.Time { return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC) }
 	signingKey := jwt.SigningKey{
@@ -112,24 +114,24 @@ func newWiredApp(t *testing.T) wiredApp {
 		t.Fatalf("cache.New: %v", err)
 	}
 	t.Cleanup(hc.Close)
-	stampCache := adapters.NewSecurityStampCache(hc, persons)
+	stampCache := adapters.NewSecurityStampCache(hc, logins)
 	stamps := adapters.NewSecurityStampValidator(stampCache)
 
 	permResolver := permissions.NewResolver(memberships, roles, now)
 	register := command.NewRegisterTenantHandler(
-		tx, tenants, persons, memberships, roles, families, now,
+		tx, tenants, persons, memberships, roles, families, logins, now,
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
 		func() membership.ID { return membership.ID(ids.NewV7().String()) },
 	).WithBreachChecker(passwordpolicy.Noop{})
 	authRouter := adapters.NewAuthRouterPG(pool, tx)
 	login := command.NewLoginHandler(
-		authRouter, families, tenants, persons, permResolver, issuer, now, refreshTTL, refreshTTL, dummyHash,
+		authRouter, logins, families, tenants, persons, permResolver, issuer, now, refreshTTL, refreshTTL, dummyHash,
 		func() refreshtoken.FamilyID { return refreshtoken.FamilyID(ids.NewV7().String()) },
 		adapters.NewPhantomLockoutRepository(pool, tx, []byte("flow-test-server-secret-0123456789")),
 		tx,
 	)
-	refresh := command.NewRefreshHandler(families, persons, memberships, tenants, permResolver, issuer, unlimitedAttempts{}, now, refreshTTL, refreshTTL, 0, []byte("0123456789abcdef0123456789abcdef"))
+	refresh := command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, unlimitedAttempts{}, now, refreshTTL, refreshTTL, 0, []byte("0123456789abcdef0123456789abcdef"))
 	logout := command.NewLogoutHandler(families, persons, tx, now)
 
 	return wiredApp{
@@ -140,6 +142,7 @@ func newWiredApp(t *testing.T) wiredApp {
 		logout:   logout,
 		issuer:   issuer,
 		stamps:   stamps,
+		logins:   logins,
 		now:      now,
 	}
 }
@@ -254,8 +257,9 @@ func (s *staleOwnerLookup) GetByEmail(ctx context.Context, e email.Address) (*pe
 // rollback and the join that follows. A registration whose owner's person insert loses the
 // address (person.ErrEmailTaken, the SQL unique index: only the SQL adapter raises it) rolls back
 // its WHOLE transaction, the new tenant row included, and starts over: the look-up finds the
-// person, who is Active in company A, so they own company B with their login (ADR 0079): the
-// password they had still signs in, PersonExisted. Only the SQL adapter can prove the rollback
+// person, who is Active in company A, so they own company B (ADR 0079) with B's own login (its
+// 2026-12-09 amendment: a login is (company, email)): B's typed password is B's, A's login keeps
+// its password and stamp. Only the SQL adapter can prove the rollback
 // (the fake has no transaction): the retry inserts tenant B again under the same slug, which a
 // surviving row from the first attempt would refuse.
 func TestFlow_RegisterLosingTheOwnerAddress_RollsBackAndJoins(t *testing.T) {
@@ -281,13 +285,13 @@ func TestFlow_RegisterLosingTheOwnerAddress_RollsBackAndJoins(t *testing.T) {
 
 	tx := pg.NewTransactor(wired.pool)
 	persons := adapters.NewPersonRepository(wired.pool, tx)
-	before, err := persons.GetByID(ctx, regA.PersonID)
+	before, err := wired.logins.GetByID(ctx, regA.MembershipID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	register := command.NewRegisterTenantHandler(
 		tx, adapters.NewTenantRepository(wired.pool, tx), &staleOwnerLookup{Repository: persons}, adapters.NewMembershipRepository(wired.pool, tx),
-		adapters.NewRoleRepository(wired.pool, tx), adapters.NewRefreshTokenFamilyRepository(wired.pool, tx), wired.now,
+		adapters.NewRoleRepository(wired.pool, tx), adapters.NewRefreshTokenFamilyRepository(wired.pool, tx), wired.logins, wired.now,
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
 		func() membership.ID { return membership.ID(ids.NewV7().String()) },
@@ -307,8 +311,8 @@ func TestFlow_RegisterLosingTheOwnerAddress_RollsBackAndJoins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Register B after losing the address: %v", err)
 	}
-	if !regB.PersonExisted || regB.PersonID != regA.PersonID {
-		t.Fatalf("Register B: %+v, want A's owner, PersonExisted", regB)
+	if regB.PersonID != regA.PersonID {
+		t.Fatalf("Register B: %+v, want A's owner", regB)
 	}
 
 	var count int
@@ -321,12 +325,16 @@ func TestFlow_RegisterLosingTheOwnerAddress_RollsBackAndJoins(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("tenant B rows %d, want 1 (the first attempt's insert rolled back)", count)
 	}
-	after, err := persons.GetByID(ctx, regA.PersonID)
+	after, err := wired.logins.GetByID(ctx, regA.MembershipID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if after.PasswordHash() != before.PasswordHash() || !after.SecurityStamp().Equal(before.SecurityStamp()) {
-		t.Fatal("the owner's credential changed: B's typed password must not replace the login they use in A")
+		t.Fatal("A's login changed: B's typed password must not replace the login they use in A")
+	}
+	inB, err := wired.logins.GetByID(ctx, regB.MembershipID)
+	if err != nil || argon2.Verify("Pw2-Strong-Pass-2026!x", inB.PasswordHash().String()) != nil || !inB.MustChangePassword() {
+		t.Fatalf("B's login: %v, want B's typed onboarding password, must change", err)
 	}
 }
 

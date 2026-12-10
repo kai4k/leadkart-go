@@ -58,7 +58,8 @@ func (q *Queries) GetRefreshTokenByHash(ctx context.Context, tokenHash string) (
 
 const getRefreshTokenFamilyByID = `-- name: GetRefreshTokenFamilyByID :one
 SELECT id, person_id, tenant_id, device_label,
-       created_at, last_used_at, revoked_at, revoke_reason
+       created_at, last_used_at, revoked_at, revoke_reason,
+       proven_membership_ids, proven_stamps
 FROM   identity.refresh_token_families
 WHERE  id = $1
 `
@@ -75,13 +76,16 @@ func (q *Queries) GetRefreshTokenFamilyByID(ctx context.Context, id pgtype.UUID)
 		&i.LastUsedAt,
 		&i.RevokedAt,
 		&i.RevokeReason,
+		&i.ProvenMembershipIds,
+		&i.ProvenStamps,
 	)
 	return i, err
 }
 
 const getRefreshTokenFamilyByIDForUpdate = `-- name: GetRefreshTokenFamilyByIDForUpdate :one
 SELECT id, person_id, tenant_id, device_label,
-       created_at, last_used_at, revoked_at, revoke_reason
+       created_at, last_used_at, revoked_at, revoke_reason,
+       proven_membership_ids, proven_stamps
 FROM   identity.refresh_token_families
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -107,6 +111,8 @@ func (q *Queries) GetRefreshTokenFamilyByIDForUpdate(ctx context.Context, id pgt
 		&i.LastUsedAt,
 		&i.RevokedAt,
 		&i.RevokeReason,
+		&i.ProvenMembershipIds,
+		&i.ProvenStamps,
 	)
 	return i, err
 }
@@ -115,19 +121,22 @@ const insertRefreshTokenFamily = `-- name: InsertRefreshTokenFamily :exec
 
 INSERT INTO identity.refresh_token_families (
     id, person_id, tenant_id, device_label,
-    created_at, last_used_at, revoked_at, revoke_reason
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    created_at, last_used_at, revoked_at, revoke_reason,
+    proven_membership_ids, proven_stamps
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type InsertRefreshTokenFamilyParams struct {
-	ID           pgtype.UUID
-	PersonID     pgtype.UUID
-	TenantID     pgtype.UUID
-	DeviceLabel  string
-	CreatedAt    pgtype.Timestamptz
-	LastUsedAt   pgtype.Timestamptz
-	RevokedAt    pgtype.Timestamptz
-	RevokeReason *string
+	ID                  pgtype.UUID
+	PersonID            pgtype.UUID
+	TenantID            pgtype.UUID
+	DeviceLabel         string
+	CreatedAt           pgtype.Timestamptz
+	LastUsedAt          pgtype.Timestamptz
+	RevokedAt           pgtype.Timestamptz
+	RevokeReason        *string
+	ProvenMembershipIds []pgtype.UUID
+	ProvenStamps        []pgtype.UUID
 }
 
 // Refresh-token queries — both family and child-token tables are non-RLS
@@ -144,13 +153,16 @@ func (q *Queries) InsertRefreshTokenFamily(ctx context.Context, arg InsertRefres
 		arg.LastUsedAt,
 		arg.RevokedAt,
 		arg.RevokeReason,
+		arg.ProvenMembershipIds,
+		arg.ProvenStamps,
 	)
 	return err
 }
 
 const listActiveFamiliesForPerson = `-- name: ListActiveFamiliesForPerson :many
 SELECT id, person_id, tenant_id, device_label,
-       created_at, last_used_at, revoked_at, revoke_reason
+       created_at, last_used_at, revoked_at, revoke_reason,
+       proven_membership_ids, proven_stamps
 FROM   identity.refresh_token_families
 WHERE  person_id  = $1
   AND  revoked_at IS NULL
@@ -179,6 +191,8 @@ func (q *Queries) ListActiveFamiliesForPerson(ctx context.Context, personID pgty
 			&i.LastUsedAt,
 			&i.RevokedAt,
 			&i.RevokeReason,
+			&i.ProvenMembershipIds,
+			&i.ProvenStamps,
 		); err != nil {
 			return nil, err
 		}
@@ -192,7 +206,8 @@ func (q *Queries) ListActiveFamiliesForPerson(ctx context.Context, personID pgty
 
 const listActiveFamiliesForTenant = `-- name: ListActiveFamiliesForTenant :many
 SELECT id, person_id, tenant_id, device_label,
-       created_at, last_used_at, revoked_at, revoke_reason
+       created_at, last_used_at, revoked_at, revoke_reason,
+       proven_membership_ids, proven_stamps
 FROM   identity.refresh_token_families
 WHERE  tenant_id  = $1
   AND  revoked_at IS NULL
@@ -229,6 +244,8 @@ func (q *Queries) ListActiveFamiliesForTenant(ctx context.Context, arg ListActiv
 			&i.LastUsedAt,
 			&i.RevokedAt,
 			&i.RevokeReason,
+			&i.ProvenMembershipIds,
+			&i.ProvenStamps,
 		); err != nil {
 			return nil, err
 		}

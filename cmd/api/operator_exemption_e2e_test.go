@@ -40,9 +40,9 @@ func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
 	exec := f.createMember(t, b, "exec")
 	hdr := scopeHdr(b.TenantID)
 
-	usersOnly := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage}, false)
-	rolesOnly := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.RolesView, p.Platform.RolesManage}, false)
-	withOwnership := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.RolesView, p.Platform.RolesManage, p.Platform.TenantsOwnership}, false)
+	usersOnly := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage}, false)
+	rolesOnly := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.RolesView, p.Platform.RolesManage}, false)
+	withOwnership := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.RolesView, p.Platform.RolesManage, p.Platform.TenantsOwnership}, false)
 
 	user := func(m createdMember, suffix string) string { return "/api/v1/users/" + m.membershipID + suffix }
 	assign := func(tok string, m createdMember, roleName string) httpResp {
@@ -163,7 +163,7 @@ func TestE2E_OperatorExemption_StillBoundByOwnerGuardsAndSuperAdmin(t *testing.T
 	b := f.registerAndLogin(t, "exempt-bounds")
 	hdr := scopeHdr(b.TenantID)
 	// Even holding platform.tenants.ownership, the exemption is not a super user.
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.RolesView, p.Platform.RolesManage, p.Platform.TenantsOwnership}, false)
+	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.RolesView, p.Platform.RolesManage, p.Platform.TenantsOwnership}, false)
 	ownerRole := f.roleIDByName(t, b.AccessToken, role.SystemRoles.Tenant.CompanyOwner)
 
 	// arch-test:serial — subtests share one fixture and one tenant.
@@ -222,10 +222,11 @@ func TestE2E_OperatorExemption_InsideThePlatformTenantFollowsRank(t *testing.T) 
 // (the member keeps its real, role-less membership).
 func (f e2eFixture) mintMemberToken(t *testing.T, plat registeredTenant, m createdMember, perms ...string) string {
 	t.Helper()
+	session, stamp := identitytest.Session(t, f.Pool, m.personID, tenant.ID(plat.TenantID))
 	tok, err := f.Issuer.Issue(jwt.IssueArgs{
 		PersonID: m.personID, TenantID: plat.TenantID, TenantSlug: tenant.PlatformSlug,
-		MembershipID: m.membershipID, SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, m.personID),
-		IsPlatform: true, Permissions: perms, FamilyID: identitytest.CurrentSession(t, f.Pool, m.personID),
+		MembershipID: m.membershipID, SecurityStamp: stamp,
+		IsPlatform: true, Permissions: perms, FamilyID: session,
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)

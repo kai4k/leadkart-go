@@ -8,25 +8,24 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
 // Fix round item 1: a credential replacement ends the person's sessions in the
 // same unit of work. (Real-transaction behaviour: password_sessions_integration_test.go.)
 
-func seedActiveFamily(t *testing.T, families *refreshtokentest.FakeRepository, owner person.ID) refreshtoken.FamilyID {
+// seedFamilyIn is an active session of owner in company tid.
+func seedFamilyIn(t *testing.T, families *refreshtokentest.FakeRepository, owner person.ID, tid tenant.ID) refreshtoken.FamilyID {
 	t.Helper()
 	pair, err := refreshmint.Mint()
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
 	id := refreshtoken.FamilyID(ids.NewV7().String())
-	f, err := refreshtoken.NewFamily(id, owner, tenant.ID(ids.NewV7().String()), "unit", pair.Hash, 14*24*time.Hour, testNow)
+	f, err := refreshtoken.NewFamily(id, owner, tid, "unit", pair.Hash, 14*24*time.Hour, testNow)
 	if err != nil {
 		t.Fatalf("NewFamily: %v", err)
 	}
@@ -43,30 +42,26 @@ func revokeReasonOf(f *refreshtoken.Family) string {
 	return f.RevokeReason()
 }
 
-// After Handle returns, every family of the person is revoked with the
-// password_changed reason, the caller's included; other people's are untouched.
-func TestChangePassword_RevokesEveryFamilyOfThePerson(t *testing.T) {
+// After Handle returns, every family of the person in the company they changed the password of
+// is revoked with the password_changed reason, the caller's included; other people's are
+// untouched (another company of theirs: TestChangePassword_TouchesTheCurrentCompanysLoginOnly).
+func TestChangePassword_RevokesEveryFamilyOfThePersonInTheCompany(t *testing.T) {
 	t.Parallel()
 	currentPlain := "correct horse battery staple"
-	p := newPersonWithPassword(t, currentPlain)
-	repo := seedPersonRepo(t, p)
-	families := refreshtokentest.NewFakeRepository()
-	mine := []refreshtoken.FamilyID{seedActiveFamily(t, families, p.ID()), seedActiveFamily(t, families, p.ID())}
-	other := seedActiveFamily(t, families, person.ID("someone-else"))
+	w := newPasswordMember(t, currentPlain)
+	mine := []refreshtoken.FamilyID{seedFamilyIn(t, w.families, w.p.ID(), w.m.TenantID()), seedFamilyIn(t, w.families, w.p.ID(), w.m.TenantID())}
+	other := seedFamilyIn(t, w.families, person.ID("someone-else"), w.m.TenantID())
 
-	h := command.NewChangePasswordHandler(repo, families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.ChangePasswordCommand{
-		PersonID: p.ID(), CurrentPassword: currentPlain, NewPassword: "Tr0ub4dor&3-newly-strong-passphrase!",
-	}); err != nil {
+	if err := w.plainHandler().Handle(t.Context(), w.change(currentPlain, "Tr0ub4dor&3-newly-strong-passphrase!")); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
 	for _, id := range mine {
-		f, err := families.GetByID(t.Context(), id)
+		f, err := w.families.GetByID(t.Context(), id)
 		if err != nil || !f.IsRevoked() || f.RevokeReason() != "password_changed" {
 			t.Errorf("family %s: err %v reason %q; want revoked, password_changed", id, err, revokeReasonOf(f))
 		}
 	}
-	if f, err := families.GetByID(t.Context(), other); err != nil || f.IsRevoked() {
+	if f, err := w.families.GetByID(t.Context(), other); err != nil || f.IsRevoked() {
 		t.Errorf("another person's family must be untouched: err %v", err)
 	}
 }
@@ -74,18 +69,13 @@ func TestChangePassword_RevokesEveryFamilyOfThePerson(t *testing.T) {
 // A rejected change (wrong current password) ends nothing.
 func TestChangePassword_RejectedChangeRevokesNothing(t *testing.T) {
 	t.Parallel()
-	p := newPersonWithPassword(t, "correct horse battery staple")
-	repo := seedPersonRepo(t, p)
-	families := refreshtokentest.NewFakeRepository()
-	id := seedActiveFamily(t, families, p.ID())
+	w := newPasswordMember(t, "real-current-pw")
+	id := seedFamilyIn(t, w.families, w.p.ID(), w.m.TenantID())
 
-	h := command.NewChangePasswordHandler(repo, families, tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
-	if err := h.Handle(t.Context(), command.ChangePasswordCommand{
-		PersonID: p.ID(), CurrentPassword: "wrong", NewPassword: "Tr0ub4dor&3-newly-strong-passphrase!",
-	}); !errors.Is(err, command.ErrIncorrectCurrentPassword) {
+	if err := w.plainHandler().Handle(t.Context(), w.change("wrong", "Tr0ub4dor&3-newly-strong-passphrase!")); !errors.Is(err, command.ErrIncorrectCurrentPassword) {
 		t.Fatalf("err = %v, want ErrIncorrectCurrentPassword", err)
 	}
-	if f, err := families.GetByID(t.Context(), id); err != nil || f.IsRevoked() {
+	if f, err := w.families.GetByID(t.Context(), id); err != nil || f.IsRevoked() {
 		t.Fatalf("a rejected change must not end the session: err %v", err)
 	}
 }

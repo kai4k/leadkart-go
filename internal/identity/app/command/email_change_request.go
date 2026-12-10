@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -22,10 +23,11 @@ import (
 // Email-change requests (ADR 0078): a member asks, with a reason, for their sign-in email
 // to change; an administrator of their company who outranks them approves or denies it,
 // or LeadKart staff do when the requester is a company owner or a super-admin member (staff
-// may decide any request). Approving changes the email in the same transaction (uniqueness
-// checked again, stamp rotated, every refresh family ended, the requester told in their
-// inbox through the person's EmailChangedEvent in the outbox). One handler per use case;
-// they share emailChangeCore.
+// may decide any request). Approving moves the requester's membership in that company to the
+// person with the new address in the same transaction (ADR 0079 amendment, goal 5: their other
+// companies keep the old address; the login's stamp rotated, the old person's sessions in the
+// company ended, the requester told in their inbox through the membership's
+// MovedToPersonEvent in the outbox). One handler per use case; they share emailChangeCore.
 
 // ErrEmailChangeRequestNotFound means no such request the caller may see. 404.
 var ErrEmailChangeRequestNotFound = errors.New("email_change_request: not found")
@@ -63,17 +65,20 @@ type EmailChangeRequestHandlers struct {
 
 // NewEmailChangeRequestHandlers wires the handlers. `now` nil → time.Now; newID mints a
 // request id.
+//
+// newPersonID mints the person an approved request moves the membership to when the new address
+// has none.
 func NewEmailChangeRequestHandlers(guard PersonChangeGuard, uow pg.UnitOfWork, lock AuthorityLocker, memberships membership.Repository,
-	roles role.Repository, persons person.Repository, families refreshtoken.Repository, requests emailchange.Repository,
-	now func() time.Time, newID func() emailchange.ID,
+	roles role.Repository, persons person.Repository, logins login.Repository, families refreshtoken.Repository, requests emailchange.Repository,
+	now func() time.Time, newID func() emailchange.ID, newPersonID func() person.ID,
 ) EmailChangeRequestHandlers {
-	if families == nil || requests == nil || newID == nil {
-		panic("command: NewEmailChangeRequestHandlers families, requests and newID required")
+	if logins == nil || families == nil || requests == nil || newID == nil || newPersonID == nil {
+		panic("command: NewEmailChangeRequestHandlers logins, families, requests, newID and newPersonID required")
 	}
+	w := newAuthorityWriter("NewEmailChangeRequestHandlers", uow, lock, memberships, roles, persons, now)
 	c := emailChangeCore{
-		w:     newAuthorityWriter("NewEmailChangeRequestHandlers", uow, lock, memberships, roles, persons, now),
-		guard: guard, staff: staffScope{memberships: memberships, guard: guard},
-		store:    newCredentialStore(persons, families, requests),
+		w: w, guard: guard, staff: staffScope{memberships: memberships, guard: guard},
+		store:    newCredentialStore(persons, logins, families, requests).moving(w, newPersonID),
 		requests: requests,
 	}
 	return EmailChangeRequestHandlers{
@@ -104,10 +109,11 @@ func (c emailChangeCore) mayDecide(ctx context.Context, tenantID tenant.ID, req 
 	return err == nil && actor.MayManageCredentials(member) == nil
 }
 
-// apply records the decision and, on approval, changes the email (in the caller's
-// transaction). author is the person the email change is recorded as made by.
+// apply records the decision and, on approval, moves the requester's membership to the new
+// address (in the caller's transaction, [credentialStore.moveEmail]). author is the person the
+// email change is recorded as made by; staff is LeadKart's own tenant.
 func (c emailChangeCore) apply(ctx context.Context, scope tenant.ID, id emailchange.ID, approve bool, reason string,
-	by emailchange.Decider, author person.ID, now time.Time,
+	by emailchange.Decider, author person.ID, staff tenant.ID, now time.Time,
 ) error {
 	var approved *emailchange.Request
 	err := c.requests.UpdateByID(ctx, scope, id, func(r *emailchange.Request) (bool, error) {
@@ -120,10 +126,14 @@ func (c emailChangeCore) apply(ctx context.Context, scope tenant.ID, id emailcha
 	if err != nil || approved == nil {
 		return err
 	}
-	return c.store.applyEmail(ctx, approved.PersonID(), approved.NewEmail(), person.EmailChange{
-		By: author, RequestID: approved.ID().String(),
-		NotifyTenantID: approved.TenantID().String(), NotifyMembershipID: approved.RequesterMembershipID().String(),
-	}, now)
+	m, err := c.w.facts.memberships.GetByID(ctx, approved.TenantID(), approved.RequesterMembershipID())
+	if err != nil {
+		return fmt.Errorf("read the requester: %w", err)
+	}
+	if m.PersonID() != approved.PersonID() {
+		return ErrPersonMembershipsChanging // moved since the request was made
+	}
+	return c.store.moveEmail(ctx, m, approved.NewEmail(), membership.EmailMove{By: author, RequestID: approved.ID().String()}, staff, now)
 }
 
 // translateRequestWrite maps the request sentinels to the command's.
@@ -171,7 +181,9 @@ func (h EmailChangeRequestHandlers) NewCreate(attempts AttemptLimiter) CreateEma
 // whole request is validated (reason, same address) before the address is looked up, so
 // a probe of the address always costs an attempt and needs a valid request. A pending
 // request of the caller in this company is superseded; one in another company answers
-// [ErrEmailChangePending]. The address must be free ([ErrEmailTaken]).
+// [ErrEmailChangePending]. The address must not be a member of this company already, nor a
+// person current in another company ([ErrEmailTaken]; owner (b), fix round 2: refused at creation
+// as at approval; a person who only left their companies is no clash).
 func (h CreateEmailChangeRequestHandler) Handle(ctx context.Context, cmd CreateEmailChangeRequestCommand) (emailchange.ID, error) {
 	c := h.c
 	if cmd.Actor.IsImpersonation() {
@@ -200,7 +212,12 @@ func (h CreateEmailChangeRequestHandler) Handle(ctx context.Context, cmd CreateE
 		approverFor(requester), requester.Rank().Int(), now); err != nil {
 		return "", err
 	}
-	if err := c.store.refuseTaken(ctx, p.ID(), cmd.NewEmail); err != nil {
+	if err := c.store.refuseMemberOf(ctx, cmd.TenantID, p.ID(), cmd.NewEmail); err != nil {
+		return "", err
+	}
+	// Refused early (fix round 2, owner (b)): its approval could only be refused, so a request for
+	// an address whose person is current in another company is never made. The approval checks again.
+	if err := c.store.precheckMove(ctx, cmd.TenantID, p.ID(), cmd.NewEmail, staffTenantOf(cmd.Actor)); err != nil {
 		return "", err
 	}
 	err = c.w.locked(ctx, cmd.TenantID, authority.Actor{}, now, func(ctx context.Context, _ authority.Actor) error {
@@ -306,11 +323,16 @@ func (h DecideEmailChangeRequestHandler) Handle(ctx context.Context, cmd DecideE
 	if req.State() != emailchange.StatePending {
 		return translateRequestWrite("decide_email_change_request", emailchange.ErrNotPending)
 	}
+	if cmd.Approve {
+		if err := c.store.precheckMove(ctx, cmd.TenantID, req.PersonID(), req.NewEmail(), staffTenantOf(cmd.Actor)); err != nil {
+			return translateRequestWrite("decide_email_change_request", err)
+		}
+	}
 	now := c.w.now()
 	err = c.guard.RunCredentialChange(ctx, cmd.TenantID, req.RequesterMembershipID(), cmd.Actor,
-		func(ctx context.Context, actor authority.Actor, _ person.ID) error {
+		func(ctx context.Context, actor authority.Actor, _ *membership.Membership) error {
 			by := emailchange.Decider{Membership: actor.MembershipID()}
-			return c.apply(ctx, cmd.TenantID, cmd.RequestID, cmd.Approve, cmd.DecisionReason, by, actor.OperatorPersonID(), now)
+			return c.apply(ctx, cmd.TenantID, cmd.RequestID, cmd.Approve, cmd.DecisionReason, by, actor.OperatorPersonID(), staffTenantOf(actor), now)
 		})
 	return translateRequestWrite("decide_email_change_request", err)
 }
@@ -341,10 +363,15 @@ func (h StaffDecideEmailChangeRequestHandler) Handle(ctx context.Context, cmd De
 	if _, err := c.staff.decide(ctx, cmd.Actor, req.PersonID()); err != nil {
 		return err
 	}
+	if cmd.Approve {
+		if err := c.store.precheckMove(ctx, req.TenantID(), req.PersonID(), req.NewEmail(), staffTenantOf(cmd.Actor)); err != nil {
+			return translateRequestWrite("decide_email_change_request", err)
+		}
+	}
 	now := c.w.now()
 	by := emailchange.Decider{Person: cmd.Actor.OperatorPersonID()}
 	err = c.staff.run(ctx, cmd.Actor, req.PersonID(), func(ctx context.Context) error {
-		return c.apply(ctx, "", cmd.RequestID, cmd.Approve, cmd.DecisionReason, by, cmd.Actor.OperatorPersonID(), now)
+		return c.apply(ctx, "", cmd.RequestID, cmd.Approve, cmd.DecisionReason, by, cmd.Actor.OperatorPersonID(), staffTenantOf(cmd.Actor), now)
 	})
 	return translateRequestWrite("decide_email_change_request", err)
 }

@@ -61,7 +61,7 @@ func TestE2E_HumanText_PersonNamesAndTitlesRefused_NothingWritten(t *testing.T) 
 	f := newE2EFixture(t)
 	tn := f.registerAndLogin(t, "hperson")
 	p := permission.IdentityPermissions
-	opTok := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.UsersView, p.Platform.UsersManage}, false)
+	opTok := mintOperatorJWTExact(t, f, "", []string{p.Platform.UsersView, p.Platform.UsersManage}, false)
 
 	usersBefore := f.authedJSON(t, http.MethodGet, "/api/v1/users", tn.AccessToken, nil)
 
@@ -143,7 +143,7 @@ func TestE2E_HumanText_FreeTextReasonsRefused(t *testing.T) {
 	f := newE2EFixture(t)
 	tn := f.registerAndLogin(t, "hreason")
 	p := permission.IdentityPermissions
-	opTok := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView, p.Platform.UsersManage}, false)
+	opTok := mintOperatorJWTExact(t, f, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView, p.Platform.UsersManage}, false)
 
 	// Impersonation reason (422 impersonation_invalid).
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", opTok,

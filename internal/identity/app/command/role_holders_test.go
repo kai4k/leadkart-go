@@ -210,8 +210,8 @@ func (c tallyPersons) UpdateByID(ctx context.Context, id person.ID, fn func(*per
 // bound: the holders and what the policy needs about them cost a FIXED number of
 // calls (one membership list, one role read, one person read; a re-level adds one
 // targeted read of the holders' reporting neighbours); the stamp rotation is
-// one person write per ACTIVE holder, which the per-person security-stamp event
-// requires, and nothing else scales. A re-level adds ONE targeted read of the
+// one login write per ACTIVE holder, which the per-login security-stamp event
+// requires (ADR 0079 amendment), and nothing else scales. A re-level adds ONE targeted read of the
 // holders' managers and direct reports (ListReportingLinks); the rows it returns
 // are the holders' reporting lines (here one manager), not the tenant: 40
 // unrelated members sit in the tenant and are never read.
@@ -222,7 +222,7 @@ func TestRoleEdits_HolderReadsDoNotGrowWithTheNumberOfHolders(t *testing.T) {
 		w := newAuthzWorld(t)
 		n := tallyCounts{}
 		l := command.AuthorityLocker(w.lock)
-		pers := tallyPersons{Repository: anyPersons{rotations: &w.rotations}, n: n}
+		pers := tallyPersons{Repository: anyPersons{}, n: n}
 		mem := tallyMembers{Repository: w.members, n: n}
 		rol := tallyRoles{Repository: w.roles, n: n}
 		admin := w.adminActor(t)
@@ -235,21 +235,22 @@ func TestRoleEdits_HolderReadsDoNotGrowWithTheNumberOfHolders(t *testing.T) {
 		for range 40 { // unrelated members: the tenant is bigger than the holders' lines
 			w.member(t, w.exec)
 		}
+		lg := w.recordingLogins()
 		clear(n) // count the command only
 		ctx := t.Context()
 		if relevel {
-			h := command.NewUpdateRoleHandler(fakeUoW{}, l, mem, rol, pers, awClock)
+			h := command.NewUpdateRoleHandler(fakeUoW{}, l, mem, rol, pers, lg, awClock)
 			if err := h.Handle(ctx, command.UpdateRoleCommand{TenantID: awTenant, RoleID: r.ID(), HierarchyLevel: 70, Actor: admin}); err != nil {
 				t.Fatalf("re-level over %d holders: %v", holders, err)
 			}
 		} else {
-			h := command.NewGrantRolePermissionHandler(fakeUoW{}, l, mem, rol, pers, awClock)
+			h := command.NewGrantRolePermissionHandler(fakeUoW{}, l, mem, rol, pers, lg, awClock)
 			if err := h.Handle(ctx, command.GrantRolePermissionCommand{TenantID: awTenant, RoleID: r.ID(), PermissionName: p.Crm.Leads.ReadAll, Actor: admin}); err != nil {
 				t.Fatalf("grant over %d holders: %v", holders, err)
 			}
 		}
-		if got := n["persons.UpdateByID"]; got != holders {
-			t.Errorf("%d holders: %d stamp rotations, want one per active holder", holders, got)
+		if got := len(w.rotations); got != holders || n["persons.UpdateByID"] != 0 {
+			t.Errorf("%d holders: %d stamp rotations, %d person writes, want one rotation per active holder and no person write", holders, got, n["persons.UpdateByID"])
 		}
 		return n
 	}

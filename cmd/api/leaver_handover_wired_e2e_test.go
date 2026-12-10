@@ -219,7 +219,7 @@ func TestE2E_LeaverHandover_TheWholeChainMovesTheWorkAndCompletesOnce(t *testing
 	w := newHandoverWorld(t, f, "wired")
 	p := permission.IdentityPermissions
 	operator := ids.NewV7().String()
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, operator, []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.RolesView}, false)
+	op := mintOperatorJWTExact(t, f, operator, []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.RolesView}, false)
 
 	dec := f.doWithHeaders(t, http.MethodPost, "/api/v1/users/"+w.leaver.membershipID+"/departures", op, ports.MarkUserLeftRequest{
 		Reason: leaverReason, Handover: &ports.HandoverRequestDto{Work: ports.HandoverWorkDto{To: "auto"}},

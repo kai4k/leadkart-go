@@ -26,7 +26,7 @@ func TestE2E_PathTenantRoutes_MatchingHeaderEqualsNoHeader(t *testing.T) {
 	p := permission.IdentityPermissions
 	v := f.registerAndLogin(t, "pathhdr")
 
-	manage := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsManage}, false)
+	manage := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsManage}, false)
 	profile := ports.UpdateTenantProfileRequest{LegalName: "Header Path Pvt Ltd", DisplayName: "Header Path"}
 	for name, hdr := range map[string]map[string]string{"without header": nil, "with matching header": scopeHdr(v.TenantID)} {
 		if r := f.doWithHeaders(t, http.MethodPatch, "/api/v1/tenants/"+v.TenantID+"/profile", manage, profile, hdr); r.status != http.StatusOK {
@@ -34,7 +34,7 @@ func TestE2E_PathTenantRoutes_MatchingHeaderEqualsNoHeader(t *testing.T) {
 		}
 	}
 
-	susp := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Tenants.Suspend, p.Tenants.Activate}, false)
+	susp := mintOperatorJWTExact(t, f, "", []string{p.Tenants.Suspend, p.Tenants.Activate}, false)
 	if r := f.doWithHeaders(t, http.MethodPost, "/api/v1/tenants/"+v.TenantID+"/suspend", susp, ports.SuspendTenantRequest{Reason: "path header test"}, scopeHdr(v.TenantID)); r.status != http.StatusNoContent { // suspend without tenants.view: committed, no body (ADR 0074)
 		t.Errorf("identity.tenants.suspend POST suspend with matching header: %d %s, want 204", r.status, r.body)
 	}
@@ -49,7 +49,7 @@ func TestE2E_PathTenantRoutes_ConflictingHeaderIs400(t *testing.T) {
 	p := permission.IdentityPermissions
 	a := f.registerAndLogin(t, "pathcfa")
 	b := f.registerAndLogin(t, "pathcfb")
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsManage, p.Tenants.Suspend}, false)
+	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsManage, p.Tenants.Suspend}, false)
 	for _, rt := range []struct {
 		method, path string
 		body         any
@@ -69,7 +69,7 @@ func TestE2E_PathTenantRoutes_ConflictingHeaderIs400(t *testing.T) {
 // matching header and without it.
 func TestE2E_PathTenantRoutes_ZeroPermissionAnswerIsUniform(t *testing.T) {
 	f := newE2EFixture(t)
-	zero := mintOperatorJWTExact(t, f.Issuer, f.persons, "", nil, false)
+	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	existing := f.registerAndLogin(t, "pathuni1")
 	suspended := f.registerAndLogin(t, "pathuni2")
 	su := f.mintPlatformTokenWith(t, nil, true)

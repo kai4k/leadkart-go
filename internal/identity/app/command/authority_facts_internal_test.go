@@ -25,11 +25,7 @@ func (factsPersons) GetByID(_ context.Context, id person.ID) (*person.Person, er
 	if err != nil {
 		return nil, err
 	}
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=4$YWJjZGVmZ2g$ZS1zdHViLWhhc2gtdGVzdC1maXh0dXJlLW9ubHk")
-	if err != nil {
-		return nil, err
-	}
-	return person.New(id, addr, "A", "B", hash, time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
+	return person.New(id, addr, "A", "B", time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
 }
 
 const factsTenant = tenant.ID("0190c000-0000-7000-8000-00000000000a")
@@ -89,11 +85,11 @@ func TestOwnersLoader_OnlyTheCompanyOwnerSystemRoleCountsAsOwnership(t *testing.
 	}
 }
 
-// A person LOCKED by failed logins keeps their authority: the lock throttles
-// password sign-in, it is not a suspension, and counting it let anyone who knew
-// an administrator's email lock them out of administering. Deactivated,
-// and globally suspended persons still cannot act.
-func TestMemberFrom_AFailedLoginLockDoesNotRemoveAuthority(t *testing.T) {
+// A failed-login lock never removes authority: it throttles password sign-in, it is
+// not a suspension (counting it let anyone who knew an administrator's email lock them
+// out of administering), and it lives on the login (ADR 0079 amendment, fix round 1),
+// which memberFrom does not read. Globally suspended persons still cannot act.
+func TestMemberFrom_OnlyASuspensionRemovesAuthority(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	ownerRole := role.UnmarshalFromDB(role.Snapshot{ID: role.ID(factsID(1)), TenantID: factsTenant, Name: role.SystemRoles.Tenant.CompanyOwner,
@@ -109,13 +105,6 @@ func TestMemberFrom_AFailedLoginLockDoesNotRemoveAuthority(t *testing.T) {
 		}
 		return p
 	}
-	locked := newPerson()
-	for range person.MaxFailedLogins {
-		locked.RegisterFailedLogin(now)
-	}
-	if !locked.IsLocked(now) {
-		t.Fatal("setup: the person is not locked")
-	}
 	suspended := newPerson()
 	if err := suspended.GloballySuspend("test", now); err != nil {
 		t.Fatal(err)
@@ -125,7 +114,6 @@ func TestMemberFrom_AFailedLoginLockDoesNotRemoveAuthority(t *testing.T) {
 		p          *person.Person
 		wantActive bool
 	}{
-		{"locked by failed logins", locked, true},
 		{"never locked", newPerson(), true},
 		{"globally suspended", suspended, false},
 	} {

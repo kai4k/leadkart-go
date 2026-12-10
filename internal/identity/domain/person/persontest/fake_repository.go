@@ -33,7 +33,6 @@ package persontest
 
 import (
 	"context"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -146,37 +145,6 @@ func (f *FakeRepository) UpdateByID(_ context.Context, id person.ID, updateFn fu
 	}
 	f.emails[p.Email().String()] = id
 	return nil
-}
-
-// UpdateAfterFailedLogin applies the aggregate's own lockout policy to the stored
-// person and reports the outcome, the in-memory twin of the adapter's atomic
-// statement (an integration parity test pins the two together).
-func (f *FakeRepository) UpdateAfterFailedLogin(_ context.Context, id person.ID, now time.Time) (person.LockoutOutcome, error) {
-	p, ok := f.rows[id]
-	if !ok {
-		return person.LockoutOutcome{}, person.ErrNotFound
-	}
-	wasLocked := p.IsLocked(now)
-	p.RegisterFailedLogin(now)
-	return person.LockoutOutcome{
-		FailedCount: p.FailedLoginCount(),
-		LockedUntil: p.LockedUntil(),
-		JustLocked:  !wasLocked && p.IsLocked(now),
-	}, nil
-}
-
-// UpdateAfterSuccessfulLogin applies the aggregate's own success rule, refusing to
-// clear a lock in force: the in-memory twin of the adapter's conditional statement.
-func (f *FakeRepository) UpdateAfterSuccessfulLogin(_ context.Context, id person.ID, now, ownLock time.Time) (person.LockoutClear, error) {
-	p, ok := f.rows[id]
-	if !ok {
-		return person.LockoutClear{}, person.ErrNotFound
-	}
-	if p.IsLocked(now) && !p.LockedUntil().Equal(ownLock) {
-		return person.LockoutClear{LockedUntil: p.LockedUntil()}, nil
-	}
-	p.RegisterSuccessfulLogin(now)
-	return person.LockoutClear{Cleared: true}, nil
 }
 
 // GetByIDForShare is [FakeRepository.GetByID]: the fake has no row locks.

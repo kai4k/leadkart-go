@@ -291,7 +291,7 @@ func TestE2E_Impersonation_RefusesASuspendedCompany(t *testing.T) {
 	f.suspendTenantHTTP(t, owner.TenantID)
 
 	p := permission.IdentityPermissions
-	operatorTok := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
+	operatorTok := mintOperatorJWTExact(t, f, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
 	open := func() httpResp {
 		return f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", operatorTok,
 			ports.CreateImpersonationSessionRequest{TargetTenantID: owner.TenantID, Reason: "ticket 4712 suspended company", DurationMinutes: 30})
@@ -312,7 +312,7 @@ func TestE2E_Impersonation_ASessionOpenedBeforeTheSuspensionCannotWrite(t *testi
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "impprior")
 	p := permission.IdentityPermissions
-	opTok := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
+	opTok := mintOperatorJWTExact(t, f, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
 	sess := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", opTok,
 		ports.CreateImpersonationSessionRequest{TargetTenantID: owner.TenantID, Reason: "ticket 4713 before the suspension", DurationMinutes: 30})
 	if sess.status != http.StatusCreated {

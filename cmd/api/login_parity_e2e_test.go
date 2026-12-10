@@ -134,19 +134,12 @@ func seedLoginKinds(t *testing.T, f e2eFixture) []loginKind {
 			t.Fatalf("seed kind: %v", err)
 		}
 	}
-	// A person with no membership at all (off-boarded): added through the repository.
+	// A person with no membership at all (off-boarded): added through the repository. They hold
+	// no login (a login is a company's, ADR 0079 amendment), so any password is a wrong one.
 	const noMemberPassword = "Correct-Horse-Battery-9!x"
-	hash, err := argon2.Hash(noMemberPassword)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pwHash, err := person.NewPasswordHash(hash)
-	if err != nil {
-		t.Fatal(err)
-	}
 	noMemberEmail := "nomember-" + ids.NewV7().String()[24:] + "@e2e.test"
 	addr, _ := email.New(noMemberEmail)
-	p, err := person.New(person.ID(ids.NewV7().String()), addr, "No", "Member", pwHash, time.Now())
+	p, err := person.New(person.ID(ids.NewV7().String()), addr, "No", "Member", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

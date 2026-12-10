@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -71,11 +72,7 @@ func (bodyPersons) GetByID(_ context.Context, id person.ID) (*person.Person, err
 	if err != nil {
 		return nil, err
 	}
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=4$YWJjZGVmZ2g$ZS1zdHViLWhhc2gtdGVzdC1maXh0dXJlLW9ubHk")
-	if err != nil {
-		return nil, err
-	}
-	return person.New(id, addr, "A", "B", hash, bodyNow)
+	return person.New(id, addr, "A", "B", bodyNow)
 }
 
 // bodyAdminClaims are claims of an Administrator-rank caller (the actor the
@@ -247,7 +244,7 @@ func TestBodyID_RoleIDReachesCommandCanonicalAndDedups(t *testing.T) {
 			}
 			seedBodyActor(t, mems, roles)
 			var a app.Application
-			a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), func() time.Time { return bodyNow })
+			a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, logintest.NewFakeRepository(), command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), func() time.Time { return bodyNow })
 			a.Queries.GetUser = query.NewGetUserHandler(mems, bodyPersons{})
 			// users.view too: the 200 is the GET's body, which only a viewer receives (ADR 0074)
 			claims := bodyAdminClaims(permission.IdentityPermissions.Roles.Assign, permission.IdentityPermissions.Users.View)

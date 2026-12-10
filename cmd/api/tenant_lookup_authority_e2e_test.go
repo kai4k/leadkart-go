@@ -37,8 +37,8 @@ func TestE2E_TenantLookup_CrossTenantNeedsOperatorAuthority(t *testing.T) {
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "lookupb")
 	p := permission.IdentityPermissions
-	zero := mintOperatorJWTExact(t, f.Issuer, f.persons, "", nil, false)
-	viewer := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView}, false)
+	zero := mintOperatorJWTExact(t, f, "", nil, false)
+	viewer := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView}, false)
 	super := f.mintPlatformTokenWith(t, nil, true)
 
 	bySlug := "/api/v1/tenants/by-slug/" + b.Slug

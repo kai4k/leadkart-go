@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -26,9 +28,10 @@ import (
 // must NEVER be logged. The HTTP port is responsible for stripping these
 // from request-log bodies before they reach observability.
 //
-// No tenant slug parameter: a person who may sign in to one company gets a
-// session there; one who may sign in to several chooses
-// ([CompanyChoiceRequiredError], ADR 0079).
+// No tenant slug parameter (ADR 0079 amendment, 2026-12-09: a login is (company, email)): the
+// password is checked against the login of each of the person's current memberships; one whose
+// password matched in one company gets a session there, one whose password matched in several
+// chooses among those only ([CompanyChoiceRequiredError]).
 type LoginCommand struct {
 	Email       email.Address
 	Password    string
@@ -40,7 +43,7 @@ type LoginCommand struct {
 // refresh-token plaintext goes into an HttpOnly cookie (per security.md
 // "BFF cookie" canon — Web is a BFF, mobile/integrations bear-token).
 //
-// MustChangePassword surfaces the Person's [person.MustChangePassword]
+// MustChangePassword surfaces the session's login's [login.Login.MustChangePassword]
 // flag so the HTTP port can include it in the response — frontend
 // redirects to the change-password screen on first login per BRD line
 // 241 (admin/operator-provisioned credentials). Login itself succeeds;
@@ -72,18 +75,20 @@ var ErrInvalidCredentials = errors.New("login: invalid credentials")
 // unknown email (the phantom counter).
 var ErrAccountSuspended = errors.New("login: account suspended")
 
-// ErrMembershipSwitchedOff is returned by login when the password was verified and the person is
-// Active in no company but switched off (Inactive) in one (review M7): they are told so, instead of
-// a wrong-password countdown they would retry into a lockout, and the attempt does not count. Like
-// [ErrAccountSuspended] it is only ever returned AFTER the password check, so it tells someone who
-// does not know the password nothing. A person who has only left keeps the ordinary refusal.
+// ErrMembershipSwitchedOff is returned by login when the password matched no Active membership's
+// login but matched a switched-off (Inactive) one's (review M7; ADR 0079 amendment): they are told
+// so, instead of a wrong-password countdown they would retry into a lockout, and the attempt does
+// not count. Like [ErrAccountSuspended] it is only ever returned AFTER the password check, so it
+// tells someone who does not know the password nothing. A membership that has left is never
+// checked: its password keeps the ordinary refusal.
 var ErrMembershipSwitchedOff = errors.New("login: switched off in every company")
 
 // invalidCredentialsError is [ErrInvalidCredentials] together with how many more wrong
 // passwords the address may try before the pause. Every refusal that carries one
-// computes it from the counter row it just wrote (the person's own, or the phantom
-// row of an address with no usable account), so the countdown is the same for every
-// address. Callers branch with errors.Is(err, ErrInvalidCredentials).
+// computes it from the counter rows it just wrote (each login it was tried on, the
+// fewest tries left among those not locked; or the phantom row of an address with no
+// usable account), so the countdown is the same for every address. Callers branch with
+// errors.Is(err, ErrInvalidCredentials).
 type invalidCredentialsError struct{ attemptsLeft int }
 
 func (e *invalidCredentialsError) Error() string        { return ErrInvalidCredentials.Error() }
@@ -127,9 +132,10 @@ var ErrTenantNotActive = errors.New("tenant not active")
 // admin resets it again.
 var ErrTemporaryPasswordExpired = errors.New("login: the temporary password has expired")
 
-// ErrAccountLocked surfaces when the calling Person hit the
-// [person.MaxFailedLogins] threshold within [person.LockoutWindow] and
-// is currently inside the [person.LockoutDuration] cool-off. HTTP layer
+// ErrAccountLocked surfaces when every login the password was tried on (each current
+// membership's with a password, ADR 0079 amendment fix round 1: the lock is per login)
+// hit the [person.MaxFailedLogins] threshold within [person.LockoutWindow] and is inside
+// the [person.LockoutDuration] cool-off; Retry-After names the earliest to reopen. HTTP layer
 // maps to 423 Locked (RFC 4918 §11.3) + Retry-After header per ADR
 // 0053. Per OWASP Authentication Cheat Sheet 2025 §7.7: locked-account
 // surface IS distinguishable from invalid_credentials — the user-
@@ -167,28 +173,25 @@ func newLockedError(lockedUntil time.Time) *lockedError {
 
 // ----- Handler ---------------------------------------------------------------
 
-// AuthRouter resolves a Person + every company they are Active in, in a single
-// backend roundtrip. Consumer-defined per Cheney "accept interfaces, return
-// structs"; the postgres-backed implementation lives in
-// `internal/identity/adapters/auth_router_pg.go`.
+// AuthRouter resolves a Person and the login of each of their current memberships, in a single
+// backend roundtrip. Consumer-defined per Cheney "accept interfaces, return structs"; the
+// postgres-backed implementation lives in `internal/identity/adapters/auth_router_pg.go`.
 //
-// Why this is a separate concern (not a method on person.Repository
-// or membership.Repository): the JOIN crosses two domain aggregates'
-// query surfaces. Putting the method on either repository forces a
-// cross-domain import the existing structure deliberately avoids.
+// Why this is a separate concern (not a method on person.Repository or login.Repository): the
+// JOIN crosses three aggregates' query surfaces.
 //
 // ResolveByEmail returns:
 //
-//   - (*Person, companies, nil)       — Person exists; companies are the ones they are
-//     Active in (ADR 0079: any number), ordered by name, empty when none
+//   - (*Person, candidates, nil)       — Person exists; candidates are their CURRENT (Active or
+//     Inactive) memberships with each one's login (ADR 0079 amendment: a login is a
+//     membership's), ordered by the company's name, empty when none
 //   - (nil, nil, person.ErrNotFound) — no Person matches the email
 //
-// The companies name memberships only: their role assignments and permission
-// overrides are NOT loaded. Every branch of a login that fails must cost the same
-// queries, so the two extra reads happen only once the password verified
-// ([AuthRouter.LoadMembership]).
+// The candidates name memberships only: their role assignments and permission overrides are NOT
+// loaded. Every branch of a login that fails must cost the same queries, so the two extra reads
+// happen only once the password verified ([AuthRouter.LoadMembership]).
 type AuthRouter interface {
-	ResolveByEmail(ctx context.Context, e email.Address) (*person.Person, []signin.Company, error)
+	ResolveByEmail(ctx context.Context, e email.Address) (*person.Person, []signin.Candidate, error)
 	// LoadMembership returns the membership fully hydrated (role assignments and
 	// permission overrides loaded) so the resolver can compute auth claims.
 	LoadMembership(ctx context.Context, id membership.ID) (*membership.Membership, error)
@@ -198,10 +201,6 @@ type AuthRouter interface {
 	// row lock, so it adds no edge to the lock order. [membership.ErrNotFound] when
 	// the membership is gone.
 	CheckSessionTarget(ctx context.Context, id membership.ID) (SessionTarget, error)
-	// SwitchedOffSomewhere reports whether the person holds a switched-off (Inactive)
-	// membership. Read only once the password verified and no company may be offered
-	// (review M7).
-	SwitchedOffSomewhere(ctx context.Context, id person.ID) (bool, error)
 }
 
 // SessionTarget is what [AuthRouter.CheckSessionTarget] re-reads inside the session
@@ -237,6 +236,7 @@ type PhantomFailureCounter interface {
 // Per security.md "Login flow."
 type LoginHandler struct {
 	authRouter AuthRouter
+	logins     login.Repository
 	families   refreshtoken.Repository
 	tenants    tenant.Repository
 	persons    person.Repository
@@ -256,11 +256,10 @@ type LoginHandler struct {
 	// tests inject a deterministic counter so the family-id is pinnable.
 	newFamilyID func() refreshtoken.FamilyID
 
-	// dummyHash flattens timing on the unknown-email branch. Computed
-	// once at handler construction — Argon2id verify takes ~50-200ms,
-	// so without a parallel verify on the dummy path the unknown-email
-	// branch returns ~3 orders-of-magnitude faster than wrong-password,
-	// which would let an attacker enumerate registered emails.
+	// dummyHash flattens timing: every branch pads its verifies to [signInVerifyFloor] with it
+	// (fix round 1, I2). Computed once at handler construction — Argon2id verify takes
+	// ~50-200ms, so a branch with fewer verifies would answer measurably faster and let an
+	// attacker enumerate registered emails, or count a person's logins.
 	dummyHash string
 
 	// phantom is the lockout counter for attempts with no usable account.
@@ -328,11 +327,11 @@ func (h LoginHandler) dummyVerify(ctx context.Context, password string) error {
 // per current canon (Brandur Leach / DHH "Postgres scales further than
 // you think" — single JOIN over denormalised auth tables).
 //
-// persons is the [person.Repository] used by the lockout flow (the atomic
-// register / clear statements) and, under uow, by the session insert's check that
-// the verified credential is still the stored one.
+// persons is the [person.Repository] the session step locks and re-reads under uow; the lockout
+// is each login's (logins: the atomic register / clear statements).
 func NewLoginHandler(
 	authRouter AuthRouter,
+	logins login.Repository,
 	families refreshtoken.Repository,
 	tenants tenant.Repository,
 	persons person.Repository,
@@ -355,11 +354,15 @@ func NewLoginHandler(
 	if uow == nil {
 		panic("command: NewLoginHandler unit of work required")
 	}
+	if logins == nil {
+		panic("command: NewLoginHandler logins required")
+	}
 	if now == nil {
 		now = time.Now
 	}
 	return LoginHandler{
 		authRouter:  authRouter,
+		logins:      logins,
 		families:    families,
 		tenants:     tenants,
 		persons:     persons,
@@ -378,136 +381,259 @@ func NewLoginHandler(
 // opener is the login's session step ([sessionOpener]), shared with the company choice.
 func (h LoginHandler) opener() sessionOpener {
 	return sessionOpener{
-		op: "login", authRouter: h.authRouter, families: h.families, tenants: h.tenants,
+		op: "login", authRouter: h.authRouter, logins: h.logins, families: h.families, tenants: h.tenants,
 		persons: h.persons, uow: h.uow, resolver: h.resolver, jwt: h.jwt, now: h.now,
 		refreshTTL: h.refreshTTL, idleTTL: h.idleTTL, newFamilyID: h.newFamilyID,
 	}
 }
 
-// Handle executes the login flow per security.md "Login flow":
+// Handle executes the login flow per security.md "Login flow" (ADR 0079 amendment, 2026-12-09:
+// a login is (company, email)):
 //
-//  1. Single-roundtrip resolve: Person + every company they are Active in, by email.
-//     - no Person:        register the attempt, dummy verify → ErrInvalidCredentials.
-//     - no Active Member: register the attempt, real verify → ErrInvalidCredentials.
-//  2. Register the attempt atomically BEFORE the verify; locked → dummy verify, 423.
-//  3. Verify the password against the stored hash. A correct one with no active
-//     membership answers exactly like a wrong one (count kept, 423 on the threshold).
-//  4. Inactive or globally suspended Persons: the unknown-email attempt (phantom
-//     counter), verified against their real hash; wrong → ErrInvalidCredentials,
-//     right → ErrAccountSuspended.
-//  5. Choose the company (ADR 0079): of the companies whose members may sign in, one
-//     is the session's; more than one answers [CompanyChoiceRequiredError] (the
-//     attempt's count cleared in its own transaction, no session); none leaves the
-//     first company, whose status the session step names (suspended or pending).
-//  6. Load the full membership + the Tenant (tenant_slug claim).
-//  7. In ONE transaction: clear the attempt's own count (never a lock), re-read the
-//     person under a SHARE lock, refuse when the credential is no longer the
-//     verified one (a wrong password's answer, countdown included), the person
-//     became terminal ([ErrAccountSuspended]) or the tenant's members may not sign
-//     in (suspended: [ErrTenantSuspended]; pending: [ErrTenantNotActive]; an
-//     unusable status: the wrong-password answer), insert the refresh family. A
-//     refusal rolls the clear back with the rest.
-//  8. Issue JWT with per-Membership claims and the stamp read under that lock.
+//  1. Single-roundtrip resolve: Person + the login of each current membership, by email.
+//     - no Person: register the attempt (phantom), dummy verify → ErrInvalidCredentials.
+//  2. Register the attempt atomically BEFORE the verify, against EACH current login that has a
+//     password (fix round 1, C1: the counter and the lock are the login's); a person with none
+//     is the unknown-email attempt (phantom counter).
+//  3. Verify the password against each of those logins not locked by an earlier attempt (a
+//     locked one costs a dummy verify instead). None matched: the attempt stays counted on each,
+//     and answers 423 when every one is locked, else 401 with the fewest tries left.
+//  4. Inactive or globally suspended Persons: the unknown-email attempt (phantom counter),
+//     verified against their real logins; wrong → ErrInvalidCredentials, right →
+//     ErrAccountSuspended.
+//  5. Only Inactive logins matched: [ErrMembershipSwitchedOff] (their counts cleared). Matched
+//     Active logins whose temporary password expired drop out; none left:
+//     [ErrTemporaryPasswordExpired].
+//  6. Choose the company (ADR 0079): of the matched companies whose members may sign in, one is
+//     the session's; more than one answers [CompanyChoiceRequiredError] listing only those (their
+//     counts cleared in its own transaction, no session); none leaves the first company, whose
+//     status the session step names (suspended or pending). An unauthenticated caller never
+//     learns of a company whose password they did not prove.
+//  7. Load the full membership + the Tenant (tenant_slug claim).
+//  8. In ONE transaction: lock the person, clear the counts of the logins the password proved
+//     (each only its own: never a lock set by someone else), re-read the person and the chosen
+//     login under a SHARE lock, refuse when the login's hash is no longer the verified one (a
+//     wrong password's answer, countdown included), the person became terminal
+//     ([ErrAccountSuspended]) or the tenant's members may not sign in, insert the refresh family
+//     with the memberships the password proved. A refusal rolls the clears back with the rest.
+//  9. Issue JWT with per-Membership claims and the login's stamp read under that lock.
 //
-// The failure branches take the same steps in the same order and cost the same
-// queries; everything that differs between accounts (the company choice, the
-// membership hydration, the permission resolution, the tenant read) happens only
-// after a successful verify.
+// Every branch takes the same steps in the same order and runs max([signInVerifyFloor], N)
+// Argon2id verifies, N the logins tried, padding with the dummy hash (fix round 1, I2): only a
+// person in more than [signInVerifyFloor] companies costs more, as ADR 0079's amendment records.
 func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult, error) {
 	v, err := h.resolveAndVerify(ctx, cmd)
 	if err != nil {
 		return LoginResult{}, err
 	}
-	usable := signin.Open(v.companies)
+	res, err := h.session(ctx, cmd, v)
+	// Whatever the session step did (committed, refused, failed, the request gone), each lock the
+	// attempt set that still stands is announced (fix round 4, R3-1).
+	if aerr := h.announceLocks(ctx, v.attempts, v.at); aerr != nil {
+		return LoginResult{}, aerr
+	}
+	return res, err
+}
+
+// session opens the verified login's session, or answers the company choice.
+func (h LoginHandler) session(ctx context.Context, cmd LoginCommand, v verifiedLogin) (LoginResult, error) {
+	usable := usableProven(v.proven)
 	if len(usable) > 1 {
 		return LoginResult{}, h.offerChoice(ctx, v, usable)
 	}
-	target := v.companies[0] // none usable: the session step names the first one's status
+	target := v.proven[0] // none usable: the session step names the first one's status
 	if len(usable) == 1 {
 		target = usable[0]
 	}
 	return h.opener().open(ctx, sessionStart{
-		check:       h.verifiedCheck(v),
-		membership:  target.MembershipID,
+		check:       h.verifiedCheck(v, target),
+		membership:  target.Company.MembershipID,
 		deviceLabel: cmd.DeviceLabel,
-		reason:      refreshtoken.RevokeReasonSessionReplaced,
 	})
 }
 
+// usableProven keeps the proven candidates whose company's members may sign in now, in order.
+func usableProven(proven []signin.Candidate) []signin.Candidate {
+	var out []signin.Candidate
+	for _, c := range proven {
+		if c.Company.TenantStatus.MembersMaySignIn() {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// proofsOf is what the session remembers of candidates: each membership and its login's stamp.
+func proofsOf(cs []signin.Candidate) []refreshtoken.Proof {
+	out := make([]refreshtoken.Proof, len(cs))
+	for i, c := range cs {
+		out[i] = c.Proof()
+	}
+	return out
+}
+
 // verifiedCheck is the session transaction's re-check of a verified login: it opens with the
-// success clear of the attempt's own count (the person row, no key update), so the clear commits
-// only together with what the transaction opens, and refuses a stored hash that is no longer the
-// verified one. Every refusal is answered like a wrong password at the attempt's place in the
-// countdown (review RG1-M1): a 401 without the tries left would say the password was right.
-func (h LoginHandler) verifiedCheck(v verifiedLogin) credentialCheck {
-	refused := refusedAttempt(v.attempt)
+// person row (no key update) and the success clear of the attempt's own count on each login the
+// password proved, so the clears commit only together with what the transaction opens, and
+// refuses a stored hash of the target login that is no longer the verified one. Every refusal is
+// answered like a wrong password at the attempt's place in the countdown (review RG1-M1): a 401
+// without the tries left would say the password was right.
+func (h LoginHandler) verifiedCheck(v verifiedLogin, target signin.Candidate) credentialCheck {
+	refused := v.refused
 	return credentialCheck{
 		person: v.person.ID(),
 		before: func(ctx context.Context) error { return h.clearAttempt(ctx, v, refused) },
-		proof: func(cur *person.Person) error {
-			if cur.PasswordHash() != v.verifiedHash {
-				return refused
+		proof: func(_ context.Context, _ *person.Person, cur *login.Login) ([]refreshtoken.Proof, error) {
+			if cur.PasswordHash() != target.Hash {
+				return nil, refused
 			}
-			return nil
+			// The target's stamp as read under this lock (a role change may have moved it since
+			// the resolve): the session's token carries it.
+			proven := proofsOf(usableProven(v.proven))
+			for i := range proven {
+				if proven[i].MembershipID == cur.MembershipID().String() {
+					proven[i].Stamp = cur.SecurityStamp().String()
+				}
+			}
+			return proven, nil
 		},
 		refused: refused,
 	}
 }
 
-// offerChoice answers a verified person who may sign in to more than one company (ADR 0079):
-// in its own transaction it clears the attempt's count and re-reads the person under a SHARE lock
-// exactly as the session step does (the hash still the verified one, may sign in, a temporary
-// password still alive), then answers [CompanyChoiceRequiredError] with a choice token bound to
-// the stamp and the count of sessions the person ever opened, read under that lock, and offering
-// usable. No family, no session: the choice opens it ([ChooseCompanyHandler]), which moves the
-// count, so the token is used once.
-func (h LoginHandler) offerChoice(ctx context.Context, v verifiedLogin, usable []signin.Company) error {
+// offerChoice answers a verified person whose password matched the login of more than one company
+// (ADR 0079 and its amendment): in its own transaction it clears the offered logins' counts and re-reads
+// the person under a SHARE lock exactly as the session step does, and each offered login (its hash
+// still the verified one, a temporary password still alive), then answers
+// [CompanyChoiceRequiredError] with a choice token bound to the offered logins' stamps (one
+// fingerprint, [signin.Fingerprint]) and the count of sessions the person ever opened, read under
+// that lock, and offering usable only. No family, no session: the choice opens it
+// ([ChooseCompanyHandler]), which moves the count, so the token is used once.
+func (h LoginHandler) offerChoice(ctx context.Context, v verifiedLogin, usable []signin.Candidate) error {
 	o := h.opener()
-	var stamp string
 	var opened int
+	proofs := make([]refreshtoken.Proof, 0, len(usable))
+	refused := v.refused
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		cur, err := o.recheck(ctx, h.verifiedCheck(v))
+		cur, _, _, err := o.recheck(ctx, h.verifiedCheck(v, usable[0]), usable[0].Company.MembershipID)
 		if err != nil {
 			return err
+		}
+		for _, c := range usable {
+			l, err := o.recheckLogin(ctx, c.Company.MembershipID, refused)
+			if err != nil {
+				return err
+			}
+			if l.PasswordHash() != c.Hash {
+				return refused
+			}
+			proofs = append(proofs, refreshtoken.Proof{MembershipID: c.Company.MembershipID.String(), Stamp: l.SecurityStamp().String()})
 		}
 		// Read under the person row lock the clear took: every session is opened under it, so
 		// none is half-opened here.
 		if opened, err = h.families.CountForPerson(ctx, cur.ID()); err != nil {
 			return fmt.Errorf("login: count sessions: %w", err)
 		}
-		stamp = cur.SecurityStamp().String()
 		return nil
 	})
 	if err != nil {
 		return refusalItself(err)
 	}
 	offered := make([]string, len(usable))
+	companies := make([]signin.Company, len(usable))
 	for i, c := range usable {
-		offered[i] = c.MembershipID.String()
+		offered[i] = c.Company.MembershipID.String()
+		companies[i] = c.Company
 	}
-	token, expires, err := h.jwt.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: v.person.ID().String(), SecurityStamp: stamp, Opened: opened, Offered: offered})
+	token, expires, err := h.jwt.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: v.person.ID().String(), SecurityStamp: signin.Fingerprint(proofs), Opened: opened, Offered: offered})
 	if err != nil {
 		return fmt.Errorf("login: issue company choice: %w", err)
 	}
-	return &CompanyChoiceRequiredError{Choice: CompanyChoice{Token: token, ExpiresAt: expires, Companies: usable}}
+	return &CompanyChoiceRequiredError{Choice: CompanyChoice{Token: token, ExpiresAt: expires, Companies: companies}}
 }
 
-// clearAttempt is the first step of the session transaction: the right password
-// clears the attempt's own count there, so the clear commits only with the session
-// it opens and rolls back with any refusal after it (review RG1-C1: no reset unless
-// a session is issued). Taken first, its row lock (no key update) also orders two
-// concurrent logins of one person instead of letting both hold the share lock of the
-// re-read and then deadlock on an upgrade.
+// clearAttempt is the first step of the session transaction: it takes the person row (no key
+// update: two concurrent sign-ins of one person are ordered on it instead of both holding the
+// share lock of the re-read and deadlocking on the session write), then the right password clears
+// the attempt's own count on each login it proved (in membership order, the order the
+// registration locks them in), so the clears commit only with the session they open and roll back
+// with any refusal after them (review RG1-C1: no reset unless a session is issued). A login that a
+// concurrent failure locked while this attempt verified answers the lock and opens no session.
 func (h LoginHandler) clearAttempt(ctx context.Context, v verifiedLogin, refused error) error {
-	cleared, err := h.persons.UpdateAfterSuccessfulLogin(ctx, v.person.ID(), h.now(), v.ownLock())
-	switch {
-	case errors.Is(err, person.ErrNotFound):
-		return refused
-	case err != nil:
-		return fmt.Errorf("login: clear attempt: %w", err)
-	case !cleared.Cleared:
-		// A concurrent failure locked the account while this attempt verified.
-		return newLockedError(cleared.LockedUntil)
+	if err := h.opener().lockPerson(ctx, v.person.ID(), refused); err != nil {
+		return err
+	}
+	return h.clearLogins(ctx, v, usableProven(v.proven))
+}
+
+// clearLogins settles the attempt on every login it was registered on, in membership order (the
+// order the registration locks them in, so a concurrent registration never deadlocks with it), in
+// the caller's transaction:
+//   - the login of each of cs, which accepted the password, has the attempt's own count cleared
+//     (fix round 1, C1: only a login's own success clears it);
+//   - every other login has the attempt's count undone (fix round 2: an attempt is a failure only
+//     when no current login accepts it), but ONLY when an accepting login's password is settled,
+//     set before the lockout window began (fix round 3, N1, [login.PasswordSettled]): a password
+//     set inside the window may be a guess its company's admin set to test another company's
+//     login, so the attempt stays counted there, and a lock it set stands.
+//
+// It announces nothing: once the attempt is over, the caller announces each lock it set that
+// still stands ([LoginHandler.announceLocks]), so a lock an undo lifted is never announced and a
+// lock a rollback left standing always is. See [LoginHandler.clearAttempt].
+func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []signin.Candidate) error {
+	accepted := make(map[membership.ID]bool, len(cs))
+	undo := false
+	for _, c := range cs {
+		accepted[c.Company.MembershipID] = true
+		undo = undo || login.PasswordSettled(c.PasswordSetAt, v.at)
+	}
+	for _, id := range slices.Sorted(maps.Keys(v.attempts)) {
+		if !accepted[id] {
+			if !undo {
+				continue
+			}
+			// A login gone since the registration has nothing to undo.
+			if err := h.logins.UpdateAfterAcceptedElsewhere(ctx, id, v.attempts[id], v.at); err != nil && !errors.Is(err, login.ErrNotFound) {
+				return fmt.Errorf("login: revert attempt: %w", err)
+			}
+			continue
+		}
+		cleared, err := h.logins.UpdateAfterSuccessfulLogin(ctx, id, h.now(), v.ownLock(id))
+		switch {
+		case errors.Is(err, login.ErrNotFound):
+			return v.refused
+		case err != nil:
+			return fmt.Errorf("login: clear attempt: %w", err)
+		case !cleared.Cleared:
+			// A concurrent failure locked this login while this attempt verified.
+			return newLockedError(cleared.LockedUntil)
+		}
+	}
+	return nil
+}
+
+// announceTimeout bounds [LoginHandler.announceLocks], which outlives the request.
+const announceTimeout = 2 * time.Second
+
+// announceLocks records [login.AccountLockedEvent] for each login the attempt registered at at
+// locked (outs) whose lock still stands, once (fix round 4, R3-1; the event is the attempt's net
+// effect, fix round 3, N4): a lock the attempt's acceptance undid is gone and never announced; one
+// that stands because nothing accepted the password, or because what accepted it was refused and
+// rolled back, is. It runs once the attempt is over, on every exit after the registration
+// committed: [LoginHandler.attemptRealAccount] on each of its refusals and failures, Handle after
+// the session step. [login.Repository.AddLockEvents] marks what it announced, so a second call for
+// the same lock records nothing.
+//
+// The registration committed the lock, so its announcement must not depend on the request: it
+// runs detached from the request's cancellation (a caller who hangs up during the verifies, or a
+// saturated hashing pool, never suppresses it), bounded by [announceTimeout]. Only a crash between
+// the registration's commit and this call loses the event; the lock holds regardless (ADR 0079
+// amendment, fix round 4).
+func (h LoginHandler) announceLocks(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), announceTimeout)
+	defer cancel()
+	if err := h.logins.AddLockEvents(ctx, outs, at); err != nil {
+		return fmt.Errorf("login: announce locks: %w", err)
 	}
 	return nil
 }
@@ -551,25 +677,36 @@ func claimPermissionNames(perms []*permission.Permission, slug string) []string 
 // verifiedLogin is what a successful verify hands to the session step.
 type verifiedLogin struct {
 	person *person.Person
-	// companies are the companies the person is Active in (at least one), by name.
-	companies []signin.Company
-	// verifiedHash is the stored hash the password was checked against, captured
-	// BEFORE the verify: the session insert refuses when the stored hash moved.
-	verifiedHash person.PasswordHash
-	// attempt is what the attempt's registration wrote. The session transaction
-	// clears it (only the lock it set itself, never another's), and a refusal after
-	// the verify answers with it, exactly like a wrong password.
-	attempt person.LockoutOutcome
+	// proven are the Active memberships whose login the password matched (at least one), with
+	// the hash each was verified against (captured BEFORE the verify: the session insert refuses
+	// when the stored hash moved), by company name.
+	proven []signin.Candidate
+	// attempts is what the attempt's registration wrote on each login it was tried on, at at. The
+	// session transaction clears the proven logins' (only the lock it set itself, never
+	// another's) and may undo it on the rest; Handle then announces the locks that stand
+	// ([LoginHandler.announceLocks]).
+	attempts map[membership.ID]person.LockoutOutcome
+	at       time.Time
+	// refused is the attempt's answer as a wrong password ([attemptRefusal]): a refusal after
+	// the verify answers with it, so it never says the password was right.
+	refused error
 }
 
-// ownLock is the lock this attempt's own registration set when it crossed the
-// threshold (zero for every other attempt): the only lock a right password clears.
-func (v verifiedLogin) ownLock() time.Time {
-	if v.attempt.JustLocked {
-		return v.attempt.LockedUntil
+// ownLock is the lock this attempt's own registration set on the login of id when it crossed
+// the threshold (zero for every other attempt): the only lock a right password clears.
+func (v verifiedLogin) ownLock(id membership.ID) time.Time {
+	if o := v.attempts[id]; o.JustLocked {
+		return o.LockedUntil
 	}
 	return time.Time{}
 }
+
+// signInVerifyFloor is K, the fewest Argon2id verifies any sign-in attempt runs (ADR 0079
+// amendment, fix round 1, I2): an unknown email, a person with one login, several, none with a
+// password, a locked or switched-off one, an over-long password all pad to it with the dummy
+// hash, so the time of an answer does not tell how many companies an email has, nor whether it
+// exists. Only a person in more than K companies costs more (one verify per login).
+const signInVerifyFloor = 3
 
 // boundedPassword returns the password to hash and whether it was over the size
 // bound. Every password was bounded when it was set (tenant.MaxPasswordBytes), so an
@@ -601,17 +738,18 @@ func boundedPassword(password string) (string, bool) {
 // writes instead of one, which is no oracle because success is distinguishable
 // anyway.
 //
-// Every failure branch does the same work: one atomic row write (the person's
-// counter, or the phantom counter for an address with no usable account), then one
-// password verify (the real hash for a wrong password, the dummy hash for an
-// unknown email, a terminal Person, a locked account or an over-long password).
+// Every failure branch does the same work: one atomic write (the counter of each login
+// tried, or the phantom counter for an address with no usable account), then
+// max([signInVerifyFloor], N) password verifies (the real hash of each login not locked,
+// the dummy hash for an unknown email, a terminal Person, a locked login, an over-long
+// password and the padding).
 // The branches cannot be told apart by count, status, body, header or concurrency
 // behaviour. The clock is read once, at the registration, on every branch, so
 // Retry-After and the lock length match to the second. A window allows at most
-// MaxFailedLogins real verifies: the attempts registered before the lock, the last
-// of which is the one that locks.
+// MaxFailedLogins real verifies per login: the attempts registered before its lock,
+// the last of which is the one that locks.
 func (h LoginHandler) resolveAndVerify(ctx context.Context, cmd LoginCommand) (verifiedLogin, error) {
-	p, companies, err := h.authRouter.ResolveByEmail(ctx, cmd.Email)
+	p, candidates, err := h.authRouter.ResolveByEmail(ctx, cmd.Email)
 	unknown := errors.Is(err, person.ErrNotFound)
 	if err != nil && !unknown {
 		return verifiedLogin{}, fmt.Errorf("login: resolve auth routing: %w", err)
@@ -630,109 +768,211 @@ func (h LoginHandler) resolveAndVerify(ctx context.Context, cmd LoginCommand) (v
 		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd, nil)
 	}
 
-	// Terminal Persons (deactivated, globally suspended, no credential yet) are "no account" for login:
-	// they answer exactly like an unknown email, phantom counter included, and
-	// this check runs BEFORE the real lockout gate so a Person who was locked
-	// and then deactivated cannot answer 423 where an unknown email answers 401.
-	// Their real counter is never bumped — these are admin-controlled states,
-	// not credential attempts the user can recover from. The one difference: the
-	// attempt's single verify runs against their real hash, and a CORRECT password
+	// Terminal Persons (deactivated, globally suspended) are "no account" for login: they answer
+	// exactly like an unknown email, phantom counter included, and this check runs BEFORE the
+	// real lockout gate so a Person who was locked and then deactivated cannot answer 423 where
+	// an unknown email answers 401. Their real counter is never bumped — these are
+	// admin-controlled states, not credential attempts the user can recover from. The one
+	// difference: the attempt's verifies run against their real logins, and a CORRECT password
 	// answers [ErrAccountSuspended] (see [LoginHandler.failWithoutAccount]).
 	if !p.MaySignIn() {
-		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd, p)
+		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd, withPassword(candidates))
 	}
 
-	return h.attemptRealAccount(ctx, cmd, p, companies)
+	return h.attemptRealAccount(ctx, cmd, p, candidates)
 }
 
-// attemptRealAccount is the attempt against a usable account: register, lock gate,
-// the one verify, the success clear. See [LoginHandler.resolveAndVerify].
-func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, p *person.Person, companies []signin.Company) (verifiedLogin, error) {
-	password, oversize := boundedPassword(cmd.Password)
-
-	// Register the attempt first; the lock decision is read from the row it wrote.
-	now := h.now()
-	out, err := h.persons.UpdateAfterFailedLogin(ctx, p.ID(), now)
-	switch {
-	case errors.Is(err, person.ErrNotFound):
-		// Deleted between the resolve and now: the same answer as an unknown email.
-		if err := h.dummyVerify(ctx, password); err != nil {
-			return verifiedLogin{}, err
+// withPassword keeps the candidates whose login has a password.
+func withPassword(candidates []signin.Candidate) []signin.Candidate {
+	var out []signin.Candidate
+	for _, c := range candidates {
+		if !c.Hash.IsZero() {
+			out = append(out, c)
 		}
-		return verifiedLogin{}, newInvalidCredentials(1) // the first attempt of an address with no account
-	case err != nil:
+	}
+	return out
+}
+
+// attemptRealAccount is the attempt against a usable account: register on each login with a
+// password, verify those an earlier attempt did not lock, the success clear. See
+// [LoginHandler.resolveAndVerify]. A person none of whose logins has a password is the
+// unknown-email attempt (the phantom counter): no login to count against.
+//
+// Once the registration committed, the attempt either goes on to the session step (Handle
+// announces its locks after it) or ends here, refused or failed (a wrong password, an expired
+// temporary password, the switched-off answer, a verify that could not run because the request
+// is gone or the hashing pool is busy), and then its locks that stand are announced here, on
+// every such exit (fix round 4, R3-1).
+func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, p *person.Person, candidates []signin.Candidate) (verifiedLogin, error) {
+	tried := withPassword(candidates)
+	if len(tried) == 0 {
+		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd, nil)
+	}
+
+	// Register the attempt first, against each login it is tried on: the lock decision is read
+	// from the rows it wrote, and a lock blocks that login only (fix round 1, C1).
+	now := h.now()
+	ids := make([]membership.ID, len(tried))
+	for i, c := range tried {
+		ids[i] = c.Company.MembershipID
+	}
+	outs, err := h.logins.UpdateAfterFailedLogins(ctx, ids, now)
+	if err != nil {
 		return verifiedLogin{}, fmt.Errorf("login: register attempt: %w", err)
 	}
-	if out.LockedAt(now) && !out.JustLocked {
-		// Locked by an earlier attempt: the real password is not checked.
-		if err := h.dummyVerify(ctx, password); err != nil {
-			return verifiedLogin{}, err
+	v, err := h.verifyRegistered(ctx, cmd, verifiedLogin{person: p, attempts: outs, at: now, refused: attemptRefusal(outs, now)}, tried)
+	if err != nil {
+		if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
+			return verifiedLogin{}, aerr
 		}
-		return verifiedLogin{}, newLockedError(out.LockedUntil)
+		return verifiedLogin{}, err
 	}
-	// This attempt may be the one that crossed the threshold (out.JustLocked): its
-	// password is still checked, as before, so ten wrong passwords lock and nine
-	// wrong plus the right one signs in. It answers 423 when wrong, and when right
-	// it clears only the lock it set itself (in the session transaction).
+	return v, nil
+}
 
-	verifiedHash := p.PasswordHash()
-	var verifyErr error
-	if oversize {
-		// Never hash an over-long password against the real hash: one dummy verify
-		// stands in, and the result is the mismatch a wrong password gives.
-		if err := h.dummyVerify(ctx, password); err != nil {
-			return verifiedLogin{}, err
-		}
-		verifyErr = argon2.ErrMismatch
-	} else {
-		verifyErr = h.verifyPassword(ctx, password, verifiedHash.String())
+// verifyRegistered verifies the password of an attempt registered as v says against the logins
+// it was tried on and answers the attempt for the session step, or why it ends here. See
+// [LoginHandler.attemptRealAccount].
+func (h LoginHandler) verifyRegistered(ctx context.Context, cmd LoginCommand, v verifiedLogin, tried []signin.Candidate) (verifiedLogin, error) {
+	password, oversize := boundedPassword(cmd.Password)
+	// A login locked by an EARLIER attempt checks no real password (a dummy verify instead); the
+	// attempt that crossed the threshold (JustLocked) is still checked, as before, so ten wrong
+	// passwords lock and nine wrong plus the right one signs in, clearing only its own lock. A
+	// login gone since the resolve is no match.
+	open := func(c signin.Candidate) bool {
+		o, ok := v.attempts[c.Company.MembershipID]
+		return ok && (!o.LockedAt(v.at) || o.JustLocked)
 	}
-	if verifyErr != nil {
-		if errors.Is(verifyErr, argon2.ErrMismatch) || errors.Is(verifyErr, argon2.ErrFormat) {
-			return verifiedLogin{}, refusedAttempt(out) // already counted by the registration
-		}
-		if refusal := verifyRefusal(ctx, verifyErr); refusal != nil {
-			return verifiedLogin{}, refusal
-		}
-		return verifiedLogin{}, fmt.Errorf("login: verify password: %w", verifyErr)
+	matched, err := h.matching(ctx, password, oversize, tried, open)
+	if err != nil {
+		return verifiedLogin{}, err
 	}
-
-	if len(companies) == 0 {
-		return verifiedLogin{}, h.noCompany(ctx, p, out)
+	if len(matched) == 0 {
+		// Already counted, once per login, by the registration: its locks stand.
+		return verifiedLogin{}, v.refused
 	}
-	if p.TemporaryPasswordExpired(now) {
+	var active, inactive []signin.Candidate
+	for _, c := range matched {
+		if c.Active {
+			active = append(active, c)
+		} else {
+			inactive = append(inactive, c)
+		}
+	}
+	if len(active) == 0 {
+		return verifiedLogin{}, h.switchedOff(ctx, v, inactive)
+	}
+	var alive []signin.Candidate
+	for _, c := range active {
+		if !c.TemporaryPasswordExpired(v.at) {
+			alive = append(alive, c)
+		}
+	}
+	if len(alive) == 0 {
 		// The right password, but an admin's temporary one whose lifetime is over (ADR 0078,
 		// review ACR-C2): no session; the member asks their admin to reset it again. Only a
 		// caller who knows the password learns this, so it is no account oracle; the
-		// attempt's registration stands, as for any refused attempt.
+		// attempt's registration stands, as for any refused attempt (an expired temporary
+		// password is no acceptance).
 		return verifiedLogin{}, ErrTemporaryPasswordExpired
 	}
-	return verifiedLogin{person: p, companies: companies, verifiedHash: verifiedHash, attempt: out}, nil
+	v.proven = alive
+	return v, nil
 }
 
-// noCompany answers the right password of a person who may sign in to no company. Switched off
-// somewhere (review M7): [ErrMembershipSwitchedOff], and the attempt's count is cleared (it is not
-// a guess; a concurrent failure that locked the account still answers the lock). Otherwise (left
-// everywhere, mid-re-onboarding) the attempt is answered EXACTLY like a wrong password and its
-// registration stands: the counter is not cleared, so neither the next countdown nor the
-// threshold attempt (423 here, as for a wrong one) tells a guesser the password was right (review
-// RG1-C1; OWASP Authentication Cheat Sheet enumeration-safety).
-func (h LoginHandler) noCompany(ctx context.Context, p *person.Person, out person.LockoutOutcome) error {
-	off, err := h.authRouter.SwitchedOffSomewhere(ctx, p.ID())
-	if err != nil {
-		return fmt.Errorf("login: read switched-off memberships: %w", err)
+// attemptRefusal is the answer of a registered attempt that opens no session, from what its
+// registration wrote on each login: 423 when every login is locked (Retry-After the earliest to
+// reopen), else 401 with the fewest tries left among those not locked. A right password that
+// cannot become a session answers the same, so the answer never says which it was. With one
+// login it is exactly the single counter's answer.
+func attemptRefusal(outs map[membership.ID]person.LockoutOutcome, now time.Time) error {
+	var until time.Time
+	failed, open := 0, false
+	for _, o := range outs {
+		if o.LockedAt(now) {
+			if until.IsZero() || o.LockedUntil.Before(until) {
+				until = o.LockedUntil
+			}
+			continue
+		}
+		open = true
+		failed = max(failed, o.FailedCount)
 	}
-	if !off {
-		return refusedAttempt(out)
-	}
-	cleared, err := h.persons.UpdateAfterSuccessfulLogin(ctx, p.ID(), h.now(), verifiedLogin{attempt: out}.ownLock())
 	switch {
-	case errors.Is(err, person.ErrNotFound):
-		return refusedAttempt(out)
-	case err != nil:
-		return fmt.Errorf("login: clear attempt: %w", err)
-	case !cleared.Cleared:
-		return newLockedError(cleared.LockedUntil)
+	case open:
+		return newInvalidCredentials(failed)
+	case !until.IsZero():
+		return newLockedError(until)
+	}
+	return newInvalidCredentials(1) // every login gone since the resolve: an address's first attempt
+}
+
+// matching verifies password against the login of each candidate that open admits and answers
+// those it matched; a candidate open refuses, and every candidate of an over-long password (it
+// cannot be a stored one), costs a dummy verify instead. It then pads with dummy verifies up to
+// [signInVerifyFloor] (fix round 1, I2), so every branch costs max(K, candidates) verifies. The
+// caller holds the attempt's gate slot.
+func (h LoginHandler) matching(ctx context.Context, password string, oversize bool, candidates []signin.Candidate, open func(signin.Candidate) bool) ([]signin.Candidate, error) {
+	var matched []signin.Candidate
+	for _, c := range candidates {
+		if oversize || !open(c) {
+			if err := h.dummyVerify(ctx, password); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		ok, err := h.passwordMatches(ctx, password, c.Hash.String())
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			matched = append(matched, c)
+		}
+	}
+	for range signInVerifyFloor - len(candidates) {
+		if err := h.dummyVerify(ctx, password); err != nil {
+			return nil, err
+		}
+	}
+	return matched, nil
+}
+
+// switchedOff answers a right password that matched only the logins of switched-off memberships
+// (review M7): [ErrMembershipSwitchedOff], and the attempt's count on those logins is cleared (it
+// is not a guess; a concurrent failure that locked one still answers the lock).
+//
+// Like the session step it runs in one transaction under the person lock (fix round 3, N3): the
+// clears and undos commit together or not at all, and a refusal (a concurrent failure locked a
+// matched login meanwhile, or a matched login's hash is no longer the verified one) leaves the
+// attempt counted everywhere; the caller announces its locks that stand
+// ([LoginHandler.attemptRealAccount]).
+//
+// After the clears it re-reads each matched login under a SHARE lock, as the session step does
+// (fix round 4, R3-4): a login gone, moved to another person, or whose hash moved since the
+// verify (a reset that committed meanwhile) is no acceptance, and the answer is the attempt's
+// wrong-password refusal.
+func (h LoginHandler) switchedOff(ctx context.Context, v verifiedLogin, matched []signin.Candidate) error {
+	o := h.opener()
+	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		if err := o.lockPerson(ctx, v.person.ID(), v.refused); err != nil {
+			return err
+		}
+		if err := h.clearLogins(ctx, v, matched); err != nil {
+			return err
+		}
+		for _, c := range matched {
+			l, err := o.recheckLogin(ctx, c.Company.MembershipID, v.refused)
+			if err != nil {
+				return err
+			}
+			if l.PersonID() != v.person.ID() || l.PasswordHash() != c.Hash {
+				return v.refused
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return refusalItself(err)
 	}
 	return ErrMembershipSwitchedOff
 }
@@ -744,17 +984,6 @@ func (h LoginHandler) noCompany(ctx context.Context, p *person.Person, out perso
 func SignInPersonKey(e email.Address) string {
 	sum := sha256.Sum256([]byte(e.String()))
 	return "signin:" + hex.EncodeToString(sum[:])
-}
-
-// refusedAttempt is the answer of a registered attempt that opens no session: what a
-// wrong password at that point of the countdown shows, 423 for the attempt that
-// crossed the threshold, else 401 with the tries left. A right password that cannot
-// become a session answers the same, so the answer never says which it was.
-func refusedAttempt(out person.LockoutOutcome) error {
-	if out.JustLocked {
-		return newLockedError(out.LockedUntil)
-	}
-	return newInvalidCredentials(out.FailedCount)
 }
 
 // verifyRefusalOrWrap is the answer for a slot that could not be taken: the
@@ -799,21 +1028,21 @@ func (h LoginHandler) passwordMatches(ctx context.Context, password, encoded str
 
 // failWithoutAccount is the single failure surface for login attempts with no
 // usable account: an address with no account (terminal nil) or a person who is
-// deactivated or globally suspended (terminal set). It does exactly what
-// a real account's wrong-password branch does, in the same order: register one
-// attempt with the same atomic statement shape (the clock read once, here), then
-// run one verify, then answer 423 where the row says locked and 401 otherwise,
-// so the tenth attempt in the window answers 423 exactly where a real account would
-// and 423 reveals nothing about whether the email exists.
+// deactivated or globally suspended (terminal: the logins of their current memberships that
+// have a password). It does exactly what a real account's wrong-password branch does, in the
+// same order: register one attempt with the same atomic statement shape (the clock read once,
+// here), then verify, then answer 423 where the row says locked and 401 otherwise, so the tenth
+// attempt in the window answers 423 exactly where a real account would and 423 reveals nothing
+// about whether the email exists.
 //
-// The verify is against the terminal person's real hash (an address with no account,
-// a person without a credential, a locked row and an over-long password use the dummy
-// hash): the cost
-// is the same one Argon2id verify, and it is the only way to know the password is
-// right, which is the one case that answers [ErrAccountSuspended] (web contract A-2):
-// the caller proved they own the credential, so naming the state reveals nothing a
-// stranger could use. A wrong password stays the ordinary refusal, countdown included.
-func (h LoginHandler) failWithoutAccount(ctx context.Context, cmd LoginCommand, terminal *person.Person) error {
+// The verifies are against the terminal person's real logins (an address with no account, a
+// person without a password, a locked row and an over-long password use the dummy hash; every
+// branch pads to [signInVerifyFloor]): it is
+// the only way to know the password is right, which is the one case that answers
+// [ErrAccountSuspended] (web contract A-2): the caller proved they own a credential, so naming
+// the state reveals nothing a stranger could use. A wrong password stays the ordinary refusal,
+// countdown included.
+func (h LoginHandler) failWithoutAccount(ctx context.Context, cmd LoginCommand, terminal []signin.Candidate) error {
 	password, oversize := boundedPassword(cmd.Password)
 	now := h.now()
 	out, err := h.phantom.RegisterFailure(ctx, cmd.Email, now)
@@ -821,19 +1050,14 @@ func (h LoginHandler) failWithoutAccount(ctx context.Context, cmd LoginCommand, 
 		return fmt.Errorf("login: register attempt: %w", err)
 	}
 	locked := out.LockedAt(now)
-	// A person without a credential (imported, awaiting activation) has no hash to check: the
-	// dummy verify stands in, so the branch costs what a wrong password costs and never answers
-	// ErrAccountSuspended.
-	if terminal != nil && terminal.HasCredential() && !locked && !oversize {
-		matched, err := h.passwordMatches(ctx, password, terminal.PasswordHash().String())
-		if err != nil {
-			return err
-		}
-		if matched {
-			return ErrAccountSuspended
-		}
-	} else if err := h.dummyVerify(ctx, password); err != nil {
+	// A locked row checks no real password: each of the terminal person's logins costs a dummy
+	// verify instead, so the work matches a real account's locked logins.
+	matched, err := h.matching(ctx, password, oversize, terminal, func(signin.Candidate) bool { return !locked })
+	if err != nil {
 		return err
+	}
+	if len(matched) > 0 {
+		return ErrAccountSuspended
 	}
 	if locked {
 		return newLockedError(out.LockedUntil)

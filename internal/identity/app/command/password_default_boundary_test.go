@@ -6,7 +6,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -65,9 +64,10 @@ func TestDefaultPassword_ChangePassword_EightIsAcceptedSevenIsRefused(t *testing
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := newPersonWithPassword(t, current)
-			h := command.NewChangePasswordHandler(seedPersonRepo(t, p), refreshtokentest.NewFakeRepository(), defaultTenantRepo(t), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, policyNow)
-			err := h.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), TenantID: strictID, CurrentPassword: current, NewPassword: tc.newPw})
+			w := newPasswordMember(t, current)
+			cmd := w.change(current, tc.newPw)
+			cmd.TenantID = strictID
+			err := w.handler(defaultTenantRepo(t), passwordpolicy.Noop{}, unlimitedAttempts{}, policyNow()).Handle(t.Context(), cmd)
 			if tc.ok {
 				if err != nil {
 					t.Fatalf("8 characters with four classes = %v, want accepted", err)

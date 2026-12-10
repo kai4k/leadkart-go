@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -120,7 +121,7 @@ func (w roleWriter) updateRole(ctx context.Context, tenantID tenant.ID, id role.
 					if m.Status() != membership.StatusActive {
 						continue
 					}
-					if err := w.rotateStamp(ctx, m.PersonID(), "role_definition_changed", now); err != nil {
+					if err := w.rotateStamp(ctx, m, "role_definition_changed", now); err != nil {
 						return false, err
 					}
 				}
@@ -266,8 +267,8 @@ type UpdateRoleCommand struct {
 type UpdateRoleHandler struct{ roleWriter }
 
 // NewUpdateRoleHandler wires the handler.
-func NewUpdateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) UpdateRoleHandler {
-	return UpdateRoleHandler{roleWriter{newAuthorityWriter("NewUpdateRoleHandler", uow, lock, m, r, p, now)}}
+func NewUpdateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) UpdateRoleHandler {
+	return UpdateRoleHandler{roleWriter{newAuthorityWriter("NewUpdateRoleHandler", uow, lock, m, r, p, now).rotating("NewUpdateRoleHandler", l)}}
 }
 
 // Handle decides [authority.Actor.MayEditRole], then renames / re-levels.
@@ -318,8 +319,8 @@ type ReplaceRolePermissionsCommand struct {
 type ReplaceRolePermissionsHandler struct{ roleWriter }
 
 // NewReplaceRolePermissionsHandler wires the handler.
-func NewReplaceRolePermissionsHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) ReplaceRolePermissionsHandler {
-	return ReplaceRolePermissionsHandler{roleWriter{newAuthorityWriter("NewReplaceRolePermissionsHandler", uow, lock, m, r, p, now)}}
+func NewReplaceRolePermissionsHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) ReplaceRolePermissionsHandler {
+	return ReplaceRolePermissionsHandler{roleWriter{newAuthorityWriter("NewReplaceRolePermissionsHandler", uow, lock, m, r, p, now).rotating("NewReplaceRolePermissionsHandler", l)}}
 }
 
 // Handle resolves names, decides [authority.Actor.MayReplaceRolePermissions]
@@ -357,8 +358,8 @@ type GrantRolePermissionCommand struct {
 type GrantRolePermissionHandler struct{ roleWriter }
 
 // NewGrantRolePermissionHandler wires the handler.
-func NewGrantRolePermissionHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) GrantRolePermissionHandler {
-	return GrantRolePermissionHandler{roleWriter{newAuthorityWriter("NewGrantRolePermissionHandler", uow, lock, m, r, p, now)}}
+func NewGrantRolePermissionHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) GrantRolePermissionHandler {
+	return GrantRolePermissionHandler{roleWriter{newAuthorityWriter("NewGrantRolePermissionHandler", uow, lock, m, r, p, now).rotating("NewGrantRolePermissionHandler", l)}}
 }
 
 // Handle decides [authority.Actor.MayGrantRolePermission], then grants.
@@ -395,8 +396,8 @@ type RevokeRolePermissionCommand struct {
 type RevokeRolePermissionHandler struct{ roleWriter }
 
 // NewRevokeRolePermissionHandler wires the handler.
-func NewRevokeRolePermissionHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) RevokeRolePermissionHandler {
-	return RevokeRolePermissionHandler{roleWriter{newAuthorityWriter("NewRevokeRolePermissionHandler", uow, lock, m, r, p, now)}}
+func NewRevokeRolePermissionHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) RevokeRolePermissionHandler {
+	return RevokeRolePermissionHandler{roleWriter{newAuthorityWriter("NewRevokeRolePermissionHandler", uow, lock, m, r, p, now).rotating("NewRevokeRolePermissionHandler", l)}}
 }
 
 // Handle decides [authority.Actor.MayRevokeRolePermission], then revokes.
@@ -434,8 +435,8 @@ type ChangeRoleStatusCommand struct {
 type DeactivateRoleHandler struct{ roleWriter }
 
 // NewDeactivateRoleHandler wires the handler.
-func NewDeactivateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) DeactivateRoleHandler {
-	return DeactivateRoleHandler{roleWriter{newAuthorityWriter("NewDeactivateRoleHandler", uow, lock, m, r, p, now)}}
+func NewDeactivateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) DeactivateRoleHandler {
+	return DeactivateRoleHandler{roleWriter{newAuthorityWriter("NewDeactivateRoleHandler", uow, lock, m, r, p, now).rotating("NewDeactivateRoleHandler", l)}}
 }
 
 // Handle decides [authority.Actor.MayDeactivateRole] (authority first), then applies the
@@ -502,8 +503,8 @@ func (h DeactivateRoleHandler) inUse(ctx context.Context, holders loadedHolders)
 type ReactivateRoleHandler struct{ roleWriter }
 
 // NewReactivateRoleHandler wires the handler.
-func NewReactivateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) ReactivateRoleHandler {
-	return ReactivateRoleHandler{roleWriter{newAuthorityWriter("NewReactivateRoleHandler", uow, lock, m, r, p, now)}}
+func NewReactivateRoleHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, now func() time.Time) ReactivateRoleHandler {
+	return ReactivateRoleHandler{roleWriter{newAuthorityWriter("NewReactivateRoleHandler", uow, lock, m, r, p, now).rotating("NewReactivateRoleHandler", l)}}
 }
 
 // Handle decides [authority.Actor.MayReactivateRole] over the role and every holder it has

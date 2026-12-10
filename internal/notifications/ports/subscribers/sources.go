@@ -43,8 +43,8 @@ const (
 	SourceStaffEmailChangeRequested = "staff_email_change_request"
 	// SourceMembersImported is one chunk of an import, told to the existing managers it adds reports to.
 	SourceMembersImported = "members_imported"
-	// SourceMemberSignedInElsewhere is a person signing in to another company, told to each company that
-	// still has them (owner decision 4); the source id opens with their membership there.
+	// SourceMemberSignedInElsewhere is a member's login signing in on another device and ending its earlier
+	// session, told to that company (one device per login); the source id opens with the membership.
 	SourceMemberSignedInElsewhere = "member_signed_in_elsewhere"
 )
 

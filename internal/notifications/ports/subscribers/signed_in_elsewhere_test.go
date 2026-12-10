@@ -25,10 +25,13 @@ type fixedElsewhere struct {
 	answer command.SignedInElsewhere
 	person uuid.UUID
 	in     tenant.ID
+	member membership.ID
+	calls  int
 }
 
-func (f *fixedElsewhere) SignedInElsewhere(_ context.Context, personID uuid.UUID, in tenant.ID) (command.SignedInElsewhere, error) {
-	f.person, f.in = personID, in
+func (f *fixedElsewhere) SignedInElsewhere(_ context.Context, personID uuid.UUID, in tenant.ID, member membership.ID) (command.SignedInElsewhere, error) {
+	f.person, f.in, f.member = personID, in, member
+	f.calls++
 	return f.answer, nil
 }
 
@@ -37,57 +40,54 @@ func newElsewhereSub(repo *notificationtest.FakeRepository, r command.SignedInEl
 	return subscribers.NewSignedInElsewhereSubscriber(create, r, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
-// Owner decision 4 (2026-12-08): each other company that still has the person tells its members who
-// may mark them as left (and their manager) that they signed in to another company, never which;
-// the notice opens the member in Team. A redelivery of the same sign-in is one notice.
-func TestSignedInElsewhereSubscriber_TellsEachOtherCompany(t *testing.T) {
+// One device per login (ADR 0079 amendment fix round 1, I1): a sign-in that ended the same login's
+// earlier session tells that company's members who may switch the member off or mark them as left
+// (and their manager); the notice opens the member in Team, and a redelivery of the same sign-in is
+// one notice. No other company is asked about or told.
+func TestSignedInElsewhereSubscriber_TellsTheLoginsOwnCompany(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	x, y, z := uuid.New(), uuid.New(), uuid.New()
-	inY, inZ, adminY, managerY, adminZ := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	r := &fixedElsewhere{answer: command.SignedInElsewhere{Name: "Asha Rao", Companies: []command.ElsewhereCompany{
-		{TenantID: tenant.ID(y.String()), MembershipID: membership.ID(inY.String()), Tell: []membership.ID{membership.ID(adminY.String()), membership.ID(managerY.String())}},
-		{TenantID: tenant.ID(z.String()), MembershipID: membership.ID(inZ.String()), Tell: []membership.ID{membership.ID(adminZ.String())}},
-	}}}
+	x, inX, adminX, managerX := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	r := &fixedElsewhere{answer: command.SignedInElsewhere{Name: "Asha Rao", Tell: []membership.ID{membership.ID(adminX.String()), membership.ID(managerX.String())}}}
 	sub := newElsewhereSub(repo, r)
 	person, session := uuid.New(), uuid.New()
-	evt := &identityevents.PersonSessionStartedV1{PersonID: person, SessionID: session, SessionTenantID: x, SessionMembershipID: uuid.New()}
+	evt := &identityevents.PersonSessionStartedV1{PersonID: person, SessionID: session, PreviousSessionID: uuid.New(), SessionTenantID: x, SessionMembershipID: inX}
 	for range 2 {
 		require.NoError(t, sub.Handle(t.Context(), evt))
 	}
 	require.Equal(t, person, r.person)
 	require.Equal(t, tenant.ID(x.String()), r.in)
+	require.Equal(t, membership.ID(inX.String()), r.member)
 
-	for _, c := range []struct{ tid, who, member uuid.UUID }{{y, adminY, inY}, {y, managerY, inY}, {z, adminZ, inZ}} {
-		got := noticesFor(t, repo, c.tid, c.who)
+	for _, who := range []uuid.UUID{adminX, managerX} {
+		got := noticesFor(t, repo, x, who)
 		require.Len(t, got, 1)
 		n := got[0]
 		require.Equal(t, notification.CategoryMemberSignedInElsewhere, n.Category())
-		require.Equal(t, "Asha Rao signed in to another company. If they have left, mark them as left.", n.Body())
-		require.NotContains(t, n.Title()+n.Body(), x.String())
+		require.Equal(t, "Signed in on another device", n.Title())
+		require.Equal(t, "Asha Rao signed in on another device, and the earlier session ended.", n.Body())
 		require.Equal(t, subscribers.SourceMemberSignedInElsewhere, n.SourceEntityType())
-		require.Equal(t, c.member.String()+":"+session.String(), n.SourceEntityID())
+		require.Equal(t, inX.String()+":"+session.String(), n.SourceEntityID())
 		require.Equal(t, "/settings/users", n.DeepLink())
 		target, ok := n.Target()
 		require.True(t, ok)
-		require.Equal(t, notification.Target{Kind: notification.TargetTeamMember, ID: c.member.String()}, target)
+		require.Equal(t, notification.Target{Kind: notification.TargetTeamMember, ID: inX.String()}, target)
 	}
-	require.Empty(t, noticesFor(t, repo, x, person), "the company signed in to is not told")
 }
 
-// A person current nowhere else tells nobody; a nameless person is "A member".
-func TestSignedInElsewhereSubscriber_NobodyElsewhereAndNoName(t *testing.T) {
+// A login's first session ended nothing: nobody is asked or told. A nameless person is "A member".
+func TestSignedInElsewhereSubscriber_AFirstSessionTellsNobodyAndNoName(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
-	sub := newElsewhereSub(repo, &fixedElsewhere{})
-	require.NoError(t, sub.Handle(t.Context(), &identityevents.PersonSessionStartedV1{PersonID: uuid.New(), SessionID: uuid.New(), SessionTenantID: uuid.New()}))
+	x, admin := uuid.New(), uuid.New()
+	r := &fixedElsewhere{answer: command.SignedInElsewhere{Tell: []membership.ID{membership.ID(admin.String())}}}
+	sub := newElsewhereSub(repo, r)
+	require.NoError(t, sub.Handle(t.Context(), &identityevents.PersonSessionStartedV1{PersonID: uuid.New(), SessionID: uuid.New(), SessionTenantID: x, SessionMembershipID: uuid.New()}))
+	require.Zero(t, r.calls, "a first session must not resolve anyone")
+	require.Empty(t, noticesFor(t, repo, x, admin))
 
-	y, inY, admin := uuid.New(), uuid.New(), uuid.New()
-	sub = newElsewhereSub(repo, &fixedElsewhere{answer: command.SignedInElsewhere{Companies: []command.ElsewhereCompany{
-		{TenantID: tenant.ID(y.String()), MembershipID: membership.ID(inY.String()), Tell: []membership.ID{membership.ID(admin.String())}},
-	}}})
-	require.NoError(t, sub.Handle(t.Context(), &identityevents.PersonSessionStartedV1{PersonID: uuid.New(), SessionID: uuid.New(), SessionTenantID: uuid.New()}))
-	got := noticesFor(t, repo, y, admin)
+	require.NoError(t, sub.Handle(t.Context(), &identityevents.PersonSessionStartedV1{PersonID: uuid.New(), SessionID: uuid.New(), PreviousSessionID: uuid.New(), SessionTenantID: x, SessionMembershipID: uuid.New()}))
+	got := noticesFor(t, repo, x, admin)
 	require.Len(t, got, 1)
-	require.True(t, strings.HasPrefix(got[0].Body(), "A member signed in to another company."), got[0].Body())
+	require.True(t, strings.HasPrefix(got[0].Body(), "A member signed in on another device"), got[0].Body())
 }

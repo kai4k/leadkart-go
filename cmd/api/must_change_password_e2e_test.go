@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
@@ -154,9 +155,10 @@ func TestE2E_MustChangePassword_TokenWithoutTheClaimIsUnflagged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
+	_, stamp := identitytest.Session(t, f.Pool, c.Subject, tenant.ID(c.TenantID))
 	old, err := f.Issuer.Issue(jwt.IssueArgs{
 		PersonID: c.Subject, TenantID: c.TenantID, TenantSlug: c.TenantSlug, MembershipID: c.MembershipID,
-		SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, c.Subject), Permissions: c.Permissions,
+		SecurityStamp: stamp, Permissions: c.Permissions,
 		FamilyID: c.FamilyID,
 	})
 	if err != nil {

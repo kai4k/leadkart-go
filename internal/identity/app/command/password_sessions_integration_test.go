@@ -30,6 +30,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 )
@@ -47,6 +48,8 @@ type sessionRig struct {
 	change   command.ChangePasswordHandler
 	email    email.Address
 	personID person.ID
+	// membershipID is the registration's membership: its login is the one the rig changes.
+	membershipID membership.ID
 }
 
 func newSessionRig(t *testing.T) sessionRig {
@@ -75,9 +78,10 @@ func newSessionRig(t *testing.T) sessionRig {
 	}
 	return sessionRig{
 		app: app, persons: persons, families: families,
-		change:   newChangePasswordHandler(app.pool, persons, families, tx, now),
-		email:    addr,
-		personID: reg.PersonID,
+		change:       newChangePasswordHandler(app.pool, persons, app.logins, families, tx, now),
+		email:        addr,
+		personID:     reg.PersonID,
+		membershipID: reg.MembershipID,
 	}
 }
 
@@ -107,7 +111,7 @@ func (r sessionRig) familyOf(t *testing.T, refreshPlain string) *refreshtoken.Fa
 func (r sessionRig) changePassword(t *testing.T) {
 	t.Helper()
 	if err := r.change.Handle(t.Context(), command.ChangePasswordCommand{
-		PersonID: r.personID, CurrentPassword: rigOldPassword, NewPassword: rigNewPassword,
+		PersonID: r.personID, MembershipID: r.membershipID, CurrentPassword: rigOldPassword, NewPassword: rigNewPassword,
 	}); err != nil {
 		t.Errorf("change password: %v", err)
 	}
@@ -115,11 +119,11 @@ func (r sessionRig) changePassword(t *testing.T) {
 
 func (r sessionRig) stamp(t *testing.T) string {
 	t.Helper()
-	p, err := r.persons.GetByID(t.Context(), r.personID)
+	l, err := r.app.logins.GetByID(t.Context(), r.membershipID)
 	if err != nil {
-		t.Fatalf("load person: %v", err)
+		t.Fatalf("load login: %v", err)
 	}
-	return p.SecurityStamp().String()
+	return l.SecurityStamp().String()
 }
 
 // Scenario A of the review: someone who knew the temporary password logged in

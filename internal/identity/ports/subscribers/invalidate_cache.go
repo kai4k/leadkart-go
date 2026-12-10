@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
@@ -88,13 +90,15 @@ func (h *InvalidateSecurityStampCache) HandleGloballySuspended(
 	return nil
 }
 
-// HandleEmailChanged handles `identity.person_email_changed.v1`. The flow
-// that triggers this event is currently disabled at the product level;
-// the handler stays wired so the cascade works when the flow lands.
+// HandleEmailChanged handles `identity.person_email_changed.v1`: the person's guard, and, when a
+// membership moved to another email (ADR 0079 amendment), the guard of the person it moved to.
 func (h *InvalidateSecurityStampCache) HandleEmailChanged(
 	ctx context.Context, evt *integrationevents.PersonEmailChangedV1,
 ) error {
 	h.invalidate(ctx, evt.PersonID.String(), "email_changed")
+	if evt.MovedToPersonID != uuid.Nil {
+		h.invalidate(ctx, evt.MovedToPersonID.String(), "email_changed")
+	}
 	return nil
 }
 

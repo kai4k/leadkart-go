@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -22,13 +23,14 @@ func TestLogin_CorrectPasswordWhileConcurrentFailuresLockTheAccount_IsRefusedAnd
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+	m := activeMembership(t, p, tn)
+	seedLoginCandidate(t, rig, p, m, plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}
-	realHash := p.PasswordHash().String()
+	realHash := loginOf(t, rig.logins, m.ID()).PasswordHash().String()
 
 	var raced atomic.Bool
 	h := rig.handler.WithPasswordVerifier(func(password, encoded string) error {
@@ -37,7 +39,7 @@ func TestLogin_CorrectPasswordWhileConcurrentFailuresLockTheAccount_IsRefusedAnd
 			// The rest of a batch of wrong guesses lands while this correct one is
 			// being verified, and crosses the threshold.
 			for range person.MaxFailedLogins {
-				if _, err := rig.persons.UpdateAfterFailedLogin(t.Context(), p.ID(), testNow); err != nil {
+				if _, err := rig.logins.UpdateAfterFailedLogins(t.Context(), []membership.ID{m.ID()}, testNow); err != nil {
 					t.Errorf("concurrent failure: %v", err)
 				}
 			}
@@ -49,7 +51,7 @@ func TestLogin_CorrectPasswordWhileConcurrentFailuresLockTheAccount_IsRefusedAnd
 	if !errors.Is(err, command.ErrAccountLocked) {
 		t.Fatalf("a correct password verified after concurrent failures locked the account = %v, want ErrAccountLocked", err)
 	}
-	if !p.IsLocked(testNow) {
+	if !loginOf(t, rig.logins, m.ID()).IsLocked(testNow) {
 		t.Fatal("the success reset cleared a lock that concurrent failures had set")
 	}
 	fams, err := rig.families.ListActiveForPerson(t.Context(), p.ID())
@@ -68,9 +70,10 @@ func TestLogin_NineWrongThenTheRightOneSignsIn_AndTheLockItSetItselfIsCleared(t 
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+	m := activeMembership(t, p, tn)
+	seedLoginCandidate(t, rig, p, m, plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}
@@ -82,14 +85,14 @@ func TestLogin_NineWrongThenTheRightOneSignsIn_AndTheLockItSetItselfIsCleared(t 
 	if _, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "test"}); err != nil {
 		t.Fatalf("the right password at the threshold-crossing attempt = %v, want success", err)
 	}
-	if p.IsLocked(testNow) || p.FailedLoginCount() != 0 {
-		t.Fatalf("count %d locked=%v after a successful login, want cleared", p.FailedLoginCount(), p.IsLocked(testNow))
+	if l := loginOf(t, rig.logins, m.ID()); l.IsLocked(testNow) || l.FailedLoginCount() != 0 {
+		t.Fatalf("count %d locked=%v after a successful login, want cleared", l.FailedLoginCount(), l.IsLocked(testNow))
 	}
 }
 
 // A1: a password over the size bound is answered exactly like a wrong one on every
-// branch: one verify, against the DUMMY hash and never the real one, the attempt
-// registered once, and the same outcome.
+// branch: the verify floor, every one against the DUMMY hash and never the real one,
+// and the same outcome.
 func TestLogin_OverlongPassword_IsAWrongPasswordOnEveryBranch_NeverHashedAgainstTheRealHash(t *testing.T) {
 	t.Parallel()
 	const plain = "the-real-password"
@@ -100,24 +103,27 @@ func TestLogin_OverlongPassword_IsAWrongPasswordOnEveryBranch_NeverHashedAgainst
 	}
 	for _, b := range []branch{
 		{"real account", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address, string) {
-			p := newPersonWithPassword(t, plain)
-			return routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email(), p.PasswordHash().String()
+			p := newTestPerson(t)
+			router, hash := memberRouter(t, p, plain)
+			return router, seedPersonRepo(t, p), p.Email(), hash
 		}},
 		{"real account, no membership", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address, string) {
-			p := newPersonWithPassword(t, plain)
-			return routerFor(p, nil), seedPersonRepo(t, p), p.Email(), p.PasswordHash().String()
+			p := newTestPerson(t)
+			return routerFor(p, nil), seedPersonRepo(t, p), p.Email(), ""
 		}},
 		{"locked real account", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address, string) {
-			p := newPersonAlreadyLocked(t, plain)
-			return routerFor(p, someMembership(t, p)), seedPersonRepo(t, p), p.Email(), p.PasswordHash().String()
+			p := newTestPerson(t)
+			router, l := lockedRouter(t, p, plain)
+			return router, seedPersonRepo(t, p), p.Email(), l.PasswordHash().String()
 		}},
 		{"unknown email", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address, string) {
 			a, _ := email.New("nobody-here@flow.test")
 			return &fakeAuthRouter{}, persontestRepo(t), a, ""
 		}},
 		{"deactivated", func(t *testing.T) (command.AuthRouter, person.Repository, email.Address, string) {
-			p := newPersonInactive(t, plain)
-			return routerFor(p, nil), seedPersonRepo(t, p), p.Email(), p.PasswordHash().String()
+			p := newPersonInactive(t)
+			router, hash := memberRouter(t, p, plain)
+			return router, seedPersonRepo(t, p), p.Email(), hash
 		}},
 	} {
 		t.Run(b.name, func(t *testing.T) {
@@ -133,14 +139,16 @@ func TestLogin_OverlongPassword_IsAWrongPasswordOnEveryBranch_NeverHashedAgainst
 			_, gotErr := h.Handle(t.Context(), command.LoginCommand{Email: addr, Password: over})
 
 			calls := spy.snapshot()
-			if len(calls) != 1 {
-				t.Fatalf("%d verifies, want exactly one", len(calls))
+			if len(calls) != command.SignInVerifyFloor {
+				t.Fatalf("%d verifies, want the floor %d", len(calls), command.SignInVerifyFloor)
 			}
-			if calls[0].encoded != dummy {
-				t.Fatalf("the over-long password was verified against a hash that is not the dummy (real hash: %v)", calls[0].encoded == realHash)
-			}
-			if len(calls[0].password) > tenant.MaxPasswordBytes {
-				t.Fatalf("a %d-byte password reached the verifier", len(calls[0].password))
+			for _, c := range calls {
+				if c.encoded != dummy {
+					t.Fatalf("the over-long password was verified against a hash that is not the dummy (real hash: %v)", c.encoded == realHash)
+				}
+				if len(c.password) > tenant.MaxPasswordBytes {
+					t.Fatalf("a %d-byte password reached the verifier", len(c.password))
+				}
 			}
 			want := classify(t, func() error {
 				// The same attempt with a short wrong password, on a fresh handler.
@@ -163,9 +171,9 @@ func TestLogin_MembershipIsHydratedOnlyAfterTheVerify(t *testing.T) {
 	t.Parallel()
 	rig := newLoginRig(t)
 	const plain = "correct horse battery staple"
-	p := newPersonWithPassword(t, plain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn))
+	seedLoginCandidate(t, rig, p, activeMembership(t, p, tn), plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}

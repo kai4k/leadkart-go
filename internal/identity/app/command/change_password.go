@@ -9,6 +9,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -29,7 +31,10 @@ type ChangePasswordCommand struct {
 	// TenantID is the caller's own tenant from the verified token (never an
 	// operator's acted-on scope): its password policy governs NewPassword. Zero
 	// means "no tenant context" and applies the default policy.
-	TenantID        tenant.ID
+	TenantID tenant.ID
+	// MembershipID is the session's membership from the verified token: its login is the one
+	// changed (ADR 0079 amendment, goal 6: the current company's login only).
+	MembershipID    membership.ID
 	CurrentPassword string
 	NewPassword     string
 }
@@ -69,10 +74,11 @@ var ErrPersonIDRequired = errors.New("change_password: person id required")
 
 // ----- Handler ---------------------------------------------------------------
 
-// ChangePasswordHandler applies a new password to a Person via the
+// ChangePasswordHandler applies a new password to the login of the session's membership (ADR
+// 0079 amendment, goal 6: the person's logins in other companies are untouched) via the
 // authenticated change-password flow per security.md "Password change":
 //
-//  1. Load person by ID (from JWT).
+//  1. Load person by ID (from JWT) and the login of the session's membership.
 //  2. Reject globally-suspended (mirror login gates).
 //  3. Check the new password against the caller's tenant password policy
 //     (size bound first; nothing has been hashed yet), then verify the
@@ -80,14 +86,16 @@ var ErrPersonIDRequired = errors.New("change_password: person id required")
 //  4. Reject same-as-current (no-op + audit-noise reduction).
 //  5. Run breach check on new password.
 //  6. Hash new password with Argon2id.
-//  7. In ONE unit of work: UpdateByID closure Person.ChangePassword(newHash)
-//     — rotates SecurityStamp + emits PasswordChangedEvent — and then every
-//     refresh-token family of the Person is revoked (reason "password_changed").
+//  7. In ONE unit of work: UpdateByID closure Login.ChangePassword(newHash)
+//     — rotates its SecurityStamp + emits PasswordChangedEvent — and then the
+//     person's refresh-token families in the company are revoked (reason
+//     "password_changed").
 //     The access token carries no family id, so the caller's own session is
 //     ended too: the BFF signs in again with the new password. The outbox
 //     subscriber that reacts to the event stays as an idempotent backstop.
 type ChangePasswordHandler struct {
 	persons       person.Repository
+	logins        login.Repository
 	families      refreshtoken.Repository
 	tenants       tenant.Repository
 	uow           pg.UnitOfWork
@@ -107,12 +115,12 @@ type ChangePasswordHandler struct {
 // required too: without it the route is an unlimited password oracle.
 // `now` is the explicit time source per the clock-injection refactor.
 // Nil → time.Now.
-func NewChangePasswordHandler(persons person.Repository, families refreshtoken.Repository, tenants tenant.Repository, uow pg.UnitOfWork, breachChecker passwordpolicy.Checker, attempts AttemptLimiter, now func() time.Time) ChangePasswordHandler {
+func NewChangePasswordHandler(persons person.Repository, logins login.Repository, families refreshtoken.Repository, tenants tenant.Repository, uow pg.UnitOfWork, breachChecker passwordpolicy.Checker, attempts AttemptLimiter, now func() time.Time) ChangePasswordHandler {
 	if attempts == nil {
 		panic("command: NewChangePasswordHandler attempt budget required")
 	}
-	if persons == nil {
-		panic("command: NewChangePasswordHandler persons repository required")
+	if persons == nil || logins == nil {
+		panic("command: NewChangePasswordHandler persons and logins repositories required")
 	}
 	if families == nil {
 		panic("command: NewChangePasswordHandler families repository required")
@@ -131,6 +139,7 @@ func NewChangePasswordHandler(persons person.Repository, families refreshtoken.R
 	}
 	return ChangePasswordHandler{
 		persons:       persons,
+		logins:        logins,
 		families:      families,
 		tenants:       tenants,
 		uow:           uow,
@@ -140,16 +149,23 @@ func NewChangePasswordHandler(persons person.Repository, families refreshtoken.R
 	}
 }
 
+// validate refuses a command missing its person or either password.
+func (cmd ChangePasswordCommand) validate() error {
+	switch {
+	case cmd.PersonID.IsZero():
+		return ErrPersonIDRequired
+	case cmd.CurrentPassword == "":
+		return ErrIncorrectCurrentPassword
+	case cmd.NewPassword == "":
+		return ErrNewPasswordRequired
+	}
+	return nil
+}
+
 // Handle executes the change-password flow.
 func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCommand) error {
-	if cmd.PersonID.IsZero() {
-		return ErrPersonIDRequired
-	}
-	if cmd.CurrentPassword == "" {
-		return ErrIncorrectCurrentPassword
-	}
-	if cmd.NewPassword == "" {
-		return ErrNewPasswordRequired
+	if err := cmd.validate(); err != nil {
+		return err
 	}
 	// A signed-in session asks for this: authenticated work, which keeps a share of
 	// the gate that anonymous load cannot take.
@@ -169,6 +185,10 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 	if err != nil {
 		return err
 	}
+	l, err := h.loadLogin(ctx, cmd.PersonID, cmd.MembershipID)
+	if err != nil {
+		return err
+	}
 
 	// 3a. The new password against the caller's tenant policy. Cheap, bounded
 	// (size first) and before any hashing, so a refused password costs no Argon2id
@@ -184,7 +204,7 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 	if len(cmd.CurrentPassword) > tenant.MaxPasswordBytes {
 		return ErrIncorrectCurrentPassword
 	}
-	verifiedHash := p.PasswordHash() // by value: the stored one may change before the write
+	verifiedHash := l.PasswordHash() // by value: the stored one may change before the write
 	if err := h.verifyPassword(ctx, cmd.CurrentPassword, verifiedHash.String()); err != nil {
 		if errors.Is(err, argon2.ErrMismatch) || errors.Is(err, argon2.ErrFormat) {
 			return ErrIncorrectCurrentPassword
@@ -218,12 +238,15 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 	// together with the old sessions, never the new password with the old sessions.
 	now := h.now()
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		if err := h.persons.UpdateByID(ctx, cmd.PersonID, func(p *person.Person) (bool, error) {
-			return true, applyPasswordChange(p, verifiedHash, newHash, now)
+		if err := h.logins.UpdateByID(ctx, l.Owner(), func(l *login.Login) (bool, error) {
+			return true, applyPasswordChange(l, verifiedHash, newHash, now)
 		}); err != nil {
+			if errors.Is(err, login.ErrNotFound) {
+				return ErrIncorrectCurrentPassword
+			}
 			return err
 		}
-		return revokeFamilies(ctx, h.families, cmd.PersonID, "", "password_changed", now)
+		return revokeTenantFamilies(ctx, h.families, cmd.PersonID, l.TenantID(), "password_changed", now)
 	})
 	if err != nil {
 		switch {
@@ -237,7 +260,7 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 	return nil
 }
 
-// applyPasswordChange runs inside the person's row lock. The person is loaded under
+// applyPasswordChange runs inside the login's row lock. The login is loaded under
 // that lock, so its hash is the committed password: if it is no longer the one the
 // current password was verified against, a reset or another change committed in the
 // gap, the proof the caller gave is for a credential that no longer exists, and
@@ -245,14 +268,14 @@ func (h ChangePasswordHandler) Handle(ctx context.Context, cmd ChangePasswordCom
 //
 // A temporary password past its lifetime is not changed either (re-review 2 RR2-M7): the
 // session that signed in with it cannot outlive it, as sign-in and refresh refuse it.
-func applyPasswordChange(p *person.Person, verified, newHash person.PasswordHash, now time.Time) error {
-	if p.PasswordHash() != verified {
+func applyPasswordChange(l *login.Login, verified, newHash person.PasswordHash, now time.Time) error {
+	if l.PasswordHash() != verified {
 		return ErrIncorrectCurrentPassword
 	}
-	if p.TemporaryPasswordExpired(now) {
+	if l.TemporaryPasswordExpired(now) {
 		return ErrTemporaryPasswordExpired
 	}
-	return p.ChangePassword(newHash, now)
+	return l.ChangePassword(newHash, now)
 }
 
 // verifyPassword is the one place the handler checks the current password.
@@ -339,6 +362,24 @@ func spendAttempt(l AttemptLimiter, key string) error {
 		return &signin.TooManyAttemptsError{RetryAfter: wait}
 	}
 	return nil
+}
+
+// loadLogin loads the login of the session's membership, answering one that is gone, another
+// person's or without a password the way a wrong current password is answered.
+func (h ChangePasswordHandler) loadLogin(ctx context.Context, who person.ID, id membership.ID) (*login.Login, error) {
+	if id.IsZero() {
+		return nil, ErrIncorrectCurrentPassword
+	}
+	l, err := h.logins.GetByID(ctx, id)
+	switch {
+	case errors.Is(err, login.ErrNotFound):
+		return nil, ErrIncorrectCurrentPassword
+	case err != nil:
+		return nil, fmt.Errorf("change_password: load login: %w", err)
+	case l.PersonID() != who || !l.HasCredential():
+		return nil, ErrIncorrectCurrentPassword
+	}
+	return l, nil
 }
 
 // loadChangeable loads the person and answers every refusal the way a wrong

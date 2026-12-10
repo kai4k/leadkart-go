@@ -18,7 +18,7 @@ import (
 // signedIn stores a person whose current session is current.
 func signedIn(t *testing.T, persons *persontest.FakeRepository, id person.ID, current refreshtoken.FamilyID) {
 	t.Helper()
-	p := person.UnmarshalFromDB(person.Snapshot{ID: id, CurrentSession: person.SessionID(current)})
+	p := person.UnmarshalFromDB(person.Snapshot{ID: id, Sessions: map[string]person.SessionID{"tenant-x": person.SessionID(current)}})
 	if err := persons.Add(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func currentOf(t *testing.T, persons *persontest.FakeRepository, id person.ID) p
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p.CurrentSession()
+	return onlySession(t, p)
 }
 
 // Review PSR-M3: signing out of the current session ends it in the same transaction

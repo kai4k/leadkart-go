@@ -15,9 +15,8 @@
 //     subscriber. Persons are global (tenant_id = platform-tenant
 //     sentinel uuid.Nil); the subscriber receives the canonical
 //     identity.person_created.v1 event_type regardless.
-//   - password_hash + security_stamp binary/text round-trip through the
-//     pgx driver — proves the Argon2id PHC string and UUID columns
-//     survive Marshal/Unmarshal intact across an UPDATE.
+//   - (the credential columns moved to identity.membership_logins with the
+//     ADR 0079 amendment: login_repository_pg_test.go)
 //   - SQLSTATE 23505 → person.ErrEmailTaken translation via the unique
 //     index on the email_lc GENERATED ALWAYS column (case-insensitive
 //     uniqueness enforced at the SQL layer, not in Go).
@@ -33,9 +32,8 @@ package adapters_test
 
 import (
 	"errors"
-	"strings"
+	"maps"
 	"testing"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -58,11 +56,7 @@ func newPerson(t *testing.T, addr string) *person.Person {
 	if err != nil {
 		t.Fatalf("email: %v", err)
 	}
-	hash, err := person.NewPasswordHash(strongHash)
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
-	p, err := person.New(id, e, "Alice", "Acme", hash, testNow)
+	p, err := person.New(id, e, "Alice", "Acme", testNow)
 	if err != nil {
 		t.Fatalf("person.New: %v", err)
 	}
@@ -213,32 +207,39 @@ func mustEmailAddr(t *testing.T, s string) email.Address {
 	return a
 }
 
-// SQL-contract: the person's one current session (current_session_id; one device at a
-// time) is written by StartSession, read back by every load (the login's email lookup
-// included), and replaced by the next start; a new person has none (NULL).
+// SQL-contract: the person's current sessions (current_sessions, one per company: one device
+// per login) are written by StartSession, read back by every load (the login's email lookup
+// included); a start replaces only the same company's entry, and EndSession removes it; a new
+// person has none ('{}').
 //
 // arch-test:parallel-safe — shared pgtest container; the test owns its person (a
 // unique email) and touches no other row. No TruncateAll, no cross-tenant scan, no
 // process-global mutation.
-func TestPersonRepository_UpdateByID_CurrentSessionRoundTrip(t *testing.T) {
+func TestPersonRepository_UpdateByID_CurrentSessionsRoundTrip(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
 
-	p := newPerson(t, "one-device@example.test")
+	p := newPerson(t, "one-device-"+ids.NewV7().String()[24:]+"@example.test")
 	if err := repo.Add(ctx, p); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	if got, err := repo.GetByID(ctx, p.ID()); err != nil || !got.CurrentSession().IsZero() {
-		t.Fatalf("a new person: session %q (%v), want none", got.CurrentSession(), err)
+	if got, err := repo.GetByID(ctx, p.ID()); err != nil || len(got.Sessions()) != 0 {
+		t.Fatalf("a new person: sessions %v (%v), want none", got.Sessions(), err)
 	}
-	for _, s := range []person.SessionID{"0190a000-0000-7000-8000-00000000f0a1", "0190a000-0000-7000-8000-00000000f0a2"} {
-		if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-			return true, p2.StartSession(s, person.SessionCompany{TenantID: "0190a000-0000-7000-8000-00000000f0b1", MembershipID: "0190a000-0000-7000-8000-00000000f0b2"}, testNow)
-		}); err != nil {
-			t.Fatalf("StartSession %s: %v", s, err)
-		}
+	const x, z = "0190a000-0000-7000-8000-00000000f0b1", "0190a000-0000-7000-8000-00000000f0c1"
+	steps := []struct {
+		session person.SessionID
+		in      string
+		want    map[string]person.SessionID
+	}{
+		{"0190a000-0000-7000-8000-00000000f0a1", x, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a1"}},
+		{"0190a000-0000-7000-8000-00000000f0a2", z, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a1", z: "0190a000-0000-7000-8000-00000000f0a2"}},
+		{"0190a000-0000-7000-8000-00000000f0a3", x, map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a3", z: "0190a000-0000-7000-8000-00000000f0a2"}},
+	}
+	readBack := func(want map[string]person.SessionID) {
+		t.Helper()
 		byID, err := repo.GetByID(ctx, p.ID())
 		if err != nil {
 			t.Fatal(err)
@@ -247,94 +248,22 @@ func TestPersonRepository_UpdateByID_CurrentSessionRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if byID.CurrentSession() != s || byEmail.CurrentSession() != s {
-			t.Fatalf("read back %q / %q, want %q", byID.CurrentSession(), byEmail.CurrentSession(), s)
+		if !maps.Equal(byID.Sessions(), want) || !maps.Equal(byEmail.Sessions(), want) {
+			t.Fatalf("read back %v / %v, want %v", byID.Sessions(), byEmail.Sessions(), want)
 		}
 	}
-}
-
-// ADR 0078, review ACR-C2: an admin's temporary password carries its expiry through the
-// row, and ending it early persists too.
-func TestPersonRepository_UpdateByID_TemporaryPasswordExpiryRoundTrip(t *testing.T) {
-	pool := repoFixture(t)
-	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
-	ctx := t.Context()
-	p := newPerson(t, "temp-expiry@example.test")
-	if err := repo.Add(ctx, p); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-	if got, err := repo.GetByID(ctx, p.ID()); err != nil || !got.TemporaryPasswordExpiresAt().IsZero() {
-		t.Fatalf("a new person: expiry %v, err %v; want none", got.TemporaryPasswordExpiresAt(), err)
-	}
-
-	tempHash, _ := person.NewPasswordHash(strings.Replace(strongHash, "abcdef", "abcabc", 1))
-	expires := testNow.Add(24 * time.Hour)
-	if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-		return true, p2.ResetPasswordByAdmin(tempHash, person.ID(ids.NewV7().String()), expires, testNow)
-	}); err != nil {
-		t.Fatalf("reset: %v", err)
-	}
-	got, err := repo.GetByID(ctx, p.ID())
-	if err != nil {
-		t.Fatalf("GetByID: %v", err)
-	}
-	if !got.TemporaryPasswordExpiresAt().Equal(expires) || !got.MustChangePassword() {
-		t.Fatalf("after the reset: expiry %v must-change %v, want %v and true", got.TemporaryPasswordExpiresAt(), got.MustChangePassword(), expires)
-	}
-
-	ended := testNow.Add(time.Hour)
-	if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-		return p2.ExpireTemporaryPassword(ended), nil
-	}); err != nil {
-		t.Fatalf("expire: %v", err)
-	}
-	got, err = repo.GetByID(ctx, p.ID())
-	if err != nil {
-		t.Fatalf("GetByID: %v", err)
-	}
-	if !got.TemporaryPasswordExpired(ended) {
-		t.Fatalf("after ending it: expiry %v, want expired at %v", got.TemporaryPasswordExpiresAt(), ended)
-	}
-}
-
-// SQL-contract: password_hash (long Argon2id PHC text) + security_stamp
-// (UUID) survive UPDATE → SELECT round-trip via the pgx driver. The
-// in-memory fake covers stamp rotation logic; this test pins down the
-// binary/text encoding on the wire.
-//
-// arch-test:parallel-safe — shared pgtest container; each test owns a
-// unique email/person so the round-trip is self-contained. No
-// TruncateAll, no cross-tenant scan, no process-global mutation.
-func TestPersonRepository_UpdateByID_PasswordHashAndStampRoundTrip(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	repo := adapters.NewPersonRepository(pool, pg.NewTransactor(pool))
-	ctx := t.Context()
-
-	p := newPerson(t, "rot@example.test")
-	if err := repo.Add(ctx, p); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-
-	newHash, _ := person.NewPasswordHash(strings.Replace(strongHash, "abcdef", "fedcba", 1))
-	err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
-		if err := p2.ChangePassword(newHash, testNow); err != nil {
-			return false, err
+	for _, st := range steps {
+		if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+			return true, p2.StartSession(st.session, person.SessionCompany{TenantID: st.in, MembershipID: "0190a000-0000-7000-8000-00000000f0d1"}, testNow)
+		}); err != nil {
+			t.Fatalf("StartSession %s: %v", st.session, err)
 		}
-		return true, nil
-	})
-	if err != nil {
-		t.Fatalf("UpdateByID: %v", err)
+		readBack(st.want)
 	}
-
-	got, err := repo.GetByID(ctx, p.ID())
-	if err != nil {
-		t.Fatalf("GetByID: %v", err)
+	if err := repo.UpdateByID(ctx, p.ID(), func(p2 *person.Person) (bool, error) {
+		return p2.EndSession("0190a000-0000-7000-8000-00000000f0a2", testNow), nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if got.PasswordHash().String() != newHash.String() {
-		t.Fatal("PasswordHash did not persist (text round-trip broken)")
-	}
-	if got.SecurityStamp().String() == "" {
-		t.Fatal("SecurityStamp did not round-trip (UUID column unhydrated)")
-	}
+	readBack(map[string]person.SessionID{x: "0190a000-0000-7000-8000-00000000f0a3"})
 }

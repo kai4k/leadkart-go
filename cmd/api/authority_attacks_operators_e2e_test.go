@@ -59,9 +59,9 @@ func TestAttack_Operators_OneNarrowPermissionReachesNothingInATenant(t *testing.
 	}
 	narrow := []string{p.Platform.TenantsView, p.Platform.TenantsCreate, p.Platform.TenantsManage, p.Platform.UsersView, p.Platform.UsersCreate,
 		p.Platform.UsersManage, p.Platform.RolesView, p.Platform.RolesManage, p.Platform.ImpersonationManage, p.Platform.TenantsOwnership}
-	tokens := map[string]string{"zero-permission": mintOperatorJWTExact(t, f.Issuer, f.persons, "", nil, false)}
+	tokens := map[string]string{"zero-permission": mintOperatorJWTExact(t, f, "", nil, false)}
 	for _, perm := range narrow {
-		tokens["only "+perm] = mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{perm}, false)
+		tokens["only "+perm] = mintOperatorJWTExact(t, f, "", []string{perm}, false)
 	}
 	var rows []attack
 	for name, tok := range tokens {
@@ -128,7 +128,7 @@ func TestAttack_Operators_ExemptWithoutOwnershipCannotChangeWhoOwns(t *testing.T
 	f := w.f
 	p := permission.IdentityPermissions
 	hdr := scopeHdr(w.owner.TenantID)
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.RolesView, p.Platform.RolesManage}, false)
+	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.RolesView, p.Platform.RolesManage}, false)
 	ownerRole := w.roles[role.SystemRoles.Tenant.CompanyOwner]
 	adminRole := w.roles[role.SystemRoles.Tenant.Administrator]
 	shell := w.roles[shellRoleName]

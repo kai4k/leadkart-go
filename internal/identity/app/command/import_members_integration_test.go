@@ -22,6 +22,7 @@ package command_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -41,6 +42,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -124,7 +126,7 @@ func (r *importIntegrationRig) register(t *testing.T, name string) command.Regis
 		t.Fatalf("email: %v", err)
 	}
 	res, err := command.NewRegisterTenantHandler(r.tx, adapters.NewTenantRepository(r.pool, r.tx), r.persons, r.members, r.roles,
-		adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), r.now,
+		adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), adapters.NewLoginRepository(r.pool, r.tx), r.now,
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
 		func() membership.ID { return membership.ID(ids.NewV7().String()) },
@@ -161,9 +163,14 @@ func TestImportMembers_CommitsOnTheImportsOwnConnection(t *testing.T) {
 	r := newImportIntegrationRig(t, func(cfg *pgxpool.Config) { cfg.MaxConns = 1 })
 	addr := r.addr
 	elsewhere := r.register(t, "elsewhere")
+	logins := adapters.NewLoginRepository(r.pool, r.tx)
 	before, err := r.persons.GetByID(t.Context(), elsewhere.PersonID)
 	if err != nil {
 		t.Fatalf("person elsewhere: %v", err)
+	}
+	loginBefore, err := logins.GetByID(t.Context(), elsewhere.MembershipID)
+	if err != nil {
+		t.Fatalf("their login elsewhere: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -179,8 +186,8 @@ func TestImportMembers_CommitsOnTheImportsOwnConnection(t *testing.T) {
 	if len(results) != 3 || !results[0].OK || !results[1].OK || !results[2].OK {
 		t.Fatalf("results = %+v, want three ok rows", results)
 	}
-	if len(results[2].Warnings) != 1 || results[2].Warnings[0] != command.ImportWarningPersonExisted || len(results[0].Warnings) != 0 {
-		t.Errorf("warnings = %v / %v, want person_existed for the owner of another company only", results[0].Warnings, results[2].Warnings)
+	if len(results[2].Warnings) != 0 || len(results[0].Warnings) != 0 {
+		t.Errorf("warnings = %v / %v, want none (ADR 0079 amendment: person_existed is gone)", results[0].Warnings, results[2].Warnings)
 	}
 	rep, err := r.members.GetByID(t.Context(), r.home.TenantID, membership.ID(results[0].ID))
 	if err != nil {
@@ -194,12 +201,16 @@ func TestImportMembers_CommitsOnTheImportsOwnConnection(t *testing.T) {
 		t.Fatalf("joined member %v (err %v), want the existing person under the owner", joined, err)
 	}
 	after, err := r.persons.GetByID(t.Context(), elsewhere.PersonID)
-	if err != nil || after.PasswordHash() != before.PasswordHash() || after.FirstName() != before.FirstName() {
+	if err != nil || after.FirstName() != before.FirstName() {
 		t.Errorf("the person of another company changed (err %v)", err)
 	}
-	newPerson, err := r.persons.GetByID(t.Context(), rep.PersonID())
-	if err != nil || newPerson.HasCredential() {
-		t.Errorf("the new person: err %v, credential %v; want stored without one", err, newPerson != nil && newPerson.HasCredential())
+	if l, err := logins.GetByID(t.Context(), elsewhere.MembershipID); err != nil || l.PasswordHash() != loginBefore.PasswordHash() {
+		t.Errorf("their login in the other company changed (err %v)", err)
+	}
+	for _, id := range []string{results[0].ID, results[2].ID} {
+		if _, err := logins.GetByID(t.Context(), membership.ID(id)); !errors.Is(err, login.ErrNotFound) {
+			t.Errorf("imported membership %s: %v, want no login until activation", id, err)
+		}
 	}
 	rows, err := r.history.ListForMember(t.Context(), r.home.TenantID, rep.ID(), pagination.FirstPageSortValue(), pagination.FirstPageID, 10)
 	if err != nil || len(rows) != 1 || rows[0].BatchID != r.chunk.String() || rows[0].ChangedBy != r.home.MembershipID {
@@ -331,7 +342,7 @@ func TestImportMembers_AndAnActivationOfTheSamePeopleElsewhereBothComplete(t *te
 	locked, proceed := make(chan struct{}), make(chan struct{})
 	persons := pausingPersons{Repository: r.persons, once: &sync.Once{}, locked: locked, proceed: proceed}
 	activation := command.NewActivateUsersHandler(r.tx, adapters.NewAuthorityLockPG(), r.members, r.roles, persons,
-		adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), adapters.NewTenantRepository(r.pool, r.tx), unlimitedAttempts{}, r.now)
+		adapters.NewLoginRepository(r.pool, r.tx), adapters.NewRefreshTokenFamilyRepository(r.pool, r.tx), adapters.NewTenantRepository(r.pool, r.tx), unlimitedAttempts{}, r.now)
 	type activationOutcome struct {
 		res command.ActivateUsersResult
 		err error

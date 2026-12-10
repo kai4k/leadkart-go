@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -412,6 +413,9 @@ type authorityWriter struct {
 	lock  AuthorityLocker
 	facts authorityFacts
 	now   func() time.Time
+	// logins is set on the writers of commands that end a member's access tokens
+	// ([authorityWriter.rotating]); nil on the others.
+	logins login.Repository
 }
 
 func newAuthorityWriter(ctor string, uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) authorityWriter {
@@ -422,6 +426,16 @@ func newAuthorityWriter(ctor string, uow pg.UnitOfWork, lock AuthorityLocker, m 
 		now = time.Now
 	}
 	return authorityWriter{uow: uow, lock: lock, facts: authorityFacts{memberships: m, roles: r, persons: p}, now: now}
+}
+
+// rotating is w with the logins whose stamps its command rotates (ADR 0079 amendment: the
+// security stamp is the login's, one per membership).
+func (w authorityWriter) rotating(ctor string, l login.Repository) authorityWriter {
+	if l == nil {
+		panic("command: " + ctor + " logins required")
+	}
+	w.logins = l
+	return w
 }
 
 // newTenantLockWriter is the writer of a command that needs the tenant authority
@@ -541,7 +555,7 @@ func (w authorityWriter) decideRequest(ctx context.Context, requests permissionr
 	return requests.UpdateByID(ctx, tenantID, id, fn)
 }
 
-// rotateStampIfChanged ends the access tokens of m's person when the mutation
+// rotateStampIfChanged ends the access tokens of m's login when the mutation
 // just applied to m recorded an authority change (a role, the overrides or the
 // status; an idempotent no-op records nothing and rotates nothing). It runs in
 // the command's own transaction, so the change and the rotation commit or roll
@@ -553,14 +567,18 @@ func (w authorityWriter) rotateStampIfChanged(ctx context.Context, m *membership
 	if !m.HasPendingEvents() {
 		return nil
 	}
-	return w.rotateStamp(ctx, m.PersonID(), reason, now)
+	return w.rotateStamp(ctx, m, reason, now)
 }
 
-// rotateStamp rotates one person's security stamp in the caller's transaction
-// (the one mechanism: Person.RotateSecurityStamp and its event).
-func (w authorityWriter) rotateStamp(ctx context.Context, id person.ID, reason string, now time.Time) error {
-	err := w.facts.persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
-		return true, p.RotateSecurityStamp(reason, now)
+// rotateStamp rotates the security stamp of m's login in the caller's transaction
+// (the one mechanism: Login.RotateSecurityStamp and its event). The person's
+// logins in other companies keep theirs (ADR 0079 amendment).
+func (w authorityWriter) rotateStamp(ctx context.Context, m *membership.Membership, reason string, now time.Time) error {
+	if w.logins == nil {
+		return errors.New("rotate security stamp: the writer has no logins")
+	}
+	err := w.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
+		return true, l.RotateSecurityStamp(reason, now)
 	})
 	if err != nil {
 		return fmt.Errorf("rotate security stamp: %w", err)

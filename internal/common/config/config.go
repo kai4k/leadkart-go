@@ -242,8 +242,8 @@ type RateLimitConfig struct {
 	EmailChange RouteLimit `koanf:"email_change"`
 
 	// CreateUser is the per-ACTING-person budget of POST /api/v1/users (re-review 2 OOS-C):
-	// its person_existed (and user_already_member) say whether an address is someone's sign-in,
-	// so adding members is never an unlimited oracle.
+	// its user_already_member says whether an address is a member of the company, so adding
+	// members is never an unlimited oracle.
 	CreateUser RouteLimit `koanf:"create_user"`
 
 	// UserActivation is the per-ACTING-person budget of POST /api/v1/users/activations (ADR 0079):

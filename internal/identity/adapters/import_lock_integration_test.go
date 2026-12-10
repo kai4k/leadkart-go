@@ -45,8 +45,8 @@ func TestGetManyByEmail_PersonWritersGoOnAndAnEmailChangeWaits(t *testing.T) {
 			return fmt.Errorf("read the chunk's persons: %d, %w", len(got), err)
 		}
 		// A person writer (the row lock every writer takes, then a non-key update) goes on.
-		if err := write(ps[0].ID(), func(p *person.Person) error { return p.RotateSecurityStamp("import_lock_test", testNow) }); err != nil {
-			return fmt.Errorf("a stamp rotation was held up by the import's lock: %w", err)
+		if err := write(ps[0].ID(), func(p *person.Person) error { return p.UpdateProfile(p.FirstName()+"x", p.LastName(), testNow) }); err != nil {
+			return fmt.Errorf("a profile edit was held up by the import's lock: %w", err)
 		}
 		holder, _ := pg.TxFromContext(ctx)
 		go func() {

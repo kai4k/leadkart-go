@@ -60,8 +60,8 @@ func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testin
 		t.Fatalf("Cache-Control %q, want no-store", cc)
 	}
 	got := decodeInto[ports.ReactivateUserResponse](t, r.body)
-	if len(got.TemporaryPassword) < 16 || got.PersonExisted {
-		t.Fatalf("temporary password: %d characters, person_existed %v; want one, P is active nowhere else", len(got.TemporaryPassword), got.PersonExisted)
+	if len(got.TemporaryPassword) < 16 {
+		t.Fatalf("temporary password: %d characters, want one", len(got.TemporaryPassword))
 	}
 	f.wantSignInRefused(t, "Z, the password P chose at C", p.email, z)
 	f.wantSignInRefused(t, "C's temporary password", p.email, cTemp)
@@ -83,11 +83,11 @@ func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testin
 	f.wantMustChange(t, "the reactivation's temporary password after the refused one", p.email, got.TemporaryPassword)
 }
 
-// ADR 0079: the reviewer's scenario with P still Active at C. B's reactivation brings P back with
-// the login P has (person_existed, no temporary password): resetting it would lock P out of C.
-// Z still signs in (now asking which company), P's session at C lives on, and no initial password
-// is issued.
-func TestE2E_AccountRecovery_ReactivationOfAPersonActiveElsewhereKeepsTheirLogin(t *testing.T) {
+// ADR 0079 amendment (2026-12-09, a login is (company, email)): the reviewer's scenario with P
+// still Active at C. B's reactivation issues B's login a temporary password, as for anyone; C's
+// login is another login and is untouched: Z still signs in, straight to C (it proves C only),
+// P's session at C lives on, and B's temporary password signs in to B and must be changed.
+func TestE2E_AccountRecovery_ReactivationOfAPersonActiveElsewhereLeavesTheirOtherLogin(t *testing.T) {
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "rr2keepb")
 	c := f.registerAndLogin(t, "rr2keepc")
@@ -105,17 +105,21 @@ func TestE2E_AccountRecovery_ReactivationOfAPersonActiveElsewhereKeepsTheirLogin
 
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+p.membershipID+"/reactivate", b.AccessToken, nil)
 	f.wantStatus(t, "B reactivates P", r, http.StatusCreated)
-	if got := decodeInto[ports.ReactivateUserResponse](t, r.body); got.TemporaryPassword != "" || !got.PersonExisted {
-		t.Fatalf("reactivation of a person active at C: temporary password of %d characters, person_existed %v; want none and true",
-			len(got.TemporaryPassword), got.PersonExisted)
+	got := decodeInto[ports.ReactivateUserResponse](t, r.body)
+	if len(got.TemporaryPassword) < 16 {
+		t.Fatalf("reactivation of a person active at C: temporary password of %d characters, want one", len(got.TemporaryPassword))
 	}
-	f.wantForbidden(t, "Z after the reactivation", f.postJSON(t, "/api/v1/auth/login",
-		ports.LoginRequest{Email: p.email, Password: z, DeviceLabel: "e2e"}), http.StatusForbidden, ports.ErrCodeCompanyChoiceRequired)
 	if s := f.refreshStatus(t, session.RefreshToken); s != http.StatusOK {
 		t.Fatalf("P's session at C after B's reactivation refreshes: %d, want 200", s)
 	}
-	if n := len(initialPasswordIssuers(t, f, p.personID)); n != issuedBefore {
-		t.Fatalf("%d initial passwords issued to P by the reactivation, want none", n-issuedBefore)
+	if atC := f.rawLogin(t, p.email, z); atC.MustChangePassword || tenantOfToken(t, atC.AccessToken) != c.TenantID {
+		t.Fatalf("Z after the reactivation: tenant %s, must change %v; want C's session, no change asked", tenantOfToken(t, atC.AccessToken), atC.MustChangePassword)
+	}
+	if atB := f.rawLogin(t, p.email, got.TemporaryPassword); !atB.MustChangePassword || tenantOfToken(t, atB.AccessToken) != b.TenantID {
+		t.Fatalf("B's temporary password: tenant %s, must change %v; want B's session, change asked", tenantOfToken(t, atB.AccessToken), atB.MustChangePassword)
+	}
+	if n := len(initialPasswordIssuers(t, f, p.personID)); n != issuedBefore+1 {
+		t.Fatalf("%d initial passwords issued to P by the reactivation, want one", n-issuedBefore)
 	}
 }
 
@@ -168,15 +172,20 @@ func TestE2E_AccountRecovery_ARegistrationForAReturningOwnerNamesTheOperator(t *
 		ports.MarkUserLeftRequest{Reason: "left"}), http.StatusOK)
 
 	operatorID := ids.NewV7().String()
-	op := mintOperatorJWT(t, f.Issuer, f.persons, operatorID, []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
+	op := mintOperatorJWT(t, f, operatorID, []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
+	// Company a issued the returning person's first login when it added them (every join issues
+	// one, ADR 0079 amendment of 2026-12-09): its issuer is a's owner.
+	if got := initialPasswordIssuers(t, f, returning.personID); len(got) != 1 || got[0] != a.PersonID {
+		t.Fatalf("issued_by of company a's login: %v, want a's owner %s", got, a.PersonID)
+	}
 	suffix := ids.NewV7().String()[24:]
 	reg := f.authedJSON(t, http.MethodPost, "/api/v1/tenants", op, ports.RegisterTenantRequest{
 		Slug: "rr3-returning-" + suffix, LegalName: "Returning Owner Pharma Pvt Ltd", DisplayName: "Returning Owner",
 		AdminEmail: returning.email, AdminPassword: "Owner-Again-2026!" + suffix, AdminFirstName: "Returning", AdminLastName: "Owner",
 	})
 	f.wantStatus(t, "register a company for the returning owner", reg, http.StatusCreated)
-	if got := initialPasswordIssuers(t, f, returning.personID); len(got) != 1 || got[0] != operatorID {
-		t.Fatalf("issued_by of the returning owner's initial password: %v, want exactly the operator %s", got, operatorID)
+	if got := initialPasswordIssuers(t, f, returning.personID); len(got) != 2 || got[1] != operatorID {
+		t.Fatalf("issued_by of the returning owner's initial passwords: %v, want a's owner then exactly the operator %s", got, operatorID)
 	}
 }
 
@@ -223,7 +232,7 @@ func (f e2eFixture) staffReactivation(t *testing.T, tenantID, membershipID strin
 func (f e2eFixture) staffOperator(t *testing.T) string {
 	t.Helper()
 	p := permission.IdentityPermissions
-	return mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.TenantsOwnership}, false)
+	return mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage, p.Platform.TenantsOwnership}, false)
 }
 
 // signInAfterReactivation signs a reactivated member in with the temporary password they were

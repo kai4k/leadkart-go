@@ -7,6 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // revokeFamilies ends every active refresh family of the person but except (zero:
@@ -19,26 +20,36 @@ import (
 //
 // Used by the credential-replacing commands (change-password; an admin's password reset
 // and email change, and an approved email-change request, ADR 0078), which keep none (the
-// person signs in again with the new credential), and by
-// the sign-in, which keeps the family it just opened and ends the person's other
-// device (one device at a time, reason [refreshtoken.RevokeReasonSessionReplaced]).
+// person signs in again with the new credential).
 func revokeFamilies(ctx context.Context, families refreshtoken.Repository, personID person.ID, except refreshtoken.FamilyID, reason string, now time.Time) error {
+	return revokeFamiliesWhere(ctx, families, personID, func(f *refreshtoken.Family) bool {
+		return except.IsZero() || f.ID() != except
+	}, reason, now)
+}
+
+// revokeTenantFamilies revokes the active refresh families of personID in tenantID only, with
+// reason, in the caller's transaction (ADR 0079 amendment: a credential change in one company
+// ends the sessions there; the person's sessions in other companies survive).
+func revokeTenantFamilies(ctx context.Context, families refreshtoken.Repository, personID person.ID, tenantID tenant.ID, reason string, now time.Time) error {
+	return revokeFamiliesWhere(ctx, families, personID, func(f *refreshtoken.Family) bool { return f.TenantID() == tenantID }, reason, now)
+}
+
+// revokeFamiliesWhere ends each active refresh family of the person that ends picks, with reason,
+// in the caller's unit of work (see [revokeFamilies] for the lock order).
+func revokeFamiliesWhere(ctx context.Context, families refreshtoken.Repository, personID person.ID, ends func(*refreshtoken.Family) bool, reason string, now time.Time) error {
 	active, err := families.ListActiveForPerson(ctx, personID)
 	if err != nil {
 		return fmt.Errorf("list active families: %w", err)
 	}
 	for _, f := range active {
-		if !except.IsZero() && f.ID() == except {
+		if !ends(f) {
 			continue
 		}
 		if err := families.UpdateByID(ctx, f.ID(), func(loaded *refreshtoken.Family) (bool, error) {
 			if loaded.IsRevoked() {
 				return false, nil
 			}
-			if err := loaded.Revoke(reason, now); err != nil {
-				return false, err
-			}
-			return true, nil
+			return true, loaded.Revoke(reason, now)
 		}); err != nil {
 			return fmt.Errorf("revoke family %s: %w", f.ID(), err)
 		}

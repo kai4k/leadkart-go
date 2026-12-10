@@ -61,11 +61,7 @@ func TestRegisterTenant_ReturningOwnerIsReadAgainOnTheJoinsOwnConnection(t *test
 	if err != nil {
 		t.Fatalf("email: %v", err)
 	}
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHkx$abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
-	returning, err := person.New(person.ID(ids.NewV7().String()), addr, "Returning", "Owner", hash, now())
+	returning, err := person.New(person.ID(ids.NewV7().String()), addr, "Returning", "Owner", now())
 	if err != nil {
 		t.Fatalf("person: %v", err)
 	}
@@ -78,7 +74,7 @@ func TestRegisterTenant_ReturningOwnerIsReadAgainOnTheJoinsOwnConnection(t *test
 	}
 	register := command.NewRegisterTenantHandler(
 		tx, adapters.NewTenantRepository(pool, tx), persons, adapters.NewMembershipRepository(pool, tx),
-		adapters.NewRoleRepository(pool, tx), adapters.NewRefreshTokenFamilyRepository(pool, tx), now,
+		adapters.NewRoleRepository(pool, tx), adapters.NewRefreshTokenFamilyRepository(pool, tx), adapters.NewLoginRepository(pool, tx), now,
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
 		func() membership.ID { return membership.ID(ids.NewV7().String()) },

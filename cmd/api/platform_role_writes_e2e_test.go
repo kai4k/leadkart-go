@@ -85,7 +85,7 @@ func (f e2eFixture) roleOperator(t *testing.T) string {
 	op, ok := roleOperatorToken[f.Issuer]
 	if !ok {
 		p := permission.IdentityPermissions
-		op = mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.RolesView, p.Platform.RolesManage}, false)
+		op = mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.RolesView, p.Platform.RolesManage}, false)
 		roleOperatorToken[f.Issuer] = op
 	}
 	return op

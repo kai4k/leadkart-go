@@ -6,10 +6,16 @@
 package signin
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -22,6 +28,47 @@ type Company struct {
 	Slug         string
 	DisplayName  string
 	TenantStatus tenant.Status
+}
+
+// Candidate is one CURRENT (Active or Inactive) membership of a person as the sign-in sees it,
+// with its login (ADR 0079 amendment, 2026-12-09: a login is a membership's): the password is
+// checked against every candidate that has one. Hash is zero when the membership has no login
+// or no password yet (an imported member awaiting activation).
+type Candidate struct {
+	Company                    Company
+	Active                     bool
+	Hash                       person.PasswordHash
+	Stamp                      string
+	MustChangePassword         bool
+	TemporaryPasswordExpiresAt time.Time
+	// PasswordSetAt is when the login's password was set ([login.PasswordSettled]).
+	PasswordSetAt time.Time
+}
+
+// TemporaryPasswordExpired reports whether the candidate's password is an admin-issued temporary
+// one whose lifetime is over at now.
+func (c Candidate) TemporaryPasswordExpired(now time.Time) bool {
+	return !c.TemporaryPasswordExpiresAt.IsZero() && !now.Before(c.TemporaryPasswordExpiresAt)
+}
+
+// Proof is the proof a sign-in leaves on its session: the membership whose password it proved
+// and its login's stamp then.
+func (c Candidate) Proof() refreshtoken.Proof {
+	return refreshtoken.Proof{MembershipID: c.Company.MembershipID.String(), Stamp: c.Stamp}
+}
+
+// Fingerprint is one string for a set of proofs, whatever their order: the SHA-256 of the sorted
+// "membership:stamp" pairs. A company-choice token carries it as its stamp, so the choice (and
+// its listing) is refused once the login of any offered company changed since the password was
+// proved (ADR 0079 amendment).
+func Fingerprint(proofs []refreshtoken.Proof) string {
+	pairs := make([]string, len(proofs))
+	for i, p := range proofs {
+		pairs[i] = p.MembershipID + ":" + p.Stamp
+	}
+	slices.Sort(pairs)
+	sum := sha256.Sum256([]byte(strings.Join(pairs, ",")))
+	return hex.EncodeToString(sum[:])
 }
 
 // Open keeps the companies whose members may sign in now, in their order.

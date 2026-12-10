@@ -25,7 +25,7 @@ func TestE2E_RegisterTenant_InvalidInputIsRefusedNotA500_NothingWritten(t *testi
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	op := f.mintPlatformTokenWith(t, nil, true)
-	reader := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.UsersView}, false)
+	reader := mintOperatorJWTExact(t, f, "", []string{p.Platform.UsersView}, false)
 
 	type in struct{ slug, email, legal, display, first, last string }
 	good := in{"reg-ok", "reg-ok@e2e.test", "Globex Pvt Ltd", "Globex", "Ann", "Lee"}

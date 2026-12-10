@@ -45,6 +45,12 @@ Owner decisions (design `account-recovery-design.md`, owner-approved 2026-12-03;
 
 **Budgets (ADR 0079 addendum, decision 5).** `admin_password_reset` is 2 a minute, burst 20; `email_change` 2 a minute, burst 20.
 
+## Amendment 2026-12-09: a login is (company, email)
+
+ADR 0079's amendment of 2026-12-09 supersedes the 2026-12-08 addendum's "a shared login is the person's or LeadKart staff's": each membership has its own login, so a company admin's reset, temporary password and email change act on that company's login only and are never refused as cross-company (`not_allowed_cross_company` is gone). RR-C1's replacement on join and return now means the joining company's own login; the person's login in any other company is untouched. Staff resets name the memberships whose login they reset (`membership_ids`; all current ones by default), which is the "forgot password" of a person in several companies: the reset page lists their companies, all ticked by default.
+
+Fix round 1 (2026-12-10). A company admin's reset clears the lockout of that company's login only; a person's logins in other companies keep their counters (ADR 0079 amendment, C1 + I4). A staff reset with every company ticked hands one temporary password to every login of the person (review T15 M9): the person row is one email, so the logins may belong to one human only while an email change never moves a member onto a person current elsewhere (ADR 0079 amendment, owner (b)); staff's out-of-band identity check is the only other guard, as under the shared login. Untick the companies the caller has not proved they work for.
+
 ## Consequences
 
 - There is no anonymous password route: login and refresh are the only anonymous credential routes, and the edge launch gate (production checklist L1) shrinks accordingly.

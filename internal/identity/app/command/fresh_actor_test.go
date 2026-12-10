@@ -335,7 +335,7 @@ func TestUpdateUserProfile_OtherMembersAreRankGated(t *testing.T) {
 	t.Parallel()
 	w := newAuthzWorld(t)
 	edit := func(actor authority.Actor, target *membership.Membership) error {
-		return command.NewUpdateUserProfileHandler(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{rotations: &w.rotations}, awClock).Handle(t.Context(),
+		return command.NewUpdateUserProfileHandler(fakeUoW{}, w.lock, w.members, w.roles, anyPersons{}, awClock).Handle(t.Context(),
 			command.UpdateUserProfileCommand{TenantID: awTenant, MembershipID: target.ID(), Designation: "edited", Actor: actor})
 	}
 	hr := w.member(t, w.manager) // identity.users.update by role or override, rank 20

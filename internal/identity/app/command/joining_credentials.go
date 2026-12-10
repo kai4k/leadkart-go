@@ -9,29 +9,29 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// revokeReasonJoinedCompany is the revocation reason of the refresh families a returning
-// person's new initial password ends.
+// revokeReasonJoinedCompany is the revocation reason of the refresh families in the company a
+// new initial password ends.
 const revokeReasonJoinedCompany = "joined_company"
 
-// joiningCredentials is the one step that gives an EXISTING person who keeps no login elsewhere
-// ([keepsSharedLogin]) this company's credential as they join it (ADR 0078, re-review RR-C1 and OOS-1): POST
-// /users reusing the person, a company registration whose owner is that person, a reactivation and
-// an activation. Accounts are admin-managed: the joining company's admin issues the password, as
-// for a brand-new person, so a credential last set under another company's authority (a password a
-// previous admin chose at a forced change, an initial or temporary one that admin typed) never
-// signs in to this company. In the caller's transaction: the person's credential becomes the
-// initial password's hash, a must-change temporary password living the configured lifetime (any
-// pending temporary password is gone with it), the stamp rotates, and every refresh family of the
-// person ends. The person's InitialPasswordIssuedEvent reaches the outbox (the audit; never the
-// value). A person still with another company keeps the login they share with it and is never
-// given one ([keepsSharedLogin]; ADR 0079, owner decision 2026-12-08): the callers ask [lockReturning] first.
+// joiningCredentials is the one step that gives a membership its company's login as the person
+// joins the company (ADR 0079 amendment, 2026-12-09: a login is (company, email); ADR 0078,
+// re-review RR-C1 and OOS-1): POST /users, a company registration, a reactivation and an
+// activation. Accounts are admin-managed: the joining company's admin issues the password, whether
+// or not the person signs in to another company, so a password known in another company never
+// signs in to this one. In the caller's transaction: the membership's login becomes the initial
+// password's hash, a must-change temporary password living the configured lifetime, its stamp
+// rotates, and the person's refresh families in this company end. The login's
+// InitialPasswordIssuedEvent reaches the outbox (the audit; never the value). The person's logins
+// in other companies are untouched.
 type joiningCredentials struct {
+	logins   login.Repository
 	families refreshtoken.Repository
 	ttl      time.Duration
 }
@@ -42,16 +42,10 @@ type joiningCredentials struct {
 // answered person.ErrEmailTaken). The join looks the address up again.
 var errJoiningPersonChanged = errors.New("joining credentials: the person no longer has the typed address")
 
-// returningPerson is what [lockReturning] answers: the person read again under their row lock,
-// whether they keep their login, and whether they are Active in a company other than the one asking.
+// returningPerson is what [lockReturning] answers: the person read again under their row lock and
+// their current memberships.
 type returningPerson struct {
 	person *person.Person
-	// keepsLogin: [keepsSharedLogin] on what the lock read: the person holds a credential and is still
-	// with another company. A join, a reactivation or an activation then issues no password.
-	keepsLogin bool
-	// activeElsewhere: an Active membership in another company, where the person signs in. Only a
-	// departure asks it (whether the person-wide temporary password stays usable).
-	activeElsewhere bool
 	// current: the person's current memberships, read under the lock (a join refuses LeadKart
 	// staff on them, [refuseStaff]).
 	current []membership.Ref
@@ -94,35 +88,23 @@ func refuseStaff(joining, staff tenant.ID, refs []membership.Ref) error {
 	return ErrStaffEmail
 }
 
-// keepsSharedLogin is the one rule of a company that joins, reactivates or activates an existing person
-// (owner decision 2026-12-08, review C1(a) and M9): one who holds a credential and is still with
-// another company (a CURRENT membership there, Active or Inactive: [membership.CurrentElsewhere])
-// keeps the login they share with it, and no company issues them another. A person with no
-// credential yet (imported, never activated) gets the first one from whichever company activates
-// them first; one current nowhere else gets this company's (ADR 0078 RR-C1).
-func keepsSharedLogin(p *person.Person, refs []membership.Ref, joining tenant.ID) bool {
-	return p.HasCredential() && membership.CurrentElsewhere(refs, joining)
-}
-
 // lockReturning is the first write of every join of an existing person (re-review 2 RR2-M4): the
 // person row lock, taken before the membership is inserted (a reactivation and an activation take
 // it before they write the status: one lock order for every return to a company), and the person
 // read again under it. One whose address is no longer addr is not attached
-// ([errJoiningPersonChanged]). keepsLogin and activeElsewhere are decided on the person's current
-// memberships read under that lock. Since ADR 0079 dropped the unique index of one Active
-// membership per person, this row lock is what orders two racing joins of one person: the second
-// waits for the first to commit and reads its membership, so the credential is issued once.
+// ([errJoiningPersonChanged]). Since ADR 0079 dropped the unique index of one Active membership
+// per person, this row lock is what orders two racing joins of one person: the second waits for
+// the first to commit and reads its membership.
 //
 // A zero addr skips the address check: the caller already holds the person by id (a reactivation,
-// an activation, a departure deciding whether the person-wide credential stays, ADR 0079
-// pre-flight F1).
+// an activation).
 //
 // Both reads run ON THE CALLER'S TRANSACTION (re-review 3 N1): the join holds the tenant
 // authority lock (POST /users) and the person row, so a read that asked the pool for a second
 // connection would wait for one the requests queued on those locks hold, and the API would stall
 // for every tenant (the person change guard's rule). The memberships are read across tenants
 // inside the transaction by the repository's one in-transaction read.
-func lockReturning(ctx context.Context, persons person.Repository, memberships membership.Repository, id person.ID, addr email.Address, joining tenant.ID) (returningPerson, error) {
+func lockReturning(ctx context.Context, persons person.Repository, memberships membership.Repository, id person.ID, addr email.Address) (returningPerson, error) {
 	var fresh *person.Person
 	err := persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
 		if !addr.IsZero() && !p.Email().Equal(addr) {
@@ -141,8 +123,7 @@ func lockReturning(ctx context.Context, persons person.Repository, memberships m
 	if err != nil {
 		return returningPerson{}, fmt.Errorf("joining credentials: read the person's companies: %w", err)
 	}
-	return returningPerson{person: fresh, keepsLogin: keepsSharedLogin(fresh, current, joining),
-		activeElsewhere: membership.ActiveElsewhere(current, joining), current: current}, nil
+	return returningPerson{person: fresh, current: current}, nil
 }
 
 // joinRetrying runs a join (lookup and transaction) again while the person it found moved
@@ -159,19 +140,18 @@ func joinRetrying[T any](join func() (T, error)) (T, error) {
 	return zero, ErrPersonMembershipsChanging
 }
 
-// issue replaces the credential of person id with hash, issued as issue says, at now. The
-// families are a constructor dependency of every caller (re-review 2 RR2-M3).
-func (j joiningCredentials) issue(ctx context.Context, persons person.Repository, id person.ID, hash person.PasswordHash,
-	issue person.InitialPasswordIssue, now time.Time,
-) error {
+// issue gives m's login hash as its initial password, issued by by (zero: no person, a company
+// registration by LeadKart), at now, and ends the person's sessions in m's company. The families
+// are a constructor dependency of every caller (re-review 2 RR2-M3).
+func (j joiningCredentials) issue(ctx context.Context, m *membership.Membership, hash person.PasswordHash, by person.ID, now time.Time) error {
 	expires := temporaryPasswordExpiry(j.ttl, now)
-	err := persons.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
-		return true, p.IssueInitialPassword(hash, issue, expires, now)
+	err := j.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
+		return true, l.IssueInitialPassword(hash, by, expires, now)
 	})
 	if err != nil {
 		return fmt.Errorf("joining credentials: issue the initial password: %w", err)
 	}
-	if err := revokeFamilies(ctx, j.families, id, "", revokeReasonJoinedCompany, now); err != nil {
+	if err := revokeTenantFamilies(ctx, j.families, m.PersonID(), m.TenantID(), revokeReasonJoinedCompany, now); err != nil {
 		return fmt.Errorf("joining credentials: %w", err)
 	}
 	return nil

@@ -46,8 +46,7 @@ func TestMemberSearchPG_OffersOnlyPeopleWhoCanBeAssigned(t *testing.T) {
 		}
 		base := newPerson(t, addr.String())
 		snap := person.Snapshot{
-			ID: base.ID(), Email: base.Email(), FirstName: marker, LastName: last, PasswordHash: base.PasswordHash(),
-			SecurityStamp: base.SecurityStamp(), IsActive: true, CreatedAt: testNow,
+			ID: base.ID(), Email: base.Email(), FirstName: marker, LastName: last, IsActive: true, CreatedAt: testNow,
 		}
 		if mutate != nil {
 			mutate(&snap)

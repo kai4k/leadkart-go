@@ -52,13 +52,19 @@ func CountTenantsBySlug(t testing.TB, ctx context.Context, db *sql.DB, slug stri
 }
 
 // GetSeededSuperAdminPerson returns the identity.persons row for
-// the seeded super-admin email. Used by the bootstrap test to
+// the seeded super-admin email and the password hash of their platform login (ADR 0079
+// amendment: a login is (company, email); "" when there is none). Used by the bootstrap test to
 // verify Argon2 hash + first/last name persisted.
 func GetSeededSuperAdminPerson(t testing.TB, ctx context.Context, db *sql.DB, email string) (id, gotEmail, passwordHash, firstName, lastName string) {
 	t.Helper()
 	const q = `
-		SELECT id, email, password_hash, first_name, last_name
-		FROM   identity.persons WHERE email = $1
+		SELECT p.id, p.email, COALESCE((
+		           SELECT l.password_hash
+		           FROM   identity.membership_logins l
+		           JOIN   identity.tenant_memberships m ON m.id = l.membership_id
+		           JOIN   identity.tenants t ON t.id = m.tenant_id AND t.slug = 'platform'
+		           WHERE  m.person_id = p.id), ''), p.first_name, p.last_name
+		FROM   identity.persons p WHERE p.email = $1
 	`
 	if err := db.QueryRowContext(ctx, q, email).Scan(&id, &gotEmail, &passwordHash, &firstName, &lastName); err != nil {
 		t.Fatalf("seedtest.GetSeededSuperAdminPerson(%s): %v", email, err)
@@ -180,15 +186,16 @@ func GetRoleHierarchyLevel(t testing.TB, ctx context.Context, db *sql.DB, roleID
 	return level
 }
 
-// InsertPerson stores a person with the address and password hash, as the api would have made
-// one (a company's member who is nobody's SuperAdmin).
-func InsertPerson(t testing.TB, ctx context.Context, db *sql.DB, id, email, passwordHash string) {
+// InsertPerson stores a person with the address, as the api would have made one (a company's
+// member who is nobody's SuperAdmin). The password hash is their company login's, which this
+// person has none of here (ADR 0079 amendment): it is ignored.
+func InsertPerson(t testing.TB, ctx context.Context, db *sql.DB, id, email, _ string) {
 	t.Helper()
 	const q = `
-		INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, is_active, created_at)
-		VALUES ($1, $2, 'Company', 'Member', $3, gen_random_uuid(), true, now())
+		INSERT INTO identity.persons (id, email, first_name, last_name, is_active, created_at)
+		VALUES ($1, $2, 'Company', 'Member', true, now())
 	`
-	if _, err := db.ExecContext(ctx, q, id, email, passwordHash); err != nil {
+	if _, err := db.ExecContext(ctx, q, id, email); err != nil {
 		t.Fatalf("seedtest.InsertPerson(%s): %v", email, err)
 	}
 }

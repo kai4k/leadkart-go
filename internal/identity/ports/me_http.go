@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -94,7 +95,7 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 		if c.Act != nil {
 			dto.Impersonation = impersonationContext(r.Context(), log, a, c.Act.SessionID, tenant.ID(c.TenantID))
 		} else {
-			dto.Companies = myCompanies(r.Context(), log, a, person.ID(c.Subject))
+			dto.Companies = myCompanies(r.Context(), log, a, person.ID(c.Subject), refreshtoken.FamilyID(c.FamilyID))
 		}
 
 		// Enrichment via the cached query handler — populates email +
@@ -171,11 +172,12 @@ func passwordRules(ctx context.Context, log *slog.Logger, a app.Application, ten
 	}
 }
 
-// myCompanies is the caller's sign-in-able companies as the wire shape (ADR 0079), read fresh. On
+// myCompanies is the companies the caller's session may switch to as the wire shape (ADR 0079 and
+// its amendment: the ones its sign-in proved), read fresh. On
 // a read failure the list is empty and the failure logged: the switch menu is a courtesy, the
 // switch itself re-checks the membership.
-func myCompanies(ctx context.Context, log *slog.Logger, a app.Application, who person.ID) []CompanyOptionDto {
-	companies, err := a.Queries.GetMyCompanies.Handle(ctx, who)
+func myCompanies(ctx context.Context, log *slog.Logger, a app.Application, who person.ID, session refreshtoken.FamilyID) []CompanyOptionDto {
+	companies, err := a.Queries.GetMyCompanies.Handle(ctx, query.GetMyCompaniesQuery{PersonID: who, Session: session})
 	if err != nil {
 		log.WarnContext(ctx, "capabilities: companies unavailable, returning none", "err", err)
 		return []CompanyOptionDto{}

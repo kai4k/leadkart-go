@@ -27,14 +27,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
-	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
@@ -130,13 +129,14 @@ func newPlatformE2E(t *testing.T) platformE2E {
 // the buyer-side surface without setting up admin scaffolding.
 func (f platformE2E) mintBuyerToken(t *testing.T, r registeredTenant) string {
 	t.Helper()
+	session, stamp := identitytest.Session(t, f.Pool, r.PersonID, tenant.ID(r.TenantID))
 	tok, err := f.Issuer.Issue(jwt.IssueArgs{
 		PersonID:      r.PersonID,
 		TenantID:      r.TenantID,
 		TenantSlug:    r.Slug,
 		MembershipID:  r.MembershipID,
-		SecurityStamp: securityStampForPerson(t, f, r.PersonID),
-		FamilyID:      identitytest.CurrentSession(t, f.Pool, r.PersonID),
+		SecurityStamp: stamp,
+		FamilyID:      session,
 		IsPlatform:    false,
 		Permissions: []string{
 			permission.IdentityPermissions.PlatformMarketplace.Browse,
@@ -150,63 +150,17 @@ func (f platformE2E) mintBuyerToken(t *testing.T, r registeredTenant) string {
 	return tok
 }
 
-// securityStampForPerson reads the live security_stamp off the
-// persons row so the RequireFreshStamp middleware accepts the
-// synthetic JWT.
-func securityStampForPerson(t *testing.T, f platformE2E, personID string) string {
-	t.Helper()
-	return identitytest.GetSecurityStamp(t, f.Pool, personID)
-}
-
-// mintPlatformOperatorToken provisions a Person row + mints a JWT with
-// IsPlatform=true + tenant_slug=platform + all platform permissions.
-// Mirrors the cross_tenant_e2e mintPlatformToken helper but adds the
-// Platform.* permissions Slice 1 needs.
+// mintPlatformOperatorToken mints a platform-operator JWT with all the
+// platform permissions Slice 1 needs (see [mintOperatorJWTExact]).
 func (f platformE2E) mintPlatformOperatorToken(t *testing.T) string {
 	t.Helper()
-	personID := ids.NewV7().String()
-	suffix := personID[len(personID)-12:]
-	addr, err := email.New("op-" + suffix + "@platform.test")
-	if err != nil {
-		t.Fatalf("email: %v", err)
-	}
-	pwHash, err := person.NewPasswordHash(
-		"$argon2id$v=19$m=19456,t=2,p=1$c2FsdHkx$abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
-	)
-	if err != nil {
-		t.Fatalf("pw hash: %v", err)
-	}
-	op, err := person.New(person.ID(personID), addr, "Platform", "Operator", pwHash, testNow)
-	if err != nil {
-		t.Fatalf("person.New: %v", err)
-	}
-	session := person.SessionID(ids.NewV7().String()) // one device at a time: the token names it
-	if err := op.StartSession(session, person.SessionCompany{TenantID: ids.NewV7().String(), MembershipID: ids.NewV7().String()}, testNow); err != nil {
-		t.Fatalf("StartSession: %v", err)
-	}
-	if err := f.id.persons.Add(t.Context(), op); err != nil {
-		t.Fatalf("persons.Add: %v", err)
-	}
-	tok, err := f.Issuer.Issue(jwt.IssueArgs{
-		PersonID:      personID,
-		TenantID:      ids.NewV7().String(),
-		TenantSlug:    "platform",
-		MembershipID:  ids.NewV7().String(),
-		SecurityStamp: op.SecurityStamp().String(),
-		FamilyID:      session.String(),
-		IsPlatform:    true,
-		Permissions: []string{
-			permission.IdentityPermissions.PlatformUnverifiedContacts.Manage,
-			permission.IdentityPermissions.PlatformMarketplace.Browse,
-			permission.IdentityPermissions.PlatformMarketplace.Purchase,
-			permission.IdentityPermissions.PlatformLeadCredits.Topup,
-			permission.IdentityPermissions.PlatformLeadCredits.Read,
-		},
-	})
-	if err != nil {
-		t.Fatalf("mint: %v", err)
-	}
-	return tok
+	return mintOperatorJWTExact(t, f.id, "", []string{
+		permission.IdentityPermissions.PlatformUnverifiedContacts.Manage,
+		permission.IdentityPermissions.PlatformMarketplace.Browse,
+		permission.IdentityPermissions.PlatformMarketplace.Purchase,
+		permission.IdentityPermissions.PlatformLeadCredits.Topup,
+		permission.IdentityPermissions.PlatformLeadCredits.Read,
+	}, false)
 }
 
 // TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase — drives the

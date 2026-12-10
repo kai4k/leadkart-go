@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -85,9 +86,8 @@ func TestFromDomainEvent_TenantRegistered_RoundTrip(t *testing.T) {
 func TestFromDomainEvent_InitialPasswordIssued(t *testing.T) {
 	t.Parallel()
 	pid, tid, mid, by := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
-	got, err := integrationevents.FromDomainEvent(person.InitialPasswordIssuedEvent{
-		PersonID: person.ID(pid), TenantID: tid, MembershipID: mid, By: person.ID(by), At: fixedTime(),
-	})
+	owner := login.Owner{PersonID: person.ID(pid), TenantID: tenant.ID(tid), MembershipID: membership.ID(mid)}
+	got, err := integrationevents.FromDomainEvent(login.InitialPasswordIssuedEvent{Owner: owner, By: person.ID(by), At: fixedTime()})
 	if err != nil {
 		t.Fatalf("map: %v", err)
 	}
@@ -101,9 +101,7 @@ func TestFromDomainEvent_InitialPasswordIssued(t *testing.T) {
 	if v1.Topic() != "identity.person_initial_password_issued.v1" {
 		t.Fatalf("topic: %q", v1.Topic())
 	}
-	anon, err := integrationevents.FromDomainEvent(person.InitialPasswordIssuedEvent{
-		PersonID: person.ID(pid), TenantID: tid, MembershipID: mid, At: fixedTime(),
-	})
+	anon, err := integrationevents.FromDomainEvent(login.InitialPasswordIssuedEvent{Owner: owner, At: fixedTime()})
 	if err != nil || anon.(integrationevents.PersonInitialPasswordIssuedV1).IssuedBy != "" {
 		t.Fatalf("without an issuer: %+v %v", anon, err)
 	}
