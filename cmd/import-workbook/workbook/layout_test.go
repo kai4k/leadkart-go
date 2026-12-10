@@ -55,8 +55,11 @@ func sheetsAsRows(sheets []workbook.Sheet) []string {
 				typ += ": " + strings.Join(c.Choices, ", ")
 			}
 			req := ""
-			if c.Required {
+			switch {
+			case c.Required:
 				req = "Yes"
+			case c.RequiredWhen != "":
+				req = "When " + c.RequiredWhen
 			}
 			out = append(out, strings.Join([]string{"`" + c.Name + "`", member(c.Member), typ, req}, "|"))
 		}
@@ -91,9 +94,22 @@ func TestV1_OnlySourceKeyAndTheNameColumnAreRequired(t *testing.T) {
 	for _, s := range workbook.V1() {
 		require.Equal(t, "Source key", s.Columns[0].Name)
 		for _, c := range s.Columns {
-			require.Equal(t, c.Name == "Source key" || c.Name == s.NameColumn, c.Required, s.Name+"/"+c.Name)
+			named := c.Name == "Source key" || c.Name == s.NameColumn
+			require.Equal(t, named, c.Required || c.RequiredWhen != "", s.Name+"/"+c.Name)
+			require.False(t, c.Required && c.RequiredWhen != "", s.Name+"/"+c.Name)
 		}
 	}
+}
+
+// An opening difference has no bill number: the column is required only on a bill (the carry from
+// Task 1), so a sheet without it is read and the importer never refuses a row for it; Go judges.
+func TestV1_BillNumberIsRequiredOnlyOnABill(t *testing.T) {
+	t.Parallel()
+	bills := workbook.V1()[4]
+	c, ok := bills.Column("Bill number")
+	require.True(t, ok)
+	require.False(t, c.Required)
+	require.Equal(t, "Entry is Bill", c.RequiredWhen)
 }
 
 func TestV1_InformationColumnsComeLastAndCarryNoMember(t *testing.T) {

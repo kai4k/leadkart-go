@@ -41,7 +41,11 @@ type Column struct {
 	Member   string // JSON member of the kind's row; "" for an information column
 	Type     Type
 	Required bool // only Source key and the sheet's name column
-	Choices  []string
+	// RequiredWhen is the condition, in words, on which a column is required on some rows only
+	// ("Entry is Bill": an opening difference has no bill number). Required is then false: the sheet
+	// is read without the column and Go judges each row.
+	RequiredWhen string
+	Choices      []string
 }
 
 // Sheet is one sheet of the workbook, imported as one bulk-import kind.
@@ -72,6 +76,11 @@ func choice(name, member string, choices ...string) Column {
 
 func required(c Column) Column {
 	c.Required = true
+	return c
+}
+
+func requiredWhen(c Column, condition string) Column {
+	c.RequiredWhen = condition
 	return c
 }
 
@@ -155,7 +164,7 @@ func V1() []Sheet {
 			choice("Party kind", "party_kind", "Customer", "Supplier"),
 			text("Party key", "party_key"),
 			choice("Entry", "entry", "Bill", "Opening difference"),
-			required(text("Bill number", "bill_number")),
+			requiredWhen(text("Bill number", "bill_number"), "Entry is Bill"),
 			date("Bill date", "bill_date"),
 			date("Due date", "due_date"),
 			money("Bill amount (₹)", "bill_amount"),
