@@ -36,13 +36,20 @@ func NewKnownKeysHandler(keys sourcekey.Ledger) KnownKeysHandler {
 	return KnownKeysHandler{keys: keys}
 }
 
-// Handle answers source key → its claim, for the claimed ones among q.Keys.
+// Handle answers source key → its claim, for the claimed ones among q.Keys. A key no ledger can hold
+// (bulkimport.SourceKeyCode: blank, over 200 runes, holding U+0000) is never read.
 func (h KnownKeysHandler) Handle(ctx context.Context, q KnownKeysQuery) (map[string]KnownKey, error) {
 	out := map[string]KnownKey{}
-	if len(q.Keys) == 0 {
+	asked := make([]string, 0, len(q.Keys))
+	for _, k := range q.Keys {
+		if bulkimport.SourceKeyCode(k) == "" { // a key no ledger holds is its row's problem (Triage), never read
+			asked = append(asked, k)
+		}
+	}
+	if len(asked) == 0 {
 		return out, nil
 	}
-	keys, err := h.keys.GetByKeys(ctx, q.TenantID, string(q.Kind), q.Keys)
+	keys, err := h.keys.GetByKeys(ctx, q.TenantID, string(q.Kind), asked)
 	if err != nil {
 		return nil, fmt.Errorf("known keys: %w", err)
 	}

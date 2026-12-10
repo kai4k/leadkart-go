@@ -22,6 +22,7 @@ type Application struct {
 type Commands struct {
 	CreateSupplier      command.CreateSupplierHandler
 	ChangeSupplier      command.ChangeSupplierHandler
+	ImportSuppliers     command.ImportSuppliersHandler
 	CreateMaterial      command.CreateMaterialHandler
 	ChangeMaterial      command.ChangeMaterialHandler
 	CreatePurchaseOrder command.CreatePurchaseOrderHandler

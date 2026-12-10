@@ -68,3 +68,11 @@ func TestLogActor(t *testing.T) {
 	require.Equal(t, importlog.Actor{MembershipID: membership.ID(m.String())}, logActor(m, uuid.Nil))
 	require.Equal(t, importlog.Actor{OperatorPersonID: importlog.PersonID(m.String())}, logActor(uuid.Nil, m))
 }
+
+// A key no ledger holds (blank, over 200 runes, holding U+0000) is held as no key; the rest of the
+// held row loses its U+0000 in bulkimport.Held.WithoutNUL (TestLandRows_NeverHandsPostgresANUL).
+func TestHeldKey_IsNoneForAKeyNoLedgerHolds(t *testing.T) {
+	t.Parallel()
+	require.Empty(t, heldKey("S\x001"))
+	require.Equal(t, "S1", heldKey("S1"))
+}

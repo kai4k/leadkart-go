@@ -20,7 +20,8 @@ import (
 // inside the chunk's transaction (the precedent of ADR 0072): the records, the claims and the held
 // rows commit or roll back together. Land fails closed with [pg.ErrNoActiveTx] without one
 // (pg.Transactor.WithinTx always opens a NEW transaction, so a step that opened its own would commit
-// apart from the chunk). cmd/api builds the one instance (importLedger).
+// apart from the chunk). cmd/api builds the one instance (importLedger, in importDeps) and hands it
+// to each kind's app builder.
 type ImportLedger struct {
 	Lands importscommand.LandRowsHandler
 	Keys  importsquery.KnownKeysHandler

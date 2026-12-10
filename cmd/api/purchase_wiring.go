@@ -33,8 +33,10 @@ import (
 
 // buildPurchaseApp wires the Purchase module. A goods receipt and a debit note are each ONE tenant
 // transaction that also moves Inventory's stock (ADR 0072 shape): the two stock steps are Inventory's own
-// commands, bound here, and every repository they call joins the transaction the handler opens.
-func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Application {
+// commands, bound here, and every repository they call joins the transaction the handler opens. The
+// supplier import lands through imports.Ledger and spends imports.Budget; a zero importDeps (a fixture
+// that imports nothing) leaves it unwired.
+func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time, imports importDeps) purchaseapp.Application {
 	tx := pg.NewTransactor(pool)
 	suppliers := purchaseadapters.NewSupplierRepository(pool, tx)
 	materials := purchaseadapters.NewMaterialRepository(pool, tx)
@@ -86,7 +88,7 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 	newChallanID := func() jobwork.ID { return jobwork.ID(ids.NewV7().String()) }
 	newLedgerID := func() string { return ids.NewV7().String() }
 
-	return purchaseapp.Application{
+	app := purchaseapp.Application{
 		Now: now,
 		Commands: purchaseapp.Commands{
 			CreateSupplier:      purchasecommand.NewCreateSupplierHandler(suppliers, now, newSupplierID),
@@ -135,4 +137,9 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time) purchaseapp.Appl
 				purchaseadapters.ReorderReader{Reader: base}),
 		},
 	}
+	if imports.Ledger != nil {
+		app.Commands.ImportSuppliers = purchasecommand.NewImportSuppliersHandler(tx, suppliers, imports.Ledger,
+			purchaseadapters.NewOutboxEnqueuer(), imports.Budget, now, newSupplierID, ids.NewV7)
+	}
+	return app
 }

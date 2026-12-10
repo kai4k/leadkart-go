@@ -6,6 +6,8 @@ package suppliertest
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -15,8 +17,10 @@ import (
 type FakeRepository struct {
 	// Suppliers is the store by id.
 	Suppliers map[supplier.ID]*supplier.Supplier
-	// AddErr, when set, is returned by Add instead of the insert.
+	// AddErr, when set, is returned by Add and AddMany instead of the insert.
 	AddErr error
+	// AddManyCalls counts the chunks AddMany stored.
+	AddManyCalls int
 }
 
 // NewFakeRepository returns an empty repository.
@@ -41,6 +45,51 @@ func (r *FakeRepository) Add(_ context.Context, s *supplier.Supplier) error {
 	_ = s.PullEvents()
 	r.Suppliers[s.ID()] = s
 	return nil
+}
+
+// AddMany stores the chunk's suppliers, all or none, as the one statement does: a supplier of another
+// tenant or with events is refused, and supplier.ErrGSTINTaken when one would be a second live
+// supplier of its GSTIN (the store's, or an earlier one of the chunk).
+func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ss []*supplier.Supplier) error {
+	if r.AddErr != nil {
+		return r.AddErr
+	}
+	live := map[string]bool{}
+	for _, o := range r.Suppliers {
+		if o.TenantID() == tenantID && o.IsActive() && o.Details().GSTIN != "" {
+			live[o.Details().GSTIN] = true
+		}
+	}
+	for _, s := range ss {
+		if s.TenantID() != tenantID {
+			return fmt.Errorf("suppliertest: AddMany: a supplier of %s in the chunk of %s", s.TenantID(), tenantID)
+		}
+		if len(s.PullEvents()) > 0 {
+			return fmt.Errorf("suppliertest: AddMany: supplier %s has events this path would lose", s.ID())
+		}
+		if g := s.Details().GSTIN; g != "" && s.IsActive() {
+			if live[g] {
+				return supplier.ErrGSTINTaken
+			}
+			live[g] = true
+		}
+	}
+	for _, s := range ss {
+		r.Suppliers[s.ID()] = s
+	}
+	r.AddManyCalls++
+	return nil
+}
+
+// ListLiveGSTINs answers the GSTINs among gstins a live supplier of the tenant holds, with its id.
+func (r *FakeRepository) ListLiveGSTINs(_ context.Context, tenantID tenant.ID, gstins []string) (map[string]supplier.ID, error) {
+	out := map[string]supplier.ID{}
+	for _, o := range r.Suppliers {
+		if g := o.Details().GSTIN; o.TenantID() == tenantID && o.IsActive() && slices.Contains(gstins, g) {
+			out[g] = o.ID()
+		}
+	}
+	return out, nil
 }
 
 // GetByID returns the supplier of the tenant or supplier.ErrNotFound.

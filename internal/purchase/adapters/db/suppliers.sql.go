@@ -154,6 +154,122 @@ func (q *Queries) InsertSupplier(ctx context.Context, arg InsertSupplierParams) 
 	return err
 }
 
+const insertSuppliers = `-- name: InsertSuppliers :exec
+INSERT INTO purchase.suppliers (
+    id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
+    payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
+    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id
+)
+SELECT u.id, $1::uuid, u.name, u.kind, NULLIF(u.gstin, ''), NULLIF(u.pan, ''), u.state_code,
+       u.address, u.phone, u.email, u.payment_terms_days, '', '', u.drug_licence, u.mfg_licence,
+       u.is_active, 0, u.created_at, u.created_at, u.created_by_membership_id, u.operator_person_id
+FROM   (SELECT unnest($2::uuid[]) AS id,
+               unnest($3::text[]) AS name,
+               unnest($4::text[]) AS kind,
+               unnest($5::text[]) AS gstin,
+               unnest($6::text[]) AS pan,
+               unnest($7::text[]) AS state_code,
+               unnest($8::text[]) AS address,
+               unnest($9::text[]) AS phone,
+               unnest($10::text[]) AS email,
+               unnest($11::int[]) AS payment_terms_days,
+               unnest($12::text[]) AS drug_licence,
+               unnest($13::text[]) AS mfg_licence,
+               unnest($14::boolean[]) AS is_active,
+               unnest($15::timestamptz[]) AS created_at,
+               unnest($16::uuid[]) AS created_by_membership_id,
+               unnest($17::uuid[]) AS operator_person_id) AS u
+`
+
+type InsertSuppliersParams struct {
+	TenantID               pgtype.UUID
+	Ids                    []pgtype.UUID
+	Names                  []string
+	Kinds                  []string
+	Gstins                 []string
+	Pans                   []string
+	StateCodes             []string
+	Addresses              []string
+	Phones                 []string
+	Emails                 []string
+	PaymentTermsDays       []int32
+	DrugLicences           []string
+	MfgLicences            []string
+	Actives                []bool
+	CreatedAts             []pgtype.Timestamptz
+	CreatedByMembershipIds []pgtype.UUID
+	OperatorPersonIds      []pgtype.UUID
+}
+
+// The workbook importer's suppliers (supplier.NewImported) through SupplierRepository.AddMany: one
+// multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is
+// refused on a table with row-level security (ADR 0080). An imported supplier carries no events. A
+// missing GSTIN or PAN travels as ” and is stored NULL; a missing author as a NULL uuid.
+// uq_purchase_suppliers_live_gstin refuses a second live supplier of a GSTIN.
+func (q *Queries) InsertSuppliers(ctx context.Context, arg InsertSuppliersParams) error {
+	_, err := q.db.Exec(ctx, insertSuppliers,
+		arg.TenantID,
+		arg.Ids,
+		arg.Names,
+		arg.Kinds,
+		arg.Gstins,
+		arg.Pans,
+		arg.StateCodes,
+		arg.Addresses,
+		arg.Phones,
+		arg.Emails,
+		arg.PaymentTermsDays,
+		arg.DrugLicences,
+		arg.MfgLicences,
+		arg.Actives,
+		arg.CreatedAts,
+		arg.CreatedByMembershipIds,
+		arg.OperatorPersonIds,
+	)
+	return err
+}
+
+const listLiveSupplierGSTINs = `-- name: ListLiveSupplierGSTINs :many
+SELECT gstin::text AS gstin, id
+FROM   purchase.suppliers
+WHERE  tenant_id = $1
+AND    is_active
+AND    gstin IS NOT NULL
+AND    gstin = ANY($2::text[])
+`
+
+type ListLiveSupplierGSTINsParams struct {
+	TenantID pgtype.UUID
+	Gstins   []string
+}
+
+type ListLiveSupplierGSTINsRow struct {
+	Gstin string
+	ID    pgtype.UUID
+}
+
+// The live (active) suppliers of the company holding one of the GSTINs: an import's clash check (rule
+// 4). Served by uq_purchase_suppliers_live_gstin (tenant_id, gstin) WHERE gstin IS NOT NULL AND is_active.
+func (q *Queries) ListLiveSupplierGSTINs(ctx context.Context, arg ListLiveSupplierGSTINsParams) ([]ListLiveSupplierGSTINsRow, error) {
+	rows, err := q.db.Query(ctx, listLiveSupplierGSTINs, arg.TenantID, arg.Gstins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLiveSupplierGSTINsRow
+	for rows.Next() {
+		var i ListLiveSupplierGSTINsRow
+		if err := rows.Scan(&i.Gstin, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSupplierOptions = `-- name: ListSupplierOptions :many
 SELECT id, name, kind, state_code, is_active
 FROM   purchase.suppliers

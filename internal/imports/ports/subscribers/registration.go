@@ -24,3 +24,15 @@ func Handlers(identity *IdentityChunksSubscriber) []cqrs.EventHandler {
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMemberImportRefused, identity.HandleMemberImportRefused)),
 	}
 }
+
+// PurchaseHandlers returns the imports cqrs handlers of Purchase's workbook kinds (purchase.* chunk
+// events). A nil subscriber (a test fixture that opts out) is skipped.
+func PurchaseHandlers(purchase *PurchaseChunksSubscriber) []cqrs.EventHandler {
+	if purchase == nil {
+		return nil
+	}
+	// Replay-safe for the reasons of Handlers: the chunk ledger records a chunk once.
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerSuppliersImported, purchase.HandleSuppliersImported)),
+	}
+}

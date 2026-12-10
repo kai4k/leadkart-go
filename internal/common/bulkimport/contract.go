@@ -31,7 +31,10 @@ import (
 
 // paths are the bulk import routes (POST), one per kind built: the idempotency middleware's
 // oversize answer ([AnswerOversized]) names them. A new kind's route joins the list.
-var paths = []string{"/api/v1/users/bulk"}
+var paths = []string{
+	"/api/v1/users/bulk",
+	"/api/v1/purchase/suppliers/bulk",
+}
 
 // Paths is the bulk import routes' paths, a fresh copy on each call.
 func Paths() []string { return slices.Clone(paths) }
@@ -110,6 +113,7 @@ const CommandIDField = "X-Command-Id"
 const (
 	CodeRequired          = humantext.CodeRequired // a blank value
 	CodeTooLong           = humantext.CodeTooLong  // a value over its length limit
+	CodeInvalidCharacters = humantext.Code         // a value holding a refused character (U+0000)
 	CodeInvalid           = "invalid"              // a value that is not of its kind (an email, a number)
 	CodeDuplicateInImport = "duplicate_in_import"  // the value appears on an earlier row of the import
 	CodeTooMany           = "too_many"             // more than [MaxRows] rows

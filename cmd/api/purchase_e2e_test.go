@@ -27,6 +27,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -440,7 +441,7 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *t
 		t.Fatalf("one-connection pool: %v", err)
 	}
 	t.Cleanup(one.Close)
-	app := buildPurchaseApp(one, time.Now)
+	app := buildPurchaseApp(one, time.Now, importDeps{Ledger: importLedger(buildImportsApp(one, time.Now)), Budget: newTokenAttemptLimiters(config.Defaults().RateLimit).bulkImport})
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()

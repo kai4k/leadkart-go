@@ -3,16 +3,34 @@ package bulkimport
 import (
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 )
 
 // MaxSourceKeyRunes is the longest source key, in runes (the spec: an opaque string up to 200
 // characters, kept stable by the exporter). Go compares keys exactly.
 const MaxSourceKeyRunes = 200
+
+// SourceKeyCode is the reason code of a source key no ledger can hold, or "" for one it can: blank
+// ([CodeRequired]), over [MaxSourceKeyRunes] runes ([CodeTooLong]), or holding U+0000, which no
+// Postgres text value holds ([CodeInvalidCharacters]). [Triage] refuses such a key as the row's own
+// problem, [Parents.Link] such a parent key as the link cell's; the ledger never reads or stores one.
+func SourceKeyCode(key string) string {
+	switch {
+	case strings.TrimSpace(key) == "":
+		return CodeRequired
+	case utf8.RuneCountInString(key) > MaxSourceKeyRunes:
+		return CodeTooLong
+	case textlimit.NoNUL(FieldSourceKey, key) != nil:
+		return CodeInvalidCharacters
+	}
+	return ""
+}
 
 // MaxAssumeKeys is the most keys one request's assume_keys carries, all kinds together: a full
 // chunk's worst case, a Batches chunk naming a parent in each of its two link columns on every row

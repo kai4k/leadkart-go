@@ -62,9 +62,32 @@ func TestParents_Link(t *testing.T) {
 	require.Equal(t, &bulkimport.Reason{Code: "waiting_for", Ref: &bulkimport.Ref{Kind: "products", SourceKey: "P9"}}, r)
 }
 
+// A parent key no ledger can hold (over 200 runes, holding U+0000) is the link cell's own problem: a
+// to-fix reason the caller names the field of, never a wait no claim could end (and Postgres would
+// refuse the NUL). A dry run and its commit answer alike.
+func TestParents_LinkRefusesAKeyNoLedgerHolds(t *testing.T) {
+	t.Parallel()
+	var p bulkimport.Parents
+	_, r := p.Link(bulkimport.Ref{Kind: "products", SourceKey: "P\x001"})
+	require.Equal(t, &bulkimport.Reason{Code: "invalid_characters"}, r)
+	_, r = p.Link(bulkimport.Ref{Kind: "products", SourceKey: strings.Repeat("p", 201)})
+	require.Equal(t, &bulkimport.Reason{Code: "too_long"}, r)
+}
+
 func TestTally_CountsEachState(t *testing.T) {
 	t.Parallel()
 	rows := []bulkimport.Landed{{State: "created"}, {State: "created"}, {State: "incomplete"}, {State: "already_there"}, {State: "to_fix"}, {State: "to_fix"}, {State: "to_fix"}, {}}
 	created, incomplete, alreadyThere, toFix := bulkimport.Tally(rows)
 	require.Equal(t, []int{2, 1, 1, 3}, []int{created, incomplete, alreadyThere, toFix})
+}
+
+// A source key holding U+0000 is the key's own problem, as a blank or over-long one: no ledger column
+// can hold it, so the row is to fix (and held with no key).
+func TestTriage_AKeyHoldingNULIsToFix(t *testing.T) {
+	t.Parallel()
+	got := bulkimport.Triage(bulkimport.KindSuppliers, uuid.New(), []keyed{{"S\x001", "Alpha"}}, nil, nil)
+	require.Equal(t, bulkimport.StateToFix, got[0].State)
+	require.Equal(t, []bulkimport.Reason{{Code: "invalid_characters", Field: "source_key"}}, got[0].Reasons)
+	require.Equal(t, "invalid_characters", bulkimport.SourceKeyCode("S\x001"))
+	require.Empty(t, bulkimport.SourceKeyCode("S1"))
 }

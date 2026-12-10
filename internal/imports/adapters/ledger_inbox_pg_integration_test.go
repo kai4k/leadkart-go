@@ -402,3 +402,46 @@ func TestImportLogRepository_PerRowChunkAndRetry(t *testing.T) {
 	require.Equal(t, importlog.StatusDone, e.Status())
 	require.True(t, e.UpdatedAt().Equal(t0))
 }
+
+// No Postgres text or jsonb value holds U+0000, whichever kind built the payload: the hold stores the
+// row without it, a key holding one is held as no key, and the ledger never reads such a key.
+func TestLandRows_NeverHandsPostgresANUL(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	n := r.holdRows(t, uuid.NewString(), bulkimport.KindSuppliers,
+		held("S\x001", `{"source_key":"S\u00001","name":"Key Co"}`, bulkimport.Reason{Code: bulkimport.CodeInvalidCharacters, Field: bulkimport.FieldSourceKey}),
+		held("N1", `{"source_key":"N1","name":"Nul\u0000Co"}`, bulkimport.Reason{Code: bulkimport.CodeInvalidCharacters, Field: "name"}))
+	require.Equal(t, 2, n)
+	open := r.open(t, bulkimport.KindSuppliers, "N1")
+	require.Len(t, open, 1)
+	require.JSONEq(t, `{"source_key":"N1","name":"NulCo"}`, string(open[0].Payload()))
+	require.Empty(t, r.knownKeys(t, bulkimport.KindSuppliers, "S\x001", "N1"))
+}
+
+// A child row linking to a parent key that holds U+0000 (a batch's product, an opening bill's party):
+// Parents.Link makes the link cell to fix, never a wait, and even a kind that held such a wait, or
+// such a ref in its reasons or a member name, hands Postgres no NUL: the commit holds the row.
+func TestLandRows_AParentKeyHoldingNULNeverReachesPostgres(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	_, linked := bulkimport.Parents{}.Link(bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P\x001"})
+	require.Equal(t, &bulkimport.Reason{Code: bulkimport.CodeInvalidCharacters}, linked)
+	linked.Field = "product_key"
+	bad := &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P\x002"}
+	n := r.holdRows(t, uuid.NewString(), bulkimport.KindBatches,
+		held("B1", `{"source_key":"B1","product_key":"P\u00001"}`, *linked),
+		bulkimport.Held{SourceKey: "B2", Payload: json.RawMessage(`{"source_key":"B2","product\u0000_key":"P\u00002"}`),
+			Reasons: []bulkimport.Reason{{Code: bulkimport.CodeWaitingFor, Field: "product_key", Ref: bad}}, WaitingFor: bad})
+	require.Equal(t, 2, n)
+	open := r.open(t, bulkimport.KindBatches, "B1", "B2")
+	require.Len(t, open, 2)
+	for _, row := range open {
+		require.NotContains(t, string(row.Payload()), `\u0000`)
+		require.Nil(t, row.WaitingFor(), "a wait no claim could end is no wait")
+		for _, reason := range row.Reasons() {
+			if reason.Ref != nil {
+				require.Equal(t, "P2", reason.Ref.SourceKey)
+			}
+		}
+	}
+}
