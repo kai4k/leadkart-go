@@ -6277,6 +6277,53 @@ paths:
         '403': { description: "`tenant_scope_not_supported` only: the Home is the caller's own company's; an operator's `X-Tenant-Id` scope is refused. Never for missing permissions.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/data-completeness:
+    get:
+      tags: [home]
+      summary: What the company's data is missing, and what that blocks (workbook importer)
+      description: |
+        One read for the "Complete your data" card and page. Gate `home.data_completeness.view`, which
+        `tenant.admin` implies (the Company Owner, the Administrator, the Office Administrator); any other
+        member is `403 forbidden`. LeadKart staff read a company's inside its scope (`X-Tenant-Id`, reads
+        honoured) through `platform.tenants.view` or `platform.tenants.manage`.
+
+        `kinds`: per kind of record, how many the company holds (`total`), how many miss at least one
+        field (`incomplete`), and each field some record misses (`records`) with the actions it blocks
+        (`blocks`, the gap table every record's `missing_fields` uses; empty: the gap is only shown).
+        A field no record misses is left out. Fields are ordered blocking first, then by `records`
+        (most first). The kinds, in this order: `product` (active products; `drug_schedule` only while
+        the company requires a schedule), `batch` (the batches of active products), `supplier` (active
+        suppliers), `customer` (leads at stage converted only: a lead's own `missing_fields` names every
+        action-blocking field at any stage, but the counts, like `GET /crm/leads?missing=`, read the
+        customers). Each count is the same rule as that list's `?missing=<field>` filter
+        (`/inventory/products?missing=` with `batch.<field>` for batches, `/purchase/suppliers?missing=`,
+        `/crm/leads?missing=`).
+
+        `to_fix`: the rows an import could not place that wait OPEN in the import inbox, per import kind
+        (`suppliers`, `products`, `batches`, `customer_accounts`, `opening_bills`), most first; a kind
+        with none is absent.
+
+        `company.missing`: the company profile's own gaps (its `missing_fields`), blocking first:
+        `gstin` blocks quoting, invoicing and purchasing; `state` (the admin address's state) blocks
+        invoicing; `pan`, `drug_licence`, `phone`, `address` are only shown.
+
+        Each part is one bounded read in its own short tenant transaction, read concurrently: the parts
+        can differ by the milliseconds the request took.
+      x-required-permissions: [home.data_completeness.view, platform.tenants.view, platform.tenants.manage]
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The company's data completeness
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataCompleteness' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/receivables:
     get:
       tags: [orders]
@@ -13588,6 +13635,46 @@ components:
         created_at:       { type: string, format: date-time }
         discount:         { $ref: '#/components/schemas/QuotationDiscount', description: 'On the single read and every write answer; absent from the list.' }
         credit_terms_days: { type: integer, minimum: 0, maximum: 365, description: 'The credit terms the quotation asks for; absent = the customer''s standard terms.' }
+
+    DataCompleteness:
+      type: object
+      description: What the company's data misses and what that blocks (GET /data-completeness).
+      required: [kinds, to_fix, company]
+      properties:
+        kinds:
+          type: array
+          description: 'product, batch, supplier, customer, in that order.'
+          items:
+            type: object
+            required: [kind, total, incomplete, fields]
+            properties:
+              kind: { type: string, enum: [product, batch, supplier, customer] }
+              total: { type: integer, format: int64, minimum: 0, description: 'Records of the kind the counts read.' }
+              incomplete: { type: integer, format: int64, minimum: 0, description: 'Records that miss at least one field.' }
+              fields:
+                type: array
+                description: 'The fields some record misses (never one with 0), blocking first, then the most missed.'
+                items:
+                  type: object
+                  required: [field, records, blocks]
+                  properties:
+                    field: { type: string, description: 'The field code, as in MissingFieldGap.field and the list''s ?missing= filter.' }
+                    records: { type: integer, format: int64, minimum: 1 }
+                    blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing, receiving_goods] }, description: 'Empty: the gap is only shown.' }
+        to_fix:
+          type: array
+          description: 'Open import inbox rows per import kind, most first; a kind with none is absent.'
+          items:
+            type: object
+            required: [kind, rows]
+            properties:
+              kind: { type: string, enum: [suppliers, products, batches, customer_accounts, opening_bills] }
+              rows: { type: integer, format: int64, minimum: 1 }
+        company:
+          type: object
+          required: [missing]
+          properties:
+            missing: { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: 'The company profile''s gaps, blocking first.' }
 
     HomeSummary:
       type: object

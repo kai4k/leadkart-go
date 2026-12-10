@@ -1,6 +1,7 @@
-// home_wiring.go — the composition root of the Home summary (web contract A-1): it
-// hands the Home the facts each module states about its own data and the two lead-scope
-// sources (the reporting tree, the lead assignments) every scoped read shares.
+// home_wiring.go — the composition root of the Home summary (web contract A-1) and of GET
+// /data-completeness (workbook importer Task 12): it hands the Home the facts each module states
+// about its own data and the two lead-scope sources (the reporting tree, the lead assignments)
+// every scoped read shares.
 package main
 
 import (
@@ -9,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -19,9 +21,11 @@ import (
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
+	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 )
 
 // homeWiring is what newServer needs to serve the Home summary.
@@ -29,6 +33,9 @@ type homeWiring struct {
 	handler   homequery.SummaryHandler
 	team      leadscope.TeamReader
 	approvals homeports.ApprovalsFor
+	// completeness answers GET /data-completeness (workbook importer Task 12): each module counts its own
+	// records' gaps; Identity's tenant states the company's.
+	completeness *homequery.CompletenessHandler
 }
 
 func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
@@ -48,6 +55,14 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 		identitycommand.NewPersonChangeGuard(tx, lock, memberships, roles, persons, now), tx, lock, memberships, roles, persons,
 		identityadapters.NewRefreshTokenFamilyRepository(pool, tx), identityadapters.NewEmailChangeRequestRepository(pool, tx), now,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) })
+	completeness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{
+		// The kinds are answered in this order: products and batches, suppliers, customers.
+		Counters: []completeness.Counter{
+			inventoryadapters.NewCompletenessCounts(pool, tx), purchaseadapters.NewCompletenessCounts(pool, tx), crmadapters.NewCompletenessCounts(pool, tx),
+		},
+		ToFix:   importsadapters.NewToFixCounts(pool, tx),
+		Company: bridges.CompanyGaps{Tenants: identityadapters.NewTenantRepository(pool, tx)},
+	})
 	return homeWiring{
 		approvals: homeApprovals{
 			queue:        approverQueue,
@@ -71,6 +86,7 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 			Targets: homeTargets{count: ordersquery.NewCountTargetsToSetHandler(ordersadapters.NewTargetReader(pool, tx), newTargetPeople(pool, tx))},
 			Now:     now,
 		}),
-		team: newProductionHierarchyReader(tx),
+		team:         newProductionHierarchyReader(tx),
+		completeness: &completeness,
 	}
 }
