@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -71,3 +72,17 @@ func (l *refusingLedger) Land(context.Context, tenancy.ID, uuid.UUID, bulkimport
 type allowEveryChunk struct{}
 
 func (allowEveryChunk) Allow(string) (bool, time.Duration) { return true, 0 }
+
+// The Import inbox's retry is wired only once every per-row kind's handler is built (main, after
+// Purchase, Inventory and Orders): buildImportsApp leaves it out, so a fixture serving the imports
+// module without the kinds never mounts the retry route.
+func TestImportsApp_TheRetryIsWiredWithTheKindsHandlers(t *testing.T) {
+	t.Parallel()
+	a := buildImportsApp(nil, time.Now)
+	if a.Commands.RetryRow != nil {
+		t.Fatal("buildImportsApp wired the retry without the kinds' handlers")
+	}
+	if withInboxRetry(nil, time.Now, a, bridges.ImportHandlers{}).Commands.RetryRow == nil {
+		t.Fatal("withInboxRetry left the retry unwired")
+	}
+}

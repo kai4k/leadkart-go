@@ -10047,6 +10047,157 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/imports/inbox:
+    get:
+      tags: [imports]
+      summary: List the company's Import inbox rows
+      description: |
+        The Import inbox (ADR 0081): the rows a workbook import held to fix (`to_fix`), newest first, keyset-paginated
+        (`cursor`, `page_size`) on the time each was held. `kind` (repeatable) keeps the rows of those workbook kinds; each
+        needs that kind's import permission (`suppliers`: `purchase.suppliers.import`; `products`, `batches`:
+        `inventory.catalog.import`; `customer_accounts`, `opening_bills`: `orders.customers.import`), else 403
+        `forbidden`. Without `kind` the list holds every kind the caller may import. `import_id` keeps one import's
+        rows; `status` keeps `open` (the default), `resolved` or `dismissed` rows. The route admits a caller holding the
+        import permission of any kind; LeadKart staff read the inbox inside an impersonation session.
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          style: form
+          explode: true
+          schema: { type: array, items: { type: string, enum: [suppliers, products, batches, customer_accounts, opening_bills] } }
+        - name: import_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/InboxRowStatus' }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: One page of the inbox, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListInboxResponse' }
+        '400': { description: "`invalid_filter` (a `kind` that is not a workbook kind, a `status` outside `InboxRowStatus`, an `import_id` that is not a UUID), `invalid_cursor`, `invalid_page_size`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden`: the caller may not import a `kind` asked for", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/imports/inbox/{rowId}:
+    get:
+      tags: [imports]
+      summary: Read one Import inbox row with the rows waiting for it
+      description: |
+        One inbox row (see `GET /imports/inbox`) and `waiting_children`: every row of the company, any status, whose
+        `waiting_for` names this row's kind and source key. Another company's row, and a row of a kind the caller may not
+        import, are both 404 `inbox_row_not_found`.
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
+      parameters:
+        - $ref: '#/components/parameters/InboxRowId'
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The row
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxRow' }
+        '400': { description: "`invalid_row_id`: `rowId` is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/imports/inbox/{rowId}/retry:
+    post:
+      tags: [imports]
+      summary: Retry an open Import inbox row, edited or not
+      description: |
+        Lands the row again through its kind's import, in one transaction, as part of the import that held it. `payload`
+        (optional) replaces the row's members first: the kind's row as its bulk endpoint takes it, strict (an unknown
+        member is 422 `inbox_payload_invalid` naming it). The `source_key` of a keyed row is not editable (422
+        `inbox_payload_invalid`, `errors.source_key: ["not_editable"]`); a row held without a key takes one that passes
+        the key rules (`too_long`, `invalid_characters`). A text holding a NUL character is `invalid_characters`.
+
+        A `created` or `incomplete` outcome resolves the row with the record (`record_id`, `resolved_state`); a key
+        imported meanwhile resolves it `already_there`; a row still `to_fix` stays open with its new `reasons` and
+        `waiting_for`. Once the row resolves, its open `waiting_children` the caller may import land in the same
+        transaction and each resolves or stays open with new reasons; a child of a kind the caller may not import keeps
+        waiting. Each import and kind touched gets one retry chunk on its log line: `failed_count` falls and
+        `created_count` rises by the rows landed, `status` unchanged.
+
+        409 `version_conflict` when `version` is not the row's; 409 `inbox_row_closed` when the row is resolved or
+        dismissed; 409 `inbox_row_duplicate` when the edit makes it the same as another open row of the inbox; 409
+        `import_conflict` when another transaction took the key or the record meanwhile (nothing written: retry again).
+        200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074).
+      x-required-permissions: [purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
+      parameters:
+        - $ref: '#/components/parameters/InboxRowId'
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RetryInboxRowRequest' }
+      responses:
+        '200':
+          description: The row after the retry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxRow' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_row_id`; `invalid_body` (not one JSON object of the request's members, or `version` missing: `errors.version: [\"required\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`version_conflict`, `inbox_row_closed`, `inbox_row_duplicate`, `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: `errors` names the member (`source_key: [\"not_editable\"]`, a key's `too_long` / `invalid_characters`, a member's `unknown_field` / `invalid` / `invalid_characters`, or `payload: [\"invalid\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/imports/inbox/{rowId}/dismiss:
+    post:
+      tags: [imports]
+      summary: Dismiss an open Import inbox row
+      description: |
+        Closes the row for good with a reason (1 to 300 characters, kept on the row; never deleted). Every open row
+        waiting for it stays open with the reason `parent_dismissed`. 409 `version_conflict` when `version` is not the
+        row's; 409 `inbox_row_closed` when it is resolved or dismissed already. 200 is the row as
+        `GET /imports/inbox/{rowId}` answers it (ADR 0074).
+      x-required-permissions: [purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
+      parameters:
+        - $ref: '#/components/parameters/InboxRowId'
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DismissInboxRowRequest' }
+      responses:
+        '200':
+          description: The dismissed row
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxRow' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_row_id`; `invalid_body` (not one JSON object of the request's members, or `version` missing)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`version_conflict`, `inbox_row_closed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_dismiss_invalid`: `errors.reason` is `required`, `too_long` or `invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
 components:
   securitySchemes:
     BearerAuth:
@@ -10088,6 +10239,13 @@ components:
       in: query
       required: false
       schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    InboxRowId:
+      name: rowId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      description: An Import inbox row (`GET /api/v1/imports/inbox`).
+
     PurchaseSearch:
       name: q
       in: query
@@ -10782,6 +10940,79 @@ components:
         imports: { type: array, items: { $ref: '#/components/schemas/ImportLogEntry' } }
         has_more: { type: boolean }
         next_cursor: { type: string }
+
+    InboxRowStatus:
+      type: string
+      enum: [open, resolved, dismissed]
+      description: "`open`: to fix; `resolved`: it became a record (a retry, or a later import of its key); `dismissed`: closed for good with a reason."
+
+    InboxRowSummary:
+      type: object
+      required: [id, import_id, kind, source_key, status, payload, reasons, created_at, updated_at, version]
+      description: One row of the Import inbox (ADR 0081), as the list answers it.
+      properties:
+        id: { type: string, format: uuid }
+        import_id: { type: string, format: uuid, description: "The import that held the row (its log line, `GET /imports/{importId}`)." }
+        kind: { type: string, enum: [suppliers, products, batches, customer_accounts, opening_bills] }
+        source_key: { type: string, description: "The row's key in its source; empty for a row held without one." }
+        status: { $ref: '#/components/schemas/InboxRowStatus' }
+        payload: { type: object, additionalProperties: true, description: "The row as it was held or last edited: the kind's row as its bulk endpoint takes it." }
+        reasons: { type: array, items: { $ref: '#/components/schemas/BulkLandingReason' }, description: "Why the row is to fix (as last checked)." }
+        waiting_for:
+          type: object
+          required: [kind, source_key]
+          description: "The parent row the row waits for (a reason `waiting_for`)."
+          properties:
+            kind: { type: string }
+            source_key: { type: string }
+        record_id: { type: string, format: uuid, description: "A resolved row's record." }
+        resolved_state: { type: string, enum: [created, incomplete, already_there], description: "How a resolved row landed." }
+        dismiss_reason: { type: string, description: "A dismissed row's reason." }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        version: { type: integer, format: int64, minimum: 0, description: "Named by a retry or a dismissal (409 `version_conflict` when stale)." }
+
+    InboxRow:
+      description: One row of the Import inbox, as its read, its retry and its dismissal answer it.
+      allOf:
+        - $ref: '#/components/schemas/InboxRowSummary'
+        - type: object
+          required: [waiting_children]
+          properties:
+            waiting_children: { type: array, items: { $ref: '#/components/schemas/InboxChild' }, description: "The rows, any status, waiting for this one, oldest first." }
+
+    InboxChild:
+      type: object
+      required: [id, kind, source_key, status]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [suppliers, products, batches, customer_accounts, opening_bills] }
+        source_key: { type: string }
+        status: { $ref: '#/components/schemas/InboxRowStatus' }
+
+    ListInboxResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/InboxRowSummary' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+
+    RetryInboxRowRequest:
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version: { type: integer, format: int64, minimum: 0 }
+        payload: { type: object, additionalProperties: true, description: "The edited row: the kind's row as its bulk endpoint takes it; a keyed row keeps its `source_key`." }
+
+    DismissInboxRowRequest:
+      type: object
+      required: [version, reason]
+      additionalProperties: false
+      properties:
+        version: { type: integer, format: int64, minimum: 0 }
+        reason: { type: string, minLength: 1, maxLength: 300 }
 
     ListCompanySettingsHistoryResponse:
       type: object

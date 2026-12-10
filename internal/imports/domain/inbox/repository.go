@@ -11,6 +11,13 @@ import (
 // ErrNotFound — no row of the company with that id (404).
 var ErrNotFound = errors.New("inbox: not found")
 
+// ErrOpenTwin — a change would leave two open rows of one company, kind, source key and payload (the
+// open-twin unique index of imports.inbox_rows): an edit made the row the same as another open row.
+var ErrOpenTwin = errors.New("inbox: an open row of the same kind, key and payload exists")
+
+// ErrVersionConflict — the row changed since the caller read it (its version moved on).
+var ErrVersionConflict = errors.New("inbox: the row changed since it was read")
+
 // Filter narrows a list of rows: any of Kinds (empty: every kind), one import (the import that
 // first held a row, or refreshed it last), one status (empty: every status).
 type Filter struct {
@@ -36,7 +43,8 @@ type Repository interface {
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Row, error)
 
 	// UpdateByID row-locks the row, runs fn and stores it when fn answers (true, nil); (false, nil)
-	// is a no-op; an error rolls back. [ErrNotFound] when there is no such row.
+	// is a no-op; an error rolls back. [ErrNotFound] when there is no such row; [ErrOpenTwin] when
+	// the change would leave the row an open twin of another.
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, fn func(*Row) (bool, error)) error
 
 	// UpdateOpenByKeys row-locks the open rows of kind with any of keys, runs fn on each and stores
@@ -48,6 +56,10 @@ type Repository interface {
 
 	// ListOpenWaitingOn returns the open rows that wait for parent (its children, one level deep).
 	ListOpenWaitingOn(ctx context.Context, tenantID tenant.ID, parent Ref) ([]*Row, error)
+
+	// ListWaitingOn returns every row, whatever its status, that waits or waited for parent (its children,
+	// one level deep), oldest first by (created_at, id).
+	ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent Ref) ([]*Row, error)
 
 	// List returns up to limit rows that match f, newest first by (created_at, id), strictly after
 	// the cursor (the zero cursor is the first page).

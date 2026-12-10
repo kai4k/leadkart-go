@@ -133,7 +133,7 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 	if c.dryRun {
 		assumed = req.AssumeKeys[bulkimport.KindProducts]
 	}
-	res := bulkimport.Triage(bulkimport.KindProducts, req.ImportID, req.Rows, known, assumed)
+	res := bulkimport.Triage(bulkimport.KindProducts, bulkimport.TriageImport(req.ImportID, c.retry), req.Rows, known, assumed)
 	drafts := make([]productDraft, len(req.Rows))
 	var refs []makerRef
 	for i, r := range req.Rows {

@@ -175,6 +175,68 @@ func (q *Queries) ListInboxRowsPage(ctx context.Context, arg ListInboxRowsPagePa
 	return items, nil
 }
 
+const listInboxRowsWaitingOn = `-- name: ListInboxRowsWaitingOn :many
+SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
+       waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+FROM   imports.inbox_rows
+WHERE  tenant_id = $1
+AND    waiting_for_kind = $2 AND waiting_for_key = $3
+ORDER  BY created_at, id
+`
+
+type ListInboxRowsWaitingOnParams struct {
+	TenantID       pgtype.UUID
+	WaitingForKind *string
+	WaitingForKey  *string
+}
+
+// A parent's children in every status (one level deep), oldest first: the rows a row's read names as
+// waiting for it. The company's rows only (tenant_id leads every index of the table); bounded by the
+// rows the company held that name the parent.
+func (q *Queries) ListInboxRowsWaitingOn(ctx context.Context, arg ListInboxRowsWaitingOnParams) ([]ImportsInboxRow, error) {
+	rows, err := q.db.Query(ctx, listInboxRowsWaitingOn, arg.TenantID, arg.WaitingForKind, arg.WaitingForKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ImportsInboxRow
+	for rows.Next() {
+		var i ImportsInboxRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ImportID,
+			&i.LastImportID,
+			&i.Kind,
+			&i.SourceKey,
+			&i.Fingerprint,
+			&i.Payload,
+			&i.Reasons,
+			&i.WaitingForKind,
+			&i.WaitingForKey,
+			&i.Status,
+			&i.RecordID,
+			&i.ResolvedState,
+			&i.DismissReason,
+			&i.DismissedByMembershipID,
+			&i.DismissedByOperatorPersonID,
+			&i.CreatedByMembershipID,
+			&i.OperatorPersonID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Version,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenInboxRowsByKeys = `-- name: ListOpenInboxRowsByKeys :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,

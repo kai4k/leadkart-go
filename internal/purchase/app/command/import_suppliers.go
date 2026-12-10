@@ -127,6 +127,8 @@ func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersC
 		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", err)
 	}
 	switch {
+	case cmd.Retry && cmd.Request.ImportID == uuid.Nil:
+		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", bulkimport.ErrRetryWithoutImport)
 	case cmd.Retry:
 		if err := pg.RequireTx(ctx); err != nil {
 			return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: retry: %w", err)
@@ -182,15 +184,10 @@ func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCom
 	if err := h.suppliers.AddMany(ctx, cmd.TenantID, made); err != nil {
 		return nil, err
 	}
-	l := bulkimport.Landing{Claims: map[string]string{}}
-	for _, row := range out {
-		if row.State == bulkimport.StateCreated || row.State == bulkimport.StateIncomplete {
-			l.Claims[row.SourceKey] = row.ID
-		}
+	if cmd.Retry {
+		holds = nil // a retry holds nothing: its row is the inbox's already
 	}
-	if !cmd.Retry {
-		l.Holds = holds
-	}
+	l := bulkimport.LandingOf(out, holds)
 	tid := tenancy.ID(cmd.TenantID.String())
 	failed, err := h.ledger.Land(ctx, tid, cmd.Request.ImportID, bulkimport.KindSuppliers, cmd.Actor, l)
 	if err != nil {
@@ -248,11 +245,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 	}
 	// A retry lands a row its import held: a key that import claimed since (another row of it) is already
 	// there, not a repeat in the workbook.
-	importID := cmd.Request.ImportID
-	if cmd.Retry {
-		importID = uuid.Nil
-	}
-	out := bulkimport.Triage(bulkimport.KindSuppliers, importID, rows, known, cmd.Request.AssumeKeys[bulkimport.KindSuppliers])
+	out := bulkimport.Triage(bulkimport.KindSuppliers, bulkimport.TriageImport(cmd.Request.ImportID, cmd.Retry), rows, known, cmd.Request.AssumeKeys[bulkimport.KindSuppliers])
 	drafts := make([]supplierDraft, len(rows))
 	var gstins []string
 	for i, r := range rows {

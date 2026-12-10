@@ -104,6 +104,18 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND status = 'open'
 AND    waiting_for_kind = sqlc.arg('waiting_for_kind') AND waiting_for_key = sqlc.arg('waiting_for_key')
 ORDER  BY created_at, id;
 
+-- name: ListInboxRowsWaitingOn :many
+-- A parent's children in every status (one level deep), oldest first: the rows a row's read names as
+-- waiting for it. The company's rows only (tenant_id leads every index of the table); bounded by the
+-- rows the company held that name the parent.
+SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
+       waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+FROM   imports.inbox_rows
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    waiting_for_kind = sqlc.arg('waiting_for_kind') AND waiting_for_key = sqlc.arg('waiting_for_key')
+ORDER  BY created_at, id;
+
 -- name: ListInboxRowsPage :many
 -- The inbox, newest first, keyset on (created_at, id) DESC (ADR 0038). Any of kinds (empty: every
 -- kind), one import (first held or refreshed last; NULL: every import), one status (empty: every status).

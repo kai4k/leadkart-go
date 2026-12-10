@@ -93,6 +93,11 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id in
 	if !commit {
 		return nil
 	}
+	if next := r.Snapshot(); next.Status == inbox.StatusOpen {
+		if k, ok := f.openTwin(next); ok && k.id != next.ID {
+			return inbox.ErrOpenTwin // the open-twin unique index
+		}
+	}
 	f.store(s, r)
 	return nil
 }
@@ -140,6 +145,13 @@ func (f *FakeRepository) ListOpenWaitingOn(_ context.Context, tenantID tenant.ID
 	return f.match(tenantID, func(s inbox.RowSnapshot) bool {
 		return s.Status == inbox.StatusOpen && s.WaitingFor != nil && *s.WaitingFor == parent
 	}), nil
+}
+
+// ListWaitingOn satisfies [inbox.Repository]: oldest first.
+func (f *FakeRepository) ListWaitingOn(_ context.Context, tenantID tenant.ID, parent inbox.Ref) ([]*inbox.Row, error) {
+	out := f.match(tenantID, func(s inbox.RowSnapshot) bool { return s.WaitingFor != nil && *s.WaitingFor == parent })
+	slices.Reverse(out)
+	return out, nil
 }
 
 // List satisfies [inbox.Repository]: newest first by (created_at, id), after the cursor.

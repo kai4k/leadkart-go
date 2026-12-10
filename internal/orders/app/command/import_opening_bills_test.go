@@ -411,3 +411,13 @@ func TestImportOpeningBillRow_Label(t *testing.T) {
 	require.Equal(t, "difference", billRow("B", entry("Opening difference"), number("X")).Label())
 	require.Equal(t, "bill_number", billRow("B").LabelField())
 }
+
+// A retry lands under the import that held its row: one naming none is refused before anything is read.
+func TestImportOpeningBills_ARetryNamesItsImport(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	_, err := b.h.Handle(t.Context(), command.ImportOpeningBillsCommand{TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor},
+		Retry: true, Request: bulkimport.LandingRequest[command.ImportOpeningBillRow]{Rows: rows(aBill("B1"))}})
+	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
+	require.Zero(t, b.ledger.knownCalled)
+}

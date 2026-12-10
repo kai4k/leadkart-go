@@ -424,6 +424,17 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// gapless FY invoice numbering; saga subscribers live in cmd/worker.
 	ordersAppInstance := buildOrdersApp(pool, time.Now, imports)
 	notificationsAppInstance := buildNotificationsApp(pool, time.Now)
+	purchaseAppInstance := buildPurchaseApp(pool, time.Now, imports)
+
+	// the Import inbox's retry lands through every per-row kind's own handler, so it is wired once they
+	// are all built
+	importsAppInstance = withInboxRetry(pool, time.Now, importsAppInstance, bridges.ImportHandlers{
+		Suppliers:        purchaseAppInstance.Commands.ImportSuppliers,
+		Products:         inventoryAppInstance.Commands.ImportProducts,
+		Batches:          inventoryAppInstance.Commands.ImportBatches,
+		CustomerAccounts: ordersAppInstance.Commands.ImportCustomerAccounts,
+		OpeningBills:     ordersAppInstance.Commands.ImportOpeningBills,
+	})
 
 	// NOTE: outbox forwarder + messaging.Router + subscribers.Register
 	// live in cmd/worker — see that binary's package doc. The API host
@@ -460,7 +471,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 		mwChain(newServer(logger, wiring.App, platformWiring.App, inventoryAppInstance, crmWiring.App, tasksAppInstance, dispatchAppInstance, ordersAppInstance, notificationsAppInstance, companySettingsAppInstance, wiring.Issuer, wiring.StampValidator,
 			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))),
 			withHome(buildHomeApp(pool, time.Now)),
-			withPurchase(buildPurchaseApp(pool, time.Now, imports)),
+			withPurchase(purchaseAppInstance),
 			withImports(importsAppInstance))),
 		"leadkart-api",
 	)

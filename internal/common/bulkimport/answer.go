@@ -23,6 +23,10 @@ var ErrConflict = errors.New("bulk import: the company changed under the commit"
 // A dry run needs none.
 var ErrCommandIDRequired = errors.New("bulk import: a commit requires X-Command-Id")
 
+// ErrRetryWithoutImport is a retry from the Import inbox that names no import: a retry lands under the
+// import that held its row (its claims, the records' source reference and its log line all name it).
+var ErrRetryWithoutImport = errors.New("bulk import: a retry names the import that held its row")
+
 // RefusedError is a commit with at least one failing row: nothing was written, and Results is
 // the verdict of every row of the chunk.
 type RefusedError struct {

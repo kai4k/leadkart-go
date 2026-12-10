@@ -158,6 +158,9 @@ func (d importDeps) begin(c chunkMeta) error {
 		return err
 	}
 	if c.retry {
+		if c.importID == uuid.Nil {
+			return bulkimport.ErrRetryWithoutImport
+		}
 		return nil
 	}
 	if !c.dryRun && c.commandID == uuid.Nil {
@@ -266,12 +269,9 @@ type landedRecord struct {
 func land[R bulkimport.Keyed](ctx context.Context, d importDeps, kind bulkimport.Kind, c chunkMeta, rows []R, res []bulkimport.Landed,
 	newEvent func(f bulkimport.ChunkFacts, tenantID uuid.UUID, recordIDs []uuid.UUID) integrationevents.Event,
 ) error {
-	l := bulkimport.Landing{Claims: map[string]string{}}
+	var holds []bulkimport.Held
 	for i, r := range res {
-		switch r.State {
-		case bulkimport.StateCreated, bulkimport.StateIncomplete:
-			l.Claims[r.SourceKey] = r.ID
-		case bulkimport.StateToFix:
+		if r.State == bulkimport.StateToFix {
 			if c.retry {
 				continue
 			}
@@ -279,11 +279,11 @@ func land[R bulkimport.Keyed](ctx context.Context, d importDeps, kind bulkimport
 			if err != nil {
 				return fmt.Errorf("hold row %d: %w", i, err)
 			}
-			l.Holds = append(l.Holds, bulkimport.Held{SourceKey: r.SourceKey, Payload: payload, Reasons: r.Reasons, WaitingFor: bulkimport.WaitingFor(r.Reasons)})
+			holds = append(holds, bulkimport.Held{SourceKey: r.SourceKey, Payload: payload, Reasons: r.Reasons, WaitingFor: bulkimport.WaitingFor(r.Reasons)})
 		}
 	}
 	tid := tenancy.ID(c.tenantID.String())
-	held, err := d.ledger.Land(ctx, tid, c.importID, kind, c.actor, l)
+	held, err := d.ledger.Land(ctx, tid, c.importID, kind, c.actor, bulkimport.LandingOf(res, holds))
 	if err != nil {
 		return fmt.Errorf("land the chunk: %w", err)
 	}

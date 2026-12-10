@@ -21,7 +21,8 @@ import (
 )
 
 // buildImportsApp wires the imports module. now is the readers' clock (a running import idle past
-// importlog.StaleAfter reads stopped) and the ledger steps' clock.
+// importlog.StaleAfter reads stopped) and the ledger and inbox steps' clock. The inbox retry lands
+// through the per-row kinds' handlers, built after this app: withInboxRetry adds it.
 func buildImportsApp(pool *pgxpool.Pool, now func() time.Time) importsapp.Application {
 	tx := pg.NewTransactor(pool)
 	log := importsadapters.NewImportLogRepository(pool, tx)
@@ -32,11 +33,14 @@ func buildImportsApp(pool *pgxpool.Pool, now func() time.Time) importsapp.Applic
 			RecordChunk: importscommand.NewRecordChunkHandler(tx, log, log),
 			LandRows: importscommand.NewLandRowsHandler(keys, rows, now,
 				func() importsinbox.ID { return importsinbox.ID(ids.NewV7().String()) }),
+			DismissRow: importscommand.NewDismissRowHandler(tx, rows, now),
 		},
 		Queries: importsapp.Queries{
 			ListImports: importsquery.NewListImportsHandler(log, now),
 			GetImport:   importsquery.NewGetImportHandler(log, now),
 			KnownKeys:   importsquery.NewKnownKeysHandler(keys),
+			ListInbox:   importsquery.NewListInboxHandler(rows),
+			GetInboxRow: importsquery.NewGetInboxRowHandler(rows),
 		},
 	}
 }
@@ -54,4 +58,16 @@ func importLedger(a importsapp.Application) bulkimport.Ledger {
 type importDeps struct {
 	Ledger bulkimport.Ledger
 	Budget bulkimport.Limiter
+}
+
+// withInboxRetry wires the Import inbox's retry (ADR 0081) once every per-row kind's import handler is
+// built: each kind's rows land again through that handler in its retry mode (bridges.ImportLanders),
+// inside the retry's tenant transaction. main calls it after Purchase, Inventory and Orders, before the
+// imports module is served; a fixture that serves the module without it never mounts the retry route.
+func withInboxRetry(pool *pgxpool.Pool, now func() time.Time, a importsapp.Application, h bridges.ImportHandlers) importsapp.Application {
+	tx := pg.NewTransactor(pool)
+	retry := importscommand.NewRetryRowHandler(tx, importsadapters.NewInboxRepository(pool, tx),
+		importsadapters.NewImportLogRepository(pool, tx), bridges.ImportLanders(h), now)
+	a.Commands.RetryRow = &retry
+	return a
 }

@@ -1,9 +1,16 @@
-// Package ports holds the imports module's inbound adapters: the import log's HTTP reads and, in
-// subscribers/, the chunk-event handlers. Per ADR 0046 the wire shapes here are mirrored in
-// api/openapi.yaml (ImportLogEntry, ListImportsResponse); the route-spec drift test gates it.
+// Package ports holds the imports module's inbound adapters: the import log's HTTP reads, the import
+// inbox and, in subscribers/, the chunk-event handlers. Per ADR 0046 the wire shapes here are mirrored
+// in api/openapi.yaml (ImportLogEntry, ListImportsResponse, InboxRowSummary, InboxRow, InboxChild,
+// ListInboxResponse, RetryInboxRowRequest, DismissInboxRowRequest); the route-spec drift test gates
+// the routes.
 package ports
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+)
 
 // ImportLogEntryDto is one import: who ran it (a member of the company, or LeadKart staff inside
 // the operator scope), from which file, when, how many records it created and how many rows failed,
@@ -30,4 +37,61 @@ type ListImportsResponse struct {
 	Imports    []ImportLogEntryDto `json:"imports"`
 	HasMore    bool                `json:"has_more"`
 	NextCursor string              `json:"next_cursor,omitzero"`
+}
+
+// InboxRowSummaryDto is one row of the Import inbox as the list answers it (ADR 0081): the row as it
+// was held or last edited (payload, the kind's row as JSON), why it is to fix and the parent it waits
+// for, how it was resolved (record_id, resolved_state) or dismissed (dismiss_reason), and its version
+// (a retry or a dismissal names the version it read).
+type InboxRowSummaryDto struct {
+	ID            string              `json:"id"`
+	ImportID      string              `json:"import_id"`
+	Kind          string              `json:"kind"`
+	SourceKey     string              `json:"source_key"`
+	Status        string              `json:"status"`
+	Payload       json.RawMessage     `json:"payload"`
+	Reasons       []bulkimport.Reason `json:"reasons"`
+	WaitingFor    *bulkimport.Ref     `json:"waiting_for,omitzero"`
+	RecordID      string              `json:"record_id,omitzero"`
+	ResolvedState string              `json:"resolved_state,omitzero"`
+	DismissReason string              `json:"dismiss_reason,omitzero"`
+	CreatedAt     time.Time           `json:"created_at"`
+	UpdatedAt     time.Time           `json:"updated_at"`
+	Version       int64               `json:"version"`
+}
+
+// InboxRowDto is one row of the Import inbox as its own read, its retry and its dismissal answer it:
+// the summary and the rows waiting (or that waited) for it.
+type InboxRowDto struct {
+	InboxRowSummaryDto
+	WaitingChildren []InboxChildDto `json:"waiting_children"`
+}
+
+// InboxChildDto is a row waiting, or that waited, for another.
+type InboxChildDto struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	SourceKey string `json:"source_key"`
+	Status    string `json:"status"`
+}
+
+// ListInboxResponse is GET /api/v1/imports/inbox: newest first, keyset paged.
+type ListInboxResponse struct {
+	Items      []InboxRowSummaryDto `json:"items"`
+	HasMore    bool                 `json:"has_more"`
+	NextCursor string               `json:"next_cursor,omitzero"`
+}
+
+// RetryInboxRowRequest is POST /api/v1/imports/inbox/{rowId}/retry: the version the caller read and,
+// optionally, the edited row (the kind's row as JSON; its source_key is not editable).
+type RetryInboxRowRequest struct {
+	Version *int64           `json:"version"`
+	Payload *json.RawMessage `json:"payload,omitzero"`
+}
+
+// DismissInboxRowRequest is POST /api/v1/imports/inbox/{rowId}/dismiss: the version the caller read
+// and why the row is dismissed (1 to 300 characters).
+type DismissInboxRowRequest struct {
+	Version *int64 `json:"version"`
+	Reason  string `json:"reason"`
 }

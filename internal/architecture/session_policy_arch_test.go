@@ -40,6 +40,7 @@ import (
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
+	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
 	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
@@ -114,7 +115,9 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
 	purchaseports.AddRoutes(mux, log, purchaseapp.Application{}, verifier, validator)
-	importsports.AddRoutes(mux, log, importsapp.Application{}, verifier, validator)
+	// the Import inbox serves its retry only when wired (cmd/api, withInboxRetry): mounted wired, as in production
+	importsports.AddRoutes(mux, log, importsapp.Application{Commands: importsapp.Commands{
+		RetryRow: &importscommand.RetryRowHandler{}}}, verifier, validator)
 	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, nil, nil, verifier, validator)
 	return mux
 }

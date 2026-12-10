@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -164,10 +165,12 @@ func (r *InboxRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id
 		}
 		return r.apply(ctx, q, tid, []db.ImportsInboxRow{row}, fn)
 	})
-	if errors.Is(err, inbox.ErrNotFound) {
+	switch {
+	case errors.Is(err, inbox.ErrNotFound):
 		return inbox.ErrNotFound
-	}
-	if err != nil {
+	case isOpenTwin(err):
+		return fmt.Errorf("inbox: update: %w: %w", inbox.ErrOpenTwin, err)
+	case err != nil:
 		return fmt.Errorf("inbox: update: %w", err)
 	}
 	return nil
@@ -289,6 +292,18 @@ func (r *InboxRepository) ListOpenWaitingOn(ctx context.Context, tenantID tenant
 	kind, key := parent.Kind, parent.SourceKey
 	return r.list(ctx, tenantID, "inbox: list waiting rows", func(ctx context.Context, q *db.Queries) ([]db.ImportsInboxRow, error) {
 		return q.ListOpenInboxRowsWaitingOn(ctx, db.ListOpenInboxRowsWaitingOnParams{TenantID: tid, WaitingForKind: &kind, WaitingForKey: &key})
+	})
+}
+
+// ListWaitingOn satisfies [inbox.Repository].
+func (r *InboxRepository) ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref) ([]*inbox.Row, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	kind, key := parent.Kind, parent.SourceKey
+	return r.list(ctx, tenantID, "inbox: list children", func(ctx context.Context, q *db.Queries) ([]db.ImportsInboxRow, error) {
+		return q.ListInboxRowsWaitingOn(ctx, db.ListInboxRowsWaitingOnParams{TenantID: tid, WaitingForKind: &kind, WaitingForKey: &key})
 	})
 }
 
@@ -425,4 +440,13 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// openTwinIndex is the unique index that keeps one open row per company, kind, key and payload.
+const openTwinIndex = "uq_imports_inbox_rows_open_twin"
+
+// isOpenTwin reports whether err is the open-twin index refusing a write.
+func isOpenTwin(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == pg.SQLStateUniqueViolation && pgErr.ConstraintName == openTwinIndex
 }

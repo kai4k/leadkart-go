@@ -88,6 +88,9 @@ func NewImportOpeningBillsHandler(uow pg.TenantUnitOfWork, receivables openingre
 // the ledger's [bulkimport.ErrConflict]; any failure of either side fails the chunk whole.
 func (h ImportOpeningBillsHandler) Handle(ctx context.Context, cmd ImportOpeningBillsCommand) (bulkimport.LandingResult, error) {
 	if cmd.Retry {
+		if cmd.Request.ImportID == uuid.Nil {
+			return bulkimport.LandingResult{}, bulkimport.ErrRetryWithoutImport
+		}
 		if err := pg.RequireTx(ctx); err != nil {
 			return bulkimport.LandingResult{}, err
 		}
@@ -127,7 +130,7 @@ func (h ImportOpeningBillsHandler) land(ctx context.Context, cmd ImportOpeningBi
 	if err != nil {
 		return bulkimport.LandingResult{}, fmt.Errorf("opening bills import: known keys: %w", err)
 	}
-	rows := bulkimport.Triage(kind, req.ImportID, req.Rows, known, req.AssumeKeys[kind])
+	rows := bulkimport.Triage(kind, bulkimport.TriageImport(req.ImportID, cmd.Retry), req.Rows, known, req.AssumeKeys[kind])
 	bills := make(map[int]billRow, len(rows))
 	for i := range rows {
 		if rows[i].State == "" {
@@ -267,14 +270,8 @@ func (h ImportOpeningBillsHandler) write(ctx context.Context, cmd ImportOpeningB
 	if err != nil {
 		return err
 	}
-	claims := map[string]string{}
-	for i := range rows {
-		if _, ok := bills[i]; ok {
-			claims[rows[i].SourceKey] = rows[i].ID
-		}
-	}
 	held, err := h.ledger.Land(ctx, tenancy.ID(cmd.TenantID.String()), importID, bulkimport.KindOpeningBills, cmd.Actor,
-		bulkimport.Landing{Claims: claims, Holds: holds})
+		bulkimport.LandingOf(rows, holds))
 	if err != nil {
 		return fmt.Errorf("opening bills import: ledger: %w", err)
 	}
