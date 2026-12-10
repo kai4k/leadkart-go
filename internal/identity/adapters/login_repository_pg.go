@@ -234,7 +234,8 @@ func (r *LoginRepository) UpdateAfterFailedLogins(ctx context.Context, ids []mem
 		}
 		for _, row := range rows {
 			owner := ownerFromPg(row.MembershipID, row.PersonID, row.TenantID)
-			o := person.LockoutOutcome{FailedCount: int(row.FailedLoginCount), LockedUntil: pgconv.TimeFromPg(row.LockedUntil)}
+			o := person.LockoutOutcome{FailedCount: int(row.FailedLoginCount), LockedUntil: pgconv.TimeFromPg(row.LockedUntil),
+				Before: person.LockoutState{FailedCount: int(row.PrevFailedCount), LastFailedAt: pgconv.TimeFromPg(row.PrevLastFailedAt), LockedUntil: pgconv.TimeFromPg(row.PrevLockedUntil)}}
 			prevActive := row.PrevLockedUntil.Valid && row.PrevLockedUntil.Time.After(now)
 			o.JustLocked = o.LockedAt(now) && !prevActive
 			out[owner.MembershipID] = o
@@ -291,6 +292,42 @@ func (r *LoginRepository) UpdateAfterSuccessfulLogin(ctx context.Context, id mem
 		return person.LockoutClear{}, err
 	}
 	return out, nil
+}
+
+// UpdateAfterAcceptedElsewhere satisfies [login.Repository]: one atomic statement (see
+// sql/logins.sql) undoes the attempt's count on the login, and the unlock event is written in the
+// same transaction when it lifted the attempt's own lock.
+func (r *LoginRepository) UpdateAfterAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
+	uid, err := uuid.Parse(id.String())
+	if err != nil {
+		return login.ErrNotFound
+	}
+	ownLock := time.Time{}
+	if registered.JustLocked {
+		ownLock = registered.LockedUntil
+	}
+	return r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row, err := r.q.WithTx(tx).RevertLoginFailedLogin(ctx, db.RevertLoginFailedLoginParams{
+			MembershipID:    pgconv.PgUUID(uid),
+			RegisteredCount: int32(registered.FailedCount), //nolint:gosec // bounded by MaxFailedLogins and the window
+			At:              pgconv.PgRequiredTimestamp(at),
+			OwnLock:         pgconv.PgTimestamp(ownLock),
+			PrevCount:       int32(registered.Before.FailedCount), //nolint:gosec // as above
+			PrevLastFailed:  pgconv.PgTimestamp(registered.Before.LastFailedAt),
+			PrevLocked:      pgconv.PgTimestamp(registered.Before.LockedUntil),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return login.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("login repo: revert failed login: %w", err)
+		}
+		if !row.Lifted {
+			return nil
+		}
+		owner := ownerFromPg(pgconv.PgUUID(uid), row.PersonID, row.TenantID)
+		return writeLoginEvent(ctx, tx, owner, login.AccountUnlockedEvent{Owner: owner, At: at.UTC()})
+	})
 }
 
 func ownerFromPg(m, p, t pgtype.UUID) login.Owner {

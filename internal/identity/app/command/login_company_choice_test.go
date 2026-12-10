@@ -220,9 +220,9 @@ func TestLogin_PasswordOfOneCompanySignsInThereOnly(t *testing.T) {
 }
 
 // ADR 0079 amendment and review M7: no Active login matched but a switched-off one did:
-// membership_switched_off, the attempt not counted on the switched-off login whose password it is
-// (it still counts on A's, where it was a wrong password); the Active company's own password
-// still signs in there.
+// membership_switched_off. A login accepted the password, so the attempt counts nowhere (fix round
+// 2): not on B's, whose password it is, nor on A's; the Active company's own password still signs
+// in there.
 func TestLogin_OnlyASwitchedOffLoginMatched(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
@@ -239,8 +239,8 @@ func TestLogin_OnlyASwitchedOffLoginMatched(t *testing.T) {
 	if n := loginOf(t, w.rig.logins, w.mB.ID()).FailedLoginCount(); n != 0 {
 		t.Fatalf("failed count %d on B, want the attempt not counted", n)
 	}
-	if n := loginOf(t, w.rig.logins, w.mA.ID()).FailedLoginCount(); n != 1 {
-		t.Fatalf("failed count %d on A, want the wrong password there counted", n)
+	if n := loginOf(t, w.rig.logins, w.mA.ID()).FailedLoginCount(); n != 0 {
+		t.Fatalf("failed count %d on A, want nothing counted: B's login accepted the password", n)
 	}
 	if res, err := w.login(t, choicePassword); err != nil || res.TenantID != w.a.ID() {
 		t.Fatalf("A's password: %v in %s, want A", err, res.TenantID)
@@ -269,10 +269,11 @@ func TestLogin_WrongPasswordsLockEveryLoginTheyWereTriedOn(t *testing.T) {
 	}
 }
 
-// ADR 0079 amendment fix round 1 (C1): the counter is the login's. Nine wrong guesses aimed at
-// company B (Z) count on both logins; a right sign-in at A (X) clears A's count only, so B's
-// counter reaches ten and B is locked: a success in one company never resets another company's
-// lockout. B's own password then opens nothing.
+// ADR 0079 amendment fix rounds 1 (C1) and 2: the counter is the login's. Nine wrong guesses aimed
+// at company B (Z) match nothing and count on both logins; a right sign-in at A (X) clears A's
+// count only and counts nothing against B, so B stays at nine: a success in one company never
+// resets another company's lockout, and the next wrong guess locks B. B's own password then opens
+// nothing.
 func TestLogin_ASignInAtOneCompanyNeverClearsAnothersLockout(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
@@ -289,11 +290,40 @@ func TestLogin_ASignInAtOneCompanyNeverClearsAnothersLockout(t *testing.T) {
 	if l := loginOf(t, w.rig.logins, w.mA.ID()); l.FailedLoginCount() != 0 || l.IsLocked(testNow) {
 		t.Fatalf("A's login after its own sign-in: count %d locked %v, want cleared", l.FailedLoginCount(), l.IsLocked(testNow))
 	}
+	if l := loginOf(t, w.rig.logins, w.mB.ID()); l.FailedLoginCount() != person.MaxFailedLogins-1 || l.IsLocked(testNow) {
+		t.Fatalf("B's login after the sign-in at A: count %d locked %v, want %d and open (neither cleared nor counted)",
+			l.FailedLoginCount(), l.IsLocked(testNow), person.MaxFailedLogins-1)
+	}
+	if _, err := w.login(t, "guess-for-b"); !errors.Is(err, command.ErrInvalidCredentials) && !errors.Is(err, command.ErrAccountLocked) {
+		t.Fatalf("the tenth wrong guess: %v", err)
+	}
 	if !loginOf(t, w.rig.logins, w.mB.ID()).IsLocked(testNow) {
-		t.Fatal("B's login is not locked: the sign-in at A cleared or skipped B's count")
+		t.Fatal("B's login is not locked after ten wrong guesses: the sign-in at A cleared B's count")
 	}
 	if res, err := w.login(t, "b-own-password"); err == nil || res.MembershipID == w.mB.ID() {
 		t.Fatalf("B's own password while B is locked: %v in %s, want refused", err, res.MembershipID)
+	}
+}
+
+// ADR 0079 amendment fix round 2: an attempt counts as a failure only when no current login
+// accepts the password. A person whose companies hold different passwords signs in to A again and
+// again with A's: B's login, which rejects it, is never counted against, never locked, and B's own
+// password still signs in there.
+func TestLogin_SignInsAtOneCompanyNeverCountAgainstAnother(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPassword(t, w.mB, "b-own-password")
+	for i := range person.MaxFailedLogins + 1 {
+		if res, err := w.login(t, choicePassword); err != nil || res.MembershipID != w.mA.ID() {
+			t.Fatalf("sign-in %d at A: %v in %s", i+1, err, res.MembershipID)
+		}
+	}
+	if l := loginOf(t, w.rig.logins, w.mB.ID()); l.FailedLoginCount() != 0 || l.IsLocked(testNow) || !l.LastFailedLoginAt().IsZero() {
+		t.Fatalf("B's login after sign-ins at A: count %d locked %v last failed %v, want untouched",
+			l.FailedLoginCount(), l.IsLocked(testNow), l.LastFailedLoginAt())
+	}
+	if res, err := w.login(t, "b-own-password"); err != nil || res.MembershipID != w.mB.ID() {
+		t.Fatalf("B's own password: %v in %s, want a session in B", err, res.MembershipID)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -554,15 +555,26 @@ func (h LoginHandler) clearAttempt(ctx context.Context, v verifiedLogin, refused
 	return h.clearLogins(ctx, v, usableProven(v.proven))
 }
 
-// clearLogins clears the attempt's own count on the login of each of cs, in membership order
-// (fix round 1, C1: only a login's own success clears it). See [LoginHandler.clearAttempt].
+// clearLogins settles the attempt on every login it was registered on, in membership order (the
+// order the registration locks them in, so a concurrent registration never deadlocks with it): the
+// login of each of cs, which accepted the password, has the attempt's own count cleared (fix round
+// 1, C1: only a login's own success clears it); every other login has the attempt's count undone,
+// neither counted nor cleared (fix round 2: an attempt counts as a failure only when no current
+// login accepts it). See [LoginHandler.clearAttempt].
 func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []signin.Candidate) error {
-	ids := make([]membership.ID, len(cs))
-	for i, c := range cs {
-		ids[i] = c.Company.MembershipID
+	accepted := make(map[membership.ID]bool, len(cs))
+	for _, c := range cs {
+		accepted[c.Company.MembershipID] = true
 	}
-	slices.Sort(ids)
+	ids := slices.Sorted(maps.Keys(v.attempts))
 	for _, id := range ids {
+		if !accepted[id] {
+			// A login gone since the registration has nothing to undo.
+			if err := h.logins.UpdateAfterAcceptedElsewhere(ctx, id, v.attempts[id], v.at); err != nil && !errors.Is(err, login.ErrNotFound) {
+				return fmt.Errorf("login: revert attempt: %w", err)
+			}
+			continue
+		}
 		cleared, err := h.logins.UpdateAfterSuccessfulLogin(ctx, id, h.now(), v.ownLock(id))
 		switch {
 		case errors.Is(err, login.ErrNotFound):
@@ -620,10 +632,11 @@ type verifiedLogin struct {
 	// the hash each was verified against (captured BEFORE the verify: the session insert refuses
 	// when the stored hash moved), by company name.
 	proven []signin.Candidate
-	// attempts is what the attempt's registration wrote on each login it was tried on. The
+	// attempts is what the attempt's registration wrote on each login it was tried on, at at. The
 	// session transaction clears the proven logins' (only the lock it set itself, never
-	// another's).
+	// another's) and undoes it on the rest.
 	attempts map[membership.ID]person.LockoutOutcome
+	at       time.Time
 	// refused is the attempt's answer as a wrong password ([attemptRefusal]): a refusal after
 	// the verify answers with it, so it never says the password was right.
 	refused error
@@ -768,7 +781,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	if len(matched) == 0 {
 		return verifiedLogin{}, refused // already counted, once per login, by the registration
 	}
-	v := verifiedLogin{person: p, attempts: outs, refused: refused}
+	v := verifiedLogin{person: p, attempts: outs, at: now, refused: refused}
 	var active, inactive []signin.Candidate
 	for _, c := range matched {
 		if c.Active {

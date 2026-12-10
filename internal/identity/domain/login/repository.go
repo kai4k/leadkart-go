@@ -52,4 +52,13 @@ type Repository interface {
 	// [AccountUnlockedEvent] when failures or an expired lock preceded the attempt. [ErrNotFound]
 	// when the membership has no login.
 	UpdateAfterSuccessfulLogin(ctx context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error)
+
+	// UpdateAfterAcceptedElsewhere undoes the count the attempt registered at at (registered, the
+	// outcome [Repository.UpdateAfterFailedLogins] answered) on the login of id, because another
+	// login of the person accepted the password (ADR 0079 amendment fix round 2), in ONE atomic
+	// statement implementing exactly [Login.RevertFailedLogin]: the row back to registered.Before
+	// when it is still what the attempt wrote, else this attempt's one count off; a lock this
+	// attempt set lifted (recording [AccountUnlockedEvent]), anyone else's kept. [ErrNotFound]
+	// (nothing changed) when the membership has no login.
+	UpdateAfterAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error
 }

@@ -286,3 +286,91 @@ func TestLogin_AnAdminIssuedPasswordClearsItsOwnLock(t *testing.T) {
 		t.Errorf("the member's own change moved the counter to %d", l.FailedLoginCount())
 	}
 }
+
+// ----- RevertFailedLogin (ADR 0079 amendment fix round 2) -------------------
+
+// register counts one failed attempt at now and answers its outcome as the repository's atomic
+// statement does, Before included.
+func register(l *login.Login, now time.Time) person.LockoutOutcome {
+	before := person.LockoutState{FailedCount: l.FailedLoginCount(), LastFailedAt: l.LastFailedLoginAt(), LockedUntil: l.LockedUntil()}
+	was := l.IsLocked(now)
+	l.RegisterFailedLogin(now)
+	return person.LockoutOutcome{FailedCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), JustLocked: !was && l.IsLocked(now), Before: before}
+}
+
+func TestLogin_RevertFailedLogin_RestoresTheRowTheAttemptFound(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	base := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
+	for i := range 3 {
+		register(l, base.Add(time.Duration(i)*time.Second))
+	}
+	at := base.Add(time.Minute)
+	l.RevertFailedLogin(register(l, at), at)
+	if l.FailedLoginCount() != 3 || !l.LastFailedLoginAt().Equal(base.Add(2*time.Second)) || !l.LockedUntil().IsZero() {
+		t.Fatalf("after the revert: count %d last %v lock %v, want 3, the third failure's time, none",
+			l.FailedLoginCount(), l.LastFailedLoginAt(), l.LockedUntil())
+	}
+	_ = l.PullEvents()
+
+	clean := fresh(t)
+	clean.RevertFailedLogin(register(clean, at), at)
+	if clean.FailedLoginCount() != 0 || !clean.LastFailedLoginAt().IsZero() {
+		t.Fatalf("a clean login after the revert: count %d last %v, want untouched", clean.FailedLoginCount(), clean.LastFailedLoginAt())
+	}
+}
+
+// A later failure counted since: only this attempt's one comes off, the later one stays.
+func TestLogin_RevertFailedLogin_AfterALaterFailure_TakesOffOnlyItsOwn(t *testing.T) {
+	t.Parallel()
+	l := fresh(t)
+	at := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
+	mine := register(l, at)
+	later := at.Add(time.Second)
+	register(l, later)
+	l.RevertFailedLogin(mine, at)
+	if l.FailedLoginCount() != 1 || !l.LastFailedLoginAt().Equal(later) {
+		t.Fatalf("count %d last %v, want the later failure alone", l.FailedLoginCount(), l.LastFailedLoginAt())
+	}
+}
+
+// The attempt that crossed the threshold lifts its own lock (an unlock event records it); a lock
+// someone else set stays.
+func TestLogin_RevertFailedLogin_LiftsOnlyItsOwnLock(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
+	l := fresh(t)
+	for i := range person.MaxFailedLogins - 1 {
+		register(l, base.Add(time.Duration(i)*time.Second))
+	}
+	_ = l.PullEvents()
+	at := base.Add(time.Minute)
+	crossed := register(l, at)
+	if !crossed.JustLocked {
+		t.Fatal("the tenth attempt did not lock")
+	}
+	_ = l.PullEvents()
+	l.RevertFailedLogin(crossed, at)
+	if l.IsLocked(at) || l.FailedLoginCount() != person.MaxFailedLogins-1 {
+		t.Fatalf("after reverting its own lock: locked %v count %d, want open at %d", l.IsLocked(at), l.FailedLoginCount(), person.MaxFailedLogins-1)
+	}
+	if evs := l.PullEvents(); len(evs) != 1 {
+		t.Fatalf("%d events, want the one unlock", len(evs))
+	} else if _, ok := evs[0].(login.AccountUnlockedEvent); !ok {
+		t.Fatalf("event %T, want AccountUnlockedEvent", evs[0])
+	}
+
+	other := fresh(t)
+	for i := range person.MaxFailedLogins {
+		register(other, base.Add(time.Duration(i)*time.Second))
+	}
+	_ = other.PullEvents()
+	inside := register(other, at) // locked by an earlier attempt: not this one's lock
+	other.RevertFailedLogin(inside, at)
+	if !other.IsLocked(at) {
+		t.Fatal("a revert lifted a lock it did not set")
+	}
+	if evs := other.PullEvents(); len(evs) != 0 {
+		t.Fatalf("%d events, want none", len(evs))
+	}
+}

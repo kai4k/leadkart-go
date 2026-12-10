@@ -181,8 +181,9 @@ func (h EmailChangeRequestHandlers) NewCreate(attempts AttemptLimiter) CreateEma
 // whole request is validated (reason, same address) before the address is looked up, so
 // a probe of the address always costs an attempt and needs a valid request. A pending
 // request of the caller in this company is superseded; one in another company answers
-// [ErrEmailChangePending]. The address must not be a member of this company already
-// ([ErrEmailTaken]; ADR 0079 amendment: another company's member is no clash).
+// [ErrEmailChangePending]. The address must not be a member of this company already, nor a
+// person current in another company ([ErrEmailTaken]; owner (b), fix round 2: refused at creation
+// as at approval; a person who only left their companies is no clash).
 func (h CreateEmailChangeRequestHandler) Handle(ctx context.Context, cmd CreateEmailChangeRequestCommand) (emailchange.ID, error) {
 	c := h.c
 	if cmd.Actor.IsImpersonation() {
@@ -212,6 +213,11 @@ func (h CreateEmailChangeRequestHandler) Handle(ctx context.Context, cmd CreateE
 		return "", err
 	}
 	if err := c.store.refuseMemberOf(ctx, cmd.TenantID, p.ID(), cmd.NewEmail); err != nil {
+		return "", err
+	}
+	// Refused early (fix round 2, owner (b)): its approval could only be refused, so a request for
+	// an address whose person is current in another company is never made. The approval checks again.
+	if err := c.store.precheckMove(ctx, cmd.TenantID, p.ID(), cmd.NewEmail, staffTenantOf(cmd.Actor)); err != nil {
 		return "", err
 	}
 	err = c.w.locked(ctx, cmd.TenantID, authority.Actor{}, now, func(ctx context.Context, _ authority.Actor) error {

@@ -20,6 +20,7 @@ package adapters_test
 import (
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -314,6 +315,126 @@ func TestLoginRepository_EachLoginCountsAndClearsOnItsOwnRow(t *testing.T) {
 	o, err := registerOne(t, logins, z.ID(), lockoutBase.Add(2*time.Minute))
 	if err != nil || !o.JustLocked {
 		t.Fatalf("z's tenth: %+v (%v), want it locked", o, err)
+	}
+}
+
+// The revert statement and Login.RevertFailedLogin agree (ADR 0079 amendment fix round 2): after
+// each sequence an attempt registered and then reverted leaves the row as the aggregate leaves it —
+// back to what it found when untouched since, its own count off after a later failure, its own lock
+// lifted and anyone else's kept.
+//
+// arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
+// phantom key), so rows never overlap; no TruncateAll, no process-global state.
+func TestLoginRepository_UpdateAfterAcceptedElsewhere_MatchesTheAggregatePolicy(t *testing.T) {
+	t.Parallel()
+	for name, offsets := range lockoutSequences() {
+		for _, later := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, a later failure %v", name, later), func(t *testing.T) {
+				t.Parallel()
+				logins, m := seedLogin(t, "revert-"+ids.NewV7().String()[24:]+"@example.test")
+				agg, err := login.New(login.OwnerOf(m))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i, off := range offsets[:len(offsets)-1] {
+					if _, err := registerOne(t, logins, m.ID(), lockoutBase.Add(off)); err != nil {
+						t.Fatalf("attempt %d: %v", i+1, err)
+					}
+					agg.RegisterFailedLogin(lockoutBase.Add(off))
+				}
+				at := lockoutBase.Add(offsets[len(offsets)-1])
+				mine, err := registerOne(t, logins, m.ID(), at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				aggMine := registerAggregate(agg, at)
+				if mine.FailedCount != aggMine.FailedCount || mine.JustLocked != aggMine.JustLocked || !sameState(mine.Before, aggMine.Before) {
+					t.Fatalf("the registration: statement %+v, aggregate %+v", mine, aggMine)
+				}
+				if later {
+					if _, err := registerOne(t, logins, m.ID(), at.Add(time.Second)); err != nil {
+						t.Fatal(err)
+					}
+					agg.RegisterFailedLogin(at.Add(time.Second))
+				}
+				if err := logins.UpdateAfterAcceptedElsewhere(t.Context(), m.ID(), mine, at); err != nil {
+					t.Fatal(err)
+				}
+				agg.RevertFailedLogin(aggMine, at)
+				got, err := logins.GetByID(t.Context(), m.ID())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.FailedLoginCount() != agg.FailedLoginCount() || !got.LastFailedLoginAt().Equal(agg.LastFailedLoginAt()) || !got.LockedUntil().Equal(agg.LockedUntil()) {
+					t.Fatalf("after the revert: statement count %d last %v lock %v, aggregate count %d last %v lock %v",
+						got.FailedLoginCount(), got.LastFailedLoginAt(), got.LockedUntil(), agg.FailedLoginCount(), agg.LastFailedLoginAt(), agg.LockedUntil())
+				}
+			})
+		}
+	}
+}
+
+// sameState compares two stored counters, instant by instant.
+func sameState(a, b person.LockoutState) bool {
+	return a.FailedCount == b.FailedCount && a.LastFailedAt.Equal(b.LastFailedAt) && a.LockedUntil.Equal(b.LockedUntil)
+}
+
+// registerAggregate counts one failed attempt on the aggregate and answers the outcome the
+// statement answers, Before included.
+func registerAggregate(l *login.Login, now time.Time) person.LockoutOutcome {
+	before := person.LockoutState{FailedCount: l.FailedLoginCount(), LastFailedAt: l.LastFailedLoginAt(), LockedUntil: l.LockedUntil()}
+	was := l.IsLocked(now)
+	l.RegisterFailedLogin(now)
+	return person.LockoutOutcome{FailedCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), JustLocked: !was && l.IsLocked(now), Before: before}
+}
+
+// A revert that lifts the attempt's own lock records the unlock, in the login's company; one that
+// lifts none records nothing.
+//
+// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
+// (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
+func TestLoginRepository_UpdateAfterAcceptedElsewhere_RecordsTheUnlockOfItsOwnLockOnly(t *testing.T) {
+	sharedPG.TruncateAll(t)
+	fix := newOutboxFixture(t)
+	logins, m := seedLogin(t, "revert-event@example.test")
+	for i := range person.MaxFailedLogins - 2 {
+		if _, err := registerOne(t, logins, m.ID(), lockoutBase.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := lockoutBase.Add(time.Minute)
+	ninth, err := registerOne(t, logins, m.ID(), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := logins.UpdateAfterAcceptedElsewhere(t.Context(), m.ID(), ninth, at); err != nil {
+		t.Fatal(err)
+	}
+	before := len(drainOutboxRows(t, fix))
+	at = at.Add(time.Second)
+	if _, err := registerOne(t, logins, m.ID(), at.Add(-time.Millisecond)); err != nil { // the ninth again
+		t.Fatal(err)
+	}
+	tenth, err := registerOne(t, logins, m.ID(), at)
+	if err != nil || !tenth.JustLocked {
+		t.Fatalf("the tenth: %+v (%v), want it locked", tenth, err)
+	}
+	if err := logins.UpdateAfterAcceptedElsewhere(t.Context(), m.ID(), tenth, at); err != nil {
+		t.Fatal(err)
+	}
+	got, err := logins.GetByID(t.Context(), m.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IsLocked(at) || got.FailedLoginCount() != person.MaxFailedLogins-1 {
+		t.Fatalf("after the revert: locked %v count %d, want open at %d", got.IsLocked(at), got.FailedLoginCount(), person.MaxFailedLogins-1)
+	}
+	types := map[string]int{}
+	for _, r := range drainOutboxRows(t, fix)[before:] {
+		types[r.Message.Metadata.Get(messaging.HeaderEventType)]++
+	}
+	if types["identity.person_account_locked.v1"] != 1 || types["identity.person_account_unlocked.v1"] != 1 || len(types) != 2 {
+		t.Fatalf("event types %v: want the lock and its one unlock", types)
 	}
 }
 

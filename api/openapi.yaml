@@ -268,8 +268,9 @@ paths:
             `invalid_credentials`: a password that matches the login of none of the person's
             current memberships, an unknown or malformed email, a person with no usable
             membership, all in the same shape. The lockout is per login (ADR 0079 amendment fix
-            round 1): a wrong password counts once against each current login it was tried on, and
-            a sign-in or an admin reset in one company never clears another's. The body carries
+            rounds 1 and 2): an attempt counts only when no current login accepts the password, and
+            then once against each current login it was tried on; a sign-in or an admin reset in one
+            company never clears another's, and never counts against it. The body carries
             `attempts_left`: how many more wrong passwords may be tried before the sign-in pauses
             (`423`), the fewest left among the logins tried, counted from the attempt just refused
             (`9` after the first of ten). It is present for EVERY address, with the same countdown (a
@@ -3496,7 +3497,8 @@ paths:
         Limited per ACTING person (`rate_limit.email_change`, 2 a minute, burst 20, by default): `429`
         with `Retry-After`. The whole request is validated (reason, same address) before the address
         is looked up, so an invalid request never answers `email_taken`. The new address must be
-        free (409 `email_taken`) and differ from the current one (422 `email_same`). One pending request per person: a pending one of the caller in this company is
+        free (409 `email_taken`: a member of this company, or a person current, Active or switched off,
+        in any company; ADR 0079 amendment fix round 2) and differ from the current one (422 `email_same`). One pending request per person: a pending one of the caller in this company is
         superseded (cancelled with `cancel_cause: superseded`); one in another company answers 409
         `email_change_pending`. `reason` is 1 to 500 characters (422 `email_change_request_invalid`
         with `errors.reason`; control and invisible characters are refused with

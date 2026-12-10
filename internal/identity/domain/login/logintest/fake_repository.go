@@ -74,9 +74,10 @@ func (f *FakeRepository) UpdateAfterFailedLogins(_ context.Context, ids []member
 			continue
 		}
 		was := l.IsLocked(now)
+		before := person.LockoutState{FailedCount: l.FailedLoginCount(), LastFailedAt: l.LastFailedLoginAt(), LockedUntil: l.LockedUntil()}
 		l.RegisterFailedLogin(now)
 		f.Events = append(f.Events, l.PullEvents()...)
-		out[id] = person.LockoutOutcome{FailedCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), JustLocked: !was && l.IsLocked(now)}
+		out[id] = person.LockoutOutcome{FailedCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), JustLocked: !was && l.IsLocked(now), Before: before}
 	}
 	return out, nil
 }
@@ -94,6 +95,18 @@ func (f *FakeRepository) UpdateAfterSuccessfulLogin(_ context.Context, id member
 	l.RegisterSuccessfulLogin(now)
 	f.Events = append(f.Events, l.PullEvents()...)
 	return person.LockoutClear{Cleared: true}, nil
+}
+
+// UpdateAfterAcceptedElsewhere applies the aggregate's own revert rule: the in-memory twin of the
+// adapter's atomic statement.
+func (f *FakeRepository) UpdateAfterAcceptedElsewhere(_ context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
+	l, ok := f.rows[id]
+	if !ok {
+		return login.ErrNotFound
+	}
+	l.RevertFailedLogin(registered, at)
+	f.Events = append(f.Events, l.PullEvents()...)
+	return nil
 }
 
 // Logins returns a copy of every stored login, in no particular order (test assertions).

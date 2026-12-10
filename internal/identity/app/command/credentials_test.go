@@ -887,6 +887,33 @@ func TestEmailChangeRequests_TheSecondApprovalOfOneAddressIsRefused(t *testing.T
 	}
 }
 
+// Fix round 2 (refuse early): a member's request to move onto an address whose person is current
+// in another company (Active or switched off) is refused at creation, 409 email_taken, and no
+// request is made; a person current nowhere (only Left) is no clash, so the request is made.
+func TestEmailChangeRequests_ARequestForAnAddressCurrentElsewhereIsRefusedAtCreation(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	exec := w.member(t, w.exec)
+	personFor(t, w.persons, exec.PersonID())
+	wf := w.workflow()
+	create := func(addr email.Address) (emailchange.ID, error) {
+		return wf.Create.Handle(t.Context(), command.CreateEmailChangeRequestCommand{TenantID: awTenant, MembershipID: exec.ID(),
+			NewEmail: addr, Reason: "new address", Actor: credActor(t, exec, authority.RankUser)})
+	}
+	z := tenant.ID(awID(8300))
+	for _, st := range []membership.Status{membership.StatusActive, membership.StatusInactive} {
+		if _, err := create(w.currentIn(t, z, st).Email()); !errors.Is(err, command.ErrEmailTaken) {
+			t.Fatalf("an address %s in another company: %v, want ErrEmailTaken", st, err)
+		}
+	}
+	if _, err := w.requests.GetPendingForPerson(t.Context(), awTenant, exec.PersonID()); !errors.Is(err, emailchange.ErrNotFound) {
+		t.Fatalf("a refused request was made: %v", err)
+	}
+	if _, err := create(w.currentIn(t, z, membership.StatusLeft).Email()); err != nil {
+		t.Fatalf("an address whose person only left elsewhere: %v, want the request made", err)
+	}
+}
+
 // The email edits are budgeted per acting person and a refusal spends nothing (review
 // ACR-I1, ACR-M1); an HR Manager is refused (ACR-C1).
 func TestChangeUserEmail_BudgetAndRefusals(t *testing.T) {

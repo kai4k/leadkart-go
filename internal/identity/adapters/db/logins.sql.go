@@ -230,12 +230,13 @@ SET    failed_login_count   = c.cnt,
            ELSE c.prev_locked
        END
 FROM (
-    SELECT s.membership_id, s.prev_locked, s.elapsed,
+    SELECT s.membership_id, s.prev_locked, s.elapsed, s.cur_count AS prev_count, s.prev_last,
            CASE WHEN s.elapsed THEN 1 ELSE s.cur_count + 1 END AS cnt
     FROM (
         SELECT cur.membership_id,
                cur.locked_until       AS prev_locked,
                cur.failed_login_count AS cur_count,
+               cur.last_failed_login_at AS prev_last,
                (cur.last_failed_login_at IS NOT NULL
                 AND cur.last_failed_login_at < $1::timestamptz - ($4::float8 * interval '1 second')) AS elapsed
         FROM   identity.membership_logins AS cur
@@ -247,7 +248,7 @@ FROM (
 JOIN   identity.tenant_memberships m ON m.id = c.membership_id
 WHERE  l.membership_id = c.membership_id
 RETURNING l.membership_id, m.person_id, m.tenant_id, l.failed_login_count, l.locked_until,
-          c.prev_locked AS prev_locked_until
+          c.prev_locked AS prev_locked_until, c.prev_count AS prev_failed_count, c.prev_last AS prev_last_failed_at
 `
 
 type RegisterLoginFailedLoginsParams struct {
@@ -265,6 +266,8 @@ type RegisterLoginFailedLoginsRow struct {
 	FailedLoginCount int32
 	LockedUntil      pgtype.Timestamptz
 	PrevLockedUntil  pgtype.Timestamptz
+	PrevFailedCount  int32
+	PrevLastFailedAt pgtype.Timestamptz
 }
 
 // ONE atomic statement counts a failed attempt against each login named (ADR 0068 D12, per
@@ -300,6 +303,8 @@ func (q *Queries) RegisterLoginFailedLogins(ctx context.Context, arg RegisterLog
 			&i.FailedLoginCount,
 			&i.LockedUntil,
 			&i.PrevLockedUntil,
+			&i.PrevFailedCount,
+			&i.PrevLastFailedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -369,6 +374,79 @@ func (q *Queries) RegisterLoginSuccessfulLogin(ctx context.Context, arg Register
 		&i.Cleared,
 		&i.PersonID,
 		&i.TenantID,
+	)
+	return i, err
+}
+
+const revertLoginFailedLogin = `-- name: RevertLoginFailedLogin :one
+WITH cur AS (
+    SELECT t.membership_id, t.failed_login_count, t.last_failed_login_at, t.locked_until
+    FROM   identity.membership_logins AS t
+    WHERE  t.membership_id = $1
+    FOR NO KEY UPDATE OF t
+), unchanged AS (
+    SELECT cur.membership_id,
+           (cur.failed_login_count = $2::int
+            AND cur.last_failed_login_at = $3::timestamptz) AS same,
+           COALESCE(cur.locked_until = $4::timestamptz, false) AS own
+    FROM   cur
+), reverted AS (
+    UPDATE identity.membership_logins l
+    SET    failed_login_count   = CASE WHEN u.same THEN $5::int ELSE GREATEST(cur.failed_login_count - 1, 0) END,
+           last_failed_login_at = CASE WHEN u.same THEN $6::timestamptz ELSE cur.last_failed_login_at END,
+           locked_until         = CASE WHEN u.own THEN $7::timestamptz ELSE cur.locked_until END
+    FROM   cur JOIN unchanged u ON u.membership_id = cur.membership_id
+    WHERE  l.membership_id = cur.membership_id
+    RETURNING l.membership_id
+)
+SELECT u.own::bool AS lifted,
+       m.person_id,
+       m.tenant_id,
+       EXISTS (SELECT 1 FROM reverted) AS reverted
+FROM   unchanged u
+JOIN   identity.tenant_memberships m ON m.id = u.membership_id
+`
+
+type RevertLoginFailedLoginParams struct {
+	MembershipID    pgtype.UUID
+	RegisteredCount int32
+	At              pgtype.Timestamptz
+	OwnLock         pgtype.Timestamptz
+	PrevCount       int32
+	PrevLastFailed  pgtype.Timestamptz
+	PrevLocked      pgtype.Timestamptz
+}
+
+type RevertLoginFailedLoginRow struct {
+	Lifted   bool
+	PersonID pgtype.UUID
+	TenantID pgtype.UUID
+	Reverted bool
+}
+
+// Undoes the count one attempt registered at sqlc.arg(at) on a login, because another login of the
+// person accepted the password (ADR 0079 amendment fix round 2: an attempt counts as a failure only
+// when no current login accepts it). Mirrors login.RevertFailedLogin (a parity test pins it): when
+// the row is still what the attempt wrote (its count, its time) it goes back to the row the attempt
+// found; when a later failure counted since, only this attempt's one comes off (never below zero).
+// A lock this attempt set itself (own_lock, NULL for every other attempt) is lifted back to the
+// lock before it; anyone else's lock stays. lifted says whether it lifted one (the unlock event).
+func (q *Queries) RevertLoginFailedLogin(ctx context.Context, arg RevertLoginFailedLoginParams) (RevertLoginFailedLoginRow, error) {
+	row := q.db.QueryRow(ctx, revertLoginFailedLogin,
+		arg.MembershipID,
+		arg.RegisteredCount,
+		arg.At,
+		arg.OwnLock,
+		arg.PrevCount,
+		arg.PrevLastFailed,
+		arg.PrevLocked,
+	)
+	var i RevertLoginFailedLoginRow
+	err := row.Scan(
+		&i.Lifted,
+		&i.PersonID,
+		&i.TenantID,
+		&i.Reverted,
 	)
 	return i, err
 }

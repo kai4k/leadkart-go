@@ -15,6 +15,17 @@ type LockoutOutcome struct {
 	// JustLocked is true for the attempt that crossed the threshold (a lock was not
 	// in force before it and is now). Only that attempt records the lock event.
 	JustLocked bool
+	// Before is the row as it was before this attempt: what a revert restores when another
+	// login accepted the password (ADR 0079 amendment fix round 2). Zero for the phantom counter.
+	Before LockoutState
+}
+
+// LockoutState is a login's counter as stored: the count, the last failure and the lock (zero
+// times when none).
+type LockoutState struct {
+	FailedCount  int
+	LastFailedAt time.Time
+	LockedUntil  time.Time
 }
 
 // LockedAt reports whether the outcome leaves the account locked at now.

@@ -99,12 +99,13 @@ SET    failed_login_count   = c.cnt,
            ELSE c.prev_locked
        END
 FROM (
-    SELECT s.membership_id, s.prev_locked, s.elapsed,
+    SELECT s.membership_id, s.prev_locked, s.elapsed, s.cur_count AS prev_count, s.prev_last,
            CASE WHEN s.elapsed THEN 1 ELSE s.cur_count + 1 END AS cnt
     FROM (
         SELECT cur.membership_id,
                cur.locked_until       AS prev_locked,
                cur.failed_login_count AS cur_count,
+               cur.last_failed_login_at AS prev_last,
                (cur.last_failed_login_at IS NOT NULL
                 AND cur.last_failed_login_at < sqlc.arg(now)::timestamptz - (sqlc.arg(window_secs)::float8 * interval '1 second')) AS elapsed
         FROM   identity.membership_logins AS cur
@@ -116,7 +117,42 @@ FROM (
 JOIN   identity.tenant_memberships m ON m.id = c.membership_id
 WHERE  l.membership_id = c.membership_id
 RETURNING l.membership_id, m.person_id, m.tenant_id, l.failed_login_count, l.locked_until,
-          c.prev_locked AS prev_locked_until;
+          c.prev_locked AS prev_locked_until, c.prev_count AS prev_failed_count, c.prev_last AS prev_last_failed_at;
+
+-- name: RevertLoginFailedLogin :one
+-- Undoes the count one attempt registered at sqlc.arg(at) on a login, because another login of the
+-- person accepted the password (ADR 0079 amendment fix round 2: an attempt counts as a failure only
+-- when no current login accepts it). Mirrors login.RevertFailedLogin (a parity test pins it): when
+-- the row is still what the attempt wrote (its count, its time) it goes back to the row the attempt
+-- found; when a later failure counted since, only this attempt's one comes off (never below zero).
+-- A lock this attempt set itself (own_lock, NULL for every other attempt) is lifted back to the
+-- lock before it; anyone else's lock stays. lifted says whether it lifted one (the unlock event).
+WITH cur AS (
+    SELECT t.membership_id, t.failed_login_count, t.last_failed_login_at, t.locked_until
+    FROM   identity.membership_logins AS t
+    WHERE  t.membership_id = sqlc.arg(membership_id)
+    FOR NO KEY UPDATE OF t
+), unchanged AS (
+    SELECT cur.membership_id,
+           (cur.failed_login_count = sqlc.arg(registered_count)::int
+            AND cur.last_failed_login_at = sqlc.arg(at)::timestamptz) AS same,
+           COALESCE(cur.locked_until = sqlc.narg(own_lock)::timestamptz, false) AS own
+    FROM   cur
+), reverted AS (
+    UPDATE identity.membership_logins l
+    SET    failed_login_count   = CASE WHEN u.same THEN sqlc.arg(prev_count)::int ELSE GREATEST(cur.failed_login_count - 1, 0) END,
+           last_failed_login_at = CASE WHEN u.same THEN sqlc.narg(prev_last_failed)::timestamptz ELSE cur.last_failed_login_at END,
+           locked_until         = CASE WHEN u.own THEN sqlc.narg(prev_locked)::timestamptz ELSE cur.locked_until END
+    FROM   cur JOIN unchanged u ON u.membership_id = cur.membership_id
+    WHERE  l.membership_id = cur.membership_id
+    RETURNING l.membership_id
+)
+SELECT u.own::bool AS lifted,
+       m.person_id,
+       m.tenant_id,
+       EXISTS (SELECT 1 FROM reverted) AS reverted
+FROM   unchanged u
+JOIN   identity.tenant_memberships m ON m.id = u.membership_id;
 
 -- name: RegisterLoginSuccessfulLogin :one
 -- The login's success clear (per login since fix round 1, C1): its attempt was registered

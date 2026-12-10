@@ -7,7 +7,8 @@ import (
 )
 
 // The failed-attempt counter and lock are the login's (ADR 0079 amendment, fix round 1, C1 + I4):
-// a wrong password counts against every current login it was tried on, a lock blocks that login
+// an attempt no current login accepts counts against every current login it was tried on (one a
+// login accepts counts against none: fix round 2, [Login.RevertFailedLogin]), a lock blocks that login
 // only, and the counter is cleared only by that login's own successful sign-in or by its
 // company's admin reset (or a fresh password issued to it). The policy (thresholds, window,
 // duration) is [person.MaxFailedLogins], [person.LockoutWindow] and [person.LockoutDuration],
@@ -52,6 +53,27 @@ func (l *Login) RegisterFailedLogin(now time.Time) {
 	if l.failedLoginCount >= person.MaxFailedLogins && !l.IsLocked(now) {
 		l.lockedUntil = now.Add(person.LockoutDuration)
 		l.recordEvent(AccountLockedEvent{Owner: l.Owner(), LockedUntil: l.lockedUntil, FailedCount: l.failedLoginCount, At: now})
+	}
+}
+
+// RevertFailedLogin undoes what the attempt registered at at (outcome registered) on this login,
+// because another login of the person accepted the password (ADR 0079 amendment fix round 2: an
+// attempt counts as a failure only when no current login accepts it). When the row is still what
+// the attempt wrote, it goes back to registered.Before exactly; when a later failure has counted
+// since, only this attempt's one is taken off (never below zero) and the later failure's time
+// stays. A lock this attempt set itself (registered.JustLocked) is lifted, back to the lock before
+// it, recording [AccountUnlockedEvent]; anyone else's lock stays. The policy the repository's
+// atomic statement implements (a parity test pins the two). NOT idempotent.
+func (l *Login) RevertFailedLogin(registered person.LockoutOutcome, at time.Time) {
+	if l.failedLoginCount == registered.FailedCount && l.lastFailedLoginAt.Equal(at) {
+		l.failedLoginCount = registered.Before.FailedCount
+		l.lastFailedLoginAt = registered.Before.LastFailedAt
+	} else {
+		l.failedLoginCount = max(l.failedLoginCount-1, 0)
+	}
+	if registered.JustLocked && l.lockedUntil.Equal(registered.LockedUntil) {
+		l.lockedUntil = registered.Before.LockedUntil
+		l.recordEvent(AccountUnlockedEvent{Owner: l.Owner(), At: at.UTC()})
 	}
 }
 

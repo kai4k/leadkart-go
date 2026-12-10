@@ -597,7 +597,8 @@ func TestE2E_AccountRecovery_ApproveRacingCancelDecidesOnce(t *testing.T) {
 // Owner (b), 2026-12-10 (ADR 0079 amendment fix round 1, I3): when two companies approve the same
 // new address for their members, the first moves its member to the new person and the second is
 // refused 409 email_taken (the address's person is current in the first company); its request stays
-// pending. Nothing ever makes two persons with the address.
+// pending, and a new request for the address is refused at creation (fix round 2). Nothing ever
+// makes two persons with the address.
 func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddress_TheSecondIsRefused(t *testing.T) {
 	f := newE2EFixture(t)
 	a := newRecoveryWorld(t, f, "acruqa")
@@ -624,9 +625,9 @@ func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddress_TheSecondIsRefused(
 		return r
 	}
 	ra, rb = retry(ra, reqA.ID, a.owner.AccessToken), retry(rb, reqB.ID, b.owner.AccessToken)
-	won, lost, loserReq := ra, rb, reqB.ID
+	won, lost, loserReq, loserTok := ra, rb, reqB.ID, b.execTok
 	if ra.status != http.StatusOK {
-		won, lost, loserReq = rb, ra, reqA.ID
+		won, lost, loserReq, loserTok = rb, ra, reqA.ID, a.execTok
 	}
 	if won.status != http.StatusOK || lost.status != http.StatusConflict || decodeErrorCode(t, lost.body) != ports.ErrCodeEmailTaken {
 		t.Fatalf("approvals: %d %s / %d %s, want one 200 and one 409 email_taken", ra.status, ra.body, rb.status, rb.body)
@@ -645,6 +646,10 @@ func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddress_TheSecondIsRefused(
 	if holders != 1 || members != 1 {
 		t.Fatalf("persons with the address: %d, memberships moved to them: %d; want 1 and 1", holders, members)
 	}
+	// Fix round 2 (refuse early): asking again for the address, now current in the winner's company,
+	// is refused at creation.
+	f.wantForbidden(t, "a new request for an address current elsewhere", f.authedJSON(t, http.MethodPost, "/api/v1/email-change-requests", loserTok,
+		ports.CreateEmailChangeRequestRequest{NewEmail: addr, Reason: "Again"}), http.StatusConflict, ports.ErrCodeEmailTaken)
 }
 
 func TestE2E_AccountRecovery_ResetBudgetLockoutAndNoPasswordInTheOutbox(t *testing.T) {
