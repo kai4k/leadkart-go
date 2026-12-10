@@ -66,13 +66,42 @@ func TestOrdersChunks_HandlerIsNamedAndReplaySafe(t *testing.T) {
 	t.Parallel()
 	sub, _ := newOrdersSub()
 	hs := subscribers.OrdersHandlers(sub)
-	if len(hs) != 1 || hs[0].HandlerName() != "imports.subscribers.CustomerAccountsImported" {
+	if len(hs) != 2 || hs[0].HandlerName() != "imports.subscribers.CustomerAccountsImported" ||
+		hs[1].HandlerName() != "imports.subscribers.OpeningBillsImported" {
 		t.Fatalf("handlers = %v", hs)
 	}
-	if got := messaging.ReplaySafeHandlerNames(hs); len(got) != 1 {
+	if got := messaging.ReplaySafeHandlerNames(hs); len(got) != 2 {
 		t.Fatalf("replay-safe handlers = %v", got)
 	}
 	if subscribers.OrdersHandlers(nil) != nil {
 		t.Fatal("a nil subscriber registers no handler")
+	}
+}
+
+// Each landed opening_bills chunk adds its counts to its import's log line, once, under its kind.
+func TestOrdersChunks_RecordOpeningBillsChunks(t *testing.T) {
+	t.Parallel()
+	sub, repo := newOrdersSub()
+	tid, importID := uuid.New(), uuid.New()
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	facts := customersChunk(importID, 5, 0, 1, true, at)
+	facts.Kind, facts.FileName = bulkimport.KindOpeningBills, "open-bills.xlsx"
+	evt := &ordersevents.OpeningBillsImportedV1{ChunkFacts: facts, TenantID: tid.String(),
+		ReceivableIDs: []uuid.UUID{uuid.New()}, PayableIDs: []uuid.UUID{uuid.New()}}
+	for range 2 {
+		if err := sub.HandleOpeningBillsImported(ctx, evt); err != nil {
+			t.Fatalf("handle: %v", err)
+		}
+	}
+	e, err := repo.GetByID(t.Context(), tenant.ID(tid.String()), importlog.ID(importID.String()))
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if e.Created() != 5 || e.Failed() != 1 || e.Kind() != string(bulkimport.KindOpeningBills) {
+		t.Fatalf("entry = created %d failed %d kind %s; want 5, 1, opening_bills", e.Created(), e.Failed(), e.Kind())
+	}
+	other := tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString()))
+	if err := sub.HandleOpeningBillsImported(other, evt); err == nil || !messaging.IsNonRetryable(err) {
+		t.Fatalf("another tenant's envelope = %v; want a non-retryable refusal", err)
 	}
 }

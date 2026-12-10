@@ -79,6 +79,10 @@ type Commands struct {
 	// and their credit accounts, in one transaction with the import ledger. Nil until the composition root
 	// wires it with the ledger and the bulk import budget: Orders then serves no import route.
 	ImportCustomerAccounts *command.ImportCustomerAccountsHandler
+	// ImportOpeningBills lands an opening_bills workbook chunk row by row (ADR 0081): customers' opening
+	// receivables and, through Purchase, suppliers' opening payables, in one transaction with the import
+	// ledger. Nil until the composition root wires it with the ledger and the bulk import budget.
+	ImportOpeningBills *command.ImportOpeningBillsHandler
 }
 
 // Queries aggregates all Orders query handlers.

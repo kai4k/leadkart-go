@@ -145,11 +145,11 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 		if sku == "" {
 			sku = strings.ToUpper(trimmed(r.Key))
 		}
-		if reason, bad := textReason(importFieldSKU, sku, product.SKUMaxLength); bad {
+		if reason, bad := bulkimport.TextReason(importFieldSKU, sku, product.SKUMaxLength); bad {
 			toFix(res, i, reason)
 			continue
 		}
-		if reason, bad := textReason(importFieldName, trimmed(r.Name), product.NameMaxLength); bad {
+		if reason, bad := bulkimport.TextReason(importFieldName, trimmed(r.Name), product.NameMaxLength); bad {
 			toFix(res, i, reason)
 			continue
 		}

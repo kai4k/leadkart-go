@@ -91,3 +91,27 @@ func TestTriage_AKeyHoldingNULIsToFix(t *testing.T) {
 	require.Equal(t, "invalid_characters", bulkimport.SourceKeyCode("S\x001"))
 	require.Empty(t, bulkimport.SourceKeyCode("S1"))
 }
+
+func TestWaitingFor_IsTheParentAReasonWaitsFor(t *testing.T) {
+	t.Parallel()
+	ref := bulkimport.Ref{Kind: "customer_accounts", SourceKey: "C9"}
+	reasons := []bulkimport.Reason{{Code: "invalid", Field: "bill_date"}, {Code: "waiting_for", Field: "party_key", Ref: &ref}}
+	got := bulkimport.WaitingFor(reasons)
+	require.Equal(t, &ref, got)
+	got.SourceKey = "C1"
+	require.Equal(t, "C9", reasons[1].Ref.SourceKey, "the answer is a copy")
+	require.Nil(t, bulkimport.WaitingFor([]bulkimport.Reason{{Code: "duplicate_in_workbook", Ref: &ref}}))
+	require.Nil(t, bulkimport.WaitingFor(nil))
+}
+
+func TestTextReason(t *testing.T) {
+	t.Parallel()
+	_, bad := bulkimport.TextReason("bill_number", "INV-1", 5)
+	require.False(t, bad)
+	r, bad := bulkimport.TextReason("bill_number", "INV-100", 5)
+	require.True(t, bad)
+	require.Equal(t, bulkimport.Reason{Code: "too_long", Field: "bill_number"}, r)
+	r, bad = bulkimport.TextReason("bill_number", "IN\x00V", 5)
+	require.True(t, bad)
+	require.Equal(t, bulkimport.Reason{Code: "invalid_characters", Field: "bill_number"}, r)
+}

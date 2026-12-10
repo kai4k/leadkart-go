@@ -14,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
@@ -280,7 +279,7 @@ func land[R bulkimport.Keyed](ctx context.Context, d importDeps, kind bulkimport
 			if err != nil {
 				return fmt.Errorf("hold row %d: %w", i, err)
 			}
-			l.Holds = append(l.Holds, bulkimport.Held{SourceKey: r.SourceKey, Payload: payload, Reasons: r.Reasons, WaitingFor: waitingFor(r.Reasons)})
+			l.Holds = append(l.Holds, bulkimport.Held{SourceKey: r.SourceKey, Payload: payload, Reasons: r.Reasons, WaitingFor: bulkimport.WaitingFor(r.Reasons)})
 		}
 	}
 	tid := tenancy.ID(c.tenantID.String())
@@ -312,17 +311,6 @@ func land[R bulkimport.Keyed](ctx context.Context, d importDeps, kind bulkimport
 	return nil
 }
 
-// waitingFor is the parent a to-fix row waits for, nil when it waits for none.
-func waitingFor(reasons []bulkimport.Reason) *bulkimport.Ref {
-	for _, r := range reasons {
-		if r.Code == bulkimport.CodeWaitingFor && r.Ref != nil {
-			ref := *r.Ref
-			return &ref
-		}
-	}
-	return nil
-}
-
 // recordIDs is the ids of the created rows of res, in row order, as UUIDs.
 func recordIDs(res []bulkimport.Landed) ([]uuid.UUID, error) {
 	var out []uuid.UUID
@@ -341,20 +329,6 @@ func recordIDs(res []bulkimport.Landed) ([]uuid.UUID, error) {
 // toFix marks row i to fix for reason.
 func toFix(res []bulkimport.Landed, i int, reasons ...bulkimport.Reason) {
 	res[i].State, res[i].Reasons, res[i].ID, res[i].Notes, res[i].MissingFields = bulkimport.StateToFix, reasons, "", nil, nil
-}
-
-// textReason is the to-fix reason of a required text field over its limit or with characters a
-// text column cannot hold; ok is false when the text is fine.
-func textReason(field, v string, maxChars int) (bulkimport.Reason, bool) {
-	err := textlimit.Chars(field, v, maxChars)
-	switch {
-	case err == nil:
-		return bulkimport.Reason{}, false
-	case errors.Is(err, textlimit.ErrInvalidCharacters):
-		return bulkimport.Reason{Code: bulkimport.CodeInvalidCharacters, Field: field}, true
-	default:
-		return bulkimport.Reason{Code: bulkimport.CodeTooLong, Field: field}, true
-	}
 }
 
 // landedState is the state of a record created with gaps.

@@ -192,6 +192,8 @@ func TestDueDate_MSMECap(t *testing.T) {
 	require.Equal(t, d.AddDate(0, 0, 90), bill.DueOn(d, 90, false))
 	require.Equal(t, d.AddDate(0, 0, 45), bill.DueOn(d, 90, true), "a micro or small supplier is paid within 45 days")
 	require.Equal(t, d.AddDate(0, 0, 30), bill.DueOn(d, 30, true))
+	require.Equal(t, 45, bill.TermsDays(90, true), "the terms a bill is due on, capped alike")
+	require.Equal(t, 90, bill.TermsDays(90, false))
 }
 
 func TestInvoiceKeyAndFiscalYear(t *testing.T) {

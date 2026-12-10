@@ -468,3 +468,35 @@ func TestCustomerAccount_AddManyImported(t *testing.T) {
 	require.Equal(t, 1, operatorRows)
 	require.Equal(t, 3, total, "plus the member's later change")
 }
+
+// An opening_bills import reads the terms its customers' accounts set, in one statement: an account
+// that leaves its terms to the company default, a customer with no account and another company's
+// account are not answered.
+func TestCustomerAccount_ListTermsDays(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCustomerAccountRepository(pool, tx)
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	limit := int64(100)
+	own, zero, limitOnly, none, foreign := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	add := func(tid tenant.ID, lead string, terms *int, limit *int64) {
+		t.Helper()
+		a, err := customeraccount.NewImported(tid, lead, terms, limit, membership.ID(uuid.NewString()), uuid.Nil, now)
+		require.NoError(t, err)
+		require.NoError(t, repo.AddMany(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), tid, []*customeraccount.Account{a}))
+	}
+	add(tid, own, intPtr(30), nil)
+	add(tid, zero, intPtr(0), nil)
+	add(tid, limitOnly, nil, &limit)
+	add(other, foreign, intPtr(60), nil)
+
+	got, err := repo.ListTermsDays(ctx, tid, []string{own, zero, limitOnly, none, foreign})
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{own: 30, zero: 0}, got)
+
+	empty, err := repo.ListTermsDays(ctx, tid, nil)
+	require.NoError(t, err)
+	require.Empty(t, empty)
+}

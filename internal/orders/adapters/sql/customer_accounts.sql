@@ -178,3 +178,13 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(created_by)::uuid[]) AS created_by,
                unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
                unnest(sqlc.arg(changed_ats)::timestamptz[]) AS changed_at) AS u;
+
+-- name: ListCustomerAccountTerms :many
+-- The own credit terms of the accounts among the leads asked that set them (an opening bills import
+-- chunk works its missing due dates out from them): a lead missing from the answer is on the company
+-- default. Served by the primary key (tenant_id, customer_lead_id); bounded by the leads asked.
+SELECT customer_lead_id, terms_days::int AS terms_days
+FROM   orders.customer_accounts
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    customer_lead_id = ANY(sqlc.arg('customer_lead_ids')::uuid[])
+AND    terms_days IS NOT NULL;

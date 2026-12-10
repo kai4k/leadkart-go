@@ -82,27 +82,47 @@ func (f *fakeCustomerLeads) profileOf(t *testing.T, leadID string) command.Custo
 	return command.CustomerProfile{}
 }
 
-// fakeImportLedger is the imports module's ledger: claims in memory, every Land recorded.
+// fakeImportLedger is the imports module's ledger: claims in memory per kind, every Land recorded;
+// landErr, when set, is what Land answers (a key another writer claimed meanwhile).
 type fakeImportLedger struct {
-	claimed     map[string]bulkimport.Known
+	claimed     map[bulkimport.Kind]map[string]bulkimport.Known
 	lands       []bulkimport.Landing
 	knownCalled int
+	landErr     error
 }
 
-func (l *fakeImportLedger) Known(_ context.Context, _ tenancy.ID, _ bulkimport.Kind, keys []string) (map[string]bulkimport.Known, error) {
+func newFakeImportLedger() *fakeImportLedger {
+	return &fakeImportLedger{claimed: map[bulkimport.Kind]map[string]bulkimport.Known{}}
+}
+
+// claim records key of kind as landed by an earlier import, as record id.
+func (l *fakeImportLedger) claim(kind bulkimport.Kind, key, id string) {
+	if l.claimed[kind] == nil {
+		l.claimed[kind] = map[string]bulkimport.Known{}
+	}
+	l.claimed[kind][key] = bulkimport.Known{RecordID: id, ImportID: uuid.New()}
+}
+
+func (l *fakeImportLedger) Known(_ context.Context, _ tenancy.ID, kind bulkimport.Kind, keys []string) (map[string]bulkimport.Known, error) {
 	l.knownCalled++
 	out := map[string]bulkimport.Known{}
 	for _, k := range keys {
-		if got, ok := l.claimed[k]; ok {
+		if got, ok := l.claimed[kind][k]; ok {
 			out[k] = got
 		}
 	}
 	return out, nil
 }
 
-func (l *fakeImportLedger) Land(_ context.Context, _ tenancy.ID, importID uuid.UUID, _ bulkimport.Kind, _ bulkimport.Actor, land bulkimport.Landing) (int, error) {
+func (l *fakeImportLedger) Land(_ context.Context, _ tenancy.ID, importID uuid.UUID, kind bulkimport.Kind, _ bulkimport.Actor, land bulkimport.Landing) (int, error) {
+	if l.landErr != nil {
+		return 0, l.landErr
+	}
+	if l.claimed[kind] == nil {
+		l.claimed[kind] = map[string]bulkimport.Known{}
+	}
 	for k, id := range land.Claims {
-		l.claimed[k] = bulkimport.Known{RecordID: id, ImportID: importID}
+		l.claimed[kind][k] = bulkimport.Known{RecordID: id, ImportID: importID}
 	}
 	l.lands = append(l.lands, land)
 	return len(land.Holds), nil
@@ -125,7 +145,7 @@ func newCustomerImport(t *testing.T) *customerImport {
 	ci := &customerImport{
 		leads:    &fakeCustomerLeads{held: map[string]string{}},
 		accounts: customeraccounttest.NewFakeRepository(),
-		ledger:   &fakeImportLedger{claimed: map[string]bulkimport.Known{}},
+		ledger:   newFakeImportLedger(),
 		events:   &fakeEnqueuer{},
 	}
 	n := 0
@@ -363,7 +383,7 @@ func heldKeys(l bulkimport.Landing) []string {
 func TestImportCustomerAccounts_CommitHoldsToFixRowsAndEmitsOneEvent(t *testing.T) {
 	t.Parallel()
 	ci := newCustomerImport(t)
-	ci.ledger.claimed["C0"] = bulkimport.Known{RecordID: leadL1, ImportID: uuid.New()}
+	ci.ledger.claim(bulkimport.KindCustomerAccounts, "C0", leadL1)
 	res := ci.commit(t,
 		customerRow("C1", "Sharma Medicals", complete("9829012345")),
 		customerRow("C2", "Gupta Pharma"),

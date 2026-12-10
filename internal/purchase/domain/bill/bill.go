@@ -221,11 +221,16 @@ func FiscalYear(d time.Time) string {
 
 // DueOn is the date a bill must be paid by under the supplier's terms.
 func DueOn(billDate time.Time, termsDays int, msmeCapped bool) time.Time {
-	days := termsDays
-	if msmeCapped && days > MSMEDueCapDays {
-		days = MSMEDueCapDays
+	return billDate.AddDate(0, 0, TermsDays(termsDays, msmeCapped))
+}
+
+// TermsDays is the days a bill of a supplier on termsDays is due after: its terms, at most
+// [MSMEDueCapDays] for a micro or small supplier.
+func TermsDays(termsDays int, msmeCapped bool) int {
+	if msmeCapped && termsDays > MSMEDueCapDays {
+		return MSMEDueCapDays
 	}
-	return billDate.AddDate(0, 0, days)
+	return termsDays
 }
 
 func checkLine(pre string, l LineInput) error {

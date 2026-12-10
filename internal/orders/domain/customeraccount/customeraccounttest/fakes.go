@@ -48,6 +48,17 @@ func (r *FakeRepository) AddMany(_ context.Context, tid tenant.ID, accounts []*c
 	return nil
 }
 
+// ListTermsDays answers the stored accounts among leadIDs that set their own terms.
+func (r *FakeRepository) ListTermsDays(_ context.Context, tid tenant.ID, leadIDs []string) (map[string]int, error) {
+	out := map[string]int{}
+	for _, lead := range leadIDs {
+		if s, ok := r.rows[key(tid, lead)]; ok && s.TermsDays != nil {
+			out[lead] = *s.TermsDays
+		}
+	}
+	return out, nil
+}
+
 func snapshotOf(tid tenant.ID, a *customeraccount.Account) customeraccount.Snapshot {
 	return customeraccount.Snapshot{
 		TenantID: tid, LeadID: a.LeadID(), TermsDays: a.TermsDays(), LimitPaise: a.LimitPaise(), Hold: a.Hold(),
