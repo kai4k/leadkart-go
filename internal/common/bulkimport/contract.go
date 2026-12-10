@@ -29,19 +29,42 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 )
 
-// paths are the bulk import routes (POST), one per kind built: the idempotency middleware's
-// oversize answer ([AnswerOversized]) names them. A new kind's route joins the list.
-var paths = []string{
-	"/api/v1/users/bulk",
-	"/api/v1/purchase/suppliers/bulk",
-	"/api/v1/inventory/products/bulk",
-	"/api/v1/inventory/batches/bulk",
-	"/api/v1/orders/customer-accounts/bulk",
-	"/api/v1/orders/opening-bills/bulk",
+// route is one kind's bulk import route (POST).
+type route struct {
+	kind Kind
+	path string
 }
 
-// Paths is the bulk import routes' paths, a fresh copy on each call.
-func Paths() []string { return slices.Clone(paths) }
+// routes are the bulk import routes, one per kind built: the one table the idempotency middleware's
+// oversize answer ([AnswerOversized]) and every client (cmd/import-workbook) read. A new kind's
+// route joins the list.
+var routes = []route{
+	{KindUsers, "/api/v1/users/bulk"},
+	{KindSuppliers, "/api/v1/purchase/suppliers/bulk"},
+	{KindProducts, "/api/v1/inventory/products/bulk"},
+	{KindBatches, "/api/v1/inventory/batches/bulk"},
+	{KindCustomerAccounts, "/api/v1/orders/customer-accounts/bulk"},
+	{KindOpeningBills, "/api/v1/orders/opening-bills/bulk"},
+}
+
+// Paths is the bulk import routes' paths, a fresh slice on each call.
+func Paths() []string {
+	out := make([]string, 0, len(routes))
+	for _, r := range routes {
+		out = append(out, r.path)
+	}
+	return out
+}
+
+// PathOf is the bulk import route of kind; false for a kind with none (leads).
+func PathOf(kind Kind) (string, bool) {
+	for _, r := range routes {
+		if r.kind == kind {
+			return r.path, true
+		}
+	}
+	return "", false
+}
 
 // MaxRows is the most rows one chunk carries.
 const MaxRows = 500

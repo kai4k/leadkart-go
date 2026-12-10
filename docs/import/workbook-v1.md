@@ -8,7 +8,9 @@ This is the contract between whatever builds an import workbook (a MARG exporter
 - The sheets are, in link order: Suppliers, Products, Batches, Customers, Open bills. A link only points at an earlier sheet.
 - Each sheet is imported on its own as one import of one bulk-import kind.
 - Unknown sheets and unknown columns are ignored with a warning. Missing optional columns are fine.
-- A missing `Source key` column or a missing name column refuses that sheet only, not the workbook.
+- A known column that appears twice in a sheet's header refuses that sheet, naming the column. An unknown column that appears twice is ignored with a warning.
+- Merged cells read only in their top-left cell. The importer warns once per merged range, naming it.
+- A missing `Source key` column or a missing name column refuses that sheet only, not the workbook. Open bills is the exception: its name column, `Bill number`, is required only on a bill, so a sheet without it is read (an opening difference needs none; Go sends each bill back to be fixed).
 - Importer columns hold values, never formulas. A formula cell with no stored value reads as empty, and the importer names the sheet and cell in a warning. It never sends formula text.
 - `Notes` and `Filled from` are information columns. They are never sent to the server. The importer writes its own notes and the server's notes into the result workbook.
 
@@ -29,9 +31,12 @@ The `Read me` sheet holds one label per row: the label in column A, its value in
 - Dates are ISO `YYYY-MM-DD` or Excel dates. Expiry is a month, `YYYY-MM`.
 - Money is in rupees with at most 2 decimals. Indian digit grouping (`1,23,456.50`) and the `₹` sign are accepted in text cells. A negative amount is kept.
 - Whole numbers have no decimals.
-- Yes/No columns read `Yes` or `No`.
-- Choice columns read one of the listed values.
-- HSN, mobile, PIN and GSTIN are text. The importer turns an Excel number into its digits (no decimals, no exponent) and warns that a leading zero may have been lost.
+- An Excel number reads as Excel shows it: rounded to 15 significant digits (so `0.1+0.2` reads `0.3`). A number with a percent format reads as its percent (`0.12` formatted `0%` reads `12`).
+- Excel dates follow the workbook's date system, 1900 or 1904. An ISO date-time in a text cell reads as its date.
+- An Excel error value (`#N/A`, `#REF!`, `#VALUE!`, `#DIV/0!`, `#NAME?`, `#NUM!`, `#NULL!`) reads as empty, with a warning on its cell.
+- Yes/No columns read `Yes` or `No`; an Excel TRUE/FALSE reads as yes/no there, and as `TRUE`/`FALSE` in any other column.
+- Choice columns read one of the listed values. The importer warns on any other value and sends it; the server decides.
+- HSN, mobile, PIN and GSTIN are text. The importer turns an Excel number into its digits (no decimals, no exponent). For HSN it warns that a leading zero may have been lost (an Indian PIN or mobile never starts with 0, and a GSTIN holds letters).
 - The server parses and judges every value. The importer only undoes Excel formatting.
 
 ## Source key
@@ -154,7 +159,7 @@ The customer `Name` is the lead's title. `Contact name` is the person to speak t
 | `Party kind` | `party_kind` | choice: Customer, Supplier |  |
 | `Party key` | `party_key` | text |  |
 | `Entry` | `entry` | choice: Bill, Opening difference |  |
-| `Bill number` | `bill_number` | text | Yes |
+| `Bill number` | `bill_number` | text | When Entry is Bill |
 | `Bill date` | `bill_date` | date |  |
 | `Due date` | `due_date` | date |  |
 | `Bill amount (₹)` | `bill_amount` | money |  |

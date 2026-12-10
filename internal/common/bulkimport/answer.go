@@ -77,7 +77,7 @@ func WriteResults(w http.ResponseWriter, results []RowResult) {
 // [ErrCodeTooLarge], the answer [Decode] gives without X-Command-Id; any other request writes
 // nothing and answers false (the middleware's generic 413).
 func AnswerOversized(w http.ResponseWriter, r *http.Request) bool {
-	if r.Method != http.MethodPost || !slices.Contains(paths, r.URL.Path) {
+	if r.Method != http.MethodPost || !slices.Contains(Paths(), r.URL.Path) {
 		return false
 	}
 	writeTooLarge(w)
