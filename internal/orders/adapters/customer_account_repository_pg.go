@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -81,7 +82,7 @@ func (r *CustomerAccountRepository) load(ctx context.Context, q *db.Queries, ten
 	return customeraccount.UnmarshalFromDB(customeraccount.Snapshot{
 		TenantID: tenantID, LeadID: lid.String(), TermsDays: termsFromPg(row.TermsDays), LimitPaise: limit,
 		Hold: customeraccount.Hold(row.Hold), HoldReason: row.HoldReason, Version: row.Version,
-		UpdatedBy: membership.ID(pgconv.UUIDFromPg(row.UpdatedByMembershipID).String()), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
+		UpdatedBy: membership.ID(optionalID(row.UpdatedByMembershipID)), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 	}), nil
 }
 
@@ -169,6 +170,73 @@ func (r *CustomerAccountRepository) store(ctx context.Context, q *db.Queries, ti
 		return fmt.Errorf("customer account: history: %w", err)
 	}
 	return nil
+}
+
+// AddMany stores a workbook import chunk's accounts ([customeraccount.NewImported]) and their history
+// rows: one multi-row INSERT ... SELECT FROM unnest per table (ADR 0080), joining the chunk's
+// transaction when ctx carries one, else its own tenant-scoped one. A customer that already has an
+// account is a primary-key violation: an import only creates accounts for the leads it creates.
+func (r *CustomerAccountRepository) AddMany(ctx context.Context, tenantID tenant.ID, accounts []*customeraccount.Account) error {
+	if len(accounts) == 0 {
+		return nil
+	}
+	rows, history, err := importedAccountParams(tenantID, accounts)
+	if err != nil {
+		return err
+	}
+	return r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		if err := q.InsertImportedCustomerAccounts(ctx, rows); err != nil {
+			return fmt.Errorf("customer accounts: insert imported: %w", err)
+		}
+		if err := q.InsertImportedCustomerAccountHistory(ctx, history); err != nil {
+			return fmt.Errorf("customer accounts: insert imported history: %w", err)
+		}
+		return nil
+	})
+}
+
+// noValue is how a missing term or limit travels in the import arrays (the statement stores NULL).
+const noValue = -1
+
+// importedAccountParams is the column arrays of [CustomerAccountRepository.AddMany], one element per
+// account, from each account's one history change (the import's).
+func importedAccountParams(tenantID tenant.ID, accounts []*customeraccount.Account) (db.InsertImportedCustomerAccountsParams, db.InsertImportedCustomerAccountHistoryParams, error) {
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return db.InsertImportedCustomerAccountsParams{}, db.InsertImportedCustomerAccountHistoryParams{}, err
+	}
+	n := len(accounts)
+	rows := db.InsertImportedCustomerAccountsParams{TenantID: tid, CustomerLeadIds: make([]pgtype.UUID, n), TermsDays: make([]int32, n),
+		LimitPaise: make([]int64, n), CreatedBy: make([]pgtype.UUID, n), OperatorPersonIds: make([]pgtype.UUID, n), UpdatedAts: make([]pgtype.Timestamptz, n)}
+	history := db.InsertImportedCustomerAccountHistoryParams{TenantID: tid, Reason: customeraccount.ImportedReason, Ids: make([]pgtype.UUID, n)}
+	for i, a := range accounts {
+		changes := a.PullChanges()
+		if a.TenantID() != tenantID || len(changes) != 1 || changes[0].Reason != customeraccount.ImportedReason {
+			return db.InsertImportedCustomerAccountsParams{}, db.InsertImportedCustomerAccountHistoryParams{},
+				fmt.Errorf("customer accounts: insert imported: account of lead %s is not a new import of %s", a.LeadID(), tenantID)
+		}
+		ch := changes[0]
+		if rows.CustomerLeadIds[i], err = pgconv.ParseUUID("customer lead id", a.LeadID()); err != nil {
+			return db.InsertImportedCustomerAccountsParams{}, db.InsertImportedCustomerAccountHistoryParams{}, err
+		}
+		if rows.CreatedBy[i], err = optionalUUID("created by", ch.By.String()); err != nil {
+			return db.InsertImportedCustomerAccountsParams{}, db.InsertImportedCustomerAccountHistoryParams{}, err
+		}
+		rows.TermsDays[i], rows.LimitPaise[i] = noValue, noValue
+		if ch.TermsDays != nil {
+			rows.TermsDays[i] = int32(*ch.TermsDays) //nolint:gosec // 0..365, checked by the aggregate
+		}
+		if ch.LimitPaise != nil {
+			rows.LimitPaise[i] = *ch.LimitPaise
+		}
+		rows.OperatorPersonIds[i] = pgconv.PgUUIDOrNull(ch.Operator)
+		rows.UpdatedAts[i] = pgconv.PgRequiredTimestamp(ch.At)
+		history.Ids[i] = pgconv.PgUUID(uuid.New())
+	}
+	history.CustomerLeadIds, history.TermsDays, history.LimitPaise = rows.CustomerLeadIds, rows.TermsDays, rows.LimitPaise
+	history.CreatedBy, history.OperatorPersonIds, history.ChangedAts = rows.CreatedBy, rows.OperatorPersonIds, rows.UpdatedAts
+	return rows, history, nil
 }
 
 func lockCustomerCredit(ctx context.Context, q *db.Queries, tid, lid uuid.UUID) error {

@@ -142,3 +142,39 @@ FROM (
     CROSS  JOIN LATERAL (SELECT (r.outstanding_paise - COALESCE(oc.applied_paise, 0))::bigint AS owed) n
     WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.customer_lead_id = sqlc.arg('customer_lead_id')
     AND    r.outstanding_paise >= 1 AND n.owed >= 1) owed;
+
+-- name: InsertImportedCustomerAccounts :exec
+-- The accounts of one workbook import chunk (customeraccount.NewImported) through
+-- CustomerAccountRepository.AddMany: one multi-row statement for ONE tenant, INSERT ... SELECT FROM
+-- unnest, never COPY (ADR 0080: COPY is refused under FORCE RLS). Each is a new customer lead's first
+-- account, version 1, hold auto. A missing term or limit travels as -1 and is stored NULL (the company
+-- default); the author is a membership or the importing operator's person, the other NULL.
+INSERT INTO orders.customer_accounts (
+    tenant_id, customer_lead_id, terms_days, limit_paise, hold, hold_reason, version,
+    created_by_membership_id, updated_by_membership_id, operator_person_id, updated_at
+)
+SELECT sqlc.arg(tenant_id)::uuid, u.customer_lead_id, NULLIF(u.terms_days, -1), NULLIF(u.limit_paise, -1),
+       'auto', '', 1, u.created_by, u.created_by, u.operator_person_id, u.updated_at
+FROM   (SELECT unnest(sqlc.arg(customer_lead_ids)::uuid[]) AS customer_lead_id,
+               unnest(sqlc.arg(terms_days)::int[]) AS terms_days,
+               unnest(sqlc.arg(limit_paise)::bigint[]) AS limit_paise,
+               unnest(sqlc.arg(created_by)::uuid[]) AS created_by,
+               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg(updated_ats)::timestamptz[]) AS updated_at) AS u;
+
+-- name: InsertImportedCustomerAccountHistory :exec
+-- The history row of each account InsertImportedCustomerAccounts wrote (reason "Imported", version 1),
+-- one multi-row statement for the chunk.
+INSERT INTO orders.customer_account_history (
+    id, tenant_id, customer_lead_id, version, terms_days, limit_paise, hold, hold_reason, reason,
+    created_by_membership_id, operator_person_id, changed_at
+)
+SELECT u.id, sqlc.arg(tenant_id)::uuid, u.customer_lead_id, 1, NULLIF(u.terms_days, -1), NULLIF(u.limit_paise, -1),
+       'auto', '', sqlc.arg(reason)::text, u.created_by, u.operator_person_id, u.changed_at
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(customer_lead_ids)::uuid[]) AS customer_lead_id,
+               unnest(sqlc.arg(terms_days)::int[]) AS terms_days,
+               unnest(sqlc.arg(limit_paise)::bigint[]) AS limit_paise,
+               unnest(sqlc.arg(created_by)::uuid[]) AS created_by,
+               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg(changed_ats)::timestamptz[]) AS changed_at) AS u;

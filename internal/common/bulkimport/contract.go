@@ -34,6 +34,7 @@ import (
 var paths = []string{
 	"/api/v1/users/bulk",
 	"/api/v1/purchase/suppliers/bulk",
+	"/api/v1/orders/customer-accounts/bulk",
 }
 
 // Paths is the bulk import routes' paths, a fresh copy on each call.

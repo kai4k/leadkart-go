@@ -6623,6 +6623,73 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/customer-accounts/bulk:
+    post:
+      tags: [orders]
+      summary: Import customers with their credit accounts, row by row (workbook importer)
+      description: |
+        Workbook importer (ADR 0081), the Customers sheet. The browser sends the sheet in chunks of 1 to 500 rows, each
+        under the 1 MiB body limit, first as a dry run (`dry_run: true`: every row's state, nothing written; a first dry
+        run may leave `import_id` out and Go mints it) and then for real. Every row lands on its own, in one of four
+        states: `created`, `incomplete` (created with `missing_fields`), `already_there` (its `source_key` was imported
+        before: skipped, `id` names the customer) or `to_fix` (`reasons`; a commit holds it in the Import inbox). A row
+        that cannot land never stops the others.
+
+        Each customer becomes a CRM lead at stage `converted`, source `imported`, carrying the import; no follow-up task
+        is opened for it (no `crm.lead_converted.v1`). A row that gives `credit_limit` (rupees, not negative) or
+        `terms_days` (0 to 365) also gets its Orders customer account (`GET /orders/customer-accounts/{leadId}`, version
+        1, history reason `Imported`); the lead and its account commit together. Only `name` and `source_key` are
+        required. The phone is read as an Indian mobile (`98290 12345`, `+91-98290-12345`, `09829012345`) and stored
+        +91 and 10 digits; the state comes from the GSTIN, else the `state` column (a name, a former name, an alpha or
+        a GST code). A value Go cannot keep (phone, pincode, state, gstin, pan, email, business_type, medicine_system,
+        credit_limit, terms_days, or a text over 200 characters) is left empty with a `notes` entry. A customer missing
+        `phone` (blocks calling), `pincode` or `address` (dispatch) or `state_code` (quoting, invoicing) lands
+        `incomplete`.
+
+        `to_fix` reasons: `required` / `too_long` (`source_key`, `name`), `invalid` (`name`), `duplicate_in_workbook`
+        (the key is on an earlier row of the import), `clashes_with` `phone` (one phone is one customer: `record_id` is
+        the lead already holding it, an earlier chunk's customer included; a repeat of an earlier row of the chunk names
+        that row in `ref` and, on a commit, its new lead in `record_id`).
+
+        A commit needs `X-Command-Id` (400 `import_command_id_required` without it, nothing read); a chunk retried
+        under it replays the stored 200. A lead written by someone else during the commit is 409 `import_conflict`
+        when it persists; a fresh dry run names the row. Every chunk spends one token of the company's bulk import
+        budget (429 `import_rate_limited` with `Retry-After`). A body over 1 MiB is 413 `import_chunk_too_large`.
+        Members holding `orders.customers.import` import; LeadKart staff import inside an impersonation session (the
+        operator is recorded as the author).
+      x-required-permissions: [orders.customers.import]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: |
+            The chunk's idempotency key (UUID; see the XCommandId component). Required on a commit (`dry_run: false`):
+            without it, 400 `import_command_id_required`. A dry run may omit it.
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportCustomerAccountsRequest' }
+      responses:
+        '200':
+          description: The import and every row's outcome, in row order; a commit's created and incomplete rows carry the new lead `id`
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/cheques:
     get:
       tags: [orders]
@@ -11322,6 +11389,42 @@ components:
           required: [results]
           properties:
             results: { type: array, items: { $ref: '#/components/schemas/BulkImportRowResult' } }
+
+    BulkImportCustomerAccountsRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean, description: "Every row's state only: nothing is written." }
+        import_id: { type: string, format: uuid, description: "Go's: minted on the sheet's first dry run (sent without one) and sent on every later chunk. A commit must send it." }
+        file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
+        last_chunk: { type: boolean, description: "This is the import's final chunk." }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys this run takes as landed (earlier chunks of the sheet; a repeat is `duplicate_in_workbook`). At most 1,500 in all." }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportCustomerRow' } }
+
+    BulkImportCustomerRow:
+      type: object
+      additionalProperties: false
+      description: One customer as the sheet has it; every value a string, parsed by Go.
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the customer (at most 200 characters); required." }
+        name: { type: string, description: "The customer's name (at most 200 characters); required." }
+        contact_person: { type: string }
+        address_line1: { type: string }
+        address_line2: { type: string }
+        city: { type: string }
+        district: { type: string }
+        pincode: { type: string, description: "Six digits, not starting with 0." }
+        state: { type: string, description: "A state name, former name, alpha or GST code; the GSTIN's state wins, and a cell naming another state is noted." }
+        gstin: { type: string }
+        pan: { type: string }
+        drug_licence_numbers: { type: string }
+        phone: { type: string, description: "An Indian mobile, as people write it." }
+        email: { type: string }
+        credit_limit: { type: string, description: "Rupees, at most 2 decimals, not negative." }
+        terms_days: { type: string, description: "Whole days, 0 to 365." }
+        business_type: { type: string, description: "PCD or Third party." }
+        medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
 
     BulkLandingAnswer:
       type: object

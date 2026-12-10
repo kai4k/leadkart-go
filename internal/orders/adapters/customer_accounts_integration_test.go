@@ -8,6 +8,7 @@ package adapters_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -401,4 +402,69 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		require.Contains(t, names, "idx_orders_receivables_openings", "%s plan: the cover does not read the customer's openings by its index:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
 	}
+}
+
+// An import chunk's accounts land at version 1 with one "Imported" history row each, by a member or by
+// LeadKart staff inside operator scope (no membership: the operator's person is the author); a later
+// change by a member moves on from version 1. Joined to the caller's transaction, a failure later in it
+// leaves no account.
+func TestCustomerAccount_AddManyImported(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCustomerAccountRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	member, operator := membership.ID(uuid.NewString()), uuid.New()
+	byMember, byOperator, rolledBack := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	limit := int64(2_500_000)
+
+	a, err := customeraccount.NewImported(tid, byMember, intPtr(30), &limit, member, uuid.Nil, now)
+	require.NoError(t, err)
+	b, err := customeraccount.NewImported(tid, byOperator, intPtr(0), nil, "", operator, now)
+	require.NoError(t, err)
+	require.NoError(t, repo.AddMany(ctx, tid, []*customeraccount.Account{a, b}))
+
+	got, err := repo.Get(ctx, tid, byMember)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, got.Version())
+	require.Equal(t, 30, *got.TermsDays())
+	require.Equal(t, limit, *got.LimitPaise())
+	require.Equal(t, member, got.UpdatedBy())
+	got, err = repo.Get(ctx, tid, byOperator)
+	require.NoError(t, err)
+	require.Equal(t, 0, *got.TermsDays())
+	require.Nil(t, got.LimitPaise(), "no limit given: the company default")
+	require.Empty(t, got.UpdatedBy(), "an operator import has no member author")
+
+	// a member changes the operator-imported account afterwards
+	require.NoError(t, repo.UpdateByID(ctx, tid, byOperator, 1, func(acc *customeraccount.Account) (bool, error) {
+		return true, acc.Change(customeraccount.ChangeInput{TermsDays: intPtr(45), Hold: customeraccount.HoldAuto, Reason: "agreed", By: member, Now: now})
+	}))
+
+	// joined to a transaction that fails later: nothing stays
+	boom := errors.New("later step failed")
+	c, err := customeraccount.NewImported(tid, rolledBack, intPtr(15), nil, member, uuid.Nil, now)
+	require.NoError(t, err)
+	err = tx.WithinTenantTx(ctx, tid.String(), func(ctx context.Context) error {
+		if err := repo.AddMany(ctx, tid, []*customeraccount.Account{c}); err != nil {
+			return err
+		}
+		return boom
+	})
+	require.ErrorIs(t, err, boom)
+	got, err = repo.Get(ctx, tid, rolledBack)
+	require.NoError(t, err)
+	require.Zero(t, got.Version(), "the rolled-back account is not stored")
+
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
+	var imported, operatorRows, total int
+	require.NoError(t, owner.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE reason = 'Imported' AND version = 1),
+		count(*) FILTER (WHERE operator_person_id = $2 AND created_by_membership_id IS NULL), count(*)
+		FROM orders.customer_account_history WHERE tenant_id = $1`, tid.String(), operator.String()).Scan(&imported, &operatorRows, &total))
+	require.Equal(t, 2, imported, "one Imported history row per account")
+	require.Equal(t, 1, operatorRows)
+	require.Equal(t, 3, total, "plus the member's later change")
 }

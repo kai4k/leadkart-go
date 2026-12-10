@@ -5,9 +5,11 @@
 //
 // The route list comes from the shared scanner (route_scan_test.go); the
 // behaviour comes from serving each scanned route through the real route
-// registrations of every module (their AddRoutes, zero-value applications: a
-// request that passes its gate may fail inside the handler, which only means the
-// gate let it through).
+// registrations of every module (their AddRoutes over applications with no
+// dependencies, except that a route a module serves only once wired is mounted
+// wired: a request that passes its gate may fail inside the handler, which only
+// means the gate let it through). TestArch_EveryScannedRouteIsMounted proves the
+// mux serves every scanned route under its own pattern.
 package architecture_test
 
 import (
@@ -44,6 +46,7 @@ import (
 	notificationsapp "github.com/leadkart/leadkart-go/internal/notifications/app"
 	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	platformapp "github.com/leadkart/leadkart-go/internal/platform/app"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
@@ -87,9 +90,15 @@ func (liveValidator) IsSessionLive(context.Context, string, string, tenant.ID) (
 	return true, nil
 }
 
-// allRoutesMux registers every module's routes exactly as cmd/api newServer
-// does (same AddRoutes), against zero-value applications.
+// allRoutesMux is allRoutesServeMux behind the panic recovery cmd/api serves it with.
 func allRoutesMux(verifier authn.Verifier, validator authn.StampValidator) http.Handler {
+	return httpmw.Recover(slog.New(slog.NewTextHandler(io.Discard, nil)))(allRoutesServeMux(verifier, validator))
+}
+
+// allRoutesServeMux registers every module's routes exactly as cmd/api newServer
+// does (same AddRoutes), against applications with no dependencies; a route a
+// module serves only once wired is mounted wired.
+func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) *http.ServeMux {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
 	identityports.AddRoutes(mux, log, identityapp.Application{}, verifier, validator)
@@ -98,13 +107,15 @@ func allRoutesMux(verifier authn.Verifier, validator authn.StampValidator) http.
 	crmports.AddRoutes(mux, log, crmapp.Application{}, verifier, validator)
 	tasksports.AddRoutes(mux, log, tasksapp.Application{}, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchapp.Application{}, verifier, validator)
-	ordersports.AddRoutes(mux, log, ordersapp.Application{}, verifier, validator)
+	// Orders serves its customer import only when wired (cmd/api, importDeps): mounted wired, as in production
+	ordersports.AddRoutes(mux, log, ordersapp.Application{Commands: ordersapp.Commands{
+		ImportCustomerAccounts: &orderscommand.ImportCustomerAccountsHandler{}}}, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
 	purchaseports.AddRoutes(mux, log, purchaseapp.Application{}, verifier, validator)
 	importsports.AddRoutes(mux, log, importsapp.Application{}, verifier, validator)
 	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, nil, nil, verifier, validator)
-	return httpmw.Recover(log)(mux)
+	return mux
 }
 
 // serveRoute sends one request for a scanned route (wildcards filled with a
@@ -206,6 +217,28 @@ func TestArch_MustChangePassword_BlocksEveryRouteButThePinnedAllowlist(t *testin
 		}
 		if slices.Contains(anonymousAPIRoutes, entry) {
 			t.Errorf("allowlist entry %q is anonymous: it needs no entry", entry)
+		}
+	}
+}
+
+// TestArch_EveryScannedRouteIsMounted: the session-policy gates above prove
+// their rules by serving each scanned route through allRoutesServeMux, so every
+// /api/v1 route the scanner finds must resolve on that mux to its own pattern.
+// Without this, a route a module registers only once wired (a conditional
+// AddRoutes branch) would pass unmounted wherever the gates expect no block (an
+// anonymous route, an allowlist entry): the mux's 404 or 405 is not a 403.
+//
+// Scope: production — every route registered by every module's ports and cmd/api.
+//
+// arch-test:no-negative-fixture (RED proof: drop the wired Orders app from allRoutesServeMux, so POST /api/v1/orders/customer-accounts/bulk is not registered → this test fails)
+func TestArch_EveryScannedRouteIsMounted(t *testing.T) {
+	t.Parallel()
+	mux := allRoutesServeMux(tokenFake{tenantClaims()}, liveValidator{})
+	for _, reg := range apiRoutes(t) {
+		path := scopeWildcardRE.ReplaceAllString(reg.Path, "0190a000-0000-7000-8000-000000000001")
+		req := httptest.NewRequestWithContext(t.Context(), reg.Method, path, nil)
+		if _, pattern := mux.Handler(req); pattern != reg.Pattern {
+			t.Errorf("%s:%d %s resolves to %q on the gates' mux: mount it (wired, when its module registers it only once wired) in allRoutesServeMux", reg.File, reg.Line, reg.Pattern, pattern)
 		}
 	}
 }

@@ -75,6 +75,10 @@ type Commands struct {
 	SetDepositSlipCheques command.SetDepositSlipChequesHandler
 	DepositSlip           command.DepositSlipHandler
 	ClearDepositSlip      command.ClearDepositSlipHandler
+	// ImportCustomerAccounts lands a customer_accounts workbook chunk row by row (ADR 0081): CRM leads
+	// and their credit accounts, in one transaction with the import ledger. Nil until the composition root
+	// wires it with the ledger and the bulk import budget: Orders then serves no import route.
+	ImportCustomerAccounts *command.ImportCustomerAccountsHandler
 }
 
 // Queries aggregates all Orders query handlers.

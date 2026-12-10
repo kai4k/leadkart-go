@@ -43,7 +43,7 @@ func buildImportsApp(pool *pgxpool.Pool, now func() time.Time) importsapp.Applic
 
 // importLedger is the per-row kinds' view of the imports module (bulkimport.Ledger, ADR 0081): the one
 // bridge over its LandRows command and KnownKeys query. main builds it once, in importDeps, and each
-// per-row kind's app builder takes it from there; nothing else carries it.
+// per-row kind's app builder (Purchase, Inventory, Orders) takes it from there; nothing else carries it.
 func importLedger(a importsapp.Application) bulkimport.Ledger {
 	return bridges.ImportLedger{Lands: a.Commands.LandRows, Keys: a.Queries.KnownKeys}
 }

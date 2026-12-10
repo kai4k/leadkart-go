@@ -158,3 +158,14 @@ func TestKind_LandsPerRow(t *testing.T) {
 	}
 	require.False(t, bulkimport.Kind("orders").LandsPerRow())
 }
+
+func TestLanded_NamesAFieldItsReasonsOrNotesName(t *testing.T) {
+	t.Parallel()
+	l := bulkimport.Landed{
+		Reasons: []bulkimport.Reason{{Code: bulkimport.CodeRequired, Field: "name"}},
+		Notes:   []completeness.Note{{Field: "phone", Code: completeness.NoteInvalid}},
+	}
+	require.True(t, l.Names("name"))
+	require.True(t, l.Names("phone"))
+	require.False(t, l.Names("city"))
+}

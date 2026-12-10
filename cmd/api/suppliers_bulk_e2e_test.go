@@ -60,7 +60,7 @@ func newSuppliersWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	}
 	imports := buildImportsApp(pool, time.Now)
 	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, buildInventoryApp(pool, nil), crmapp.Application{},
-		buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil),
+		buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil, importDeps{}), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil),
 		wiring.Issuer, wiring.StampValidator,
 		withPurchase(buildPurchaseApp(pool, time.Now, importDeps{Ledger: importLedger(imports), Budget: wiring.BulkImport})),
 		withImports(imports))))

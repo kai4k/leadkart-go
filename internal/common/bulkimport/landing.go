@@ -2,6 +2,7 @@ package bulkimport
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -111,6 +112,13 @@ type Landed struct {
 	Reasons []Reason `json:"reasons,omitzero"`
 	// Notes say what Go did to values it could not keep (an invalid optional field left empty).
 	Notes []completeness.Note `json:"notes,omitzero"`
+}
+
+// Names reports whether the row's reasons or notes name field: a kind adds a note only for a field
+// nothing names yet.
+func (l Landed) Names(field string) bool {
+	return slices.ContainsFunc(l.Reasons, func(r Reason) bool { return r.Field == field }) ||
+		slices.ContainsFunc(l.Notes, func(n completeness.Note) bool { return n.Field == field })
 }
 
 // Actor is who lands rows: a member of the company, or a LeadKart operator importing through an

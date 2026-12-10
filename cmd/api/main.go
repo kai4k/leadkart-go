@@ -419,7 +419,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// workbook kinds land through it
 	importsAppInstance := buildImportsApp(pool, time.Now)
 	imports := importDeps{Ledger: importLedger(importsAppInstance), Budget: wiring.BulkImport}
-	ordersAppInstance := buildOrdersApp(pool, time.Now)
+	ordersAppInstance := buildOrdersApp(pool, time.Now, imports)
 	notificationsAppInstance := buildNotificationsApp(pool, time.Now)
 
 	// NOTE: outbox forwarder + messaging.Router + subscribers.Register
@@ -1452,7 +1452,10 @@ func buildOrdersApprovalReads(pool *pgxpool.Pool, tx *pg.Transactor) ordersquery
 		ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx)))
 }
 
-func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Application {
+// buildOrdersApp wires Orders; imports carries the per-row import kinds' shared pieces (the ledger, the
+// budget), built once in main: a zero importDeps (a fixture that imports nothing) leaves the
+// customer_accounts import unwired.
+func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time, imports importDeps) ordersapp.Application {
 	tx := pg.NewTransactor(pool)
 	quotations := ordersadapters.NewQuotationRepository(pool, tx)
 	orders := ordersadapters.NewOrderRepository(pool, tx)
@@ -1531,7 +1534,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 	// an order confirmed past a credit hold names its overrider (Identity's member directory, RCV-M27)
 	overriders := ordersquery.WithMemberNames(bridges.MemberNames{Identity: adapters.NewHomeFacts(pool, tx)})
 
-	return ordersapp.Application{
+	ordersApp := ordersapp.Application{
 		LeadTeam: team,
 		Leads:    leadAssignments,
 		Commands: ordersapp.Commands{
@@ -1604,6 +1607,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time) ordersapp.Applicat
 			ListCustomerAccounts:     ordersquery.NewListCustomerAccountsHandler(customerAccounts, leadAssignments, customers, businessDay),
 		},
 	}
+	return withCustomerAccountsImport(ordersApp, pool, imports, now)
 }
 
 // buildNotificationsApp wires the Notifications module per BRD §6.9. The HTTP

@@ -84,3 +84,31 @@ func TestZeroValueIsZero(t *testing.T) {
 		t.Errorf("zero String() = %q, want empty", n.String())
 	}
 }
+
+func TestParseIndianMobile(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]string{
+		"9829012345":        "+919829012345",
+		"98290 12345":       "+919829012345",
+		"+91 98290-12345":   "+919829012345",
+		"+919829012345":     "+919829012345",
+		"919829012345":      "+919829012345",
+		"09829012345":       "+919829012345",
+		"0091 98290 12345":  "+919829012345",
+		"(98290) 12345":     "+919829012345",
+		" 6000000000 ":      "+916000000000",
+		"98290.12345":       "+919829012345",
+		"+91-98290-12345 ":  "+919829012345",
+		"+91 (98290) 12345": "+919829012345",
+	} {
+		got, ok := phone.ParseIndianMobile(raw)
+		if !ok || got.String() != want {
+			t.Errorf("ParseIndianMobile(%q) = %q, %v; want %q", raw, got.String(), ok, want)
+		}
+	}
+	for _, bad := range []string{"", "  ", "12345", "5829012345", "0141 2345678", "98290123456", "9829O12345", "+1 415 555 1234", "98290 12345 / 98290 54321"} {
+		if got, ok := phone.ParseIndianMobile(bad); ok || !got.IsZero() {
+			t.Errorf("ParseIndianMobile(%q) = %q, %v; want refused", bad, got.String(), ok)
+		}
+	}
+}

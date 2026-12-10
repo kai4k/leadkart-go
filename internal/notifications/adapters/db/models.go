@@ -863,6 +863,8 @@ type OrdersCustomerAccount struct {
 	CreatedByMembershipID pgtype.UUID
 	UpdatedByMembershipID pgtype.UUID
 	UpdatedAt             pgtype.Timestamptz
+	// The LeadKart staff person who imported the account inside operator scope (ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
 }
 
 type OrdersCustomerAccountHistory struct {
@@ -877,6 +879,8 @@ type OrdersCustomerAccountHistory struct {
 	Reason                string
 	CreatedByMembershipID pgtype.UUID
 	ChangedAt             pgtype.Timestamptz
+	// The LeadKart staff person who made the change inside operator scope (an import, ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
 }
 
 // A bank deposit slip (DS-0001): the in-hand cheques paid into one company bank account on one day.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -425,7 +424,7 @@ func holdToFix(rows []ImportSupplierRow, out []bulkimport.Landed) ([]bulkimport.
 			return nil, fmt.Errorf("import suppliers: row %d payload: %w", i, err)
 		}
 		for _, n := range notes {
-			if !names(out[i], fieldOfMember(n.Field)) {
+			if !out[i].Names(fieldOfMember(n.Field)) {
 				out[i].Notes = append(out[i].Notes, completeness.Note{Field: fieldOfMember(n.Field), Code: n.Code})
 			}
 		}
@@ -442,10 +441,4 @@ func fieldOfMember(member string) string {
 		return supplier.FieldAddress
 	}
 	return member
-}
-
-// names reports whether a row's reasons or notes name field.
-func names(l bulkimport.Landed, field string) bool {
-	return slices.ContainsFunc(l.Reasons, func(r bulkimport.Reason) bool { return r.Field == field }) ||
-		slices.ContainsFunc(l.Notes, func(n completeness.Note) bool { return n.Field == field })
 }
