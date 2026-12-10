@@ -135,6 +135,7 @@ func signInCandidate(row db.GetPersonAndActiveMembershipsByEmailRow) (signin.Can
 		Active:                     status == membership.StatusActive,
 		Hash:                       hash,
 		TemporaryPasswordExpiresAt: pgconv.TimeFromPg(row.TemporaryPasswordExpiresAt),
+		PasswordSetAt:              pgconv.TimeFromPg(row.PasswordSetAt),
 	}
 	if row.SecurityStamp.Valid {
 		out.Stamp = pgconv.UUIDFromPg(row.SecurityStamp).String()

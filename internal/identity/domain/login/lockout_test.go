@@ -287,6 +287,50 @@ func TestLogin_AnAdminIssuedPasswordClearsItsOwnLock(t *testing.T) {
 	}
 }
 
+// ----- PasswordSettled (fix round 3, N1) ------------------------------------
+
+func TestPasswordSettled_OnlyBeforeTheLockoutWindowOfTheAttempt(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		setAt time.Time
+		want  bool
+	}{
+		"set just now":              {at, false},
+		"set inside the window":     {at.Add(-person.LockoutWindow + time.Second), false},
+		"set as the window began":   {at.Add(-person.LockoutWindow), true},
+		"set before the window":     {at.Add(-2 * person.LockoutWindow), true},
+		"unknown (zero) fails safe": {time.Time{}, false},
+	} {
+		if got := login.PasswordSettled(c.setAt, at); got != c.want {
+			t.Errorf("%s: PasswordSettled = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestLogin_EveryPasswordWriteStampsItsTime(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
+	h := hash(t, "")
+	by := person.ID("p-admin")
+	for name, write := range map[string]func(*login.Login) error{
+		"the member's change": func(l *login.Login) error { return l.ChangePassword(h, at) },
+		"an admin's reset":    func(l *login.Login) error { return l.ResetPasswordByAdmin(h, by, at.Add(time.Hour), at) },
+		"an initial password": func(l *login.Login) error { return l.IssueInitialPassword(h, by, at.Add(time.Hour), at) },
+	} {
+		l := fresh(t)
+		if !l.PasswordSetAt().IsZero() {
+			t.Fatalf("%s: a fresh login has a password time", name)
+		}
+		if err := write(l); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !l.PasswordSetAt().Equal(at) {
+			t.Errorf("%s: PasswordSetAt = %v, want %v", name, l.PasswordSetAt(), at)
+		}
+	}
+}
+
 // ----- RevertFailedLogin (ADR 0079 amendment fix round 2) -------------------
 
 // register counts one failed attempt at now and answers its outcome as the repository's atomic
@@ -334,8 +378,8 @@ func TestLogin_RevertFailedLogin_AfterALaterFailure_TakesOffOnlyItsOwn(t *testin
 	}
 }
 
-// The attempt that crossed the threshold lifts its own lock (an unlock event records it); a lock
-// someone else set stays.
+// The attempt that crossed the threshold lifts its own lock, recording nothing (fix round 3, N4:
+// that lock was never announced); a lock someone else set stays.
 func TestLogin_RevertFailedLogin_LiftsOnlyItsOwnLock(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
@@ -354,10 +398,8 @@ func TestLogin_RevertFailedLogin_LiftsOnlyItsOwnLock(t *testing.T) {
 	if l.IsLocked(at) || l.FailedLoginCount() != person.MaxFailedLogins-1 {
 		t.Fatalf("after reverting its own lock: locked %v count %d, want open at %d", l.IsLocked(at), l.FailedLoginCount(), person.MaxFailedLogins-1)
 	}
-	if evs := l.PullEvents(); len(evs) != 1 {
-		t.Fatalf("%d events, want the one unlock", len(evs))
-	} else if _, ok := evs[0].(login.AccountUnlockedEvent); !ok {
-		t.Fatalf("event %T, want AccountUnlockedEvent", evs[0])
+	if evs := l.PullEvents(); len(evs) != 0 {
+		t.Fatalf("%d events, want none: the lock it lifted was never announced", len(evs))
 	}
 
 	other := fresh(t)

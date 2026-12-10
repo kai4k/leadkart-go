@@ -11,10 +11,45 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getLoginOwners = `-- name: GetLoginOwners :many
+SELECT l.membership_id, m.person_id, m.tenant_id
+FROM   identity.membership_logins l
+JOIN   identity.tenant_memberships m ON m.id = l.membership_id
+WHERE  l.membership_id = ANY($1::uuid[])
+ORDER  BY l.membership_id
+`
+
+type GetLoginOwnersRow struct {
+	MembershipID pgtype.UUID
+	PersonID     pgtype.UUID
+	TenantID     pgtype.UUID
+}
+
+// The owner (person, company) of each login named: what a lock event is written under.
+func (q *Queries) GetLoginOwners(ctx context.Context, membershipIds []pgtype.UUID) ([]GetLoginOwnersRow, error) {
+	rows, err := q.db.Query(ctx, getLoginOwners, membershipIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetLoginOwnersRow
+	for rows.Next() {
+		var i GetLoginOwnersRow
+		if err := rows.Scan(&i.MembershipID, &i.PersonID, &i.TenantID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getMembershipLogin = `-- name: GetMembershipLogin :one
 SELECT l.membership_id, m.person_id, m.tenant_id, l.password_hash, l.security_stamp,
        l.must_change_password, l.temporary_password_expires_at,
-       l.failed_login_count, l.locked_until, l.last_failed_login_at
+       l.failed_login_count, l.locked_until, l.last_failed_login_at, l.password_set_at
 FROM   identity.membership_logins l
 JOIN   identity.tenant_memberships m ON m.id = l.membership_id
 WHERE  l.membership_id = $1
@@ -31,6 +66,7 @@ type GetMembershipLoginRow struct {
 	FailedLoginCount           int32
 	LockedUntil                pgtype.Timestamptz
 	LastFailedLoginAt          pgtype.Timestamptz
+	PasswordSetAt              pgtype.Timestamptz
 }
 
 func (q *Queries) GetMembershipLogin(ctx context.Context, membershipID pgtype.UUID) (GetMembershipLoginRow, error) {
@@ -47,6 +83,7 @@ func (q *Queries) GetMembershipLogin(ctx context.Context, membershipID pgtype.UU
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
+		&i.PasswordSetAt,
 	)
 	return i, err
 }
@@ -54,7 +91,7 @@ func (q *Queries) GetMembershipLogin(ctx context.Context, membershipID pgtype.UU
 const getMembershipLoginForShare = `-- name: GetMembershipLoginForShare :one
 SELECT l.membership_id, m.person_id, m.tenant_id, l.password_hash, l.security_stamp,
        l.must_change_password, l.temporary_password_expires_at,
-       l.failed_login_count, l.locked_until, l.last_failed_login_at
+       l.failed_login_count, l.locked_until, l.last_failed_login_at, l.password_set_at
 FROM   identity.membership_logins l
 JOIN   identity.tenant_memberships m ON m.id = l.membership_id
 WHERE  l.membership_id = $1
@@ -72,6 +109,7 @@ type GetMembershipLoginForShareRow struct {
 	FailedLoginCount           int32
 	LockedUntil                pgtype.Timestamptz
 	LastFailedLoginAt          pgtype.Timestamptz
+	PasswordSetAt              pgtype.Timestamptz
 }
 
 // The session step's re-check (fix round 12, item 1, per login since the ADR 0079 amendment):
@@ -93,6 +131,7 @@ func (q *Queries) GetMembershipLoginForShare(ctx context.Context, membershipID p
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
+		&i.PasswordSetAt,
 	)
 	return i, err
 }
@@ -100,7 +139,7 @@ func (q *Queries) GetMembershipLoginForShare(ctx context.Context, membershipID p
 const getMembershipLoginForUpdate = `-- name: GetMembershipLoginForUpdate :one
 SELECT l.membership_id, m.person_id, m.tenant_id, l.password_hash, l.security_stamp,
        l.must_change_password, l.temporary_password_expires_at,
-       l.failed_login_count, l.locked_until, l.last_failed_login_at
+       l.failed_login_count, l.locked_until, l.last_failed_login_at, l.password_set_at
 FROM   identity.membership_logins l
 JOIN   identity.tenant_memberships m ON m.id = l.membership_id
 WHERE  l.membership_id = $1
@@ -118,6 +157,7 @@ type GetMembershipLoginForUpdateRow struct {
 	FailedLoginCount           int32
 	LockedUntil                pgtype.Timestamptz
 	LastFailedLoginAt          pgtype.Timestamptz
+	PasswordSetAt              pgtype.Timestamptz
 }
 
 // The aggregate-writer load (UpdateByID): the login row locked FOR NO KEY UPDATE, so every
@@ -138,6 +178,7 @@ func (q *Queries) GetMembershipLoginForUpdate(ctx context.Context, membershipID 
 		&i.FailedLoginCount,
 		&i.LockedUntil,
 		&i.LastFailedLoginAt,
+		&i.PasswordSetAt,
 	)
 	return i, err
 }
@@ -279,8 +320,9 @@ type RegisterLoginFailedLoginsRow struct {
 // Mirrors login.RegisterFailedLogin exactly (a parity test pins it): the window resets the
 // count to 1 when the previous failure is OLDER than window_secs; a lock still in force is
 // kept; otherwise reaching max_failed locks for lock_secs; an expired lock is cleared only when
-// the window has elapsed. prev_locked_until lets the repository record the account-locked
-// event only for the login this attempt actually locked; person_id and tenant_id are its owner.
+// the window has elapsed. prev_locked_until tells the login this attempt actually locked (its
+// lock event is written once the attempt's outcome is known, fix round 3, N4); person_id and
+// tenant_id are its owner.
 func (q *Queries) RegisterLoginFailedLogins(ctx context.Context, arg RegisterLoginFailedLoginsParams) ([]RegisterLoginFailedLoginsRow, error) {
 	rows, err := q.db.Query(ctx, registerLoginFailedLogins,
 		arg.Now,
@@ -399,12 +441,8 @@ WITH cur AS (
     WHERE  l.membership_id = cur.membership_id
     RETURNING l.membership_id
 )
-SELECT u.own::bool AS lifted,
-       m.person_id,
-       m.tenant_id,
-       EXISTS (SELECT 1 FROM reverted) AS reverted
+SELECT EXISTS (SELECT 1 FROM reverted) AS reverted
 FROM   unchanged u
-JOIN   identity.tenant_memberships m ON m.id = u.membership_id
 `
 
 type RevertLoginFailedLoginParams struct {
@@ -417,21 +455,15 @@ type RevertLoginFailedLoginParams struct {
 	PrevLocked      pgtype.Timestamptz
 }
 
-type RevertLoginFailedLoginRow struct {
-	Lifted   bool
-	PersonID pgtype.UUID
-	TenantID pgtype.UUID
-	Reverted bool
-}
-
 // Undoes the count one attempt registered at sqlc.arg(at) on a login, because another login of the
 // person accepted the password (ADR 0079 amendment fix round 2: an attempt counts as a failure only
 // when no current login accepts it). Mirrors login.RevertFailedLogin (a parity test pins it): when
 // the row is still what the attempt wrote (its count, its time) it goes back to the row the attempt
 // found; when a later failure counted since, only this attempt's one comes off (never below zero).
 // A lock this attempt set itself (own_lock, NULL for every other attempt) is lifted back to the
-// lock before it; anyone else's lock stays. lifted says whether it lifted one (the unlock event).
-func (q *Queries) RevertLoginFailedLogin(ctx context.Context, arg RevertLoginFailedLoginParams) (RevertLoginFailedLoginRow, error) {
+// lock before it, announcing nothing: the lock was never announced (fix round 3, N4: an attempt's
+// events are its net effect); anyone else's lock stays. No row: the membership has no login.
+func (q *Queries) RevertLoginFailedLogin(ctx context.Context, arg RevertLoginFailedLoginParams) (bool, error) {
 	row := q.db.QueryRow(ctx, revertLoginFailedLogin,
 		arg.MembershipID,
 		arg.RegisteredCount,
@@ -441,14 +473,9 @@ func (q *Queries) RevertLoginFailedLogin(ctx context.Context, arg RevertLoginFai
 		arg.PrevLastFailed,
 		arg.PrevLocked,
 	)
-	var i RevertLoginFailedLoginRow
-	err := row.Scan(
-		&i.Lifted,
-		&i.PersonID,
-		&i.TenantID,
-		&i.Reverted,
-	)
-	return i, err
+	var reverted bool
+	err := row.Scan(&reverted)
+	return reverted, err
 }
 
 const updateMembershipLogin = `-- name: UpdateMembershipLogin :exec
@@ -460,8 +487,9 @@ SET    password_hash                 = $1,
        failed_login_count            = $5,
        locked_until                  = $6,
        last_failed_login_at          = $7,
-       updated_at                    = $8
-WHERE  membership_id = $9
+       password_set_at               = COALESCE($8::timestamptz, password_set_at),
+       updated_at                    = $9
+WHERE  membership_id = $10
 `
 
 type UpdateMembershipLoginParams struct {
@@ -472,6 +500,7 @@ type UpdateMembershipLoginParams struct {
 	FailedLoginCount           int32
 	LockedUntil                pgtype.Timestamptz
 	LastFailedLoginAt          pgtype.Timestamptz
+	PasswordSetAt              pgtype.Timestamptz
 	Now                        pgtype.Timestamptz
 	MembershipID               pgtype.UUID
 }
@@ -485,6 +514,7 @@ func (q *Queries) UpdateMembershipLogin(ctx context.Context, arg UpdateMembershi
 		arg.FailedLoginCount,
 		arg.LockedUntil,
 		arg.LastFailedLoginAt,
+		arg.PasswordSetAt,
 		arg.Now,
 		arg.MembershipID,
 	)

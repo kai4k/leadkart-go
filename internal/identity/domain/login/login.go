@@ -54,6 +54,9 @@ type Login struct {
 	// temporaryPasswordExpiresAt is the end of an admin-issued temporary password (ADR 0078);
 	// zero for the member's own password.
 	temporaryPasswordExpiresAt time.Time
+	// passwordSetAt is when the password was last written (zero: none, or unknown); see
+	// [PasswordSettled].
+	passwordSetAt time.Time
 	// The failed-attempt counter and lock of this login (lockout.go).
 	failedLoginCount  int
 	lockedUntil       time.Time
@@ -87,6 +90,7 @@ type Snapshot struct {
 	SecurityStamp              person.SecurityStamp
 	MustChangePassword         bool
 	TemporaryPasswordExpiresAt time.Time
+	PasswordSetAt              time.Time
 	FailedLoginCount           int
 	LockedUntil                time.Time
 	LastFailedLoginAt          time.Time
@@ -102,6 +106,7 @@ func UnmarshalFromDB(s Snapshot) *Login {
 		securityStamp:              s.SecurityStamp,
 		mustChangePassword:         s.MustChangePassword,
 		temporaryPasswordExpiresAt: s.TemporaryPasswordExpiresAt,
+		passwordSetAt:              s.PasswordSetAt,
 		failedLoginCount:           s.FailedLoginCount,
 		lockedUntil:                s.LockedUntil,
 		lastFailedLoginAt:          s.LastFailedLoginAt,
@@ -126,6 +131,9 @@ func (l *Login) Owner() Owner {
 
 // PasswordHash is the Argon2id PHC string; the zero hash when there is no password. Never log it.
 func (l *Login) PasswordHash() person.PasswordHash { return l.passwordHash }
+
+// PasswordSetAt is when the password was last written; zero when there is none (or unknown).
+func (l *Login) PasswordSetAt() time.Time { return l.passwordSetAt }
 
 // HasCredential reports whether the membership has a password at all (an imported member has
 // none until activation issues a temporary one).
@@ -160,6 +168,7 @@ func (l *Login) ChangePassword(newHash person.PasswordHash, now time.Time) error
 	}
 	now = now.UTC()
 	l.passwordHash = newHash
+	l.passwordSetAt = now
 	l.securityStamp = person.NewSecurityStamp()
 	l.mustChangePassword = false
 	l.temporaryPasswordExpiresAt = time.Time{}
@@ -219,6 +228,7 @@ func (l *Login) IssueInitialPassword(newHash person.PasswordHash, by person.ID, 
 // when there was something to clear.
 func (l *Login) setTemporary(hash person.PasswordHash, expiresAt, now time.Time) {
 	l.passwordHash = hash
+	l.passwordSetAt = now.UTC()
 	l.securityStamp = person.NewSecurityStamp()
 	l.mustChangePassword = true
 	l.temporaryPasswordExpiresAt = expiresAt.UTC()

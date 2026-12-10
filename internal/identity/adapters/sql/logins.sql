@@ -21,7 +21,7 @@ ON CONFLICT (membership_id) DO NOTHING;
 -- membership, person, then this row.
 SELECT l.membership_id, m.person_id, m.tenant_id, l.password_hash, l.security_stamp,
        l.must_change_password, l.temporary_password_expires_at,
-       l.failed_login_count, l.locked_until, l.last_failed_login_at
+       l.failed_login_count, l.locked_until, l.last_failed_login_at, l.password_set_at
 FROM   identity.membership_logins l
 JOIN   identity.tenant_memberships m ON m.id = l.membership_id
 WHERE  l.membership_id = $1
@@ -30,7 +30,7 @@ FOR NO KEY UPDATE OF l;
 -- name: GetMembershipLogin :one
 SELECT l.membership_id, m.person_id, m.tenant_id, l.password_hash, l.security_stamp,
        l.must_change_password, l.temporary_password_expires_at,
-       l.failed_login_count, l.locked_until, l.last_failed_login_at
+       l.failed_login_count, l.locked_until, l.last_failed_login_at, l.password_set_at
 FROM   identity.membership_logins l
 JOIN   identity.tenant_memberships m ON m.id = l.membership_id
 WHERE  l.membership_id = $1;
@@ -43,7 +43,7 @@ WHERE  l.membership_id = $1;
 -- update, share) -> this login (share) -> the NEW family row.
 SELECT l.membership_id, m.person_id, m.tenant_id, l.password_hash, l.security_stamp,
        l.must_change_password, l.temporary_password_expires_at,
-       l.failed_login_count, l.locked_until, l.last_failed_login_at
+       l.failed_login_count, l.locked_until, l.last_failed_login_at, l.password_set_at
 FROM   identity.membership_logins l
 JOIN   identity.tenant_memberships m ON m.id = l.membership_id
 WHERE  l.membership_id = $1
@@ -58,6 +58,7 @@ SET    password_hash                 = sqlc.narg(password_hash),
        failed_login_count            = sqlc.arg(failed_login_count),
        locked_until                  = sqlc.narg(locked_until),
        last_failed_login_at          = sqlc.narg(last_failed_login_at),
+       password_set_at               = COALESCE(sqlc.narg(password_set_at)::timestamptz, password_set_at),
        updated_at                    = sqlc.arg(now)
 WHERE  membership_id = sqlc.arg(membership_id);
 
@@ -77,6 +78,14 @@ LEFT   JOIN identity.tenant_memberships m ON m.person_id = p.id AND m.tenant_id 
 LEFT   JOIN identity.membership_logins l ON l.membership_id = m.id
 WHERE  p.id = $1;
 
+-- name: GetLoginOwners :many
+-- The owner (person, company) of each login named: what a lock event is written under.
+SELECT l.membership_id, m.person_id, m.tenant_id
+FROM   identity.membership_logins l
+JOIN   identity.tenant_memberships m ON m.id = l.membership_id
+WHERE  l.membership_id = ANY(sqlc.arg(membership_ids)::uuid[])
+ORDER  BY l.membership_id;
+
 -- name: RegisterLoginFailedLogins :many
 -- ONE atomic statement counts a failed attempt against each login named (ADR 0068 D12, per
 -- login since the ADR 0079 amendment fix round 1, C1: a wrong password counts against each
@@ -87,8 +96,9 @@ WHERE  p.id = $1;
 -- Mirrors login.RegisterFailedLogin exactly (a parity test pins it): the window resets the
 -- count to 1 when the previous failure is OLDER than window_secs; a lock still in force is
 -- kept; otherwise reaching max_failed locks for lock_secs; an expired lock is cleared only when
--- the window has elapsed. prev_locked_until lets the repository record the account-locked
--- event only for the login this attempt actually locked; person_id and tenant_id are its owner.
+-- the window has elapsed. prev_locked_until tells the login this attempt actually locked (its
+-- lock event is written once the attempt's outcome is known, fix round 3, N4); person_id and
+-- tenant_id are its owner.
 UPDATE identity.membership_logins l
 SET    failed_login_count   = c.cnt,
        last_failed_login_at = sqlc.arg(now)::timestamptz,
@@ -126,7 +136,8 @@ RETURNING l.membership_id, m.person_id, m.tenant_id, l.failed_login_count, l.loc
 -- the row is still what the attempt wrote (its count, its time) it goes back to the row the attempt
 -- found; when a later failure counted since, only this attempt's one comes off (never below zero).
 -- A lock this attempt set itself (own_lock, NULL for every other attempt) is lifted back to the
--- lock before it; anyone else's lock stays. lifted says whether it lifted one (the unlock event).
+-- lock before it, announcing nothing: the lock was never announced (fix round 3, N4: an attempt's
+-- events are its net effect); anyone else's lock stays. No row: the membership has no login.
 WITH cur AS (
     SELECT t.membership_id, t.failed_login_count, t.last_failed_login_at, t.locked_until
     FROM   identity.membership_logins AS t
@@ -147,12 +158,8 @@ WITH cur AS (
     WHERE  l.membership_id = cur.membership_id
     RETURNING l.membership_id
 )
-SELECT u.own::bool AS lifted,
-       m.person_id,
-       m.tenant_id,
-       EXISTS (SELECT 1 FROM reverted) AS reverted
-FROM   unchanged u
-JOIN   identity.tenant_memberships m ON m.id = u.membership_id;
+SELECT EXISTS (SELECT 1 FROM reverted) AS reverted
+FROM   unchanged u;
 
 -- name: RegisterLoginSuccessfulLogin :one
 -- The login's success clear (per login since fix round 1, C1): its attempt was registered

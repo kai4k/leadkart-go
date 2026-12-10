@@ -7,6 +7,7 @@ package command_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -82,15 +83,26 @@ func (w twoCompanies) join(t *testing.T, slug, name, password string) (*tenant.T
 	return tn, m
 }
 
-// setPassword makes password the person's own password on m's login.
+// setPassword makes password the person's own password on m's login, set now (inside the
+// lockout window).
 func (w twoCompanies) setPassword(t *testing.T, m *membership.Membership, password string) {
 	t.Helper()
+	w.setPasswordAt(t, m, password, testNow)
+}
+
+// setPasswordAt makes password the person's own password on m's login, set at at.
+func (w twoCompanies) setPasswordAt(t *testing.T, m *membership.Membership, password string, at time.Time) {
+	t.Helper()
 	if err := w.rig.logins.UpdateByID(t.Context(), login.OwnerOf(m), func(l *login.Login) (bool, error) {
-		return true, l.ChangePassword(hashOf(t, password), testNow)
+		return true, l.ChangePassword(hashOf(t, password), at)
 	}); err != nil {
 		t.Fatal(err)
 	}
 }
+
+// settled is a time before the lockout window of an attempt at testNow: a password set then is
+// settled, and its acceptance undoes the attempt elsewhere (fix round 3, N1).
+var settled = testNow.Add(-2 * person.LockoutWindow)
 
 func (w twoCompanies) login(t *testing.T, password string) (command.LoginResult, error) {
 	t.Helper()
@@ -226,7 +238,7 @@ func TestLogin_PasswordOfOneCompanySignsInThereOnly(t *testing.T) {
 func TestLogin_OnlyASwitchedOffLoginMatched(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
-	w.setPassword(t, w.mB, "b-own-password")
+	w.setPasswordAt(t, w.mB, "b-own-password", settled)
 	if err := w.rig.memberships.UpdateByID(t.Context(), w.b.ID(), w.mB.ID(), func(m *membership.Membership) (bool, error) {
 		return true, m.SwitchOff("on leave", testNow)
 	}); err != nil {
@@ -277,6 +289,7 @@ func TestLogin_WrongPasswordsLockEveryLoginTheyWereTriedOn(t *testing.T) {
 func TestLogin_ASignInAtOneCompanyNeverClearsAnothersLockout(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
+	w.setPasswordAt(t, w.mA, choicePassword, settled)
 	w.setPassword(t, w.mB, "b-own-password")
 	for range person.MaxFailedLogins - 1 {
 		if _, err := w.login(t, "guess-for-b"); !errors.Is(err, command.ErrInvalidCredentials) {
@@ -312,6 +325,7 @@ func TestLogin_ASignInAtOneCompanyNeverClearsAnothersLockout(t *testing.T) {
 func TestLogin_SignInsAtOneCompanyNeverCountAgainstAnother(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
+	w.setPasswordAt(t, w.mA, choicePassword, settled) // older than the window (fix round 3, test b)
 	w.setPassword(t, w.mB, "b-own-password")
 	for i := range person.MaxFailedLogins + 1 {
 		if res, err := w.login(t, choicePassword); err != nil || res.MembershipID != w.mA.ID() {
@@ -324,6 +338,67 @@ func TestLogin_SignInsAtOneCompanyNeverCountAgainstAnother(t *testing.T) {
 	}
 	if res, err := w.login(t, "b-own-password"); err != nil || res.MembershipID != w.mB.ID() {
 		t.Fatalf("B's own password: %v in %s, want a session in B", err, res.MembershipID)
+	}
+}
+
+// Fix round 3, N1: a password set inside the lockout window never undoes an attempt elsewhere.
+// Whoever controls A's password (A's admin) cycles it through guesses and signs in with each: A
+// accepts every one, yet each was really verified against B's hash, so each counts on B; the tenth
+// locks B, and B's company gets the lock event.
+func TestLogin_CyclingOneCompanysPasswordThroughGuessesLocksAnother(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPasswordAt(t, w.mB, "b-own-password", settled)
+	for i := range person.MaxFailedLogins {
+		guess := fmt.Sprintf("guess-for-b-%02d", i)
+		w.setPassword(t, w.mA, guess)
+		if res, err := w.login(t, guess); err != nil || res.MembershipID != w.mA.ID() {
+			t.Fatalf("guess %d through A: %v in %s, want a session in A", i+1, err, res.MembershipID)
+		}
+	}
+	b := loginOf(t, w.rig.logins, w.mB.ID())
+	if b.FailedLoginCount() != person.MaxFailedLogins || !b.IsLocked(testNow) {
+		t.Fatalf("B after %d guesses through A: count %d locked %v, want locked", person.MaxFailedLogins, b.FailedLoginCount(), b.IsLocked(testNow))
+	}
+	var lockedB int
+	for _, e := range w.rig.logins.Events {
+		if ev, ok := e.(login.AccountLockedEvent); ok && ev.Owner.MembershipID == w.mB.ID() {
+			lockedB++
+		}
+	}
+	if lockedB != 1 {
+		t.Fatalf("%d lock events for B, want 1", lockedB)
+	}
+}
+
+// Fix round 3, N4: an attempt's events are its net effect. Nine wrong guesses leave B at nine; A's
+// settled password then signs in: the attempt locked B on registration and undid it, so B's
+// company gets no lock event and no unlock event from it.
+func TestLogin_AnUndoneLockIsNeverAnnounced(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPasswordAt(t, w.mA, choicePassword, settled)
+	w.setPassword(t, w.mB, "b-own-password")
+	for range person.MaxFailedLogins - 1 {
+		if _, err := w.login(t, "guess-for-b"); !errors.Is(err, command.ErrInvalidCredentials) {
+			t.Fatalf("a wrong guess: %v", err)
+		}
+	}
+	before := len(w.rig.logins.Events)
+	if _, err := w.login(t, choicePassword); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range w.rig.logins.Events[before:] {
+		switch ev := e.(type) {
+		case login.AccountLockedEvent:
+			if ev.Owner.MembershipID == w.mB.ID() {
+				t.Fatal("B's company was told of a lock the attempt undid")
+			}
+		case login.AccountUnlockedEvent:
+			if ev.Owner.MembershipID == w.mB.ID() {
+				t.Fatal("B's company was told of an unlock of a lock it was never told of")
+			}
+		}
 	}
 }
 

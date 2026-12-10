@@ -152,6 +152,7 @@ func (r *LoginRepository) UpdateByID(ctx context.Context, owner login.Owner, upd
 			FailedLoginCount:           int32(l.FailedLoginCount()), //nolint:gosec // bounded by MaxFailedLogins (=10)
 			LockedUntil:                pgconv.PgTimestamp(l.LockedUntil()),
 			LastFailedLoginAt:          pgconv.PgTimestamp(l.LastFailedLoginAt()),
+			PasswordSetAt:              pgconv.PgTimestamp(l.PasswordSetAt()),
 			Now:                        pgconv.PgRequiredTimestamp(now),
 			MembershipID:               pgconv.PgUUID(uid),
 		}); err != nil {
@@ -208,8 +209,8 @@ func (r *LoginRepository) GetSessionGuard(ctx context.Context, id person.ID) (Se
 // UpdateAfterFailedLogins satisfies [login.Repository]: one atomic statement counts the attempt on
 // each login (see sql/logins.sql), in a platform-scoped transaction of its own (or the ambient
 // one). The policy constants come from the person package, so Go and SQL cannot drift apart (an
-// integration test replays sequences through both). Each login the attempt locks also records
-// [login.AccountLockedEvent], in the same transaction, under its company.
+// integration test replays sequences through both). It records no event: a lock is announced
+// once the attempt's outcome is known ([LoginRepository.AddLockEvents]).
 func (r *LoginRepository) UpdateAfterFailedLogins(ctx context.Context, ids []membership.ID, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
 	uids := make([]pgtype.UUID, 0, len(ids))
 	for _, id := range ids {
@@ -233,19 +234,11 @@ func (r *LoginRepository) UpdateAfterFailedLogins(ctx context.Context, ids []mem
 			return fmt.Errorf("login repo: register failed logins: %w", err)
 		}
 		for _, row := range rows {
-			owner := ownerFromPg(row.MembershipID, row.PersonID, row.TenantID)
 			o := person.LockoutOutcome{FailedCount: int(row.FailedLoginCount), LockedUntil: pgconv.TimeFromPg(row.LockedUntil),
 				Before: person.LockoutState{FailedCount: int(row.PrevFailedCount), LastFailedAt: pgconv.TimeFromPg(row.PrevLastFailedAt), LockedUntil: pgconv.TimeFromPg(row.PrevLockedUntil)}}
 			prevActive := row.PrevLockedUntil.Valid && row.PrevLockedUntil.Time.After(now)
 			o.JustLocked = o.LockedAt(now) && !prevActive
-			out[owner.MembershipID] = o
-			if !o.JustLocked {
-				continue
-			}
-			ev := login.AccountLockedEvent{Owner: owner, LockedUntil: o.LockedUntil, FailedCount: o.FailedCount, At: now}
-			if err := writeLoginEvent(ctx, tx, owner, ev); err != nil {
-				return err
-			}
+			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = o
 		}
 		return nil
 	})
@@ -295,8 +288,8 @@ func (r *LoginRepository) UpdateAfterSuccessfulLogin(ctx context.Context, id mem
 }
 
 // UpdateAfterAcceptedElsewhere satisfies [login.Repository]: one atomic statement (see
-// sql/logins.sql) undoes the attempt's count on the login, and the unlock event is written in the
-// same transaction when it lifted the attempt's own lock.
+// sql/logins.sql) undoes the attempt's count on the login; a lock it lifts was never announced,
+// so nothing is recorded.
 func (r *LoginRepository) UpdateAfterAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
@@ -307,7 +300,7 @@ func (r *LoginRepository) UpdateAfterAcceptedElsewhere(ctx context.Context, id m
 		ownLock = registered.LockedUntil
 	}
 	return r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		row, err := r.q.WithTx(tx).RevertLoginFailedLogin(ctx, db.RevertLoginFailedLoginParams{
+		_, err := r.q.WithTx(tx).RevertLoginFailedLogin(ctx, db.RevertLoginFailedLoginParams{
 			MembershipID:    pgconv.PgUUID(uid),
 			RegisteredCount: int32(registered.FailedCount), //nolint:gosec // bounded by MaxFailedLogins and the window
 			At:              pgconv.PgRequiredTimestamp(at),
@@ -322,11 +315,40 @@ func (r *LoginRepository) UpdateAfterAcceptedElsewhere(ctx context.Context, id m
 		if err != nil {
 			return fmt.Errorf("login repo: revert failed login: %w", err)
 		}
-		if !row.Lifted {
-			return nil
+		return nil
+	})
+}
+
+// AddLockEvents satisfies [login.Repository]: [login.AccountLockedEvent] for each login the
+// attempt locked (outcome JustLocked), under its company, in the ambient transaction or one of
+// its own.
+func (r *LoginRepository) AddLockEvents(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
+	uids := make([]pgtype.UUID, 0, len(outs))
+	for id, o := range outs {
+		if !o.JustLocked {
+			continue
 		}
-		owner := ownerFromPg(pgconv.PgUUID(uid), row.PersonID, row.TenantID)
-		return writeLoginEvent(ctx, tx, owner, login.AccountUnlockedEvent{Owner: owner, At: at.UTC()})
+		if uid, err := uuid.Parse(id.String()); err == nil {
+			uids = append(uids, pgconv.PgUUID(uid))
+		}
+	}
+	if len(uids) == 0 {
+		return nil
+	}
+	return r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).GetLoginOwners(ctx, uids)
+		if err != nil {
+			return fmt.Errorf("login repo: lock owners: %w", err)
+		}
+		for _, row := range rows {
+			owner := ownerFromPg(row.MembershipID, row.PersonID, row.TenantID)
+			o := outs[owner.MembershipID]
+			ev := login.AccountLockedEvent{Owner: owner, LockedUntil: o.LockedUntil, FailedCount: o.FailedCount, At: at}
+			if err := writeLoginEvent(ctx, tx, owner, ev); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -378,6 +400,7 @@ type loginRow struct {
 	FailedLoginCount           int32
 	LockedUntil                pgtype.Timestamptz
 	LastFailedLoginAt          pgtype.Timestamptz
+	PasswordSetAt              pgtype.Timestamptz
 }
 
 func rowToLogin(row loginRow) (*login.Login, error) {
@@ -402,6 +425,7 @@ func rowToLogin(row loginRow) (*login.Login, error) {
 		FailedLoginCount:           int(row.FailedLoginCount),
 		LockedUntil:                pgconv.TimeFromPg(row.LockedUntil),
 		LastFailedLoginAt:          pgconv.TimeFromPg(row.LastFailedLoginAt),
+		PasswordSetAt:              pgconv.TimeFromPg(row.PasswordSetAt),
 	}), nil
 }
 

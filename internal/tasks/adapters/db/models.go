@@ -365,6 +365,8 @@ type IdentityMembershipLogin struct {
 	LockedUntil pgtype.Timestamptz
 	// The most recent failed attempt; drives the sliding-window reset.
 	LastFailedLoginAt pgtype.Timestamptz
+	// When the password was last written (change, reset, initial or temporary password). An acceptance by a password set inside the lockout window never undoes an attempt counted on another login (ADR 0079 amendment fix round 3, N1).
+	PasswordSetAt pgtype.Timestamptz
 }
 
 // Per-Membership permission overlay. Effective set = role union ∪ granted \ revoked.

@@ -149,7 +149,8 @@ SELECT p.id                              AS person_id,
        l.password_hash,
        l.security_stamp,
        l.must_change_password,
-       l.temporary_password_expires_at
+       l.temporary_password_expires_at,
+       l.password_set_at
 FROM   identity.persons p
 LEFT   JOIN identity.tenant_memberships m
        ON  m.person_id = p.id AND m.status IN ('active', 'inactive')

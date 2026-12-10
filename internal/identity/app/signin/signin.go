@@ -41,6 +41,8 @@ type Candidate struct {
 	Stamp                      string
 	MustChangePassword         bool
 	TemporaryPasswordExpiresAt time.Time
+	// PasswordSetAt is when the login's password was set ([login.PasswordSettled]).
+	PasswordSetAt time.Time
 }
 
 // TemporaryPasswordExpired reports whether the candidate's password is an admin-issued temporary

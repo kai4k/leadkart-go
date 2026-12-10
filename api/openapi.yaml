@@ -268,9 +268,14 @@ paths:
             `invalid_credentials`: a password that matches the login of none of the person's
             current memberships, an unknown or malformed email, a person with no usable
             membership, all in the same shape. The lockout is per login (ADR 0079 amendment fix
-            rounds 1 and 2): an attempt counts only when no current login accepts the password, and
+            rounds 1 to 3): an attempt counts only when no current login accepts the password, and
             then once against each current login it was tried on; a sign-in or an admin reset in one
-            company never clears another's, and never counts against it. The body carries
+            company never clears another's. An acceptance takes back what the attempt counted on
+            the other logins only when the accepting login's password was set before the lockout
+            window began (15 minutes): a password written inside it (a change, a reset, an issued
+            or typed password) leaves the attempt counted on the others. A right password that is
+            then refused (an expired temporary password, a suspended or pending company) counts
+            as a failure everywhere. The body carries
             `attempts_left`: how many more wrong passwords may be tried before the sign-in pauses
             (`423`), the fewest left among the logins tried, counted from the attempt just refused
             (`9` after the first of ten). It is present for EVERY address, with the same countdown (a

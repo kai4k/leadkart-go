@@ -257,19 +257,27 @@ func TestRegisterFailedLogins_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing
 	}
 }
 
-// The attempt that crosses the threshold records the account-locked event in the
-// same transaction, once, under the login's company; attempts before and after record
-// none. A clear after it records the unlock.
+// The registration records no event (fix round 3, N4): the lock is announced by AddLockEvents
+// once the attempt's outcome is known, once, under the login's company, and only for the attempt
+// that locked; attempts before and after announce none. A clear after it records the unlock.
 //
 // arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
-func TestLoginRepository_RegisterFailedLogins_RecordsTheLockEventOnce(t *testing.T) {
+func TestLoginRepository_TheLockIsAnnouncedOnceByAddLockEvents(t *testing.T) {
 	sharedPG.TruncateAll(t)
 	fix := newOutboxFixture(t)
 	logins, m := seedLogin(t, "lock-event@example.test")
 	before := len(drainOutboxRows(t, fix))
 	for i := range person.MaxFailedLogins + 3 {
-		if _, err := registerOne(t, logins, m.ID(), lockoutBase.Add(time.Duration(i)*time.Second)); err != nil {
+		at := lockoutBase.Add(time.Duration(i) * time.Second)
+		outs, err := logins.UpdateAfterFailedLogins(t.Context(), []membership.ID{m.ID()}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(drainOutboxRows(t, fix)) - before; n != 0 && i < person.MaxFailedLogins-1 {
+			t.Fatalf("attempt %d: the registration wrote %d events", i+1, n)
+		}
+		if err := logins.AddLockEvents(t.Context(), outs, at); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -388,33 +396,22 @@ func registerAggregate(l *login.Login, now time.Time) person.LockoutOutcome {
 	return person.LockoutOutcome{FailedCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), JustLocked: !was && l.IsLocked(now), Before: before}
 }
 
-// A revert that lifts the attempt's own lock records the unlock, in the login's company; one that
-// lifts none records nothing.
+// A revert that lifts the attempt's own lock records nothing (fix round 3, N4): the registration
+// announced no lock, so the attempt's net effect is none.
 //
 // arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
-func TestLoginRepository_UpdateAfterAcceptedElsewhere_RecordsTheUnlockOfItsOwnLockOnly(t *testing.T) {
+func TestLoginRepository_UpdateAfterAcceptedElsewhere_AnUndoneLockLeavesNoEvent(t *testing.T) {
 	sharedPG.TruncateAll(t)
 	fix := newOutboxFixture(t)
 	logins, m := seedLogin(t, "revert-event@example.test")
-	for i := range person.MaxFailedLogins - 2 {
+	for i := range person.MaxFailedLogins - 1 {
 		if _, err := registerOne(t, logins, m.ID(), lockoutBase.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	at := lockoutBase.Add(time.Minute)
-	ninth, err := registerOne(t, logins, m.ID(), at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := logins.UpdateAfterAcceptedElsewhere(t.Context(), m.ID(), ninth, at); err != nil {
-		t.Fatal(err)
-	}
 	before := len(drainOutboxRows(t, fix))
-	at = at.Add(time.Second)
-	if _, err := registerOne(t, logins, m.ID(), at.Add(-time.Millisecond)); err != nil { // the ninth again
-		t.Fatal(err)
-	}
+	at := lockoutBase.Add(time.Minute)
 	tenth, err := registerOne(t, logins, m.ID(), at)
 	if err != nil || !tenth.JustLocked {
 		t.Fatalf("the tenth: %+v (%v), want it locked", tenth, err)
@@ -429,12 +426,8 @@ func TestLoginRepository_UpdateAfterAcceptedElsewhere_RecordsTheUnlockOfItsOwnLo
 	if got.IsLocked(at) || got.FailedLoginCount() != person.MaxFailedLogins-1 {
 		t.Fatalf("after the revert: locked %v count %d, want open at %d", got.IsLocked(at), got.FailedLoginCount(), person.MaxFailedLogins-1)
 	}
-	types := map[string]int{}
-	for _, r := range drainOutboxRows(t, fix)[before:] {
-		types[r.Message.Metadata.Get(messaging.HeaderEventType)]++
-	}
-	if types["identity.person_account_locked.v1"] != 1 || types["identity.person_account_unlocked.v1"] != 1 || len(types) != 2 {
-		t.Fatalf("event types %v: want the lock and its one unlock", types)
+	if rows := drainOutboxRows(t, fix)[before:]; len(rows) != 0 {
+		t.Fatalf("%d events for an attempt whose net effect is none", len(rows))
 	}
 }
 

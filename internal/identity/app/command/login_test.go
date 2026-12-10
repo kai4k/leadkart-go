@@ -256,6 +256,7 @@ func (f *fakeAuthRouter) ResolveByEmail(ctx context.Context, e email.Address) (*
 		if l, err := f.credentials().GetByID(ctx, m.ID()); err == nil && l.PersonID() == row.p.ID() {
 			c.Hash, c.Stamp = l.PasswordHash(), l.SecurityStamp().String()
 			c.MustChangePassword, c.TemporaryPasswordExpiresAt = l.MustChangePassword(), l.TemporaryPasswordExpiresAt()
+			c.PasswordSetAt = l.PasswordSetAt()
 		}
 		candidates = append(candidates, c)
 	}

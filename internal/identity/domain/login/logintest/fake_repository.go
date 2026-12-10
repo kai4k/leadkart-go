@@ -4,6 +4,8 @@ package logintest
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
@@ -76,7 +78,7 @@ func (f *FakeRepository) UpdateAfterFailedLogins(_ context.Context, ids []member
 		was := l.IsLocked(now)
 		before := person.LockoutState{FailedCount: l.FailedLoginCount(), LastFailedAt: l.LastFailedLoginAt(), LockedUntil: l.LockedUntil()}
 		l.RegisterFailedLogin(now)
-		f.Events = append(f.Events, l.PullEvents()...)
+		_ = l.PullEvents() // a lock is announced once the attempt's outcome is known (AddLockEvents)
 		out[id] = person.LockoutOutcome{FailedCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), JustLocked: !was && l.IsLocked(now), Before: before}
 	}
 	return out, nil
@@ -109,6 +111,19 @@ func (f *FakeRepository) UpdateAfterAcceptedElsewhere(_ context.Context, id memb
 	return nil
 }
 
+// AddLockEvents records the lock event of each login outs says the attempt locked, as the
+// adapter does.
+func (f *FakeRepository) AddLockEvents(_ context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
+	for _, id := range slices.Sorted(maps.Keys(outs)) {
+		o, l := outs[id], f.rows[id]
+		if !o.JustLocked || l == nil {
+			continue
+		}
+		f.Events = append(f.Events, login.AccountLockedEvent{Owner: l.Owner(), LockedUntil: o.LockedUntil, FailedCount: o.FailedCount, At: at})
+	}
+	return nil
+}
+
 // Logins returns a copy of every stored login, in no particular order (test assertions).
 func (f *FakeRepository) Logins() []*login.Login {
 	out := make([]*login.Login, 0, len(f.rows))
@@ -136,5 +151,6 @@ func snapshot(l *login.Login, owner login.Owner) login.Snapshot {
 		Owner: owner, PasswordHash: l.PasswordHash(), SecurityStamp: l.SecurityStamp(),
 		MustChangePassword: l.MustChangePassword(), TemporaryPasswordExpiresAt: l.TemporaryPasswordExpiresAt(),
 		FailedLoginCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), LastFailedLoginAt: l.LastFailedLoginAt(),
+		PasswordSetAt: l.PasswordSetAt(),
 	}
 }

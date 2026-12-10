@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -109,5 +110,52 @@ func TestLoginRepository_UpdateByID_TemporaryPasswordExpiryRoundTrip(t *testing.
 	}
 	if !got.TemporaryPasswordExpired(ended) {
 		t.Fatalf("after ending it: expiry %v, want expired at %v", got.TemporaryPasswordExpiresAt(), ended)
+	}
+}
+
+// Every password write stores when it was set, and the sign-in candidates read it: an acceptance
+// undoes the counts an attempt put on other logins only when that password was set before the
+// lockout window (ADR 0079 amendment fix round 3, N1).
+func TestLoginRepository_EveryPasswordWriteStoresWhenItWasSet(t *testing.T) {
+	t.Parallel()
+	addr := "set-at-" + ids.NewV7().String() + "@example.test"
+	logins, m := seedLoginOwner(t, addr)
+	ctx := t.Context()
+	hash, _ := person.NewPasswordHash(strongHash)
+
+	if err := logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
+		return true, l.ChangePassword(hash, testNow)
+	}); err != nil {
+		t.Fatalf("change: %v", err)
+	}
+	got, err := logins.GetByID(ctx, m.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.PasswordSetAt().Equal(testNow) {
+		t.Fatalf("after a change, password set at %v, want %v", got.PasswordSetAt(), testNow)
+	}
+
+	reset := testNow.Add(time.Hour)
+	if err := logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
+		return true, l.ResetPasswordByAdmin(hash, person.ID(ids.NewV7().String()), reset.Add(time.Hour), reset)
+	}); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if got, err = logins.GetByID(ctx, m.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if !got.PasswordSetAt().Equal(reset) {
+		t.Fatalf("after an admin reset, password set at %v, want %v", got.PasswordSetAt(), reset)
+	}
+
+	pool := repoFixture(t)
+	e, _ := email.New(addr)
+	_, candidates, err := adapters.NewAuthRouterPG(pool, pg.NewTransactor(pool)).ResolveByEmail(ctx, e)
+	if err != nil {
+		t.Fatalf("ResolveByEmail: %v", err)
+	}
+	if len(candidates) != 1 || !candidates[0].PasswordSetAt.Equal(reset) {
+		t.Fatalf("candidates %+v, want one whose password was set at %v", candidates, reset)
 	}
 }

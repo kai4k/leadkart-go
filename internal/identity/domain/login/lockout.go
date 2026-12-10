@@ -56,14 +56,24 @@ func (l *Login) RegisterFailedLogin(now time.Time) {
 	}
 }
 
+// PasswordSettled reports whether a password set at setAt was set before the lockout window of an
+// attempt at at began (ADR 0079 amendment fix round 3, N1). Only a settled password's acceptance
+// undoes the count an attempt put on the person's other logins: whoever controls a company's
+// password could otherwise set it to each guess in turn and have every guess tested against
+// another company's login for free. A zero setAt (unknown) is never settled (fails safe).
+func PasswordSettled(setAt, at time.Time) bool {
+	return !setAt.IsZero() && !setAt.After(at.Add(-person.LockoutWindow))
+}
+
 // RevertFailedLogin undoes what the attempt registered at at (outcome registered) on this login,
-// because another login of the person accepted the password (ADR 0079 amendment fix round 2: an
-// attempt counts as a failure only when no current login accepts it). When the row is still what
-// the attempt wrote, it goes back to registered.Before exactly; when a later failure has counted
+// because another login of the person accepted the password with a settled password
+// ([PasswordSettled]; ADR 0079 amendment fix rounds 2 and 3). When the row is still what the
+// attempt wrote, it goes back to registered.Before exactly; when a later failure has counted
 // since, only this attempt's one is taken off (never below zero) and the later failure's time
 // stays. A lock this attempt set itself (registered.JustLocked) is lifted, back to the lock before
-// it, recording [AccountUnlockedEvent]; anyone else's lock stays. The policy the repository's
-// atomic statement implements (a parity test pins the two). NOT idempotent.
+// it, and nothing is recorded: that lock was never announced (an attempt's events are its net
+// effect, fix round 3, N4). Anyone else's lock stays. The policy the repository's atomic statement
+// implements (a parity test pins the two). NOT idempotent.
 func (l *Login) RevertFailedLogin(registered person.LockoutOutcome, at time.Time) {
 	if l.failedLoginCount == registered.FailedCount && l.lastFailedLoginAt.Equal(at) {
 		l.failedLoginCount = registered.Before.FailedCount
@@ -73,7 +83,6 @@ func (l *Login) RevertFailedLogin(registered person.LockoutOutcome, at time.Time
 	}
 	if registered.JustLocked && l.lockedUntil.Equal(registered.LockedUntil) {
 		l.lockedUntil = registered.Before.LockedUntil
-		l.recordEvent(AccountUnlockedEvent{Owner: l.Owner(), At: at.UTC()})
 	}
 }
 

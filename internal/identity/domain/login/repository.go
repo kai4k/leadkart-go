@@ -41,8 +41,9 @@ type Repository interface {
 	// the new count and lock computed from the locked rows, no read-modify-write in Go), so
 	// concurrent attempts neither lose updates nor guess past a lock (ADR 0068 D12; per login
 	// since fix round 1, C1). It implements exactly [Login.RegisterFailedLogin]'s policy and
-	// records [AccountLockedEvent], in the same transaction, for each login it locks. The
-	// answer has one outcome per id that has a login row; a membership with none is absent.
+	// records nothing: a lock is announced once the attempt's outcome is known
+	// ([Repository.AddLockEvents]; fix round 3, N4). The answer has one outcome per id that has
+	// a login row, with the row it found (Before); a membership with none is absent.
 	UpdateAfterFailedLogins(ctx context.Context, ids []membership.ID, now time.Time) (map[membership.ID]person.LockoutOutcome, error)
 
 	// UpdateAfterSuccessfulLogin undoes this attempt's own count on the login of id after its
@@ -58,7 +59,12 @@ type Repository interface {
 	// login of the person accepted the password (ADR 0079 amendment fix round 2), in ONE atomic
 	// statement implementing exactly [Login.RevertFailedLogin]: the row back to registered.Before
 	// when it is still what the attempt wrote, else this attempt's one count off; a lock this
-	// attempt set lifted (recording [AccountUnlockedEvent]), anyone else's kept. [ErrNotFound]
-	// (nothing changed) when the membership has no login.
+	// attempt set lifted (never announced, so nothing is recorded), anyone else's kept.
+	// [ErrNotFound] (nothing changed) when the membership has no login.
 	UpdateAfterAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error
+
+	// AddLockEvents records [AccountLockedEvent] for each login outs says the attempt at at locked
+	// (JustLocked) and whose lock stands: the attempt's net effect, written once its outcome is
+	// known (fix round 3, N4). A membership with no login is skipped.
+	AddLockEvents(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error
 }
