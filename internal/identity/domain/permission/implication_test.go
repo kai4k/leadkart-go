@@ -194,3 +194,14 @@ func TestPlatformEquivalents_UsersImport(t *testing.T) {
 		t.Fatalf("PlatformEquivalents(%q) = %v, want %v", p.Users.Import, got, want)
 	}
 }
+
+// LeadKart staff read a company's data completeness inside its scope through the company-view
+// permissions, as they read its commerce policy (Task 12: "the platform equivalent of tenant.view").
+func TestPlatformEquivalents_DataCompleteness(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	want := []string{p.Platform.TenantsView, p.Platform.TenantsManage}
+	if got := permission.PlatformEquivalents(p.Home.DataCompleteness.View); !slices.Equal(got, want) {
+		t.Fatalf("PlatformEquivalents(%q) = %v, want %v", p.Home.DataCompleteness.View, got, want)
+	}
+}

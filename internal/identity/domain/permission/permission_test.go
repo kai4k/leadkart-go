@@ -171,3 +171,17 @@ func TestImportPermissions_Catalogue(t *testing.T) {
 		}
 	}
 }
+
+// GET /data-completeness (workbook importer Task 12, preflight M6) is gated by a concrete permission the
+// web can check: implied by tenant.admin (the Company Owner, the Administrator, the Office
+// Administrator), so no seeded role names it.
+func TestDataCompletenessPermission_Catalogue(t *testing.T) {
+	t.Parallel()
+	name := permission.IdentityPermissions.Home.DataCompleteness.View
+	if name != "home.data_completeness.view" {
+		t.Fatalf("permission %q, want home.data_completeness.view", name)
+	}
+	if !permission.IsKnown(name) || !permission.ImpliedByTenantAdmin(name) {
+		t.Fatalf("%s: known %v, implied by tenant.admin %v", name, permission.IsKnown(name), permission.ImpliedByTenantAdmin(name))
+	}
+}

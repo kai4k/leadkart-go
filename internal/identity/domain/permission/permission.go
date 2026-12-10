@@ -295,6 +295,17 @@ type purchasePaymentsPermissions struct{ Read, Record string }
 // only at the Administrator tier or above (authority.AdminTierOnlyPermissions).
 type companySettingsPermissions struct{ Read, Manage, TaxManage string }
 
+// homeDataCompletenessPermissions: View reads what the company's data misses and what that blocks
+// (GET /data-completeness, workbook importer Task 12). Implied by tenant.admin (the Company Owner, the
+// Administrator and the Office Administrator); LeadKart staff read it inside a company's scope through
+// the company-view platform permissions.
+type homeDataCompletenessPermissions struct{ View string }
+
+// homePermissions groups the Home's own reads (the summary needs none: each widget carries its app's).
+type homePermissions struct {
+	DataCompleteness homeDataCompletenessPermissions
+}
+
 // notificationsInboxPermissions cover the recipient's own notification inbox
 // (BRD §6.9): Read = list + unread-count; Manage = mark-read / dismiss /
 // read-all on your OWN notifications. Both held by every tenant member — the
@@ -361,6 +372,9 @@ var IdentityPermissions = struct {
 	// Purchase bounded context — suppliers, purchase orders, goods in, bills, payments, packing
 	// material and job work.
 	Purchase purchasePermissions
+
+	// The Home: what the company's data misses (workbook importer Task 12).
+	Home homePermissions
 }{
 	Meta: metaPermissions{
 		TenantAdmin:                "tenant.admin",
@@ -542,6 +556,8 @@ var IdentityPermissions = struct {
 			Manage: "purchase.jobwork.manage",
 		},
 	},
+
+	Home: homePermissions{DataCompleteness: homeDataCompletenessPermissions{View: "home.data_completeness.view"}},
 }
 
 func allNames() []string {
@@ -606,6 +622,9 @@ func allNames() []string {
 		p.Purchase.Payments.Read, p.Purchase.Payments.Record,
 		p.Purchase.Materials.Read, p.Purchase.Materials.Manage,
 		p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
+
+		// The Home (workbook importer Task 12).
+		p.Home.DataCompleteness.View,
 	}
 }
 

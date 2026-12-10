@@ -25,7 +25,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
 	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
@@ -116,8 +118,24 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	purchaseports.AddRoutes(mux, log, purchaseapp.Application{}, verifier, validator)
 	importsports.AddRoutes(mux, log, importsapp.Application{}, verifier, validator)
 	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, nil, nil, verifier, validator)
+	// The Home serves GET /data-completeness only when wired (cmd/api buildHomeApp): mounted wired, as in production
+	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []completeness.Counter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})
+	homeports.AddCompletenessRoutes(mux, log, &dataCompleteness, verifier, validator)
 	return mux
 }
+
+// noGaps is a company with no records and nothing to fix: the data completeness read's dependencies, so a
+// request that passes its gate is answered (its reads run concurrently, where a nil dependency could not
+// be recovered).
+type noGaps struct{}
+
+func (noGaps) Counts(context.Context, tenancy.ID) ([]completeness.Total, []completeness.Count, error) {
+	return nil, nil, nil
+}
+
+func (noGaps) ToFix(context.Context, tenancy.ID) (map[string]int64, error) { return nil, nil }
+
+func (noGaps) CompanyGaps(context.Context, tenancy.ID) ([]completeness.Gap, error) { return nil, nil }
 
 // serveRoute sends one request for a scanned route (wildcards filled with a
 // UUID) with the bearer "tok" and returns the response.

@@ -6,7 +6,8 @@
 // table of what each missing field blocks; a field it does not list blocks nothing. An action
 // that stops for a missing field answers [*MissingError], which every HTTP port writes as the
 // one problem, 422 missing_field (completenesshttp.WriteProblem). A fill sets a missing field
-// once ([*AlreadySetError]); an import has one author ([CheckAuthor]). Stdlib, errs and uuid only:
+// once ([*AlreadySetError]); an import has one author ([CheckAuthor]). The counts a company reads
+// of its gaps ([Counter], GET /data-completeness) are each module's. Stdlib, errs, uuid and tenancy only:
 // the HTTP side lives in completenesshttp, so a domain may import this package.
 package completeness
 
