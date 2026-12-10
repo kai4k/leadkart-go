@@ -406,6 +406,46 @@ func (q *Queries) ListSupplierOptions(ctx context.Context, arg ListSupplierOptio
 	return items, nil
 }
 
+const listSupplierTermsByIDs = `-- name: ListSupplierTermsByIDs :many
+SELECT id, payment_terms_days, msme_category
+FROM   purchase.suppliers
+WHERE  tenant_id = $1
+AND    id = ANY($2::uuid[])
+`
+
+type ListSupplierTermsByIDsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+type ListSupplierTermsByIDsRow struct {
+	ID               pgtype.UUID
+	PaymentTermsDays int32
+	MsmeCategory     string
+}
+
+// The payment terms of the given suppliers (an opening_bills import works a supplier's missing due date
+// out from them, through the OpeningPayables bridge). Bounded by the ids asked (one chunk's parties).
+func (q *Queries) ListSupplierTermsByIDs(ctx context.Context, arg ListSupplierTermsByIDsParams) ([]ListSupplierTermsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierTermsByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierTermsByIDsRow
+	for rows.Next() {
+		var i ListSupplierTermsByIDsRow
+		if err := rows.Scan(&i.ID, &i.PaymentTermsDays, &i.MsmeCategory); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSuppliersPage = `-- name: ListSuppliersPage :many
 SELECT id, name, kind, gstin, state_code, phone, payment_terms_days, msme_category, is_active, created_at,
        drug_licence, mfg_licence

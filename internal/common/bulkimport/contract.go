@@ -37,6 +37,7 @@ var paths = []string{
 	"/api/v1/inventory/products/bulk",
 	"/api/v1/inventory/batches/bulk",
 	"/api/v1/orders/customer-accounts/bulk",
+	"/api/v1/orders/opening-bills/bulk",
 }
 
 // Paths is the bulk import routes' paths, a fresh copy on each call.

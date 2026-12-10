@@ -6807,6 +6807,71 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/opening-bills/bulk:
+    post:
+      tags: [orders]
+      summary: Import customers' and suppliers' open bills, row by row (workbook importer)
+      description: |
+        Workbook importer (ADR 0081), the Open bills sheet, chunked and answered as the Customers sheet is (dry run,
+        then commit; `created`, `already_there` or `to_fix`, never `incomplete`: an entry has no gaps). `party_kind`
+        (`Customer` or `Supplier`) says whose bill it is and which sheet `party_key` names: a customer's
+        (`customer_accounts`) becomes an Orders opening receivable (`GET /orders/opening-receivables/{id}`), a
+        supplier's (`suppliers`) a Purchase opening payable; a chunk mixing both commits in one transaction, and any
+        failure of either side writes nothing. Each is posted once per `source_key`: a rerun of the workbook answers
+        `already_there` and posts nothing twice.
+
+        `entry` is `Bill` (the default) or `Opening difference` (the party's ledger total less its open bills; no bill
+        number). `bill_number` is required only for a bill. `bill_date` (YYYY-MM-DD) and a non-zero `open_amount`
+        (rupees, at most 2 decimals; negative is an advance: received from a customer, paid to a supplier) are
+        required. `due_date` is kept when given (never before the bill date); else it is the bill date plus the
+        customer account's terms, else the company default (`credit.default_terms_days`), or plus the supplier's
+        payment terms (at most 45 days for a micro or small supplier, as a purchase bill's). `bill_amount` is
+        information only: a value that is not money is left out with a `notes` entry.
+
+        `to_fix` reasons: `required` (`source_key`, `party_kind`, `party_key`, `bill_number` of a bill, `bill_date`,
+        `open_amount`), `invalid` (`party_kind`, `entry`, `bill_date`, `due_date`, `open_amount`, zero included),
+        `too_long` (`source_key`, `party_key`, `bill_number` over 100 characters), `invalid_characters` (U+0000 in any
+        cell), `duplicate_in_workbook`, `waiting_for` (`field` `party_key`, `ref` the customer or supplier not landed
+        yet: the inbox retries the row once it lands).
+
+        A commit needs `X-Command-Id` (400 `import_command_id_required`); a chunk retried under it replays the stored
+        200. A key another commit claimed meanwhile is 409 `import_conflict`. Every chunk spends one token of the
+        company's bulk import budget (429 `import_rate_limited`). A body over 1 MiB is 413 `import_chunk_too_large`.
+        Members holding `orders.customers.import` import; LeadKart staff import inside an impersonation session (the
+        operator is recorded as the author).
+      x-required-permissions: [orders.customers.import]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: |
+            The chunk's idempotency key (UUID; see the XCommandId component). Required on a commit (`dry_run: false`):
+            without it, 400 `import_command_id_required`. A dry run may omit it.
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportOpeningBillsRequest' }
+      responses:
+        '200':
+          description: The import and every row's outcome, in row order; a commit's created rows carry the new opening receivable's or payable's `id`
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/cheques:
     get:
       tags: [orders]
@@ -11542,6 +11607,33 @@ components:
         terms_days: { type: string, description: "Whole days, 0 to 365." }
         business_type: { type: string, description: "PCD or Third party." }
         medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
+
+    BulkImportOpeningBillsRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean, description: "Every row's state only: nothing is written." }
+        import_id: { type: string, format: uuid, description: "Go's: minted on the sheet's first dry run (sent without one) and sent on every later chunk. A commit must send it." }
+        file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
+        last_chunk: { type: boolean, description: "This is the import's final chunk." }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys this run takes as landed (the `customer_accounts` and `suppliers` keys the rows' `party_key` names, and earlier chunks of the sheet). At most 1,500 in all." }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportOpeningBillRow' } }
+
+    BulkImportOpeningBillRow:
+      type: object
+      additionalProperties: false
+      description: One open bill or opening difference as the sheet has it; every value a string, parsed by Go.
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the entry (at most 200 characters); required." }
+        party_kind: { type: string, description: "`Customer` or `Supplier` (case ignored); required." }
+        party_key: { type: string, description: "The `source_key` of the customer (Customers sheet) or supplier (Suppliers sheet); required." }
+        entry: { type: string, description: "`Bill` (default when empty) or `Opening difference`." }
+        bill_number: { type: string, description: "The old system's bill number (at most 100 characters); required for a bill only." }
+        bill_date: { type: string, description: "YYYY-MM-DD; required." }
+        due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; when empty it is worked out from the terms." }
+        bill_amount: { type: string, description: "The bill's full amount in rupees (information only)." }
+        open_amount: { type: string, description: "What was still open at the cut-over, in rupees, at most 2 decimals, not zero; negative is an advance. Required." }
 
     BulkLandingAnswer:
       type: object

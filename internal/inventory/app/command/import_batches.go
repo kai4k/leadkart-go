@@ -242,7 +242,7 @@ func (h ImportBatchesHandler) parentAndStock(parents bulkimport.Parents, r Impor
 	if d.assumed {
 		d.productID = assumedProduct
 	}
-	if reason, bad := textReason(importFieldBatchNumber, trimmed(r.BatchNumber), batch.BatchNumberMaxLen); bad {
+	if reason, bad := bulkimport.TextReason(importFieldBatchNumber, trimmed(r.BatchNumber), batch.BatchNumberMaxLen); bad {
 		return reason, true
 	}
 	v := trimmed(r.OpeningStock)

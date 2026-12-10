@@ -444,7 +444,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	// inventory.products_imported.v1 / inventory.batches_imported.v1 -> the same import log.
 	importsInventoryChunksSub := importssubscribers.NewInventoryChunksSubscriber(
 		importscommand.NewRecordChunkHandler(tx, importLog, importLog), logger)
-	// orders.customer_accounts_imported.v1 -> the same log line (a workbook customer_accounts chunk, ADR 0081).
+	// orders.customer_accounts_imported.v1 / orders.opening_bills_imported.v1 -> the same log line (ADR 0081).
 	importsOrdersChunksSub := importssubscribers.NewOrdersChunksSubscriber(
 		importscommand.NewRecordChunkHandler(tx, importLog, importLog), logger)
 

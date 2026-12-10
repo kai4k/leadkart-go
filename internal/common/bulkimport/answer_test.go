@@ -137,6 +137,7 @@ func TestAnswerOversized_OnlyTheBulkRoutes(t *testing.T) {
 		{http.MethodPost, "/api/v1/inventory/products/bulk", true},
 		{http.MethodPost, "/api/v1/inventory/batches/bulk", true},
 		{http.MethodPost, "/api/v1/orders/customer-accounts/bulk", true},
+		{http.MethodPost, "/api/v1/orders/opening-bills/bulk", true},
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
@@ -149,5 +150,5 @@ func TestAnswerOversized_OnlyTheBulkRoutes(t *testing.T) {
 		require.Equal(t, bulkimport.ErrCodeTooLarge, readProblem(t, rec).Error)
 	}
 	require.Equal(t, []string{"/api/v1/users/bulk", "/api/v1/purchase/suppliers/bulk", "/api/v1/inventory/products/bulk",
-		"/api/v1/inventory/batches/bulk", "/api/v1/orders/customer-accounts/bulk"}, bulkimport.Paths())
+		"/api/v1/inventory/batches/bulk", "/api/v1/orders/customer-accounts/bulk", "/api/v1/orders/opening-bills/bulk"}, bulkimport.Paths())
 }

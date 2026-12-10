@@ -11,10 +11,10 @@ type openBudget struct{}
 
 func (openBudget) Allow(string) (bool, time.Duration) { return true, 0 }
 
-// Orders' customer_accounts import is wired only with the whole of importDeps (the ledger and the
-// budget): without either the handler stays nil, so Orders does not register its route (no nil
-// ledger's or nil budget's 500).
-func TestCustomerAccountsImport_IsWiredOnlyWithTheLedgerAndTheBudget(t *testing.T) {
+// Orders' workbook imports (customer_accounts, opening_bills) are wired only with the whole of
+// importDeps (the ledger and the budget): without either the handlers stay nil, so Orders does not
+// register their routes (no nil ledger's or nil budget's 500).
+func TestOrdersImports_AreWiredOnlyWithTheLedgerAndTheBudget(t *testing.T) {
 	t.Parallel()
 	ledger := importLedger(buildImportsApp(nil, time.Now))
 	for _, tc := range []struct {
@@ -27,9 +27,12 @@ func TestCustomerAccountsImport_IsWiredOnlyWithTheLedgerAndTheBudget(t *testing.
 		{"no ledger", importDeps{Budget: openBudget{}}, false},
 		{"both", importDeps{Ledger: ledger, Budget: openBudget{}}, true},
 	} {
-		got := withCustomerAccountsImport(ordersapp.Application{}, nil, tc.deps, nil)
+		got := withOrdersImports(ordersapp.Application{}, nil, tc.deps, nil)
 		if wired := got.Commands.ImportCustomerAccounts != nil; wired != tc.wired {
-			t.Errorf("%s: wired = %v, want %v", tc.name, wired, tc.wired)
+			t.Errorf("%s: customer_accounts wired = %v, want %v", tc.name, wired, tc.wired)
+		}
+		if wired := got.Commands.ImportOpeningBills != nil; wired != tc.wired {
+			t.Errorf("%s: opening_bills wired = %v, want %v", tc.name, wired, tc.wired)
 		}
 	}
 }

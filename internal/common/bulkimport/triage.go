@@ -1,9 +1,12 @@
 package bulkimport
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 )
 
 // FieldSourceKey is the source key's member on every per-row kind's row (workbook v1).
@@ -116,4 +119,30 @@ func Tally(rows []Landed) (created, incomplete, alreadyThere, toFix int) {
 		}
 	}
 	return created, incomplete, alreadyThere, toFix
+}
+
+// WaitingFor is the parent a to-fix row's reasons wait for (a copy of the first waiting_for
+// reason's ref: the inbox's [Held.WaitingFor]), nil when it waits for none.
+func WaitingFor(reasons []Reason) *Ref {
+	for _, r := range reasons {
+		if r.Code == CodeWaitingFor && r.Ref != nil {
+			ref := *r.Ref
+			return &ref
+		}
+	}
+	return nil
+}
+
+// TextReason is the to-fix reason of a text cell over maxChars characters ([CodeTooLong]) or holding
+// a character no text column holds ([CodeInvalidCharacters]); bad is false when the text is fine.
+func TextReason(field, v string, maxChars int) (reason Reason, bad bool) {
+	err := textlimit.Chars(field, v, maxChars)
+	switch {
+	case err == nil:
+		return Reason{}, false
+	case errors.Is(err, textlimit.ErrInvalidCharacters):
+		return Reason{Code: CodeInvalidCharacters, Field: field}, true
+	default:
+		return Reason{Code: CodeTooLong, Field: field}, true
+	}
 }

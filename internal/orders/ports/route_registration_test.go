@@ -50,26 +50,33 @@ type discardWriter struct{}
 
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
 
-// The customer_accounts import is served only once the composition root wires it (its ledger and
-// budget): an Orders app without it has no such route, so the request is a 404 (or the mux's 405),
-// never a nil handler's 500.
-func TestRoutes_TheCustomerImportIsServedOnlyWhenWired(t *testing.T) {
+// Each workbook import (customer_accounts, opening_bills) is served only once the composition root
+// wires it (its ledger and budget): an Orders app without it has no such route, so the request is a
+// 404 (or the mux's 405), never a nil handler's 500.
+func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
 	t.Parallel()
 	log := slog.New(slog.NewTextHandler(discardWriter{}, nil))
-	const route = "/api/v1/orders/customer-accounts/bulk"
 	for _, tc := range []struct {
-		name string
-		a    app.Application
-		want string
+		name, route string
+		wired       app.Commands
 	}{
-		{"unwired", app.Application{}, ""},
-		{"wired", app.Application{Commands: app.Commands{ImportCustomerAccounts: &command.ImportCustomerAccountsHandler{}}}, "POST " + route},
+		{"customer_accounts", "/api/v1/orders/customer-accounts/bulk", app.Commands{ImportCustomerAccounts: &command.ImportCustomerAccountsHandler{}}},
+		{"opening_bills", "/api/v1/orders/opening-bills/bulk", app.Commands{ImportOpeningBills: &command.ImportOpeningBillsHandler{}}},
 	} {
-		mux := http.NewServeMux()
-		ports.AddRoutes(mux, log, tc.a, stubVerifier{}, stubStampValidator{})
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, route, nil)
-		if _, pattern := mux.Handler(req); pattern != tc.want {
-			t.Errorf("%s: POST %s matches %q, want %q", tc.name, route, pattern, tc.want)
+		for _, mode := range []struct {
+			name string
+			a    app.Application
+			want string
+		}{
+			{"unwired", app.Application{}, ""},
+			{"wired", app.Application{Commands: tc.wired}, "POST " + tc.route},
+		} {
+			mux := http.NewServeMux()
+			ports.AddRoutes(mux, log, mode.a, stubVerifier{}, stubStampValidator{})
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, tc.route, nil)
+			if _, pattern := mux.Handler(req); pattern != mode.want {
+				t.Errorf("%s %s: POST %s matches %q, want %q", tc.name, mode.name, tc.route, pattern, mode.want)
+			}
 		}
 	}
 }

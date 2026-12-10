@@ -107,9 +107,10 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	crmports.AddRoutes(mux, log, crmapp.Application{}, verifier, validator)
 	tasksports.AddRoutes(mux, log, tasksapp.Application{}, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchapp.Application{}, verifier, validator)
-	// Orders serves its customer import only when wired (cmd/api, importDeps): mounted wired, as in production
+	// Orders serves its workbook imports only when wired (cmd/api, importDeps): mounted wired, as in production
 	ordersports.AddRoutes(mux, log, ordersapp.Application{Commands: ordersapp.Commands{
-		ImportCustomerAccounts: &orderscommand.ImportCustomerAccountsHandler{}}}, verifier, validator)
+		ImportCustomerAccounts: &orderscommand.ImportCustomerAccountsHandler{},
+		ImportOpeningBills:     &orderscommand.ImportOpeningBillsHandler{}}}, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
 	purchaseports.AddRoutes(mux, log, purchaseapp.Application{}, verifier, validator)

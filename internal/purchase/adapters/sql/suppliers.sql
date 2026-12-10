@@ -133,6 +133,14 @@ FROM   purchase.suppliers
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id = ANY(sqlc.arg('ids')::uuid[]);
 
+-- name: ListSupplierTermsByIDs :many
+-- The payment terms of the given suppliers (an opening_bills import works a supplier's missing due date
+-- out from them, through the OpeningPayables bridge). Bounded by the ids asked (one chunk's parties).
+SELECT id, payment_terms_days, msme_category
+FROM   purchase.suppliers
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id = ANY(sqlc.arg('ids')::uuid[]);
+
 -- name: ListSupplierFactsByNames :many
 -- The suppliers whose name equals one of the names asked, as the purchase list compares names: trimmed
 -- and lower-cased (name_key), each row naming the name it matched as asked. A name two suppliers share

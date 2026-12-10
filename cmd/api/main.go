@@ -1625,7 +1625,7 @@ func buildOrdersApp(pool *pgxpool.Pool, now func() time.Time, imports importDeps
 			ListCustomerAccounts:     ordersquery.NewListCustomerAccountsHandler(customerAccounts, leadAssignments, customers, businessDay),
 		},
 	}
-	return withCustomerAccountsImport(ordersApp, pool, imports, now)
+	return withOrdersImports(ordersApp, pool, imports, now)
 }
 
 // buildNotificationsApp wires the Notifications module per BRD §6.9. The HTTP

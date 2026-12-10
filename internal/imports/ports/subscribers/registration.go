@@ -59,5 +59,6 @@ func OrdersHandlers(orders *OrdersChunksSubscriber) []cqrs.EventHandler {
 	// Replay-safe for the reasons of Handlers: the chunk ledger records a chunk once.
 	return []cqrs.EventHandler{
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerCustomerAccountsImported, orders.HandleCustomerAccountsImported)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOpeningBillsImported, orders.HandleOpeningBillsImported)),
 	}
 }

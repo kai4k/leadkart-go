@@ -330,3 +330,31 @@ func (r *CustomerAccountRepository) Exposure(ctx context.Context, tenantID tenan
 	})
 	return out, err
 }
+
+// ListTermsDays answers, among leadIDs, the accounts that set their own credit terms, with those terms:
+// one statement, joining the transaction on ctx when there is one.
+func (r *CustomerAccountRepository) ListTermsDays(ctx context.Context, tenantID tenant.ID, leadIDs []string) (map[string]int, error) {
+	out := make(map[string]int, len(leadIDs))
+	if len(leadIDs) == 0 {
+		return out, nil
+	}
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	leads, err := pgconv.ParseUUIDs("customer lead id", leadIDs)
+	if err != nil {
+		return nil, err
+	}
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListCustomerAccountTerms(ctx, db.ListCustomerAccountTermsParams{TenantID: tid, CustomerLeadIds: leads})
+		if qerr != nil {
+			return fmt.Errorf("customer accounts: list terms: %w", qerr)
+		}
+		for _, row := range rows {
+			out[pgconv.UUIDFromPg(row.CustomerLeadID).String()] = int(row.TermsDays)
+		}
+		return nil
+	})
+	return out, err
+}

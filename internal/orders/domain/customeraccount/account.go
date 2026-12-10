@@ -221,6 +221,10 @@ type Repository interface {
 	// each for a new customer lead), with their history change, in one statement per table, joining the
 	// transaction on ctx (the chunk's).
 	AddMany(ctx context.Context, tenantID tenant.ID, accounts []*Account) error
+	// ListTermsDays answers, among leadIDs, the customers whose account sets its own credit terms, with
+	// those terms (a customer missing from the answer is on the company default). One statement, joining
+	// the transaction on ctx.
+	ListTermsDays(ctx context.Context, tenantID tenant.ID, leadIDs []string) (map[string]int, error)
 }
 
 // Exposure is what one customer owes or will owe: open receivables, the unpaid part of orders
