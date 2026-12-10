@@ -216,3 +216,99 @@ func TestRead_SkipsEmptyRowsAndTrimsText(t *testing.T) {
 	require.Equal(t, "S0010", rows[3].Members["source_key"])
 	require.Equal(t, "Late Supplier", rows[3].Members["name"])
 }
+
+func TestRead_ErrorCellsReadAsEmptyAndWarned(t *testing.T) {
+	t.Parallel()
+	path := synthetic(t, nil)
+	name := workbooktest.CellOf(v1Sheet("Products"), "Name", 2)
+	workbooktest.SetRawCell(t, path, "Products", name, "e", "#N/A")
+	b, err := workbook.Read(path)
+	require.NoError(t, err)
+	row := sheetOf(t, b, "Products").Rows[0]
+	require.NotContains(t, row.Members, "name")
+	require.Len(t, row.Warnings, 1)
+	require.Contains(t, row.Warnings[0], "Products!"+name)
+	require.Contains(t, row.Warnings[0], "#N/A")
+}
+
+func TestRead_PercentCellsScaleBy100(t *testing.T) {
+	t.Parallel()
+	cell := workbooktest.CellOf(v1Sheet("Products"), "GST %", 2)
+	b, err := workbook.Read(synthetic(t, func(f *excelize.File) {
+		require.NoError(t, f.SetCellValue("Products", cell, 0.12))
+		style, err := f.NewStyle(&excelize.Style{NumFmt: 9}) // 0%
+		require.NoError(t, err)
+		require.NoError(t, f.SetCellStyle("Products", cell, cell, style))
+	}))
+	require.NoError(t, err)
+	require.Equal(t, "12", sheetOf(t, b, "Products").Rows[0].Members["gst_percent"])
+}
+
+func TestRead_BooleanCells(t *testing.T) {
+	t.Parallel()
+	own := workbooktest.CellOf(v1Sheet("Products"), "Own brand", 2)
+	category := workbooktest.CellOf(v1Sheet("Products"), "Category", 2)
+	b, err := workbook.Read(synthetic(t, func(f *excelize.File) {
+		require.NoError(t, f.SetCellBool("Products", own, true))
+		require.NoError(t, f.SetCellBool("Products", category, false))
+	}))
+	require.NoError(t, err)
+	row := sheetOf(t, b, "Products").Rows[0]
+	require.Equal(t, "yes", row.Members["own_brand"])
+	require.Equal(t, "FALSE", row.Members["category"])
+}
+
+func TestRead_ISODateCellsReadAsDates(t *testing.T) {
+	t.Parallel()
+	path := synthetic(t, nil)
+	mfg := workbooktest.CellOf(v1Sheet("Batches"), "Mfg date", 2)
+	expiry := workbooktest.CellOf(v1Sheet("Batches"), "Expiry (YYYY-MM)", 2)
+	workbooktest.SetRawCell(t, path, "Batches", mfg, "d", "2026-01-08T00:00:00Z")
+	workbooktest.SetRawCell(t, path, "Batches", expiry, "d", "2027-03-31T00:00:00")
+	b, err := workbook.Read(path)
+	require.NoError(t, err)
+	row := sheetOf(t, b, "Batches").Rows[0]
+	require.Equal(t, "2026-01-08", row.Members["manufacture_date"])
+	require.Equal(t, "2027-03", row.Members["expiry"])
+}
+
+// A workbook saved in the 1904 date system (old Mac Excel) counts days from 1904-01-01.
+func TestRead_The1904DateSystem(t *testing.T) {
+	t.Parallel()
+	cell := workbooktest.CellOf(v1Sheet("Batches"), "Mfg date", 2)
+	b, err := workbook.Read(synthetic(t, func(f *excelize.File) {
+		on := true
+		require.NoError(t, f.SetWorkbookProps(&excelize.WorkbookPropsOptions{Date1904: &on}))
+		require.NoError(t, f.SetCellValue("Batches", cell, 44568)) // 46030 in the 1900 system
+		style, err := f.NewStyle(&excelize.Style{NumFmt: 14})
+		require.NoError(t, err)
+		require.NoError(t, f.SetCellStyle("Batches", cell, cell, style))
+		require.NoError(t, f.SetCellValue(workbook.ReadMeSheet, "B4", 44297)) // the cut-over, 2025-04-12 in 1904
+	}))
+	require.NoError(t, err)
+	require.Equal(t, "2026-01-08", sheetOf(t, b, "Batches").Rows[0].Members["manufacture_date"])
+	require.Equal(t, "2025-04-12", b.CutOver.Format("2006-01-02"))
+}
+
+func TestRead_ADuplicateColumnRefusesTheSheet(t *testing.T) {
+	t.Parallel()
+	b, err := workbook.Read(synthetic(t, func(f *excelize.File) {
+		extra, err := excelize.CoordinatesToCellName(len(v1Sheet("Customers").Columns)+1, 1)
+		require.NoError(t, err)
+		require.NoError(t, f.SetCellValue("Customers", extra, "Mobile"))
+	}))
+	require.NoError(t, err)
+	require.Equal(t, `the column "Mobile" appears twice`, sheetOf(t, b, "Customers").Refused)
+	require.Empty(t, sheetOf(t, b, "Suppliers").Refused)
+}
+
+func TestRead_MergedCellsWarn(t *testing.T) {
+	t.Parallel()
+	b, err := workbook.Read(synthetic(t, func(f *excelize.File) {
+		require.NoError(t, f.MergeCell("Products", "D2", "D4"))
+	}))
+	require.NoError(t, err)
+	require.Len(t, b.Warnings, 1)
+	require.Contains(t, b.Warnings[0], "Products: cells D2:D4 are merged")
+	require.Contains(t, b.Warnings[0], "only D2 holds the value")
+}

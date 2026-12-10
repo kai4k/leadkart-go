@@ -4,9 +4,14 @@
 package workbooktest
 
 import (
+	"archive/zip"
+	"bytes"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"testing"
 
@@ -356,5 +361,68 @@ func (g *gen) bills(s workbook.Sheet, size Size) {
 func must(err error) {
 	if err != nil {
 		panic("workbooktest: " + err.Error())
+	}
+}
+
+// SetRawCell rewrites one cell of a workbook [Build] made and [Write] saved at path, as Excel's own
+// XML: type t ("e" an error value, "d" an ISO 8601 date, "b" a boolean) and stored value v. excelize
+// cannot write an error or an ISO date cell, which other tools do.
+func SetRawCell(tb testing.TB, path, sheet, ref, t, v string) {
+	tb.Helper()
+	index := -1
+	if sheet == workbook.ReadMeSheet {
+		index = 1
+	}
+	for i, s := range workbook.V1() {
+		if s.Name == sheet {
+			index = i + 2 // Build writes the Read me first, then the v1 sheets in order
+		}
+	}
+	if index < 0 {
+		tb.Fatalf("workbooktest: no sheet %q", sheet)
+	}
+	raw, err := os.ReadFile(path) //nolint:gosec // a workbook the test wrote
+	if err != nil {
+		tb.Fatalf("workbooktest: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		tb.Fatalf("workbooktest: %v", err)
+	}
+	var out bytes.Buffer
+	zw := zip.NewWriter(&out)
+	target := fmt.Sprintf("xl/worksheets/sheet%d.xml", index)
+	cell := regexp.MustCompile(`<c r="` + ref + `"(?: [^>]*?)?(?:/>|>.*?</c>)`)
+	found := false
+	for _, e := range zr.File {
+		rc, err := e.Open()
+		if err != nil {
+			tb.Fatalf("workbooktest: %v", err)
+		}
+		body, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			tb.Fatalf("workbooktest: %v", err)
+		}
+		if e.Name == target {
+			found = cell.Match(body)
+			body = cell.ReplaceAll(body, []byte(`<c r="`+ref+`" t="`+t+`"><v>`+v+`</v></c>`))
+		}
+		w, err := zw.Create(e.Name)
+		if err != nil {
+			tb.Fatalf("workbooktest: %v", err)
+		}
+		if _, err := w.Write(body); err != nil {
+			tb.Fatalf("workbooktest: %v", err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		tb.Fatalf("workbooktest: %v", err)
+	}
+	if !found {
+		tb.Fatalf("workbooktest: no cell %s!%s holding a value", sheet, ref)
+	}
+	if err := os.WriteFile(path, out.Bytes(), 0o600); err != nil {
+		tb.Fatalf("workbooktest: %v", err)
 	}
 }

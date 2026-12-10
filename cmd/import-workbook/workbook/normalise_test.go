@@ -92,3 +92,69 @@ func TestNormalise_LeavesEverythingElseToGo(t *testing.T) {
 	require.Empty(t, v)
 	require.Empty(t, w)
 }
+
+// Excel stores binary doubles: a computed 0.1+0.2 is 0.30000000000000004. Excel shows 15
+// significant digits, and so does the importer: Go would refuse the long tail (more than 2
+// decimals, or a stock that is not whole).
+func TestNormalise_RoundsToExcelsFifteenDigits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ column, raw, want string }{
+		{"MRP (₹)", "0.30000000000000004", "0.3"},
+		{"Purchase rate (₹)", "12.300000000000001", "12.3"},
+		{"Opening stock", "10.000000000000002", "10"},
+		{"Opening stock", "9.9999999999999982", "10"},
+		{"GST %", "18.000000000000004", "18"},
+		{"Open amount (₹)", "-2500.0000000000005", "-2500"},
+		{"Mobile", "9876543210", "9876543210"},
+		{"MRP (₹)", "12.345", "12.345"},
+	} {
+		v, _ := workbook.Normalise(col(tc.column), tc.raw, true, "General")
+		require.Equal(t, tc.want, v, tc.column+" "+tc.raw)
+	}
+}
+
+// 12% typed in Excel is the number 0.12 shown in a percent format: the importer sends 12.
+func TestNormalise_PercentFormatsScaleBy100(t *testing.T) {
+	t.Parallel()
+	v, _ := workbook.Normalise(col("GST %"), "0.12", true, "0%")
+	require.Equal(t, "12", v)
+	v, _ = workbook.Normalise(col("GST %"), "0.05", true, "0.00%")
+	require.Equal(t, "5", v)
+	v, _ = workbook.Normalise(col("GST %"), "0.18", true, `0.0"%"`) // a quoted % is text, not a percent
+	require.Equal(t, "0.18", v)
+	v, _ = workbook.Normalise(col("GST %"), "18", true, "General")
+	require.Equal(t, "18", v)
+}
+
+// A value outside a choice column's list is sent (Go decides) and warned.
+func TestNormalise_WarnsOnAValueOutsideTheChoices(t *testing.T) {
+	t.Parallel()
+	v, w := workbook.Normalise(col("Kind"), "Trader", false, "")
+	require.Equal(t, "Trader", v)
+	require.Contains(t, w, `"Trader" is not one of Manufacturer, Supplier, Packing, Other`)
+	_, w = workbook.Normalise(col("Party kind"), "customer", false, "")
+	require.Empty(t, w, "choices are read in any case")
+	_, w = workbook.Normalise(col("Entry"), "Opening Difference", false, "")
+	require.Empty(t, w)
+}
+
+// A date written as ISO 8601 text with a time reads as its date.
+func TestNormalise_ISODateTimeTextReadsAsItsDate(t *testing.T) {
+	t.Parallel()
+	v, _ := workbook.Normalise(col("Bill date"), "2026-01-08T00:00:00Z", false, "")
+	require.Equal(t, "2026-01-08", v)
+	v, _ = workbook.Normalise(col("Expiry (YYYY-MM)"), "2027-03-31T00:00:00", false, "")
+	require.Equal(t, "2027-03", v)
+	v, _ = workbook.Normalise(col("Name"), "2026-01-08T00:00:00Z", false, "")
+	require.Equal(t, "2026-01-08T00:00:00Z", v, "only date columns read a date")
+}
+
+// An Excel error value as text (an export of #N/A) is no value.
+func TestNormalise_ErrorValuesReadAsEmpty(t *testing.T) {
+	t.Parallel()
+	for _, e := range []string{"#N/A", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#NUM!", "#NULL!"} {
+		v, w := workbook.Normalise(col("Name"), e, false, "")
+		require.Empty(t, v, e)
+		require.Contains(t, w, e)
+	}
+}

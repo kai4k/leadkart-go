@@ -71,7 +71,12 @@ func Read(path string) (*Book, error) {
 
 func read(f *excelize.File) (*Book, error) {
 	b := &Book{}
-	if err := readMe(f, b); err != nil {
+	props, err := f.GetWorkbookProps()
+	if err != nil {
+		return nil, fmt.Errorf("read the workbook's properties: %w", err)
+	}
+	date1904 := props.Date1904 != nil && *props.Date1904
+	if err := readMe(f, b, date1904); err != nil {
 		return nil, err
 	}
 	present := map[string]bool{}
@@ -81,7 +86,7 @@ func read(f *excelize.File) (*Book, error) {
 			b.Warnings = append(b.Warnings, fmt.Sprintf("sheet %q is not a v1 sheet: ignored", name))
 		}
 	}
-	r := &reader{f: f, numFmts: map[int]string{}}
+	r := &reader{f: f, numFmts: map[int]string{}, date1904: date1904}
 	for _, s := range V1() {
 		if !present[s.Name] {
 			continue
@@ -106,7 +111,7 @@ func v1Sheet(name string) (Sheet, bool) {
 }
 
 // readMe reads the Read me labels into b: the version must be 1.
-func readMe(f *excelize.File, b *Book) error {
+func readMe(f *excelize.File, b *Book, date1904 bool) error {
 	if idx, err := f.GetSheetIndex(ReadMeSheet); err != nil || idx < 0 {
 		return ErrNoReadMe
 	}
@@ -129,7 +134,7 @@ func readMe(f *excelize.File, b *Book) error {
 	}
 	b.Version, b.Source, b.Year = Version, labels[SourceLabel], labels[YearLabel]
 	if c := labels[CutOverLabel]; c != "" {
-		b.CutOver = cutOver(c)
+		b.CutOver = cutOver(c, date1904)
 		if b.CutOver.IsZero() {
 			b.Warnings = append(b.Warnings, fmt.Sprintf("the cut-over date %q is not a date (YYYY-MM-DD)", c))
 		}
@@ -138,12 +143,12 @@ func readMe(f *excelize.File, b *Book) error {
 }
 
 // cutOver reads the cut-over date: YYYY-MM-DD text or an Excel date; zero when it is neither.
-func cutOver(s string) time.Time {
+func cutOver(s string, date1904 bool) time.Time {
 	if t, err := time.Parse(time.DateOnly, s); err == nil {
 		return t
 	}
 	if n, err := strconv.ParseFloat(s, 64); err == nil {
-		if t, err := excelize.ExcelDateToTime(n, false); err == nil {
+		if t, err := excelize.ExcelDateToTime(n, date1904); err == nil {
 			return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 		}
 	}
@@ -152,8 +157,9 @@ func cutOver(s string) time.Time {
 
 // reader reads sheets of one file, keeping the number formats it has looked up by style.
 type reader struct {
-	f       *excelize.File
-	numFmts map[int]string
+	f        *excelize.File
+	numFmts  map[int]string
+	date1904 bool
 }
 
 // sheet reads s: its header row, then every row with a member value.
@@ -167,6 +173,14 @@ func (r *reader) sheet(s Sheet) (SheetData, []string, error) {
 		rows = [][]string{{}}
 	}
 	cols, warnings := r.headers(s, rows[0], &sd)
+	merged, err := r.f.GetMergeCells(s.Name, true)
+	if err != nil {
+		return SheetData{}, nil, fmt.Errorf("read %q: %w", s.Name, err)
+	}
+	for _, m := range merged {
+		warnings = append(warnings, fmt.Sprintf("%s: cells %s:%s are merged: only %s holds the value, the others read as empty",
+			s.Name, m.GetStartAxis(), m.GetEndAxis(), m.GetStartAxis()))
+	}
 	for i, cells := range rows[1:] {
 		if row, ok, err := r.row(s, cols, cells, i+2); err != nil {
 			return SheetData{}, nil, err
@@ -187,12 +201,20 @@ type header struct {
 // headers reads the header row into sd (its headers, and why it is refused) and answers each
 // column's header, with a warning per unknown column.
 func (r *reader) headers(s Sheet, row []string, sd *SheetData) ([]header, []string) {
-	var warnings []string
+	var warnings, refusals []string
 	seen := map[string]bool{}
 	cols := make([]header, len(row))
 	for i, h := range row {
 		name := strings.TrimSpace(h)
-		if name == "" || seen[name] {
+		if name == "" {
+			continue
+		}
+		if seen[name] {
+			if _, known := s.Column(name); known {
+				refusals = append(refusals, fmt.Sprintf("the column %q appears twice", name))
+			} else {
+				warnings = append(warnings, fmt.Sprintf("%s: column %q appears twice: ignored", s.Name, name))
+			}
 			continue
 		}
 		seen[name] = true
@@ -210,8 +232,9 @@ func (r *reader) headers(s Sheet, row []string, sd *SheetData) ([]header, []stri
 		}
 	}
 	if len(missing) > 0 {
-		sd.Refused = "the sheet has no " + strings.Join(missing, " or ") + " column"
+		refusals = append(refusals, "the sheet has no "+strings.Join(missing, " or ")+" column")
 	}
+	sd.Refused = strings.Join(refusals, "; ")
 	return cols, warnings
 }
 
@@ -268,20 +291,36 @@ func (r *reader) cell(sheet, ref string, c Column, raw string) (value, warning s
 	if err != nil {
 		return "", "", fmt.Errorf("%s!%s: %w", sheet, ref, err)
 	}
-	isNumber := typ == excelize.CellTypeUnset || typ == excelize.CellTypeNumber
-	numFmt := ""
-	if isNumber {
-		if numFmt, err = r.numFmt(sheet, ref); err != nil {
+	in := cell{kind: kindOf(typ), date1904: r.date1904}
+	if in.kind == kindNumber {
+		if in.numFmt, err = r.numFmt(sheet, ref); err != nil {
 			return "", "", err
 		}
 	}
-	value, warning = Normalise(c, raw, isNumber, numFmt)
+	value, warning = normalise(c, raw, in)
 	return value, warning, nil
 }
 
-// builtInDateFormats are the built-in number formats (by id) that show a date; any other built-in
-// format shows a number.
-var builtInDateFormats = map[int]string{
+// kindOf is how Excel stored a cell of type t: a cell with no type is a number.
+func kindOf(t excelize.CellType) cellKind {
+	switch t {
+	case excelize.CellTypeUnset, excelize.CellTypeNumber:
+		return kindNumber
+	case excelize.CellTypeBool:
+		return kindBool
+	case excelize.CellTypeDate:
+		return kindDate
+	case excelize.CellTypeError:
+		return kindError
+	default:
+		return kindText
+	}
+}
+
+// builtInFormats are the built-in number formats (by id) that show a date or a percent; any other
+// built-in format shows a plain number.
+var builtInFormats = map[int]string{
+	9: "0%", 10: "0.00%",
 	14: "mm-dd-yy", 15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy", 22: "m/d/yy hh:mm",
 	27: "yyyy-mm-dd", 28: "yyyy-mm-dd", 29: "yyyy-mm-dd", 30: "m/d/yy", 31: "yyyy-mm-dd",
 	34: "yyyy-mm-dd", 35: "yyyy-mm-dd", 36: "yyyy-mm-dd", 50: "yyyy-mm-dd", 51: "yyyy-mm-dd",
@@ -306,8 +345,8 @@ func (r *reader) numFmt(sheet, ref string) (string, error) {
 	switch {
 	case style.CustomNumFmt != nil:
 		code = *style.CustomNumFmt
-	case builtInDateFormats[style.NumFmt] != "":
-		code = builtInDateFormats[style.NumFmt]
+	case builtInFormats[style.NumFmt] != "":
+		code = builtInFormats[style.NumFmt]
 	}
 	r.numFmts[idx] = code
 	return code, nil

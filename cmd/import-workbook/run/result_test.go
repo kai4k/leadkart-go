@@ -65,9 +65,11 @@ func TestResult_WritesStateAndReasonsBesideEachSourceRow(t *testing.T) {
 
 	rows, err := f.GetRows("Products")
 	require.NoError(t, err)
-	require.Len(t, rows, 4)
+	require.Len(t, rows, 5)
+	require.Equal(t, []string{"LeadKart import of synthetic-v1.xlsx: what each row became"}, rows[0])
+	rows = rows[1:] // the title row
 	n := len(products.Headers)
-	require.Equal(t, append(append([]string{}, products.Headers...),
+	require.Equal(t, append(append([]string{"Source row"}, products.Headers...),
 		"LeadKart state", "Reasons", "Missing fields", "Notes from LeadKart", "Importer warnings", "LeadKart id"), rows[0])
 	cell := func(r int, name string) string {
 		for i, h := range rows[0] {
@@ -78,6 +80,8 @@ func TestResult_WritesStateAndReasonsBesideEachSourceRow(t *testing.T) {
 		return ""
 	}
 	require.Equal(t, "P1", cell(1, "Source key"))
+	require.Equal(t, "2", cell(1, "Source row"))
+	require.Equal(t, "4", cell(3, "Source row"))
 	require.Equal(t, "40", cell(1, "Stock in MARG"))
 	require.Equal(t, "created", cell(1, "LeadKart state"))
 	require.Equal(t, "0197a2c0-0000-7000-8000-000000000001", cell(1, "LeadKart id"))
@@ -88,11 +92,60 @@ func TestResult_WritesStateAndReasonsBesideEachSourceRow(t *testing.T) {
 	require.Equal(t, "to fix", cell(3, "LeadKart state"))
 	require.Equal(t, "name: required; sku: clashes_with (record 0197a2c0-0000-7000-8000-000000000009); source_key: duplicate_in_workbook (products P1)",
 		cell(3, "Reasons"))
-	require.Len(t, rows[1], n+6)
+	require.Len(t, rows[1], n+7)
 
 	refused, err := f.GetRows("Suppliers")
 	require.NoError(t, err)
-	require.Len(t, refused, 2)
-	require.Equal(t, "S1", refused[1][0])
-	require.Contains(t, refused[1], `sheet refused: the sheet has no "Name" column`)
+	require.Len(t, refused, 3)
+	require.Equal(t, []string{"2", "S1"}, refused[2][:2])
+	require.Contains(t, refused[2], `sheet refused: the sheet has no "Name" column`)
+}
+
+// A dry run's result says so in its first row: nothing in it was written.
+func TestResult_ADryRunIsMarkedAsOne(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "synthetic-v1.dry-run.result.xlsx")
+	_, err := run.Import(t.Context(), answering{"S1": {State: bulkimport.StateCreated}},
+		&workbook.Book{Sheets: []workbook.SheetData{sheet("suppliers", map[string]string{"source_key": "S1", "name": "Maker"})}},
+		run.Options{DryRun: true, FileName: "synthetic-v1.xlsx", Out: &bytes.Buffer{}, ResultPath: path})
+	require.NoError(t, err)
+	f, err := excelize.OpenFile(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+	title, err := f.GetCellValue("Suppliers", "A1")
+	require.NoError(t, err)
+	require.Equal(t, "DRY RUN of synthetic-v1.xlsx: nothing was written; each row shows what an import would do", title)
+}
+
+// cancelling lands its first call, then cancels the run (Ctrl-C) during the second.
+type cancelling struct {
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (c *cancelling) Land(ctx context.Context, kind string, req client.Request) (client.Answer, error) {
+	c.calls++
+	if c.calls > 1 {
+		c.cancel()
+		return client.Answer{}, ctx.Err()
+	}
+	return (&fakeLander{}).Land(ctx, kind, req)
+}
+
+// A cancelled run (Ctrl-C, SIGTERM) still writes its result workbook: what landed, and the rows it
+// never reached left blank.
+func TestResult_ACancelledRunWritesItsResult(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	path := filepath.Join(t.TempDir(), "synthetic-v1.result.xlsx")
+	_, err := run.Import(ctx, &cancelling{cancel: cancel},
+		&workbook.Book{Sheets: []workbook.SheetData{sheet("suppliers", keyed(2, "S", nil)...)}},
+		run.Options{FileName: "synthetic-v1.xlsx", Out: &bytes.Buffer{}, ResultPath: path})
+	require.ErrorIs(t, err, context.Canceled)
+	f, err := excelize.OpenFile(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+	rows, err := f.GetRows("Suppliers")
+	require.NoError(t, err)
+	require.Len(t, rows, 4, "title, header and both rows")
 }

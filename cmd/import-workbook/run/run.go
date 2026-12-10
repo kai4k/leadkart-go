@@ -72,7 +72,7 @@ func Import(ctx context.Context, l Lander, b *workbook.Book, opt Options) ([]She
 	sums := summarise(runs)
 	printSummaries(opt.Out, runs, sums, opt.DryRun, err)
 	if opt.ResultPath != "" {
-		if werr := writeResult(opt.ResultPath, runs); werr != nil {
+		if werr := writeResult(opt.ResultPath, runs, opt.FileName, opt.DryRun); werr != nil {
 			err = errors.Join(err, werr)
 		}
 	}

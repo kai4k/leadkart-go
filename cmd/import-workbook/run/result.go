@@ -13,6 +13,10 @@ import (
 // resultColumns are the columns the result workbook adds after each sheet's own.
 var resultColumns = []string{"LeadKart state", "Reasons", "Missing fields", "Notes from LeadKart", "Importer warnings", "LeadKart id"}
 
+// sourceRowColumn leads each result row: the row's number in the source sheet, which the importer's
+// warnings name (Batches!H2) and which blank source rows make differ from the result's own.
+const sourceRowColumn = "Source row"
+
 // stateLabels are the states as the result workbook and the summary lines write them.
 var stateLabels = map[bulkimport.State]string{
 	bulkimport.StateCreated:      "created",
@@ -21,9 +25,14 @@ var stateLabels = map[bulkimport.State]string{
 	bulkimport.StateToFix:        "to fix",
 }
 
-// writeResult writes the result workbook at path: per sheet, its source rows as read, then the
+// writeResult writes the result workbook at path. Per sheet: a title row (a dry run says so), the
+// header, then each source row as read, led by its row number in the workbook and followed by the
 // row's state, reasons, missing fields, Go's notes, the importer's warnings and the record's id.
-func writeResult(path string, runs []*sheetRun) error {
+func writeResult(path string, runs []*sheetRun, fileName string, dryRun bool) error {
+	title := "LeadKart import of " + fileName + ": what each row became"
+	if dryRun {
+		title = "DRY RUN of " + fileName + ": nothing was written; each row shows what an import would do"
+	}
 	f := excelize.NewFile()
 	defer func() { _ = f.Close() }()
 	for i, s := range runs {
@@ -35,7 +44,7 @@ func writeResult(path string, runs []*sheetRun) error {
 		} else if _, err := f.NewSheet(name); err != nil {
 			return fmt.Errorf("result workbook: %w", err)
 		}
-		if err := writeResultSheet(f, s); err != nil {
+		if err := writeResultSheet(f, s, title); err != nil {
 			return fmt.Errorf("result workbook, %s: %w", name, err)
 		}
 	}
@@ -45,23 +54,28 @@ func writeResult(path string, runs []*sheetRun) error {
 	return nil
 }
 
-func writeResultSheet(f *excelize.File, s *sheetRun) error {
+func writeResultSheet(f *excelize.File, s *sheetRun, title string) error {
 	sw, err := f.NewStreamWriter(s.data.Sheet.Name)
 	if err != nil {
 		return err
 	}
-	headers := make([]any, 0, len(s.data.Headers)+len(resultColumns))
+	if err := sw.SetRow("A1", []any{title}); err != nil {
+		return err
+	}
+	headers := make([]any, 0, 1+len(s.data.Headers)+len(resultColumns))
+	headers = append(headers, sourceRowColumn)
 	for _, h := range s.data.Headers {
 		headers = append(headers, h)
 	}
 	for _, h := range resultColumns {
 		headers = append(headers, h)
 	}
-	if err := sw.SetRow("A1", headers); err != nil {
+	if err := sw.SetRow("A2", headers); err != nil {
 		return err
 	}
 	for i, row := range s.data.Rows {
 		cells := make([]any, 0, len(headers))
+		cells = append(cells, row.Number)
 		for _, h := range s.data.Headers {
 			cells = append(cells, row.Cells[h])
 		}
@@ -71,7 +85,7 @@ func writeResultSheet(f *excelize.File, s *sheetRun) error {
 		}
 		o := s.outcomes[i]
 		cells = append(cells, stateLabels[o.State], reasonsText(o), missingText(o), notesText(o), strings.Join(warnings, "; "), o.ID)
-		ref, err := excelize.CoordinatesToCellName(1, i+2)
+		ref, err := excelize.CoordinatesToCellName(1, i+3)
 		if err != nil {
 			return err
 		}

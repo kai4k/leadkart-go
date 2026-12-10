@@ -1,6 +1,7 @@
 package client_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -147,7 +148,10 @@ func admin() client.Auth {
 // sleeps records each sleep instead of sleeping.
 type sleeps struct{ got []time.Duration }
 
-func (s *sleeps) sleep(d time.Duration) { s.got = append(s.got, d) }
+func (s *sleeps) sleep(ctx context.Context, d time.Duration) error {
+	s.got = append(s.got, d)
+	return ctx.Err()
+}
 
 func newClient(srv *httptest.Server, a client.Auth, s *sleeps) *client.Client {
 	return client.New(srv.URL+"/", a, company, srv.Client(), s.sleep)
@@ -198,15 +202,19 @@ func TestClient_SendsTheChunkAsTheContractHasIt(t *testing.T) {
 	}, got[0].body) // no import_id on a sheet's first dry run: Go mints it
 }
 
-func TestClient_EveryV1KindHasItsBulkRoute(t *testing.T) {
+func TestClient_LandsOnlyTheWorkbookKinds(t *testing.T) {
 	t.Parallel()
+	api, srv := newFakeAPI(t)
+	api.bulk = []func(http.ResponseWriter){landed(1)}
+	c := newClient(srv, admin(), &sleeps{})
 	for _, s := range workbook.V1() {
-		path, ok := client.PathOf(s.Kind)
-		require.True(t, ok, s.Kind)
-		require.Contains(t, bulkimport.Paths(), path, s.Kind)
+		_, err := c.Land(t.Context(), s.Kind, chunk)
+		require.NoError(t, err, s.Kind)
+		path, _ := bulkimport.PathOf(bulkimport.Kind(s.Kind))
+		require.Len(t, api.callsTo(path), 1, s.Kind)
 	}
-	_, ok := client.PathOf("users")
-	require.False(t, ok)
+	_, err := c.Land(t.Context(), "users", chunk)
+	require.ErrorContains(t, err, `no workbook route for kind "users"`)
 }
 
 func TestClient_AdminSignsInToTheNamedCompanyOnly(t *testing.T) {
@@ -350,4 +358,83 @@ func TestAuthFromEnv_NeverFromFlags(t *testing.T) {
 	a, err = client.AuthFromEnv(env(map[string]string{"LEADKART_ADMIN_EMAIL": email, "LEADKART_ADMIN_PASSWORD": password}), "")
 	require.NoError(t, err)
 	require.Equal(t, admin(), a)
+}
+
+func TestClient_TheSlugIsComparedInAnyCase(t *testing.T) {
+	t.Parallel()
+	api, srv := newFakeAPI(t)
+	api.slug = "ACME"
+	api.bulk = []func(http.ResponseWriter){landed(1)}
+	_, err := newClient(srv, admin(), &sleeps{}).Land(t.Context(), "suppliers", chunk)
+	require.NoError(t, err)
+}
+
+func TestClient_CapsARetryAfterWait(t *testing.T) {
+	t.Parallel()
+	api, srv := newFakeAPI(t)
+	api.bulk = []func(http.ResponseWriter){problem(http.StatusTooManyRequests, "import_rate_limited", map[string]string{"Retry-After": "600"}), landed(1)}
+	s := &sleeps{}
+	_, err := newClient(srv, operator(), s).Land(t.Context(), "suppliers", chunk)
+	require.NoError(t, err)
+	require.Equal(t, []time.Duration{client.MaxWait}, s.got)
+	require.Equal(t, 60*time.Second, client.MaxWait)
+}
+
+func TestClient_AWaitEndsWhenTheRunIsCancelled(t *testing.T) {
+	t.Parallel()
+	api, srv := newFakeAPI(t)
+	api.bulk = []func(http.ResponseWriter){problem(http.StatusTooManyRequests, "import_rate_limited", map[string]string{"Retry-After": "30"})}
+	ctx, cancel := context.WithCancel(t.Context())
+	c := client.New(srv.URL, operator(), company, srv.Client(), func(ctx context.Context, d time.Duration) error {
+		cancel()
+		return client.Sleep(ctx, d)
+	})
+	_, err := c.Land(ctx, "suppliers", chunk)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, api.callsTo(suppliersPath), 1)
+}
+
+func TestSleep_WaitsOrStopsOnCancel(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, client.Sleep(t.Context(), time.Millisecond))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, client.Sleep(ctx, time.Hour), context.Canceled)
+}
+
+// hangUp answers nothing: it closes the connection, as a dropped network or a proxy timeout does.
+func hangUp(t *testing.T) func(w http.ResponseWriter) {
+	t.Helper()
+	return func(w http.ResponseWriter) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if assert.NoError(t, err) {
+			_ = conn.Close()
+		}
+	}
+}
+
+// A commit whose answer was lost is replayed with its X-Command-Id: Go answers the stored 200, so
+// nothing lands twice and the import's last chunk still arrives.
+func TestClient_ReplaysAChunkAfterANetworkError(t *testing.T) {
+	t.Parallel()
+	api, srv := newFakeAPI(t)
+	api.bulk = []func(http.ResponseWriter){hangUp(t), hangUp(t), landed(1)}
+	s := &sleeps{}
+	commit := chunk
+	commit.DryRun, commit.ImportID = false, importID
+	_, err := newClient(srv, operator(), s).Land(t.Context(), "suppliers", commit)
+	require.NoError(t, err)
+	bulk := api.callsTo(suppliersPath)
+	require.Len(t, bulk, 3)
+	require.Equal(t, bulk[0].commandID, bulk[2].commandID)
+	require.Equal(t, []time.Duration{time.Second, 2 * time.Second}, s.got)
+}
+
+func TestClient_GivesUpAfterThreeReplays(t *testing.T) {
+	t.Parallel()
+	api, srv := newFakeAPI(t)
+	api.bulk = []func(http.ResponseWriter){hangUp(t)}
+	_, err := newClient(srv, operator(), &sleeps{}).Land(t.Context(), "suppliers", chunk)
+	require.Error(t, err)
+	require.Len(t, api.callsTo(suppliersPath), 4)
 }

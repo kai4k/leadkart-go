@@ -129,23 +129,15 @@ func (e *APIError) Error() string {
 	return s
 }
 
-// paths are the bulk routes by kind (bulkimport.Paths holds the same, for the body limit).
-var paths = map[string]string{
-	string(bulkimport.KindSuppliers):        "/api/v1/purchase/suppliers/bulk",
-	string(bulkimport.KindProducts):         "/api/v1/inventory/products/bulk",
-	string(bulkimport.KindBatches):          "/api/v1/inventory/batches/bulk",
-	string(bulkimport.KindCustomerAccounts): "/api/v1/orders/customer-accounts/bulk",
-	string(bulkimport.KindOpeningBills):     "/api/v1/orders/opening-bills/bulk",
-}
-
-// PathOf is the bulk route of a workbook kind.
-func PathOf(kind string) (string, bool) {
-	p, ok := paths[kind]
-	return p, ok
-}
-
 // maxWaits bounds how many times one chunk waits out a 429 or 503 before the importer gives up.
 const maxWaits = 30
+
+// MaxWait caps one wait: a Retry-After longer than this waits this long, then asks again.
+const MaxWait = 60 * time.Second
+
+// maxReplays bounds how many times a chunk is replayed after a network error (no answer at all),
+// waiting 1, 2, then 4 seconds.
+const maxReplays = 3
 
 // sessionMinutes is an impersonation session's life; an import that outlives it mints a new one.
 const sessionMinutes = 60
@@ -157,25 +149,41 @@ type Client struct {
 	auth    Auth
 	company string
 	hc      *http.Client
-	sleep   func(time.Duration)
+	sleep   func(context.Context, time.Duration) error
 
 	token    string // the session's access token: never logged, never in an error
 	tenantID string // the company's id (operator mode), looked up once
 }
 
 // New is a client of the API at baseURL that imports into company (its slug) as auth. sleep waits
-// out a Retry-After (time.Sleep; a test records it).
-func New(baseURL string, auth Auth, company string, hc *http.Client, sleep func(time.Duration)) *Client {
+// between attempts and stops early, answering ctx's error, when ctx ends ([Sleep]; a test records
+// the waits).
+func New(baseURL string, auth Auth, company string, hc *http.Client, sleep func(context.Context, time.Duration) error) *Client {
 	return &Client{base: strings.TrimRight(baseURL, "/"), auth: auth, company: company, hc: hc, sleep: sleep}
 }
 
-// Land sends one chunk of kind and answers Go's outcome of every row. One X-Command-Id names the
-// chunk on every attempt: a 429 (or 503) waits Retry-After and replays it; a 401 (an expired or
-// stale session) mints a new session once and replays it.
+// Sleep waits d, or until ctx ends (answering its error).
+func Sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// Land sends one chunk of a workbook kind and answers Go's outcome of every row. One X-Command-Id
+// names the chunk on every attempt, so a replay never lands it twice (Go answers the stored 200):
+// a 429 (or 503) waits Retry-After, at most [MaxWait], and replays it; a network error (no answer)
+// replays it up to 3 times, 1, 2 and 4 seconds apart; a 401 (an expired or stale session) mints a
+// new session once and replays it.
 func (c *Client) Land(ctx context.Context, kind string, req Request) (Answer, error) {
-	path, ok := PathOf(kind)
-	if !ok {
-		return Answer{}, fmt.Errorf("no bulk route for kind %q", kind)
+	k := bulkimport.Kind(kind)
+	path, ok := bulkimport.PathOf(k)
+	if !ok || !k.LandsPerRow() {
+		return Answer{}, fmt.Errorf("no workbook route for kind %q", kind)
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -187,40 +195,78 @@ func (c *Client) Land(ctx context.Context, kind string, req Request) (Answer, er
 		}
 	}
 	commandID := uuid.NewString()
-	reminted := false
-	for waits := 0; ; {
+	var tries attempts
+	for {
 		var ans Answer
 		err := c.do(ctx, http.MethodPost, path, c.token, commandID, body, http.StatusOK, &ans)
-		var apiErr *APIError
-		switch {
-		case err == nil:
+		if err == nil {
 			if ans.Results == nil {
 				ans.Results = []Landed{}
 			}
 			return ans, nil
-		case !errors.As(err, &apiErr):
-			return Answer{}, err
-		case (apiErr.Status == http.StatusTooManyRequests || apiErr.Status == http.StatusServiceUnavailable) && waits < maxWaits:
-			waits++
-			c.sleep(retryAfter(apiErr))
-		case apiErr.Status == http.StatusUnauthorized && !reminted && apiErr.Code != "session_replaced":
-			reminted = true
+		}
+		if ctx.Err() != nil {
+			return Answer{}, ctx.Err()
+		}
+		wait, remint, stop := tries.next(err)
+		switch {
+		case stop != nil:
+			return Answer{}, stop
+		case remint:
 			if err := c.signIn(ctx); err != nil {
 				return Answer{}, err
 			}
 		default:
-			return Answer{}, err
+			if err := c.sleep(ctx, wait); err != nil {
+				return Answer{}, err
+			}
 		}
 	}
 }
 
-// retryAfter is the wait a 429 or 503 asks for: its Retry-After, else one second.
+// attempts counts a chunk's replays, so each kind of retry stays bounded.
+type attempts struct {
+	reminted       bool
+	waits, replays int
+}
+
+// next decides what follows a failed attempt: a wait before the replay, a new session, or the
+// error to stop with.
+func (a *attempts) next(err error) (wait time.Duration, remint bool, stop error) {
+	var (
+		apiErr *APIError
+		netErr *networkError
+	)
+	switch {
+	case errors.As(err, &netErr) && a.replays < maxReplays:
+		wait = time.Second << a.replays
+		a.replays++
+		return wait, false, nil
+	case !errors.As(err, &apiErr):
+		return 0, false, err
+	case (apiErr.Status == http.StatusTooManyRequests || apiErr.Status == http.StatusServiceUnavailable) && a.waits < maxWaits:
+		a.waits++
+		return retryAfter(apiErr), false, nil
+	case apiErr.Status == http.StatusUnauthorized && !a.reminted && apiErr.Code != "session_replaced":
+		a.reminted = true
+		return 0, true, nil
+	}
+	return 0, false, err
+}
+
+// retryAfter is the wait a 429 or 503 asks for: its Retry-After, else one second, at most [MaxWait].
 func retryAfter(e *APIError) time.Duration {
 	if e.RetryAfter > 0 {
-		return e.RetryAfter
+		return min(e.RetryAfter, MaxWait)
 	}
 	return time.Second
 }
+
+// networkError is a request that got no answer (a dropped connection, a timeout).
+type networkError struct{ err error }
+
+func (e *networkError) Error() string { return e.err.Error() }
+func (e *networkError) Unwrap() error { return e.err }
 
 // signIn opens the session the chunks are sent with: the login, then for an operator an
 // impersonation session of the company, for an admin a check that the login is the company's.
@@ -236,7 +282,7 @@ func (c *Client) signIn(ctx context.Context) error {
 		if err := c.do(ctx, http.MethodGet, "/api/v1/auth/me/capabilities", token, "", nil, http.StatusOK, &caps); err != nil {
 			return err
 		}
-		if caps.TenantSlug != c.company {
+		if !strings.EqualFold(caps.TenantSlug, c.company) {
 			return fmt.Errorf("%s signs in to company %q, not %q", c.auth.emailVar(), caps.TenantSlug, c.company)
 		}
 		c.token = token
@@ -353,12 +399,12 @@ func (c *Client) do(ctx context.Context, method, path, token, commandID string, 
 	}
 	res, err := c.hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s %s: %w", method, pathOnly(path), err)
+		return &networkError{fmt.Errorf("%s %s: %w", method, pathOnly(path), err)}
 	}
 	defer func() { _ = res.Body.Close() }()
 	raw, err := io.ReadAll(res.Body)
 	if err != nil {
-		return fmt.Errorf("%s %s: read the answer: %w", method, pathOnly(path), err)
+		return &networkError{fmt.Errorf("%s %s: read the answer: %w", method, pathOnly(path), err)}
 	}
 	if res.StatusCode == want {
 		if err := json.Unmarshal(raw, out); err != nil {
