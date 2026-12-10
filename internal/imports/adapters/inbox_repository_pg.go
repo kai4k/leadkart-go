@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -41,10 +42,16 @@ func NewInboxRepository(pool *pgxpool.Pool, tx *pg.Transactor) *InboxRepository 
 
 var _ inbox.Repository = (*InboxRepository)(nil)
 
+// runInTx runs fn in the caller's tenant transaction, or a new one (a join, ADR 0047).
 func (r *InboxRepository) runInTx(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, q *db.Queries) error) error {
-	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	return r.runInTxOf(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		return fn(ctx, r.q.WithTx(tx))
 	})
+}
+
+// runInTxOf is runInTx handing fn the transaction itself, for a step that needs its own savepoint.
+func (r *InboxRepository) runInTxOf(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), fn)
 }
 
 // AddOrRefreshTwins satisfies [inbox.Repository]: one INSERT ... SELECT FROM unnest ... ON CONFLICT on
@@ -148,27 +155,100 @@ func (r *InboxRepository) GetByID(ctx context.Context, tenantID tenant.ID, id in
 	return out, nil
 }
 
-// UpdateByID satisfies [inbox.Repository]: the row is locked FOR UPDATE for fn.
+// UpdateByID satisfies [inbox.Repository]: the row is locked FOR UPDATE for fn, and its change is
+// written under a savepoint: when the open-twin index refuses it, the savepoint rolls back (the
+// caller's transaction stays usable) and the answer names the open twin (an [*inbox.OpenTwinError]).
 func (r *InboxRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id inbox.ID, fn func(*inbox.Row) (bool, error)) error {
 	tid, rid, err := rowKeys(tenantID, id)
 	if err != nil {
 		return err
 	}
-	err = r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries) error {
-		row, qerr := q.GetInboxRowForUpdate(ctx, db.GetInboxRowForUpdateParams{TenantID: tid, ID: rid})
+	err = r.runInTxOf(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		row, qerr := r.q.WithTx(tx).GetInboxRowForUpdate(ctx, db.GetInboxRowForUpdateParams{TenantID: tid, ID: rid})
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return inbox.ErrNotFound
 		}
 		if qerr != nil {
 			return qerr
 		}
-		return r.apply(ctx, q, tid, []db.ImportsInboxRow{row}, fn)
+		return r.applyNamingTwin(ctx, tx, tid, row, fn)
 	})
-	if errors.Is(err, inbox.ErrNotFound) {
+	switch {
+	case errors.Is(err, inbox.ErrNotFound):
 		return inbox.ErrNotFound
-	}
-	if err != nil {
+	case errors.Is(err, inbox.ErrOpenTwin):
 		return fmt.Errorf("inbox: update: %w", err)
+	case isOpenTwin(err):
+		return fmt.Errorf("inbox: update: %w: %w", inbox.ErrOpenTwin, err)
+	case err != nil:
+		return fmt.Errorf("inbox: update: %w", err)
+	}
+	return nil
+}
+
+// applyNamingTwin is apply for one locked row under a savepoint; an open-twin refusal answers the twin.
+func (r *InboxRepository) applyNamingTwin(ctx context.Context, tx pgx.Tx, tid pgtype.UUID, row db.ImportsInboxRow, fn func(*inbox.Row) (bool, error)) error {
+	var changed *inbox.Row
+	keep := func(rw *inbox.Row) (bool, error) {
+		store, err := fn(rw)
+		if store {
+			changed = rw
+		}
+		return store, err
+	}
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("savepoint: %w", err)
+	}
+	defer sp.Rollback(ctx) //nolint:errcheck // a no-op once the savepoint is released or rolled back
+	err = r.apply(ctx, r.q.WithTx(sp), tid, []db.ImportsInboxRow{row}, keep)
+	if err == nil {
+		if err := sp.Commit(ctx); err != nil {
+			return fmt.Errorf("release savepoint: %w", err)
+		}
+		return nil
+	}
+	if !isOpenTwin(err) || changed == nil {
+		return err
+	}
+	if rerr := sp.Rollback(ctx); rerr != nil {
+		return errors.Join(err, rerr)
+	}
+	s := changed.Snapshot()
+	twin, terr := r.q.WithTx(tx).GetOpenInboxTwin(ctx, db.GetOpenInboxTwinParams{TenantID: tid, Kind: s.Kind, SourceKey: s.SourceKey, Fingerprint: s.Fingerprint})
+	if terr != nil {
+		return errors.Join(err, terr) // the twin moved on meanwhile: still the open-twin refusal
+	}
+	return &inbox.OpenTwinError{TwinID: inbox.ID(pgconv.UUIDFromPg(twin).String())}
+}
+
+// UpdateByIDs satisfies [inbox.Repository]: the rows are locked in id order, and the ones fn changes
+// are written in one statement.
+func (r *InboxRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []inbox.ID, fn func(*inbox.Row) (bool, error)) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return err
+	}
+	raw := make([]string, len(ids))
+	for i, id := range ids {
+		raw[i] = id.String()
+	}
+	rids, err := pgconv.ParseUUIDs("row id", raw)
+	if err != nil {
+		return err
+	}
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries) error {
+		rows, qerr := q.LockInboxRowsByIDs(ctx, db.LockInboxRowsByIDsParams{TenantID: tid, Ids: rids})
+		if qerr != nil {
+			return qerr
+		}
+		return r.apply(ctx, q, tid, rows, fn)
+	})
+	if err != nil {
+		return fmt.Errorf("inbox: update rows: %w", err)
 	}
 	return nil
 }
@@ -281,14 +361,28 @@ func (r *InboxRepository) ListOpenByKeys(ctx context.Context, tenantID tenant.ID
 }
 
 // ListOpenWaitingOn satisfies [inbox.Repository].
-func (r *InboxRepository) ListOpenWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref) ([]*inbox.Row, error) {
+func (r *InboxRepository) ListOpenWaitingOn(ctx context.Context, tenantID tenant.ID, kind string, keys []string) ([]*inbox.Row, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	return r.list(ctx, tenantID, "inbox: list waiting rows", func(ctx context.Context, q *db.Queries) ([]db.ImportsInboxRow, error) {
+		return q.ListOpenInboxRowsWaitingOn(ctx, db.ListOpenInboxRowsWaitingOnParams{TenantID: tid, WaitingForKind: kind, WaitingForKeys: keys})
+	})
+}
+
+// ListWaitingOn satisfies [inbox.Repository].
+func (r *InboxRepository) ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref) ([]*inbox.Row, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
 	}
 	kind, key := parent.Kind, parent.SourceKey
-	return r.list(ctx, tenantID, "inbox: list waiting rows", func(ctx context.Context, q *db.Queries) ([]db.ImportsInboxRow, error) {
-		return q.ListOpenInboxRowsWaitingOn(ctx, db.ListOpenInboxRowsWaitingOnParams{TenantID: tid, WaitingForKind: &kind, WaitingForKey: &key})
+	return r.list(ctx, tenantID, "inbox: list children", func(ctx context.Context, q *db.Queries) ([]db.ImportsInboxRow, error) {
+		return q.ListInboxRowsWaitingOn(ctx, db.ListInboxRowsWaitingOnParams{TenantID: tid, WaitingForKind: &kind, WaitingForKey: &key})
 	})
 }
 
@@ -425,4 +519,13 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// openTwinIndex is the unique index that keeps one open row per company, kind, key and payload.
+const openTwinIndex = "uq_imports_inbox_rows_open_twin"
+
+// isOpenTwin reports whether err is the open-twin index refusing a write.
+func isOpenTwin(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == pg.SQLStateUniqueViolation && pgErr.ConstraintName == openTwinIndex
 }

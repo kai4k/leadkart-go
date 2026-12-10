@@ -314,3 +314,14 @@ func TestImportProducts_ExactlyOneAuthor(t *testing.T) {
 	require.Equal(t, operator, ev.OperatorPersonID)
 	require.Equal(t, uuid.Nil, ev.ActorMembershipID)
 }
+
+// A retry lands under the import that held its row (the opening stock's source reference and the
+// claims name it): one naming none is refused before anything is read (Task 7 review N2).
+func TestImportProducts_ARetryNamesItsImport(t *testing.T) {
+	t.Parallel()
+	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
+	_, err := w.h.Handle(t.Context(), command.ImportProductsCommand{TenantID: w.tid, Actor: w.actor, Retry: true,
+		Request: bulkimport.LandingRequest[command.ImportProductRow]{Rows: []command.ImportProductRow{productRow("1", "X")}}})
+	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
+	require.Empty(t, w.products.Products)
+}

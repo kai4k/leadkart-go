@@ -17,14 +17,15 @@ import (
 )
 
 // LandRowsCommand is one chunk's ledger steps (ADR 0081): the source keys its landed rows claim
-// (key → record id) and its to-fix rows to hold in the Import inbox.
+// (key → record id), which of them landed incomplete, and its to-fix rows to hold in the Import inbox.
 type LandRowsCommand struct {
-	TenantID tenant.ID
-	ImportID string
-	Kind     bulkimport.Kind
-	Actor    bulkimport.Actor
-	Claims   map[string]string
-	Holds    []bulkimport.Held
+	TenantID   tenant.ID
+	ImportID   string
+	Kind       bulkimport.Kind
+	Actor      bulkimport.Actor
+	Claims     map[string]string
+	Incomplete map[string]bool
+	Holds      []bulkimport.Held
 }
 
 // LandRowsHandler runs a chunk's ledger steps, claims first, then holds. The order is the contract:
@@ -69,7 +70,8 @@ func (h LandRowsHandler) Handle(ctx context.Context, cmd LandRowsCommand) (int, 
 }
 
 // claim records the landed keys, every one or none, and resolves the open inbox rows of those keys
-// as created (the key's record landed now: a re-run, or a retried row).
+// with their record, created or incomplete as it landed (the key's record landed now: a re-run, or a
+// retried row).
 func (h LandRowsHandler) claim(ctx context.Context, cmd LandRowsCommand, by importlog.Actor, now time.Time) error {
 	if len(cmd.Claims) == 0 {
 		return nil
@@ -90,7 +92,11 @@ func (h LandRowsHandler) claim(ctx context.Context, cmd LandRowsCommand, by impo
 		return fmt.Errorf("claim keys: %w", err)
 	}
 	err := h.inbox.UpdateOpenByKeys(ctx, cmd.TenantID, string(cmd.Kind), names, func(r *inbox.Row) (bool, error) {
-		return true, r.Resolve(cmd.Claims[r.SourceKey()], inbox.LandedCreated, now)
+		state := inbox.LandedCreated
+		if cmd.Incomplete[r.SourceKey()] {
+			state = inbox.LandedIncomplete
+		}
+		return true, r.Resolve(cmd.Claims[r.SourceKey()], state, now)
 	})
 	if err != nil {
 		return fmt.Errorf("claim keys: resolve held rows: %w", err)

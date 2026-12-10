@@ -55,6 +55,6 @@ func (b ImportLedger) Land(ctx context.Context, tenantID tenancy.ID, importID uu
 	}
 	return b.Lands.Handle(ctx, importscommand.LandRowsCommand{
 		TenantID: tenant.ID(tenantID.String()), ImportID: importID.String(), Kind: kind, Actor: actor,
-		Claims: l.Claims, Holds: l.Holds,
+		Claims: l.Claims, Incomplete: l.Incomplete, Holds: l.Holds,
 	})
 }

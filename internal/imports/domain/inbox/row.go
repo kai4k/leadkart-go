@@ -272,6 +272,22 @@ func (r *Row) Resolve(recordID string, state Landed, now time.Time) error {
 	return nil
 }
 
+// Recheck keeps the open row to fix after a retry that did not land it: the retry's reasons (at least
+// one) and the parent it now waits for, if any, replace the row's.
+func (r *Row) Recheck(reasons []Reason, waitingFor *Ref, now time.Time) error {
+	if err := r.open(); err != nil {
+		return err
+	}
+	if err := checkReasons(reasons); err != nil {
+		return err
+	}
+	if err := checkRef(waitingFor); err != nil {
+		return err
+	}
+	r.s.Reasons, r.s.WaitingFor, r.s.UpdatedAt = cloneReasons(reasons), cloneRef(waitingFor), now.UTC()
+	return nil
+}
+
 // Dismiss closes the open row for good, with the reason (trimmed, 1 to [MaxDismissReasonRunes]
 // runes of human text). The row, its payload and its reasons are kept.
 func (r *Row) Dismiss(reason string, actor importlog.Actor, now time.Time) error {

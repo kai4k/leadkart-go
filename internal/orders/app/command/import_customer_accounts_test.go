@@ -488,3 +488,14 @@ func TestImportCustomerAccounts_AToFixRowNotesWhatItsHeldCopyLoses(t *testing.T)
 		}
 	}
 }
+
+// A retry lands under the import that held its row: one naming none is refused before anything is read.
+func TestImportCustomerAccounts_ARetryNamesItsImport(t *testing.T) {
+	t.Parallel()
+	ci := newCustomerImport(t)
+	_, err := ci.h.Handle(t.Context(), command.ImportCustomerAccountsCommand{TenantID: custTenant,
+		Actor: bulkimport.Actor{MembershipID: custActor}, Retry: true,
+		Request: bulkimport.LandingRequest[command.ImportCustomerRow]{Rows: []command.ImportCustomerRow{customerRow("C1", "Sharma")}}})
+	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
+	require.Zero(t, ci.ledger.knownCalled)
+}

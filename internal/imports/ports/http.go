@@ -48,15 +48,18 @@ var kindPermission = map[bulkimport.Kind]string{
 	bulkimport.KindOpeningBills:     permission.IdentityPermissions.Orders.Customers.Import,
 }
 
-// AddRoutes registers the import log's HTTP reads. When verifier or stampValidator is nil the block
-// stays unregistered (fixtures that only exercise unauthenticated surface pass nil).
+// AddRoutes registers the import log's HTTP reads and the import inbox (ADR 0081). When verifier or
+// stampValidator is nil the block stays unregistered (fixtures that only exercise unauthenticated
+// surface pass nil).
 //
 // Gate: the route admits a caller holding the import permission of ANY kind (identity.users.import,
 // purchase.suppliers.import, inventory.catalog.import, orders.customers.import); the handler then
 // requires the permission of the kind asked for. Operators read a company's log inside its scope
 // (X-Tenant-Id, the default: reads honoured) through the platform equivalents of those permissions
 // (identity.users.import only; the workbook kinds are imported and read inside an impersonation
-// session, ADR 0081).
+// session, ADR 0081). The inbox routes share the gate; each handler then needs the row's kind permission
+// (another kind's row reads as 404 inbox_row_not_found). The retry route is served only when its
+// landers are wired (a.Commands.RetryRow, cmd/api).
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
@@ -67,6 +70,12 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 
 	mux.Handle("GET /api/v1/imports", importsRead(handleListImports(log, a)))
 	mux.Handle("GET /api/v1/imports/{importId}", importsRead(handleGetImport(log, a)))
+	mux.Handle("GET /api/v1/imports/inbox", importsRead(handleListInbox(log, a)))
+	mux.Handle("GET /api/v1/imports/inbox/{rowId}", importsRead(handleGetInboxRow(log, a)))
+	mux.Handle("POST /api/v1/imports/inbox/{rowId}/dismiss", importsRead(handleDismissInboxRow(log, a)))
+	if a.Commands.RetryRow != nil {
+		mux.Handle("POST /api/v1/imports/inbox/{rowId}/retry", importsRead(handleRetryInboxRow(log, a)))
+	}
 }
 
 // handleListImports is GET /api/v1/imports?kind=&cursor=&page_size=: the company's imports of one

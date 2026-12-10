@@ -188,3 +188,21 @@ func TestRow_AuthorIsCheckAuthors(t *testing.T) {
 	require.ErrorIs(t, err, completeness.ErrAuthor)
 	require.ErrorIs(t, newRow(t).Dismiss("Duplicate", importlog.Actor{OperatorPersonID: "not-a-uuid"}, t0), completeness.ErrAuthor)
 }
+
+// A retry that leaves the row to fix gives it the retry's reasons and the parent it now waits for (or
+// none); it stays open. A closed row is not retried, and a to-fix row always has a reason.
+func TestRow_Recheck(t *testing.T) {
+	t.Parallel()
+	r := newRow(t)
+	clash := []inbox.Reason{{Code: "clashes_with", Field: "sku", RecordID: "0190e000-0000-7000-8000-000000000001"}}
+	require.NoError(t, r.Recheck(clash, nil, t0.Add(time.Hour)))
+	require.Equal(t, inbox.StatusOpen, r.Status())
+	require.Equal(t, clash, r.Reasons())
+	require.Nil(t, r.WaitingFor())
+	require.Equal(t, t0.Add(time.Hour), r.UpdatedAt())
+
+	require.ErrorIs(t, r.Recheck(nil, nil, t0), inbox.ErrInvalid)
+	require.ErrorIs(t, r.Recheck(waiting, &inbox.Ref{Kind: "products"}, t0), inbox.ErrInvalid)
+	require.NoError(t, r.Resolve("0190e000-0000-7000-8000-000000000002", inbox.LandedCreated, t0))
+	require.ErrorIs(t, r.Recheck(waiting, parent, t0), inbox.ErrClosed)
+}

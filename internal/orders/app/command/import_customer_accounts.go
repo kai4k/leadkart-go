@@ -88,6 +88,9 @@ func NewImportCustomerAccountsHandler(uow pg.TenantUnitOfWork, leads CustomerLea
 // chunk is that row's clash in all three.
 func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCustomerAccountsCommand) (bulkimport.LandingResult, error) {
 	if cmd.Retry {
+		if cmd.Request.ImportID == uuid.Nil {
+			return bulkimport.LandingResult{}, bulkimport.ErrRetryWithoutImport
+		}
 		if err := pg.RequireTx(ctx); err != nil {
 			return bulkimport.LandingResult{}, err
 		}
@@ -140,7 +143,7 @@ func (h ImportCustomerAccountsHandler) land(ctx context.Context, cmd ImportCusto
 	if err != nil {
 		return bulkimport.LandingResult{}, fmt.Errorf("orders import: known keys: %w", err)
 	}
-	rows := bulkimport.Triage(kind, req.ImportID, req.Rows, known, req.AssumeKeys[kind])
+	rows := bulkimport.Triage(kind, bulkimport.TriageImport(req.ImportID, cmd.Retry), req.Rows, known, req.AssumeKeys[kind])
 	customers := make(map[int]customerRow, len(rows))
 	for i := range rows {
 		if rows[i].State != "" {
@@ -255,7 +258,6 @@ func (h ImportCustomerAccountsHandler) write(ctx context.Context, cmd ImportCust
 		leads    []ImportedCustomer
 		accounts []*customeraccount.Account
 		leadIDs  []uuid.UUID
-		claims   = map[string]string{}
 	)
 	by := membership.ID("")
 	if cmd.Actor.MembershipID != uuid.Nil {
@@ -272,7 +274,6 @@ func (h ImportCustomerAccountsHandler) write(ctx context.Context, cmd ImportCust
 			return fmt.Errorf("orders import: minted lead id %q: %w", r.ID, err)
 		}
 		leadIDs = append(leadIDs, id)
-		claims[r.SourceKey] = r.ID
 		if !c.hasAccount() {
 			continue
 		}
@@ -291,7 +292,7 @@ func (h ImportCustomerAccountsHandler) write(ctx context.Context, cmd ImportCust
 		}
 	}
 	held, err := h.ledger.Land(ctx, tenancy.ID(cmd.TenantID.String()), importID, bulkimport.KindCustomerAccounts, cmd.Actor,
-		bulkimport.Landing{Claims: claims, Holds: holds})
+		bulkimport.LandingOf(rows, holds))
 	if err != nil {
 		return fmt.Errorf("orders import: ledger: %w", err)
 	}

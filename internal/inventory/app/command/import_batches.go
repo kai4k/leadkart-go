@@ -144,7 +144,7 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 	if c.dryRun {
 		assumed = req.AssumeKeys[bulkimport.KindBatches]
 	}
-	res := bulkimport.Triage(bulkimport.KindBatches, req.ImportID, req.Rows, known, assumed)
+	res := bulkimport.Triage(bulkimport.KindBatches, bulkimport.TriageImport(req.ImportID, c.retry), req.Rows, known, assumed)
 	parents, err := h.parents(ctx, c, req, productKeys)
 	if err != nil {
 		return nil, nil, err

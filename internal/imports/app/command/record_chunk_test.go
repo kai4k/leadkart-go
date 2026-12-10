@@ -23,7 +23,15 @@ var (
 )
 
 // tenantUoW runs fn inline and counts the units of work; it records the tenant each was opened for.
-type tenantUoW struct{ tenants *[]string }
+type tenantUoW struct{ tenants, savepoints *[]string }
+
+// WithinSavepoint records the savepoint and runs fn: the fakes keep no transaction to roll back.
+func (u tenantUoW) WithinSavepoint(ctx context.Context, fn func(context.Context) error) error {
+	if u.savepoints != nil {
+		*u.savepoints = append(*u.savepoints, "savepoint")
+	}
+	return fn(ctx)
+}
 
 func (u tenantUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func(context.Context) error) error {
 	*u.tenants = append(*u.tenants, tenantID)

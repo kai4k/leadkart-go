@@ -146,3 +146,13 @@ func TextReason(field, v string, maxChars int) (reason Reason, bad bool) {
 		return Reason{Code: CodeTooLong, Field: field}, true
 	}
 }
+
+// TriageImport is the import [Triage] tells a repeat in the workbook by: the chunk's own, or none on a
+// retry from the Import inbox. A retried row's import held it; a key that import claimed since (another
+// row of it) is already there, not a repeat (ADR 0081: the inbox answers such a row already_there).
+func TriageImport(importID uuid.UUID, retry bool) uuid.UUID {
+	if retry {
+		return uuid.Nil
+	}
+	return importID
+}

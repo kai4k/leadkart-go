@@ -417,3 +417,15 @@ func TestImportSuppliers_ARowHoldingNULIsHeld(t *testing.T) {
 	kinded := commit(t, r, rows(supplierRow("K1", "Kind Co", kind("Bro\x00ker"), state("27"), licences(drugLicence, ""))))
 	require.Equal(t, []completeness.Note{{Field: "kind", Code: "invalid_characters"}}, kinded.Rows[0].Notes, "a note never quotes a NUL")
 }
+
+// A retry lands under the import that held its row (its claims and its log line name it): one naming
+// none is refused before anything is read (Task 7 review N2).
+func TestImportSuppliers_ARetryNamesItsImport(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	_, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID,
+		Actor:   bulkimport.Actor{MembershipID: uuid.MustParse(string(r.w.actor))},
+		Request: bulkimport.LandingRequest[command.ImportSupplierRow]{Rows: theSixRows()}, Retry: true})
+	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
+	require.Zero(t, r.ledger.reads)
+}

@@ -95,12 +95,44 @@ ORDER  BY id
 FOR UPDATE;
 
 -- name: ListOpenInboxRowsWaitingOn :many
--- A parent's open children (one level deep); served by idx_imports_inbox_rows_open_waiting.
+-- The open children (one level deep) of the parents of one kind with any of the keys (at most one
+-- chunk's worth), oldest first; served by idx_imports_inbox_rows_open_waiting.
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
        dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id') AND status = 'open'
+AND    waiting_for_kind = sqlc.arg('waiting_for_kind')::text AND waiting_for_key = ANY(sqlc.arg('waiting_for_keys')::text[])
+ORDER  BY created_at, id;
+
+-- name: LockInboxRowsByIDs :many
+-- The rows with any of the ids (at most one chunk's worth), row-locked in id order (two writers never
+-- deadlock on one another); served by the primary key.
+SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
+       waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+FROM   imports.inbox_rows
+WHERE  tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::uuid[])
+ORDER  BY id
+FOR UPDATE;
+
+-- name: GetOpenInboxTwin :one
+-- The open row of one kind, key and payload (fingerprint): the row an edit would repeat; served by
+-- uq_imports_inbox_rows_open_twin.
+SELECT id
+FROM   imports.inbox_rows
+WHERE  tenant_id = sqlc.arg('tenant_id') AND kind = sqlc.arg('kind') AND source_key = sqlc.arg('source_key')
+AND    fingerprint = sqlc.arg('fingerprint') AND status = 'open';
+
+-- name: ListInboxRowsWaitingOn :many
+-- A parent's children in every status (one level deep), oldest first: the rows a row's read names as
+-- waiting for it; served by idx_imports_inbox_rows_tenant_waiting (every status, unlike the open-only
+-- index).
+SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
+       waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+FROM   imports.inbox_rows
+WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    waiting_for_kind = sqlc.arg('waiting_for_kind') AND waiting_for_key = sqlc.arg('waiting_for_key')
 ORDER  BY created_at, id;
 

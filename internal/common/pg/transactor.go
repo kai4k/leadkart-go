@@ -262,3 +262,39 @@ func (t *Transactor) WithinTenantTx(ctx context.Context, tenantID string, fn fun
 		return fn(contextWithTxScope(contextWithTx(ctx, tx), txScope{scope: TxScopeTenant, tenant: tenantID}))
 	})
 }
+
+// Savepointer runs one step of the caller's transaction under a savepoint: when fn succeeds its writes
+// are released into the transaction; when it fails they are rolled back to the savepoint and the
+// transaction goes on, usable (a unique violation inside fn no longer aborts it). It joins only: without
+// a transaction in ctx it is [ErrNoActiveTx]. Concrete implementation is [*Transactor].
+//
+// A hook fn registers with [OnCommit] still runs when the transaction commits, even if fn's own step
+// was rolled back: a step under a savepoint registers none it would not run anyway.
+type Savepointer interface {
+	WithinSavepoint(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+var _ Savepointer = (*Transactor)(nil)
+
+// WithinSavepoint implements [Savepointer] over pgx's nested transaction (SAVEPOINT / RELEASE /
+// ROLLBACK TO): every adapter called with fn's ctx joins the savepoint, the caller's tenant scope kept.
+func (t *Transactor) WithinSavepoint(ctx context.Context, fn func(ctx context.Context) error) error {
+	tx, ok := TxFromContext(ctx)
+	if !ok {
+		return ErrNoActiveTx
+	}
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("pg: savepoint: %w", err)
+	}
+	if err := fn(contextWithTx(ctx, sp)); err != nil {
+		if rerr := sp.Rollback(ctx); rerr != nil {
+			return errors.Join(err, fmt.Errorf("pg: rollback to savepoint: %w", rerr))
+		}
+		return err
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return fmt.Errorf("pg: release savepoint: %w", err)
+	}
+	return nil
+}

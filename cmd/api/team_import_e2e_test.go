@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -385,9 +386,9 @@ func TestE2E_UsersBulk_OversizedChunkIs413WithOrWithoutCommandID(t *testing.T) {
 	}
 }
 
-// runImportLog starts the forwarder and a router hosting the import log's subscribers (the team import's
-// and the supplier import's), bound as cmd/worker binds them, and answers the log's repository for
-// reading the lines.
+// runImportLog starts the forwarder and a router hosting the import log's subscribers (every kind's:
+// the team import, suppliers, the catalogue, customers and open bills), bound as cmd/worker binds
+// them, and answers the log's repository for reading the lines.
 func runImportLog(t *testing.T, f e2eFixture) *importsadapters.ImportLogRepository {
 	t.Helper()
 	tx := pg.NewTransactor(f.Pool)
@@ -395,9 +396,12 @@ func runImportLog(t *testing.T, f e2eFixture) *importsadapters.ImportLogReposito
 	repo := importsadapters.NewImportLogRepository(f.Pool, tx)
 	sub := importssubscribers.NewIdentityChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo, repo), log)
 	suppliers := importssubscribers.NewPurchaseChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo, repo), log)
+	catalog := importssubscribers.NewInventoryChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo, repo), log)
+	customers := importssubscribers.NewOrdersChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo, repo), log)
 	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
 	t.Cleanup(func() { _ = stack.pubsub.Close() })
-	stack.runRouter(t, append(importssubscribers.Handlers(sub), importssubscribers.PurchaseHandlers(suppliers)...))
+	stack.runRouter(t, slices.Concat(importssubscribers.Handlers(sub), importssubscribers.PurchaseHandlers(suppliers),
+		importssubscribers.InventoryHandlers(catalog), importssubscribers.OrdersHandlers(customers)))
 	forwarder, err := messaging.NewOutboxForwarder(f.Pool, stack.pubsub, watermill.NewSlogLogger(log))
 	if err != nil {
 		t.Fatal(err)

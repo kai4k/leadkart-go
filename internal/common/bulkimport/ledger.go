@@ -25,10 +25,31 @@ type Held struct {
 }
 
 // Landing is one chunk's ledger steps: the source keys its landed rows claim (key → record id: the
-// created, incomplete rows) and its to-fix rows to hold in the Import inbox.
+// created, incomplete rows), which of those keys landed incomplete (the inbox rows a claim resolves
+// read how their record landed), and its to-fix rows to hold in the Import inbox. [LandingOf] builds it.
 type Landing struct {
-	Claims map[string]string
-	Holds  []Held
+	Claims     map[string]string
+	Incomplete map[string]bool
+	Holds      []Held
+}
+
+// LandingOf is the landing of a chunk's judged rows: every created or incomplete row claims its key
+// with its record, and holds are the chunk's to-fix rows as the kind built them (none on a retry).
+func LandingOf(rows []Landed, holds []Held) Landing {
+	l := Landing{Claims: map[string]string{}, Holds: holds}
+	for _, r := range rows {
+		switch r.State {
+		case StateIncomplete:
+			if l.Incomplete == nil {
+				l.Incomplete = map[string]bool{}
+			}
+			l.Incomplete[r.SourceKey] = true
+			l.Claims[r.SourceKey] = r.ID
+		case StateCreated:
+			l.Claims[r.SourceKey] = r.ID
+		}
+	}
+	return l
 }
 
 // Ledger is the imports module's store (source keys and the Import inbox) as every per-row kind

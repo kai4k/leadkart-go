@@ -115,3 +115,36 @@ func TestTextReason(t *testing.T) {
 	require.True(t, bad)
 	require.Equal(t, bulkimport.Reason{Code: "invalid_characters", Field: "bill_number"}, r)
 }
+
+// A retry from the Import inbox lands a row its import held: a key that import claimed since (another
+// row of it, a duplicate in the workbook) is already there, not a repeat (ADR 0081: the orphan row).
+func TestTriageImport_ARetryRepeatsNoImport(t *testing.T) {
+	t.Parallel()
+	this := uuid.New()
+	require.Equal(t, this, bulkimport.TriageImport(this, false))
+	require.Equal(t, uuid.Nil, bulkimport.TriageImport(this, true))
+
+	known := map[string]bulkimport.Known{"S1": {RecordID: "r1", ImportID: this}}
+	got := bulkimport.Triage(bulkimport.KindSuppliers, bulkimport.TriageImport(this, true), []keyed{{"S1", "Alpha"}}, known, nil)
+	require.Equal(t, bulkimport.StateAlreadyThere, got[0].State)
+	require.Equal(t, "r1", got[0].ID)
+}
+
+// A chunk's landing claims its created and incomplete rows (key → record) and names the incomplete
+// ones, so the inbox rows the claim resolves read how their record landed.
+func TestLandingOf_ClaimsTheLandedRows(t *testing.T) {
+	t.Parallel()
+	holds := []bulkimport.Held{{SourceKey: "S4"}}
+	l := bulkimport.LandingOf([]bulkimport.Landed{
+		{SourceKey: "S1", State: bulkimport.StateCreated, ID: "r1"},
+		{SourceKey: "S2", State: bulkimport.StateIncomplete, ID: "r2"},
+		{SourceKey: "S3", State: bulkimport.StateAlreadyThere, ID: "r3"},
+		{SourceKey: "S4", State: bulkimport.StateToFix},
+	}, holds)
+	require.Equal(t, map[string]string{"S1": "r1", "S2": "r2"}, l.Claims)
+	require.Equal(t, map[string]bool{"S2": true}, l.Incomplete)
+	require.Equal(t, holds, l.Holds)
+
+	none := bulkimport.LandingOf([]bulkimport.Landed{{SourceKey: "S1", State: bulkimport.StateCreated, ID: "r1"}}, nil)
+	require.Nil(t, none.Incomplete)
+}
