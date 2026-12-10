@@ -320,25 +320,28 @@ func (r *LoginRepository) UpdateAfterAcceptedElsewhere(ctx context.Context, id m
 }
 
 // AddLockEvents satisfies [login.Repository]: [login.AccountLockedEvent] for each login the
-// attempt locked (outcome JustLocked), under its company, in the ambient transaction or one of
-// its own.
+// attempt locked (outcome JustLocked) whose lock still stands and was not announced yet, under its
+// company, in the ambient transaction or one of its own. One statement (AnnounceLoginLocks, see
+// sql/logins.sql) checks and records each announcement, so a lock lifted since is never announced
+// and a second call for the same lock writes nothing.
 func (r *LoginRepository) AddLockEvents(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
-	uids := make([]pgtype.UUID, 0, len(outs))
+	var p db.AnnounceLoginLocksParams
 	for id, o := range outs {
 		if !o.JustLocked {
 			continue
 		}
 		if uid, err := uuid.Parse(id.String()); err == nil {
-			uids = append(uids, pgconv.PgUUID(uid))
+			p.MembershipIds = append(p.MembershipIds, pgconv.PgUUID(uid))
+			p.LockedUntils = append(p.LockedUntils, pgconv.PgRequiredTimestamp(o.LockedUntil))
 		}
 	}
-	if len(uids) == 0 {
+	if len(p.MembershipIds) == 0 {
 		return nil
 	}
 	return r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := r.q.WithTx(tx).GetLoginOwners(ctx, uids)
+		rows, err := r.q.WithTx(tx).AnnounceLoginLocks(ctx, p)
 		if err != nil {
-			return fmt.Errorf("login repo: lock owners: %w", err)
+			return fmt.Errorf("login repo: announce locks: %w", err)
 		}
 		for _, row := range rows {
 			owner := ownerFromPg(row.MembershipID, row.PersonID, row.TenantID)

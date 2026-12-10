@@ -78,13 +78,36 @@ LEFT   JOIN identity.tenant_memberships m ON m.person_id = p.id AND m.tenant_id 
 LEFT   JOIN identity.membership_logins l ON l.membership_id = m.id
 WHERE  p.id = $1;
 
--- name: GetLoginOwners :many
--- The owner (person, company) of each login named: what a lock event is written under.
-SELECT l.membership_id, m.person_id, m.tenant_id
-FROM   identity.membership_logins l
-JOIN   identity.tenant_memberships m ON m.id = l.membership_id
-WHERE  l.membership_id = ANY(sqlc.arg(membership_ids)::uuid[])
-ORDER  BY l.membership_id;
+-- name: AnnounceLoginLocks :many
+-- Records, in ONE statement, that the lock each login named was announced, and answers those this
+-- call announces, with their owner (what the lock event is written under). A login is announced
+-- only while its lock is still the one the attempt set (locked_until = the attempt's, so a lock
+-- lifted since, by the attempt's own acceptance or an admin's reset, is never announced) and only
+-- once (lock_announced_until differs from it, so a retry announces nothing more): ADR 0079
+-- amendment fix round 4, R3-1 / R3-3. The rows are locked FOR NO KEY UPDATE in membership order,
+-- as the registration locks them, so a concurrent clear waits for this announcement to commit and
+-- the lock event always precedes its unlock event.
+WITH want AS (
+    SELECT unnest(sqlc.arg(membership_ids)::uuid[])        AS membership_id,
+           unnest(sqlc.arg(locked_untils)::timestamptz[]) AS locked_until
+), cur AS (
+    SELECT t.membership_id
+    FROM   identity.membership_logins AS t
+    JOIN   want ON want.membership_id = t.membership_id AND want.locked_until = t.locked_until
+    WHERE  (t.lock_announced_until IS NULL OR t.lock_announced_until <> t.locked_until)
+    ORDER  BY t.membership_id
+    FOR NO KEY UPDATE OF t
+), marked AS (
+    UPDATE identity.membership_logins l
+    SET    lock_announced_until = l.locked_until
+    FROM   cur
+    WHERE  l.membership_id = cur.membership_id
+    RETURNING l.membership_id
+)
+SELECT marked.membership_id, m.person_id, m.tenant_id
+FROM   marked
+JOIN   identity.tenant_memberships m ON m.id = marked.membership_id
+ORDER  BY marked.membership_id;
 
 -- name: RegisterLoginFailedLogins :many
 -- ONE atomic statement counts a failed attempt against each login named (ADR 0068 D12, per

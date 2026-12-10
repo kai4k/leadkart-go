@@ -16,19 +16,24 @@ package command_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const raceAdminPassword = "Correct-Horse-Battery-9!"
@@ -111,6 +116,87 @@ func TestLogin_PasswordChangeCommitsBetweenVerifyAndInsert_NoSessionExists(t *te
 	}
 	if got := realLoginOf(t, app, reg).FailedLoginCount(); got != 1 {
 		t.Fatalf("failed_login_count after a refused session = %d, want 1 (the attempt stays counted)", got)
+	}
+}
+
+// lockEventsInOutbox counts the identity.person_account_locked.v1 rows the outbox holds for the
+// login of id (other tests' rows name other memberships).
+func lockEventsInOutbox(t *testing.T, app wiredApp, id membership.ID) int {
+	t.Helper()
+	n := 0
+	for _, r := range messagingtest.DrainOutbox(t.Context(), t, app.pool) {
+		if r.Message.Metadata.Get(messaging.HeaderEventType) == "identity.person_account_locked.v1" && strings.Contains(string(r.Message.Payload), id.String()) {
+			n++
+		}
+	}
+	return n
+}
+
+// Fix round 4, R3-5 (the branch R3-1 rests on), against Postgres: the tenth attempt is the right
+// password, so it locks the login on registration and its session transaction clears that lock;
+// then the session is refused (the company was suspended while the password was verified), the
+// transaction rolls back, and the lock stands. It is announced exactly once.
+func TestLogin_ASessionRefusedAfterTheClearAnnouncesTheLockThatStandsOnce(t *testing.T) {
+	t.Parallel()
+	app := newWiredApp(t)
+	addr, reg := registerRealLogin(t, app)
+	for range person.MaxFailedLogins - 1 {
+		if _, err := app.login.Handle(t.Context(), command.LoginCommand{Email: addr, Password: "WRONG-guess", DeviceLabel: "t"}); !errors.Is(err, command.ErrInvalidCredentials) {
+			t.Fatalf("a wrong guess: %v", err)
+		}
+	}
+	tenants := adapters.NewTenantRepository(app.pool, pg.NewTransactor(app.pool))
+	var suspended atomic.Bool
+	h := app.login.WithPasswordVerifier(func(password, encoded string) error {
+		verr := argon2.Verify(password, encoded)
+		if verr == nil && suspended.CompareAndSwap(false, true) {
+			if err := tenants.UpdateByID(t.Context(), reg.TenantID, func(tn *tenant.Tenant) (bool, error) {
+				return true, tn.Suspend("suspended mid sign-in", app.now())
+			}); err != nil {
+				t.Errorf("suspend the company: %v", err)
+			}
+		}
+		return verr
+	})
+
+	if _, err := h.Handle(t.Context(), command.LoginCommand{Email: addr, Password: raceAdminPassword, DeviceLabel: "t"}); err == nil {
+		t.Fatal("a sign-in to a company suspended mid sign-in opened a session")
+	}
+	if n := activeFamilies(t, app, addr); n != 0 {
+		t.Fatalf("%d active families for a refused session, want 0", n)
+	}
+	if !realLoginOf(t, app, reg).IsLocked(app.now()) {
+		t.Fatal("the refused session's rollback did not leave the attempt's lock standing")
+	}
+	if n := lockEventsInOutbox(t, app, reg.MembershipID); n != 1 {
+		t.Fatalf("%d lock events, want exactly 1", n)
+	}
+}
+
+// Fix round 4, R3-1, against Postgres: the tenth wrong guess locks the login, and the caller hangs
+// up while its password is verified. The registration committed the lock, so the lock is
+// announced, exactly once, although the request's context is gone.
+func TestLogin_ALockIsAnnouncedOnceWhenTheCallerHangsUpDuringTheVerify(t *testing.T) {
+	t.Parallel()
+	app := newWiredApp(t)
+	addr, reg := registerRealLogin(t, app)
+	for range person.MaxFailedLogins - 1 {
+		if _, err := app.login.Handle(t.Context(), command.LoginCommand{Email: addr, Password: "WRONG-guess", DeviceLabel: "t"}); !errors.Is(err, command.ErrInvalidCredentials) {
+			t.Fatalf("a wrong guess: %v", err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h := app.login.WithPasswordVerifier(func(string, string) error { cancel(); return context.Canceled })
+
+	if _, err := h.Handle(ctx, command.LoginCommand{Email: addr, Password: "WRONG-tenth", DeviceLabel: "t"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the tenth guess, its caller gone: %v, want context.Canceled", err)
+	}
+	if !realLoginOf(t, app, reg).IsLocked(app.now()) {
+		t.Fatal("the tenth guess did not lock the login")
+	}
+	if n := lockEventsInOutbox(t, app, reg.MembershipID); n != 1 {
+		t.Fatalf("%d lock events, want exactly 1", n)
 	}
 }
 

@@ -64,7 +64,11 @@ type Repository interface {
 	UpdateAfterAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error
 
 	// AddLockEvents records [AccountLockedEvent] for each login outs says the attempt at at locked
-	// (JustLocked) and whose lock stands: the attempt's net effect, written once its outcome is
-	// known (fix round 3, N4). A membership with no login is skipped.
+	// (JustLocked) and whose lock stands (the login's lock is still that outcome's LockedUntil):
+	// the attempt's net effect, written once its outcome is known (fix round 3, N4). It is
+	// idempotent: each lock is announced once, so a second call for the same lock (a retry after
+	// a commit whose outcome was unknown) records nothing (fix round 4, R3-3). The check and the
+	// record are one atomic step that holds the login rows until it commits, so a concurrent clear
+	// is ordered after the announcement. A membership with no login is skipped.
 	AddLockEvents(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error
 }

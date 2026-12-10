@@ -8,11 +8,13 @@ package command_test
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
@@ -239,11 +241,7 @@ func TestLogin_OnlyASwitchedOffLoginMatched(t *testing.T) {
 	t.Parallel()
 	w := newTwoCompanies(t)
 	w.setPasswordAt(t, w.mB, "b-own-password", settled)
-	if err := w.rig.memberships.UpdateByID(t.Context(), w.b.ID(), w.mB.ID(), func(m *membership.Membership) (bool, error) {
-		return true, m.SwitchOff("on leave", testNow)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	w.switchOff(t, w.b, w.mB)
 
 	if _, err := w.login(t, "b-own-password"); !errors.Is(err, command.ErrMembershipSwitchedOff) {
 		t.Fatalf("B's password: %v, want ErrMembershipSwitchedOff", err)
@@ -256,6 +254,65 @@ func TestLogin_OnlyASwitchedOffLoginMatched(t *testing.T) {
 	}
 	if res, err := w.login(t, choicePassword); err != nil || res.TenantID != w.a.ID() {
 		t.Fatalf("A's password: %v in %s, want A", err, res.TenantID)
+	}
+}
+
+// switchOff switches m's membership off (the person stays current there).
+func (w twoCompanies) switchOff(t *testing.T, tn *tenant.Tenant, m *membership.Membership) {
+	t.Helper()
+	if err := w.rig.memberships.UpdateByID(t.Context(), tn.ID(), m.ID(), func(m *membership.Membership) (bool, error) {
+		return true, m.SwitchOff("on leave", testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Fix round 4, R3-4: the switched-off answer re-checks the hash like the session step. B's
+// password moves while this attempt verifies it (a reset commits between the verify and the
+// settle): the answer is the wrong-password refusal, never membership_switched_off.
+func TestLogin_ASwitchedOffLoginWhosePasswordMovedMidVerifyIsAWrongPassword(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPasswordAt(t, w.mB, "b-own-password", settled)
+	w.switchOff(t, w.b, w.mB)
+	oldHash := loginOf(t, w.rig.logins, w.mB.ID()).PasswordHash().String()
+
+	var moved atomic.Bool
+	h := w.rig.handler.WithPasswordVerifier(func(password, encoded string) error {
+		verr := argon2.Verify(password, encoded)
+		if verr == nil && encoded == oldHash && moved.CompareAndSwap(false, true) {
+			w.setPasswordAt(t, w.mB, "b-reset-password", settled)
+		}
+		return verr
+	})
+	_, err := h.Handle(t.Context(), command.LoginCommand{Email: w.person.Email(), Password: "b-own-password", DeviceLabel: "laptop"})
+	if !errors.Is(err, command.ErrInvalidCredentials) {
+		t.Fatalf("B's old password after B's reset: %v, want ErrInvalidCredentials", err)
+	}
+}
+
+// Fix round 3, N1 (and fix round 4, R3-5), the switched-off variant: A's membership is switched
+// off; whoever controls A's password cycles it through guesses and signs in with each. A accepts
+// every one (the switched-off answer), yet each was really verified against B's hash, so each
+// counts on B; the tenth locks B, and B's company gets one lock event.
+func TestLogin_CyclingASwitchedOffCompanysPasswordThroughGuessesLocksAnother(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	w.setPasswordAt(t, w.mB, "b-own-password", settled)
+	w.switchOff(t, w.a, w.mA)
+	for i := range person.MaxFailedLogins {
+		guess := fmt.Sprintf("guess-for-b-%02d", i)
+		w.setPassword(t, w.mA, guess)
+		if _, err := w.login(t, guess); !errors.Is(err, command.ErrMembershipSwitchedOff) {
+			t.Fatalf("guess %d through switched-off A: %v, want ErrMembershipSwitchedOff", i+1, err)
+		}
+	}
+	b := loginOf(t, w.rig.logins, w.mB.ID())
+	if b.FailedLoginCount() != person.MaxFailedLogins || !b.IsLocked(testNow) {
+		t.Fatalf("B after %d guesses through A: count %d locked %v, want locked", person.MaxFailedLogins, b.FailedLoginCount(), b.IsLocked(testNow))
+	}
+	if n := lockEventsOf(w.rig.logins.Events, w.mB.ID()); n != 1 {
+		t.Fatalf("%d lock events for B, want 1", n)
 	}
 }
 
@@ -360,14 +417,8 @@ func TestLogin_CyclingOneCompanysPasswordThroughGuessesLocksAnother(t *testing.T
 	if b.FailedLoginCount() != person.MaxFailedLogins || !b.IsLocked(testNow) {
 		t.Fatalf("B after %d guesses through A: count %d locked %v, want locked", person.MaxFailedLogins, b.FailedLoginCount(), b.IsLocked(testNow))
 	}
-	var lockedB int
-	for _, e := range w.rig.logins.Events {
-		if ev, ok := e.(login.AccountLockedEvent); ok && ev.Owner.MembershipID == w.mB.ID() {
-			lockedB++
-		}
-	}
-	if lockedB != 1 {
-		t.Fatalf("%d lock events for B, want 1", lockedB)
+	if n := lockEventsOf(w.rig.logins.Events, w.mB.ID()); n != 1 {
+		t.Fatalf("%d lock events for B, want 1", n)
 	}
 }
 
@@ -644,11 +695,7 @@ func TestChooseCompany_CompanySuspendedSince(t *testing.T) {
 	}
 
 	// switched off there since: the choice is stale
-	if err := w.rig.memberships.UpdateByID(t.Context(), w.a.ID(), w.mA.ID(), func(m *membership.Membership) (bool, error) {
-		return true, m.SwitchOff("on leave", testNow)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	w.switchOff(t, w.a, w.mA)
 	if _, err := w.chooser().Handle(t.Context(), command.ChooseCompanyCommand{Token: choice.Token, MembershipID: w.mA.ID(), DeviceLabel: "laptop"}); !errors.Is(err, signin.ErrCompanyChoiceExpired) {
 		t.Fatalf("choose a company switched off since: %v, want signin.ErrCompanyChoiceExpired", err)
 	}

@@ -259,7 +259,9 @@ func TestRegisterFailedLogins_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing
 
 // The registration records no event (fix round 3, N4): the lock is announced by AddLockEvents
 // once the attempt's outcome is known, once, under the login's company, and only for the attempt
-// that locked; attempts before and after announce none. A clear after it records the unlock.
+// that locked; attempts before and after announce none. Announcing the same lock again (a retry
+// after an ambiguous commit, fix round 4, R3-3) records nothing more. A clear after it records the
+// unlock.
 //
 // arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
@@ -268,11 +270,16 @@ func TestLoginRepository_TheLockIsAnnouncedOnceByAddLockEvents(t *testing.T) {
 	fix := newOutboxFixture(t)
 	logins, m := seedLogin(t, "lock-event@example.test")
 	before := len(drainOutboxRows(t, fix))
+	var crossing map[membership.ID]person.LockoutOutcome
+	var crossedAt time.Time
 	for i := range person.MaxFailedLogins + 3 {
 		at := lockoutBase.Add(time.Duration(i) * time.Second)
 		outs, err := logins.UpdateAfterFailedLogins(t.Context(), []membership.ID{m.ID()}, at)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if outs[m.ID()].JustLocked {
+			crossing, crossedAt = outs, at
 		}
 		if n := len(drainOutboxRows(t, fix)) - before; n != 0 && i < person.MaxFailedLogins-1 {
 			t.Fatalf("attempt %d: the registration wrote %d events", i+1, n)
@@ -280,6 +287,9 @@ func TestLoginRepository_TheLockIsAnnouncedOnceByAddLockEvents(t *testing.T) {
 		if err := logins.AddLockEvents(t.Context(), outs, at); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := logins.AddLockEvents(t.Context(), crossing, crossedAt); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := logins.UpdateAfterSuccessfulLogin(t.Context(), m.ID(), lockoutBase.Add(person.LockoutDuration+time.Hour), time.Time{}); err != nil {
 		t.Fatal(err)
@@ -428,6 +438,54 @@ func TestLoginRepository_UpdateAfterAcceptedElsewhere_AnUndoneLockLeavesNoEvent(
 	}
 	if rows := drainOutboxRows(t, fix)[before:]; len(rows) != 0 {
 		t.Fatalf("%d events for an attempt whose net effect is none", len(rows))
+	}
+}
+
+// AddLockEvents announces only a lock that still stands (fix round 4, R3-3): an attempt locked the
+// login, then the lock was lifted before the announcement (the attempt's own acceptance undid it,
+// or an admin's reset cleared it): nothing is announced, so the company never reads a lock after
+// its unlock.
+//
+// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
+// (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
+func TestLoginRepository_AddLockEvents_ALockLiftedBeforeTheAnnouncementIsNotAnnounced(t *testing.T) {
+	sharedPG.TruncateAll(t)
+	fix := newOutboxFixture(t)
+	lift := map[string]func(t *testing.T, logins *adapters.LoginRepository, id membership.ID, o person.LockoutOutcome, at time.Time){
+		"undone by the attempt's acceptance": func(t *testing.T, logins *adapters.LoginRepository, id membership.ID, o person.LockoutOutcome, at time.Time) {
+			if err := logins.UpdateAfterAcceptedElsewhere(t.Context(), id, o, at); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"cleared by a success that may clear it": func(t *testing.T, logins *adapters.LoginRepository, id membership.ID, o person.LockoutOutcome, at time.Time) {
+			if c, err := logins.UpdateAfterSuccessfulLogin(t.Context(), id, at, o.LockedUntil); err != nil || !c.Cleared {
+				t.Fatalf("clear: %+v (%v)", c, err)
+			}
+		},
+	}
+	for name, liftIt := range lift {
+		// arch-test:serial — each case counts the outbox rows it adds; a sibling's rows would land in its count.
+		t.Run(name, func(t *testing.T) {
+			logins, m := seedLogin(t, "lifted-"+ids.NewV7().String()[24:]+"@example.test")
+			for i := range person.MaxFailedLogins - 1 {
+				if _, err := registerOne(t, logins, m.ID(), lockoutBase.Add(time.Duration(i)*time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := lockoutBase.Add(time.Minute)
+			outs, err := logins.UpdateAfterFailedLogins(t.Context(), []membership.ID{m.ID()}, at)
+			if err != nil || !outs[m.ID()].JustLocked {
+				t.Fatalf("the tenth: %+v (%v), want it locked", outs, err)
+			}
+			liftIt(t, logins, m.ID(), outs[m.ID()], at)
+			before := len(drainOutboxRows(t, fix))
+			if err := logins.AddLockEvents(t.Context(), outs, at); err != nil {
+				t.Fatal(err)
+			}
+			if rows := drainOutboxRows(t, fix)[before:]; len(rows) != 0 {
+				t.Fatalf("%d events announcing a lock that no longer stands", len(rows))
+			}
+		})
 	}
 }
 

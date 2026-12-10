@@ -11,30 +11,58 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const getLoginOwners = `-- name: GetLoginOwners :many
-SELECT l.membership_id, m.person_id, m.tenant_id
-FROM   identity.membership_logins l
-JOIN   identity.tenant_memberships m ON m.id = l.membership_id
-WHERE  l.membership_id = ANY($1::uuid[])
-ORDER  BY l.membership_id
+const announceLoginLocks = `-- name: AnnounceLoginLocks :many
+WITH want AS (
+    SELECT unnest($1::uuid[])        AS membership_id,
+           unnest($2::timestamptz[]) AS locked_until
+), cur AS (
+    SELECT t.membership_id
+    FROM   identity.membership_logins AS t
+    JOIN   want ON want.membership_id = t.membership_id AND want.locked_until = t.locked_until
+    WHERE  (t.lock_announced_until IS NULL OR t.lock_announced_until <> t.locked_until)
+    ORDER  BY t.membership_id
+    FOR NO KEY UPDATE OF t
+), marked AS (
+    UPDATE identity.membership_logins l
+    SET    lock_announced_until = l.locked_until
+    FROM   cur
+    WHERE  l.membership_id = cur.membership_id
+    RETURNING l.membership_id
+)
+SELECT marked.membership_id, m.person_id, m.tenant_id
+FROM   marked
+JOIN   identity.tenant_memberships m ON m.id = marked.membership_id
+ORDER  BY marked.membership_id
 `
 
-type GetLoginOwnersRow struct {
+type AnnounceLoginLocksParams struct {
+	MembershipIds []pgtype.UUID
+	LockedUntils  []pgtype.Timestamptz
+}
+
+type AnnounceLoginLocksRow struct {
 	MembershipID pgtype.UUID
 	PersonID     pgtype.UUID
 	TenantID     pgtype.UUID
 }
 
-// The owner (person, company) of each login named: what a lock event is written under.
-func (q *Queries) GetLoginOwners(ctx context.Context, membershipIds []pgtype.UUID) ([]GetLoginOwnersRow, error) {
-	rows, err := q.db.Query(ctx, getLoginOwners, membershipIds)
+// Records, in ONE statement, that the lock each login named was announced, and answers those this
+// call announces, with their owner (what the lock event is written under). A login is announced
+// only while its lock is still the one the attempt set (locked_until = the attempt's, so a lock
+// lifted since, by the attempt's own acceptance or an admin's reset, is never announced) and only
+// once (lock_announced_until differs from it, so a retry announces nothing more): ADR 0079
+// amendment fix round 4, R3-1 / R3-3. The rows are locked FOR NO KEY UPDATE in membership order,
+// as the registration locks them, so a concurrent clear waits for this announcement to commit and
+// the lock event always precedes its unlock event.
+func (q *Queries) AnnounceLoginLocks(ctx context.Context, arg AnnounceLoginLocksParams) ([]AnnounceLoginLocksRow, error) {
+	rows, err := q.db.Query(ctx, announceLoginLocks, arg.MembershipIds, arg.LockedUntils)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []GetLoginOwnersRow
+	var items []AnnounceLoginLocksRow
 	for rows.Next() {
-		var i GetLoginOwnersRow
+		var i AnnounceLoginLocksRow
 		if err := rows.Scan(&i.MembershipID, &i.PersonID, &i.TenantID); err != nil {
 			return nil, err
 		}

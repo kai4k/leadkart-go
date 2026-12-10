@@ -18,11 +18,14 @@ type FakeRepository struct {
 	rows map[membership.ID]*login.Login
 	// Events collects every drained event, in order, so tests can assert what reached the outbox.
 	Events []login.Event
+	// announced is the lock of each login whose AccountLockedEvent was recorded (the adapter's
+	// lock_announced_until).
+	announced map[membership.ID]time.Time
 }
 
 // NewFakeRepository returns an empty fake.
 func NewFakeRepository() *FakeRepository {
-	return &FakeRepository{rows: make(map[membership.ID]*login.Login)}
+	return &FakeRepository{rows: make(map[membership.ID]*login.Login), announced: make(map[membership.ID]time.Time)}
 }
 
 var _ login.Repository = (*FakeRepository)(nil)
@@ -111,14 +114,19 @@ func (f *FakeRepository) UpdateAfterAcceptedElsewhere(_ context.Context, id memb
 	return nil
 }
 
-// AddLockEvents records the lock event of each login outs says the attempt locked, as the
-// adapter does.
-func (f *FakeRepository) AddLockEvents(_ context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
+// AddLockEvents records the lock event of each login outs says the attempt locked whose lock still
+// stands and was not announced yet, as the adapter does. Like the adapter, which cannot open a
+// transaction on a cancelled context, it fails when ctx is done.
+func (f *FakeRepository) AddLockEvents(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	for _, id := range slices.Sorted(maps.Keys(outs)) {
 		o, l := outs[id], f.rows[id]
-		if !o.JustLocked || l == nil {
+		if !o.JustLocked || l == nil || !l.LockedUntil().Equal(o.LockedUntil) || f.announced[id].Equal(o.LockedUntil) {
 			continue
 		}
+		f.announced[id] = o.LockedUntil
 		f.Events = append(f.Events, login.AccountLockedEvent{Owner: l.Owner(), LockedUntil: o.LockedUntil, FailedCount: o.FailedCount, At: at})
 	}
 	return nil

@@ -367,6 +367,8 @@ type IdentityMembershipLogin struct {
 	LastFailedLoginAt pgtype.Timestamptz
 	// When the password was last written (change, reset, initial or temporary password). An acceptance by a password set inside the lockout window never undoes an attempt counted on another login (ADR 0079 amendment fix round 3, N1).
 	PasswordSetAt pgtype.Timestamptz
+	// The locked_until whose identity.person_account_locked.v1 event has been written; a lock is announced only while it stands and only once (ADR 0079 amendment fix round 4).
+	LockAnnouncedUntil pgtype.Timestamptz
 }
 
 // Per-Membership permission overlay. Effective set = role union ∪ granted \ revoked.

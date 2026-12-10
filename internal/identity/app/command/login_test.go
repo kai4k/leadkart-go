@@ -87,6 +87,9 @@ type fakeAuthRouter struct {
 	// logins are the memberships' logins (ADR 0079 amendment: a login is (company, email)); the
 	// rig's login handler reads the same fake.
 	logins *logintest.FakeRepository
+	// onLoad, when set, runs as the session step loads the membership: after the verify, before the
+	// session transaction.
+	onLoad func()
 }
 
 // credentials is the fake's login store, made on first use.
@@ -273,6 +276,9 @@ func (f *fakeAuthRouter) ResolveByEmail(ctx context.Context, e email.Address) (*
 // roles and overrides here; the fake rows are hydrated already).
 func (f *fakeAuthRouter) LoadMembership(_ context.Context, id membership.ID) (*membership.Membership, error) {
 	f.loads.Add(1)
+	if f.onLoad != nil {
+		f.onLoad()
+	}
 	for _, m := range f.all() {
 		if m.ID() == id {
 			return m, nil

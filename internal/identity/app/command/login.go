@@ -427,9 +427,9 @@ func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult
 		return LoginResult{}, err
 	}
 	res, err := h.session(ctx, cmd, v)
-	// What the session step opened settles the attempt when it commits; a refusal rolled it back,
-	// so the attempt counted everywhere and its locks stand.
-	if aerr := h.announceUnsettled(ctx, v.attempts, v.at, v.settled); aerr != nil {
+	// Whatever the session step did (committed, refused, failed, the request gone), each lock the
+	// attempt set that still stands is announced (fix round 4, R3-1).
+	if aerr := h.announceLocks(ctx, v.attempts, v.at); aerr != nil {
 		return LoginResult{}, aerr
 	}
 	return res, err
@@ -575,10 +575,11 @@ func (h LoginHandler) clearAttempt(ctx context.Context, v verifiedLogin, refused
 //     when no current login accepts it), but ONLY when an accepting login's password is settled,
 //     set before the lockout window began (fix round 3, N1, [login.PasswordSettled]): a password
 //     set inside the window may be a guess its company's admin set to test another company's
-//     login, so the attempt stays counted there, and a lock it set is announced.
+//     login, so the attempt stays counted there, and a lock it set stands.
 //
-// Once the transaction commits the attempt is settled ([verifiedLogin.settled]); a rollback
-// leaves it counted everywhere and the caller announces its locks. See [LoginHandler.clearAttempt].
+// It announces nothing: once the attempt is over, the caller announces each lock it set that
+// still stands ([LoginHandler.announceLocks]), so a lock an undo lifted is never announced and a
+// lock a rollback left standing always is. See [LoginHandler.clearAttempt].
 func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []signin.Candidate) error {
 	accepted := make(map[membership.ID]bool, len(cs))
 	undo := false
@@ -586,12 +587,9 @@ func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []sig
 		accepted[c.Company.MembershipID] = true
 		undo = undo || login.PasswordSettled(c.PasswordSetAt, v.at)
 	}
-	ids := slices.Sorted(maps.Keys(v.attempts))
-	stands := make(map[membership.ID]person.LockoutOutcome)
-	for _, id := range ids {
+	for _, id := range slices.Sorted(maps.Keys(v.attempts)) {
 		if !accepted[id] {
 			if !undo {
-				stands[id] = v.attempts[id]
 				continue
 			}
 			// A login gone since the registration has nothing to undo.
@@ -611,22 +609,29 @@ func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []sig
 			return newLockedError(cleared.LockedUntil)
 		}
 	}
-	if err := h.logins.AddLockEvents(ctx, stands, v.at); err != nil {
-		return fmt.Errorf("login: announce locks: %w", err)
-	}
-	settled := v.settled
-	pg.OnCommit(ctx, func(context.Context) { *settled = true })
 	return nil
 }
 
-// announceUnsettled records the lock events of an attempt that settled nothing (no login
-// accepted it, or what it opened was refused and rolled back): it counted on every login it was
-// tried on, so each lock it set stands (fix round 3, N4: the lock event is the attempt's net
-// effect, written once its outcome is known).
-func (h LoginHandler) announceUnsettled(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time, settled *bool) error {
-	if settled != nil && *settled {
-		return nil
-	}
+// announceTimeout bounds [LoginHandler.announceLocks], which outlives the request.
+const announceTimeout = 2 * time.Second
+
+// announceLocks records [login.AccountLockedEvent] for each login the attempt registered at at
+// locked (outs) whose lock still stands, once (fix round 4, R3-1; the event is the attempt's net
+// effect, fix round 3, N4): a lock the attempt's acceptance undid is gone and never announced; one
+// that stands because nothing accepted the password, or because what accepted it was refused and
+// rolled back, is. It runs once the attempt is over, on every exit after the registration
+// committed: [LoginHandler.attemptRealAccount] on each of its refusals and failures, Handle after
+// the session step. [login.Repository.AddLockEvents] marks what it announced, so a second call for
+// the same lock records nothing.
+//
+// The registration committed the lock, so its announcement must not depend on the request: it
+// runs detached from the request's cancellation (a caller who hangs up during the verifies, or a
+// saturated hashing pool, never suppresses it), bounded by [announceTimeout]. Only a crash between
+// the registration's commit and this call loses the event; the lock holds regardless (ADR 0079
+// amendment, fix round 4).
+func (h LoginHandler) announceLocks(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), announceTimeout)
+	defer cancel()
 	if err := h.logins.AddLockEvents(ctx, outs, at); err != nil {
 		return fmt.Errorf("login: announce locks: %w", err)
 	}
@@ -678,12 +683,10 @@ type verifiedLogin struct {
 	proven []signin.Candidate
 	// attempts is what the attempt's registration wrote on each login it was tried on, at at. The
 	// session transaction clears the proven logins' (only the lock it set itself, never
-	// another's) and undoes it on the rest.
+	// another's) and may undo it on the rest; Handle then announces the locks that stand
+	// ([LoginHandler.announceLocks]).
 	attempts map[membership.ID]person.LockoutOutcome
 	at       time.Time
-	// settled is set once the transaction that cleared and undid the attempt ([clearLogins])
-	// commits; until then every lock the attempt set stands and is the caller's to announce.
-	settled *bool
 	// refused is the attempt's answer as a wrong password ([attemptRefusal]): a refusal after
 	// the verify answers with it, so it never says the password was right.
 	refused error
@@ -794,12 +797,17 @@ func withPassword(candidates []signin.Candidate) []signin.Candidate {
 // password, verify those an earlier attempt did not lock, the success clear. See
 // [LoginHandler.resolveAndVerify]. A person none of whose logins has a password is the
 // unknown-email attempt (the phantom counter): no login to count against.
+//
+// Once the registration committed, the attempt either goes on to the session step (Handle
+// announces its locks after it) or ends here, refused or failed (a wrong password, an expired
+// temporary password, the switched-off answer, a verify that could not run because the request
+// is gone or the hashing pool is busy), and then its locks that stand are announced here, on
+// every such exit (fix round 4, R3-1).
 func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, p *person.Person, candidates []signin.Candidate) (verifiedLogin, error) {
 	tried := withPassword(candidates)
 	if len(tried) == 0 {
 		return verifiedLogin{}, h.failWithoutAccount(ctx, cmd, nil)
 	}
-	password, oversize := boundedPassword(cmd.Password)
 
 	// Register the attempt first, against each login it is tried on: the lock decision is read
 	// from the rows it wrote, and a lock blocks that login only (fix round 1, C1).
@@ -812,14 +820,28 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	if err != nil {
 		return verifiedLogin{}, fmt.Errorf("login: register attempt: %w", err)
 	}
-	refused := attemptRefusal(outs, now)
+	v, err := h.verifyRegistered(ctx, cmd, verifiedLogin{person: p, attempts: outs, at: now, refused: attemptRefusal(outs, now)}, tried)
+	if err != nil {
+		if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
+			return verifiedLogin{}, aerr
+		}
+		return verifiedLogin{}, err
+	}
+	return v, nil
+}
+
+// verifyRegistered verifies the password of an attempt registered as v says against the logins
+// it was tried on and answers the attempt for the session step, or why it ends here. See
+// [LoginHandler.attemptRealAccount].
+func (h LoginHandler) verifyRegistered(ctx context.Context, cmd LoginCommand, v verifiedLogin, tried []signin.Candidate) (verifiedLogin, error) {
+	password, oversize := boundedPassword(cmd.Password)
 	// A login locked by an EARLIER attempt checks no real password (a dummy verify instead); the
 	// attempt that crossed the threshold (JustLocked) is still checked, as before, so ten wrong
 	// passwords lock and nine wrong plus the right one signs in, clearing only its own lock. A
 	// login gone since the resolve is no match.
 	open := func(c signin.Candidate) bool {
-		o, ok := outs[c.Company.MembershipID]
-		return ok && (!o.LockedAt(now) || o.JustLocked)
+		o, ok := v.attempts[c.Company.MembershipID]
+		return ok && (!o.LockedAt(v.at) || o.JustLocked)
 	}
 	matched, err := h.matching(ctx, password, oversize, tried, open)
 	if err != nil {
@@ -827,12 +849,8 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	}
 	if len(matched) == 0 {
 		// Already counted, once per login, by the registration: its locks stand.
-		if err := h.announceUnsettled(ctx, outs, now, nil); err != nil {
-			return verifiedLogin{}, err
-		}
-		return verifiedLogin{}, refused
+		return verifiedLogin{}, v.refused
 	}
-	v := verifiedLogin{person: p, attempts: outs, at: now, refused: refused, settled: new(bool)}
 	var active, inactive []signin.Candidate
 	for _, c := range matched {
 		if c.Active {
@@ -846,7 +864,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	}
 	var alive []signin.Candidate
 	for _, c := range active {
-		if !c.TemporaryPasswordExpired(now) {
+		if !c.TemporaryPasswordExpired(v.at) {
 			alive = append(alive, c)
 		}
 	}
@@ -856,9 +874,6 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 		// caller who knows the password learns this, so it is no account oracle; the
 		// attempt's registration stands, as for any refused attempt (an expired temporary
 		// password is no acceptance).
-		if err := h.announceUnsettled(ctx, outs, now, nil); err != nil {
-			return verifiedLogin{}, err
-		}
 		return verifiedLogin{}, ErrTemporaryPasswordExpired
 	}
 	v.proven = alive
@@ -928,17 +943,34 @@ func (h LoginHandler) matching(ctx context.Context, password string, oversize bo
 //
 // Like the session step it runs in one transaction under the person lock (fix round 3, N3): the
 // clears and undos commit together or not at all, and a refusal (a concurrent failure locked a
-// matched login meanwhile) leaves the attempt counted everywhere, its locks announced.
+// matched login meanwhile, or a matched login's hash is no longer the verified one) leaves the
+// attempt counted everywhere; the caller announces its locks that stand
+// ([LoginHandler.attemptRealAccount]).
+//
+// After the clears it re-reads each matched login under a SHARE lock, as the session step does
+// (fix round 4, R3-4): a login gone, moved to another person, or whose hash moved since the
+// verify (a reset that committed meanwhile) is no acceptance, and the answer is the attempt's
+// wrong-password refusal.
 func (h LoginHandler) switchedOff(ctx context.Context, v verifiedLogin, matched []signin.Candidate) error {
+	o := h.opener()
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		if err := h.opener().lockPerson(ctx, v.person.ID(), v.refused); err != nil {
+		if err := o.lockPerson(ctx, v.person.ID(), v.refused); err != nil {
 			return err
 		}
-		return h.clearLogins(ctx, v, matched)
+		if err := h.clearLogins(ctx, v, matched); err != nil {
+			return err
+		}
+		for _, c := range matched {
+			l, err := o.recheckLogin(ctx, c.Company.MembershipID, v.refused)
+			if err != nil {
+				return err
+			}
+			if l.PersonID() != v.person.ID() || l.PasswordHash() != c.Hash {
+				return v.refused
+			}
+		}
+		return nil
 	})
-	if aerr := h.announceUnsettled(ctx, v.attempts, v.at, v.settled); aerr != nil {
-		return aerr
-	}
 	if err != nil {
 		return refusalItself(err)
 	}
