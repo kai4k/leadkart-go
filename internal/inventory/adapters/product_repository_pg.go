@@ -485,3 +485,30 @@ func insertProductsParams(tenantID tenant.ID, ps []*product.Product) (db.InsertP
 	}
 	return rows, nil
 }
+
+// ListIDsBySKU satisfies [product.Repository]: the tenant's products (active or inactive) holding
+// one of skus, keyed by their SKU, in the ambient unit of work or a tenant-scoped read of its own.
+func (r *ProductRepository) ListIDsBySKU(ctx context.Context, tenantID tenant.ID, skus []string) (map[string]product.ID, error) {
+	out := make(map[string]product.ID, len(skus))
+	if len(skus) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("product repo: %w", err)
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListProductIDsBySKUs(ctx, db.ListProductIDsBySKUsParams{TenantID: tid, Skus: skus})
+		if qerr != nil {
+			return fmt.Errorf("product repo: list ids by sku: %w", qerr)
+		}
+		for _, row := range rows {
+			out[row.Sku] = product.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}

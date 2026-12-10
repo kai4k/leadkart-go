@@ -73,7 +73,9 @@ func newE2EChainFixtureOf(t *testing.T, mutate func(*config.AppConfig),
 		t.Fatalf("buildPublicChain: %v", err)
 	}
 	crm, orders, opts := compose(pool, wiring)
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, buildInventoryApp(pool, nil), crm, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), orders, buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator, opts...)))
+	// Inventory's catalogue kinds wired, as cmd/api wires them, so the catalogue e2e reaches its handlers.
+	inventory := buildInventoryApp(pool, nil, importDeps{Ledger: importLedger(buildImportsApp(pool, time.Now)), Budget: wiring.BulkImport})
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, inventory, crm, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), orders, buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator, opts...)))
 	t.Cleanup(srv.Close)
 	return e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}, wiring
 }

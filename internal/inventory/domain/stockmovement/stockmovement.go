@@ -92,9 +92,12 @@ type Movement struct {
 	quantityOnHandAfter int64
 	reason              string
 	actorMembershipID   membership.ID
-	sourceReference     *string
-	occurredAt          time.Time
-	events              []Event
+	// operatorPersonID is the LeadKart staff person who posted an imported opening stock inside
+	// operator scope ([NewImported]); zero otherwise. Exactly one of it and actorMembershipID is set.
+	operatorPersonID uuid.UUID
+	sourceReference  *string
+	occurredAt       time.Time
+	events           []Event
 }
 
 // validateUUID enforces the H6 reviewer rule: every domain ID must parse as a
@@ -127,23 +130,40 @@ func validateUUID(name, val string) error {
 //   - QuantityOnHandAfter >= 0
 //   - Reason trimmed 1..500
 //   - SourceReference, when supplied, <=200 chars
-//
-//nolint:gocyclo,cyclop // straight-line guard cascade per coding-standards "validation = sequential guard list"
 func New(id ID, spec Spec, now time.Time) (*Movement, error) {
-	if err := validateUUID("id", id.String()); err != nil {
-		return nil, err
-	}
-	if err := validateUUID("batch_id", spec.BatchID.String()); err != nil {
-		return nil, err
-	}
-	if err := validateUUID("product_id", spec.ProductID.String()); err != nil {
-		return nil, err
-	}
-	if err := validateUUID("tenant_id", spec.TenantID.String()); err != nil {
-		return nil, err
-	}
 	if err := validateUUID("actor_membership_id", spec.ActorMembershipID.String()); err != nil {
 		return nil, err
+	}
+	m, err := build(id, spec, now)
+	if err != nil {
+		return nil, err
+	}
+	m.recordEvent(LoggedEvent{
+		MovementID:          id,
+		BatchID:             spec.BatchID,
+		ProductID:           spec.ProductID,
+		TenantID:            spec.TenantID,
+		Type:                spec.Type,
+		Quantity:            spec.Quantity,
+		QuantityOnHandAfter: spec.QuantityOnHandAfter,
+		ActorMembershipID:   spec.ActorMembershipID,
+		SourceReference:     m.sourceReference,
+		At:                  m.occurredAt,
+	})
+	return m, nil
+}
+
+// build checks every invariant of a ledger row but its author (the constructors') and builds it,
+// recording no event.
+//
+//nolint:gocyclo,cyclop // straight-line guard cascade per coding-standards "validation = sequential guard list"
+func build(id ID, spec Spec, now time.Time) (*Movement, error) {
+	for _, f := range []struct{ name, val string }{
+		{"id", id.String()}, {"batch_id", spec.BatchID.String()}, {"product_id", spec.ProductID.String()}, {"tenant_id", spec.TenantID.String()},
+	} {
+		if err := validateUUID(f.name, f.val); err != nil {
+			return nil, err
+		}
 	}
 	if !spec.Type.IsValid() {
 		return nil, fmt.Errorf("%w: unknown movement type %q", ErrInvalid, spec.Type)
@@ -174,7 +194,7 @@ func New(id ID, spec Spec, now time.Time) (*Movement, error) {
 		}
 	}
 	now = now.UTC()
-	m := &Movement{
+	return &Movement{
 		id:                  id,
 		batchID:             spec.BatchID,
 		productID:           spec.ProductID,
@@ -186,20 +206,7 @@ func New(id ID, spec Spec, now time.Time) (*Movement, error) {
 		actorMembershipID:   spec.ActorMembershipID,
 		sourceReference:     sr,
 		occurredAt:          now,
-	}
-	m.recordEvent(LoggedEvent{
-		MovementID:          id,
-		BatchID:             spec.BatchID,
-		ProductID:           spec.ProductID,
-		TenantID:            spec.TenantID,
-		Type:                spec.Type,
-		Quantity:            spec.Quantity,
-		QuantityOnHandAfter: spec.QuantityOnHandAfter,
-		ActorMembershipID:   spec.ActorMembershipID,
-		SourceReference:     sr,
-		At:                  now,
-	})
-	return m, nil
+	}, nil
 }
 
 // validateQuantityForType enforces the SIGNED-quantity convention per
@@ -256,6 +263,10 @@ func (m *Movement) Reason() string { return m.reason }
 // ActorMembershipID returns the membership that initiated the movement.
 func (m *Movement) ActorMembershipID() membership.ID { return m.actorMembershipID }
 
+// OperatorPersonID returns the LeadKart staff person who posted the movement inside operator scope
+// (an imported opening stock, [NewImported]); zero when a member did.
+func (m *Movement) OperatorPersonID() uuid.UUID { return m.operatorPersonID }
+
 // SourceReference returns the optional opaque identifier linking the
 // movement to an external source (future OrderID, PurchaseOrderID,
 // manual-adjustment ticket id). Nil when none.
@@ -277,8 +288,10 @@ type Snapshot struct {
 	QuantityOnHandAfter int64
 	Reason              string
 	ActorMembershipID   membership.ID
-	SourceReference     *string
-	OccurredAt          time.Time
+	// OperatorPersonID is zero unless LeadKart staff posted the movement ([NewImported]).
+	OperatorPersonID uuid.UUID
+	SourceReference  *string
+	OccurredAt       time.Time
 }
 
 // UnmarshalFromDB re-hydrates from persistence. Repository-only.
@@ -294,6 +307,7 @@ func UnmarshalFromDB(s Snapshot) *Movement {
 		quantityOnHandAfter: s.QuantityOnHandAfter,
 		reason:              s.Reason,
 		actorMembershipID:   s.ActorMembershipID,
+		operatorPersonID:    s.OperatorPersonID,
 		sourceReference:     s.SourceReference,
 		occurredAt:          s.OccurredAt.UTC(),
 	}

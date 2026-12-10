@@ -4042,6 +4042,123 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/v1/inventory/products/bulk:
+    post:
+      tags: [inventory]
+      summary: Import products in chunks, row by row (workbook importer)
+      description: |
+        Workbook importer plan 2026-12-09 (ADR 0081). The importer sends the Products sheet in chunks of 1 to 500 rows
+        (`BulkLandingProductsRequest`), first as a dry run (`dry_run: true`: every row's state, nothing written), then for
+        real. A chunk lands ROW BY ROW: every row answers one state, in row order:
+        - `created`: the product was made (its `id` on a commit);
+        - `incomplete`: made too, with `missing_fields` (each gap names the actions it blocks; only that action stops);
+        - `already_there`: an earlier import landed the same `source_key` (its `id` is the record);
+        - `to_fix`: nothing was made; `reasons` say why, and a commit holds the row in the import's inbox.
+        A dropped or changed value is a `notes` entry (`field`, `code`, `original`); the row still lands.
+
+        Rules. `source_key` and `name` are required (`required`; a key over 200 characters is `too_long`); a key
+        twice in the import is `duplicate_in_workbook`. The SKU is the `sku` cell, else the source key, upper-cased;
+        over 64 characters is `to_fix` `too_long` on `sku`; a SKU another product of the company holds (active or not:
+        SKUs never free up), or an earlier row of the chunk takes, is `clashes_with` on `sku` (`record_id` the holder;
+        `ref` the earlier row). `gst_percent` matches the company's ACTIVE rate of the same percent; a retired or
+        unknown percent leaves the rate empty with the note `gst_rate_not_active`, text that is not a number the note
+        `invalid` (the product is incomplete, `gst_rate`). `drug_schedule` matches a class of the company's list by
+        name: `not_in_list`, `inactive` or `schedule_off` otherwise (a gap only when the company requires a schedule).
+        `own_brand` reads yes / no, `status` Active / Inactive (Inactive is created inactive), `default_sale_rate`
+        rupees to two places; anything else is the note `invalid`. `manufacturer_key` (a landed supplier) or a name
+        exactly one supplier carries puts the supplier's name in `manufacturer`; otherwise the text stays. Nothing
+        blocks on the manufacturer. `hsn_code`, `dosage_form`, `pack_size`, `category`, `composition` that are not
+        valid are dropped with a note.
+
+        `X-Command-Id` is required on a commit (400 `import_command_id_required`). Every chunk spends one token of the
+        company's bulk import budget (429 `import_rate_limited` with `Retry-After`). A commit the company changed under
+        (a SKU or key taken meanwhile) is 409 `import_conflict`, nothing written. A body over 1 MiB is 413
+        `import_chunk_too_large`. `assume_keys` (dry runs only) names keys earlier chunks of this run are taken to land.
+        A commit emits one `inventory.products_imported.v1` (the import log). Members holding `inventory.catalog.import`,
+        or LeadKart staff inside the company's operator scope (the product then names the operator, not a member).
+      x-required-permissions: [inventory.catalog.import]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: "The chunk's idempotency key (UUID). Required on a commit (`dry_run: false`): without it, 400 `import_command_id_required`. A dry run may omit it."
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkLandingProductsRequest' }
+      responses:
+        '200':
+          description: Every row's state, in row order
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/inventory/batches/bulk:
+    post:
+      tags: [inventory]
+      summary: Import batches with their opening stock in chunks, row by row (workbook importer)
+      description: |
+        The Batches sheet, landed row by row as `POST /inventory/products/bulk` (the same states, notes, budget, command
+        id and errors; one `inventory.batches_imported.v1` per commit). `source_key`, `batch_number` (at most 100
+        characters) and `product_key` are required. The product comes from `product_key`, a products row an earlier
+        import landed; on a dry run also a key of `assume_keys.products`. A product not landed yet is `to_fix`
+        `waiting_for` (`ref` `{kind: products, source_key}`; the held row lands once its product does). A product key
+        is never a supplier. The same batch number under that product with another key, or on an earlier row of the
+        chunk, is `clashes_with` on `batch_number`.
+
+        `expiry` is `YYYY-MM` (the month's last day); `manufacture_date` `YYYY-MM-DD`, not after the company's business
+        day (`in_future` otherwise); `mrp` and `purchase_price` rupees to two places. A value that does not read is
+        dropped with the note `invalid`, the batch incomplete when the field is a gap (`expiry_date` blocks selling,
+        `mrp` quoting and invoicing). `opening_stock` is a whole number of units: a fraction is `to_fix` `not_whole`,
+        text `to_fix` `invalid`; a negative count is taken as none (`negative_stock_zeroed`); a batch past its printed
+        expiry on the business day takes none (`expired_no_stock`). A positive stock is posted as ONE `inbound`
+        movement, reason `Opening stock`, with the batch. A re-run answers the batch `already_there` and posts nothing.
+        `manufacturer_key` (a landed supplier) or a name exactly one supplier carries links the batch's supplier; an
+        empty `manufacturer_name` or `manufacturing_licence_number` then takes the supplier's; otherwise the text
+        stays. A batch without a licence is incomplete, never refused.
+      x-required-permissions: [inventory.catalog.import]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: "The chunk's idempotency key (UUID). Required on a commit (`dry_run: false`): without it, 400 `import_command_id_required`. A dry run may omit it."
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkLandingBatchesRequest' }
+      responses:
+        '200':
+          description: Every row's state, in row order
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /api/v1/inventory/products/{productId}:
     get:
       tags: [inventory]
@@ -11466,7 +11583,7 @@ components:
       description: A value an import left empty, and why.
       properties:
         field: { type: string }
-        code: { type: string, enum: [invalid, too_long, invalid_characters] }
+        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock] }
         original: { type: string, description: "The value as the file had it (absent for a value with invalid characters)." }
 
     ActivateUsersRequest:
@@ -12670,6 +12787,68 @@ components:
         field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number; supplier: drug_licence, mfg_licence; customer: phone, pincode, address, state_code; company: gstin, state, pan, drug_licence, phone, address).' }
         blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing, receiving_goods] }, description: 'Empty: the gap is only shown.' }
 
+    BulkLandingProductsRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean }
+        import_id: { type: string, format: uuid, description: "Minted by the importer once per import, the same on every chunk; a dry run may omit it." }
+        file_name: { type: string, minLength: 1, maxLength: 255 }
+        last_chunk: { type: boolean }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys earlier chunks of this run are taken to land (at most 1500 in all)." }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportProductRow' } }
+
+    BulkImportProductRow:
+      type: object
+      additionalProperties: false
+      description: One row of the Products sheet (workbook v1); every value is the cell's text.
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the product (at most 200 characters); required. A longer key is `to_fix` `too_long` on the row, not a refused chunk." }
+        name: { type: string }
+        sku: { type: string }
+        pack_size: { type: string }
+        dosage_form: { type: string }
+        hsn_code: { type: string }
+        gst_percent: { type: string }
+        own_brand: { type: string }
+        status: { type: string }
+        category: { type: string }
+        composition: { type: string }
+        drug_schedule: { type: string }
+        default_sale_rate: { type: string }
+        manufacturer: { type: string }
+        manufacturer_key: { type: string }
+
+    BulkLandingBatchesRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean }
+        import_id: { type: string, format: uuid, description: "Minted by the importer once per import, the same on every chunk; a dry run may omit it." }
+        file_name: { type: string, minLength: 1, maxLength: 255 }
+        last_chunk: { type: boolean }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys earlier chunks of this run are taken to land (products, batches; at most 1500 in all)." }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportBatchRow' } }
+
+    BulkImportBatchRow:
+      type: object
+      additionalProperties: false
+      description: One row of the Batches sheet (workbook v1); every value is the cell's text.
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the batch (at most 200 characters); required. A longer key is `to_fix` `too_long` on the row, not a refused chunk." }
+        product_key: { type: string }
+        batch_number: { type: string }
+        expiry: { type: string, description: "`YYYY-MM`." }
+        manufacture_date: { type: string, description: "`YYYY-MM-DD`." }
+        mrp: { type: string }
+        purchase_price: { type: string }
+        opening_stock: { type: string }
+        manufacturer_name: { type: string }
+        manufacturer_key: { type: string }
+        manufacturing_licence_number: { type: string }
+
     ProductDto:
       type: object
       required: [id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, is_active, created_at, updated_at, product_category, reorder_level, expiry_alert_threshold_days, stock_on_hand, stock_reserved, stock_available, stock_unsellable, stock_quarantined, default_sale_rate_paise, gst_rate_id, own_brand, missing_fields, incomplete]
@@ -12873,7 +13052,7 @@ components:
 
     MovementDto:
       type: object
-      required: [id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after, reason, actor_membership_id, occurred_at]
+      required: [id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after, reason, occurred_at]
       properties:
         id:                       { type: string, format: uuid }
         batch_id:                 { type: string, format: uuid }
@@ -12883,8 +13062,9 @@ components:
         quantity:                 { type: integer, format: int64, description: 'Signed delta; Outbound is negative.' }
         quantity_on_hand_after:   { type: integer, format: int64, minimum: 0 }
         reason:                   { type: string, minLength: 1, maxLength: 500 }
-        actor_membership_id:      { type: string, format: uuid }
-        source_reference:         { type: string, maxLength: 200, description: 'Optional opaque external reference (future OrderID, PurchaseOrderID).' }
+        actor_membership_id:      { type: string, format: uuid, description: 'The member who posted it. Absent when LeadKart staff did (an opening stock imported inside the operator scope): then `operator_person_id`.' }
+        operator_person_id:       { type: string, format: uuid, description: 'The LeadKart staff person who posted it (an imported opening stock); absent when a member did. Exactly one of the two is present.' }
+        source_reference:         { type: string, maxLength: 200, description: 'Optional opaque reference to where the movement came from. An opening stock a workbook import posted carries `import:<import_id>` (the import log line, `GET /api/v1/imports/{importId}`).' }
         occurred_at:              { type: string, format: date-time }
         direction:                { type: string, enum: [up, down], description: 'Only on an `adjustment` row (C-6): `up` when the count added stock, `down` when it took stock away (the sign of `quantity`). Absent on every other type.' }
 

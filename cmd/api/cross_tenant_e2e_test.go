@@ -181,7 +181,7 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 	if err != nil {
 		t.Fatalf("trusted proxies: %v", err)
 	}
-	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil), buildCrmApp(pool, now).App, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, appsNow, importDeps{}), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator,
+	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil, importDeps{}), buildCrmApp(pool, now).App, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, appsNow, importDeps{}), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator,
 		withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.Meter("leadkart/e2e"))),
 		withHome(buildHomeApp(pool, homeNow)),
 		withPurchase(buildPurchaseApp(pool, time.Now, importDeps{Ledger: importLedger(buildImportsApp(pool, time.Now)), Budget: wiring.BulkImport})))))

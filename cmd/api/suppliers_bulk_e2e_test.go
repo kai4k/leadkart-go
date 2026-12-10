@@ -59,7 +59,7 @@ func newSuppliersWorld(t *testing.T) (e2eFixture, registeredTenant) {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
 	imports := buildImportsApp(pool, time.Now)
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, buildInventoryApp(pool, nil), crmapp.Application{},
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, buildInventoryApp(pool, nil, importDeps{}), crmapp.Application{},
 		buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil, importDeps{}), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil),
 		wiring.Issuer, wiring.StampValidator,
 		withPurchase(buildPurchaseApp(pool, time.Now, importDeps{Ledger: importLedger(imports), Budget: wiring.BulkImport})),
@@ -69,6 +69,7 @@ func newSuppliersWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	return f, f.registerAndLogin(t, "supbulk")
 }
 
+// landedAnswer is a bulk route's 200 answer (every per-row kind).
 type landedAnswer struct {
 	ImportID uuid.UUID           `json:"import_id"`
 	Results  []bulkimport.Landed `json:"results"`
@@ -86,9 +87,10 @@ func sendSuppliers(t *testing.T, f e2eFixture, token string, req bulkimport.Land
 	return out
 }
 
-func landedStates(a landedAnswer) []bulkimport.State {
-	out := make([]bulkimport.State, 0, len(a.Results))
-	for _, l := range a.Results {
+// landedStates is the rows' states, in order (every bulk e2e: suppliers, catalogue, customers).
+func landedStates(rows []bulkimport.Landed) []bulkimport.State {
+	out := make([]bulkimport.State, 0, len(rows))
+	for _, l := range rows {
 		out = append(out, l.State)
 	}
 	return out
@@ -127,7 +129,7 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	if dry.ImportID == uuid.Nil {
 		t.Fatal("a dry run without an import id answers none")
 	}
-	if got := landedStates(dry); !slices.Equal(got, want) {
+	if got := landedStates(dry.Results); !slices.Equal(got, want) {
 		t.Fatalf("dry run states = %v, want %v", got, want)
 	}
 	if n := supplierCount(t, f, token); n != 1 {
@@ -139,7 +141,7 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 
 	// 2. The commit with that id writes the created rows; the log counts 3 created, 2 failed.
 	res := sendSuppliers(t, f, token, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: dry.ImportID, FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
-	if got := landedStates(res); !slices.Equal(got, want) {
+	if got := landedStates(res.Results); !slices.Equal(got, want) {
 		t.Fatalf("commit states = %v, want %v", got, want)
 	}
 	if c := res.Results[2].Reasons[0]; c.Code != "clashes_with" || c.Field != "gstin" || c.RecordID != takenID {
@@ -172,7 +174,7 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	// 3. A new run lands nothing twice: every landed row is already there, and each to-fix row has
 	// one open inbox row.
 	rerun := sendSuppliers(t, f, token, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
-	if got := landedStates(rerun); !slices.Equal(got, []bulkimport.State{"already_there", "already_there", "to_fix", "already_there", "to_fix"}) {
+	if got := landedStates(rerun.Results); !slices.Equal(got, []bulkimport.State{"already_there", "already_there", "to_fix", "already_there", "to_fix"}) {
 		t.Fatalf("rerun states = %v", got)
 	}
 	for _, i := range []int{0, 1, 3} {
@@ -271,7 +273,7 @@ func TestE2E_SuppliersBulk_RowsHoldingNULAreHeld(t *testing.T) {
 		{Key: "N2", Name: "Phone Co", State: "27", DrugLicence: bulkDrugLicence, Phone: "98\x0001"},
 	}
 	res := sendSuppliers(t, f, owner.AccessToken, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: importID, FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
-	if got := landedStates(res); !slices.Equal(got, []bulkimport.State{"to_fix", "to_fix", "created"}) {
+	if got := landedStates(res.Results); !slices.Equal(got, []bulkimport.State{"to_fix", "to_fix", "created"}) {
 		t.Fatalf("states = %v, want to_fix, to_fix, created", got)
 	}
 	if r := res.Results[0].Reasons; len(r) != 1 || r[0].Code != "invalid_characters" || r[0].Field != "source_key" {

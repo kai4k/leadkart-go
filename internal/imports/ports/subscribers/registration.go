@@ -37,6 +37,19 @@ func PurchaseHandlers(purchase *PurchaseChunksSubscriber) []cqrs.EventHandler {
 	}
 }
 
+// InventoryHandlers returns the cqrs handlers of Inventory's catalogue-import chunks
+// (inventory.products_imported.v1 and inventory.batches_imported.v1 → inventory.events). A nil
+// subscriber is skipped. Replay-safe as [Handlers].
+func InventoryHandlers(inventory *InventoryChunksSubscriber) []cqrs.EventHandler {
+	if inventory == nil {
+		return nil
+	}
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerProductsImported, inventory.HandleProductsImported)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerBatchesImported, inventory.HandleBatchesImported)),
+	}
+}
+
 // OrdersHandlers returns the imports cqrs handlers of Orders' workbook kinds (orders.* chunk events).
 // A nil subscriber (a test fixture that opts out) is skipped.
 func OrdersHandlers(orders *OrdersChunksSubscriber) []cqrs.EventHandler {

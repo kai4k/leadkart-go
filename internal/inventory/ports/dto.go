@@ -283,13 +283,15 @@ type MovementDto struct {
 	TenantID  string `json:"tenant_id"`
 	Type      string `json:"type"`
 	// Direction is up or down on an adjustment row (C-6), read off the sign of quantity; absent otherwise.
-	Direction           string    `json:"direction,omitzero"`
-	Quantity            int64     `json:"quantity"`
-	QuantityOnHandAfter int64     `json:"quantity_on_hand_after"`
-	Reason              string    `json:"reason"`
-	ActorMembershipID   string    `json:"actor_membership_id"`
-	SourceReference     *string   `json:"source_reference,omitzero"`
-	OccurredAt          time.Time `json:"occurred_at"`
+	Direction           string `json:"direction,omitzero"`
+	Quantity            int64  `json:"quantity"`
+	QuantityOnHandAfter int64  `json:"quantity_on_hand_after"`
+	Reason              string `json:"reason"`
+	// ActorMembershipID is the member who posted it; absent when LeadKart staff did (OperatorPersonID).
+	ActorMembershipID string    `json:"actor_membership_id,omitzero"`
+	OperatorPersonID  string    `json:"operator_person_id,omitzero"`
+	SourceReference   *string   `json:"source_reference,omitzero"`
+	OccurredAt        time.Time `json:"occurred_at"`
 }
 
 // ProductMovementDto is a ledger row of a whole product (C-5): the movement plus the number of the

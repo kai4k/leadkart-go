@@ -1,0 +1,325 @@
+package command
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
+)
+
+// ImportProductRow is one row of a products import chunk (workbook v1, the Products sheet), as the
+// browser sends it: every value is the cell's text.
+type ImportProductRow struct {
+	Key             string `json:"source_key"`
+	Name            string `json:"name"`
+	SKU             string `json:"sku,omitzero"`
+	PackSize        string `json:"pack_size,omitzero"`
+	DosageForm      string `json:"dosage_form,omitzero"`
+	HSNCode         string `json:"hsn_code,omitzero"`
+	GSTPercent      string `json:"gst_percent,omitzero"`
+	OwnBrand        string `json:"own_brand,omitzero"`
+	Status          string `json:"status,omitzero"`
+	Category        string `json:"category,omitzero"`
+	Composition     string `json:"composition,omitzero"`
+	DrugSchedule    string `json:"drug_schedule,omitzero"`
+	DefaultSaleRate string `json:"default_sale_rate,omitzero"`
+	Manufacturer    string `json:"manufacturer,omitzero"`
+	ManufacturerKey string `json:"manufacturer_key,omitzero"`
+}
+
+// SourceKey is the row's source key ([bulkimport.Keyed]).
+func (r ImportProductRow) SourceKey() string { return r.Key }
+
+// Label is the row's name ([bulkimport.Keyed]).
+func (r ImportProductRow) Label() string { return r.Name }
+
+// ImportProductsCommand is one chunk of a products import into TenantID by Actor (a member of the
+// company, or LeadKart staff inside the operator scope). CommandID is the request's X-Command-Id
+// (a commit requires one). Retry marks a retry of held rows from the Import inbox: it runs in the
+// caller's transaction and holds nothing.
+type ImportProductsCommand struct {
+	TenantID  tenant.ID
+	Actor     bulkimport.Actor
+	Request   bulkimport.LandingRequest[ImportProductRow]
+	CommandID uuid.UUID
+	Retry     bool
+}
+
+// The product row fields the import judges, as the answer names them.
+const (
+	importFieldSKU             = "sku"
+	importFieldName            = "name"
+	importFieldOwnBrand        = "own_brand"
+	importFieldStatus          = "status"
+	importFieldDefaultSaleRate = "default_sale_rate"
+)
+
+// ImportProductsHandler lands one chunk of products row by row (ADR 0081): a row with a SKU, a
+// name and a source key of its own is created, incomplete when a catalogue field is missing
+// (dropped values are noted); a row to fix is held in the Import inbox; a key landed before is
+// already there. A dry run answers the same and writes nothing.
+type ImportProductsHandler struct {
+	d            importDeps
+	products     product.Repository
+	policy       sellability.PolicyReader
+	newProductID func() product.ID
+}
+
+// NewImportProductsHandler wires the handler; every dependency is required (a nil now is time.Now).
+func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, policy sellability.PolicyReader, suppliers SupplierFactsReader,
+	ledger bulkimport.Ledger, events OutboxEnqueuer, budget bulkimport.Limiter,
+	now func() time.Time, newProductID func() product.ID, newChunkID func() uuid.UUID,
+) ImportProductsHandler {
+	if now == nil {
+		now = time.Now
+	}
+	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, budget: budget, now: now, newChunkID: newChunkID}
+	d.check("NewImportProductsHandler")
+	if products == nil || policy == nil || newProductID == nil {
+		panic("command: NewImportProductsHandler all dependencies required")
+	}
+	return ImportProductsHandler{d: d, products: products, policy: policy, newProductID: newProductID}
+}
+
+// Handle lands the chunk and answers every row's state, in row order (with the record ids on a
+// commit). Errors: completeness.ErrAuthor, bulkimport.ErrCommandIDRequired,
+// *bulkimport.RateLimitedError, bulkimport.ErrConflict (the company changed under the commit),
+// pg.ErrNoActiveTx (a retry without its caller's transaction), and a product the domain refuses
+// once its values are normalised (a defect, never the row's fault); nothing is written then.
+func (h ImportProductsHandler) Handle(ctx context.Context, cmd ImportProductsCommand) (bulkimport.LandingResult, error) {
+	req := cmd.Request
+	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry)
+	return runChunk(ctx, h.d, "import products", c,
+		func(ctx context.Context) ([]bulkimport.Landed, []productDraft, error) { return h.judge(ctx, c, req) },
+		func(ctx context.Context, res []bulkimport.Landed, drafts []productDraft) error {
+			return h.write(ctx, c, req.Rows, res, drafts)
+		},
+		product.ErrSKUTaken, product.ErrSKUTakenByInactive)
+}
+
+// productDraft is a row being judged: its SKU, the product it builds once it is built, and the
+// earlier row of the chunk whose SKU it repeats (-1 for none).
+type productDraft struct {
+	sku         string
+	p           *product.Product
+	clashesWith int
+}
+
+func (d productDraft) clashIndex() int { return d.clashesWith }
+func (d productDraft) built() bool     { return d.p != nil }
+
+// judge decides every row: the shared triage, then the product rules.
+func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulkimport.LandingRequest[ImportProductRow]) ([]bulkimport.Landed, []productDraft, error) {
+	keys := make([]string, len(req.Rows))
+	for i, r := range req.Rows {
+		keys[i] = r.Key
+	}
+	known, err := h.d.known(ctx, c.tenantID, bulkimport.KindProducts, keys)
+	if err != nil {
+		return nil, nil, err
+	}
+	var assumed []string
+	if c.dryRun {
+		assumed = req.AssumeKeys[bulkimport.KindProducts]
+	}
+	res := bulkimport.Triage(bulkimport.KindProducts, req.ImportID, req.Rows, known, assumed)
+	drafts := make([]productDraft, len(req.Rows))
+	var refs []makerRef
+	for i, r := range req.Rows {
+		drafts[i].clashesWith = -1
+		if res[i].State != "" {
+			continue
+		}
+		sku := strings.ToUpper(trimmed(r.SKU))
+		if sku == "" {
+			sku = strings.ToUpper(trimmed(r.Key))
+		}
+		if reason, bad := textReason(importFieldSKU, sku, product.SKUMaxLength); bad {
+			toFix(res, i, reason)
+			continue
+		}
+		if reason, bad := textReason(importFieldName, trimmed(r.Name), product.NameMaxLength); bad {
+			toFix(res, i, reason)
+			continue
+		}
+		drafts[i].sku = sku
+		refs = append(refs, makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)})
+	}
+	if err := h.clashes(ctx, c.tenantID, req.Rows, res, drafts); err != nil {
+		return nil, nil, err
+	}
+	versioned, err := h.policy.ReadPolicy(ctx, c.tenantID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the company policy: %w", err)
+	}
+	// a product's contract manufacturer is text only: an assumed supplier changes nothing on it
+	maker, err := h.d.makers(ctx, c.tenantID, refs, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	m, op := c.author()
+	now := h.d.now()
+	required := versioned.Policy.DrugSchedule.Mode == commercepolicy.DrugScheduleRequired
+	for i, r := range req.Rows {
+		if res[i].State != "" {
+			continue
+		}
+		spec, notes := productSpec(versioned.Policy, r, drafts[i].sku)
+		if f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)}); link == makerLanded {
+			spec.Manufacturer = f.Name
+		}
+		spec, dropped := product.NormaliseImport(spec)
+		p, err := product.NewImported(h.newProductID(), c.tenantID, m, op, spec, now)
+		if err != nil {
+			return nil, nil, fmt.Errorf("row %d: %w", i, err)
+		}
+		drafts[i].p = p
+		gaps := p.MissingFields(required)
+		res[i].State, res[i].ID, res[i].MissingFields, res[i].Notes = landedState(gaps), p.ID().String(), gaps, append(notes, dropped...)
+	}
+	return res, drafts, nil
+}
+
+// clashes marks to fix every row whose SKU another product holds (any product of the company,
+// active or not: a SKU never frees up) or an earlier row of the chunk takes.
+func (h ImportProductsHandler) clashes(ctx context.Context, tid tenant.ID, rows []ImportProductRow, res []bulkimport.Landed, drafts []productDraft) error {
+	var skus []string
+	for i := range rows {
+		if res[i].State == "" {
+			skus = append(skus, drafts[i].sku)
+		}
+	}
+	if len(skus) == 0 {
+		return nil
+	}
+	held, err := h.products.ListIDsBySKU(ctx, tid, skus)
+	if err != nil {
+		return fmt.Errorf("read the held SKUs: %w", err)
+	}
+	first := map[string]int{}
+	for i := range rows {
+		if res[i].State != "" {
+			continue
+		}
+		sku := drafts[i].sku
+		if id, ok := held[sku]; ok {
+			toFix(res, i, bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: importFieldSKU, RecordID: id.String()})
+			continue
+		}
+		if j, ok := first[sku]; ok {
+			toFix(res, i, bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: importFieldSKU,
+				Ref: &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: rows[j].Key}})
+			drafts[i].clashesWith = j
+			continue
+		}
+		first[sku] = i
+	}
+	return nil
+}
+
+// productSpec reads a row's values into the import spec, noting each value it cannot take: a GST %
+// that is not a number or not an active rate of the company, a drug schedule not in its list, a
+// yes/no, status or rate that does not read.
+func productSpec(p commercepolicy.Policy, r ImportProductRow, sku string) (product.ImportSpec, []completeness.Note) {
+	var notes []completeness.Note
+	spec := product.ImportSpec{
+		SKU: sku, Name: trimmed(r.Name), DosageForm: r.DosageForm, PackSize: r.PackSize, HSNCode: r.HSNCode,
+		ProductCategory: r.Category, Manufacturer: r.Manufacturer, Composition: r.Composition, Active: true,
+	}
+	if v := trimmed(r.GSTPercent); v != "" {
+		bps, ok := bulkimport.ParseRupees(v) // a percent to two places is basis points, as rupees are paise
+		switch rate, found := activeRate(p, bps); {
+		case !ok || bps < 0:
+			notes = append(notes, note(product.FieldGSTRate, completeness.NoteInvalid, v))
+		case !found:
+			notes = append(notes, note(product.FieldGSTRate, NoteGSTRateNotActive, v))
+		default:
+			spec.GSTRateID, spec.GSTRateBps = rate.ID, rate.RateBps
+		}
+	}
+	if v := trimmed(r.DrugSchedule); v != "" {
+		id, code := scheduleByLabel(p.DrugSchedule, v)
+		if code != "" {
+			notes = append(notes, note(product.FieldDrugSchedule, code, v))
+		}
+		spec.DrugScheduleClassID = id
+	}
+	v := trimmed(r.OwnBrand)
+	if own, ok := bulkimport.ParseYesNo(v); ok {
+		spec.OwnBrand = own
+	} else {
+		notes = append(notes, note(importFieldOwnBrand, completeness.NoteInvalid, v))
+	}
+	switch v := trimmed(r.Status); {
+	case v == "" || strings.EqualFold(v, "active"):
+	case strings.EqualFold(v, "inactive"):
+		spec.Active = false
+	default:
+		notes = append(notes, note(importFieldStatus, completeness.NoteInvalid, v))
+	}
+	if v := trimmed(r.DefaultSaleRate); v != "" {
+		paise, ok := bulkimport.ParseRupees(v)
+		if !ok || paise < 0 || paise > product.DefaultSaleRateMaxPaise {
+			notes = append(notes, note(importFieldDefaultSaleRate, completeness.NoteInvalid, v))
+		} else {
+			spec.DefaultSaleRatePaise = paise
+		}
+	}
+	return spec, notes
+}
+
+// activeRate is the company's active GST rate of bps.
+func activeRate(p commercepolicy.Policy, bps int64) (commercepolicy.GSTRate, bool) {
+	for _, r := range p.Tax.GSTRates {
+		if r.Active && int64(r.RateBps) == bps {
+			return r, true
+		}
+	}
+	return commercepolicy.GSTRate{}, false
+}
+
+// scheduleByLabel is the company's drug schedule class named label (case and outer spaces ignored),
+// or the note code of why there is none: the schedule is off, the class is inactive, or not in the list.
+func scheduleByLabel(s commercepolicy.DrugSchedule, label string) (id, code string) {
+	if s.Mode == commercepolicy.DrugScheduleOff {
+		return "", CodeScheduleIsOff
+	}
+	for _, c := range s.Classes {
+		if strings.EqualFold(trimmed(c.Label), label) {
+			if !c.Active {
+				return "", CodeInactive
+			}
+			return c.ID, ""
+		}
+	}
+	return "", CodeNotInList
+}
+
+// write adds the chunk's new products in one statement, then lands the chunk.
+func (h ImportProductsHandler) write(ctx context.Context, c chunkMeta, rows []ImportProductRow, res []bulkimport.Landed, drafts []productDraft) error {
+	var ps []*product.Product
+	for _, d := range drafts {
+		if d.p != nil {
+			ps = append(ps, d.p)
+		}
+	}
+	if len(ps) > 0 {
+		if err := h.products.AddMany(ctx, c.tenantID, ps); err != nil {
+			return fmt.Errorf("add the products: %w", err)
+		}
+	}
+	return land(ctx, h.d, bulkimport.KindProducts, c, rows, res, func(f bulkimport.ChunkFacts, tid uuid.UUID, ids []uuid.UUID) integrationevents.Event {
+		return integrationevents.ProductsImportedV1{ChunkFacts: f, TenantIDClaim: tid, ProductIDs: ids}
+	})
+}

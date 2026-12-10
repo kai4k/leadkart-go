@@ -441,6 +441,9 @@ func run(ctx context.Context, stdout *os.File) error {
 	// inbox retries.
 	importsPurchaseChunksSub := importssubscribers.NewPurchaseChunksSubscriber(
 		importscommand.NewRecordChunkHandler(tx, importLog, importLog), logger)
+	// inventory.products_imported.v1 / inventory.batches_imported.v1 -> the same import log.
+	importsInventoryChunksSub := importssubscribers.NewInventoryChunksSubscriber(
+		importscommand.NewRecordChunkHandler(tx, importLog, importLog), logger)
 	// orders.customer_accounts_imported.v1 -> the same log line (a workbook customer_accounts chunk, ADR 0081).
 	importsOrdersChunksSub := importssubscribers.NewOrdersChunksSubscriber(
 		importscommand.NewRecordChunkHandler(tx, importLog, importLog), logger)
@@ -528,6 +531,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	cqrsHandlers = append(cqrsHandlers, purchasesubscribers.Handlers(purchasePolicyChangedSub)...)
 	cqrsHandlers = append(cqrsHandlers, importssubscribers.Handlers(importsIdentityChunksSub)...)
 	cqrsHandlers = append(cqrsHandlers, importssubscribers.PurchaseHandlers(importsPurchaseChunksSub)...)
+	cqrsHandlers = append(cqrsHandlers, importssubscribers.InventoryHandlers(importsInventoryChunksSub)...)
 	cqrsHandlers = append(cqrsHandlers, importssubscribers.OrdersHandlers(importsOrdersChunksSub)...)
 	cqrsHandlers = append(cqrsHandlers, notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub,
 		notificationsEmailChangeSub)...)

@@ -133,7 +133,9 @@ import (
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
+	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
+	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
@@ -396,9 +398,14 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// passed from Identity wiring.
 	platformWiring := buildPlatformApp(pool, time.Now)
 
+	// the imports module (the import log; the per-row kinds' ledger), built before the modules whose
+	// workbook kinds land through it
+	importsAppInstance := buildImportsApp(pool, time.Now)
+	imports := importDeps{Ledger: importLedger(importsAppInstance), Budget: wiring.BulkImport}
+
 	// Inventory module wiring (ADR 0061 — Phase 2 Slice 1). Same
 	// pool + transactor + middleware story as Platform.
-	inventoryAppInstance := buildInventoryApp(pool, hybridCache)
+	inventoryAppInstance := buildInventoryApp(pool, hybridCache, imports)
 
 	// CRM module wiring (ADR 0060 — Phase 2 Slice 1). Same pattern as
 	// Platform: shares the pool + transactor; HTTP routes gate on
@@ -415,10 +422,6 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 
 	// Orders module wiring (ADR 0063 — BRD §6.4). Quote→order lifecycle +
 	// gapless FY invoice numbering; saga subscribers live in cmd/worker.
-	// the imports module (the import log; the per-row kinds' ledger), built before the modules whose
-	// workbook kinds land through it
-	importsAppInstance := buildImportsApp(pool, time.Now)
-	imports := importDeps{Ledger: importLedger(importsAppInstance), Budget: wiring.BulkImport}
 	ordersAppInstance := buildOrdersApp(pool, time.Now, imports)
 	notificationsAppInstance := buildNotificationsApp(pool, time.Now)
 
@@ -1166,7 +1169,11 @@ func buildPlatformApp(pool *pgxpool.Pool, now func() time.Time) platformWiringRe
 // All inventory adapters share the same pgxpool + Transactor as identity
 // per CLAUDE.md "Each module owns its Postgres schema. No cross-schema
 // joins" — same connection pool, distinct schemas, distinct outboxes.
-func buildInventoryApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache) inventoryapp.Application {
+//
+// The catalogue import kinds (products, batches) land through the import ledger and spend the
+// per-company bulk budget, built once in main (imports): a zero importDeps (a fixture that imports
+// nothing) leaves them unwired.
+func buildInventoryApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, imports importDeps) inventoryapp.Application {
 	tx := pg.NewTransactor(pool)
 	products := inventoryadapters.NewProductRepository(pool, tx)
 	productReader := inventoryadapters.NewProductReader(pool, tx)
@@ -1183,7 +1190,7 @@ func buildInventoryApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache) inven
 	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
 	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
 
-	return inventoryapp.Application{
+	inventory := inventoryapp.Application{
 		Commands: inventoryapp.Commands{
 			CreateProduct:     inventorycommand.NewCreateProductHandler(products, policyReplica, time.Now, newProductID),
 			UpdateProduct:     inventorycommand.NewUpdateProductHandler(products, policyReplica, time.Now),
@@ -1207,6 +1214,17 @@ func buildInventoryApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache) inven
 			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
 		},
 	}
+	if imports.Ledger == nil {
+		return inventory
+	}
+	// A batch's maker and a product's contract manufacturer resolve to Purchase's suppliers
+	// through the chunk's transaction (ADR 0072).
+	supplierFacts := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx))}
+	inventory.Commands.ImportProducts = inventorycommand.NewImportProductsHandler(tx, products, policyReplica, supplierFacts,
+		imports.Ledger, inventoryadapters.NewOutboxEnqueuer(), imports.Budget, time.Now, newProductID, ids.NewV7)
+	inventory.Commands.ImportBatches = inventorycommand.NewImportBatchesHandler(tx, batches, movements, policyReplica, supplierFacts,
+		imports.Ledger, inventoryadapters.NewOutboxEnqueuer(), imports.Budget, time.Now, newBatchID, newMovementID, ids.NewV7)
+	return inventory
 }
 
 // ----- CRM wiring ------------------------------------------------------------

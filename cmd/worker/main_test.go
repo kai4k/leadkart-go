@@ -36,3 +36,32 @@ func TestWiring_TheDeadLetterReplayJobIsRegisteredAndScheduled(t *testing.T) {
 		}
 	}
 }
+
+// Workbook importer Task 7 (review): the worker hosts the imports module's handlers of Inventory's
+// catalogue chunks (inventory.products_imported.v1, inventory.batches_imported.v1), built once and
+// registered once: without them no products or batches chunk reaches the import log.
+func TestWiring_TheCatalogueChunkHandlersAreRegistered(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "importssubscribers" {
+				calls[sel.Sel.Name]++
+			}
+		}
+		return true
+	})
+	for _, want := range []string{"NewInventoryChunksSubscriber", "InventoryHandlers"} {
+		if calls[want] != 1 {
+			t.Errorf("cmd/worker calls importssubscribers.%s %d times, want once", want, calls[want])
+		}
+	}
+}

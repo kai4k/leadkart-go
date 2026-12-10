@@ -176,6 +176,52 @@ func (r *Reader) SupplierNames(ctx context.Context, tenantID tenant.ID, ids []st
 	return out, err
 }
 
+var _ query.SupplierFactsReader = (*Reader)(nil)
+
+// SupplierFactsByIDs answers the facts of the company's suppliers among ids (an id not of the
+// company is not answered).
+func (r *Reader) SupplierFactsByIDs(ctx context.Context, tenantID tenant.ID, ids []string) ([]query.SupplierFact, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)
+	}
+	uids := make([]pgtype.UUID, 0, len(ids))
+	for _, s := range ids {
+		u, err := uuid.Parse(s)
+		if err != nil {
+			return nil, fmt.Errorf("purchase reader: supplier id: %w", err)
+		}
+		uids = append(uids, pgconv.PgUUID(u))
+	}
+	var out []query.SupplierFact
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.ListSupplierFactsByIDs(ctx, db.ListSupplierFactsByIDsParams{TenantID: pgconv.PgUUID(tid), Ids: uids})
+		for _, x := range rows {
+			out = append(out, query.SupplierFact{ID: idStr(x.ID), Name: x.Name, MfgLicence: x.MfgLicence})
+		}
+		return qerr
+	})
+	return out, err
+}
+
+// SupplierFactsByNames answers, per name asked, every supplier of the company whose name equals it
+// as the list compares names (trimmed, case ignored).
+func (r *Reader) SupplierFactsByNames(ctx context.Context, tenantID tenant.ID, names []string) (map[string][]query.SupplierFact, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)
+	}
+	out := map[string][]query.SupplierFact{}
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.ListSupplierFactsByNames(ctx, db.ListSupplierFactsByNamesParams{TenantID: pgconv.PgUUID(tid), Names: names})
+		for _, x := range rows {
+			out[x.Asked] = append(out[x.Asked], query.SupplierFact{ID: idStr(x.ID), Name: x.Name, MfgLicence: x.MfgLicence})
+		}
+		return qerr
+	})
+	return out, err
+}
+
 // ----- suppliers ---------------------------------------------------------------------
 
 // SupplierReader is the [query.SupplierReader] of the module.

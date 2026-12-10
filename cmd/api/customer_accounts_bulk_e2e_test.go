@@ -153,7 +153,7 @@ func TestE2E_CustomerAccountsBulk_NoNinetyDayTask(t *testing.T) {
 	}
 
 	res := w.commit(t, d.ImportID, rows...)
-	if got := landedStates(res); got[0] != bulkimport.StateCreated || got[1] != bulkimport.StateIncomplete {
+	if got := landedStates(res.Results); got[0] != bulkimport.StateCreated || got[1] != bulkimport.StateIncomplete {
 		t.Fatalf("states = %v", got)
 	}
 	for _, r := range res.Results {
@@ -198,7 +198,7 @@ func TestImportCustomerAccounts_TwoCustomersWithoutPhoneBothLand(t *testing.T) {
 	res := w.commit(t, importID,
 		orderscommand.ImportCustomerRow{Key: "N1", Name: "Mehta Drugs"},
 		orderscommand.ImportCustomerRow{Key: "N2", Name: "Jain Medicos"})
-	if got := landedStates(res); got[0] != bulkimport.StateIncomplete || got[1] != bulkimport.StateIncomplete {
+	if got := landedStates(res.Results); got[0] != bulkimport.StateIncomplete || got[1] != bulkimport.StateIncomplete {
 		t.Fatalf("states = %v, want both incomplete", got)
 	}
 	if n := ownerCount(t, w.f.Pool, `SELECT count(*) FROM crm.crm_leads WHERE import_id = $1 AND phone_e164 IS NULL`, importID); n != 2 {
@@ -222,7 +222,7 @@ func TestE2E_CustomerAccountsBulk_APhoneAlreadyHeldFailsOnlyItsRow(t *testing.T)
 		orderscommand.ImportCustomerRow{Key: "P2", Name: "Sharma Medicals Branch", Phone: "+91 98290 12345"},
 		orderscommand.ImportCustomerRow{Key: "P3", Name: "Gupta Pharma", Phone: "9829054321"},
 		orderscommand.ImportCustomerRow{Key: "P4", Name: "Walk-in Chemist", Phone: "09829099999"})
-	if got := landedStates(second); got[0] != bulkimport.StateToFix || got[1] != bulkimport.StateIncomplete || got[2] != bulkimport.StateToFix {
+	if got := landedStates(second.Results); got[0] != bulkimport.StateToFix || got[1] != bulkimport.StateIncomplete || got[2] != bulkimport.StateToFix {
 		t.Fatalf("states = %v", got)
 	}
 	for i, holder := range map[int]string{0: first.Results[0].ID, 2: handTyped} {

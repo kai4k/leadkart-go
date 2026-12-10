@@ -90,4 +90,15 @@ type Repository interface {
 	// them). ErrBatchNumberTaken when a batch number is taken; product.ErrNotFound when a product
 	// is not the tenant's. All or nothing.
 	AddMany(ctx context.Context, tenantID tenant.ID, bs []*Batch) error
+
+	// ListIDsByNumber answers the batches of the tenant that hold one of keys (a batch number
+	// under a product: uq_batches_product_number). An import reads it to name the record a row's
+	// batch number clashes with. Joins the ambient unit of work.
+	ListIDsByNumber(ctx context.Context, tenantID tenant.ID, keys []NumberKey) (map[NumberKey]ID, error)
+}
+
+// NumberKey names a batch by its product and batch number, the pair no two batches share.
+type NumberKey struct {
+	ProductID   product.ID
+	BatchNumber string
 }
