@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
@@ -62,21 +63,33 @@ func (h DismissRowHandler) Handle(ctx context.Context, cmd DismissRow) error {
 		if parent.SourceKey == "" {
 			return nil // a row held without a key is no row's parent
 		}
-		children, err := h.rows.ListOpenWaitingOn(ctx, cmd.TenantID, parent)
+		return h.tellChildren(ctx, cmd.TenantID, parent, now)
+	})
+}
+
+// tellChildren turns every open row waiting for parent to parent_dismissed, one statement per
+// bulkimport.MaxRows rows. Children of every kind are told, the caller's import permissions aside: the
+// parent they wait for is gone whoever may land them (a retry, by contrast, lands only the kinds the
+// caller may import).
+func (h DismissRowHandler) tellChildren(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, now time.Time) error {
+	children, err := h.rows.ListOpenWaitingOn(ctx, tenantID, parent.Kind, []string{parent.SourceKey})
+	if err != nil {
+		return fmt.Errorf("dismiss inbox row: children: %w", err)
+	}
+	ids := make([]inbox.ID, len(children))
+	for i, c := range children {
+		ids[i] = c.ID()
+	}
+	for chunk := range slices.Chunk(ids, bulkimport.MaxRows) {
+		err := h.rows.UpdateByIDs(ctx, tenantID, chunk, func(r *inbox.Row) (bool, error) {
+			if r.Status() != inbox.StatusOpen {
+				return false, nil
+			}
+			return true, r.ParentDismissed(now)
+		})
 		if err != nil {
 			return fmt.Errorf("dismiss inbox row: children: %w", err)
 		}
-		for _, c := range children {
-			err := h.rows.UpdateByID(ctx, cmd.TenantID, c.ID(), func(r *inbox.Row) (bool, error) {
-				if r.Status() != inbox.StatusOpen {
-					return false, nil
-				}
-				return true, r.ParentDismissed(now)
-			})
-			if err != nil {
-				return fmt.Errorf("dismiss inbox row: child %s: %w", c.ID(), err)
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }

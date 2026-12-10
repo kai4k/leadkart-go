@@ -8,17 +8,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
@@ -29,23 +32,12 @@ import (
 // POST /api/v1/imports/inbox/{rowId}/retry, wired as cmd/api wires them (withInboxRetry).
 
 // newInboxWorld is a chain fixture serving the per-row kinds and the imports module with its retry,
-// every kind's handler over the one ledger, as main builds them.
+// every kind's handler over the one ledger, as main builds them (buildImportingApps).
 func newInboxWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	t.Helper()
 	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
-		imports := buildImportsApp(pool, time.Now)
-		deps := importDeps{Ledger: importLedger(imports), Budget: w.BulkImport}
-		orders := buildOrdersApp(pool, time.Now, deps)
-		inventory := buildInventoryApp(pool, nil, deps)
-		purchase := buildPurchaseApp(pool, time.Now, deps)
-		imports = withInboxRetry(pool, time.Now, imports, bridges.ImportHandlers{
-			Suppliers:        purchase.Commands.ImportSuppliers,
-			Products:         inventory.Commands.ImportProducts,
-			Batches:          inventory.Commands.ImportBatches,
-			CustomerAccounts: orders.Commands.ImportCustomerAccounts,
-			OpeningBills:     orders.Commands.ImportOpeningBills,
-		})
-		return crmapp.Application{}, orders, []serverOption{withPurchase(purchase), withImports(imports)}
+		apps := buildImportingApps(pool, nil, w.BulkImport)
+		return crmapp.Application{}, apps.Orders, []serverOption{withPurchase(apps.Purchase), withImports(apps.Imports)}
 	})
 	return fx, fx.registerAndLogin(t, "inbox")
 }
@@ -121,5 +113,99 @@ func TestE2E_Inbox_RetryUpdatesTheLog(t *testing.T) {
 	f.wantStatus(t, "list the batches' open rows", r, http.StatusOK)
 	if left := decodeInto[importsports.ListInboxResponse](t, r.body).Items; len(left) != 0 {
 		t.Fatalf("open rows of the batches import = %+v, want none", left)
+	}
+}
+
+// Every per-row kind's real handler, in its retry mode through the inbox's landers, answers a key its
+// own import claimed already_there, with the record: a retry tells a repeat by no import
+// (bulkimport.TriageImport), so a second retry of a landed row is never duplicate_in_workbook (Task 11
+// review M6). Each kind lands its row once (the claim), then again under the same import, in order (the
+// batch's product and the bill's customer land before it).
+func TestE2E_Inbox_ARetryOfAKeyItsImportClaimedIsAlreadyThere(t *testing.T) {
+	f, owner := newInboxWorld(t)
+	tid := tenant.ID(owner.TenantID)
+	actor := bulkimport.Actor{MembershipID: uuid.MustParse(owner.MembershipID)}
+	landers := bridges.ImportLanders(buildImportingApps(f.Pool, nil, allowEveryChunk{}).handlers())
+	tx := pg.NewTransactor(f.Pool)
+	for _, c := range []struct {
+		kind bulkimport.Kind
+		row  string
+	}{
+		{bulkimport.KindSuppliers, `{"source_key":"S1","name":"Fixed Co","kind":"Packing","state":"27"}`},
+		{bulkimport.KindProducts, `{"source_key":"P1","name":"NEMOCIN 250"}`},
+		{bulkimport.KindBatches, `{"source_key":"B1","product_key":"P1","batch_number":"NB1","expiry":"2099-03"}`},
+		{bulkimport.KindCustomerAccounts, `{"source_key":"C1","name":"Sharma Medicals"}`},
+		{bulkimport.KindOpeningBills, `{"source_key":"C1|INV-88","party_kind":"Customer","party_key":"C1","bill_number":"INV-88","bill_date":"2026-04-10","bill_amount":"3000","open_amount":"2500"}`},
+	} {
+		// arch-test:serial — the kinds land in order on one company: a batch needs its product landed, a bill its customer.
+		t.Run(string(c.kind), func(t *testing.T) {
+			importID := uuid.New()
+			land := func(what string) bulkimport.Landed {
+				t.Helper()
+				var out []bulkimport.Landed
+				err := tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+					var err error
+					out, err = landers[c.kind].Land(ctx, importscommand.LandRows{TenantID: tid, Actor: actor, Kind: c.kind,
+						ImportID: importID, FileName: "nemo.xlsx", Payloads: []json.RawMessage{json.RawMessage(c.row)}})
+					return err
+				})
+				if err != nil || len(out) != 1 {
+					t.Fatalf("%s %s: %v, %+v", c.kind, what, err, out)
+				}
+				return out[0]
+			}
+			first := land("first retry")
+			if first.State != bulkimport.StateCreated && first.State != bulkimport.StateIncomplete {
+				t.Fatalf("%s: the first retry = %+v, want it landed", c.kind, first)
+			}
+			if again := land("second retry"); again.State != bulkimport.StateAlreadyThere || again.ID != first.ID {
+				t.Fatalf("%s: the second retry = %+v, want already_there %s", c.kind, again, first.ID)
+			}
+		})
+	}
+}
+
+// Another company's inbox row does not exist for the caller: its read, retry and dismissal are 404
+// inbox_row_not_found, and listing by the other company's import finds nothing (Task 11 review M6).
+func TestE2E_Inbox_AnotherCompanysRowIsNotFound(t *testing.T) {
+	f, owner := newInboxWorld(t)
+	other := f.registerAndLogin(t, "inboxother")
+	c := catalogClient{f: f, owner: owner}
+	imp := uuid.New()
+	wantCatalogStates(t, "products", c.products(t, imp, inventorycommand.ImportProductRow{Key: "P9", Name: ""}), bulkimport.StateToFix)
+	r := f.do(t, http.MethodGet, "/api/v1/imports/inbox?import_id="+imp.String(), owner.AccessToken, nil)
+	f.wantStatus(t, "the owner lists the inbox", r, http.StatusOK)
+	page := decodeInto[importsports.ListInboxResponse](t, r.body)
+	if len(page.Items) != 1 {
+		t.Fatalf("the owner's inbox = %+v, want P9", page.Items)
+	}
+	row := page.Items[0]
+
+	r = f.do(t, http.MethodGet, "/api/v1/imports/inbox?import_id="+imp.String(), other.AccessToken, nil)
+	f.wantStatus(t, "the other company lists by the import", r, http.StatusOK)
+	if got := decodeInto[importsports.ListInboxResponse](t, r.body); len(got.Items) != 0 || got.HasMore {
+		t.Fatalf("the other company's page = %+v, want empty", got)
+	}
+	for _, step := range []struct {
+		what string
+		r    httpResp
+	}{
+		{"read", f.do(t, http.MethodGet, "/api/v1/imports/inbox/"+row.ID, other.AccessToken, nil)},
+		{"retry", c.send(t, "/api/v1/imports/inbox/"+row.ID+"/retry", other.AccessToken, uuid.NewString(),
+			map[string]any{"version": row.Version})},
+		{"dismiss", c.send(t, "/api/v1/imports/inbox/"+row.ID+"/dismiss", other.AccessToken, uuid.NewString(),
+			map[string]any{"version": row.Version, "reason": "Not ours"})},
+	} {
+		f.wantStatus(t, "the other company's "+step.what, step.r, http.StatusNotFound)
+		if code := decodeInto[struct {
+			Error string `json:"error"`
+		}](t, step.r.body).Error; code != importsports.ErrCodeInboxRowNotFound {
+			t.Fatalf("the other company's %s = %s, want %s", step.what, step.r.body, importsports.ErrCodeInboxRowNotFound)
+		}
+	}
+	r = f.do(t, http.MethodGet, "/api/v1/imports/inbox/"+row.ID, owner.AccessToken, nil)
+	f.wantStatus(t, "the owner reads P9 after", r, http.StatusOK)
+	if got := decodeInto[importsports.InboxRowDto](t, r.body); got.Status != "open" || got.Version != row.Version {
+		t.Fatalf("P9 after the other company's writes = %+v, want it untouched", got)
 	}
 }

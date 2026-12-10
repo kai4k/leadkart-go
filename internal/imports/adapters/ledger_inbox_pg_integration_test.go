@@ -261,15 +261,18 @@ func TestInbox_OpenWaitingOn(t *testing.T) {
 	r.holdRows(t, imp, bulkimport.KindBatches, wait("B1", "P9"), wait("B2", "P9"), wait("B3", "P8"))
 	r.holdRows(t, imp, bulkimport.KindOpeningBills, held("X1", `{"source_key":"X1"}`))
 
-	got, err := r.rows.ListOpenWaitingOn(t.Context(), r.tid, inbox.Ref{Kind: "products", SourceKey: "P9"})
+	got, err := r.rows.ListOpenWaitingOn(t.Context(), r.tid, "products", []string{"P9"})
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	for _, row := range got {
 		require.Equal(t, "P9", row.WaitingFor().SourceKey)
 	}
-	none, err := r.rows.ListOpenWaitingOn(t.Context(), r.tid, inbox.Ref{Kind: "suppliers", SourceKey: "P9"})
+	none, err := r.rows.ListOpenWaitingOn(t.Context(), r.tid, "suppliers", []string{"P9"})
 	require.NoError(t, err)
 	require.Empty(t, none, "a parent of another kind with the same key has no children here")
+	both, err := r.rows.ListOpenWaitingOn(t.Context(), r.tid, "products", []string{"P9", "P8"})
+	require.NoError(t, err)
+	require.Len(t, both, 3, "the children of every key asked")
 
 	// a dismissed parent: the child stays open with parent_dismissed
 	require.NoError(t, r.rows.UpdateByID(t.Context(), r.tid, got[0].ID(), func(row *inbox.Row) (bool, error) {

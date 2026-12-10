@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 )
 
 // ImportLogEntryDto is one import: who ran it (a member of the company, or LeadKart staff inside
@@ -94,4 +95,19 @@ type RetryInboxRowRequest struct {
 type DismissInboxRowRequest struct {
 	Version *int64 `json:"version"`
 	Reason  string `json:"reason"`
+}
+
+// RetryInboxRowAnswer is the answer of POST /api/v1/imports/inbox/{rowId}/retry: the row as its GET
+// answers it (ADR 0074) and, when another transaction raced the landing of some of its children, those
+// children (children_left_open: still open, to retry; the row's own fix committed).
+type RetryInboxRowAnswer struct {
+	InboxRowDto
+	ChildrenLeftOpen []string `json:"children_left_open,omitzero"`
+}
+
+// TwinProblem is the 409 inbox_row_duplicate refusal: the RFC 9457 problem and twin_row_id, the open row
+// the edit would repeat (the row to retry or dismiss instead).
+type TwinProblem struct {
+	httpanswer.Problem
+	TwinRowID string `json:"twin_row_id"`
 }

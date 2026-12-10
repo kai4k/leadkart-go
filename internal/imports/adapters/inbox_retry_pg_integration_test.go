@@ -20,6 +20,8 @@ package adapters_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -38,10 +40,20 @@ import (
 type claimingLander struct {
 	r     *ledgerRig
 	calls map[bulkimport.Kind]int
+	// race, when set, is the kind whose landings claim a key of their own and then meet another
+	// transaction's key (bulkimport.ErrConflict), as a kind's handler does on a race.
+	race bulkimport.Kind
 }
 
 func (l claimingLander) Land(ctx context.Context, in command.LandRows) ([]bulkimport.Landed, error) {
 	l.calls[in.Kind]++
+	if in.Kind == l.race {
+		if _, err := l.r.land.Handle(ctx, command.LandRowsCommand{TenantID: l.r.tid, ImportID: in.ImportID.String(), Kind: in.Kind,
+			Actor: l.r.actor, Claims: map[string]string{"RACED": uuid.NewString()}}); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("land %s: %w", in.Kind, bulkimport.ErrConflict)
+	}
 	claims := map[string]string{}
 	out := make([]bulkimport.Landed, len(in.Payloads))
 	for i, p := range in.Payloads {
@@ -62,8 +74,14 @@ func (l claimingLander) Land(ctx context.Context, in command.LandRows) ([]bulkim
 
 func newRetryRig(t *testing.T) (*ledgerRig, command.RetryRowHandler, claimingLander) {
 	t.Helper()
+	return newRetryRigRacing(t, "")
+}
+
+// newRetryRigRacing is newRetryRig whose landings of race meet a race.
+func newRetryRigRacing(t *testing.T, race bulkimport.Kind) (*ledgerRig, command.RetryRowHandler, claimingLander) {
+	t.Helper()
 	r := newLedgerRig(t)
-	lander := claimingLander{r: r, calls: map[bulkimport.Kind]int{}}
+	lander := claimingLander{r: r, calls: map[bulkimport.Kind]int{}, race: race}
 	landers := map[bulkimport.Kind]command.RowLander{}
 	for _, k := range bulkimport.Kinds() {
 		if k.LandsPerRow() {
@@ -93,8 +111,9 @@ func TestRetryRow_ResolvedOnceByTheClaim(t *testing.T) {
 	r.holdRows(t, imp, bulkimport.KindProducts, held("P9", `{"source_key":"P9","name":""}`))
 	row := r.open(t, bulkimport.KindProducts, "P9")[0]
 
-	require.NoError(t, retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind,
-		RowID: row.ID(), Version: int64(row.Version())}))
+	_, err := retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind,
+		RowID: row.ID(), Version: int64(row.Version())})
+	require.NoError(t, err)
 	got, err := r.rows.GetByID(t.Context(), r.tid, row.ID())
 	require.NoError(t, err)
 	require.Equal(t, inbox.StatusResolved, got.Status())
@@ -118,8 +137,10 @@ func TestRetryRow_FixedParentUnlocksItsWaitingChildrenInPostgres(t *testing.T) {
 	row := r.open(t, bulkimport.KindProducts, "P9")[0]
 
 	edited := json.RawMessage(`{"source_key":"P9","name":"NEMOCIN 500"}`)
-	require.NoError(t, retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind,
-		RowID: row.ID(), Version: int64(row.Version()), Payload: &edited}))
+	out, err := retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind,
+		RowID: row.ID(), Version: int64(row.Version()), Payload: &edited})
+	require.NoError(t, err)
+	require.Empty(t, out.LeftOpen)
 
 	got, err := r.rows.GetByID(t.Context(), r.tid, row.ID())
 	require.NoError(t, err)
@@ -148,9 +169,12 @@ func TestInbox_AnEditRepeatingAnOpenRowIsErrOpenTwin(t *testing.T) {
 	require.Len(t, open, 2)
 	var row, twin *inbox.Row = open[0], open[1]
 	edited := json.RawMessage(twin.Payload())
-	err := retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind,
+	_, err := retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind,
 		RowID: row.ID(), Version: int64(row.Version()), Payload: &edited})
 	require.ErrorIs(t, err, inbox.ErrOpenTwin)
+	te, ok := errors.AsType[*inbox.OpenTwinError](err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, twin.ID(), te.TwinID, "the answer names the open row the edit repeats")
 	require.Len(t, r.open(t, bulkimport.KindSuppliers, "S1"), 2, "nothing kept")
 }
 
@@ -168,4 +192,72 @@ func TestLandRows_AnIncompleteClaimResolvesIncomplete(t *testing.T) {
 	got, err := r.rows.GetByID(t.Context(), r.tid, row.ID())
 	require.NoError(t, err)
 	require.Equal(t, inbox.LandedIncomplete, got.ResolvedState())
+}
+
+// I1 (pre-flight H7's re-read) in Postgres: a row held without a key because its key held U+0000 (the
+// hold strips it from the payload) lands under the payload's key; that key's claim never names the
+// keyless row, so the retry resolves it. A second retry is refused, so the log moves once.
+func TestRetryRow_AKeylessRowResolvesWhenItsPayloadKeyLandsInPostgres(t *testing.T) {
+	t.Parallel()
+	r, retry, lander := newRetryRig(t)
+	r.holdRows(t, uuid.NewString(), bulkimport.KindProducts,
+		held("K\x00", `{"source_key":"K\u0000","name":"Key Co"}`, bulkimport.Reason{Code: bulkimport.CodeInvalidCharacters, Field: bulkimport.FieldSourceKey}))
+	open := r.open(t, bulkimport.KindProducts, "")
+	require.Len(t, open, 1)
+	row := open[0]
+	require.JSONEq(t, `{"source_key":"K","name":"Key Co"}`, string(row.Payload()))
+
+	_, err := retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind, RowID: row.ID(), Version: int64(row.Version())})
+	require.NoError(t, err)
+	got, err := r.rows.GetByID(t.Context(), r.tid, row.ID())
+	require.NoError(t, err)
+	require.Equal(t, inbox.StatusResolved, got.Status())
+	require.Equal(t, inbox.LandedCreated, got.ResolvedState())
+	require.Equal(t, r.knownKeys(t, bulkimport.KindProducts, "K")["K"].RecordID, got.RecordID())
+
+	_, err = retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind, RowID: row.ID(), Version: int64(got.Version())})
+	require.ErrorIs(t, err, inbox.ErrClosed)
+	require.Equal(t, 1, lander.calls[bulkimport.KindProducts])
+}
+
+// M2 in Postgres: a race on a child chunk rolls that chunk back to its savepoint (its claim with it)
+// and leaves its rows open; the parent's fix commits.
+func TestRetryRow_AChildRaceRollsBackOnlyItsChunk(t *testing.T) {
+	t.Parallel()
+	r, retry, _ := newRetryRigRacing(t, bulkimport.KindBatches)
+	imp := uuid.NewString()
+	r.holdRows(t, imp, bulkimport.KindProducts, held("P9", `{"source_key":"P9","name":""}`))
+	r.holdRows(t, imp, bulkimport.KindBatches, waitingFor("B1", bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P9"}))
+	row := r.open(t, bulkimport.KindProducts, "P9")[0]
+	child := r.open(t, bulkimport.KindBatches, "B1")[0]
+
+	out, err := retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind, RowID: row.ID(), Version: int64(row.Version())})
+	require.NoError(t, err)
+	require.Equal(t, []inbox.ID{child.ID()}, out.LeftOpen)
+	got, err := r.rows.GetByID(t.Context(), r.tid, row.ID())
+	require.NoError(t, err)
+	require.Equal(t, inbox.StatusResolved, got.Status(), "the parent's fix commits")
+	require.Contains(t, r.knownKeys(t, bulkimport.KindProducts, "P9"), "P9")
+	still, err := r.rows.GetByID(t.Context(), r.tid, child.ID())
+	require.NoError(t, err)
+	require.Equal(t, inbox.StatusOpen, still.Status())
+	require.Equal(t, child.Version(), still.Version(), "the child is untouched")
+	require.Empty(t, r.knownKeys(t, bulkimport.KindBatches, "RACED"), "the raced chunk's own claim rolled back")
+}
+
+// M1 in Postgres: fixing a supplier lands the product waiting for it and the batch waiting for that.
+func TestRetryRow_AFixedRootUnlocksTheWholeChainInPostgres(t *testing.T) {
+	t.Parallel()
+	r, retry, _ := newRetryRig(t)
+	imp := uuid.NewString()
+	r.holdRows(t, imp, bulkimport.KindSuppliers, held("S1", `{"source_key":"S1","name":"Medisun"}`))
+	r.holdRows(t, imp, bulkimport.KindProducts, waitingFor("P7", bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "S1"}))
+	r.holdRows(t, imp, bulkimport.KindBatches, waitingFor("B7", bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P7"}))
+	root := r.open(t, bulkimport.KindSuppliers, "S1")[0]
+
+	_, err := retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind, RowID: root.ID(), Version: int64(root.Version())})
+	require.NoError(t, err)
+	require.Empty(t, r.open(t, bulkimport.KindSuppliers, "S1"))
+	require.Empty(t, r.open(t, bulkimport.KindProducts, "P7"))
+	require.Empty(t, r.open(t, bulkimport.KindBatches, "B7"))
 }

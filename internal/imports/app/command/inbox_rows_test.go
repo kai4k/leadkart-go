@@ -63,12 +63,22 @@ func (l fakeLander) Land(ctx context.Context, in command.LandRows) ([]bulkimport
 }
 
 type inboxRig struct {
-	rows    *inboxtest.FakeRepository
-	log     *importlogtest.FakeRepository
-	calls   []command.LandRows
-	decides map[bulkimport.Kind]func(json.RawMessage) bulkimport.Landed
-	retry   command.RetryRowHandler
-	dismiss command.DismissRowHandler
+	rows       *inboxtest.FakeRepository
+	log        *importlogtest.FakeRepository
+	calls      []command.LandRows
+	decides    map[bulkimport.Kind]func(json.RawMessage) bulkimport.Landed
+	landers    map[bulkimport.Kind]command.RowLander
+	uow        tenantUoW
+	savepoints *[]string
+	retry      command.RetryRowHandler
+	dismiss    command.DismissRowHandler
+}
+
+// raceOn rebuilds the retry with kind's landings refused as a race.
+func (r *inboxRig) raceOn(t *testing.T, kind bulkimport.Kind) {
+	t.Helper()
+	r.landers[kind] = raceOn{RowLander: r.landers[kind], kind: kind}
+	r.retry = command.NewRetryRowHandler(r.uow, r.rows, r.log, r.landers, func() time.Time { return at })
 }
 
 func keyOf(p json.RawMessage) string {
@@ -98,14 +108,16 @@ func newInboxRig(t *testing.T) *inboxRig {
 			return bulkimport.Landed{SourceKey: keyOf(p), State: bulkimport.StateCreated, ID: b1Rec}
 		},
 	}
-	landers := map[bulkimport.Kind]command.RowLander{}
+	r.landers = map[bulkimport.Kind]command.RowLander{}
 	for _, k := range bulkimport.Kinds() {
 		if k.LandsPerRow() {
-			landers[k] = fakeLander{rows: r.rows, calls: &r.calls, decide: func(p json.RawMessage) bulkimport.Landed { return r.decides[k](p) }}
+			r.landers[k] = fakeLander{rows: r.rows, calls: &r.calls, decide: func(p json.RawMessage) bulkimport.Landed { return r.decides[k](p) }}
 		}
 	}
-	uow := tenantUoW{tenants: new([]string)}
-	r.retry = command.NewRetryRowHandler(uow, r.rows, r.log, landers, func() time.Time { return at })
+	r.savepoints = new([]string)
+	r.uow = tenantUoW{tenants: new([]string), savepoints: r.savepoints}
+	uow := r.uow
+	r.retry = command.NewRetryRowHandler(uow, r.rows, r.log, r.landers, func() time.Time { return at })
 	r.dismiss = command.NewDismissRowHandler(uow, r.rows, func() time.Time { return at })
 	r.log.Seed(importlog.UnmarshalFromDB(tenantA, importlog.ID(importID.String()), "products", "nemo.xlsx",
 		importlog.Actor{MembershipID: membership.ID(actor.String())}, at, at, 0, 2, importlog.StatusDone))
@@ -144,8 +156,9 @@ func payload(s string) *json.RawMessage {
 
 func (r *inboxRig) retryRow(t *testing.T, id inbox.ID, p *json.RawMessage, may func(bulkimport.Kind) bool) error {
 	t.Helper()
-	return r.retry.Handle(t.Context(), command.RetryRow{TenantID: tenantA, Actor: bulkimport.Actor{MembershipID: actor}, May: may,
+	_, err := r.retry.Handle(t.Context(), command.RetryRow{TenantID: tenantA, Actor: bulkimport.Actor{MembershipID: actor}, May: may,
 		RowID: id, Version: int64(r.row(t, id).Version()), Payload: p})
+	return err
 }
 
 func TestRetryRow_FixedParentUnlocksItsWaitingChildren(t *testing.T) {
@@ -244,7 +257,7 @@ func TestRetryRow_AKeylessRowTakesAValidKey(t *testing.T) {
 func TestRetryRow_RefusesAStaleOrClosedRow(t *testing.T) {
 	t.Parallel()
 	r := newInboxRig(t)
-	err := r.retry.Handle(t.Context(), command.RetryRow{TenantID: tenantA, Actor: bulkimport.Actor{MembershipID: actor}, May: all,
+	_, err := r.retry.Handle(t.Context(), command.RetryRow{TenantID: tenantA, Actor: bulkimport.Actor{MembershipID: actor}, May: all,
 		RowID: p9Row, Version: 7})
 	require.ErrorIs(t, err, inbox.ErrVersionConflict)
 
@@ -258,7 +271,7 @@ func TestRetryRow_ARowOfAKindTheCallerMayNotImportIsNotFound(t *testing.T) {
 	r := newInboxRig(t)
 	onlySuppliers := func(k bulkimport.Kind) bool { return k == bulkimport.KindSuppliers }
 	require.ErrorIs(t, r.retryRow(t, p9Row, nil, onlySuppliers), inbox.ErrNotFound)
-	err := r.retry.Handle(t.Context(), command.RetryRow{TenantID: tenantA, Actor: bulkimport.Actor{MembershipID: actor}, May: all,
+	_, err := r.retry.Handle(t.Context(), command.RetryRow{TenantID: tenantA, Actor: bulkimport.Actor{MembershipID: actor}, May: all,
 		RowID: inbox.ID(uuid.NewString())})
 	require.ErrorIs(t, err, inbox.ErrNotFound)
 }

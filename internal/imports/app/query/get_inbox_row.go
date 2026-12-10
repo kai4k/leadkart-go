@@ -26,7 +26,7 @@ type InboxRows interface {
 
 // InboxRowView is one row of the Import inbox as a reader sees it: the row as it was held or last
 // edited, why it is to fix and the parent it waits for, how it was resolved or dismissed, and (on the
-// row's own read) the rows waiting for it.
+// row's own read) the rows waiting for it of the kinds the caller may import.
 type InboxRowView struct {
 	ID              string
 	ImportID        string
@@ -61,7 +61,8 @@ type GetInboxRowQuery struct {
 	May      func(bulkimport.Kind) bool
 }
 
-// GetInboxRowHandler answers one inbox row with the rows waiting for it (every status).
+// GetInboxRowHandler answers one inbox row with the rows waiting for it (every status, of the kinds
+// the caller may import).
 type GetInboxRowHandler struct {
 	rows InboxRows
 }
@@ -96,6 +97,9 @@ func (h GetInboxRowHandler) Handle(ctx context.Context, q GetInboxRowQuery) (Inb
 		return InboxRowView{}, fmt.Errorf("get inbox row: children: %w", err)
 	}
 	for _, c := range children {
+		if kind, ok := bulkimport.ParseKind(c.Kind()); !ok || !q.May(kind) {
+			continue // another kind's row is not the caller's to see (its own read is 404)
+		}
 		v.WaitingChildren = append(v.WaitingChildren, ChildView{ID: c.ID().String(), Kind: c.Kind(), SourceKey: c.SourceKey(), Status: c.Status()})
 	}
 	return v, nil

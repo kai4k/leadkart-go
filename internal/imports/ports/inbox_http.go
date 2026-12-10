@@ -194,9 +194,15 @@ func handleRetryInboxRow(log *slog.Logger, a app.Application) http.Handler {
 		if !decodeInboxBody(w, r, &req) || !versionGiven(w, req.Version) {
 			return
 		}
-		err := a.Commands.RetryRow.Handle(r.Context(), command.RetryRow{TenantID: tid, Actor: actor, May: mayImport(r.Context()),
+		out, err := a.Commands.RetryRow.Handle(r.Context(), command.RetryRow{TenantID: tid, Actor: actor, May: mayImport(r.Context()),
 			RowID: id, Version: *req.Version, Payload: req.Payload})
-		answerInboxWrite(w, r, log, a, "retry inbox row", tid, id, err)
+		left := make([]string, len(out.LeftOpen))
+		for i, c := range out.LeftOpen {
+			left[i] = c.String()
+		}
+		answerInboxWrite(w, r, log, a, "retry inbox row", tid, id, err, func(d InboxRowDto) any {
+			return RetryInboxRowAnswer{InboxRowDto: d, ChildrenLeftOpen: left}
+		})
 	})
 }
 
@@ -215,7 +221,7 @@ func handleDismissInboxRow(log *slog.Logger, a app.Application) http.Handler {
 		}
 		err := a.Commands.DismissRow.Handle(r.Context(), command.DismissRow{TenantID: tid, Actor: actor, May: mayImport(r.Context()),
 			RowID: id, Version: *req.Version, Reason: req.Reason})
-		answerInboxWrite(w, r, log, a, "dismiss inbox row", tid, id, err)
+		answerInboxWrite(w, r, log, a, "dismiss inbox row", tid, id, err, func(d InboxRowDto) any { return d })
 	})
 }
 
@@ -236,13 +242,20 @@ func inboxWrite(w http.ResponseWriter, r *http.Request) (tenant.ID, bulkimport.A
 	return tenant.ID(effTenant), actor, id, ok
 }
 
-// answerInboxWrite answers a write: its refusal, or the row as its GET answers it (ADR 0074).
-func answerInboxWrite(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, what string, tid tenant.ID, id inbox.ID, err error) {
-	httpanswer.Answer(w, r, httpanswer.Mutation[InboxRowDto]{
+// answerInboxWrite answers a write: its refusal, or the row as its GET answers it (ADR 0074), shaped by
+// answer (a retry adds the children a race left open).
+func answerInboxWrite(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, what string, tid tenant.ID, id inbox.ID, err error,
+	answer func(InboxRowDto) any,
+) {
+	httpanswer.Answer(w, r, httpanswer.Mutation[any]{
 		Log: log, What: "read the inbox row after " + what, Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) { mapInboxError(w, r, log, what, err) },
-		Read: func(ctx context.Context) (InboxRowDto, error) {
-			return readInboxRow(ctx, a, tid, id)
+		Read: func(ctx context.Context) (any, error) {
+			d, err := readInboxRow(ctx, a, tid, id)
+			if err != nil {
+				return nil, err
+			}
+			return answer(d), nil
 		},
 		Hidden:    func(err error) bool { return errors.Is(err, query.ErrInboxRowNotFound) },
 		WriteJSON: httpanswer.WriteJSON,
@@ -254,6 +267,7 @@ func mapInboxError(w http.ResponseWriter, r *http.Request, log *slog.Logger, wha
 	var (
 		payload *command.PayloadError
 		text    *humantext.Error
+		twin    *inbox.OpenTwinError
 	)
 	switch {
 	case errors.Is(err, inbox.ErrNotFound):
@@ -262,7 +276,12 @@ func mapInboxError(w http.ResponseWriter, r *http.Request, log *slog.Logger, wha
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeInboxRowClosed, "the row is resolved or dismissed already")
 	case errors.Is(err, inbox.ErrVersionConflict):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeVersionConflict, "the row changed since you read it")
-	case errors.Is(err, inbox.ErrOpenTwin):
+	case errors.As(err, &twin):
+		httpanswer.WriteJSON(w, http.StatusConflict, TwinProblem{
+			Problem:   httpanswer.NewProblem(http.StatusConflict, ErrCodeInboxRowDuplicate, "another open row of the inbox is the same row; retry or dismiss that one"),
+			TwinRowID: twin.TwinID.String(),
+		})
+	case errors.Is(err, inbox.ErrOpenTwin): // the twin moved on before it could be named
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeInboxRowDuplicate,
 			"another open row of the inbox is the same row; retry or dismiss that one")
 	case errors.As(err, &payload):

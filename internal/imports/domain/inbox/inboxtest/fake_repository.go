@@ -95,23 +95,21 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id in
 	}
 	if next := r.Snapshot(); next.Status == inbox.StatusOpen {
 		if k, ok := f.openTwin(next); ok && k.id != next.ID {
-			return inbox.ErrOpenTwin // the open-twin unique index
+			return &inbox.OpenTwinError{TwinID: k.id} // the open-twin unique index
 		}
 	}
 	f.store(s, r)
 	return nil
 }
 
-// store keeps r as the next version of the row stored as was.
-func (f *FakeRepository) store(was inbox.RowSnapshot, r *inbox.Row) {
-	next := r.Snapshot()
-	next.Version = was.Version + 1
-	f.rows[key{was.TenantID, was.ID}] = next
+// UpdateByIDs satisfies [inbox.Repository]: every row is applied, or none (the first error).
+func (f *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenant.ID, ids []inbox.ID, fn func(*inbox.Row) (bool, error)) error {
+	rows := f.match(tenantID, func(s inbox.RowSnapshot) bool { return slices.Contains(ids, s.ID) })
+	return f.applyAll(rows, fn)
 }
 
-// UpdateOpenByKeys satisfies [inbox.Repository]: every row is applied, or none (the first error).
-func (f *FakeRepository) UpdateOpenByKeys(ctx context.Context, tenantID tenant.ID, kind string, keys []string, fn func(*inbox.Row) (bool, error)) error {
-	rows, _ := f.ListOpenByKeys(ctx, tenantID, kind, keys)
+// applyAll runs fn on each row and stores the changed ones once every fn answered.
+func (f *FakeRepository) applyAll(rows []*inbox.Row, fn func(*inbox.Row) (bool, error)) error {
 	type change struct {
 		was inbox.RowSnapshot
 		row *inbox.Row
@@ -133,6 +131,19 @@ func (f *FakeRepository) UpdateOpenByKeys(ctx context.Context, tenantID tenant.I
 	return nil
 }
 
+// store keeps r as the next version of the row stored as was.
+func (f *FakeRepository) store(was inbox.RowSnapshot, r *inbox.Row) {
+	next := r.Snapshot()
+	next.Version = was.Version + 1
+	f.rows[key{was.TenantID, was.ID}] = next
+}
+
+// UpdateOpenByKeys satisfies [inbox.Repository]: every row is applied, or none (the first error).
+func (f *FakeRepository) UpdateOpenByKeys(ctx context.Context, tenantID tenant.ID, kind string, keys []string, fn func(*inbox.Row) (bool, error)) error {
+	rows, _ := f.ListOpenByKeys(ctx, tenantID, kind, keys)
+	return f.applyAll(rows, fn)
+}
+
 // ListOpenByKeys satisfies [inbox.Repository].
 func (f *FakeRepository) ListOpenByKeys(_ context.Context, tenantID tenant.ID, kind string, keys []string) ([]*inbox.Row, error) {
 	return f.match(tenantID, func(s inbox.RowSnapshot) bool {
@@ -140,11 +151,13 @@ func (f *FakeRepository) ListOpenByKeys(_ context.Context, tenantID tenant.ID, k
 	}), nil
 }
 
-// ListOpenWaitingOn satisfies [inbox.Repository].
-func (f *FakeRepository) ListOpenWaitingOn(_ context.Context, tenantID tenant.ID, parent inbox.Ref) ([]*inbox.Row, error) {
-	return f.match(tenantID, func(s inbox.RowSnapshot) bool {
-		return s.Status == inbox.StatusOpen && s.WaitingFor != nil && *s.WaitingFor == parent
-	}), nil
+// ListOpenWaitingOn satisfies [inbox.Repository]: oldest first.
+func (f *FakeRepository) ListOpenWaitingOn(_ context.Context, tenantID tenant.ID, kind string, keys []string) ([]*inbox.Row, error) {
+	out := f.match(tenantID, func(s inbox.RowSnapshot) bool {
+		return s.Status == inbox.StatusOpen && s.WaitingFor != nil && s.WaitingFor.Kind == kind && slices.Contains(keys, s.WaitingFor.SourceKey)
+	})
+	slices.Reverse(out)
+	return out, nil
 }
 
 // ListWaitingOn satisfies [inbox.Repository]: oldest first.

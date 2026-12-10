@@ -40,6 +40,30 @@ func (inlineUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.C
 	return fn(ctx)
 }
 
+// WithinSavepoint runs fn: the fakes keep no transaction to roll back.
+func (inlineUoW) WithinSavepoint(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
+// holdInbox holds one row of the tenant in rows: to fix (its SKU clashes), or waiting for waitingFor.
+func holdInbox(t *testing.T, rows *inboxtest.FakeRepository, id inbox.ID, kind, key, payload string, waitingFor *inbox.Ref) {
+	t.Helper()
+	sum := sha256.Sum256([]byte(payload))
+	reasons := []inbox.Reason{{Code: "clashes_with", Field: "sku", RecordID: recordP9}}
+	if waitingFor != nil {
+		reasons = []inbox.Reason{{Code: "waiting_for", Field: "product_key", Ref: waitingFor}}
+	}
+	r, err := inbox.NewRow(inbox.NewRowInput{ID: id, TenantID: tenant.ID(httpTenant), ImportID: uuid.NewString(), Kind: kind,
+		SourceKey: key, Payload: []byte(payload), Fingerprint: sum[:], Reasons: reasons, WaitingFor: waitingFor,
+		Actor: importlog.Actor{MembershipID: httpActor}, Now: httpNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rows.AddOrRefreshTwins(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // landsAll lands every row created, resolving its open inbox rows as the kind's claim does; a payload
 // with "clash" in it stays to fix, one with "race" meets a key another transaction took.
 type landsAll struct{ rows *inboxtest.FakeRepository }
@@ -75,24 +99,8 @@ func (l landsAll) Land(ctx context.Context, in command.LandRows) ([]bulkimport.L
 func inboxApp(t *testing.T) (app.Application, *inboxtest.FakeRepository) {
 	t.Helper()
 	rows := inboxtest.NewFakeRepository()
-	hold := func(id inbox.ID, kind, key, payload string, waitingFor *inbox.Ref) {
-		sum := sha256.Sum256([]byte(payload))
-		reasons := []inbox.Reason{{Code: "clashes_with", Field: "sku", RecordID: recordP9}}
-		if waitingFor != nil {
-			reasons = []inbox.Reason{{Code: "waiting_for", Field: "product_key", Ref: waitingFor}}
-		}
-		r, err := inbox.NewRow(inbox.NewRowInput{ID: id, TenantID: tenant.ID(httpTenant), ImportID: uuid.NewString(), Kind: kind,
-			SourceKey: key, Payload: []byte(payload), Fingerprint: sum[:], Reasons: reasons, WaitingFor: waitingFor,
-			Actor: importlog.Actor{MembershipID: httpActor}, Now: httpNow})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := rows.AddOrRefreshTwins(t.Context(), r); err != nil {
-			t.Fatal(err)
-		}
-	}
-	hold(productRow, "products", "P9", `{"name":"NEMOCIN","sku":"NEM500","source_key":"P9"}`, nil)
-	hold(batchRow, "batches", "B1", `{"product_key":"P9","source_key":"B1"}`, &inbox.Ref{Kind: "products", SourceKey: "P9"})
+	holdInbox(t, rows, productRow, "products", "P9", `{"name":"NEMOCIN","sku":"NEM500","source_key":"P9"}`, nil)
+	holdInbox(t, rows, batchRow, "batches", "B1", `{"product_key":"P9","source_key":"B1"}`, &inbox.Ref{Kind: "products", SourceKey: "P9"})
 	landers := map[bulkimport.Kind]command.RowLander{}
 	for _, k := range bulkimport.Kinds() {
 		landers[k] = landsAll{rows: rows}

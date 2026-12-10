@@ -398,14 +398,12 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// passed from Identity wiring.
 	platformWiring := buildPlatformApp(pool, time.Now)
 
-	// the imports module (the import log; the per-row kinds' ledger), built before the modules whose
-	// workbook kinds land through it
-	importsAppInstance := buildImportsApp(pool, time.Now)
-	imports := importDeps{Ledger: importLedger(importsAppInstance), Budget: wiring.BulkImport}
-
-	// Inventory module wiring (ADR 0061 — Phase 2 Slice 1). Same
-	// pool + transactor + middleware story as Platform.
-	inventoryAppInstance := buildInventoryApp(pool, hybridCache, imports)
+	// the imports module (the import log; the per-row kinds' ledger; the Import inbox and its retry) with
+	// the modules whose workbook kinds land through it: Inventory (ADR 0061), Orders (ADR 0063) and
+	// Purchase, composed once (buildImportingApps)
+	importing := buildImportingApps(pool, hybridCache, wiring.BulkImport)
+	importsAppInstance, inventoryAppInstance := importing.Imports, importing.Inventory
+	ordersAppInstance, purchaseAppInstance := importing.Orders, importing.Purchase
 
 	// CRM module wiring (ADR 0060 — Phase 2 Slice 1). Same pattern as
 	// Platform: shares the pool + transactor; HTTP routes gate on
@@ -420,21 +418,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	dispatchAppInstance := buildDispatchApp(pool, time.Now)
 	companySettingsAppInstance := buildCompanySettingsApp(pool, time.Now)
 
-	// Orders module wiring (ADR 0063 — BRD §6.4). Quote→order lifecycle +
-	// gapless FY invoice numbering; saga subscribers live in cmd/worker.
-	ordersAppInstance := buildOrdersApp(pool, time.Now, imports)
 	notificationsAppInstance := buildNotificationsApp(pool, time.Now)
-	purchaseAppInstance := buildPurchaseApp(pool, time.Now, imports)
-
-	// the Import inbox's retry lands through every per-row kind's own handler, so it is wired once they
-	// are all built
-	importsAppInstance = withInboxRetry(pool, time.Now, importsAppInstance, bridges.ImportHandlers{
-		Suppliers:        purchaseAppInstance.Commands.ImportSuppliers,
-		Products:         inventoryAppInstance.Commands.ImportProducts,
-		Batches:          inventoryAppInstance.Commands.ImportBatches,
-		CustomerAccounts: ordersAppInstance.Commands.ImportCustomerAccounts,
-		OpeningBills:     ordersAppInstance.Commands.ImportOpeningBills,
-	})
 
 	// NOTE: outbox forwarder + messaging.Router + subscribers.Register
 	// live in cmd/worker — see that binary's package doc. The API host

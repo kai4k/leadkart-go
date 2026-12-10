@@ -98,6 +98,34 @@ func (q *Queries) GetInboxRowForUpdate(ctx context.Context, arg GetInboxRowForUp
 	return i, err
 }
 
+const getOpenInboxTwin = `-- name: GetOpenInboxTwin :one
+SELECT id
+FROM   imports.inbox_rows
+WHERE  tenant_id = $1 AND kind = $2 AND source_key = $3
+AND    fingerprint = $4 AND status = 'open'
+`
+
+type GetOpenInboxTwinParams struct {
+	TenantID    pgtype.UUID
+	Kind        string
+	SourceKey   string
+	Fingerprint []byte
+}
+
+// The open row of one kind, key and payload (fingerprint): the row an edit would repeat; served by
+// uq_imports_inbox_rows_open_twin.
+func (q *Queries) GetOpenInboxTwin(ctx context.Context, arg GetOpenInboxTwinParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getOpenInboxTwin,
+		arg.TenantID,
+		arg.Kind,
+		arg.SourceKey,
+		arg.Fingerprint,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const listInboxRowsPage = `-- name: ListInboxRowsPage :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
@@ -192,8 +220,8 @@ type ListInboxRowsWaitingOnParams struct {
 }
 
 // A parent's children in every status (one level deep), oldest first: the rows a row's read names as
-// waiting for it. The company's rows only (tenant_id leads every index of the table); bounded by the
-// rows the company held that name the parent.
+// waiting for it; served by idx_imports_inbox_rows_tenant_waiting (every status, unlike the open-only
+// index).
 func (q *Queries) ListInboxRowsWaitingOn(ctx context.Context, arg ListInboxRowsWaitingOnParams) ([]ImportsInboxRow, error) {
 	rows, err := q.db.Query(ctx, listInboxRowsWaitingOn, arg.TenantID, arg.WaitingForKind, arg.WaitingForKey)
 	if err != nil {
@@ -303,19 +331,80 @@ SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, 
        dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1 AND status = 'open'
-AND    waiting_for_kind = $2 AND waiting_for_key = $3
+AND    waiting_for_kind = $2::text AND waiting_for_key = ANY($3::text[])
 ORDER  BY created_at, id
 `
 
 type ListOpenInboxRowsWaitingOnParams struct {
 	TenantID       pgtype.UUID
-	WaitingForKind *string
-	WaitingForKey  *string
+	WaitingForKind string
+	WaitingForKeys []string
 }
 
-// A parent's open children (one level deep); served by idx_imports_inbox_rows_open_waiting.
+// The open children (one level deep) of the parents of one kind with any of the keys (at most one
+// chunk's worth), oldest first; served by idx_imports_inbox_rows_open_waiting.
 func (q *Queries) ListOpenInboxRowsWaitingOn(ctx context.Context, arg ListOpenInboxRowsWaitingOnParams) ([]ImportsInboxRow, error) {
-	rows, err := q.db.Query(ctx, listOpenInboxRowsWaitingOn, arg.TenantID, arg.WaitingForKind, arg.WaitingForKey)
+	rows, err := q.db.Query(ctx, listOpenInboxRowsWaitingOn, arg.TenantID, arg.WaitingForKind, arg.WaitingForKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ImportsInboxRow
+	for rows.Next() {
+		var i ImportsInboxRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ImportID,
+			&i.LastImportID,
+			&i.Kind,
+			&i.SourceKey,
+			&i.Fingerprint,
+			&i.Payload,
+			&i.Reasons,
+			&i.WaitingForKind,
+			&i.WaitingForKey,
+			&i.Status,
+			&i.RecordID,
+			&i.ResolvedState,
+			&i.DismissReason,
+			&i.DismissedByMembershipID,
+			&i.DismissedByOperatorPersonID,
+			&i.CreatedByMembershipID,
+			&i.OperatorPersonID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Version,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockInboxRowsByIDs = `-- name: LockInboxRowsByIDs :many
+SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
+       waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+FROM   imports.inbox_rows
+WHERE  tenant_id = $1 AND id = ANY($2::uuid[])
+ORDER  BY id
+FOR UPDATE
+`
+
+type LockInboxRowsByIDsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+// The rows with any of the ids (at most one chunk's worth), row-locked in id order (two writers never
+// deadlock on one another); served by the primary key.
+func (q *Queries) LockInboxRowsByIDs(ctx context.Context, arg LockInboxRowsByIDsParams) ([]ImportsInboxRow, error) {
+	rows, err := q.db.Query(ctx, lockInboxRowsByIDs, arg.TenantID, arg.Ids)
 	if err != nil {
 		return nil, err
 	}

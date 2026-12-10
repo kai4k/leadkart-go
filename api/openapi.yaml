@@ -10058,7 +10058,8 @@ paths:
         `inventory.catalog.import`; `customer_accounts`, `opening_bills`: `orders.customers.import`), else 403
         `forbidden`. Without `kind` the list holds every kind the caller may import. `import_id` keeps one import's
         rows; `status` keeps `open` (the default), `resolved` or `dismissed` rows. The route admits a caller holding the
-        import permission of any kind; LeadKart staff read the inbox inside an impersonation session.
+        import permission of any kind (the import log's gate, `GET /imports`), so a caller who may import only `users`
+        reads an empty page; LeadKart staff read the inbox inside an impersonation session.
       x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
       parameters:
         - name: kind
@@ -10096,8 +10097,9 @@ paths:
       summary: Read one Import inbox row with the rows waiting for it
       description: |
         One inbox row (see `GET /imports/inbox`) and `waiting_children`: every row of the company, any status, whose
-        `waiting_for` names this row's kind and source key. Another company's row, and a row of a kind the caller may not
-        import, are both 404 `inbox_row_not_found`.
+        `waiting_for` names this row's kind and source key, of a kind the caller may import (a child of another kind is
+        left out). Another company's row, and a row of a kind the caller may not import, are both 404
+        `inbox_row_not_found`.
       x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
@@ -10127,17 +10129,24 @@ paths:
         the key rules (`too_long`, `invalid_characters`). A text holding a NUL character is `invalid_characters`.
 
         A `created` or `incomplete` outcome resolves the row with the record (`record_id`, `resolved_state`); a key
-        imported meanwhile resolves it `already_there`; a row still `to_fix` stays open with its new `reasons` and
-        `waiting_for`. Once the row resolves, its open `waiting_children` the caller may import land in the same
-        transaction and each resolves or stays open with new reasons; a child of a kind the caller may not import keeps
-        waiting. Each import and kind touched gets one retry chunk on its log line: `failed_count` falls and
-        `created_count` rises by the rows landed, `status` unchanged.
+        imported meanwhile resolves it `already_there`; a row held without a key resolves too once it lands. A row still
+        `to_fix` stays open with its new `reasons` and `waiting_for`.
+
+        Once the row lands, the rows waiting for it land in the same request, down the whole chain (a supplier, then
+        its products, then their batches): each level lists the open rows waiting for the keys the level above landed,
+        keeps those of a kind the caller may import (a child of another kind keeps waiting), and lands them in chunks of
+        at most 500 rows per import and kind, each chunk under its own savepoint. Each landed child resolves; one still
+        `to_fix` stays open with new reasons. When another transaction takes a key or record of a chunk meanwhile,
+        that chunk rolls back alone: its rows stay open, listed in `children_left_open` (retry them), and the row's own
+        fix commits. Each chunk counts once on its import's log line: `failed_count` falls and `created_count` rises by
+        the rows landed, `status` unchanged.
 
         409 `version_conflict` when `version` is not the row's; 409 `inbox_row_closed` when the row is resolved or
-        dismissed; 409 `inbox_row_duplicate` when the edit makes it the same as another open row of the inbox; 409
-        `import_conflict` when another transaction took the key or the record meanwhile (nothing written: retry again).
-        200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074).
-      x-required-permissions: [purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
+        dismissed; 409 `inbox_row_duplicate` when the edit makes it the same as another open row of the inbox
+        (`twin_row_id` names that row); 409 `import_conflict` when another transaction took the row's own key or record
+        meanwhile (nothing written: retry again). 200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074),
+        with `children_left_open`.
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XCommandId'
@@ -10152,13 +10161,13 @@ paths:
           description: The row after the retry
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/InboxRow' }
+              schema: { $ref: '#/components/schemas/RetryInboxRowAnswer' }
         '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { description: "`invalid_row_id`; `invalid_body` (not one JSON object of the request's members, or `version` missing: `errors.version: [\"required\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`version_conflict`, `inbox_row_closed`, `inbox_row_duplicate`, `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`version_conflict`, `inbox_row_closed`, `inbox_row_duplicate` (`twin_row_id`: the open row the edit would repeat), `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`inbox_payload_invalid`: `errors` names the member (`source_key: [\"not_editable\"]`, a key's `too_long` / `invalid_characters`, a member's `unknown_field` / `invalid` / `invalid_characters`, or `payload: [\"invalid\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -10169,10 +10178,10 @@ paths:
       summary: Dismiss an open Import inbox row
       description: |
         Closes the row for good with a reason (1 to 300 characters, kept on the row; never deleted). Every open row
-        waiting for it stays open with the reason `parent_dismissed`. 409 `version_conflict` when `version` is not the
-        row's; 409 `inbox_row_closed` when it is resolved or dismissed already. 200 is the row as
-        `GET /imports/inbox/{rowId}` answers it (ADR 0074).
-      x-required-permissions: [purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
+        waiting for it, of any kind, stays open with the reason `parent_dismissed` (in chunks of at most 500 rows). 409
+        `version_conflict` when `version` is not the row's; 409 `inbox_row_closed` when it is resolved or dismissed
+        already. 200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074).
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XCommandId'
@@ -10684,6 +10693,7 @@ components:
         error:  { type: string, description: 'machine-parseable code (LeadKart legacy). On an authenticated route a 401 carries `unauthenticated`, `stale_token` (refresh and retry) or `session_replaced` (the person signed in on another device: the session is over, do not refresh).' }
         message: { type: string, description: 'human-readable message (LeadKart legacy)' }
         existing_lead_id: { type: string, format: uuid, description: 'Only on 409 `duplicate_phone`, and only to a caller who may read that lead: the lead that already holds the phone.' }
+        twin_row_id: { type: string, format: uuid, description: 'Only on 409 `inbox_row_duplicate` of an Import inbox retry: the open row of the same kind the edit would repeat (retry or dismiss that one instead). Absent when the twin closed before it could be named.' }
         holders: { type: integer, minimum: 0, description: 'Only on 409 `role_in_use`: how many members, active or inactive, still hold the role.' }
         holder_names: { type: array, maxItems: 5, items: { type: string }, description: 'Only on 409 `role_in_use`: display names of up to 5 of the holders.' }
         attempts_left:
@@ -10979,7 +10989,15 @@ components:
         - type: object
           required: [waiting_children]
           properties:
-            waiting_children: { type: array, items: { $ref: '#/components/schemas/InboxChild' }, description: "The rows, any status, waiting for this one, oldest first." }
+            waiting_children: { type: array, items: { $ref: '#/components/schemas/InboxChild' }, description: "The rows, any status, waiting for this one, of a kind the caller may import, oldest first." }
+
+    RetryInboxRowAnswer:
+      description: The answer of an Import inbox retry, the row as its read answers it.
+      allOf:
+        - $ref: '#/components/schemas/InboxRow'
+        - type: object
+          properties:
+            children_left_open: { type: array, items: { type: string, format: uuid }, description: "Rows waiting for this one whose chunk another transaction raced: still open, to retry. Absent when every child chunk committed." }
 
     InboxChild:
       type: object

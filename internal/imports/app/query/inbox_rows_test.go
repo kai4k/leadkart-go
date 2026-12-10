@@ -115,3 +115,16 @@ func TestListInbox_PagesTheKindsAsked(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, resolved.Items)
 }
+
+// M5: a row's read names only the children of kinds the caller may import; fetching another kind's
+// child is 404, so its key is not answered here either.
+func TestGetInboxRow_NamesOnlyTheChildrenTheCallerMayImport(t *testing.T) {
+	t.Parallel()
+	rows := seededInbox(t)
+	bill := inbox.ID("0190d000-0000-7000-8000-0000000000d1")
+	holdRow(t, rows, inboxTenant, bill, "opening_bills", "X1", &inbox.Ref{Kind: "products", SourceKey: "P9"}, inboxAt.Add(3*time.Minute))
+	onlyCatalog := func(k bulkimport.Kind) bool { return k == bulkimport.KindProducts || k == bulkimport.KindBatches }
+	v, err := query.NewGetInboxRowHandler(rows).Handle(t.Context(), query.GetInboxRowQuery{TenantID: inboxTenant, ID: p9, May: onlyCatalog})
+	require.NoError(t, err)
+	require.Equal(t, []query.ChildView{{ID: b1.String(), Kind: "batches", SourceKey: "B1", Status: inbox.StatusOpen}}, v.WaitingChildren)
+}

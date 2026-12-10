@@ -1,0 +1,94 @@
+//go:build integration
+
+// SQL-CONTRACT COVERAGE for this file (ADR 0062, ADR 0081; Task 11 review I2): the Import inbox's reads
+// by parent and by id are planned under RLS with realistic statistics, each on its own index.
+//
+// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+//   `task ci:test:int -timeout=15m` bound execution.
+//
+// arch-test:raw-sql-justified — seeds 100,000 inbox rows as the schema owner (the plan, not the hold
+//   path, is under test) and plans the SHIPPED statements.
+
+package adapters_test
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+)
+
+// Five companies of 20,000 rows each (a first MARG import of a mid-size distributor holds about that):
+// batches waiting for 2,000 products (ten each), seven in ten resolved since. A row's read lists its
+// children in every status on idx_imports_inbox_rows_tenant_waiting; the retry's and the dismissal's
+// open children use a parent index; a chunk's rows lock by primary key; the open twin by its index.
+// Under a custom and a generic plan, never a scan of the company's inbox.
+func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "imports.inbox_rows", Where: `tenant_id IN (SELECT md5('ib' || g)::uuid FROM generate_series(0, 4) g)`})
+	_, err = owner.Exec(ctx, `INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload,
+			reasons, waiting_for_kind, waiting_for_key, status, record_id, resolved_state, created_by_membership_id, created_at, updated_at)
+		SELECT gen_random_uuid(), md5('ib' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, 'batches', 'B' || g,
+		       sha256(g::text::bytea), jsonb_build_object('source_key', 'B' || g, 'product_key', 'P' || (g / 5 % 2000), 'batch_number', 'NB' || g, 'mrp', '120.50'),
+		       '[{"code":"waiting_for","field":"product_key"}]'::jsonb, 'products', 'P' || (g / 5 % 2000),
+		       CASE WHEN g % 10 < 7 THEN 'resolved' ELSE 'open' END,
+		       CASE WHEN g % 10 < 7 THEN gen_random_uuid() END, CASE WHEN g % 10 < 7 THEN 'created' END,
+		       gen_random_uuid(), now() - (g || ' seconds')::interval, now()
+		FROM generate_series(1, 100000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE imports.inbox_rows`)
+	require.NoError(t, err)
+	var tid uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ib1')::uuid`).Scan(&tid))
+	var ids []string
+	rows, err := owner.Query(ctx, `SELECT id::text FROM imports.inbox_rows WHERE tenant_id = $1 LIMIT 500`, tid)
+	require.NoError(t, err)
+	ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	keys := make([]string, 500)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("P%d", i)
+	}
+
+	for _, tc := range []struct {
+		query string
+		named map[string]any
+		want  []string
+	}{
+		{"ListInboxRowsWaitingOn", map[string]any{"tenant_id": tid.String(), "waiting_for_kind": "products", "waiting_for_key": "P7"},
+			[]string{"idx_imports_inbox_rows_tenant_waiting"}},
+		{"ListOpenInboxRowsWaitingOn", map[string]any{"tenant_id": tid.String(), "waiting_for_kind": "products", "waiting_for_keys": keys},
+			[]string{"idx_imports_inbox_rows_open_waiting"}},
+		{"LockInboxRowsByIDs", map[string]any{"tenant_id": tid.String(), "ids": ids}, []string{"inbox_rows_pkey"}},
+		{"GetOpenInboxTwin", map[string]any{"tenant_id": tid.String(), "kind": "batches", "source_key": "B6", "fingerprint": `\x00`},
+			[]string{"uq_imports_inbox_rows_open_twin"}},
+	} {
+		st := pgtest.ShippedStatement(t, "sql/inbox.sql", tc.query)
+		args := st.Args(t, nil, tc.named)
+		for mode, plan := range map[string]func(pgx.Tx) (string, error){
+			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+		} {
+			dbtx, err := importsPool(t).Begin(ctx)
+			require.NoError(t, err)
+			rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+			got, err := plan(dbtx)
+			require.NoError(t, dbtx.Rollback(ctx))
+			require.NoError(t, err, tc.query)
+			t.Logf("%s (%s plan):\n%s", tc.query, mode, got)
+			for _, idx := range tc.want {
+				require.Contains(t, pgtest.IndexNames(got), idx, "%s %s plan misses its index:\n%s", tc.query, mode, got)
+			}
+			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.query, mode, got)
+		}
+	}
+}

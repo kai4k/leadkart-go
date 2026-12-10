@@ -39,22 +39,41 @@ type RetryRow struct {
 	Payload  *json.RawMessage
 }
 
+// RetryOutcome is what a retry did beyond its row. LeftOpen names the children whose landing another
+// transaction raced (bulkimport.ErrConflict): their chunk rolled back to its savepoint, they stay open
+// to retry, and the row's own fix committed.
+type RetryOutcome struct {
+	LeftOpen []inbox.ID
+}
+
+// RetryUnitOfWork is the retry's transaction: the tenant transaction, and a savepoint per child chunk
+// inside it. Concrete implementation is *pg.Transactor.
+type RetryUnitOfWork interface {
+	pg.TenantUnitOfWork
+	pg.Savepointer
+}
+
 // RetryRowHandler retries an inbox row, in one tenant transaction (ADR 0081):
 //
 //  1. it locks the row (not found, closed, or another version is refused) and applies the edit;
 //  2. it lands the row through its kind's handler in retry mode (a [RowLander]) under the import that
 //     held it;
-//  3. a created or incomplete row is resolved by the kind's own ledger claim (pre-flight H7: nothing
-//     resolves it twice); an already-there row is resolved here with the record its key landed; a row
-//     still to fix keeps the retry's reasons and the parent it now waits for;
-//  4. once the row is resolved, its open children (the rows waiting for its kind and key) are landed
-//     the same way, one landing per kind and import, each kind only when the caller may import it.
+//  3. it re-reads the row and settles it (pre-flight H7): a created, incomplete or already-there row
+//     still open is resolved with its record (the kind's own claim resolves a keyed one already; a row
+//     held without a key is resolved here), a row still to fix keeps the retry's reasons and the
+//     parent it now waits for;
+//  4. once the row is resolved, the rows waiting for it land the same way, and the rows waiting for
+//     those, down the whole chain (suppliers, then products, then batches: the kinds' graph is at
+//     most two levels deep), each kind only when the caller may import it. A level's children land at
+//     most bulkimport.MaxRows to a landing, grouped by kind and import, each landing under its own
+//     savepoint and settled in one statement.
 //
-// Each landing is its kind's handler run once, so every kind and import touched emits its own retry
-// chunk event, which the import log records. A key or a record another transaction took meanwhile
-// (bulkimport.ErrConflict) rolls the whole retry back.
+// Each landing is its kind's handler run once, so every chunk of every kind and import touched emits
+// its own retry chunk event, which the import log records. A key or a record another transaction took
+// meanwhile (bulkimport.ErrConflict) fails the whole retry when it hits the row itself, and only its
+// own chunk when it hits children ([RetryOutcome.LeftOpen]).
 type RetryRowHandler struct {
-	uow     pg.TenantUnitOfWork
+	uow     RetryUnitOfWork
 	rows    inbox.Repository
 	log     importlog.Repository
 	landers map[bulkimport.Kind]RowLander
@@ -62,7 +81,7 @@ type RetryRowHandler struct {
 }
 
 // NewRetryRowHandler wires the handler; landers holds one [RowLander] for every per-row kind.
-func NewRetryRowHandler(uow pg.TenantUnitOfWork, rows inbox.Repository, log importlog.Repository,
+func NewRetryRowHandler(uow RetryUnitOfWork, rows inbox.Repository, log importlog.Repository,
 	landers map[bulkimport.Kind]RowLander, now func() time.Time,
 ) RetryRowHandler {
 	if uow == nil || rows == nil || log == nil || now == nil {
@@ -77,25 +96,34 @@ func NewRetryRowHandler(uow pg.TenantUnitOfWork, rows inbox.Repository, log impo
 }
 
 // Handle retries the row. Errors: inbox.ErrNotFound (another company's row, a kind the caller may not
-// import), inbox.ErrClosed, inbox.ErrVersionConflict, [ErrPayloadInvalid] (a [*PayloadError]),
-// inbox.ErrOpenTwin (the edit repeats another open row), bulkimport.ErrConflict (a race; nothing kept).
-func (h RetryRowHandler) Handle(ctx context.Context, cmd RetryRow) error {
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+// import), inbox.ErrClosed, inbox.ErrVersionConflict, [ErrPayloadInvalid] (a [*PayloadError]), an
+// *inbox.OpenTwinError (the edit repeats another open row), bulkimport.ErrConflict (a race on the row;
+// nothing kept).
+func (h RetryRowHandler) Handle(ctx context.Context, cmd RetryRow) (RetryOutcome, error) {
+	var out RetryOutcome
+	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		out = RetryOutcome{}
 		names := map[string]string{}
 		row, err := h.edit(ctx, cmd)
 		if err != nil {
 			return err
 		}
-		landed, err := h.land(ctx, cmd, bulkimport.Kind(row.Kind()), row.ImportID(), []*inbox.Row{row}, names)
+		rows := []*inbox.Row{row}
+		landed, err := h.land(ctx, cmd, bulkimport.Kind(row.Kind()), row.ImportID(), rows, names)
 		if err != nil {
 			return err
 		}
-		resolved, err := h.settle(ctx, cmd.TenantID, row.ID(), landed[0])
-		if err != nil || !resolved || row.SourceKey() == "" {
+		keys, err := h.settle(ctx, cmd.TenantID, rows, landed)
+		if err != nil || len(keys) == 0 {
 			return err
 		}
-		return h.unlockChildren(ctx, cmd, inbox.Ref{Kind: row.Kind(), SourceKey: row.SourceKey()}, names)
+		out.LeftOpen, err = h.cascade(ctx, cmd, row.Kind(), keys, names)
+		return err
 	})
+	if err != nil {
+		return RetryOutcome{}, err
+	}
+	return out, nil
 }
 
 // edit locks the row, checks it may be retried and applies the edited payload; it answers the row as
@@ -224,72 +252,155 @@ func (h RetryRowHandler) fileName(ctx context.Context, tenantID tenant.ID, impor
 	return names[importID], nil
 }
 
-// settle records a landed row's outcome on its inbox row and reports whether the row is resolved. A
-// created or incomplete row was resolved by its kind's claim; an already-there row resolves with the
-// record its key landed; a row still to fix keeps the landing's reasons and parent. A row a sibling's
-// claim resolved meanwhile (a twin of the same key) is left as it is.
-func (h RetryRowHandler) settle(ctx context.Context, tenantID tenant.ID, id inbox.ID, l bulkimport.Landed) (bool, error) {
-	switch l.State {
-	case bulkimport.StateCreated, bulkimport.StateIncomplete:
-		return true, nil
-	case bulkimport.StateAlreadyThere, bulkimport.StateToFix:
-	default:
-		return false, fmt.Errorf("retry inbox row: a landing answered %q", l.State)
-	}
-	held, err := bulkimport.Held{SourceKey: l.SourceKey, Reasons: l.Reasons, WaitingFor: bulkimport.WaitingFor(l.Reasons)}.WithoutNUL()
-	if err != nil {
-		return false, fmt.Errorf("retry inbox row: %w", err)
-	}
-	now := h.now()
-	err = h.rows.UpdateByID(ctx, tenantID, id, func(r *inbox.Row) (bool, error) {
-		if r.Status() != inbox.StatusOpen {
-			return false, nil
-		}
-		if l.State == bulkimport.StateAlreadyThere {
-			return true, r.Resolve(l.ID, inbox.LandedAlreadyThere, now)
-		}
-		return true, r.Recheck(inboxReasons(held.Reasons), inboxRef(held.WaitingFor), now)
-	})
-	if err != nil {
-		return false, fmt.Errorf("retry inbox row: settle: %w", err)
-	}
-	return l.State == bulkimport.StateAlreadyThere, nil
+// landedStates maps a landing's states to the inbox's resolved states.
+var landedStates = map[bulkimport.State]inbox.Landed{
+	bulkimport.StateCreated:      inbox.LandedCreated,
+	bulkimport.StateIncomplete:   inbox.LandedIncomplete,
+	bulkimport.StateAlreadyThere: inbox.LandedAlreadyThere,
 }
 
-// unlockChildren lands the open rows waiting for parent, one landing per kind and import (in kind,
-// then import order), each kind only when the caller may import it.
-func (h RetryRowHandler) unlockChildren(ctx context.Context, cmd RetryRow, parent inbox.Ref, names map[string]string) error {
-	children, err := h.rows.ListOpenWaitingOn(ctx, cmd.TenantID, parent)
+// settle re-reads the landed rows (locked, one statement for the changed ones) and records each
+// outcome (pre-flight H7): a row that landed and is still open resolves with its record (the claim of
+// its key resolved a keyed row already; a row held without a key is never named by a claim); a row
+// still to fix keeps the landing's reasons and parent. It answers the keys of the rows that landed
+// (as they landed: a keyless row lands under its payload's key), the parents of the next level.
+func (h RetryRowHandler) settle(ctx context.Context, tenantID tenant.ID, rows []*inbox.Row, landed []bulkimport.Landed) ([]string, error) {
+	type outcome struct {
+		l    bulkimport.Landed
+		held bulkimport.Held
+	}
+	byID := make(map[inbox.ID]outcome, len(rows))
+	ids := make([]inbox.ID, len(rows))
+	var keys []string
+	for i, r := range rows {
+		l := landed[i]
+		o := outcome{l: l}
+		switch _, ok := landedStates[l.State]; {
+		case ok:
+			if l.SourceKey != "" {
+				keys = append(keys, l.SourceKey)
+			}
+		case l.State == bulkimport.StateToFix:
+			held, err := bulkimport.Held{SourceKey: l.SourceKey, Reasons: l.Reasons, WaitingFor: bulkimport.WaitingFor(l.Reasons)}.WithoutNUL()
+			if err != nil {
+				return nil, fmt.Errorf("retry inbox row: %w", err)
+			}
+			o.held = held
+		default:
+			return nil, fmt.Errorf("retry inbox row: a landing answered %q", l.State)
+		}
+		byID[r.ID()], ids[i] = o, r.ID()
+	}
+	now := h.now()
+	err := h.rows.UpdateByIDs(ctx, tenantID, ids, func(r *inbox.Row) (bool, error) {
+		o := byID[r.ID()]
+		if r.Status() != inbox.StatusOpen {
+			return false, nil // resolved by its key's claim
+		}
+		if state, ok := landedStates[o.l.State]; ok {
+			return true, r.Resolve(o.l.ID, state, now)
+		}
+		return true, r.Recheck(inboxReasons(o.held.Reasons), inboxRef(o.held.WaitingFor), now)
+	})
 	if err != nil {
-		return fmt.Errorf("retry inbox row: children: %w", err)
+		return nil, fmt.Errorf("retry inbox row: settle: %w", err)
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys), nil
+}
+
+// parents are the landed keys of one kind whose waiting rows land next.
+type parents struct {
+	kind string
+	keys []string
+}
+
+// cascade lands the open rows waiting for the landed parents, level by level down the chain, each
+// kind only when the caller may import it. A child chunk raced by another transaction is left open
+// (its savepoint rolled back) and answered; every other error fails the retry.
+func (h RetryRowHandler) cascade(ctx context.Context, cmd RetryRow, kind string, keys []string, names map[string]string) ([]inbox.ID, error) {
+	var left []inbox.ID
+	seen := map[inbox.Ref]bool{}
+	level := []parents{fresh(seen, kind, keys)}
+	for len(level) > 0 {
+		next := map[string][]string{}
+		for _, p := range level {
+			for keyChunk := range slices.Chunk(p.keys, bulkimport.MaxRows) {
+				raced, err := h.landChildren(ctx, cmd, p.kind, keyChunk, names, next)
+				if err != nil {
+					return nil, err
+				}
+				left = append(left, raced...)
+			}
+		}
+		level = level[:0]
+		for _, k := range slices.Sorted(maps.Keys(next)) {
+			if p := fresh(seen, k, next[k]); len(p.keys) > 0 {
+				level = append(level, p)
+			}
+		}
+	}
+	return left, nil
+}
+
+// fresh is the parents of kind among keys not landed before in this retry (a guard: the kinds' graph
+// has no cycle).
+func fresh(seen map[inbox.Ref]bool, kind string, keys []string) parents {
+	p := parents{kind: kind}
+	for _, k := range keys {
+		if ref := (inbox.Ref{Kind: kind, SourceKey: k}); !seen[ref] {
+			seen[ref] = true
+			p.keys = append(p.keys, k)
+		}
+	}
+	return p
+}
+
+// landChildren lands the open rows waiting for keys of kind, at most bulkimport.MaxRows to a landing
+// per kind and import (in kind, then import order), each under its own savepoint, and adds the keys
+// that landed to next. It answers the rows of the chunks another transaction raced.
+func (h RetryRowHandler) landChildren(ctx context.Context, cmd RetryRow, kind string, keys []string, names map[string]string,
+	next map[string][]string,
+) ([]inbox.ID, error) {
+	children, err := h.rows.ListOpenWaitingOn(ctx, cmd.TenantID, kind, keys)
+	if err != nil {
+		return nil, fmt.Errorf("retry inbox row: children: %w", err)
 	}
 	type group struct{ kind, importID string }
 	groups := map[group][]*inbox.Row{}
 	for _, c := range children {
-		kind, ok := bulkimport.ParseKind(c.Kind())
-		if ok && kind.LandsPerRow() && cmd.May(kind) {
+		ck, ok := bulkimport.ParseKind(c.Kind())
+		if ok && ck.LandsPerRow() && cmd.May(ck) {
 			g := group{c.Kind(), c.ImportID()}
 			groups[g] = append(groups[g], c)
 		}
 	}
-	order := make([]group, 0, len(groups))
-	for g := range groups {
-		order = append(order, g)
-	}
-	slices.SortFunc(order, func(a, b group) int {
+	order := slices.SortedFunc(maps.Keys(groups), func(a, b group) int {
 		return cmp.Or(strings.Compare(a.kind, b.kind), strings.Compare(a.importID, b.importID))
 	})
+	var raced []inbox.ID
 	for _, g := range order {
-		rows := groups[g]
-		landed, err := h.land(ctx, cmd, bulkimport.Kind(g.kind), g.importID, rows, names)
-		if err != nil {
-			return err
-		}
-		for i, r := range rows {
-			if _, err := h.settle(ctx, cmd.TenantID, r.ID(), landed[i]); err != nil {
+		for chunk := range slices.Chunk(groups[g], bulkimport.MaxRows) {
+			var landedKeys []string
+			err := h.uow.WithinSavepoint(ctx, func(ctx context.Context) error {
+				landed, err := h.land(ctx, cmd, bulkimport.Kind(g.kind), g.importID, chunk, names)
+				if err != nil {
+					return err
+				}
+				landedKeys, err = h.settle(ctx, cmd.TenantID, chunk, landed)
 				return err
+			})
+			switch {
+			case errors.Is(err, bulkimport.ErrConflict):
+				for _, c := range chunk {
+					raced = append(raced, c.ID())
+				}
+			case err != nil:
+				return nil, err
+			default:
+				next[g.kind] = append(next[g.kind], landedKeys...)
 			}
 		}
 	}
-	return nil
+	return raced, nil
 }
