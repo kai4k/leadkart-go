@@ -55,17 +55,24 @@ func inventoryCounter() *fakeCounter {
 	}
 }
 
-// Every module's counts land in one view: the kinds in the order the modules are wired, each with its
-// fields that some record misses (a field no record misses is left out), the blocking fields first and
-// then by count; each field says what it blocks from the one gap table (completeness.GapOf). The open
-// inbox rows per kind follow, most first, and the company's own gaps, blocking first.
+// Every module's counts land in one view: per kind (in the order the modules are wired) its records and
+// how many are incomplete; and ONE list of every field some record misses, across kinds, in the global
+// order Go owns (preflight m9: the web keeps it): blocking fields first, then the most missed, then the
+// kind's order, then the field. A field no record misses is left out; each says what it blocks from the
+// one gap table (completeness.GapOf). The open inbox rows per kind follow, most first, and the
+// company's own gaps, blocking first.
 func TestCompleteness_ComposesEveryModule(t *testing.T) {
 	t.Parallel()
 	inv := inventoryCounter()
 	purchase := &fakeCounter{totals: []completeness.Total{{Kind: completeness.KindSupplier, Records: 95, Incomplete: 3}},
 		counts: []completeness.Count{{Kind: completeness.KindSupplier, Field: "drug_licence", Records: 3}}}
+	crm := &fakeCounter{totals: []completeness.Total{{Kind: completeness.KindCustomer, Records: 620, Incomplete: 40}},
+		counts: []completeness.Count{
+			{Kind: completeness.KindCustomer, Field: "phone", Records: 30},
+			{Kind: completeness.KindCustomer, Field: "address", Records: 900},
+		}}
 	h := query.NewCompletenessHandler(query.CompletenessDeps{
-		Counters: []completeness.Counter{inv, purchase},
+		Counters: []completeness.Counter{inv, purchase, crm},
 		ToFix:    fakeToFix{rows: map[string]int64{"products": 12, "opening_bills": 40, "suppliers": 12}},
 		Company: fakeCompany{gaps: []completeness.Gap{
 			completeness.GapOf(completeness.KindCompany, "pan"), completeness.GapOf(completeness.KindCompany, "gstin"),
@@ -75,18 +82,22 @@ func TestCompleteness_ComposesEveryModule(t *testing.T) {
 	got, err := h.Handle(t.Context(), completenessTenant)
 	require.NoError(t, err)
 	require.Equal(t, completenessTenant, inv.asked)
+	quotingInvoicing := []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing}
 	require.Equal(t, query.CompletenessView{
 		Kinds: []query.KindCompleteness{
-			{Kind: completeness.KindProduct, Total: 1141, Incomplete: 640, Fields: []query.FieldCompleteness{
-				{Field: "hsn_code", Records: 30, Blocks: []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing}},
-				{Field: "gst_rate", Records: 12, Blocks: []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing, completeness.ActionPurchasing}},
-				{Field: "drug_schedule", Records: 700, Blocks: []completeness.Action{}},
-				{Field: "dosage_form", Records: 612, Blocks: []completeness.Action{}},
-			}},
-			{Kind: completeness.KindBatch, Total: 1460, Incomplete: 0, Fields: []query.FieldCompleteness{}},
-			{Kind: completeness.KindSupplier, Total: 95, Incomplete: 3, Fields: []query.FieldCompleteness{
-				{Field: "drug_licence", Records: 3, Blocks: []completeness.Action{completeness.ActionReceivingGoods}},
-			}},
+			{Kind: completeness.KindProduct, Total: 1141, Incomplete: 640},
+			{Kind: completeness.KindBatch, Total: 1460, Incomplete: 0},
+			{Kind: completeness.KindSupplier, Total: 95, Incomplete: 3},
+			{Kind: completeness.KindCustomer, Total: 620, Incomplete: 40},
+		},
+		Fields: []query.FieldCompleteness{
+			{Kind: completeness.KindCustomer, Field: "address", Records: 900, Blocks: []completeness.Action{completeness.ActionDispatch}},
+			{Kind: completeness.KindProduct, Field: "hsn_code", Records: 30, Blocks: quotingInvoicing},
+			{Kind: completeness.KindCustomer, Field: "phone", Records: 30, Blocks: []completeness.Action{completeness.ActionCalling}},
+			{Kind: completeness.KindProduct, Field: "gst_rate", Records: 12, Blocks: []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing, completeness.ActionPurchasing}},
+			{Kind: completeness.KindSupplier, Field: "drug_licence", Records: 3, Blocks: []completeness.Action{completeness.ActionReceivingGoods}},
+			{Kind: completeness.KindProduct, Field: "drug_schedule", Records: 700, Blocks: []completeness.Action{}},
+			{Kind: completeness.KindProduct, Field: "dosage_form", Records: 612, Blocks: []completeness.Action{}},
 		},
 		ToFix: []query.ToFixCompleteness{{Kind: "opening_bills", Rows: 40}, {Kind: "products", Rows: 12}, {Kind: "suppliers", Rows: 12}},
 		Company: []completeness.Gap{
@@ -106,7 +117,8 @@ func TestCompleteness_NothingMissingIsEmptyNotNil(t *testing.T) {
 	got, err := h.Handle(t.Context(), completenessTenant)
 	require.NoError(t, err)
 	require.Equal(t, query.CompletenessView{
-		Kinds:   []query.KindCompleteness{{Kind: completeness.KindCustomer, Fields: []query.FieldCompleteness{}}},
+		Kinds:   []query.KindCompleteness{{Kind: completeness.KindCustomer}},
+		Fields:  []query.FieldCompleteness{},
 		ToFix:   []query.ToFixCompleteness{},
 		Company: []completeness.Gap{},
 	}, got)

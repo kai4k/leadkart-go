@@ -99,3 +99,34 @@ func TestCompletenessCounts_Crm_CountsCustomersOnly(t *testing.T) {
 	require.Equal(t, []completeness.Total{{Kind: completeness.KindCustomer}}, totals)
 	require.Empty(t, nonZeroCounts(counts))
 }
+
+// The counts count customers, not gaps: a complete customer is counted and not incomplete; one missing
+// two fields is one incomplete customer and one per field.
+//
+// SQL-contract: CompletenessCustomerCounts' incomplete against its per-field counts.
+func TestCompletenessCounts_Crm_CountRecordsNotGaps(t *testing.T) {
+	repo := importedLeadRepo(t)
+	pool := crmRepoFixture(t)
+	ctx := t.Context()
+	tid := tenant.ID(ids.NewV7().String())
+	full := crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "+919876500013", Pincode: "411001", AddressLine1: "Shop 4", StateCode: "27"}
+	complete := importedCustomer(t, tid, full, ids.NewV7().String(), "", uuid.New())
+	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{complete}))
+	require.Empty(t, complete.MissingFields())
+
+	totals, counts, err := adapters.NewCompletenessCounts(pool, pg.NewTransactor(pool)).Counts(ctx, tenancy.ID(tid))
+	require.NoError(t, err)
+	require.Equal(t, []completeness.Total{{Kind: completeness.KindCustomer, Records: 1}}, totals)
+	require.Empty(t, nonZeroCounts(counts))
+
+	twoGaps := full
+	twoGaps.PhoneE164, twoGaps.Pincode, twoGaps.AddressLine1 = "+919876500014", "", ""
+	gappy := importedCustomer(t, tid, twoGaps, ids.NewV7().String(), "", uuid.New())
+	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{gappy}))
+	require.ElementsMatch(t, []string{crmlead.FieldPincode, crmlead.FieldAddress}, completeness.Fields(gappy.MissingFields()))
+
+	totals, counts, err = adapters.NewCompletenessCounts(pool, pg.NewTransactor(pool)).Counts(ctx, tenancy.ID(tid))
+	require.NoError(t, err)
+	require.Equal(t, []completeness.Total{{Kind: completeness.KindCustomer, Records: 2, Incomplete: 1}}, totals)
+	require.Equal(t, map[string]int64{crmlead.FieldPincode: 1, crmlead.FieldAddress: 1}, nonZeroCounts(counts))
+}

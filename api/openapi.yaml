@@ -6284,20 +6284,33 @@ paths:
       description: |
         One read for the "Complete your data" card and page. Gate `home.data_completeness.view`, which
         `tenant.admin` implies (the Company Owner, the Administrator, the Office Administrator); any other
-        member is `403 forbidden`. LeadKart staff read a company's inside its scope (`X-Tenant-Id`, reads
-        honoured) through `platform.tenants.view` or `platform.tenants.manage`.
+        member is `403 forbidden`. The counts are company-wide (every record of the company, not the
+        caller's own or team's), so the permission is held only by full-scope roles; a team- or own-scope
+        role (a Sales Manager, an Office Executive) is refused. LeadKart staff read a company's inside its
+        scope (`X-Tenant-Id`, reads honoured) through `platform.tenants.view` or `platform.tenants.manage`.
 
-        `kinds`: per kind of record, how many the company holds (`total`), how many miss at least one
-        field (`incomplete`), and each field some record misses (`records`) with the actions it blocks
-        (`blocks`, the gap table every record's `missing_fields` uses; empty: the gap is only shown).
-        A field no record misses is left out. Fields are ordered blocking first, then by `records`
-        (most first). The kinds, in this order: `product` (active products; `drug_schedule` only while
-        the company requires a schedule), `batch` (the batches of active products), `supplier` (active
-        suppliers), `customer` (leads at stage converted only: a lead's own `missing_fields` names every
-        action-blocking field at any stage, but the counts, like `GET /crm/leads?missing=`, read the
-        customers). Each count is the same rule as that list's `?missing=<field>` filter
-        (`/inventory/products?missing=` with `batch.<field>` for batches, `/purchase/suppliers?missing=`,
-        `/crm/leads?missing=`).
+        `kinds`: per kind of record, how many the counts read (`total`) and how many of them miss at
+        least one field (`incomplete`), in this order:
+        - `product`: active products (`drug_schedule` counts only while the company requires a schedule).
+        - `batch`: the batches of active products; `total` and `incomplete` count BATCHES.
+        - `supplier`: active suppliers.
+        - `customer`: leads at stage converted only (a lead's own `missing_fields` names every
+          action-blocking field at any stage, but the counts, like `GET /crm/leads?missing=`, read the
+          customers).
+
+        `fields`: every field some record misses, across kinds, each with its `kind`, `records` (how many
+        miss it) and `blocks` (the actions it blocks, from the gap table every record's
+        `missing_fields` uses; empty: the gap is only shown). A field no record misses is left out.
+        `records` is exactly the rows the matching list filter opens:
+        - `product` field X: `GET /inventory/products?missing=X` (default status active).
+        - `batch` field X: the PRODUCTS with a batch missing X, `GET /inventory/products?missing=batch.X`
+          (default status active), not the batches.
+        - `supplier` field X: `GET /purchase/suppliers?missing=X&active=active` (the list's default is
+          every supplier; the count is active ones only).
+        - `customer` field X: `GET /crm/leads?missing=X` (converted leads).
+
+        Go owns the order of `fields`, and a client keeps it: fields that block an action first, then the
+        most `records` first, then the kind's order above, then the gap table's field order.
 
         `to_fix`: the rows an import could not place that wait OPEN in the import inbox, per import kind
         (`suppliers`, `products`, `batches`, `customer_accounts`, `opening_bills`), most first; a kind
@@ -6307,8 +6320,9 @@ paths:
         `gstin` blocks quoting, invoicing and purchasing; `state` (the admin address's state) blocks
         invoicing; `pan`, `drug_licence`, `phone`, `address` are only shown.
 
-        Each part is one bounded read in its own short tenant transaction, read concurrently: the parts
-        can differ by the milliseconds the request took.
+        Each module's counts are one bounded read in one tenant transaction (the product counts and the
+        company's schedule policy they depend on in the same one); the modules are read concurrently, so
+        the parts can differ by the milliseconds the request took.
       x-required-permissions: [home.data_completeness.view, platform.tenants.view, platform.tenants.manage]
       parameters:
         - $ref: '#/components/parameters/XTenantId'
@@ -13639,28 +13653,29 @@ components:
     DataCompleteness:
       type: object
       description: What the company's data misses and what that blocks (GET /data-completeness).
-      required: [kinds, to_fix, company]
+      required: [kinds, fields, to_fix, company]
       properties:
         kinds:
           type: array
           description: 'product, batch, supplier, customer, in that order.'
           items:
             type: object
-            required: [kind, total, incomplete, fields]
+            required: [kind, total, incomplete]
             properties:
               kind: { type: string, enum: [product, batch, supplier, customer] }
-              total: { type: integer, format: int64, minimum: 0, description: 'Records of the kind the counts read.' }
-              incomplete: { type: integer, format: int64, minimum: 0, description: 'Records that miss at least one field.' }
-              fields:
-                type: array
-                description: 'The fields some record misses (never one with 0), blocking first, then the most missed.'
-                items:
-                  type: object
-                  required: [field, records, blocks]
-                  properties:
-                    field: { type: string, description: 'The field code, as in MissingFieldGap.field and the list''s ?missing= filter.' }
-                    records: { type: integer, format: int64, minimum: 1 }
-                    blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing, receiving_goods] }, description: 'Empty: the gap is only shown.' }
+              total: { type: integer, format: int64, minimum: 0, description: 'Records of the kind the counts read (batch: batches).' }
+              incomplete: { type: integer, format: int64, minimum: 0, description: 'Records that miss at least one field (batch: batches).' }
+        fields:
+          type: array
+          description: 'Every field some record misses (never one with 0), across kinds, in the order Go owns: blocking first, then the most records, then the kinds order, then the gap table''s field order.'
+          items:
+            allOf:
+              - $ref: '#/components/schemas/MissingFieldGap'
+              - type: object
+                required: [kind, records]
+                properties:
+                  kind: { type: string, enum: [product, batch, supplier, customer] }
+                  records: { type: integer, format: int64, minimum: 1, description: 'The rows the kind''s list ?missing= filter opens (batch: the products with a batch missing the field).' }
         to_fix:
           type: array
           description: 'Open import inbox rows per import kind, most first; a kind with none is absent.'

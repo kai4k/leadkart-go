@@ -166,10 +166,13 @@ func schemaPaths(t *testing.T, spec map[string]any, prefix string, schema map[st
 	if items, ok := schema["items"].(map[string]any); ok {
 		out = schemaPaths(t, spec, prefix+"[]", items, out)
 	}
-	if alts, ok := schema["anyOf"].([]any); ok {
-		for _, alt := range alts {
-			if c, ok := alt.(map[string]any); ok {
-				out = schemaPaths(t, spec, prefix, c, out)
+	// anyOf: one of the shapes; allOf: every part (a $ref extended with more properties).
+	for _, combine := range []string{"anyOf", "allOf"} {
+		if alts, ok := schema[combine].([]any); ok {
+			for _, alt := range alts {
+				if c, ok := alt.(map[string]any); ok {
+					out = schemaPaths(t, spec, prefix, c, out)
+				}
 			}
 		}
 	}

@@ -55,7 +55,7 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 		identitycommand.NewPersonChangeGuard(tx, lock, memberships, roles, persons, now), tx, lock, memberships, roles, persons,
 		identityadapters.NewRefreshTokenFamilyRepository(pool, tx), identityadapters.NewEmailChangeRequestRepository(pool, tx), now,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) })
-	completeness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{
+	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{
 		// The kinds are answered in this order: products and batches, suppliers, customers.
 		Counters: []completeness.Counter{
 			inventoryadapters.NewCompletenessCounts(pool, tx), purchaseadapters.NewCompletenessCounts(pool, tx), crmadapters.NewCompletenessCounts(pool, tx),
@@ -87,6 +87,6 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 			Now:     now,
 		}),
 		team:         newProductionHierarchyReader(tx),
-		completeness: &completeness,
+		completeness: &dataCompleteness,
 	}
 }

@@ -13,26 +13,29 @@ import (
 )
 
 // CompletenessView is what a company's data misses and what that blocks (GET /data-completeness,
-// workbook importer Task 12): per kind of record, the fields some record misses; the import rows
-// waiting in the inbox; the company profile's own gaps. Its parts are in the wire shape.
+// workbook importer Task 12): per kind of record, how many the company holds and how many are
+// incomplete; every field some record misses, across kinds, in the one global order (Fields); the
+// import rows waiting in the inbox; the company profile's own gaps. Its parts are in the wire shape.
 type CompletenessView struct {
-	Kinds   []KindCompleteness
+	Kinds []KindCompleteness
+	// Fields is in the global order Go owns and the web keeps (preflight m9): blocking fields first, then
+	// the most missed, then the kind's order (Kinds), then the counter's order (the domain's gap fields).
+	Fields  []FieldCompleteness
 	ToFix   []ToFixCompleteness
 	Company []completeness.Gap
 }
 
-// KindCompleteness is one kind of record: how many the company holds, how many miss a field, and
-// each field some record misses (blocking fields first, then the most missed).
+// KindCompleteness is one kind of record: how many the company holds and how many miss a field.
 type KindCompleteness struct {
-	Kind       completeness.Kind   `json:"kind"`
-	Total      int64               `json:"total"`
-	Incomplete int64               `json:"incomplete"`
-	Fields     []FieldCompleteness `json:"fields"`
+	Kind       completeness.Kind `json:"kind"`
+	Total      int64             `json:"total"`
+	Incomplete int64             `json:"incomplete"`
 }
 
-// FieldCompleteness is one field of a kind: how many records miss it and what it blocks (none: it
-// is only shown).
+// FieldCompleteness is one field of a kind some record misses: how many miss it (for a batch field, the
+// products with a batch missing it) and what it blocks (none: it is only shown).
 type FieldCompleteness struct {
+	Kind    completeness.Kind     `json:"kind"`
 	Field   string                `json:"field"`
 	Records int64                 `json:"records"`
 	Blocks  []completeness.Action `json:"blocks"`
@@ -108,40 +111,48 @@ func (h CompletenessHandler) Handle(ctx context.Context, tenantID tenancy.ID) (C
 	if err := g.Wait(); err != nil {
 		return CompletenessView{}, err
 	}
-	kinds := []KindCompleteness{}
+	kinds, fields := []KindCompleteness{}, []FieldCompleteness{}
 	for _, r := range results {
-		k, err := kindsOf(r)
+		k, f, err := kindsOf(r)
 		if err != nil {
 			return CompletenessView{}, err
 		}
-		kinds = append(kinds, k...)
+		kinds, fields = append(kinds, k...), append(fields, f...)
 	}
-	return CompletenessView{Kinds: kinds, ToFix: toFixOf(toFix), Company: companyOf(company)}, nil
+	return CompletenessView{Kinds: kinds, Fields: inGlobalOrder(fields, kinds), ToFix: toFixOf(toFix), Company: companyOf(company)}, nil
 }
 
-// kindsOf is one module's kinds, in its order, each with the fields some record misses.
-func kindsOf(r counted) ([]KindCompleteness, error) {
-	out := make([]KindCompleteness, 0, len(r.totals))
-	at := map[completeness.Kind]int{}
+// kindsOf is one module's kinds, in its order, and the fields some record misses, in its order.
+func kindsOf(r counted) ([]KindCompleteness, []FieldCompleteness, error) {
+	kinds := make([]KindCompleteness, 0, len(r.totals))
+	known := map[completeness.Kind]bool{}
 	for _, t := range r.totals {
-		at[t.Kind] = len(out)
-		out = append(out, KindCompleteness{Kind: t.Kind, Total: t.Records, Incomplete: t.Incomplete, Fields: []FieldCompleteness{}})
+		known[t.Kind] = true
+		kinds = append(kinds, KindCompleteness{Kind: t.Kind, Total: t.Records, Incomplete: t.Incomplete})
 	}
+	var fields []FieldCompleteness
 	for _, c := range r.counts {
-		i, ok := at[c.Kind]
-		if !ok {
-			return nil, fmt.Errorf("data completeness: a count of kind %q without its total", c.Kind)
+		if !known[c.Kind] {
+			return nil, nil, fmt.Errorf("data completeness: a count of kind %q without its total", c.Kind)
 		}
 		if c.Records > 0 {
-			out[i].Fields = append(out[i].Fields, FieldCompleteness{Field: c.Field, Records: c.Records, Blocks: blocksOf(c.Kind, c.Field)})
+			fields = append(fields, FieldCompleteness{Kind: c.Kind, Field: c.Field, Records: c.Records, Blocks: blocksOf(c.Kind, c.Field)})
 		}
 	}
-	for i := range out {
-		slices.SortStableFunc(out[i].Fields, func(a, b FieldCompleteness) int {
-			return cmp.Or(blockingFirst(a.Blocks, b.Blocks), cmp.Compare(b.Records, a.Records), cmp.Compare(a.Field, b.Field))
-		})
+	return kinds, fields, nil
+}
+
+// inGlobalOrder sorts every kind's fields into the one order (preflight m9): blocking first, then the
+// most missed, then the kind's place in kinds; a tie keeps the counter's order (the domain's gap fields).
+func inGlobalOrder(fields []FieldCompleteness, kinds []KindCompleteness) []FieldCompleteness {
+	place := make(map[completeness.Kind]int, len(kinds))
+	for i, k := range kinds {
+		place[k.Kind] = i
 	}
-	return out, nil
+	slices.SortStableFunc(fields, func(a, b FieldCompleteness) int {
+		return cmp.Or(blockingFirst(a.Blocks, b.Blocks), cmp.Compare(b.Records, a.Records), cmp.Compare(place[a.Kind], place[b.Kind]))
+	})
+	return fields
 }
 
 // blocksOf is what a missing field blocks, from the one gap table; never nil.

@@ -18,7 +18,9 @@ type Total struct {
 	Records, Incomplete int64
 }
 
-// Count is how many records of a kind miss one field (a field of the kind's gap list, Fields).
+// Count is how many records of a kind miss one field (a field of the kind's gap list, Fields): the rows
+// the kind's list ?missing=<field> filter opens. For a batch field those are products (the products with
+// a batch missing it), so two incomplete batches of one product count it once.
 type Count struct {
 	Kind    Kind
 	Field   string

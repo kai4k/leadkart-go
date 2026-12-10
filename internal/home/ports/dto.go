@@ -25,10 +25,12 @@ func toDTO(s query.Summary) SummaryDto {
 	}
 }
 
-// DataCompletenessDto is the wire shape of GET /data-completeness. The kinds and the inbox rows are
-// the query's read models (already in the wire shape); the company's gaps are its missing_fields.
+// DataCompletenessDto is the wire shape of GET /data-completeness. The kinds, the fields (in the global
+// order Go owns) and the inbox rows are the query's read models (already in the wire shape); the
+// company's gaps are its missing_fields.
 type DataCompletenessDto struct {
 	Kinds   []query.KindCompleteness  `json:"kinds"`
+	Fields  []query.FieldCompleteness `json:"fields"`
 	ToFix   []query.ToFixCompleteness `json:"to_fix"`
 	Company CompanyCompletenessDto    `json:"company"`
 }
@@ -39,5 +41,5 @@ type CompanyCompletenessDto struct {
 }
 
 func toCompletenessDTO(v query.CompletenessView) DataCompletenessDto {
-	return DataCompletenessDto{Kinds: v.Kinds, ToFix: v.ToFix, Company: CompanyCompletenessDto{Missing: v.Company}}
+	return DataCompletenessDto{Kinds: v.Kinds, Fields: v.Fields, ToFix: v.ToFix, Company: CompanyCompletenessDto{Missing: v.Company}}
 }

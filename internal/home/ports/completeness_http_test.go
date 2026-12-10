@@ -105,9 +105,10 @@ func TestHomeHTTP_DataCompleteness_GateAndShape(t *testing.T) {
 	ok := get("owner")
 	require.Equal(t, http.StatusOK, ok.Code, ok.Body.String())
 	require.JSONEq(t, `{
-		"kinds":[{"kind":"product","total":1141,"incomplete":640,"fields":[
-			{"field":"hsn_code","records":30,"blocks":["quoting","invoicing"]},
-			{"field":"dosage_form","records":612,"blocks":[]}]}],
+		"kinds":[{"kind":"product","total":1141,"incomplete":640}],
+		"fields":[
+			{"kind":"product","field":"hsn_code","records":30,"blocks":["quoting","invoicing"]},
+			{"kind":"product","field":"dosage_form","records":612,"blocks":[]}],
 		"to_fix":[{"kind":"products","rows":12}],
 		"company":{"missing":[{"field":"state","blocks":["invoicing"]}]}}`, ok.Body.String())
 }

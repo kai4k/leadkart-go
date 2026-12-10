@@ -68,29 +68,44 @@ func TestCompletenessCounts_Purchase_MatchTheDomain(t *testing.T) {
 }
 
 // The population: the company's active suppliers. An inactive supplier is not counted (no goods are
-// received from it), and a packing supplier, which needs no licence, is complete.
+// received from it) though it misses licences, an active one missing both of its kind's licences is one
+// incomplete supplier and one per licence (the rows ?missing=<field>&active=active opens), and a packing
+// supplier, which needs no licence, is complete.
 //
-// SQL-contract: CompletenessSupplierCounts' active filter and its per-kind licence rule.
+// SQL-contract: CompletenessSupplierCounts' active filter and its per-kind licence rule, against
+// ListPage's missing and active filters.
 func TestCompletenessCounts_Purchase_Population(t *testing.T) {
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)
+	reader := adapters.SupplierReader{Reader: adapters.NewReader(pool, tx)}
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
+	var activeMaker string
 	for _, in := range []supplier.NewInput{
 		{Details: supplier.Details{Name: "Old Maker", Kind: supplier.KindManufacturer, StateCode: "27"}, Inactive: true},
+		{Details: supplier.Details{Name: "New Maker", Kind: supplier.KindManufacturer, StateCode: "27"}},
 		{Details: supplier.Details{Name: "Box Co", Kind: supplier.KindPacking, StateCode: "27"}},
 	} {
 		in.ID, in.TenantID, in.Operator, in.Now = supplier.ID(ids.NewV7().String()), tid, uuid.New(), supplierImportedAt
 		s, err := supplier.NewImported(in)
 		require.NoError(t, err)
 		require.NoError(t, repo.Add(ctx, s))
+		if !in.Inactive && in.Details.Kind == supplier.KindManufacturer {
+			activeMaker = s.ID().String()
+		}
 	}
 
 	totals, counts, err := adapters.NewCompletenessCounts(pool, tx).Counts(ctx, tenancy.ID(tid))
 	require.NoError(t, err)
-	require.Equal(t, []completeness.Total{{Kind: completeness.KindSupplier, Records: 1}}, totals)
-	require.Empty(t, nonZero(counts))
+	require.Equal(t, []completeness.Total{{Kind: completeness.KindSupplier, Records: 2, Incomplete: 1}}, totals)
+	require.Equal(t, map[string]int64{supplier.FieldDrugLicence: 1, supplier.FieldMfgLicence: 1}, nonZero(counts))
+	for _, field := range supplier.GapFields() {
+		page, err := reader.ListPage(ctx, tid, query.SupplierFilter{Missing: field, Active: "active"}, query.Page{PageSize: 50})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 1, field)
+		require.Equal(t, activeMaker, page.Items[0].ID, field)
+	}
 }
 
 // nonZero is the counted fields some record misses.

@@ -157,6 +157,45 @@ func TestCompletenessCounts_Inventory_MatchTheDomain(t *testing.T) {
 	}
 }
 
+// The counts count records, not gaps: a product missing two fields is one incomplete product and one
+// per field; a batch field counts the PRODUCTS with a batch missing it (the rows the product list's
+// batch.<field> filter opens), so two incomplete batches of one product count it once, while the batch
+// total and incomplete count batches.
+//
+// SQL-contract: CompletenessProductCounts' incomplete against its per-field counts, and
+// CompletenessBatchCounts' per-field counts against ListProducts' batch.<field> filter.
+func TestCompletenessCounts_Inventory_CountRecordsNotGaps(t *testing.T) {
+	pool := repoFixture(t)
+	counter := adapters.NewCompletenessCounts(pool, pg.NewTransactor(pool))
+	reader := adapters.NewProductReader(pool, pg.NewTransactor(pool))
+	rig := newStockRig(t)
+
+	complete := rig.importedProduct(t, fullProductSpec())
+	twoGaps := fullProductSpec()
+	twoGaps.DosageForm, twoGaps.HSNCode = "", ""
+	gappy := rig.importedProduct(t, twoGaps)
+	require.NoError(t, rig.products.AddMany(rig.ctx, rig.tid, []*product.Product{complete, gappy}))
+	noMRP := fullBatchSpec()
+	noMRP.MRPPaise = nil
+	rig.importedBatch(t, complete.ID(), noMRP, 0)
+	rig.importedBatch(t, complete.ID(), noMRP, 0)
+	noMRPNoExpiry := noMRP
+	noMRPNoExpiry.ExpiryDate = time.Time{}
+	rig.importedBatch(t, gappy.ID(), noMRPNoExpiry, 0)
+
+	totals, missing := countsByKind(t, counter, tenancy.ID(rig.tid))
+	require.Equal(t, completeness.Total{Kind: completeness.KindProduct, Records: 2, Incomplete: 1}, totals[completeness.KindProduct])
+	require.Equal(t, completeness.Total{Kind: completeness.KindBatch, Records: 3, Incomplete: 3}, totals[completeness.KindBatch])
+	require.Equal(t, map[completeness.Kind]map[string]int64{
+		completeness.KindProduct: {product.FieldDosageForm: 1, product.FieldHSNCode: 1},
+		completeness.KindBatch:   {batch.FieldMRP: 2, batch.FieldExpiryDate: 1},
+	}, missing)
+
+	views, err := reader.ListProducts(rig.ctx, rig.tid, query.ProductListFilter{Missing: "batch." + batch.FieldMRP}, windowAt(fixedNow, 1), pagination.Cursor{}, 50)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{complete.ID().String(), gappy.ID().String()}, viewIDs(views), "the batch.mrp list opens the products the count counts")
+}
+
 // The population: a missing drug schedule is a gap only while the company requires one (the
 // domain's rule); an inactive product and the batches of one are not counted (the product list's
 // default status, and what an inactive product blocks nothing the company still does).

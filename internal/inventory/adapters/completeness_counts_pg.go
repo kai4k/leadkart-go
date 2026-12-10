@@ -1,6 +1,7 @@
 // completeness_counts_pg.go — the Inventory side of GET /data-completeness (workbook importer Task 12):
-// how many of the company's products and batches miss each field, as [completeness.Counter]. Two
-// aggregate statements in one tenant transaction (RLS binds as well as the tenant_id predicate).
+// how many of the company's products and batches miss each field, as [completeness.Counter]. The
+// company's schedule policy and two aggregate statements in one tenant transaction (one connection;
+// RLS binds as well as the tenant_id predicate).
 
 package adapters
 
@@ -17,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -25,16 +25,15 @@ import (
 
 // CompletenessCounts is the pgx/sqlc-backed [completeness.Counter] of products and batches.
 type CompletenessCounts struct {
-	tx       *pg.Transactor
-	q        *db.Queries
-	policies *PolicyReplicaRepository
+	tx *pg.Transactor
+	q  *db.Queries
 }
 
 var _ completeness.Counter = (*CompletenessCounts)(nil)
 
 // NewCompletenessCounts wires the counter.
 func NewCompletenessCounts(pool *pgxpool.Pool, tx *pg.Transactor) *CompletenessCounts {
-	return &CompletenessCounts{tx: tx, q: db.New(pool), policies: NewPolicyReplicaRepository(pool, tx)}
+	return &CompletenessCounts{tx: tx, q: db.New(pool)}
 }
 
 // Counts satisfies [completeness.Counter]: the company's active products and the batches of them, in
@@ -45,15 +44,14 @@ func (c *CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([
 	if err != nil {
 		return nil, nil, fmt.Errorf("inventory completeness: parse tenant id: %w", err)
 	}
-	pol, err := c.policies.ReadPolicy(ctx, tenant.ID(string(tenantID)))
-	if err != nil {
-		return nil, nil, fmt.Errorf("inventory completeness: policy: %w", err)
-	}
 	var products db.CompletenessProductCountsRow
 	var batches db.CompletenessBatchCountsRow
 	err = c.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := c.q.WithTx(tx)
-		var qerr error
+		pol, qerr := policyOn(ctx, q, tid)
+		if qerr != nil {
+			return fmt.Errorf("inventory completeness: policy: %w", qerr)
+		}
 		if products, qerr = q.CompletenessProductCounts(ctx, db.CompletenessProductCountsParams{
 			TenantID: pgconv.PgUUID(tid), ScheduleRequired: pol.Policy.DrugSchedule.Mode == commercepolicy.DrugScheduleRequired,
 		}); qerr != nil {

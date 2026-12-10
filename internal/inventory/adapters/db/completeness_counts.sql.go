@@ -15,11 +15,11 @@ const completenessBatchCounts = `-- name: CompletenessBatchCounts :one
 SELECT count(*)::bigint AS records,
        count(*) FILTER (WHERE b.expiry_date IS NULL OR b.mrp_paise IS NULL OR b.purchase_price_paise IS NULL
                            OR b.manufacturer_name IS NULL OR b.manufacturing_licence_number IS NULL)::bigint AS incomplete,
-       count(*) FILTER (WHERE b.expiry_date IS NULL)::bigint AS expiry_date,
-       count(*) FILTER (WHERE b.mrp_paise IS NULL)::bigint AS mrp,
-       count(*) FILTER (WHERE b.purchase_price_paise IS NULL)::bigint AS purchase_price,
-       count(*) FILTER (WHERE b.manufacturer_name IS NULL)::bigint AS manufacturer_name,
-       count(*) FILTER (WHERE b.manufacturing_licence_number IS NULL)::bigint AS manufacturing_licence_number
+       count(DISTINCT b.product_id) FILTER (WHERE b.expiry_date IS NULL)::bigint AS expiry_date,
+       count(DISTINCT b.product_id) FILTER (WHERE b.mrp_paise IS NULL)::bigint AS mrp,
+       count(DISTINCT b.product_id) FILTER (WHERE b.purchase_price_paise IS NULL)::bigint AS purchase_price,
+       count(DISTINCT b.product_id) FILTER (WHERE b.manufacturer_name IS NULL)::bigint AS manufacturer_name,
+       count(DISTINCT b.product_id) FILTER (WHERE b.manufacturing_licence_number IS NULL)::bigint AS manufacturing_licence_number
 FROM   inventory.batches b
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = b.tenant_id
 WHERE  b.tenant_id = $1
@@ -37,8 +37,10 @@ type CompletenessBatchCountsRow struct {
 }
 
 // The batches of the company's active products (what the product list's batch.<field> filter reaches
-// under its default status), how many miss a printed field, and how many miss each one. Every predicate
-// is the list's batch.<field> filter and mirrors batch.MissingFields.
+// under its default status) and how many miss a printed field; per field, the PRODUCTS with a batch
+// missing it (DISTINCT product_id: the rows the list's batch.<field> filter opens, so two incomplete
+// batches of one product count it once). Every predicate is the list's batch.<field> filter and mirrors
+// batch.MissingFields.
 func (q *Queries) CompletenessBatchCounts(ctx context.Context, tenantID pgtype.UUID) (CompletenessBatchCountsRow, error) {
 	row := q.db.QueryRow(ctx, completenessBatchCounts, tenantID)
 	var i CompletenessBatchCountsRow

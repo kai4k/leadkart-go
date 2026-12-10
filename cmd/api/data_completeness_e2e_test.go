@@ -5,7 +5,7 @@
 
 // GET /data-completeness over the real wiring (workbook importer Task 12): every module's counter, the
 // import inbox and the company's own gaps answer one read; the gate is home.data_completeness.view
-// (implied by tenant.admin), and LeadKart staff read a company's inside its scope.
+// (implied by tenant.admin: the counts are company-wide, so no own- or team-scope role holds it), and LeadKart staff read a company's inside its scope.
 package main
 
 import (
@@ -36,9 +36,9 @@ func TestE2E_DataCompleteness_GateAndWiring(t *testing.T) {
 	for _, k := range got.Kinds {
 		kinds = append(kinds, k.Kind)
 		require.Zero(t, k.Total, "a new company holds no %s", k.Kind)
-		require.Equal(t, []homequery.FieldCompleteness{}, k.Fields)
 	}
 	require.Equal(t, []completeness.Kind{completeness.KindProduct, completeness.KindBatch, completeness.KindSupplier, completeness.KindCustomer}, kinds)
+	require.Equal(t, []homequery.FieldCompleteness{}, got.Fields)
 	require.Equal(t, []homequery.ToFixCompleteness{}, got.ToFix)
 	require.NotEmpty(t, got.Company.Missing, "a company registered with its name only misses its statutory fields")
 	for _, g := range got.Company.Missing {
@@ -49,10 +49,17 @@ func TestE2E_DataCompleteness_GateAndWiring(t *testing.T) {
 		require.Equal(t, want, g.Blocks, g.Field)
 	}
 
-	executive := f.createMember(t, owner, "officeexec")
-	f.assignRole(t, owner.AccessToken, executive.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.OfficeExecutive))
-	r = get(f.loginToken(t, executive.email, executive.password), nil)
-	require.Equal(t, http.StatusForbidden, r.status, string(r.body))
+	// The counts are company-wide, so only a full-scope (tenant.admin) role reads them: an own-scope
+	// Office Executive and a team-scope Sales Manager are refused.
+	for handle, name := range map[string]string{
+		"officeexec":   role.SystemRoles.Tenant.OfficeExecutive,
+		"salesmanager": role.SystemRoles.Tenant.SalesManager,
+	} {
+		m := f.createMember(t, owner, handle)
+		f.assignRole(t, owner.AccessToken, m.membershipID, f.roleIDByName(t, owner.AccessToken, name))
+		r = get(f.loginToken(t, m.email, m.password), nil)
+		require.Equal(t, http.StatusForbidden, r.status, "%s: %s", name, r.body)
+	}
 
 	p := permission.IdentityPermissions
 	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView}, false)
