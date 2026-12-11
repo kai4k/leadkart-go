@@ -104,3 +104,15 @@ func TestInboxHTTP_RetryAnswersTheChildrenARaceLeftOpen(t *testing.T) {
 		t.Fatalf("row = %+v, want resolved", d)
 	}
 }
+
+// T11 review m1: a retry that left no child open answers no children_left_open member at all (openapi:
+// absent when every child chunk committed), never an empty list.
+func TestInboxHTTP_APlainRetryAnswersNoChildrenLeftOpen(t *testing.T) {
+	t.Parallel()
+	a, _ := inboxApp(t)
+	rec := serveInbox(t, a, importer(permission.IdentityPermissions.Inventory.Catalog.Import), http.MethodPost,
+		"/api/v1/imports/inbox/"+productRow.String()+"/retry", "", `{"version":0,"payload":{"source_key":"P9","name":"NEMOCIN","sku":"NEM500-B"}}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "children_left_open") {
+		t.Fatalf("answer = %d %s, want 200 without children_left_open", rec.Code, rec.Body.String())
+	}
+}

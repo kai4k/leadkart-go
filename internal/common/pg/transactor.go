@@ -268,8 +268,8 @@ func (t *Transactor) WithinTenantTx(ctx context.Context, tenantID string, fn fun
 // transaction goes on, usable (a unique violation inside fn no longer aborts it). It joins only: without
 // a transaction in ctx it is [ErrNoActiveTx]. Concrete implementation is [*Transactor].
 //
-// A hook fn registers with [OnCommit] still runs when the transaction commits, even if fn's own step
-// was rolled back: a step under a savepoint registers none it would not run anyway.
+// A hook fn registers with [OnCommit] joins the transaction's hooks when the savepoint is released and is
+// dropped when fn's step is rolled back to it: it runs only if fn's writes commit.
 type Savepointer interface {
 	WithinSavepoint(ctx context.Context, fn func(ctx context.Context) error) error
 }
@@ -287,7 +287,13 @@ func (t *Transactor) WithinSavepoint(ctx context.Context, fn func(ctx context.Co
 	if err != nil {
 		return fmt.Errorf("pg: savepoint: %w", err)
 	}
-	if err := fn(contextWithTx(ctx, sp)); err != nil {
+	spCtx := contextWithTx(ctx, sp)
+	parent, hooked := ctx.Value(commitHooksKey{}).(*commitHooks)
+	step := &commitHooks{}
+	if hooked {
+		spCtx = withCommitHooks(spCtx, step) // the step's hooks wait for its RELEASE
+	}
+	if err := fn(spCtx); err != nil {
 		if rerr := sp.Rollback(ctx); rerr != nil {
 			return errors.Join(err, fmt.Errorf("pg: rollback to savepoint: %w", rerr))
 		}
@@ -295,6 +301,9 @@ func (t *Transactor) WithinSavepoint(ctx context.Context, fn func(ctx context.Co
 	}
 	if err := sp.Commit(ctx); err != nil {
 		return fmt.Errorf("pg: release savepoint: %w", err)
+	}
+	if hooked {
+		parent.fns = append(parent.fns, step.fns...)
 	}
 	return nil
 }

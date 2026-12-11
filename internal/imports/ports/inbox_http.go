@@ -196,9 +196,9 @@ func handleRetryInboxRow(log *slog.Logger, a app.Application) http.Handler {
 		}
 		out, err := a.Commands.RetryRow.Handle(r.Context(), command.RetryRow{TenantID: tid, Actor: actor, May: mayImport(r.Context()),
 			RowID: id, Version: *req.Version, Payload: req.Payload})
-		left := make([]string, len(out.LeftOpen))
-		for i, c := range out.LeftOpen {
-			left[i] = c.String()
+		var left []string // nil when no child was left open: the member is then absent (omitzero)
+		for _, c := range out.LeftOpen {
+			left = append(left, c.String())
 		}
 		answerInboxWrite(w, r, log, a, "retry inbox row", tid, id, err, func(d InboxRowDto) any {
 			return RetryInboxRowAnswer{InboxRowDto: d, ChildrenLeftOpen: left}
