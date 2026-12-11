@@ -165,7 +165,8 @@ func TestV1_ReadMeLabels(t *testing.T) {
 	var labels []string
 	for _, line := range strings.Split(readMe, "\n") {
 		if label, ok := strings.CutPrefix(line, "| `"); ok {
-			labels = append(labels, label[:strings.Index(label, "`")])
+			label, _, _ = strings.Cut(label, "`")
+			labels = append(labels, label)
 		}
 	}
 	require.Equal(t, []string{workbook.VersionLabel, workbook.SourceLabel, workbook.YearLabel, workbook.CutOverLabel}, labels)
