@@ -389,8 +389,8 @@ func TestE2E_UsersBulk_OversizedChunkIs413WithOrWithoutCommandID(t *testing.T) {
 
 // runImportLog starts the forwarder and a router hosting the import log's subscribers (every kind's:
 // the team import, suppliers, the catalogue, customers and open bills), bound as cmd/worker binds
-// them, and answers the log's repository for reading the lines. also are more subscribers the same router
-// hosts (one forwarder drains the outbox, so a test needing others passes them here).
+// them, and answers the log's repository for reading the lines. `also` are further subscribers for the same
+// router (one forwarder drains the outbox, so a test that needs others passes them here).
 func runImportLog(t *testing.T, f e2eFixture, also ...cqrs.EventHandler) *importsadapters.ImportLogRepository {
 	t.Helper()
 	tx := pg.NewTransactor(f.Pool)
