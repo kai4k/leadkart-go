@@ -75,6 +75,17 @@ COMMENT ON TABLE purchase.opening_payables IS
 
 -- +goose Down
 -- +goose StatementBegin
+-- Final review I2: the Down refuses while the table holds rows (pre-launch rollback of an empty
+-- schema only). is_platform lets the check see every company's rows under FORCE RLS.
+DO $guard$
+BEGIN
+    PERFORM set_config('app.is_platform', 'true', true);
+    IF EXISTS (SELECT 1 FROM purchase.opening_payables) THEN
+        RAISE EXCEPTION 'migration 20261210040002 down: purchase.opening_payables holds rows; a rollback never destroys business records (roll forward instead)';
+    END IF;
+    PERFORM set_config('app.is_platform', '', true);
+END
+$guard$;
 
 DROP TABLE IF EXISTS purchase.opening_payables;
 
