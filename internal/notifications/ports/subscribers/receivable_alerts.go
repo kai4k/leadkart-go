@@ -104,7 +104,7 @@ func dueRecordOf(invoiceID, openingID, number string) dueRecord {
 	if number != "" {
 		label = "Opening bill " + number
 	}
-	return dueRecord{label: label, id: openingID, link: "/payments/opening-receivables/" + openingID,
+	return dueRecord{label: label, id: openingID, link: "/payments/due/" + openingID,
 		dueSoon: SourceOpeningReceivableDueSoon, overdue: SourceOpeningReceivableOverdue}
 }
 
