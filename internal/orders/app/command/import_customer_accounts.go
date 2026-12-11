@@ -315,4 +315,3 @@ func (h ImportCustomerAccountsHandler) write(ctx context.Context, cmd ImportCust
 	}
 	return nil
 }
-
