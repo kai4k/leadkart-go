@@ -14,12 +14,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -124,6 +127,44 @@ func TestPayables_OpeningPayableIsListedAndAged(t *testing.T) {
 	page, err = adapters.BillReader{Reader: other.reader}.Payables(t.Context(), other.tid, query.PayablesFilter{Today: today}, query.Page{PageSize: 50})
 	require.NoError(t, err)
 	require.Empty(t, page.Items, "another company sees none of it")
+}
+
+// Task 9 review m6: the payables list merges bills and opening payables on one (due_on, id) keyset; paged
+// one row at a time over a bill and two openings due the same day it lists each once and skips none.
+func TestPayables_PagesOverBillsAndOpeningsDueTheSameDay(t *testing.T) {
+	b := newOpeningBooks(t)
+	billDate := time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
+	grn, err := goodsreceipt.New(goodsreceipt.NewInput{ID: goodsreceipt.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+		SupplierID: b.supplier.String(), SupplierRef: "DC-1", ReceivedOn: billDate, Now: time.Now().UTC(),
+		Lines: []goodsreceipt.LineInput{{Kind: goodsreceipt.LineMaterial, ItemID: ids.NewV7().String(), RatePaise: 100, ReceivedQty: 100}}})
+	require.NoError(t, err)
+	require.NoError(t, adapters.NewGoodsReceiptRepository(purchasePool(t), b.tx).Add(t.Context(), grn))
+	bl, err := bill.New(bill.NewInput{ID: bill.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+		SupplierID: b.supplier.String(), InvoiceNo: "INV/0042", BillDate: billDate, InvoiceTotalPaise: 10_000,
+		Terms: bill.Terms{SupplierState: "29", CompanyState: "29", PaymentTermsDays: 30, InvoiceTotalTolerancePaise: 100},
+		Lines: []bill.LineInput{{GRNID: grn.ID().String(), GRNLineNo: 1, Kind: "material", ItemID: ids.NewV7().String(), Qty: 100, RatePaise: 100, ReferenceRatePaise: 100}},
+		Now:   time.Now().UTC()})
+	require.NoError(t, err)
+	require.NoError(t, adapters.NewBillRepository(purchasePool(t), b.tx).Add(t.Context(), bl))
+	due := bl.DueOn().Format(time.DateOnly)
+	want := []string{bl.ID().String(), b.post(b.supplier, "OLD-1", due, 20_000).String(), b.post(b.supplier, "OLD-2", due, 30_000).String()}
+
+	var got []string
+	page := query.Page{PageSize: 1}
+	for range len(want) {
+		p, err := adapters.BillReader{Reader: b.reader}.Payables(t.Context(), b.tid, query.PayablesFilter{Today: billDate}, page)
+		require.NoError(t, err)
+		require.Len(t, p.Items, 1)
+		got = append(got, p.Items[0].ID)
+		if len(got) == len(want) {
+			require.False(t, p.HasMore, "the last row ends the list")
+			break
+		}
+		require.True(t, p.HasMore)
+		page.Cursor, err = pagination.Decode(p.NextCursor)
+		require.NoError(t, err)
+	}
+	require.ElementsMatch(t, want, got, "each row once, none skipped")
 }
 
 // What the company paid a supplier before the cut-over stands on account in the supplier's balance; what
