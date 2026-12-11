@@ -75,9 +75,12 @@ type Repository interface {
 	// children, one level deep), oldest first by (created_at, id).
 	ListOpenWaitingOn(ctx context.Context, tenantID tenant.ID, kind string, keys []string) ([]*Row, error)
 
-	// ListWaitingOn returns every row, whatever its status, that waits or waited for parent (its children,
-	// one level deep), oldest first by (created_at, id).
-	ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent Ref) ([]*Row, error)
+	// ListWaitingOn returns up to limit rows of kinds, whatever their status, that wait or waited for
+	// parent (its children, one level deep), oldest first by (created_at, id).
+	ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent Ref, kinds []string, limit int) ([]*Row, error)
+
+	// CountWaitingOn counts the rows of kinds, whatever their status, that wait or waited for parent.
+	CountWaitingOn(ctx context.Context, tenantID tenant.ID, parent Ref, kinds []string) (int, error)
 
 	// List returns up to limit rows that match f, newest first by (created_at, id), strictly after
 	// the cursor (the zero cursor is the first page).

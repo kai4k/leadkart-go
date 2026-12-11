@@ -105,15 +105,16 @@ func (o operatorSignIn) RoundTrip(r *http.Request) (*http.Response, error) {
 // answer per row, in row order.
 type landedRows map[string]map[string][]bulkimport.Landed
 
-// recordingLander keeps every committed row's answer.
+// recordingLander keeps every row's answer of one pass: the commits, or (dryRun) the dry runs.
 type recordingLander struct {
 	next   importrun.Lander
+	dryRun bool
 	landed landedRows
 }
 
 func (l *recordingLander) Land(ctx context.Context, kind string, req client.Request) (client.Answer, error) {
 	ans, err := l.next.Land(ctx, kind, req)
-	if err != nil || req.DryRun {
+	if err != nil || req.DryRun != l.dryRun {
 		return ans, err
 	}
 	if l.landed[kind] == nil {
@@ -146,10 +147,10 @@ func newImporter(t *testing.T, f e2eFixture, company registeredTenant, path stri
 }
 
 // run lands the workbook (a dry run, or the dry runs and the commits) and answers each sheet's line and
-// every committed row's answer.
+// every row's answer of the last pass (the dry runs of a dry run, else the commits).
 func (im importer) run(t *testing.T, dryRun bool) (map[string]sheetCounts, landedRows) {
 	t.Helper()
-	rec := &recordingLander{next: im.cl, landed: landedRows{}}
+	rec := &recordingLander{next: im.cl, dryRun: dryRun, landed: landedRows{}}
 	var out strings.Builder
 	sums, err := importrun.Import(t.Context(), rec, im.book, importrun.Options{DryRun: dryRun, FileName: im.file, Out: &out})
 	if err != nil {
@@ -185,6 +186,7 @@ func (c sheetCounts) rows() int { return c.Created + c.Incomplete + c.AlreadyThe
 // books are the company's stock and balances, read off the ledgers.
 type books struct {
 	Movements, OnHand              int64 // stock movements, and the batches' stock on hand
+	Batches                        int64
 	Receivables, ReceivablePaise   int64 // opening receivables, and their open amount
 	Payables, PayablePaise         int64 // opening payables, and their open amount
 	Claims, Held                   int64 // source keys claimed; rows held in the Import inbox
@@ -205,10 +207,11 @@ func booksOf(t *testing.T, pool *pgxpool.Pool, tenantID string) books {
 			(SELECT count(*) FROM imports.source_keys WHERE tenant_id = $1),
 			(SELECT count(*) FROM purchase.suppliers WHERE tenant_id = $1),
 			(SELECT count(*) FROM inventory.products WHERE tenant_id = $1),
+			(SELECT count(*) FROM inventory.batches WHERE tenant_id = $1),
 			(SELECT count(*) FROM orders.customer_accounts WHERE tenant_id = $1),
 			(SELECT count(*) FROM imports.inbox_rows WHERE tenant_id = $1)`, tenantID).
 			Scan(&b.Movements, &b.OnHand, &b.Receivables, &b.ReceivablePaise, &b.Payables, &b.PayablePaise,
-				&b.Claims, &b.Suppliers, &b.Products, &b.Customers, &b.Held)
+				&b.Claims, &b.Suppliers, &b.Products, &b.Batches, &b.Customers, &b.Held)
 	})
 	return b
 }
@@ -345,7 +348,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	im := newImporter(t, f, company, path)
 	admin := company.AccessToken
 
-	dry, _ := im.run(t, true)
+	dry, dryLanded := im.run(t, true)
 	if got := booksOf(t, f.Pool, company.TenantID); got != (books{}) {
 		t.Fatalf("the dry run wrote %+v", got)
 	}
@@ -365,6 +368,13 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		}
 		if first[name].rows() != len(s.Rows) || answered != len(s.Rows) {
 			t.Errorf("%s: %d rows read, %d counted, %d answered", name, len(s.Rows), first[name].rows(), answered)
+			continue
+		}
+		// The dry run foretold each row, not only the sheet's counts.
+		for i, l := range landed.rowAnswers(t, s) {
+			if d := dryLanded.rowAnswers(t, s)[i]; d.State != l.State {
+				t.Errorf("%s row %d: the dry run answered %s, the commit %s", name, s.Rows[i].Number, d.State, l.State)
+			}
 		}
 	}
 	for _, p := range workbooktest.ProblemRows() {
@@ -374,6 +384,12 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		}
 		wantProblem(t, p, answers[len(answers)-1]) // a repeated key: the later row is the problem
 	}
+	// The repeated bill names the row it repeats: the first row of its key on the Open bills sheet.
+	dup := landed[string(bulkimport.KindOpeningBills)][workbooktest.KeyBillDuplicate]
+	if i := slices.IndexFunc(dup[len(dup)-1].Reasons, func(r bulkimport.Reason) bool { return r.Code == bulkimport.CodeDuplicateInWorkbook }); i < 0 ||
+		dup[len(dup)-1].Reasons[i].Ref == nil || *dup[len(dup)-1].Reasons[i].Ref != (bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: workbooktest.KeyBillDuplicate}) {
+		t.Errorf("the repeated bill's reasons %+v, want duplicate_in_workbook naming opening_bills %s", dup[len(dup)-1].Reasons, workbooktest.KeyBillDuplicate)
+	}
 	if t.Failed() {
 		t.FailNow()
 	}
@@ -382,6 +398,9 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	var want books
 	batches := im.sheet(t, "Batches")
 	for i, l := range landed.rowAnswers(t, batches) {
+		if l.State == bulkimport.StateCreated || l.State == bulkimport.StateIncomplete {
+			want.Batches++
+		}
 		if l.State == bulkimport.StateCreated {
 			if n, _ := strconv.ParseInt(batches.Rows[i].Members["opening_stock"], 10, 64); n > 0 {
 				want.Movements, want.OnHand = want.Movements+1, want.OnHand+n
@@ -491,7 +510,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	f.wantStatus(t, "retry the clashing product", r, http.StatusOK)
 	retried := decodeInto[importsports.RetryInboxRowAnswer](t, r.body)
 	if retried.Status != "resolved" || retried.ResolvedState != string(bulkimport.StateCreated) || retried.RecordID == "" ||
-		len(retried.WaitingChildren) != 1 || retried.WaitingChildren[0].Status != "resolved" || len(retried.ChildrenLeftOpen) != 0 {
+		len(retried.WaitingChildren) != 1 || retried.WaitingChildrenTotal != 1 || retried.WaitingChildren[0].Status != "resolved" || len(retried.ChildrenLeftOpen) != 0 {
 		t.Fatalf("retried = %s", r.body)
 	}
 	inbox = openInbox(t, f, admin)
@@ -507,6 +526,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	// inbox rows stay, resolved.
 	wantRetried := after
 	wantRetried.Products++
+	wantRetried.Batches++
 	wantRetried.Claims += 2
 	for _, r := range batches.Rows {
 		if r.Members["source_key"] == workbooktest.KeyBatchWaiting {

@@ -2,6 +2,7 @@ package query_test
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 	"time"
 
@@ -127,4 +128,26 @@ func TestGetInboxRow_NamesOnlyTheChildrenTheCallerMayImport(t *testing.T) {
 	v, err := query.NewGetInboxRowHandler(rows).Handle(t.Context(), query.GetInboxRowQuery{TenantID: inboxTenant, ID: p9, May: onlyCatalog})
 	require.NoError(t, err)
 	require.Equal(t, []query.ChildView{{ID: b1.String(), Kind: "batches", SourceKey: "B1", Status: inbox.StatusOpen}}, v.WaitingChildren)
+}
+
+// Final review M5: a row's read names at most query.MaxWaitingChildren children, oldest first, and
+// counts every child of the kinds the caller may import in WaitingChildrenTotal.
+func TestGetInboxRow_CapsTheWaitingChildrenAndCountsThemAll(t *testing.T) {
+	t.Parallel()
+	rows := seededInbox(t) // B1 waits for P9
+	for i := range query.MaxWaitingChildren + 5 {
+		holdRow(t, rows, inboxTenant, inbox.ID(uuid.NewString()), "batches", fmt.Sprintf("B%d", i+2),
+			&inbox.Ref{Kind: "products", SourceKey: "P9"}, inboxAt.Add(time.Duration(i+2)*time.Minute))
+	}
+	holdRow(t, rows, inboxTenant, inbox.ID(uuid.NewString()), "opening_bills", "X1", &inbox.Ref{Kind: "products", SourceKey: "P9"}, inboxAt)
+	onlyCatalog := func(k bulkimport.Kind) bool { return k == bulkimport.KindProducts || k == bulkimport.KindBatches }
+	v, err := query.NewGetInboxRowHandler(rows).Handle(t.Context(), query.GetInboxRowQuery{TenantID: inboxTenant, ID: p9, May: onlyCatalog})
+	require.NoError(t, err)
+	require.Len(t, v.WaitingChildren, query.MaxWaitingChildren)
+	require.Equal(t, b1.String(), v.WaitingChildren[0].ID, "oldest first")
+	require.Equal(t, query.MaxWaitingChildren+6, v.WaitingChildrenTotal, "every batch waiting, never the bill the caller may not import")
+
+	few, err := query.NewGetInboxRowHandler(seededInbox(t)).Handle(t.Context(), query.GetInboxRowQuery{TenantID: inboxTenant, ID: p9, May: mayAll})
+	require.NoError(t, err)
+	require.Equal(t, 1, few.WaitingChildrenTotal)
 }

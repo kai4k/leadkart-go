@@ -192,7 +192,8 @@ func TestInboxHTTP_GetAnswersTheRowAndItsChildren(t *testing.T) {
 	d := decodeRow(t, rec)
 	if d.ID != productRow.String() || d.Kind != "products" || d.SourceKey != "P9" || d.Status != "open" || d.Version != 0 ||
 		len(d.Reasons) != 1 || d.Reasons[0].Code != "clashes_with" || d.WaitingFor != nil ||
-		len(d.WaitingChildren) != 1 || d.WaitingChildren[0] != (InboxChildDto{ID: batchRow.String(), Kind: "batches", SourceKey: "B1", Status: "open"}) {
+		len(d.WaitingChildren) != 1 || d.WaitingChildren[0] != (InboxChildDto{ID: batchRow.String(), Kind: "batches", SourceKey: "B1", Status: "open"}) ||
+		d.WaitingChildrenTotal != 1 || !strings.Contains(rec.Body.String(), `"waiting_children_total":1`) {
 		t.Fatalf("row = %+v", d)
 	}
 	if !strings.Contains(rec.Body.String(), `"payload":{"name":"NEMOCIN"`) || d.RecordID != "" {

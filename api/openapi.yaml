@@ -10206,8 +10206,8 @@ paths:
       description: |
         One inbox row (see `GET /imports/inbox`) and `waiting_children`: every row of the company, any status, whose
         `waiting_for` names this row's kind and source key, of a kind the caller may import (a child of another kind is
-        left out). Another company's row, and a row of a kind the caller may not import, are both 404
-        `inbox_row_not_found`.
+        left out), the oldest 100 at most, with `waiting_children_total` counting them all. Another company's row,
+        and a row of a kind the caller may not import, are both 404 `inbox_row_not_found`.
       x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
@@ -11095,9 +11095,10 @@ components:
       allOf:
         - $ref: '#/components/schemas/InboxRowSummary'
         - type: object
-          required: [waiting_children]
+          required: [waiting_children, waiting_children_total]
           properties:
-            waiting_children: { type: array, items: { $ref: '#/components/schemas/InboxChild' }, description: "The rows, any status, waiting for this one, of a kind the caller may import, oldest first." }
+            waiting_children: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/InboxChild' }, description: "The rows, any status, waiting for this one, of a kind the caller may import, oldest first: at most the oldest 100." }
+            waiting_children_total: { type: integer, minimum: 0, description: "How many rows, any status, of a kind the caller may import, wait for this one; above 100, `waiting_children` lists the oldest 100 (the rest are in `GET /imports/inbox`, by kind; there is no parent filter)." }
 
     RetryInboxRowAnswer:
       description: The answer of an Import inbox retry, the row as its read answers it.

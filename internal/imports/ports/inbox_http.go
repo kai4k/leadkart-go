@@ -168,7 +168,8 @@ func readInboxRow(ctx context.Context, a app.Application, tid tenant.ID, id inbo
 	if err != nil {
 		return InboxRowDto{}, err
 	}
-	d := InboxRowDto{InboxRowSummaryDto: inboxSummaryDto(v), WaitingChildren: make([]InboxChildDto, 0, len(v.WaitingChildren))}
+	d := InboxRowDto{InboxRowSummaryDto: inboxSummaryDto(v), WaitingChildren: make([]InboxChildDto, 0, len(v.WaitingChildren)),
+		WaitingChildrenTotal: v.WaitingChildrenTotal}
 	for _, c := range v.WaitingChildren {
 		d.WaitingChildren = append(d.WaitingChildren, InboxChildDto{ID: c.ID, Kind: c.Kind, SourceKey: c.SourceKey, Status: string(c.Status)})
 	}

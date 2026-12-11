@@ -150,9 +150,19 @@ func TestRetryRow_FixedParentUnlocksItsWaitingChildrenInPostgres(t *testing.T) {
 	require.Len(t, r.open(t, bulkimport.KindBatches, "B3"), 1)
 	require.Equal(t, 2, lander.calls[bulkimport.KindBatches], "one landing per import")
 
-	children, err := r.rows.ListWaitingOn(t.Context(), r.tid, inbox.Ref{Kind: "products", SourceKey: "P9"})
+	p9 := inbox.Ref{Kind: "products", SourceKey: "P9"}
+	children, err := r.rows.ListWaitingOn(t.Context(), r.tid, p9, []string{"batches"}, 100)
 	require.NoError(t, err)
 	require.Len(t, children, 2, "the children read in every status")
+	first, err := r.rows.ListWaitingOn(t.Context(), r.tid, p9, []string{"batches"}, 1)
+	require.NoError(t, err)
+	require.Equal(t, children[:1], first, "at most limit, oldest first")
+	total, err := r.rows.CountWaitingOn(t.Context(), r.tid, p9, []string{"batches"})
+	require.NoError(t, err)
+	require.Equal(t, 2, total)
+	none, err := r.rows.CountWaitingOn(t.Context(), r.tid, p9, []string{"opening_bills"})
+	require.NoError(t, err)
+	require.Zero(t, none, "only the kinds asked")
 	for _, c := range children {
 		require.Equal(t, inbox.StatusResolved, c.Status())
 	}
@@ -167,7 +177,7 @@ func TestInbox_AnEditRepeatingAnOpenRowIsErrOpenTwin(t *testing.T) {
 	r.holdRows(t, imp, bulkimport.KindSuppliers, held("S1", `{"source_key":"S1","name":"Acme"}`), held("S1", `{"source_key":"S1","name":"Acme Labs"}`))
 	open := r.open(t, bulkimport.KindSuppliers, "S1")
 	require.Len(t, open, 2)
-	var row, twin *inbox.Row = open[0], open[1]
+	row, twin := open[0], open[1]
 	edited := json.RawMessage(twin.Payload())
 	_, err := retry.Handle(t.Context(), command.RetryRow{TenantID: r.tid, Actor: r.actor, May: everyKind,
 		RowID: row.ID(), Version: int64(row.Version()), Payload: &edited})

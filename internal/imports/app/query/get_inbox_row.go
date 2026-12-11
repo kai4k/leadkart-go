@@ -20,7 +20,8 @@ var ErrInboxRowNotFound = errors.New("imports: inbox row not found")
 // InboxRows is the read side of the Import inbox the queries need (the pg repository implements it).
 type InboxRows interface {
 	GetByID(ctx context.Context, tenantID tenant.ID, id inbox.ID) (*inbox.Row, error)
-	ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref) ([]*inbox.Row, error)
+	ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string, limit int) ([]*inbox.Row, error)
+	CountWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string) (int, error)
 	List(ctx context.Context, tenantID tenant.ID, f inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error)
 }
 
@@ -37,13 +38,20 @@ type InboxRowView struct {
 	Reasons         []bulkimport.Reason
 	WaitingFor      *bulkimport.Ref
 	WaitingChildren []ChildView
-	RecordID        string
-	ResolvedState   string
-	DismissReason   string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	Version         int64
+	// WaitingChildrenTotal counts every child of the kinds the caller may import; WaitingChildren names
+	// the oldest [MaxWaitingChildren] of them.
+	WaitingChildrenTotal int
+	RecordID             string
+	ResolvedState        string
+	DismissReason        string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	Version              int64
 }
+
+// MaxWaitingChildren is the most children a row's read names (final review M5): a supplier with
+// hundreds of waiting products answers the oldest of them, and their total.
+const MaxWaitingChildren = 100
 
 // ChildView is a row that waits, or waited, for another: its id, kind, key and where it stands.
 type ChildView struct {
@@ -92,14 +100,24 @@ func (h GetInboxRowHandler) Handle(ctx context.Context, q GetInboxRowQuery) (Inb
 	if r.SourceKey() == "" {
 		return v, nil // a row held without a key is no row's parent
 	}
-	children, err := h.rows.ListWaitingOn(ctx, q.TenantID, inbox.Ref{Kind: r.Kind(), SourceKey: r.SourceKey()})
+	var kinds []string // another kind's row is not the caller's to see (its own read is 404)
+	for _, k := range bulkimport.Kinds() {
+		if k.LandsPerRow() && q.May(k) {
+			kinds = append(kinds, string(k))
+		}
+	}
+	parent := inbox.Ref{Kind: r.Kind(), SourceKey: r.SourceKey()}
+	children, err := h.rows.ListWaitingOn(ctx, q.TenantID, parent, kinds, MaxWaitingChildren)
 	if err != nil {
 		return InboxRowView{}, fmt.Errorf("get inbox row: children: %w", err)
 	}
-	for _, c := range children {
-		if kind, ok := bulkimport.ParseKind(c.Kind()); !ok || !q.May(kind) {
-			continue // another kind's row is not the caller's to see (its own read is 404)
+	v.WaitingChildrenTotal = len(children)
+	if len(children) == MaxWaitingChildren {
+		if v.WaitingChildrenTotal, err = h.rows.CountWaitingOn(ctx, q.TenantID, parent, kinds); err != nil {
+			return InboxRowView{}, fmt.Errorf("get inbox row: count children: %w", err)
 		}
+	}
+	for _, c := range children {
 		v.WaitingChildren = append(v.WaitingChildren, ChildView{ID: c.ID().String(), Kind: c.Kind(), SourceKey: c.SourceKey(), Status: c.Status()})
 	}
 	return v, nil

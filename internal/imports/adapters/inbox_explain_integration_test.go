@@ -15,6 +15,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,7 +28,8 @@ import (
 // Five companies of 20,000 rows each (a first MARG import of a mid-size distributor holds about that):
 // batches waiting for 2,000 products (ten each), seven in ten resolved since. A row's read lists its
 // children in every status on idx_imports_inbox_rows_tenant_waiting; the retry's and the dismissal's
-// open children use a parent index; a chunk's rows lock by primary key; the open twin by its index.
+// open children use a parent index; a chunk's rows lock by primary key; the open twin by its index; the
+// open inbox page (the list's default view) on idx_imports_inbox_rows_open_created, past the resolved rows.
 // Under a custom and a generic plan, never a scan of the company's inbox.
 func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 	ctx := t.Context()
@@ -64,11 +66,17 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 		named map[string]any
 		want  []string
 	}{
-		{"ListInboxRowsWaitingOn", map[string]any{"tenant_id": tid.String(), "waiting_for_kind": "products", "waiting_for_key": "P7"},
+		{"ListInboxRowsWaitingOn", map[string]any{"tenant_id": tid.String(), "waiting_for_kind": "products", "waiting_for_key": "P7", "kinds": []string{"batches"}, "row_limit": 100},
+			[]string{"idx_imports_inbox_rows_tenant_waiting"}},
+		{"CountInboxRowsWaitingOn", map[string]any{"tenant_id": tid.String(), "waiting_for_kind": "products", "waiting_for_key": "P7", "kinds": []string{"batches"}},
 			[]string{"idx_imports_inbox_rows_tenant_waiting"}},
 		{"ListOpenInboxRowsWaitingOn", map[string]any{"tenant_id": tid.String(), "waiting_for_kind": "products", "waiting_for_keys": keys},
 			[]string{"idx_imports_inbox_rows_open_waiting"}},
 		{"LockInboxRowsByIDs", map[string]any{"tenant_id": tid.String(), "ids": ids}, []string{"inbox_rows_pkey"}},
+		{"ListOpenInboxRowsPage", map[string]any{"tenant_id": tid.String(), "kinds": []string{}, "cursor_created_at": time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), "cursor_id": uuid.Max.String(), "row_limit": 51},
+			[]string{"idx_imports_inbox_rows_open_created"}},
+		{"ListOpenInboxRowsPage", map[string]any{"tenant_id": tid.String(), "kinds": []string{"batches"}, "cursor_created_at": time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), "cursor_id": uuid.Max.String(), "row_limit": 51},
+			[]string{"idx_imports_inbox_rows_open_created"}},
 		{"GetOpenInboxTwin", map[string]any{"tenant_id": tid.String(), "kind": "batches", "source_key": "B6", "fingerprint": `\x00`},
 			[]string{"uq_imports_inbox_rows_open_twin"}},
 	} {

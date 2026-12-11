@@ -66,6 +66,9 @@ type InboxRowSummaryDto struct {
 type InboxRowDto struct {
 	InboxRowSummaryDto
 	WaitingChildren []InboxChildDto `json:"waiting_children"`
+	// WaitingChildrenTotal counts every child the caller may see; waiting_children names the oldest 100
+	// (final review M5).
+	WaitingChildrenTotal int `json:"waiting_children_total"`
 }
 
 // InboxChildDto is a row waiting, or that waited, for another.
