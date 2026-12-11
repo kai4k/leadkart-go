@@ -268,6 +268,30 @@ type networkError struct{ err error }
 func (e *networkError) Error() string { return e.err.Error() }
 func (e *networkError) Unwrap() error { return e.err }
 
+// ActiveGSTRates answers the rate (basis points) of each of the company's active GST rates, read in the
+// session the chunks are sent with, for the run's warning of a GST % the products use and the company
+// lacks.
+func (c *Client) ActiveGSTRates(ctx context.Context) ([]int, error) {
+	if c.token == "" {
+		if err := c.signIn(ctx); err != nil {
+			return nil, err
+		}
+	}
+	var list struct {
+		Items []struct {
+			RateBps int `json:"rate_bps"`
+		} `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/company/gst-rates?active=true", c.token, "", nil, http.StatusOK, &list); err != nil {
+		return nil, err
+	}
+	rates := make([]int, 0, len(list.Items))
+	for _, it := range list.Items {
+		rates = append(rates, it.RateBps)
+	}
+	return rates, nil
+}
+
 // signIn opens the session the chunks are sent with: the login, then for an operator an
 // impersonation session of the company, for an admin a check that the login is the company's.
 func (c *Client) signIn(ctx context.Context) error {

@@ -938,6 +938,11 @@ paths:
         password). A brand-new owner's `admin_password` must be changed at the first sign-in and
         expires after the same lifetime (re-review 2 RR2-M6).
 
+        The company's commerce settings start at version 1 shortly after (the
+        `identity.tenant_registered.v1` subscriber seeds them): the defaults, and the GST 2.0
+        slabs 0, 5, 18 and 40% as active rates of its GST rate list (`GET /company/gst-rates`;
+        owner decision 2026-12-11). 12% and 28% are not slabs and are never seeded.
+
         Text a person types that other people read is refused when it holds control characters (including CR, LF and TAB), Unicode direction overrides, or invisible or line-breaking characters (zero-width space, soft hyphen, word joiner and invisible operators, Hangul fillers, line and paragraph separators, annotation, object-replacement and tag characters, BOM; a zero-width joiner or non-joiner is accepted only INSIDE a word, between two letters or marks): 422 `tenant_invalid (company names) / person_invalid (admin names)` with `errors{<field>: ["invalid_characters"]}` (or `["required"]` / `["too_long"]` for a blank or over-long name) for `legal_name`, `display_name`, `admin_first_name`, `admin_last_name`, and nothing is written.
       security:
         - BearerAuth: []
@@ -8507,9 +8512,13 @@ paths:
       description: |
         Requires `company_settings.read` OR `inventory.catalog.read` OR
         `inventory.catalog.manage` (the picker a product form reads). The company's
-        own list, in rate order; empty until the company adds a rate. `active=true`
-        drops deactivated rates. `policy_version` is the policy version the list was
-        read at.
+        own list, in rate order. A new company starts with the GST 2.0 slabs 0, 5,
+        18 and 40% as active rates (labels `GST 0%` to `GST 40%`, `confirmed_by`
+        `GST 2.0 statutory slab (seeded by LeadKart)`, `confirmed_on` 2025-09-22),
+        seeded with the policy's first version once the company is registered
+        (until then the list is empty, at `policy_version` 0). `active=true` drops
+        deactivated rates. `policy_version` is the policy version the list was read
+        at.
       parameters:
         - { name: active, in: query, required: false, schema: { type: boolean } }
         - $ref: '#/components/parameters/XTenantId'
@@ -10879,7 +10888,7 @@ components:
           properties:
             gst_rates:
               type: array
-              description: 'The company own list. Empty by default; changes through /company/gst-rates, never through the settings PATCH.'
+              description: 'The company own list. A new company starts with the GST 2.0 slabs (0, 5, 18, 40%) as active rates, seeded in version 1; changes through /company/gst-rates, never through the settings PATCH.'
               items: { $ref: '#/components/schemas/CompanyGstRateDto' }
             credit_note_split: { type: string, enum: [pro_rata, manual_by_rate] }
             annual_return_filed:

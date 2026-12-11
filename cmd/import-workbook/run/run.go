@@ -35,6 +35,9 @@ type Options struct {
 	Out io.Writer
 	// ResultPath is where the result workbook is written; "" writes none.
 	ResultPath string
+	// GSTRates reads the company's active GST rates, for the summary's warning of a GST % the products use
+	// that the company has no rate for; nil checks nothing.
+	GSTRates GSTRates
 }
 
 // SheetSummary is one sheet's outcome.
@@ -65,12 +68,13 @@ func Import(ctx context.Context, l Lander, b *workbook.Book, opt Options) ([]She
 	for i, s := range b.Sheets {
 		runs[i] = &sheetRun{data: s, outcomes: make([]client.Landed, len(s.Rows))}
 	}
+	gst := gstWarning(ctx, opt.GSTRates, runs)
 	err := dryRuns(ctx, l, runs, opt.FileName)
 	if err == nil && !opt.DryRun {
 		err = commits(ctx, l, runs, opt.FileName)
 	}
 	sums := summarise(runs)
-	printSummaries(opt.Out, runs, sums, opt.DryRun, err)
+	printSummaries(opt.Out, runs, sums, opt.DryRun, err, gst)
 	if opt.ResultPath != "" {
 		if werr := writeResult(opt.ResultPath, runs, opt.FileName, opt.DryRun); werr != nil {
 			err = errors.Join(err, werr)
@@ -295,7 +299,7 @@ func summarise(runs []*sheetRun) []SheetSummary {
 	return out
 }
 
-func printSummaries(w io.Writer, runs []*sheetRun, sums []SheetSummary, dryRun bool, err error) {
+func printSummaries(w io.Writer, runs []*sheetRun, sums []SheetSummary, dryRun bool, err error, warning string) {
 	if w == nil {
 		return
 	}
@@ -314,5 +318,8 @@ func printSummaries(w io.Writer, runs []*sheetRun, sums []SheetSummary, dryRun b
 			_, _ = fmt.Fprintf(w, "%s: created %d · incomplete %d · already there %d · to fix %d\n",
 				s.Sheet, s.Created, s.Incomplete, s.AlreadyThere, s.ToFix)
 		}
+	}
+	if warning != "" {
+		_, _ = fmt.Fprintln(w, warning)
 	}
 }

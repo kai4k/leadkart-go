@@ -343,3 +343,50 @@ type shortLander struct{}
 func (shortLander) Land(context.Context, string, client.Request) (client.Answer, error) {
 	return client.Answer{ImportID: "i", Results: []client.Landed{{Index: 0, State: bulkimport.StateCreated}}}, nil
 }
+
+// fakeRates answers the company's active GST rates (basis points), or err.
+type fakeRates struct {
+	bps []int
+	err error
+}
+
+func (f fakeRates) ActiveGSTRates(context.Context) ([]int, error) { return f.bps, f.err }
+
+func importWithRates(t *testing.T, rates run.GSTRates, dryRun bool, sheets ...workbook.SheetData) string {
+	t.Helper()
+	var out bytes.Buffer
+	_, err := run.Import(t.Context(), &fakeLander{}, &workbook.Book{Version: 1, Sheets: sheets},
+		run.Options{DryRun: dryRun, FileName: "synthetic-v1.xlsx", Out: &out, GSTRates: rates})
+	require.NoError(t, err)
+	return out.String()
+}
+
+// The summary warns, on a dry run and a commit alike, when the workbook's products use a GST % the
+// company has no active rate for: it names the percents the workbook uses and the ones it lacks, with
+// how many rows each (those products land incomplete). A workbook whose rates the company has prints
+// no warning; text that is not a percent is the server's note, not this warning.
+func TestImport_WarnsOfAGSTPercentTheCompanyHasNoActiveRateFor(t *testing.T) {
+	t.Parallel()
+	products := sheet(string(bulkimport.KindProducts), keyed(5, "P", func(i int, m map[string]string) {
+		m["gst_percent"] = []string{"5", "12", "18.00", "12", "five"}[i]
+	})...)
+	seeded := fakeRates{bps: []int{0, 500, 1800, 4000}}
+	for _, dry := range []bool{true, false} {
+		out := importWithRates(t, seeded, dry, products)
+		require.Contains(t, out, "warning: the workbook's products use GST % 5, 12, 18; the company has no active GST rate for 12 (2 rows)", "dry run %t", dry)
+	}
+
+	none := importWithRates(t, fakeRates{}, true, products)
+	require.Contains(t, none, "the company has no active GST rate for 5 (1 row), 12 (2 rows), 18 (1 row)")
+
+	fine := importWithRates(t, seeded, false, sheet(string(bulkimport.KindProducts), keyed(2, "P", func(_ int, m map[string]string) {
+		m["gst_percent"] = "18"
+	})...))
+	require.NotContains(t, fine, "GST")
+
+	unread := importWithRates(t, fakeRates{err: errors.New("403 forbidden")}, true, products)
+	require.Contains(t, unread, "warning: could not read the company's GST rates (403 forbidden)")
+
+	noProducts := importWithRates(t, seeded, true, sheet(string(bulkimport.KindSuppliers), keyed(1, "S", nil)...))
+	require.NotContains(t, noProducts, "GST")
+}

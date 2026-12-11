@@ -109,7 +109,7 @@ Defaults: `Kind` is Supplier when empty. `State` is a state name or a GST state 
 | `Notes` |  | text |  |
 | `Filled from` |  | text |  |
 
-Defaults: `SKU` is the source key when empty. `Drug schedule` is the schedule class name. `Contract manufacturer` is information unless it matches a supplier by source key or exact name; `Contract manufacturer key` is that supplier's key.
+Defaults: `SKU` is the source key when empty. `Drug schedule` is the schedule class name. `Contract manufacturer` is information unless it matches a supplier by source key or exact name; `Contract manufacturer key` is that supplier's key. `GST %` picks the company's active GST rate of that percent: a new company starts with the GST 2.0 slabs 0, 5, 18 and 40% (owner decision 2026-12-11); a product at a percent the company has no active rate for (12 or 28, retired) lands incomplete (`gst_rate_id`), and the importer's summary warns of every such percent with its row count (a `--dry-run` shows it before anything lands).
 
 ## Batches (`batches`)
 

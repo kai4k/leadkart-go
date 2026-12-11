@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -227,6 +228,11 @@ func TestE2E_CompanySettings_AChangeReachesBothReplicasAndReplayIsHarmless(t *te
 	if seeded.Version != 1 {
 		t.Fatalf("companysettings version = %d, want 1 (seeded at registration)", seeded.Version)
 	}
+	// The seeded version starts the company with the statutory GST rates (owner, 2026-12-11), and the
+	// listening replica learns them with it.
+	if v, err := stack.inventory.ReadPolicy(t.Context(), tid); err != nil || !slices.Equal(rateBps(v.Policy.Tax.GSTRates), []int{0, 500, 1800, 4000}) {
+		t.Fatalf("seeded rates in Inventory's replica = %+v (%v), want the GST 2.0 slabs", v.Policy.Tax.GSTRates, err)
+	}
 	csDecode[csports.SettingsDto](t, f.authedJSON(t, http.MethodPatch, csSettings, tok,
 		csPatch(1, "", map[string]map[string]any{"expiry": {"stop_months_before": 2}})), http.StatusOK)
 	waitFor(t, "version 2 in Inventory's replica", func() bool { return inventoryAt(2) })
@@ -276,10 +282,10 @@ func TestE2E_CompanySettings_AChangeReachesBothReplicasAndReplayIsHarmless(t *te
 
 	// 5. The GST list is part of the policy: adding a rate reaches both replicas too.
 	rate := csDecode[csports.GSTRateChangedDto](t, f.authedJSON(t, http.MethodPost, csRates, tok,
-		map[string]any{"rate_bps": 500, "label": "GST 5%", "confirmed_by": "A. Mehta (CA)", "confirmed_on": "2026-10-30", "reason": "per CA"}), http.StatusCreated)
+		map[string]any{"rate_bps": 500, "label": "GST 5% (CA)", "confirmed_by": "A. Mehta (CA)", "confirmed_on": "2026-10-30", "reason": "per CA"}), http.StatusCreated)
 	waitFor(t, "version 4 with the rate in both replicas", func() bool { _, ok := stack.replicasAt(t, reg.TenantID, 4); return ok })
 	got, _ = stack.replicasAt(t, reg.TenantID, 4)
-	if len(got.Policy.Tax.GSTRates) != 1 || got.Policy.Tax.GSTRates[0].ID != rate.ID {
+	if len(got.Policy.Tax.GSTRates) != 5 || !slices.ContainsFunc(got.Policy.Tax.GSTRates, func(r commercepolicy.GSTRate) bool { return r.ID == rate.ID }) {
 		t.Fatalf("replica rates = %+v", got.Policy.Tax.GSTRates)
 	}
 
@@ -324,4 +330,30 @@ func TestE2E_CompanySettings_AChangeReachesBothReplicasAndReplayIsHarmless(t *te
 	if changed == 0 {
 		t.Fatalf("real changes must still be listed: %s", timeline.body)
 	}
+}
+
+// rateBps is each rate's rate, in the list's order.
+func rateBps(rs []commercepolicy.GSTRate) []int {
+	out := make([]int, len(rs))
+	for i, r := range rs {
+		out[i] = r.RateBps
+	}
+	return out
+}
+
+// companyPolicyHandlers are the subscribers cmd/worker runs for a new company's commerce policy: the
+// seed (its first version, the statutory GST rates included) and the Inventory, Purchase and Orders
+// replicas that learn every version. A test whose router already drains the outbox hosts them there.
+func companyPolicyHandlers(pool *pgxpool.Pool) []cqrs.EventHandler {
+	log := silentLogger()
+	tx := pg.NewTransactor(pool)
+	return slices.Concat(
+		companysettingssubscribers.Handlers(companysettingssubscribers.NewTenantRegisteredSubscriber(
+			companysettingscommand.NewSeedSettingsHandler(companysettingsadapters.NewSettingsRepository(pool, tx), time.Now), log)),
+		inventorysubscribers.Handlers(nil, nil, inventorysubscribers.NewPolicyChangedSubscriber(
+			inventorycommand.NewApplyPolicyHandler(tx, inventoryadapters.NewPolicyReplicaRepository(pool, tx)), log)),
+		purchasesubscribers.Handlers(purchasesubscribers.NewPolicyChangedSubscriber(
+			purchasecommand.NewApplyPolicyHandler(tx, purchaseadapters.NewPolicyReplicaRepository(pool, tx)), log)),
+		orderssubscribers.Handlers(nil, nil, nil, nil, orderssubscribers.NewPolicyChangedSubscriber(
+			orderscommand.NewApplyPolicyHandler(tx, ordersadapters.NewPolicyReplicaRepository(pool, tx)), log)))
 }

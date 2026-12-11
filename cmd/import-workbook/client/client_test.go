@@ -112,6 +112,9 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		n := f.sessions
 		f.mu.Unlock()
 		writeJSON(w, http.StatusCreated, map[string]any{"session_id": tenantID, "access_token": "session-" + string(rune('0'+n)), "token_type": "Bearer"})
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/company/gst-rates":
+		assert.Equal(f.t, "true", r.URL.Query().Get("active"), "the warning reads the active rates only")
+		writeJSON(w, http.StatusOK, map[string]any{"policy_version": 1, "items": []map[string]any{{"id": tenantID, "rate_bps": 500}, {"id": importID, "rate_bps": 1800}}})
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/bulk"):
 		f.mu.Lock()
 		next := f.bulk[0]
@@ -437,4 +440,15 @@ func TestClient_GivesUpAfterThreeReplays(t *testing.T) {
 	_, err := newClient(srv, operator(), &sleeps{}).Land(t.Context(), "suppliers", chunk)
 	require.Error(t, err)
 	require.Len(t, api.callsTo(suppliersPath), 4)
+}
+
+func TestClient_ReadsTheCompanyActiveGSTRatesInItsSession(t *testing.T) {
+	t.Parallel()
+	api, srv := newFakeAPI(t)
+	rates, err := newClient(srv, operator(), &sleeps{}).ActiveGSTRates(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []int{500, 1800}, rates)
+	got := api.callsTo("/api/v1/company/gst-rates")
+	require.Len(t, got, 1)
+	require.Equal(t, "Bearer session-1", got[0].auth, "read in the company's session, as the chunks are sent")
 }

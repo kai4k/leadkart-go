@@ -112,7 +112,7 @@ func cli(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	c := client.New(apiURL, auth, opts.company, &http.Client{Timeout: requestTimeout}, client.Sleep)
 	result := resultPath(opts.workbook, opts.dryRun)
-	_, err = run.Import(ctx, c, book, run.Options{DryRun: opts.dryRun, FileName: filepath.Base(opts.workbook), Out: stdout, ResultPath: result})
+	_, err = run.Import(ctx, c, book, run.Options{DryRun: opts.dryRun, FileName: filepath.Base(opts.workbook), Out: stdout, ResultPath: result, GSTRates: c})
 	if _, serr := os.Stat(result); serr == nil {
 		_, _ = fmt.Fprintf(stdout, "Result: %s\n", result)
 	}

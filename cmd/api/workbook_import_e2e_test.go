@@ -42,11 +42,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
+	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -308,15 +311,15 @@ func openingReceivables(t *testing.T, f e2eFixture, token string) map[string]ord
 	}
 }
 
-// wantFirstRun is what a fresh company's run of the generator's workbook lands, per sheet. A fresh
-// company's commerce policy lists no GST rate until an admin adds one, so every product lands
-// incomplete: its GST % is noted gst_rate_not_active and gst_rate is a gap.
+// wantFirstRun is what a fresh company's run of the generator's workbook lands, per sheet. A new company
+// starts with the statutory GST rates (0, 5, 18, 40%), so the products at 5 and 18% land created and the
+// one at the removed 12% lands incomplete: its GST % is noted gst_rate_not_active and gst_rate is a gap.
 var wantFirstRun = map[string]sheetCounts{
-	"Suppliers":  {Created: 20, ToFix: 1},    // S-NOSTATE
-	"Products":   {Incomplete: 63, ToFix: 2}, // P-NONAME, P-SKUCLASH
-	"Batches":    {Created: 121, ToFix: 2},   // B-WAITING, B-FRACTION
-	"Customers":  {Created: 40, ToFix: 1},    // C-NONAME
-	"Open bills": {Created: 121, ToFix: 3},   // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
+	"Suppliers":  {Created: 20, ToFix: 1},                // S-NOSTATE
+	"Products":   {Created: 61, Incomplete: 2, ToFix: 2}, // P-GST12 (12% is off the seeded slabs), P-NOHSN; P-NONAME, P-SKUCLASH
+	"Batches":    {Created: 121, ToFix: 2},               // B-WAITING, B-FRACTION
+	"Customers":  {Created: 40, ToFix: 1},                // C-NONAME
+	"Open bills": {Created: 121, ToFix: 3},               // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
 }
 
 // A synthetic v1 workbook lands in a fresh company through the CLI's run: the dry run writes nothing
@@ -328,7 +331,14 @@ var wantFirstRun = map[string]sheetCounts{
 // customers' opening bills, aged by their due date.
 func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	f, company := newWorkbookWorld(t)
-	runImportLog(t, f)
+	runImportLog(t, f, companyPolicyHandlers(f.Pool)...)
+	// The worker seeds the new company's policy, the statutory GST rates included (0, 5, 18, 40%), and
+	// Inventory learns it before the products land.
+	inventory := inventoryadapters.NewPolicyReplicaRepository(f.Pool, pg.NewTransactor(f.Pool))
+	waitFor(t, "the seeded policy in Inventory's replica", func() bool {
+		v, err := inventory.ReadPolicy(t.Context(), tenant.ID(company.TenantID))
+		return err == nil && v.Version == 1 && len(v.Policy.Tax.GSTRates) == 4
+	})
 	path := workbooktest.Write(t, workbooktest.Build(20261209, workbooktest.Size{
 		Suppliers: 20, Products: 60, BatchesPerProduct: 2, Customers: 40, BillsPerParty: 2, Problems: true,
 	}))
@@ -480,7 +490,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	r = f.do(t, http.MethodPost, "/api/v1/imports/inbox/"+clash.ID+"/retry", admin, map[string]any{"version": clash.Version, "payload": payload})
 	f.wantStatus(t, "retry the clashing product", r, http.StatusOK)
 	retried := decodeInto[importsports.RetryInboxRowAnswer](t, r.body)
-	if retried.Status != "resolved" || retried.ResolvedState != string(bulkimport.StateIncomplete) || retried.RecordID == "" ||
+	if retried.Status != "resolved" || retried.ResolvedState != string(bulkimport.StateCreated) || retried.RecordID == "" ||
 		len(retried.WaitingChildren) != 1 || retried.WaitingChildren[0].Status != "resolved" || len(retried.ChildrenLeftOpen) != 0 {
 		t.Fatalf("retried = %s", r.body)
 	}

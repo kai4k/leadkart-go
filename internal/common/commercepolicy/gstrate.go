@@ -3,6 +3,7 @@ package commercepolicy
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -185,4 +186,19 @@ func SortGSTRates(rates []GSTRate) {
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
+}
+
+// GST 2.0's slabs are statutory: a new company starts with each of them as an active rate (owner,
+// 2026-12-11, superseding ADR 0070's "the list starts empty"). They are confirmed by the law itself,
+// on the day it took effect.
+const (
+	// StatutoryGSTConfirmedOn is the day GST 2.0's slabs took effect (22 September 2025).
+	StatutoryGSTConfirmedOn = "2025-09-22"
+	// StatutoryGSTConfirmedBy names who confirmed a seeded rate: the law, as LeadKart seeds it.
+	StatutoryGSTConfirmedBy = "GST 2.0 statutory slab (seeded by LeadKart)"
+)
+
+// StatutoryGSTLabel is a seeded slab's label: "GST 5%" for 500 bps.
+func StatutoryGSTLabel(rateBps int) string {
+	return "GST " + strconv.Itoa(rateBps/100) + "%"
 }
