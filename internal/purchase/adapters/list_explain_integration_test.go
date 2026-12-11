@@ -86,10 +86,10 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		          now() - (g || ' minutes')::interval, now() - ((g % 730) || ' days')::interval, gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
 		// what each company owed at the cut-over (Task 9): 3,000 openings a company, one in ten an advance paid,
-		// one in ten settled
+		// one in ten settled; one difference per (company, supplier) and bills keyed by number, as the natural-key indexes require
 		`INSERT INTO purchase.opening_payables (id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, open_paise, paid_paise, outstanding_paise,
 		        import_id, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, md5('sup' || (1 + g % 200))::uuid, CASE WHEN g % 10 = 1 THEN 'difference' ELSE 'bill' END,
+		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, CASE WHEN g % 10 = 1 THEN md5('sup' || g)::uuid ELSE md5('sup' || (1 + g % 200))::uuid END, CASE WHEN g % 10 = 1 THEN 'difference' ELSE 'bill' END,
 		          CASE WHEN g % 10 = 1 THEN '' ELSE 'OLD' || g END, current_date - 120 + (g % 90), current_date - 90 + (g % 90), 30,
 		          CASE WHEN g % 10 = 1 THEN -100 ELSE 100 END, CASE WHEN g % 10 = 2 THEN 100 ELSE 0 END,
 		          CASE WHEN g % 10 = 1 THEN -100 WHEN g % 10 = 2 THEN 0 ELSE 100 END,
