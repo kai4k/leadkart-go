@@ -53,7 +53,7 @@ type ImportSpec struct {
 func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	var notes []completeness.Note
 	drop := func(field, code, original string) {
-		notes = append(notes, completeness.Note{Field: field, Code: code, Original: original})
+		notes = append(notes, completeness.DroppedNote(field, code, original))
 	}
 	if !spec.ExpiryDate.IsZero() && !expiry.IsMonthEnd(spec.ExpiryDate) {
 		drop(FieldExpiryDate, completeness.NoteInvalid, spec.ExpiryDate.Format(time.DateOnly))
@@ -66,11 +66,7 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	text := func(field string, v *string, maxChars int) {
 		t := strings.TrimSpace(*v)
 		if err := textlimit.Chars(field, t, maxChars); err != nil {
-			code := completeness.NoteTooLong
-			if strings.IndexByte(t, 0) >= 0 {
-				code = completeness.NoteInvalidCharacters
-			}
-			drop(field, code, *v)
+			drop(field, completeness.NoteTooLong, *v) // a NUL makes it invalid characters (DroppedNote)
 			t = ""
 		}
 		*v = t

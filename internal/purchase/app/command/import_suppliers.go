@@ -341,7 +341,7 @@ type supplierDraft struct {
 func readSupplierRow(r ImportSupplierRow) supplierDraft {
 	var dr supplierDraft
 	note := func(field, original string) {
-		dr.notes = append(dr.notes, supplier.DroppedNote(field, completeness.NoteInvalid, original))
+		dr.notes = append(dr.notes, completeness.DroppedNote(field, completeness.NoteInvalid, original))
 	}
 	d := supplier.Details{Name: strings.TrimSpace(r.Name), Kind: supplier.KindSupplier, GSTIN: r.GSTIN, PAN: r.PAN,
 		Address: joinAddress(r.Address1, r.Address2, r.Address3, r.City, r.Pincode), Phone: r.Phone, Email: r.Email,

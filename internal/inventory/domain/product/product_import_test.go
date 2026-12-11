@@ -260,3 +260,12 @@ func TestNew_RecordsTheCreator(t *testing.T) {
 	require.Equal(t, actor, p.CreatedBy())
 	require.Equal(t, uuid.Nil, p.OperatorPersonID())
 }
+
+// A dropped value holding U+0000 is invalid_characters and never quoted (completeness.DroppedNote).
+func TestNormaliseImport_ANULIsNeverQuoted(t *testing.T) {
+	t.Parallel()
+	_, notes := product.NormaliseImport(product.ImportSpec{SKU: "1001", Name: "X", HSNCode: "3004\x009", DosageForm: "Tab\x00let",
+		DrugScheduleClassID: "H\x00"})
+	require.Equal(t, []completeness.Note{{Field: "dosage_form", Code: "invalid_characters"}, {Field: "hsn_code", Code: "invalid_characters"},
+		{Field: "drug_schedule", Code: "invalid_characters"}}, notes)
+}

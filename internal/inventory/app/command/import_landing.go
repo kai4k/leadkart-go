@@ -333,9 +333,9 @@ func landedState(gaps []completeness.Gap) bulkimport.State {
 	return bulkimport.StateCreated
 }
 
-// note is a dropped value's note.
+// note is a dropped value's note (completeness.DroppedNote: one holding U+0000 is never quoted).
 func note(field, code, original string) completeness.Note {
-	return completeness.Note{Field: field, Code: code, Original: original}
+	return completeness.DroppedNote(field, code, original)
 }
 
 // trimmed is s without its outer spaces.

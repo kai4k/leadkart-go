@@ -184,19 +184,17 @@ func (b *billRow) date(field, raw string, required bool) time.Time {
 }
 
 // billAmount keeps the bill's full amount (any sign: a supplier's is signed as its open amount), or
-// drops a cell that is not money with a note.
+// drops a cell that is not money with a note (completeness.DroppedNote: one holding U+0000 is never
+// quoted).
 func (b *billRow) billAmount(raw string) {
 	s := strings.TrimSpace(raw)
-	switch {
-	case s == "":
-	case textlimit.NoNUL(fieldBillAmount, s) != nil:
-		b.notes = append(b.notes, completeness.Note{Field: fieldBillAmount, Code: completeness.NoteInvalidCharacters})
-	default:
-		paise, ok := bulkimport.ParseRupees(s)
-		if !ok {
-			b.notes = append(b.notes, completeness.Note{Field: fieldBillAmount, Code: completeness.NoteInvalid, Original: s})
-			return
-		}
-		b.billAmountPaise = &paise
+	if s == "" {
+		return
 	}
+	paise, ok := bulkimport.ParseRupees(s)
+	if !ok {
+		b.notes = append(b.notes, completeness.DroppedNote(fieldBillAmount, completeness.NoteInvalid, s))
+		return
+	}
+	b.billAmountPaise = &paise
 }

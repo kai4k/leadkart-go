@@ -498,3 +498,21 @@ func TestImportCustomerAccounts_ARetryNamesItsImport(t *testing.T) {
 	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
 	require.Zero(t, ci.ledger.knownCalled)
 }
+
+// A value holding U+0000 is refused as every kind refuses it: a name is to fix, invalid_characters; any
+// other value is dropped with an invalid_characters note that never quotes it (the wire contract).
+func TestImportCustomerAccounts_ANULIsInvalidCharactersNeverQuoted(t *testing.T) {
+	t.Parallel()
+	ci := newCustomerImport(t)
+	res := ci.commit(t, customerRow("C1", "Nul\x00Co"),
+		customerRow("C2", "Sharma Medicals", phoneOf("98290\x0012345"), pincode("302\x00001"),
+			func(r *command.ImportCustomerRow) {
+				r.GSTIN, r.PAN, r.Email, r.CreditLimit, r.TermsDays = "08ABCPE\x001234F1Z5", "AB\x00", "a\x00@b.in", "1\x000", "3\x000"
+			}))
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeInvalidCharacters, Field: "name"}}, res.Rows[0].Reasons)
+	require.Equal(t, bulkimport.StateIncomplete, res.Rows[1].State)
+	for _, n := range res.Rows[1].Notes {
+		require.Equal(t, completeness.Note{Field: n.Field, Code: completeness.NoteInvalidCharacters}, n)
+	}
+	require.Len(t, res.Rows[1].Notes, 7)
+}

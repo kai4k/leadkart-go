@@ -1,7 +1,6 @@
 package product
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -53,12 +52,12 @@ type ImportSpec struct {
 func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	var notes []completeness.Note
 	drop := func(field, code, original string) {
-		notes = append(notes, completeness.Note{Field: field, Code: code, Original: original})
+		notes = append(notes, completeness.DroppedNote(field, code, original))
 	}
 	text := func(field string, v *string, maxChars int) {
 		t := strings.TrimSpace(*v)
 		if err := textlimit.Chars(field, t, maxChars); err != nil {
-			drop(field, textNoteCode(err), *v)
+			drop(field, completeness.NoteTooLong, *v) // a NUL makes it invalid characters (DroppedNote)
 			t = ""
 		}
 		*v = t
@@ -99,14 +98,6 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 		spec.DefaultSaleRatePaise = 0
 	}
 	return spec, notes
-}
-
-// textNoteCode is the note code of a textlimit refusal.
-func textNoteCode(err error) string {
-	if errors.Is(err, textlimit.ErrInvalidCharacters) {
-		return completeness.NoteInvalidCharacters
-	}
-	return completeness.NoteTooLong
 }
 
 func isUUID(s string) bool {

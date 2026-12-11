@@ -47,7 +47,9 @@ type ImportCells struct {
 // state is to fix, never created.
 func NormaliseImport(d Details, cells ImportCells) (Details, []completeness.Note) {
 	var notes []completeness.Note
-	drop := func(field, code, original string) { notes = append(notes, DroppedNote(field, code, original)) }
+	drop := func(field, code, original string) {
+		notes = append(notes, completeness.DroppedNote(field, code, original))
+	}
 	d = importIdentity(d, cells.State, drop)
 	if dl := strings.ToUpper(strings.TrimSpace(d.DrugLicence)); dl != "" {
 		if _, err := druglicence.New(dl); err != nil {
@@ -121,14 +123,4 @@ func cellOr(cell, value string) string {
 		return cell
 	}
 	return value
-}
-
-// DroppedNote is the note on a value an import left empty: a value holding U+0000 is invalid characters
-// and never quoted, whatever else is wrong with it (it may carry spoofing characters, and the bulk
-// contract's ImportNote leaves its original out).
-func DroppedNote(field, code, original string) completeness.Note {
-	if textlimit.NoNUL(field, original) != nil {
-		return completeness.Note{Field: field, Code: completeness.NoteInvalidCharacters}
-	}
-	return completeness.Note{Field: field, Code: code, Original: original}
 }
