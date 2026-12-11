@@ -140,7 +140,7 @@ func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersC
 		out, err = h.land(ctx, cmd, now)
 	case cmd.Request.DryRun:
 		out, _, _, err = h.decide(ctx, cmd, now)
-		forgetNewIDs(out)
+		bulkimport.ForDryRun(out)
 	default:
 		err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
 			var lerr error
@@ -157,17 +157,8 @@ func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersC
 	return bulkimport.LandingResult{ImportID: cmd.Request.ImportID, Rows: out}, nil
 }
 
-// forgetNewIDs drops the ids a dry run minted: it created nothing. An already-there row keeps its record.
-func forgetNewIDs(rows []bulkimport.Landed) {
-	for i := range rows {
-		if rows[i].State == bulkimport.StateCreated || rows[i].State == bulkimport.StateIncomplete {
-			rows[i].ID = ""
-		}
-	}
-}
-
-// land writes what decide judged, in the transaction on ctx: the new suppliers, the ledger's one Land
-// (no holds on a retry) and the chunk's event.
+// land writes what decide judged, in the transaction on ctx: the new suppliers, the ledger tail
+// ([bulkimport.Commit]: no holds on a retry) and the chunk's event.
 func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCommand, now time.Time) ([]bulkimport.Landed, error) {
 	out, made, holds, err := h.decide(ctx, cmd, now)
 	if err != nil {
@@ -176,16 +167,13 @@ func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCom
 	if err := h.suppliers.AddMany(ctx, cmd.TenantID, made); err != nil {
 		return nil, err
 	}
-	if cmd.Retry {
-		holds = nil // a retry holds nothing: its row is the inbox's already
-	}
-	l := bulkimport.LandingOf(out, holds)
-	tid := tenancy.ID(cmd.TenantID.String())
-	failed, err := h.ledger.Land(ctx, tid, cmd.Request.ImportID, bulkimport.KindSuppliers, cmd.Actor, l)
+	facts, err := bulkimport.Commit(ctx, h.ledger, bulkimport.Chunk{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
+		ImportID: cmd.Request.ImportID, Kind: bulkimport.KindSuppliers, FileName: cmd.Request.FileName, Retry: cmd.Retry,
+		LastChunk: cmd.Request.LastChunk}, out, holds, h.newChunkID(), now)
 	if err != nil {
 		return nil, err
 	}
-	ev, err := chunkEvent(cmd, out, made, failed, h.newChunkID(), now)
+	ev, err := chunkEvent(cmd, facts, made)
 	if err != nil {
 		return nil, err
 	}
@@ -195,16 +183,11 @@ func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCom
 	return out, nil
 }
 
-// chunkEvent is the chunk's one SuppliersImportedV1: its counts, its author and the suppliers it made.
-func chunkEvent(cmd ImportSuppliersCommand, out []bulkimport.Landed, made []*supplier.Supplier, failed int, chunk uuid.UUID, now time.Time,
-) (integrationevents.SuppliersImportedV1, error) {
+// chunkEvent is the chunk's one SuppliersImportedV1: its facts and the suppliers it made.
+func chunkEvent(cmd ImportSuppliersCommand, facts bulkimport.ChunkFacts, made []*supplier.Supplier) (integrationevents.SuppliersImportedV1, error) {
 	tid, err := uuid.Parse(cmd.TenantID.String())
 	if err != nil {
 		return integrationevents.SuppliersImportedV1{}, fmt.Errorf("import suppliers: tenant id: %w", err)
-	}
-	created, incomplete, alreadyThere, _ := bulkimport.Tally(out)
-	if cmd.Retry {
-		failed = 0
 	}
 	ids := make([]uuid.UUID, 0, len(made))
 	for _, s := range made {
@@ -214,13 +197,7 @@ func chunkEvent(cmd ImportSuppliersCommand, out []bulkimport.Landed, made []*sup
 		}
 		ids = append(ids, id)
 	}
-	return integrationevents.SuppliersImportedV1{
-		ChunkFacts: bulkimport.ChunkFacts{ImportID: cmd.Request.ImportID, ChunkID: chunk, Kind: bulkimport.KindSuppliers,
-			FileName: cmd.Request.FileName, ActorMembershipID: cmd.Actor.MembershipID, OperatorPersonID: cmd.Actor.OperatorPersonID,
-			Created: created + incomplete, Incomplete: incomplete, AlreadyThere: alreadyThere, Failed: failed, Retry: cmd.Retry,
-			LastChunk: cmd.Request.LastChunk, At: now.UTC()},
-		TenantIDClaim: tid, SupplierIDs: ids,
-	}, nil
+	return integrationevents.SuppliersImportedV1{ChunkFacts: facts, TenantIDClaim: tid, SupplierIDs: ids}, nil
 }
 
 // decide judges every row of the chunk (rules 1 to 7) and builds the suppliers of the rows that land,

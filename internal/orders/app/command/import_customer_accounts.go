@@ -175,9 +175,6 @@ func (h ImportCustomerAccountsHandler) land(ctx context.Context, cmd ImportCusto
 	if req.DryRun {
 		return bulkimport.LandingResult{ImportID: req.ImportID, Rows: rows}, nil
 	}
-	if cmd.Retry {
-		holds = nil // a retry holds nothing: its row is the inbox's already
-	}
 	if err := h.write(ctx, cmd, rows, customers, holds); err != nil {
 		return bulkimport.LandingResult{}, err
 	}
@@ -243,8 +240,8 @@ func nameRepeatedPhones(rows []bulkimport.Landed, customers map[int]customerRow)
 }
 
 // write lands the chunk inside the transaction on ctx: the leads first, then their accounts, then
-// the ledger (claims, then holds; a retry holds nothing, so its holds are nil), then the chunk's one
-// event.
+// the ledger tail ([bulkimport.Commit]: claims, then holds; a retry holds nothing), then the chunk's
+// one event.
 func (h ImportCustomerAccountsHandler) write(ctx context.Context, cmd ImportCustomerAccountsCommand, rows []bulkimport.Landed,
 	customers map[int]customerRow, holds []bulkimport.Held) error {
 	at := h.now().UTC()
@@ -286,22 +283,13 @@ func (h ImportCustomerAccountsHandler) write(ctx context.Context, cmd ImportCust
 			return fmt.Errorf("orders import: accounts: %w", err)
 		}
 	}
-	held, err := h.ledger.Land(ctx, tenancy.ID(cmd.TenantID.String()), importID, bulkimport.KindCustomerAccounts, cmd.Actor,
-		bulkimport.LandingOf(rows, holds))
+	facts, err := bulkimport.Commit(ctx, h.ledger, bulkimport.Chunk{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
+		ImportID: importID, Kind: bulkimport.KindCustomerAccounts, FileName: cmd.Request.FileName, Retry: cmd.Retry,
+		LastChunk: cmd.Request.LastChunk}, rows, holds, h.newChunkID(), at)
 	if err != nil {
-		return fmt.Errorf("orders import: ledger: %w", err)
+		return fmt.Errorf("orders import: %w", err)
 	}
-	created, incomplete, alreadyThere, _ := bulkimport.Tally(rows)
-	evt := integrationevents.CustomerAccountsImportedV1{
-		ChunkFacts: bulkimport.ChunkFacts{
-			ImportID: importID, ChunkID: h.newChunkID(), Kind: bulkimport.KindCustomerAccounts,
-			FileName: cmd.Request.FileName, ActorMembershipID: cmd.Actor.MembershipID, OperatorPersonID: cmd.Actor.OperatorPersonID,
-			Created: created + incomplete, Incomplete: incomplete, AlreadyThere: alreadyThere, Failed: held,
-			Retry: cmd.Retry, LastChunk: cmd.Request.LastChunk, At: at,
-		},
-		TenantID: cmd.TenantID.String(),
-		LeadIDs:  leadIDs,
-	}
+	evt := integrationevents.CustomerAccountsImportedV1{ChunkFacts: facts, TenantID: cmd.TenantID.String(), LeadIDs: leadIDs}
 	if evt.LeadIDs == nil {
 		evt.LeadIDs = []uuid.UUID{}
 	}

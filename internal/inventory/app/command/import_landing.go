@@ -144,11 +144,7 @@ func runChunk[D draft, R any](ctx context.Context, d importDeps, name string, c 
 		return bulkimport.LandingResult{}, fmt.Errorf("%s: %w", name, mapConflict(err, clashes...))
 	}
 	if c.dryRun {
-		for i := range res {
-			if res[i].State != bulkimport.StateAlreadyThere {
-				res[i].ID = ""
-			}
-		}
+		bulkimport.ForDryRun(res)
 	}
 	return bulkimport.LandingResult{ImportID: c.importID, Rows: res}, nil
 }
@@ -248,33 +244,19 @@ func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []maker
 	}, nil
 }
 
-// land runs a commit's ledger steps and its one chunk event: the created rows claim their keys,
-// the to-fix rows are held in the Import inbox (holds; never on a retry: the row is in the inbox
-// already), and newEvent builds the chunk's event from its facts and the ids of the records it created.
+// land runs a commit's ledger tail ([bulkimport.Commit]: the created rows claim their keys, the to-fix
+// rows are held in the Import inbox, never on a retry) and its one chunk event: newEvent builds the chunk's event from its facts and the ids of the records it created.
 func land(ctx context.Context, d importDeps, kind bulkimport.Kind, c chunkMeta, res []bulkimport.Landed, holds []bulkimport.Held,
 	newEvent func(f bulkimport.ChunkFacts, tenantID uuid.UUID, recordIDs []uuid.UUID) integrationevents.Event,
 ) error {
-	if c.retry {
-		holds = nil
-	}
-	tid := tenancy.ID(c.tenantID.String())
-	held, err := d.ledger.Land(ctx, tid, c.importID, kind, c.actor, bulkimport.LandingOf(res, holds))
-	if err != nil {
-		return fmt.Errorf("land the chunk: %w", err)
-	}
 	tenantUUID, err := uuid.Parse(c.tenantID.String())
 	if err != nil {
 		return fmt.Errorf("tenant id: %w", err)
 	}
-	created, incomplete, already, _ := bulkimport.Tally(res)
-	facts := bulkimport.ChunkFacts{
-		ImportID: c.importID, ChunkID: d.newChunkID(), Kind: kind, FileName: c.fileName,
-		ActorMembershipID: c.actor.MembershipID, OperatorPersonID: c.actor.OperatorPersonID,
-		Created: created + incomplete, Incomplete: incomplete, AlreadyThere: already, Failed: held,
-		Retry: c.retry, LastChunk: c.lastChunk, At: d.now().UTC(),
-	}
-	if c.retry {
-		facts.Failed = 0
+	facts, err := bulkimport.Commit(ctx, d.ledger, bulkimport.Chunk{Tenant: tenancy.ID(c.tenantID.String()), Actor: c.actor,
+		ImportID: c.importID, Kind: kind, FileName: c.fileName, Retry: c.retry, LastChunk: c.lastChunk}, res, holds, d.newChunkID(), d.now())
+	if err != nil {
+		return err
 	}
 	ids, err := recordIDs(res)
 	if err != nil {
