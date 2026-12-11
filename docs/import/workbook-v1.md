@@ -54,6 +54,13 @@ A dry run writes nothing, so a sheet's dry run cannot see the rows earlier sheet
 
 The bound is per link column: a chunk of 500 rows references at most 500 parents in each of its link columns (two on Batches, one on Products and Open bills) and repeats at most 500 of its own keys, so the worst chunk, a full Batches chunk, needs 1,500 and the cap always fits. The keys count toward the 1 MiB body limit like the rows (`413 import_chunk_too_large`); a chunk with long keys is sent in fewer rows. A commit never carries `assume_keys`: it sees what earlier commits landed.
 
+## When a sheet fails
+
+Both importers send every sheet's dry run first, in link order, then every sheet's commit in the same order, with the same chunks and import ids. They differ on a failure (Go answering a chunk with a failure, or with an answer that is not the contract):
+
+- The command-line importer (`cmd/import-workbook`) stops the whole run: a failed dry run stops it before any commit, a failed commit stops it there (a re-run answers the rows already landed `already_there`).
+- The in-app whole-workbook import stops only the sheets that depend on the failed one: the sheets whose rows name a key of it, and in turn the sheets that depend on those. The other sheets go on, and each stopped sheet names the sheet that stopped it. A sheet that is refused, that the person may not import or that has no rows is not sent and stops nothing: Go judges the keys its dependents name (`waiting_for`). A network failure, a timeout, a `5xx` or a `429` leaves the chunk unanswered and pauses the whole run until it is retried with the same `X-Command-Id`.
+
 ## Suppliers (`suppliers`)
 
 | Column | Member | Type | Required |

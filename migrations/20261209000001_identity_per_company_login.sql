@@ -26,7 +26,7 @@
 --     to one of them, while its stamp is unchanged.
 --
 -- No data change (pre-launch): no credential is carried over; a development database is
--- recreated (BFF_API_CHANGES 5q).
+-- recreated (BFF_API_CHANGES 5s).
 --
 -- RLS. Like identity.persons, which held these columns, the table is read across tenants by the
 -- anonymous sign-in and is not tenant-scoped; access is the application's (the login commands).
