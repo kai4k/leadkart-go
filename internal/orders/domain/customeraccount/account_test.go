@@ -150,6 +150,15 @@ func TestResolveTerms(t *testing.T) {
 	require.Equal(t, 90, customeraccount.ResolveTerms(ptr(90), acc, 30), "the order's own terms win")
 }
 
+// A customer's own terms, else the company default: the one rule an order and an imported opening
+// bill resolve terms by.
+func TestTermsOr(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, 30, customeraccount.TermsOr(nil, 30))
+	require.Equal(t, 0, customeraccount.TermsOr(ptr(0), 30), "zero days is the customer's own terms")
+	require.Equal(t, 60, customeraccount.TermsOr(ptr(60), 30))
+}
+
 func TestState(t *testing.T) {
 	t.Parallel()
 	acc := newAccount(t)

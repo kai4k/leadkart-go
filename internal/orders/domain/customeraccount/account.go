@@ -249,17 +249,26 @@ type ExposureReader interface {
 	LockCredit(ctx context.Context, tenantID tenant.ID, leadID string) error
 }
 
-// ResolveTerms is the credit terms an order is confirmed under: its own override, else the
-// customer's, else the company default.
+// ResolveTerms is the credit terms an order is confirmed under: its own override, else [TermsOr]
+// the customer's and the company default.
 func ResolveTerms(orderTerms *int, a *Account, companyDefault int) int {
-	switch {
-	case orderTerms != nil:
+	if orderTerms != nil {
 		return *orderTerms
-	case a != nil && a.termsDays != nil:
-		return *a.termsDays
-	default:
-		return companyDefault
 	}
+	var own *int
+	if a != nil {
+		own = a.termsDays
+	}
+	return TermsOr(own, companyDefault)
+}
+
+// TermsOr is a customer's credit terms: its own (customerTerms, nil when the customer has none set),
+// else the company default. An order and an imported opening bill both resolve terms by it.
+func TermsOr(customerTerms *int, companyDefault int) int {
+	if customerTerms != nil {
+		return *customerTerms
+	}
+	return companyDefault
 }
 
 // Reason is why the credit gate stops an order.

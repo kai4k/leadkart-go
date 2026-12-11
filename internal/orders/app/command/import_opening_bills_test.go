@@ -250,6 +250,8 @@ func TestImportOpeningBills_TheRowRules(t *testing.T) {
 		"a party key over 200":        {aBill("R", customer(strings.Repeat("c", 201))), []bulkimport.Reason{{Code: "too_long", Field: "party_key"}}},
 		"a supplier not yet landed":   {aBill("R", supplier("S9")), []bulkimport.Reason{{Code: "waiting_for", Field: "party_key", Ref: &bulkimport.Ref{Kind: "suppliers", SourceKey: "S9"}}}},
 		"an unknown entry":            {aBill("R", entry("Credit note")), []bulkimport.Reason{{Code: "invalid", Field: "entry"}}},
+		"an entry typo, no number":    {aBill("R", entry("Opening diff"), number("")), []bulkimport.Reason{{Code: "invalid", Field: "entry"}}},
+		"no number and no date":       {aBill("R", number(""), billDate("")), []bulkimport.Reason{{Code: "required", Field: "bill_number"}, {Code: "required", Field: "bill_date"}}},
 		"a bill without its number":   {aBill("R", number("")), []bulkimport.Reason{{Code: "required", Field: "bill_number"}}},
 		"a bill number over 100":      {aBill("R", number(strings.Repeat("9", 101))), []bulkimport.Reason{{Code: "too_long", Field: "bill_number"}}},
 		"a bill number holding NUL":   {aBill("R", number("INV"+nul)), []bulkimport.Reason{{Code: "invalid_characters", Field: "bill_number"}}},
@@ -407,9 +409,10 @@ func TestImportOpeningBills_AFailingSideFailsTheChunk(t *testing.T) {
 
 func TestImportOpeningBillRow_Label(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, "INV-1", billRow("B", number("INV-1")).Label())
-	require.Equal(t, "difference", billRow("B", entry("Opening difference"), number("X")).Label())
-	require.Equal(t, "bill_number", billRow("B").LabelField())
+	require.Equal(t, "INV-1", billRow("B", number(" INV-1 ")).Label())
+	// never empty: Bill number is required only on a bill, which normaliseBill judges with the row's other faults
+	require.NotEmpty(t, billRow("B").Label())
+	require.NotEmpty(t, billRow("B", entry("Opening diff")).Label())
 }
 
 // A retry lands under the import that held its row: one naming none is refused before anything is read.

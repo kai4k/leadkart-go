@@ -347,9 +347,10 @@ func (h ImportOpeningBillsHandler) terms(ctx context.Context, tid tenant.ID, bil
 		return nil, nil, fmt.Errorf("opening bills import: account terms: %w", err)
 	}
 	return func(lead string) int {
+		var terms *int
 		if d, ok := own[lead]; ok {
-			return d
+			terms = &d
 		}
-		return rules.DefaultTermsDays
+		return customeraccount.TermsOr(terms, rules.DefaultTermsDays)
 	}, supplierTerms, nil
 }
