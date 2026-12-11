@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -43,7 +44,8 @@ Modes (credentials come from the environment only; a credential flag is a usage 
 Signing in ends this account's other session (one device per login).
 
 Environment:
-  LEADKART_API_URL            the Go API's address, e.g. https://api.example.com
+  LEADKART_API_URL            the Go API's address, e.g. https://api.example.com; https only,
+                              plain http only to localhost, 127.0.0.1 or ::1
   LEADKART_OPERATOR_EMAIL     operator mode: the operator's email
   LEADKART_OPERATOR_PASSWORD  operator mode: the operator's password
   LEADKART_ADMIN_EMAIL        admin mode: the company admin's email
@@ -98,6 +100,9 @@ func cli(ctx context.Context, args []string, getenv func(string) string, stdout,
 	apiURL := strings.TrimSpace(getenv(envAPIURL))
 	if apiURL == "" {
 		return usageErr(fmt.Errorf("set %s to the Go API's address", envAPIURL))
+	}
+	if err := checkAPIURL(apiURL); err != nil {
+		return usageErr(err)
 	}
 	book, err := workbook.Read(opts.workbook)
 	if err != nil {
@@ -202,4 +207,21 @@ func resultPath(path string, dryRun bool) string {
 		suffix = ".dry-run.result.xlsx"
 	}
 	return strings.TrimSuffix(path, filepath.Ext(path)) + suffix
+}
+
+// checkAPIURL refuses an API address the credentials could leave in clear text: https only, except
+// plain http to this machine (localhost, 127.0.0.1, ::1) for a local API (final review I3).
+func checkAPIURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err == nil && u.Host != "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			return nil
+		case "http":
+			if h := u.Hostname(); h == "localhost" || h == "127.0.0.1" || h == "::1" {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%s must be an https:// address (plain http only to localhost, 127.0.0.1 or ::1)", envAPIURL)
 }

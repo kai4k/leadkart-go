@@ -25,7 +25,8 @@ Modes (credentials come from the environment only; a credential flag is a usage 
 Signing in ends this account's other session (one device per login).
 
 Environment:
-  LEADKART_API_URL            the Go API's address, e.g. https://api.example.com
+  LEADKART_API_URL            the Go API's address, e.g. https://api.example.com; https only,
+                              plain http only to localhost, 127.0.0.1 or ::1
   LEADKART_OPERATOR_EMAIL     operator mode: the operator's email
   LEADKART_OPERATOR_PASSWORD  operator mode: the operator's password
   LEADKART_ADMIN_EMAIL        admin mode: the company admin's email
