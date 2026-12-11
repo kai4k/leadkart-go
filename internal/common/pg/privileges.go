@@ -73,6 +73,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		// once and never rewritten, an opening payable's settlement moves (ADR 0071, Task 9 H8).
 		"orders.opening_receivables": {"SELECT", "INSERT"},
 		"purchase.opening_payables":  {"SELECT", "INSERT", "UPDATE"},
+		// A login is never deleted: a leaver's stays, switched off by its membership (ADR 0079, final review M7).
+		"identity.membership_logins": {"SELECT", "INSERT", "UPDATE"},
 	}
 }
 
@@ -270,7 +272,7 @@ func VerifyApplicationPrivileges(ctx context.Context, db interface {
 			"and of the later migrations that take privileges away again (20261125000003_audit_log_is_kept_forever.sql, 20261125000004_dead_letter_replay.sql, "+
 			"20261126100013_history_tables_append_only.sql, 20261130070002_backlog_history_tables_append_only.sql, "+
 			"20261203010005_purchase_bill_receipts_write_once.sql, 20261203020005_identity_email_change_requests_kept.sql, "+
-			"20261210030002_imports_inbox_grants.sql, 20261210040003_opening_balances_kept.sql) by hand "+
+			"20261210030002_imports_inbox_grants.sql, 20261210040003_opening_balances_kept.sql, 20261211000003_identity_membership_logins_kept.sql) by hand "+
 			"(docs/deploy/production-checklist.md, \"The application role\"), then `migrate up`. "+
 			"To avoid it: create the role BEFORE the first migration and run every migration as the same owner role", role, missing)
 	}
@@ -327,7 +329,7 @@ func verifyNoExtraPrivileges(ctx context.Context, db interface {
 	return fmt.Errorf("pg: the application's database role holds %s on table %s, which is append-only for the application (ADR 0071: data is never deleted). "+
 		"Fix as the OWNER role: REVOKE %s ON %s FROM leadkart_app, and run the Up block of every migration that takes privileges away "+
 		"(20261125000003_audit_log_is_kept_forever.sql, 20261125000004_dead_letter_replay.sql, "+
-		"20261126100013_history_tables_append_only.sql, 20261210030002_imports_inbox_grants.sql, 20261210040003_opening_balances_kept.sql) after any repair that re-runs the grants migrations "+
+		"20261126100013_history_tables_append_only.sql, 20261210030002_imports_inbox_grants.sql, 20261210040003_opening_balances_kept.sql, 20261211000003_identity_membership_logins_kept.sql) after any repair that re-runs the grants migrations "+
 		"(docs/deploy/production-checklist.md, \"The application role\")", priv, table, priv, table)
 }
 

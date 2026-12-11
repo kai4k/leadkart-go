@@ -595,6 +595,8 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"purchase.bill_receipts":      {"SELECT", "INSERT"},
 		// an email-change request is decided and cancelled, never deleted (ADR 0078)
 		"identity.email_change_requests": {"SELECT", "INSERT", "UPDATE"},
+		// a per-company login is suspended or left, never deleted (ADR 0081 addendum, M7)
+		"identity.membership_logins": {"SELECT", "INSERT", "UPDATE"},
 		// the import log is updated, never deleted; its chunk ledger is append-only (ADR 0080)
 		"imports.import_log":    {"SELECT", "INSERT", "UPDATE"},
 		"imports.import_chunks": {"SELECT", "INSERT"},
@@ -987,7 +989,8 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 		"20261125000003_audit_log_is_kept_forever.sql", "20261125000004_dead_letter_replay.sql",
 		"20261126100013_history_tables_append_only.sql", "20261130070002_backlog_history_tables_append_only.sql",
 		"20261203010005_purchase_bill_receipts_write_once.sql", "20261203020005_identity_email_change_requests_kept.sql",
-		"20261210030002_imports_inbox_grants.sql", "20261210040003_opening_balances_kept.sql"} {
+		"20261210030002_imports_inbox_grants.sql", "20261210040003_opening_balances_kept.sql",
+		"20261211000003_identity_membership_logins_kept.sql"} {
 		raw, rerr := os.ReadFile(filepath.Join(migrationsDir(t), name))
 		if rerr != nil {
 			t.Fatalf("read %s: %v", name, rerr)
