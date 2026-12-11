@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -268,7 +267,7 @@ func TestImportProducts_TheBudgetIsSpentFirst(t *testing.T) {
 	_, err := h.Handle(t.Context(), command.ImportProductsCommand{TenantID: newTenantID(t), Actor: bulkimport.Actor{MembershipID: uuid.New()},
 		Request: bulkimport.LandingRequest[command.ImportProductRow]{DryRun: true, ImportID: uuid.New(), Rows: []command.ImportProductRow{productRow("1", "X")}}})
 	var limited *bulkimport.RateLimitedError
-	require.True(t, errors.As(err, &limited))
+	require.ErrorAs(t, err, &limited)
 }
 
 // A product the domain refuses after the import normalised its values is a defect: the chunk fails

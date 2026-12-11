@@ -50,21 +50,21 @@ func TestFillBatchHandler_FillsTheExpiryOnceThenTheBatchMaySell(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, batches.Add(t.Context(), b))
 	h := command.NewFillBatchHandler(batches, sellabilitytest.Resolver(fixedNow), func() time.Time { return fixedNow })
-	fill := func(f batch.BatchFill) command.FillBatchCommand {
+	fill := func(f batch.Fill) command.FillBatchCommand {
 		return command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: b.ID(), Fill: f}
 	}
 
 	exp := time.Date(2030, 5, 31, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, h.Handle(t.Context(), fill(batch.BatchFill{ExpiryDate: &exp})))
+	require.NoError(t, h.Handle(t.Context(), fill(batch.Fill{ExpiryDate: &exp})))
 	got, err := batches.GetByID(t.Context(), tid, b.ID())
 	require.NoError(t, err)
 	require.True(t, got.HasExpiry())
 	require.True(t, got.ExpiryDate().Equal(exp))
 
 	other := time.Date(2031, 1, 31, 0, 0, 0, 0, time.UTC)
-	err = h.Handle(t.Context(), fill(batch.BatchFill{ExpiryDate: &other}))
+	err = h.Handle(t.Context(), fill(batch.Fill{ExpiryDate: &other}))
 	require.ErrorIs(t, err, completeness.ErrAlreadySet)
-	err = h.Handle(t.Context(), command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: batch.ID(uuid.NewString()), Fill: batch.BatchFill{ExpiryDate: &exp}})
+	err = h.Handle(t.Context(), command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: batch.ID(uuid.NewString()), Fill: batch.Fill{ExpiryDate: &exp}})
 	require.ErrorIs(t, err, batch.ErrNotFound)
 }
 
@@ -108,12 +108,12 @@ func TestFillBatchHandler_RefusesAManufactureDateInTheFuture(t *testing.T) {
 	h := command.NewFillBatchHandler(batches, sellabilitytest.Resolver(fixedNow), func() time.Time { return fixedNow })
 
 	tomorrow := time.Date(fixedNow.Year(), fixedNow.Month(), fixedNow.Day()+1, 0, 0, 0, 0, time.UTC)
-	err = h.Handle(t.Context(), command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: b.ID(), Fill: batch.BatchFill{ManufactureDate: &tomorrow}})
+	err = h.Handle(t.Context(), command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: b.ID(), Fill: batch.Fill{ManufactureDate: &tomorrow}})
 	require.ErrorIs(t, err, batch.ErrManufactureDateInFuture)
 	got, err := batches.GetByID(t.Context(), tid, b.ID())
 	require.NoError(t, err)
 	require.True(t, got.ManufactureDate().IsZero(), "a refused fill changes nothing")
 
 	today := time.Date(fixedNow.Year(), fixedNow.Month(), fixedNow.Day(), 0, 0, 0, 0, time.UTC)
-	require.NoError(t, h.Handle(t.Context(), command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: b.ID(), Fill: batch.BatchFill{ManufactureDate: &today}}))
+	require.NoError(t, h.Handle(t.Context(), command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: b.ID(), Fill: batch.Fill{ManufactureDate: &today}}))
 }

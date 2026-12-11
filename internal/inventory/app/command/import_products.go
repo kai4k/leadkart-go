@@ -186,7 +186,8 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 		}
 		drafts[i].p = p
 		gaps := p.MissingFields(required)
-		res[i].State, res[i].ID, res[i].MissingFields, res[i].Notes = landedState(gaps), p.ID().String(), gaps, append(notes, dropped...)
+		notes = append(notes, dropped...)
+		res[i].State, res[i].ID, res[i].MissingFields, res[i].Notes = landedState(gaps), p.ID().String(), gaps, notes
 	}
 	return res, drafts, nil
 }

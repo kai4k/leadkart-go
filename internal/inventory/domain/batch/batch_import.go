@@ -196,8 +196,8 @@ func (b *Batch) MissingFields() []completeness.Gap {
 	return gaps
 }
 
-// BatchFill sets missing printed fields; nil leaves a field alone.
-type BatchFill struct {
+// Fill sets missing printed fields; nil leaves a field alone.
+type Fill struct {
 	ExpiryDate, ManufactureDate                  *time.Time
 	ManufacturerName, ManufacturingLicenceNumber *string
 	MRPPaise, PurchasePricePaise                 *int64
@@ -210,7 +210,7 @@ type BatchFill struct {
 // changes nothing. The business-day bound on the manufacture date is the caller's (as create).
 // A fill that sets something bumps the version, as every batch write does, and records a
 // [FilledEvent] naming the filled fields and the actor.
-func (b *Batch) Fill(actorID membership.ID, f BatchFill, now time.Time) error {
+func (b *Batch) Fill(actorID membership.ID, f Fill, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}

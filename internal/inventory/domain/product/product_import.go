@@ -236,8 +236,8 @@ func (p *Product) MissingFields(scheduleRequired bool) []completeness.Gap {
 	}.MissingFields(scheduleRequired)
 }
 
-// ProductFill sets missing catalogue fields; nil leaves a field alone.
-type ProductFill struct {
+// Fill sets missing catalogue fields; nil leaves a field alone.
+type Fill struct {
 	DosageForm, PackSize, HSNCode *string
 }
 
@@ -247,7 +247,7 @@ type ProductFill struct {
 // value is checked before any is set, so a refused fill changes nothing. A fill that sets a
 // field records an UpdatedEvent naming the filled fields, by actorID; the same values again
 // change nothing and record nothing.
-func (p *Product) Fill(actorID membership.ID, f ProductFill, now time.Time) error {
+func (p *Product) Fill(actorID membership.ID, f Fill, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}

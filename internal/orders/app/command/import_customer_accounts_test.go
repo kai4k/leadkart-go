@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -458,7 +457,7 @@ func TestImportCustomerAccounts_APhoneTakenMeanwhileIsRetriedOnce(t *testing.T) 
 		Actor: bulkimport.Actor{MembershipID: custActor}, CommandID: custCommand,
 		Request: bulkimport.LandingRequest[command.ImportCustomerRow]{ImportID: custImport,
 			Rows: []command.ImportCustomerRow{customerRow("C2", "Gupta Pharma")}}})
-	require.True(t, errors.Is(err, bulkimport.ErrConflict), "err = %v", err)
+	require.ErrorIs(t, err, bulkimport.ErrConflict)
 }
 
 // A to-fix row holding U+0000 in a member its reasons and notes do not name answers the note its held

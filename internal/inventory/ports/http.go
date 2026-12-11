@@ -670,7 +670,7 @@ func handleFillBatch(log *slog.Logger, a app.Application) http.Handler {
 		if !decodeStrict(w, r, &req) {
 			return
 		}
-		fill := batch.BatchFill{
+		fill := batch.Fill{
 			MRPPaise: req.MRPPaise, PurchasePricePaise: req.PurchasePricePaise,
 			ManufacturerName: req.ManufacturerName, ManufacturingLicenceNumber: req.ManufacturingLicenceNumber,
 			ManufactureDate: req.ManufactureDate,

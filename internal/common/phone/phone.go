@@ -70,7 +70,7 @@ func ParseIndianMobile(raw string) (Number, bool) {
 		case r >= '0' && r <= '9':
 			digits = append(digits, byte(r))
 		case r == '+' && len(digits) == 0 && i == leadingSpace(raw):
-		case r == ' ' || r == '-' || r == '.' || r == '(' || r == ')':
+		case isSeparator(r):
 		default:
 			return Number{}, false
 		}
@@ -98,4 +98,10 @@ func leadingSpace(raw string) int {
 		}
 	}
 	return len(raw)
+}
+
+// isSeparator reports whether r is a character people write between a number's digits (space,
+// hyphen, dot, parenthesis); ParseIndianMobile drops it.
+func isSeparator(r rune) bool {
+	return r == ' ' || r == '-' || r == '.' || r == '(' || r == ')'
 }

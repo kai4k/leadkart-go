@@ -19,7 +19,7 @@ type FillBatchCommand struct {
 	TenantID          tenant.ID
 	ActorMembershipID membership.ID
 	BatchID           batch.ID
-	Fill              batch.BatchFill
+	Fill              batch.Fill
 }
 
 // FillBatchHandler runs the fill under the repository's transaction (TDL UpdateFn).

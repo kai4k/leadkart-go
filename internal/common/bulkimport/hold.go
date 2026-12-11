@@ -3,6 +3,7 @@ package bulkimport
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -125,7 +126,7 @@ func decodeObject(payload []byte) (map[string]any, error) {
 	dec.UseNumber()
 	var obj map[string]any
 	if err := dec.Decode(&obj); err != nil || obj == nil {
-		return nil, fmt.Errorf("the row is not a JSON object")
+		return nil, errors.New("the row is not a JSON object")
 	}
 	return obj, nil
 }

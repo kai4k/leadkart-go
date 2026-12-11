@@ -62,24 +62,6 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 		return false, err
 	}
 	next := l.profile
-	if patch.ContactName != nil {
-		next.ContactName = *patch.ContactName
-	}
-	if patch.PhoneE164 != nil {
-		next.PhoneE164 = *patch.PhoneE164
-	}
-	if patch.City != nil {
-		next.City = *patch.City
-	}
-	if patch.District != nil {
-		next.District = *patch.District
-	}
-	if patch.StateCode != nil {
-		next.StateCode = *patch.StateCode
-	}
-	if patch.Pincode != nil {
-		next.Pincode = *patch.Pincode
-	}
 	if patch.BusinessType != nil {
 		next.BusinessType = *patch.BusinessType
 	}
@@ -87,6 +69,8 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 		next.MedicineSystem = *patch.MedicineSystem
 	}
 	for _, f := range []struct{ dst, in *string }{
+		{&next.ContactName, patch.ContactName}, {&next.PhoneE164, patch.PhoneE164}, {&next.City, patch.City},
+		{&next.District, patch.District}, {&next.StateCode, patch.StateCode}, {&next.Pincode, patch.Pincode},
 		{&next.GSTIN, patch.GSTIN}, {&next.AddressLine1, patch.AddressLine1}, {&next.AddressLine2, patch.AddressLine2},
 		{&next.DrugLicenceNumbers, patch.DrugLicenceNumbers}, {&next.ContactPerson, patch.ContactPerson},
 	} {

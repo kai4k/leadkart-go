@@ -257,12 +257,6 @@ func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []maker
 	}, nil
 }
 
-// landedRecord is one row a commit created: its index in the chunk and the record id.
-type landedRecord struct {
-	index int
-	id    string
-}
-
 // land runs a commit's ledger steps and its one chunk event: the created rows claim their keys,
 // the to-fix rows are held in the Import inbox (never on a retry: the row is in the inbox already),
 // and newEvent builds the chunk's event from its facts and the ids of the records it created.

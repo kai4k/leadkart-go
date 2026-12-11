@@ -106,8 +106,8 @@ func TestNew_HasARateAndNoGaps(t *testing.T) {
 func TestNormaliseImport_DropsInvalidOptionalWithANote(t *testing.T) {
 	t.Parallel()
 	spec, notes := product.NormaliseImport(product.ImportSpec{SKU: "1001", Name: "X", HSNCode: "30049", DosageForm: strings.Repeat("T", 51)})
-	require.Equal(t, "", spec.HSNCode)
-	require.Equal(t, "", spec.DosageForm)
+	require.Empty(t, spec.HSNCode)
+	require.Empty(t, spec.DosageForm)
 	require.Equal(t, []completeness.Note{{Field: "dosage_form", Code: "too_long", Original: strings.Repeat("T", 51)}, {Field: "hsn_code", Code: "invalid", Original: "30049"}}, notes)
 }
 
@@ -124,13 +124,13 @@ func TestNormaliseImport_EveryOptionalField(t *testing.T) {
 	require.Equal(t, " X ", spec.Name)
 	require.Equal(t, "Tablet", spec.DosageForm)
 	require.Equal(t, "3004", spec.HSNCode)
-	require.Equal(t, "", spec.PackSize)
-	require.Equal(t, "", spec.GSTRateID)
+	require.Empty(t, spec.PackSize)
+	require.Empty(t, spec.GSTRateID)
 	require.Equal(t, 0, spec.GSTRateBps)
-	require.Equal(t, "", spec.ProductCategory)
-	require.Equal(t, "", spec.Manufacturer)
-	require.Equal(t, "", spec.Composition)
-	require.Equal(t, "", spec.DrugScheduleClassID)
+	require.Empty(t, spec.ProductCategory)
+	require.Empty(t, spec.Manufacturer)
+	require.Empty(t, spec.Composition)
+	require.Empty(t, spec.DrugScheduleClassID)
 	require.Equal(t, int64(0), spec.DefaultSaleRatePaise)
 	require.Equal(t, []completeness.Note{
 		{Field: "pack_size", Code: "too_long", Original: strings.Repeat("p", 101)},
@@ -158,19 +158,19 @@ func TestFill_SetsOnlyMissingFields(t *testing.T) {
 	t.Parallel()
 	id, tid, actor := freshIDs(t)
 	p := freshProduct(t) // HSN "30049099"
-	require.ErrorIs(t, p.Fill(actor, product.ProductFill{HSNCode: ptr("3003")}, fixedNow), completeness.ErrAlreadySet)
+	require.ErrorIs(t, p.Fill(actor, product.Fill{HSNCode: ptr("3003")}, fixedNow), completeness.ErrAlreadySet)
 	require.Equal(t, "30049099", p.HSNCode())
 
 	imported, err := product.NewImported(id, tid, actor, uuid.Nil, product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
 	require.NoError(t, err)
 	later := fixedNow.Add(1)
-	require.NoError(t, imported.Fill(actor, product.ProductFill{HSNCode: ptr(" 3004 "), DosageForm: ptr("Tablet")}, later))
+	require.NoError(t, imported.Fill(actor, product.Fill{HSNCode: ptr(" 3004 "), DosageForm: ptr("Tablet")}, later))
 	require.Equal(t, "3004", imported.HSNCode())
 	require.Equal(t, "Tablet", imported.DosageForm())
 	require.Equal(t, later, imported.UpdatedAt())
 	require.Equal(t, []string{"pack_size", "gst_rate"}, completeness.Fields(imported.MissingFields(false)))
-	require.ErrorIs(t, imported.Fill(actor, product.ProductFill{DosageForm: ptr("Capsule")}, later), completeness.ErrAlreadySet)
-	require.NoError(t, imported.Fill(actor, product.ProductFill{DosageForm: ptr("Tablet")}, later), "the same value is no change")
+	require.ErrorIs(t, imported.Fill(actor, product.Fill{DosageForm: ptr("Capsule")}, later), completeness.ErrAlreadySet)
+	require.NoError(t, imported.Fill(actor, product.Fill{DosageForm: ptr("Tablet")}, later), "the same value is no change")
 }
 
 func TestFill_NeverClearsAndValidates(t *testing.T) {
@@ -178,19 +178,19 @@ func TestFill_NeverClearsAndValidates(t *testing.T) {
 	id, tid, actor := freshIDs(t)
 	p, err := product.NewImported(id, tid, actor, uuid.Nil, product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
 	require.NoError(t, err)
-	require.ErrorIs(t, p.Fill(actor, product.ProductFill{HSNCode: ptr("")}, fixedNow), product.ErrInvalid)
-	require.ErrorIs(t, p.Fill(actor, product.ProductFill{HSNCode: ptr("30049")}, fixedNow), product.ErrInvalid)
-	require.ErrorIs(t, p.Fill(actor, product.ProductFill{PackSize: ptr(strings.Repeat("p", 101))}, fixedNow), product.ErrInvalid)
+	require.ErrorIs(t, p.Fill(actor, product.Fill{HSNCode: ptr("")}, fixedNow), product.ErrInvalid)
+	require.ErrorIs(t, p.Fill(actor, product.Fill{HSNCode: ptr("30049")}, fixedNow), product.ErrInvalid)
+	require.ErrorIs(t, p.Fill(actor, product.Fill{PackSize: ptr(strings.Repeat("p", 101))}, fixedNow), product.ErrInvalid)
 	// A refused fill changes nothing, not even the fields before the refused one.
-	require.ErrorIs(t, p.Fill(actor, product.ProductFill{DosageForm: ptr("Tablet"), HSNCode: ptr("1")}, fixedNow), product.ErrInvalid)
-	require.Equal(t, "", p.DosageForm())
+	require.ErrorIs(t, p.Fill(actor, product.Fill{DosageForm: ptr("Tablet"), HSNCode: ptr("1")}, fixedNow), product.ErrInvalid)
+	require.Empty(t, p.DosageForm())
 }
 
 func TestFill_NamesTheFieldsAlreadySet(t *testing.T) {
 	t.Parallel()
 	_, _, actor := freshIDs(t)
 	p := freshProduct(t)
-	err := p.Fill(actor, product.ProductFill{HSNCode: ptr("3003"), PackSize: ptr("1x1")}, fixedNow)
+	err := p.Fill(actor, product.Fill{HSNCode: ptr("3003"), PackSize: ptr("1x1")}, fixedNow)
 	var set *completeness.AlreadySetError
 	require.ErrorAs(t, err, &set)
 	require.Equal(t, []string{"pack_size", "hsn_code"}, set.Fields)
@@ -203,14 +203,14 @@ func TestFill_RecordsAnUpdateNamingTheFilledFields(t *testing.T) {
 	require.NoError(t, err)
 	_ = p.PullEvents()
 	_, _, filler := freshIDs(t)
-	require.ErrorIs(t, p.Fill("", product.ProductFill{PackSize: ptr("10x10")}, fixedNow), product.ErrInvalid)
-	require.NoError(t, p.Fill(filler, product.ProductFill{PackSize: ptr("10x10")}, fixedNow))
+	require.ErrorIs(t, p.Fill("", product.Fill{PackSize: ptr("10x10")}, fixedNow), product.ErrInvalid)
+	require.NoError(t, p.Fill(filler, product.Fill{PackSize: ptr("10x10")}, fixedNow))
 	evs := p.PullEvents()
 	require.Len(t, evs, 1)
 	ev := evs[0].(product.UpdatedEvent)
 	require.Equal(t, filler, ev.ActorID)
 	require.Equal(t, []string{"pack_size"}, ev.ChangedFields)
-	require.NoError(t, p.Fill(filler, product.ProductFill{PackSize: ptr("10x10")}, fixedNow))
+	require.NoError(t, p.Fill(filler, product.Fill{PackSize: ptr("10x10")}, fixedNow))
 	require.Empty(t, p.PullEvents(), "a fill that changes nothing records nothing")
 }
 

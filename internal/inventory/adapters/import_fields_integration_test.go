@@ -89,7 +89,7 @@ func TestProductRepository_ImportedProductRoundTrips(t *testing.T) {
 	// A fill persists through the update path; the gap is gone.
 	require.NoError(t, rig.products.UpdateByID(rig.ctx, rig.tid, bare.ID(), func(p *product.Product) (bool, error) {
 		hsn := "3004"
-		return true, p.Fill(rig.actor, product.ProductFill{HSNCode: &hsn}, fixedNow)
+		return true, p.Fill(rig.actor, product.Fill{HSNCode: &hsn}, fixedNow)
 	}))
 	filled, err := rig.products.GetByID(rig.ctx, rig.tid, bare.ID())
 	require.NoError(t, err)
@@ -139,7 +139,7 @@ func TestBatchRepository_ImportedBatchRoundTrips(t *testing.T) {
 	// The fill persists: the batch may now sell.
 	exp := monthEnd(2029, time.May)
 	require.NoError(t, command.NewFillBatchHandler(rig.batches, sellabilitytest.Resolver(fixedNow), nil).Handle(rig.ctx, command.FillBatchCommand{
-		TenantID: rig.tid, ActorMembershipID: rig.actor, BatchID: bare.ID(), Fill: batch.BatchFill{ExpiryDate: &exp, MRPPaise: &mrp},
+		TenantID: rig.tid, ActorMembershipID: rig.actor, BatchID: bare.ID(), Fill: batch.Fill{ExpiryDate: &exp, MRPPaise: &mrp},
 	}))
 	filled, err := rig.batches.GetByID(rig.ctx, rig.tid, bare.ID())
 	require.NoError(t, err)

@@ -86,7 +86,7 @@ func TestMissingError_MatchesErrMissingField(t *testing.T) {
 	wrapped := fmt.Errorf("reserve: %w", err)
 	require.ErrorIs(t, wrapped, completeness.ErrMissingField)
 	var m *completeness.MissingError
-	require.True(t, errors.As(wrapped, &m))
+	require.ErrorAs(t, wrapped, &m)
 	require.Equal(t, "NB24", m.RecordName)
 	require.Contains(t, err.Error(), "NB24")
 	require.Contains(t, err.Error(), "expiry_date")

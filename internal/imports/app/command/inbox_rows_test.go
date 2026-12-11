@@ -30,7 +30,6 @@ import (
 var (
 	p9Row = inbox.ID("0190d000-0000-7000-8000-000000000009")
 	b1Row = inbox.ID("0190d000-0000-7000-8000-0000000000b1")
-	s1Row = inbox.ID("0190d000-0000-7000-8000-0000000000c1")
 	p9Rec = "0190e000-0000-7000-8000-000000000009"
 	b1Rec = "0190e000-0000-7000-8000-0000000000b1"
 )
@@ -189,7 +188,7 @@ func TestRetryRow_FixedParentUnlocksItsWaitingChildren(t *testing.T) {
 func TestRetryRow_StillToFixKeepsTheRowOpenWithNewReasons(t *testing.T) {
 	t.Parallel()
 	r := newInboxRig(t)
-	r.decides[bulkimport.KindProducts] = func(p json.RawMessage) bulkimport.Landed {
+	r.decides[bulkimport.KindProducts] = func(json.RawMessage) bulkimport.Landed {
 		return bulkimport.Landed{SourceKey: "P9", State: bulkimport.StateToFix, Reasons: []bulkimport.Reason{
 			{Code: bulkimport.CodeWaitingFor, Field: "manufacturer_key", Ref: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "S1"}}}}
 	}

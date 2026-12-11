@@ -31,7 +31,7 @@ func TestCanonicalPayload(t *testing.T) {
 	a, fpA, err := canonicalPayload(json.RawMessage(`{"source_key":"B1","batch_number":"NX01","mrp":"12.50","qty":4.0}`))
 	require.NoError(t, err)
 	require.JSONEq(t, `{"batch_number":"NX01","mrp":"12.50","qty":4.0,"source_key":"B1"}`, string(a))
-	require.Equal(t, `{"batch_number":"NX01","mrp":"12.50","qty":4.0,"source_key":"B1"}`, string(a))
+	require.Equal(t, `{"batch_number":"NX01","mrp":"12.50","qty":4.0,"source_key":"B1"}`, string(a)) //nolint:testifylint // the canonical bytes are the point: JSONEq would pass "qty":4 for 4.0
 	require.Len(t, fpA, inbox.FingerprintBytes)
 
 	_, fpB, err := canonicalPayload(json.RawMessage(` { "qty":4.0, "mrp" : "12.50", "batch_number":"NX01", "source_key":"B1" } `))

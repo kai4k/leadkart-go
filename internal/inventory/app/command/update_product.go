@@ -80,7 +80,7 @@ func (h UpdateProductHandler) Handle(ctx context.Context, cmd UpdateProductComma
 	err = h.products.UpdateByID(ctx, cmd.TenantID, cmd.ProductID, func(p *product.Product) (bool, error) {
 		if cmd.DosageForm != nil || cmd.PackSize != nil || cmd.HSNCode != nil {
 			// The fill records its own UpdatedEvent naming the filled fields.
-			if err := p.Fill(cmd.ActorMembershipID, product.ProductFill{DosageForm: cmd.DosageForm, PackSize: cmd.PackSize, HSNCode: cmd.HSNCode}, now); err != nil {
+			if err := p.Fill(cmd.ActorMembershipID, product.Fill{DosageForm: cmd.DosageForm, PackSize: cmd.PackSize, HSNCode: cmd.HSNCode}, now); err != nil {
 				return false, err
 			}
 		}

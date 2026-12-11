@@ -136,7 +136,9 @@ func (noGaps) Counts(context.Context, tenancy.ID) ([]completeness.Total, []compl
 	return nil, nil, nil
 }
 
-func (noGaps) ToFix(context.Context, tenancy.ID) (map[string]int64, error) { return nil, nil }
+func (noGaps) ToFix(context.Context, tenancy.ID) (map[string]int64, error) {
+	return map[string]int64{}, nil
+}
 
 func (noGaps) CompanyGaps(context.Context, tenancy.ID) ([]completeness.Gap, error) { return nil, nil }
 

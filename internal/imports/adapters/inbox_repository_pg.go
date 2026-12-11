@@ -80,7 +80,7 @@ func (r *InboxRepository) AddOrRefreshTwins(ctx context.Context, rows ...*inbox.
 	fresh := make(map[pgtype.UUID]bool, len(rows))
 	for _, s := range snaps {
 		if s.TenantID != tenantID {
-			return 0, fmt.Errorf("inbox: add: rows of two companies in one call")
+			return 0, errors.New("inbox: add: rows of two companies in one call")
 		}
 		id, err := pgconv.ParseUUID("row id", s.ID.String())
 		if err != nil {
