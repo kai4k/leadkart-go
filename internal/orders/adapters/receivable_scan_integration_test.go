@@ -83,6 +83,45 @@ func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
 	require.Equal(t, 1, n)
 }
 
+// Task 9 review n1: an opening bill of the old books is scanned like an invoice: due the next day it is
+// alerted once as an opening (its own id, no invoice), and two days later once more as overdue.
+func TestReceivableScan_AlertsAnOpeningBillOncePerTier(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid := tenant.ID(uuid.NewString())
+	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(pool, tx), tid, uuid.NewString(), openingAt{"2027-01-01", 50_000})
+	repo := adapters.NewReceivableScanRepository(pool, tx)
+	at := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	scanner := jobs.NewScanner(repo, adapters.NewPolicyReplicaRepository(pool, tx), slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return at })
+
+	for want := range 2 {
+		n, err := scanner.ScanTenant(t.Context(), uuid.MustParse(tid.String()))
+		require.NoError(t, err)
+		require.Equal(t, 1-want, n, "alerted once; the stamp makes the second scan of the day a no-op")
+	}
+	var soon []integrationevents.InvoiceDueSoonV1
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != integrationevents.TopicInvoiceDueSoonV1 {
+			continue
+		}
+		var ev integrationevents.InvoiceDueSoonV1
+		require.NoError(t, json.Unmarshal(row.Message.Payload, &ev))
+		if ev.TenantID == tid.String() {
+			soon = append(soon, ev)
+		}
+	}
+	require.Len(t, soon, 1)
+	require.Equal(t, "opening", soon[0].DocumentKind)
+	require.Equal(t, ids[0].String(), soon[0].OpeningReceivableID)
+	require.Empty(t, soon[0].InvoiceID)
+	require.Equal(t, int64(50_000), soon[0].OutstandingPaise)
+
+	at = time.Date(2027, 1, 3, 10, 0, 0, 0, time.UTC)
+	n, err := scanner.ScanTenant(t.Context(), uuid.MustParse(tid.String()))
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "overdue is a higher tier: alerted at once")
+}
+
 // An invoice a cheque in hand already covers raises no reminder alert and is not on the Home's
 // reminders: nobody is chased for money already handed over (RCV-M10).
 func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T) {
