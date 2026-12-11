@@ -344,13 +344,16 @@ func (shortLander) Land(context.Context, string, client.Request) (client.Answer,
 	return client.Answer{ImportID: "i", Results: []client.Landed{{Index: 0, State: bulkimport.StateCreated}}}, nil
 }
 
-// fakeRates answers the company's active GST rates (basis points), or err.
+// fakeRates answers the company's active GST rates (basis points) at its policy version, or err.
 type fakeRates struct {
-	bps []int
-	err error
+	bps     []int
+	version int64
+	err     error
 }
 
-func (f fakeRates) ActiveGSTRates(context.Context) ([]int, error) { return f.bps, f.err }
+func (f fakeRates) ActiveGSTRates(context.Context) ([]int, int64, error) {
+	return f.bps, f.version, f.err
+}
 
 func importWithRates(t *testing.T, rates run.GSTRates, dryRun bool, sheets ...workbook.SheetData) string {
 	t.Helper()
@@ -370,13 +373,13 @@ func TestImport_WarnsOfAGSTPercentTheCompanyHasNoActiveRateFor(t *testing.T) {
 	products := sheet(string(bulkimport.KindProducts), keyed(5, "P", func(i int, m map[string]string) {
 		m["gst_percent"] = []string{"5", "12", "18.00", "12", "five"}[i]
 	})...)
-	seeded := fakeRates{bps: []int{0, 500, 1800, 4000}}
+	seeded := fakeRates{bps: []int{0, 500, 1800, 4000}, version: 1}
 	for _, dry := range []bool{true, false} {
 		out := importWithRates(t, seeded, dry, products)
 		require.Contains(t, out, "warning: the workbook's products use GST % 5, 12, 18; the company has no active GST rate for 12 (2 rows)", "dry run %t", dry)
 	}
 
-	none := importWithRates(t, fakeRates{}, true, products)
+	none := importWithRates(t, fakeRates{version: 3}, true, products) // every rate deactivated
 	require.Contains(t, none, "the company has no active GST rate for 5 (1 row), 12 (2 rows), 18 (1 row)")
 
 	fine := importWithRates(t, seeded, false, sheet(string(bulkimport.KindProducts), keyed(2, "P", func(_ int, m map[string]string) {
@@ -389,4 +392,33 @@ func TestImport_WarnsOfAGSTPercentTheCompanyHasNoActiveRateFor(t *testing.T) {
 
 	noProducts := importWithRates(t, seeded, true, sheet(string(bulkimport.KindSuppliers), keyed(1, "S", nil)...))
 	require.NotContains(t, noProducts, "GST")
+}
+
+// Final re-review m2: a company whose settings answer policy_version 0 has not been seeded yet (every
+// company starts at version 1 with the GST 2.0 rates). A commit then would land every product with a
+// GST % incomplete, and a re-run answers them already there, so the run stops before it sends
+// anything and says to run again shortly. A dry run writes nothing: it goes on, with the warning.
+func TestImport_ACommitWaitsForTheCompanyGSTRatesToBeSeeded(t *testing.T) {
+	t.Parallel()
+	products := sheet(string(bulkimport.KindProducts), keyed(2, "P", func(_ int, m map[string]string) {
+		m["gst_percent"] = "18"
+	})...)
+	unseeded := fakeRates{version: 0}
+
+	l := &fakeLander{}
+	var out bytes.Buffer
+	_, err := run.Import(t.Context(), l, &workbook.Book{Version: 1, Sheets: []workbook.SheetData{products}},
+		run.Options{FileName: "synthetic-v1.xlsx", Out: &out, GSTRates: unseeded})
+	require.ErrorIs(t, err, run.ErrSettingsNotReady)
+	require.EqualError(t, err, "the company's settings are still being set up (no GST rates yet): run again in a minute; nothing was written")
+	require.Empty(t, l.calls, "nothing is sent, not even a dry run")
+
+	dry := &fakeLander{}
+	out.Reset()
+	_, err = run.Import(t.Context(), dry, &workbook.Book{Version: 1, Sheets: []workbook.SheetData{products}},
+		run.Options{DryRun: true, FileName: "synthetic-v1.xlsx", Out: &out, GSTRates: unseeded})
+	require.NoError(t, err)
+	require.Len(t, dry.dryRuns(string(bulkimport.KindProducts)), 1)
+	require.Contains(t, out.String(), "warning: the company's settings are still being set up (no GST rates yet): a commit now is refused, run it again in a minute")
+	require.NotContains(t, out.String(), "has no active GST rate", "the per-percent list waits for the seeded rates")
 }

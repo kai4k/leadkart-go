@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -240,6 +241,7 @@ func TestClient_AdminSignsInToTheNamedCompanyOnly(t *testing.T) {
 func TestClient_ACompanyChoiceIsRefusedClearly(t *testing.T) {
 	t.Parallel()
 	api, srv := newFakeAPI(t)
+	api.bulk = []func(w http.ResponseWriter){landed(1)}
 	api.login = func(w http.ResponseWriter) {
 		writeJSON(w, http.StatusForbidden, map[string]any{
 			"status": 403, "error": "company_choice_required", "company_choice_token": "choice-token",
@@ -445,10 +447,38 @@ func TestClient_GivesUpAfterThreeReplays(t *testing.T) {
 func TestClient_ReadsTheCompanyActiveGSTRatesInItsSession(t *testing.T) {
 	t.Parallel()
 	api, srv := newFakeAPI(t)
-	rates, err := newClient(srv, operator(), &sleeps{}).ActiveGSTRates(t.Context())
+	rates, version, err := newClient(srv, operator(), &sleeps{}).ActiveGSTRates(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, []int{500, 1800}, rates)
+	require.Equal(t, int64(1), version, "the policy version the rates were read at (0: not seeded yet)")
 	got := api.callsTo("/api/v1/company/gst-rates")
 	require.Len(t, got, 1)
 	require.Equal(t, "Bearer session-1", got[0].auth, "read in the company's session, as the chunks are sent")
+}
+
+// Final re-review m3: the importer's HTTP client never follows a redirect. A 307 or 308 would replay
+// the sign-in body (the password) to wherever it points, plain http included, and a same-host
+// redirect keeps the Bearer; the API never redirects, so a redirect is an error answer.
+func TestHTTPClient_NeverFollowsARedirect(t *testing.T) {
+	t.Parallel()
+	var followed atomic.Int32
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		followed.Add(1)
+		writeJSON(w, http.StatusOK, map[string]any{"access_token": "stolen", "must_change_password": false})
+	}))
+	t.Cleanup(elsewhere.Close)
+	api, srv := newFakeAPI(t)
+	api.bulk = []func(w http.ResponseWriter){landed(1)}
+	api.login = func(w http.ResponseWriter) {
+		w.Header().Set("Location", elsewhere.URL+"/api/v1/auth/login")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}
+	c := client.New(srv.URL, operator(), company, client.HTTPClient(time.Minute), (&sleeps{}).sleep)
+	_, err := c.Land(t.Context(), "suppliers", chunk)
+	var apiErr *client.APIError
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusTemporaryRedirect, apiErr.Status)
+	require.Zero(t, followed.Load(), "the redirect is not followed")
+	require.NotContains(t, err.Error(), password)
+	require.Equal(t, time.Minute, client.HTTPClient(time.Minute).Timeout)
 }

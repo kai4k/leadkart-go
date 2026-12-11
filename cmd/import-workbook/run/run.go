@@ -62,14 +62,19 @@ type sheetRun struct {
 // rows link to that passed the earlier sheets' dry runs, and its own sheet's keys that passed
 // earlier chunks and that it repeats. Then, unless opt.DryRun, the commits, with the same chunks
 // and import ids. A refused sheet is skipped and named. A failed dry run stops the run before any
-// commit; a failed commit stops it there (a re-run answers the landed rows already there).
+// commit; a failed commit stops it there (a re-run answers the landed rows already there). A commit
+// into a company whose settings are not seeded yet is refused before anything is sent (gstCheck).
 func Import(ctx context.Context, l Lander, b *workbook.Book, opt Options) ([]SheetSummary, error) {
 	runs := make([]*sheetRun, len(b.Sheets))
 	for i, s := range b.Sheets {
 		runs[i] = &sheetRun{data: s, outcomes: make([]client.Landed, len(s.Rows))}
 	}
-	gst := gstWarning(ctx, opt.GSTRates, runs)
-	err := dryRuns(ctx, l, runs, opt.FileName)
+	gst, err := gstCheck(ctx, opt.GSTRates, runs, opt.DryRun)
+	if err != nil {
+		err = fmt.Errorf("%w; nothing was written", err)
+	} else {
+		err = dryRuns(ctx, l, runs, opt.FileName)
+	}
 	if err == nil && !opt.DryRun {
 		err = commits(ctx, l, runs, opt.FileName)
 	}

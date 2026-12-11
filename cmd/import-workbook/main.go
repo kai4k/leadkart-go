@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -115,7 +114,7 @@ func cli(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if n := cellWarnings(book); n > 0 {
 		_, _ = fmt.Fprintf(stderr, "warning: %d cells read with a warning; the result workbook names each\n", n)
 	}
-	c := client.New(apiURL, auth, opts.company, &http.Client{Timeout: requestTimeout}, client.Sleep)
+	c := client.New(apiURL, auth, opts.company, client.HTTPClient(requestTimeout), client.Sleep)
 	result := resultPath(opts.workbook, opts.dryRun)
 	_, err = run.Import(ctx, c, book, run.Options{DryRun: opts.dryRun, FileName: filepath.Base(opts.workbook), Out: stdout, ResultPath: result, GSTRates: c})
 	if _, serr := os.Stat(result); serr == nil {
