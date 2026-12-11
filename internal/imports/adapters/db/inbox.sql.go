@@ -11,6 +11,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countInboxRowsWaitingOn = `-- name: CountInboxRowsWaitingOn :one
+SELECT count(*)::bigint
+FROM   imports.inbox_rows
+WHERE  tenant_id = $1
+AND    waiting_for_kind = $2 AND waiting_for_key = $3
+AND    kind = ANY($4::text[])
+`
+
+type CountInboxRowsWaitingOnParams struct {
+	TenantID       pgtype.UUID
+	WaitingForKind *string
+	WaitingForKey  *string
+	Kinds          []string
+}
+
+// How many children of kinds, in every status, a parent has (the read's waiting_children_total); the
+// same index as ListInboxRowsWaitingOn.
+func (q *Queries) CountInboxRowsWaitingOn(ctx context.Context, arg CountInboxRowsWaitingOnParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countInboxRowsWaitingOn,
+		arg.TenantID,
+		arg.WaitingForKind,
+		arg.WaitingForKey,
+		arg.Kinds,
+	)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getInboxRow = `-- name: GetInboxRow :one
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
@@ -210,20 +239,30 @@ SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, 
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1
 AND    waiting_for_kind = $2 AND waiting_for_key = $3
+AND    kind = ANY($4::text[])
 ORDER  BY created_at, id
+LIMIT  $5
 `
 
 type ListInboxRowsWaitingOnParams struct {
 	TenantID       pgtype.UUID
 	WaitingForKind *string
 	WaitingForKey  *string
+	Kinds          []string
+	RowLimit       int32
 }
 
-// A parent's children in every status (one level deep), oldest first: the rows a row's read names as
-// waiting for it; served by idx_imports_inbox_rows_tenant_waiting (every status, unlike the open-only
-// index).
+// A parent's children of kinds in every status (one level deep), oldest first, at most row_limit: the
+// rows a row's read names as waiting for it (final review M5: capped); served by
+// idx_imports_inbox_rows_tenant_waiting (every status, unlike the open-only index).
 func (q *Queries) ListInboxRowsWaitingOn(ctx context.Context, arg ListInboxRowsWaitingOnParams) ([]ImportsInboxRow, error) {
-	rows, err := q.db.Query(ctx, listInboxRowsWaitingOn, arg.TenantID, arg.WaitingForKind, arg.WaitingForKey)
+	rows, err := q.db.Query(ctx, listInboxRowsWaitingOn,
+		arg.TenantID,
+		arg.WaitingForKind,
+		arg.WaitingForKey,
+		arg.Kinds,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -281,9 +320,85 @@ type ListOpenInboxRowsByKeysParams struct {
 	SourceKeys []string
 }
 
-// The open rows of one kind with any of the keys; served by idx_imports_inbox_rows_open_key.
+// The open rows of one kind with any of the keys; served by uq_imports_inbox_rows_open_twin (its (tenant_id, kind, source_key) prefix).
 func (q *Queries) ListOpenInboxRowsByKeys(ctx context.Context, arg ListOpenInboxRowsByKeysParams) ([]ImportsInboxRow, error) {
 	rows, err := q.db.Query(ctx, listOpenInboxRowsByKeys, arg.TenantID, arg.Kind, arg.SourceKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ImportsInboxRow
+	for rows.Next() {
+		var i ImportsInboxRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ImportID,
+			&i.LastImportID,
+			&i.Kind,
+			&i.SourceKey,
+			&i.Fingerprint,
+			&i.Payload,
+			&i.Reasons,
+			&i.WaitingForKind,
+			&i.WaitingForKey,
+			&i.Status,
+			&i.RecordID,
+			&i.ResolvedState,
+			&i.DismissReason,
+			&i.DismissedByMembershipID,
+			&i.DismissedByOperatorPersonID,
+			&i.CreatedByMembershipID,
+			&i.OperatorPersonID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Version,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenInboxRowsPage = `-- name: ListOpenInboxRowsPage :many
+SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
+       waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+FROM   imports.inbox_rows
+WHERE  tenant_id = $1
+AND    status = 'open'
+AND    (cardinality($2::text[]) = 0 OR kind = ANY($2::text[]))
+AND    ($3::uuid IS NULL OR import_id = $3::uuid OR last_import_id = $3::uuid)
+AND    (created_at, id) < ($4::timestamptz, $5::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  $6
+`
+
+type ListOpenInboxRowsPageParams struct {
+	TenantID        pgtype.UUID
+	Kinds           []string
+	ImportID        pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+// The open inbox (the default view), newest first, keyset on (created_at, id) DESC (ADR 0038); kinds and
+// import as ListInboxRowsPage. The literal status lets every plan, the generic one included, use
+// idx_imports_inbox_rows_open_created and skip the resolved rows, never deleted (final review M3).
+func (q *Queries) ListOpenInboxRowsPage(ctx context.Context, arg ListOpenInboxRowsPageParams) ([]ImportsInboxRow, error) {
+	rows, err := q.db.Query(ctx, listOpenInboxRowsPage,
+		arg.TenantID,
+		arg.Kinds,
+		arg.ImportID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

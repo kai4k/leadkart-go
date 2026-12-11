@@ -938,6 +938,11 @@ paths:
         password). A brand-new owner's `admin_password` must be changed at the first sign-in and
         expires after the same lifetime (re-review 2 RR2-M6).
 
+        The company's commerce settings start at version 1 shortly after (the
+        `identity.tenant_registered.v1` subscriber seeds them): the defaults, and the GST 2.0
+        slabs 0, 5, 18 and 40% as active rates of its GST rate list (`GET /company/gst-rates`;
+        owner decision 2026-12-11). 12% and 28% are not slabs and are never seeded.
+
         Text a person types that other people read is refused when it holds control characters (including CR, LF and TAB), Unicode direction overrides, or invisible or line-breaking characters (zero-width space, soft hyphen, word joiner and invisible operators, Hangul fillers, line and paragraph separators, annotation, object-replacement and tag characters, BOM; a zero-width joiner or non-joiner is accepted only INSIDE a word, between two letters or marks): 422 `tenant_invalid (company names) / person_invalid (admin names)` with `errors{<field>: ["invalid_characters"]}` (or `["required"]` / `["too_long"]` for a blank or over-long name) for `legal_name`, `display_name`, `admin_first_name`, `admin_last_name`, and nothing is written.
       security:
         - BearerAuth: []
@@ -6911,7 +6916,9 @@ paths:
         (`customer_accounts`) becomes an Orders opening receivable (`GET /orders/opening-receivables/{id}`), a
         supplier's (`suppliers`) a Purchase opening payable; a chunk mixing both commits in one transaction, and any
         failure of either side writes nothing. Each is posted once per `source_key`: a rerun of the workbook answers
-        `already_there` and posts nothing twice.
+        `already_there` and posts nothing twice. Each is also posted once per natural key: a bill once per (party,
+        `bill_number`, `bill_date`), an opening difference once per party; a row naming one already posted under
+        another `source_key` is `to_fix` `clashes_with`.
 
         `entry` is `Bill` (the default) or `Opening difference` (the party's ledger total less its open bills; no bill
         number). `bill_number` is required only for a bill. `bill_date` (YYYY-MM-DD) and a non-zero `open_amount`
@@ -6922,14 +6929,18 @@ paths:
         information only: a value that is not money is left out with a `notes` entry.
 
         `to_fix` reasons: `required` (`source_key`, `party_kind`, `party_key`, `bill_number` of a bill, `bill_date`,
-        `open_amount`), `invalid` (`party_kind`, `entry`, `bill_date`, `due_date`, `open_amount`, zero included),
-        `too_long` (`source_key`, `party_key`, `bill_number` over 100 characters), `invalid_characters` (U+0000 in any
-        cell), `duplicate_in_workbook`, `waiting_for` (`field` `party_key`, `ref` the customer or supplier not landed
-        yet: the inbox retries the row once it lands).
+        `open_amount`), `invalid` (`party_kind`, `entry`, `bill_date`, one after the company's business day included,
+        `due_date`, `open_amount`, zero included), `too_long` (`source_key`, `party_key`, `bill_number` over 100
+        characters), `invalid_characters` (U+0000 in any cell), `duplicate_in_workbook`, `clashes_with` (`field`
+        `bill_number` for a bill, `entry` for an opening difference; `record_id` the opening already posted with that
+        natural key; a repeat of an earlier row of the chunk names it in `ref` and, on a commit, its new opening in
+        `record_id`), `waiting_for` (`field` `party_key`, `ref` the customer or supplier not landed yet: the inbox
+        retries the row once it lands).
 
         A commit needs `X-Command-Id` (400 `import_command_id_required`); a chunk retried under it replays the stored
-        200. A key another commit claimed meanwhile is 409 `import_conflict`. Every chunk spends one token of the
-        company's bulk import budget (429 `import_rate_limited`). A body over 1 MiB is 413 `import_chunk_too_large`.
+        200. A key another commit claimed, or an opening of the same natural key another commit posted, meanwhile is
+        409 `import_conflict`. Every chunk spends one token of the company's bulk import budget (429
+        `import_rate_limited`). A body over 1 MiB is 413 `import_chunk_too_large`.
         Members holding `orders.customers.import` import; LeadKart staff import inside an impersonation session (the
         operator is recorded as the author).
       x-required-permissions: [orders.customers.import]
@@ -8501,9 +8512,13 @@ paths:
       description: |
         Requires `company_settings.read` OR `inventory.catalog.read` OR
         `inventory.catalog.manage` (the picker a product form reads). The company's
-        own list, in rate order; empty until the company adds a rate. `active=true`
-        drops deactivated rates. `policy_version` is the policy version the list was
-        read at.
+        own list, in rate order. A new company starts with the GST 2.0 slabs 0, 5,
+        18 and 40% as active rates (labels `GST 0%` to `GST 40%`, `confirmed_by`
+        `GST 2.0 statutory slab (seeded by LeadKart)`, `confirmed_on` 2025-09-22),
+        seeded with the policy's first version once the company is registered
+        (until then the list is empty, at `policy_version` 0). `active=true` drops
+        deactivated rates. `policy_version` is the policy version the list was read
+        at.
       parameters:
         - { name: active, in: query, required: false, schema: { type: boolean } }
         - $ref: '#/components/parameters/XTenantId'
@@ -10191,8 +10206,8 @@ paths:
       description: |
         One inbox row (see `GET /imports/inbox`) and `waiting_children`: every row of the company, any status, whose
         `waiting_for` names this row's kind and source key, of a kind the caller may import (a child of another kind is
-        left out). Another company's row, and a row of a kind the caller may not import, are both 404
-        `inbox_row_not_found`.
+        left out), the oldest 100 at most, with `waiting_children_total` counting them all. Another company's row,
+        and a row of a kind the caller may not import, are both 404 `inbox_row_not_found`.
       x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
@@ -10873,7 +10888,7 @@ components:
           properties:
             gst_rates:
               type: array
-              description: 'The company own list. Empty by default; changes through /company/gst-rates, never through the settings PATCH.'
+              description: 'The company own list. A new company starts with the GST 2.0 slabs (0, 5, 18, 40%) as active rates, seeded in version 1; changes through /company/gst-rates, never through the settings PATCH.'
               items: { $ref: '#/components/schemas/CompanyGstRateDto' }
             credit_note_split: { type: string, enum: [pro_rata, manual_by_rate] }
             annual_return_filed:
@@ -11080,9 +11095,10 @@ components:
       allOf:
         - $ref: '#/components/schemas/InboxRowSummary'
         - type: object
-          required: [waiting_children]
+          required: [waiting_children, waiting_children_total]
           properties:
-            waiting_children: { type: array, items: { $ref: '#/components/schemas/InboxChild' }, description: "The rows, any status, waiting for this one, of a kind the caller may import, oldest first." }
+            waiting_children: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/InboxChild' }, description: "The rows, any status, waiting for this one, of a kind the caller may import, oldest first: at most the oldest 100." }
+            waiting_children_total: { type: integer, minimum: 0, description: "How many rows, any status, of a kind the caller may import, wait for this one; above 100, `waiting_children` lists the oldest 100 (the rest are in `GET /imports/inbox`, by kind; there is no parent filter)." }
 
     RetryInboxRowAnswer:
       description: The answer of an Import inbox retry, the row as its read answers it.

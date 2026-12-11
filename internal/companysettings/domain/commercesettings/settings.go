@@ -156,13 +156,23 @@ func (s *Settings) PullEvents() []Event {
 	return out
 }
 
-// Seed stores the first version (the defaults) for a tenant that has none. The
-// tenant-registered subscriber calls it; a replay finds the stored version and
-// returns [ErrAlreadySeeded].
-func (s *Settings) Seed(now time.Time) error {
+// Seed stores the first version for a tenant that has none: the defaults, and the GST 2.0 slabs as
+// active rates (owner, 2026-12-11: a new company starts with the statutory rates; ADR 0070 addendum of
+// 2026-12-11). rateIDs gives each slab's rate id (the caller mints them; a slab without a valid id is
+// [ErrInvalid], nothing seeded). The tenant-registered subscriber calls it; a replay finds the stored
+// version and returns [ErrAlreadySeeded]. The rates are the system's (the zero [Actor]), in the one
+// seeded version.
+func (s *Settings) Seed(now time.Time, rateIDs map[int]string) error {
 	if s.version != 0 {
 		return ErrAlreadySeeded
 	}
+	rates, err := statutoryGSTRates(rateIDs)
+	if err != nil {
+		return err
+	}
+	next := s.policy.Clone()
+	next.Tax.GSTRates = rates
+	s.policy = next
 	s.commit(Actor{}, ReasonInitial, nil, now)
 	return nil
 }
@@ -398,4 +408,22 @@ func mergeReasonErr(errs commercepolicy.FieldErrors, err error) {
 	for field, codes := range commercepolicy.Fields(err) {
 		errs[field] = append(errs[field], codes...)
 	}
+}
+
+// statutoryGSTRates are the seeded rates: one active rate per GST 2.0 slab, under the id rateIDs
+// gives it.
+func statutoryGSTRates(rateIDs map[int]string) ([]commercepolicy.GSTRate, error) {
+	slabs := commercepolicy.GSTSlabsBps()
+	out := make([]commercepolicy.GSTRate, 0, len(slabs))
+	for _, bps := range slabs {
+		if _, err := uuid.Parse(rateIDs[bps]); err != nil {
+			return nil, fmt.Errorf("%w: the id of the seeded %d bps gst rate is not a valid uuid", ErrInvalid, bps)
+		}
+		out = append(out, commercepolicy.GSTRate{
+			ID: rateIDs[bps], RateBps: bps, Label: commercepolicy.StatutoryGSTLabel(bps),
+			ConfirmedBy: commercepolicy.StatutoryGSTConfirmedBy, ConfirmedOn: commercepolicy.StatutoryGSTConfirmedOn, Active: true,
+		})
+	}
+	commercepolicy.SortGSTRates(out)
+	return out, nil
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -39,7 +40,8 @@ func NewOpeningReceivableRepository(pool *pgxpool.Pool, tx *pg.Transactor) *Open
 var _ openingreceivable.Repository = (*OpeningReceivableRepository)(nil)
 
 // AddMany satisfies [openingreceivable.Repository]: one insert of every entry, then their receivables.
-// It joins the transaction on ctx (an import chunk's), else runs in its own tenant transaction.
+// It joins the transaction on ctx (an import chunk's), else runs in its own tenant transaction. A natural
+// key already posted (the unique indexes of migration 20261211000001) is [openingreceivable.ErrDuplicate].
 func (r *OpeningReceivableRepository) AddMany(ctx context.Context, tenantID tenant.ID, rs []*openingreceivable.OpeningReceivable) error {
 	if len(rs) == 0 {
 		return nil
@@ -51,6 +53,11 @@ func (r *OpeningReceivableRepository) AddMany(ctx context.Context, tenantID tena
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		if err := q.InsertOpeningReceivables(ctx, params); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == pg.SQLStateUniqueViolation &&
+				(pgErr.ConstraintName == "uq_orders_opening_receivables_bill" || pgErr.ConstraintName == "uq_orders_opening_receivables_difference") {
+				return fmt.Errorf("orders repo: insert opening receivables: %w: %w", openingreceivable.ErrDuplicate, err)
+			}
 			return fmt.Errorf("orders repo: insert opening receivables: %w", err)
 		}
 		return refreshOpeningReceivables(ctx, q, params.TenantID, params.Ids)
@@ -140,4 +147,42 @@ func openingReceivableFromRow(row db.OrdersOpeningReceivable) *openingreceivable
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(optionalID(row.CreatedByMembershipID)),
 		OperatorPerson: optionalID(row.OperatorPersonID),
 	})
+}
+
+// ListIDsByKey satisfies [openingreceivable.Repository]: one read of every key, in the ambient
+// transaction or a tenant-scoped read of its own.
+func (r *OpeningReceivableRepository) ListIDsByKey(ctx context.Context, tenantID tenant.ID, keys []openingreceivable.Key) (map[openingreceivable.Key]openingreceivable.ID, error) {
+	out := make(map[openingreceivable.Key]openingreceivable.ID, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	n := len(keys)
+	p := db.ListOpeningReceivableIDsByKeysParams{TenantID: tid, CustomerLeadIds: make([]pgtype.UUID, n), Kinds: make([]string, n),
+		Numbers: make([]string, n), BillDates: make([]pgtype.Date, n)}
+	for i, k := range keys {
+		if p.CustomerLeadIds[i], err = pgconv.ParseUUID("customer lead id", k.CustomerLeadID); err != nil {
+			return nil, err
+		}
+		p.Kinds[i], p.Numbers[i], p.BillDates[i] = string(k.Kind), k.Number, pgconv.PgDate(k.BillDate) // a difference's date is NULL
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListOpeningReceivableIDsByKeys(ctx, p)
+		if qerr != nil {
+			return fmt.Errorf("orders repo: list opening receivable ids by key: %w", qerr)
+		}
+		for _, row := range rows {
+			k := openingreceivable.KeyOf(pgconv.UUIDFromPg(row.CustomerLeadID).String(), openingreceivable.Kind(row.Kind), row.Number,
+				pgconv.TimeFromPgDate(row.BillDate))
+			out[k] = openingreceivable.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

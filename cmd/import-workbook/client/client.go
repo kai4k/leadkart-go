@@ -162,6 +162,17 @@ func New(baseURL string, auth Auth, company string, hc *http.Client, sleep func(
 	return &Client{base: strings.TrimRight(baseURL, "/"), auth: auth, company: company, hc: hc, sleep: sleep}
 }
 
+// HTTPClient is the importer's HTTP client: each request bounded by timeout, and no redirect
+// followed. A 307 or 308 would replay the sign-in body (the password) to wherever it points, plain
+// http included, and a same-host redirect keeps the Bearer; the API never redirects, so a redirect
+// answers as itself (an [*APIError]).
+func HTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 // Sleep waits d, or until ctx ends (answering its error).
 func Sleep(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
@@ -267,6 +278,31 @@ type networkError struct{ err error }
 
 func (e *networkError) Error() string { return e.err.Error() }
 func (e *networkError) Unwrap() error { return e.err }
+
+// ActiveGSTRates answers the rate (basis points) of each of the company's active GST rates and the
+// company policy version they were read at (0: the company's settings are not seeded yet), read in the
+// session the chunks are sent with, for the run's check of the GST % the products use.
+func (c *Client) ActiveGSTRates(ctx context.Context) ([]int, int64, error) {
+	if c.token == "" {
+		if err := c.signIn(ctx); err != nil {
+			return nil, 0, err
+		}
+	}
+	var list struct {
+		PolicyVersion int64 `json:"policy_version"`
+		Items         []struct {
+			RateBps int `json:"rate_bps"`
+		} `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/v1/company/gst-rates?active=true", c.token, "", nil, http.StatusOK, &list); err != nil {
+		return nil, 0, err
+	}
+	rates := make([]int, 0, len(list.Items))
+	for _, it := range list.Items {
+		rates = append(rates, it.RateBps)
+	}
+	return rates, list.PolicyVersion, nil
+}
 
 // signIn opens the session the chunks are sent with: the login, then for an operator an
 // impersonation session of the company, for an admin a check that the login is the company's.

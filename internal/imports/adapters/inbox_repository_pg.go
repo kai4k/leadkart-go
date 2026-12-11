@@ -375,15 +375,46 @@ func (r *InboxRepository) ListOpenWaitingOn(ctx context.Context, tenantID tenant
 }
 
 // ListWaitingOn satisfies [inbox.Repository].
-func (r *InboxRepository) ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref) ([]*inbox.Row, error) {
+func (r *InboxRepository) ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string, limit int) ([]*inbox.Row, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err
 	}
+	if limit < 1 || limit > math.MaxInt32 {
+		return nil, fmt.Errorf("inbox: list children: limit %d out of range", limit)
+	}
 	kind, key := parent.Kind, parent.SourceKey
 	return r.list(ctx, tenantID, "inbox: list children", func(ctx context.Context, q *db.Queries) ([]db.ImportsInboxRow, error) {
-		return q.ListInboxRowsWaitingOn(ctx, db.ListInboxRowsWaitingOnParams{TenantID: tid, WaitingForKind: &kind, WaitingForKey: &key})
+		return q.ListInboxRowsWaitingOn(ctx, db.ListInboxRowsWaitingOnParams{TenantID: tid, WaitingForKind: &kind, WaitingForKey: &key,
+			Kinds: nonNil(kinds), RowLimit: int32(limit)}) //nolint:gosec // G115: bounded by the check above.
 	})
+}
+
+// CountWaitingOn satisfies [inbox.Repository].
+func (r *InboxRepository) CountWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string) (int, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return 0, err
+	}
+	kind, key := parent.Kind, parent.SourceKey
+	var n int64
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries) error {
+		var qerr error
+		n, qerr = q.CountInboxRowsWaitingOn(ctx, db.CountInboxRowsWaitingOnParams{TenantID: tid, WaitingForKind: &kind, WaitingForKey: &key, Kinds: nonNil(kinds)})
+		return qerr
+	})
+	if err != nil {
+		return 0, fmt.Errorf("inbox: count children: %w", err)
+	}
+	return int(n), nil
+}
+
+// nonNil is kinds, an empty array (never SQL NULL) when there are none.
+func nonNil(kinds []string) []string {
+	if kinds == nil {
+		return []string{}
+	}
+	return kinds
 }
 
 // List satisfies [inbox.Repository].
@@ -408,11 +439,15 @@ func (r *InboxRepository) List(ctx context.Context, tenantID tenant.ID, f inbox.
 			return nil, err
 		}
 	}
-	kinds := f.Kinds
-	if kinds == nil {
-		kinds = []string{}
-	}
+	kinds := nonNil(f.Kinds)
 	return r.list(ctx, tenantID, "inbox: list", func(ctx context.Context, q *db.Queries) ([]db.ImportsInboxRow, error) {
+		if f.Status == inbox.StatusOpen { // the default view, on its own partial index (final review M3)
+			return q.ListOpenInboxRowsPage(ctx, db.ListOpenInboxRowsPageParams{
+				TenantID: tid, Kinds: kinds, ImportID: imp,
+				CursorCreatedAt: pgconv.PgRequiredTimestamp(createdAt), CursorID: pgconv.PgUUID(cursorID),
+				RowLimit: int32(limit), //nolint:gosec // G115: bounded by the check above.
+			})
+		}
 		return q.ListInboxRowsPage(ctx, db.ListInboxRowsPageParams{
 			TenantID: tid, Kinds: kinds, ImportID: imp, Status: string(f.Status),
 			CursorCreatedAt: pgconv.PgRequiredTimestamp(createdAt), CursorID: pgconv.PgUUID(cursorID),

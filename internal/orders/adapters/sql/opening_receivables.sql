@@ -47,3 +47,18 @@ WHERE  r.tenant_id     = sqlc.arg('tenant_id')
 AND    r.document_kind = 'opening'
 AND    r.document_id   = sqlc.arg('opening_receivable_id');
 
+
+-- name: ListOpeningReceivableIDsByKeys :many
+-- The company's openings holding one of the natural keys (final review I1): a bill by its customer, number
+-- and bill date, a difference by its customer alone (the arrays are parallel; a difference's number and
+-- date elements are ignored). Served by uq_orders_opening_receivables_bill and _difference.
+SELECT o.id, o.customer_lead_id, o.kind, o.number, o.bill_date
+FROM   (SELECT unnest(sqlc.arg('customer_lead_ids')::uuid[]) AS customer_lead_id,
+               unnest(sqlc.arg('kinds')::text[])             AS kind,
+               unnest(sqlc.arg('numbers')::text[])           AS number,
+               unnest(sqlc.arg('bill_dates')::date[])        AS bill_date) AS k
+JOIN   orders.opening_receivables o
+  ON   o.tenant_id        = sqlc.arg('tenant_id')::uuid
+ AND   o.customer_lead_id = k.customer_lead_id
+ AND   o.kind             = k.kind
+ AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date));

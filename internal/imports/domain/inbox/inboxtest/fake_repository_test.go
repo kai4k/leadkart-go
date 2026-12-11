@@ -82,7 +82,7 @@ func TestFakeRepository_KeepsOneOpenTwinAndListsEveryChild(t *testing.T) {
 	require.NoError(t, f.UpdateByID(ctx, older.TenantID(), older.ID(), func(r *inbox.Row) (bool, error) {
 		return true, r.Resolve("0190e000-0000-7000-8000-000000000001", inbox.LandedCreated, t0.Add(time.Hour))
 	}))
-	children, err := f.ListWaitingOn(ctx, older.TenantID(), *parent)
+	children, err := f.ListWaitingOn(ctx, older.TenantID(), *parent, []string{"batches"}, 10)
 	require.NoError(t, err)
 	require.Len(t, children, 2)
 	require.Equal(t, []inbox.ID{older.ID(), newer.ID()}, []inbox.ID{children[0].ID(), children[1].ID()})

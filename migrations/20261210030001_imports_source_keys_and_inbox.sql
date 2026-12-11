@@ -139,6 +139,20 @@ COMMENT ON TABLE imports.inbox_rows IS 'Import inbox: the to-fix rows of per-row
 
 -- +goose Down
 -- +goose StatementBegin
+-- Final review I2: the Down refuses while the table holds rows (pre-launch rollback of an empty
+-- schema only). is_platform lets the check see every company's rows under FORCE RLS.
+DO $guard$
+BEGIN
+    PERFORM set_config('app.is_platform', 'true', true);
+    IF EXISTS (SELECT 1 FROM imports.source_keys) THEN
+        RAISE EXCEPTION 'migration 20261210030001 down: imports.source_keys holds rows; a rollback never destroys business records (roll forward instead)';
+    END IF;
+    IF EXISTS (SELECT 1 FROM imports.inbox_rows) THEN
+        RAISE EXCEPTION 'migration 20261210030001 down: imports.inbox_rows holds rows; a rollback never destroys business records (roll forward instead)';
+    END IF;
+    PERFORM set_config('app.is_platform', '', true);
+END
+$guard$;
 SET LOCAL lock_timeout = '5s';
 
 -- ADR 0081: the ledger and the inbox go with this migration (a rollback before launch only).

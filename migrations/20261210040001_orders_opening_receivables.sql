@@ -185,6 +185,17 @@ COMMENT ON COLUMN orders.receivables.document_id IS
 
 -- +goose Down
 -- +goose StatementBegin
+-- Final review I2: the Down refuses while the table holds rows (pre-launch rollback of an empty
+-- schema only). is_platform lets the check see every company's rows under FORCE RLS.
+DO $guard$
+BEGIN
+    PERFORM set_config('app.is_platform', 'true', true);
+    IF EXISTS (SELECT 1 FROM orders.opening_receivables) THEN
+        RAISE EXCEPTION 'migration 20261210040001 down: orders.opening_receivables holds rows; a rollback never destroys business records (roll forward instead)';
+    END IF;
+    PERFORM set_config('app.is_platform', '', true);
+END
+$guard$;
 
 DROP INDEX IF EXISTS orders.idx_orders_payments_tenant_opening_received;
 DROP FUNCTION IF EXISTS orders.opening_cover(uuid, uuid);

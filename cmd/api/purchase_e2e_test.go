@@ -80,11 +80,21 @@ func intPtr(n int) *int    { return &n }
 
 func (r purchaseRig) post(t *testing.T, path string, body any) (int, map[string]any) {
 	t.Helper()
-	x := r.f.authedJSON(t, http.MethodPost, purchaseBase+path, r.tok, body)
+	return r.send(t, http.MethodPost, path, body)
+}
+
+func (r purchaseRig) patch(t *testing.T, path string, body any) (int, map[string]any) {
+	t.Helper()
+	return r.send(t, http.MethodPatch, path, body)
+}
+
+func (r purchaseRig) send(t *testing.T, method, path string, body any) (int, map[string]any) {
+	t.Helper()
+	x := r.f.authedJSON(t, method, purchaseBase+path, r.tok, body)
 	var out map[string]any
 	if len(x.body) > 0 {
 		if err := json.Unmarshal(x.body, &out); err != nil {
-			t.Fatalf("POST %s: undecodable answer %q: %v", path, x.body, err)
+			t.Fatalf("%s %s: undecodable answer %q: %v", method, path, x.body, err)
 		}
 	}
 	return x.status, out
@@ -490,27 +500,19 @@ func TestE2E_Purchase_ATradersReceiptCarriesThePrintedMaker(t *testing.T) {
 		line(&req.Lines[0])
 		return req
 	}
-	// wantFieldError asserts 422 validation_failed with errors[key] = [code]
-	wantFieldError := func(what string, st int, out map[string]any, key, code string) {
-		t.Helper()
-		errs, _ := out["errors"].(map[string]any)
-		if got, _ := errs[key].([]any); st != http.StatusUnprocessableEntity || codeOf(out) != "validation_failed" || len(got) != 1 || got[0] != code {
-			t.Fatalf("%s: %d %v, want 422 validation_failed %s: [%s]", what, st, out, key, code)
-		}
-	}
 	trader := newSupplier("Trade House", "supplier", "MH-W-20B-54321")
 
 	// a trader's new batch without its manufacturing licence: 422 on the line's member
 	st, out := r.post(t, "/goods-receipts", direct(trader, "T-1", func(l *purchaseports.ReceiptLineRequest) { l.ManufacturerName = "Cipla Ltd" }))
-	wantFieldError("a trader's line without the licence", st, out, "lines[0].manufacturing_licence_number", "required")
+	wantPurchaseFieldError(t, "a trader's line without the licence", st, out, "lines[0].manufacturing_licence_number", "required")
 	// the product names no manufacturer, so a line without the name is refused on the name
 	st, out = r.post(t, "/goods-receipts", direct(trader, "T-2", func(l *purchaseports.ReceiptLineRequest) { l.ManufacturingLicenceNumber = "MFG/GJ/777" }))
-	wantFieldError("a trader's line without the maker's name", st, out, "lines[0].manufacturer_name", "required")
+	wantPurchaseFieldError(t, "a trader's line without the maker's name", st, out, "lines[0].manufacturer_name", "required")
 	// the maker is bounded as the batch column, answered on the line (never a bare invalid_batch)
 	st, out = r.post(t, "/goods-receipts", direct(trader, "T-4", func(l *purchaseports.ReceiptLineRequest) {
 		l.ManufacturerName, l.ManufacturingLicenceNumber = "Cipla Ltd", strings.Repeat("L", 101)
 	}))
-	wantFieldError("an over-long licence", st, out, "lines[0].manufacturing_licence_number", "too_long")
+	wantPurchaseFieldError(t, "an over-long licence", st, out, "lines[0].manufacturing_licence_number", "too_long")
 
 	// the line's maker is stamped on the new batch
 	st, out = r.post(t, "/goods-receipts", direct(trader, "T-3", func(l *purchaseports.ReceiptLineRequest) {
@@ -531,16 +533,74 @@ func TestE2E_Purchase_ATradersReceiptCarriesThePrintedMaker(t *testing.T) {
 	// a packing supplier delivers no medicine: refused on the line's item, received or ordered
 	packing := newSupplier("Carton Co", "packing", "")
 	st, out = r.post(t, "/goods-receipts", direct(packing, "P-1", func(*purchaseports.ReceiptLineRequest) {}))
-	wantFieldError("a packing supplier's medicine received", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
+	wantPurchaseFieldError(t, "a packing supplier's medicine received", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
 	st, out = r.post(t, "/orders", purchaseports.PurchaseOrderRequest{SupplierID: packing, Lines: []purchaseports.POLineRequest{
 		{Kind: "product", ItemID: r.productID, OrderedQty: 10, RatePaise: 4000}}})
-	wantFieldError("a packing supplier's medicine ordered", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
+	wantPurchaseFieldError(t, "a packing supplier's medicine ordered", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
 
 	// a supplier made by hand without a licence its kind needs is refused on each missing licence
 	st, out = r.post(t, "/suppliers", purchaseports.SupplierRequest{Name: ptr("Medisun Labs"), Kind: ptr("manufacturer"), StateCode: ptr("27"),
 		PaymentTermsDays: intPtr(30), DrugLicence: ptr("MH-W-20B-77777")})
-	wantFieldError("a manufacturer without its manufacturing licence", st, out, "mfg_licence", "licence_required")
+	wantPurchaseFieldError(t, "a manufacturer without its manufacturing licence", st, out, "mfg_licence", "licence_required")
 	if items, _ := r.get(t, "/goods-receipts")["items"].([]any); len(items) != 1 {
 		t.Fatalf("receipts %d, want only the accepted one", len(items))
+	}
+}
+
+// Final review M12 (T3 R3-m1): the supplier-kind rules hold on the edits too, not only on create and
+// receive. A supplier changed by hand to a kind that needs a licence it lacks is refused on that licence;
+// a purchase order edited to a packing supplier, or placed after its supplier became one, is refused on
+// the medicine line.
+func TestE2E_Purchase_TheSupplierKindRulesHoldOnEveryEdit(t *testing.T) {
+	r := newPurchaseRig(t)
+	created := func(what string, st int, out map[string]any) string {
+		t.Helper()
+		if st != http.StatusCreated {
+			t.Fatalf("%s: %d %v", what, st, out)
+		}
+		id, _ := out["id"].(string)
+		return id
+	}
+	st, out := r.post(t, "/suppliers", purchaseports.SupplierRequest{Name: ptr("Trade House"), Kind: ptr("supplier"),
+		StateCode: ptr("27"), PaymentTermsDays: intPtr(30), DrugLicence: ptr("MH-W-20B-54321")})
+	trader := created("a trader", st, out)
+	st, out = r.post(t, "/suppliers", purchaseports.SupplierRequest{Name: ptr("Carton Co"), Kind: ptr("packing"),
+		StateCode: ptr("27"), PaymentTermsDays: intPtr(30)})
+	packing := created("a packing supplier", st, out)
+
+	// the supplier PATCH: a trader made a manufacturer needs its manufacturing licence
+	st, out = r.patch(t, "/suppliers/"+trader, purchaseports.SupplierRequest{Kind: ptr("manufacturer")})
+	wantPurchaseFieldError(t, "a trader made a manufacturer without its licence", st, out, "mfg_licence", "licence_required")
+
+	// the purchase order edit: a medicine order moved to the packing supplier
+	order := func() purchaseports.PurchaseOrderRequest {
+		return purchaseports.PurchaseOrderRequest{SupplierID: trader, Lines: []purchaseports.POLineRequest{
+			{Kind: "product", ItemID: r.productID, OrderedQty: 10, RatePaise: 4000}}}
+	}
+	st, out = r.post(t, "/orders", order())
+	draft := created("a draft order", st, out)
+	moved := order()
+	moved.SupplierID = packing
+	st, out = r.patch(t, "/orders/"+draft, moved)
+	wantPurchaseFieldError(t, "a medicine order moved to a packing supplier", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
+
+	// the placement: the order's supplier became a packing supplier after the draft
+	st, out = r.patch(t, "/suppliers/"+trader, purchaseports.SupplierRequest{Kind: ptr("packing")})
+	if st != http.StatusOK {
+		t.Fatalf("the trader made a packing supplier: %d %v", st, out)
+	}
+	st, out = r.post(t, "/orders/"+draft+"/placements", nil)
+	wantPurchaseFieldError(t, "placing a medicine order with a packing supplier", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
+	if o := r.get(t, "/orders/"+draft); o["state"] != "draft" {
+		t.Fatalf("the refused order is %v, want still a draft", o["state"])
+	}
+}
+
+// wantPurchaseFieldError asserts 422 validation_failed with errors[key] = [code].
+func wantPurchaseFieldError(t *testing.T, what string, st int, out map[string]any, key, code string) {
+	t.Helper()
+	errs, _ := out["errors"].(map[string]any)
+	if got, _ := errs[key].([]any); st != http.StatusUnprocessableEntity || codeOf(out) != "validation_failed" || len(got) != 1 || got[0] != code {
+		t.Fatalf("%s: %d %v, want 422 validation_failed %s: [%s]", what, st, out, key, code)
 	}
 }

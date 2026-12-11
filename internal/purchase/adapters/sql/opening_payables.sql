@@ -53,3 +53,18 @@ SET    paid_paise = sqlc.arg('paid_paise'), outstanding_paise = sqlc.arg('outsta
        version = sqlc.arg('version'), updated_at = sqlc.arg('updated_at')
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
+
+-- name: ListOpeningPayableIDsByKeys :many
+-- The company's openings holding one of the natural keys (final review I1): a bill by its supplier, number
+-- and bill date, a difference by its supplier alone (the arrays are parallel; a difference's number and
+-- date elements are ignored). Served by uq_purchase_opening_payables_bill and _difference.
+SELECT o.id, o.supplier_id, o.kind, o.number, o.bill_date
+FROM   (SELECT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id,
+               unnest(sqlc.arg('kinds')::text[])        AS kind,
+               unnest(sqlc.arg('numbers')::text[])      AS number,
+               unnest(sqlc.arg('bill_dates')::date[])   AS bill_date) AS k
+JOIN   purchase.opening_payables o
+  ON   o.tenant_id   = sqlc.arg('tenant_id')::uuid
+ AND   o.supplier_id = k.supplier_id
+ AND   o.kind        = k.kind
+ AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date));

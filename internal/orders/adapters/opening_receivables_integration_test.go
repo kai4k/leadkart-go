@@ -395,3 +395,48 @@ func TestOpeningReceivables_AStaffImportNamesTheOperator(t *testing.T) {
 	_, err = repo.GetByID(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), tenant.ID(uuid.NewString()), o.ID())
 	require.ErrorIs(t, err, openingreceivable.ErrNotFound)
 }
+
+// An opening receivable is posted once per natural key (final review I1): a bill per (customer, number,
+// bill date), a difference per customer. ListIDsByKey answers the posted ones by key; a second entry of
+// a key is ErrDuplicate and posts nothing, its receivable neither.
+func TestOpeningReceivables_ANaturalKeyIsPostedOnce(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewOpeningReceivableRepository(pool, tx)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	ids := postOpenings(t, repo, tid, lead, openingAt{"2026-05-10", 80_000}, openingAt{"2026-04-01", -5_000})
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+
+	billKey := openingreceivable.KeyOf(lead, openingreceivable.KindBill, "OLD-A", date(t, "2026-04-10"))
+	diffKey := openingreceivable.KeyOf(lead, openingreceivable.KindDifference, "", time.Time{})
+	got, err := repo.ListIDsByKey(ctx, tid, []openingreceivable.Key{billKey, diffKey,
+		openingreceivable.KeyOf(lead, openingreceivable.KindBill, "OLD-A", date(t, "2025-04-10")),
+		openingreceivable.KeyOf(uuid.NewString(), openingreceivable.KindDifference, "", time.Time{})})
+	require.NoError(t, err)
+	require.Equal(t, map[openingreceivable.Key]openingreceivable.ID{billKey: ids[0], diffKey: ids[1]}, got)
+
+	for name, again := range map[string]openingAt{"the bill again": {"2026-05-10", 1_000}, "another difference": {"2026-06-01", -700}} {
+		dup := mustOpening(t, tid, lead, again)
+		err := repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{dup})
+		require.ErrorIs(t, err, openingreceivable.ErrDuplicate, name)
+		_, err = repo.GetByID(ctx, tid, dup.ID())
+		require.ErrorIs(t, err, openingreceivable.ErrNotFound, "%s: nothing posted twice", name)
+	}
+}
+
+// mustOpening is postOpenings' first entry for e: a bill OLD-A, or a difference when e.open < 0.
+func mustOpening(t *testing.T, tid tenant.ID, lead string, e openingAt) *openingreceivable.OpeningReceivable {
+	t.Helper()
+	due := date(t, e.due)
+	kind, number := openingreceivable.KindBill, "OLD-A"
+	if e.open < 0 {
+		kind, number = openingreceivable.KindDifference, ""
+	}
+	o, err := openingreceivable.New(openingreceivable.NewInput{
+		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: kind, Number: number,
+		BillDate: due.AddDate(0, 0, -30), DueOn: due, TermsDays: 30, OpenPaise: e.open, ImportID: uuid.NewString(),
+		Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+	})
+	require.NoError(t, err)
+	return o
+}

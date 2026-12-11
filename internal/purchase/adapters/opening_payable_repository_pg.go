@@ -36,7 +36,8 @@ func NewOpeningPayableRepository(pool *pgxpool.Pool, tx *pg.Transactor) *Opening
 var _ openingpayable.Repository = (*OpeningPayableRepository)(nil)
 
 // AddMany satisfies [openingpayable.Repository]: one insert of every entry. It joins the transaction on
-// ctx (an import chunk's), else runs in its own tenant transaction.
+// ctx (an import chunk's), else runs in its own tenant transaction. A natural key already posted (the
+// unique indexes of migration 20261211000001) is [openingpayable.ErrDuplicate].
 func (r *OpeningPayableRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps []*openingpayable.OpeningPayable) error {
 	if len(ps) == 0 {
 		return nil
@@ -47,6 +48,9 @@ func (r *OpeningPayableRepository) AddMany(ctx context.Context, tenantID tenant.
 	}
 	return runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		if err := r.q.WithTx(tx).InsertOpeningPayables(ctx, params); err != nil {
+			if isUnique(err, "uq_purchase_opening_payables_bill") || isUnique(err, "uq_purchase_opening_payables_difference") {
+				return fmt.Errorf("opening payable repo: insert: %w: %w", openingpayable.ErrDuplicate, err)
+			}
 			return fmt.Errorf("opening payable repo: insert: %w", err)
 		}
 		return nil
@@ -187,4 +191,42 @@ func openingPayableFromRow(row db.PurchaseOpeningPayable) *openingpayable.Openin
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: membership.ID(optional(row.CreatedByMembershipID)), OperatorPerson: optional(row.OperatorPersonID),
 	})
+}
+
+// ListIDsByKey satisfies [openingpayable.Repository]: one read of every key, in the ambient transaction
+// or a tenant-scoped read of its own.
+func (r *OpeningPayableRepository) ListIDsByKey(ctx context.Context, tenantID tenant.ID, keys []openingpayable.Key) (map[openingpayable.Key]openingpayable.ID, error) {
+	out := make(map[openingpayable.Key]openingpayable.ID, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	n := len(keys)
+	p := db.ListOpeningPayableIDsByKeysParams{TenantID: tid, SupplierIds: make([]pgtype.UUID, n), Kinds: make([]string, n),
+		Numbers: make([]string, n), BillDates: make([]pgtype.Date, n)}
+	for i, k := range keys {
+		if p.SupplierIds[i], err = pgconv.ParseUUID("supplier id", k.SupplierID); err != nil {
+			return nil, err
+		}
+		p.Kinds[i], p.Numbers[i], p.BillDates[i] = string(k.Kind), k.Number, pgconv.PgDate(k.BillDate) // a difference's date is NULL
+	}
+	err = runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListOpeningPayableIDsByKeys(ctx, p)
+		if qerr != nil {
+			return fmt.Errorf("opening payable repo: list ids by key: %w", qerr)
+		}
+		for _, row := range rows {
+			k := openingpayable.KeyOf(pgconv.UUIDFromPg(row.SupplierID).String(), openingpayable.Kind(row.Kind), row.Number,
+				pgconv.TimeFromPgDate(row.BillDate))
+			out[k] = openingpayable.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

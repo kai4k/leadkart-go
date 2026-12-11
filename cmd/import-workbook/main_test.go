@@ -136,3 +136,24 @@ func TestCLI_ACancelledRunEndsCleanlyWithItsResult(t *testing.T) {
 	require.Contains(t, out.String(), "Result: "+result)
 	require.FileExists(t, result)
 }
+
+// Final review I3: the credentials and the import travel only over https; plain http is for a local
+// API only (localhost, 127.0.0.1, ::1). Anything else is a usage error, before the workbook is read.
+func TestCLI_RefusesAnAPIAddressThatIsNotHTTPSUnlessLocal(t *testing.T) {
+	t.Parallel()
+	args := []string{"--company", "acme", "--workbook", "missing.xlsx", "--reason", "Onboarding import"}
+	withURL := func(u string) func(string) string {
+		return env(map[string]string{"LEADKART_API_URL": u, "LEADKART_OPERATOR_EMAIL": "op@example.com", "LEADKART_OPERATOR_PASSWORD": "secret-password"})
+	}
+	for _, u := range []string{"http://api.example.com", "http://10.0.0.5:8080", "ftp://api.example.com", "api.example.com", "http://localhost.example.com", "https://"} {
+		code, _, stderr := cliRun(t, args, withURL(u))
+		require.Equal(t, 2, code, u)
+		require.Contains(t, stderr, "LEADKART_API_URL must be an https:// address", u)
+		require.NotContains(t, stderr, "secret-password", u)
+	}
+	for _, u := range []string{"https://api.example.com", "http://localhost:8081", "http://127.0.0.1:1", "http://[::1]:8081", "HTTPS://API.EXAMPLE.COM/"} {
+		code, _, stderr := cliRun(t, args, withURL(u))
+		require.Equal(t, 1, code, u) // past the address: the missing workbook stops it
+		require.NotContains(t, stderr, "must be an https", u)
+	}
+}

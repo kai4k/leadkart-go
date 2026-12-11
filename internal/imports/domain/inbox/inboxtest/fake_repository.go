@@ -160,11 +160,22 @@ func (f *FakeRepository) ListOpenWaitingOn(_ context.Context, tenantID tenant.ID
 	return out, nil
 }
 
-// ListWaitingOn satisfies [inbox.Repository]: oldest first.
-func (f *FakeRepository) ListWaitingOn(_ context.Context, tenantID tenant.ID, parent inbox.Ref) ([]*inbox.Row, error) {
-	out := f.match(tenantID, func(s inbox.RowSnapshot) bool { return s.WaitingFor != nil && *s.WaitingFor == parent })
+// ListWaitingOn satisfies [inbox.Repository]: oldest first, at most limit.
+func (f *FakeRepository) ListWaitingOn(_ context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string, limit int) ([]*inbox.Row, error) {
+	out := f.waitingOn(tenantID, parent, kinds)
 	slices.Reverse(out)
-	return out, nil
+	return out[:min(limit, len(out))], nil
+}
+
+// CountWaitingOn satisfies [inbox.Repository].
+func (f *FakeRepository) CountWaitingOn(_ context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string) (int, error) {
+	return len(f.waitingOn(tenantID, parent, kinds)), nil
+}
+
+func (f *FakeRepository) waitingOn(tenantID tenant.ID, parent inbox.Ref, kinds []string) []*inbox.Row {
+	return f.match(tenantID, func(s inbox.RowSnapshot) bool {
+		return s.WaitingFor != nil && *s.WaitingFor == parent && slices.Contains(kinds, s.Kind)
+	})
 }
 
 // List satisfies [inbox.Repository]: newest first by (created_at, id), after the cursor.

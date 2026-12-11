@@ -100,7 +100,9 @@ type billRow struct {
 // the entry needs is a reason (party kind, party key, entry, bill number, bill date, due date, open
 // amount: an entry is posted once and never changed, so Go never guesses one); the bill amount,
 // information only, is dropped with a note. A cell holding U+0000 is invalid_characters, never quoted.
-func normaliseBill(r ImportOpeningBillRow) billRow {
+// A bill date after today (the company's business day) is invalid: the old books hold no bill from
+// the future (final review M10).
+func normaliseBill(r ImportOpeningBillRow, today time.Time) billRow {
 	var b billRow
 	if s, ok := b.cell(fieldPartyKind, r.PartyKind); ok {
 		switch choiceKey(s) {
@@ -130,6 +132,10 @@ func normaliseBill(r ImportOpeningBillRow) billRow {
 		b.reason(bulkimport.CodeRequired, fieldBillNumber) // a difference has none; an unknown entry is its own fault
 	}
 	b.billDate = b.date(fieldBillDate, r.BillDate, true)
+	if b.billDate.After(today) {
+		b.reason(bulkimport.CodeInvalid, fieldBillDate)
+		b.billDate = time.Time{}
+	}
 	b.dueOn = b.date(fieldDueDate, r.DueDate, false)
 	if !b.dueOn.IsZero() && !b.billDate.IsZero() && b.dueOn.Before(b.billDate) {
 		b.reason(bulkimport.CodeInvalid, fieldDueDate)

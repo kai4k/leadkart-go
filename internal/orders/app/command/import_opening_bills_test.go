@@ -38,11 +38,12 @@ var (
 type fakeOpeningPayables struct {
 	terms    map[string]int
 	landed   []command.SupplierBill
+	ids      []string
 	failWith error
 	n        int
 }
 
-func (f *fakeOpeningPayables) Land(_ context.Context, _ tenant.ID, actor bulkimport.Actor, importID string, bills []command.SupplierBill) ([]string, error) {
+func (f *fakeOpeningPayables) Land(ctx context.Context, _ tenant.ID, actor bulkimport.Actor, importID string, bills []command.SupplierBill) ([]string, error) {
 	if f.failWith != nil {
 		return nil, f.failWith
 	}
@@ -52,13 +53,37 @@ func (f *fakeOpeningPayables) Land(_ context.Context, _ tenant.ID, actor bulkimp
 	if _, err := uuid.Parse(importID); err != nil {
 		return nil, fmt.Errorf("fake payables: import id: %w", err)
 	}
+	held, err := f.IDsByKey(ctx, "", supplierKeys(bills))
+	if err != nil || len(held) > 0 {
+		return nil, fmt.Errorf("%w: fake payables: a natural key is posted already", bulkimport.ErrConflict)
+	}
 	ids := make([]string, len(bills))
 	for i := range bills {
 		f.n++
 		ids[i] = fmt.Sprintf("01923400-0000-7000-8000-5a5a%08d", f.n)
 	}
 	f.landed = append(f.landed, bills...)
+	f.ids = append(f.ids, ids...)
 	return ids, nil
+}
+
+// IDsByKey answers the landed bills holding one of keys, as Purchase's unique indexes key them.
+func (f *fakeOpeningPayables) IDsByKey(_ context.Context, _ tenant.ID, keys []command.SupplierBillKey) (map[command.SupplierBillKey]string, error) {
+	asked := map[command.SupplierBillKey]bool{}
+	for _, k := range keys {
+		asked[k] = true
+	}
+	out := map[command.SupplierBillKey]string{}
+	for i, b := range f.landed {
+		k := command.SupplierBillKey{SupplierID: b.SupplierID, Kind: b.Kind}
+		if b.Kind == "bill" {
+			k.Number, k.BillDate = b.Number, b.BillDate
+		}
+		if asked[k] {
+			out[k] = f.ids[i]
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeOpeningPayables) SupplierTerms(_ context.Context, _ tenant.ID, ids []string) (map[string]int, error) {
@@ -423,4 +448,143 @@ func TestImportOpeningBills_ARetryNamesItsImport(t *testing.T) {
 		Retry: true, Request: bulkimport.LandingRequest[command.ImportOpeningBillRow]{Rows: rows(aBill("B1"))}})
 	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
 	require.Zero(t, b.ledger.knownCalled)
+}
+
+// supplierKeys is the natural key of each bill, as Purchase's unique indexes key them.
+func supplierKeys(bills []command.SupplierBill) []command.SupplierBillKey {
+	out := make([]command.SupplierBillKey, len(bills))
+	for i, b := range bills {
+		out[i] = command.SupplierBillKey{SupplierID: b.SupplierID, Kind: b.Kind}
+		if b.Kind == "bill" {
+			out[i].Number, out[i].BillDate = b.Number, b.BillDate
+		}
+	}
+	return out
+}
+
+// clashOf is the clashes_with reason naming field and the record.
+func clashOf(field, recordID string) bulkimport.Reason {
+	return bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: field, RecordID: recordID}
+}
+
+// One bill under two source keys posts once (final review I1): the MARG builder's `#2` suffix on a
+// repeated key, in one chunk, is to fix and clashes with the earlier row's record; so is a second
+// opening difference of one party.
+func TestImportOpeningBills_ASecondKeyForOneBillInTheChunkClashes(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	supplierBill := func(key string) command.ImportOpeningBillRow {
+		return billRow(key, supplier("S1"), number("PB-7"), billDate("2026-03-01"), open("1200"))
+	}
+	difference := func(key string) command.ImportOpeningBillRow {
+		return billRow(key, customer("C1"), entry("Opening difference"), billDate("2026-12-09"), open("-250"))
+	}
+	res := commit(t, b, rows(aBill("B1"), aBill("B1#2", number("INV-B1")), supplierBill("P1"), supplierBill("P1#2"),
+		difference("D1"), difference("D1#2"), aBill("B1-next-year", number("INV-B1"), billDate("2027-04-10"))))
+	require.Equal(t, []bulkimport.State{"created", "to_fix", "created", "to_fix", "created", "to_fix", "to_fix"}, states(res))
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[0].ID,
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: "B1"}}}, res.Rows[1].Reasons)
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[2].ID,
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: "P1"}}}, res.Rows[3].Reasons)
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "entry", RecordID: res.Rows[4].ID,
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: "D1"}}}, res.Rows[5].Reasons)
+	require.Equal(t, []bulkimport.Reason{{Code: "invalid", Field: "bill_date"}}, res.Rows[6].Reasons,
+		"a bill dated after the company's business day is not from the old books (M10)")
+	require.Len(t, b.receivables.Store, 2, "the bill and the difference post once")
+	require.Len(t, b.payables.landed, 1)
+	land := b.ledger.lands[0]
+	require.Equal(t, []string{"B1#2", "P1#2", "D1#2", "B1-next-year"}, heldKeys(land))
+	require.Equal(t, res.Rows[0].ID, land.Holds[0].Reasons[0].RecordID, "the inbox holds the clash with its record")
+}
+
+// A re-export whose key for a bill changed (the source key drifted) lands nothing twice: each row is to
+// fix and clashes with the record already posted, on a dry run too.
+func TestImportOpeningBills_ADriftedSourceKeyClashesWithThePostedRecord(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	first := commit(t, b, rows(aBill("B1"),
+		billRow("P1", supplier("S1"), number("PB-7"), billDate("2026-03-01"), open("1200")),
+		billRow("D1", customer("C1"), entry("Opening difference"), billDate("2026-12-09"), open("-250"))))
+	require.Equal(t, []bulkimport.State{"created", "created", "created"}, states(first))
+
+	drifted := rows(aBill("B1-v2", number("INV-B1"), open("90")),
+		billRow("P1-v2", supplier("S1"), number(" PB-7 "), billDate("2026-03-01"), open("1100")),
+		billRow("D1-v2", customer("C1"), entry("Opening difference"), billDate("2026-12-10"), open("-300")),
+		aBill("B2", number("INV-B1"), billDate("2026-04-11")))
+	want := [][]bulkimport.Reason{
+		{clashOf("bill_number", first.Rows[0].ID)}, {clashOf("bill_number", first.Rows[1].ID)}, {clashOf("entry", first.Rows[2].ID)}, nil,
+	}
+	b.importID = uuid.New()
+	dry := b.run(t, true, drifted)
+	require.Equal(t, []bulkimport.State{"to_fix", "to_fix", "to_fix", "created"}, states(dry))
+	for i, w := range want {
+		require.Equal(t, w, dry.Rows[i].Reasons, "dry run row %d", i)
+	}
+
+	again := commit(t, b, drifted)
+	require.Equal(t, []bulkimport.State{"to_fix", "to_fix", "to_fix", "created"}, states(again), "another date is another bill")
+	for i, w := range want {
+		require.Equal(t, w, again.Rows[i].Reasons, "row %d", i)
+	}
+	require.Len(t, b.receivables.Store, 3, "nothing posted twice: B1, D1 and the new B2")
+	require.Len(t, b.payables.landed, 1)
+}
+
+// racedReceivables reads no opening (the commit judged its rows before another commit posted them) and
+// then meets the unique index on the write.
+type racedReceivables struct {
+	*openingreceivabletest.FakeRepository
+}
+
+func (racedReceivables) ListIDsByKey(context.Context, tenant.ID, []openingreceivable.Key) (map[openingreceivable.Key]openingreceivable.ID, error) {
+	return map[openingreceivable.Key]openingreceivable.ID{}, nil
+}
+
+// A natural key another commit posted after the chunk was judged (the unique index's 23505, the
+// repository's ErrDuplicate) is the import's 409: the chunk rolls back whole.
+func TestImportOpeningBills_ANaturalKeyTakenMeanwhileIsAConflict(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	commit(t, b, rows(aBill("B1")))
+	raced := racedReceivables{b.receivables}
+	n := 100
+	h := command.NewImportOpeningBillsHandler(&fakeTenantUoW{}, raced, b.accounts,
+		fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms}}, b.payables, b.ledger, b.events, allowAll{},
+		func() time.Time { return custAt }, func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-0e0e%08d", n) }, uuid.New)
+	_, err := h.Handle(t.Context(), command.ImportOpeningBillsCommand{TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor},
+		CommandID: custCommand, Request: bulkimport.LandingRequest[command.ImportOpeningBillRow]{ImportID: uuid.New(), Rows: rows(aBill("B1-v2", number("INV-B1")))}})
+	require.ErrorIs(t, err, bulkimport.ErrConflict)
+	require.ErrorIs(t, err, openingreceivable.ErrDuplicate)
+	require.Len(t, b.receivables.Store, 1)
+}
+
+// A bill is from the old books: one dated after the company's business day is invalid (M10). The
+// business day is the company's, at its UTC offset.
+func TestImportOpeningBills_ABillDateAfterTheBusinessDayIsInvalid(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		offset int
+		date   string
+		want   bulkimport.State
+	}{
+		"the business day itself":          {0, "2026-12-10", bulkimport.StateCreated},
+		"the day after":                    {0, "2026-12-11", bulkimport.StateToFix},
+		"year 9999":                        {0, "9999-12-31", bulkimport.StateToFix},
+		"already tomorrow at +14:00 hours": {14 * 60, "2026-12-11", bulkimport.StateCreated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newBillsImport(t)
+			n := 0
+			b.h = command.NewImportOpeningBillsHandler(&fakeTenantUoW{}, b.receivables, b.accounts,
+				fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms, OffsetMinutes: tc.offset}}, b.payables, b.ledger, b.events,
+				allowAll{}, func() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) },
+				func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-0e0e%08d", n) }, uuid.New)
+			res := commit(t, b, rows(aBill("B1", billDate(tc.date))))
+			require.Equal(t, tc.want, res.Rows[0].State)
+			if tc.want == bulkimport.StateToFix {
+				require.Equal(t, []bulkimport.Reason{{Code: "invalid", Field: "bill_date"}}, res.Rows[0].Reasons)
+			}
+		})
+	}
 }

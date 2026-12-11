@@ -117,6 +117,70 @@ func (q *Queries) InsertOpeningReceivables(ctx context.Context, arg InsertOpenin
 	return err
 }
 
+const listOpeningReceivableIDsByKeys = `-- name: ListOpeningReceivableIDsByKeys :many
+SELECT o.id, o.customer_lead_id, o.kind, o.number, o.bill_date
+FROM   (SELECT unnest($1::uuid[]) AS customer_lead_id,
+               unnest($2::text[])             AS kind,
+               unnest($3::text[])           AS number,
+               unnest($4::date[])        AS bill_date) AS k
+JOIN   orders.opening_receivables o
+  ON   o.tenant_id        = $5::uuid
+ AND   o.customer_lead_id = k.customer_lead_id
+ AND   o.kind             = k.kind
+ AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date))
+`
+
+type ListOpeningReceivableIDsByKeysParams struct {
+	CustomerLeadIds []pgtype.UUID
+	Kinds           []string
+	Numbers         []string
+	BillDates       []pgtype.Date
+	TenantID        pgtype.UUID
+}
+
+type ListOpeningReceivableIDsByKeysRow struct {
+	ID             pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	Kind           string
+	Number         string
+	BillDate       pgtype.Date
+}
+
+// The company's openings holding one of the natural keys (final review I1): a bill by its customer, number
+// and bill date, a difference by its customer alone (the arrays are parallel; a difference's number and
+// date elements are ignored). Served by uq_orders_opening_receivables_bill and _difference.
+func (q *Queries) ListOpeningReceivableIDsByKeys(ctx context.Context, arg ListOpeningReceivableIDsByKeysParams) ([]ListOpeningReceivableIDsByKeysRow, error) {
+	rows, err := q.db.Query(ctx, listOpeningReceivableIDsByKeys,
+		arg.CustomerLeadIds,
+		arg.Kinds,
+		arg.Numbers,
+		arg.BillDates,
+		arg.TenantID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpeningReceivableIDsByKeysRow
+	for rows.Next() {
+		var i ListOpeningReceivableIDsByKeysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerLeadID,
+			&i.Kind,
+			&i.Number,
+			&i.BillDate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const openingReceivableBalance = `-- name: OpeningReceivableBalance :one
 SELECT r.received_paise, r.outstanding_paise, COALESCE(oc.applied_paise, 0)::bigint AS credit_applied_paise
 FROM   orders.receivables r

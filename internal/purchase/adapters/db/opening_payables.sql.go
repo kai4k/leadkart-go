@@ -163,6 +163,70 @@ func (q *Queries) InsertOpeningPayables(ctx context.Context, arg InsertOpeningPa
 	return err
 }
 
+const listOpeningPayableIDsByKeys = `-- name: ListOpeningPayableIDsByKeys :many
+SELECT o.id, o.supplier_id, o.kind, o.number, o.bill_date
+FROM   (SELECT unnest($1::uuid[]) AS supplier_id,
+               unnest($2::text[])        AS kind,
+               unnest($3::text[])      AS number,
+               unnest($4::date[])   AS bill_date) AS k
+JOIN   purchase.opening_payables o
+  ON   o.tenant_id   = $5::uuid
+ AND   o.supplier_id = k.supplier_id
+ AND   o.kind        = k.kind
+ AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date))
+`
+
+type ListOpeningPayableIDsByKeysParams struct {
+	SupplierIds []pgtype.UUID
+	Kinds       []string
+	Numbers     []string
+	BillDates   []pgtype.Date
+	TenantID    pgtype.UUID
+}
+
+type ListOpeningPayableIDsByKeysRow struct {
+	ID         pgtype.UUID
+	SupplierID pgtype.UUID
+	Kind       string
+	Number     string
+	BillDate   pgtype.Date
+}
+
+// The company's openings holding one of the natural keys (final review I1): a bill by its supplier, number
+// and bill date, a difference by its supplier alone (the arrays are parallel; a difference's number and
+// date elements are ignored). Served by uq_purchase_opening_payables_bill and _difference.
+func (q *Queries) ListOpeningPayableIDsByKeys(ctx context.Context, arg ListOpeningPayableIDsByKeysParams) ([]ListOpeningPayableIDsByKeysRow, error) {
+	rows, err := q.db.Query(ctx, listOpeningPayableIDsByKeys,
+		arg.SupplierIds,
+		arg.Kinds,
+		arg.Numbers,
+		arg.BillDates,
+		arg.TenantID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpeningPayableIDsByKeysRow
+	for rows.Next() {
+		var i ListOpeningPayableIDsByKeysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SupplierID,
+			&i.Kind,
+			&i.Number,
+			&i.BillDate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateOpeningPayableSettlement = `-- name: UpdateOpeningPayableSettlement :exec
 UPDATE purchase.opening_payables
 SET    paid_paise = $1, outstanding_paise = $2,

@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable/openingpayabletest"
 )
@@ -49,4 +50,37 @@ func TestOpeningPayables_LandsTheBillsAsPurchasePayables(t *testing.T) {
 	none, err := b.land(t.Context(), tid, bulkimport.Actor{MembershipID: uuid.New()}, importID, nil)
 	require.NoError(t, err)
 	require.Empty(t, none)
+}
+
+// The bills Purchase already posted answer by Orders' natural key (a difference by its supplier alone);
+// a bill posted again under another source key is the import's 409, never a second payable (final
+// review I1).
+func TestOpeningPayables_AnswersPostedBillsByNaturalKeyAndRefusesASecond(t *testing.T) {
+	t.Parallel()
+	repo := openingpayabletest.NewFakeRepository()
+	b := OpeningPayables{
+		Import: purchasecommand.NewImportOpeningPayablesHandler(repo, time.Now,
+			func() openingpayable.ID { return openingpayable.ID(uuid.NewString()) }),
+		Posted: purchasequery.NewOpeningPayableIDsHandler(repo),
+	}
+	tid, importID, s1, s2 := tenant.ID(uuid.NewString()), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	day := func(d int) time.Time { return time.Date(2026, 3, d, 0, 0, 0, 0, time.UTC) }
+	ids, err := b.land(t.Context(), tid, bulkimport.Actor{MembershipID: uuid.New()}, importID, []orderscommand.SupplierBill{
+		{SupplierID: s1, Kind: "bill", Number: "PB-7", BillDate: day(1), OpenPaise: 8000},
+		{SupplierID: s1, Kind: "difference", BillDate: day(9), OpenPaise: -500},
+	})
+	require.NoError(t, err)
+
+	bill := orderscommand.SupplierBillKey{SupplierID: s1, Kind: "bill", Number: "PB-7", BillDate: day(1)}
+	diff := orderscommand.SupplierBillKey{SupplierID: s1, Kind: "difference"}
+	got, err := b.IDsByKey(t.Context(), tid, []orderscommand.SupplierBillKey{bill, diff,
+		{SupplierID: s1, Kind: "bill", Number: "PB-7", BillDate: day(2)}, {SupplierID: s2, Kind: "difference"}})
+	require.NoError(t, err)
+	require.Equal(t, map[orderscommand.SupplierBillKey]string{bill: ids[0], diff: ids[1]}, got)
+
+	_, err = b.land(t.Context(), tid, bulkimport.Actor{MembershipID: uuid.New()}, uuid.NewString(), []orderscommand.SupplierBill{
+		{SupplierID: s1, Kind: "difference", BillDate: day(10), OpenPaise: -700},
+	})
+	require.ErrorIs(t, err, bulkimport.ErrConflict)
+	require.Len(t, repo.Store, 2)
 }

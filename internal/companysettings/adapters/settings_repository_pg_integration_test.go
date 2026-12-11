@@ -61,11 +61,20 @@ func jsonPatch(t *testing.T, kv map[string]any) commercepolicy.Changes {
 func seed(t *testing.T, repo *adapters.SettingsRepository, tid tenant.ID) {
 	t.Helper()
 	err := repo.UpdateByID(t.Context(), tid, func(s *commercesettings.Settings) (bool, error) {
-		return true, s.Seed(fixedNow)
+		return true, s.Seed(fixedNow, slabIDs())
 	})
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
+}
+
+// slabIDs gives each GST 2.0 slab a new rate id, for a seed.
+func slabIDs() map[int]string {
+	ids := map[int]string{}
+	for _, bps := range commercepolicy.GSTSlabsBps() {
+		ids[bps] = uuid.NewString()
+	}
+	return ids
 }
 
 func TestSettingsRepository_NoRowReadsTheDefaultsAtVersionZero(t *testing.T) {

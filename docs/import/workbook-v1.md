@@ -109,7 +109,7 @@ Defaults: `Kind` is Supplier when empty. `State` is a state name or a GST state 
 | `Notes` |  | text |  |
 | `Filled from` |  | text |  |
 
-Defaults: `SKU` is the source key when empty. `Drug schedule` is the schedule class name. `Contract manufacturer` is information unless it matches a supplier by source key or exact name; `Contract manufacturer key` is that supplier's key.
+Defaults: `SKU` is the source key when empty. `Drug schedule` is the schedule class name. `Contract manufacturer` is information unless it matches a supplier by source key or exact name; `Contract manufacturer key` is that supplier's key. `GST %` picks the company's active GST rate of that percent: a new company starts with the GST 2.0 slabs 0, 5, 18 and 40% (owner decision 2026-12-11); a product at a percent the company has no active rate for (12 or 28, retired) lands incomplete (`gst_rate_id`), and the importer's summary warns of every such percent with its row count (a `--dry-run` shows it before anything lands). Just after a company registers, its settings may not be seeded yet (the GST rates read at policy version 0): the importer then refuses a commit before it sends anything, saying to run it again in a minute; a `--dry-run` goes on with a warning.
 
 ## Batches (`batches`)
 
@@ -175,3 +175,5 @@ The customer `Name` is the lead's title. `Contact name` is the person to speak t
 | `Filled from` |  | text |  |
 
 Defaults: `Entry` is Bill when empty. `Party kind` says whether `Party key` names a customer or a supplier. `Open amount (₹)` is positive when the party is owed to us or we owe them, and negative for an advance. There is one `Opening difference` entry per party whose ledger total differs from the sum of its open bills.
+
+Each opening is posted once (final review I1): a bill once per party, `Bill number` and `Bill date` (bill numbers repeat across financial years; the date tells them apart), an `Opening difference` once per party. A row naming one already posted under another `Source key` (a repeated key suffixed `#2`, or a re-export whose key changed) goes to the Import inbox as clashing with that opening, never posted twice. A dry run compares each row with the openings already posted and with the rows of its own chunk, so a repeat of a row in an earlier chunk shows as created on the dry run and as to fix on the commit: expect a few more rows to fix on the commit than the dry run showed. A `Bill date` after the company's business day is invalid.

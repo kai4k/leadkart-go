@@ -88,6 +88,17 @@ COMMENT ON COLUMN identity.refresh_token_families.proven_stamps IS 'The security
 
 -- +goose Down
 -- +goose StatementBegin
+-- Final review I2: the Down refuses while the table holds rows (pre-launch rollback of an empty
+-- schema only). is_platform lets the check see every company's rows under FORCE RLS.
+DO $guard$
+BEGIN
+    PERFORM set_config('app.is_platform', 'true', true);
+    IF EXISTS (SELECT 1 FROM identity.membership_logins) THEN
+        RAISE EXCEPTION 'migration 20261209000001 down: identity.membership_logins holds rows; a rollback never destroys business records (roll forward instead)';
+    END IF;
+    PERFORM set_config('app.is_platform', '', true);
+END
+$guard$;
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE identity.refresh_token_families

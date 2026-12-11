@@ -74,7 +74,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 FOR UPDATE;
 
 -- name: ListOpenInboxRowsByKeys :many
--- The open rows of one kind with any of the keys; served by idx_imports_inbox_rows_open_key.
+-- The open rows of one kind with any of the keys; served by uq_imports_inbox_rows_open_twin (its (tenant_id, kind, source_key) prefix).
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
        dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
@@ -125,16 +125,27 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND kind = sqlc.arg('kind') AND source_
 AND    fingerprint = sqlc.arg('fingerprint') AND status = 'open';
 
 -- name: ListInboxRowsWaitingOn :many
--- A parent's children in every status (one level deep), oldest first: the rows a row's read names as
--- waiting for it; served by idx_imports_inbox_rows_tenant_waiting (every status, unlike the open-only
--- index).
+-- A parent's children of kinds in every status (one level deep), oldest first, at most row_limit: the
+-- rows a row's read names as waiting for it (final review M5: capped); served by
+-- idx_imports_inbox_rows_tenant_waiting (every status, unlike the open-only index).
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
        dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    waiting_for_kind = sqlc.arg('waiting_for_kind') AND waiting_for_key = sqlc.arg('waiting_for_key')
-ORDER  BY created_at, id;
+AND    kind = ANY(sqlc.arg('kinds')::text[])
+ORDER  BY created_at, id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: CountInboxRowsWaitingOn :one
+-- How many children of kinds, in every status, a parent has (the read's waiting_children_total); the
+-- same index as ListInboxRowsWaitingOn.
+SELECT count(*)::bigint
+FROM   imports.inbox_rows
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    waiting_for_kind = sqlc.arg('waiting_for_kind') AND waiting_for_key = sqlc.arg('waiting_for_key')
+AND    kind = ANY(sqlc.arg('kinds')::text[]);
 
 -- name: ListInboxRowsPage :many
 -- The inbox, newest first, keyset on (created_at, id) DESC (ADR 0038). Any of kinds (empty: every
@@ -147,6 +158,22 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (cardinality(sqlc.arg('kinds')::text[]) = 0 OR kind = ANY(sqlc.arg('kinds')::text[]))
 AND    (sqlc.narg('import_id')::uuid IS NULL OR import_id = sqlc.narg('import_id')::uuid OR last_import_id = sqlc.narg('import_id')::uuid)
 AND    (sqlc.arg('status')::text = '' OR status = sqlc.arg('status')::text)
+AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListOpenInboxRowsPage :many
+-- The open inbox (the default view), newest first, keyset on (created_at, id) DESC (ADR 0038); kinds and
+-- import as ListInboxRowsPage. The literal status lets every plan, the generic one included, use
+-- idx_imports_inbox_rows_open_created and skip the resolved rows, never deleted (final review M3).
+SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
+       waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+FROM   imports.inbox_rows
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    status = 'open'
+AND    (cardinality(sqlc.arg('kinds')::text[]) = 0 OR kind = ANY(sqlc.arg('kinds')::text[]))
+AND    (sqlc.narg('import_id')::uuid IS NULL OR import_id = sqlc.narg('import_id')::uuid OR last_import_id = sqlc.narg('import_id')::uuid)
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
