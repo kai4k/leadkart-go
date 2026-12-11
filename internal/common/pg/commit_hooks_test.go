@@ -12,8 +12,8 @@ import (
 type savepointTx struct{ pgx.Tx }
 
 func (savepointTx) Begin(context.Context) (pgx.Tx, error) { return savepointTx{}, nil }
-func (savepointTx) Commit(context.Context) error           { return nil }
-func (savepointTx) Rollback(context.Context) error         { return nil }
+func (savepointTx) Commit(context.Context) error          { return nil }
+func (savepointTx) Rollback(context.Context) error        { return nil }
 
 // T11 review m2: a hook a step registers under a savepoint runs only if that step's writes do: it joins
 // the transaction's hooks when the savepoint is released, and is dropped with a step rolled back to it.
