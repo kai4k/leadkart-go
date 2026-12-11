@@ -87,10 +87,11 @@ func NewImportCustomerAccountsHandler(uow pg.TenantUnitOfWork, leads CustomerLea
 // the refused insert spoilt, it is [bulkimport.ErrConflict] at once. A phone a lead held before the
 // chunk is that row's clash in all three.
 func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCustomerAccountsCommand) (bulkimport.LandingResult, error) {
+	if err := bulkimport.Begin(h.budget, bulkimport.Start{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
+		ImportID: cmd.Request.ImportID, DryRun: cmd.Request.DryRun, Retry: cmd.Retry, CommandID: cmd.CommandID}); err != nil {
+		return bulkimport.LandingResult{}, err
+	}
 	if cmd.Retry {
-		if cmd.Request.ImportID == uuid.Nil {
-			return bulkimport.LandingResult{}, bulkimport.ErrRetryWithoutImport
-		}
 		if err := pg.RequireTx(ctx); err != nil {
 			return bulkimport.LandingResult{}, err
 		}
@@ -100,12 +101,6 @@ func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCus
 			return bulkimport.LandingResult{}, fmt.Errorf("%w: %w", bulkimport.ErrConflict, err)
 		}
 		return res, err
-	}
-	if !cmd.Request.DryRun && cmd.CommandID == uuid.Nil {
-		return bulkimport.LandingResult{}, bulkimport.ErrCommandIDRequired
-	}
-	if err := bulkimport.Spend(h.budget, tenancy.ID(cmd.TenantID.String())); err != nil {
-		return bulkimport.LandingResult{}, err
 	}
 	if cmd.Request.DryRun {
 		return h.land(ctx, cmd)

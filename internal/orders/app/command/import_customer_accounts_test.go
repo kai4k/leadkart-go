@@ -516,3 +516,16 @@ func TestImportCustomerAccounts_ANULIsInvalidCharactersNeverQuoted(t *testing.T)
 	}
 	require.Len(t, res.Rows[1].Notes, 7)
 }
+
+// A chunk has exactly one author (bulkimport.Begin, as every kind): none, or both, is refused before
+// anything is read.
+func TestImportCustomerAccounts_ExactlyOneAuthor(t *testing.T) {
+	t.Parallel()
+	for _, actor := range []bulkimport.Actor{{}, {MembershipID: custActor, OperatorPersonID: uuid.New()}} {
+		ci := newCustomerImport(t)
+		_, err := ci.h.Handle(t.Context(), command.ImportCustomerAccountsCommand{TenantID: custTenant, Actor: actor, CommandID: custCommand,
+			Request: bulkimport.LandingRequest[command.ImportCustomerRow]{ImportID: custImport, Rows: []command.ImportCustomerRow{customerRow("C1", "Sharma")}}})
+		require.ErrorIs(t, err, completeness.ErrAuthor)
+		require.Zero(t, ci.ledger.knownCalled)
+	}
+}

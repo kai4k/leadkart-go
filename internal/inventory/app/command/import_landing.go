@@ -156,20 +156,8 @@ func runChunk[D draft, R any](ctx context.Context, d importDeps, name string, c 
 // begin checks what a chunk needs before anything is read: exactly one author, a commit's command
 // id, and the company's budget (a retry from the inbox runs inside another command and spends none).
 func (d importDeps) begin(c chunkMeta) error {
-	m, op := c.author()
-	if err := completeness.CheckAuthor(m.String(), op); err != nil {
-		return err
-	}
-	if c.retry {
-		if c.importID == uuid.Nil {
-			return bulkimport.ErrRetryWithoutImport
-		}
-		return nil
-	}
-	if !c.dryRun && c.commandID == uuid.Nil {
-		return bulkimport.ErrCommandIDRequired
-	}
-	return bulkimport.Spend(d.budget, tenancy.ID(c.tenantID.String()))
+	return bulkimport.Begin(d.budget, bulkimport.Start{Tenant: tenancy.ID(c.tenantID.String()), Actor: c.actor, ImportID: c.importID,
+		DryRun: c.dryRun, Retry: c.retry, CommandID: c.commandID})
 }
 
 // within runs fn in the chunk's transaction: a new one, or for a retry the caller's (the inbox

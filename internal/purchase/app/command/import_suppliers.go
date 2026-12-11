@@ -123,21 +123,13 @@ func NewImportSuppliersHandler(uow pg.TenantUnitOfWork, suppliers supplier.Repos
 // spends the company's bulk budget (*bulkimport.RateLimitedError). A record or a key another import
 // took under the commit is bulkimport.ErrConflict, and nothing of the chunk is written.
 func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersCommand) (bulkimport.LandingResult, error) {
-	if err := completeness.CheckAuthor(membershipOf(cmd.Actor).String(), cmd.Actor.OperatorPersonID); err != nil {
+	if err := bulkimport.Begin(h.budget, bulkimport.Start{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
+		ImportID: cmd.Request.ImportID, DryRun: cmd.Request.DryRun, Retry: cmd.Retry, CommandID: cmd.CommandID}); err != nil {
 		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", err)
 	}
-	switch {
-	case cmd.Retry && cmd.Request.ImportID == uuid.Nil:
-		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", bulkimport.ErrRetryWithoutImport)
-	case cmd.Retry:
+	if cmd.Retry {
 		if err := pg.RequireTx(ctx); err != nil {
 			return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: retry: %w", err)
-		}
-	case !cmd.Request.DryRun && cmd.CommandID == uuid.Nil:
-		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", bulkimport.ErrCommandIDRequired)
-	default:
-		if err := bulkimport.Spend(h.budget, tenancy.ID(cmd.TenantID.String())); err != nil {
-			return bulkimport.LandingResult{}, err
 		}
 	}
 	now := h.now()
