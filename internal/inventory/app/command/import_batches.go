@@ -97,10 +97,10 @@ func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, moveme
 func (h ImportBatchesHandler) Handle(ctx context.Context, cmd ImportBatchesCommand) (bulkimport.LandingResult, error) {
 	req := cmd.Request
 	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry)
-	return runChunk(ctx, h.d, "import batches", c,
+	return runChunk(ctx, h.d, "import batches", c, req.Rows,
 		func(ctx context.Context) ([]bulkimport.Landed, []batchDraft, error) { return h.judge(ctx, c, req) },
-		func(ctx context.Context, res []bulkimport.Landed, drafts []batchDraft) error {
-			return h.write(ctx, c, req.Rows, res, drafts)
+		func(ctx context.Context, res []bulkimport.Landed, drafts []batchDraft, holds []bulkimport.Held) error {
+			return h.write(ctx, c, res, drafts, holds)
 		},
 		batch.ErrBatchNumberTaken)
 }
@@ -409,7 +409,7 @@ func batchSpec(w sellability.Window, r ImportBatchRow) (batch.ImportSpec, []comp
 
 // write adds the chunk's new batches and their opening movements, one statement each, then lands
 // the chunk.
-func (h ImportBatchesHandler) write(ctx context.Context, c chunkMeta, rows []ImportBatchRow, res []bulkimport.Landed, drafts []batchDraft) error {
+func (h ImportBatchesHandler) write(ctx context.Context, c chunkMeta, res []bulkimport.Landed, drafts []batchDraft, holds []bulkimport.Held) error {
 	var (
 		bs []*batch.Batch
 		ms []*stockmovement.Movement
@@ -433,7 +433,7 @@ func (h ImportBatchesHandler) write(ctx context.Context, c chunkMeta, rows []Imp
 			return fmt.Errorf("post the opening stock: %w", err)
 		}
 	}
-	return land(ctx, h.d, bulkimport.KindBatches, c, rows, res, func(f bulkimport.ChunkFacts, tid uuid.UUID, ids []uuid.UUID) integrationevents.Event {
+	return land(ctx, h.d, bulkimport.KindBatches, c, res, holds, func(f bulkimport.ChunkFacts, tid uuid.UUID, ids []uuid.UUID) integrationevents.Event {
 		return integrationevents.BatchesImportedV1{ChunkFacts: f, TenantIDClaim: tid, BatchIDs: ids}
 	})
 }

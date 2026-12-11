@@ -159,7 +159,7 @@ func (h ImportOpeningBillsHandler) land(ctx context.Context, cmd ImportOpeningBi
 		rows[i].State = bulkimport.StateCreated
 		bills[i] = b
 	}
-	holds, err := holdToFix(req.Rows, rows)
+	holds, err := bulkimport.HoldToFix(req.Rows, rows, nil)
 	if err != nil {
 		return bulkimport.LandingResult{}, err
 	}

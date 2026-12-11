@@ -291,7 +291,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 			out[i].State = bulkimport.StateIncomplete
 		}
 	}
-	holds, err := holdToFix(rows, out)
+	holds, err := bulkimport.HoldToFix(rows, out, fieldOfMember)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -400,30 +400,6 @@ func joinAddress(parts ...string) string {
 		}
 	}
 	return strings.Join(kept, ", ")
-}
-
-// holdToFix is the chunk's to-fix rows as the Import inbox keeps them (the row as sent, marshalled
-// once, and its reasons), each noting the members its held copy loses (U+0000, which the inbox's hold
-// removes: bulkimport.HeldPayload) unless its reasons or notes name that NUL already, a dry run's rows
-// too, so a dry run answers as its commit will.
-func holdToFix(rows []ImportSupplierRow, out []bulkimport.Landed) ([]bulkimport.Held, error) {
-	var hs []bulkimport.Held
-	for i := range out {
-		if out[i].State != bulkimport.StateToFix {
-			continue
-		}
-		payload, notes, err := bulkimport.HeldPayload(rows[i])
-		if err != nil {
-			return nil, fmt.Errorf("import suppliers: row %d payload: %w", i, err)
-		}
-		for _, n := range notes {
-			if !out[i].Names(fieldOfMember(n.Field)) {
-				out[i].Notes = append(out[i].Notes, completeness.Note{Field: fieldOfMember(n.Field), Code: n.Code})
-			}
-		}
-		hs = append(hs, bulkimport.Held{SourceKey: out[i].SourceKey, Payload: payload, Reasons: out[i].Reasons})
-	}
-	return hs, nil
 }
 
 // fieldOfMember is the field a row member feeds: the address parts feed the address; every other

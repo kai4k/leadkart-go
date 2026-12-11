@@ -324,3 +324,23 @@ func TestImportProducts_ARetryNamesItsImport(t *testing.T) {
 	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
 	require.Empty(t, w.products.Products)
 }
+
+// A to-fix row notes each member its held copy loses (U+0000, which the inbox's hold removes) unless a
+// reason or note names it already, a dry run's rows too, so a dry run answers as its commit will; the
+// inbox holds the row as sent (bulkimport.HoldToFix, as every kind).
+func TestImportProducts_AToFixRowNotesWhatItsHeldCopyLoses(t *testing.T) {
+	t.Parallel()
+	nulForm := func(r *command.ImportProductRow) { r.DosageForm = "Tab\x00let" }
+	for _, dry := range []bool{true, false} {
+		w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
+		res := w.run(t, dry, nil, productRow("", "NO KEY", nulForm), productRow("1002", "Nul\x00Name"))
+		require.Equal(t, []bulkimport.State{"to_fix", "to_fix"}, states(res), "dry run %v", dry)
+		require.Equal(t, []completeness.Note{{Field: "dosage_form", Code: completeness.NoteInvalidCharacters}}, res.Rows[0].Notes, "dry run %v", dry)
+		require.Empty(t, res.Rows[1].Notes, "dry run %v: the reason names the name already", dry)
+		if !dry {
+			require.Len(t, w.ledger.lands, 1)
+			require.Len(t, w.ledger.lands[0].landing.Holds, 2)
+			require.Equal(t, bulkimport.WaitingFor(res.Rows[0].Reasons), w.ledger.lands[0].landing.Holds[0].WaitingFor)
+		}
+	}
+}

@@ -173,7 +173,7 @@ func (h ImportCustomerAccountsHandler) land(ctx context.Context, cmd ImportCusto
 		}
 	}
 	nameRepeatedPhones(rows, customers)
-	holds, err := holdToFix(req.Rows, rows)
+	holds, err := bulkimport.HoldToFix(req.Rows, rows, nil)
 	if err != nil {
 		return bulkimport.LandingResult{}, err
 	}
@@ -316,28 +316,3 @@ func (h ImportCustomerAccountsHandler) write(ctx context.Context, cmd ImportCust
 	return nil
 }
 
-// holdToFix is the chunk's to-fix rows as the Import inbox keeps them (the row as sent, marshalled
-// once, its reasons and the parent it waits for), each noting the members its held copy loses
-// (U+0000, which the inbox's hold removes: bulkimport.HeldPayload) unless its reasons or notes name
-// that member already, a dry run's rows too, so a dry run answers as its commit will. Every Orders
-// kind (customer_accounts, opening_bills) holds through it.
-func holdToFix[R any](sent []R, rows []bulkimport.Landed) ([]bulkimport.Held, error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only marshalled.
-	var hs []bulkimport.Held
-	for i := range rows {
-		if rows[i].State != bulkimport.StateToFix {
-			continue
-		}
-		payload, notes, err := bulkimport.HeldPayload(sent[i])
-		if err != nil {
-			return nil, fmt.Errorf("orders import: hold row %d: %w", i, err)
-		}
-		for _, n := range notes {
-			if !rows[i].Names(n.Field) {
-				rows[i].Notes = append(rows[i].Notes, n)
-			}
-		}
-		hs = append(hs, bulkimport.Held{SourceKey: rows[i].SourceKey, Payload: payload, Reasons: rows[i].Reasons,
-			WaitingFor: bulkimport.WaitingFor(rows[i].Reasons)})
-	}
-	return hs, nil
-}
