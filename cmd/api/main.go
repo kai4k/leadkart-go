@@ -1212,16 +1212,17 @@ func buildInventoryApp(pool *pgxpool.Pool, hybridCache *cache.HybridCache, impor
 			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
 		},
 	}
-	if imports.Ledger == nil {
-		return inventory
+	if imports.Ledger == nil || imports.Budget == nil {
+		return inventory // unwired: Inventory serves no import route
 	}
 	// A batch's maker and a product's contract manufacturer resolve to Purchase's suppliers
 	// through the chunk's transaction (ADR 0072).
 	supplierFacts := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx))}
-	inventory.Commands.ImportProducts = inventorycommand.NewImportProductsHandler(tx, products, policyReplica, supplierFacts,
+	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policyReplica, supplierFacts,
 		imports.Ledger, inventoryadapters.NewOutboxEnqueuer(), imports.Budget, time.Now, newProductID, ids.NewV7)
-	inventory.Commands.ImportBatches = inventorycommand.NewImportBatchesHandler(tx, batches, movements, policyReplica, supplierFacts,
+	importBatches := inventorycommand.NewImportBatchesHandler(tx, batches, movements, policyReplica, supplierFacts,
 		imports.Ledger, inventoryadapters.NewOutboxEnqueuer(), imports.Budget, time.Now, newBatchID, newMovementID, ids.NewV7)
+	inventory.Commands.ImportProducts, inventory.Commands.ImportBatches = &importProducts, &importBatches
 	return inventory
 }
 

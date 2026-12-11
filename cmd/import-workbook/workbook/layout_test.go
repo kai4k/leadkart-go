@@ -121,6 +121,7 @@ func TestV1_InformationColumnsComeLastAndCarryNoMember(t *testing.T) {
 		for _, c := range s.Columns {
 			info := c.Name == "Notes" || c.Name == "Filled from"
 			require.Equal(t, info, c.Member == "", s.Name+"/"+c.Name)
+			require.Equal(t, info, c.Info(), s.Name+"/"+c.Name)
 		}
 	}
 }
@@ -132,7 +133,7 @@ func TestV1_NamesAndMembersAreUniquePerSheet(t *testing.T) {
 		for _, c := range s.Columns {
 			require.False(t, names[c.Name], s.Name+"/"+c.Name)
 			names[c.Name] = true
-			if c.Member != "" {
+			if !c.Info() {
 				require.False(t, members[c.Member], s.Name+"/"+c.Member)
 				members[c.Member] = true
 			}
@@ -155,6 +156,20 @@ func TestV1_ReadMeLabels(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, 1, workbook.Version)
 	require.Equal(t, "Read me", workbook.ReadMeSheet)
+	// T1 review: the four labels are the doc's Read me table, in its order
+	raw, err := os.ReadFile("../../../docs/import/workbook-v1.md")
+	require.NoError(t, err)
+	_, readMe, ok := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n## Read me\n")
+	require.True(t, ok)
+	readMe, _, _ = strings.Cut(readMe, "\n## ")
+	var labels []string
+	for _, line := range strings.Split(readMe, "\n") {
+		if label, ok := strings.CutPrefix(line, "| `"); ok {
+			label, _, _ = strings.Cut(label, "`")
+			labels = append(labels, label)
+		}
+	}
+	require.Equal(t, []string{workbook.VersionLabel, workbook.SourceLabel, workbook.YearLabel, workbook.CutOverLabel}, labels)
 }
 
 // Every v1 sheet is imported as one bulk-import kind (internal/ never imports cmd/, so the tie lives here).

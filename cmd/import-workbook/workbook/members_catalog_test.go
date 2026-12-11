@@ -33,7 +33,7 @@ func sheetMembers(t *testing.T, kind string) []string {
 		}
 		var out []string
 		for _, c := range s.Columns {
-			if c.Member != "" {
+			if !c.Info() {
 				out = append(out, c.Member)
 			}
 		}

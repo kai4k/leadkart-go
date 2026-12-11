@@ -1,7 +1,6 @@
 package product
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -53,12 +52,12 @@ type ImportSpec struct {
 func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	var notes []completeness.Note
 	drop := func(field, code, original string) {
-		notes = append(notes, completeness.Note{Field: field, Code: code, Original: original})
+		notes = append(notes, completeness.DroppedNote(field, code, original))
 	}
 	text := func(field string, v *string, maxChars int) {
 		t := strings.TrimSpace(*v)
 		if err := textlimit.Chars(field, t, maxChars); err != nil {
-			drop(field, textNoteCode(err), *v)
+			drop(field, completeness.NoteTooLong, *v) // a NUL makes it invalid characters (DroppedNote)
 			t = ""
 		}
 		*v = t
@@ -99,14 +98,6 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 		spec.DefaultSaleRatePaise = 0
 	}
 	return spec, notes
-}
-
-// textNoteCode is the note code of a textlimit refusal.
-func textNoteCode(err error) string {
-	if errors.Is(err, textlimit.ErrInvalidCharacters) {
-		return completeness.NoteInvalidCharacters
-	}
-	return completeness.NoteTooLong
 }
 
 func isUUID(s string) bool {
@@ -236,8 +227,8 @@ func (p *Product) MissingFields(scheduleRequired bool) []completeness.Gap {
 	}.MissingFields(scheduleRequired)
 }
 
-// ProductFill sets missing catalogue fields; nil leaves a field alone.
-type ProductFill struct {
+// Fill sets missing catalogue fields; nil leaves a field alone.
+type Fill struct {
 	DosageForm, PackSize, HSNCode *string
 }
 
@@ -247,7 +238,7 @@ type ProductFill struct {
 // value is checked before any is set, so a refused fill changes nothing. A fill that sets a
 // field records an UpdatedEvent naming the filled fields, by actorID; the same values again
 // change nothing and record nothing.
-func (p *Product) Fill(actorID membership.ID, f ProductFill, now time.Time) error {
+func (p *Product) Fill(actorID membership.ID, f Fill, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}

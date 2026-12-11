@@ -289,7 +289,7 @@ func (h ReserveOrderStockHandler) gapOf(ctx context.Context, tenantID tenant.ID,
 			return missingOnBatch(waiting[0]), nil
 		}
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // nil gap is "the stock is simply not there", by contract
 }
 
 // emitShortfall publishes StockReservationFailedV1 to the outbox (nothing was

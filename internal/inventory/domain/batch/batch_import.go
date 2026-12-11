@@ -53,7 +53,7 @@ type ImportSpec struct {
 func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	var notes []completeness.Note
 	drop := func(field, code, original string) {
-		notes = append(notes, completeness.Note{Field: field, Code: code, Original: original})
+		notes = append(notes, completeness.DroppedNote(field, code, original))
 	}
 	if !spec.ExpiryDate.IsZero() && !expiry.IsMonthEnd(spec.ExpiryDate) {
 		drop(FieldExpiryDate, completeness.NoteInvalid, spec.ExpiryDate.Format(time.DateOnly))
@@ -66,11 +66,7 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	text := func(field string, v *string, maxChars int) {
 		t := strings.TrimSpace(*v)
 		if err := textlimit.Chars(field, t, maxChars); err != nil {
-			code := completeness.NoteTooLong
-			if strings.IndexByte(t, 0) >= 0 {
-				code = completeness.NoteInvalidCharacters
-			}
-			drop(field, code, *v)
+			drop(field, completeness.NoteTooLong, *v) // a NUL makes it invalid characters (DroppedNote)
 			t = ""
 		}
 		*v = t
@@ -196,8 +192,8 @@ func (b *Batch) MissingFields() []completeness.Gap {
 	return gaps
 }
 
-// BatchFill sets missing printed fields; nil leaves a field alone.
-type BatchFill struct {
+// Fill sets missing printed fields; nil leaves a field alone.
+type Fill struct {
 	ExpiryDate, ManufactureDate                  *time.Time
 	ManufacturerName, ManufacturingLicenceNumber *string
 	MRPPaise, PurchasePricePaise                 *int64
@@ -210,7 +206,7 @@ type BatchFill struct {
 // changes nothing. The business-day bound on the manufacture date is the caller's (as create).
 // A fill that sets something bumps the version, as every batch write does, and records a
 // [FilledEvent] naming the filled fields and the actor.
-func (b *Batch) Fill(actorID membership.ID, f BatchFill, now time.Time) error {
+func (b *Batch) Fill(actorID membership.ID, f Fill, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}

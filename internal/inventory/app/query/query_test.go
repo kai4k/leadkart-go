@@ -94,7 +94,7 @@ func newFakeBatchRepo() *fakeBatchRepo {
 func (r *fakeBatchRepo) Add(context.Context, *batch.Batch) error                  { return nil }
 func (r *fakeBatchRepo) AddMany(context.Context, tenant.ID, []*batch.Batch) error { return nil }
 func (r *fakeBatchRepo) ListIDsByNumber(context.Context, tenant.ID, []batch.NumberKey) (map[batch.NumberKey]batch.ID, error) {
-	return nil, nil
+	return map[batch.NumberKey]batch.ID{}, nil
 }
 func (r *fakeBatchRepo) ListIncompleteForProduct(context.Context, tenant.ID, product.ID, time.Time) ([]*batch.Batch, error) {
 	return nil, nil

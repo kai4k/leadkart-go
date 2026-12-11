@@ -1,7 +1,6 @@
 package command_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -78,7 +77,7 @@ func TestImportCustomerLeads_ARefusedLeadLandsNone(t *testing.T) {
 	})
 	require.ErrorIs(t, err, crmlead.ErrInvalid)
 	_, err = leads.GetByID(t.Context(), importTenant, leadOne)
-	require.True(t, errors.Is(err, crmlead.ErrNotFound))
+	require.ErrorIs(t, err, crmlead.ErrNotFound)
 }
 
 // A phone a hand-entered lead holds is crmlead.ErrPhoneTaken, unwrapped by errors.Is.

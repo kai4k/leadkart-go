@@ -157,7 +157,7 @@ func TestNew_RefusesAnOperatorAuthor(t *testing.T) {
 func TestKind_SupplierIsValid(t *testing.T) {
 	t.Parallel()
 	require.True(t, supplier.KindSupplier.IsValid())
-	require.Equal(t, supplier.Kind("supplier"), supplier.KindSupplier)
+	require.Equal(t, supplier.KindSupplier, supplier.Kind("supplier"))
 	s, err := supplier.New(input(trader()))
 	require.NoError(t, err, "a trading supplier needs its drug licence only")
 	require.Empty(t, s.MissingFields())

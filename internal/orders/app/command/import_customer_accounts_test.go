@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -458,7 +457,7 @@ func TestImportCustomerAccounts_APhoneTakenMeanwhileIsRetriedOnce(t *testing.T) 
 		Actor: bulkimport.Actor{MembershipID: custActor}, CommandID: custCommand,
 		Request: bulkimport.LandingRequest[command.ImportCustomerRow]{ImportID: custImport,
 			Rows: []command.ImportCustomerRow{customerRow("C2", "Gupta Pharma")}}})
-	require.True(t, errors.Is(err, bulkimport.ErrConflict), "err = %v", err)
+	require.ErrorIs(t, err, bulkimport.ErrConflict)
 }
 
 // A to-fix row holding U+0000 in a member its reasons and notes do not name answers the note its held
@@ -498,4 +497,35 @@ func TestImportCustomerAccounts_ARetryNamesItsImport(t *testing.T) {
 		Request: bulkimport.LandingRequest[command.ImportCustomerRow]{Rows: []command.ImportCustomerRow{customerRow("C1", "Sharma")}}})
 	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
 	require.Zero(t, ci.ledger.knownCalled)
+}
+
+// A value holding U+0000 is refused as every kind refuses it: a name is to fix, invalid_characters; any
+// other value is dropped with an invalid_characters note that never quotes it (the wire contract).
+func TestImportCustomerAccounts_ANULIsInvalidCharactersNeverQuoted(t *testing.T) {
+	t.Parallel()
+	ci := newCustomerImport(t)
+	res := ci.commit(t, customerRow("C1", "Nul\x00Co"),
+		customerRow("C2", "Sharma Medicals", phoneOf("98290\x0012345"), pincode("302\x00001"),
+			func(r *command.ImportCustomerRow) {
+				r.GSTIN, r.PAN, r.Email, r.CreditLimit, r.TermsDays = "08ABCPE\x001234F1Z5", "AB\x00", "a\x00@b.in", "1\x000", "3\x000"
+			}))
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeInvalidCharacters, Field: "name"}}, res.Rows[0].Reasons)
+	require.Equal(t, bulkimport.StateIncomplete, res.Rows[1].State)
+	for _, n := range res.Rows[1].Notes {
+		require.Equal(t, completeness.Note{Field: n.Field, Code: completeness.NoteInvalidCharacters}, n)
+	}
+	require.Len(t, res.Rows[1].Notes, 7)
+}
+
+// A chunk has exactly one author (bulkimport.Begin, as every kind): none, or both, is refused before
+// anything is read.
+func TestImportCustomerAccounts_ExactlyOneAuthor(t *testing.T) {
+	t.Parallel()
+	for _, actor := range []bulkimport.Actor{{}, {MembershipID: custActor, OperatorPersonID: uuid.New()}} {
+		ci := newCustomerImport(t)
+		_, err := ci.h.Handle(t.Context(), command.ImportCustomerAccountsCommand{TenantID: custTenant, Actor: actor, CommandID: custCommand,
+			Request: bulkimport.LandingRequest[command.ImportCustomerRow]{ImportID: custImport, Rows: []command.ImportCustomerRow{customerRow("C1", "Sharma")}}})
+		require.ErrorIs(t, err, completeness.ErrAuthor)
+		require.Zero(t, ci.ledger.knownCalled)
+	}
 }

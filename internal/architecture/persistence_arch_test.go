@@ -51,7 +51,7 @@ func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 		"creditnote":        "append-only reversal document (ADR 0063 §3 — once issued, immutable)",
 		"payment":           "append-only payment receipt (ADR 0063 §3 — each receipt is a new row; refunds are new rows, not mutations)",
 		"writeoff":          "append-only settlement voucher (ADR 0063 §3, as creditnote — once posted, immutable)",
-		"openingreceivable": "append-only opening balance (workbook importer Task 9 — posted once by an import; UPDATE and DELETE revoked, migration 20261210040003)",
+		"openingreceivable": "append-only opening balance (ADR 0063 §3 as payment; posted once by a workbook import, ADR 0081 — UPDATE and DELETE revoked, migration 20261210040003)",
 	}
 
 	type violation struct {

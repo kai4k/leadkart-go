@@ -3,7 +3,6 @@ package command_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
 
@@ -312,7 +311,7 @@ func TestImportSuppliers_ASingleCreateStillNeedsLicences(t *testing.T) {
 	_, err := h.Handle(t.Context(), command.CreateSupplierCommand{TenantID: w.tenantID, Actor: w.actor,
 		Details: supplier.Details{Name: "Aster Pharma", Kind: supplier.KindManufacturer, StateCode: "27"}})
 	var refused *supplier.LicenceRequiredError
-	require.True(t, errors.As(err, &refused))
+	require.ErrorAs(t, err, &refused)
 	require.Equal(t, []string{"drug_licence", "mfg_licence"}, refused.Fields)
 }
 

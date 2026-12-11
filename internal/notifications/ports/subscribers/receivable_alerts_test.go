@@ -137,6 +137,7 @@ func TestReceivableAlerts_AnOpeningReceivableOpensAsItself(t *testing.T) {
 	target, ok := over.Target()
 	require.True(t, ok)
 	require.Equal(t, notification.Target{Kind: notification.TargetOpeningReceivable, ID: opening}, target)
+	require.Equal(t, "/payments/due/opening/"+opening, over.DeepLink(), "the web opens an opening receivable at /payments/due/opening/{id}, beside the Due list")
 	soon := byTitle["Opening balance is due today"]
 	require.NotNil(t, soon, "an opening without a number is the opening balance: %v", byTitle)
 	require.Equal(t, notification.CategoryInvoiceDueSoon, soon.Category())

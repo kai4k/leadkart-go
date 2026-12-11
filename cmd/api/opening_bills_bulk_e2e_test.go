@@ -15,6 +15,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -251,5 +252,39 @@ func TestImportOpeningBills_RetryJoinsTheTransactionAndHoldsNothing(t *testing.T
 	}
 	if retries != 1 {
 		t.Fatalf("retry events = %d, want 1", retries)
+	}
+}
+
+// A retry whose key another transaction claims between its read and its claim (staged: the claim's
+// insert is skipped, as ON CONFLICT DO NOTHING skips a key a concurrent commit took) is
+// bulkimport.ErrConflict: the inbox rolls the chunk back to its savepoint (a child) or answers 409 (the
+// row itself). Nothing of it remains (T10 review m4).
+func TestImportOpeningBills_ARetryRacedForItsKeyIsAConflict(t *testing.T) {
+	w := newOpeningBillsWorld(t, "openbillsrace")
+	ownerDo(t, w.f.Pool, func(conn *pgx.Conn) error {
+		for _, s := range []string{
+			`CREATE OR REPLACE FUNCTION imports.lk_skip_claim() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`,
+			`CREATE TRIGGER lk_skip_claim BEFORE INSERT ON imports.source_keys FOR EACH ROW EXECUTE FUNCTION imports.lk_skip_claim()`,
+		} {
+			if _, err := conn.Exec(t.Context(), s); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	importID := uuid.New()
+	err := pg.NewTransactor(w.f.Pool).WithinTenantTx(t.Context(), w.owner.TenantID, func(ctx context.Context) error {
+		_, err := w.orders.Commands.ImportOpeningBills.Handle(ctx, orderscommand.ImportOpeningBillsCommand{
+			TenantID: tenant.ID(w.owner.TenantID), Actor: bulkimport.Actor{MembershipID: uuid.MustParse(w.owner.MembershipID)}, Retry: true,
+			Request: bulkimport.LandingRequest[orderscommand.ImportOpeningBillRow]{ImportID: importID, FileName: "open-bills.xlsx",
+				Rows: []orderscommand.ImportOpeningBillRow{mixedChunk()[1]}},
+		})
+		return err
+	})
+	if !errors.Is(err, bulkimport.ErrConflict) {
+		t.Fatalf("raced retry = %v, want bulkimport.ErrConflict", err)
+	}
+	if n := ownerCount(t, w.f.Pool, `SELECT count(*) FROM purchase.opening_payables WHERE import_id = $1`, importID); n != 0 {
+		t.Fatalf("the raced retry left %d payables", n)
 	}
 }

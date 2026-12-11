@@ -45,9 +45,9 @@ func (l rowLander[R]) Land(ctx context.Context, in importscommand.LandRows) ([]b
 
 // ImportHandlers are the per-row kinds' import handlers, as their modules' apps hold them.
 type ImportHandlers struct {
-	Suppliers        purchasecommand.ImportSuppliersHandler
-	Products         inventorycommand.ImportProductsHandler
-	Batches          inventorycommand.ImportBatchesHandler
+	Suppliers        *purchasecommand.ImportSuppliersHandler
+	Products         *inventorycommand.ImportProductsHandler
+	Batches          *inventorycommand.ImportBatchesHandler
 	CustomerAccounts *orderscommand.ImportCustomerAccountsHandler
 	OpeningBills     *orderscommand.ImportOpeningBillsHandler
 }

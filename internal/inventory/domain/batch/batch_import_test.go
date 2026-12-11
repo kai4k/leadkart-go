@@ -114,9 +114,9 @@ func TestNormaliseImport_DropsInvalidOptionalWithANote(t *testing.T) {
 	require.Equal(t, "NB24", spec.BatchNumber)
 	require.True(t, spec.ExpiryDate.IsZero())
 	require.False(t, spec.ManufactureDate.IsZero(), "without an expiry the manufacture date stands")
-	require.Equal(t, "", spec.ManufacturerName)
-	require.Equal(t, "", spec.ManufacturingLicenceNumber)
-	require.Equal(t, "", spec.SupplierID)
+	require.Empty(t, spec.ManufacturerName)
+	require.Empty(t, spec.ManufacturingLicenceNumber)
+	require.Empty(t, spec.SupplierID)
 	require.Nil(t, spec.MRPPaise)
 	require.Nil(t, spec.PurchasePricePaise)
 	require.Equal(t, []completeness.Note{
@@ -149,7 +149,7 @@ func TestFill_BatchIsFillOnly(t *testing.T) {
 	mfg, exp := farFutureDates()
 	later := fixedNow.Add(1)
 	version := b.Version()
-	require.NoError(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &exp, MRPPaise: ptr(int64(5000)), ManufacturerName: ptr(" Nemo ")}, later))
+	require.NoError(t, b.Fill(filler, batch.Fill{ExpiryDate: &exp, MRPPaise: ptr(int64(5000)), ManufacturerName: ptr(" Nemo ")}, later))
 	require.Equal(t, exp, b.ExpiryDate())
 	require.Equal(t, "Nemo", b.ManufacturerName())
 	require.Equal(t, later, b.UpdatedAt())
@@ -158,16 +158,16 @@ func TestFill_BatchIsFillOnly(t *testing.T) {
 	require.NoError(t, b.ApplyMovement(batch.MovementReservation, 1, later, fixedNow), "with an expiry it can be reserved")
 
 	other := exp.AddDate(0, 2, 0)
-	err := b.Fill(filler, batch.BatchFill{ExpiryDate: &other, MRPPaise: ptr(int64(1))}, later)
+	err := b.Fill(filler, batch.Fill{ExpiryDate: &other, MRPPaise: ptr(int64(1))}, later)
 	require.ErrorIs(t, err, completeness.ErrAlreadySet)
 	var set *completeness.AlreadySetError
 	require.ErrorAs(t, err, &set)
 	require.Equal(t, []string{"expiry_date", "mrp"}, set.Fields)
-	require.NoError(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &exp}, later), "the same value is no change")
+	require.NoError(t, b.Fill(filler, batch.Fill{ExpiryDate: &exp}, later), "the same value is no change")
 	// Manufacture date is fill-only too, and must come before the expiry.
-	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ManufactureDate: &exp}, later), batch.ErrInvalid)
-	require.NoError(t, b.Fill(filler, batch.BatchFill{ManufactureDate: &mfg}, later))
-	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ManufactureDate: ptr(mfg.AddDate(0, 0, 1))}, later), completeness.ErrAlreadySet)
+	require.ErrorIs(t, b.Fill(filler, batch.Fill{ManufactureDate: &exp}, later), batch.ErrInvalid)
+	require.NoError(t, b.Fill(filler, batch.Fill{ManufactureDate: &mfg}, later))
+	require.ErrorIs(t, b.Fill(filler, batch.Fill{ManufactureDate: ptr(mfg.AddDate(0, 0, 1))}, later), completeness.ErrAlreadySet)
 }
 
 func TestFill_BatchValidatesAndChangesNothingOnRefusal(t *testing.T) {
@@ -175,9 +175,9 @@ func TestFill_BatchValidatesAndChangesNothingOnRefusal(t *testing.T) {
 	_, _, _, filler := freshIDs(t)
 	b := importedBatch(t, batch.ImportSpec{BatchNumber: "NB24"})
 	notMonthEnd := time.Date(2028, 1, 15, 0, 0, 0, 0, time.UTC)
-	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &notMonthEnd}, fixedNow), batch.ErrInvalid)
-	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{ManufacturerName: ptr("  ")}, fixedNow), batch.ErrInvalid, "a fill never clears")
-	require.ErrorIs(t, b.Fill(filler, batch.BatchFill{MRPPaise: ptr(int64(5)), PurchasePricePaise: ptr(int64(-1))}, fixedNow), batch.ErrInvalid)
+	require.ErrorIs(t, b.Fill(filler, batch.Fill{ExpiryDate: &notMonthEnd}, fixedNow), batch.ErrInvalid)
+	require.ErrorIs(t, b.Fill(filler, batch.Fill{ManufacturerName: ptr("  ")}, fixedNow), batch.ErrInvalid, "a fill never clears")
+	require.ErrorIs(t, b.Fill(filler, batch.Fill{MRPPaise: ptr(int64(5)), PurchasePricePaise: ptr(int64(-1))}, fixedNow), batch.ErrInvalid)
 	_, hasMRP := b.MRPPaise()
 	require.False(t, hasMRP)
 	require.Len(t, b.MissingFields(), 5)
@@ -213,8 +213,8 @@ func TestFill_BatchRecordsAFilledEventNamingTheFields(t *testing.T) {
 	_, _, _, filler := freshIDs(t)
 	_, exp := farFutureDates()
 	later := fixedNow.Add(1)
-	require.ErrorIs(t, b.Fill("", batch.BatchFill{ExpiryDate: &exp}, later), batch.ErrInvalid)
-	require.NoError(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &exp, MRPPaise: ptr(int64(5000))}, later))
+	require.ErrorIs(t, b.Fill("", batch.Fill{ExpiryDate: &exp}, later), batch.ErrInvalid)
+	require.NoError(t, b.Fill(filler, batch.Fill{ExpiryDate: &exp, MRPPaise: ptr(int64(5000))}, later))
 	evs := b.PullEvents()
 	require.Len(t, evs, 1)
 	ev, ok := evs[0].(batch.FilledEvent)
@@ -223,7 +223,7 @@ func TestFill_BatchRecordsAFilledEventNamingTheFields(t *testing.T) {
 		BatchID: b.ID(), ProductID: b.ProductID(), TenantID: b.TenantID(), ActorID: filler,
 		Fields: []string{"expiry_date", "mrp"}, At: later,
 	}, ev)
-	require.NoError(t, b.Fill(filler, batch.BatchFill{ExpiryDate: &exp}, later))
+	require.NoError(t, b.Fill(filler, batch.Fill{ExpiryDate: &exp}, later))
 	require.Empty(t, b.PullEvents(), "a fill that changes nothing records nothing")
 }
 
@@ -236,4 +236,11 @@ func TestNew_RecordsTheCreator(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, actor, b.CreatedBy())
 	require.Equal(t, uuid.Nil, b.OperatorPersonID())
+}
+
+// A dropped value holding U+0000 is invalid_characters and never quoted (completeness.DroppedNote).
+func TestNormaliseImport_ANULIsNeverQuoted(t *testing.T) {
+	t.Parallel()
+	_, notes := batch.NormaliseImport(batch.ImportSpec{BatchNumber: "NB24", ManufacturerName: "Aster\x00", SupplierID: "S\x001"})
+	require.Equal(t, []completeness.Note{{Field: "manufacturer_name", Code: "invalid_characters"}, {Field: "supplier_id", Code: "invalid_characters"}}, notes)
 }

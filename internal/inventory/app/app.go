@@ -28,9 +28,11 @@ type Commands struct {
 	LogStockMovement  command.LogStockMovementHandler
 	// FillBatch fills the printed fields an import left missing on a batch (fill-only).
 	FillBatch command.FillBatchHandler
-	// ImportProducts and ImportBatches land one chunk of a workbook import row by row (ADR 0081).
-	ImportProducts command.ImportProductsHandler
-	ImportBatches  command.ImportBatchesHandler
+	// ImportProducts and ImportBatches land one chunk of a workbook import row by row (ADR 0081). Nil
+	// until the composition root wires them with the ledger and the bulk import budget: Inventory then
+	// serves no import route.
+	ImportProducts *command.ImportProductsHandler
+	ImportBatches  *command.ImportBatchesHandler
 }
 
 // Queries aggregates all Inventory query handlers.

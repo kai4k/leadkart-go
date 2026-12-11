@@ -28,17 +28,15 @@ type ImportOpeningBillRow struct {
 // SourceKey is the row's source key, as sent.
 func (r ImportOpeningBillRow) SourceKey() string { return r.Key }
 
-// Label is the row's name cell: the bill number for a bill, "difference" for an opening difference
-// (it has no bill number, so Triage requires none: ruling, Bill number is required only for a bill).
+// Label is the row's name for Triage, never empty: the Open bills sheet has no name cell every row
+// needs. Bill number is required only on a bill (ruling), a rule normaliseBill judges with the row's
+// other faults, so an entry typo or a missing date is answered with it (T10 review m1).
 func (r ImportOpeningBillRow) Label() string {
-	if k, ok := entryKind(r.Entry); ok && k == openingreceivable.KindDifference {
-		return string(openingreceivable.KindDifference)
+	if n := strings.TrimSpace(r.BillNumber); n != "" {
+		return n
 	}
-	return r.BillNumber
+	return "opening bill"
 }
-
-// LabelField is the name cell's member: a bill without its number is required bill_number.
-func (ImportOpeningBillRow) LabelField() string { return fieldBillNumber }
 
 // The opening bill row's members a reason or a note names.
 const (
@@ -128,6 +126,8 @@ func normaliseBill(r ImportOpeningBillRow) billRow {
 	b.number = strings.TrimSpace(r.BillNumber)
 	if reason, bad := bulkimport.TextReason(fieldBillNumber, b.number, openingreceivable.MaxNumberChars); bad {
 		b.reasons = append(b.reasons, reason)
+	} else if b.number == "" && b.kind == openingreceivable.KindBill {
+		b.reason(bulkimport.CodeRequired, fieldBillNumber) // a difference has none; an unknown entry is its own fault
 	}
 	b.billDate = b.date(fieldBillDate, r.BillDate, true)
 	b.dueOn = b.date(fieldDueDate, r.DueDate, false)
@@ -184,19 +184,17 @@ func (b *billRow) date(field, raw string, required bool) time.Time {
 }
 
 // billAmount keeps the bill's full amount (any sign: a supplier's is signed as its open amount), or
-// drops a cell that is not money with a note.
+// drops a cell that is not money with a note (completeness.DroppedNote: one holding U+0000 is never
+// quoted).
 func (b *billRow) billAmount(raw string) {
 	s := strings.TrimSpace(raw)
-	switch {
-	case s == "":
-	case textlimit.NoNUL(fieldBillAmount, s) != nil:
-		b.notes = append(b.notes, completeness.Note{Field: fieldBillAmount, Code: completeness.NoteInvalidCharacters})
-	default:
-		paise, ok := bulkimport.ParseRupees(s)
-		if !ok {
-			b.notes = append(b.notes, completeness.Note{Field: fieldBillAmount, Code: completeness.NoteInvalid, Original: s})
-			return
-		}
-		b.billAmountPaise = &paise
+	if s == "" {
+		return
 	}
+	paise, ok := bulkimport.ParseRupees(s)
+	if !ok {
+		b.notes = append(b.notes, completeness.DroppedNote(fieldBillAmount, completeness.NoteInvalid, s))
+		return
+	}
+	b.billAmountPaise = &paise
 }

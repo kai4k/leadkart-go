@@ -51,12 +51,38 @@ func TestImportDeps_TheLedgerReachesTheSupplierImport(t *testing.T) {
 	}
 }
 
-// A zero importDeps (a fixture that imports nothing) leaves the supplier import unwired: building
-// Purchase needs no ledger (NewImportSuppliersHandler would refuse a nil one).
-func TestImportDeps_ZeroLeavesTheSupplierImportUnwired(t *testing.T) {
+// An importDeps without both its ledger and its budget (a fixture that imports nothing) leaves every
+// per-row kind unwired, so its module serves no import route: building the modules needs neither (the
+// kinds' constructors would refuse a nil one).
+func TestImportDeps_WithoutLedgerAndBudgetTheKindsStayUnwired(t *testing.T) {
 	t.Parallel()
-	if app := buildPurchaseApp(nil, time.Now, importDeps{}); app.Now == nil {
-		t.Fatal("buildPurchaseApp with a zero importDeps left Purchase unwired")
+	for name, deps := range map[string]importDeps{
+		"zero":      {},
+		"no budget": {Ledger: &refusingLedger{}},
+		"no ledger": {Budget: allowEveryChunk{}},
+	} {
+		purchase := buildPurchaseApp(nil, time.Now, deps)
+		if purchase.Now == nil || purchase.Commands.ImportSuppliers != nil {
+			t.Errorf("%s: Purchase built %v, supplier import wired %v; want built, unwired", name, purchase.Now != nil, purchase.Commands.ImportSuppliers != nil)
+		}
+		inventory := buildInventoryApp(nil, nil, deps)
+		if inventory.Commands.ImportProducts != nil || inventory.Commands.ImportBatches != nil {
+			t.Errorf("%s: the catalogue imports are wired; want unwired", name)
+		}
+		orders := buildOrdersApp(nil, time.Now, deps)
+		if orders.Commands.ImportCustomerAccounts != nil || orders.Commands.ImportOpeningBills != nil {
+			t.Errorf("%s: the Orders imports are wired; want unwired", name)
+		}
+	}
+}
+
+// With its ledger and budget every per-row kind is wired.
+func TestImportDeps_WiresEveryKind(t *testing.T) {
+	t.Parallel()
+	apps := buildImportingApps(nil, nil, allowEveryChunk{})
+	h := apps.handlers()
+	if h.Suppliers == nil || h.Products == nil || h.Batches == nil || h.CustomerAccounts == nil || h.OpeningBills == nil {
+		t.Fatalf("handlers = %+v; want every kind wired", h)
 	}
 }
 

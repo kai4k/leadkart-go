@@ -88,7 +88,7 @@ func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purcha
 	if evt.OpeningPayableID != uuid.Nil {
 		label = fmt.Sprintf("Opening bill %s (%s)", evt.InvoiceNo, evt.SupplierName)
 		if evt.InvoiceNo == "" {
-			label = fmt.Sprintf("The opening balance of %s", evt.SupplierName)
+			label = "The opening balance of " + evt.SupplierName
 		}
 		source, entity, link = SourcePurchaseOpeningPayableDue, evt.OpeningPayableID, "/purchase/payables"
 	}

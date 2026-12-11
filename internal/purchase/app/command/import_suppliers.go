@@ -123,21 +123,13 @@ func NewImportSuppliersHandler(uow pg.TenantUnitOfWork, suppliers supplier.Repos
 // spends the company's bulk budget (*bulkimport.RateLimitedError). A record or a key another import
 // took under the commit is bulkimport.ErrConflict, and nothing of the chunk is written.
 func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersCommand) (bulkimport.LandingResult, error) {
-	if err := completeness.CheckAuthor(membershipOf(cmd.Actor).String(), cmd.Actor.OperatorPersonID); err != nil {
+	if err := bulkimport.Begin(h.budget, bulkimport.Start{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
+		ImportID: cmd.Request.ImportID, DryRun: cmd.Request.DryRun, Retry: cmd.Retry, CommandID: cmd.CommandID}); err != nil {
 		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", err)
 	}
-	switch {
-	case cmd.Retry && cmd.Request.ImportID == uuid.Nil:
-		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", bulkimport.ErrRetryWithoutImport)
-	case cmd.Retry:
+	if cmd.Retry {
 		if err := pg.RequireTx(ctx); err != nil {
 			return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: retry: %w", err)
-		}
-	case !cmd.Request.DryRun && cmd.CommandID == uuid.Nil:
-		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", bulkimport.ErrCommandIDRequired)
-	default:
-		if err := bulkimport.Spend(h.budget, tenancy.ID(cmd.TenantID.String())); err != nil {
-			return bulkimport.LandingResult{}, err
 		}
 	}
 	now := h.now()
@@ -291,7 +283,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 			out[i].State = bulkimport.StateIncomplete
 		}
 	}
-	holds, err := holdToFix(rows, out)
+	holds, err := bulkimport.HoldToFix(rows, out, fieldOfMember)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -341,7 +333,7 @@ type supplierDraft struct {
 func readSupplierRow(r ImportSupplierRow) supplierDraft {
 	var dr supplierDraft
 	note := func(field, original string) {
-		dr.notes = append(dr.notes, supplier.DroppedNote(field, completeness.NoteInvalid, original))
+		dr.notes = append(dr.notes, completeness.DroppedNote(field, completeness.NoteInvalid, original))
 	}
 	d := supplier.Details{Name: strings.TrimSpace(r.Name), Kind: supplier.KindSupplier, GSTIN: r.GSTIN, PAN: r.PAN,
 		Address: joinAddress(r.Address1, r.Address2, r.Address3, r.City, r.Pincode), Phone: r.Phone, Email: r.Email,
@@ -400,30 +392,6 @@ func joinAddress(parts ...string) string {
 		}
 	}
 	return strings.Join(kept, ", ")
-}
-
-// holdToFix is the chunk's to-fix rows as the Import inbox keeps them (the row as sent, marshalled
-// once, and its reasons), each noting the members its held copy loses (U+0000, which the inbox's hold
-// removes: bulkimport.HeldPayload) unless its reasons or notes name that NUL already, a dry run's rows
-// too, so a dry run answers as its commit will.
-func holdToFix(rows []ImportSupplierRow, out []bulkimport.Landed) ([]bulkimport.Held, error) {
-	var hs []bulkimport.Held
-	for i := range out {
-		if out[i].State != bulkimport.StateToFix {
-			continue
-		}
-		payload, notes, err := bulkimport.HeldPayload(rows[i])
-		if err != nil {
-			return nil, fmt.Errorf("import suppliers: row %d payload: %w", i, err)
-		}
-		for _, n := range notes {
-			if !out[i].Names(fieldOfMember(n.Field)) {
-				out[i].Notes = append(out[i].Notes, completeness.Note{Field: fieldOfMember(n.Field), Code: n.Code})
-			}
-		}
-		hs = append(hs, bulkimport.Held{SourceKey: out[i].SourceKey, Payload: payload, Reasons: out[i].Reasons})
-	}
-	return hs, nil
 }
 
 // fieldOfMember is the field a row member feeds: the address parts feed the address; every other

@@ -13,6 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/ports"
 )
 
@@ -48,4 +49,34 @@ func TestArch_RouteRegistration_NoConflicts(t *testing.T) {
 
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, nil, app.Application{}, stubVerifier{}, stubStampValidator{})
+}
+
+// Each catalogue import (products, batches) is served only once the composition root wires it (its
+// ledger and budget): an Inventory app without it has no such route, so the request is a 404, never a
+// nil handler's 500 (the rule Orders' imports follow).
+func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, route string
+		wired       app.Commands
+	}{
+		{"products", "/api/v1/inventory/products/bulk", app.Commands{ImportProducts: &command.ImportProductsHandler{}}},
+		{"batches", "/api/v1/inventory/batches/bulk", app.Commands{ImportBatches: &command.ImportBatchesHandler{}}},
+	} {
+		for _, mode := range []struct {
+			name string
+			a    app.Application
+			want string
+		}{
+			{"unwired", app.Application{}, ""},
+			{"wired", app.Application{Commands: tc.wired}, "POST " + tc.route},
+		} {
+			mux := http.NewServeMux()
+			ports.AddRoutes(mux, nil, mode.a, stubVerifier{}, stubStampValidator{})
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, tc.route, nil)
+			if _, pattern := mux.Handler(req); pattern != mode.want {
+				t.Errorf("%s %s: POST %s matches %q, want %q", tc.name, mode.name, tc.route, pattern, mode.want)
+			}
+		}
+	}
 }

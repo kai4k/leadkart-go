@@ -137,9 +137,10 @@ func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time, imports importDe
 				purchaseadapters.ReorderReader{Reader: base}),
 		},
 	}
-	if imports.Ledger != nil {
-		app.Commands.ImportSuppliers = purchasecommand.NewImportSuppliersHandler(tx, suppliers, imports.Ledger,
+	if imports.Ledger != nil && imports.Budget != nil { // else unwired: Purchase serves no import route
+		importSuppliers := purchasecommand.NewImportSuppliersHandler(tx, suppliers, imports.Ledger,
 			purchaseadapters.NewOutboxEnqueuer(), imports.Budget, now, newSupplierID, ids.NewV7)
+		app.Commands.ImportSuppliers = &importSuppliers
 	}
 	return app
 }

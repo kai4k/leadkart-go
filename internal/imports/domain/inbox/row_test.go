@@ -148,7 +148,7 @@ func TestRow_DismissKeepsTheRowWithItsReason(t *testing.T) {
 	r := newRow(t)
 	require.ErrorIs(t, r.Dismiss("  ", member, t0), inbox.ErrInvalid)
 	require.ErrorIs(t, r.Dismiss(strings.Repeat("x", inbox.MaxDismissReasonRunes+1), member, t0), inbox.ErrInvalid)
-	require.ErrorIs(t, r.Dismiss("a​b", member, t0), inbox.ErrInvalid)
+	require.ErrorIs(t, r.Dismiss("a\u200bb", member, t0), inbox.ErrInvalid)
 	require.ErrorIs(t, r.Dismiss("Duplicate", importlog.Actor{}, t0), inbox.ErrInvalid)
 
 	require.NoError(t, r.Dismiss(" Duplicate of NEMOCIN 500 ", member, t0.Add(time.Minute)))

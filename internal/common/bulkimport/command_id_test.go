@@ -1,6 +1,7 @@
 package bulkimport_test
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -17,7 +18,7 @@ func TestCommandIDOf(t *testing.T) {
 		header string
 		want   uuid.UUID
 	}{{id.String(), id}, {"", uuid.Nil}, {"not-a-uuid", uuid.Nil}} {
-		r := httptest.NewRequest("POST", "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		if tc.header != "" {
 			r.Header.Set(idempotency.CommandIDHeader, tc.header)
 		}

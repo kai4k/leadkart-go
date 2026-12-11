@@ -86,7 +86,7 @@ func TestMissingError_MatchesErrMissingField(t *testing.T) {
 	wrapped := fmt.Errorf("reserve: %w", err)
 	require.ErrorIs(t, wrapped, completeness.ErrMissingField)
 	var m *completeness.MissingError
-	require.True(t, errors.As(wrapped, &m))
+	require.ErrorAs(t, wrapped, &m)
 	require.Equal(t, "NB24", m.RecordName)
 	require.Contains(t, err.Error(), "NB24")
 	require.Contains(t, err.Error(), "expiry_date")
@@ -121,4 +121,17 @@ func TestNote_WireShape(t *testing.T) {
 	b, err = json.Marshal(completeness.Note{Field: "pack_size", Code: "invalid"})
 	require.NoError(t, err)
 	require.JSONEq(t, `{"field":"pack_size","code":"invalid"}`, string(b))
+}
+
+// A dropped value is noted with its code and as the file had it, except one holding U+0000: that is
+// invalid_characters and never quoted (no Postgres text holds it; the wire contract says original is
+// absent), whatever else was wrong with it.
+func TestDroppedNote(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, completeness.Note{Field: "phone", Code: completeness.NoteInvalid, Original: "12x"},
+		completeness.DroppedNote("phone", completeness.NoteInvalid, "12x"))
+	require.Equal(t, completeness.Note{Field: "phone", Code: completeness.NoteInvalidCharacters},
+		completeness.DroppedNote("phone", completeness.NoteInvalid, "98290\x0012345"))
+	require.Equal(t, completeness.Note{Field: "city", Code: completeness.NoteInvalidCharacters},
+		completeness.DroppedNote("city", completeness.NoteTooLong, "a\x00b"))
 }

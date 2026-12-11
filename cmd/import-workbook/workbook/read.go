@@ -249,7 +249,7 @@ func (r *reader) row(s Sheet, cols []header, cells []string, n int) (Row, bool, 
 		if i < len(cells) {
 			raw = cells[i]
 		}
-		if !h.known || h.col.Member == "" {
+		if !h.known || h.col.Info() {
 			row.Cells[h.name] = strings.TrimSpace(raw)
 			continue
 		}

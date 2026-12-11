@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // ImportActor is who lands a bulk import's rows in the effective company (bulkimport.Actor, ADR 0080,
@@ -26,4 +27,19 @@ func ImportActor(ctx context.Context) (bulkimport.Actor, bool) {
 		return bulkimport.Actor{}, false
 	}
 	return bulkimport.Actor{OperatorPersonID: p}, true
+}
+
+// ImportCaller is the company a bulk import chunk lands in and its author (bulkimport.Caller): the
+// effective company ([EffectiveTenantID]) and [ImportActor]. False when the request carries either
+// not: the route answers 401.
+func ImportCaller(ctx context.Context) (tenancy.ID, bulkimport.Actor, bool) {
+	tid, ok := EffectiveTenantID(ctx)
+	if !ok || tid == "" {
+		return "", bulkimport.Actor{}, false
+	}
+	actor, ok := ImportActor(ctx)
+	if !ok {
+		return "", bulkimport.Actor{}, false
+	}
+	return tenancy.ID(tid), actor, true
 }

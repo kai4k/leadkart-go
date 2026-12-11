@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -107,12 +106,13 @@ type draft interface {
 }
 
 // runChunk is the one shape of a catalogue kind's chunk: begin, then in the chunk's transaction
-// judge every row and, on a commit, name the records the repeated rows clash with and write; a
-// unique clash met on the write (clashes) is [bulkimport.ErrConflict]. A dry run answers no ids but
-// the records already there. name prefixes every error.
-func runChunk[D draft](ctx context.Context, d importDeps, name string, c chunkMeta,
+// judge every row and, on a commit, name the records the repeated rows clash with; hold the to-fix rows
+// (bulkimport.HoldToFix: a dry run's rows too, so it notes what a held copy loses as its commit will)
+// and, on a commit, write; a unique clash met on the write (clashes) is [bulkimport.ErrConflict]. A dry
+// run answers no ids but the records already there. name prefixes every error.
+func runChunk[D draft, R any](ctx context.Context, d importDeps, name string, c chunkMeta, rows []R, // arch-test:bare-any-generic — R is the kind's row DTO; it is only marshalled.
 	judge func(ctx context.Context) ([]bulkimport.Landed, []D, error),
-	write func(ctx context.Context, res []bulkimport.Landed, drafts []D) error,
+	write func(ctx context.Context, res []bulkimport.Landed, drafts []D, holds []bulkimport.Held) error,
 	clashes ...error,
 ) (bulkimport.LandingResult, error) {
 	if err := d.begin(c); err != nil {
@@ -127,15 +127,18 @@ func runChunk[D draft](ctx context.Context, d importDeps, name string, c chunkMe
 		if res, drafts, err = judge(ctx); err != nil {
 			return err
 		}
-		if c.dryRun {
-			return nil
-		}
-		for i, dr := range drafts {
-			if j := dr.clashIndex(); j >= 0 && drafts[j].built() {
-				res[i].Reasons[0].RecordID = res[j].ID
+		if !c.dryRun {
+			for i, dr := range drafts {
+				if j := dr.clashIndex(); j >= 0 && drafts[j].built() {
+					res[i].Reasons[0].RecordID = res[j].ID
+				}
 			}
 		}
-		return write(ctx, res, drafts)
+		holds, err := bulkimport.HoldToFix(rows, res, nil)
+		if err != nil || c.dryRun {
+			return err
+		}
+		return write(ctx, res, drafts, holds)
 	})
 	if err != nil {
 		return bulkimport.LandingResult{}, fmt.Errorf("%s: %w", name, mapConflict(err, clashes...))
@@ -153,20 +156,8 @@ func runChunk[D draft](ctx context.Context, d importDeps, name string, c chunkMe
 // begin checks what a chunk needs before anything is read: exactly one author, a commit's command
 // id, and the company's budget (a retry from the inbox runs inside another command and spends none).
 func (d importDeps) begin(c chunkMeta) error {
-	m, op := c.author()
-	if err := completeness.CheckAuthor(m.String(), op); err != nil {
-		return err
-	}
-	if c.retry {
-		if c.importID == uuid.Nil {
-			return bulkimport.ErrRetryWithoutImport
-		}
-		return nil
-	}
-	if !c.dryRun && c.commandID == uuid.Nil {
-		return bulkimport.ErrCommandIDRequired
-	}
-	return bulkimport.Spend(d.budget, tenancy.ID(c.tenantID.String()))
+	return bulkimport.Begin(d.budget, bulkimport.Start{Tenant: tenancy.ID(c.tenantID.String()), Actor: c.actor, ImportID: c.importID,
+		DryRun: c.dryRun, Retry: c.retry, CommandID: c.commandID})
 }
 
 // within runs fn in the chunk's transaction: a new one, or for a retry the caller's (the inbox
@@ -257,30 +248,14 @@ func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []maker
 	}, nil
 }
 
-// landedRecord is one row a commit created: its index in the chunk and the record id.
-type landedRecord struct {
-	index int
-	id    string
-}
-
 // land runs a commit's ledger steps and its one chunk event: the created rows claim their keys,
-// the to-fix rows are held in the Import inbox (never on a retry: the row is in the inbox already),
-// and newEvent builds the chunk's event from its facts and the ids of the records it created.
-func land[R bulkimport.Keyed](ctx context.Context, d importDeps, kind bulkimport.Kind, c chunkMeta, rows []R, res []bulkimport.Landed,
+// the to-fix rows are held in the Import inbox (holds; never on a retry: the row is in the inbox
+// already), and newEvent builds the chunk's event from its facts and the ids of the records it created.
+func land(ctx context.Context, d importDeps, kind bulkimport.Kind, c chunkMeta, res []bulkimport.Landed, holds []bulkimport.Held,
 	newEvent func(f bulkimport.ChunkFacts, tenantID uuid.UUID, recordIDs []uuid.UUID) integrationevents.Event,
 ) error {
-	var holds []bulkimport.Held
-	for i, r := range res {
-		if r.State == bulkimport.StateToFix {
-			if c.retry {
-				continue
-			}
-			payload, err := json.Marshal(rows[i])
-			if err != nil {
-				return fmt.Errorf("hold row %d: %w", i, err)
-			}
-			holds = append(holds, bulkimport.Held{SourceKey: r.SourceKey, Payload: payload, Reasons: r.Reasons, WaitingFor: bulkimport.WaitingFor(r.Reasons)})
-		}
+	if c.retry {
+		holds = nil
 	}
 	tid := tenancy.ID(c.tenantID.String())
 	held, err := d.ledger.Land(ctx, tid, c.importID, kind, c.actor, bulkimport.LandingOf(res, holds))
@@ -339,9 +314,9 @@ func landedState(gaps []completeness.Gap) bulkimport.State {
 	return bulkimport.StateCreated
 }
 
-// note is a dropped value's note.
+// note is a dropped value's note (completeness.DroppedNote: one holding U+0000 is never quoted).
 func note(field, code, original string) completeness.Note {
-	return completeness.Note{Field: field, Code: code, Original: original}
+	return completeness.DroppedNote(field, code, original)
 }
 
 // trimmed is s without its outer spaces.

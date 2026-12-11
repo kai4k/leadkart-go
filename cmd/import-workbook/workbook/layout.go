@@ -48,6 +48,9 @@ type Column struct {
 	Choices      []string
 }
 
+// Info is true for an information column (Notes, Filled from): read for the person, never sent to Go.
+func (c Column) Info() bool { return c.Member == "" }
+
 // Sheet is one sheet of the workbook, imported as one bulk-import kind.
 type Sheet struct {
 	Name       string

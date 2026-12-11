@@ -3,6 +3,7 @@ package bulkimport
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -125,7 +126,36 @@ func decodeObject(payload []byte) (map[string]any, error) {
 	dec.UseNumber()
 	var obj map[string]any
 	if err := dec.Decode(&obj); err != nil || obj == nil {
-		return nil, fmt.Errorf("the row is not a JSON object")
+		return nil, errors.New("the row is not a JSON object")
 	}
 	return obj, nil
+}
+
+// HoldToFix is a chunk's to-fix rows as the Import inbox keeps them: the row as sent, marshalled once
+// ([HeldPayload]), its reasons and the parent it waits for ([WaitingFor]). Each such row of res also
+// gets a note on every field its held copy loses (U+0000, which the hold removes: [Held.WithoutNUL])
+// unless its reasons or notes name that field already. fieldOf maps a row member to the field it
+// feeds (nil: the member is the field). Every per-row kind holds through it, a dry run's rows too, so a
+// dry run answers as its commit will. rows and res are in chunk order.
+func HoldToFix[R any](rows []R, res []Landed, fieldOf func(member string) string) ([]Held, error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only marshalled.
+	var hs []Held
+	for i := range res {
+		if res[i].State != StateToFix {
+			continue
+		}
+		payload, notes, err := HeldPayload(rows[i])
+		if err != nil {
+			return nil, fmt.Errorf("bulkimport: hold row %d: %w", i, err)
+		}
+		for _, n := range notes {
+			if fieldOf != nil {
+				n.Field = fieldOf(n.Field)
+			}
+			if !res[i].Names(n.Field) {
+				res[i].Notes = append(res[i].Notes, n)
+			}
+		}
+		hs = append(hs, Held{SourceKey: res[i].SourceKey, Payload: payload, Reasons: res[i].Reasons, WaitingFor: WaitingFor(res[i].Reasons)})
+	}
+	return hs, nil
 }

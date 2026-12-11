@@ -100,10 +100,10 @@ func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, po
 func (h ImportProductsHandler) Handle(ctx context.Context, cmd ImportProductsCommand) (bulkimport.LandingResult, error) {
 	req := cmd.Request
 	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry)
-	return runChunk(ctx, h.d, "import products", c,
+	return runChunk(ctx, h.d, "import products", c, req.Rows,
 		func(ctx context.Context) ([]bulkimport.Landed, []productDraft, error) { return h.judge(ctx, c, req) },
-		func(ctx context.Context, res []bulkimport.Landed, drafts []productDraft) error {
-			return h.write(ctx, c, req.Rows, res, drafts)
+		func(ctx context.Context, res []bulkimport.Landed, drafts []productDraft, holds []bulkimport.Held) error {
+			return h.write(ctx, c, res, drafts, holds)
 		},
 		product.ErrSKUTaken, product.ErrSKUTakenByInactive)
 }
@@ -186,7 +186,8 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 		}
 		drafts[i].p = p
 		gaps := p.MissingFields(required)
-		res[i].State, res[i].ID, res[i].MissingFields, res[i].Notes = landedState(gaps), p.ID().String(), gaps, append(notes, dropped...)
+		notes = append(notes, dropped...)
+		res[i].State, res[i].ID, res[i].MissingFields, res[i].Notes = landedState(gaps), p.ID().String(), gaps, notes
 	}
 	return res, drafts, nil
 }
@@ -307,7 +308,7 @@ func scheduleByLabel(s commercepolicy.DrugSchedule, label string) (id, code stri
 }
 
 // write adds the chunk's new products in one statement, then lands the chunk.
-func (h ImportProductsHandler) write(ctx context.Context, c chunkMeta, rows []ImportProductRow, res []bulkimport.Landed, drafts []productDraft) error {
+func (h ImportProductsHandler) write(ctx context.Context, c chunkMeta, res []bulkimport.Landed, drafts []productDraft, holds []bulkimport.Held) error {
 	var ps []*product.Product
 	for _, d := range drafts {
 		if d.p != nil {
@@ -319,7 +320,7 @@ func (h ImportProductsHandler) write(ctx context.Context, c chunkMeta, rows []Im
 			return fmt.Errorf("add the products: %w", err)
 		}
 	}
-	return land(ctx, h.d, bulkimport.KindProducts, c, rows, res, func(f bulkimport.ChunkFacts, tid uuid.UUID, ids []uuid.UUID) integrationevents.Event {
+	return land(ctx, h.d, bulkimport.KindProducts, c, res, holds, func(f bulkimport.ChunkFacts, tid uuid.UUID, ids []uuid.UUID) integrationevents.Event {
 		return integrationevents.ProductsImportedV1{ChunkFacts: f, TenantIDClaim: tid, ProductIDs: ids}
 	})
 }

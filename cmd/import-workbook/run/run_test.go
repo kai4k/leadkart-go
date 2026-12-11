@@ -81,7 +81,7 @@ func sheet(kind string, rows ...map[string]string) workbook.SheetData {
 	for i, m := range rows {
 		cells := map[string]string{}
 		for _, c := range s.Columns {
-			if c.Member != "" {
+			if !c.Info() {
 				cells[c.Name] = m[c.Member]
 			}
 		}

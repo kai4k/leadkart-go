@@ -73,3 +73,42 @@ func TestHeld_WithoutNUL(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, clean, got)
 }
+
+// HoldToFix holds only the to-fix rows, each as sent with its reasons and the parent it waits for, and
+// notes on the row each field its held copy loses unless a reason or note names that field already;
+// fieldOf maps a member to the field it feeds.
+func TestHoldToFix(t *testing.T) {
+	t.Parallel()
+	rows := []heldRow{{Key: "S1", Name: "Fine"}, {Key: "S2", Name: "Nul\x00Co", Phone: "98\x00"}, {Key: "S3", Phone: "9\x00"}}
+	wait := bulkimport.Reason{Code: bulkimport.CodeWaitingFor, Field: "parent_key", Ref: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "P1"}}
+	res := []bulkimport.Landed{
+		{Index: 0, SourceKey: "S1", State: bulkimport.StateCreated},
+		{Index: 1, SourceKey: "S2", State: bulkimport.StateToFix, Reasons: []bulkimport.Reason{{Code: bulkimport.CodeInvalidCharacters, Field: "name"}}},
+		{Index: 2, SourceKey: "S3", State: bulkimport.StateToFix, Reasons: []bulkimport.Reason{wait}},
+	}
+	contact := func(m string) string {
+		if m == "phone" {
+			return "contact"
+		}
+		return m
+	}
+	holds, err := bulkimport.HoldToFix(rows, res, contact)
+	require.NoError(t, err)
+	require.Len(t, holds, 2)
+	require.Equal(t, "S2", holds[0].SourceKey)
+	require.Equal(t, res[1].Reasons, holds[0].Reasons)
+	require.Nil(t, holds[0].WaitingFor)
+	require.Equal(t, &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "P1"}, holds[1].WaitingFor)
+	sent, err := json.Marshal(rows[2])
+	require.NoError(t, err)
+	require.JSONEq(t, string(sent), string(holds[1].Payload))
+	require.Empty(t, res[0].Notes)
+	require.Equal(t, []completeness.Note{{Field: "contact", Code: "invalid_characters"}}, res[1].Notes, "name is named by its reason")
+	require.Equal(t, []completeness.Note{{Field: "contact", Code: "invalid_characters"}}, res[2].Notes)
+
+	again, err := bulkimport.HoldToFix(rows, res, nil)
+	require.NoError(t, err)
+	require.Len(t, again, 2)
+	require.Equal(t, []completeness.Note{{Field: "contact", Code: "invalid_characters"}, {Field: "phone", Code: "invalid_characters"}}, res[1].Notes,
+		"nil fieldOf: the member is the field")
+}

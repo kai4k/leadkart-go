@@ -24,7 +24,7 @@ func TestWriteRefusal_AMissingFieldIsTheOneProblem(t *testing.T) {
 	gap := &completeness.MissingError{Kind: completeness.KindProduct, RecordID: "p1", RecordName: "Imported",
 		Field: "gst_rate", Action: completeness.ActionPurchasing}
 	rec := httptest.NewRecorder()
-	writeRefusal(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequest(http.MethodPost, "/", http.NoBody),
+	writeRefusal(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", http.NoBody),
 		fmt.Errorf("stamp line: %w", gap), "create bill")
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status %d, body %s", rec.Code, rec.Body.String())
@@ -45,7 +45,7 @@ func TestWriteRefusal_ALineErrorIsKeyedByTheLine(t *testing.T) {
 		{Index: 1, Field: "manufacturer_name", Code: "too_long"},
 	} {
 		rec := httptest.NewRecorder()
-		writeRefusal(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequest(http.MethodPost, "/", http.NoBody),
+		writeRefusal(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", http.NoBody),
 			le, "post goods receipt")
 		var p struct {
 			Error  string
@@ -66,7 +66,7 @@ func TestWriteRefusal_ALineErrorIsKeyedByTheLine(t *testing.T) {
 func TestWriteRefusal_ALicenceRequiredNamesEachField(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
-	writeRefusal(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequest(http.MethodPost, "/", http.NoBody),
+	writeRefusal(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", http.NoBody),
 		fmt.Errorf("create supplier: %w", &supplier.LicenceRequiredError{Fields: []string{"drug_licence", "mfg_licence"}}), "create supplier")
 	var p struct {
 		Error  string

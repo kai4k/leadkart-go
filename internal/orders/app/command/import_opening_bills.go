@@ -87,20 +87,15 @@ func NewImportOpeningBillsHandler(uow pg.TenantUnitOfWork, receivables openingre
 // without a command id is [bulkimport.ErrCommandIDRequired]; a key another commit claimed meanwhile is
 // the ledger's [bulkimport.ErrConflict]; any failure of either side fails the chunk whole.
 func (h ImportOpeningBillsHandler) Handle(ctx context.Context, cmd ImportOpeningBillsCommand) (bulkimport.LandingResult, error) {
+	if err := bulkimport.Begin(h.budget, bulkimport.Start{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
+		ImportID: cmd.Request.ImportID, DryRun: cmd.Request.DryRun, Retry: cmd.Retry, CommandID: cmd.CommandID}); err != nil {
+		return bulkimport.LandingResult{}, err
+	}
 	if cmd.Retry {
-		if cmd.Request.ImportID == uuid.Nil {
-			return bulkimport.LandingResult{}, bulkimport.ErrRetryWithoutImport
-		}
 		if err := pg.RequireTx(ctx); err != nil {
 			return bulkimport.LandingResult{}, err
 		}
 		return h.land(ctx, cmd)
-	}
-	if !cmd.Request.DryRun && cmd.CommandID == uuid.Nil {
-		return bulkimport.LandingResult{}, bulkimport.ErrCommandIDRequired
-	}
-	if err := bulkimport.Spend(h.budget, tenancy.ID(cmd.TenantID.String())); err != nil {
-		return bulkimport.LandingResult{}, err
 	}
 	if cmd.Request.DryRun {
 		return h.land(ctx, cmd)
@@ -159,7 +154,7 @@ func (h ImportOpeningBillsHandler) land(ctx context.Context, cmd ImportOpeningBi
 		rows[i].State = bulkimport.StateCreated
 		bills[i] = b
 	}
-	holds, err := holdToFix(req.Rows, rows)
+	holds, err := bulkimport.HoldToFix(req.Rows, rows, nil)
 	if err != nil {
 		return bulkimport.LandingResult{}, err
 	}
@@ -352,9 +347,10 @@ func (h ImportOpeningBillsHandler) terms(ctx context.Context, tid tenant.ID, bil
 		return nil, nil, fmt.Errorf("opening bills import: account terms: %w", err)
 	}
 	return func(lead string) int {
+		var terms *int
 		if d, ok := own[lead]; ok {
-			return d
+			terms = &d
 		}
-		return rules.DefaultTermsDays
+		return customeraccount.TermsOr(terms, rules.DefaultTermsDays)
 	}, supplierTerms, nil
 }

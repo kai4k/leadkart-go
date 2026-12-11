@@ -110,7 +110,8 @@ func (c customerRow) gaps() []completeness.Gap {
 func (c customerRow) hasAccount() bool { return c.termsDays != nil || c.limitPaise != nil }
 
 // normaliseCustomer applies the kind's row rules to a row Triage left undecided. A name over the
-// bound, or one holding NUL, is to fix; every other value that cannot be kept is left empty with a
+// bound (too_long), or one holding NUL (invalid_characters), is to fix; every other value that cannot
+// be kept is left empty with a
 // note (the customer lands without it, incomplete when it is a gap field).
 func normaliseCustomer(r ImportCustomerRow) customerRow {
 	var c customerRow
@@ -119,7 +120,7 @@ func normaliseCustomer(r ImportCustomerRow) customerRow {
 	case err == nil:
 		c.profile.Name = name
 	case textlimit.NoNUL(fieldName, name) != nil:
-		c.reasons = append(c.reasons, bulkimport.Reason{Code: bulkimport.CodeInvalid, Field: fieldName})
+		c.reasons = append(c.reasons, bulkimport.Reason{Code: bulkimport.CodeInvalidCharacters, Field: fieldName})
 	default:
 		c.reasons = append(c.reasons, bulkimport.Reason{Code: bulkimport.CodeTooLong, Field: fieldName})
 	}
@@ -146,9 +147,10 @@ func normaliseCustomer(r ImportCustomerRow) customerRow {
 	return c
 }
 
-// note records a value dropped.
+// note records a value dropped (completeness.DroppedNote: one holding U+0000 is invalid_characters,
+// never quoted).
 func (c *customerRow) note(field, code, original string) {
-	c.notes = append(c.notes, completeness.Note{Field: field, Code: code, Original: original})
+	c.notes = append(c.notes, completeness.DroppedNote(field, code, original))
 }
 
 // text is a trimmed optional text, or "" with a note when it holds NUL or is over max characters

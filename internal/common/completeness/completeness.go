@@ -14,6 +14,7 @@ package completeness
 import (
 	"errors"
 	"slices"
+	"strings"
 )
 
 // Kind is the kind of record a gap belongs to.
@@ -151,3 +152,14 @@ func (e *MissingError) Error() string {
 func (e *MissingError) Is(target error) bool { return target == ErrMissingField }
 
 func quoted(s string) string { return "\"" + s + "\"" }
+
+// DroppedNote is the note on a value an import left empty, with its code and the value as the file had
+// it; every kind notes its dropped values through it. A value holding U+0000 is invalid_characters and
+// never quoted, whatever else was wrong with it: no Postgres text holds the character, and the wire
+// contract says such a note has no original.
+func DroppedNote(field, code, original string) Note {
+	if strings.ContainsRune(original, 0) {
+		return Note{Field: field, Code: NoteInvalidCharacters}
+	}
+	return Note{Field: field, Code: code, Original: original}
+}
