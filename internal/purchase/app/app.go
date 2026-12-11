@@ -20,9 +20,11 @@ type Application struct {
 
 // Commands aggregates all Purchase command handlers.
 type Commands struct {
-	CreateSupplier      command.CreateSupplierHandler
-	ChangeSupplier      command.ChangeSupplierHandler
-	ImportSuppliers     command.ImportSuppliersHandler
+	CreateSupplier command.CreateSupplierHandler
+	ChangeSupplier command.ChangeSupplierHandler
+	// ImportSuppliers lands a suppliers workbook chunk row by row (ADR 0081). Nil until the composition
+	// root wires it with the ledger and the bulk import budget: Purchase then serves no import route.
+	ImportSuppliers     *command.ImportSuppliersHandler
 	CreateMaterial      command.CreateMaterialHandler
 	ChangeMaterial      command.ChangeMaterialHandler
 	CreatePurchaseOrder command.CreatePurchaseOrderHandler

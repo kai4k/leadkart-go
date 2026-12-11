@@ -70,10 +70,15 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		permission.IdentityPermissions.Inventory.Catalog.Import)
 
 	// ----- Workbook import (per-row chunks, ADR 0081) -------------------------
-	mux.Handle("POST /api/v1/inventory/products/bulk",
-		catalogImport(handleImportProducts(log, a)))
-	mux.Handle("POST /api/v1/inventory/batches/bulk",
-		catalogImport(handleImportBatches(log, a)))
+	// Served only once the composition root wired them (their ledger and budget).
+	if a.Commands.ImportProducts != nil {
+		mux.Handle("POST /api/v1/inventory/products/bulk",
+			catalogImport(handleImportProducts(log, a.Commands.ImportProducts)))
+	}
+	if a.Commands.ImportBatches != nil {
+		mux.Handle("POST /api/v1/inventory/batches/bulk",
+			catalogImport(handleImportBatches(log, a.Commands.ImportBatches)))
+	}
 
 	// ----- Products -----------------------------------------------------------
 	mux.Handle("POST /api/v1/inventory/products",

@@ -45,6 +45,7 @@ import (
 	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
+	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	notificationsapp "github.com/leadkart/leadkart-go/internal/notifications/app"
 	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
@@ -54,6 +55,7 @@ import (
 	platformapp "github.com/leadkart/leadkart-go/internal/platform/app"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
+	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 	tasksapp "github.com/leadkart/leadkart-go/internal/tasks/app"
 	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
@@ -106,7 +108,9 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	mux := http.NewServeMux()
 	identityports.AddRoutes(mux, log, identityapp.Application{}, verifier, validator)
 	platformports.AddRoutes(mux, log, platformapp.Application{}, verifier, validator)
-	inventoryports.AddRoutes(mux, log, inventoryapp.Application{}, verifier, validator)
+	// Inventory serves its workbook imports only when wired (cmd/api, importDeps): mounted wired, as in production
+	inventoryports.AddRoutes(mux, log, inventoryapp.Application{Commands: inventoryapp.Commands{
+		ImportProducts: &inventorycommand.ImportProductsHandler{}, ImportBatches: &inventorycommand.ImportBatchesHandler{}}}, verifier, validator)
 	crmports.AddRoutes(mux, log, crmapp.Application{}, verifier, validator)
 	tasksports.AddRoutes(mux, log, tasksapp.Application{}, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchapp.Application{}, verifier, validator)
@@ -116,7 +120,9 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 		ImportOpeningBills:     &orderscommand.ImportOpeningBillsHandler{}}}, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
-	purchaseports.AddRoutes(mux, log, purchaseapp.Application{}, verifier, validator)
+	// Purchase serves its workbook import only when wired (cmd/api, importDeps): mounted wired, as in production
+	purchaseports.AddRoutes(mux, log, purchaseapp.Application{Commands: purchaseapp.Commands{
+		ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}}}, verifier, validator)
 	// the Import inbox serves its retry only when wired (cmd/api, withInboxRetry): mounted wired, as in production
 	importsports.AddRoutes(mux, log, importsapp.Application{Commands: importsapp.Commands{
 		RetryRow: &importscommand.RetryRowHandler{}}}, verifier, validator)

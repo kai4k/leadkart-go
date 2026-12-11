@@ -39,3 +39,21 @@ func TestImportActor(t *testing.T) {
 		t.Error("no claims: want not ok")
 	}
 }
+
+// A chunk lands in the effective company, authored by [authn.ImportActor]; without either it lands
+// nowhere (the route answers 401).
+func TestImportCaller(t *testing.T) {
+	t.Parallel()
+	member := uuid.New()
+	claims := &jwt.Claims{TenantID: tenantA, MembershipID: member.String()}
+	tid, actor, ok := authn.ImportCaller(tenancy.WithID(authn.WithClaims(t.Context(), claims), tenancy.ID(tenantA)))
+	if !ok || tid != tenancy.ID(tenantA) || actor != (bulkimport.Actor{MembershipID: member}) {
+		t.Errorf("ImportCaller = %q, %+v, %v; want the company and the member", tid, actor, ok)
+	}
+	if _, _, ok := authn.ImportCaller(authn.WithClaims(t.Context(), claims)); ok {
+		t.Error("no effective company: want not ok")
+	}
+	if _, _, ok := authn.ImportCaller(tenancy.WithID(t.Context(), tenancy.ID(tenantA))); ok {
+		t.Error("no claims: want not ok")
+	}
+}

@@ -158,13 +158,13 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	// served only once the composition root wires it (its ledger and budget)
 	if a.Commands.ImportCustomerAccounts != nil {
 		customersImport := authn.RequirePermission(verifier, stampValidator, p.Customers.Import)
-		mux.Handle("POST /api/v1/orders/customer-accounts/bulk", customersImport(handleImportCustomerAccounts(log, a)))
+		mux.Handle("POST /api/v1/orders/customer-accounts/bulk", customersImport(handleImportCustomerAccounts(log, a.Commands.ImportCustomerAccounts)))
 	}
 	// the workbook importer's Open bills sheet: customers' and suppliers' open bills, row by row, the same
 	// permission (a customer's balance is the customer import's); served only once wired
 	if a.Commands.ImportOpeningBills != nil {
 		openingImport := authn.RequirePermission(verifier, stampValidator, p.Customers.Import)
-		mux.Handle("POST /api/v1/orders/opening-bills/bulk", openingImport(handleImportOpeningBills(log, a)))
+		mux.Handle("POST /api/v1/orders/opening-bills/bulk", openingImport(handleImportOpeningBills(log, a.Commands.ImportOpeningBills)))
 	}
 
 	// the cheque register: logging is payments.record (a rep logs a cheque in the field), every
