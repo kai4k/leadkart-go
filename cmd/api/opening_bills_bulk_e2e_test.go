@@ -288,3 +288,44 @@ func TestImportOpeningBills_ARetryRacedForItsKeyIsAConflict(t *testing.T) {
 		t.Fatalf("the raced retry left %d payables", n)
 	}
 }
+
+// One bill under two source keys posts once (final review I1), through the real route and Postgres: a
+// re-export whose keys drifted answers each opening already posted (a customer's bill, a supplier's
+// bill, a customer's opening difference) to fix, clashing with its record, and so does a `#2` repeat
+// in one chunk; the books are unchanged and the rows wait in the Import inbox.
+func TestE2E_OpeningBillsBulk_ANaturalKeyPostsOnce(t *testing.T) {
+	w := newOpeningBillsWorld(t, "openbillskeys")
+	first := w.commit(t, uuid.New(), mixedChunk()[:3]...)
+	if got := landedStates(first.Results); got[0] != bulkimport.StateCreated || got[1] != bulkimport.StateCreated || got[2] != bulkimport.StateCreated {
+		t.Fatalf("first import = %+v", first.Results)
+	}
+
+	drifted := mixedChunk()[:3]
+	for i := range drifted {
+		drifted[i].Key += "|re-export"
+	}
+	suffixed := mixedChunk()[0]
+	suffixed.Key = "C1|INV-88#2"
+	importID := uuid.New()
+	res := w.commit(t, importID, append(drifted, suffixed)...)
+	wantField := []string{"bill_number", "bill_number", "entry", "bill_number"}
+	for i, r := range res.Results {
+		record := first.Results[min(i, 2)].ID
+		if i == 3 {
+			record = first.Results[0].ID
+		}
+		if r.State != bulkimport.StateToFix || len(r.Reasons) != 1 || r.Reasons[0].Code != bulkimport.CodeClashesWith ||
+			r.Reasons[0].Field != wantField[i] || r.Reasons[0].RecordID != record {
+			t.Fatalf("row %d = %+v, want to fix, clashes_with on %s naming %s", i, r, wantField[i], record)
+		}
+	}
+	if n := ownerCount(t, w.f.Pool, `SELECT count(*) FROM orders.opening_receivables WHERE tenant_id = $1`, w.owner.TenantID); n != 2 {
+		t.Fatalf("receivables = %d, want 2: nothing posted twice", n)
+	}
+	if n := ownerCount(t, w.f.Pool, `SELECT count(*) FROM purchase.opening_payables WHERE tenant_id = $1`, w.owner.TenantID); n != 1 {
+		t.Fatalf("payables = %d, want 1: nothing posted twice", n)
+	}
+	if n := ownerCount(t, w.f.Pool, `SELECT count(*) FROM imports.inbox_rows WHERE import_id = $1 AND status = 'open'`, importID); n != 4 {
+		t.Fatalf("open inbox rows = %d, want the 4 clashes", n)
+	}
+}

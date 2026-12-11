@@ -6911,7 +6911,9 @@ paths:
         (`customer_accounts`) becomes an Orders opening receivable (`GET /orders/opening-receivables/{id}`), a
         supplier's (`suppliers`) a Purchase opening payable; a chunk mixing both commits in one transaction, and any
         failure of either side writes nothing. Each is posted once per `source_key`: a rerun of the workbook answers
-        `already_there` and posts nothing twice.
+        `already_there` and posts nothing twice. Each is also posted once per natural key: a bill once per (party,
+        `bill_number`, `bill_date`), an opening difference once per party; a row naming one already posted under
+        another `source_key` is `to_fix` `clashes_with`.
 
         `entry` is `Bill` (the default) or `Opening difference` (the party's ledger total less its open bills; no bill
         number). `bill_number` is required only for a bill. `bill_date` (YYYY-MM-DD) and a non-zero `open_amount`
@@ -6922,14 +6924,18 @@ paths:
         information only: a value that is not money is left out with a `notes` entry.
 
         `to_fix` reasons: `required` (`source_key`, `party_kind`, `party_key`, `bill_number` of a bill, `bill_date`,
-        `open_amount`), `invalid` (`party_kind`, `entry`, `bill_date`, `due_date`, `open_amount`, zero included),
-        `too_long` (`source_key`, `party_key`, `bill_number` over 100 characters), `invalid_characters` (U+0000 in any
-        cell), `duplicate_in_workbook`, `waiting_for` (`field` `party_key`, `ref` the customer or supplier not landed
-        yet: the inbox retries the row once it lands).
+        `open_amount`), `invalid` (`party_kind`, `entry`, `bill_date`, one after the company's business day included,
+        `due_date`, `open_amount`, zero included), `too_long` (`source_key`, `party_key`, `bill_number` over 100
+        characters), `invalid_characters` (U+0000 in any cell), `duplicate_in_workbook`, `clashes_with` (`field`
+        `bill_number` for a bill, `entry` for an opening difference; `record_id` the opening already posted with that
+        natural key; a repeat of an earlier row of the chunk names it in `ref` and, on a commit, its new opening in
+        `record_id`), `waiting_for` (`field` `party_key`, `ref` the customer or supplier not landed yet: the inbox
+        retries the row once it lands).
 
         A commit needs `X-Command-Id` (400 `import_command_id_required`); a chunk retried under it replays the stored
-        200. A key another commit claimed meanwhile is 409 `import_conflict`. Every chunk spends one token of the
-        company's bulk import budget (429 `import_rate_limited`). A body over 1 MiB is 413 `import_chunk_too_large`.
+        200. A key another commit claimed, or an opening of the same natural key another commit posted, meanwhile is
+        409 `import_conflict`. Every chunk spends one token of the company's bulk import budget (429
+        `import_rate_limited`). A body over 1 MiB is 413 `import_chunk_too_large`.
         Members holding `orders.customers.import` import; LeadKart staff import inside an impersonation session (the
         operator is recorded as the author).
       x-required-permissions: [orders.customers.import]

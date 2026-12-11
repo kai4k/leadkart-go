@@ -316,7 +316,7 @@ var wantFirstRun = map[string]sheetCounts{
 	"Products":   {Incomplete: 63, ToFix: 2}, // P-NONAME, P-SKUCLASH
 	"Batches":    {Created: 121, ToFix: 2},   // B-WAITING, B-FRACTION
 	"Customers":  {Created: 40, ToFix: 1},    // C-NONAME
-	"Open bills": {Created: 121, ToFix: 2},   // OB-NOPARTY, the second OB-C0001-1
+	"Open bills": {Created: 121, ToFix: 3},   // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
 }
 
 // A synthetic v1 workbook lands in a fresh company through the CLI's run: the dry run writes nothing

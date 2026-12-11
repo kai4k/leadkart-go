@@ -53,6 +53,9 @@ const (
 	KeyCustomerNoName   = "C-NONAME"
 	KeyBillUnknownParty = "OB-NOPARTY"
 	KeyBillDuplicate    = "OB-C0001-1" // repeats the first customer's first bill (Small and up)
+	// KeyBillSuffixed repeats the same bill under the key the MARG builder gives a repeated key (final
+	// review I1): another source key, the same party, number and date, so it clashes with the posted bill.
+	KeyBillSuffixed     = "OB-C0001-1#2"
 	keyProductHSNNumber = "P-HSNNUMBER"
 	keyBatchFormula     = "B-FORMULA"
 	unknownCustomerKey  = "C-UNKNOWN"
@@ -75,6 +78,7 @@ func ProblemRows() []ProblemRow {
 		{Sheet: "Open bills", SourceKey: KeyBillUnknownParty, State: "to_fix", Code: "waiting_for", Field: "party_key"},
 		// The one reason that names no field: it names the earlier row by its ref (BFF_API_CHANGES 5q).
 		{Sheet: "Open bills", SourceKey: KeyBillDuplicate, State: "to_fix", Code: "duplicate_in_workbook"},
+		{Sheet: "Open bills", SourceKey: KeyBillSuffixed, State: "to_fix", Code: "clashes_with", Field: "bill_number"},
 	}
 }
 
@@ -356,6 +360,9 @@ func (g *gen) bills(s workbook.Sheet, size Size) {
 		dup := g.bill("Customer", "C0001", 1)
 		dup["Source key"] = KeyBillDuplicate
 		g.put(s, dup)
+		suffixed := g.bill("Customer", "C0001", 1)
+		suffixed["Source key"] = KeyBillSuffixed
+		g.put(s, suffixed)
 	}
 }
 

@@ -56,10 +56,12 @@ func withCustomerAccountsImport(orders ordersapp.Application, pool *pgxpool.Pool
 // with the ledger's steps. A missing due date is worked out from the customer account's terms (else the
 // company default, from Orders' policy replica) or the supplier's.
 func withOpeningBillsImport(orders ordersapp.Application, pool *pgxpool.Pool, tx *pg.Transactor, imports importDeps, now func() time.Time) ordersapp.Application {
+	openingPayables := purchaseadapters.NewOpeningPayableRepository(pool, tx)
 	payables := bridges.OpeningPayables{
-		Import: purchasecommand.NewImportOpeningPayablesHandler(purchaseadapters.NewOpeningPayableRepository(pool, tx), now,
+		Import: purchasecommand.NewImportOpeningPayablesHandler(openingPayables, now,
 			func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }),
-		Terms: purchasequery.NewSupplierTermsHandler(purchaseadapters.NewReader(pool, tx)),
+		Terms:  purchasequery.NewSupplierTermsHandler(purchaseadapters.NewReader(pool, tx)),
+		Posted: purchasequery.NewOpeningPayableIDsHandler(openingPayables),
 	}
 	h := orderscommand.NewImportOpeningBillsHandler(tx, ordersadapters.NewOpeningReceivableRepository(pool, tx),
 		ordersadapters.NewCustomerAccountRepository(pool, tx), ordersadapters.NewPolicyReplicaRepository(pool, tx), payables,

@@ -279,3 +279,48 @@ func TestDueScan_ListsAnOpenOpeningPayable(t *testing.T) {
 	require.Equal(t, b.supplier.String(), due[0].SupplierID.String())
 	require.Equal(t, int64(80_000), due[0].OutstandingPaise)
 }
+
+// An opening payable is posted once per natural key (final review I1): a bill per (supplier, number,
+// bill date), a difference per supplier. ListIDsByKey answers the posted ones by key; a second entry of
+// a key is ErrDuplicate and posts nothing.
+func TestOpeningPayables_ANaturalKeyIsPostedOnce(t *testing.T) {
+	b := newOpeningBooks(t)
+	other := b.newSupplier()
+	bill := b.post(b.supplier, "OLD-7", "2026-05-10", 80_000)
+	advance := b.post(b.supplier, "", "2026-04-01", -15_000)
+	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
+
+	billKey := openingpayable.KeyOf(b.supplier.String(), openingpayable.KindBill, "OLD-7", billDate)
+	diffKey := openingpayable.KeyOf(b.supplier.String(), openingpayable.KindDifference, "", time.Time{})
+	got, err := b.openings.ListIDsByKey(b.t.Context(), b.tid, []openingpayable.Key{billKey, diffKey,
+		openingpayable.KeyOf(b.supplier.String(), openingpayable.KindBill, "OLD-7", billDate.AddDate(1, 0, 0)),
+		openingpayable.KeyOf(other.String(), openingpayable.KindDifference, "", time.Time{})})
+	require.NoError(t, err)
+	require.Equal(t, map[openingpayable.Key]openingpayable.ID{billKey: bill, diffKey: advance}, got)
+
+	none, err := b.openings.ListIDsByKey(b.t.Context(), tenant.ID(ids.NewV7().String()), []openingpayable.Key{billKey})
+	require.NoError(t, err)
+	require.Empty(t, none, "another company holds none of them")
+
+	for name, again := range map[string]struct{ number, due string }{
+		"the bill again":     {"OLD-7", "2026-05-10"},
+		"another difference": {"", "2026-06-01"},
+	} {
+		dueOn, err := time.Parse(time.DateOnly, again.due)
+		require.NoError(t, err)
+		kind := openingpayable.KindBill
+		if again.number == "" {
+			kind = openingpayable.KindDifference
+		}
+		o, err := openingpayable.New(openingpayable.NewInput{
+			ID: openingpayable.ID(ids.NewV7().String()), TenantID: b.tid, SupplierID: b.supplier.String(), Kind: kind,
+			Number: again.number, BillDate: dueOn.AddDate(0, 0, -30), DueOn: dueOn, TermsDays: 30, OpenPaise: 1_000,
+			ImportID: ids.NewV7().String(), Actor: b.actor, Now: time.Now().UTC(),
+		})
+		require.NoError(t, err)
+		require.ErrorIs(t, b.openings.AddMany(b.t.Context(), b.tid, []*openingpayable.OpeningPayable{o}), openingpayable.ErrDuplicate, name)
+	}
+	ledger, err := adapters.StatementReader{Reader: b.reader}.Statement(t.Context(), b.tid, b.supplier.String(), query.Page{PageSize: 50})
+	require.NoError(t, err)
+	require.Len(t, ledger.Items, 2, "nothing posted twice")
+}

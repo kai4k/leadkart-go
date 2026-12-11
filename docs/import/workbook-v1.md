@@ -175,3 +175,5 @@ The customer `Name` is the lead's title. `Contact name` is the person to speak t
 | `Filled from` |  | text |  |
 
 Defaults: `Entry` is Bill when empty. `Party kind` says whether `Party key` names a customer or a supplier. `Open amount (₹)` is positive when the party is owed to us or we owe them, and negative for an advance. There is one `Opening difference` entry per party whose ledger total differs from the sum of its open bills.
+
+Each opening is posted once (final review I1): a bill once per party, `Bill number` and `Bill date` (bill numbers repeat across financial years; the date tells them apart), an `Opening difference` once per party. A row naming one already posted under another `Source key` (a repeated key suffixed `#2`, or a re-export whose key changed) goes to the Import inbox as clashing with that opening, never posted twice. A `Bill date` after the company's business day is invalid.

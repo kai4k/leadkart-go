@@ -10,7 +10,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
 
-// FakeRepository is an in-memory [openingpayable.Repository].
+// FakeRepository is an in-memory [openingpayable.Repository]. Like the table's unique indexes, it
+// refuses a second entry of one natural key ([openingpayable.ErrDuplicate]).
 type FakeRepository struct {
 	Store map[openingpayable.ID]*openingpayable.OpeningPayable
 }
@@ -25,6 +26,7 @@ func NewFakeRepository() *FakeRepository {
 // AddMany satisfies [openingpayable.Repository]: all or nothing, like the one insert it stands for.
 func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*openingpayable.OpeningPayable) error {
 	seen := map[openingpayable.ID]bool{}
+	keys := f.keys(tenantID)
 	for _, p := range ps {
 		if p.TenantID() != tenantID {
 			return fmt.Errorf("openingpayabletest: entry %s belongs to another company", p.ID())
@@ -32,12 +34,26 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*op
 		if _, dup := f.Store[p.ID()]; dup || seen[p.ID()] {
 			return fmt.Errorf("openingpayabletest: entry %s already posted", p.ID())
 		}
-		seen[p.ID()] = true
+		if keys[p.Key()] {
+			return fmt.Errorf("openingpayabletest: entry %s: %w", p.ID(), openingpayable.ErrDuplicate)
+		}
+		seen[p.ID()], keys[p.Key()] = true, true
 	}
 	for _, p := range ps {
 		f.Store[p.ID()] = p
 	}
 	return nil
+}
+
+// keys is the set of natural keys tenantID's entries hold.
+func (f *FakeRepository) keys(tenantID tenant.ID) map[openingpayable.Key]bool {
+	out := map[openingpayable.Key]bool{}
+	for _, p := range f.Store {
+		if p.TenantID() == tenantID {
+			out[p.Key()] = true
+		}
+	}
+	return out
 }
 
 // GetByID satisfies [openingpayable.Repository].
@@ -47,6 +63,21 @@ func (f *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id openi
 		return nil, openingpayable.ErrNotFound
 	}
 	return p, nil
+}
+
+// ListIDsByKey satisfies [openingpayable.Repository].
+func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenant.ID, keys []openingpayable.Key) (map[openingpayable.Key]openingpayable.ID, error) {
+	asked := make(map[openingpayable.Key]bool, len(keys))
+	for _, k := range keys {
+		asked[k] = true
+	}
+	out := map[openingpayable.Key]openingpayable.ID{}
+	for id, p := range f.Store {
+		if p.TenantID() == tenantID && asked[p.Key()] {
+			out[p.Key()] = id
+		}
+	}
+	return out, nil
 }
 
 // UpdateByID satisfies [openingpayable.Repository]. The mutator runs on a copy, stored only when it

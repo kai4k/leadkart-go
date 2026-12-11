@@ -2,6 +2,8 @@ package bridges
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 
@@ -23,11 +25,14 @@ import (
 type OpeningPayables struct {
 	Import purchasecommand.ImportOpeningPayablesHandler
 	Terms  purchasequery.SupplierTermsHandler
+	Posted purchasequery.OpeningPayableIDsHandler
 }
 
 var _ orderscommand.OpeningPayables = OpeningPayables{}
 
-// Land posts the suppliers' bills as opening payables and answers their ids in the bills' order.
+// Land posts the suppliers' bills as opening payables and answers their ids in the bills' order. A
+// natural key another commit posted meanwhile (Purchase's [openingpayable.ErrDuplicate]) is
+// [bulkimport.ErrConflict], the import's 409.
 func (b OpeningPayables) Land(ctx context.Context, tenantID tenant.ID, actor bulkimport.Actor, importID string, bills []orderscommand.SupplierBill) ([]string, error) {
 	if err := pg.RequireTx(ctx); err != nil {
 		return nil, err
@@ -54,6 +59,9 @@ func (b OpeningPayables) land(ctx context.Context, tenantID tenant.ID, actor bul
 			OpenPaise: bl.OpenPaise})
 	}
 	res, err := b.Import.Handle(ctx, cmd)
+	if errors.Is(err, openingpayable.ErrDuplicate) {
+		return nil, fmt.Errorf("%w: %w", bulkimport.ErrConflict, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -68,4 +76,24 @@ func (b OpeningPayables) land(ctx context.Context, tenantID tenant.ID, actor bul
 // when there is one.
 func (b OpeningPayables) SupplierTerms(ctx context.Context, tenantID tenant.ID, supplierIDs []string) (map[string]int, error) {
 	return b.Terms.Handle(ctx, purchasequery.SupplierTermsQuery{TenantID: tenantID, SupplierIDs: supplierIDs})
+}
+
+// IDsByKey answers the opening payables already holding one of keys (payable id by key), through the
+// transaction on ctx when there is one.
+func (b OpeningPayables) IDsByKey(ctx context.Context, tenantID tenant.ID, keys []orderscommand.SupplierBillKey) (map[orderscommand.SupplierBillKey]string, error) {
+	asked := make([]openingpayable.Key, len(keys))
+	for i, k := range keys {
+		asked[i] = openingpayable.KeyOf(k.SupplierID, openingpayable.Kind(k.Kind), k.Number, k.BillDate)
+	}
+	got, err := b.Posted.Handle(ctx, purchasequery.OpeningPayableIDsQuery{TenantID: tenantID, Keys: asked})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[orderscommand.SupplierBillKey]string, len(got))
+	for i, k := range keys {
+		if id, ok := got[asked[i]]; ok {
+			out[k] = id.String()
+		}
+	}
+	return out, nil
 }
