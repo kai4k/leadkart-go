@@ -296,7 +296,7 @@ func (k *kindRun) nextChunk(start int, fileName string, passed map[string]map[st
 		}
 		if size+cost >= MaxChunkBytes || keys+len(adds) > bulkimport.MaxAssumeKeys {
 			if end == start {
-				return client.Request{}, 0, fmt.Errorf("%s row %d is over the %d bytes one request may Carry", k.sheet.data.Sheet.Name, k.number(end), MaxChunkBytes)
+				return client.Request{}, 0, fmt.Errorf("%s row %d is over the %d bytes one request may carry", k.sheet.data.Sheet.Name, k.number(end), MaxChunkBytes)
 			}
 			break
 		}

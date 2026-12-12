@@ -1,7 +1,6 @@
 package workbook_test
 
 import (
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/leadkart/leadkart-go/api"
 	"github.com/leadkart/leadkart-go/cmd/import-workbook/workbook"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 )
@@ -62,8 +62,6 @@ func TestV1Members_MatchTheRowStruct_batches(t *testing.T) {
 // *ImportRow, additionalProperties false): a rename on either side fails here, not as a 400.
 func TestV1Members_MatchTheSpecRows(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile("../../../api/openapi.yaml")
-	require.NoError(t, err)
 	var spec struct {
 		Components struct {
 			Schemas map[string]struct {
@@ -71,7 +69,7 @@ func TestV1Members_MatchTheSpecRows(t *testing.T) {
 			} `yaml:"schemas"`
 		} `yaml:"components"`
 	}
-	require.NoError(t, yaml.Unmarshal(raw, &spec))
+	require.NoError(t, yaml.Unmarshal(api.OpenAPIYAML, &spec))
 	rows := map[string]string{
 		"customers":           "CustomerImportRow",
 		"customer_accounts":   "CustomerAccountImportRow",

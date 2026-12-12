@@ -1,12 +1,12 @@
 package client_test
 
 import (
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/leadkart/leadkart-go/api"
 	"github.com/leadkart/leadkart-go/cmd/import-workbook/client"
 	"github.com/leadkart/leadkart-go/cmd/import-workbook/workbook"
 )
@@ -27,12 +27,10 @@ var routePaths = map[string]string{
 // disk, not a copy), and every kind a workbook v1 sheet lands as has exactly one.
 func TestRoutes_MatchTheSpec(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile("../../../api/openapi.yaml")
-	require.NoError(t, err)
 	var spec struct {
 		Paths map[string]map[string]any `yaml:"paths"`
 	}
-	require.NoError(t, yaml.Unmarshal(raw, &spec))
+	require.NoError(t, yaml.Unmarshal(api.OpenAPIYAML, &spec))
 	seen := map[string]bool{}
 	for _, r := range client.Routes() {
 		require.False(t, seen[r.Kind], "kind %s routed twice", r.Kind)

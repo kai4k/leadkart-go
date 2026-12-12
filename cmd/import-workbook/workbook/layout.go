@@ -133,9 +133,12 @@ func membersOf(cols []Column, drop ...string) []string {
 	return out
 }
 
+// partyKindMember is the Open bills member that routes a row: the sheet's RoutedBy and the filters' key.
+const partyKindMember = "party_kind"
+
 // partyKindIs picks the Open bills rows of a party kind (Customer or Supplier, in any case).
 func partyKindIs(kind string) func(map[string]string) bool {
-	return func(m map[string]string) bool { return strings.EqualFold(strings.TrimSpace(m["party_kind"]), kind) }
+	return func(m map[string]string) bool { return strings.EqualFold(strings.TrimSpace(m[partyKindMember]), kind) }
 }
 
 // V1 returns the v1 sheets in link order: a link only points at an earlier sheet.
@@ -227,7 +230,7 @@ func customersSheet() Sheet {
 // lands as neither, and the run answers it to fix.
 func openBillsSheet() Sheet {
 	s := sheet("Open bills", "opening_bills", "Bill number", nil,
-		choice("Party kind", "party_kind", "Customer", "Supplier"),
+		choice("Party kind", partyKindMember, "Customer", "Supplier"),
 		text("Party key", "party_key"),
 		choice("Entry", "entry", "Bill", "Opening difference"),
 		requiredWhen(text("Bill number", "bill_number"), "Entry is Bill"),
@@ -236,8 +239,8 @@ func openBillsSheet() Sheet {
 		money("Bill amount (₹)", "bill_amount"),
 		money("Open amount (₹)", "open_amount"),
 	)
-	members := membersOf(s.Columns, "party_kind")
-	s.RoutedBy = "party_kind"
+	members := membersOf(s.Columns, partyKindMember)
+	s.RoutedBy = partyKindMember
 	s.Kinds = []KindRoute{
 		{Kind: "opening_receivables", Path: "/api/v1/orders/opening-receivables/bulk", Members: members, Filter: partyKindIs("Customer")},
 		{Kind: "opening_payables", Path: "/api/v1/purchase/opening-payables/bulk", Members: members, Filter: partyKindIs("Supplier")},

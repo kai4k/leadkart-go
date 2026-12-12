@@ -238,3 +238,28 @@ func TestLayout_OpenBillsSplitByPartyKind(t *testing.T) {
 		require.False(t, customer(blank) || supplier(blank), "%v is neither", blank)
 	}
 }
+
+// The doc's "How sheets land" table names each sheet, kind and route as the layout does, in order.
+func TestV1_HowSheetsLandMatchesTheDoc(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../docs/import/workbook-v1.md")
+	require.NoError(t, err)
+	_, section, ok := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n## How sheets land\n")
+	require.True(t, ok)
+	section, _, _ = strings.Cut(section, "\n## ")
+	var doc []string
+	for _, line := range strings.Split(section, "\n") {
+		if !strings.HasPrefix(line, "| ") || strings.HasPrefix(line, "| Sheet ") {
+			continue
+		}
+		cells := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), "|")
+		doc = append(doc, strings.TrimSpace(cells[0])+"|"+strings.Trim(strings.TrimSpace(cells[1]), "`")+"|"+strings.Trim(strings.TrimSpace(cells[2]), "`"))
+	}
+	var want []string
+	for _, s := range workbook.V1() {
+		for _, k := range s.Kinds {
+			want = append(want, s.Name+"|"+k.Kind+"|"+k.Path)
+		}
+	}
+	require.Equal(t, want, doc)
+}

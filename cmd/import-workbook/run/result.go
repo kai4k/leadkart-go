@@ -181,7 +181,7 @@ func badness(s bulkimport.State) int {
 }
 
 // mergeOutcomes joins one row's outcomes of its kinds: the worst state wins; reasons, gaps and notes
-// are joined in kind order; the id is the first kind's that has one.
+// are joined in kind order; the id is the first kind's alone (the root of the link chain: a customer's, never its account's).
 func mergeOutcomes(parts []client.Landed) client.Landed {
 	var out client.Landed
 	for n, p := range parts {
@@ -191,9 +191,6 @@ func mergeOutcomes(parts []client.Landed) client.Landed {
 		}
 		if badness(p.State) > badness(out.State) {
 			out.State = p.State
-		}
-		if out.ID == "" {
-			out.ID = p.ID
 		}
 		out.Reasons = append(slices.Clone(out.Reasons), p.Reasons...)
 		out.MissingFields = append(slices.Clone(out.MissingFields), p.MissingFields...)

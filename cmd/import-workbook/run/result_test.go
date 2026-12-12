@@ -215,7 +215,7 @@ func TestResult_WorstStateWinsAndReasonsJoin(t *testing.T) {
 	require.Equal(t, "to fix", cellOf(rows, 3, "LeadKart state"))
 	require.Equal(t, "terms_days: invalid", cellOf(rows, 3, "Reasons"))
 	require.Equal(t, "created", cellOf(rows, 4, "LeadKart state"), "created is worse than already there")
-	require.Equal(t, "id-account-4", cellOf(rows, 4, "LeadKart id"))
+	require.Empty(t, cellOf(rows, 4, "LeadKart id"), "the first kind answered no id")
 }
 
 // An Open bills row with no usable Party kind is held by neither kind: it is never sent, and the
@@ -256,4 +256,83 @@ func keysOf(rows []map[string]string) []string {
 		out = append(out, r["source_key"])
 	}
 	return out
+}
+
+// Each rank of the merge, one row each: to fix is worse than incomplete, and an unanswered kind is
+// worse than any answer; gaps and notes are joined like reasons.
+func TestResult_MergeRanksAndJoinsEverything(t *testing.T) {
+	t.Parallel()
+	customers := sheet("customers", keyed(2, "C", nil)...)
+	gap := func(f string) []completeness.Gap {
+		return []completeness.Gap{{Field: f, Blocks: []completeness.Action{}}}
+	}
+	note := func(f string) []completeness.Note { return []completeness.Note{{Field: f, Code: "n_" + f}} }
+	l := perKind{
+		"customers": {
+			"C1": {State: bulkimport.StateIncomplete, MissingFields: gap("email"), Notes: note("state")},
+			"C2": {State: bulkimport.StateCreated},
+		},
+		"customer_accounts": {
+			"C1": {State: bulkimport.StateToFix, MissingFields: gap("terms"), Notes: note("credit")},
+			"C2": {State: bulkimport.StateCreated},
+		},
+	}
+	path := filepath.Join(t.TempDir(), "synthetic-v1.result.xlsx")
+	_, err := run.Import(t.Context(), l, &workbook.Book{Sheets: []workbook.SheetData{customers}},
+		run.Options{FileName: "synthetic-v1.xlsx", Out: &bytes.Buffer{}, ResultPath: path})
+	require.NoError(t, err)
+	rows := resultRows(t, path, "Customers")
+	require.Equal(t, "to fix", cellOf(rows, 1, "LeadKart state"), "to fix is worse than incomplete")
+	require.Equal(t, "email; terms", cellOf(rows, 1, "Missing fields"))
+	require.Equal(t, "state: n_state; credit: n_credit", cellOf(rows, 1, "Notes from LeadKart"))
+}
+
+// failingAccounts lands customers and answers every account chunk with an error: the run stops there.
+type failingAccounts struct{ perKind }
+
+func (f failingAccounts) Land(ctx context.Context, kind string, req client.Request) (client.Answer, error) {
+	if kind == "customer_accounts" && !req.DryRun {
+		return client.Answer{}, context.DeadlineExceeded
+	}
+	return f.perKind.Land(ctx, kind, req)
+}
+
+// A run that stops before a kind's commit never shows its rows done: the unanswered kind is the worst.
+func TestResult_AnUnansweredKindIsTheWorst(t *testing.T) {
+	t.Parallel()
+	customers := sheet("customers", keyed(1, "C", nil)...)
+	l := failingAccounts{perKind{
+		"customers":         {"C1": {State: bulkimport.StateCreated, ID: "id-customer"}},
+		"customer_accounts": {"C1": {State: bulkimport.StateCreated}},
+	}}
+	path := filepath.Join(t.TempDir(), "synthetic-v1.result.xlsx")
+	_, err := run.Import(t.Context(), l, &workbook.Book{Sheets: []workbook.SheetData{customers}},
+		run.Options{FileName: "synthetic-v1.xlsx", Out: &bytes.Buffer{}, ResultPath: path})
+	require.Error(t, err)
+	rows := resultRows(t, path, "Customers")
+	require.Empty(t, cellOf(rows, 1, "LeadKart state"))
+}
+
+// The id column is the id of the sheet's first kind, the root of its link chain: on Customers the
+// customer's, never the account's, whoever answered with one.
+func TestResult_TheIDIsTheFirstKindsAlone(t *testing.T) {
+	t.Parallel()
+	customers := sheet("customers", keyed(2, "C", nil)...)
+	l := perKind{
+		"customers": {
+			"C1": {State: bulkimport.StateCreated, ID: "id-customer-1"},
+			"C2": {State: bulkimport.StateToFix}, // no customer, so no id
+		},
+		"customer_accounts": {
+			"C1": {State: bulkimport.StateCreated, ID: "id-account-1"},
+			"C2": {State: bulkimport.StateCreated, ID: "id-account-2"},
+		},
+	}
+	path := filepath.Join(t.TempDir(), "synthetic-v1.result.xlsx")
+	_, err := run.Import(t.Context(), l, &workbook.Book{Sheets: []workbook.SheetData{customers}},
+		run.Options{FileName: "synthetic-v1.xlsx", Out: &bytes.Buffer{}, ResultPath: path})
+	require.NoError(t, err)
+	rows := resultRows(t, path, "Customers")
+	require.Equal(t, "id-customer-1", cellOf(rows, 1, "LeadKart id"))
+	require.Empty(t, cellOf(rows, 2, "LeadKart id"), "the account's id is never shown")
 }

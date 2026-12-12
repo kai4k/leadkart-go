@@ -28,6 +28,8 @@ The layout is unchanged: a sheet lands as one or more bulk-import kinds, in link
 | Open bills | `opening_receivables` | `/api/v1/orders/opening-receivables/bulk` | `Party kind` Customer | every column but `Party kind` |
 | Open bills | `opening_payables` | `/api/v1/purchase/opening-payables/bulk` | `Party kind` Supplier | every column but `Party kind` |
 
+The `opening_bills` in the Open bills heading is the sheet's key in this document, not a bulk-import kind; likewise `customers` on the Customers heading names the sheet, and is also the CRM kind its rows land as first.
+
 A customer account's parent is the customer of the same `Source key`; a bill's parent is the customer account (receivable) or the supplier (payable) its `Party key` names. A customer held to fix leaves its account waiting for it, and the account lands when the customer is retried.
 
 An Open bills row whose `Party kind` is blank or neither Customer nor Supplier is held by neither kind: the importer never sends it and answers it to fix itself, `party_kind` `required` (blank) or `invalid`.
