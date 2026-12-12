@@ -156,8 +156,8 @@ func (r *ApprovalRepository) ListOpenByQuotation(ctx context.Context, tid tenant
 	return out, err
 }
 
-// HasApprovedForRevision satisfies [approval.Repository].
-func (r *ApprovalRepository) HasApprovedForRevision(ctx context.Context, tid tenant.ID, quotationID string, revision int64) (bool, error) {
+// ExistsApprovedForRevision satisfies [approval.Repository].
+func (r *ApprovalRepository) ExistsApprovedForRevision(ctx context.Context, tid tenant.ID, quotationID string, revision int64) (bool, error) {
 	tp, qp, err := tenantAndID(tid, quotationID)
 	if err != nil {
 		return false, err
@@ -194,8 +194,8 @@ func (r *ApprovalRepository) GetLatestForRevision(ctx context.Context, tid tenan
 	return out, err
 }
 
-// List satisfies [approval.Repository]: one keyset page, newest first.
-func (r *ApprovalRepository) List(ctx context.Context, tid tenant.ID, f approval.ListFilter) ([]*approval.Request, error) {
+// ListByFilter satisfies [approval.Repository]: one keyset page, newest first.
+func (r *ApprovalRepository) ListByFilter(ctx context.Context, tid tenant.ID, f approval.ListFilter) ([]*approval.Request, error) {
 	tp, err := pgconv.ParseUUID("tenant id", tid.String())
 	if err != nil {
 		return nil, err

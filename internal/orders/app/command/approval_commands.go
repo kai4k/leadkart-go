@@ -102,7 +102,7 @@ func (h RequestDiscountApprovalHandler) Handle(ctx context.Context, cmd RequestD
 		}); err != nil {
 			return err
 		}
-		approved, err := h.approvals.HasApprovedForRevision(ctx, cmd.TenantID, cmd.QuotationID.String(), tip.Number)
+		approved, err := h.approvals.ExistsApprovedForRevision(ctx, cmd.TenantID, cmd.QuotationID.String(), tip.Number)
 		if err != nil {
 			return fmt.Errorf("read approval: %w", err)
 		}

@@ -32,7 +32,7 @@ var ErrPlatformTenantUndeletable = errors.New("tenant: cannot delete a tenant th
 // the suspend transition. Returns ErrPlatformTenantUndeletable
 // if the supplied tenant has any active SuperAdmin role-holder.
 func ensureNotPlatformTenant(ctx context.Context, members membership.Repository, tid tenant.ID) error {
-	has, err := members.HasActiveSuperAdmin(ctx, tid)
+	has, err := members.ExistsActiveSuperAdmin(ctx, tid)
 	if err != nil {
 		return fmt.Errorf("platform-tenant guard: %w", err)
 	}

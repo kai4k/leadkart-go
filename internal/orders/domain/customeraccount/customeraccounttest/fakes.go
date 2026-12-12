@@ -25,8 +25,8 @@ var _ customeraccount.Repository = (*FakeRepository)(nil)
 
 func key(tid tenant.ID, lead string) string { return tid.String() + "/" + lead }
 
-// Get returns the stored account or the all-defaults one.
-func (r *FakeRepository) Get(_ context.Context, tid tenant.ID, lead string) (*customeraccount.Account, error) {
+// GetByID returns the stored account or the all-defaults one.
+func (r *FakeRepository) GetByID(_ context.Context, tid tenant.ID, lead string) (*customeraccount.Account, error) {
 	if s, ok := r.rows[key(tid, lead)]; ok {
 		return customeraccount.UnmarshalFromDB(s), nil
 	}
@@ -68,7 +68,7 @@ func snapshotOf(tid tenant.ID, a *customeraccount.Account) customeraccount.Snaps
 
 // UpdateByID runs fn on the account and stores it when fn says so.
 func (r *FakeRepository) UpdateByID(ctx context.Context, tid tenant.ID, lead string, expectedVersion int64, fn func(*customeraccount.Account) (bool, error)) error {
-	a, err := r.Get(ctx, tid, lead)
+	a, err := r.GetByID(ctx, tid, lead)
 	if err != nil {
 		return err
 	}

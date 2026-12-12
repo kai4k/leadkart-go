@@ -211,8 +211,8 @@ func (a *Account) PullChanges() []Change {
 
 // Repository persists accounts. It owns the transaction unless the caller's unit of work is open on ctx.
 type Repository interface {
-	// Get returns the stored account, or a [NewAccount] when none is stored.
-	Get(ctx context.Context, tenantID tenant.ID, leadID string) (*Account, error)
+	// GetByID returns the stored account, or a [NewAccount] when none is stored.
+	GetByID(ctx context.Context, tenantID tenant.ID, leadID string) (*Account, error)
 	// UpdateByID loads the account under a lock (a [NewAccount] when none is stored), runs fn and
 	// persists with its history when fn answers (true, nil). expectedVersion must be the stored version
 	// ([ErrVersionConflict] otherwise); a negative value skips the check.

@@ -178,8 +178,8 @@ func (f *FakeRepository) waitingOn(tenantID tenant.ID, parent inbox.Ref, kinds [
 	})
 }
 
-// List satisfies [inbox.Repository]: newest first by (created_at, id), after the cursor.
-func (f *FakeRepository) List(_ context.Context, tenantID tenant.ID, filter inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error) {
+// ListByFilter satisfies [inbox.Repository]: newest first by (created_at, id), after the cursor.
+func (f *FakeRepository) ListByFilter(_ context.Context, tenantID tenant.ID, filter inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error) {
 	out := f.match(tenantID, func(s inbox.RowSnapshot) bool {
 		switch {
 		case len(filter.Kinds) > 0 && !slices.Contains(filter.Kinds, s.Kind):

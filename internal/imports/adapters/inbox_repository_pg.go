@@ -417,8 +417,8 @@ func nonNil(kinds []string) []string {
 	return kinds
 }
 
-// List satisfies [inbox.Repository].
-func (r *InboxRepository) List(ctx context.Context, tenantID tenant.ID, f inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error) {
+// ListByFilter satisfies [inbox.Repository].
+func (r *InboxRepository) ListByFilter(ctx context.Context, tenantID tenant.ID, f inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return nil, err

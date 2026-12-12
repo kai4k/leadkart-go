@@ -1,2 +1,0 @@
-# TestArch_TDL_RepositoryGrammar, crm: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
-internal/crm/domain/reminder/repository.go:Repository.FindPendingMatureForLead

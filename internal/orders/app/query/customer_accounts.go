@@ -208,7 +208,7 @@ func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAcco
 	if err != nil {
 		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: policy: %w", err)
 	}
-	acc, err := h.accounts.Get(ctx, q.TenantID, q.CustomerLeadID)
+	acc, err := h.accounts.GetByID(ctx, q.TenantID, q.CustomerLeadID)
 	if err != nil {
 		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: %w", err)
 	}

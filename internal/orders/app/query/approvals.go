@@ -189,7 +189,7 @@ func (h ApprovalReads) list(ctx context.Context, q ListApprovalsQuery) (paginati
 	size := pagination.ClampPageSize(q.PageSize)
 	f.Limit = size + 1
 	f.BeforeCreatedAt, f.BeforeID = q.Cursor.SortValue, approval.ID(q.Cursor.ID)
-	rows, err := h.approvals.List(ctx, q.TenantID, f)
+	rows, err := h.approvals.ListByFilter(ctx, q.TenantID, f)
 	if err != nil {
 		return pagination.Page[ApprovalView]{}, fmt.Errorf("orders list_approvals: %w", err)
 	}
@@ -273,7 +273,7 @@ func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenant.ID, c dec
 			continue
 		}
 		f.OldestFirst, f.Limit = true, window
-		got, err := h.approvals.List(ctx, tid, f)
+		got, err := h.approvals.ListByFilter(ctx, tid, f)
 		if err != nil {
 			return Decidable{}, fmt.Errorf("orders oldest_decidable: %w", err)
 		}

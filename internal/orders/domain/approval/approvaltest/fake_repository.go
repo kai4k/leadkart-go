@@ -82,8 +82,8 @@ func (f *FakeRepository) ListOpenByQuotation(_ context.Context, tid tenant.ID, q
 	return out, nil
 }
 
-// HasApprovedForRevision reports an approved request on the revision.
-func (f *FakeRepository) HasApprovedForRevision(_ context.Context, tid tenant.ID, quotationID string, revision int64) (bool, error) {
+// ExistsApprovedForRevision reports an approved request on the revision.
+func (f *FakeRepository) ExistsApprovedForRevision(_ context.Context, tid tenant.ID, quotationID string, revision int64) (bool, error) {
 	for _, r := range f.Store {
 		if r.TenantID() == tid && r.Kind() == approval.KindDiscount && r.State() == approval.StateApproved &&
 			r.Subject().QuotationID == quotationID && r.Subject().RevisionNumber == revision {
@@ -104,8 +104,8 @@ func (f *FakeRepository) GetLatestForRevision(_ context.Context, tid tenant.ID, 
 	return nil, nil //nolint:nilnil // none is not an error
 }
 
-// List applies the filter newest first (no keyset: the fake holds a handful of rows).
-func (f *FakeRepository) List(_ context.Context, tid tenant.ID, lf approval.ListFilter) ([]*approval.Request, error) {
+// ListByFilter applies the filter newest first (no keyset: the fake holds a handful of rows).
+func (f *FakeRepository) ListByFilter(_ context.Context, tid tenant.ID, lf approval.ListFilter) ([]*approval.Request, error) {
 	var out []*approval.Request
 	for i := len(f.order) - 1; i >= 0; i-- {
 		r := f.Store[f.order[i]]

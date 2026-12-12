@@ -19,7 +19,7 @@ import (
 
 func newPurchaseSub() (*subscribers.PurchaseChunksSubscriber, *importlogtest.FakeRepository) {
 	repo := importlogtest.NewFakeRepository()
-	return subscribers.NewPurchaseChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo, repo), silentLog()), repo
+	return subscribers.NewPurchaseChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo.Chunks(), repo), silentLog()), repo
 }
 
 func suppliersChunk(importID uuid.UUID, created, failed int, retry bool, when time.Time) bulkimport.ChunkFacts {

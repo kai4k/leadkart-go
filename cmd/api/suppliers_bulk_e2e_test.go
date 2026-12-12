@@ -283,7 +283,7 @@ func TestE2E_SuppliersBulk_RowsHoldingNULAreHeld(t *testing.T) {
 		t.Fatalf("row 1 reasons = %+v, want invalid_characters on name", r)
 	}
 	held, err := importsadapters.NewInboxRepository(f.Pool, pg.NewTransactor(f.Pool)).
-		List(t.Context(), tenant.ID(owner.TenantID), importsinbox.Filter{ImportID: importID.String(), Status: importsinbox.StatusOpen}, pagination.Cursor{}, 10)
+		ListByFilter(t.Context(), tenant.ID(owner.TenantID), importsinbox.Filter{ImportID: importID.String(), Status: importsinbox.StatusOpen}, pagination.Cursor{}, 10)
 	if err != nil {
 		t.Fatalf("held rows: %v", err)
 	}

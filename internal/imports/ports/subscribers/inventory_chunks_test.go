@@ -26,7 +26,7 @@ func catalogChunk(importID uuid.UUID, kind bulkimport.Kind, created, failed int,
 func TestInventoryChunks_RecordEachChunkOnce(t *testing.T) {
 	t.Parallel()
 	repo := importlogtest.NewFakeRepository()
-	sub := subscribers.NewInventoryChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo, repo), silentLog())
+	sub := subscribers.NewInventoryChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo.Chunks(), repo), silentLog())
 	tid, products, batches := uuid.New(), uuid.New(), uuid.New()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 
@@ -60,7 +60,7 @@ func TestInventoryChunks_RecordEachChunkOnce(t *testing.T) {
 func TestInventoryChunks_TheEnvelopeTenantDecides(t *testing.T) {
 	t.Parallel()
 	repo := importlogtest.NewFakeRepository()
-	sub := subscribers.NewInventoryChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo, repo), silentLog())
+	sub := subscribers.NewInventoryChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo.Chunks(), repo), silentLog())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString()))
 	ev := &inventoryevents.BatchesImportedV1{ChunkFacts: catalogChunk(uuid.New(), bulkimport.KindBatches, 1, 0, true, at), TenantIDClaim: uuid.New()}
 	err := sub.HandleBatchesImported(ctx, ev)
@@ -75,7 +75,7 @@ func TestInventoryChunks_TheEnvelopeTenantDecides(t *testing.T) {
 func TestInventoryChunks_HandlersRouteTheCatalogueChunkEvents(t *testing.T) {
 	t.Parallel()
 	repo := importlogtest.NewFakeRepository()
-	hs := subscribers.InventoryHandlers(subscribers.NewInventoryChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo, repo), silentLog()))
+	hs := subscribers.InventoryHandlers(subscribers.NewInventoryChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo.Chunks(), repo), silentLog()))
 	names := messaging.NewWireAliasMarshaler()
 	want := []struct{ handler, alias string }{
 		{"imports.subscribers.ProductsImported", names.Name(inventoryevents.ProductsImportedV1{})},

@@ -38,8 +38,19 @@ func NewImportLogRepository(pool *pgxpool.Pool, tx *pg.Transactor) *ImportLogRep
 
 var (
 	_ importlog.Repository  = (*ImportLogRepository)(nil)
-	_ importlog.ChunkLedger = (*ImportLogRepository)(nil)
+	_ importlog.ChunkLedger = (*ImportChunkLedger)(nil)
 )
+
+// ImportChunkLedger is the chunk ledger over imports.import_chunks. It shares its repository's
+// transactor, so a chunk and its line commit in the same tenant transaction.
+type ImportChunkLedger struct {
+	log *ImportLogRepository
+}
+
+// Chunks returns the chunk ledger beside this import log.
+func (r *ImportLogRepository) Chunks() *ImportChunkLedger {
+	return &ImportChunkLedger{log: r}
+}
 
 // runInTx joins the tenant transaction on ctx (refused when it is another company's or not a
 // tenant transaction), else runs fn in a fresh tenant transaction.
@@ -47,9 +58,9 @@ func (r *ImportLogRepository) runInTx(ctx context.Context, tenantID tenant.ID, f
 	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), fn)
 }
 
-// AddChunk satisfies [importlog.ChunkLedger]: ON CONFLICT (chunk_id) DO NOTHING, so a chunk already
+// Add satisfies [importlog.ChunkLedger]: ON CONFLICT (chunk_id) DO NOTHING, so a chunk already
 // recorded answers false and writes nothing.
-func (r *ImportLogRepository) AddChunk(ctx context.Context, tenantID tenant.ID, id importlog.ID, c importlog.Chunk) (bool, error) {
+func (l *ImportChunkLedger) Add(ctx context.Context, tenantID tenant.ID, id importlog.ID, c importlog.Chunk) (bool, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return false, err
@@ -78,8 +89,8 @@ func (r *ImportLogRepository) AddChunk(ctx context.Context, tenantID tenant.ID, 
 		outcome = "committed"
 	}
 	var added bool
-	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		n, qerr := r.q.WithTx(tx).InsertImportChunk(ctx, db.InsertImportChunkParams{
+	err = l.log.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		n, qerr := l.log.q.WithTx(tx).InsertImportChunk(ctx, db.InsertImportChunkParams{
 			ChunkID: cid, ImportID: iid, TenantID: tid, Outcome: outcome, Created: created, Failed: failed,
 			RecordedAt: pgconv.PgRequiredTimestamp(c.At),
 		})

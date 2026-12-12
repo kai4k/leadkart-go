@@ -48,7 +48,7 @@ func TestCompletenessCounts_Imports_OpenInboxRowsPerKind(t *testing.T) {
 	require.Equal(t, map[string]int64{"products": 2, "customer_accounts": 1}, got)
 
 	for kind, n := range got {
-		open, err := r.rows.List(t.Context(), r.tid, inbox.Filter{Kinds: []string{kind}, Status: inbox.StatusOpen}, pagination.Cursor{}, 50)
+		open, err := r.rows.ListByFilter(t.Context(), r.tid, inbox.Filter{Kinds: []string{kind}, Status: inbox.StatusOpen}, pagination.Cursor{}, 50)
 		require.NoError(t, err)
 		require.Len(t, open, int(n), kind)
 	}

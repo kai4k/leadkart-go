@@ -396,10 +396,10 @@ func runImportLog(t *testing.T, f e2eFixture, also ...cqrs.EventHandler) *import
 	tx := pg.NewTransactor(f.Pool)
 	log := silentLogger()
 	repo := importsadapters.NewImportLogRepository(f.Pool, tx)
-	sub := importssubscribers.NewIdentityChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo, repo), log)
-	suppliers := importssubscribers.NewPurchaseChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo, repo), log)
-	catalog := importssubscribers.NewInventoryChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo, repo), log)
-	customers := importssubscribers.NewOrdersChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo, repo), log)
+	sub := importssubscribers.NewIdentityChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
+	suppliers := importssubscribers.NewPurchaseChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
+	catalog := importssubscribers.NewInventoryChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
+	customers := importssubscribers.NewOrdersChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
 	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
 	t.Cleanup(func() { _ = stack.pubsub.Close() })
 	stack.runRouter(t, slices.Concat(importssubscribers.Handlers(sub), importssubscribers.PurchaseHandlers(suppliers),

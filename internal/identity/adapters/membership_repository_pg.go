@@ -726,10 +726,10 @@ func (r *MembershipRepository) ListForTenantPage(
 	return out, nil
 }
 
-// HasActiveSuperAdmin satisfies [membership.Repository]. Platform-scoped;
+// ExistsActiveSuperAdmin satisfies [membership.Repository]. Platform-scoped;
 // returns true when the tenant has at least one active Membership with
 // is_super_admin=true.
-func (r *MembershipRepository) HasActiveSuperAdmin(
+func (r *MembershipRepository) ExistsActiveSuperAdmin(
 	ctx context.Context,
 	tenantID tenant.ID,
 ) (bool, error) {

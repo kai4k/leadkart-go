@@ -186,7 +186,7 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	if err != nil {
 		return nil, fmt.Errorf("read credit rules: %w", err)
 	}
-	acc, err := h.accounts.Get(ctx, cmd.TenantID, lead)
+	acc, err := h.accounts.GetByID(ctx, cmd.TenantID, lead)
 	if err != nil {
 		return nil, fmt.Errorf("read customer account: %w", err)
 	}

@@ -111,7 +111,7 @@ func (f *fakeMembershipRepo) ListForTenantPageFiltered(context.Context, tenant.I
 func (f *fakeMembershipRepo) CountByStatus(context.Context, tenant.ID) (membership.StatusCounts, error) {
 	return membership.StatusCounts{}, errors.New("fake: CountByStatus unused")
 }
-func (f *fakeMembershipRepo) HasActiveSuperAdmin(context.Context, tenant.ID) (bool, error) {
+func (f *fakeMembershipRepo) ExistsActiveSuperAdmin(context.Context, tenant.ID) (bool, error) {
 	return false, nil
 }
 

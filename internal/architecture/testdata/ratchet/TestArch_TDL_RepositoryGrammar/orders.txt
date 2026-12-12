@@ -1,5 +1,3 @@
 # TestArch_TDL_RepositoryGrammar, orders: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
-internal/orders/domain/approval/repository.go:Repository.HasApprovedForRevision
-internal/orders/domain/approval/repository.go:Repository.List
-internal/orders/domain/customeraccount/account.go:Repository.Get
+# Owner O5 (design §4.10, M7): UpdateMonth becomes UpdateByPeriod(ctx, tenantID, period, members, fn), ADR 0085.
 internal/orders/domain/targetplan/targetplan.go:Repository.UpdateMonth

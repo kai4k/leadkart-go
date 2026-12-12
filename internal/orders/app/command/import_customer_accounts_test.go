@@ -318,7 +318,7 @@ func TestImportCustomerAccounts_InvalidValuesAreDroppedWithANote(t *testing.T) {
 		{Field: "terms_days", Code: "invalid", Original: "400"},
 	}, res.Rows[0].Notes)
 	// neither credit value survived: no account is written
-	a, err := ci.accounts.Get(t.Context(), custTenant, res.Rows[0].ID)
+	a, err := ci.accounts.GetByID(t.Context(), custTenant, res.Rows[0].ID)
 	require.NoError(t, err)
 	require.Zero(t, a.Version())
 }
@@ -353,16 +353,16 @@ func TestImportCustomerAccounts_AnAccountOnlyWhenTermsOrLimitAreGiven(t *testing
 		customerRow("C1", "Sharma Medicals", credit("50000.50", "30")),
 		customerRow("C2", "Gupta Pharma", credit("", "45")),
 		customerRow("C3", "Mehta Drugs"))
-	a, err := ci.accounts.Get(t.Context(), custTenant, res.Rows[0].ID)
+	a, err := ci.accounts.GetByID(t.Context(), custTenant, res.Rows[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), a.Version())
 	require.Equal(t, int64(5000050), *a.LimitPaise())
 	require.Equal(t, 30, *a.TermsDays())
-	b, err := ci.accounts.Get(t.Context(), custTenant, res.Rows[1].ID)
+	b, err := ci.accounts.GetByID(t.Context(), custTenant, res.Rows[1].ID)
 	require.NoError(t, err)
 	require.Nil(t, b.LimitPaise())
 	require.Equal(t, 45, *b.TermsDays())
-	c, err := ci.accounts.Get(t.Context(), custTenant, res.Rows[2].ID)
+	c, err := ci.accounts.GetByID(t.Context(), custTenant, res.Rows[2].ID)
 	require.NoError(t, err)
 	require.Zero(t, c.Version())
 }

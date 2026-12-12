@@ -53,7 +53,7 @@ func TestListImpersonationSessions_HappyPath_ProjectsAllFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	if err := store.Put(t.Context(), sess); err != nil {
+	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	h := query.NewListImpersonationSessionsHandler(store, tenanttest.NewFakeRepository())
@@ -126,7 +126,7 @@ func TestListImpersonationSessions_EachSessionCarriesItsOwnTenantsCurrentName(t 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.Put(t.Context(), sess); err != nil {
+		if err := store.Add(t.Context(), sess); err != nil {
 			t.Fatal(err)
 		}
 	}

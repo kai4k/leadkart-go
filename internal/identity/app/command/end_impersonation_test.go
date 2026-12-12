@@ -38,18 +38,18 @@ type impStoreWithErr struct {
 	deleteErr error
 }
 
-func (s *impStoreWithErr) Get(ctx context.Context, id string) (impersonation.Session, error) {
+func (s *impStoreWithErr) GetByID(ctx context.Context, id string) (impersonation.Session, error) {
 	if s.getErr != nil {
 		return impersonation.Session{}, s.getErr
 	}
-	return s.ImpersonationInMemoryStore.Get(ctx, id)
+	return s.ImpersonationInMemoryStore.GetByID(ctx, id)
 }
 
-func (s *impStoreWithErr) Delete(ctx context.Context, id string) error {
+func (s *impStoreWithErr) Remove(ctx context.Context, id string) error {
 	if s.deleteErr != nil {
 		return s.deleteErr
 	}
-	return s.ImpersonationInMemoryStore.Delete(ctx, id)
+	return s.ImpersonationInMemoryStore.Remove(ctx, id)
 }
 
 // seedSession persists a fresh session for the supplied operator
@@ -66,7 +66,7 @@ func seedSession(t *testing.T, store impersonation.Store, operatorID string) str
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	if err := store.Put(t.Context(), sess); err != nil {
+	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	return sess.ID()
@@ -89,7 +89,7 @@ func TestEndImpersonationSession_HappyPath_DeletesSession(t *testing.T) {
 		t.Fatalf("Handle: %v", err)
 	}
 	// State assertion: session no longer in store.
-	if _, err := store.Get(t.Context(), sessionID); !errors.Is(err, impersonation.ErrSessionNotFound) {
+	if _, err := store.GetByID(t.Context(), sessionID); !errors.Is(err, impersonation.ErrSessionNotFound) {
 		t.Fatalf("Get post-delete: got %v, want ErrSessionNotFound", err)
 	}
 }
@@ -198,7 +198,7 @@ func TestEndImpersonationSession_DifferentOperator_IdempotentNil(t *testing.T) {
 		t.Fatalf("Handle: got %v, want nil (cross-operator collapses to idempotent)", err)
 	}
 	// State assertion: session still present — the delete was NOT executed.
-	if _, getErr := store.Get(t.Context(), sessionID); getErr != nil {
+	if _, getErr := store.GetByID(t.Context(), sessionID); getErr != nil {
 		t.Fatalf("Get post-attempted-cross-delete: got %v, want session still present", getErr)
 	}
 }

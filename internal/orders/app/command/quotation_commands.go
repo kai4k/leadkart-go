@@ -484,7 +484,7 @@ func (h ApproveQuotationHandler) mayConvert(ctx context.Context, cmd ApproveQuot
 	if int(most) <= p.Policy.DiscountLimitBps(cmd.ApproverRank) {
 		return nil
 	}
-	approved, err := h.approvals.HasApprovedForRevision(ctx, cmd.TenantID, q.ID().String(), tip.Number)
+	approved, err := h.approvals.ExistsApprovedForRevision(ctx, cmd.TenantID, q.ID().String(), tip.Number)
 	if err != nil {
 		return fmt.Errorf("read approval: %w", err)
 	}

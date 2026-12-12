@@ -47,7 +47,7 @@ func (h ListInboxHandler) Handle(ctx context.Context, q ListInboxQuery) (paginat
 	for i, k := range q.Kinds {
 		kinds[i] = string(k)
 	}
-	got, err := h.rows.List(ctx, q.TenantID, inbox.Filter{Kinds: kinds, ImportID: q.ImportID, Status: q.Status}, q.Cursor, size+1)
+	got, err := h.rows.ListByFilter(ctx, q.TenantID, inbox.Filter{Kinds: kinds, ImportID: q.ImportID, Status: q.Status}, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[InboxRowView]{}, fmt.Errorf("list inbox: %w", err)
 	}

@@ -41,7 +41,7 @@ type MarketplaceLeadView struct {
 }
 
 // BrowseMarketplaceHandler returns a page of unsold marketplace leads matching
-// the filter. Reads via platformlead.Repository.MarketplaceBrowse to keep the
+// the filter. Reads via platformlead.Repository.ListForMarketplace to keep the
 // read path consistent with the write-side RLS posture.
 type BrowseMarketplaceHandler struct {
 	leads platformlead.Repository
@@ -58,7 +58,7 @@ func (h BrowseMarketplaceHandler) Handle(
 	q BrowseMarketplaceQuery,
 ) (pagination.Page[MarketplaceLeadView], error) {
 	size := pagination.ClampPageSize(q.PageSize)
-	leads, err := h.leads.MarketplaceBrowse(ctx, q.Filter, q.Cursor, size+1)
+	leads, err := h.leads.ListForMarketplace(ctx, q.Filter, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[MarketplaceLeadView]{}, fmt.Errorf("browse marketplace: %w", err)
 	}
