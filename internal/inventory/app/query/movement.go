@@ -71,13 +71,18 @@ type ListBatchMovementsPageQuery struct {
 	Type     batch.MovementType
 }
 
+// BatchMovementLister reads a batch's ledger a page at a time; the write model's repository satisfies it.
+type BatchMovementLister interface {
+	ListByBatchPage(ctx context.Context, tenantID tenant.ID, batchID batch.ID, req stockmovement.PageRequest) (pagination.Page[*stockmovement.Movement], error)
+}
+
 // ListBatchMovementsPageHandler returns a keyset-paginated page.
 type ListBatchMovementsPageHandler struct {
-	movements stockmovement.Repository
+	movements BatchMovementLister
 }
 
 // NewListBatchMovementsPageHandler wires the handler.
-func NewListBatchMovementsPageHandler(movements stockmovement.Repository) ListBatchMovementsPageHandler {
+func NewListBatchMovementsPageHandler(movements BatchMovementLister) ListBatchMovementsPageHandler {
 	return ListBatchMovementsPageHandler{movements: movements}
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
+	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 )
 
 // hostDeps is what the worker host hands every module's wiring (wire_<module>.go): the one pool and
@@ -50,7 +51,7 @@ type moduleWiring struct {
 // wireModules wires every module's worker side in the order the router registers their handlers. The
 // leaver hand-over (ADR 0077) spans Identity, CRM and Tasks: it is built once here and each module
 // takes its part. signingKey is the server secret Identity's phantom lockout repository is built with.
-func wireModules(deps hostDeps, workers *river.Workers, signingKey string) ([]moduleWiring, *riverRescanEnqueuer, error) {
+func wireModules(deps hostDeps, workers *river.Workers, signingKey string) ([]moduleWiring, *inventoryadapters.ExpiryRescanEnqueuer, error) {
 	// ADR 0077: a deactivation's handover plan moves the leaver's leads and open tasks, and identity stores
 	// each module's result; the one wiring the wired e2e proves (cmd/internal/bridges, LVR-I12).
 	handover := bridges.NewHandoverSubscribers(deps.Pool, deps.Tx, deps.Tree, deps.Log)

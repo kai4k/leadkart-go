@@ -29,13 +29,13 @@ type FillBatchHandler struct {
 }
 
 // NewFillBatchHandler wires the handler. window resolves the company business day a manufacture
-// date may not pass (as create); now is the injected clock (nil → time.Now).
+// date may not pass (as create); now is the injected clock.
 func NewFillBatchHandler(batches batch.Repository, policy PolicyReader, now func() time.Time) FillBatchHandler {
 	if batches == nil {
 		panic("command: NewFillBatchHandler batches required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewFillBatchHandler now required")
 	}
 	return FillBatchHandler{batches: batches, policy: policy, now: now}
 }

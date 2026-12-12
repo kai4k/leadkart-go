@@ -36,13 +36,13 @@ type ReturnStockToMakerHandler struct {
 	newMovementID func() stockmovement.ID
 }
 
-// NewReturnStockToMakerHandler wires the handler. newMovementID required; now nil → time.Now.
+// NewReturnStockToMakerHandler wires the handler. newMovementID required;.
 func NewReturnStockToMakerHandler(batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ReturnStockToMakerHandler {
 	if newMovementID == nil {
 		panic("command: NewReturnStockToMakerHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewReturnStockToMakerHandler now required")
 	}
 	return ReturnStockToMakerHandler{batches: batches, movements: movements, policy: policy, now: now, newMovementID: newMovementID}
 }

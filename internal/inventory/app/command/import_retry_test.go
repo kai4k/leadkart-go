@@ -191,3 +191,22 @@ func TestImportBatches_ReleasedRowsLandAsOneChunk(t *testing.T) {
 	require.Equal(t, bulkimport.StateToFix, facts.Retried[1].State)
 	require.Len(t, w.movements.Movements, 1, "the opening stock posted once")
 }
+
+func TestNewImportProductsHandler_PanicsOnNilNow(t *testing.T) {
+	t.Parallel()
+	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
+	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
+	require.Panics(t, func() {
+		command.NewImportProductsHandler(&fakeUoW{}, w.products, pol, w.suppliers, newFakeHeldRows(), w.events, nil, testNewProductID, uuid.New)
+	})
+}
+
+func TestNewImportBatchesHandler_PanicsOnNilNow(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
+	require.Panics(t, func() {
+		command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.products, w.movements, pol, w.suppliers, newFakeHeldRows(), w.events,
+			nil, testNewBatchID, testNewMovementID, uuid.New)
+	})
+}

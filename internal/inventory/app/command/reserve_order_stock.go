@@ -89,13 +89,13 @@ type ReserveOrderStockHandler struct {
 }
 
 // NewReserveOrderStockHandler wires the handler. newMovementID is required
-// (TestArch_HandlersInjectIDFactory); now nil → time.Now.
+// (TestArch_HandlersInjectIDFactory);.
 func NewReserveOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, enqueuer OutboxEnqueuer, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ReserveOrderStockHandler {
 	if newMovementID == nil {
 		panic("command: NewReserveOrderStockHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewReserveOrderStockHandler now required")
 	}
 	return ReserveOrderStockHandler{
 		uow: uow, batches: batches, movements: movements, ledger: ledger,

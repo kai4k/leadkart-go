@@ -139,13 +139,13 @@ type Scanner struct {
 	now    func() time.Time
 }
 
-// NewScanner wires the scanner. now nil means time.Now.
+// NewScanner wires the scanner. now is required.
 func NewScanner(repo AlertScanRepo, policy PolicyReader, log *slog.Logger, now func() time.Time) *Scanner {
 	if repo == nil || log == nil {
 		panic("jobs: NewScanner repo and log required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("jobs: NewScanner now required")
 	}
 	return &Scanner{repo: repo, policy: policy, log: log, now: now}
 }

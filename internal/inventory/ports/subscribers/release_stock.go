@@ -38,7 +38,7 @@ func NewReleaseStockSubscriber(release command.ReleaseOrderStockHandler, log *sl
 
 // Handle is the typed cqrs handler for orders.order_cancelled.v1.
 func (h *ReleaseStockSubscriber) Handle(ctx context.Context, evt *ordersevents.OrderCancelledV1) error {
-	res, err := h.release.Handle(ctx, command.ReleaseOrderStockCommand{
+	_, err := h.release.Handle(ctx, command.ReleaseOrderStockCommand{
 		TenantID:          tenant.ID(evt.TenantID),
 		OrderID:           evt.OrderID,
 		ActorMembershipID: membership.ID(evt.CancelledByMembership),
@@ -46,11 +46,6 @@ func (h *ReleaseStockSubscriber) Handle(ctx context.Context, evt *ordersevents.O
 	})
 	if err != nil {
 		return fmt.Errorf("inventory release-stock: %w", err)
-	}
-	if res.Released {
-		h.log.InfoContext(ctx, "inventory: reservation released on cancel", "order_id", evt.OrderID, "batches", res.BatchCount)
-	} else {
-		h.log.DebugContext(ctx, "inventory: nothing to release for cancelled order (idempotent no-op)", "order_id", evt.OrderID)
 	}
 	return nil
 }

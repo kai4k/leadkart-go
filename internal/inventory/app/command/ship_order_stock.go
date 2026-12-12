@@ -66,13 +66,13 @@ type ShipOrderStockHandler struct {
 	newMovementID func() stockmovement.ID
 }
 
-// NewShipOrderStockHandler wires the handler. newMovementID required; now nil → time.Now.
+// NewShipOrderStockHandler wires the handler. newMovementID required;.
 func NewShipOrderStockHandler(batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ShipOrderStockHandler {
 	if newMovementID == nil {
 		panic("command: NewShipOrderStockHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewShipOrderStockHandler now required")
 	}
 	return ShipOrderStockHandler{
 		batches: batches, movements: movements, ledger: ledger, policy: policy,

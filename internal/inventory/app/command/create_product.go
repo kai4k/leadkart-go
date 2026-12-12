@@ -82,7 +82,7 @@ func NewCreateProductHandler(products product.Repository, policy PolicyReader, n
 		panic("command: NewCreateProductHandler newProductID and policy required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCreateProductHandler now required")
 	}
 	return CreateProductHandler{products: products, policy: policy, now: now, newProductID: newProductID}
 }

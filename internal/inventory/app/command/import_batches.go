@@ -81,7 +81,7 @@ func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, produc
 	now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID, newChunkID func() uuid.UUID,
 ) ImportBatchesHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewImportBatchesHandler now required")
 	}
 	d := importDeps{uow: uow, suppliers: suppliers, held: held, events: events, now: now, newChunkID: newChunkID}
 	d.check("NewImportBatchesHandler")

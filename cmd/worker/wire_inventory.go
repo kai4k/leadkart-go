@@ -4,17 +4,13 @@
 package main
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/jobs"
 	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
 	importsquery "github.com/leadkart/leadkart-go/internal/imports/app/query"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
@@ -38,7 +34,7 @@ import (
 // an event (ADR 0072); the pack no longer touches stock. The StockMovementRepository doubles as the
 // ReservationLedger (the outstanding-by-batch reads driving release). The rescan enqueuer it returns
 // is given the river client once the host has built it.
-func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverRescanEnqueuer, error) {
+func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *inventoryadapters.ExpiryRescanEnqueuer, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	inventoryBatchRepo := inventoryadapters.NewBatchRepository(pool, tx)
 	inventoryMovementRepo := inventoryadapters.NewStockMovementRepository(pool, tx)
@@ -52,7 +48,7 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 	inventoryReleaseSub := inventorysubscribers.NewReleaseStockSubscriber(inventoryRelease, logger)
 	// companysettings.policy_changed.v1 -> Inventory's replica of the company
 	// commerce policy (ADR 0070): stored only when the version is newer.
-	inventoryRescanEnqueuer := &riverRescanEnqueuer{}
+	inventoryRescanEnqueuer := inventoryadapters.NewExpiryRescanEnqueuer()
 	inventoryAlertScanner := inventoryjobs.NewScanner(inventoryadapters.NewAlertScanRepository(pool, tx), inventoryPolicyReplica, logger, time.Now)
 	inventoryPolicyChangedSub := inventorysubscribers.NewPolicyChangedSubscriber(
 		inventorycommand.NewApplyPolicyHandler(tx, inventoryPolicyReplica), logger).WithExpiryRescan(inventoryRescanEnqueuer)
@@ -99,20 +95,4 @@ func wireInventoryImports(deps hostDeps, policy *inventoryadapters.PolicyReplica
 		inventoryadapters.NewStockMovementRepository(pool, tx), policy, suppliers, held,
 		inventoryadapters.NewOutboxEnqueuer(), deps.Now, newBatchID, newMovementID, ids.NewV7)
 	return inventorysubscribers.NewHeldRowsReleasedSubscriber(importProducts, importBatches)
-}
-
-// riverRescanEnqueuer enqueues the per-tenant expiry rescan on the River client,
-// which exists only after the subscribers are built (it is set before the router runs).
-type riverRescanEnqueuer struct {
-	client *jobs.Client
-}
-
-func (e *riverRescanEnqueuer) EnqueueExpiryRescan(ctx context.Context, tenantID uuid.UUID) error {
-	if e.client == nil {
-		return errors.New("river client not ready")
-	}
-	if _, err := e.client.Insert(ctx, inventoryjobs.ExpiryRescanJob{TenantID: tenantID.String()}, nil); err != nil {
-		return fmt.Errorf("insert expiry rescan job: %w", err)
-	}
-	return nil
 }

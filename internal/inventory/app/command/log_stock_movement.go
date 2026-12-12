@@ -75,7 +75,7 @@ func NewLogStockMovementHandler(uow pg.UnitOfWork, batches batch.Repository, mov
 		panic("command: NewLogStockMovementHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewLogStockMovementHandler now required")
 	}
 	return LogStockMovementHandler{
 		uow: uow, batches: batches, movements: movements, policy: policy,

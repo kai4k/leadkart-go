@@ -86,7 +86,7 @@ func NewAddBatchHandler(uow pg.UnitOfWork, products product.Repository, batches 
 		panic("command: NewAddBatchHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAddBatchHandler now required")
 	}
 	return AddBatchHandler{
 		uow: uow, products: products, batches: batches, movements: movements, policy: policy,

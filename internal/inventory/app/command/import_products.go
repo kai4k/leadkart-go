@@ -85,7 +85,7 @@ func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, po
 	now func() time.Time, newProductID func() product.ID, newChunkID func() uuid.UUID,
 ) ImportProductsHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewImportProductsHandler now required")
 	}
 	d := importDeps{uow: uow, suppliers: suppliers, held: held, events: events, now: now, newChunkID: newChunkID}
 	d.check("NewImportProductsHandler")

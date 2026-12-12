@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -24,14 +23,14 @@ type FefoBatchesQuery struct {
 
 // FefoBatchesHandler returns the FEFO-ordered batch list.
 type FefoBatchesHandler struct {
-	batches batch.Repository
+	batches BatchReadModel
 	policy  PolicyReader
 	now     func() time.Time
 }
 
 // NewFefoBatchesHandler wires the handler. window resolves the company expiry
 // rule (the business day and the one SQL bound) at the injected clock.
-func NewFefoBatchesHandler(batches batch.Repository, policy PolicyReader, now func() time.Time) FefoBatchesHandler {
+func NewFefoBatchesHandler(batches BatchReadModel, policy PolicyReader, now func() time.Time) FefoBatchesHandler {
 	requireWindow("NewFefoBatchesHandler", policy, now)
 	return FefoBatchesHandler{batches: batches, policy: policy, now: now}
 }

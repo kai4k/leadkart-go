@@ -138,7 +138,7 @@ func TestBatchRepository_ImportedBatchRoundTrips(t *testing.T) {
 
 	// The fill persists: the batch may now sell.
 	exp := monthEnd(2029, time.May)
-	require.NoError(t, command.NewFillBatchHandler(rig.batches, policytest.Default(), nil).Handle(rig.ctx, command.FillBatchCommand{
+	require.NoError(t, command.NewFillBatchHandler(rig.batches, policytest.Default(), func() time.Time { return fixedNow }).Handle(rig.ctx, command.FillBatchCommand{
 		TenantID: rig.tid, ActorMembershipID: rig.actor, BatchID: bare.ID(), Fill: batch.Fill{ExpiryDate: &exp, MRPPaise: &mrp},
 	}))
 	filled, err := rig.batches.GetByID(rig.ctx, rig.tid, bare.ID())
