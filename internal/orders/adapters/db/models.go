@@ -584,6 +584,15 @@ type IdentityTenantMembership struct {
 	ImportID pgtype.UUID
 }
 
+// Read model of the source keys the records carry: (company, kind, source key) → record; fed by the chunk events, insert-if-absent, never changed or deleted (conformance design 2026-12-12 §4.2.3).
+type ImportsClaimedKey struct {
+	TenantID  pgtype.UUID
+	Kind      string
+	SourceKey string
+	RecordID  pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 // Natural-key ledger of the chunks recorded on a line: each chunk counts once; append-only.
 type ImportsImportChunk struct {
 	ChunkID    pgtype.UUID

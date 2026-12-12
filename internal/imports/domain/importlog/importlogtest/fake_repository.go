@@ -125,3 +125,8 @@ func (f *FakeChunkLedger) Add(_ context.Context, _ tenant.ID, _ importlog.ID, c 
 	f.chunks[c.ID] = true
 	return true, nil
 }
+
+// ExistsChunk satisfies [importlog.ChunkLedger].
+func (f *FakeChunkLedger) ExistsChunk(_ context.Context, _ tenant.ID, chunkID string) (bool, error) {
+	return f.chunks[chunkID], nil
+}

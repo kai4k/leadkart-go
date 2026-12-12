@@ -288,6 +288,21 @@ func (r *Row) Recheck(reasons []Reason, waitingFor *Ref, now time.Time) error {
 	return nil
 }
 
+// HeldAgain keeps the open row to fix after a later hold of the same row (its twin: a re-run of the
+// workbook, or the same row from another import): the new hold's reasons and the parent it waits
+// for replace the row's, and the import is the last to have held it. The payload, key and first
+// import stay.
+func (r *Row) HeldAgain(importID string, reasons []Reason, waitingFor *Ref, now time.Time) error {
+	if strings.TrimSpace(importID) == "" {
+		return fmt.Errorf("%w: import required", ErrInvalid)
+	}
+	if err := r.Recheck(reasons, waitingFor, now); err != nil {
+		return err
+	}
+	r.s.LastImportID = importID
+	return nil
+}
+
 // Dismiss closes the open row for good, with the reason (trimmed, 1 to [MaxDismissReasonRunes]
 // runes of human text). The row, its payload and its reasons are kept.
 func (r *Row) Dismiss(reason string, actor importlog.Actor, now time.Time) error {
