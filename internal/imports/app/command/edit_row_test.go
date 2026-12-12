@@ -18,7 +18,7 @@ import (
 
 func (r *inboxRig) editRow(t *testing.T, id inbox.ID, payload string, may func(bulkimport.Kind) bool) error {
 	t.Helper()
-	h := command.NewEditRowHandler(r.uow, r.rows, func() time.Time { return at })
+	h := command.NewEditRowHandler(r.rows, func() time.Time { return at })
 	return h.Handle(t.Context(), command.EditRow{TenantID: tenantA, Actor: bulkimport.Actor{MembershipID: actor}, May: may,
 		RowID: id, Version: int64(r.row(t, id).Version()), Payload: json.RawMessage(payload)})
 }

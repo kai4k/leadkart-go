@@ -17,8 +17,14 @@ func Handlers(identity *IdentityChunksSubscriber) []cqrs.EventHandler {
 	if identity == nil {
 		return nil
 	}
-	// Replay-safe: a chunk already in the ledger records nothing, and a chunk older than the newest
-	// one recorded adds its counts without moving the status back, so a late delivery is harmless.
+	// Replay-safe, for the log and for the inbox. The log: a chunk already in the ledger records
+	// nothing, and a chunk older than the newest one recorded adds its counts without moving the
+	// status back. The inbox: claims add a key once and resolve only OPEN rows, so a late claim never
+	// reopens or rewrites a closed one; a hold arriving late is the row the import found to fix, and
+	// a hold row a person dismissed since is added again as open (the content is still to fix; the
+	// person dismisses it once more); a retried row is applied only at the version its retry read; a
+	// retry chunk's release carries ids derived from the chunk, so the receiving module takes it once, and
+	// the module's own retry route judges the caller's permission when it acts on the released rows.
 	return []cqrs.EventHandler{
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMembersImported, identity.HandleMembersImported)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMemberImportRefused, identity.HandleMemberImportRefused)),

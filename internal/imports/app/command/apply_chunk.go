@@ -49,17 +49,16 @@ type ApplyChunkHandler struct {
 	rows    inbox.Repository
 	outbox  OutboxEnqueuer
 	now     func() time.Time
-	newID   func() inbox.ID
 	log     *slog.Logger
 }
 
 // NewApplyChunkHandler wires the handler.
 func NewApplyChunkHandler(chunks importlog.ChunkLedger, claimed ClaimedKeys, rows inbox.Repository, outbox OutboxEnqueuer,
-	now func() time.Time, newID func() inbox.ID, log *slog.Logger) ApplyChunkHandler {
-	if chunks == nil || claimed == nil || rows == nil || outbox == nil || now == nil || newID == nil || log == nil {
-		panic("imports command: NewApplyChunkHandler chunks, claimed, inbox, outbox, now, newID and log required")
+	now func() time.Time, log *slog.Logger) ApplyChunkHandler {
+	if chunks == nil || claimed == nil || rows == nil || outbox == nil || now == nil || log == nil {
+		panic("imports command: NewApplyChunkHandler chunks, claimed, inbox, outbox, now and log required")
 	}
-	return ApplyChunkHandler{chunks: chunks, claimed: claimed, rows: rows, outbox: outbox, now: now, newID: newID, log: log}
+	return ApplyChunkHandler{chunks: chunks, claimed: claimed, rows: rows, outbox: outbox, now: now, log: log}
 }
 
 // Handle applies the chunk once. A kind that does not land per row (users) has nothing to project. A
@@ -91,16 +90,27 @@ func (h ApplyChunkHandler) Handle(ctx context.Context, cmd ApplyChunk) error {
 }
 
 // claim adds the claims to the read model and resolves the open rows of their keys with their records,
-// created or incomplete as the claim says.
+// created or incomplete as the claim says. A commit's claim does not say which payload landed, so every
+// open row of the key resolves so; a retry knows its row, and the other open rows of the key were there
+// already.
 func (h ApplyChunkHandler) claim(ctx context.Context, cmd ApplyChunk, now time.Time) error {
 	claims := cmd.Facts.Claims
 	if len(claims) == 0 {
 		return nil
 	}
 	byKey := make(map[string]bulkimport.Claim, len(claims))
+	landed := make(map[inbox.ID]bool, len(cmd.Facts.Retried)) // a retry's rows that landed: the others of their key were there already
+	for _, rr := range cmd.Facts.Retried {
+		if rr.State != bulkimport.StateToFix {
+			landed[inbox.ID(rr.RowID.String())] = true
+		}
+	}
 	for _, c := range claims {
 		if strings.TrimSpace(c.SourceKey) == "" || c.RecordID == "" {
 			return fmt.Errorf("%w: a claim names its key and record", ErrMalformedChunk)
+		}
+		if _, err := uuid.Parse(c.RecordID); err != nil {
+			return fmt.Errorf("%w: a claim's record id is a UUID: %w", ErrMalformedChunk, err)
 		}
 		byKey[c.SourceKey] = c
 	}
@@ -112,6 +122,9 @@ func (h ApplyChunkHandler) claim(ctx context.Context, cmd ApplyChunk, now time.T
 		state := inbox.LandedCreated
 		if c.Incomplete {
 			state = inbox.LandedIncomplete
+		}
+		if cmd.Facts.Retry && len(landed) > 0 && !landed[r.ID()] {
+			state = inbox.LandedAlreadyThere // another open row of the key than the one the retry landed
 		}
 		return true, r.Resolve(c.RecordID, state, now)
 	})
@@ -160,14 +173,41 @@ func (h ApplyChunkHandler) hold(ctx context.Context, cmd ApplyChunk, now time.Ti
 	return nil
 }
 
+// holdAttempts bounds how often [holdOpen] re-places holds whose twin changed under it.
+const holdAttempts = 3
+
 // holdOpen places held rows: each of open refreshes its open twin when the inbox has one (the new
-// hold's reasons and parent, its import the last to hold it), else is added with add (rows resolved
-// already). A row another hold added meanwhile (the open-twin index kept that row, and wrote none of
-// ours) refreshes it in turn. It answers how many rows it added: the rows new to the inbox.
+// hold's reasons and parent, its import the last to hold it), else is added; add holds rows resolved
+// already. A row another hold added meanwhile (the open-twin index kept that row, and wrote none of
+// ours) refreshes it in turn. A twin that closed or was edited between the read and the lock is no
+// twin of the hold any more (a dismissed or edited row must not take its reasons), so the hold is
+// placed again: every to-fix row reaches the inbox. It answers how many rows it added: the rows new to
+// the inbox.
 func holdOpen(ctx context.Context, repo inbox.Repository, tenantID tenant.ID, open, add []*inbox.Row, now time.Time) (int, error) {
+	total := 0
+	for attempt := 0; len(open) > 0 || len(add) > 0; attempt++ {
+		added, missed, err := placeHolds(ctx, repo, tenantID, open, add, now)
+		if err != nil {
+			return 0, err
+		}
+		total += added
+		if len(missed) == 0 {
+			return total, nil
+		}
+		if attempt+1 >= holdAttempts {
+			return 0, fmt.Errorf("%d held rows keep losing their twin to concurrent edits", len(missed))
+		}
+		open, add = missed, nil
+	}
+	return total, nil
+}
+
+// placeHolds is one pass of [holdOpen]; it answers the rows it added and the holds whose twin changed
+// under the lock.
+func placeHolds(ctx context.Context, repo inbox.Repository, tenantID tenant.ID, open, add []*inbox.Row, now time.Time) (int, []*inbox.Row, error) {
 	twins, err := repo.ListOpenTwins(ctx, tenantID, open)
 	if err != nil {
-		return 0, fmt.Errorf("list open twins: %w", err)
+		return 0, nil, fmt.Errorf("list open twins: %w", err)
 	}
 	var fresh []*inbox.Row
 	again := map[inbox.ID]*inbox.Row{} // twin id → the hold that refreshes it
@@ -180,12 +220,12 @@ func holdOpen(ctx context.Context, repo inbox.Repository, tenantID tenant.ID, op
 	}
 	added, err := repo.AddMany(ctx, append(add, fresh...)...)
 	if err != nil {
-		return 0, fmt.Errorf("add held rows: %w", err)
+		return 0, nil, fmt.Errorf("add held rows: %w", err)
 	}
 	if added < len(add)+len(fresh) {
 		raced, err := repo.ListOpenTwins(ctx, tenantID, fresh)
 		if err != nil {
-			return 0, fmt.Errorf("list open twins: %w", err)
+			return 0, nil, fmt.Errorf("list open twins: %w", err)
 		}
 		for _, r := range fresh {
 			if t := twinOf(raced, r); t != nil && t.ID() != r.ID() {
@@ -193,17 +233,22 @@ func holdOpen(ctx context.Context, repo inbox.Repository, tenantID tenant.ID, op
 			}
 		}
 	}
+	var missed []*inbox.Row
 	err = repo.UpdateByIDs(ctx, tenantID, slices.Collect(maps.Keys(again)), func(t *inbox.Row) (bool, error) {
 		held := again[t.ID()]
-		if held == nil || t.Status() != inbox.StatusOpen {
+		if held == nil {
+			return false, nil
+		}
+		if t.Status() != inbox.StatusOpen || !bytes.Equal(t.Fingerprint(), held.Fingerprint()) {
+			missed = append(missed, held)
 			return false, nil
 		}
 		return true, t.HeldAgain(held.LastImportID(), held.Reasons(), held.WaitingFor(), now)
 	})
 	if err != nil {
-		return 0, fmt.Errorf("refresh twins: %w", err)
+		return 0, nil, fmt.Errorf("refresh twins: %w", err)
 	}
-	return added, nil
+	return added, missed, nil
 }
 
 // heldRows builds the chunk's to-fix rows, an identical row twice held once. The key a row is held
@@ -220,7 +265,7 @@ func (h ApplyChunkHandler) heldRows(cmd ApplyChunk, by importlog.Actor, now time
 		if err != nil {
 			return nil, fmt.Errorf("%w: hold: %w", ErrMalformedChunk, err)
 		}
-		r, err := inbox.NewRow(inbox.NewRowInput{ID: h.newID(), TenantID: cmd.TenantID, ImportID: cmd.Facts.ImportID.String(),
+		r, err := inbox.NewRow(inbox.NewRowInput{ID: heldRowID(cmd.Facts.ChunkID, cmd.Kind, heldKey(held.SourceKey), fingerprint), TenantID: cmd.TenantID, ImportID: cmd.Facts.ImportID.String(),
 			Kind: string(cmd.Kind), SourceKey: heldKey(held.SourceKey), Payload: payload, Fingerprint: fingerprint,
 			Reasons: inboxReasons(held.Reasons), WaitingFor: inboxRef(held.WaitingFor), Actor: by, Now: now})
 		if err != nil {
@@ -259,7 +304,7 @@ func (h ApplyChunkHandler) recheck(ctx context.Context, cmd ApplyChunk, now time
 	var ids []inbox.ID
 	for _, r := range cmd.Facts.Retried {
 		if r.State != bulkimport.StateToFix {
-			continue // landed: the claim resolved it
+			continue // landed: its claim, in this chunk or an earlier one, resolved it
 		}
 		id := inbox.ID(r.RowID.String())
 		retried[id] = r
@@ -318,7 +363,7 @@ func (h ApplyChunkHandler) cascade(ctx context.Context, cmd ApplyChunk, now time
 		}
 		rowID, err := uuid.Parse(r.ID().String())
 		if err != nil {
-			return fmt.Errorf("apply chunk: waiting row id: %w", err)
+			return fmt.Errorf("%w: waiting row id: %w", ErrMalformedChunk, err)
 		}
 		g := group{r.Kind(), r.ImportID()}
 		groups[g] = append(groups[g], integrationevents.ReleasedRow{RowID: rowID, Version: int64(r.Version()),
@@ -335,7 +380,7 @@ func (h ApplyChunkHandler) cascade(ctx context.Context, cmd ApplyChunk, now time
 	for _, g := range order {
 		imp, err := uuid.Parse(g.importID)
 		if err != nil {
-			return fmt.Errorf("apply chunk: import id of a waiting row: %w", err)
+			return fmt.Errorf("%w: import id of a waiting row: %w", ErrMalformedChunk, err)
 		}
 		n := 0
 		for rows := range slices.Chunk(groups[g], bulkimport.MaxRows) {
@@ -358,4 +403,11 @@ func (h ApplyChunkHandler) cascade(ctx context.Context, cmd ApplyChunk, now time
 // the whole event) releases under the same ids.
 func releaseID(chunkID uuid.UUID, kind, importID string, n int) uuid.UUID {
 	return uuid.NewSHA1(chunkID, fmt.Appendf(nil, "%s|%s|%d", kind, importID, n))
+}
+
+// heldRowID names a held row from the chunk that holds it and what it holds, so a chunk applied again
+// inserts the same row again (the insert is ON CONFLICT DO NOTHING): the apply is idempotent on its
+// own, whatever the chunk ledger says (ADR 0067).
+func heldRowID(chunkID uuid.UUID, kind bulkimport.Kind, key string, fingerprint []byte) inbox.ID {
+	return inbox.ID(uuid.NewSHA1(chunkID, fmt.Appendf(nil, "held|%s|%s|%x", kind, key, fingerprint)).String())
 }

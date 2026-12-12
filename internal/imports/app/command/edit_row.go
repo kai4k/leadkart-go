@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
@@ -20,26 +19,25 @@ import (
 // is not theirs (not found).
 type EditRow struct {
 	TenantID tenant.ID
-	Actor    bulkimport.Actor
+	Actor    bulkimport.Actor // who asked; the row records no editor (its update time and version show the edit)
 	May      func(bulkimport.Kind) bool
 	RowID    inbox.ID
 	Version  int64
 	Payload  json.RawMessage
 }
 
-// EditRowHandler edits an inbox row in one tenant transaction.
+// EditRowHandler edits an inbox row: one aggregate, one locked update (no unit of work around it).
 type EditRowHandler struct {
-	uow  pg.TenantUnitOfWork
 	rows inbox.Repository
 	now  func() time.Time
 }
 
 // NewEditRowHandler wires the handler.
-func NewEditRowHandler(uow pg.TenantUnitOfWork, rows inbox.Repository, now func() time.Time) EditRowHandler {
-	if uow == nil || rows == nil || now == nil {
-		panic("imports command: NewEditRowHandler uow, inbox and now required")
+func NewEditRowHandler(rows inbox.Repository, now func() time.Time) EditRowHandler {
+	if rows == nil || now == nil {
+		panic("imports command: NewEditRowHandler inbox and now required")
 	}
-	return EditRowHandler{uow: uow, rows: rows, now: now}
+	return EditRowHandler{rows: rows, now: now}
 }
 
 // Handle edits the row. Imports checks the payload's shape and its key, never the kind's own fields
@@ -48,25 +46,23 @@ func NewEditRowHandler(uow pg.TenantUnitOfWork, rows inbox.Repository, now func(
 // inbox.ErrVersionConflict, [ErrPayloadInvalid] (a [*PayloadError]) and an *inbox.OpenTwinError (the
 // edit repeats another open row).
 func (h EditRowHandler) Handle(ctx context.Context, cmd EditRow) error {
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
-		err := h.rows.UpdateByID(ctx, cmd.TenantID, cmd.RowID, func(r *inbox.Row) (bool, error) {
-			if err := mayChange(r, cmd.May, cmd.Version); err != nil {
-				return false, err
-			}
-			if err := onlyStrings(cmd.Payload); err != nil {
-				return false, err
-			}
-			payload, fingerprint, key, err := editedPayload(r, cmd.Payload)
-			if err != nil {
-				return false, err
-			}
-			return true, r.Edit(payload, fingerprint, key, h.now())
-		})
-		if err != nil {
-			return fmt.Errorf("edit inbox row: %w", err)
+	err := h.rows.UpdateByID(ctx, cmd.TenantID, cmd.RowID, func(r *inbox.Row) (bool, error) {
+		if err := mayChange(r, cmd.May, cmd.Version); err != nil {
+			return false, err
 		}
-		return nil
+		if err := onlyStrings(cmd.Payload); err != nil {
+			return false, err
+		}
+		payload, fingerprint, key, err := editedPayload(r, cmd.Payload)
+		if err != nil {
+			return false, err
+		}
+		return true, r.Edit(payload, fingerprint, key, h.now())
 	})
+	if err != nil {
+		return fmt.Errorf("edit inbox row: %w", err)
+	}
+	return nil
 }
 
 // onlyStrings refuses a payload that is not one JSON object whose members are all strings (a workbook

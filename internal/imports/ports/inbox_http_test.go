@@ -70,7 +70,7 @@ func inboxApp(t *testing.T) (app.Application, *inboxtest.FakeRepository) {
 	clock := func() time.Time { return httpNow }
 	return app.Application{
 		Commands: app.Commands{DismissRow: command.NewDismissRowHandler(inlineUoW{}, rows, clock),
-			EditRow: command.NewEditRowHandler(inlineUoW{}, rows, clock)},
+			EditRow: command.NewEditRowHandler(rows, clock)},
 		Queries: app.Queries{ListInbox: query.NewListInboxHandler(rows), GetInboxRow: query.NewGetInboxRowHandler(rows)},
 	}, rows
 }

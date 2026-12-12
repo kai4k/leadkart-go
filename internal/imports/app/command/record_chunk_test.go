@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command/commandtest"
-	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox/inboxtest"
 	"github.com/stretchr/testify/require"
 	"testing"
@@ -201,7 +200,7 @@ func TestRecordChunk_SharesTheChunkLedger(t *testing.T) {
 	r := newRig()
 	rows := inboxtest.NewFakeRepository()
 	apply := command.NewApplyChunkHandler(r.entries.Chunks(), commandtest.NewFakeClaimedKeys(), rows, &commandtest.FakeOutbox{},
-		func() time.Time { return at }, func() inbox.ID { return inbox.ID(uuid.NewString()) }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		func() time.Time { return at }, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	f := facts(uuid.New(), 0, 1, false, at)
 	f.Kind = bulkimport.KindProducts
 	f.Failed = 1

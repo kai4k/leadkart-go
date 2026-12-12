@@ -23,7 +23,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/config"
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -34,7 +33,6 @@ import (
 	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
 	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
-	importsinbox "github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	importssubscribers "github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
 )
 
@@ -399,7 +397,7 @@ func runImportLog(t *testing.T, f e2eFixture, also ...cqrs.EventHandler) *import
 	log := silentLogger()
 	repo := importsadapters.NewImportLogRepository(f.Pool, tx)
 	apply := importscommand.NewApplyChunkHandler(repo.Chunks(), importsadapters.NewClaimedKeys(f.Pool, tx), importsadapters.NewInboxRepository(f.Pool, tx),
-		importsadapters.NewOutboxEnqueuer(), time.Now, func() importsinbox.ID { return importsinbox.ID(ids.NewV7().String()) }, log)
+		importsadapters.NewOutboxEnqueuer(), time.Now, log)
 	ingest := importssubscribers.NewChunkIngest(tx, apply, importscommand.NewRecordChunkHandler(repo.Chunks(), repo))
 	sub := importssubscribers.NewIdentityChunksSubscriber(ingest)
 	suppliers := importssubscribers.NewPurchaseChunksSubscriber(ingest)

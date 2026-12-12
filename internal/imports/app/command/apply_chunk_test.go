@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command/commandtest"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
@@ -34,7 +36,6 @@ type applyRig struct {
 	claimed *commandtest.FakeClaimedKeys
 	outbox  *commandtest.FakeOutbox
 	handler command.ApplyChunkHandler
-	nextID  int
 }
 
 func newApplyRig(t *testing.T) *applyRig {
@@ -42,7 +43,6 @@ func newApplyRig(t *testing.T) *applyRig {
 	r := &applyRig{rows: inboxtest.NewFakeRepository(), claimed: commandtest.NewFakeClaimedKeys(), outbox: &commandtest.FakeOutbox{}}
 	r.chunks = importlogtest.NewFakeRepository().Chunks()
 	r.handler = command.NewApplyChunkHandler(r.chunks, r.claimed, r.rows, r.outbox, func() time.Time { return at },
-		func() inbox.ID { r.nextID++; return inbox.ID(fmt.Sprintf("0190d000-0000-7000-8000-%012d", r.nextID)) },
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	return r
 }
@@ -274,4 +274,142 @@ func TestApplyChunk_AClaimWithoutAKeyIsMalformed(t *testing.T) {
 	r := newApplyRig(t)
 	err := r.apply(t, bulkimport.KindProducts, bulkimport.ChunkFacts{Created: 1, Claims: []bulkimport.Claim{{RecordID: p9Rec}}})
 	require.ErrorIs(t, err, command.ErrMalformedChunk)
+}
+
+// racingRows runs after fires once, right after the first ListOpenTwins answered: the window between
+// the unlocked read of a hold's twin and the lock on it.
+type racingRows struct {
+	*inboxtest.FakeRepository
+	after func()
+}
+
+func (r *racingRows) ListOpenTwins(ctx context.Context, tenantID tenant.ID, rows []*inbox.Row) ([]*inbox.Row, error) {
+	twins, err := r.FakeRepository.ListOpenTwins(ctx, tenantID, rows)
+	if f := r.after; f != nil && len(twins) > 0 {
+		r.after = nil
+		f()
+	}
+	return twins, err
+}
+
+func (r *applyRig) racing(after func()) {
+	rr := &racingRows{FakeRepository: r.rows, after: after}
+	r.handler = command.NewApplyChunkHandler(r.chunks, r.claimed, rr, r.outbox, func() time.Time { return at },
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func (r *applyRig) openRowsOf(t *testing.T, kind, key string) []*inbox.Row {
+	t.Helper()
+	rows, err := r.rows.ListByFilter(t.Context(), tenantA, inbox.Filter{Kinds: []string{kind}}, pagination.Cursor{}, 1000)
+	require.NoError(t, err)
+	var out []*inbox.Row
+	for _, row := range rows {
+		if row.SourceKey() == key && row.Status() == inbox.StatusOpen {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// R-2: a hold whose twin a user dismissed between the read and the lock still reaches the inbox, as
+// an open row of its own.
+func TestApplyChunk_AHoldWhoseTwinWasDismissedMeanwhileStillArrives(t *testing.T) {
+	t.Parallel()
+	r := newApplyRig(t)
+	r.seedOpen(t, p9Row, "products", "P9", `{"sku":"NEM500","source_key":"P9"}`, nil)
+	r.racing(func() {
+		require.NoError(t, r.rows.UpdateByID(t.Context(), tenantA, p9Row, func(row *inbox.Row) (bool, error) {
+			return true, row.Dismiss("duplicate", importlog.Actor{MembershipID: membership.ID(actor.String())}, at)
+		}))
+	})
+
+	require.NoError(t, r.apply(t, bulkimport.KindProducts, bulkimport.ChunkFacts{Failed: 1,
+		Holds: []bulkimport.Held{held("P9", `{"sku":"NEM500","source_key":"P9"}`)}}))
+
+	open := r.openRowsOf(t, "products", "P9")
+	require.Len(t, open, 1, "the hold is an open row again")
+	require.NotEqual(t, p9Row, open[0].ID())
+}
+
+// An edit that changed the twin's payload meanwhile makes it a different row: the hold neither
+// overwrites its reasons nor is lost.
+func TestApplyChunk_AHoldWhoseTwinWasEditedMeanwhileIsAddedAlone(t *testing.T) {
+	t.Parallel()
+	r := newApplyRig(t)
+	r.seedOpen(t, p9Row, "products", "P9", `{"sku":"NEM500","source_key":"P9"}`, nil)
+	r.racing(func() {
+		edited := `{"sku":"NEM501","source_key":"P9"}`
+		sum := sha256.Sum256([]byte(edited))
+		require.NoError(t, r.rows.UpdateByID(t.Context(), tenantA, p9Row, func(row *inbox.Row) (bool, error) {
+			return true, row.Edit([]byte(edited), sum[:], "P9", at)
+		}))
+	})
+
+	require.NoError(t, r.apply(t, bulkimport.KindProducts, bulkimport.ChunkFacts{Failed: 1,
+		Holds: []bulkimport.Held{held("P9", `{"sku":"NEM500","source_key":"P9"}`, bulkimport.Reason{Code: "invalid", Field: "mrp"})}}))
+
+	open := r.openRowsOf(t, "products", "P9")
+	require.Len(t, open, 2)
+	for _, row := range open {
+		if row.ID() == p9Row {
+			require.Equal(t, p9Rec, row.Reasons()[0].RecordID, "the edited row keeps the reasons it had")
+		}
+	}
+}
+
+// A claim whose record is no UUID is refused whole at once (non-retryable), never retried as an
+// infrastructure error.
+func TestApplyChunk_AClaimWithoutAUUIDRecordIsMalformed(t *testing.T) {
+	t.Parallel()
+	r := newApplyRig(t)
+	err := r.apply(t, bulkimport.KindProducts, bulkimport.ChunkFacts{Created: 1, Claims: claim("P9", "not-a-uuid")})
+	require.ErrorIs(t, err, command.ErrMalformedChunk)
+	require.Empty(t, r.claimed.Keys)
+}
+
+// ADR 0067: the apply is idempotent without the chunk ledger too: a chunk applied twice (the ledger
+// row lost) holds each row once, resolved rows included.
+func TestApplyChunk_AppliedTwiceHoldsEachRowOnce(t *testing.T) {
+	t.Parallel()
+	r := newApplyRig(t)
+	require.NoError(t, r.apply(t, bulkimport.KindProducts, bulkimport.ChunkFacts{Created: 1, Claims: claim("P9", p9Rec)}))
+	f := bulkimport.ChunkFacts{ChunkID: uuid.New(), Failed: 2, Holds: []bulkimport.Held{
+		held("P9", `{"sku":"NEM500","source_key":"P9"}`), held("P7", `{"source_key":"P7"}`)}}
+	require.NoError(t, r.apply(t, bulkimport.KindProducts, f))
+	require.NoError(t, r.apply(t, bulkimport.KindProducts, f))
+
+	require.Equal(t, 2, r.rows.Len(), "P9 (already there) and P7, once each")
+	require.Equal(t, inbox.LandedAlreadyThere, r.rowOf(t, "products", "P9").ResolvedState())
+}
+
+// A retry lands one of the open rows of a key; the others of that key were there already.
+func TestApplyChunk_ARetryResolvesOtherOpenRowsOfItsKeyAlreadyThere(t *testing.T) {
+	t.Parallel()
+	r := newApplyRig(t)
+	r.seedOpen(t, p9Row, "products", "P9", `{"sku":"NEM500","source_key":"P9"}`, nil)
+	r.seedOpen(t, b1Row, "products", "P9", `{"sku":"NEM600","source_key":"P9"}`, nil)
+
+	require.NoError(t, r.apply(t, bulkimport.KindProducts, bulkimport.ChunkFacts{Retry: true, Created: 1,
+		Claims:  claim("P9", p9Rec),
+		Retried: []bulkimport.RetriedRow{{RowID: uuid.MustParse(p9Row.String()), State: bulkimport.StateCreated}}}))
+
+	got, err := r.rows.GetByID(t.Context(), tenantA, p9Row)
+	require.NoError(t, err)
+	require.Equal(t, inbox.LandedCreated, got.ResolvedState())
+	other, err := r.rows.GetByID(t.Context(), tenantA, b1Row)
+	require.NoError(t, err)
+	require.Equal(t, inbox.LandedAlreadyThere, other.ResolvedState())
+}
+
+func TestFakeClaimedKeys_KeepsCompaniesApart(t *testing.T) {
+	t.Parallel()
+	f := commandtest.NewFakeClaimedKeys()
+	require.NoError(t, f.AddMissing(t.Context(), tenantA, bulkimport.KindProducts, claim("K", p9Rec)))
+	got, err := f.ListByKeys(t.Context(), tenant.ID(uuid.NewString()), bulkimport.KindProducts, []string{"K"})
+	require.NoError(t, err)
+	require.Empty(t, got)
+}
+
+func claim(key, record string) []bulkimport.Claim {
+	return []bulkimport.Claim{{SourceKey: key, RecordID: record}}
 }

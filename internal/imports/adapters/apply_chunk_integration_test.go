@@ -23,6 +23,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -31,6 +34,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters"
+	"github.com/leadkart/leadkart-go/internal/imports/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	"github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
@@ -64,7 +68,7 @@ func newProjectionRig(t *testing.T) *projectionRig {
 // newApplyHandler is the shipped inbox apply over the pool, as cmd/worker wires it.
 func newApplyHandler(p *pgxpool.Pool, tx *pg.Transactor, log *adapters.ImportLogRepository) command.ApplyChunkHandler {
 	return command.NewApplyChunkHandler(log.Chunks(), adapters.NewClaimedKeys(p, tx), adapters.NewInboxRepository(p, tx),
-		adapters.NewOutboxEnqueuer(), func() time.Time { return t0 }, func() inbox.ID { return inbox.ID(uuid.NewString()) },
+		adapters.NewOutboxEnqueuer(), func() time.Time { return t0 },
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
@@ -173,6 +177,29 @@ func TestClaimedKeys_UnderRLS(t *testing.T) {
 	got, err = b.claimed.ListByKeys(t.Context(), b.tid, bulkimport.KindProducts, []string{"K1"})
 	require.NoError(t, err)
 	require.Empty(t, got, "another company sees none of it")
+
+	// Inside B's session the shipped read naming A's tenant finds nothing, and the shipped insert of A's
+	// tenant id is refused (42501): row-level security, not only the tenant predicate, confines it.
+	err = b.tx.WithinTxPgxTenant(t.Context(), b.tid.String(), func(ctx context.Context, q pgx.Tx) error {
+		rows, qerr := db.New(importsPool(t)).WithTx(q).ListClaimedKeys(ctx, db.ListClaimedKeysParams{
+			TenantID: pgUUID(t, a.tid.String()), Kind: string(bulkimport.KindProducts), SourceKeys: []string{"K1"}})
+		require.NoError(t, qerr)
+		require.Empty(t, rows, "row-level security lets tenant B see tenant A's claimed keys")
+		return nil
+	})
+	require.NoError(t, err)
+	err = b.tx.WithinTxPgxTenant(t.Context(), b.tid.String(), func(ctx context.Context, q pgx.Tx) error {
+		_, qerr := db.New(importsPool(t)).WithTx(q).InsertClaimedKeys(ctx, db.InsertClaimedKeysParams{
+			TenantID: pgUUID(t, a.tid.String()), Kinds: []string{string(bulkimport.KindProducts)}, SourceKeys: []string{"K9"},
+			RecordIds: []pgtype.UUID{pgUUID(t, uuid.NewString())}})
+		return qerr
+	})
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "42501", pgErr.Code, "an insert of another company's tenant id violates the policy")
+	got, err = a.claimed.ListByKeys(t.Context(), a.tid, bulkimport.KindProducts, []string{"K9"})
+	require.NoError(t, err)
+	require.Empty(t, got)
 }
 
 // The projection never refuses a well-formed event, and the apply and the log's ledger row are one

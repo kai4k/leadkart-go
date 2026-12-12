@@ -11079,7 +11079,7 @@ components:
         dismiss_reason: { type: string, description: "A dismissed row's reason." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-        version: { type: integer, format: int64, minimum: 0, description: "Named by a retry or a dismissal (409 `version_conflict` when stale)." }
+        version: { type: integer, format: int64, minimum: 0, description: "Named by an edit or a dismissal (409 `version_conflict` when stale)." }
 
     InboxRow:
       description: One row of the Import inbox, as its read, its edit and its dismissal answer it.

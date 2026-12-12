@@ -42,7 +42,7 @@ func newIngest(repo *importlogtest.FakeRepository) subscribers.ChunkIngest {
 
 func newIngestOver(uow pg.TenantUnitOfWork, repo *importlogtest.FakeRepository, rows inbox.Repository, ledger importlog.ChunkLedger) subscribers.ChunkIngest {
 	apply := command.NewApplyChunkHandler(ledger, commandtest.NewFakeClaimedKeys(), rows, &commandtest.FakeOutbox{},
-		func() time.Time { return at }, func() inbox.ID { return inbox.ID(uuid.NewString()) }, silentLog())
+		func() time.Time { return at }, silentLog())
 	return subscribers.NewChunkIngest(uow, apply, command.NewRecordChunkHandler(ledger, repo))
 }
 

@@ -42,6 +42,9 @@ func (f *FakeRepository) AddMany(_ context.Context, rows ...*inbox.Row) (int, er
 	added := 0
 	for _, r := range rows {
 		s := r.Snapshot()
+		if _, ok := f.rows[key{s.TenantID, s.ID}]; ok { // ON CONFLICT DO NOTHING on the id as well
+			continue
+		}
 		if s.Status == inbox.StatusOpen {
 			if _, ok := f.openTwin(s); ok {
 				continue

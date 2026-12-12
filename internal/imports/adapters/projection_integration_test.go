@@ -43,7 +43,9 @@ import (
 func largestHold(i, rowBytes int) bulkimport.Held {
 	head := fmt.Sprintf(`{"source_key":"K%04d","name":"`, i)
 	const tail = `"}`
-	payload := head + strings.Repeat("N", rowBytes-len(head)-len(tail)) + tail
+	// "&" is the worst byte: encoding/json writes it as \u0026 (six bytes) in a json.RawMessage, as it does "<" and ">"
+	// (pharma names carry "&" routinely).
+	payload := head + strings.Repeat("&", rowBytes-len(head)-len(tail)) + tail
 	return bulkimport.Held{
 		SourceKey: fmt.Sprintf("K%04d", i),
 		Payload:   json.RawMessage(payload),
@@ -51,12 +53,20 @@ func largestHold(i, rowBytes int) bulkimport.Held {
 			{Code: bulkimport.CodeInvalid, Field: "mrp"},
 			{Code: bulkimport.CodeInvalid, Field: "gst_rate"},
 			{Code: bulkimport.CodeInvalid, Field: "hsn_code"},
+			// a products row can carry one reason per invalid member: ten more
+			{Code: bulkimport.CodeInvalid, Field: "m1"}, {Code: bulkimport.CodeInvalid, Field: "m2"}, {Code: bulkimport.CodeInvalid, Field: "m3"},
+			{Code: bulkimport.CodeInvalid, Field: "m4"}, {Code: bulkimport.CodeInvalid, Field: "m5"}, {Code: bulkimport.CodeInvalid, Field: "m6"},
+			{Code: bulkimport.CodeInvalid, Field: "m7"}, {Code: bulkimport.CodeInvalid, Field: "m8"}, {Code: bulkimport.CodeInvalid, Field: "m9"},
+			{Code: bulkimport.CodeInvalid, Field: "m10"},
 			{Code: bulkimport.CodeClashesWith, Field: "sku", RecordID: uuid.NewString()},
 			{Code: bulkimport.CodeWaitingFor, Field: "manufacturer_key", Ref: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "S1"}},
 		},
 		WaitingFor: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "S1"},
 	}
 }
+
+// handlerTimeout is the router's per-attempt bound for a handler (messaging.Deps.HandlerTimeout default).
+const handlerTimeout = 5 * time.Second
 
 // TestImports_LargestChunkEventFitsTheOutbox commits the largest chunk the contract allows (500 held
 // rows at the longest row the body limit leaves) as one event through the production marshaler into the
@@ -91,7 +101,8 @@ func TestImports_LargestChunkEventFitsTheOutbox(t *testing.T) {
 	size := len(queued[0].Message.Payload)
 	t.Logf("the largest chunk event is %d bytes (%.2f MiB)", size, float64(size)/(1<<20))
 	require.Greater(t, size, httpmw.DefaultMaxBodyBytes/2, "the test must carry the weight of a full chunk")
-	require.Less(t, size, 2*httpmw.DefaultMaxBodyBytes, "a chunk event stays within twice the body that carried its rows")
+	// the worst case measured: every payload byte an escaped "&" (six wire bytes) and fifteen reasons a row
+	require.Less(t, size, 8*httpmw.DefaultMaxBodyBytes, "a chunk event stays within the measured worst case")
 
 	bus := messaging.NewPubSub(watermill.NopLogger{})
 	t.Cleanup(func() { _ = bus.Close() })
@@ -117,10 +128,12 @@ func TestImports_LargestChunkEventFitsTheOutbox(t *testing.T) {
 		require.Len(t, got.Holds, bulkimport.MaxRows)
 		for i, h := range got.Holds {
 			require.JSONEq(t, string(holds[i].Payload), string(h.Payload), "row %d", i)
-			require.Len(t, h.Reasons, 5)
+			require.Len(t, h.Reasons, 15)
 		}
+		applyStart := time.Now()
 		subscriber := subscribers.NewInventoryChunksSubscriber(newIngest(t, r.tx, adapters.NewImportLogRepository(pool, r.tx)))
 		require.NoError(t, subscriber.HandleProductsImported(tenancy.WithID(ctx, tenancy.ID(r.tid.String())), &got))
+		require.Less(t, time.Since(applyStart), handlerTimeout, "the apply of the largest chunk fits one handler attempt")
 		msg.Ack()
 	case <-time.After(60 * time.Second):
 		t.Fatal("the forwarder never delivered the largest chunk event")
@@ -176,4 +189,38 @@ func TestImportInbox_ProjectionRedeliveryKeepsOneOpenRow(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.Equal(t, inbox.StatusResolved, rows[0].Status())
 	require.Equal(t, rec, rows[0].RecordID())
+}
+
+// A retry that releases thousands of waiting rows (a manufacturer with its products) is one handler
+// attempt: the listing, the grouping and the release events (500 rows each) fit the router's bound.
+//
+// arch-test:parallel-safe — a fresh tenant and import ids, every table RLS-scoped; the outbox rows it
+// counts are its own tenant's.
+func TestImportInbox_CascadeOfThousandsOfRowsFitsOneAttempt(t *testing.T) {
+	t.Parallel()
+	r := newProjectionRig(t)
+	imp := uuid.New()
+	const children = 3000
+	parent := &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "S1"}
+	holds := make([]bulkimport.Held, children)
+	for i := range holds {
+		key := fmt.Sprintf("P%05d", i)
+		holds[i] = bulkimport.Held{SourceKey: key, WaitingFor: parent,
+			Payload: json.RawMessage(fmt.Sprintf(`{"source_key":%q,"name":%q,"manufacturer_key":"S1"}`, key, strings.Repeat("n", 900))),
+			Reasons: []bulkimport.Reason{{Code: bulkimport.CodeWaitingFor, Field: "manufacturer_key", Ref: parent}}}
+	}
+	require.NoError(t, r.deliver(t, bulkimport.KindProducts, imp, bulkimport.ChunkFacts{Holds: holds}))
+
+	start := time.Now()
+	require.NoError(t, r.deliver(t, bulkimport.KindSuppliers, imp, bulkimport.ChunkFacts{Retry: true, Created: 1,
+		CascadeKinds: []bulkimport.Kind{bulkimport.KindProducts}, Claims: claim("S1", uuid.NewString())}))
+	require.Less(t, time.Since(start), handlerTimeout, "the cascade of %d rows fits one handler attempt", children)
+
+	released := 0
+	for _, row := range messagingtest.RowsForTopic(messagingtest.DrainOutbox(t.Context(), t, importsPool(t)), "imports.events") {
+		if row.Message.Metadata.Get(messaging.HeaderTenantID) == r.tid.String() {
+			released++
+		}
+	}
+	require.Equal(t, children/bulkimport.MaxRows, released, "one release event per 500 rows")
 }

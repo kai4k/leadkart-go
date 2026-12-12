@@ -4,10 +4,8 @@
 package main
 
 import (
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
 	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
-	importsinbox "github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	importssubscribers "github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
 )
 
@@ -17,8 +15,7 @@ func wireImports(deps hostDeps) moduleWiring {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	importLog := importsadapters.NewImportLogRepository(pool, tx)
 	apply := importscommand.NewApplyChunkHandler(importLog.Chunks(), importsadapters.NewClaimedKeys(pool, tx),
-		importsadapters.NewInboxRepository(pool, tx), importsadapters.NewOutboxEnqueuer(), deps.Now,
-		func() importsinbox.ID { return importsinbox.ID(ids.NewV7().String()) }, logger)
+		importsadapters.NewInboxRepository(pool, tx), importsadapters.NewOutboxEnqueuer(), deps.Now, logger)
 	ingest := importssubscribers.NewChunkIngest(tx, apply, importscommand.NewRecordChunkHandler(importLog.Chunks(), importLog))
 
 	// identity.members_imported.v1 / identity.member_import_refused.v1: the team import's log line.
