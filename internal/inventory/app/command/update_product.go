@@ -87,17 +87,17 @@ func (h UpdateProductHandler) Handle(ctx context.Context, cmd UpdateProductComma
 		var rate *int
 		if cmd.GSTRateID != nil || cmd.DrugSchedule != nil {
 			if cmd.GSTRateID != nil && *cmd.GSTRateID == "" {
-				return false, &FieldRefusal{Fields: map[string][]string{"gst_rate_id": {CodeRequired}}}
+				return false, &product.FieldRefusal{Fields: map[string][]string{"gst_rate_id": {product.CodeRequired}}}
 			}
-			bps, refusal := resolveCatalogue(pol.Policy, catalogueChoice{
+			cat, _, refusal := product.ResolveCatalogue(pol.Policy, product.CatalogueChoice{
 				CurrentGSTRateID: p.GSTRateID(), GSTRateID: derefString(cmd.GSTRateID),
-				ScheduleGiven: cmd.DrugSchedule != nil, DrugSchedule: derefString(cmd.DrugSchedule), CurrentDrugSchedule: p.DrugScheduleClassID(),
-			})
+				ScheduleGiven: cmd.DrugSchedule != nil, Schedule: derefString(cmd.DrugSchedule), CurrentSchedule: p.DrugScheduleClassID(),
+			}, product.Strict)
 			if refusal != nil {
 				return false, refusal
 			}
-			if bps >= 0 {
-				rate = &bps
+			if cat.HasGSTRate {
+				rate = &cat.GSTRateBps
 			}
 		}
 		if err := p.Update(cmd.ActorMembershipID, product.UpdateSpec{

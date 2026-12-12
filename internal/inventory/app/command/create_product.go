@@ -92,15 +92,15 @@ func NewCreateProductHandler(products product.Repository, policy sellability.Pol
 // the adapter's Add path (one-tx with the row insert per ADR 0008).
 //
 // The GST rate and the drug schedule class are checked against the company lists;
-// a refusal is a [*FieldRefusal] (422 with errors{field:[code]}) and nothing is written.
+// a refusal is a [*product.FieldRefusal] (422 with errors{field:[code]}) and nothing is written.
 func (h CreateProductHandler) Handle(ctx context.Context, cmd CreateProductCommand) (CreateProductResult, error) {
 	pol, err := h.policy.ReadPolicy(ctx, cmd.TenantID)
 	if err != nil {
 		return CreateProductResult{}, fmt.Errorf("create product: read policy: %w", err)
 	}
-	gst, refusal := resolveCatalogue(pol.Policy, catalogueChoice{
-		GSTRateID: cmd.GSTRateID, RequireGST: true, DrugSchedule: cmd.DrugSchedule, ScheduleGiven: cmd.DrugScheduleGiven, Create: true,
-	})
+	cat, _, refusal := product.ResolveCatalogue(pol.Policy, product.CatalogueChoice{
+		GSTRateID: cmd.GSTRateID, Schedule: cmd.DrugSchedule, ScheduleGiven: cmd.DrugScheduleGiven, Create: true,
+	}, product.Strict)
 	if refusal != nil {
 		return CreateProductResult{}, refusal
 	}
@@ -118,7 +118,7 @@ func (h CreateProductHandler) Handle(ctx context.Context, cmd CreateProductComma
 			DosageForm:               cmd.DosageForm,
 			PackSize:                 cmd.PackSize,
 			HSNCode:                  cmd.HSNCode,
-			GSTRateBps:               gst,
+			GSTRateBps:               cat.GSTRateBps,
 			Manufacturer:             cmd.Manufacturer,
 			ReorderLevel:             cmd.ReorderLevel,
 			ExpiryAlertThresholdDays: threshold,

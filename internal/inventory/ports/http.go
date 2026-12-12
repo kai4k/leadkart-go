@@ -193,7 +193,7 @@ func handleCreateProduct(log *slog.Logger, a app.Application) http.Handler {
 			ReorderLevel:             derefOr(req.ReorderLevel, 0),
 			ExpiryAlertThresholdDays: req.ExpiryAlertThresholdDays,
 		})
-		var refusal *command.FieldRefusal
+		var refusal *product.FieldRefusal
 		switch {
 		case errors.As(err, &refusal):
 			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
@@ -391,7 +391,7 @@ func writeProductResult(w http.ResponseWriter, log *slog.Logger, r *http.Request
 	httpanswer.Answer(w, r, httpanswer.Mutation[ProductDto]{
 		Log: log, What: "read product after " + op, Status: http.StatusOK, Err: err,
 		MapErr: func(w http.ResponseWriter, err error) {
-			var refusal *command.FieldRefusal
+			var refusal *product.FieldRefusal
 			switch {
 			case errors.As(err, &refusal):
 				httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)

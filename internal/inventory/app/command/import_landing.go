@@ -41,8 +41,6 @@ type SupplierFactsReader interface {
 // The note codes of the catalogue import (the shared ones are completeness'): why a value was
 // dropped or changed.
 const (
-	// NoteGSTRateNotActive: the row's GST % is not an active rate of the company's list.
-	NoteGSTRateNotActive = "gst_rate_not_active"
 	// NoteInFuture: the manufacture date is after the company's business day.
 	NoteInFuture = "in_future"
 	// NoteNegativeStockZeroed: a negative opening stock was taken as none.

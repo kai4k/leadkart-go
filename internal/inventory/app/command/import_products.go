@@ -230,32 +230,30 @@ func (h ImportProductsHandler) clashes(ctx context.Context, tid tenant.ID, rows 
 }
 
 // productSpec reads a row's values into the import spec, noting each value it cannot take: a GST %
-// that is not a number or not an active rate of the company, a drug schedule not in its list, a
-// yes/no, status or rate that does not read.
+// that is not a number or not an active rate of the company and a drug schedule not in its list (the
+// one catalogue rule, [product.ResolveCatalogue] lenient), a yes/no, status or rate that does not read.
 func productSpec(p commercepolicy.Policy, r ImportProductRow, sku string) (product.ImportSpec, []completeness.Note) {
 	var notes []completeness.Note
 	spec := product.ImportSpec{
 		SKU: sku, Name: trimmed(r.Name), DosageForm: r.DosageForm, PackSize: r.PackSize, HSNCode: r.HSNCode,
 		ProductCategory: r.Category, Manufacturer: r.Manufacturer, Composition: r.Composition, Active: true,
 	}
+	choice := product.CatalogueChoice{Create: true}
 	if v := trimmed(r.GSTPercent); v != "" {
 		bps, ok := bulkimport.ParseRupees(v) // a percent to two places is basis points, as rupees are paise
-		switch rate, found := activeRate(p, bps); {
-		case !ok || bps < 0:
+		if !ok || bps < 0 {
 			notes = append(notes, note(product.FieldGSTRate, completeness.NoteInvalid, v))
-		case !found:
-			notes = append(notes, note(product.FieldGSTRate, NoteGSTRateNotActive, v))
-		default:
-			spec.GSTRateID, spec.GSTRateBps = rate.ID, rate.RateBps
+		} else {
+			percent := int(bps)
+			choice.GSTPercent, choice.GSTText = &percent, v
 		}
 	}
 	if v := trimmed(r.DrugSchedule); v != "" {
-		id, code := scheduleByLabel(p.DrugSchedule, v)
-		if code != "" {
-			notes = append(notes, note(product.FieldDrugSchedule, code, v))
-		}
-		spec.DrugScheduleClassID = id
+		choice.Schedule, choice.ScheduleGiven, choice.ScheduleByLabel = v, true, true
 	}
+	cat, catNotes, _ := product.ResolveCatalogue(p, choice, product.Lenient)
+	notes = append(notes, catNotes...)
+	spec.GSTRateID, spec.GSTRateBps, spec.DrugScheduleClassID = cat.GSTRateID, cat.GSTRateBps, cat.ScheduleClassID
 	v := trimmed(r.OwnBrand)
 	if own, ok := bulkimport.ParseYesNo(v); ok {
 		spec.OwnBrand = own
@@ -278,33 +276,6 @@ func productSpec(p commercepolicy.Policy, r ImportProductRow, sku string) (produ
 		}
 	}
 	return spec, notes
-}
-
-// activeRate is the company's active GST rate of bps.
-func activeRate(p commercepolicy.Policy, bps int64) (commercepolicy.GSTRate, bool) {
-	for _, r := range p.Tax.GSTRates {
-		if r.Active && int64(r.RateBps) == bps {
-			return r, true
-		}
-	}
-	return commercepolicy.GSTRate{}, false
-}
-
-// scheduleByLabel is the company's drug schedule class named label (case and outer spaces ignored),
-// or the note code of why there is none: the schedule is off, the class is inactive, or not in the list.
-func scheduleByLabel(s commercepolicy.DrugSchedule, label string) (id, code string) {
-	if s.Mode == commercepolicy.DrugScheduleOff {
-		return "", CodeScheduleIsOff
-	}
-	for _, c := range s.Classes {
-		if strings.EqualFold(trimmed(c.Label), label) {
-			if !c.Active {
-				return "", CodeInactive
-			}
-			return c.ID, ""
-		}
-	}
-	return "", CodeNotInList
 }
 
 // write adds the chunk's new products in one statement, then lands the chunk.
