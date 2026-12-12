@@ -66,7 +66,7 @@ type IssueDebitNoteResult struct {
 // IssueDebitNoteHandler issues a debit note: ONE tenant transaction. Every line is stamped by the server
 // (rate, HSN, GST and the tax heads through common/gsttax); the note's value with GST comes off the
 // bill's outstanding amount under the bill's lock (the semantic lock of a pending note). A goods return is saved
-// Pending, its units checked against the quarantine first (a read, before the transaction), and its recorded event
+// Pending, its units checked against the quarantine first (a read before the transaction), and its recorded event
 // asks Inventory to send them back; the other reasons are issued at once.
 type IssueDebitNoteHandler struct {
 	uow        pg.TenantUnitOfWork
@@ -105,6 +105,9 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 	if err != nil {
 		return IssueDebitNoteResult{}, err
 	}
+	if err := h.precheckReturn(ctx, cmd); err != nil {
+		return IssueDebitNoteResult{}, err
+	}
 	var out IssueDebitNoteResult
 	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
 		sup, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(cmd.SupplierID))
@@ -125,9 +128,6 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 			return err
 		}
 		if err := taxLines(lines, sup.Details(), companyState); err != nil {
-			return err
-		}
-		if err := h.checkQuarantine(ctx, cmd, lines); err != nil {
 			return err
 		}
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindDebitNote)
@@ -264,13 +264,21 @@ func (h IssueDebitNoteHandler) lowerBill(ctx context.Context, cmd IssueDebitNote
 	})
 }
 
-// checkQuarantine is the early answer for a goods return: every batch named is Inventory's and holds the units
-// the note sends back in quarantine ([ErrBatchNotFound], [ErrNotQuarantined]), batches in id order (a batch on two
-// lines is asked once, for its sum). It reads Inventory's batch; Inventory decides again when it sends the units
-// back, and a note that changed in between fails Pending to Failed with the reason.
-func (h IssueDebitNoteHandler) checkQuarantine(ctx context.Context, cmd IssueDebitNoteCommand, lines []debitnote.LineInput) error {
+// precheckReturn is the early answer for a goods return, read before the transaction (Inventory's batch read must not
+// run inside it, like the receipt judge): the supplier exists, every batch named came in from it, and each holds the units
+// the note sends back in quarantine ([ErrBatchNotFound], [ErrNotQuarantined]), batches in id order (a batch on two lines
+// is asked once, for its sum). Inventory decides again when it sends the units back, and a note that changed in between
+// fails Pending to Failed with the reason.
+func (h IssueDebitNoteHandler) precheckReturn(ctx context.Context, cmd IssueDebitNoteCommand) error {
 	if !cmd.Reason.ReturnsGoods() {
 		return nil
+	}
+	if _, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(cmd.SupplierID)); err != nil {
+		return err
+	}
+	lines, err := h.stampLines(ctx, cmd, nil)
+	if err != nil {
+		return err
 	}
 	perBatch := map[string]int64{}
 	for _, l := range lines {

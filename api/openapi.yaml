@@ -9863,7 +9863,7 @@ paths:
       tags: [purchase]
       summary: Post a goods receipt (GRN)
       description: |
-        A saga (design X4E §4). Inventory first judges the medicine lines (a bad MRP, expiry or maker, an
+        A saga (design X4E §3). Inventory first judges the medicine lines (a bad MRP, expiry or maker, an
         unknown or inactive product, a batch that exists with other facts is refused at once, `201` never
         sent). Then ONE tenant transaction saves the receipt `pending` and moves the order's received
         quantities (the over-receipt guard); a line that takes units asks Inventory by event, which takes
@@ -10253,7 +10253,7 @@ paths:
       summary: Issue a debit note
       description: |
         Reasons: `expired` and `damaged` send quarantined units back to the maker (every line names `batch_id`;
-        `product_id` is optional and checked): a saga (design X4E §5). The note is saved `pending` after a
+        `product_id` is optional and checked): a saga (design X4E §4). The note is saved `pending` after a
         quarantine pre-check (409 `not_quarantined` when fewer units are set apart, 404 `batch_not_found`)
         and, with `bill_id`, its value comes off the bill's outstanding amount at once (409
         `exceeds_outstanding`). Inventory then sends the units back by event: the note becomes `issued`, or
@@ -15800,7 +15800,7 @@ components:
         warnings:
           type: array
           items: { type: string, enum: [past_sellable_cutoff, cash_over_limit] }
-        status: { type: string, enum: [pending, received, issued], description: "A goods receipt or a debit note that returns goods is saved `pending` until Inventory answers; a receipt of packing material only and a short or rate_difference note are `received` / `issued` at once. Absent for the other documents." }
+        status: { type: string, enum: [pending, received, issued], description: "A goods receipt or a debit note that returns goods is saved `pending` until Inventory answers; a receipt whose lines take no units (packing material only, or every unit rejected) and a short or rate_difference note are `received` / `issued` at once. Absent for the other documents." }
 
     PurchaseReceiptFailure:
       type: object
@@ -15830,6 +15830,7 @@ components:
         id: { type: string, format: uuid }
         number: { type: string }
         label: { type: string }
+        status: { type: string, enum: [pending, received, failed], description: "A goods receipt's saga state; absent on a bill." }
 
     PurchaseSupplierRequest:
       type: object

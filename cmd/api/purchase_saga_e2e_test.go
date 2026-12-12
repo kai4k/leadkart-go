@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -87,7 +88,7 @@ func startPurchaseSagaStack(t *testing.T, pool *pgxpool.Pool) *purchaseSagaStack
 	outcomes := purchasesubscribers.NewStockOutcomesSubscriber(
 		purchasecommand.NewConfirmReceiptHandler(tx, receipts, materials, time.Now, newLedgerID),
 		purchasecommand.NewFailReceiptHandler(tx, receipts, orders, time.Now),
-		purchasecommand.NewIssueDebitNoteOnReturnHandler(tx, notes, time.Now),
+		purchasecommand.NewIssueDebitNoteOnReturnHandler(notes, time.Now),
 		purchasecommand.NewFailDebitNoteHandler(tx, notes, bills, time.Now))
 
 	var handlers []cqrs.EventHandler
@@ -155,20 +156,7 @@ func (r purchaseRig) batchStock(t *testing.T, batchID string) (onHand, quarantin
 // requestsOf counts the requests Inventory decided for the source (a receipt or a debit note id).
 func requestsOf(t *testing.T, pool *pgxpool.Pool, source string) int {
 	t.Helper()
-	dsn, ok := ownerDSNs.Load(pool)
-	if !ok {
-		t.Fatal("no owner connection recorded for this fixture")
-	}
-	conn, err := pgx.Connect(t.Context(), dsn.(string))
-	if err != nil {
-		t.Fatalf("owner connect: %v", err)
-	}
-	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
-	var n int
-	if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM inventory.stock_requests WHERE source_id = $1`, source).Scan(&n); err != nil {
-		t.Fatalf("count requests: %v", err)
-	}
-	return n
+	return ownerCount(t, pool, `SELECT count(*) FROM inventory.stock_requests WHERE source_id = $1`, source)
 }
 
 // ageRequest moves a document's request time back, as if Inventory had not answered for that long.
@@ -189,12 +177,22 @@ func TestE2E_GoodsReceiptSaga_ReceivedTakesStockIn(t *testing.T) {
 	r := newPurchaseRig(t)
 	po := r.placedOrder(t)
 
-	grn := r.postReceipt(t, r.receipt(po, 60, 6, 3), "pending")
+	// a batch printed to expire this month (the default stop) is received with Inventory's warning, never refused
+	req := r.receipt(po, 60, 6, 3)
+	req.Lines[0].ExpiryDate = expiry.MonthEnd(time.Now().UTC().Year(), time.Now().UTC().Month()).Format(time.DateOnly)
+	st, ans := r.post(t, "/goods-receipts", req)
+	if st != http.StatusCreated || ans["status"] != "pending" {
+		t.Fatalf("post receipt: %d %v, want 201 pending", st, ans)
+	}
+	if w, _ := ans["warnings"].([]any); len(w) != 1 || w[0] != "past_sellable_cutoff" {
+		t.Fatalf("warnings %v, want [past_sellable_cutoff] (the judge answered before the post)", ans["warnings"])
+	}
+	grn, _ := ans["id"].(string)
 	doc := r.waitStatus(t, "/goods-receipts/"+grn, "received")
 	if doc["stalled"] != false || doc["failure"] != nil {
 		t.Fatalf("a received receipt is neither stalled nor failed: %v", doc)
 	}
-	batchID, onHand, _ := r.batchOf(t, grn)
+	_, onHand, _ := r.batchOf(t, grn)
 	if onHand != 66 {
 		t.Fatalf("batch on hand %d, want 66 (60 accepted + 6 free)", onHand)
 	}
@@ -204,7 +202,6 @@ func TestE2E_GoodsReceiptSaga_ReceivedTakesStockIn(t *testing.T) {
 	if n := requestsOf(t, r.f.Pool, grn); n != 1 {
 		t.Fatalf("Inventory decided %d requests for the receipt, want 1", n)
 	}
-	_ = batchID
 }
 
 func TestE2E_GoodsReceiptSaga_InventoryRefusalFailsTheReceiptAndReversesTheOrder(t *testing.T) {
@@ -233,6 +230,13 @@ func TestE2E_GoodsReceiptSaga_InventoryRefusalFailsTheReceiptAndReversesTheOrder
 	}
 	if got := r.get(t, "/orders/"+po)["state"]; got != "placed" {
 		t.Fatalf("order state %v, want placed again (the received quantities are released)", got)
+	}
+	// the refusal left nothing in Inventory: no batch, no movement
+	if n := ownerCount(t, r.f.Pool, `SELECT count(*) FROM inventory.batches WHERE product_id = $1`, r.productID); n != 0 {
+		t.Fatalf("a refused receipt left %d batches", n)
+	}
+	if n := ownerCount(t, r.f.Pool, `SELECT count(*) FROM inventory.stock_movements WHERE product_id = $1`, r.productID); n != 0 {
+		t.Fatalf("a refused receipt left %d stock movements", n)
 	}
 	// a failed receipt is final: it is never billable and never in the to-bill list
 	if items, _ := r.get(t, "/goods-receipts?to_bill=true")["items"].([]any); len(items) != 0 {
@@ -509,4 +513,47 @@ func TestE2E_PurchaseSaga_AStalledDocumentIsSentAgain(t *testing.T) {
 	}
 	stack.resume()
 	r.waitStatus(t, "/debit-notes/"+note, "issued")
+}
+
+// C-1: a failed receipt releases the delivery it booked: once the cause is fixed the same delivery is posted
+// again and goes through, instead of answering 409 duplicate_receipt naming the failed receipt. Two receipts of one
+// new batch with different expiries wait in the outbox; Inventory takes the first and refuses the second.
+func TestE2E_GoodsReceiptSaga_AFailedReceiptReleasesItsDelivery(t *testing.T) {
+	r := newPurchaseRig(t)
+	stack := startPurchaseSagaStack(t, r.f.Pool)
+	po := r.placedOrder(t)
+
+	stack.pause()
+	a, b := r.receipt(po, 30, 0, 0), r.receipt(po, 30, 0, 0)
+	a.SupplierRef, b.SupplierRef = "CH-A", "CH-B"
+	b.Lines[0].ExpiryDate = expiry.MonthEnd(time.Now().UTC().Year()+3, 1).Format(time.DateOnly)
+	idA, idB := r.postReceipt(t, a, "pending"), r.postReceipt(t, b, "pending")
+	if st, out := r.post(t, "/goods-receipts", b); st != http.StatusConflict || codeOf(out) != "duplicate_receipt" {
+		t.Fatalf("same delivery while pending: %d %v, want 409 duplicate_receipt", st, out)
+	}
+	stack.resume()
+	waitFor(t, "both receipts settled", func() bool {
+		return r.get(t, "/goods-receipts/"+idA)["status"] != "pending" && r.get(t, "/goods-receipts/"+idB)["status"] != "pending"
+	})
+	won, lost, wonReq, lostReq := idA, idB, a, b
+	if r.get(t, "/goods-receipts/"+idA)["status"] == "failed" {
+		won, lost, wonReq, lostReq = idB, idA, b, a
+	}
+	if r.get(t, "/goods-receipts/"+won)["status"] != "received" || r.get(t, "/goods-receipts/"+lost)["status"] != "failed" {
+		t.Fatal("want one receipt received and the other failed")
+	}
+
+	// the cause is fixed (the printed expiry is corrected); the same delivery goes through
+	lostReq.Lines[0].ExpiryDate = wonReq.Lines[0].ExpiryDate
+	again := r.postReceipt(t, lostReq, "pending")
+	if again == lost {
+		t.Fatal("the new receipt is the failed one")
+	}
+	r.waitStatus(t, "/goods-receipts/"+again, "received")
+	if _, onHand, _ := r.batchOf(t, again); onHand != 60 {
+		t.Fatalf("on hand %d, want 60 (both deliveries in the one batch)", onHand)
+	}
+	if got := r.get(t, "/goods-receipts/"+lost)["status"]; got != "failed" {
+		t.Fatalf("the failed receipt changed to %v", got)
+	}
 }

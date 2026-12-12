@@ -90,6 +90,7 @@ FROM   purchase.goods_receipt_keys
 WHERE  tenant_id = $1
 AND    supplier_id = $2
 AND    ref_key = $3
+AND    released_at IS NULL
 AND    line_key = ANY ($4::text[])
 `
 
@@ -100,6 +101,7 @@ type GoodsReceiptKeyBookedByParams struct {
 	LineKeys   []string
 }
 
+// Only a live key books a delivery: a failed receipt released its keys (released_at).
 // The receipt that already booked one of the delivered lines of the supplier's challan (primary key range).
 func (q *Queries) GoodsReceiptKeyBookedBy(ctx context.Context, arg GoodsReceiptKeyBookedByParams) (int64, error) {
 	row := q.db.QueryRow(ctx, goodsReceiptKeyBookedBy,
@@ -495,6 +497,23 @@ func (q *Queries) ListGoodsReceiptsToBillPage(ctx context.Context, arg ListGoods
 		return nil, err
 	}
 	return items, nil
+}
+
+const releaseGoodsReceiptKeys = `-- name: ReleaseGoodsReceiptKeys :exec
+UPDATE purchase.goods_receipt_keys SET released_at = $3
+WHERE tenant_id = $1 AND goods_receipt_id = $2 AND released_at IS NULL
+`
+
+type ReleaseGoodsReceiptKeysParams struct {
+	TenantID       pgtype.UUID
+	GoodsReceiptID pgtype.UUID
+	ReleasedAt     pgtype.Timestamptz
+}
+
+// A failed receipt releases the delivery it booked, so it can be posted again; the guard rows are kept.
+func (q *Queries) ReleaseGoodsReceiptKeys(ctx context.Context, arg ReleaseGoodsReceiptKeysParams) error {
+	_, err := q.db.Exec(ctx, releaseGoodsReceiptKeys, arg.TenantID, arg.GoodsReceiptID, arg.ReleasedAt)
+	return err
 }
 
 const updateGoodsReceipt = `-- name: UpdateGoodsReceipt :exec

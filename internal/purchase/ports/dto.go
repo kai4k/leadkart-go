@@ -19,6 +19,7 @@ type LinkedDocDto struct {
 	ID     string `json:"id"`
 	Number string `json:"number"`
 	Label  string `json:"label,omitzero"`
+	Status string `json:"status,omitzero"`
 }
 
 // CreatedResponse is the answer of a create to a caller who may not read what they created (ADR 0074).

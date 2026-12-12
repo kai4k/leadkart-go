@@ -35,6 +35,7 @@ import (
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
@@ -495,6 +496,25 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *tes
 	if _, onHand, _ := r.batchOf(t, got.ReceiptID.String()); onHand != 20 {
 		t.Fatalf("on hand %d, want 20", onHand)
 	}
+	// a goods return on the one connection: the quarantine read runs before the transaction, never inside it
+	batchID, _, _ := r.batchOf(t, got.ReceiptID.String())
+	total := int64(84000) // 20 x 40.00 + 5% IGST
+	st, out := r.post(t, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/1C", BillDate: time.Now().UTC().Format(time.DateOnly),
+		InvoiceTotalPaise: &total, Lines: []purchaseports.BillLineRequest{{GRNID: got.ReceiptID.String(), GRNLineNo: 1, Qty: 20}}})
+	if st != http.StatusCreated {
+		t.Fatalf("post bill: %d %v", st, out)
+	}
+	billID, _ := out["id"].(string)
+	if mv := r.f.authedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", r.tok,
+		invports.LogMovementRequest{Type: "quarantine", Quantity: 5, Reason: "damaged"}); mv.status != http.StatusCreated {
+		t.Fatalf("quarantine: %d %s", mv.status, mv.body)
+	}
+	note, err := app.Commands.IssueDebitNote.Handle(ctx, purchasecommand.IssueDebitNoteCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
+		SupplierID: r.supplierID, BillID: billID, Reason: debitnote.ReasonDamaged, Lines: []purchasecommand.DebitNoteLine{{ProductID: r.productID, BatchID: batchID, Qty: 5}}})
+	if err != nil || note.Status != debitnote.StatusPending {
+		t.Fatalf("debit note on a one-connection pool: %+v %v", note, err)
+	}
+	r.waitStatus(t, "/debit-notes/"+note.NoteID.String(), "issued")
 	// a refusal gives the connection back too
 	_, err = app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
 		SupplierID: ids.NewV7().String(), SupplierRef: "X", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{Kind: goodsreceipt.LineProduct, ItemID: r.productID, ReceivedQty: 1}}})

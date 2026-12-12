@@ -307,12 +307,6 @@ func (d *DebitNote) Resend(now time.Time) error {
 	return nil
 }
 
-// Stalled reports whether the note has waited for Inventory longer than after: derived from the clock, never
-// stored (nothing times a saga out, design X4E §6).
-func (d *DebitNote) Stalled(now time.Time, after time.Duration) bool {
-	return d.status == StatusPending && now.Sub(d.requestedAt) >= after
-}
-
 // RecordCreditNote notes the supplier's GST credit-note number against this debit note.
 func (d *DebitNote) RecordCreditNote(ref string, now time.Time) error {
 	if d.status == StatusFailed {

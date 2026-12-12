@@ -475,19 +475,6 @@ func (g *GoodsReceipt) Resend(now time.Time) error {
 	return nil
 }
 
-// Stalled reports whether the receipt has waited for Inventory longer than after: derived from the clock, never
-// stored (nothing times a saga out, design X4E §6).
-func (g *GoodsReceipt) Stalled(now time.Time, after time.Duration) bool {
-	return g.status == StatusPending && now.Sub(g.requestedAt) >= after
-}
-
-// AttachBatch records the Inventory batch a medicine line's stock went into.
-func (g *GoodsReceipt) AttachBatch(lineNo int, batchID string) {
-	if lineNo >= 1 && lineNo <= len(g.lines) {
-		g.lines[lineNo-1].BatchID = batchID
-	}
-}
-
 // ApplyBilling takes quantities of lines into a bill. A bill takes at most what was received and not
 // yet billed ([ErrOverBilled]); the receipt moves to part_billed or billed.
 func (g *GoodsReceipt) ApplyBilling(qs []BillQty, now time.Time) error {

@@ -227,6 +227,10 @@ func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant
 	if err != nil {
 		return err
 	}
+	tid, err := tenantUUID(tenantID)
+	if err != nil {
+		return err
+	}
 	wasPending := false
 	return runInTxUpdate(ctx, r.tx, tenantID,
 		func(ctx context.Context, tx pgx.Tx) (*goodsreceipt.GoodsReceipt, error) {
@@ -249,6 +253,12 @@ func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant
 				FailureFieldCode: g.Failure().FieldCode, FailedAt: pgconv.PgTimestamp(g.FailedAt()), RequestedAt: pgconv.PgRequiredTimestamp(g.RequestedAt()),
 			}); perr != nil {
 				return fmt.Errorf("goods receipt repo: update: %w", perr)
+			}
+			if wasPending && g.Status() == goodsreceipt.StatusFailed {
+				if perr := r.q.WithTx(tx).ReleaseGoodsReceiptKeys(ctx, db.ReleaseGoodsReceiptKeysParams{TenantID: tid, GoodsReceiptID: pgconv.PgUUID(uid),
+					ReleasedAt: pgconv.PgRequiredTimestamp(g.FailedAt())}); perr != nil {
+					return fmt.Errorf("goods receipt repo: release keys: %w", perr)
+				}
 			}
 			if wasPending && g.Status() == goodsreceipt.StatusReceived {
 				if perr := r.recordLastPurchasesOf(ctx, tx, g); perr != nil {

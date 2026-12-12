@@ -76,7 +76,7 @@ func (r OrderReader) ReceiptsOf(ctx context.Context, tenantID tenant.ID, orderID
 	err = r.read(ctx, tenantID, func(q *db.Queries) error {
 		rows, qerr := q.ListGoodsReceiptsOfOrder(ctx, db.ListGoodsReceiptsOfOrderParams{TenantID: tid, PurchaseOrderID: oid, RowLimit: 50})
 		for _, x := range rows {
-			out = append(out, query.LinkedDoc{Kind: "goods_receipt", ID: idStr(x.ID), Number: x.NumberSeq, Label: x.SupplierRef})
+			out = append(out, query.LinkedDoc{Kind: "goods_receipt", ID: idStr(x.ID), Number: x.NumberSeq, Label: x.SupplierRef, Status: x.Status})
 		}
 		return qerr
 	})

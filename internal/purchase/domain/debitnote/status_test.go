@@ -87,17 +87,9 @@ func TestDebitNote_IssueAndFailOnlyFromPending(t *testing.T) {
 		t.Parallel()
 		d := pendingNote(t)
 		later := now.Add(10 * time.Minute)
-		require.True(t, d.Stalled(later, 5*time.Minute))
-		require.False(t, d.Stalled(now.Add(time.Minute), 5*time.Minute))
 		require.NoError(t, d.Resend(later))
-		require.False(t, d.Stalled(later, 5*time.Minute))
+		require.Equal(t, later, d.RequestedAt())
 		_, ok := d.PullEvents()[0].(debitnote.Recorded)
 		require.True(t, ok)
-	})
-	t.Run("an issued-at-once note is never stalled", func(t *testing.T) {
-		t.Parallel()
-		d, err := debitnote.New(input(debitnote.ReasonShort, debitnote.LineInput{Description: "x", Qty: 1, RatePaise: 100, GSTRateBps: 500, CGSTPaise: 1, SGSTPaise: 1}))
-		require.NoError(t, err)
-		require.False(t, d.Stalled(now.Add(time.Hour), time.Minute))
 	})
 }

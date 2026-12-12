@@ -1,4 +1,4 @@
--- LeadKart Go — the Purchase documents of the receipt and return sagas (design X4E §4, §5, §8, Task X4E-5).
+-- LeadKart Go — the Purchase documents of the receipt and return sagas (design X4E §3, §4, §8, Task X4E-5).
 --
 -- A goods receipt and a debit note that returns goods are saved Pending, and Inventory answers by event: the
 -- receipt ends received or failed, the note issued or failed (a failed document is final, with its number and
@@ -38,6 +38,12 @@ ALTER TABLE purchase.goods_receipts
     ADD COLUMN requested_at       timestamptz NOT NULL,
     ADD CONSTRAINT chk_purchase_grn_failure_follows_status CHECK ((status = 'failed') = (failure_code <> '' AND failed_at IS NOT NULL));
 
+-- A failed receipt releases the delivery it booked, so the same delivery can be posted again (design §10, call 3).
+-- The guard rows are never deleted: released_at marks them, and only a live key (released_at IS NULL) is unique.
+ALTER TABLE purchase.goods_receipt_keys ADD COLUMN released_at timestamptz NULL;
+ALTER TABLE purchase.goods_receipt_keys DROP CONSTRAINT goods_receipt_keys_pkey;
+CREATE UNIQUE INDEX uq_purchase_grn_keys_live ON purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_key) WHERE released_at IS NULL;
+
 ALTER TABLE purchase.debit_notes
     ADD COLUMN status           text        NOT NULL CHECK (status IN ('pending','issued','failed')),
     ADD COLUMN failure_code     varchar(100) NOT NULL DEFAULT '',
@@ -46,8 +52,8 @@ ALTER TABLE purchase.debit_notes
     ADD COLUMN requested_at     timestamptz NOT NULL,
     ADD CONSTRAINT chk_purchase_dn_failure_follows_status CHECK ((status = 'failed') = (failure_code <> '' AND failed_at IS NOT NULL));
 
-COMMENT ON COLUMN purchase.goods_receipts.status IS 'pending (Inventory has not answered) | received | failed; saga of design X4E §4.';
-COMMENT ON COLUMN purchase.debit_notes.status IS 'pending (Inventory has not answered) | issued | failed; saga of design X4E §5.';
+COMMENT ON COLUMN purchase.goods_receipts.status IS 'pending (Inventory has not answered) | received | failed; saga of design X4E §3.';
+COMMENT ON COLUMN purchase.debit_notes.status IS 'pending (Inventory has not answered) | issued | failed; saga of design X4E §4.';
 -- +goose StatementEnd
 
 -- +goose Down
@@ -55,6 +61,9 @@ COMMENT ON COLUMN purchase.debit_notes.status IS 'pending (Inventory has not ans
 DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
+    IF EXISTS (SELECT 1 FROM purchase.goods_receipt_keys WHERE released_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'migration 20261212090005 down: a failed receipt released its keys (roll forward instead)';
+    END IF;
     IF EXISTS (SELECT 1 FROM purchase.goods_receipts WHERE status = 'pending')
        OR EXISTS (SELECT 1 FROM purchase.debit_notes WHERE status = 'pending') THEN
         RAISE EXCEPTION 'migration 20261212090005 down: a goods receipt or a debit note is pending (roll forward instead)';
@@ -62,7 +71,11 @@ BEGIN
     PERFORM set_config('app.is_platform', '', true);
 END
 $guard$;
+
 SET LOCAL lock_timeout = '5s';
+
+DROP INDEX purchase.uq_purchase_grn_keys_live;
+ALTER TABLE purchase.goods_receipt_keys ADD PRIMARY KEY (tenant_id, supplier_id, ref_key, line_key), DROP COLUMN released_at;
 
 ALTER TABLE purchase.debit_notes
     DROP CONSTRAINT chk_purchase_dn_failure_follows_status,

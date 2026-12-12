@@ -148,9 +148,16 @@ func TestPostGoodsReceiptHandler_Refusals(t *testing.T) {
 	_, err = h.Handle(t.Context(), noOrderLine)
 	require.ErrorIs(t, err, command.ErrItemMismatch)
 
-	w.judge.refuse = map[int]command.LineVerdict{1: {Code: command.VerdictBatchMismatch}}
+	w.judge.refuse = map[int]command.LineVerdict{1: {Code: string(goodsreceipt.FailureBatchMismatch)}}
 	_, err = h.Handle(t.Context(), base)
 	require.ErrorIs(t, err, command.ErrBatchMismatch, "Inventory's refusal surfaces")
+
+	// a code outside the closed list is a contract bug between the modules: an internal error, never a refusal
+	w.judge.refuse = map[int]command.LineVerdict{1: {Code: "from_the_future"}}
+	_, err = h.Handle(t.Context(), base)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, command.ErrBatchInvalid)
+	require.Contains(t, err.Error(), "unknown code")
 	w.judge.refuse = nil
 
 	// a packing supplier delivers no medicine: the line is refused on its item (controller ruling 3,
@@ -534,7 +541,7 @@ func TestPostGoodsReceiptHandler_ANewBatchWithoutItsMakerIsRefusedOnItsLine(t *t
 		carton := w.carton(0)
 		med := w.medicineLine(0, 10, 0, 0)
 		med.RatePaise = 4000
-		w.judge.refuse = map[int]command.LineVerdict{2: {Code: command.VerdictInvalidBatch, Field: refusal.Field, FieldCode: refusal.Code}}
+		w.judge.refuse = map[int]command.LineVerdict{2: {Code: string(goodsreceipt.FailureInvalidBatch), Field: refusal.Field, FieldCode: refusal.Code}}
 		_, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor,
 			SupplierID: w.importedTrader("MH-W-20B-54321").String(), SupplierRef: "INV-1", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
 				{Kind: goodsreceipt.LineMaterial, ItemID: carton.String(), ReceivedQty: 5, RatePaise: 200},

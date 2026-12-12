@@ -131,20 +131,10 @@ func TestGoodsReceipt_ConfirmAndFailOnlyFromPending(t *testing.T) {
 		first := g.PullEvents()
 		require.Empty(t, first)
 		later := now.Add(10 * time.Minute)
-		require.True(t, g.Stalled(later, 5*time.Minute))
-		require.False(t, g.Stalled(now.Add(time.Minute), 5*time.Minute))
 		require.NoError(t, g.Resend(later))
-		require.False(t, g.Stalled(later, 5*time.Minute))
+		require.Equal(t, later, g.RequestedAt())
 		rec, ok := g.PullEvents()[0].(goodsreceipt.Recorded)
 		require.True(t, ok)
 		require.Len(t, rec.Lines, 1)
 	})
-}
-
-// Only a received receipt is billable and only a received one lists as stock taken (the bill's guard).
-func TestGoodsReceipt_OnlyReceivedIsNotStalled(t *testing.T) {
-	t.Parallel()
-	g, err := goodsreceipt.New(input(carton()))
-	require.NoError(t, err)
-	require.False(t, g.Stalled(now.Add(time.Hour), time.Minute))
 }

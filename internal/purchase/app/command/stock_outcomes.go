@@ -59,7 +59,7 @@ func (h ConfirmReceiptHandler) Handle(ctx context.Context, cmd ConfirmReceiptCom
 			if err := g.Confirm(cmd.Batches, now); err != nil {
 				return false, err
 			}
-			return true, moveMaterials(ctx, h.materials, g, g.CreatedBy(), h.newMoveID, now)
+			return true, moveMaterials(ctx, h.materials, g, g.CreatedBy(), h.newMoveID, now, false)
 		})
 		if err != nil {
 			return fmt.Errorf("purchase confirm receipt: %w", err)
@@ -139,33 +139,31 @@ type IssueDebitNoteOnReturnCommand struct {
 // IssueDebitNoteOnReturnHandler settles a Pending debit note as issued: its goods are back with the maker. (The note
 // already lowered its bill's outstanding when it was recorded: that is the lock this confirms.)
 type IssueDebitNoteOnReturnHandler struct {
-	uow   pg.TenantUnitOfWork
 	notes debitnote.Repository
 	now   func() time.Time
 }
 
 // NewIssueDebitNoteOnReturnHandler wires the handler; every dependency is required.
-func NewIssueDebitNoteOnReturnHandler(uow pg.TenantUnitOfWork, notes debitnote.Repository, now func() time.Time) IssueDebitNoteOnReturnHandler {
-	if uow == nil || notes == nil || now == nil {
+func NewIssueDebitNoteOnReturnHandler(notes debitnote.Repository, now func() time.Time) IssueDebitNoteOnReturnHandler {
+	if notes == nil || now == nil {
 		panic("command: NewIssueDebitNoteOnReturnHandler requires every dependency")
 	}
-	return IssueDebitNoteOnReturnHandler{uow: uow, notes: notes, now: now}
+	return IssueDebitNoteOnReturnHandler{notes: notes, now: now}
 }
 
 // Handle issues the note. A note that is no longer pending is left as it is (a repeated answer).
 func (h IssueDebitNoteOnReturnHandler) Handle(ctx context.Context, cmd IssueDebitNoteOnReturnCommand) error {
-	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
-		err := h.notes.UpdateByID(ctx, cmd.TenantID, cmd.NoteID, func(d *debitnote.DebitNote) (bool, error) {
-			if d.Status() != debitnote.StatusPending {
-				return false, nil
-			}
-			return true, d.Issue(h.now().UTC())
-		})
-		if err != nil {
-			return fmt.Errorf("purchase issue debit note: %w", err)
+	// one aggregate: the repository's own locked update is the transaction
+	err := h.notes.UpdateByID(ctx, cmd.TenantID, cmd.NoteID, func(d *debitnote.DebitNote) (bool, error) {
+		if d.Status() != debitnote.StatusPending {
+			return false, nil
 		}
-		return nil
+		return true, d.Issue(h.now().UTC())
 	})
+	if err != nil {
+		return fmt.Errorf("purchase issue debit note: %w", err)
+	}
+	return nil
 }
 
 // ----- debit note: failed ----------------------------------------------------------

@@ -69,13 +69,20 @@ INSERT INTO purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_k
 VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: GoodsReceiptKeyBookedBy :one
+-- Only a live key books a delivery: a failed receipt released its keys (released_at).
 -- The receipt that already booked one of the delivered lines of the supplier's challan (primary key range).
 SELECT (coalesce(min(number_seq), 0))::bigint AS number_seq
 FROM   purchase.goods_receipt_keys
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    supplier_id = sqlc.arg('supplier_id')
 AND    ref_key = sqlc.arg('ref_key')
+AND    released_at IS NULL
 AND    line_key = ANY (sqlc.arg('line_keys')::text[]);
+
+-- name: ReleaseGoodsReceiptKeys :exec
+-- A failed receipt releases the delivery it booked, so it can be posted again; the guard rows are kept.
+UPDATE purchase.goods_receipt_keys SET released_at = $3
+WHERE tenant_id = $1 AND goods_receipt_id = $2 AND released_at IS NULL;
 
 -- name: LatestGoodsReceiptWithBatch :one
 -- The supplier's latest receipt that took stock into an Inventory batch (idx_purchase_grn_lines_gin serves

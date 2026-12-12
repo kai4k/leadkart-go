@@ -170,7 +170,7 @@ func TestIssueDebitNoteHandler_ExpiredGoodsGoBackAndLowerTheBill(t *testing.T) {
 	require.Equal(t, "DN-0001", out.Number)
 	require.Equal(t, debitnote.StatusPending, out.Status, "a goods return waits for Inventory")
 	require.Equal(t, debitnote.StatusPending, w.notes.Notes[out.NoteID].Status())
-	require.EqualValues(t, 0, w.quarantine.held[batch]-15, "the check does not take units; Inventory does")
+	require.EqualValues(t, 15, w.quarantine.held[batch], "the check does not take units; Inventory does")
 	n := w.notes.Notes[out.NoteID]
 	l := n.Lines()[0]
 	require.EqualValues(t, 5000, l.RatePaise, "the rate is the bill's, not the client's")

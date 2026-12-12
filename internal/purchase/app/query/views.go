@@ -92,6 +92,8 @@ type LinkedDoc struct {
 	Number int64
 	// Label is a short state or reference to show beside the number.
 	Label string
+	// Status is the saga state of a goods receipt (pending, received, failed, ...); empty for a bill.
+	Status string
 }
 
 // OrderRow is one line of the purchase-order list.

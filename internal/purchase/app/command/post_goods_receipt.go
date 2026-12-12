@@ -145,7 +145,7 @@ func (h PostGoodsReceiptHandler) Handle(ctx context.Context, cmd PostGoodsReceip
 			return err
 		}
 		if g.Status() == goodsreceipt.StatusReceived {
-			if err := moveMaterials(ctx, h.materials, g, cmd.Actor, h.newMoveID, h.now()); err != nil {
+			if err := moveMaterials(ctx, h.materials, g, cmd.Actor, h.newMoveID, h.now(), true); err != nil {
 				return err
 			}
 		}
@@ -208,24 +208,25 @@ func (h PostGoodsReceiptHandler) judgeLines(ctx context.Context, cmd PostGoodsRe
 // refusalOf is the error a refusing verdict answers: a maker refusal on its field of the line, the sentinels for
 // the rest. nil for an accepted line.
 func refusalOf(v LineVerdict) error {
-	switch v.Code {
+	switch goodsreceipt.FailureCode(v.Code) {
 	case "":
 		return nil
-	case VerdictInvalidBatch:
+	case goodsreceipt.FailureInvalidBatch:
 		if v.Field != "" {
 			return &LineError{Index: v.LineNo - 1, Field: v.Field, Code: v.FieldCode}
 		}
 		return fmt.Errorf("line %d: %w", v.LineNo, ErrBatchInvalid)
-	case VerdictProductNotFound:
+	case goodsreceipt.FailureProductNotFound:
 		return fmt.Errorf("line %d: %w", v.LineNo, ErrProductNotFound)
-	case VerdictProductInactive:
+	case goodsreceipt.FailureProductInactive:
 		return fmt.Errorf("line %d: %w", v.LineNo, ErrProductInactive)
-	case VerdictBatchMismatch:
+	case goodsreceipt.FailureBatchMismatch:
 		return fmt.Errorf("line %d: %w", v.LineNo, ErrBatchMismatch)
-	case VerdictBatchExpired:
+	case goodsreceipt.FailureBatchExpired:
 		return fmt.Errorf("line %d: %w", v.LineNo, ErrBatchExpired)
 	}
-	return fmt.Errorf("line %d: judge answered %q: %w", v.LineNo, v.Code, ErrBatchInvalid)
+	// a code outside the closed list is a contract bug between the modules, never the caller's mistake: a 500
+	return fmt.Errorf("line %d: judge answered the unknown code %q", v.LineNo, v.Code)
 }
 
 // refuseBooked answers [*goodsreceipt.DuplicateError] when a delivered line of the supplier's challan
@@ -322,8 +323,9 @@ func requireActiveMaterials(ctx context.Context, materials material.Repository, 
 // moveMaterials takes the packing-material lines of a received receipt into the material ledger, in a fixed order
 // (item) so two receipts touching the same items lock them in the same order. A material accepted while active
 // completes even if it was deactivated since ([material.Material.ApplyPostedReceipt]), so this step cannot refuse
-// for it; it runs when the receipt is received: at post, or when Inventory took the product lines in.
-func moveMaterials(ctx context.Context, materials material.Repository, g *goodsreceipt.GoodsReceipt, actor membership.ID, newMoveID func() string, now time.Time) error {
+// for it; it runs when the receipt is received: at post (strict: the active check is made under the material's lock), or
+// when Inventory took the product lines in (never refusing).
+func moveMaterials(ctx context.Context, materials material.Repository, g *goodsreceipt.GoodsReceipt, actor membership.ID, newMoveID func() string, now time.Time, strict bool) error {
 	lines := g.Lines()
 	slices.SortFunc(lines, func(a, b goodsreceipt.Line) int { return compareStrings(a.ItemID, b.ItemID) })
 	number := docnumber.Format(docnumber.KindGoodsReceipt, g.NumberSeq())
@@ -333,6 +335,11 @@ func moveMaterials(ctx context.Context, materials material.Repository, g *goodsr
 			continue
 		}
 		err := materials.UpdateByID(ctx, g.TenantID(), material.ID(l.ItemID), func(m *material.Material) (bool, error) {
+			if strict {
+				// received at post: the material is checked under its lock, as a material-only receipt always was
+				merr := m.Apply(material.MovementReceipt, qty, number, actor, newMoveID(), now)
+				return merr == nil, merr
+			}
 			merr := m.ApplyPostedReceipt(qty, number, actor, newMoveID(), now)
 			return merr == nil, merr
 		})

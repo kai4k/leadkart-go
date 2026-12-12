@@ -32,7 +32,7 @@ func TestPostGoodsReceipt_JudgeRefusalWritesNothing(t *testing.T) {
 	post := command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
 		PurchaseOrderID: po.String(), SupplierRef: "CH-8", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 60, 0, 0)}}
 
-	w.judge.refuse = map[int]command.LineVerdict{1: {Code: command.VerdictBatchExpired}}
+	w.judge.refuse = map[int]command.LineVerdict{1: {Code: string(goodsreceipt.FailureBatchExpired)}}
 	_, err := w.grnHandler().Handle(t.Context(), post)
 	require.ErrorIs(t, err, command.ErrBatchExpired)
 	require.Empty(t, w.receipts.Receipts)
@@ -51,7 +51,7 @@ func TestPostGoodsReceipt_AllRejectedLineIsNotAskedAndIsReceivedAtOnce(t *testin
 	require.Equal(t, goodsreceipt.StatusReceived, out.Status)
 }
 
-func TestFailReceipt_ReversesTheOrderAndKeepsTheNumber(t *testing.T) {
+func TestFailReceipt_ReversesTheOrder(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id, po := w.pendingReceipt()
@@ -119,20 +119,20 @@ func (w *world) returnedNote() (debitnote.ID, bill.ID) {
 	return out.NoteID, b
 }
 
-func TestIssueDebitNote_PendingLowersTheBillAndIssuesOnInventorysYes(t *testing.T) {
+func TestIssueDebitNote_PendingLowersTheBill(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id, b := w.returnedNote()
 	require.EqualValues(t, 210000-52500, w.bills.Bills[b].Outstanding())
 
-	h := command.NewIssueDebitNoteOnReturnHandler(w.uow, w.notes, clock)
+	h := command.NewIssueDebitNoteOnReturnHandler(w.notes, clock)
 	require.NoError(t, h.Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: w.tenantID, NoteID: id}))
 	require.Equal(t, debitnote.StatusIssued, w.notes.Notes[id].Status())
 	require.NoError(t, h.Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: w.tenantID, NoteID: id}), "a repeat is a no-op")
 	require.EqualValues(t, 210000-52500, w.bills.Bills[b].Outstanding())
 }
 
-func TestFailDebitNote_RestoresTheBillOnce(t *testing.T) {
+func TestFailDebitNote_RestoresTheBill(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id, b := w.returnedNote()
@@ -146,7 +146,7 @@ func TestFailDebitNote_RestoresTheBillOnce(t *testing.T) {
 
 	require.NoError(t, h.Handle(t.Context(), command.FailDebitNoteCommand{TenantID: w.tenantID, NoteID: id, Failure: f}))
 	require.EqualValues(t, 210000, w.bills.Bills[b].Outstanding(), "a repeated no restores the bill once")
-	require.NoError(t, command.NewIssueDebitNoteOnReturnHandler(w.uow, w.notes, clock).Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: w.tenantID, NoteID: id}))
+	require.NoError(t, command.NewIssueDebitNoteOnReturnHandler(w.notes, clock).Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: w.tenantID, NoteID: id}))
 	require.Equal(t, debitnote.StatusFailed, w.notes.Notes[id].Status(), "a late yes does not undo the no")
 }
 
@@ -164,6 +164,29 @@ func TestResendStockRequest_OnlyWhilePending(t *testing.T) {
 
 	w.confirm(rid)
 	require.ErrorIs(t, h.Handle(t.Context(), command.ResendStockRequestCommand{TenantID: w.tenantID, Receipt: rid}), goodsreceipt.ErrNotPending)
-	require.NoError(t, command.NewIssueDebitNoteOnReturnHandler(n.uow, n.notes, clock).Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: n.tenantID, NoteID: nid}))
+	require.NoError(t, command.NewIssueDebitNoteOnReturnHandler(n.notes, clock).Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: n.tenantID, NoteID: nid}))
 	require.ErrorIs(t, h.Handle(t.Context(), command.ResendStockRequestCommand{TenantID: n.tenantID, Note: nid}), debitnote.ErrNotPending)
+}
+
+// A failed receipt releases the delivery it booked: the person fixes the cause and posts the same delivery again
+// (design §10, call 3), instead of being told it is a duplicate of the failed receipt.
+func TestFailReceipt_ReleasesTheBookingSoTheSameDeliveryCanBePostedAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	po := w.placedOrder(sup, w.carton(0))
+	post := command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		PurchaseOrderID: po.String(), SupplierRef: "CH-11", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 60, 0, 0)}}
+	first, err := w.grnHandler().Handle(t.Context(), post)
+	require.NoError(t, err)
+
+	_, err = w.grnHandler().Handle(t.Context(), post)
+	require.Error(t, err, "while the first is pending the delivery is booked")
+
+	require.NoError(t, command.NewFailReceiptHandler(w.uow, w.receipts, w.orders, clock).Handle(t.Context(),
+		command.FailReceiptCommand{TenantID: w.tenantID, ReceiptID: first.ReceiptID, Failure: goodsreceipt.Failure{Code: goodsreceipt.FailureProductInactive, LineNo: 1}}))
+	again, err := w.grnHandler().Handle(t.Context(), post)
+	require.NoError(t, err, "the failed receipt no longer books the delivery")
+	require.NotEqual(t, first.ReceiptID, again.ReceiptID)
+	require.Equal(t, "GRN-0002", again.Number)
 }

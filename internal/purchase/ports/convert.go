@@ -57,7 +57,7 @@ func linked(in []query.LinkedDoc) []LinkedDocDto {
 		if d.Kind == "bill" {
 			kind = docnumber.KindBill
 		}
-		out = append(out, LinkedDocDto{Kind: d.Kind, ID: d.ID, Number: number(kind, d.Number), Label: d.Label})
+		out = append(out, LinkedDocDto{Kind: d.Kind, ID: d.ID, Number: number(kind, d.Number), Label: d.Label, Status: d.Status})
 	}
 	return out
 }
@@ -146,14 +146,14 @@ func receiptDto(v query.ReceiptView, now time.Time) GoodsReceiptDto {
 	return GoodsReceiptDto{ID: g.ID().String(), Number: number(docnumber.KindGoodsReceipt, g.NumberSeq()), SupplierID: g.SupplierID(), SupplierName: v.SupplierName,
 		PurchaseOrderID: g.PurchaseOrderID(), SupplierRef: g.SupplierRef(), ReceivedOn: day(g.ReceivedOn()), Billing: string(g.Billing()), Notes: g.Notes(),
 		Lines: lines, Bills: linked(v.Bills), Version: g.Version(), CreatedAt: g.CreatedAt(),
-		Status: string(g.Status()), Stalled: g.Stalled(now, messaging.SagaStallAfter), Failure: receiptFailure(g.Status(), g.Failure(), g.FailedAt())}
+		Status: string(g.Status()), Stalled: messaging.SagaStalled(g.Status() == goodsreceipt.StatusPending, g.RequestedAt(), now), Failure: receiptFailure(g.Status(), g.Failure(), g.FailedAt())}
 }
 
 func receiptRowDto(now time.Time) func(query.ReceiptRow) GoodsReceiptRowDto {
 	return func(r query.ReceiptRow) GoodsReceiptRowDto {
 		return GoodsReceiptRowDto{ID: r.ID, Number: number(docnumber.KindGoodsReceipt, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName,
 			PurchaseOrderID: r.PurchaseOrderID, SupplierRef: r.SupplierRef, ReceivedOn: day(r.ReceivedOn), Billing: r.Billing, CreatedAt: r.CreatedAt,
-			Status: r.Status, Stalled: stalled(r.Status, string(goodsreceipt.StatusPending), r.RequestedAt, now),
+			Status: r.Status, Stalled: messaging.SagaStalled(r.Status == string(goodsreceipt.StatusPending), r.RequestedAt, now),
 			Failure: receiptFailure(goodsreceipt.Status(r.Status), r.Failure, r.FailedAt)}
 	}
 }
@@ -164,12 +164,6 @@ func receiptFailure(s goodsreceipt.Status, f goodsreceipt.Failure, at time.Time)
 		return nil
 	}
 	return &ReceiptFailureDto{Code: string(f.Code), LineNo: f.LineNo, Field: f.Field, FieldCode: f.FieldCode, FailedAt: at}
-}
-
-// stalled is a pending document that Inventory has not answered for [messaging.SagaStallAfter]: derived from the
-// clock on every read, never stored (nothing times a saga out).
-func stalled(status, pending string, requestedAt, now time.Time) bool {
-	return status == pending && now.Sub(requestedAt) >= messaging.SagaStallAfter
 }
 
 func billDto(v query.BillView) BillDto {
@@ -248,14 +242,14 @@ func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
 	return DebitNoteDto{ID: d.ID().String(), Number: number(docnumber.KindDebitNote, d.NumberSeq()), SupplierID: d.SupplierID(), SupplierName: v.SupplierName,
 		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines, TaxablePaise: d.Taxable(),
 		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: d.Amount(), Version: d.Version(), CreatedAt: d.CreatedAt(),
-		Status: string(d.Status()), Stalled: d.Stalled(now, messaging.SagaStallAfter), Failure: debitNoteFailure(d.Status(), d.Failure(), d.FailedAt())}
+		Status: string(d.Status()), Stalled: messaging.SagaStalled(d.Status() == debitnote.StatusPending, d.RequestedAt(), now), Failure: debitNoteFailure(d.Status(), d.Failure(), d.FailedAt())}
 }
 
 func debitNoteRowDto(now time.Time) func(query.DebitNoteRow) DebitNoteRowDto {
 	return func(r query.DebitNoteRow) DebitNoteRowDto {
 		return DebitNoteRowDto{ID: r.ID, Number: number(docnumber.KindDebitNote, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, BillID: r.BillID,
 			Reason: r.Reason, SupplierCreditRef: r.SupplierCreditRef, AmountPaise: r.AmountPaise, CreatedAt: r.CreatedAt,
-			Status: r.Status, Stalled: stalled(r.Status, string(debitnote.StatusPending), r.RequestedAt, now),
+			Status: r.Status, Stalled: messaging.SagaStalled(r.Status == string(debitnote.StatusPending), r.RequestedAt, now),
 			Failure: debitNoteFailure(debitnote.Status(r.Status), r.Failure, r.FailedAt)}
 	}
 }

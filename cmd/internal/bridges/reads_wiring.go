@@ -139,16 +139,16 @@ func NewPurchaseLowStock(tx *pg.Transactor) PurchaseLowStock {
 
 // NewPurchaseReceiptJudge binds Purchase's receipt judgement to Inventory's rule over its product and batch facts and the
 // company's policy replica.
-func NewPurchaseReceiptJudge(tx *pg.Transactor) PurchaseReceiptJudge {
+func NewPurchaseReceiptJudge(tx *pg.Transactor, now func() time.Time) PurchaseReceiptJudge {
 	pool := tx.Pool()
 	facts := inventoryadapters.NewReceiptFactsReader(tx, inventoryadapters.NewProductRepository(pool, tx), inventoryadapters.NewBatchRepository(pool, tx))
-	return PurchaseReceiptJudge{Query: inventoryquery.NewJudgeReceiptHandler(facts, inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now)}
+	return PurchaseReceiptJudge{Query: inventoryquery.NewJudgeReceiptHandler(facts, inventoryadapters.NewPolicyReplicaRepository(pool, tx), now)}
 }
 
 // NewPurchaseQuarantine binds Purchase's quarantine question to Inventory's batch read.
-func NewPurchaseQuarantine(tx *pg.Transactor) PurchaseQuarantine {
+func NewPurchaseQuarantine(tx *pg.Transactor, now func() time.Time) PurchaseQuarantine {
 	pool := tx.Pool()
-	return PurchaseQuarantine{Query: inventoryquery.NewGetBatchHandler(inventoryadapters.NewBatchRepository(pool, tx), inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now)}
+	return PurchaseQuarantine{Query: inventoryquery.NewGetBatchHandler(inventoryadapters.NewBatchRepository(pool, tx), inventoryadapters.NewPolicyReplicaRepository(pool, tx), now)}
 }
 
 // NewPurchaseCompany binds Purchase's company GST question to Identity's company record.

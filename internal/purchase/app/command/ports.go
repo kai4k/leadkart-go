@@ -84,7 +84,8 @@ type JudgedLine struct {
 	Quantity                   int64
 }
 
-// LineVerdict is the judgement of one line: Code is Inventory's refusal code (empty when accepted), Field and
+// LineVerdict is the judgement of one line: Code is Inventory's refusal code (empty when accepted, else one of the
+// [goodsreceipt.FailureCode] values, the one list of receipt refusals), Field and
 // FieldCode the printed field a maker or date refusal names, Warnings the non-fatal conditions.
 type LineVerdict struct {
 	LineNo    int
@@ -93,15 +94,6 @@ type LineVerdict struct {
 	Field     string
 	FieldCode string
 }
-
-// The codes of a refusing [LineVerdict]: Inventory's receipt reasons (design X4E §3).
-const (
-	VerdictProductNotFound = "product_not_found"
-	VerdictProductInactive = "product_inactive"
-	VerdictBatchMismatch   = "batch_mismatch"
-	VerdictBatchExpired    = "batch_expired"
-	VerdictInvalidBatch    = "invalid_batch"
-)
 
 // ReceiptAssessor asks Inventory, before a goods receipt is posted, which of its product lines it would refuse. It is a
 // read: it writes nothing, and runs before the receipt's transaction. The saga then refuses only what changed in

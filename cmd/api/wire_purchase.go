@@ -54,8 +54,8 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 	// the receipt and bill tolerances are the company's commerce policy (PUR-M4), read from Purchase's
 	// own replica of it (ADR 0070 D6, addendum G4)
 	limits := purchaseadapters.NewPolicyReplicaRepository(pool, tx)
-	judge := bridges.NewPurchaseReceiptJudge(tx)
-	quarantine := bridges.NewPurchaseQuarantine(tx)
+	judge := bridges.NewPurchaseReceiptJudge(tx, now)
+	quarantine := bridges.NewPurchaseQuarantine(tx, now)
 	catalogue := bridges.NewPurchaseProducts(tx)
 	company := bridges.NewPurchaseCompany(tx)
 
