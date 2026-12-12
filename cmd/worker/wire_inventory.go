@@ -17,7 +17,6 @@ import (
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventoryjobs "github.com/leadkart/leadkart-go/internal/inventory/app/jobs"
-	inventorysellability "github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 )
@@ -40,28 +39,27 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 	newStockMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
 	// The company expiry rule is read from the Inventory replica of the policy.
 	inventoryPolicyReplica := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
-	inventoryWindow := inventorysellability.NewResolver(inventoryPolicyReplica, time.Now)
-	inventoryReserve := inventorycommand.NewReserveOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, inventoryOutbox, inventoryWindow, time.Now, newStockMovementID)
+	inventoryReserve := inventorycommand.NewReserveOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, inventoryOutbox, inventoryPolicyReplica, time.Now, newStockMovementID)
 	inventoryRelease := inventorycommand.NewReleaseOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, time.Now, newStockMovementID)
 	inventoryReserveSub := inventorysubscribers.NewReserveStockSubscriber(inventoryReserve, logger)
 	inventoryReleaseSub := inventorysubscribers.NewReleaseStockSubscriber(inventoryRelease, logger)
 	// companysettings.policy_changed.v1 -> Inventory's replica of the company
 	// commerce policy (ADR 0070): stored only when the version is newer.
 	inventoryRescanEnqueuer := &riverRescanEnqueuer{}
-	inventoryAlertScanner := inventoryjobs.NewScanner(inventoryadapters.NewAlertScanRepository(pool, tx), inventoryWindow, logger, time.Now)
+	inventoryAlertScanner := inventoryjobs.NewScanner(inventoryadapters.NewAlertScanRepository(pool, tx), inventoryPolicyReplica, logger, time.Now)
 	inventoryPolicyChangedSub := inventorysubscribers.NewPolicyChangedSubscriber(
 		inventorycommand.NewApplyPolicyHandler(tx, inventoryPolicyReplica), logger).WithExpiryRescan(inventoryRescanEnqueuer)
 
 	// Inventory expiry + reorder daily scans (BRD §6.5) — emit alert events
 	// for batches nearing expiry / products below reorder level.
 	inventoryAlertScan := inventoryadapters.NewAlertScanRepository(pool, tx)
-	if err := river.AddWorkerSafely(workers, inventoryjobs.NewExpiryScanWorker(inventoryAlertScan, inventoryWindow, logger, time.Now)); err != nil {
+	if err := river.AddWorkerSafely(workers, inventoryjobs.NewExpiryScanWorker(inventoryAlertScan, inventoryPolicyReplica, logger, time.Now)); err != nil {
 		return moduleWiring{}, nil, fmt.Errorf("register inventory expiry scan worker: %w", err)
 	}
 	if err := river.AddWorkerSafely(workers, inventoryjobs.NewExpiryRescanWorker(inventoryAlertScanner)); err != nil {
 		return moduleWiring{}, nil, fmt.Errorf("register inventory expiry rescan worker: %w", err)
 	}
-	if err := river.AddWorkerSafely(workers, inventoryjobs.NewReorderScanWorker(inventoryAlertScan, inventoryWindow, logger, time.Now)); err != nil {
+	if err := river.AddWorkerSafely(workers, inventoryjobs.NewReorderScanWorker(inventoryAlertScan, inventoryPolicyReplica, logger, time.Now)); err != nil {
 		return moduleWiring{}, nil, fmt.Errorf("register inventory reorder scan worker: %w", err)
 	}
 	return moduleWiring{

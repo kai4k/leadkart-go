@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 )
 
 // MaxPricedProducts bounds one price read (a quotation's distinct products).
@@ -49,16 +48,18 @@ type ProductPriceReader interface {
 // catalogue port to it, so every price on a quotation line comes from the product master.
 type ProductPricesHandler struct {
 	reader ProductPriceReader
-	window sellability.Resolver
+	policy PolicyReader
+	now    func() time.Time
 }
 
 // NewProductPricesHandler wires the handler. window resolves the company's expiry bound, the same
 // one FEFO allocation applies.
-func NewProductPricesHandler(reader ProductPriceReader, window sellability.Resolver) ProductPricesHandler {
+func NewProductPricesHandler(reader ProductPriceReader, policy PolicyReader, now func() time.Time) ProductPricesHandler {
 	if reader == nil {
 		panic("query: NewProductPricesHandler reader required")
 	}
-	return ProductPricesHandler{reader: reader, window: window}
+	requireWindow("NewProductPricesHandler", policy, now)
+	return ProductPricesHandler{reader: reader, policy: policy, now: now}
 }
 
 // ProductPricesQuery names the products to price.
@@ -79,7 +80,7 @@ func (h ProductPricesHandler) Handle(ctx context.Context, q ProductPricesQuery) 
 	if len(q.ProductIDs) == 0 {
 		return out, nil
 	}
-	w, err := h.window.Resolve(ctx, q.TenantID)
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return nil, fmt.Errorf("product prices: %w", err)
 	}

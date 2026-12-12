@@ -9,7 +9,6 @@ import (
 
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	inventorysellability "github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 
@@ -65,8 +64,8 @@ func wireDispatchWith(deps hostDeps, hooks dispatchWiringHooks) dispatchapp.Appl
 	}
 	stockShipper := bridges.StockShipper{Ship: inventorycommand.NewShipOrderStockHandler(
 		shipBatches, movements, shipLedger,
-		inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), now),
-		now, func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })}
+		inventoryadapters.NewPolicyReplicaRepository(pool, tx),
+		clockOr(now), func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })}
 	newID := func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }
 	// a note names its order (Orders' number) and the order's customer (CRM's name), batched per read (RW2-2)
 	noteNames := dispatchquery.WithNames(ordersadapters.NewOrderNumbers(pool, tx), crmadapters.NewLeadDirectory(pool, tx))

@@ -47,7 +47,6 @@ import (
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
-	inventorysellability "github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
@@ -104,10 +103,10 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	// Inventory: reserve on confirm, release on cancel (the shipment is Dispatch's transaction).
 	batches := inventoryadapters.NewBatchRepository(pool, tx)
 	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
-	window := inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now)
+	policy := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
 	newMID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
 	reserve := inventorysubscribers.NewReserveStockSubscriber(
-		inventorycommand.NewReserveOrderStockHandler(tx, batches, movements, movements, inventoryadapters.NewOutboxEnqueuer(), window, time.Now, newMID), log)
+		inventorycommand.NewReserveOrderStockHandler(tx, batches, movements, movements, inventoryadapters.NewOutboxEnqueuer(), policy, time.Now, newMID), log)
 
 	// Dispatch: a consignment note slot per packed order.
 	dispatchRepo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
@@ -118,7 +117,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	// Orders: auto-invoice on pack, dispatched on the consignment note.
 	orderRepo := ordersadapters.NewOrderRepository(pool, tx)
 	stockGuard := bridges.HeldStockExpiry{Held: inventoryquery.NewOrderHoldExpiryHandler(
-		movements, inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now))}
+		movements, inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now)}
 	invoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, orderRepo, ordersadapters.NewInvoiceRepository(pool, tx),
 		ordersadapters.NewInvoiceNumberAllocator(pool), orderscommand.InvoiceOrderDeps{
 			Stock: stockGuard, MRP: bridges.HeldStockMRP{Held: inventoryquery.NewOrderHoldMRPHandler(movements)},

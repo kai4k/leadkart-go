@@ -13,7 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -112,10 +112,10 @@ type ProductListFilter struct {
 // ADR 0062; RLS remains the backstop.
 type ProductReader interface {
 	// GetProduct returns the product (active or inactive) or [product.ErrNotFound].
-	GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w sellability.Window) (ProductView, error)
+	GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w batch.SaleWindow) (ProductView, error)
 	// ListProducts returns at most limit products after cursor, ordered
 	// (created_at DESC, id DESC) per ADR 0038.
-	ListProducts(ctx context.Context, tenantID tenant.ID, filter ProductListFilter, w sellability.Window, cursor pagination.Cursor, limit int) ([]ProductView, error)
+	ListProducts(ctx context.Context, tenantID tenant.ID, filter ProductListFilter, w batch.SaleWindow, cursor pagination.Cursor, limit int) ([]ProductView, error)
 	// CountByStatus is how many products the company has per status, whatever the filter is.
 	CountByStatus(ctx context.Context, tenantID tenant.ID) (lifecycle.Counts, error)
 }
@@ -133,18 +133,20 @@ type GetProductQuery struct {
 // GetProductHandler returns a Product view or product.ErrNotFound.
 type GetProductHandler struct {
 	products ProductReader
-	window   sellability.Resolver
+	policy   PolicyReader
+	now      func() time.Time
 }
 
 // NewGetProductHandler wires the handler. now is the explicit time source
 // (nil → time.Now); it decides which batches are expired.
-func NewGetProductHandler(products ProductReader, window sellability.Resolver) GetProductHandler {
-	return GetProductHandler{products: products, window: window}
+func NewGetProductHandler(products ProductReader, policy PolicyReader, now func() time.Time) GetProductHandler {
+	requireWindow("NewGetProductHandler", policy, now)
+	return GetProductHandler{products: products, policy: policy, now: now}
 }
 
 // Handle returns the product View or product.ErrNotFound.
 func (h GetProductHandler) Handle(ctx context.Context, q GetProductQuery) (ProductView, error) {
-	w, err := h.window.Resolve(ctx, q.TenantID)
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return ProductView{}, fmt.Errorf("get product: %w", err)
 	}
@@ -189,20 +191,22 @@ func (h CountProductsByStatusHandler) Handle(ctx context.Context, q CountProduct
 // ListProductsPageHandler returns a keyset-paginated page.
 type ListProductsPageHandler struct {
 	products ProductReader
-	window   sellability.Resolver
+	policy   PolicyReader
+	now      func() time.Time
 }
 
 // NewListProductsPageHandler wires the handler. now is the explicit time
 // source (nil → time.Now); it decides which batches are expired.
-func NewListProductsPageHandler(products ProductReader, window sellability.Resolver) ListProductsPageHandler {
-	return ListProductsPageHandler{products: products, window: window}
+func NewListProductsPageHandler(products ProductReader, policy PolicyReader, now func() time.Time) ListProductsPageHandler {
+	requireWindow("NewListProductsPageHandler", policy, now)
+	return ListProductsPageHandler{products: products, policy: policy, now: now}
 }
 
 // Handle returns the page of ProductView. It asks the reader for one row more
 // than the page holds; pagination.BuildPage turns the extra row into HasMore.
 func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQuery) (pagination.Page[ProductView], error) {
 	size := pagination.ClampPageSize(q.PageSize)
-	w, err := h.window.Resolve(ctx, q.TenantID)
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return pagination.Page[ProductView]{}, fmt.Errorf("list products: %w", err)
 	}
@@ -228,7 +232,7 @@ func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQ
 
 // labelled fills the labels of the company lists the product ids point into, and the product's
 // gaps (drug_schedule is a gap only when the company requires a schedule).
-func labelled(v ProductView, w sellability.Window) ProductView {
+func labelled(v ProductView, w batch.SaleWindow) ProductView {
 	v.MissingFields = completeness.Fields(product.Presence{
 		DosageForm: v.DosageForm, PackSize: v.PackSize, HSNCode: v.HSNCode,
 		HasGSTRate: v.GSTRateBps != nil, DrugScheduleClassID: v.DrugScheduleClassID,
@@ -246,6 +250,6 @@ func labelled(v ProductView, w sellability.Window) ProductView {
 
 // scheduleRequired reports whether the company requires a drug schedule on every product: only
 // then is a missing schedule a gap.
-func scheduleRequired(w sellability.Window) bool {
+func scheduleRequired(w batch.SaleWindow) bool {
 	return w.Policy.DrugSchedule.Mode == commercepolicy.DrugScheduleRequired
 }

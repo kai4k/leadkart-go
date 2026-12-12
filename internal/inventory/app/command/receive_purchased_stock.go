@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -77,20 +76,20 @@ type ReceivePurchasedStockHandler struct {
 	products  product.Repository
 	batches   batch.Repository
 	movements stockmovement.Repository
-	window    sellability.Resolver
+	policy    PolicyReader
 	now       func() time.Time
 	step      inboundStep
 }
 
 // NewReceivePurchasedStockHandler wires the handler. The ID factories are required; now nil → time.Now.
-func NewReceivePurchasedStockHandler(products product.Repository, batches batch.Repository, movements stockmovement.Repository, window sellability.Resolver, now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID) ReceivePurchasedStockHandler {
+func NewReceivePurchasedStockHandler(products product.Repository, batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID) ReceivePurchasedStockHandler {
 	if newBatchID == nil || newMovementID == nil {
 		panic("command: NewReceivePurchasedStockHandler ID factories required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ReceivePurchasedStockHandler{products: products, batches: batches, movements: movements, window: window,
+	return ReceivePurchasedStockHandler{products: products, batches: batches, movements: movements, policy: policy,
 		now: now, step: inboundStep{newBatchID: newBatchID, newMovementID: newMovementID}}
 }
 
@@ -113,7 +112,7 @@ func (h ReceivePurchasedStockHandler) Handle(ctx context.Context, cmd ReceivePur
 	if !p.IsActive() {
 		return ReceivePurchasedStockResult{}, product.ErrInactive
 	}
-	w, err := h.window.Resolve(ctx, cmd.TenantID)
+	w, err := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
 	if err != nil {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: %w", err)
 	}
@@ -135,7 +134,7 @@ func (h ReceivePurchasedStockHandler) inbound(cmd ReceivePurchasedStockCommand) 
 		SourceReference: &ref}
 }
 
-func (h ReceivePurchasedStockHandler) addToBatch(ctx context.Context, b *batch.Batch, cmd ReceivePurchasedStockCommand, now time.Time, w sellability.Window) (ReceivePurchasedStockResult, error) {
+func (h ReceivePurchasedStockHandler) addToBatch(ctx context.Context, b *batch.Batch, cmd ReceivePurchasedStockCommand, now time.Time, w batch.SaleWindow) (ReceivePurchasedStockResult, error) {
 	// A batch missing its expiry or MRP (an imported batch) is not the receipt's batch either: the
 	// printed facts are filled on the batch first (PATCH /inventory/batches/{id}), never guessed here.
 	if mrp, hasMRP := b.MRPPaise(); !b.ExpiryDate().Equal(cmd.ExpiryDate.UTC()) || !hasMRP || mrp != cmd.MRPPaise {
@@ -159,7 +158,7 @@ func (h ReceivePurchasedStockHandler) addToBatch(ctx context.Context, b *batch.B
 	return ReceivePurchasedStockResult{BatchID: b.ID(), Warnings: sellableWarnings(w, b.ExpiryDate())}, nil
 }
 
-func (h ReceivePurchasedStockHandler) createBatch(ctx context.Context, p *product.Product, cmd ReceivePurchasedStockCommand, now time.Time, w sellability.Window) (ReceivePurchasedStockResult, error) {
+func (h ReceivePurchasedStockHandler) createBatch(ctx context.Context, p *product.Product, cmd ReceivePurchasedStockCommand, now time.Time, w batch.SaleWindow) (ReceivePurchasedStockResult, error) {
 	maker, licence, err := printedMaker(p, cmd)
 	if err != nil {
 		return ReceivePurchasedStockResult{}, err
@@ -183,7 +182,7 @@ func (h ReceivePurchasedStockHandler) createBatch(ctx context.Context, p *produc
 	return ReceivePurchasedStockResult{BatchID: b.ID(), Created: true, Warnings: sellableWarnings(w, b.ExpiryDate())}, nil
 }
 
-func sellableWarnings(w sellability.Window, expiryDate time.Time) []string {
+func sellableWarnings(w batch.SaleWindow, expiryDate time.Time) []string {
 	if w.IsSellable(expiryDate) {
 		return nil
 	}

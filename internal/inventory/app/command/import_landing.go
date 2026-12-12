@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
 
@@ -37,17 +38,6 @@ type SupplierFactSet struct {
 type SupplierFactsReader interface {
 	Facts(ctx context.Context, tenantID tenant.ID, ids []string, exactNames []string) (SupplierFactSet, error)
 }
-
-// The note codes of the catalogue import (the shared ones are completeness'): why a value was
-// dropped or changed.
-const (
-	// NoteInFuture: the manufacture date is after the company's business day.
-	NoteInFuture = "in_future"
-	// NoteNegativeStockZeroed: a negative opening stock was taken as none.
-	NoteNegativeStockZeroed = "negative_stock_zeroed"
-	// NoteExpiredNoStock: the batch is past its printed expiry, so its opening stock was not taken in.
-	NoteExpiredNoStock = "expired_no_stock"
-)
 
 // importDeps is what both catalogue import handlers run a chunk with.
 type importDeps struct {
@@ -181,22 +171,9 @@ func (d importDeps) known(ctx context.Context, tenantID tenant.ID, kind bulkimpo
 // makerRef is how a row names its manufacturer: a supplier source key, a name, or both.
 type makerRef struct{ key, name string }
 
-// makerLink is how a row's manufacturer resolved.
-type makerLink int
-
-const (
-	// makerUnknown: no supplier.
-	makerUnknown makerLink = iota
-	// makerLanded: a supplier of the company, by a landed key or by its exact name.
-	makerLanded
-	// makerAssumed: on a dry run, a key the importer assumes an earlier chunk lands; the supplier
-	// is not known yet.
-	makerAssumed
-)
-
 // makers resolves the manufacturers rows name: by supplier source key (a landed supplier) first,
 // then, on a dry run, by a key in assumed, else by exact name. Only rows still to decide are asked.
-func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []makerRef, assumed []string) (func(makerRef) (SupplierFact, makerLink), error) {
+func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []makerRef, assumed []string) (func(makerRef) (SupplierFact, batch.MakerLink), error) {
 	var keys, names []string
 	for _, r := range refs {
 		if r.key != "" {
@@ -224,21 +201,21 @@ func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []maker
 	for _, k := range assumed {
 		assumedKeys[k] = true
 	}
-	return func(r makerRef) (SupplierFact, makerLink) {
+	return func(r makerRef) (SupplierFact, batch.MakerLink) {
 		if k, ok := known[r.key]; ok && r.key != "" {
 			if f, ok := set.ByID[k.RecordID]; ok {
-				return f, makerLanded
+				return f, batch.MakerLanded
 			}
 		} else if r.key != "" && assumedKeys[r.key] {
-			return SupplierFact{}, makerAssumed
+			return SupplierFact{}, batch.MakerAssumed
 		}
 		if r.name == "" {
-			return SupplierFact{}, makerUnknown
+			return SupplierFact{}, batch.MakerUnknown
 		}
 		if f, ok := set.ByName[r.name]; ok {
-			return f, makerLanded
+			return f, batch.MakerLanded
 		}
-		return SupplierFact{}, makerUnknown
+		return SupplierFact{}, batch.MakerUnknown
 	}, nil
 }
 

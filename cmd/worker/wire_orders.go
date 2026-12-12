@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
-	inventorysellability "github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersjobs "github.com/leadkart/leadkart-go/internal/orders/app/jobs"
@@ -41,7 +40,7 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	// month has ended, so it asks Inventory the same expiry question the pack asks.
 	ordersStockGuard := bridges.HeldStockExpiry{Held: inventoryquery.NewOrderHoldExpiryHandler(
 		inventoryadapters.NewStockMovementRepository(pool, tx),
-		inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now))}
+		inventoryadapters.NewPolicyReplicaRepository(pool, tx), time.Now)}
 	// It also asks what invoicing needs of the parties (Identity's company, CRM's lead) and of the held
 	// batches (an MRP): an imported record may miss a field (completeness).
 	ordersInvoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, ordersOrderRepo, ordersInvoiceRepo, ordersAllocator, orderscommand.InvoiceOrderDeps{

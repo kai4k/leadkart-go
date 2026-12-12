@@ -15,7 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product/producttest"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
@@ -23,7 +23,7 @@ import (
 
 // catalogPolicy is the company lists the catalogue import reads: an active 5% rate, a retired 12%
 // rate, and two drug schedule classes (one made inactive) under mode.
-func catalogPolicy(mode string) (sellabilitytest.Policy, string, string) {
+func catalogPolicy(mode string) (policytest.Reader, string, string) {
 	five, classH := uuid.NewString(), uuid.NewString()
 	p := commercepolicy.Default()
 	p.Tax.GSTRates = []commercepolicy.GSTRate{
@@ -34,7 +34,7 @@ func catalogPolicy(mode string) (sellabilitytest.Policy, string, string) {
 		{ID: classH, Label: "Schedule H", Active: true},
 		{ID: uuid.NewString(), Label: "Schedule X", Active: false},
 	}}
-	return sellabilitytest.Policy{Value: commercepolicy.Versioned{Version: 2, Policy: p}}, five, classH
+	return policytest.Reader{Value: commercepolicy.Versioned{Version: 2, Policy: p}}, five, classH
 }
 
 type productWorld struct {

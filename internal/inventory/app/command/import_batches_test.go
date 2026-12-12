@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch/batchtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -362,4 +363,28 @@ func TestImportBatches_ACommitWithoutACommandIDIsRefused(t *testing.T) {
 	_, err := w.h.Handle(t.Context(), command.ImportBatchesCommand{TenantID: w.tid, Actor: w.actor,
 		Request: bulkimport.LandingRequest[command.ImportBatchRow]{ImportID: uuid.New(), Rows: []command.ImportBatchRow{batchRow("B1", "1001", "NB1")}}})
 	require.ErrorIs(t, err, bulkimport.ErrCommandIDRequired)
+}
+
+// The import and the hand-made batch share one inbound rule, [receiving.Receive]: what the create
+// path refuses, the import lands with a note (never a second, divergent judgement).
+func TestImportBatches_UsesTheOneInboundRule(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	productRepo := newFakeProductRepo()
+	actor := newMembershipID(t)
+	p := seedProduct(t, productRepo, w.tid, actor, "RULE-1")
+	byHand := command.NewAddBatchHandler(&fakeUoW{}, productRepo, w.batches, w.movements, policytest.Default(),
+		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
+
+	// an expired batch with stock: refused by hand, landed without its stock by import
+	_, err := byHand.Handle(t.Context(), command.AddBatchCommand{
+		TenantID: w.tid, ProductID: p.ID(), ActorMembershipID: actor, BatchNumber: "OLD",
+		ExpiryDate: time.Date(2025, 1, 31, 0, 0, 0, 0, time.UTC), ManufacturerName: "Acme", ManufacturingLicenceNumber: "ML-1",
+		MRPPaise: 100, PurchasePricePaise: 50, InitialQuantity: 10,
+	})
+	require.ErrorIs(t, err, batch.ErrExpired)
+	res := w.commit(t, batchRow("O1", "1001", "OLD", expiry("2025-01"), stock("10")))
+	require.Equal(t, []completeness.Note{{Field: "opening_stock", Code: "expired_no_stock", Original: "10"}}, res.Rows[0].Notes)
+	require.Empty(t, w.movementsOf(res.Rows[0].ID))
+	require.Zero(t, w.stored(t, res.Rows[0].ID).QuantityOnHand())
 }

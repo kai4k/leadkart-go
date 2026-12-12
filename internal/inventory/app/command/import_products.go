@@ -13,7 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
@@ -72,12 +72,12 @@ const (
 type ImportProductsHandler struct {
 	d            importDeps
 	products     product.Repository
-	policy       sellability.PolicyReader
+	policy       PolicyReader
 	newProductID func() product.ID
 }
 
 // NewImportProductsHandler wires the handler; every dependency is required (a nil now is time.Now).
-func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, policy sellability.PolicyReader, suppliers SupplierFactsReader,
+func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, policy PolicyReader, suppliers SupplierFactsReader,
 	ledger bulkimport.Ledger, events OutboxEnqueuer,
 	now func() time.Time, newProductID func() product.ID, newChunkID func() uuid.UUID,
 ) ImportProductsHandler {
@@ -176,7 +176,7 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 			continue
 		}
 		spec, notes := productSpec(versioned.Policy, r, drafts[i].sku)
-		if f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)}); link == makerLanded {
+		if f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)}); link == batch.MakerLanded {
 			spec.Manufacturer = f.Name
 		}
 		spec, dropped := product.NormaliseImport(spec)

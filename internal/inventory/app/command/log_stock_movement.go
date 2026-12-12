@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
@@ -63,7 +62,7 @@ type LogStockMovementHandler struct {
 	uow           pg.UnitOfWork
 	batches       batch.Repository
 	movements     stockmovement.Repository
-	window        sellability.Resolver
+	policy        PolicyReader
 	now           func() time.Time
 	newMovementID func() stockmovement.ID
 }
@@ -71,7 +70,7 @@ type LogStockMovementHandler struct {
 // NewLogStockMovementHandler wires the handler. now is the injected clock
 // (nil → time.Now). newMovementID is the StockMovement-ID factory required by
 // TestArch_HandlersInjectIDFactory; tests inject a deterministic one.
-func NewLogStockMovementHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, window sellability.Resolver, now func() time.Time, newMovementID func() stockmovement.ID) LogStockMovementHandler {
+func NewLogStockMovementHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) LogStockMovementHandler {
 	if newMovementID == nil {
 		panic("command: NewLogStockMovementHandler newMovementID required")
 	}
@@ -79,7 +78,7 @@ func NewLogStockMovementHandler(uow pg.UnitOfWork, batches batch.Repository, mov
 		now = time.Now
 	}
 	return LogStockMovementHandler{
-		uow: uow, batches: batches, movements: movements, window: window,
+		uow: uow, batches: batches, movements: movements, policy: policy,
 		now: now, newMovementID: newMovementID,
 	}
 }
@@ -103,7 +102,7 @@ func (h LogStockMovementHandler) Handle(ctx context.Context, cmd LogStockMovemen
 	if err := cmd.Direction.CheckFor(cmd.Type); err != nil {
 		return LogStockMovementResult{}, err
 	}
-	w, err := h.window.Resolve(ctx, cmd.TenantID)
+	w, err := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
 	if err != nil {
 		return LogStockMovementResult{}, fmt.Errorf("log stock movement: %w", err)
 	}
@@ -115,7 +114,7 @@ func (h LogStockMovementHandler) Handle(ctx context.Context, cmd LogStockMovemen
 //
 // now is captured once in Handle so Batch.ApplyMovement's updatedAt and
 // StockMovement.occurredAt match exactly in audit/ledger queries.
-func (h LogStockMovementHandler) persist(ctx context.Context, cmd LogStockMovementCommand, magnitude int64, now time.Time, w sellability.Window) (LogStockMovementResult, error) {
+func (h LogStockMovementHandler) persist(ctx context.Context, cmd LogStockMovementCommand, magnitude int64, now time.Time, w batch.SaleWindow) (LogStockMovementResult, error) {
 	var result LogStockMovementResult
 	var warnings []string
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {

@@ -18,8 +18,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -138,7 +138,7 @@ func TestBatchRepository_ImportedBatchRoundTrips(t *testing.T) {
 
 	// The fill persists: the batch may now sell.
 	exp := monthEnd(2029, time.May)
-	require.NoError(t, command.NewFillBatchHandler(rig.batches, sellabilitytest.Resolver(fixedNow), nil).Handle(rig.ctx, command.FillBatchCommand{
+	require.NoError(t, command.NewFillBatchHandler(rig.batches, policytest.Default(), nil).Handle(rig.ctx, command.FillBatchCommand{
 		TenantID: rig.tid, ActorMembershipID: rig.actor, BatchID: bare.ID(), Fill: batch.Fill{ExpiryDate: &exp, MRPPaise: &mrp},
 	}))
 	filled, err := rig.batches.GetByID(rig.ctx, rig.tid, bare.ID())

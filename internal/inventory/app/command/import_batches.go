@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,9 +12,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
@@ -68,13 +67,13 @@ type ImportBatchesHandler struct {
 	d             importDeps
 	batches       batch.Repository
 	movements     stockmovement.Repository
-	policy        sellability.PolicyReader
+	policy        PolicyReader
 	newBatchID    func() batch.ID
 	newMovementID func() stockmovement.ID
 }
 
 // NewImportBatchesHandler wires the handler; every dependency is required (a nil now is time.Now).
-func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, policy sellability.PolicyReader,
+func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, policy PolicyReader,
 	suppliers SupplierFactsReader, ledger bulkimport.Ledger, events OutboxEnqueuer,
 	now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID, newChunkID func() uuid.UUID,
 ) ImportBatchesHandler {
@@ -174,7 +173,7 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 	if err != nil {
 		return nil, nil, err
 	}
-	w := sellability.FromPolicy(versioned.Policy, h.d.now())
+	w := batch.SaleWindowFrom(versioned.Policy, h.d.now())
 	for i, r := range req.Rows {
 		if res[i].State != "" {
 			continue
@@ -297,73 +296,30 @@ func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenant.ID, rows [
 }
 
 // build reads the row's printed values, links its maker and builds the batch with its opening
-// stock into d, answering the notes of every value it dropped or changed.
-func (h ImportBatchesHandler) build(c chunkMeta, w sellability.Window, r ImportBatchRow, maker func(makerRef) (SupplierFact, makerLink), d *batchDraft) ([]completeness.Note, error) {
-	spec, notes := batchSpec(w, r)
+// stock into d through the domain's one inbound rule ([receiving.Receive], lenient), answering the
+// notes of every value it dropped or changed.
+func (h ImportBatchesHandler) build(c chunkMeta, w batch.SaleWindow, r ImportBatchRow, maker func(makerRef) (SupplierFact, batch.MakerLink), d *batchDraft) ([]completeness.Note, error) {
+	printed, notes := batchSpec(r)
 	f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.ManufacturerName)})
-	linkMaker(&spec, f, link, d)
-	spec, dropped := batch.NormaliseImport(spec)
+	spec, dropped := printed.Normalise(batch.MakerFacts{Link: link, SupplierID: f.ID, Name: f.Name, MfgLicence: f.MfgLicence})
 	notes = append(notes, dropped...)
+	d.makerFills = spec.MakerFills
 	m, op := c.author()
-	now := h.d.now()
-	b, err := batch.NewImported(h.newBatchID(), d.productID, c.tenantID, m, op, spec, now)
+	ref := c.sourceReference()
+	spec.BatchID, spec.MovementID, spec.ProductID, spec.TenantID = h.newBatchID(), h.newMovementID().String(), d.productID, c.tenantID
+	spec.Actor, spec.Operator, spec.Reason, spec.SourceReference, spec.At = m, op, OpeningStockReason, &ref, h.d.now()
+	b, opening, stockNotes, err := receiving.Receive(spec, d.stock, w, product.Lenient)
 	if err != nil {
 		return nil, err
 	}
-	d.b = b
-	stock, original := d.stock, trimmed(r.OpeningStock)
-	switch {
-	case stock < 0:
-		notes = append(notes, note(importFieldOpeningStock, NoteNegativeStockZeroed, original))
-		return notes, nil
-	case stock == 0:
-		return notes, nil
-	case b.IsPastPrintedExpiry(w.Today):
-		notes = append(notes, note(importFieldOpeningStock, NoteExpiredNoStock, original))
-		return notes, nil
-	}
-	if err := b.ApplyMovement(batch.MovementInbound, stock, now, w.Today); err != nil {
-		return nil, fmt.Errorf("opening stock: %w", err)
-	}
-	ref := c.sourceReference()
-	d.opening, err = stockmovement.NewImported(h.newMovementID(), stockmovement.Spec{
-		BatchID: b.ID(), ProductID: b.ProductID(), TenantID: b.TenantID(), Type: batch.MovementInbound,
-		Quantity: stock, QuantityOnHandAfter: b.QuantityOnHand(), Reason: OpeningStockReason, ActorMembershipID: m,
-		SourceReference: &ref,
-	}, op, now)
-	if err != nil {
-		return nil, fmt.Errorf("opening stock movement: %w", err)
-	}
-	return notes, nil
-}
-
-// linkMaker links the batch's maker into spec. A supplier of the company is the batch's supplier;
-// an empty printed name takes its name, and an empty licence takes its manufacturing licence only
-// beside its own name (the printed one empty or the same, case ignored): a licence never lands
-// beside another maker's name. On a dry run, a supplier the importer assumes lands fills on commit
-// what it would fill now, as far as can be known: with no printed name, the name and the licence.
-func linkMaker(spec *batch.ImportSpec, f SupplierFact, link makerLink, d *batchDraft) {
-	switch link {
-	case makerLanded:
-		spec.SupplierID = f.ID
-		sameMaker := spec.ManufacturerName == "" || strings.EqualFold(spec.ManufacturerName, f.Name)
-		if spec.ManufacturerName == "" {
-			spec.ManufacturerName = f.Name
-		}
-		if sameMaker && spec.ManufacturingLicenceNumber == "" {
-			spec.ManufacturingLicenceNumber = f.MfgLicence
-		}
-	case makerAssumed:
-		if spec.ManufacturerName == "" {
-			d.makerFills = []string{batch.FieldManufacturerName, batch.FieldManufacturingLicenceNumber}
-		}
-	}
+	d.b, d.opening = b, opening
+	return append(notes, stockNotes...), nil
 }
 
 // batchSpec reads a row's printed values into the import spec, noting each it cannot take: an
 // expiry that is not YYYY-MM, a manufacture date that is not a date or is after the business day,
 // an amount that is not rupees.
-func batchSpec(w sellability.Window, r ImportBatchRow) (batch.ImportSpec, []completeness.Note) {
+func batchSpec(r ImportBatchRow) (batch.ImportSpec, []completeness.Note) {
 	var notes []completeness.Note
 	spec := batch.ImportSpec{
 		BatchNumber: trimmed(r.BatchNumber), ManufacturerName: trimmed(r.ManufacturerName),
@@ -377,13 +333,10 @@ func batchSpec(w sellability.Window, r ImportBatchRow) (batch.ImportSpec, []comp
 		}
 	}
 	if v := trimmed(r.ManufactureDate); v != "" {
-		switch m, ok := bulkimport.ParseDate(v); {
-		case !ok:
-			notes = append(notes, note(batch.FieldManufactureDate, completeness.NoteInvalid, v))
-		case checkManufactureDate(m, w) != nil:
-			notes = append(notes, note(batch.FieldManufactureDate, NoteInFuture, v))
-		default:
+		if m, ok := bulkimport.ParseDate(v); ok {
 			spec.ManufactureDate = m
+		} else {
+			notes = append(notes, note(batch.FieldManufactureDate, completeness.NoteInvalid, v))
 		}
 	}
 	for _, a := range []struct {

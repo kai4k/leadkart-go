@@ -3,9 +3,9 @@ package query
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -25,13 +25,15 @@ type FefoBatchesQuery struct {
 // FefoBatchesHandler returns the FEFO-ordered batch list.
 type FefoBatchesHandler struct {
 	batches batch.Repository
-	window  sellability.Resolver
+	policy  PolicyReader
+	now     func() time.Time
 }
 
 // NewFefoBatchesHandler wires the handler. window resolves the company expiry
 // rule (the business day and the one SQL bound) at the injected clock.
-func NewFefoBatchesHandler(batches batch.Repository, window sellability.Resolver) FefoBatchesHandler {
-	return FefoBatchesHandler{batches: batches, window: window}
+func NewFefoBatchesHandler(batches batch.Repository, policy PolicyReader, now func() time.Time) FefoBatchesHandler {
+	requireWindow("NewFefoBatchesHandler", policy, now)
+	return FefoBatchesHandler{batches: batches, policy: policy, now: now}
 }
 
 // Handle returns the FEFO-ordered batches for the product projected to
@@ -39,7 +41,7 @@ func NewFefoBatchesHandler(batches batch.Repository, window sellability.Resolver
 // Repository errors propagate; an empty result is `nil, nil` — the HTTP
 // layer normalises to `[]` in the JSON wire shape.
 func (h FefoBatchesHandler) Handle(ctx context.Context, q FefoBatchesQuery) ([]BatchView, error) {
-	w, err := h.window.Resolve(ctx, q.TenantID)
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return nil, fmt.Errorf("fefo batches: %w", err)
 	}

@@ -10,7 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -23,7 +23,7 @@ type lists struct {
 	classOff string
 }
 
-func policyLists(mode string) (sellabilitytest.Policy, lists) {
+func policyLists(mode string) (policytest.Reader, lists) {
 	l := lists{eighteen: uuid.NewString(), nilRated: uuid.NewString(), retired: uuid.NewString(), classA: uuid.NewString(), classB: uuid.NewString(), classOff: uuid.NewString()}
 	p := commercepolicy.Default()
 	p.Tax.GSTRates = []commercepolicy.GSTRate{
@@ -35,7 +35,7 @@ func policyLists(mode string) (sellabilitytest.Policy, lists) {
 		{ID: l.classA, Label: "Class A", Active: true}, {ID: l.classB, Label: "Class B", Active: true},
 		{ID: l.classOff, Label: "Class Off", Active: false},
 	}}
-	return sellabilitytest.Policy{Value: commercepolicy.Versioned{Version: 3, Policy: p}}, l
+	return policytest.Reader{Value: commercepolicy.Versioned{Version: 3, Policy: p}}, l
 }
 
 func newCreate(repo product.Repository, mode string) (command.CreateProductHandler, lists) {

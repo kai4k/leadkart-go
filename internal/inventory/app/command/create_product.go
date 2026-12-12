@@ -17,7 +17,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -67,7 +66,7 @@ type CreateProductResult struct {
 // Inventory replica of the policy.
 type CreateProductHandler struct {
 	products     product.Repository
-	policy       sellability.PolicyReader
+	policy       PolicyReader
 	now          func() time.Time
 	newProductID func() product.ID
 }
@@ -78,7 +77,7 @@ type CreateProductHandler struct {
 //
 // newProductID is the aggregate-ID factory per the
 // `TestArch_HandlersInjectIDFactory` discipline.
-func NewCreateProductHandler(products product.Repository, policy sellability.PolicyReader, now func() time.Time, newProductID func() product.ID) CreateProductHandler {
+func NewCreateProductHandler(products product.Repository, policy PolicyReader, now func() time.Time, newProductID func() product.ID) CreateProductHandler {
 	if newProductID == nil || policy == nil {
 		panic("command: NewCreateProductHandler newProductID and policy required")
 	}

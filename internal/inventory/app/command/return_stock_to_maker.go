@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
@@ -32,20 +31,20 @@ type ReturnStockToMakerCommand struct {
 type ReturnStockToMakerHandler struct {
 	batches       batch.Repository
 	movements     stockmovement.Repository
-	window        sellability.Resolver
+	policy        PolicyReader
 	now           func() time.Time
 	newMovementID func() stockmovement.ID
 }
 
 // NewReturnStockToMakerHandler wires the handler. newMovementID required; now nil → time.Now.
-func NewReturnStockToMakerHandler(batches batch.Repository, movements stockmovement.Repository, window sellability.Resolver, now func() time.Time, newMovementID func() stockmovement.ID) ReturnStockToMakerHandler {
+func NewReturnStockToMakerHandler(batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ReturnStockToMakerHandler {
 	if newMovementID == nil {
 		panic("command: NewReturnStockToMakerHandler newMovementID required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return ReturnStockToMakerHandler{batches: batches, movements: movements, window: window, now: now, newMovementID: newMovementID}
+	return ReturnStockToMakerHandler{batches: batches, movements: movements, policy: policy, now: now, newMovementID: newMovementID}
 }
 
 // Handle writes the return_to_maker movement. batch.ErrNotFound for a missing batch;
@@ -57,7 +56,7 @@ func (h ReturnStockToMakerHandler) Handle(ctx context.Context, cmd ReturnStockTo
 	if cmd.Quantity <= 0 {
 		return fmt.Errorf("%w: quantity must be > 0 (got %d)", batch.ErrInvalid, cmd.Quantity)
 	}
-	w, err := h.window.Resolve(ctx, cmd.TenantID)
+	w, err := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
 	if err != nil {
 		return fmt.Errorf("return stock to maker: %w", err)
 	}

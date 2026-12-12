@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -48,13 +47,13 @@ type UpdateProductCommand struct {
 // the repository's tx (TDL UpdateFn pattern, ADR 0004).
 type UpdateProductHandler struct {
 	products product.Repository
-	policy   sellability.PolicyReader
+	policy   PolicyReader
 	now      func() time.Time
 }
 
 // NewUpdateProductHandler wires the handler. now is the injected clock (nil →
 // time.Now).
-func NewUpdateProductHandler(products product.Repository, policy sellability.PolicyReader, now func() time.Time) UpdateProductHandler {
+func NewUpdateProductHandler(products product.Repository, policy PolicyReader, now func() time.Time) UpdateProductHandler {
 	if policy == nil {
 		panic("command: NewUpdateProductHandler policy required")
 	}

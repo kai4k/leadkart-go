@@ -14,4 +14,3 @@ internal/inventory/app/command/return_stock_to_maker.go
 internal/inventory/app/command/ship_order_stock.go
 internal/inventory/app/command/update_product.go
 internal/inventory/app/jobs/jobs.go
-internal/inventory/app/sellability/sellability.go

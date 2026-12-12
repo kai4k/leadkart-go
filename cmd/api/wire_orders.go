@@ -23,7 +23,6 @@ import (
 
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
-	inventorysellability "github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -89,7 +88,7 @@ func wireOrders(deps hostDeps, imports importDeps) ordersapp.Application {
 	// Inventory query judged on the company business day.
 	heldStock := inventoryadapters.NewStockMovementRepository(pool, tx)
 	stockGuard := bridges.HeldStockExpiry{Held: inventoryquery.NewOrderHoldExpiryHandler(
-		heldStock, inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), now))}
+		heldStock, inventoryadapters.NewPolicyReplicaRepository(pool, tx), clockOr(now))}
 	newQuotationID := func() quotation.ID { return quotation.ID(ids.NewV7().String()) }
 	newOrderID := func() order.ID { return order.ID(ids.NewV7().String()) }
 	newInvoiceID := func() invoice.ID { return invoice.ID(ids.NewV7().String()) }
@@ -115,7 +114,7 @@ func wireOrders(deps hostDeps, imports importDeps) ordersapp.Application {
 
 	// Price integrity: every price on a quotation line comes from Inventory's product master.
 	prices := bridges.CatalogPrices{Prices: inventoryquery.NewProductPricesHandler(inventoryadapters.NewProductReader(pool, tx),
-		inventorysellability.NewResolver(inventoryadapters.NewPolicyReplicaRepository(pool, tx), now))}
+		inventoryadapters.NewPolicyReplicaRepository(pool, tx), clockOr(now))}
 	approvals := ordersadapters.NewApprovalRepository(pool, tx)
 	writeOffs := ordersadapters.NewWriteOffRepository(pool, tx)
 	balances := ordersadapters.NewReceivableBalances(pool, tx)

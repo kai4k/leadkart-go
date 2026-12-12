@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"context"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
 	"sync"
 	"testing"
 
@@ -11,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
@@ -150,7 +150,7 @@ func TestReserveOrderStock_LocksBatchesInIDOrder(t *testing.T) {
 		loProduct, hiProduct = p2, p1
 	}
 
-	h := command.NewReserveOrderStockHandler(&fakeUoW{}, lockingBatchRepo{Repository: batches, log: log}, movements, &fakeReservationLedger{}, &fakeEnqueuer{}, sellabilitytest.Resolver(fixedNow), fixedClock, testNewMovementID)
+	h := command.NewReserveOrderStockHandler(&fakeUoW{}, lockingBatchRepo{Repository: batches, log: log}, movements, &fakeReservationLedger{}, &fakeEnqueuer{}, policytest.Default(), fixedClock, testNewMovementID)
 	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{
 		TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: actor,
 		// the line of the HIGHER batch id first
