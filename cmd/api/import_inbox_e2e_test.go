@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ import (
 
 // The Import inbox (workbook importer plan 2026-12-09, Task 11) through the real public chain,
 // Postgres and the outbox: GET /api/v1/imports/inbox, GET /api/v1/imports/inbox/{rowId} and
-// POST /api/v1/imports/inbox/{rowId}/retry, wired as cmd/api wires them (withInboxRetry).
+// PATCH /api/v1/imports/inbox/{rowId}, wired as cmd/api wires them.
 
 // newInboxWorld is a chain fixture serving the per-row kinds and the imports module with its retry,
 // every kind's handler over the one ledger, as main builds them (wireImporting).
@@ -63,10 +64,9 @@ func waitForLine(t *testing.T, f e2eFixture, token string, importID uuid.UUID, w
 	})
 }
 
-// A retry that lands a product moves its log line (failed −1, created +1) and lands the batch that
-// waited for it, whose own line moves the same way; each line takes one retry chunk and keeps its
-// status.
-func TestE2E_Inbox_RetryUpdatesTheLog(t *testing.T) {
+// An edit of a held product changes its payload and nothing else: the row stays open with its batch
+// waiting and no log line moves (retrying lands the rows, from the kinds' own modules).
+func TestE2E_Inbox_EditKeepsTheRowOpenAndMovesNoLine(t *testing.T) {
 	f, owner := newInboxWorld(t)
 	runImportLog(t, f)
 	c := catalogClient{f: f, owner: owner}
@@ -100,21 +100,17 @@ func TestE2E_Inbox_RetryUpdatesTheLog(t *testing.T) {
 		t.Fatalf("P9 payload: %v", err)
 	}
 	payload["name"] = "NEMOCIN 500"
-	r = c.send(t, "/api/v1/imports/inbox/"+p9.ID+"/retry", token, uuid.NewString(), map[string]any{"version": p9.Version, "payload": payload})
-	f.wantStatus(t, "retry P9", r, http.StatusOK)
+	r = f.doWithHeaders(t, http.MethodPatch, "/api/v1/imports/inbox/"+p9.ID, token, map[string]any{"version": p9.Version, "payload": payload},
+		map[string]string{"X-Command-Id": uuid.NewString(), "X-Forwarded-For": "198.51.100.11"})
+	f.wantStatus(t, "edit P9", r, http.StatusOK)
 	row := decodeInto[importsports.InboxRowDto](t, r.body)
-	if row.Status != "resolved" || row.ResolvedState != "incomplete" || row.RecordID == "" ||
-		len(row.WaitingChildren) != 1 || row.WaitingChildren[0].Status != "resolved" {
-		t.Fatalf("retried P9 = %+v", row)
+	if row.Status != "open" || row.Version != p9.Version+1 || len(row.WaitingChildren) != 1 || row.WaitingChildren[0].Status != "open" ||
+		!strings.Contains(string(row.Payload), "NEMOCIN 500") {
+		t.Fatalf("edited P9 = %+v, want it open at the next version with its new payload and B1 still waiting", row)
 	}
-
-	waitForLine(t, f, token, impP, "the products line after the retry", inboxLogLine{CreatedCount: 2, FailedCount: 0, Status: "done"})
-	waitForLine(t, f, token, impB, "the batches line after the retry", inboxLogLine{CreatedCount: 2, FailedCount: 0, Status: "done"})
-	r = f.do(t, http.MethodGet, "/api/v1/imports/inbox?import_id="+impB.String(), token, nil)
-	f.wantStatus(t, "list the batches' open rows", r, http.StatusOK)
-	if left := decodeInto[importsports.ListInboxResponse](t, r.body).Items; len(left) != 0 {
-		t.Fatalf("open rows of the batches import = %+v, want none", left)
-	}
+	// an edit lands nothing: both lines keep their counts (the products module's retry moves them)
+	waitForLine(t, f, token, impP, "the products line after the edit", inboxLogLine{CreatedCount: 1, FailedCount: 1, Status: "done"})
+	waitForLine(t, f, token, impB, "the batches line after the edit", inboxLogLine{CreatedCount: 1, FailedCount: 1, Status: "done"})
 }
 
 // Every per-row kind's real handler, in its retry mode through the inbox's landers, answers a key its
@@ -166,7 +162,7 @@ func TestE2E_Inbox_ARetryOfAKeyItsImportClaimedIsAlreadyThere(t *testing.T) {
 	}
 }
 
-// Another company's inbox row does not exist for the caller: its read, retry and dismissal are 404
+// Another company's inbox row does not exist for the caller: its read, edit and dismissal are 404
 // inbox_row_not_found, and listing by the other company's import finds nothing (Task 11 review M6).
 func TestE2E_Inbox_AnotherCompanysRowIsNotFound(t *testing.T) {
 	f, owner := newInboxWorld(t)
@@ -192,8 +188,9 @@ func TestE2E_Inbox_AnotherCompanysRowIsNotFound(t *testing.T) {
 		r    httpResp
 	}{
 		{"read", f.do(t, http.MethodGet, "/api/v1/imports/inbox/"+row.ID, other.AccessToken, nil)},
-		{"retry", c.send(t, "/api/v1/imports/inbox/"+row.ID+"/retry", other.AccessToken, uuid.NewString(),
-			map[string]any{"version": row.Version})},
+		{"edit", f.doWithHeaders(t, http.MethodPatch, "/api/v1/imports/inbox/"+row.ID, other.AccessToken,
+			map[string]any{"version": row.Version, "payload": map[string]string{"source_key": "P9"}},
+			map[string]string{"X-Command-Id": uuid.NewString(), "X-Forwarded-For": "198.51.100.11"})},
 		{"dismiss", c.send(t, "/api/v1/imports/inbox/"+row.ID+"/dismiss", other.AccessToken, uuid.NewString(),
 			map[string]any{"version": row.Version, "reason": "Not ours"})},
 	} {

@@ -19,8 +19,10 @@ type Commands struct {
 	LandRows command.LandRowsHandler
 	// DismissRow dismisses an Import inbox row (ADR 0081).
 	DismissRow command.DismissRowHandler
-	// RetryRow retries an Import inbox row through its kind's handler: wired (cmd/api) once every per-row
-	// kind's module is built; its route is served only then.
+	// EditRow edits an open Import inbox row's payload (design 2026-12-12 §4.2.3); the row's owning module retries it.
+	EditRow command.EditRowHandler
+	// RetryRow retries an Import inbox row through its kind's handler (X3 deletes it; no route serves it any more): wired (cmd/api) once every per-row
+	// kind's module is built.
 	RetryRow *command.RetryRowHandler
 }
 
@@ -31,4 +33,6 @@ type Queries struct {
 	KnownKeys   query.KnownKeysHandler
 	ListInbox   query.ListInboxHandler
 	GetInboxRow query.GetInboxRowHandler
+	// GetHeldRow is the query port the kinds' retry routes read a held row through.
+	GetHeldRow query.GetHeldRowHandler
 }

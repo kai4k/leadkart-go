@@ -1,7 +1,7 @@
 // Package ports holds the imports module's inbound adapters: the import log's HTTP reads, the import
 // inbox and, in subscribers/, the chunk-event handlers. Per ADR 0046 the wire shapes here are mirrored
 // in api/openapi.yaml (ImportLogEntry, ListImportsResponse, InboxRowSummary, InboxRow, InboxChild,
-// ListInboxResponse, RetryInboxRowRequest, DismissInboxRowRequest); the route-spec drift test gates
+// ListInboxResponse, InboxRowEditRequest, DismissInboxRowRequest); the route-spec drift test gates
 // the routes.
 package ports
 
@@ -43,7 +43,7 @@ type ListImportsResponse struct {
 // InboxRowSummaryDto is one row of the Import inbox as the list answers it (ADR 0081): the row as it
 // was held or last edited (payload, the kind's row as JSON), why it is to fix and the parent it waits
 // for, how it was resolved (record_id, resolved_state) or dismissed (dismiss_reason), and its version
-// (a retry or a dismissal names the version it read).
+// (an edit or a dismissal names the version it read).
 type InboxRowSummaryDto struct {
 	ID            string              `json:"id"`
 	ImportID      string              `json:"import_id"`
@@ -61,7 +61,7 @@ type InboxRowSummaryDto struct {
 	Version       int64               `json:"version"`
 }
 
-// InboxRowDto is one row of the Import inbox as its own read, its retry and its dismissal answer it:
+// InboxRowDto is one row of the Import inbox as its own read, its edit and its dismissal answer it:
 // the summary and the rows waiting (or that waited) for it.
 type InboxRowDto struct {
 	InboxRowSummaryDto
@@ -86,11 +86,11 @@ type ListInboxResponse struct {
 	NextCursor string               `json:"next_cursor,omitzero"`
 }
 
-// RetryInboxRowRequest is POST /api/v1/imports/inbox/{rowId}/retry: the version the caller read and,
-// optionally, the edited row (the kind's row as JSON; its source_key is not editable).
-type RetryInboxRowRequest struct {
-	Version *int64           `json:"version"`
-	Payload *json.RawMessage `json:"payload,omitzero"`
+// InboxRowEditRequest is PATCH /api/v1/imports/inbox/{rowId}: the version the caller read and the edited row
+// (one JSON object of strings; its source_key is the row's own, or on a keyless row the key it names).
+type InboxRowEditRequest struct {
+	Version *int64          `json:"version"`
+	Payload json.RawMessage `json:"payload"`
 }
 
 // DismissInboxRowRequest is POST /api/v1/imports/inbox/{rowId}/dismiss: the version the caller read
@@ -98,14 +98,6 @@ type RetryInboxRowRequest struct {
 type DismissInboxRowRequest struct {
 	Version *int64 `json:"version"`
 	Reason  string `json:"reason"`
-}
-
-// RetryInboxRowAnswer is the answer of POST /api/v1/imports/inbox/{rowId}/retry: the row as its GET
-// answers it (ADR 0074) and, when another transaction raced the landing of some of its children, those
-// children (children_left_open: still open, to retry; the row's own fix committed).
-type RetryInboxRowAnswer struct {
-	InboxRowDto
-	ChildrenLeftOpen []string `json:"children_left_open,omitzero"`
 }
 
 // TwinProblem is the 409 inbox_row_duplicate refusal: the RFC 9457 problem and twin_row_id, the open row

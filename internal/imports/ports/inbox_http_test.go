@@ -6,14 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -23,7 +21,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/app/query"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
-	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox/inboxtest"
 )
@@ -64,52 +61,17 @@ func holdInbox(t *testing.T, rows *inboxtest.FakeRepository, id inbox.ID, kind, 
 	}
 }
 
-// landsAll lands every row created, resolving its open inbox rows as the kind's claim does; a payload
-// with "clash" in it stays to fix, one with "race" meets a key another transaction took.
-type landsAll struct{ rows *inboxtest.FakeRepository }
-
-func (l landsAll) Land(ctx context.Context, in command.LandRows) ([]bulkimport.Landed, error) {
-	out := make([]bulkimport.Landed, len(in.Payloads))
-	for i, p := range in.Payloads {
-		var row struct {
-			Key string `json:"source_key"`
-		}
-		if err := json.Unmarshal(p, &row); err != nil {
-			return nil, err
-		}
-		switch {
-		case strings.Contains(string(p), "race"):
-			return nil, bulkimport.ErrConflict
-		case strings.Contains(string(p), "clash"):
-			out[i] = bulkimport.Landed{Index: i, SourceKey: row.Key, State: bulkimport.StateToFix,
-				Reasons: []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "sku", RecordID: recordP9}}}
-			continue
-		}
-		out[i] = bulkimport.Landed{Index: i, SourceKey: row.Key, State: bulkimport.StateCreated, ID: recordP9}
-		if err := l.rows.UpdateOpenByKeys(ctx, in.TenantID, string(in.Kind), []string{row.Key}, func(r *inbox.Row) (bool, error) {
-			return true, r.Resolve(recordP9, inbox.LandedCreated, httpNow)
-		}); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
 // inboxApp is the imports app over in-memory fakes: product P9 to fix, batch B1 waiting for it.
 func inboxApp(t *testing.T) (app.Application, *inboxtest.FakeRepository) {
 	t.Helper()
 	rows := inboxtest.NewFakeRepository()
 	holdInbox(t, rows, productRow, "products", "P9", `{"name":"NEMOCIN","sku":"NEM500","source_key":"P9"}`, nil)
 	holdInbox(t, rows, batchRow, "batches", "B1", `{"product_key":"P9","source_key":"B1"}`, &inbox.Ref{Kind: "products", SourceKey: "P9"})
-	landers := map[bulkimport.Kind]command.RowLander{}
-	for _, k := range bulkimport.Kinds() {
-		landers[k] = landsAll{rows: rows}
-	}
 	clock := func() time.Time { return httpNow }
-	retry := command.NewRetryRowHandler(inlineUoW{}, rows, importlogtest.NewFakeRepository(), landers, clock)
 	return app.Application{
-		Commands: app.Commands{RetryRow: &retry, DismissRow: command.NewDismissRowHandler(inlineUoW{}, rows, clock)},
-		Queries:  app.Queries{ListInbox: query.NewListInboxHandler(rows), GetInboxRow: query.NewGetInboxRowHandler(rows)},
+		Commands: app.Commands{DismissRow: command.NewDismissRowHandler(inlineUoW{}, rows, clock),
+			EditRow: command.NewEditRowHandler(inlineUoW{}, rows, clock)},
+		Queries: app.Queries{ListInbox: query.NewListInboxHandler(rows), GetInboxRow: query.NewGetInboxRowHandler(rows)},
 	}, rows
 }
 
@@ -127,7 +89,7 @@ func serveInbox(t *testing.T, a app.Application, c *jwt.Claims, method, target, 
 	log := silentLogFn()
 	mux.Handle("GET /api/v1/imports/inbox", handleListInbox(log, a))
 	mux.Handle("GET /api/v1/imports/inbox/{rowId}", handleGetInboxRow(log, a))
-	mux.Handle("POST /api/v1/imports/inbox/{rowId}/retry", handleRetryInboxRow(log, a))
+	mux.Handle("PATCH /api/v1/imports/inbox/{rowId}", handleEditInboxRow(log, a))
 	mux.Handle("POST /api/v1/imports/inbox/{rowId}/dismiss", handleDismissInboxRow(log, a))
 	ctx := tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(c.TenantID))
 	r := httptest.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
@@ -152,7 +114,7 @@ func TestInboxHTTP_KindNeedsItsImportPermission(t *testing.T) {
 	suppliersOnly := importer(p.Purchase.Suppliers.Import)
 	wantProblem(t, serveInbox(t, a, suppliersOnly, http.MethodGet, "/api/v1/imports/inbox?kind=products", "", ""), http.StatusForbidden, ErrCodeForbidden)
 	wantProblem(t, serveInbox(t, a, suppliersOnly, http.MethodGet, "/api/v1/imports/inbox/"+productRow.String(), "", ""), http.StatusNotFound, ErrCodeInboxRowNotFound)
-	wantProblem(t, serveInbox(t, a, suppliersOnly, http.MethodPost, "/api/v1/imports/inbox/"+productRow.String()+"/retry", "", `{"version":0}`),
+	wantProblem(t, serveInbox(t, a, suppliersOnly, http.MethodPatch, "/api/v1/imports/inbox/"+productRow.String(), "", `{"version":0,"payload":{"source_key":"P9"}}`),
 		http.StatusNotFound, ErrCodeInboxRowNotFound)
 	wantProblem(t, serveInbox(t, a, suppliersOnly, http.MethodPost, "/api/v1/imports/inbox/"+productRow.String()+"/dismiss", "", `{"version":0,"reason":"x"}`),
 		http.StatusNotFound, ErrCodeInboxRowNotFound)
@@ -201,38 +163,36 @@ func TestInboxHTTP_GetAnswersTheRowAndItsChildren(t *testing.T) {
 	}
 }
 
-// A retry answers the row as its GET (ADR 0074); a stale version, a closed row, an edited key and a
-// race are refused with their codes.
-func TestInboxHTTP_Retry(t *testing.T) {
+// A PATCH answers the row as its GET (ADR 0074) and lands nothing; a stale version, a closed row, an
+// edited key and a non-string member are refused with their codes.
+func TestImportsHTTP_PatchAnswersTheRow(t *testing.T) {
 	t.Parallel()
 	catalog := importer(permission.IdentityPermissions.Inventory.Catalog.Import)
-	retry := func(a app.Application, body string) *httptest.ResponseRecorder {
-		return serveInbox(t, a, catalog, http.MethodPost, "/api/v1/imports/inbox/"+productRow.String()+"/retry", "", body)
-	}
 	a, _ := inboxApp(t)
-	wantProblem(t, retry(a, `{"version":3}`), http.StatusConflict, ErrCodeVersionConflict)
-	wantProblem(t, retry(a, `{}`), http.StatusBadRequest, ErrCodeInvalidBody)
-	wantProblem(t, retry(a, `{"version":0,"colour":1}`), http.StatusBadRequest, ErrCodeInvalidBody)
-	rec := retry(a, `{"version":0,"payload":{"source_key":"P10","name":"NEMOCIN","sku":"NEM500-B"}}`)
+	patch := func(body string) *httptest.ResponseRecorder {
+		return serveInbox(t, a, catalog, http.MethodPatch, "/api/v1/imports/inbox/"+productRow.String(), "", body)
+	}
+	wantProblem(t, patch(`{"version":3,"payload":{"source_key":"P9"}}`), http.StatusConflict, ErrCodeVersionConflict)
+	wantProblem(t, patch(`{"payload":{"source_key":"P9"}}`), http.StatusBadRequest, ErrCodeInvalidBody)
+	wantProblem(t, patch(`{"version":0}`), http.StatusBadRequest, ErrCodeInvalidBody)
+	wantProblem(t, patch(`{"version":0,"payload":{"source_key":"P9"},"colour":1}`), http.StatusBadRequest, ErrCodeInvalidBody)
+	rec := patch(`{"version":0,"payload":{"source_key":"P10","name":"NEMOCIN","sku":"NEM500-B"}}`)
 	wantProblem(t, rec, http.StatusUnprocessableEntity, ErrCodeInboxPayloadInvalid)
 	if !strings.Contains(rec.Body.String(), `"source_key":["not_editable"]`) {
 		t.Fatalf("body = %s, want errors.source_key not_editable", rec.Body.String())
 	}
-	// The fakes keep no transaction, so the race runs on its own app: Postgres rolls the edit back.
-	raced, _ := inboxApp(t)
-	wantProblem(t, retry(raced, `{"version":0,"payload":{"source_key":"P9","name":"race"}}`), http.StatusConflict, bulkimport.ErrCodeConflict)
+	rec = patch(`{"version":0,"payload":{"source_key":"P9","mrp":12.5}}`)
+	wantProblem(t, rec, http.StatusUnprocessableEntity, ErrCodeInboxPayloadInvalid)
+	if !strings.Contains(rec.Body.String(), `"mrp":["invalid"]`) {
+		t.Fatalf("body = %s, want errors.mrp invalid", rec.Body.String())
+	}
 
-	rec = retry(a, `{"version":0,"payload":{"source_key":"P9","name":"clash"}}`)
-	if d := decodeRow(t, rec); rec.Code != http.StatusOK || d.Status != "open" || d.Version != 2 {
-		t.Fatalf("still to fix: %d %s", rec.Code, rec.Body.String())
-	}
-	rec = retry(a, `{"version":2,"payload":{"source_key":"P9","name":"NEMOCIN 500","sku":"NEM500-B"}}`)
+	rec = patch(`{"version":0,"payload":{"source_key":"P9","name":"NEMOCIN 500","sku":"NEM500-B"}}`)
 	d := decodeRow(t, rec)
-	if rec.Code != http.StatusOK || d.Status != "resolved" || d.RecordID != recordP9 || d.ResolvedState != "created" ||
-		len(d.WaitingChildren) != 1 || d.WaitingChildren[0].Status != "resolved" {
-		t.Fatalf("fixed: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || d.Status != "open" || d.Version != 1 ||
+		!strings.Contains(rec.Body.String(), `"payload":{"name":"NEMOCIN 500"`) || len(d.WaitingChildren) != 1 || d.WaitingChildren[0].Status != "open" {
+		t.Fatalf("edited: %d %s, want the open row at version 1 with its new payload and its child still waiting", rec.Code, rec.Body.String())
 	}
-	wantProblem(t, retry(a, `{"version":`+strconv.FormatInt(d.Version, 10)+`}`), http.StatusConflict, ErrCodeInboxRowClosed)
 }
 
 func TestInboxHTTP_Dismiss(t *testing.T) {

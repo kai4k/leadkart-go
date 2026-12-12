@@ -36,6 +36,7 @@ func wireImports(deps hostDeps) importsapp.Application {
 			LandRows: importscommand.NewLandRowsHandler(keys, rows, now,
 				func() importsinbox.ID { return importsinbox.ID(ids.NewV7().String()) }),
 			DismissRow: importscommand.NewDismissRowHandler(tx, rows, now),
+			EditRow:    importscommand.NewEditRowHandler(tx, rows, now),
 		},
 		Queries: importsapp.Queries{
 			ListImports: importsquery.NewListImportsHandler(log, now),
@@ -43,6 +44,7 @@ func wireImports(deps hostDeps) importsapp.Application {
 			KnownKeys:   importsquery.NewKnownKeysHandler(keys),
 			ListInbox:   importsquery.NewListInboxHandler(rows),
 			GetInboxRow: importsquery.NewGetInboxRowHandler(rows),
+			GetHeldRow:  importsquery.NewGetHeldRowHandler(rows),
 		},
 	}
 }
