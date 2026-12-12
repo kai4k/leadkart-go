@@ -102,7 +102,6 @@ func wireImporting(deps hostDeps) importingApps {
 // handlers are the per-row kinds' import handlers the Import inbox's retry lands through.
 func (a importingApps) handlers() bridges.ImportHandlers {
 	return bridges.ImportHandlers{
-		Suppliers:        a.Purchase.Commands.ImportSuppliers,
 		Products:         a.Inventory.Commands.ImportProducts,
 		Batches:          a.Inventory.Commands.ImportBatches,
 		CustomerAccounts: a.Orders.Commands.ImportCustomerAccounts,

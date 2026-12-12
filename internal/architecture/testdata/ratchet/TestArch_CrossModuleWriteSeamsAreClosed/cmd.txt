@@ -7,7 +7,6 @@ cmd/internal/bridges/import_landers.go:inventorycommand.ImportBatchesHandler
 cmd/internal/bridges/import_landers.go:inventorycommand.ImportProductsHandler
 cmd/internal/bridges/import_landers.go:orderscommand.ImportCustomerAccountsHandler
 cmd/internal/bridges/import_landers.go:orderscommand.ImportOpeningBillsHandler
-cmd/internal/bridges/import_landers.go:purchasecommand.ImportSuppliersHandler
 cmd/internal/bridges/import_ledger.go:importscommand.LandRowsHandler
 cmd/internal/bridges/opening_payables.go:purchasecommand.ImportOpeningPayablesHandler
 # Owner X2 (design 4.1 row 22): Home reads its approvals queue through the Home query.

@@ -9,6 +9,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -173,4 +176,24 @@ func companyStateOf(ctx context.Context, r CompanyStateResolver, tenantID tenant
 		return "", err
 	}
 	return c.State()
+}
+
+// Refusals of a retry from the Import inbox (design 2026-12-12 §4.2.3), each a wire code in ports. The
+// [HeldRowReader] answers [ErrHeldRowNotFound]; a kind's retry handler answers the rest.
+var (
+	// ErrHeldRowNotFound — no such held row, or one of another kind or company (404 inbox_row_not_found).
+	ErrHeldRowNotFound = errors.New("purchase: held row not found")
+	// ErrHeldRowClosed — the row is resolved or dismissed (409 inbox_row_closed).
+	ErrHeldRowClosed = errors.New("purchase: the held row is closed")
+	// ErrHeldRowMoved — the row is no longer at the version the caller read: an edit won (409 version_conflict).
+	ErrHeldRowMoved = errors.New("purchase: the held row changed since it was read")
+	// ErrHeldPayloadInvalid — the row's payload is no row of the kind (422 inbox_payload_invalid).
+	ErrHeldPayloadInvalid = errors.New("purchase: the held row's payload is not a row of this kind")
+)
+
+// HeldRowReader reads one held row of the Import inbox: its import, kind, key, payload (the row as
+// sent), version and whether it is still open. Bound at the composition root to the imports module's
+// held-row query (a read in its own transaction); [ErrHeldRowNotFound] when there is no such row.
+type HeldRowReader interface {
+	HeldRow(ctx context.Context, tenantID tenant.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
 }

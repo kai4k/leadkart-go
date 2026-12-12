@@ -2,7 +2,6 @@
 # Owner P6 (M2): constructors panic on a nil now.
 internal/purchase/app/command/apply_advance.go
 internal/purchase/app/command/debit_note_commands.go
-internal/purchase/app/command/import_suppliers.go
 internal/purchase/app/command/jobwork_commands.go
 internal/purchase/app/command/material_commands.go
 internal/purchase/app/command/post_bill.go

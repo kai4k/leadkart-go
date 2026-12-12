@@ -1,7 +1,9 @@
 package command
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -64,14 +66,17 @@ const (
 
 // ImportSuppliersCommand is one chunk of a supplier import into TenantID by Actor (exactly one of a
 // member and an operator person, preflight H1). CommandID is the request's X-Command-Id: a commit
-// requires one. Retry marks a retry from the Import inbox: it runs as one step of the inbox's own
-// transaction (pg.ErrNoActiveTx without one), holds nothing and its event says so.
+// requires one. Retry marks a retry of rows the Import inbox holds (design 2026-12-12 §4.2.3): the rows
+// are read through the [HeldRowReader] and land under the import that held them, so Request carries
+// none; ChunkID names the chunk (zero: a fresh one; the released-rows subscriber derives one, so a
+// redelivery is the same chunk to the import log).
 type ImportSuppliersCommand struct {
 	TenantID  tenant.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportSupplierRow]
 	CommandID uuid.UUID
-	Retry     bool
+	Retry     *bulkimport.RetryOf
+	ChunkID   uuid.UUID
 }
 
 // ImportEventEnqueuer writes the chunk events no aggregate carries to the outbox, in the transaction on
@@ -82,37 +87,34 @@ type ImportEventEnqueuer interface {
 
 // ImportSuppliersHandler lands a chunk of the Suppliers sheet row by row (ADR 0081): every row ends
 // created, incomplete (its kind's licences missing: [supplier.Supplier.MissingFields], which block only
-// receiving goods), already there, or to fix. bulkimport.Triage applies rules 1 to 3; this handler
-// rule 4 (an active row whose GSTIN a live supplier holds under another key clashes, and so does a
-// repeat of an active row's GSTIN in the chunk; an inactive row never clashes) and rules 6 and 7
-// (values it cannot keep are dropped with a note, by [supplier.NormaliseImport], which every row
-// answers, a to-fix row too; a supplier with no state is to fix). An import never goes through a
-// hand-made supplier's licence refusal: a missing licence lands the row incomplete.
+// receiving goods), already there, or to fix. bulkimport.Triage applies rules 1 to 3, a key already there
+// being one a supplier carries (the record is its own claim, design §4.2.1); the one GSTIN rule
+// [supplier.GSTINClashes] is rule 4, and this handler rules 6 and 7 (values it cannot keep are dropped
+// with a note, by [supplier.NormaliseImport], which every row answers, a to-fix row too; a supplier with
+// no state is to fix). An import never goes through a hand-made supplier's licence refusal: a missing
+// licence lands the row incomplete.
 //
 // A dry run reads only. A commit is one tenant transaction: the created and incomplete suppliers in
-// one statement, then one bulkimport.Ledger.Land (the rows' claims, then the to-fix rows held in the
-// Import inbox), then ONE SuppliersImportedV1. A retry from the inbox does the same inside the
-// caller's transaction and holds nothing.
+// one statement (with their Registered event), then ONE SuppliersImportedV1 that carries the chunk's
+// claims and its to-fix rows for the Import inbox, which the imports module projects. A retry reads its
+// held rows, lands them the same way under their import, and its event names them (Retried).
 type ImportSuppliersHandler struct {
 	uow        pg.TenantUnitOfWork
 	suppliers  supplier.Repository
-	ledger     bulkimport.Ledger
+	held       HeldRowReader
 	events     ImportEventEnqueuer
 	now        func() time.Time
 	newID      func() supplier.ID
 	newChunkID func() uuid.UUID
 }
 
-// NewImportSuppliersHandler wires the handler; every dependency is required (a nil now is time.Now).
-func NewImportSuppliersHandler(uow pg.TenantUnitOfWork, suppliers supplier.Repository, ledger bulkimport.Ledger, events ImportEventEnqueuer, now func() time.Time, newID func() supplier.ID, newChunkID func() uuid.UUID,
+// NewImportSuppliersHandler wires the handler; every dependency is required.
+func NewImportSuppliersHandler(uow pg.TenantUnitOfWork, suppliers supplier.Repository, held HeldRowReader, events ImportEventEnqueuer, now func() time.Time, newID func() supplier.ID, newChunkID func() uuid.UUID,
 ) ImportSuppliersHandler {
-	if uow == nil || suppliers == nil || ledger == nil || events == nil || newID == nil || newChunkID == nil {
+	if uow == nil || suppliers == nil || held == nil || events == nil || now == nil || newID == nil || newChunkID == nil {
 		panic("command: NewImportSuppliersHandler all dependencies required")
 	}
-	if now == nil {
-		now = time.Now
-	}
-	return ImportSuppliersHandler{uow: uow, suppliers: suppliers, ledger: ledger, events: events, now: now,
+	return ImportSuppliersHandler{uow: uow, suppliers: suppliers, held: held, events: events, now: now,
 		newID: newID, newChunkID: newChunkID}
 }
 
@@ -121,57 +123,137 @@ func NewImportSuppliersHandler(uow pg.TenantUnitOfWork, suppliers supplier.Repos
 // is checked again here (the port checked it and spent the company's bulk budget first). A record or a key another import
 // took under the commit is bulkimport.ErrConflict, and nothing of the chunk is written.
 func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersCommand) (bulkimport.LandingResult, error) {
-	if err := bulkimport.CheckStart(bulkimport.Start{Actor: cmd.Actor,
-		ImportID: cmd.Request.ImportID, DryRun: cmd.Request.DryRun, Retry: cmd.Retry, CommandID: cmd.CommandID}); err != nil {
-		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", err)
+	if cmd.Retry != nil {
+		return h.retry(ctx, cmd)
 	}
-	if cmd.Retry {
-		if err := pg.RequireTx(ctx); err != nil {
-			return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: retry: %w", err)
-		}
+	if err := bulkimport.CheckStart(bulkimport.Start{Actor: cmd.Actor,
+		ImportID: cmd.Request.ImportID, DryRun: cmd.Request.DryRun, CommandID: cmd.CommandID}); err != nil {
+		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", err)
 	}
 	now := h.now()
 	var out []bulkimport.Landed
 	var err error
-	switch {
-	case cmd.Retry:
-		out, err = h.land(ctx, cmd, now)
-	case cmd.Request.DryRun:
-		out, _, _, err = h.decide(ctx, cmd, now)
+	if cmd.Request.DryRun {
+		out, _, _, err = h.decide(ctx, cmd.TenantID, cmd.Actor, cmd.Request, false, now)
 		bulkimport.ForDryRun(out)
-	default:
+	} else {
 		err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
 			var lerr error
-			out, lerr = h.land(ctx, cmd, now)
+			out, lerr = h.land(ctx, cmd, cmd.Request, nil, now)
 			return lerr
 		})
 	}
-	if errors.Is(err, supplier.ErrGSTINTaken) {
-		err = fmt.Errorf("import suppliers: %w", bulkimport.ErrConflict)
-	}
-	if err != nil {
+	if err = asConflict(err); err != nil {
 		return bulkimport.LandingResult{}, err
 	}
 	return bulkimport.LandingResult{ImportID: cmd.Request.ImportID, Rows: out}, nil
 }
 
-// land writes what decide judged, in the transaction on ctx: the new suppliers, the ledger tail
-// ([bulkimport.Commit]: no holds on a retry) and the chunk's event.
-func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCommand, now time.Time) ([]bulkimport.Landed, error) {
-	out, made, holds, err := h.decide(ctx, cmd, now)
+// asConflict maps what two commits racing for one record or key raise to the bulk contract's conflict.
+func asConflict(err error) error {
+	if errors.Is(err, supplier.ErrGSTINTaken) || errors.Is(err, supplier.ErrSourceKeyTaken) {
+		return fmt.Errorf("import suppliers: %w", bulkimport.ErrConflict)
+	}
+	return err
+}
+
+// retry lands the held rows cmd.Retry names, under the import that held them (design §4.2.3): each row
+// is read through the inbox's query and refused when it is missing, closed, of another version or no row of
+// the kind; the payloads are the rows, landed as one retry chunk in the handler's own transaction.
+func (h ImportSuppliersHandler) retry(ctx context.Context, cmd ImportSuppliersCommand) (bulkimport.LandingResult, error) {
+	if err := completeness.CheckAuthor(authorOf(cmd.Actor), cmd.Actor.OperatorPersonID); err != nil {
+		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", err)
+	}
+	req, err := h.heldRows(ctx, cmd)
+	if err != nil {
+		return bulkimport.LandingResult{}, err
+	}
+	var out []bulkimport.Landed
+	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		var lerr error
+		out, lerr = h.land(ctx, cmd, req, cmd.Retry, h.now())
+		return lerr
+	})
+	if err = asConflict(err); err != nil {
+		return bulkimport.LandingResult{}, err
+	}
+	return bulkimport.LandingResult{ImportID: req.ImportID, Rows: out}, nil
+}
+
+// heldRows reads the rows of a retry into the chunk they land as: every row open, at the version asked,
+// of this kind, of one import, its payload strictly a [ImportSupplierRow].
+func (h ImportSuppliersHandler) heldRows(ctx context.Context, cmd ImportSuppliersCommand) (bulkimport.LandingRequest[ImportSupplierRow], error) {
+	req := bulkimport.LandingRequest[ImportSupplierRow]{}
+	if len(cmd.Retry.Rows) == 0 || len(cmd.Retry.Rows) > bulkimport.MaxRows {
+		return req, fmt.Errorf("import suppliers: retry: %w", ErrHeldRowNotFound)
+	}
+	for _, ref := range cmd.Retry.Rows {
+		v, err := h.held.HeldRow(ctx, cmd.TenantID, ref.RowID)
+		switch {
+		case err != nil:
+			return req, fmt.Errorf("import suppliers: retry: %w", err)
+		case v.Kind != bulkimport.KindSuppliers:
+			return req, fmt.Errorf("import suppliers: retry: %w", ErrHeldRowNotFound)
+		case !v.Open:
+			return req, fmt.Errorf("import suppliers: retry: %w", ErrHeldRowClosed)
+		case v.Version != ref.Version:
+			return req, fmt.Errorf("import suppliers: retry: %w", ErrHeldRowMoved)
+		case req.ImportID != uuid.Nil && req.ImportID != v.ImportID:
+			return req, fmt.Errorf("import suppliers: retry: the rows are of two imports: %w", ErrHeldRowNotFound)
+		}
+		row, err := decodeHeldRow(v.Payload)
+		if err != nil {
+			return req, fmt.Errorf("import suppliers: retry: %w", err)
+		}
+		req.ImportID = v.ImportID
+		req.Rows = append(req.Rows, row)
+	}
+	return req, nil
+}
+
+// decodeHeldRow reads a held payload strictly into a row: an unknown member, or text that is no row, is
+// [ErrHeldPayloadInvalid].
+func decodeHeldRow(payload json.RawMessage) (ImportSupplierRow, error) {
+	var row ImportSupplierRow
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&row); err != nil {
+		return ImportSupplierRow{}, fmt.Errorf("%w: %w", ErrHeldPayloadInvalid, err)
+	}
+	return row, nil
+}
+
+// authorOf is the importing member as text, empty for an operator.
+func authorOf(a bulkimport.Actor) string {
+	if a.MembershipID == uuid.Nil {
+		return ""
+	}
+	return a.MembershipID.String()
+}
+
+// land writes what decide judged, in the transaction on ctx: the new suppliers (their Registered event
+// drains with them) and the chunk's event, which carries the claims, the to-fix rows to hold and, on a
+// retry, how each retried row landed.
+func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCommand, req bulkimport.LandingRequest[ImportSupplierRow], retry *bulkimport.RetryOf, now time.Time) ([]bulkimport.Landed, error) {
+	out, made, holds, err := h.decide(ctx, cmd.TenantID, cmd.Actor, req, retry != nil, now)
 	if err != nil {
 		return nil, err
 	}
 	if err := h.suppliers.AddMany(ctx, cmd.TenantID, made); err != nil {
 		return nil, err
 	}
-	facts, err := bulkimport.Commit(ctx, h.ledger, bulkimport.Chunk{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
-		ImportID: cmd.Request.ImportID, Kind: bulkimport.KindSuppliers, FileName: cmd.Request.FileName, Retry: cmd.Retry,
-		LastChunk: cmd.Request.LastChunk}, out, holds, h.newChunkID(), now)
-	if err != nil {
-		return nil, err
+	chunk := bulkimport.Chunk{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor, ImportID: req.ImportID,
+		Kind: bulkimport.KindSuppliers, FileName: req.FileName, LastChunk: req.LastChunk, Retry: retry != nil}
+	var retried []bulkimport.RetriedRow
+	if retry != nil {
+		chunk.CascadeKinds = retry.CascadeKinds
+		retried = retriedRows(retry.Rows, out)
 	}
-	ev, err := chunkEvent(cmd, facts, made)
+	chunkID := cmd.ChunkID
+	if chunkID == uuid.Nil {
+		chunkID = h.newChunkID()
+	}
+	ev, err := chunkEvent(cmd.TenantID, bulkimport.ChunkFactsOf(chunk, out, holds, retried, chunkID, now), made)
 	if err != nil {
 		return nil, err
 	}
@@ -181,9 +263,20 @@ func (h ImportSuppliersHandler) land(ctx context.Context, cmd ImportSuppliersCom
 	return out, nil
 }
 
+// retriedRows is how each retried row landed, as the chunk event states it: the inbox applies the outcome
+// of a row still to fix only at the version the retry read (a later edit or dismissal wins).
+func retriedRows(refs []bulkimport.RowRef, out []bulkimport.Landed) []bulkimport.RetriedRow {
+	rows := make([]bulkimport.RetriedRow, len(refs))
+	for i, ref := range refs {
+		rows[i] = bulkimport.RetriedRow{RowID: ref.RowID, Version: ref.Version, State: out[i].State,
+			Reasons: out[i].Reasons, WaitingFor: bulkimport.WaitingFor(out[i].Reasons)}
+	}
+	return rows
+}
+
 // chunkEvent is the chunk's one SuppliersImportedV1: its facts and the suppliers it made.
-func chunkEvent(cmd ImportSuppliersCommand, facts bulkimport.ChunkFacts, made []*supplier.Supplier) (integrationevents.SuppliersImportedV1, error) {
-	tid, err := uuid.Parse(cmd.TenantID.String())
+func chunkEvent(tenantID tenant.ID, facts bulkimport.ChunkFacts, made []*supplier.Supplier) (integrationevents.SuppliersImportedV1, error) {
+	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return integrationevents.SuppliersImportedV1{}, fmt.Errorf("import suppliers: tenant id: %w", err)
 	}
@@ -199,20 +292,29 @@ func chunkEvent(cmd ImportSuppliersCommand, facts bulkimport.ChunkFacts, made []
 }
 
 // decide judges every row of the chunk (rules 1 to 7) and builds the suppliers of the rows that land,
-// in row order, and the to-fix rows as the inbox would hold them. It reads only.
-func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersCommand, now time.Time) ([]bulkimport.Landed, []*supplier.Supplier, []bulkimport.Held, error) {
-	rows := cmd.Request.Rows
+// in row order, and the to-fix rows as the inbox would hold them (none on a retry: they are held
+// already). It reads only.
+func (h ImportSuppliersHandler) decide(ctx context.Context, tenantID tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[ImportSupplierRow], retry bool, now time.Time) ([]bulkimport.Landed, []*supplier.Supplier, []bulkimport.Held, error) {
+	rows := req.Rows
 	keys := make([]string, 0, len(rows))
 	for _, r := range rows {
 		keys = append(keys, r.Key)
 	}
-	known, err := h.ledger.Known(ctx, tenancy.ID(cmd.TenantID.String()), bulkimport.KindSuppliers, keys)
+	there, err := h.suppliers.ListIDsBySourceKeys(ctx, tenantID, keys)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("import suppliers: known keys: %w", err)
 	}
-	// A retry lands a row its import held: a key that import claimed since (another row of it) is already
+	// The record says the key is there, whoever landed it: a key an earlier chunk of this very import landed is
+	// already there too (the repeat in the workbook is only a key not yet landed). So the import a found key
+	// names is no import's id, as bulkimport.Triage reads it.
+	anyImport := uuid.Max
+	known := make(map[string]bulkimport.Known, len(there))
+	for k, id := range there {
+		known[k] = bulkimport.Known{RecordID: id.String(), ImportID: anyImport}
+	}
+	// A retry lands a row its import held: a key that import landed since (another row of it) is already
 	// there, not a repeat in the workbook.
-	out := bulkimport.Triage(bulkimport.KindSuppliers, bulkimport.TriageImport(cmd.Request.ImportID, cmd.Retry), rows, known, cmd.Request.AssumeKeys[bulkimport.KindSuppliers])
+	out := bulkimport.Triage(bulkimport.KindSuppliers, bulkimport.TriageImport(req.ImportID, retry), rows, known, req.AssumeKeys[bulkimport.KindSuppliers])
 	drafts := make([]supplierDraft, len(rows))
 	gstinDrafts := make([]supplier.Draft, len(rows)) // the rows still to decide, for the one GSTIN rule
 	var gstins []string
@@ -226,7 +328,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 			}
 		}
 	}
-	live, err := h.suppliers.ListLiveGSTINs(ctx, cmd.TenantID, gstins)
+	live, err := h.suppliers.ListLiveGSTINs(ctx, tenantID, gstins)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("import suppliers: live gstins: %w", err)
 	}
@@ -246,12 +348,12 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 			out[i].State, out[i].Reasons, out[i].Notes = bulkimport.StateToFix, reasons, d.notes
 			continue
 		}
-		origin, err := bulkimport.NewOrigin(cmd.Request.ImportID, rows[i].Key)
+		origin, err := bulkimport.NewOrigin(req.ImportID, rows[i].Key)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("import suppliers: row %d: %w", i, err)
 		}
-		s, err := supplier.NewImported(supplier.NewInput{ID: h.newID(), TenantID: cmd.TenantID,
-			Actor: membershipOf(cmd.Actor), Operator: cmd.Actor.OperatorPersonID, Details: d.details, Now: now, Inactive: d.inactive}, origin)
+		s, err := supplier.NewImported(supplier.NewInput{ID: h.newID(), TenantID: tenantID,
+			Actor: membershipOf(actor), Operator: actor.OperatorPersonID, Details: d.details, Now: now, Inactive: d.inactive}, origin)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("import suppliers: row %d: %w", i, err)
 		}
@@ -261,6 +363,9 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 		if len(out[i].MissingFields) > 0 {
 			out[i].State = bulkimport.StateIncomplete
 		}
+	}
+	if retry {
+		return out, made, nil, nil
 	}
 	holds, err := bulkimport.HoldToFix(rows, out, fieldOfMember)
 	if err != nil {
