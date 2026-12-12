@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -109,7 +110,9 @@ func TestDispatchSagaSubscriber_MapsEachEventToItsCommand(t *testing.T) {
 	require.Equal(t, "order_stock_not_held", last.Reason)
 
 	// a code outside the closed list is an error (dead letter), never an answer
-	require.ErrorIs(t, sub.HandleShipRefused(t.Context(), &inventoryevents.OrderStockShipRefusedV1{
+	err := sub.HandleShipRefused(t.Context(), &inventoryevents.OrderStockShipRefusedV1{
 		OrderID: uuid.MustParse(o1.ID().String()), AttemptID: attempt1, Reason: "made_up", TenantIDClaim: tid,
-	}), dispatchrequest.ErrInvalid)
+	})
+	require.ErrorIs(t, err, dispatchrequest.ErrInvalid)
+	require.True(t, messaging.IsNonRetryable(err), "retrying cannot make the code known: straight to the dead letter")
 }
