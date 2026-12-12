@@ -102,7 +102,7 @@ type GoodsReceiptKeyBookedByParams struct {
 }
 
 // Only a live key books a delivery: a failed receipt released its keys (released_at).
-// The receipt that already booked one of the delivered lines of the supplier's challan (primary key range).
+// The receipt that already booked one of the delivered lines of the supplier's challan (the live-key index range).
 func (q *Queries) GoodsReceiptKeyBookedBy(ctx context.Context, arg GoodsReceiptKeyBookedByParams) (int64, error) {
 	row := q.db.QueryRow(ctx, goodsReceiptKeyBookedBy,
 		arg.TenantID,
@@ -189,7 +189,7 @@ type InsertGoodsReceiptKeyParams struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
-// One delivered line of a receipt; the primary key (tenant, supplier, challan, line) is the duplicate guard.
+// One delivered line of a receipt; the partial unique index uq_purchase_grn_keys_live (tenant, supplier, challan, line, live keys only) is the duplicate guard.
 func (q *Queries) InsertGoodsReceiptKey(ctx context.Context, arg InsertGoodsReceiptKeyParams) error {
 	_, err := q.db.Exec(ctx, insertGoodsReceiptKey,
 		arg.TenantID,

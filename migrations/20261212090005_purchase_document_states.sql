@@ -42,6 +42,9 @@ ALTER TABLE purchase.goods_receipts
 -- The guard rows are never deleted: released_at marks them, and only a live key (released_at IS NULL) is unique.
 ALTER TABLE purchase.goods_receipt_keys ADD COLUMN released_at timestamptz NULL;
 ALTER TABLE purchase.goods_receipt_keys DROP CONSTRAINT goods_receipt_keys_pkey;
+-- The table keeps a primary key (a receipt books a line once; the domain refuses a repeated line key on one receipt),
+-- which also serves the release UPDATE by receipt. The duplicate guard is the partial unique index below.
+ALTER TABLE purchase.goods_receipt_keys ADD PRIMARY KEY (tenant_id, goods_receipt_id, line_key);
 CREATE UNIQUE INDEX uq_purchase_grn_keys_live ON purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_key) WHERE released_at IS NULL;
 
 ALTER TABLE purchase.debit_notes
@@ -75,6 +78,7 @@ $guard$;
 SET LOCAL lock_timeout = '5s';
 
 DROP INDEX purchase.uq_purchase_grn_keys_live;
+ALTER TABLE purchase.goods_receipt_keys DROP CONSTRAINT goods_receipt_keys_pkey;
 ALTER TABLE purchase.goods_receipt_keys ADD PRIMARY KEY (tenant_id, supplier_id, ref_key, line_key), DROP COLUMN released_at;
 
 ALTER TABLE purchase.debit_notes

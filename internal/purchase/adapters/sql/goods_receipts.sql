@@ -64,13 +64,13 @@ ORDER  BY g.created_at DESC, g.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: InsertGoodsReceiptKey :exec
--- One delivered line of a receipt; the primary key (tenant, supplier, challan, line) is the duplicate guard.
+-- One delivered line of a receipt; the partial unique index uq_purchase_grn_keys_live (tenant, supplier, challan, line, live keys only) is the duplicate guard.
 INSERT INTO purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_key, goods_receipt_id, number_seq, created_by_membership_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: GoodsReceiptKeyBookedBy :one
 -- Only a live key books a delivery: a failed receipt released its keys (released_at).
--- The receipt that already booked one of the delivered lines of the supplier's challan (primary key range).
+-- The receipt that already booked one of the delivered lines of the supplier's challan (the live-key index range).
 SELECT (coalesce(min(number_seq), 0))::bigint AS number_seq
 FROM   purchase.goods_receipt_keys
 WHERE  tenant_id = sqlc.arg('tenant_id')
