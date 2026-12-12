@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
 	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
@@ -36,6 +37,7 @@ func TestE2E_Notifications_AManualAddTellsTheManager(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "newreport")
 	manager := f.createMember(t, owner, "boss")
+	f.assignRole(t, owner.AccessToken, manager.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.TeamLead))
 	managerTok := f.loginToken(t, manager.email, manager.password)
 
 	tx := pg.NewTransactor(f.Pool)
