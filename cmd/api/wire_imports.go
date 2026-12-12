@@ -11,7 +11,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
@@ -57,11 +56,10 @@ func importLedger(a importsapp.Application) bulkimport.Ledger {
 }
 
 // importDeps are the pieces every per-row import kind shares (ADR 0081), built once in main and passed
-// to each module's app builder: the imports module's ledger and the per-company bulk import budget. A
+// to each module's app builder: the imports module's ledger (each bulk route spends the per-company budget at its port). A
 // zero importDeps (a fixture that imports nothing) leaves the kinds unwired.
 type importDeps struct {
 	Ledger bulkimport.Ledger
-	Budget bulkimporthttp.Limiter
 }
 
 // withInboxRetry wires the Import inbox's retry (ADR 0081) once every per-row kind's import handler is
@@ -86,12 +84,11 @@ type importingApps struct {
 }
 
 // wireImporting is the one composition of the imports module with the per-row kinds' modules: the
-// imports module first (its ledger, in importDeps, goes to each kind's builder with the per-company bulk
-// budget), then Inventory, Orders and Purchase, then the Import inbox's retry over every kind's handler
-// (withInboxRetry). main and the e2e fixtures build them here and nowhere else.
-func wireImporting(deps hostDeps, budget bulkimporthttp.Limiter) importingApps {
+// imports module first (its ledger, in importDeps, goes to each kind's builder), then Inventory,
+// Orders and Purchase, then the Import inbox's retry over every kind's handler (withInboxRetry). main and the e2e fixtures build them here and nowhere else.
+func wireImporting(deps hostDeps) importingApps {
 	imports := wireImports(deps)
-	kinds := importDeps{Ledger: importLedger(imports), Budget: budget}
+	kinds := importDeps{Ledger: importLedger(imports)}
 	apps := importingApps{
 		Imports:   imports,
 		Inventory: wireInventory(deps, kinds),

@@ -49,8 +49,8 @@ type identityWiring struct {
 	StampValidator *adapters.SecurityStampValidator
 	Families       *adapters.RefreshTokenFamilyRepository
 	Persons        *adapters.PersonRepository
-	// BulkImport is the per-company bulk import budget every bulk route spends (one instance, shared by
-	// every kind; the per-row kinds outside Identity take it from here).
+	// BulkImport is the per-company bulk import budget every bulk route spends at the port (one instance,
+	// shared by every kind; newServer hands it to each module's AddBulkRoutes).
 	BulkImport bulkimporthttp.Limiter
 	// ArgonGate bounds concurrent Argon2id work for every command that hashes or
 	// verifies a password (exposed so a wiring test can saturate it).
@@ -264,7 +264,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 
 				ImportMembers: command.NewImportMembersHandler(tx, persons, memberships, roles, reportingHistory, authorityLock,
-					adapters.NewOutboxEnqueuer(), tokenAttempts.bulkImport, now, newPersonID, newMembershipID, ids.NewV7),
+					adapters.NewOutboxEnqueuer(), now, newPersonID, newMembershipID, ids.NewV7),
 
 				CreateRole:             command.NewCreateRoleHandler(tx, authorityLock, memberships, roles, persons, roleHierarchyEdges, now, newRoleID, newRoleHierarchyEdgeID),
 				UpdateRole:             command.NewUpdateRoleHandler(tx, authorityLock, memberships, roles, persons, logins, now),

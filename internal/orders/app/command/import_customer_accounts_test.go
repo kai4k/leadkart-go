@@ -127,10 +127,6 @@ func (l *fakeImportLedger) Land(_ context.Context, _ tenancy.ID, importID uuid.U
 	return len(land.Holds), nil
 }
 
-type allowAll struct{}
-
-func (allowAll) Allow(string) (bool, time.Duration) { return true, 0 }
-
 type customerImport struct {
 	h        command.ImportCustomerAccountsHandler
 	leads    *fakeCustomerLeads
@@ -148,7 +144,7 @@ func newCustomerImport(t *testing.T) *customerImport {
 		events:   &fakeEnqueuer{},
 	}
 	n := 0
-	ci.h = command.NewImportCustomerAccountsHandler(&fakeTenantUoW{}, ci.leads, ci.accounts, ci.ledger, ci.events, allowAll{},
+	ci.h = command.NewImportCustomerAccountsHandler(&fakeTenantUoW{}, ci.leads, ci.accounts, ci.ledger, ci.events,
 		func() time.Time { return custAt },
 		func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-%012d", n) },
 		uuid.New)

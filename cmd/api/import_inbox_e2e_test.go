@@ -37,7 +37,7 @@ import (
 func newInboxWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	t.Helper()
 	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
-		apps := wireImporting(depsOf(pool, time.Now), w.BulkImport)
+		apps := wireImporting(depsOf(pool, time.Now))
 		return crmapp.Application{}, apps.Orders, []serverOption{withPurchase(apps.Purchase), withImports(apps.Imports)}
 	})
 	return fx, fx.registerAndLogin(t, "inbox")
@@ -126,7 +126,7 @@ func TestE2E_Inbox_ARetryOfAKeyItsImportClaimedIsAlreadyThere(t *testing.T) {
 	f, owner := newInboxWorld(t)
 	tid := tenant.ID(owner.TenantID)
 	actor := bulkimport.Actor{MembershipID: uuid.MustParse(owner.MembershipID)}
-	landers := bridges.ImportLanders(wireImporting(depsOf(f.Pool, time.Now), allowEveryChunk{}).handlers())
+	landers := bridges.ImportLanders(wireImporting(depsOf(f.Pool, time.Now)).handlers())
 	tx := pg.NewTransactor(f.Pool)
 	for _, c := range []struct {
 		kind bulkimport.Kind

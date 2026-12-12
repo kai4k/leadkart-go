@@ -7,12 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -102,24 +100,10 @@ func (r recordingEvents) EnqueueInTx(ctx context.Context, events ...integratione
 	return nil
 }
 
-type fakeBudget struct {
-	refuse bool
-	keys   []string
-}
-
-func (b *fakeBudget) Allow(key string) (bool, time.Duration) {
-	b.keys = append(b.keys, key)
-	if b.refuse {
-		return false, 3 * time.Second
-	}
-	return true, 0
-}
-
 type importWorld struct {
 	*authzWorld
 	persons     *persontest.FakeRepository
 	memberships membership.Repository
-	budget      *fakeBudget
 	uows        int
 	events      []enqueued
 	reads       int
@@ -129,7 +113,7 @@ type importWorld struct {
 
 func newImportWorld(t *testing.T) *importWorld {
 	t.Helper()
-	w := &importWorld{authzWorld: newAuthzWorld(t), persons: persontest.NewFakeRepository(), budget: &fakeBudget{}, nextID: 1000}
+	w := &importWorld{authzWorld: newAuthzWorld(t), persons: persontest.NewFakeRepository(), nextID: 1000}
 	w.memberships = w.members
 	return w
 }
@@ -139,7 +123,7 @@ func (w *importWorld) handler() command.ImportMembersHandler {
 	newPersonID := func() person.ID { w.nextID++; return person.ID(awID(w.nextID)) }
 	newMembershipID := func() membership.ID { w.nextID++; return membership.ID(awID(w.nextID)) }
 	return command.NewImportMembersHandler(numberedUoW{&w.uows}, persons, w.memberships, w.roles, w.history, w.lock,
-		recordingEvents{&w.events}, w.budget, awClock, newPersonID, newMembershipID, func() uuid.UUID { return chunkID })
+		recordingEvents{&w.events}, awClock, newPersonID, newMembershipID, func() uuid.UUID { return chunkID })
 }
 
 func (w *importWorld) run(t *testing.T, actor authority.Actor, dryRun bool, rows ...command.ImportMemberRow) ([]bulkimport.RowResult, error) {
@@ -807,8 +791,8 @@ func TestImportMembers_ACommitWithoutACommandIDIsRefused(t *testing.T) {
 	if err := send(false); !errors.Is(err, bulkimport.ErrCommandIDRequired) {
 		t.Fatalf("commit err = %v, want ErrCommandIDRequired", err)
 	}
-	if w.reads != 0 || len(w.budget.keys) != 0 || w.lock.calls != 0 || w.uows != 0 || len(w.events) != 0 {
-		t.Errorf("reads %d, budget %v, locks %d, units of work %d, events %d: want none", w.reads, w.budget.keys, w.lock.calls, w.uows, len(w.events))
+	if w.reads != 0 || w.lock.calls != 0 || w.uows != 0 || len(w.events) != 0 {
+		t.Errorf("reads %d, locks %d, units of work %d, events %d: want none", w.reads, w.lock.calls, w.uows, len(w.events))
 	}
 	if err := send(true); err != nil {
 		t.Fatalf("dry run without a command id: %v", err)
@@ -824,25 +808,8 @@ func TestImportMembers_AuthorityBeforeAnyRead(t *testing.T) {
 	if !errors.Is(err, authority.ErrAdminTierOnly) {
 		t.Fatalf("err = %v, want ErrAdminTierOnly", err)
 	}
-	if w.reads != 0 || len(w.budget.keys) != 0 || w.lock.calls != 0 || w.uows != 0 {
-		t.Errorf("reads %d, budget %v, locks %d, units of work %d: want none before the authority answer", w.reads, w.budget.keys, w.lock.calls, w.uows)
-	}
-}
-
-func TestImportMembers_BudgetSpentPerCompany(t *testing.T) {
-	t.Parallel()
-	w := newImportWorld(t)
-	w.budget.refuse = true
-	_, err := w.run(t, w.adminActor(t), true, importRow("one@import.test", w.exec))
-	var limited *bulkimporthttp.RateLimitedError
-	if !errors.As(err, &limited) || limited.RetryAfter != 3*time.Second {
-		t.Fatalf("err = %v, want RateLimitedError", err)
-	}
-	if !slices.Equal(w.budget.keys, []string{"bulk-import:" + awTenant.String()}) {
-		t.Errorf("budget keys = %v", w.budget.keys)
-	}
-	if w.reads != 0 || w.uows != 0 {
-		t.Errorf("reads %d, units of work %d after a refused budget", w.reads, w.uows)
+	if w.reads != 0 || w.lock.calls != 0 || w.uows != 0 {
+		t.Errorf("reads %d, locks %d, units of work %d: want none before the authority answer", w.reads, w.lock.calls, w.uows)
 	}
 }
 

@@ -39,7 +39,7 @@ func newBatchWorld(t *testing.T, suppliers ...command.SupplierFact) batchWorld {
 	w := batchWorld{batches: newFakeBatchRepo(), movements: newFakeMovementRepo(), ledger: newFakeLedger(), events: &fakeEvents{},
 		tid: newTenantID(t), actor: bulkimport.Actor{MembershipID: uuid.MustParse(newMembershipID(t).String())}, product: testNewProductID()}
 	w.ledger.claimed(bulkimport.KindProducts, "1001", w.product.String())
-	w.h = command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.movements, pol, fakeSuppliers{list: suppliers}, w.ledger, w.events, openBudget{},
+	w.h = command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.movements, pol, fakeSuppliers{list: suppliers}, w.ledger, w.events,
 		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID, uuid.New)
 	return w
 }
@@ -304,7 +304,7 @@ func TestImportBatches_ARecordTheDomainRefusesFailsTheChunk(t *testing.T) {
 	t.Parallel()
 	w := newBatchWorld(t)
 	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
-	h := command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.movements, pol, fakeSuppliers{}, w.ledger, w.events, openBudget{},
+	h := command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.movements, pol, fakeSuppliers{}, w.ledger, w.events,
 		func() time.Time { return fixedNow }, func() batch.ID { return "not-a-uuid" }, testNewMovementID, uuid.New)
 	_, err := h.Handle(t.Context(), command.ImportBatchesCommand{TenantID: w.tid, Actor: w.actor, CommandID: uuid.New(),
 		Request: bulkimport.LandingRequest[command.ImportBatchRow]{ImportID: uuid.New(), Rows: []command.ImportBatchRow{batchRow("B1", "1001", "NB1", printed)}}})

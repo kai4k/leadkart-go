@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -43,8 +44,15 @@ type landing struct {
 // none), and answers the response and what land saw (nil when it was not called).
 func serveChunk(t *testing.T, caller bulkimporthttp.Caller, landErr error, body, commandID string) (*httptest.ResponseRecorder, *landing) {
 	t.Helper()
+	rec, seen, _ := serveChunkOn(t, &fakeLimiter{ok: true}, caller, landErr, body, commandID)
+	return rec, seen
+}
+
+// serveChunkOn is serveChunk over the company budget given; it answers the budget too.
+func serveChunkOn(t *testing.T, budget *fakeLimiter, caller bulkimporthttp.Caller, landErr error, body, commandID string) (*httptest.ResponseRecorder, *landing, *fakeLimiter) {
+	t.Helper()
 	var seen *landing
-	h := bulkimporthttp.Handler(slog.New(slog.NewTextHandler(io.Discard, nil)), "import rows", caller,
+	h := bulkimporthttp.Handler(slog.New(slog.NewTextHandler(io.Discard, nil)), "import rows", caller, budget,
 		func(_ context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[row], cid uuid.UUID) (bulkimport.LandingResult, error) {
 			seen = &landing{tid: tid, actor: actor, req: req, commandID: cid}
 			if landErr != nil {
@@ -58,7 +66,7 @@ func serveChunk(t *testing.T, caller bulkimporthttp.Caller, landErr error, body,
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	return rec, seen
+	return rec, seen, budget
 }
 
 // A request without a company or an author is 401 unauthenticated, before the body is read.
@@ -110,7 +118,6 @@ func TestHandler_AnswersTheLandingsError(t *testing.T) {
 		code   string
 	}{
 		{"conflict", bulkimport.ErrConflict, http.StatusConflict, bulkimport.ErrCodeConflict},
-		{"no command id", bulkimport.ErrCommandIDRequired, http.StatusBadRequest, bulkimport.ErrCodeCommandIDRequired},
 		{"anything else", errors.New("db down: secret detail"), http.StatusInternalServerError, "internal_error"},
 	} {
 		rec, _ := serveChunk(t, signedIn, tc.err, body(t, 1, nil), "")
@@ -118,4 +125,26 @@ func TestHandler_AnswersTheLandingsError(t *testing.T) {
 		require.Equal(t, tc.code, readProblem(t, rec).Error, tc.name)
 		require.NotContains(t, rec.Body.String(), "secret", tc.name)
 	}
+}
+
+// The port spends the company's bulk budget, one chunk per dry run or commit, after the chunk's start
+// is checked: a commit without X-Command-Id is 400 import_command_id_required and spends nothing; a
+// spent budget is 429 with Retry-After; neither lands anything (review l0 concern 3).
+func TestHandler_SpendsTheCompanyBudgetAfterTheStartCheck(t *testing.T) {
+	t.Parallel()
+	rec, seen, budget := serveChunkOn(t, &fakeLimiter{ok: true}, signedIn, nil, body(t, 1, nil), "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, seen)
+	require.Equal(t, []string{"bulk-import:" + company.String()}, budget.keys)
+
+	rec, seen, budget = serveChunkOn(t, &fakeLimiter{ok: true}, signedIn, nil, body(t, 1, map[string]any{"dry_run": false}), "")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Equal(t, bulkimport.ErrCodeCommandIDRequired, readProblem(t, rec).Error)
+	require.Nil(t, seen)
+	require.Empty(t, budget.keys, "a refused commit spends nothing")
+
+	rec, seen, _ = serveChunkOn(t, &fakeLimiter{ok: false, wait: 2 * time.Second}, signedIn, nil, body(t, 1, nil), "")
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	require.Equal(t, "2", rec.Header().Get("Retry-After"))
+	require.Nil(t, seen)
 }

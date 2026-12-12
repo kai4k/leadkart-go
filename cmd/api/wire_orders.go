@@ -66,8 +66,8 @@ func wireOrdersApprovalReads(deps hostDeps) ordersquery.ApprovalReads {
 		ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx)))
 }
 
-// wireOrders wires Orders; imports carries the per-row import kinds' shared pieces (the ledger, the
-// budget), built once in main: a zero importDeps (a fixture that imports nothing) leaves the
+// wireOrders wires Orders; imports carries the per-row import kinds' shared pieces (the ledger),
+// built once in main: a zero importDeps (a fixture that imports nothing) leaves the
 // customer_accounts import unwired.
 func wireOrders(deps hostDeps, imports importDeps) ordersapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
@@ -225,10 +225,10 @@ func wireOrders(deps hostDeps, imports importDeps) ordersapp.Application {
 }
 
 // withOrdersImports is orders with its workbook kinds wired (POST /api/v1/orders/customer-accounts/bulk
-// and /api/v1/orders/opening-bills/bulk). Without the ledger or the budget it leaves orders as it is
+// and /api/v1/orders/opening-bills/bulk). Without the ledger it leaves orders as it is
 // (the handlers nil, so no import route is served). now nil is time.Now.
 func withOrdersImports(orders ordersapp.Application, pool *pgxpool.Pool, imports importDeps, now func() time.Time) ordersapp.Application {
-	if imports.Ledger == nil || imports.Budget == nil {
+	if imports.Ledger == nil {
 		return orders
 	}
 	if now == nil {
@@ -245,7 +245,7 @@ func withCustomerAccountsImport(orders ordersapp.Application, pool *pgxpool.Pool
 	leads := crmadapters.NewCrmLeadRepository(pool, tx)
 	h := orderscommand.NewImportCustomerAccountsHandler(tx,
 		bridges.CustomerLeads{Phones: crmquery.NewLeadsByPhoneHandler(leads), Import: crmcommand.NewImportCustomerLeadsHandler(leads, now)},
-		ordersadapters.NewCustomerAccountRepository(pool, tx), imports.Ledger, ordersadapters.NewOutboxEnqueuer(), imports.Budget, now,
+		ordersadapters.NewCustomerAccountRepository(pool, tx), imports.Ledger, ordersadapters.NewOutboxEnqueuer(), now,
 		func() string { return ids.NewV7().String() }, ids.NewV7)
 	orders.Commands.ImportCustomerAccounts = &h
 	return orders
@@ -265,7 +265,7 @@ func withOpeningBillsImport(orders ordersapp.Application, pool *pgxpool.Pool, tx
 	}
 	h := orderscommand.NewImportOpeningBillsHandler(tx, ordersadapters.NewOpeningReceivableRepository(pool, tx),
 		ordersadapters.NewCustomerAccountRepository(pool, tx), ordersadapters.NewPolicyReplicaRepository(pool, tx), payables,
-		imports.Ledger, ordersadapters.NewOutboxEnqueuer(), imports.Budget, now,
+		imports.Ledger, ordersadapters.NewOutboxEnqueuer(), now,
 		func() string { return ids.NewV7().String() }, ids.NewV7)
 	orders.Commands.ImportOpeningBills = &h
 	return orders

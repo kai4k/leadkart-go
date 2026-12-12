@@ -88,10 +88,6 @@ func (e *eventSpy) EnqueueInTx(_ context.Context, evs ...integrationevents.Event
 	return nil
 }
 
-type noBudget struct{}
-
-func (noBudget) Allow(string) (bool, time.Duration) { return false, time.Minute }
-
 // A retry from the Import inbox runs inside the inbox's transaction: it lands the row there, holds
 // nothing (a row still to fix stays as the inbox has it), spends no bulk budget and says Retry.
 func TestImportSuppliers_ARetryLandsInsideTheCallersTransaction(t *testing.T) {
@@ -99,7 +95,7 @@ func TestImportSuppliers_ARetryLandsInsideTheCallersTransaction(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)
 	ledger, events := &ledgerSpy{}, &eventSpy{}
-	h := command.NewImportSuppliersHandler(tx, repo, ledger, events, noBudget{}, func() time.Time { return supplierImportedAt },
+	h := command.NewImportSuppliersHandler(tx, repo, ledger, events, func() time.Time { return supplierImportedAt },
 		func() supplier.ID { return supplier.ID(ids.NewV7().String()) }, uuid.New)
 	tid := tenant.ID(ids.NewV7().String())
 	member := membership.ID(uuid.NewString())

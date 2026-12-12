@@ -29,10 +29,15 @@ type LandFunc[R any] func(ctx context.Context, tid tenancy.ID, actor bulkimport.
 
 // Handler is every per-row kind's bulk route (ADR 0081; suppliers, products, batches, customer
 // accounts, opening bills): the caller's company and author (401 unauthenticated without), the chunk
-// read by [DecodeLanding] (a dry run without import_id lands under a minted one), then land's answer,
-// 200 {import_id, results} ([WriteLanded]), or its error: the bulk refusals of [WriteError], else a
-// 500 internal_error, logged as what failed, naming nothing of the error.
-func Handler[R any](log *slog.Logger, what string, caller Caller, land LandFunc[R]) http.Handler { // arch-test:bare-any-generic — R is the kind's row DTO; it is only decoded.
+// read by [DecodeLanding] (a dry run without import_id lands under a minted one), then
+// [bulkimport.CheckStart] and one chunk of the company's budget ([Spend]; a refused chunk spends
+// nothing), then land's answer, 200 {import_id, results} ([WriteLanded]), or its error: the bulk
+// refusals of [WriteError], else a 500 internal_error, logged as what failed, naming nothing of the
+// error.
+func Handler[R any](log *slog.Logger, what string, caller Caller, budget Limiter, land LandFunc[R]) http.Handler { // arch-test:bare-any-generic — R is the kind's row DTO; it is only decoded.
+	if budget == nil {
+		panic("bulkimporthttp: Handler budget required")
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tid, actor, ok := caller(r.Context())
 		if !ok || tid.IsZero() {
@@ -43,7 +48,12 @@ func Handler[R any](log *slog.Logger, what string, caller Caller, land LandFunc[
 		if !ok {
 			return
 		}
-		res, err := land(r.Context(), tid, actor, req, CommandIDOf(r))
+		commandID := CommandIDOf(r)
+		var res bulkimport.LandingResult
+		err := Admit(budget, tid, bulkimport.Start{Actor: actor, ImportID: req.ImportID, DryRun: req.DryRun, CommandID: commandID})
+		if err == nil {
+			res, err = land(r.Context(), tid, actor, req, commandID)
+		}
 		if err != nil {
 			if WriteError(w, err) {
 				return
@@ -54,4 +64,13 @@ func Handler[R any](log *slog.Logger, what string, caller Caller, land LandFunc[
 		}
 		WriteLanded(w, res)
 	})
+}
+
+// Admit is what a bulk route checks of a chunk before its command runs: [bulkimport.CheckStart], then
+// one chunk of the company's budget ([Spend]). A chunk the start refuses spends nothing.
+func Admit(budget Limiter, tid tenancy.ID, s bulkimport.Start) error {
+	if err := bulkimport.CheckStart(s); err != nil {
+		return err
+	}
+	return Spend(budget, tid)
 }

@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -61,7 +60,6 @@ type ImportCustomerAccountsHandler struct {
 	accounts   customeraccount.Repository
 	ledger     bulkimport.Ledger
 	events     OutboxEnqueuer
-	budget     bulkimporthttp.Limiter
 	now        func() time.Time
 	newLeadID  func() string
 	newChunkID func() uuid.UUID
@@ -69,15 +67,15 @@ type ImportCustomerAccountsHandler struct {
 
 // NewImportCustomerAccountsHandler wires the handler; every dependency is required.
 func NewImportCustomerAccountsHandler(uow pg.TenantUnitOfWork, leads CustomerLeads, accounts customeraccount.Repository,
-	ledger bulkimport.Ledger, events OutboxEnqueuer, budget bulkimporthttp.Limiter, now func() time.Time,
+	ledger bulkimport.Ledger, events OutboxEnqueuer, now func() time.Time,
 	newLeadID func() string, newChunkID func() uuid.UUID,
 ) ImportCustomerAccountsHandler {
-	if uow == nil || leads == nil || accounts == nil || ledger == nil || events == nil || budget == nil ||
+	if uow == nil || leads == nil || accounts == nil || ledger == nil || events == nil ||
 		now == nil || newLeadID == nil || newChunkID == nil {
 		panic("command: NewImportCustomerAccountsHandler requires every dependency")
 	}
 	return ImportCustomerAccountsHandler{uow: uow, leads: leads, accounts: accounts, ledger: ledger, events: events,
-		budget: budget, now: now, newLeadID: newLeadID, newChunkID: newChunkID}
+		now: now, newLeadID: newLeadID, newChunkID: newChunkID}
 }
 
 // Handle runs a dry run (reads only: every row's state), a commit (one tenant transaction: triage,
@@ -88,7 +86,7 @@ func NewImportCustomerAccountsHandler(uow pg.TenantUnitOfWork, leads CustomerLea
 // the refused insert spoilt, it is [bulkimport.ErrConflict] at once. A phone a lead held before the
 // chunk is that row's clash in all three.
 func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCustomerAccountsCommand) (bulkimport.LandingResult, error) {
-	if err := bulkimporthttp.Begin(h.budget, bulkimporthttp.Start{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
+	if err := bulkimport.CheckStart(bulkimport.Start{Actor: cmd.Actor,
 		ImportID: cmd.Request.ImportID, DryRun: cmd.Request.DryRun, Retry: cmd.Retry, CommandID: cmd.CommandID}); err != nil {
 		return bulkimport.LandingResult{}, err
 	}

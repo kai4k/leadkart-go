@@ -62,8 +62,8 @@ func newSuppliersWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), wireInventory(depsOf(pool, nil), importDeps{}), crmapp.Application{},
 		wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil), importDeps{}), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)),
 		wiring.Issuer, wiring.StampValidator,
-		withPurchase(wirePurchase(depsOf(pool, time.Now), importDeps{Ledger: importLedger(imports), Budget: wiring.BulkImport})),
-		withImports(imports))))
+		withPurchase(wirePurchase(depsOf(pool, time.Now), importDeps{Ledger: importLedger(imports)})),
+		withImports(imports), withBulkImports(wiring.BulkImport))))
 	t.Cleanup(srv.Close)
 	f := e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}
 	return f, f.registerAndLogin(t, "supbulk")

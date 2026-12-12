@@ -29,7 +29,7 @@ import (
 // wirePurchase wires the Purchase module. A goods receipt and a debit note are each ONE tenant
 // transaction that also moves Inventory's stock (ADR 0072 shape): the two stock steps are Inventory's own
 // commands, bound here, and every repository they call joins the transaction the handler opens. The
-// supplier import lands through imports.Ledger and spends imports.Budget; a zero importDeps (a fixture
+// supplier import lands through imports.Ledger (its route spends the bulk budget at the port); a zero importDeps (a fixture
 // that imports nothing) leaves it unwired.
 func wirePurchase(deps hostDeps, imports importDeps) purchaseapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
@@ -132,9 +132,9 @@ func wirePurchase(deps hostDeps, imports importDeps) purchaseapp.Application {
 				purchaseadapters.ReorderReader{Reader: base}),
 		},
 	}
-	if imports.Ledger != nil && imports.Budget != nil { // else unwired: Purchase serves no import route
+	if imports.Ledger != nil { // else unwired: Purchase serves no import route
 		importSuppliers := purchasecommand.NewImportSuppliersHandler(tx, suppliers, imports.Ledger,
-			purchaseadapters.NewOutboxEnqueuer(), imports.Budget, now, newSupplierID, ids.NewV7)
+			purchaseadapters.NewOutboxEnqueuer(), now, newSupplierID, ids.NewV7)
 		app.Commands.ImportSuppliers = &importSuppliers
 	}
 	return app

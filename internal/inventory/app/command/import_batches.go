@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -76,13 +75,13 @@ type ImportBatchesHandler struct {
 
 // NewImportBatchesHandler wires the handler; every dependency is required (a nil now is time.Now).
 func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, policy sellability.PolicyReader,
-	suppliers SupplierFactsReader, ledger bulkimport.Ledger, events OutboxEnqueuer, budget bulkimporthttp.Limiter,
+	suppliers SupplierFactsReader, ledger bulkimport.Ledger, events OutboxEnqueuer,
 	now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID, newChunkID func() uuid.UUID,
 ) ImportBatchesHandler {
 	if now == nil {
 		now = time.Now
 	}
-	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, budget: budget, now: now, newChunkID: newChunkID}
+	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, now: now, newChunkID: newChunkID}
 	d.check("NewImportBatchesHandler")
 	if batches == nil || movements == nil || policy == nil || newBatchID == nil || newMovementID == nil {
 		panic("command: NewImportBatchesHandler all dependencies required")

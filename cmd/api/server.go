@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/openapi"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -89,6 +90,16 @@ func newServer(
 	if cfg.imports != nil {
 		importsports.AddRoutes(mux, log, *cfg.imports, verifier, validator)
 	}
+	if cfg.bulkBudget != nil && verifier != nil {
+		// the bulk import routes (design 2026-12-12 §4.9): each module registers its own, over the
+		// per-company budget its ports spend; bulkRoutes composes the same modules' BulkRoutes
+		ports.AddBulkRoutes(mux, log, identityApp, cfg.bulkBudget, verifier, validator)
+		inventoryports.AddBulkRoutes(mux, log, inventoryAppInstance, cfg.bulkBudget, verifier, validator)
+		ordersports.AddBulkRoutes(mux, log, ordersApp, cfg.bulkBudget, verifier, validator)
+		if cfg.purchase != nil {
+			purchaseports.AddBulkRoutes(mux, log, *cfg.purchase, cfg.bulkBudget, verifier, validator)
+		}
+	}
 	if cfg.home != nil {
 		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, homeTargetReach, verifier, validator)
 		homeports.AddCompletenessRoutes(mux, log, cfg.home.completeness, verifier, validator)
@@ -113,6 +124,7 @@ type serverConfig struct {
 	home        *homeWiring
 	purchase    *purchaseapp.Application
 	imports     *importsapp.Application
+	bulkBudget  bulkimporthttp.Limiter
 }
 
 // serverOption configures newServer; tests that build the tree without a database pass none.
@@ -134,6 +146,13 @@ func withPurchase(a purchaseapp.Application) serverOption {
 // test servers that build the tree without it stay as they are.
 func withImports(a importsapp.Application) serverOption {
 	return func(c *serverConfig) { c.imports = &a }
+}
+
+// withBulkImports serves the bulk import routes (ADR 0080, 0081) over the per-company bulk budget their
+// ports spend. An option, like Purchase, so the test servers that build the tree without it stay as
+// they are.
+func withBulkImports(budget bulkimporthttp.Limiter) serverOption {
+	return func(c *serverConfig) { c.bulkBudget = budget }
 }
 
 // withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).

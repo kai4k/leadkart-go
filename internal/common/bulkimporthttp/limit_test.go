@@ -39,30 +39,25 @@ func TestSpend_PerCompanyBucket(t *testing.T) {
 	require.Equal(t, []string{"bulk-import:t1"}, refusing.keys)
 }
 
-// Begin is what every per-row kind checks of a chunk before anything is read, in order: exactly one
-// author, a retry's import, a commit's command id, then the company's budget (a retry runs inside
-// another command and spends none).
-func TestBegin(t *testing.T) {
+// Admit checks the chunk's start before it spends: a chunk the start refuses (no author, a commit
+// without its command id) spends nothing; an admitted one spends one chunk of its company's budget.
+func TestAdmit(t *testing.T) {
 	t.Parallel()
 	member := bulkimport.Actor{MembershipID: uuid.New()}
 	imp, cmd := uuid.New(), uuid.New()
 	for _, tc := range []struct {
 		name   string
-		s      bulkimporthttp.Start
-		ok     bool
+		s      bulkimport.Start
 		want   error
 		spends bool
 	}{
-		{"a dry run", bulkimporthttp.Start{Tenant: "t1", Actor: member, ImportID: imp, DryRun: true}, true, nil, true},
-		{"a commit", bulkimporthttp.Start{Tenant: "t1", Actor: member, ImportID: imp, CommandID: cmd}, true, nil, true},
-		{"a retry", bulkimporthttp.Start{Tenant: "t1", Actor: member, ImportID: imp, Retry: true}, true, nil, false},
-		{"no author", bulkimporthttp.Start{Tenant: "t1", ImportID: imp, DryRun: true}, true, completeness.ErrAuthor, false},
-		{"two authors", bulkimporthttp.Start{Tenant: "t1", Actor: bulkimport.Actor{MembershipID: uuid.New(), OperatorPersonID: uuid.New()}, ImportID: imp, DryRun: true}, true, completeness.ErrAuthor, false},
-		{"a retry without its import", bulkimporthttp.Start{Tenant: "t1", Actor: member, Retry: true}, true, bulkimport.ErrRetryWithoutImport, false},
-		{"a commit without a command id", bulkimporthttp.Start{Tenant: "t1", Actor: member, ImportID: imp}, true, bulkimport.ErrCommandIDRequired, false},
+		{"a dry run", bulkimport.Start{Actor: member, ImportID: imp, DryRun: true}, nil, true},
+		{"a commit", bulkimport.Start{Actor: member, ImportID: imp, CommandID: cmd}, nil, true},
+		{"no author", bulkimport.Start{ImportID: imp, DryRun: true}, completeness.ErrAuthor, false},
+		{"a commit without a command id", bulkimport.Start{Actor: member, ImportID: imp}, bulkimport.ErrCommandIDRequired, false},
 	} {
-		l := &fakeLimiter{ok: tc.ok}
-		err := bulkimporthttp.Begin(l, tc.s)
+		l := &fakeLimiter{ok: true}
+		err := bulkimporthttp.Admit(l, "t1", tc.s)
 		if tc.want == nil {
 			require.NoError(t, err, tc.name)
 		} else {
@@ -71,5 +66,5 @@ func TestBegin(t *testing.T) {
 		require.Equal(t, tc.spends, len(l.keys) == 1, tc.name)
 	}
 	var limited *bulkimporthttp.RateLimitedError
-	require.ErrorAs(t, bulkimporthttp.Begin(&fakeLimiter{}, bulkimporthttp.Start{Tenant: "t1", Actor: member, ImportID: imp, DryRun: true}), &limited)
+	require.ErrorAs(t, bulkimporthttp.Admit(&fakeLimiter{}, "t1", bulkimport.Start{Actor: member, ImportID: imp, DryRun: true}), &limited)
 }

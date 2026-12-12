@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
@@ -109,20 +110,22 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	identityports.AddRoutes(mux, log, identityapp.Application{}, verifier, validator)
 	platformports.AddRoutes(mux, log, platformapp.Application{}, verifier, validator)
 	// Inventory serves its workbook imports only when wired (cmd/api, importDeps): mounted wired, as in production
-	inventoryports.AddRoutes(mux, log, inventoryapp.Application{Commands: inventoryapp.Commands{
-		ImportProducts: &inventorycommand.ImportProductsHandler{}, ImportBatches: &inventorycommand.ImportBatchesHandler{}}}, verifier, validator)
+	inventory := inventoryapp.Application{Commands: inventoryapp.Commands{
+		ImportProducts: &inventorycommand.ImportProductsHandler{}, ImportBatches: &inventorycommand.ImportBatchesHandler{}}}
+	inventoryports.AddRoutes(mux, log, inventory, verifier, validator)
 	crmports.AddRoutes(mux, log, crmapp.Application{}, verifier, validator)
 	tasksports.AddRoutes(mux, log, tasksapp.Application{}, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchapp.Application{}, verifier, validator)
 	// Orders serves its workbook imports only when wired (cmd/api, importDeps): mounted wired, as in production
-	ordersports.AddRoutes(mux, log, ordersapp.Application{Commands: ordersapp.Commands{
+	orders := ordersapp.Application{Commands: ordersapp.Commands{
 		ImportCustomerAccounts: &orderscommand.ImportCustomerAccountsHandler{},
-		ImportOpeningBills:     &orderscommand.ImportOpeningBillsHandler{}}}, verifier, validator)
+		ImportOpeningBills:     &orderscommand.ImportOpeningBillsHandler{}}}
+	ordersports.AddRoutes(mux, log, orders, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
 	// Purchase serves its workbook import only when wired (cmd/api, importDeps): mounted wired, as in production
-	purchaseports.AddRoutes(mux, log, purchaseapp.Application{Commands: purchaseapp.Commands{
-		ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}}}, verifier, validator)
+	purchase := purchaseapp.Application{Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}}}
+	purchaseports.AddRoutes(mux, log, purchase, verifier, validator)
 	// the Import inbox serves its retry only when wired (cmd/api, withInboxRetry): mounted wired, as in production
 	importsports.AddRoutes(mux, log, importsapp.Application{Commands: importsapp.Commands{
 		RetryRow: &importscommand.RetryRowHandler{}}}, verifier, validator)
@@ -130,8 +133,18 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	// The Home serves GET /data-completeness only when wired (cmd/api buildHomeApp): mounted wired, as in production
 	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []homequery.CompletenessCounter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})
 	homeports.AddCompletenessRoutes(mux, log, &dataCompleteness, verifier, validator)
+	// the bulk import routes, over the per-company budget (cmd/api newServer, withBulkImports): mounted wired
+	identityports.AddBulkRoutes(mux, log, identityapp.Application{}, openBulkBudget{}, verifier, validator)
+	inventoryports.AddBulkRoutes(mux, log, inventory, openBulkBudget{}, verifier, validator)
+	ordersports.AddBulkRoutes(mux, log, orders, openBulkBudget{}, verifier, validator)
+	purchaseports.AddBulkRoutes(mux, log, purchase, openBulkBudget{}, verifier, validator)
 	return mux
 }
+
+// openBulkBudget is the company bulk budget of the gates' mux: every chunk allowed.
+type openBulkBudget struct{}
+
+func (openBulkBudget) Allow(string) (bool, time.Duration) { return true, 0 }
 
 // noGaps is a company with no records and nothing to fix: the data completeness read's dependencies, so a
 // request that passes its gate is answered (its reads run concurrently, where a nil dependency could not

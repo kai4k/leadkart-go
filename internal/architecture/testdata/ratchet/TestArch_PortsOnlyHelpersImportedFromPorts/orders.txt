@@ -1,3 +1,0 @@
-# TestArch_PortsOnlyHelpersImportedFromPorts, orders: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
-internal/orders/app/command/import_customer_accounts.go:github.com/leadkart/leadkart-go/internal/common/bulkimporthttp
-internal/orders/app/command/import_opening_bills.go:github.com/leadkart/leadkart-go/internal/common/bulkimporthttp

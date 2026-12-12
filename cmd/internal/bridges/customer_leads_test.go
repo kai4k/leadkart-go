@@ -69,10 +69,6 @@ type dropEvents struct{}
 
 func (dropEvents) EnqueueInTx(context.Context, ...ordersevents.Event) error { return nil }
 
-type openBudget struct{}
-
-func (openBudget) Allow(string) (bool, time.Duration) { return true, 0 }
-
 // Orders decides a customer's gaps before CRM sees the lead (a dry run writes none); CRM's
 // MissingFields is what every later read shows. They are one answer: every customer Orders accepts is
 // a lead CRM accepts, with the gaps Orders reported.
@@ -81,7 +77,7 @@ func TestCustomerLeadsBridge_OrdersGapsAreCRMsGaps(t *testing.T) {
 	crm := crmLeads{leads: map[string]*crmlead.CrmLead{}}
 	n := 0
 	h := orderscommand.NewImportCustomerAccountsHandler(passUoW{}, crm, customeraccounttest.NewFakeRepository(), noKeys{},
-		dropEvents{}, openBudget{}, time.Now,
+		dropEvents{}, time.Now,
 		func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-%012d", n) }, uuid.New)
 	rows := []orderscommand.ImportCustomerRow{
 		{Key: "C1", Name: "Sharma Medicals", Phone: "9829012345", Pincode: "302001", AddressLine1: "12 MI Road", State: "08"},

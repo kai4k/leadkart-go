@@ -126,7 +126,7 @@ func newBillsImport(t *testing.T) *billsImport {
 	require.NoError(t, b.accounts.AddMany(t.Context(), custTenant, []*customeraccount.Account{acc}))
 	n := 0
 	b.h = command.NewImportOpeningBillsHandler(&fakeTenantUoW{}, b.receivables, b.accounts,
-		fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms}}, b.payables, b.ledger, b.events, allowAll{},
+		fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms}}, b.payables, b.ledger, b.events,
 		func() time.Time { return custAt },
 		func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-0e0e%08d", n) },
 		uuid.New)
@@ -549,7 +549,7 @@ func TestImportOpeningBills_ANaturalKeyTakenMeanwhileIsAConflict(t *testing.T) {
 	raced := racedReceivables{b.receivables}
 	n := 100
 	h := command.NewImportOpeningBillsHandler(&fakeTenantUoW{}, raced, b.accounts,
-		fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms}}, b.payables, b.ledger, b.events, allowAll{},
+		fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms}}, b.payables, b.ledger, b.events,
 		func() time.Time { return custAt }, func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-0e0e%08d", n) }, uuid.New)
 	_, err := h.Handle(t.Context(), command.ImportOpeningBillsCommand{TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor},
 		CommandID: custCommand, Request: bulkimport.LandingRequest[command.ImportOpeningBillRow]{ImportID: uuid.New(), Rows: rows(aBill("B1-v2", number("INV-B1")))}})
@@ -578,7 +578,7 @@ func TestImportOpeningBills_ABillDateAfterTheBusinessDayIsInvalid(t *testing.T) 
 			n := 0
 			b.h = command.NewImportOpeningBillsHandler(&fakeTenantUoW{}, b.receivables, b.accounts,
 				fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms, OffsetMinutes: tc.offset}}, b.payables, b.ledger, b.events,
-				allowAll{}, func() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) },
+				func() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) },
 				func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-0e0e%08d", n) }, uuid.New)
 			res := commit(t, b, rows(aBill("B1", billDate(tc.date))))
 			require.Equal(t, tc.want, res.Rows[0].State)

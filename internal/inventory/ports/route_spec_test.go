@@ -46,9 +46,13 @@ func (r inventoryRouteKey) String() string { return r.method + " " + r.path }
 func TestArch_RouteHasSpecOperation(t *testing.T) {
 	t.Parallel()
 
-	codeRoutes, err := extractInventoryCodeRoutes(inventoryCodeRoutesPath)
-	if err != nil {
-		t.Fatalf("extract code routes: %v", err)
+	var codeRoutes []inventoryRouteKey
+	for _, p := range []string{inventoryCodeRoutesPath, "import_http.go"} {
+		got, err := extractInventoryCodeRoutes(p)
+		if err != nil {
+			t.Fatalf("extract code routes from %s: %v", p, err)
+		}
+		codeRoutes = append(codeRoutes, got...)
 	}
 	specRoutes, err := extractInventorySpecRoutes(inventorySpecPath)
 	if err != nil {

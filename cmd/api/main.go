@@ -244,7 +244,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// the imports module (the import log; the per-row kinds' ledger; the Import inbox and its retry) with
 	// the modules whose workbook kinds land through it: Inventory (ADR 0061), Orders (ADR 0063) and
 	// Purchase, composed once (wireImporting)
-	importing := wireImporting(deps, wiring.BulkImport)
+	importing := wireImporting(deps)
 
 	// NOTE: outbox forwarder + messaging.Router + subscribers.Register
 	// live in cmd/worker — see that binary's package doc. The API host
@@ -282,7 +282,8 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"))),
 			withHome(wireHome(deps)),
 			withPurchase(importing.Purchase),
-			withImports(importing.Imports))),
+			withImports(importing.Imports),
+			withBulkImports(wiring.BulkImport))),
 		"leadkart-api",
 	)
 	srv := &http.Server{

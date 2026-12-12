@@ -142,7 +142,7 @@ func (r *importIntegrationRig) register(t *testing.T, name string) command.Regis
 
 func (r *importIntegrationRig) handler(newPersonID func() person.ID, newMembershipID func() membership.ID) command.ImportMembersHandler {
 	return command.NewImportMembersHandler(r.tx, r.persons, r.members, r.roles, r.history, adapters.NewAuthorityLockPG(), adapters.NewOutboxEnqueuer(),
-		unlimitedAttempts{}, r.now, newPersonID, newMembershipID, func() uuid.UUID { return r.chunk })
+		r.now, newPersonID, newMembershipID, func() uuid.UUID { return r.chunk })
 }
 
 func newV7PersonID() person.ID         { return person.ID(ids.NewV7().String()) }

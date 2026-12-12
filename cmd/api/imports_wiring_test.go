@@ -40,7 +40,7 @@ func TestImportDeps_TheLedgerIsWiredFromTheImportsApp(t *testing.T) {
 func TestImportDeps_TheLedgerReachesTheSupplierImport(t *testing.T) {
 	t.Parallel()
 	ledger := &refusingLedger{}
-	app := wirePurchase(newHostDeps(nil, nil, nil, time.Now), importDeps{Ledger: ledger, Budget: allowEveryChunk{}})
+	app := wirePurchase(newHostDeps(nil, nil, nil, time.Now), importDeps{Ledger: ledger})
 	_, err := app.Commands.ImportSuppliers.Handle(t.Context(), purchasecommand.ImportSuppliersCommand{
 		TenantID: tenant.ID(uuid.NewString()),
 		Actor:    bulkimport.Actor{MembershipID: uuid.New()},
@@ -51,15 +51,13 @@ func TestImportDeps_TheLedgerReachesTheSupplierImport(t *testing.T) {
 	}
 }
 
-// An importDeps without both its ledger and its budget (a fixture that imports nothing) leaves every
-// per-row kind unwired, so its module serves no import route: building the modules needs neither (the
+// An importDeps without its ledger (a fixture that imports nothing) leaves every
+// per-row kind unwired, so its module serves no import route: building the modules needs none (the
 // kinds' constructors would refuse a nil one).
-func TestImportDeps_WithoutLedgerAndBudgetTheKindsStayUnwired(t *testing.T) {
+func TestImportDeps_WithoutALedgerTheKindsStayUnwired(t *testing.T) {
 	t.Parallel()
 	for name, deps := range map[string]importDeps{
-		"zero":      {},
-		"no budget": {Ledger: &refusingLedger{}},
-		"no ledger": {Budget: allowEveryChunk{}},
+		"zero": {},
 	} {
 		purchase := wirePurchase(newHostDeps(nil, nil, nil, time.Now), deps)
 		if purchase.Now == nil || purchase.Commands.ImportSuppliers != nil {
@@ -79,7 +77,7 @@ func TestImportDeps_WithoutLedgerAndBudgetTheKindsStayUnwired(t *testing.T) {
 // With its ledger and budget every per-row kind is wired.
 func TestImportDeps_WiresEveryKind(t *testing.T) {
 	t.Parallel()
-	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now), allowEveryChunk{})
+	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now))
 	h := apps.handlers()
 	if h.Suppliers == nil || h.Products == nil || h.Batches == nil || h.CustomerAccounts == nil || h.OpeningBills == nil {
 		t.Fatalf("handlers = %+v; want every kind wired", h)
@@ -123,7 +121,7 @@ func TestImportsApp_TheRetryIsWiredWithTheKindsHandlers(t *testing.T) {
 // composition that drops withInboxRetry fails here (Task 11 review M6).
 func TestImportingApps_ServeTheInboxRetry(t *testing.T) {
 	t.Parallel()
-	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now), allowEveryChunk{})
+	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now))
 	if apps.Imports.Commands.RetryRow == nil {
 		t.Fatal("wireImporting left the Import inbox retry unwired")
 	}

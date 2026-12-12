@@ -3,10 +3,6 @@ package bulkimporthttp
 import (
 	"time"
 
-	"github.com/google/uuid"
-
-	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
@@ -36,38 +32,4 @@ func Spend(l Limiter, tenantID tenancy.ID) error {
 		return &RateLimitedError{RetryAfter: wait}
 	}
 	return nil
-}
-
-// Start is what [Begin] checks of one chunk of a per-row kind.
-type Start struct {
-	Tenant    tenancy.ID
-	Actor     bulkimport.Actor
-	ImportID  uuid.UUID
-	DryRun    bool
-	Retry     bool
-	CommandID uuid.UUID
-}
-
-// Begin is what every per-row kind checks of a chunk before anything is read, in order: exactly one
-// author (completeness.ErrAuthor), then a retry from the Import inbox names its import
-// ([bulkimport.ErrRetryWithoutImport]) and spends nothing (it runs inside the inbox's command), a commit carries
-// its command id ([bulkimport.ErrCommandIDRequired]), and a dry run or a commit spends one chunk of the company's
-// budget ([Spend]).
-func Begin(budget Limiter, s Start) error {
-	m := ""
-	if s.Actor.MembershipID != uuid.Nil {
-		m = s.Actor.MembershipID.String()
-	}
-	if err := completeness.CheckAuthor(m, s.Actor.OperatorPersonID); err != nil {
-		return err
-	}
-	switch {
-	case s.Retry && s.ImportID == uuid.Nil:
-		return bulkimport.ErrRetryWithoutImport
-	case s.Retry:
-		return nil
-	case !s.DryRun && s.CommandID == uuid.Nil:
-		return bulkimport.ErrCommandIDRequired
-	}
-	return Spend(budget, s.Tenant)
 }

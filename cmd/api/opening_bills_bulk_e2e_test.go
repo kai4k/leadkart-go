@@ -57,7 +57,7 @@ func newOpeningBillsWorld(t *testing.T, prefix string) *openingBillsWorld {
 	var orders ordersapp.Application
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		imports := wireImports(depsOf(pool, time.Now))
-		deps := importDeps{Ledger: importLedger(imports), Budget: w.BulkImport}
+		deps := importDeps{Ledger: importLedger(imports)}
 		orders = wireOrders(depsOf(pool, nil), deps)
 		return wireCrm(depsOf(pool, time.Now)), orders, []serverOption{withImports(imports), withPurchase(wirePurchase(depsOf(pool, time.Now), deps))}
 	})

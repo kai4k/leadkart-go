@@ -1259,7 +1259,6 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 | `DELETE /api/v1/users/{userId}/manager` | `identity.users.update` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/reports/transfer` | `identity.users.update` | honoured; writes allowed |
 | `POST /api/v1/users` | `identity.users.create` | honoured; writes allowed |
-| `POST /api/v1/users/bulk` | `identity.users.import` | honoured; writes allowed |
 | `POST /api/v1/users/{userId}/password-resets` | `identity.users.update` | not supported (403 `tenant_scope_not_supported`) |
 | `PUT /api/v1/users/{userId}/email` | `identity.users.update` | not supported (403 `tenant_scope_not_supported`) |
 | `GET /api/v1/roles` | `identity.roles.view` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
@@ -1305,6 +1304,7 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 | `POST /api/v1/email-change-requests/{requestId}/cancel` | signed in (any member) | not supported (403 `tenant_scope_not_supported`) |
 | `GET /api/v1/auth/me/activity` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `GET /api/v1/tenants/{tenantId}/audit/events` | `identity.tenants.view` in the path tenant | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
+| `POST /api/v1/users/bulk` | `identity.users.import` | honoured; writes allowed |
 | `GET /api/v1/imports` | any of `identity.users.import`, `purchase.suppliers.import`, `inventory.catalog.import`, `orders.customers.import` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/imports/{importId}` | any of `identity.users.import`, `purchase.suppliers.import`, `inventory.catalog.import`, `orders.customers.import` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |
 | `GET /api/v1/imports/inbox` | any of `identity.users.import`, `purchase.suppliers.import`, `inventory.catalog.import`, `orders.customers.import` | default: reads honoured for an operator; a write is refused (403 `tenant_scope_read_only`) |

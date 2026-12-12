@@ -50,6 +50,7 @@ import (
 // corner of the URL space.
 var codeRoutesPaths = []string{
 	"http.go",
+	"import_http.go",
 }
 
 // specPath is the canonical OpenAPI spec.

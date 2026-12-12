@@ -32,9 +32,13 @@ func (r routeKey) String() string { return r.method + " " + r.path }
 func TestArch_RouteHasSpecOperation(t *testing.T) {
 	t.Parallel()
 
-	codeRoutes, err := extractCodeRoutes(codeRoutesPath)
-	if err != nil {
-		t.Fatalf("extract code routes: %v", err)
+	var codeRoutes []routeKey
+	for _, p := range []string{codeRoutesPath, "import_http.go"} {
+		got, err := extractCodeRoutes(p)
+		if err != nil {
+			t.Fatalf("extract code routes from %s: %v", p, err)
+		}
+		codeRoutes = append(codeRoutes, got...)
 	}
 	specRoutes, err := extractSpecRoutes(specPath)
 	if err != nil {

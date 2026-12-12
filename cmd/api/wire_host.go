@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -138,8 +139,9 @@ func perSecond(l config.RouteLimit) httpmw.LimiterConfig {
 }
 
 // bulkRoutes are the bulk import routes every module's ports serve (design 2026-12-12 §4.9), composed
-// once for the idempotency middleware's oversize answer: a new kind's route joins its module's
-// BulkRoutes, never a table in common.
+// once for the idempotency middleware's oversize answer. Every module that lands a workbook kind is
+// listed, so a new kind's route joins its own module's BulkRoutes and AddBulkRoutes (its ports), never
+// this list or a table in common; TestBulkRoutes_AreExactlyTheRoutesTheModulesServe holds the two equal.
 func bulkRoutes() []bulkimporthttp.Route {
-	return slices.Concat(identityports.BulkRoutes(), purchaseports.BulkRoutes(), inventoryports.BulkRoutes(), ordersports.BulkRoutes())
+	return slices.Concat(identityports.BulkRoutes(), purchaseports.BulkRoutes(), inventoryports.BulkRoutes(), ordersports.BulkRoutes(), crmports.BulkRoutes())
 }
