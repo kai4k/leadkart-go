@@ -95,7 +95,7 @@ func TestNotes_OutsideTheOrdersScopeAreNotFoundAndNoCommandRuns(t *testing.T) {
 		{"get: the all scope", func(a app.Application) http.Handler { return handleGet(log, a) }, "GET", "/", "", []string{d.Read, allOrders}, uuid.NewString(), 200},
 		{"by order: someone else's order", func(a app.Application) http.Handler { return handleGetByOrder(log, a) }, "GET", "/?order_id=" + orderID, "", []string{d.Read}, uuid.NewString(), 404},
 		{"by order: an unknown order", func(a app.Application) http.Handler { return handleGetByOrder(log, a) }, "GET", "/?order_id=" + uuid.NewString(), "", []string{d.Read}, caller, 404},
-		{"dispatch: someone else's order", func(a app.Application) http.Handler { return handleMarkDispatched(log, a) }, "POST", "/", `{"docket_number":"D"}`, []string{d.Manage}, uuid.NewString(), 404},
+		{"dispatch: someone else's order", func(a app.Application) http.Handler { return handleRequestDispatch(log, a) }, "POST", "/", `{"docket_number":"D"}`, []string{d.Manage}, uuid.NewString(), 404},
 		{"in-transit: someone else's order", func(a app.Application) http.Handler { return handleMarkInTransit(log, a) }, "POST", "/", "", []string{d.Manage}, uuid.NewString(), 404},
 		{"delivered: someone else's order", func(a app.Application) http.Handler { return handleMarkDelivered(log, a) }, "POST", "/", "", []string{d.Manage}, uuid.NewString(), 404},
 		{"failed: someone else's order", func(a app.Application) http.Handler { return handleMarkFailed(log, a) }, "POST", "/", `{"reason":"r"}`, []string{d.Manage}, uuid.NewString(), 404},

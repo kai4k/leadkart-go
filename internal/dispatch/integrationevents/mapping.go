@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ErrInvalidUUID is the sentinel returned when a domain ID string
@@ -132,6 +133,12 @@ func FromDomainEvent(d any) (Event, error) {
 			return nil, fmt.Errorf("dispatch integrationevents: unmapped status transition %s", e.NewStatus)
 		}
 
+	case consignmentnote.DispatchRequestedEvent:
+		return dispatchRequestedFrom(e)
+
+	case consignmentnote.DispatchFailedEvent:
+		return dispatchFailedFrom(e)
+
 	default:
 		panic(fmt.Sprintf("dispatch integrationevents: unmapped domain event %T", d))
 	}
@@ -144,4 +151,50 @@ func parseUUID(name, s string) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("%w: %s=%q: %w", ErrInvalidUUID, name, s, err)
 	}
 	return u, nil
+}
+
+// dispatchRequestedFrom maps the start (or re-send) of a dispatch attempt.
+func dispatchRequestedFrom(e consignmentnote.DispatchRequestedEvent) (Event, error) {
+	ids, err := sagaIDs(e.ConsignmentNoteID.String(), e.TenantID, e.OrderID.String(), e.AttemptID, e.RequestedBy.String())
+	if err != nil {
+		return nil, err
+	}
+	return ConsignmentDispatchRequestedV1{
+		ConsignmentNoteID: ids.note, OrderID: ids.order, AttemptID: ids.attempt, DocketNumber: e.DocketNumber,
+		RequestedByMembership: ids.requestedBy, TenantIDClaim: ids.tenant, OccurredAtUTC: e.RequestedAt.UTC(),
+	}, nil
+}
+
+// dispatchFailedFrom maps the end of a refused attempt.
+func dispatchFailedFrom(e consignmentnote.DispatchFailedEvent) (Event, error) {
+	ids, err := sagaIDs(e.ConsignmentNoteID.String(), e.TenantID, e.OrderID.String(), e.AttemptID, e.RequestedBy.String())
+	if err != nil {
+		return nil, err
+	}
+	return ConsignmentDispatchFailedV1{
+		ConsignmentNoteID: ids.note, OrderID: ids.order, AttemptID: ids.attempt, Reason: e.Code.String(),
+		RequestedByMembership: ids.requestedBy, TenantIDClaim: ids.tenant, OccurredAtUTC: e.FailedAt.UTC(),
+	}, nil
+}
+
+// sagaIdentities are the five ids every saga event of Dispatch carries.
+type sagaIdentities struct{ note, tenant, order, attempt, requestedBy uuid.UUID }
+
+func sagaIDs(note string, tenantID tenant.ID, order, attempt, requestedBy string) (sagaIdentities, error) {
+	var out sagaIdentities
+	for _, f := range []struct {
+		name string
+		raw  string
+		dst  *uuid.UUID
+	}{
+		{"consignment_note_id", note, &out.note}, {"tenant_id", tenantID.String(), &out.tenant}, {"order_id", order, &out.order},
+		{"attempt_id", attempt, &out.attempt}, {"requested_by_membership", requestedBy, &out.requestedBy},
+	} {
+		u, err := parseUUID(f.name, f.raw)
+		if err != nil {
+			return sagaIdentities{}, err
+		}
+		*f.dst = u
+	}
+	return out, nil
 }

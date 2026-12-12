@@ -1171,6 +1171,20 @@ A later step that can refuse runs as a saga: the initiating record is saved Pend
 - **Home.** The orders station and the open-orders queues count `dispatching` with the invoiced orders.
 - **No new HTTP route.** The attempt is started by Dispatch (X4E-4); this task changes no request or response shape except the `dispatching` state value and the new 409.
 
+### Dispatch (X4E-4)
+
+The consignment note is the initiator of the dispatch saga. `POST /dispatch/consignment-notes/{id}/dispatch` no longer moves the order and the stock in its own transaction: it asks, and the note settles by event.
+
+- **New note statuses `dispatching` and `dispatch_failed`** (`ConsignmentNoteDto.status`, `?status=` on the list). `pending` or `dispatch_failed` goes to `dispatching` on the press; the saga then ends it `dispatched`, or `dispatch_failed`. `dispatch_failed` may be pressed again (a new attempt; the docket may change). Display `dispatching` as in progress and `dispatch_failed` as needing action.
+- **`POST …/dispatch` answers `200` with the note as `GET` returns it, `status: dispatching`** (`204` only for a writer who may not read it). It is no longer the place to learn the outcome. Refetch the note until it is `dispatched` or `dispatch_failed` (a few seconds; poll gently, or refetch on focus), or follow `dispatch.consignment_note_dispatched.v1`.
+- **The five refusals move off the POST.** `order_not_invoiced`, `order_not_dispatchable`, `order_stock_not_held`, `order_stock_mismatch` and `order_stock_expired` are no longer `409` answers of `/dispatch`. They arrive as `dispatch_failure: {code, failed_at}` on a `dispatch_failed` note (present only in that status; cleared by the next attempt). The closed list is those five; show a message per code. Nothing is left half done: the order is back in `invoiced`, no stock moved, and the same note may be dispatched again once the cause is fixed.
+- **New `409 dispatch_in_progress`:** the note is `dispatching` and the press names another docket, or a person's `in-transit`, `delivered` or `failed` edge is used on it. The same docket again while `dispatching` is `200` and changes nothing.
+- **`dispatch_requested_at` and `stalled`** on the note. `stalled: true` means `dispatching` for more than 5 minutes with no answer (a worker was down, a delivery lost). The same press (same docket) sends the same attempt again; nothing else is needed. Show a "still working, press Dispatch to resend" hint, no spinner forever.
+- **The missing-address `422 missing_field` and the docket `422`s are unchanged** and still answer the POST (nothing moves).
+- **A cancelled order fails its note.** An order cancelled while its note is `pending` or `dispatch_failed` ends the note `failed` ("order cancelled: …"), as before; a note `dispatching` ends `failed` too (Orders refuses to cancel an order whose dispatch is in flight, `order_dispatch_in_progress`, so this happens only when the cancel won the race).
+- **Home.** The to-send counts and queues count `dispatching` and `dispatch_failed` notes with the pending ones.
+- **Events.** New: `dispatch.consignment_dispatch_requested.v1` (Dispatch to Orders), `dispatch.consignment_dispatch_failed.v1` (an attempt ended with a reason). `dispatch.consignment_note_dispatched.v1` gains `attempt_id`. The order's `dispatched` and the stock's deduction commit before the note shows `dispatched`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

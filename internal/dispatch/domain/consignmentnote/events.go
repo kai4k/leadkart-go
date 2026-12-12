@@ -41,3 +41,31 @@ type StatusChangedEvent struct {
 }
 
 func (StatusChangedEvent) isConsignmentNoteEvent() {}
+
+// DispatchRequestedEvent fires when a dispatch attempt starts (pending or dispatch_failed → dispatching) and
+// again, with the same attempt id, when a stalled attempt is sent again. Orders answers it.
+type DispatchRequestedEvent struct {
+	ConsignmentNoteID ID
+	TenantID          tenant.ID
+	OrderID           OrderID
+	AttemptID         string
+	DocketNumber      string
+	RequestedBy       membership.ID
+	RequestedAt       time.Time
+}
+
+func (DispatchRequestedEvent) isConsignmentNoteEvent() {}
+
+// DispatchFailedEvent fires when an attempt ends refused (dispatching → dispatch_failed). Code is the
+// refusing module's code; the note may be dispatched again.
+type DispatchFailedEvent struct {
+	ConsignmentNoteID ID
+	TenantID          tenant.ID
+	OrderID           OrderID
+	AttemptID         string
+	Code              FailureCode
+	RequestedBy       membership.ID
+	FailedAt          time.Time
+}
+
+func (DispatchFailedEvent) isConsignmentNoteEvent() {}

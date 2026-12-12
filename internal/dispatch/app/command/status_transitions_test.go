@@ -36,46 +36,16 @@ func seedPending(t *testing.T, repo *consignmentnotetest.FakeRepository) (tenant
 	return tID, cn.ID(), actor
 }
 
-// ----- MarkDispatchedHandler -----
-
-func TestMarkDispatchedHandler_HappyPath(t *testing.T) {
-	t.Parallel()
-	repo := consignmentnotetest.NewFakeRepository()
-	tID, cnID, actor := seedPending(t, repo)
-	h := newDispatchHandler(repo, &stepLog{}, nil, nil)
-
-	require.NoError(t, h.Handle(t.Context(), command.MarkDispatchedCommand{
-		TenantID:                 tID,
-		ConsignmentNoteID:        cnID,
-		DocketNumber:             "BDX-555",
-		TransitionedByMembership: actor,
-	}))
-
+// sendOff takes a pending note through a whole successful attempt (the request, then the answer of Orders).
+func sendOff(t *testing.T, repo *consignmentnotetest.FakeRepository, tID tenant.ID, cnID consignmentnote.ID, actor membership.ID, docket string) {
+	t.Helper()
+	cmd := requestCmd(tID, cnID, actor)
+	cmd.DocketNumber = docket
+	require.NoError(t, newRequestHandler(repo, &fakeAddress{facts: addressed}, fixedNow).Handle(t.Context(), cmd))
 	got, err := repo.GetByID(t.Context(), tID, cnID)
 	require.NoError(t, err)
-	if got.Status() != consignmentnote.StatusDispatched {
-		t.Errorf("status=%s want dispatched", got.Status())
-	}
-	if got.DocketNumber() != "BDX-555" {
-		t.Errorf("docket=%q want BDX-555", got.DocketNumber())
-	}
-}
-
-func TestMarkDispatchedHandler_RejectsEmptyDocket(t *testing.T) {
-	t.Parallel()
-	repo := consignmentnotetest.NewFakeRepository()
-	tID, cnID, actor := seedPending(t, repo)
-	h := newDispatchHandler(repo, &stepLog{}, nil, nil)
-
-	err := h.Handle(t.Context(), command.MarkDispatchedCommand{
-		TenantID:                 tID,
-		ConsignmentNoteID:        cnID,
-		DocketNumber:             "",
-		TransitionedByMembership: actor,
-	})
-	if !errors.Is(err, consignmentnote.ErrInvalid) {
-		t.Errorf("got %v want wrapping consignmentnote.ErrInvalid", err)
-	}
+	require.NoError(t, command.NewCompleteDispatchHandler(repo, fixedNow).Handle(t.Context(),
+		command.CompleteDispatchCommand{TenantID: tID, ConsignmentNoteID: cnID, AttemptID: got.DispatchAttemptID()}))
 }
 
 // ----- MarkInTransitHandler -----
@@ -84,13 +54,10 @@ func TestMarkInTransitHandler_HappyPath(t *testing.T) {
 	t.Parallel()
 	repo := consignmentnotetest.NewFakeRepository()
 	tID, cnID, actor := seedPending(t, repo)
-	dispatchH := newDispatchHandler(repo, &stepLog{}, nil, nil)
 	transitH := command.NewMarkInTransitHandler(repo, fixedNow)
 
 	// Walk pending → dispatched → in_transit.
-	require.NoError(t, dispatchH.Handle(t.Context(), command.MarkDispatchedCommand{
-		TenantID: tID, ConsignmentNoteID: cnID, DocketNumber: "BDX-1", TransitionedByMembership: actor,
-	}))
+	sendOff(t, repo, tID, cnID, actor, "BDX-1")
 	require.NoError(t, transitH.Handle(t.Context(), command.MarkInTransitCommand{
 		TenantID: tID, ConsignmentNoteID: cnID, TransitionedByMembership: actor,
 	}))
@@ -122,12 +89,9 @@ func TestMarkDeliveredHandler_FromDispatched(t *testing.T) {
 	t.Parallel()
 	repo := consignmentnotetest.NewFakeRepository()
 	tID, cnID, actor := seedPending(t, repo)
-	dispatchH := newDispatchHandler(repo, &stepLog{}, nil, nil)
 	deliverH := command.NewMarkDeliveredHandler(repo, fixedNow)
 
-	require.NoError(t, dispatchH.Handle(t.Context(), command.MarkDispatchedCommand{
-		TenantID: tID, ConsignmentNoteID: cnID, DocketNumber: "BDX-9", TransitionedByMembership: actor,
-	}))
+	sendOff(t, repo, tID, cnID, actor, "BDX-9")
 	// Some carriers skip in_transit + go straight to delivered.
 	require.NoError(t, deliverH.Handle(t.Context(), command.MarkDeliveredCommand{
 		TenantID: tID, ConsignmentNoteID: cnID, TransitionedByMembership: actor,

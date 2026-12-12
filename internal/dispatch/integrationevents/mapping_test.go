@@ -2,6 +2,7 @@ package integrationevents_test
 
 import (
 	"errors"
+	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
 
@@ -140,4 +141,44 @@ func TestFromDomainEvent_RejectsBadUUID(t *testing.T) {
 	if !errors.Is(err, integrationevents.ErrInvalidUUID) {
 		t.Errorf("got %v want wrapping ErrInvalidUUID", err)
 	}
+}
+
+// The saga's two domain events map to their integration events with every field flowing.
+func TestFromDomainEvent_DispatchRequestedMaps(t *testing.T) {
+	t.Parallel()
+	cn, tn, ord, attempt, who := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
+
+	got, err := integrationevents.FromDomainEvent(consignmentnote.DispatchRequestedEvent{
+		ConsignmentNoteID: consignmentnote.ID(cn), TenantID: tenant.ID(tn), OrderID: consignmentnote.OrderID(ord),
+		AttemptID: attempt, DocketNumber: "BDX-1", RequestedBy: membership.ID(who), RequestedAt: fixedNow(),
+	})
+
+	require.NoError(t, err)
+	evt, ok := got.(integrationevents.ConsignmentDispatchRequestedV1)
+	require.True(t, ok, "%T", got)
+	require.Equal(t, cn, evt.ConsignmentNoteID.String())
+	require.Equal(t, tn, evt.TenantIDClaim.String())
+	require.Equal(t, ord, evt.OrderID.String())
+	require.Equal(t, attempt, evt.AttemptID.String())
+	require.Equal(t, "BDX-1", evt.DocketNumber)
+	require.Equal(t, who, evt.RequestedByMembership.String())
+	require.True(t, evt.OccurredAtUTC.Equal(fixedNow()))
+}
+
+func TestFromDomainEvent_DispatchFailedMaps(t *testing.T) {
+	t.Parallel()
+	cn, tn, ord, attempt, who := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
+
+	got, err := integrationevents.FromDomainEvent(consignmentnote.DispatchFailedEvent{
+		ConsignmentNoteID: consignmentnote.ID(cn), TenantID: tenant.ID(tn), OrderID: consignmentnote.OrderID(ord),
+		AttemptID: attempt, Code: consignmentnote.FailureOrderStockExpired, RequestedBy: membership.ID(who), FailedAt: fixedNow(),
+	})
+
+	require.NoError(t, err)
+	evt, ok := got.(integrationevents.ConsignmentDispatchFailedV1)
+	require.True(t, ok, "%T", got)
+	require.Equal(t, attempt, evt.AttemptID.String())
+	require.Equal(t, "order_stock_expired", evt.Reason)
+	require.Equal(t, who, evt.RequestedByMembership.String())
+	require.Equal(t, tn, evt.TenantIDClaim.String())
 }

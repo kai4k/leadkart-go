@@ -19,7 +19,8 @@ INSERT INTO dispatch.consignment_notes (
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
 FROM   dispatch.consignment_notes
 WHERE  id = $1;
 
@@ -27,7 +28,8 @@ WHERE  id = $1;
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1;
 
@@ -39,7 +41,8 @@ WHERE  order_id = $1;
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('status')::text = '' OR status = sqlc.arg('status'))
@@ -58,7 +61,8 @@ LIMIT  sqlc.arg('row_limit');
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
@@ -73,14 +77,15 @@ LIMIT  sqlc.arg('row_limit');
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE;
 
 -- name: UpdateConsignmentNoteState :exec
--- Persists the mutable lifecycle columns. The immutable shipment facts
--- (carrier, box_count, weight, expected_delivery, created_*) never change.
+-- Persists the mutable lifecycle columns, the dispatch saga's attempt included. The immutable shipment
+-- facts (carrier, box_count, weight, expected_delivery, created_*) never change.
 UPDATE dispatch.consignment_notes SET
     status         = $2,
     docket_number  = $3,
@@ -88,5 +93,10 @@ UPDATE dispatch.consignment_notes SET
     in_transit_at  = $5,
     delivered_at   = $6,
     failed_at      = $7,
-    failure_reason = $8
+    failure_reason = $8,
+    dispatch_attempt_id   = $9,
+    dispatch_requested_at = $10,
+    dispatch_requested_by = $11,
+    dispatch_failure_code = $12,
+    dispatch_failed_at    = $13
 WHERE id = $1;

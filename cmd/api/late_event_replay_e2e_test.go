@@ -36,7 +36,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -216,9 +215,7 @@ func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T
 			return found
 		})
 		// Goods never leave without a deduction (ADR 0072): with no hold the dispatch is refused.
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes/"+noteID+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BDX-LATE"}); r.status != http.StatusConflict || errorCode(t, r.body) != "order_stock_not_held" {
-			t.Fatalf("dispatch of an order that holds nothing: %d %s; want 409 order_stock_not_held", r.status, r.body)
-		}
+		dispatchRefusedWith(t, f, tok, noteID, "BDX-LATE", "order_stock_not_held")
 		untouchedByTheReplayJob(s, reserve)
 		if w := look(s); w.reserved != 0 || w.onHand != 20 || w.state != "invoiced" {
 			t.Fatalf("world %+v; want on hand 20, nothing reserved, still invoiced", w)

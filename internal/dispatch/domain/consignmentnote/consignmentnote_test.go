@@ -16,6 +16,17 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
+// sendOff takes a pending note through a whole successful attempt: it is dispatched when it returns.
+func sendOff(cn *consignmentnote.ConsignmentNote, docket string, actor membership.ID, at time.Time) error {
+	if err := cn.RequestDispatch(newAttempt(), docket, actor, at); err != nil {
+		return err
+	}
+	if !cn.CompleteDispatch(cn.DispatchAttemptID(), at) {
+		return errors.New("the attempt did not complete")
+	}
+	return nil
+}
+
 func fixedNow() time.Time { return time.Date(2026, 5, 26, 12, 0, 0, 0, time.UTC) }
 
 func sampleNewInput(t *testing.T) consignmentnote.NewInput {
@@ -91,83 +102,6 @@ func TestConsignmentNote_New_RejectsInvalid(t *testing.T) {
 	}
 }
 
-func TestConsignmentNote_HappyPath(t *testing.T) {
-	t.Parallel()
-	cn, _ := consignmentnote.New(sampleNewInput(t))
-	cn.PullEvents()
-	actor := membership.ID(ids.NewV7().String())
-
-	if err := cn.MarkDispatched("BDX-12345", actor, fixedNow().Add(time.Hour)); err != nil {
-		t.Fatalf("MarkDispatched: %v", err)
-	}
-	if cn.Status() != consignmentnote.StatusDispatched {
-		t.Errorf("status=%s want dispatched", cn.Status())
-	}
-	if cn.DocketNumber() != "BDX-12345" {
-		t.Errorf("docket=%q", cn.DocketNumber())
-	}
-	cn.PullEvents()
-
-	if err := cn.MarkInTransit(actor, fixedNow().Add(2*time.Hour)); err != nil {
-		t.Fatalf("MarkInTransit: %v", err)
-	}
-	cn.PullEvents()
-
-	if err := cn.MarkDelivered(actor, fixedNow().Add(3*time.Hour)); err != nil {
-		t.Fatalf("MarkDelivered: %v", err)
-	}
-	if cn.Status() != consignmentnote.StatusDelivered {
-		t.Errorf("status=%s want delivered", cn.Status())
-	}
-	events := cn.PullEvents()
-	if len(events) != 1 {
-		t.Fatalf("events=%d want 1", len(events))
-	}
-	sce, ok := events[0].(consignmentnote.StatusChangedEvent)
-	if !ok {
-		t.Fatalf("event type=%T", events[0])
-	}
-	if sce.NewStatus != consignmentnote.StatusDelivered {
-		t.Errorf("new status=%s want delivered", sce.NewStatus)
-	}
-}
-
-func TestConsignmentNote_MarkDispatched_RequiresDocket(t *testing.T) {
-	t.Parallel()
-	cn, _ := consignmentnote.New(sampleNewInput(t))
-	actor := membership.ID(ids.NewV7().String())
-
-	if err := cn.MarkDispatched("", actor, fixedNow().Add(time.Hour)); !errors.Is(err, consignmentnote.ErrInvalid) {
-		t.Errorf("empty docket: got %v want ErrInvalid", err)
-	}
-	if err := cn.MarkDispatched("   ", actor, fixedNow().Add(time.Hour)); !errors.Is(err, consignmentnote.ErrInvalid) {
-		t.Errorf("whitespace docket: got %v want ErrInvalid", err)
-	}
-}
-
-func TestConsignmentNote_MarkDispatched_IdempotentOnSameDocket(t *testing.T) {
-	t.Parallel()
-	cn, _ := consignmentnote.New(sampleNewInput(t))
-	cn.PullEvents()
-	actor := membership.ID(ids.NewV7().String())
-
-	require.NoError(t, cn.MarkDispatched("BDX-99", actor, fixedNow().Add(time.Hour)))
-	cn.PullEvents()
-
-	// Same docket → no event, no error.
-	if err := cn.MarkDispatched("BDX-99", actor, fixedNow().Add(2*time.Hour)); err != nil {
-		t.Errorf("re-dispatch same docket: %v", err)
-	}
-	if got := len(cn.PullEvents()); got != 0 {
-		t.Errorf("events=%d want 0 on idempotent re-dispatch", got)
-	}
-
-	// Different docket → error (operator typo or wrong carrier).
-	if err := cn.MarkDispatched("BDX-100", actor, fixedNow().Add(3*time.Hour)); !errors.Is(err, consignmentnote.ErrInvalid) {
-		t.Errorf("different docket on re-dispatch: got %v want ErrInvalid", err)
-	}
-}
-
 func TestConsignmentNote_MarkFailed_FromAnyNonTerminal(t *testing.T) {
 	t.Parallel()
 	actor := membership.ID(ids.NewV7().String())
@@ -190,7 +124,7 @@ func TestConsignmentNote_MarkFailed_FromAnyNonTerminal(t *testing.T) {
 	// From in_transit.
 	{
 		cn, _ := consignmentnote.New(sampleNewInput(t))
-		require.NoError(t, cn.MarkDispatched("BDX-77", actor, fixedNow().Add(time.Hour)))
+		require.NoError(t, sendOff(cn, "BDX-77", actor, fixedNow().Add(time.Hour)))
 		require.NoError(t, cn.MarkInTransit(actor, fixedNow().Add(2*time.Hour)))
 		cn.PullEvents()
 
@@ -210,7 +144,7 @@ func TestConsignmentNote_TerminalGuards(t *testing.T) {
 	// Delivered → cannot fail.
 	{
 		cn, _ := consignmentnote.New(sampleNewInput(t))
-		require.NoError(t, cn.MarkDispatched("BDX-1", actor, fixedNow().Add(time.Hour)))
+		require.NoError(t, sendOff(cn, "BDX-1", actor, fixedNow().Add(time.Hour)))
 		require.NoError(t, cn.MarkDelivered(actor, fixedNow().Add(2*time.Hour)))
 
 		if err := cn.MarkFailed("oops", actor, fixedNow().Add(3*time.Hour)); !errors.Is(err, consignmentnote.ErrInvalidTransition) {
@@ -235,7 +169,7 @@ func TestConsignmentNote_SkipInTransitDirectlyToDelivered(t *testing.T) {
 	t.Parallel()
 	cn, _ := consignmentnote.New(sampleNewInput(t))
 	actor := membership.ID(ids.NewV7().String())
-	require.NoError(t, cn.MarkDispatched("BDX-2", actor, fixedNow().Add(time.Hour)))
+	require.NoError(t, sendOff(cn, "BDX-2", actor, fixedNow().Add(time.Hour)))
 
 	// Some carriers skip the in-transit scan + jump dispatched → delivered.
 	if err := cn.MarkDelivered(actor, fixedNow().Add(2*time.Hour)); err != nil {
@@ -248,7 +182,7 @@ func TestConsignmentNote_SkipInTransitDirectlyToDelivered(t *testing.T) {
 
 func TestParseStatus(t *testing.T) {
 	t.Parallel()
-	for _, ok := range []string{"pending", "dispatched", "in_transit", "delivered", "failed"} {
+	for _, ok := range []string{"pending", "dispatching", "dispatch_failed", "dispatched", "in_transit", "delivered", "failed"} {
 		if _, err := consignmentnote.ParseStatus(ok); err != nil {
 			t.Errorf("ParseStatus(%q): %v", ok, err)
 		}
@@ -273,9 +207,9 @@ func TestConsignmentNote_TextLimits(t *testing.T) {
 
 	cn, err := consignmentnote.New(sampleNewInput(t))
 	require.NoError(t, err)
-	wantCode(t, cn.MarkDispatched(strings.Repeat("d", 101), actor, fixedNow()), "docket_number_too_long")
+	wantCode(t, cn.RequestDispatch(newAttempt(), strings.Repeat("d", 101), actor, fixedNow()), "docket_number_too_long")
 	require.Equal(t, consignmentnote.StatusPending, cn.Status(), "a refused docket must not advance the note")
-	require.NoError(t, cn.MarkDispatched(strings.Repeat("é", 100), actor, fixedNow()))
+	require.NoError(t, cn.RequestDispatch(newAttempt(), strings.Repeat("é", 100), actor, fixedNow()))
 
 	cn2, err := consignmentnote.New(sampleNewInput(t))
 	require.NoError(t, err)

@@ -108,6 +108,7 @@ func TestE2E_Dispatch_TheGateJudgesTheOrderAndItsGoods(t *testing.T) {
 		if r := f.authedJSON(t, http.MethodPost, notePath(noteID)+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BDX-1"}); r.status != http.StatusOK {
 			t.Fatalf("dispatch: %d %s; want 200", r.status, r.body)
 		}
+		waitFor(t, "the saga dispatches the note", func() bool { return noteStatus(noteID) == "dispatched" })
 		if onHand, reserved := stock(); onHand != 10 || reserved != 0 {
 			t.Fatalf("after the dispatch: on hand %v reserved %v; want 10 and 0", onHand, reserved)
 		}
@@ -131,11 +132,16 @@ func TestE2E_Dispatch_TheGateJudgesTheOrderAndItsGoods(t *testing.T) {
 			return err
 		})
 		r := f.authedJSON(t, http.MethodPost, notePath(noteID)+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BDX-2"})
-		if r.status != http.StatusConflict || errorCode(t, r.body) != "order_stock_expired" {
-			t.Fatalf("dispatch after the month ended: %d %s; want 409 order_stock_expired", r.status, r.body)
+		if r.status != http.StatusOK {
+			t.Fatalf("dispatch after the month ended: %d %s; want 200 (the refusal is the saga's answer)", r.status, r.body)
 		}
-		if got := noteStatus(noteID); got != "pending" {
-			t.Fatalf("note status %q, want pending", got)
+		waitFor(t, "the saga fails the note", func() bool { return noteStatus(noteID) == "dispatch_failed" })
+		var n dispatchports.ConsignmentNoteDto
+		if err := json.Unmarshal(f.authedJSON(t, http.MethodGet, notePath(noteID), tok, nil).body, &n); err != nil {
+			t.Fatalf("decode note: %v", err)
+		}
+		if n.DispatchFailure == nil || n.DispatchFailure.Code != "order_stock_expired" {
+			t.Fatalf("failure %+v; want order_stock_expired", n.DispatchFailure)
 		}
 	})
 }
@@ -155,8 +161,30 @@ func TestE2E_Dispatch_ACancelledOrderKeepsItsInvoiceButIsNeverShipped(t *testing
 		t.Fatalf("note: %d %s", mk.status, mk.body)
 	}
 	noteID, _ := invObj(t, mk.body)["consignment_note_id"].(string)
+	// The cancel's event races the note's creation and the dispatch: the note ends `failed` with the order (the
+	// event won), or `dispatch_failed` with order_not_dispatchable (Orders refused first). It is never shipped.
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes/"+noteID+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BDX-3"})
-	if r.status != http.StatusConflict || errorCode(t, r.body) != "order_not_dispatchable" {
-		t.Fatalf("dispatch on a cancelled order: %d %s; want 409 order_not_dispatchable", r.status, r.body)
+	if r.status != http.StatusOK && r.status != http.StatusConflict {
+		t.Fatalf("dispatch on a cancelled order: %d %s; want 200 (the saga answers) or 409 (the note was failed with the order)", r.status, r.body)
+	}
+	waitFor(t, "the note ends without shipping", func() bool {
+		var n dispatchports.ConsignmentNoteDto
+		if json.Unmarshal(f.authedJSON(t, http.MethodGet, "/api/v1/dispatch/consignment-notes/"+noteID, tok, nil).body, &n) != nil {
+			return false
+		}
+		switch n.Status {
+		case "failed":
+			return true
+		case "dispatch_failed":
+			if n.DispatchFailure == nil || n.DispatchFailure.Code != "order_not_dispatchable" {
+				t.Fatalf("failure %+v; want order_not_dispatchable", n.DispatchFailure)
+			}
+			return true
+		}
+		return false
+	})
+	var ord ordersports.OrderDto
+	if err := json.Unmarshal(f.authedJSON(t, http.MethodGet, orderPath, tok, nil).body, &ord); err != nil || ord.State != "cancelled" {
+		t.Fatalf("the order is %q (%v); want cancelled, never dispatched", ord.State, err)
 	}
 }

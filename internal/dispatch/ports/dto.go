@@ -13,24 +13,37 @@ import "time"
 
 // ConsignmentNoteDto is the wire shape returned by the read endpoints.
 type ConsignmentNoteDto struct {
-	ID                    string     `json:"id"`
-	TenantID              string     `json:"tenant_id"`
-	OrderID               string     `json:"order_id"`
-	OrderNumberDisplay    string     `json:"order_number_display"` // SO-0412 (RW2-2); "" when unknown
-	CustomerName          string     `json:"customer_name"`        // the order's customer (RW2-2); "" when the lead is gone
-	Status                string     `json:"status"`
-	CarrierName           string     `json:"carrier_name"`
-	DocketNumber          string     `json:"docket_number,omitzero"`
-	BoxCount              int32      `json:"box_count"`
-	WeightGrams           int64      `json:"weight_grams"`
-	ExpectedDeliveryAt    *time.Time `json:"expected_delivery_at,omitzero"`
-	DispatchedAt          *time.Time `json:"dispatched_at,omitzero"`
-	InTransitAt           *time.Time `json:"in_transit_at,omitzero"`
-	DeliveredAt           *time.Time `json:"delivered_at,omitzero"`
-	FailedAt              *time.Time `json:"failed_at,omitzero"`
-	FailureReason         string     `json:"failure_reason,omitzero"`
-	CreatedAt             time.Time  `json:"created_at"`
-	CreatedByMembershipID string     `json:"created_by_membership_id"`
+	ID                 string     `json:"id"`
+	TenantID           string     `json:"tenant_id"`
+	OrderID            string     `json:"order_id"`
+	OrderNumberDisplay string     `json:"order_number_display"` // SO-0412 (RW2-2); "" when unknown
+	CustomerName       string     `json:"customer_name"`        // the order's customer (RW2-2); "" when the lead is gone
+	Status             string     `json:"status"`
+	CarrierName        string     `json:"carrier_name"`
+	DocketNumber       string     `json:"docket_number,omitzero"`
+	BoxCount           int32      `json:"box_count"`
+	WeightGrams        int64      `json:"weight_grams"`
+	ExpectedDeliveryAt *time.Time `json:"expected_delivery_at,omitzero"`
+	DispatchedAt       *time.Time `json:"dispatched_at,omitzero"`
+	InTransitAt        *time.Time `json:"in_transit_at,omitzero"`
+	DeliveredAt        *time.Time `json:"delivered_at,omitzero"`
+	FailedAt           *time.Time `json:"failed_at,omitzero"`
+	FailureReason      string     `json:"failure_reason,omitzero"`
+	// the dispatch saga (design X4E §2): when the last attempt was asked, whether its answer is overdue (the
+	// same press sends it again), and, for dispatch_failed, the refusing module's code and when.
+	DispatchRequestedAt   *time.Time          `json:"dispatch_requested_at,omitzero"`
+	Stalled               bool                `json:"stalled,omitzero"`
+	DispatchFailure       *DispatchFailureDto `json:"dispatch_failure,omitzero"`
+	CreatedAt             time.Time           `json:"created_at"`
+	CreatedByMembershipID string              `json:"created_by_membership_id"`
+}
+
+// DispatchFailureDto is why the last dispatch attempt failed: the code of the refusing module (one of
+// order_not_invoiced, order_not_dispatchable, order_stock_mismatch, order_stock_not_held,
+// order_stock_expired) and when.
+type DispatchFailureDto struct {
+	Code     string    `json:"code"`
+	FailedAt time.Time `json:"failed_at"`
 }
 
 // ListConsignmentNotesResponse is the keyset envelope of GET /consignment-notes (C-3, ADR 0038).
@@ -58,7 +71,8 @@ type CreateConsignmentNoteResponse struct {
 }
 
 // MarkDispatchedRequest is the body for POST /{id}/dispatch — the carrier
-// docket number assigned when goods are handed over.
+// docket number assigned when goods are handed over. The write records the request (the note reads
+// dispatching); the order and the stock follow by event.
 type MarkDispatchedRequest struct {
 	DocketNumber string `json:"docket_number"`
 }

@@ -1,6 +1,6 @@
 -- Dispatch module — the reads behind the Home summary (web contract A-1). Read-only,
 -- tenant-scoped by RLS and by the tenant_id predicate. Each statement reads only the OPEN
--- notes (pending, dispatched, in transit): delivered and failed notes, the bulk of the
+-- notes (pending, dispatching, dispatch_failed, dispatched, in transit): delivered and failed notes, the bulk of the
 -- history, are never what a Home row shows.
 --
 -- The scope (review RG1-C2, ADR 0076 N-9): a note follows the lead scope of its order, the
@@ -14,27 +14,27 @@
 -- breaks that tie per statistics, and the plan gate allows exactly those two, custom and generic.
 
 -- name: HomeDispatchCounts :one
--- What waits to be sent and what is on the road, with how many of each are late: a waiting
+-- What waits to be sent (a note still pending, being dispatched, or whose last attempt failed) and what is on the road, with how many of each are late: a waiting
 -- note is late once it has waited past send_cutoff, a note on the road once its expected
 -- delivery date is before now. The whole company.
-SELECT (count(*) FILTER (WHERE status = 'pending'))::bigint AS to_send,
-       (count(*) FILTER (WHERE status = 'pending' AND created_at < sqlc.arg('send_cutoff')::timestamptz))::bigint AS to_send_over,
+SELECT (count(*) FILTER (WHERE status IN ('pending', 'dispatching', 'dispatch_failed')))::bigint AS to_send,
+       (count(*) FILTER (WHERE status IN ('pending', 'dispatching', 'dispatch_failed') AND created_at < sqlc.arg('send_cutoff')::timestamptz))::bigint AS to_send_over,
        (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit')))::bigint AS on_road,
        (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit') AND expected_delivery_at < sqlc.arg('now')::timestamptz))::bigint AS late
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    status IN ('pending', 'dispatched', 'in_transit');
+AND    status IN ('pending', 'dispatching', 'dispatch_failed', 'dispatched', 'in_transit');
 
 -- name: HomeDispatchCountsOfLeads :one
 -- HomeDispatchCounts inside a restricted scope: the notes of the given customer leads.
-SELECT (count(*) FILTER (WHERE status = 'pending'))::bigint AS to_send,
-       (count(*) FILTER (WHERE status = 'pending' AND created_at < sqlc.arg('send_cutoff')::timestamptz))::bigint AS to_send_over,
+SELECT (count(*) FILTER (WHERE status IN ('pending', 'dispatching', 'dispatch_failed')))::bigint AS to_send,
+       (count(*) FILTER (WHERE status IN ('pending', 'dispatching', 'dispatch_failed') AND created_at < sqlc.arg('send_cutoff')::timestamptz))::bigint AS to_send_over,
        (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit')))::bigint AS on_road,
        (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit') AND expected_delivery_at < sqlc.arg('now')::timestamptz))::bigint AS late
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
-AND    status IN ('pending', 'dispatched', 'in_transit');
+AND    status IN ('pending', 'dispatching', 'dispatch_failed', 'dispatched', 'in_transit');
 
 -- name: HomeRoadRows :many
 -- The notes on the road, the earliest expected delivery first (the late ones lead; notes
@@ -57,11 +57,11 @@ ORDER  BY expected_delivery_at ASC NULLS LAST, id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeWaitingRows :many
--- The notes waiting to be sent, the oldest first. The whole company.
+-- The notes waiting to be sent (pending, dispatching or dispatch_failed), the oldest first. The whole company.
 SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    status = 'pending'
+AND    status IN ('pending', 'dispatching', 'dispatch_failed')
 ORDER  BY created_at, id
 LIMIT  sqlc.arg('row_limit');
 
@@ -71,6 +71,6 @@ SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, e
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
-AND    status = 'pending'
+AND    status IN ('pending', 'dispatching', 'dispatch_failed')
 ORDER  BY created_at, id
 LIMIT  sqlc.arg('row_limit');

@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -18,12 +20,20 @@ func WithNames(orders NumberReader, leads ContactReader) Option {
 	return func(n *noteNames) { n.orders, n.leads = orders, leads }
 }
 
+// WithStall wires the clock and the bound that decide whether a dispatching note is stalled (its request is
+// older than after): derived on every read with the injected now, never stored (design X4E §6).
+func WithStall(now func() time.Time, after time.Duration) Option {
+	return func(n *noteNames) { n.now, n.stallAfter = now, after }
+}
+
 // noteNames fills OrderNumberDisplay and CustomerName on a slice of views with ONE batched read of
 // each source for the whole slice, never one per row. The rows were admitted by the caller's scope
 // first, so no name leaks.
 type noteNames struct {
-	orders NumberReader
-	leads  ContactReader
+	orders     NumberReader
+	leads      ContactReader
+	now        func() time.Time
+	stallAfter time.Duration
 }
 
 func newNoteNames(opts []Option) noteNames {
@@ -37,6 +47,12 @@ func newNoteNames(opts []Option) noteNames {
 func (n noteNames) fill(ctx context.Context, tid tenant.ID, rows []ConsignmentNoteView) error {
 	if len(rows) == 0 {
 		return nil
+	}
+	if n.now != nil {
+		now := n.now()
+		for i := range rows {
+			rows[i].Stalled = consignmentnote.IsStalled(consignmentnote.Status(rows[i].Status), rows[i].DispatchRequestedAt, now, n.stallAfter)
+		}
 	}
 	orderIDs, leadIDs := make([]string, 0, len(rows)), make([]string, 0, len(rows))
 	for i := range rows {

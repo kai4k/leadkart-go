@@ -75,6 +75,11 @@ var reasonsOf = map[Kind][]Reason{
 	KindMakerReturn:     {ReasonBatchNotFound, ReasonNotQuarantined},
 }
 
+// ReasonsOf is the closed list of refusal reasons of a kind (a copy). It is the one source of the list: the
+// constructor of a refusal checks against it, and a contract test in cmd/api compares the shipment list with
+// the one Orders accepts (its dispatchrequest.Reason).
+func ReasonsOf(k Kind) []Reason { return slices.Clone(reasonsOf[k]) }
+
 // Request is one decided request. Answer is the reply event as it was sent (the caller encodes it), so an
 // answer repeated later is the same bytes.
 type Request struct {
