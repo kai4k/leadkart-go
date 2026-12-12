@@ -47,25 +47,28 @@ ORDER  BY depth, id
 `
 
 // ReportingAncestorsSQL walks UP from one member through every manager at any depth, left or not (H4):
-// one primary-key probe per level, no subtree read. CYCLE stops a loop written by raw SQL (H9);
-// the member themself met again on the way up is a cycle too (is_self); the depth predicate caps
-// the walk at MaxReportingDepth ($3) and capped marks the last level when it still has a manager.
-// Exported for the plan gate, which plans this exact text.
+// one primary-key probe per level, no subtree read. Each level reads its manager row whole (id,
+// status, reports_to), so the result needs no second join back to the table: a join over the
+// walked set lets a generic plan hash the company's members instead (seen on a database of many
+// small companies). CYCLE stops a loop written by raw SQL (H9); the member themself met again on
+// the way up is a cycle too (is_self); the depth predicate caps the walk at MaxReportingDepth ($3)
+// and capped marks the last level when it still has a manager. Exported for the plan gate, which
+// plans this exact text.
 const ReportingAncestorsSQL = `
 WITH RECURSIVE up AS (
-    SELECT m.reports_to AS id, 1 AS depth
+    SELECT a.id, a.status, a.reports_to, 1 AS depth
     FROM   identity.tenant_memberships m
-    WHERE  m.tenant_id = $1 AND m.id = $2 AND m.reports_to IS NOT NULL
+    JOIN   identity.tenant_memberships a ON a.tenant_id = $1 AND a.id = m.reports_to
+    WHERE  m.tenant_id = $1 AND m.id = $2
   UNION ALL
-    SELECT m.reports_to, u.depth + 1
+    SELECT a.id, a.status, a.reports_to, u.depth + 1
     FROM   up u
-    JOIN   identity.tenant_memberships m ON m.tenant_id = $1 AND m.id = u.id
-    WHERE  m.reports_to IS NOT NULL AND u.depth < $3::int AND u.id <> $2
+    JOIN   identity.tenant_memberships a ON a.tenant_id = $1 AND a.id = u.reports_to
+    WHERE  u.depth < $3::int AND u.id <> $2
 ) CYCLE id SET is_cycle USING path
-SELECT u.id, a.status, u.depth, u.is_cycle, u.id = $2 AS is_self,
-       (u.depth >= $3::int AND a.reports_to IS NOT NULL) AS capped
+SELECT u.id, u.status, u.depth, u.is_cycle, u.id = $2 AS is_self,
+       (u.depth >= $3::int AND u.reports_to IS NOT NULL) AS capped
 FROM   up u
-JOIN   identity.tenant_memberships a ON a.tenant_id = $1 AND a.id = u.id
 ORDER  BY u.depth
 `
 
