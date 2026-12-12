@@ -67,16 +67,24 @@ func ImportLanders(h ImportHandlers) map[bulkimport.Kind]importscommand.RowLande
 	}
 }
 
+// retryOf is the retry the Import inbox's own retry lands n rows with: it knows no row ids or versions
+// (the inbox settles its rows itself), only that the rows are a retry.
+//
+// Interim: deleted with the inbox's synchronous retry (design 2026-12-12 §4.2.3).
+func retryOf(n int) *bulkimport.RetryOf {
+	return &bulkimport.RetryOf{Rows: make([]bulkimport.RowRef, n)}
+}
+
 func (h ImportHandlers) suppliers(ctx context.Context, tid tenant.ID, a bulkimport.Actor, req bulkimport.LandingRequest[purchasecommand.ImportSupplierRow]) (bulkimport.LandingResult, error) {
 	return h.Suppliers.Handle(ctx, purchasecommand.ImportSuppliersCommand{TenantID: tid, Actor: a, Request: req, Retry: true})
 }
 
 func (h ImportHandlers) products(ctx context.Context, tid tenant.ID, a bulkimport.Actor, req bulkimport.LandingRequest[inventorycommand.ImportProductRow]) (bulkimport.LandingResult, error) {
-	return h.Products.Handle(ctx, inventorycommand.ImportProductsCommand{TenantID: tid, Actor: a, Request: req, Retry: true})
+	return h.Products.Handle(ctx, inventorycommand.ImportProductsCommand{TenantID: tid, Actor: a, Request: req, Retry: retryOf(len(req.Rows))})
 }
 
 func (h ImportHandlers) batches(ctx context.Context, tid tenant.ID, a bulkimport.Actor, req bulkimport.LandingRequest[inventorycommand.ImportBatchRow]) (bulkimport.LandingResult, error) {
-	return h.Batches.Handle(ctx, inventorycommand.ImportBatchesCommand{TenantID: tid, Actor: a, Request: req, Retry: true})
+	return h.Batches.Handle(ctx, inventorycommand.ImportBatchesCommand{TenantID: tid, Actor: a, Request: req, Retry: retryOf(len(req.Rows))})
 }
 
 func (h ImportHandlers) customerAccounts(ctx context.Context, tid tenant.ID, a bulkimport.Actor, req bulkimport.LandingRequest[orderscommand.ImportCustomerRow]) (bulkimport.LandingResult, error) {

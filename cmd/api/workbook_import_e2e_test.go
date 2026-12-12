@@ -425,7 +425,10 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		}
 	}
 	landedKeys, held := 0, 0
-	for _, c := range wantFirstRun {
+	for name, c := range wantFirstRun {
+		if name == "Products" || name == "Batches" {
+			continue // Inventory's records carry their own keys (design 2026-12-12 section 4.2.1); the import ledger holds none of them
+		}
 		landedKeys, held = landedKeys+c.Created+c.Incomplete, held+c.ToFix
 	}
 	want.Claims, want.Held, want.Suppliers, want.Products, want.Customers = int64(landedKeys), int64(held), 20, 63, 40

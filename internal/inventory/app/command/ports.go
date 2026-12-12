@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -26,4 +29,18 @@ func saleWindow(ctx context.Context, p PolicyReader, tenantID tenant.ID, now tim
 		return batch.SaleWindow{}, fmt.Errorf("read the company policy: %w", err)
 	}
 	return batch.SaleWindowFrom(v.Policy, now), nil
+}
+
+// HeldRowReader reads one held row of the company's Import inbox: its import, kind, key, payload (the
+// row as sent, or as last edited), version and whether it is still open. The composition root binds it
+// to the imports module's query (a read only: the retry never writes the inbox, the chunk event does).
+// A missing row is [ErrInboxRowNotFound].
+type HeldRowReader interface {
+	HeldRow(ctx context.Context, tenantID tenant.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
+}
+
+// ReleasedRowsRetrier lands the held rows the cascade released as one retry chunk of their import: a
+// catalogue kind's import handler ([ImportProductsHandler], [ImportBatchesHandler]).
+type ReleasedRowsRetrier interface {
+	RetryReleased(ctx context.Context, cmd RetryReleasedCommand) (bulkimport.LandingResult, error)
 }

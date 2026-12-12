@@ -48,7 +48,8 @@ type ImportBatchesCommand struct {
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportBatchRow]
 	CommandID uuid.UUID
-	Retry     bool
+	Retry     *bulkimport.RetryOf
+	ChunkID   uuid.UUID
 }
 
 // The batch row fields the import judges, as the answer names them.
@@ -66,33 +67,38 @@ const (
 type ImportBatchesHandler struct {
 	d             importDeps
 	batches       batch.Repository
+	products      product.Repository
 	movements     stockmovement.Repository
 	policy        PolicyReader
 	newBatchID    func() batch.ID
 	newMovementID func() stockmovement.ID
 }
 
-// NewImportBatchesHandler wires the handler; every dependency is required (a nil now is time.Now).
-func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, policy PolicyReader,
-	suppliers SupplierFactsReader, ledger bulkimport.Ledger, events OutboxEnqueuer,
+// NewImportBatchesHandler wires the handler; every dependency is required (a nil now is
+// time.Now). products is read only: a row's product is found by the source key it landed under.
+func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, products product.Repository, movements stockmovement.Repository, policy PolicyReader,
+	suppliers SupplierFactsReader, held HeldRowReader, events OutboxEnqueuer,
 	now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID, newChunkID func() uuid.UUID,
 ) ImportBatchesHandler {
 	if now == nil {
 		now = time.Now
 	}
-	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, now: now, newChunkID: newChunkID}
+	d := importDeps{uow: uow, suppliers: suppliers, held: held, events: events, now: now, newChunkID: newChunkID}
 	d.check("NewImportBatchesHandler")
-	if batches == nil || movements == nil || policy == nil || newBatchID == nil || newMovementID == nil {
+	if batches == nil || products == nil || movements == nil || policy == nil || newBatchID == nil || newMovementID == nil {
 		panic("command: NewImportBatchesHandler all dependencies required")
 	}
-	return ImportBatchesHandler{d: d, batches: batches, movements: movements, policy: policy, newBatchID: newBatchID, newMovementID: newMovementID}
+	return ImportBatchesHandler{d: d, batches: batches, products: products, movements: movements, policy: policy, newBatchID: newBatchID, newMovementID: newMovementID}
 }
 
 // Handle lands the chunk and answers every row's state, in row order (with the record ids on a
 // commit). Errors as [ImportProductsHandler.Handle]; nothing is written then.
 func (h ImportBatchesHandler) Handle(ctx context.Context, cmd ImportBatchesCommand) (bulkimport.LandingResult, error) {
 	req := cmd.Request
-	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry)
+	if err := checkRetryRows(cmd.Retry, len(req.Rows)); err != nil {
+		return bulkimport.LandingResult{}, fmt.Errorf("import batches: %w", err)
+	}
+	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry, cmd.ChunkID)
 	return runChunk(ctx, h.d, "import batches", c, req.Rows,
 		func(ctx context.Context) ([]bulkimport.Landed, []batchDraft, error) { return h.judge(ctx, c, req) },
 		func(ctx context.Context, res []bulkimport.Landed, drafts []batchDraft, holds []bulkimport.Held) error {
@@ -132,7 +138,7 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 			productKeys = append(productKeys, k)
 		}
 	}
-	known, err := h.d.known(ctx, c.tenantID, bulkimport.KindBatches, keys)
+	known, err := h.known(ctx, c.tenantID, keys)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -188,6 +194,35 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 	return res, drafts, nil
 }
 
+// known is what earlier imports landed under keys: the batches that carry them (rule 3).
+func (h ImportBatchesHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+	got, err := h.batches.ListIDsBySourceKeys(ctx, tid, keys)
+	if err != nil {
+		return nil, fmt.Errorf("read the landed batches keys: %w", err)
+	}
+	out := make(map[string]bulkimport.Known, len(got))
+	for k, v := range got {
+		out[k] = bulkimport.Known{RecordID: v.ID.String(), ImportID: v.ImportID}
+	}
+	return out, nil
+}
+
+// RetryHeld retries one held batches row, as [ImportProductsHandler.RetryHeld].
+func (h ImportBatchesHandler) RetryHeld(ctx context.Context, cmd RetryHeldCommand) (RetryHeldResult, error) {
+	return retryHeld(ctx, h.d.held, bulkimport.KindBatches, cmd,
+		func(ctx context.Context, req bulkimport.LandingRequest[ImportBatchRow], retry *bulkimport.RetryOf) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, ImportBatchesCommand{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: req, CommandID: cmd.CommandID, Retry: retry})
+		})
+}
+
+// RetryReleased lands the rows the cascade released as one retry chunk under cmd.ChunkID.
+func (h ImportBatchesHandler) RetryReleased(ctx context.Context, cmd RetryReleasedCommand) (bulkimport.LandingResult, error) {
+	return retryReleased(ctx, cmd,
+		func(ctx context.Context, req bulkimport.LandingRequest[ImportBatchRow], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, ImportBatchesCommand{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: req, Retry: retry, ChunkID: chunkID})
+		})
+}
+
 // withoutFields is gaps without the ones of fields.
 func withoutFields(gaps []completeness.Gap, fields []string) []completeness.Gap {
 	if len(fields) == 0 {
@@ -205,13 +240,16 @@ func withoutFields(gaps []completeness.Gap, fields []string) []completeness.Gap 
 // parents is how the chunk's product keys link: the products earlier imports landed, and on a dry
 // run the keys the importer assumes an earlier chunk lands.
 func (h ImportBatchesHandler) parents(ctx context.Context, c chunkMeta, req bulkimport.LandingRequest[ImportBatchRow], keys []string) (bulkimport.Parents, error) {
-	known, err := h.d.known(ctx, c.tenantID, bulkimport.KindProducts, keys)
-	if err != nil {
-		return bulkimport.Parents{}, err
+	known := map[string]product.Keyed{}
+	if len(keys) > 0 {
+		var err error
+		if known, err = h.products.ListIDsBySourceKeys(ctx, c.tenantID, keys); err != nil {
+			return bulkimport.Parents{}, fmt.Errorf("read the landed products keys: %w", err)
+		}
 	}
 	p := bulkimport.Parents{Resolved: make(map[string]string, len(known)), Assumed: map[string]bool{}}
 	for k, v := range known {
-		p.Resolved[k] = v.RecordID
+		p.Resolved[k] = v.ID.String()
 	}
 	if c.dryRun {
 		for _, k := range req.AssumeKeys[bulkimport.KindProducts] {

@@ -12,13 +12,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/jobs"
+	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
+	importsquery "github.com/leadkart/leadkart-go/internal/imports/app/query"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventoryjobs "github.com/leadkart/leadkart-go/internal/inventory/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
+	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
 // wireInventory wires Inventory's subscribers and scans. Cross-module consumers of the Orders lifecycle
@@ -50,6 +57,10 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 	inventoryPolicyChangedSub := inventorysubscribers.NewPolicyChangedSubscriber(
 		inventorycommand.NewApplyPolicyHandler(tx, inventoryPolicyReplica), logger).WithExpiryRescan(inventoryRescanEnqueuer)
 
+	// imports.held_rows_released.v1 -> the held catalogue rows a landed key released land in
+	// Inventory's own transaction (design 2026-12-12 section 4.2.3).
+	inventoryHeldReleasedSub := wireInventoryImports(deps, inventoryPolicyReplica)
+
 	// Inventory expiry + reorder daily scans (BRD §6.5) — emit alert events
 	// for batches nearing expiry / products below reorder level.
 	inventoryAlertScan := inventoryadapters.NewAlertScanRepository(pool, tx)
@@ -63,10 +74,31 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 		return moduleWiring{}, nil, fmt.Errorf("register inventory reorder scan worker: %w", err)
 	}
 	return moduleWiring{
-		handlers: inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub),
+		handlers: inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub),
 		// 00:30 at the market default offset, and at worker start; the ledger makes a re-run a no-op.
 		periodics: []*river.PeriodicJob{inventoryjobs.ExpiryPeriodicJob(), inventoryjobs.ReorderPeriodicJob()},
 	}, inventoryRescanEnqueuer, nil
+}
+
+// wireInventoryImports builds the products and batches imports the cascade's retries land through. The
+// released rows carry their payloads, but the handlers are the ones the HTTP retry uses, so they take the
+// inbox read too. A maker key resolves to the supplier the import landed under it, through the imports
+// ledger (interim, until Purchase answers keys).
+func wireInventoryImports(deps hostDeps, policy *inventoryadapters.PolicyReplicaRepository) *inventorysubscribers.HeldRowsReleasedSubscriber {
+	pool, tx := deps.Pool, deps.Tx
+	keys := bridges.ImportLedger{Keys: importsquery.NewKnownKeysHandler(importsadapters.NewSourceKeyLedger(pool, tx))}
+	held := bridges.HeldRows{Rows: importsquery.NewGetInboxRowHandler(importsadapters.NewInboxRepository(pool, tx)), NotFound: inventorycommand.ErrInboxRowNotFound}
+	suppliers := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx)), Keys: keys}
+	products := inventoryadapters.NewProductRepository(pool, tx)
+	newProductID := func() product.ID { return product.ID(ids.NewV7().String()) }
+	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
+	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
+	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policy, suppliers, held,
+		inventoryadapters.NewOutboxEnqueuer(), deps.Now, newProductID, ids.NewV7)
+	importBatches := inventorycommand.NewImportBatchesHandler(tx, inventoryadapters.NewBatchRepository(pool, tx), products,
+		inventoryadapters.NewStockMovementRepository(pool, tx), policy, suppliers, held,
+		inventoryadapters.NewOutboxEnqueuer(), deps.Now, newBatchID, newMovementID, ids.NewV7)
+	return inventorysubscribers.NewHeldRowsReleasedSubscriber(importProducts, importBatches)
 }
 
 // riverRescanEnqueuer enqueues the per-tenant expiry rescan on the River client,

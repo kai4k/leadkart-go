@@ -10,7 +10,7 @@ func TestModuleTopicFromAlias(t *testing.T) {
 		"orders.order_packed.v1":               "orders.events",
 		"crm.lead_assigned.v1":                 "crm.events",
 		"dispatch.consignment_note_created.v1": "dispatch.events",
-		"inventory.products_registered.v1":         "inventory.events",
+		"inventory.products_registered.v1":     "inventory.events",
 	}
 	for alias, want := range cases {
 		got, err := moduleTopicFromAlias(alias)

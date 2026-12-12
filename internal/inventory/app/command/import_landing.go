@@ -25,32 +25,41 @@ type SupplierFact struct {
 	ID, Name, MfgLicence string
 }
 
-// SupplierFactSet is the suppliers [SupplierFactsReader] found: ByID keyed by supplier id, ByName keyed
+// SupplierFactsAsk names the suppliers a chunk's rows point at: by the import source key a supplier
+// landed under (a row's manufacturer_key) and by exact name.
+type SupplierFactsAsk struct {
+	Keys  []string
+	Names []string
+}
+
+// SupplierFactSet is the suppliers [SupplierFactsReader] found: ByKey keyed by source key, ByName keyed
 // by the name exactly as it was asked. A name matches one supplier, case and the outer spaces
 // ignored; a name that two suppliers share matches none.
 type SupplierFactSet struct {
-	ByID   map[string]SupplierFact
+	ByKey  map[string]SupplierFact
 	ByName map[string]SupplierFact
 }
 
-// SupplierFactsReader reads the facts of a company's suppliers by id and by exact name (the Purchase
-// module, through the composition-root bridge, in the chunk's transaction).
+// SupplierFactsReader reads the facts of a company's suppliers by source key and by exact name (the
+// Purchase module, through the composition-root bridge, a read only: a supplier is not Inventory's to
+// write or to lock).
 type SupplierFactsReader interface {
-	Facts(ctx context.Context, tenantID tenant.ID, ids []string, exactNames []string) (SupplierFactSet, error)
+	Facts(ctx context.Context, tenantID tenant.ID, ask SupplierFactsAsk) (SupplierFactSet, error)
 }
 
-// importDeps is what both catalogue import handlers run a chunk with.
+// importDeps is what both catalogue import handlers run a chunk with. held answers the held rows a retry
+// lands again.
 type importDeps struct {
 	uow        pg.UnitOfWork
-	ledger     bulkimport.Ledger
 	suppliers  SupplierFactsReader
+	held       HeldRowReader
 	events     OutboxEnqueuer
 	now        func() time.Time
 	newChunkID func() uuid.UUID
 }
 
 func (d importDeps) check(name string) {
-	if d.uow == nil || d.ledger == nil || d.suppliers == nil || d.events == nil || d.newChunkID == nil {
+	if d.uow == nil || d.suppliers == nil || d.held == nil || d.events == nil || d.newChunkID == nil {
 		panic("command: " + name + " all dependencies required")
 	}
 }
@@ -65,6 +74,12 @@ type chunkMeta struct {
 	lastChunk bool
 	retry     bool
 	commandID uuid.UUID
+	// chunkID is the chunk's id when the caller fixes it (the cascade's deterministic id); zero for a
+	// fresh one.
+	chunkID uuid.UUID
+	// retried are a retry's rows, in chunk order, and cascade the kinds its cascade may release.
+	retried []bulkimport.RowRef
+	cascade []bulkimport.Kind
 }
 
 // author is the membership and operator person the chunk's records carry ([importDeps.begin]
@@ -76,10 +91,15 @@ func (c chunkMeta) author() (membership.ID, uuid.UUID) {
 	return membership.ID(c.actor.MembershipID.String()), c.actor.OperatorPersonID
 }
 
-// metaOf is the facts of one chunk of req. A retry is never a dry run.
-func metaOf[R any](tid tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[R], commandID uuid.UUID, retry bool) chunkMeta {
-	return chunkMeta{tenantID: tid, actor: actor, importID: req.ImportID, fileName: req.FileName,
-		dryRun: req.DryRun && !retry, lastChunk: req.LastChunk, retry: retry, commandID: commandID}
+// metaOf is the facts of one chunk of req. A retry is never a dry run; a retry's rows must be the
+// request's rows (checked by the handler).
+func metaOf[R any](tid tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[R], commandID uuid.UUID, retry *bulkimport.RetryOf, chunkID uuid.UUID) chunkMeta {
+	c := chunkMeta{tenantID: tid, actor: actor, importID: req.ImportID, fileName: req.FileName,
+		dryRun: req.DryRun && retry == nil, lastChunk: req.LastChunk, retry: retry != nil, commandID: commandID, chunkID: chunkID}
+	if retry != nil {
+		c.retried, c.cascade = retry.Rows, retry.CascadeKinds
+	}
+	return c
 }
 
 // sourceReference is what a record the chunk posts says it came from: its import.
@@ -106,7 +126,7 @@ func runChunk[D draft, R any](ctx context.Context, d importDeps, name string, c 
 		return bulkimport.LandingResult{}, fmt.Errorf("%s: %w", name, err)
 	}
 	var res []bulkimport.Landed
-	err := d.within(ctx, c, func(ctx context.Context) error {
+	err := d.within(ctx, func(ctx context.Context) error {
 		var (
 			drafts []D
 			err    error
@@ -137,35 +157,16 @@ func runChunk[D draft, R any](ctx context.Context, d importDeps, name string, c 
 }
 
 // begin checks what a chunk needs before anything is read (bulkimport.CheckStart): exactly one author,
-// a retry's import, a commit's command id. The port spent the company's budget; a retry from the inbox
-// runs inside another command and spends none.
+// a retry's import, a commit's command id. The port spent the company's budget; a retry spends none.
 func (d importDeps) begin(c chunkMeta) error {
 	return bulkimport.CheckStart(bulkimport.Start{Actor: c.actor, ImportID: c.importID,
 		DryRun: c.dryRun, Retry: c.retry, CommandID: c.commandID})
 }
 
-// within runs fn in the chunk's transaction: a new one, or for a retry the caller's (the inbox
-// retry and the chunk commit together); a retry without one is [pg.ErrNoActiveTx].
-func (d importDeps) within(ctx context.Context, c chunkMeta, fn func(ctx context.Context) error) error {
-	if c.retry {
-		if err := pg.RequireTx(ctx); err != nil {
-			return err
-		}
-		return fn(ctx)
-	}
+// within runs fn in the chunk's own tenant transaction (a retry's too: it lands the held row in this
+// module's transaction, never the Import inbox's).
+func (d importDeps) within(ctx context.Context, fn func(ctx context.Context) error) error {
 	return d.uow.WithinTx(ctx, pg.TxScopeTenant, fn)
-}
-
-// known is what earlier imports landed under keys of kind.
-func (d importDeps) known(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]bulkimport.Known, error) {
-	if len(keys) == 0 {
-		return map[string]bulkimport.Known{}, nil
-	}
-	k, err := d.ledger.Known(ctx, tenancy.ID(tenantID.String()), kind, keys)
-	if err != nil {
-		return nil, fmt.Errorf("read the landed %s keys: %w", kind, err)
-	}
-	return k, nil
 }
 
 // makerRef is how a row names its manufacturer: a supplier source key, a name, or both.
@@ -183,17 +184,10 @@ func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []maker
 			names = append(names, r.name)
 		}
 	}
-	known, err := d.known(ctx, tenantID, bulkimport.KindSuppliers, keys)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(known))
-	for _, k := range known {
-		ids = append(ids, k.RecordID)
-	}
 	set := SupplierFactSet{}
-	if len(ids) > 0 || len(names) > 0 {
-		if set, err = d.suppliers.Facts(ctx, tenantID, ids, names); err != nil {
+	if len(keys) > 0 || len(names) > 0 {
+		var err error
+		if set, err = d.suppliers.Facts(ctx, tenantID, SupplierFactsAsk{Keys: keys, Names: names}); err != nil {
 			return nil, fmt.Errorf("read the suppliers: %w", err)
 		}
 	}
@@ -202,10 +196,8 @@ func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []maker
 		assumedKeys[k] = true
 	}
 	return func(r makerRef) (SupplierFact, batch.MakerLink) {
-		if k, ok := known[r.key]; ok && r.key != "" {
-			if f, ok := set.ByID[k.RecordID]; ok {
-				return f, batch.MakerLanded
-			}
+		if f, ok := set.ByKey[r.key]; ok && r.key != "" {
+			return f, batch.MakerLanded
 		} else if r.key != "" && assumedKeys[r.key] {
 			return SupplierFact{}, batch.MakerAssumed
 		}
@@ -219,8 +211,10 @@ func (d importDeps) makers(ctx context.Context, tenantID tenant.ID, refs []maker
 	}, nil
 }
 
-// land runs a commit's ledger tail ([bulkimport.Commit]: the created rows claim their keys, the to-fix
-// rows are held in the Import inbox, never on a retry) and its one chunk event: newEvent builds the chunk's event from its facts and the ids of the records it created.
+// land writes a commit's one chunk event: the chunk's facts ([bulkimport.ChunkFactsOf]: the tally, a
+// claim per created or incomplete row, the to-fix rows to hold, a retry's rows and how each landed)
+// and the records the chunk created, through the outbox in the chunk's transaction. The Import inbox is
+// fed from this event alone. newEvent builds the kind's event from the facts and the created ids.
 func land(ctx context.Context, d importDeps, kind bulkimport.Kind, c chunkMeta, res []bulkimport.Landed, holds []bulkimport.Held,
 	newEvent func(f bulkimport.ChunkFacts, tenantID uuid.UUID, recordIDs []uuid.UUID) integrationevents.Event,
 ) error {
@@ -228,11 +222,13 @@ func land(ctx context.Context, d importDeps, kind bulkimport.Kind, c chunkMeta, 
 	if err != nil {
 		return fmt.Errorf("tenant id: %w", err)
 	}
-	facts, err := bulkimport.Commit(ctx, d.ledger, bulkimport.Chunk{Tenant: tenancy.ID(c.tenantID.String()), Actor: c.actor,
-		ImportID: c.importID, Kind: kind, FileName: c.fileName, Retry: c.retry, LastChunk: c.lastChunk}, res, holds, d.newChunkID(), d.now())
-	if err != nil {
-		return err
+	chunkID := c.chunkID
+	if chunkID == uuid.Nil {
+		chunkID = d.newChunkID()
 	}
+	facts := bulkimport.ChunkFactsOf(bulkimport.Chunk{Tenant: tenancy.ID(c.tenantID.String()), Actor: c.actor,
+		ImportID: c.importID, Kind: kind, FileName: c.fileName, Retry: c.retry, CascadeKinds: c.cascade, LastChunk: c.lastChunk},
+		res, holds, retriedRows(c.retried, res), chunkID, d.now())
 	ids, err := recordIDs(res)
 	if err != nil {
 		return err
@@ -241,6 +237,27 @@ func land(ctx context.Context, d importDeps, kind bulkimport.Kind, c chunkMeta, 
 		return fmt.Errorf("enqueue the chunk event: %w", err)
 	}
 	return nil
+}
+
+// checkRetryRows refuses a retry whose rows are not the request's rows (one RowRef per row, in order).
+func checkRetryRows(retry *bulkimport.RetryOf, rows int) error {
+	if retry != nil && len(retry.Rows) != rows {
+		return fmt.Errorf("a retry names %d rows for %d request rows", len(retry.Rows), rows)
+	}
+	return nil
+}
+
+// retriedRows is how each retried row landed, at the version the retry read (res is in the rows' order).
+func retriedRows(rows []bulkimport.RowRef, res []bulkimport.Landed) []bulkimport.RetriedRow {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]bulkimport.RetriedRow, len(rows))
+	for i, ref := range rows {
+		out[i] = bulkimport.RetriedRow{RowID: ref.RowID, Version: ref.Version, State: res[i].State,
+			Reasons: res[i].Reasons, WaitingFor: bulkimport.WaitingFor(res[i].Reasons)}
+	}
+	return out
 }
 
 // recordIDs is the ids of the created rows of res, in row order, as UUIDs.

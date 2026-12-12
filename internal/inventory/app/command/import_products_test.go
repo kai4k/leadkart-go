@@ -12,7 +12,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
@@ -40,7 +39,7 @@ func catalogPolicy(mode string) (policytest.Reader, string, string) {
 type productWorld struct {
 	h         command.ImportProductsHandler
 	products  *producttest.FakeRepository
-	ledger    *fakeLedger
+	suppliers *fakeSuppliers
 	events    *fakeEvents
 	tid       tenant.ID
 	actor     bulkimport.Actor
@@ -51,9 +50,9 @@ type productWorld struct {
 func newProductWorld(t *testing.T, mode string, suppliers ...command.SupplierFact) productWorld {
 	t.Helper()
 	pol, five, classH := catalogPolicy(mode)
-	w := productWorld{products: newFakeProductRepo(), ledger: newFakeLedger(), events: &fakeEvents{}, tid: newTenantID(t),
+	w := productWorld{products: newFakeProductRepo(), suppliers: newFakeSuppliers(suppliers...), events: &fakeEvents{}, tid: newTenantID(t),
 		actor: bulkimport.Actor{MembershipID: uuid.MustParse(newMembershipID(t).String())}, fiveRate: five, scheduleH: classH}
-	w.h = command.NewImportProductsHandler(&fakeUoW{}, w.products, pol, fakeSuppliers{list: suppliers}, w.ledger, w.events,
+	w.h = command.NewImportProductsHandler(&fakeUoW{}, w.products, pol, w.suppliers, newFakeHeldRows(), w.events,
 		func() time.Time { return fixedNow }, testNewProductID, uuid.New)
 	return w
 }
@@ -191,7 +190,7 @@ func TestImportProducts_ContractManufacturerIsInformation(t *testing.T) {
 	medisun := command.SupplierFact{ID: uuid.NewString(), Name: "Medisun Labs", MfgLicence: "ML-1"}
 	aster := command.SupplierFact{ID: uuid.NewString(), Name: "Aster Pharma"}
 	w := newProductWorld(t, commercepolicy.DrugScheduleOptional, medisun, aster)
-	w.ledger.claimed(bulkimport.KindSuppliers, "S1", medisun.ID)
+	w.suppliers.keys["S1"] = medisun.ID
 	res := w.commit(t,
 		productRow("1001", "BY KEY", gst("5"), maker("old text", "S1")),
 		productRow("1002", "BY NAME", gst("5"), maker("  aster PHARMA ", "")),
@@ -205,8 +204,7 @@ func TestImportProducts_ContractManufacturerIsInformation(t *testing.T) {
 func TestImportProducts_CommitClaimsHoldsAndEmitsOneEvent(t *testing.T) {
 	t.Parallel()
 	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
-	earlier := seedProduct(t, w.products, w.tid, newMembershipID(t), "OLD-1")
-	w.ledger.claimed(bulkimport.KindProducts, "0999", earlier.ID().String())
+	earlier := landedProduct(t, w.products, w.tid, "0999")
 	res := w.commit(t,
 		productRow("1001", "COMPLETE", gst("5")),
 		productRow("1002", "NO RATE"),
@@ -215,16 +213,13 @@ func TestImportProducts_CommitClaimsHoldsAndEmitsOneEvent(t *testing.T) {
 		productRow("1001", "REPEATED"))
 	require.Equal(t, []bulkimport.State{"created", "incomplete", "to_fix", "already_there", "to_fix"}, states(res))
 	require.Equal(t, earlier.ID().String(), res.Rows[3].ID)
-	require.Len(t, w.ledger.lands, 1)
-	land := w.ledger.lands[0]
-	require.Equal(t, map[string]string{"1001": res.Rows[0].ID, "1002": res.Rows[1].ID}, land.landing.Claims)
-	require.Equal(t, []string{"", "1001"}, w.ledger.heldKeys())
-	var payload command.ImportProductRow
-	require.NoError(t, json.Unmarshal(land.landing.Holds[1].Payload, &payload))
-	require.Equal(t, "REPEATED", payload.Name, "the inbox keeps the row as sent")
-	require.Equal(t, w.actor, land.actor)
-
 	require.Len(t, w.events.got, 1)
+	facts := chunkFacts(t, w.events.got[0])
+	require.Equal(t, []bulkimport.Claim{{SourceKey: "1001", RecordID: res.Rows[0].ID}, {SourceKey: "1002", RecordID: res.Rows[1].ID, Incomplete: true}}, facts.Claims)
+	require.Equal(t, []string{"", "1001"}, heldKeys(facts))
+	var payload command.ImportProductRow
+	require.NoError(t, json.Unmarshal(facts.Holds[1].Payload, &payload))
+	require.Equal(t, "REPEATED", payload.Name, "the inbox keeps the row as sent")
 	ev, ok := w.events.got[0].(integrationevents.ProductsImportedV1)
 	require.True(t, ok)
 	require.Equal(t, bulkimport.KindProducts, ev.Kind)
@@ -246,7 +241,6 @@ func TestImportProducts_ADryRunWritesNothing(t *testing.T) {
 	require.Empty(t, res.Rows[0].ID, "a dry run creates no record")
 	require.Equal(t, []string{"gst_rate"}, fieldsOf(res.Rows[1]))
 	require.Empty(t, w.products.Products)
-	require.Empty(t, w.ledger.lands)
 	require.Empty(t, w.events.got)
 }
 
@@ -264,24 +258,14 @@ func TestImportProducts_ACommitWithoutACommandIDIsRefused(t *testing.T) {
 func TestImportProducts_ARecordTheDomainRefusesFailsTheChunk(t *testing.T) {
 	t.Parallel()
 	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
-	products, ledger, events := newFakeProductRepo(), newFakeLedger(), &fakeEvents{}
-	h := command.NewImportProductsHandler(&fakeUoW{}, products, pol, fakeSuppliers{}, ledger, events,
+	products, events := newFakeProductRepo(), &fakeEvents{}
+	h := command.NewImportProductsHandler(&fakeUoW{}, products, pol, newFakeSuppliers(), newFakeHeldRows(), events,
 		func() time.Time { return fixedNow }, func() product.ID { return "not-a-uuid" }, uuid.New)
 	_, err := h.Handle(t.Context(), command.ImportProductsCommand{TenantID: newTenantID(t), Actor: bulkimport.Actor{MembershipID: uuid.New()}, CommandID: uuid.New(),
 		Request: bulkimport.LandingRequest[command.ImportProductRow]{ImportID: uuid.New(), Rows: []command.ImportProductRow{productRow("1", "X")}}})
 	require.ErrorIs(t, err, product.ErrInvalid)
 	require.Empty(t, products.Products)
-	require.Empty(t, ledger.lands)
 	require.Empty(t, events.got)
-}
-
-func TestImportProducts_ARetryRunsOnlyInsideTheCallersTransaction(t *testing.T) {
-	t.Parallel()
-	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
-	_, err := w.h.Handle(t.Context(), command.ImportProductsCommand{TenantID: w.tid, Actor: w.actor, Retry: true,
-		Request: bulkimport.LandingRequest[command.ImportProductRow]{ImportID: uuid.New(), Rows: []command.ImportProductRow{productRow("1", "X")}}})
-	require.ErrorIs(t, err, pg.ErrNoActiveTx)
-	require.Empty(t, w.products.Products)
 }
 
 func TestImportProducts_ExactlyOneAuthor(t *testing.T) {
@@ -308,7 +292,7 @@ func TestImportProducts_ExactlyOneAuthor(t *testing.T) {
 func TestImportProducts_ARetryNamesItsImport(t *testing.T) {
 	t.Parallel()
 	w := newProductWorld(t, commercepolicy.DrugScheduleOptional)
-	_, err := w.h.Handle(t.Context(), command.ImportProductsCommand{TenantID: w.tid, Actor: w.actor, Retry: true,
+	_, err := w.h.Handle(t.Context(), command.ImportProductsCommand{TenantID: w.tid, Actor: w.actor, Retry: &bulkimport.RetryOf{Rows: []bulkimport.RowRef{{}}},
 		Request: bulkimport.LandingRequest[command.ImportProductRow]{Rows: []command.ImportProductRow{productRow("1", "X")}}})
 	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
 	require.Empty(t, w.products.Products)
@@ -327,9 +311,9 @@ func TestImportProducts_AToFixRowNotesWhatItsHeldCopyLoses(t *testing.T) {
 		require.Equal(t, []completeness.Note{{Field: "dosage_form", Code: completeness.NoteInvalidCharacters}}, res.Rows[0].Notes, "dry run %v", dry)
 		require.Empty(t, res.Rows[1].Notes, "dry run %v: the reason names the name already", dry)
 		if !dry {
-			require.Len(t, w.ledger.lands, 1)
-			require.Len(t, w.ledger.lands[0].landing.Holds, 2)
-			require.Equal(t, bulkimport.WaitingFor(res.Rows[0].Reasons), w.ledger.lands[0].landing.Holds[0].WaitingFor)
+			facts := chunkFacts(t, w.events.got[0])
+			require.Len(t, facts.Holds, 2)
+			require.Equal(t, bulkimport.WaitingFor(res.Rows[0].Reasons), facts.Holds[0].WaitingFor)
 		}
 	}
 }

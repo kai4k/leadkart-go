@@ -82,6 +82,20 @@ func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
 	}
 }
 
+// The retry of a held row is served with each catalogue import (it takes the inbox's reader to be built).
+func TestRoutes_TheRetryIsServedWithItsImport(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	ports.AddBulkRoutes(mux, nil, app.Application{Commands: app.Commands{ImportProducts: &command.ImportProductsHandler{}, ImportBatches: &command.ImportBatchesHandler{}}},
+		openBudget{}, stubVerifier{}, stubStampValidator{})
+	for _, p := range []string{"/api/v1/inventory/products/bulk/retry", "/api/v1/inventory/batches/bulk/retry"} {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, p, nil)
+		if _, pattern := mux.Handler(req); pattern != "POST "+p {
+			t.Errorf("POST %s matches %q", p, pattern)
+		}
+	}
+}
+
 // openBudget is the company bulk budget of a test that is not about budgets: every chunk allowed.
 type openBudget struct{}
 

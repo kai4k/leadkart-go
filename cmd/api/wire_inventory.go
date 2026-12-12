@@ -82,16 +82,17 @@ func wireInventory(deps hostDeps, imports importDeps) inventoryapp.Application {
 			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
 		},
 	}
-	if imports.Ledger == nil {
+	if imports.Ledger == nil || imports.InboxRow == nil {
 		return inventory // unwired: Inventory serves no import route
 	}
 	// A batch's maker and a product's contract manufacturer resolve to Purchase's suppliers
 	// through the chunk's transaction (ADR 0072).
-	supplierFacts := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx))}
+	supplierFacts := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx)), Keys: imports.Ledger}
+	held := bridges.HeldRows{Rows: *imports.InboxRow, NotFound: inventorycommand.ErrInboxRowNotFound}
 	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policyReplica, supplierFacts,
-		imports.Ledger, inventoryadapters.NewOutboxEnqueuer(), time.Now, newProductID, ids.NewV7)
-	importBatches := inventorycommand.NewImportBatchesHandler(tx, batches, movements, policyReplica, supplierFacts,
-		imports.Ledger, inventoryadapters.NewOutboxEnqueuer(), time.Now, newBatchID, newMovementID, ids.NewV7)
+		held, inventoryadapters.NewOutboxEnqueuer(), time.Now, newProductID, ids.NewV7)
+	importBatches := inventorycommand.NewImportBatchesHandler(tx, batches, products, movements, policyReplica, supplierFacts,
+		held, inventoryadapters.NewOutboxEnqueuer(), time.Now, newBatchID, newMovementID, ids.NewV7)
 	inventory.Commands.ImportProducts, inventory.Commands.ImportBatches = &importProducts, &importBatches
 	return inventory
 }

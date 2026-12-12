@@ -131,7 +131,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo), dispatchcommand.NewMarkFailedHandler(dispatchRepo, time.Now), log)
 
 	var handlers []cqrs.EventHandler
-	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil)...)
+	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil, nil)...)
 	handlers = append(handlers, dispatchsubscribers.Handlers(dispatchPacked, dispatchCancelled)...)
 	handlers = append(handlers, orderssubscribers.Handlers(
 		orderssubscribers.NewAutoInvoiceSubscriber(invoiceOrder, log),

@@ -58,8 +58,10 @@ func AddBulkRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, budg
 	catalogImport := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Inventory.Catalog.Import)
 	if a.Commands.ImportProducts != nil {
 		mux.Handle("POST /api/v1/inventory/products/bulk", catalogImport(handleImportProducts(log, a.Commands.ImportProducts, budget)))
+		mux.Handle("POST /api/v1/inventory/products/bulk/retry", catalogImport(handleRetryHeld(log, "retry held product row", a.Commands.ImportProducts.RetryHeld)))
 	}
 	if a.Commands.ImportBatches != nil {
 		mux.Handle("POST /api/v1/inventory/batches/bulk", catalogImport(handleImportBatches(log, a.Commands.ImportBatches, budget)))
+		mux.Handle("POST /api/v1/inventory/batches/bulk/retry", catalogImport(handleRetryHeld(log, "retry held batch row", a.Commands.ImportBatches.RetryHeld)))
 	}
 }

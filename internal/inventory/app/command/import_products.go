@@ -46,14 +46,16 @@ func (r ImportProductRow) Label() string { return r.Name }
 
 // ImportProductsCommand is one chunk of a products import into TenantID by Actor (a member of the
 // company, or LeadKart staff inside the operator scope). CommandID is the request's X-Command-Id
-// (a commit requires one). Retry marks a retry of held rows from the Import inbox: it runs in the
-// caller's transaction and holds nothing.
+// (a commit requires one). Retry marks a retry of held rows from the Import inbox: the request's rows
+// are those rows, in order, and nothing is held again. ChunkID fixes the chunk's id (the cascade's
+// deterministic one); zero is a fresh id.
 type ImportProductsCommand struct {
 	TenantID  tenant.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportProductRow]
 	CommandID uuid.UUID
-	Retry     bool
+	Retry     *bulkimport.RetryOf
+	ChunkID   uuid.UUID
 }
 
 // The product row fields the import judges, as the answer names them.
@@ -76,15 +78,16 @@ type ImportProductsHandler struct {
 	newProductID func() product.ID
 }
 
-// NewImportProductsHandler wires the handler; every dependency is required (a nil now is time.Now).
+// NewImportProductsHandler wires the handler; every dependency is required (a nil now is
+// time.Now).
 func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, policy PolicyReader, suppliers SupplierFactsReader,
-	ledger bulkimport.Ledger, events OutboxEnqueuer,
+	held HeldRowReader, events OutboxEnqueuer,
 	now func() time.Time, newProductID func() product.ID, newChunkID func() uuid.UUID,
 ) ImportProductsHandler {
 	if now == nil {
 		now = time.Now
 	}
-	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, now: now, newChunkID: newChunkID}
+	d := importDeps{uow: uow, suppliers: suppliers, held: held, events: events, now: now, newChunkID: newChunkID}
 	d.check("NewImportProductsHandler")
 	if products == nil || policy == nil || newProductID == nil {
 		panic("command: NewImportProductsHandler all dependencies required")
@@ -99,7 +102,10 @@ func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, po
 // once its values are normalised (a defect, never the row's fault); nothing is written then.
 func (h ImportProductsHandler) Handle(ctx context.Context, cmd ImportProductsCommand) (bulkimport.LandingResult, error) {
 	req := cmd.Request
-	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry)
+	if err := checkRetryRows(cmd.Retry, len(req.Rows)); err != nil {
+		return bulkimport.LandingResult{}, fmt.Errorf("import products: %w", err)
+	}
+	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry, cmd.ChunkID)
 	return runChunk(ctx, h.d, "import products", c, req.Rows,
 		func(ctx context.Context) ([]bulkimport.Landed, []productDraft, error) { return h.judge(ctx, c, req) },
 		func(ctx context.Context, res []bulkimport.Landed, drafts []productDraft, holds []bulkimport.Held) error {
@@ -119,13 +125,44 @@ type productDraft struct {
 func (d productDraft) clashIndex() int { return d.clashesWith }
 func (d productDraft) built() bool     { return d.p != nil }
 
+// known is what earlier imports landed under keys: the products that carry them (rule 3).
+func (h ImportProductsHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+	got, err := h.products.ListIDsBySourceKeys(ctx, tid, keys)
+	if err != nil {
+		return nil, fmt.Errorf("read the landed products keys: %w", err)
+	}
+	out := make(map[string]bulkimport.Known, len(got))
+	for k, v := range got {
+		out[k] = bulkimport.Known{RecordID: v.ID.String(), ImportID: v.ImportID}
+	}
+	return out, nil
+}
+
+// RetryHeld retries one held products row: it lands again under the import that held it, in this
+// module's own transaction, its outcome and the cascade's kinds on the chunk event. Errors:
+// [ErrInboxRowNotFound], [ErrInboxRowClosed], [ErrVersionConflict], [ErrInboxPayloadInvalid] and those of Handle.
+func (h ImportProductsHandler) RetryHeld(ctx context.Context, cmd RetryHeldCommand) (RetryHeldResult, error) {
+	return retryHeld(ctx, h.d.held, bulkimport.KindProducts, cmd,
+		func(ctx context.Context, req bulkimport.LandingRequest[ImportProductRow], retry *bulkimport.RetryOf) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, ImportProductsCommand{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: req, CommandID: cmd.CommandID, Retry: retry})
+		})
+}
+
+// RetryReleased lands the rows the cascade released as one retry chunk under cmd.ChunkID.
+func (h ImportProductsHandler) RetryReleased(ctx context.Context, cmd RetryReleasedCommand) (bulkimport.LandingResult, error) {
+	return retryReleased(ctx, cmd,
+		func(ctx context.Context, req bulkimport.LandingRequest[ImportProductRow], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, ImportProductsCommand{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: req, Retry: retry, ChunkID: chunkID})
+		})
+}
+
 // judge decides every row: the shared triage, then the product rules.
 func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulkimport.LandingRequest[ImportProductRow]) ([]bulkimport.Landed, []productDraft, error) {
 	keys := make([]string, len(req.Rows))
 	for i, r := range req.Rows {
 		keys[i] = r.Key
 	}
-	known, err := h.d.known(ctx, c.tenantID, bulkimport.KindProducts, keys)
+	known, err := h.known(ctx, c.tenantID, keys)
 	if err != nil {
 		return nil, nil, err
 	}
