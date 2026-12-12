@@ -38,7 +38,7 @@ func holdRow(t *testing.T, rows *inboxtest.FakeRepository, tid tenant.ID, id inb
 		Payload: []byte(`{"source_key":"` + key + `"}`), Fingerprint: bytes.Repeat([]byte{byte(len(id) + len(key))}, inbox.FingerprintBytes),
 		Reasons: reasons, WaitingFor: waitingFor, Actor: importlog.Actor{MembershipID: membership.ID(uuid.NewString())}, Now: at})
 	require.NoError(t, err)
-	_, err = rows.AddOrRefreshTwins(t.Context(), r)
+	_, err = rows.AddMany(t.Context(), r)
 	require.NoError(t, err)
 }
 

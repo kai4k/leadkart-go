@@ -60,8 +60,8 @@ var kindPermission = map[bulkimport.Kind]string{
 // (X-Tenant-Id, the default: reads honoured) through the platform equivalents of those permissions
 // (identity.users.import only; the workbook kinds are imported and read inside an impersonation
 // session, ADR 0081). The inbox routes share the gate; each handler then needs the row's kind permission
-// (another kind's row reads as 404 inbox_row_not_found). The retry route is served only when its
-// landers are wired (a.Commands.RetryRow, cmd/api).
+// (another kind's row reads as 404 inbox_row_not_found). Retrying a held row is its owning
+// module's route (design 2026-12-12 §4.2.3); the inbox edits and dismisses.
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
@@ -75,9 +75,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/imports/inbox", importsRead(handleListInbox(log, a)))
 	mux.Handle("GET /api/v1/imports/inbox/{rowId}", importsRead(handleGetInboxRow(log, a)))
 	mux.Handle("POST /api/v1/imports/inbox/{rowId}/dismiss", importsRead(handleDismissInboxRow(log, a)))
-	if a.Commands.RetryRow != nil {
-		mux.Handle("POST /api/v1/imports/inbox/{rowId}/retry", importsRead(handleRetryInboxRow(log, a)))
-	}
+	mux.Handle("PATCH /api/v1/imports/inbox/{rowId}", importsRead(handleEditInboxRow(log, a)))
 }
 
 // handleListImports is GET /api/v1/imports?kind=&cursor=&page_size=: the company's imports of one

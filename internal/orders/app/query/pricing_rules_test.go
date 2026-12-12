@@ -8,8 +8,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
 )
 
@@ -30,9 +30,9 @@ func TestPricingRules(t *testing.T) {
 	t.Parallel()
 	rules := func(p editedPolicy, rank *int, mayOverride bool) query.PricingRulesView {
 		t.Helper()
-		reads := query.NewApprovalReads(approvaltest.NewFakeRepository(), decide.New(noTeam{}, p), countingNames{asked: new([]int)})
+		reads := query.NewApprovalReads(approvaltest.NewFakeRepository(), noTeam{}, p, countingNames{asked: new([]int)})
 		v, err := query.NewPricingRulesHandler(reads).Handle(t.Context(), query.PricingRulesQuery{
-			TenantID: "t-1", Caller: decide.Caller{MembershipID: "m", Rank: rank}, MayOverrideRate: mayOverride,
+			TenantID: "t-1", Caller: approval.Caller{MembershipID: "m", Rank: rank}, MayOverrideRate: mayOverride,
 		})
 		require.NoError(t, err)
 		return v

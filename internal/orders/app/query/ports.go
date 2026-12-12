@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
@@ -36,4 +37,12 @@ type LeadDirectory interface {
 	// them. The scope is applied in the read itself, so a caller's cap counts only the leads they may
 	// see and a "too broad" answer says nothing about the rest of the company.
 	SearchByNameAssignedTo(ctx context.Context, tenantID tenancy.ID, query string, assignees []string, limit int) ([]string, error)
+}
+
+// TeamReader answers who is under a member in the reporting tree: the one read of Identity's
+// reporting tree a lead scope and the decide facts need (common/leadscope, ADR 0075). The
+// composition root binds it to Identity's reporting tree.
+type TeamReader interface {
+	// Subtree returns the member and everyone under them, any depth, left or not.
+	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
 }

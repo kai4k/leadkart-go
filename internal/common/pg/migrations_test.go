@@ -603,6 +603,8 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// a claimed source key is never rewritten or deleted; an inbox row is never deleted (ADR 0081)
 		"imports.source_keys": {"SELECT", "INSERT"},
 		"imports.inbox_rows":  {"SELECT", "INSERT", "UPDATE"},
+		// the inbox projection's claimed keys are added once, never rewritten or deleted
+		"imports.claimed_keys": {"SELECT", "INSERT"},
 		// the opening balances are never deleted; an opening receivable is never rewritten (Task 9 H8)
 		"orders.opening_receivables": {"SELECT", "INSERT"},
 		"purchase.opening_payables":  {"SELECT", "INSERT", "UPDATE"},

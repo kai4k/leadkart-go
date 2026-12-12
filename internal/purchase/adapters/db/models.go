@@ -584,6 +584,15 @@ type IdentityTenantMembership struct {
 	ImportID pgtype.UUID
 }
 
+// Read model of the source keys the records carry: (company, kind, source key) → record; fed by the chunk events, insert-if-absent, never changed or deleted (conformance design 2026-12-12 §4.2.3).
+type ImportsClaimedKey struct {
+	TenantID  pgtype.UUID
+	Kind      string
+	SourceKey string
+	RecordID  pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 // Natural-key ledger of the chunks recorded on a line: each chunk counts once; append-only.
 type ImportsImportChunk struct {
 	ChunkID    pgtype.UUID
@@ -884,6 +893,10 @@ type OrdersCustomerAccount struct {
 	UpdatedAt             pgtype.Timestamptz
 	// The LeadKart staff person who imported the account inside operator scope (ADR 0080); NULL otherwise.
 	OperatorPersonID pgtype.UUID
+	// The import that landed the account; NULL for an account made by hand.
+	ImportID pgtype.UUID
+	// The workbook row key the account landed from (an import); NULL for an account made by hand. One per company.
+	SourceKey *string
 }
 
 type OrdersCustomerAccountHistory struct {
@@ -996,6 +1009,8 @@ type OrdersOpeningReceivable struct {
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	OperatorPersonID      pgtype.UUID
+	// The workbook row key the entry landed from (an import); NULL for an entry posted by hand. One per company.
+	SourceKey *string
 }
 
 // Order aggregate per BRD §6.4 + ADR 0063 fulfillment saga. Strict state machine quotation_approved → … → complete | cancelled. Confirmed items + totals snapshotted at creation.

@@ -2,9 +2,7 @@
 # Owner X1 and X3, as below.
 cmd/internal/bridges/alert_recipients.go:github.com/leadkart/leadkart-go/internal/identity/adapters
 cmd/internal/bridges/approvers.go:github.com/leadkart/leadkart-go/internal/identity/adapters
-cmd/internal/bridges/approvers.go:github.com/leadkart/leadkart-go/internal/orders/app/decide
 cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/home/ports
-cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/orders/app/decide
 cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/orders/ports
 cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5
 cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5/pgtype
@@ -18,4 +16,3 @@ cmd/internal/bridges/supply_states.go:github.com/jackc/pgx/v5/pgtype
 cmd/internal/bridges/approvers.go:approval.ParseKind
 cmd/internal/bridges/approvers.go:authority.MayHoldAt
 cmd/internal/bridges/import_landers.go:importscommand.DecodePayloads
-cmd/internal/bridges/opening_payables.go:openingpayable.KeyOf

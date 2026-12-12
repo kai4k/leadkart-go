@@ -67,10 +67,6 @@ func TestImportDeps_WithoutALedgerTheKindsStayUnwired(t *testing.T) {
 		if inventory.Commands.ImportProducts != nil || inventory.Commands.ImportBatches != nil {
 			t.Errorf("%s: the catalogue imports are wired; want unwired", name)
 		}
-		orders := wireOrders(newHostDeps(nil, nil, nil, time.Now), deps)
-		if orders.Commands.ImportCustomerAccounts != nil || orders.Commands.ImportOpeningBills != nil {
-			t.Errorf("%s: the Orders imports are wired; want unwired", name)
-		}
 	}
 }
 
@@ -79,7 +75,12 @@ func TestImportDeps_WiresEveryKind(t *testing.T) {
 	t.Parallel()
 	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now))
 	h := apps.handlers()
-	if h.Suppliers == nil || h.Products == nil || h.Batches == nil || h.CustomerAccounts == nil || h.OpeningBills == nil {
+	orders := wireOrders(newHostDeps(nil, nil, nil, time.Now), importDeps{})
+	if orders.Commands.ImportCustomerAccounts == nil || orders.Commands.ImportOpeningReceivables == nil {
+		t.Fatalf("Orders imports = %v, %v; want both wired (they need no ledger: each record carries its own key)",
+			orders.Commands.ImportCustomerAccounts != nil, orders.Commands.ImportOpeningReceivables != nil)
+	}
+	if h.Suppliers == nil || h.Products == nil || h.Batches == nil {
 		t.Fatalf("handlers = %+v; want every kind wired", h)
 	}
 }

@@ -102,10 +102,10 @@ func newFixture(t *testing.T) *fixture {
 	mint := command.NewMintCreditNoteHandler(uow, f.notes, f.invoices, f.orders, alloc, now, newNoteID)
 	compensate := command.NewCompensateOrderCancellationHandler(f.invoices, f.notes, mint)
 
-	f.autoInvoice = subscribers.NewAutoInvoiceSubscriber(invoiceOrder, silentLog())
+	f.autoInvoice = subscribers.NewAutoInvoiceSubscriber(invoiceOrder)
 	f.created = subscribers.NewConsignmentCreatedSubscriber(attach, silentLog())
 	f.delivered = subscribers.NewConsignmentDeliveredSubscriber(attach, deliver, silentLog())
-	f.cancelComp = subscribers.NewCancelCompensationSubscriber(compensate, silentLog())
+	f.cancelComp = subscribers.NewCancelCompensationSubscriber(compensate)
 
 	// Seed an order at `packed` — the state at which the saga races begin.
 	o, err := order.New(order.NewInput{NumberSeq: 1,

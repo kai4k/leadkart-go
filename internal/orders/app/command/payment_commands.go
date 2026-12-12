@@ -54,7 +54,7 @@ type RecordPaymentHandler struct {
 // does the order (or the opening receivable) exist in the caller's tenant.
 func NewRecordPaymentHandler(orders order.Repository, openings openingreceivable.Repository, payments payment.Repository, now func() time.Time, newPaymentID func() payment.ID) RecordPaymentHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewRecordPaymentHandler requires a clock")
 	}
 	return RecordPaymentHandler{orders: orders, openings: openings, payments: payments, now: now, newPaymentID: newPaymentID}
 }

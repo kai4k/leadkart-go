@@ -20,13 +20,15 @@ import (
 // no topic strings. autoInvoice consumes the module's own OrderPackedV1; the
 // two consignment subscribers are cross-module consumers of dispatch.events;
 // policyChanged is the cross-module consumer of companysettings.events that
-// keeps the replica of the company commerce policy current (ADR 0070).
+// keeps the replica of the company commerce policy current (ADR 0070); heldRowsReleased consumes
+// imports.held_rows_released.v1 and retries the rows of Orders' import kinds (the cascade).
 func Handlers(
 	autoInvoice *AutoInvoiceSubscriber,
 	consignmentCreated *ConsignmentCreatedSubscriber,
 	consignmentDelivered *ConsignmentDeliveredSubscriber,
 	cancelCompensation *CancelCompensationSubscriber,
 	policyChanged *PolicyChangedSubscriber,
+	heldRowsReleased *HeldRowsReleasedSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if autoInvoice != nil {
@@ -47,6 +49,11 @@ func Handlers(
 		handlers = append(handlers,
 			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerPolicyChanged, policyChanged.Handle)),
 			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerPolicyRepublished, policyChanged.HandleRepublished)))
+	}
+	if heldRowsReleased != nil {
+		// Not replay-safe: a dead-lettered release waits for a person (a release is a retry's cascade; the
+		// inbox rows it names stay open and can be retried by hand).
+		handlers = append(handlers, cqrs.NewEventHandler(HandlerHeldRowsReleased, heldRowsReleased.Handle))
 	}
 	return handlers
 }

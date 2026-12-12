@@ -9,10 +9,9 @@ import (
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
+	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 )
 
@@ -27,15 +26,13 @@ type AncestorReader interface {
 	Ancestors(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
 }
 
-// Approvers binds the Notifications port of the nearest approver to three reads: the requester's
-// ancestors in the reporting tree (one walk up), the active holders of the kind's approving
-// permission with their ranks (one Identity read), and the company's limits (Orders' replica of
-// the commerce policy). The choice itself is Orders' decide rule (decide.NearestApprover). Three
-// reads per request, whatever the tree's depth.
+// Approvers binds the Notifications port of the nearest approver to Orders' NearestApproverHandler,
+// which reads the requester's ancestors, the holders of the approving permission with their ranks,
+// and the company's limits. The choice itself is the approval domain's rule.
 type Approvers struct {
 	Tree    AncestorReader
 	Holders RankedHolders
-	Policy  decide.PolicyReader
+	Policy  ordersquery.PolicyReader
 }
 
 var _ notificationscommand.ApproverResolver = Approvers{}
@@ -46,40 +43,26 @@ func (b Approvers) NearestApprover(ctx context.Context, ask notificationscommand
 	if err != nil {
 		return "", fmt.Errorf("approvers: %w", err)
 	}
-	p := permission.IdentityPermissions.Orders
-	perm := p.Discounts.Approve
-	if kind == approval.KindWriteOff {
-		perm = p.WriteOffs.Approve
-	}
-	// Who may decide holds the approving permission, or tenant.admin (which implies it in the
-	// holder's own company, as authn.Satisfies reads it), at a rank that may hold it.
-	holders, err := b.Holders.ActiveHoldersWithRank(ctx, ask.TenantID, []string{perm, permission.IdentityPermissions.Meta.TenantAdmin})
+	to, err := ordersquery.NewNearestApproverHandler(rankedHolders{b.Holders}, b.Tree, b.Policy).Handle(ctx, ordersquery.NearestApproverQuery{
+		TenantID: ask.TenantID, Kind: kind, Value: ask.Value, Requester: ask.Requester, RequesterRank: ask.RequesterRank,
+	})
+	return membership.ID(to), err
+}
+
+// rankedHolders converts Identity's holders to Orders', keeping those whose rank may hold the
+// approving permission (the first of the permissions asked).
+type rankedHolders struct{ from RankedHolders }
+
+func (r rankedHolders) ActiveHoldersWithRank(ctx context.Context, tenantID tenant.ID, permissions []string) ([]ordersquery.RankedHolder, error) {
+	got, err := r.from.ActiveHoldersWithRank(ctx, tenantID, permissions)
 	if err != nil {
-		return "", fmt.Errorf("approvers: holders: %w", err)
+		return nil, err
 	}
-	ranked := make(map[membership.ID]int, len(holders))
-	admins := []decide.Candidate{}
-	for _, h := range holders {
-		if !authority.MayHoldAt(authority.Rank(h.Rank), perm) {
-			continue
-		}
-		ranked[h.ID] = h.Rank
-		admins = append(admins, decide.Candidate{MembershipID: h.ID, Rank: h.Rank})
-	}
-	up, err := b.Tree.Ancestors(ctx, tenancy.ID(ask.TenantID), ask.Requester.String())
-	if err != nil {
-		return "", fmt.Errorf("approvers: ancestors: %w", err)
-	}
-	chain := []decide.Candidate{}
-	for _, n := range up {
-		if rank, ok := ranked[membership.ID(n.ID)]; ok {
-			chain = append(chain, decide.Candidate{MembershipID: membership.ID(n.ID), Rank: rank})
+	out := make([]ordersquery.RankedHolder, 0, len(got))
+	for _, h := range got {
+		if authority.MayHoldAt(authority.Rank(h.Rank), permissions[0]) {
+			out = append(out, ordersquery.RankedHolder{ID: h.ID, Rank: h.Rank})
 		}
 	}
-	pol, err := b.Policy.ReadPolicy(ctx, ask.TenantID)
-	if err != nil {
-		return "", fmt.Errorf("approvers: policy: %w", err)
-	}
-	to, _ := decide.NearestApprover(pol.Policy, kind, ask.Value, ask.Requester, ask.RequesterRank, chain, admins)
-	return to, nil
+	return out, nil
 }

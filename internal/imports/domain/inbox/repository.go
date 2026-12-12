@@ -40,15 +40,16 @@ type Filter struct {
 // Repository persists [Row] aggregates. Every method joins the tenant transaction on ctx (a chunk's
 // commit), else opens a tenant transaction of its own. No row is ever deleted.
 type Repository interface {
-	// AddOrRefreshTwins stores new rows, one statement for all of them, all of one company and kind.
-	// A row whose open twin (same company, kind, source key and fingerprint) is held already
-	// refreshes the twin instead: its reasons, the parent it waits for, its last import, the later
-	// of the two times, its version (the adapter's upsert is the one spec; the fake mirrors it). It
-	// answers how many rows were added. Two concurrent calls holding one row leave one open row (the
-	// open-twin unique index of imports.inbox_rows); the rows are written in (kind, source key,
-	// fingerprint) order, whatever the order given, so two calls holding the same rows never
-	// deadlock. rows holds no two twins.
-	AddOrRefreshTwins(ctx context.Context, rows ...*Row) (added int, err error)
+	// AddMany stores new rows (open, or resolved as already there), one statement for all of them, all of
+	// one company. A row whose open twin (same company, kind, source key and fingerprint) exists
+	// already is not written: the twin stays (the caller refreshes it, see ListOpenTwins). It answers
+	// how many rows it wrote. The rows are written in (kind, source key, fingerprint) order, whatever the
+	// order given, so two calls adding the same rows never deadlock.
+	AddMany(ctx context.Context, rows ...*Row) (added int, err error)
+
+	// ListOpenTwins returns the open rows that are twins of any of rows: the same company, kind, source
+	// key and fingerprint. Served by the open-twin unique index.
+	ListOpenTwins(ctx context.Context, tenantID tenant.ID, rows []*Row) ([]*Row, error)
 
 	// GetByID returns the row or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Row, error)

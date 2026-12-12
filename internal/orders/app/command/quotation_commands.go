@@ -181,7 +181,7 @@ func NewCreateQuotationHandler(
 		panic("command: NewCreateQuotationHandler uow, quotations, numbers, prices, policy, supply states, standard terms and newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewCreateQuotationHandler requires a clock")
 	}
 	return CreateQuotationHandler{
 		uow: uow, quotations: quotations, numbers: numbers, prices: prices, policy: policy, states: states, standard: standard,
@@ -278,7 +278,7 @@ func NewReviseQuotationHandler(
 		panic("command: NewReviseQuotationHandler uow, quotations, approvals, prices, policy, supply states and standard terms required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewReviseQuotationHandler requires a clock")
 	}
 	return ReviseQuotationHandler{uow: uow, quotations: quotations, approvals: approvals, prices: prices, policy: policy, states: states, standard: standard, now: now}
 }
@@ -380,7 +380,7 @@ func NewRejectQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repositor
 		panic("command: NewRejectQuotationHandler uow, quotations and approvals required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewRejectQuotationHandler requires a clock")
 	}
 	return RejectQuotationHandler{uow: uow, quotations: quotations, approvals: approvals, now: now}
 }
@@ -454,7 +454,7 @@ func NewApproveQuotationHandler(
 		panic("command: NewApproveQuotationHandler uow, quotations, orders, approvals, numbers, policy, sellers and newOrderID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewApproveQuotationHandler requires a clock")
 	}
 	return ApproveQuotationHandler{
 		uow: uow, quotations: quotations, orders: orders, approvals: approvals, numbers: numbers, policy: policy,

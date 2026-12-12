@@ -168,3 +168,28 @@ func TestQuotationReader_ListQuotations(t *testing.T) {
 	rest := list(tidA, query.QuotationListFilter{}, pagination.Cursor{SortValue: first[0].CreatedAt, ID: first[0].ID}, 1)
 	require.Equal(t, []string{q1.ID().String()}, ids(rest), fmt.Sprint("keyset page 2"))
 }
+
+// The lead of an order is read under the caller's tenant: another company's order is not found,
+// and so is one that does not exist.
+func TestLeadOfOrderReader_UnderRLS(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewOrderRepository(pool, tx)
+	reader := adapters.NewOrderLeadReader(pool, tx)
+	mine, theirs := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	lead := uuid.NewString()
+	o := seedOrderAt(t, repo, mine, lead, nowUTC())
+
+	got, found, err := reader.LeadOfOrder(t.Context(), tenancy.ID(mine), o.ID().String())
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, lead, got)
+
+	_, found, err = reader.LeadOfOrder(t.Context(), tenancy.ID(theirs), o.ID().String())
+	require.NoError(t, err)
+	require.False(t, found, "another company's order is not found")
+
+	_, found, err = reader.LeadOfOrder(t.Context(), tenancy.ID(mine), uuid.NewString())
+	require.NoError(t, err)
+	require.False(t, found)
+}

@@ -9,7 +9,6 @@ package app
 
 import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
@@ -19,7 +18,7 @@ type Application struct {
 	Queries  Queries
 	// LeadTeam answers who reports to a member. The HTTP port needs it to resolve a
 	// caller's team scope (leadscope, ADR 0075) before it calls the scoped queries.
-	LeadTeam decide.TeamReader
+	LeadTeam query.TeamReader
 	// Leads answers which member a lead is assigned to. The HTTP port needs it to check
 	// that a new quotation's lead is in the caller's scope (ADR 0076 W3).
 	Leads query.LeadSource
@@ -75,14 +74,14 @@ type Commands struct {
 	SetDepositSlipCheques command.SetDepositSlipChequesHandler
 	DepositSlip           command.DepositSlipHandler
 	ClearDepositSlip      command.ClearDepositSlipHandler
-	// ImportCustomerAccounts lands a customer_accounts workbook chunk row by row (ADR 0081): CRM leads
-	// and their credit accounts, in one transaction with the import ledger. Nil until the composition root
-	// wires it with the ledger and the bulk import budget: Orders then serves no import route.
+	// ImportCustomerAccounts lands a customer_accounts workbook chunk row by row (ADR 0081): each row is
+	// its CRM customer's credit account, carrying the row's source key. Nil until the composition root
+	// wires it with its readers: Orders then serves no import route.
 	ImportCustomerAccounts *command.ImportCustomerAccountsHandler
-	// ImportOpeningBills lands an opening_bills workbook chunk row by row (ADR 0081): customers' opening
-	// receivables and, through Purchase, suppliers' opening payables, in one transaction with the import
-	// ledger. Nil until the composition root wires it with the ledger and the bulk import budget.
-	ImportOpeningBills *command.ImportOpeningBillsHandler
+	// ImportOpeningReceivables lands an opening_receivables workbook chunk row by row (ADR 0081):
+	// customers' open bills and opening differences, each carrying the row's source key. Nil until the
+	// composition root wires it with its readers.
+	ImportOpeningReceivables *command.ImportOpeningReceivablesHandler
 }
 
 // Queries aggregates all Orders query handlers.

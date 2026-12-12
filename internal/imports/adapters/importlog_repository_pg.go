@@ -103,6 +103,28 @@ func (l *ImportChunkLedger) Add(ctx context.Context, tenantID tenant.ID, id impo
 	return added, nil
 }
 
+// ExistsChunk satisfies [importlog.ChunkLedger].
+func (l *ImportChunkLedger) ExistsChunk(ctx context.Context, tenantID tenant.ID, chunkID string) (bool, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return false, err
+	}
+	cid, err := pgconv.ParseUUID("chunk id", chunkID)
+	if err != nil {
+		return false, err
+	}
+	var exists bool
+	err = l.log.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		var qerr error
+		exists, qerr = l.log.q.WithTx(tx).ExistsImportChunk(ctx, db.ExistsImportChunkParams{TenantID: tid, ChunkID: cid})
+		return qerr
+	})
+	if err != nil {
+		return false, fmt.Errorf("import log: chunk exists: %w", err)
+	}
+	return exists, nil
+}
+
 // Add satisfies [importlog.Repository].
 func (r *ImportLogRepository) Add(ctx context.Context, e *importlog.Entry) error {
 	tid, iid, err := keys(e.TenantID(), e.ID())

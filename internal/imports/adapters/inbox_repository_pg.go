@@ -54,12 +54,12 @@ func (r *InboxRepository) runInTxOf(ctx context.Context, tenantID tenant.ID, fn 
 	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), fn)
 }
 
-// AddOrRefreshTwins satisfies [inbox.Repository]: one INSERT ... SELECT FROM unnest ... ON CONFLICT on
-// the open-twin unique index, for every row, all of one company. The ids it returns are the new
-// rows' own, or the refreshed twins'; the new ones are counted. The rows are written in (kind, source
-// key, fingerprint) order, the open-twin index's, so two holds of the same rows lock its entries in
-// one order: the second waits for the first instead of deadlocking (40P01).
-func (r *InboxRepository) AddOrRefreshTwins(ctx context.Context, rows ...*inbox.Row) (int, error) {
+// AddMany satisfies [inbox.Repository]: one INSERT ... SELECT FROM unnest ... ON CONFLICT DO NOTHING on
+// the open-twin unique index, for every row, all of one company. The ids it returns are the rows
+// written, counted. The rows are written in (kind, source key, fingerprint) order, the open-twin
+// index's, so two inserts of the same rows lock its entries in one order: the second waits for the
+// first instead of deadlocking (40P01).
+func (r *InboxRepository) AddMany(ctx context.Context, rows ...*inbox.Row) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
@@ -76,8 +76,7 @@ func (r *InboxRepository) AddOrRefreshTwins(ctx context.Context, rows ...*inbox.
 		return cmp.Or(strings.Compare(a.Kind, b.Kind), strings.Compare(a.SourceKey, b.SourceKey),
 			bytes.Compare(a.Fingerprint, b.Fingerprint))
 	})
-	p := db.UpsertInboxRowsParams{TenantID: tid}
-	fresh := make(map[pgtype.UUID]bool, len(rows))
+	p := db.InsertInboxRowsParams{TenantID: tid}
 	for _, s := range snaps {
 		if s.TenantID != tenantID {
 			return 0, errors.New("inbox: add: rows of two companies in one call")
@@ -98,7 +97,12 @@ func (r *InboxRepository) AddOrRefreshTwins(ctx context.Context, rows ...*inbox.
 		if err != nil {
 			return 0, err
 		}
-		fresh[id] = true
+		var record pgtype.UUID
+		if s.RecordID != "" {
+			if record, err = pgconv.ParseUUID("record id", s.RecordID); err != nil {
+				return 0, err
+			}
+		}
 		wk, wkey := waiting(s.WaitingFor)
 		p.Ids = append(p.Ids, id)
 		p.ImportIds = append(p.ImportIds, imp)
@@ -109,6 +113,9 @@ func (r *InboxRepository) AddOrRefreshTwins(ctx context.Context, rows ...*inbox.
 		p.Reasons = append(p.Reasons, string(reasons))
 		p.WaitingForKinds = append(p.WaitingForKinds, wk)
 		p.WaitingForKeys = append(p.WaitingForKeys, wkey)
+		p.Statuses = append(p.Statuses, string(s.Status))
+		p.RecordIds = append(p.RecordIds, record)
+		p.ResolvedStates = append(p.ResolvedStates, string(s.ResolvedState))
 		p.MembershipIds = append(p.MembershipIds, member)
 		p.OperatorPersonIds = append(p.OperatorPersonIds, operator)
 		p.CreatedAts = append(p.CreatedAts, pgconv.PgRequiredTimestamp(s.CreatedAt))
@@ -116,19 +123,33 @@ func (r *InboxRepository) AddOrRefreshTwins(ctx context.Context, rows ...*inbox.
 	var written []pgtype.UUID
 	err = r.runInTx(ctx, tenantID, func(ctx context.Context, q *db.Queries) error {
 		var qerr error
-		written, qerr = q.UpsertInboxRows(ctx, p)
+		written, qerr = q.InsertInboxRows(ctx, p)
 		return qerr
 	})
 	if err != nil {
 		return 0, fmt.Errorf("inbox: add: %w", err)
 	}
-	added := 0
-	for _, id := range written {
-		if fresh[id] {
-			added++
-		}
+	return len(written), nil
+}
+
+// ListOpenTwins satisfies [inbox.Repository].
+func (r *InboxRepository) ListOpenTwins(ctx context.Context, tenantID tenant.ID, rows []*inbox.Row) ([]*inbox.Row, error) {
+	if len(rows) == 0 {
+		return nil, nil
 	}
-	return added, nil
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	p := db.ListOpenInboxTwinsParams{TenantID: tid}
+	for _, row := range rows {
+		p.Kinds = append(p.Kinds, row.Kind())
+		p.SourceKeys = append(p.SourceKeys, row.SourceKey())
+		p.Fingerprints = append(p.Fingerprints, row.Fingerprint())
+	}
+	return r.list(ctx, tenantID, "inbox: list twins", func(ctx context.Context, q *db.Queries) ([]db.ImportsInboxRow, error) {
+		return q.ListOpenInboxTwins(ctx, p)
+	})
 }
 
 // GetByID satisfies [inbox.Repository].

@@ -135,7 +135,7 @@ type SetCustomerAccountHandler struct {
 // NewSetCustomerAccountHandler wires the handler.
 func NewSetCustomerAccountHandler(uow pg.UnitOfWork, accounts customeraccount.Repository, now func() time.Time) SetCustomerAccountHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewSetCustomerAccountHandler requires a clock")
 	}
 	return SetCustomerAccountHandler{uow: uow, accounts: accounts, now: now}
 }
