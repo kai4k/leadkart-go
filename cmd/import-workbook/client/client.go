@@ -191,9 +191,8 @@ func Sleep(ctx context.Context, d time.Duration) error {
 // replays it up to 3 times, 1, 2 and 4 seconds apart; a 401 (an expired or stale session) mints a
 // new session once and replays it.
 func (c *Client) Land(ctx context.Context, kind string, req Request) (Answer, error) {
-	k := bulkimport.Kind(kind)
-	path, ok := bulkimport.PathOf(k)
-	if !ok || !k.LandsPerRow() {
+	path, ok := PathOf(kind)
+	if !ok {
 		return Answer{}, fmt.Errorf("no workbook route for kind %q", kind)
 	}
 	body, err := json.Marshal(req)

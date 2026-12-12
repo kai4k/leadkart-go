@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
@@ -27,7 +28,7 @@ func handleImportUsers(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeInvalidCredentials, "")
 			return
 		}
-		req, ok := bulkimport.Decode[command.ImportMemberRow](w, r)
+		req, ok := bulkimporthttp.Decode[command.ImportMemberRow](w, r)
 		if !ok {
 			return
 		}
@@ -35,22 +36,28 @@ func handleImportUsers(log *slog.Logger, a app.Application) http.Handler {
 			TenantID:  tenant.ID(tid),
 			Actor:     authn.AuthorityFrom(r.Context()),
 			Request:   req,
-			CommandID: bulkimport.CommandIDOf(r),
+			CommandID: bulkimporthttp.CommandIDOf(r),
 		})
 		if err != nil {
 			writeImportError(w, log, r, err)
 			return
 		}
-		bulkimport.WriteResults(w, res.Results)
+		bulkimporthttp.WriteResults(w, res.Results)
 	})
 }
 
 // writeImportError answers the bulk refusals (422, 429, 409, 413, and 400 for a commit without a
 // command id) and otherwise the authority and text refusals every member write shares, else 500.
 func writeImportError(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
-	if bulkimport.WriteError(w, err) || writeAuthorityError(w, err) {
+	if bulkimporthttp.WriteError(w, err) || writeAuthorityError(w, err) {
 		return
 	}
 	log.ErrorContext(r.Context(), "import users failed", "err", err)
 	httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+}
+
+// BulkRoutes are the bulk import routes this module serves (design 2026-12-12 §4.9): cmd/api composes
+// every module's into the idempotency middleware's oversize answer.
+func BulkRoutes() []bulkimporthttp.Route {
+	return []bulkimporthttp.Route{{Kind: bulkimport.KindUsers, Path: "/api/v1/users/bulk"}}
 }

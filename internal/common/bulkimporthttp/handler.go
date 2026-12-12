@@ -1,4 +1,4 @@
-package bulkimport
+package bulkimporthttp
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -20,11 +21,11 @@ const (
 
 // Caller is the company a chunk lands in and its author, from the request's verified session; false
 // when the request carries either not (authn.ImportCaller).
-type Caller func(ctx context.Context) (tenancy.ID, Actor, bool)
+type Caller func(ctx context.Context) (tenancy.ID, bulkimport.Actor, bool)
 
 // LandFunc lands one decoded chunk of a per-row kind for tid, authored by actor, under the request's
 // X-Command-Id (uuid.Nil without one): the kind's import command.
-type LandFunc[R any] func(ctx context.Context, tid tenancy.ID, actor Actor, req LandingRequest[R], commandID uuid.UUID) (LandingResult, error) // arch-test:bare-any-generic — R is the kind's row DTO; it is only decoded.
+type LandFunc[R any] func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[R], commandID uuid.UUID) (bulkimport.LandingResult, error) // arch-test:bare-any-generic — R is the kind's row DTO; it is only decoded.
 
 // Handler is every per-row kind's bulk route (ADR 0081; suppliers, products, batches, customer
 // accounts, opening bills): the caller's company and author (401 unauthenticated without), the chunk

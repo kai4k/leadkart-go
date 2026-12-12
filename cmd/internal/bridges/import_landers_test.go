@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
@@ -74,5 +75,16 @@ func TestImportLanders_CoverEveryPerRowKind(t *testing.T) {
 		if _, ok := landers[k]; ok != k.LandsPerRow() {
 			t.Errorf("kind %s: lander = %v, lands per row = %v", k, ok, k.LandsPerRow())
 		}
+	}
+}
+
+// Rows of customers and opening_payables are retried by their own modules' retry routes (design
+// 2026-12-12 §4.2.3); the old inbox retry refuses them rather than land them through nothing.
+func TestImportLanders_TheModuleRetriedKindsRefuse(t *testing.T) {
+	t.Parallel()
+	landers := bridges.ImportLanders(bridges.ImportHandlers{})
+	for _, k := range []bulkimport.Kind{bulkimport.KindCustomers, bulkimport.KindOpeningPayables} {
+		_, err := landers[k].Land(t.Context(), importscommand.LandRows{Kind: k})
+		require.ErrorContains(t, err, "retried by their own module", k)
 	}
 }

@@ -136,7 +136,7 @@ func TestE2E_Inbox_ARetryOfAKeyItsImportClaimedIsAlreadyThere(t *testing.T) {
 		{bulkimport.KindProducts, `{"source_key":"P1","name":"NEMOCIN 250"}`},
 		{bulkimport.KindBatches, `{"source_key":"B1","product_key":"P1","batch_number":"NB1","expiry":"2099-03"}`},
 		{bulkimport.KindCustomerAccounts, `{"source_key":"C1","name":"Sharma Medicals"}`},
-		{bulkimport.KindOpeningBills, `{"source_key":"C1|INV-88","party_kind":"Customer","party_key":"C1","bill_number":"INV-88","bill_date":"2026-04-10","bill_amount":"3000","open_amount":"2500"}`},
+		{bulkimport.KindOpeningReceivables, `{"source_key":"C1|INV-88","party_kind":"Customer","party_key":"C1","bill_number":"INV-88","bill_date":"2026-04-10","bill_amount":"3000","open_amount":"2500"}`},
 	} {
 		// arch-test:serial — the kinds land in order on one company: a batch needs its product landed, a bill its customer.
 		t.Run(string(c.kind), func(t *testing.T) {

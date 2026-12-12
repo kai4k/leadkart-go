@@ -55,7 +55,7 @@ func TestLandRows_RefusesWithoutATransaction(t *testing.T) {
 // users and leads keep the all-or-nothing contract: they have no ledger steps.
 func TestLandRows_RefusesAStrictKind(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []bulkimport.Kind{bulkimport.KindUsers, bulkimport.KindLeads, "orders"} {
+	for _, kind := range []bulkimport.Kind{bulkimport.KindUsers, "leads", "orders"} {
 		h, rows, adds, cmd := landRows(t, kind)
 		n, err := h.Handle(t.Context(), cmd)
 		if !errors.Is(err, command.ErrNotPerRow) || n != 0 || *adds != 0 || rows.Len() != 0 {

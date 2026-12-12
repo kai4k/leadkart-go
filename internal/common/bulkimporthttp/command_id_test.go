@@ -1,4 +1,4 @@
-package bulkimport_test
+package bulkimporthttp_test
 
 import (
 	"net/http"
@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 )
 
@@ -22,7 +22,7 @@ func TestCommandIDOf(t *testing.T) {
 		if tc.header != "" {
 			r.Header.Set(idempotency.CommandIDHeader, tc.header)
 		}
-		if got := bulkimport.CommandIDOf(r); got != tc.want {
+		if got := bulkimporthttp.CommandIDOf(r); got != tc.want {
 			t.Fatalf("CommandIDOf(%q) = %s, want %s", tc.header, got, tc.want)
 		}
 	}

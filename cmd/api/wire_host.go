@@ -6,7 +6,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
+	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
+	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -128,4 +135,11 @@ func accountRateLimits(rl config.RateLimitConfig) httpmw.AccountRateLimits {
 
 func perSecond(l config.RouteLimit) httpmw.LimiterConfig {
 	return httpmw.LimiterConfig{RatePerSecond: l.PerMinute / 60, Burst: l.Burst}
+}
+
+// bulkRoutes are the bulk import routes every module's ports serve (design 2026-12-12 §4.9), composed
+// once for the idempotency middleware's oversize answer: a new kind's route joins its module's
+// BulkRoutes, never a table in common.
+func bulkRoutes() []bulkimporthttp.Route {
+	return slices.Concat(identityports.BulkRoutes(), purchaseports.BulkRoutes(), inventoryports.BulkRoutes(), ordersports.BulkRoutes())
 }

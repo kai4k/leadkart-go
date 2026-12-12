@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -31,12 +32,18 @@ func (s server) importRoutes(mux *http.ServeMux, verifier authn.Verifier, valida
 }
 
 // handleImportSuppliers is POST /api/v1/purchase/suppliers/bulk: the per-row landing contract
-// (bulkimport.Handler). A dry run may leave import_id out (Go mints it) and answers every row's state,
+// (bulkimporthttp.Handler). A dry run may leave import_id out (Go mints it) and answers every row's state,
 // writing nothing; a commit (with X-Command-Id) lands its created and incomplete suppliers and holds its
 // to-fix rows in the Import inbox, and answers the same 200 {import_id, results}.
 func handleImportSuppliers(log *slog.Logger, h *command.ImportSuppliersHandler) http.Handler {
-	return bulkimport.Handler(log, "purchase: import suppliers", authn.ImportCaller,
+	return bulkimporthttp.Handler(log, "purchase: import suppliers", authn.ImportCaller,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[command.ImportSupplierRow], commandID uuid.UUID) (bulkimport.LandingResult, error) {
 			return h.Handle(ctx, command.ImportSuppliersCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID})
 		})
+}
+
+// BulkRoutes are the bulk import routes this module serves (design 2026-12-12 §4.9): cmd/api composes
+// every module's into the idempotency middleware's oversize answer.
+func BulkRoutes() []bulkimporthttp.Route {
+	return []bulkimporthttp.Route{{Kind: bulkimport.KindSuppliers, Path: "/api/v1/purchase/suppliers/bulk"}}
 }

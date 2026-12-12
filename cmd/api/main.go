@@ -47,7 +47,7 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
-	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -376,7 +376,7 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		AccountKeyer:        httpmw.JSONEmailAccount(email.NewPseudonymizer(secret, accountLimitKeyLabel)),
 		PersonLimitedRoutes: tokenLimitedRoutes,
 		IdempotencyKeyer:    authn.IdempotencyCallerKeyer(verifier),
-		IdempotencyOversize: bulkimport.AnswerOversized,
+		IdempotencyOversize: bulkimporthttp.AnswerOversized(bulkimporthttp.Paths(bulkRoutes())),
 		MemberKey:           authn.MemberKey(verifier),
 	})), nil
 }

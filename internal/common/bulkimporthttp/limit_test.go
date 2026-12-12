@@ -1,4 +1,4 @@
-package bulkimport_test
+package bulkimporthttp_test
 
 import (
 	"testing"
@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 )
 
@@ -26,13 +27,13 @@ func (f *fakeLimiter) Allow(key string) (bool, time.Duration) {
 func TestSpend_PerCompanyBucket(t *testing.T) {
 	t.Parallel()
 	l := &fakeLimiter{ok: true}
-	require.NoError(t, bulkimport.Spend(l, "t1"))
-	require.NoError(t, bulkimport.Spend(l, "t2"))
+	require.NoError(t, bulkimporthttp.Spend(l, "t1"))
+	require.NoError(t, bulkimporthttp.Spend(l, "t2"))
 	require.Equal(t, []string{"bulk-import:t1", "bulk-import:t2"}, l.keys)
 
 	refusing := &fakeLimiter{ok: false, wait: 1500 * time.Millisecond}
-	err := bulkimport.Spend(refusing, "t1")
-	var limited *bulkimport.RateLimitedError
+	err := bulkimporthttp.Spend(refusing, "t1")
+	var limited *bulkimporthttp.RateLimitedError
 	require.ErrorAs(t, err, &limited)
 	require.Equal(t, 1500*time.Millisecond, limited.RetryAfter)
 	require.Equal(t, []string{"bulk-import:t1"}, refusing.keys)
@@ -47,21 +48,21 @@ func TestBegin(t *testing.T) {
 	imp, cmd := uuid.New(), uuid.New()
 	for _, tc := range []struct {
 		name   string
-		s      bulkimport.Start
+		s      bulkimporthttp.Start
 		ok     bool
 		want   error
 		spends bool
 	}{
-		{"a dry run", bulkimport.Start{Tenant: "t1", Actor: member, ImportID: imp, DryRun: true}, true, nil, true},
-		{"a commit", bulkimport.Start{Tenant: "t1", Actor: member, ImportID: imp, CommandID: cmd}, true, nil, true},
-		{"a retry", bulkimport.Start{Tenant: "t1", Actor: member, ImportID: imp, Retry: true}, true, nil, false},
-		{"no author", bulkimport.Start{Tenant: "t1", ImportID: imp, DryRun: true}, true, completeness.ErrAuthor, false},
-		{"two authors", bulkimport.Start{Tenant: "t1", Actor: bulkimport.Actor{MembershipID: uuid.New(), OperatorPersonID: uuid.New()}, ImportID: imp, DryRun: true}, true, completeness.ErrAuthor, false},
-		{"a retry without its import", bulkimport.Start{Tenant: "t1", Actor: member, Retry: true}, true, bulkimport.ErrRetryWithoutImport, false},
-		{"a commit without a command id", bulkimport.Start{Tenant: "t1", Actor: member, ImportID: imp}, true, bulkimport.ErrCommandIDRequired, false},
+		{"a dry run", bulkimporthttp.Start{Tenant: "t1", Actor: member, ImportID: imp, DryRun: true}, true, nil, true},
+		{"a commit", bulkimporthttp.Start{Tenant: "t1", Actor: member, ImportID: imp, CommandID: cmd}, true, nil, true},
+		{"a retry", bulkimporthttp.Start{Tenant: "t1", Actor: member, ImportID: imp, Retry: true}, true, nil, false},
+		{"no author", bulkimporthttp.Start{Tenant: "t1", ImportID: imp, DryRun: true}, true, completeness.ErrAuthor, false},
+		{"two authors", bulkimporthttp.Start{Tenant: "t1", Actor: bulkimport.Actor{MembershipID: uuid.New(), OperatorPersonID: uuid.New()}, ImportID: imp, DryRun: true}, true, completeness.ErrAuthor, false},
+		{"a retry without its import", bulkimporthttp.Start{Tenant: "t1", Actor: member, Retry: true}, true, bulkimport.ErrRetryWithoutImport, false},
+		{"a commit without a command id", bulkimporthttp.Start{Tenant: "t1", Actor: member, ImportID: imp}, true, bulkimport.ErrCommandIDRequired, false},
 	} {
 		l := &fakeLimiter{ok: tc.ok}
-		err := bulkimport.Begin(l, tc.s)
+		err := bulkimporthttp.Begin(l, tc.s)
 		if tc.want == nil {
 			require.NoError(t, err, tc.name)
 		} else {
@@ -69,6 +70,6 @@ func TestBegin(t *testing.T) {
 		}
 		require.Equal(t, tc.spends, len(l.keys) == 1, tc.name)
 	}
-	var limited *bulkimport.RateLimitedError
-	require.ErrorAs(t, bulkimport.Begin(&fakeLimiter{}, bulkimport.Start{Tenant: "t1", Actor: member, ImportID: imp, DryRun: true}), &limited)
+	var limited *bulkimporthttp.RateLimitedError
+	require.ErrorAs(t, bulkimporthttp.Begin(&fakeLimiter{}, bulkimporthttp.Start{Tenant: "t1", Actor: member, ImportID: imp, DryRun: true}), &limited)
 }

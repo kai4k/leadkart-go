@@ -196,6 +196,10 @@ func partyKind(row map[string]string) string {
 	return ""
 }
 
+// kindOpeningBills is the Open bills sheet's kind: one sheet of customer and supplier bills, landed on
+// the opening-bills route until it is split by party kind (design 2026-12-12 §4.3, Tasks O3 and X3).
+const kindOpeningBills = "opening_bills"
+
 // links are each kind's link columns (docs/import/workbook-v1.md, "Source key").
 var links = map[string][]link{
 	string(bulkimport.KindProducts): {{member: "manufacturer_key", parent: always(bulkimport.KindSuppliers)}},
@@ -203,7 +207,7 @@ var links = map[string][]link{
 		{member: "product_key", parent: always(bulkimport.KindProducts)},
 		{member: "manufacturer_key", parent: always(bulkimport.KindSuppliers)},
 	},
-	string(bulkimport.KindOpeningBills): {{member: "party_key", parent: partyKind}},
+	kindOpeningBills: {{member: "party_key", parent: partyKind}},
 }
 
 // assumed is a key a chunk assumes, of kind.

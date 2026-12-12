@@ -27,6 +27,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
@@ -383,7 +384,7 @@ func TestImportCustomerAccounts_ARetryThatLosesItsPhoneIsAConflict(t *testing.T)
 		t.Fatalf("retry = %v, want bulkimport.ErrConflict", err)
 	}
 	rec := httptest.NewRecorder()
-	if !bulkimport.WriteError(rec, err) || rec.Code != http.StatusConflict {
+	if !bulkimporthttp.WriteError(rec, err) || rec.Code != http.StatusConflict {
 		t.Fatalf("answered %d, want 409", rec.Code)
 	}
 }

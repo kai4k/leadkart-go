@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -60,7 +61,7 @@ type ImportCustomerAccountsHandler struct {
 	accounts   customeraccount.Repository
 	ledger     bulkimport.Ledger
 	events     OutboxEnqueuer
-	budget     bulkimport.Limiter
+	budget     bulkimporthttp.Limiter
 	now        func() time.Time
 	newLeadID  func() string
 	newChunkID func() uuid.UUID
@@ -68,7 +69,7 @@ type ImportCustomerAccountsHandler struct {
 
 // NewImportCustomerAccountsHandler wires the handler; every dependency is required.
 func NewImportCustomerAccountsHandler(uow pg.TenantUnitOfWork, leads CustomerLeads, accounts customeraccount.Repository,
-	ledger bulkimport.Ledger, events OutboxEnqueuer, budget bulkimport.Limiter, now func() time.Time,
+	ledger bulkimport.Ledger, events OutboxEnqueuer, budget bulkimporthttp.Limiter, now func() time.Time,
 	newLeadID func() string, newChunkID func() uuid.UUID,
 ) ImportCustomerAccountsHandler {
 	if uow == nil || leads == nil || accounts == nil || ledger == nil || events == nil || budget == nil ||
@@ -87,7 +88,7 @@ func NewImportCustomerAccountsHandler(uow pg.TenantUnitOfWork, leads CustomerLea
 // the refused insert spoilt, it is [bulkimport.ErrConflict] at once. A phone a lead held before the
 // chunk is that row's clash in all three.
 func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCustomerAccountsCommand) (bulkimport.LandingResult, error) {
-	if err := bulkimport.Begin(h.budget, bulkimport.Start{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
+	if err := bulkimporthttp.Begin(h.budget, bulkimporthttp.Start{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
 		ImportID: cmd.Request.ImportID, DryRun: cmd.Request.DryRun, Retry: cmd.Retry, CommandID: cmd.CommandID}); err != nil {
 		return bulkimport.LandingResult{}, err
 	}

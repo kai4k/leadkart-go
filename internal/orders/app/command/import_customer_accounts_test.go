@@ -517,7 +517,7 @@ func TestImportCustomerAccounts_ANULIsInvalidCharactersNeverQuoted(t *testing.T)
 	require.Len(t, res.Rows[1].Notes, 7)
 }
 
-// A chunk has exactly one author (bulkimport.Begin, as every kind): none, or both, is refused before
+// A chunk has exactly one author (bulkimporthttp.Begin, as every kind): none, or both, is refused before
 // anything is read.
 func TestImportCustomerAccounts_ExactlyOneAuthor(t *testing.T) {
 	t.Parallel()

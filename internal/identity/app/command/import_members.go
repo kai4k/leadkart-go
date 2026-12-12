@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
@@ -114,7 +115,7 @@ type ImportMembersHandler struct {
 	history         membership.ReportingHistory
 	lock            AuthorityLocker
 	events          ImportEventEnqueuer
-	budget          bulkimport.Limiter
+	budget          bulkimporthttp.Limiter
 	now             func() time.Time
 	newPersonID     func() person.ID
 	newMembershipID func() membership.ID
@@ -124,7 +125,7 @@ type ImportMembersHandler struct {
 // NewImportMembersHandler wires the handler against interfaces only; every dependency is
 // required (a nil now is time.Now).
 func NewImportMembersHandler(uow pg.UnitOfWork, persons person.Repository, memberships membership.Repository, roles role.Repository,
-	history membership.ReportingHistory, lock AuthorityLocker, events ImportEventEnqueuer, budget bulkimport.Limiter,
+	history membership.ReportingHistory, lock AuthorityLocker, events ImportEventEnqueuer, budget bulkimporthttp.Limiter,
 	now func() time.Time, newPersonID func() person.ID, newMembershipID func() membership.ID, newChunkID func() uuid.UUID,
 ) ImportMembersHandler {
 	if uow == nil || persons == nil || memberships == nil || roles == nil || history == nil || lock == nil || events == nil || budget == nil {
@@ -144,7 +145,7 @@ func NewImportMembersHandler(uow pg.UnitOfWork, persons person.Repository, membe
 // is asked first, then a commit's command id, and the company's budget is spent before anything is
 // read. A dry run answers the results. A commit answers the results with the new membership ids,
 // or bulkimport.ErrCommandIDRequired, a *bulkimport.RefusedError (some row failed),
-// bulkimport.ErrConflict (the company changed under the commit), *bulkimport.RateLimitedError, or
+// bulkimport.ErrConflict (the company changed under the commit), *bulkimporthttp.RateLimitedError, or
 // an authority error; nothing is written then.
 func (h ImportMembersHandler) Handle(ctx context.Context, cmd ImportMembersCommand) (ImportMembersResult, error) {
 	if err := cmd.Actor.MayImportMembers(cmd.TenantID); err != nil {
@@ -153,7 +154,7 @@ func (h ImportMembersHandler) Handle(ctx context.Context, cmd ImportMembersComma
 	if !cmd.Request.DryRun && cmd.CommandID == uuid.Nil {
 		return ImportMembersResult{}, fmt.Errorf("import members: %w", bulkimport.ErrCommandIDRequired)
 	}
-	if err := bulkimport.Spend(h.budget, tenancy.ID(cmd.TenantID.String())); err != nil {
+	if err := bulkimporthttp.Spend(h.budget, tenancy.ID(cmd.TenantID.String())); err != nil {
 		return ImportMembersResult{}, err
 	}
 	now := h.now()

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -833,7 +834,7 @@ func TestImportMembers_BudgetSpentPerCompany(t *testing.T) {
 	w := newImportWorld(t)
 	w.budget.refuse = true
 	_, err := w.run(t, w.adminActor(t), true, importRow("one@import.test", w.exec))
-	var limited *bulkimport.RateLimitedError
+	var limited *bulkimporthttp.RateLimitedError
 	if !errors.As(err, &limited) || limited.RetryAfter != 3*time.Second {
 		t.Fatalf("err = %v, want RateLimitedError", err)
 	}

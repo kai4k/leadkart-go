@@ -1,4 +1,4 @@
-package bulkimport_test
+package bulkimporthttp_test
 
 import (
 	"encoding/json"
@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 )
 
 func TestWriteResults_Is200WithResults(t *testing.T) {
@@ -20,7 +21,7 @@ func TestWriteResults_Is200WithResults(t *testing.T) {
 	v.Created(0, "m-1")
 	v.Created(1, "m-2")
 	rec := httptest.NewRecorder()
-	bulkimport.WriteResults(rec, v.Results())
+	bulkimporthttp.WriteResults(rec, v.Results())
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 	require.JSONEq(t, `{"results":[{"index":0,"ok":true,"id":"m-1"},{"index":1,"ok":true,"id":"m-2"}]}`, rec.Body.String())
@@ -29,7 +30,7 @@ func TestWriteResults_Is200WithResults(t *testing.T) {
 func TestWriteResults_NilIsAnEmptyList(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
-	bulkimport.WriteResults(rec, nil)
+	bulkimporthttp.WriteResults(rec, nil)
 	require.JSONEq(t, `{"results":[]}`, rec.Body.String())
 }
 
@@ -41,7 +42,7 @@ func TestWriteError_RefusedIs422WithResults(t *testing.T) {
 	require.ErrorIs(t, err, bulkimport.ErrRefused)
 
 	rec := httptest.NewRecorder()
-	require.True(t, bulkimport.WriteError(rec, err))
+	require.True(t, bulkimporthttp.WriteError(rec, err))
 	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 	var got struct {
@@ -66,8 +67,8 @@ func TestWriteError_RateLimitedIs429WithRetryAfter(t *testing.T) {
 		want string
 	}{{1500 * time.Millisecond, "2"}, {2 * time.Second, "2"}, {0, "1"}, {time.Millisecond, "1"}} {
 		rec := httptest.NewRecorder()
-		err := fmt.Errorf("spend: %w", &bulkimport.RateLimitedError{RetryAfter: tt.wait})
-		require.True(t, bulkimport.WriteError(rec, err))
+		err := fmt.Errorf("spend: %w", &bulkimporthttp.RateLimitedError{RetryAfter: tt.wait})
+		require.True(t, bulkimporthttp.WriteError(rec, err))
 		require.Equal(t, http.StatusTooManyRequests, rec.Code)
 		require.Equal(t, tt.want, rec.Header().Get("Retry-After"), tt.wait)
 		p := readProblem(t, rec)
@@ -79,7 +80,7 @@ func TestWriteError_RateLimitedIs429WithRetryAfter(t *testing.T) {
 func TestWriteError_ConflictIs409(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
-	require.True(t, bulkimport.WriteError(rec, fmt.Errorf("commit: %w", bulkimport.ErrConflict)))
+	require.True(t, bulkimporthttp.WriteError(rec, fmt.Errorf("commit: %w", bulkimport.ErrConflict)))
 	require.Equal(t, http.StatusConflict, rec.Code)
 	p := readProblem(t, rec)
 	require.Equal(t, "import_conflict", p.Error)
@@ -89,7 +90,7 @@ func TestWriteError_ConflictIs409(t *testing.T) {
 func TestWriteError_BodyTooLargeIs413(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
-	require.True(t, bulkimport.WriteError(rec, fmt.Errorf("decode: %w", &http.MaxBytesError{Limit: 1 << 20})))
+	require.True(t, bulkimporthttp.WriteError(rec, fmt.Errorf("decode: %w", &http.MaxBytesError{Limit: 1 << 20})))
 	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 	require.Equal(t, "import_chunk_too_large", readProblem(t, rec).Error)
 }
@@ -97,8 +98,8 @@ func TestWriteError_BodyTooLargeIs413(t *testing.T) {
 func TestWriteError_OtherErrorsAreTheCallers(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
-	require.False(t, bulkimport.WriteError(rec, errors.New("boom")))
-	require.False(t, bulkimport.WriteError(rec, nil))
+	require.False(t, bulkimporthttp.WriteError(rec, errors.New("boom")))
+	require.False(t, bulkimporthttp.WriteError(rec, nil))
 	require.Equal(t, 0, rec.Body.Len())
 	require.Empty(t, rec.Header())
 }
@@ -108,7 +109,7 @@ func TestWriteError_OtherErrorsAreTheCallers(t *testing.T) {
 func TestWriteError_CommandIDRequiredIs400(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
-	require.True(t, bulkimport.WriteError(rec, fmt.Errorf("import: %w", bulkimport.ErrCommandIDRequired)))
+	require.True(t, bulkimporthttp.WriteError(rec, fmt.Errorf("import: %w", bulkimport.ErrCommandIDRequired)))
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	var p struct {
 		Error  string              `json:"error"`
@@ -121,10 +122,17 @@ func TestWriteError_CommandIDRequiredIs400(t *testing.T) {
 	require.Equal(t, map[string][]string{"X-Command-Id": {"required"}}, p.Errors)
 }
 
-// The idempotency middleware's oversize hook: a POST on a bulk path is the contract's 413
-// import_chunk_too_large; any other request is left to the middleware's generic answer.
+// The idempotency middleware's oversize hook: a POST on one of the bulk paths it was given is the
+// contract's 413 import_chunk_too_large; any other request is left to the middleware's generic answer.
 func TestAnswerOversized_OnlyTheBulkRoutes(t *testing.T) {
 	t.Parallel()
+	paths := bulkimporthttp.Paths([]bulkimporthttp.Route{
+		{Kind: bulkimport.KindUsers, Path: "/api/v1/users/bulk"},
+		{Kind: bulkimport.KindSuppliers, Path: "/api/v1/purchase/suppliers/bulk"},
+	})
+	require.Equal(t, []string{"/api/v1/users/bulk", "/api/v1/purchase/suppliers/bulk"}, paths)
+	oversized := bulkimporthttp.AnswerOversized(paths)
+	paths[0] = "/api/v1/elsewhere" // the answer keeps its own copy
 	for _, tc := range []struct {
 		method, path string
 		answers      bool
@@ -134,14 +142,12 @@ func TestAnswerOversized_OnlyTheBulkRoutes(t *testing.T) {
 		{http.MethodPost, "/api/v1/users", false},
 		{http.MethodPost, "/api/v1/users/bulk/x", false},
 		{http.MethodPost, "/api/v1/purchase/suppliers/bulk", true},
-		{http.MethodPost, "/api/v1/inventory/products/bulk", true},
-		{http.MethodPost, "/api/v1/inventory/batches/bulk", true},
-		{http.MethodPost, "/api/v1/orders/customer-accounts/bulk", true},
-		{http.MethodPost, "/api/v1/orders/opening-bills/bulk", true},
+		{http.MethodPost, "/api/v1/inventory/products/bulk", false},
+		{http.MethodPost, "/api/v1/elsewhere", false},
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
-		require.Equal(t, tc.answers, bulkimport.AnswerOversized(rec, req), "%s %s", tc.method, tc.path)
+		require.Equal(t, tc.answers, oversized(rec, req), "%s %s", tc.method, tc.path)
 		if !tc.answers {
 			require.Equal(t, 0, rec.Body.Len(), "%s %s wrote an answer", tc.method, tc.path)
 			continue
@@ -149,6 +155,4 @@ func TestAnswerOversized_OnlyTheBulkRoutes(t *testing.T) {
 		require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 		require.Equal(t, bulkimport.ErrCodeTooLarge, readProblem(t, rec).Error)
 	}
-	require.Equal(t, []string{"/api/v1/users/bulk", "/api/v1/purchase/suppliers/bulk", "/api/v1/inventory/products/bulk",
-		"/api/v1/inventory/batches/bulk", "/api/v1/orders/customer-accounts/bulk", "/api/v1/orders/opening-bills/bulk"}, bulkimport.Paths())
 }

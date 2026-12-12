@@ -94,7 +94,7 @@ func TestInboxHTTP_RetryAnswersTheChildrenARaceLeftOpen(t *testing.T) {
 	t.Parallel()
 	a, rows := inboxApp(t)
 	raced := inbox.ID("0190d000-0000-7000-8000-0000000000b2")
-	holdInbox(t, rows, raced, "opening_bills", "X1", `{"party_key":"P9","source_key":"X1","note":"race"}`, &inbox.Ref{Kind: "products", SourceKey: "P9"})
+	holdInbox(t, rows, raced, "opening_receivables", "X1", `{"party_key":"P9","source_key":"X1","note":"race"}`, &inbox.Ref{Kind: "products", SourceKey: "P9"})
 	rec := serveInbox(t, a, importer(permission.IdentityPermissions.Inventory.Catalog.Import, permission.IdentityPermissions.Orders.Customers.Import),
 		http.MethodPost, "/api/v1/imports/inbox/"+productRow.String()+"/retry", "", `{"version":0,"payload":{"source_key":"P9","name":"NEMOCIN","sku":"NEM500-B"}}`)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"children_left_open":["`+raced.String()+`"]`) {

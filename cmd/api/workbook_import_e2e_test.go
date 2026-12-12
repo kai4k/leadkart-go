@@ -385,10 +385,10 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		wantProblem(t, p, answers[len(answers)-1]) // a repeated key: the later row is the problem
 	}
 	// The repeated bill names the row it repeats: the first row of its key on the Open bills sheet.
-	dup := landed[string(bulkimport.KindOpeningBills)][workbooktest.KeyBillDuplicate]
+	dup := landed["opening_bills"][workbooktest.KeyBillDuplicate] // the Open bills sheet's kind
 	if i := slices.IndexFunc(dup[len(dup)-1].Reasons, func(r bulkimport.Reason) bool { return r.Code == bulkimport.CodeDuplicateInWorkbook }); i < 0 ||
-		dup[len(dup)-1].Reasons[i].Ref == nil || *dup[len(dup)-1].Reasons[i].Ref != (bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: workbooktest.KeyBillDuplicate}) {
-		t.Errorf("the repeated bill's reasons %+v, want duplicate_in_workbook naming opening_bills %s", dup[len(dup)-1].Reasons, workbooktest.KeyBillDuplicate)
+		dup[len(dup)-1].Reasons[i].Ref == nil || *dup[len(dup)-1].Reasons[i].Ref != (bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: workbooktest.KeyBillDuplicate}) {
+		t.Errorf("the repeated bill's reasons %+v, want duplicate_in_workbook naming opening_receivables %s", dup[len(dup)-1].Reasons, workbooktest.KeyBillDuplicate)
 	}
 	if t.Failed() {
 		t.FailNow()

@@ -13,7 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
-	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -51,7 +51,7 @@ type identityWiring struct {
 	Persons        *adapters.PersonRepository
 	// BulkImport is the per-company bulk import budget every bulk route spends (one instance, shared by
 	// every kind; the per-row kinds outside Identity take it from here).
-	BulkImport bulkimport.Limiter
+	BulkImport bulkimporthttp.Limiter
 	// ArgonGate bounds concurrent Argon2id work for every command that hashes or
 	// verifies a password (exposed so a wiring test can saturate it).
 	ArgonGate *argon2.Gate

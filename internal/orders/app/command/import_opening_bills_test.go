@@ -388,7 +388,7 @@ func TestImportOpeningBills_ACommitHoldsToFixRowsAndEmitsOneEvent(t *testing.T) 
 	evt, ok := b.events.events[0].(integrationevents.OpeningBillsImportedV1)
 	require.True(t, ok)
 	require.Equal(t, integrationevents.TopicOpeningBillsImportedV1, evt.Topic())
-	require.Equal(t, bulkimport.KindOpeningBills, evt.Kind)
+	require.Equal(t, bulkimport.KindOpeningReceivables, evt.Kind)
 	require.Equal(t, custTenant.String(), evt.TenantID)
 	require.Equal(t, 2, evt.Created)
 	require.Equal(t, 3, evt.Failed)
@@ -483,11 +483,11 @@ func TestImportOpeningBills_ASecondKeyForOneBillInTheChunkClashes(t *testing.T) 
 		difference("D1"), difference("D1#2"), aBill("B1-next-year", number("INV-B1"), billDate("2027-04-10"))))
 	require.Equal(t, []bulkimport.State{"created", "to_fix", "created", "to_fix", "created", "to_fix", "to_fix"}, states(res))
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[0].ID,
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: "B1"}}}, res.Rows[1].Reasons)
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: "B1"}}}, res.Rows[1].Reasons)
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[2].ID,
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: "P1"}}}, res.Rows[3].Reasons)
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: "P1"}}}, res.Rows[3].Reasons)
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "entry", RecordID: res.Rows[4].ID,
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: "D1"}}}, res.Rows[5].Reasons)
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: "D1"}}}, res.Rows[5].Reasons)
 	require.Equal(t, []bulkimport.Reason{{Code: "invalid", Field: "bill_date"}}, res.Rows[6].Reasons,
 		"a bill dated after the company's business day is not from the old books (M10)")
 	require.Len(t, b.receivables.Store, 2, "the bill and the difference post once")

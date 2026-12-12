@@ -259,7 +259,7 @@ func TestInbox_OpenWaitingOn(t *testing.T) {
 		return h
 	}
 	r.holdRows(t, imp, bulkimport.KindBatches, wait("B1", "P9"), wait("B2", "P9"), wait("B3", "P8"))
-	r.holdRows(t, imp, bulkimport.KindOpeningBills, held("X1", `{"source_key":"X1"}`))
+	r.holdRows(t, imp, bulkimport.KindCustomerAccounts, held("X1", `{"source_key":"X1"}`))
 
 	got, err := r.rows.ListOpenWaitingOn(t.Context(), r.tid, "products", []string{"P9"})
 	require.NoError(t, err)

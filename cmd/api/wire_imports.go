@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
@@ -60,7 +61,7 @@ func importLedger(a importsapp.Application) bulkimport.Ledger {
 // zero importDeps (a fixture that imports nothing) leaves the kinds unwired.
 type importDeps struct {
 	Ledger bulkimport.Ledger
-	Budget bulkimport.Limiter
+	Budget bulkimporthttp.Limiter
 }
 
 // withInboxRetry wires the Import inbox's retry (ADR 0081) once every per-row kind's import handler is
@@ -88,7 +89,7 @@ type importingApps struct {
 // imports module first (its ledger, in importDeps, goes to each kind's builder with the per-company bulk
 // budget), then Inventory, Orders and Purchase, then the Import inbox's retry over every kind's handler
 // (withInboxRetry). main and the e2e fixtures build them here and nowhere else.
-func wireImporting(deps hostDeps, budget bulkimport.Limiter) importingApps {
+func wireImporting(deps hostDeps, budget bulkimporthttp.Limiter) importingApps {
 	imports := wireImports(deps)
 	kinds := importDeps{Ledger: importLedger(imports), Budget: budget}
 	apps := importingApps{

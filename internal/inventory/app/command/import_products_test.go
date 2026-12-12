@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -266,7 +267,7 @@ func TestImportProducts_TheBudgetIsSpentFirst(t *testing.T) {
 		func() time.Time { return fixedNow }, testNewProductID, uuid.New)
 	_, err := h.Handle(t.Context(), command.ImportProductsCommand{TenantID: newTenantID(t), Actor: bulkimport.Actor{MembershipID: uuid.New()},
 		Request: bulkimport.LandingRequest[command.ImportProductRow]{DryRun: true, ImportID: uuid.New(), Rows: []command.ImportProductRow{productRow("1", "X")}}})
-	var limited *bulkimport.RateLimitedError
+	var limited *bulkimporthttp.RateLimitedError
 	require.ErrorAs(t, err, &limited)
 }
 

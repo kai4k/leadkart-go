@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -98,7 +99,7 @@ type ImportSuppliersHandler struct {
 	suppliers  supplier.Repository
 	ledger     bulkimport.Ledger
 	events     ImportEventEnqueuer
-	budget     bulkimport.Limiter
+	budget     bulkimporthttp.Limiter
 	now        func() time.Time
 	newID      func() supplier.ID
 	newChunkID func() uuid.UUID
@@ -106,7 +107,7 @@ type ImportSuppliersHandler struct {
 
 // NewImportSuppliersHandler wires the handler; every dependency is required (a nil now is time.Now).
 func NewImportSuppliersHandler(uow pg.TenantUnitOfWork, suppliers supplier.Repository, ledger bulkimport.Ledger, events ImportEventEnqueuer,
-	budget bulkimport.Limiter, now func() time.Time, newID func() supplier.ID, newChunkID func() uuid.UUID,
+	budget bulkimporthttp.Limiter, now func() time.Time, newID func() supplier.ID, newChunkID func() uuid.UUID,
 ) ImportSuppliersHandler {
 	if uow == nil || suppliers == nil || ledger == nil || events == nil || budget == nil || newID == nil || newChunkID == nil {
 		panic("command: NewImportSuppliersHandler all dependencies required")
@@ -120,10 +121,10 @@ func NewImportSuppliersHandler(uow pg.TenantUnitOfWork, suppliers supplier.Repos
 
 // Handle lands the chunk and answers every row's outcome, in row order. A commit without a command id
 // is bulkimport.ErrCommandIDRequired, refused before anything is read; a dry run or a commit then
-// spends the company's bulk budget (*bulkimport.RateLimitedError). A record or a key another import
+// spends the company's bulk budget (*bulkimporthttp.RateLimitedError). A record or a key another import
 // took under the commit is bulkimport.ErrConflict, and nothing of the chunk is written.
 func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersCommand) (bulkimport.LandingResult, error) {
-	if err := bulkimport.Begin(h.budget, bulkimport.Start{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
+	if err := bulkimporthttp.Begin(h.budget, bulkimporthttp.Start{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
 		ImportID: cmd.Request.ImportID, DryRun: cmd.Request.DryRun, Retry: cmd.Retry, CommandID: cmd.CommandID}); err != nil {
 		return bulkimport.LandingResult{}, fmt.Errorf("import suppliers: %w", err)
 	}

@@ -1,4 +1,4 @@
-package bulkimport_test
+package bulkimporthttp_test
 
 import (
 	"encoding/json"
@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 )
 
@@ -92,7 +93,7 @@ func TestDecode_Bounds(t *testing.T) {
 			t.Parallel()
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/users/bulk", strings.NewReader(tt.body(t)))
-			got, ok := bulkimport.Decode[row](rec, req)
+			got, ok := bulkimporthttp.Decode[row](rec, req)
 			require.Equal(t, tt.ok, ok)
 			if tt.ok {
 				require.Len(t, got.Rows, tt.rows)
@@ -113,7 +114,7 @@ func TestDecode_TrimsTheFileNameAndKeepsTheFlags(t *testing.T) {
 	t.Parallel()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(body(t, 2, map[string]any{"file_name": "  Team list.xlsx ", "dry_run": false, "last_chunk": true})))
-	got, ok := bulkimport.Decode[row](rec, req)
+	got, ok := bulkimporthttp.Decode[row](rec, req)
 	require.True(t, ok)
 	require.Equal(t, "Team list.xlsx", got.FileName)
 	require.False(t, got.DryRun)
@@ -130,7 +131,7 @@ func TestDecode_BodyOverLimitIs413(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/users/bulk", strings.NewReader(raw))
 	req.Body = http.MaxBytesReader(rec, req.Body, limit)
-	_, ok := bulkimport.Decode[row](rec, req)
+	_, ok := bulkimporthttp.Decode[row](rec, req)
 	require.False(t, ok)
 	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 	p := readProblem(t, rec)
@@ -147,41 +148,8 @@ func TestDecode_BoundsTheBodyWithoutTheChain(t *testing.T) {
 	raw := prefix + strings.Repeat("a", httpmw.DefaultMaxBodyBytes+1-len(prefix))
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/users/bulk", strings.NewReader(raw))
-	_, ok := bulkimport.Decode[row](rec, req)
+	_, ok := bulkimporthttp.Decode[row](rec, req)
 	require.False(t, ok)
 	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 	require.Equal(t, bulkimport.ErrCodeTooLarge, readProblem(t, rec).Error)
-}
-
-func TestKinds_ClosedList(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, []bulkimport.Kind{"suppliers", "products", "batches", "users", "leads", "customer_accounts", "opening_bills"}, bulkimport.Kinds())
-	for _, k := range bulkimport.Kinds() {
-		got, ok := bulkimport.ParseKind(string(k))
-		require.True(t, ok, k)
-		require.Equal(t, k, got)
-	}
-	for _, s := range []string{"orders", "", "Users", " users"} {
-		_, ok := bulkimport.ParseKind(s)
-		require.False(t, ok, s)
-	}
-	// Kinds answers a copy: a caller cannot change the closed list.
-	ks := bulkimport.Kinds()
-	ks[0] = "orders"
-	require.Equal(t, bulkimport.KindSuppliers, bulkimport.Kinds()[0])
-}
-
-func TestCodes_WireValues(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, 500, bulkimport.MaxRows)
-	require.Equal(t, 255, bulkimport.MaxFileNameRunes)
-	for got, want := range map[string]string{
-		bulkimport.ErrCodeChunkRefused: "import_chunk_refused", bulkimport.ErrCodeRateLimited: "import_rate_limited",
-		bulkimport.ErrCodeTooLarge: "import_chunk_too_large", bulkimport.ErrCodeInvalidRequest: "import_request_invalid",
-		bulkimport.ErrCodeConflict: "import_conflict", bulkimport.ErrCodeCommandIDRequired: "import_command_id_required",
-		bulkimport.CommandIDField: "X-Command-Id", bulkimport.CodeRequired: "required", bulkimport.CodeTooLong: "too_long",
-		bulkimport.CodeInvalid: "invalid", bulkimport.CodeDuplicateInImport: "duplicate_in_import", bulkimport.CodeTooMany: "too_many",
-	} {
-		require.Equal(t, want, got)
-	}
 }

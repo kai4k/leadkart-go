@@ -1,4 +1,4 @@
-package bulkimport_test
+package bulkimporthttp_test
 
 import (
 	"context"
@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
@@ -38,12 +39,12 @@ type landing struct {
 	commandID uuid.UUID
 }
 
-// serveChunk sends body to a bulkimport.Handler over caller and land, with the X-Command-Id given ("" for
+// serveChunk sends body to a bulkimporthttp.Handler over caller and land, with the X-Command-Id given ("" for
 // none), and answers the response and what land saw (nil when it was not called).
-func serveChunk(t *testing.T, caller bulkimport.Caller, landErr error, body, commandID string) (*httptest.ResponseRecorder, *landing) {
+func serveChunk(t *testing.T, caller bulkimporthttp.Caller, landErr error, body, commandID string) (*httptest.ResponseRecorder, *landing) {
 	t.Helper()
 	var seen *landing
-	h := bulkimport.Handler(slog.New(slog.NewTextHandler(io.Discard, nil)), "import rows", caller,
+	h := bulkimporthttp.Handler(slog.New(slog.NewTextHandler(io.Discard, nil)), "import rows", caller,
 		func(_ context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[row], cid uuid.UUID) (bulkimport.LandingResult, error) {
 			seen = &landing{tid: tid, actor: actor, req: req, commandID: cid}
 			if landErr != nil {
@@ -98,7 +99,7 @@ func TestHandler_ABadChunkLandsNothing(t *testing.T) {
 	require.Nil(t, seen)
 }
 
-// The bulk refusals keep their answers (bulkimport.WriteError); any other error is a 500 internal_error
+// The bulk refusals keep their answers (bulkimporthttp.WriteError); any other error is a 500 internal_error
 // that names nothing of it.
 func TestHandler_AnswersTheLandingsError(t *testing.T) {
 	t.Parallel()

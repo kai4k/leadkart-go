@@ -45,7 +45,8 @@ var kindPermission = map[bulkimport.Kind]string{
 	bulkimport.KindProducts:         permission.IdentityPermissions.Inventory.Catalog.Import,
 	bulkimport.KindBatches:          permission.IdentityPermissions.Inventory.Catalog.Import,
 	bulkimport.KindCustomerAccounts: permission.IdentityPermissions.Orders.Customers.Import,
-	bulkimport.KindOpeningBills:     permission.IdentityPermissions.Orders.Customers.Import,
+	// The Open bills sheet's customer bills, still landed by the opening-bills route until O3.
+	bulkimport.KindOpeningReceivables: permission.IdentityPermissions.Orders.Customers.Import,
 }
 
 // AddRoutes registers the import log's HTTP reads and the import inbox (ADR 0081). When verifier or
