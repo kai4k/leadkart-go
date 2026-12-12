@@ -36,7 +36,7 @@ type ReturnStockToMakerHandler struct {
 	newMovementID func() stockmovement.ID
 }
 
-// NewReturnStockToMakerHandler wires the handler. newMovementID required;.
+// NewReturnStockToMakerHandler wires the handler. newMovementID and the clock are required.
 func NewReturnStockToMakerHandler(batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ReturnStockToMakerHandler {
 	if newMovementID == nil {
 		panic("command: NewReturnStockToMakerHandler newMovementID required")

@@ -6,12 +6,19 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
+	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -37,4 +44,21 @@ func TestProductNamesReader_UnderRLS(t *testing.T) {
 	require.Equal(t, "3004", facts[0].HSN)
 	require.True(t, facts[0].GSTRateSet)
 	require.EqualValues(t, 500, facts[0].GSTRateBps)
+}
+
+// The query itself is held by RLS, not by the reader's filter: in one company's transaction, naming
+// another company as the tenant finds no row.
+func TestListProductFacts_NamingAnotherTenantFindsNothing(t *testing.T) {
+	t.Parallel()
+	mine, theirs := newStockRig(t), newStockRig(t)
+	foreign := theirs.product(t, product.Spec{DosageForm: "Tablet"})
+	pool := repoFixture(t)
+	foreignID, other := uuid.MustParse(foreign.String()), uuid.MustParse(theirs.tid.String())
+	err := pg.NewTransactor(pool).JoinTxPgxTenant(mine.ctx, mine.tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := db.New(pool).WithTx(tx).ListProductFacts(ctx, db.ListProductFactsParams{TenantID: pgconv.PgUUID(other), Ids: []pgtype.UUID{pgconv.PgUUID(foreignID)}})
+		require.NoError(t, qerr)
+		require.Empty(t, rows, "the owner's transaction cannot see the other company's product")
+		return nil
+	})
+	require.NoError(t, err)
 }

@@ -42,5 +42,5 @@ type HeldRowReader interface {
 // ReleasedRowsRetrier lands the held rows the cascade released as one retry chunk of their import: a
 // catalogue kind's import handler ([ImportProductsHandler], [ImportBatchesHandler]).
 type ReleasedRowsRetrier interface {
-	RetryReleased(ctx context.Context, cmd RetryReleasedCommand) (bulkimport.LandingResult, error)
+	RetryReleased(ctx context.Context, cmd RetryReleasedCommand) (RetryReleasedResult, error)
 }

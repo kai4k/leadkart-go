@@ -68,7 +68,7 @@ type LogStockMovementHandler struct {
 }
 
 // NewLogStockMovementHandler wires the handler. now is the injected clock
-// (nil → time.Now). newMovementID is the StockMovement-ID factory required by
+// (required). newMovementID is the StockMovement-ID factory required by
 // TestArch_HandlersInjectIDFactory; tests inject a deterministic one.
 func NewLogStockMovementHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) LogStockMovementHandler {
 	if newMovementID == nil {

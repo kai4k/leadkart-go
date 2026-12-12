@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
@@ -32,7 +33,7 @@ func newFakeHeldRows(rows ...bulkimport.HeldRowView) *fakeHeldRows {
 func (f *fakeHeldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
 	r, ok := f.rows[id]
 	if !ok {
-		return bulkimport.HeldRowView{}, command.ErrInboxRowNotFound
+		return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 	}
 	return r, nil
 }
@@ -55,10 +56,12 @@ func retryProductsWorld(t *testing.T, reader command.HeldRowReader) productWorld
 	return w
 }
 
-func (w productWorld) retry(t *testing.T, row bulkimport.HeldRowView) (command.RetryHeldResult, error) {
+func (w productWorld) retry(t *testing.T, row bulkimport.HeldRowView) (bulkimport.LandingResult, error) {
 	t.Helper()
-	return w.h.RetryHeld(t.Context(), command.RetryHeldCommand{TenantID: w.tid, Actor: w.actor, RowID: row.RowID, Version: row.Version,
-		CascadeKinds: []bulkimport.Kind{bulkimport.KindProducts, bulkimport.KindBatches}, CommandID: uuid.New()})
+	return w.h.Retry(t.Context(), tenancy.ID(w.tid), w.actor, &bulkimport.RetryOf{
+		Rows:         []bulkimport.RowRef{{RowID: row.RowID, Version: row.Version}},
+		CascadeKinds: []bulkimport.Kind{bulkimport.KindProducts, bulkimport.KindBatches},
+	}, uuid.New())
 }
 
 // A record imported before answers already_there from its own key, not from a ledger of the import.
@@ -111,12 +114,12 @@ func TestImportProducts_HoldsAndClaimsTravelOnTheChunkEvent(t *testing.T) {
 	w = retryProductsWorld(t, newFakeHeldRows(h))
 	out, err := w.retry(t, h)
 	require.NoError(t, err)
-	require.Equal(t, bulkimport.StateCreated, out.Row.State)
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated}, states(out))
 	require.Equal(t, h.ImportID, out.ImportID)
 	facts := chunkFacts(t, w.events.got[0])
 	require.True(t, facts.Retry)
 	require.Equal(t, h.ImportID, facts.ImportID)
-	require.Equal(t, []bulkimport.Claim{{SourceKey: "A2", RecordID: out.Row.ID}}, facts.Claims)
+	require.Equal(t, []bulkimport.Claim{{SourceKey: "A2", RecordID: out.Rows[0].ID}}, facts.Claims)
 	require.Empty(t, facts.Holds)
 	require.Equal(t, []bulkimport.RetriedRow{{RowID: h.RowID, Version: 3, State: bulkimport.StateCreated}}, facts.Retried)
 	require.Equal(t, []bulkimport.Kind{bulkimport.KindProducts, bulkimport.KindBatches}, facts.CascadeKinds)
@@ -131,30 +134,30 @@ func TestImportProducts_RetryRefusals(t *testing.T) {
 	closed := good
 	closed.RowID, closed.Open = uuid.New(), false
 	other := held(t, bulkimport.KindBatches, "B1", batchRow("B1", "1001", "NB1"))
-	keyed := held(t, bulkimport.KindProducts, "A9", productRow("OTHER", "KEY CHANGED"))
 	unknownMember := held(t, bulkimport.KindProducts, "A3", map[string]any{"source_key": "A3", "name": "X", "not_a_member": 1})
 	badType := held(t, bulkimport.KindProducts, "A4", map[string]any{"source_key": "A4", "name": 7})
-	w := retryProductsWorld(t, newFakeHeldRows(good, closed, other, keyed, unknownMember, badType))
+	w := retryProductsWorld(t, newFakeHeldRows(good, closed, other, unknownMember, badType))
 
 	_, err := w.retry(t, bulkimport.HeldRowView{RowID: uuid.New(), Version: 1})
-	require.ErrorIs(t, err, command.ErrInboxRowNotFound)
+	require.ErrorIs(t, err, bulkimport.ErrHeldRowNotFound)
 	_, err = w.retry(t, other)
-	require.ErrorIs(t, err, command.ErrInboxRowNotFound, "another kind's row is not this kind's")
+	require.ErrorIs(t, err, bulkimport.ErrHeldRowNotFound, "another kind's row is not this kind's")
 	_, err = w.retry(t, closed)
-	require.ErrorIs(t, err, command.ErrInboxRowClosed)
+	require.ErrorIs(t, err, bulkimport.ErrHeldRowClosed)
 	stale := good
 	stale.Version = 2
 	_, err = w.retry(t, stale)
-	require.ErrorIs(t, err, command.ErrVersionConflict)
+	require.ErrorIs(t, err, bulkimport.ErrHeldRowMoved)
 
-	for name, row := range map[string]bulkimport.HeldRowView{"key": keyed, "member": unknownMember, "type": badType} {
+	for name, row := range map[string]bulkimport.HeldRowView{"member": unknownMember, "type": badType} {
 		_, err = w.retry(t, row)
-		require.ErrorIs(t, err, command.ErrInboxPayloadInvalid, name)
+		require.ErrorIs(t, err, bulkimport.ErrHeldPayloadInvalid, name)
 	}
-	var pe *command.PayloadError
-	_, err = w.retry(t, keyed)
+	var pe *bulkimport.HeldPayloadError
+	_, err = w.retry(t, unknownMember)
 	require.ErrorAs(t, err, &pe)
-	require.Equal(t, bulkimport.FieldSourceKey, pe.Field)
+	require.Equal(t, "not_a_member", pe.Field)
+	require.Equal(t, bulkimport.CodeUnknownField, pe.Code)
 	_, err = w.retry(t, badType)
 	require.ErrorAs(t, err, &pe)
 	require.Equal(t, "name", pe.Field)
@@ -162,34 +165,69 @@ func TestImportProducts_RetryRefusals(t *testing.T) {
 	require.Empty(t, w.events.got)
 }
 
-// Rows the cascade released land as one chunk under the id the release gave, naming their rows.
+// Rows the cascade released land as one chunk under the id the release gave, naming their rows. Each is
+// read again from the inbox; one a person closed or edited since is left there, the rest land.
 func TestImportBatches_ReleasedRowsLandAsOneChunk(t *testing.T) {
 	t.Parallel()
-	w := newBatchWorld(t)
 	importID, chunkID := uuid.New(), uuid.New()
-	payload := func(r command.ImportBatchRow) json.RawMessage {
-		b, err := json.Marshal(r)
-		require.NoError(t, err)
-		return b
+	mk := func(key string, version int64, row command.ImportBatchRow) bulkimport.HeldRowView {
+		v := held(t, bulkimport.KindBatches, key, row)
+		v.ImportID, v.Version = importID, version
+		return v
 	}
-	r1, r2 := uuid.New(), uuid.New()
-	res, err := w.h.RetryReleased(t.Context(), command.RetryReleasedCommand{TenantID: w.tid, Actor: w.actor, ImportID: importID, ChunkID: chunkID,
+	r1 := mk("B1", 2, batchRow("B1", "1001", "NB1", printed, stock("3")))
+	r2 := mk("B2", 5, batchRow("B2", "STILL-MISSING", "NB2"))
+	dismissed := mk("B3", 1, batchRow("B3", "1001", "NB3"))
+	dismissed.Open = false
+	edited := mk("B4", 7, batchRow("B4", "1001", "NB4"))
+	w := newBatchWorld(t)
+	w.h = command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.products, w.movements, batchPolicy(), w.suppliers, newFakeHeldRows(r1, r2, dismissed, edited), w.events,
+		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID, uuid.New)
+	ref := func(v bulkimport.HeldRowView, version int64) bulkimport.RowRef {
+		return bulkimport.RowRef{RowID: v.RowID, Version: version}
+	}
+	out, err := w.h.RetryReleased(t.Context(), command.RetryReleasedCommand{TenantID: w.tid, Actor: w.actor, ImportID: importID, ChunkID: chunkID,
 		CascadeKinds: []bulkimport.Kind{bulkimport.KindBatches},
-		Rows: []command.ReleasedRow{
-			{RowID: r1, Version: 2, Payload: payload(batchRow("B1", "1001", "NB1", printed, stock("3")))},
-			{RowID: r2, Version: 5, Payload: payload(batchRow("B2", "STILL-MISSING", "NB2"))},
-		}})
+		Rows:         []bulkimport.RowRef{ref(r1, 2), ref(r2, 5), ref(dismissed, 1), ref(edited, 6)}})
 	require.NoError(t, err)
-	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateToFix}, states(res))
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateToFix}, states(out.Landed))
+	require.Len(t, out.Skipped, 2, "the dismissed row and the edited row stay in the inbox")
+	require.ErrorIs(t, out.Skipped[0].Reason, bulkimport.ErrHeldRowClosed)
+	require.ErrorIs(t, out.Skipped[1].Reason, bulkimport.ErrHeldRowMoved)
 	require.Len(t, w.events.got, 1)
 	facts := chunkFacts(t, w.events.got[0])
 	require.Equal(t, chunkID, facts.ChunkID)
 	require.Equal(t, importID, facts.ImportID)
 	require.True(t, facts.Retry)
-	require.Equal(t, []uuid.UUID{r1, r2}, []uuid.UUID{facts.Retried[0].RowID, facts.Retried[1].RowID})
+	require.Equal(t, []uuid.UUID{r1.RowID, r2.RowID}, []uuid.UUID{facts.Retried[0].RowID, facts.Retried[1].RowID})
 	require.Equal(t, []int64{2, 5}, []int64{facts.Retried[0].Version, facts.Retried[1].Version})
 	require.Equal(t, bulkimport.StateToFix, facts.Retried[1].State)
 	require.Len(t, w.movements.Movements, 1, "the opening stock posted once")
+}
+
+// A release of a kind outside its cascade lands nothing, and says so before reading a row.
+func TestImportBatches_ReleaseOutsideItsCascadeFailsClosed(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	_, err := w.h.RetryReleased(t.Context(), command.RetryReleasedCommand{TenantID: w.tid, Actor: w.actor, ImportID: uuid.New(), ChunkID: uuid.New(),
+		CascadeKinds: []bulkimport.Kind{bulkimport.KindProducts},
+		Rows:         []bulkimport.RowRef{{RowID: uuid.New(), Version: 1}}})
+	require.ErrorIs(t, err, bulkimport.ErrReleaseOutsideCascade)
+	require.Empty(t, w.events.got)
+}
+
+// Rows of another import than the release's fail closed: nothing lands.
+func TestImportBatches_ReleasedRowsOfAnotherImportFailClosed(t *testing.T) {
+	t.Parallel()
+	v := held(t, bulkimport.KindBatches, "B1", batchRow("B1", "1001", "NB1"))
+	w := newBatchWorld(t)
+	w.h = command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.products, w.movements, batchPolicy(), w.suppliers, newFakeHeldRows(v), w.events,
+		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID, uuid.New)
+	_, err := w.h.RetryReleased(t.Context(), command.RetryReleasedCommand{TenantID: w.tid, Actor: w.actor, ImportID: uuid.New(), ChunkID: uuid.New(),
+		CascadeKinds: []bulkimport.Kind{bulkimport.KindBatches},
+		Rows:         []bulkimport.RowRef{{RowID: v.RowID, Version: v.Version}}})
+	require.ErrorIs(t, err, bulkimport.ErrReleasedRowAbsent)
+	require.Empty(t, w.events.got)
 }
 
 func TestNewImportProductsHandler_PanicsOnNilNow(t *testing.T) {
@@ -209,4 +247,9 @@ func TestNewImportBatchesHandler_PanicsOnNilNow(t *testing.T) {
 		command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.products, w.movements, pol, w.suppliers, newFakeHeldRows(), w.events,
 			nil, testNewBatchID, testNewMovementID, uuid.New)
 	})
+}
+
+func batchPolicy() command.PolicyReader {
+	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
+	return pol
 }

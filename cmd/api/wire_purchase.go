@@ -65,8 +65,8 @@ func wirePurchase(deps hostDeps, imports importDeps) purchaseapp.Application {
 	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
 	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
 	stock := bridges.PurchaseStock{
-		Receive: inventorycommand.NewReceivePurchasedStockHandler(products, batches, movements, policy, clockOr(now), newBatchID, newMovementID),
-		Return:  inventorycommand.NewReturnStockToMakerHandler(batches, movements, policy, clockOr(now), newMovementID),
+		Receive: inventorycommand.NewReceivePurchasedStockHandler(products, batches, movements, policy, now, newBatchID, newMovementID),
+		Return:  inventorycommand.NewReturnStockToMakerHandler(batches, movements, policy, now, newMovementID),
 	}
 	catalogue := bridges.PurchaseProducts{Products: products}
 	company := bridges.PurchaseCompany{Tenants: identityadapters.NewTenantRepository(pool, tx)}

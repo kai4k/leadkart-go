@@ -65,7 +65,7 @@ func wireDispatchWith(deps hostDeps, hooks dispatchWiringHooks) dispatchapp.Appl
 	stockShipper := bridges.StockShipper{Ship: inventorycommand.NewShipOrderStockHandler(
 		shipBatches, movements, shipLedger,
 		inventoryadapters.NewPolicyReplicaRepository(pool, tx),
-		clockOr(now), func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })}
+		now, func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })}
 	newID := func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }
 	// a note names its order (Orders' number) and the order's customer (CRM's name), batched per read (RW2-2)
 	noteNames := dispatchquery.WithNames(ordersadapters.NewOrderNumbers(pool, tx), crmadapters.NewLeadDirectory(pool, tx))

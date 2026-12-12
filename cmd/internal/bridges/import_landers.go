@@ -8,7 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
-	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
 
@@ -46,8 +45,6 @@ func (l rowLander[R]) Land(ctx context.Context, in importscommand.LandRows) ([]b
 // ImportHandlers are the per-row kinds' import handlers, as their modules' apps hold them.
 type ImportHandlers struct {
 	Suppliers *purchasecommand.ImportSuppliersHandler
-	Products  *inventorycommand.ImportProductsHandler
-	Batches   *inventorycommand.ImportBatchesHandler
 }
 
 // ImportLanders is the Import inbox's lander of every per-row kind, each over that kind's own handler
@@ -55,8 +52,8 @@ type ImportHandlers struct {
 func ImportLanders(h ImportHandlers) map[bulkimport.Kind]importscommand.RowLander {
 	return map[bulkimport.Kind]importscommand.RowLander{
 		bulkimport.KindSuppliers:          RowLanderOf(h.suppliers),
-		bulkimport.KindProducts:           RowLanderOf(h.products),
-		bulkimport.KindBatches:            RowLanderOf(h.batches),
+		bulkimport.KindProducts:           retriedByItsModule{kind: bulkimport.KindProducts},
+		bulkimport.KindBatches:            retriedByItsModule{kind: bulkimport.KindBatches},
 		bulkimport.KindCustomerAccounts:   retriedByItsModule{kind: bulkimport.KindCustomerAccounts},
 		bulkimport.KindOpeningReceivables: retriedByItsModule{kind: bulkimport.KindOpeningReceivables},
 		bulkimport.KindCustomers:          retriedByItsModule{kind: bulkimport.KindCustomers},
@@ -64,24 +61,8 @@ func ImportLanders(h ImportHandlers) map[bulkimport.Kind]importscommand.RowLande
 	}
 }
 
-// retryOf is the retry the Import inbox's own retry lands n rows with: it knows no row ids or versions
-// (the inbox settles its rows itself), only that the rows are a retry.
-//
-// Interim: deleted with the inbox's synchronous retry (design 2026-12-12 §4.2.3).
-func retryOf(n int) *bulkimport.RetryOf {
-	return &bulkimport.RetryOf{Rows: make([]bulkimport.RowRef, n)}
-}
-
 func (h ImportHandlers) suppliers(ctx context.Context, tid tenant.ID, a bulkimport.Actor, req bulkimport.LandingRequest[purchasecommand.ImportSupplierRow]) (bulkimport.LandingResult, error) {
 	return h.Suppliers.Handle(ctx, purchasecommand.ImportSuppliersCommand{TenantID: tid, Actor: a, Request: req, Retry: true})
-}
-
-func (h ImportHandlers) products(ctx context.Context, tid tenant.ID, a bulkimport.Actor, req bulkimport.LandingRequest[inventorycommand.ImportProductRow]) (bulkimport.LandingResult, error) {
-	return h.Products.Handle(ctx, inventorycommand.ImportProductsCommand{TenantID: tid, Actor: a, Request: req, Retry: retryOf(len(req.Rows))})
-}
-
-func (h ImportHandlers) batches(ctx context.Context, tid tenant.ID, a bulkimport.Actor, req bulkimport.LandingRequest[inventorycommand.ImportBatchRow]) (bulkimport.LandingResult, error) {
-	return h.Batches.Handle(ctx, inventorycommand.ImportBatchesCommand{TenantID: tid, Actor: a, Request: req, Retry: retryOf(len(req.Rows))})
 }
 
 // errRetriedByItsModule is a retry from the Import inbox of a kind whose rows its own module retries

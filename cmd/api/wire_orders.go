@@ -75,7 +75,7 @@ func wireOrders(deps hostDeps, _ importDeps) ordersapp.Application {
 	// Inventory query judged on the company business day.
 	heldStock := inventoryadapters.NewStockMovementRepository(pool, tx)
 	stockGuard := bridges.HeldStockExpiry{Held: inventoryquery.NewOrderHoldExpiryHandler(
-		heldStock, inventoryadapters.NewPolicyReplicaRepository(pool, tx), clockOr(now))}
+		heldStock, inventoryadapters.NewPolicyReplicaRepository(pool, tx), now)}
 	newQuotationID := func() quotation.ID { return quotation.ID(ids.NewV7().String()) }
 	newOrderID := func() order.ID { return order.ID(ids.NewV7().String()) }
 	newInvoiceID := func() invoice.ID { return invoice.ID(ids.NewV7().String()) }
@@ -101,7 +101,7 @@ func wireOrders(deps hostDeps, _ importDeps) ordersapp.Application {
 
 	// Price integrity: every price on a quotation line comes from Inventory's product master.
 	prices := bridges.CatalogPrices{Prices: inventoryquery.NewProductPricesHandler(inventoryadapters.NewProductReader(pool, tx),
-		inventoryadapters.NewPolicyReplicaRepository(pool, tx), clockOr(now))}
+		inventoryadapters.NewPolicyReplicaRepository(pool, tx), now)}
 	approvals := ordersadapters.NewApprovalRepository(pool, tx)
 	writeOffs := ordersadapters.NewWriteOffRepository(pool, tx)
 	balances := ordersadapters.NewReceivableBalances(pool, tx)

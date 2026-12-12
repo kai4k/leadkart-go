@@ -23,8 +23,9 @@ const (
 // Registered fires when a batch comes to exist, on either path ([New] and [NewImported]). ActorID is
 // the adding membership (zero when a LeadKart operator imported it). Origin is the import and source
 // key an imported batch carries; zero for one made by hand. OpeningQty is the stock the batch holds
-// when it is persisted: [Batch.PullEvents] stamps it, as the batch takes its opening stock before
-// it is saved.
+// when it is persisted: [Batch.PullEvents] stamps it, so it holds only when the events are pulled
+// after the opening stock was taken. Every path does that: the batch is built and receives its opening
+// stock ([receiving.Receive], or [Batch.ApplyMovement]) before a repository saves it and pulls.
 type Registered struct {
 	BatchID    ID
 	ProductID  product.ID

@@ -75,8 +75,8 @@ type AddBatchHandler struct {
 	newMovementID func() stockmovement.ID
 }
 
-// NewAddBatchHandler wires the handler. now is the injected clock (nil →
-// time.Now). newBatchID and newMovementID are the aggregate-ID factories
+// NewAddBatchHandler wires the handler. now is the injected clock
+// (required). newBatchID and newMovementID are the aggregate-ID factories
 // required by TestArch_HandlersInjectIDFactory; tests inject deterministic ones.
 func NewAddBatchHandler(uow pg.UnitOfWork, products product.Repository, batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID) AddBatchHandler {
 	if newBatchID == nil {

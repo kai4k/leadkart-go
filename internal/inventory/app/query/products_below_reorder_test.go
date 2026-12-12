@@ -9,7 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
 
-func TestProductsBelowReorder_SellableUnitsOnly(t *testing.T) {
+func TestProductsBelowReorder_PassesTheCompanyDayAndLimitToTheRead(t *testing.T) {
 	t.Parallel()
 	f := &factsFake{low: []query.LowStockProduct{{ProductID: "p1", ProductName: "A", OnHand: 2, ReorderLevel: 10}}}
 	today := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)

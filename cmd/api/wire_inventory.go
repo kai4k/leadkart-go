@@ -21,15 +21,6 @@ import (
 	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
-// clockOr is the host's clock, or time.Now when it gave none (a test fixture): the inventory handlers
-// that judge the company's expiry day need a clock.
-func clockOr(now func() time.Time) func() time.Time {
-	if now == nil {
-		return time.Now
-	}
-	return now
-}
-
 // ----- Inventory wiring (ADR 0061 — Slice 1) -------------------------------
 
 // wireInventory wires the Inventory Application from a pgxpool.
@@ -82,17 +73,16 @@ func wireInventory(deps hostDeps, imports importDeps) inventoryapp.Application {
 			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
 		},
 	}
-	if imports.Ledger == nil || imports.InboxRow == nil {
+	if imports.Ledger == nil {
 		return inventory // unwired: Inventory serves no import route
 	}
 	// A batch's maker and a product's contract manufacturer resolve to Purchase's suppliers
 	// through the chunk's transaction (ADR 0072).
 	supplierFacts := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx)), Keys: imports.Ledger}
-	held := bridges.HeldRows{Rows: *imports.InboxRow, NotFound: inventorycommand.ErrInboxRowNotFound}
 	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policyReplica, supplierFacts,
-		held, inventoryadapters.NewOutboxEnqueuer(), time.Now, newProductID, ids.NewV7)
+		bridges.UnboundHeldRows{}, inventoryadapters.NewOutboxEnqueuer(), time.Now, newProductID, ids.NewV7)
 	importBatches := inventorycommand.NewImportBatchesHandler(tx, batches, products, movements, policyReplica, supplierFacts,
-		held, inventoryadapters.NewOutboxEnqueuer(), time.Now, newBatchID, newMovementID, ids.NewV7)
+		bridges.UnboundHeldRows{}, inventoryadapters.NewOutboxEnqueuer(), time.Now, newBatchID, newMovementID, ids.NewV7)
 	inventory.Commands.ImportProducts, inventory.Commands.ImportBatches = &importProducts, &importBatches
 	return inventory
 }

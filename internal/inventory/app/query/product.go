@@ -138,7 +138,7 @@ type GetProductHandler struct {
 }
 
 // NewGetProductHandler wires the handler. now is the explicit time source
-// (nil → time.Now); it decides which batches are expired.
+// (required); it decides which batches are expired.
 func NewGetProductHandler(products ProductReader, policy PolicyReader, now func() time.Time) GetProductHandler {
 	requireWindow("NewGetProductHandler", policy, now)
 	return GetProductHandler{products: products, policy: policy, now: now}
@@ -196,7 +196,7 @@ type ListProductsPageHandler struct {
 }
 
 // NewListProductsPageHandler wires the handler. now is the explicit time
-// source (nil → time.Now); it decides which batches are expired.
+// source (required); it decides which batches are expired.
 func NewListProductsPageHandler(products ProductReader, policy PolicyReader, now func() time.Time) ListProductsPageHandler {
 	requireWindow("NewListProductsPageHandler", policy, now)
 	return ListProductsPageHandler{products: products, policy: policy, now: now}

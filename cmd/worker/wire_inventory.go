@@ -34,7 +34,7 @@ import (
 // an event (ADR 0072); the pack no longer touches stock. The StockMovementRepository doubles as the
 // ReservationLedger (the outstanding-by-batch reads driving release). The rescan enqueuer it returns
 // is given the river client once the host has built it.
-func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *inventoryadapters.ExpiryRescanEnqueuer, error) {
+func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverRescanEnqueuer, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	inventoryBatchRepo := inventoryadapters.NewBatchRepository(pool, tx)
 	inventoryMovementRepo := inventoryadapters.NewStockMovementRepository(pool, tx)
@@ -83,16 +83,19 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *invent
 func wireInventoryImports(deps hostDeps, policy *inventoryadapters.PolicyReplicaRepository) *inventorysubscribers.HeldRowsReleasedSubscriber {
 	pool, tx := deps.Pool, deps.Tx
 	keys := bridges.ImportLedger{Keys: importsquery.NewKnownKeysHandler(importsadapters.NewSourceKeyLedger(pool, tx))}
-	held := bridges.HeldRows{Rows: importsquery.NewGetInboxRowHandler(importsadapters.NewInboxRepository(pool, tx)), NotFound: inventorycommand.ErrInboxRowNotFound}
 	suppliers := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx)), Keys: keys}
 	products := inventoryadapters.NewProductRepository(pool, tx)
 	newProductID := func() product.ID { return product.ID(ids.NewV7().String()) }
 	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
 	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
-	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policy, suppliers, held,
+	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policy, suppliers, bridges.UnboundHeldRows{},
 		inventoryadapters.NewOutboxEnqueuer(), deps.Now, newProductID, ids.NewV7)
 	importBatches := inventorycommand.NewImportBatchesHandler(tx, inventoryadapters.NewBatchRepository(pool, tx), products,
-		inventoryadapters.NewStockMovementRepository(pool, tx), policy, suppliers, held,
+		inventoryadapters.NewStockMovementRepository(pool, tx), policy, suppliers, bridges.UnboundHeldRows{},
 		inventoryadapters.NewOutboxEnqueuer(), deps.Now, newBatchID, newMovementID, ids.NewV7)
-	return inventorysubscribers.NewHeldRowsReleasedSubscriber(importProducts, importBatches)
+	return inventorysubscribers.NewHeldRowsReleasedSubscriber(importProducts, importBatches, deps.Log)
 }
+
+// riverRescanEnqueuer is the host's name for Inventory's own enqueuer (the type lives in the module's
+// adapters); main binds the River client into it once the client is built.
+type riverRescanEnqueuer = inventoryadapters.ExpiryRescanEnqueuer

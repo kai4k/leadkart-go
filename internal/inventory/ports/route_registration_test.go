@@ -8,6 +8,7 @@ package ports_test
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"testing"
 	"time"
@@ -73,7 +74,7 @@ func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
 			{"wired", app.Application{Commands: tc.wired}, "POST " + tc.route},
 		} {
 			mux := http.NewServeMux()
-			ports.AddBulkRoutes(mux, nil, mode.a, openBudget{}, stubVerifier{}, stubStampValidator{})
+			ports.AddBulkRoutes(mux, slog.New(slog.DiscardHandler), mode.a, openBudget{}, stubVerifier{}, stubStampValidator{})
 			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, tc.route, nil)
 			if _, pattern := mux.Handler(req); pattern != mode.want {
 				t.Errorf("%s %s: POST %s matches %q, want %q", tc.name, mode.name, tc.route, pattern, mode.want)
@@ -86,7 +87,7 @@ func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
 func TestRoutes_TheRetryIsServedWithItsImport(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
-	ports.AddBulkRoutes(mux, nil, app.Application{Commands: app.Commands{ImportProducts: &command.ImportProductsHandler{}, ImportBatches: &command.ImportBatchesHandler{}}},
+	ports.AddBulkRoutes(mux, slog.New(slog.DiscardHandler), app.Application{Commands: app.Commands{ImportProducts: &command.ImportProductsHandler{}, ImportBatches: &command.ImportBatchesHandler{}}},
 		openBudget{}, stubVerifier{}, stubStampValidator{})
 	for _, p := range []string{"/api/v1/inventory/products/bulk/retry", "/api/v1/inventory/batches/bulk/retry"} {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, p, nil)

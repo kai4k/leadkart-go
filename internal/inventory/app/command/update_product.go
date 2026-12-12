@@ -51,8 +51,8 @@ type UpdateProductHandler struct {
 	now      func() time.Time
 }
 
-// NewUpdateProductHandler wires the handler. now is the injected clock (nil →
-// time.Now).
+// NewUpdateProductHandler wires the handler. now is the injected clock
+// (required).
 func NewUpdateProductHandler(products product.Repository, policy PolicyReader, now func() time.Time) UpdateProductHandler {
 	if policy == nil {
 		panic("command: NewUpdateProductHandler policy required")

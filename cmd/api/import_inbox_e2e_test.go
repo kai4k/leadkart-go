@@ -129,10 +129,9 @@ func TestE2E_Inbox_ARetryOfAKeyItsImportClaimedIsAlreadyThere(t *testing.T) {
 		row  string
 	}{
 		{bulkimport.KindSuppliers, `{"source_key":"S1","name":"Fixed Co","kind":"Packing","state":"27"}`},
-		{bulkimport.KindProducts, `{"source_key":"P1","name":"NEMOCIN 250"}`},
-		{bulkimport.KindBatches, `{"source_key":"B1","product_key":"P1","batch_number":"NB1","expiry":"2099-03"}`},
-		// The Orders kinds (customer_accounts, opening_receivables) are retried by their own module, through
-		// /orders/*/bulk/retry (O4): their module-route e2e is restored by X3.
+		// The catalogue kinds (products, batches) and the Orders kinds (customer_accounts, opening_receivables)
+		// are retried by their own modules, through /inventory/{products,batches}/bulk/retry and
+		// /orders/*/bulk/retry: their module-route e2e is restored by X3.
 	} {
 		// arch-test:serial — the kinds land in order on one company: a batch needs its product landed, a bill its customer.
 		t.Run(string(c.kind), func(t *testing.T) {
@@ -170,7 +169,13 @@ func TestE2E_Inbox_AnotherCompanysRowIsNotFound(t *testing.T) {
 	c := catalogClient{f: f, owner: owner}
 	imp := uuid.New()
 	wantCatalogStates(t, "products", c.products(t, imp, inventorycommand.ImportProductRow{Key: "P9", Name: ""}), bulkimport.StateToFix)
-	r := f.do(t, http.MethodGet, "/api/v1/imports/inbox?import_id="+imp.String(), owner.AccessToken, nil)
+	// the row reaches the inbox through the import log's subscriber: run it, and wait for the row
+	runImportLog(t, f)
+	var r httpResp
+	waitFor(t, "the owner's held row", func() bool {
+		r = f.do(t, http.MethodGet, "/api/v1/imports/inbox?import_id="+imp.String(), owner.AccessToken, nil)
+		return r.status == http.StatusOK && len(decodeInto[importsports.ListInboxResponse](t, r.body).Items) == 1
+	})
 	f.wantStatus(t, "the owner lists the inbox", r, http.StatusOK)
 	page := decodeInto[importsports.ListInboxResponse](t, r.body)
 	if len(page.Items) != 1 {

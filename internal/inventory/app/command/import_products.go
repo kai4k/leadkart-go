@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -78,8 +79,8 @@ type ImportProductsHandler struct {
 	newProductID func() product.ID
 }
 
-// NewImportProductsHandler wires the handler; every dependency is required (a nil now is
-// time.Now).
+// NewImportProductsHandler wires the handler; every dependency is required (a nil one
+// panics).
 func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, policy PolicyReader, suppliers SupplierFactsReader,
 	held HeldRowReader, events OutboxEnqueuer,
 	now func() time.Time, newProductID func() product.ID, newChunkID func() uuid.UUID,
@@ -97,8 +98,7 @@ func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, po
 
 // Handle lands the chunk and answers every row's state, in row order (with the record ids on a
 // commit). Errors: completeness.ErrAuthor, bulkimport.ErrCommandIDRequired,
-// bulkimport.ErrConflict (the company changed under the commit),
-// pg.ErrNoActiveTx (a retry without its caller's transaction), and a product the domain refuses
+// bulkimport.ErrConflict (the company changed under the commit), and a product the domain refuses
 // once its values are normalised (a defect, never the row's fault); nothing is written then.
 func (h ImportProductsHandler) Handle(ctx context.Context, cmd ImportProductsCommand) (bulkimport.LandingResult, error) {
 	req := cmd.Request
@@ -138,19 +138,21 @@ func (h ImportProductsHandler) known(ctx context.Context, tid tenant.ID, keys []
 	return out, nil
 }
 
-// RetryHeld retries one held products row: it lands again under the import that held it, in this
-// module's own transaction, its outcome and the cascade's kinds on the chunk event. Errors:
-// [ErrInboxRowNotFound], [ErrInboxRowClosed], [ErrVersionConflict], [ErrInboxPayloadInvalid] and those of Handle.
-func (h ImportProductsHandler) RetryHeld(ctx context.Context, cmd RetryHeldCommand) (RetryHeldResult, error) {
-	return retryHeld(ctx, h.d.held, bulkimport.KindProducts, cmd,
-		func(ctx context.Context, req bulkimport.LandingRequest[ImportProductRow], retry *bulkimport.RetryOf) (bulkimport.LandingResult, error) {
-			return h.Handle(ctx, ImportProductsCommand{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: req, CommandID: cmd.CommandID, Retry: retry})
+// Retry lands the held rows of retry again, each at the version the caller read, under the import that
+// held them and in this module's own transaction (design 2026-12-12 §4.2.3). It is the kind's
+// [bulkimporthttp.RetryFunc]. Errors: [bulkimport.ErrHeldRowNotFound], [bulkimport.ErrHeldRowClosed],
+// [bulkimport.ErrHeldRowMoved], [bulkimport.ErrHeldPayloadInvalid] and those of Handle.
+func (h ImportProductsHandler) Retry(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
+	return retryHeld(ctx, h.d.held, tenant.ID(tid), bulkimport.KindProducts, retry,
+		func(ctx context.Context, req bulkimport.LandingRequest[ImportProductRow], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, ImportProductsCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID, Retry: retry, ChunkID: chunkID})
 		})
 }
 
-// RetryReleased lands the rows the cascade released as one retry chunk under cmd.ChunkID.
-func (h ImportProductsHandler) RetryReleased(ctx context.Context, cmd RetryReleasedCommand) (bulkimport.LandingResult, error) {
-	return retryReleased(ctx, cmd,
+// RetryReleased lands the rows a release names as one retry chunk under cmd.ChunkID, reading each again
+// from the inbox ([retryReleased]).
+func (h ImportProductsHandler) RetryReleased(ctx context.Context, cmd RetryReleasedCommand) (RetryReleasedResult, error) {
+	return retryReleased(ctx, h.d.held, bulkimport.KindProducts, cmd,
 		func(ctx context.Context, req bulkimport.LandingRequest[ImportProductRow], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
 			return h.Handle(ctx, ImportProductsCommand{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: req, Retry: retry, ChunkID: chunkID})
 		})

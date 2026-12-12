@@ -81,7 +81,7 @@ type ReceivePurchasedStockHandler struct {
 	step      inboundStep
 }
 
-// NewReceivePurchasedStockHandler wires the handler. The ID factories are required;.
+// NewReceivePurchasedStockHandler wires the handler. The ID factories and the clock are required.
 func NewReceivePurchasedStockHandler(products product.Repository, batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID) ReceivePurchasedStockHandler {
 	if newBatchID == nil || newMovementID == nil {
 		panic("command: NewReceivePurchasedStockHandler ID factories required")

@@ -8,6 +8,7 @@ package adapters_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -38,7 +39,7 @@ func (noSuppliers) Facts(context.Context, tenant.ID, command.SupplierFactsAsk) (
 type noHeldRows struct{}
 
 func (noHeldRows) HeldRow(context.Context, tenant.ID, uuid.UUID) (bulkimport.HeldRowView, error) {
-	return bulkimport.HeldRowView{}, command.ErrInboxRowNotFound
+	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 }
 
 // importRig is the two catalogue imports over the real repositories, in one fresh company.
@@ -104,13 +105,16 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 		rig := newImportRig(t)
 		_, err := rig.importProducts(t, uuid.New(), command.ImportProductRow{Key: "P1", Name: "NEMOCIN 250", HSNCode: "3004", DosageForm: "Tablet", PackSize: "10"})
 		require.NoError(t, err)
-		row := command.ImportBatchRow{Key: "B1", ProductKey: "P1", BatchNumber: "NB1", Expiry: "2099-03", OpeningStock: "5"}
+		// each racer has its own batch number: only the source key can make one of them lose
+		row := func(i int) command.ImportBatchRow {
+			return command.ImportBatchRow{Key: "B1", ProductKey: "P1", BatchNumber: fmt.Sprintf("NB%d", i), Expiry: "2099-03", OpeningStock: "5"}
+		}
 
 		const racers = 6
 		var wg sync.WaitGroup
 		results := make([]error, racers)
 		for i := range racers {
-			wg.Go(func() { _, results[i] = rig.importBatches(t, uuid.New(), row) })
+			wg.Go(func() { _, results[i] = rig.importBatches(t, uuid.New(), row(i)) })
 		}
 		wg.Wait()
 		for _, err := range results {
@@ -178,5 +182,24 @@ func TestImports_ReplayedCommitPostsNothing(t *testing.T) {
 		got, err := rig.products.ListIDsBySourceKeys(rig.ctx, rig.tid, []string{"P1", "P2"})
 		require.NoError(t, err)
 		require.Len(t, got, 2, "no second record per key")
+	})
+	t.Run("batches", func(t *testing.T) {
+		t.Parallel()
+		rig := newImportRig(t)
+		_, err := rig.importProducts(t, uuid.New(), command.ImportProductRow{Key: "P1", Name: "NEMOCIN 250", HSNCode: "3004", DosageForm: "Tablet", PackSize: "10"})
+		require.NoError(t, err)
+		row := command.ImportBatchRow{Key: "B1", ProductKey: "P1", BatchNumber: "NB1", Expiry: "2099-03", OpeningStock: "5"}
+		first, err := rig.importBatches(t, uuid.New(), row)
+		require.NoError(t, err)
+		require.Contains(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateIncomplete}, first.Rows[0].State, "the batch landed")
+		second, err := rig.importBatches(t, uuid.New(), row)
+		require.NoError(t, err)
+		require.Equal(t, bulkimport.StateAlreadyThere, second.Rows[0].State)
+		require.Equal(t, first.Rows[0].ID, second.Rows[0].ID)
+		id := batch.ID(first.Rows[0].ID)
+		b, err := rig.batches.GetByID(rig.ctx, rig.tid, id)
+		require.NoError(t, err)
+		require.EqualValues(t, 5, b.QuantityOnHand(), "the rerun posted no stock")
+		require.Equal(t, 1, rig.movementsOf(t, id), "no second opening movement")
 	})
 }

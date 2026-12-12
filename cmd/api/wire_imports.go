@@ -61,9 +61,6 @@ func importLedger(a importsapp.Application) bulkimport.Ledger {
 // zero importDeps (a fixture that imports nothing) leaves the kinds unwired.
 type importDeps struct {
 	Ledger bulkimport.Ledger
-	// InboxRow is the inbox read a module's retry takes its held row from, through bridges.HeldRows
-	// (nil leaves the retry unwired).
-	InboxRow *importsquery.GetInboxRowHandler
 }
 
 // withInboxRetry wires the Import inbox's retry (ADR 0081) once every per-row kind's import handler is
@@ -92,7 +89,7 @@ type importingApps struct {
 // Orders and Purchase, then the Import inbox's retry over every kind's handler (withInboxRetry). main and the e2e fixtures build them here and nowhere else.
 func wireImporting(deps hostDeps) importingApps {
 	imports := wireImports(deps)
-	kinds := importDeps{Ledger: importLedger(imports), InboxRow: &imports.Queries.GetInboxRow}
+	kinds := importDeps{Ledger: importLedger(imports)}
 	apps := importingApps{
 		Imports:   imports,
 		Inventory: wireInventory(deps, kinds),
@@ -107,7 +104,5 @@ func wireImporting(deps hostDeps) importingApps {
 func (a importingApps) handlers() bridges.ImportHandlers {
 	return bridges.ImportHandlers{
 		Suppliers: a.Purchase.Commands.ImportSuppliers,
-		Products:  a.Inventory.Commands.ImportProducts,
-		Batches:   a.Inventory.Commands.ImportBatches,
 	}
 }
