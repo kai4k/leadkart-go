@@ -94,3 +94,24 @@ func TestLeadAssigned_ASingleAssignmentStillNotifiesPerLead(t *testing.T) {
 		t.Fatalf("two single assignments sent %d notices, want 2", n)
 	}
 }
+
+// A move platform staff made carries no AssignedBy: the assignee is still told, and the notice names
+// no acting member (the zero id reads as staff, never as a member).
+func TestLeadAssigned_StaffMoveHasNoActor(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	sub := newLeadSub(repo)
+	tid, to := uuid.New(), uuid.New()
+	evt := &crmevents.CrmLeadAssignedV1{LeadID: uuid.New(), TenantIDClaim: tid, AssigneeMembershipID: to, OccurredAtUTC: alertNow}
+	if err := sub.Handle(t.Context(), evt); err != nil {
+		t.Fatal(err)
+	}
+	if n := countFor(t, repo, tid, to); n != 1 {
+		t.Fatalf("the assignee got %d notices, want 1", n)
+	}
+	for _, n := range repo.Store {
+		if !n.CreatedByMembershipID().IsZero() {
+			t.Fatalf("notice names actor %q, want none", n.CreatedByMembershipID())
+		}
+	}
+}

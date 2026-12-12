@@ -42,3 +42,28 @@ func TestLeadAssigned_MovesTheLeadsOpenTasksAndIgnoresAFirstAssignment(t *testin
 	require.Equal(t, to.String(), repo.ByID[wid].AssignedToMembershipID())
 	require.NoError(t, sub.Handle(t.Context(), moved), "replay is a no-op")
 }
+
+// A move platform staff made names the operator and no member: the event's zero AssignedBy reads as
+// staff, never as a member whose id is the zero UUID.
+func TestWorkItemAssigned_StaffMoveHasNoActor(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	repo := workitemtest.NewFakeRepository()
+	tid, lead, from, to, operator := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	wid := workitem.ID(uuid.NewString())
+	w, err := workitem.NewAutoCreated(workitem.AutoCreateParams{
+		ID: wid, TenantID: tenant.ID(tid.String()), Type: workitem.TypeCallbackReminder, Title: "Callback",
+		AssignedToMembershipID: from.String(), AssignedByMembershipID: from.String(), CreatedByMembershipID: from.String(),
+		DueAt: now.Add(time.Hour), Now: now, LeadID: lead.String(),
+		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: uuid.NewString()},
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), w))
+	sub := subscribers.NewLeadAssignedSubscriber(command.NewMoveLeadWorkItemsHandler(repo, workitemtest.NewFakeLeadOwnership(), func() time.Time { return now }), slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	staff := &integrationevents.CrmLeadAssignedV1{LeadID: lead, TenantIDClaim: tid, PreviousAssignee: from, AssigneeMembershipID: to, ActOperatorID: operator, Reason: "staff move"}
+	require.NoError(t, sub.Handle(t.Context(), staff))
+	got := repo.ByID[wid]
+	require.Equal(t, to.String(), got.AssignedToMembershipID(), "the task follows the lead")
+	require.NotEqual(t, uuid.Nil.String(), got.AssignedByMembershipID(), "no member is named by a zero id")
+}
