@@ -18,8 +18,6 @@ package adapters_test
 import (
 	"context"
 	"errors"
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -254,8 +252,6 @@ func TestRecordChunk_TheLedgerRowAndTheLineCommitTogether(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 4, got.Created())
 }
-
-func silentLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // The identity chunk events, through the real subscriber, command and repository: two committed
 // chunks (one delivered twice), a refusal, and the refusal of the same command again (the retried

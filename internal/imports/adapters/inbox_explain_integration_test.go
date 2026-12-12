@@ -14,6 +14,7 @@ package adapters_test
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -126,7 +127,7 @@ func TestInbox_ListOpenTwinsUsesTheTwinIndex(t *testing.T) {
 		g := 1 + 5*i // company tw1 holds g % 5 = 1
 		kinds[i], keys[i] = "products", fmt.Sprintf("P%d", g)
 		var fp string
-		require.NoError(t, owner.QueryRow(ctx, `SELECT encode(sha256($1::text::bytea), 'hex')`, fmt.Sprint(g)).Scan(&fp))
+		require.NoError(t, owner.QueryRow(ctx, `SELECT encode(sha256($1::text::bytea), 'hex')`, strconv.Itoa(g)).Scan(&fp))
 		prints[i] = `"\\x` + fp + `"` // a bytea[] literal's element
 	}
 
