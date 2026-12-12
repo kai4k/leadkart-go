@@ -39,7 +39,6 @@ import (
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
-	ordersdecide "github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
@@ -60,8 +59,8 @@ import (
 // the Home's approvals window share them, so the queue the Home counts is the queue the box lists.
 func wireOrdersApprovalReads(deps hostDeps) ordersquery.ApprovalReads {
 	pool, tx := deps.Pool, deps.Tx
-	deciders := ordersdecide.New(newProductionHierarchyReader(tx), ordersadapters.NewPolicyReplicaRepository(pool, tx))
-	return ordersquery.NewApprovalReads(ordersadapters.NewApprovalRepository(pool, tx), deciders,
+	team, policy := newProductionHierarchyReader(tx), ordersadapters.NewPolicyReplicaRepository(pool, tx)
+	return ordersquery.NewApprovalReads(ordersadapters.NewApprovalRepository(pool, tx), team, policy,
 		bridges.MemberNames{Identity: adapters.NewHomeFacts(pool, tx)},
 		ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx)))
 }
@@ -119,7 +118,6 @@ func wireOrders(deps hostDeps, imports importDeps) ordersapp.Application {
 	approvals := ordersadapters.NewApprovalRepository(pool, tx)
 	writeOffs := ordersadapters.NewWriteOffRepository(pool, tx)
 	balances := ordersadapters.NewReceivableBalances(pool, tx)
-	deciders := ordersdecide.New(team, policyReplica)
 	approvalReads := wireOrdersApprovalReads(deps)
 	newApprovalID := func() approval.ID { return approval.ID(ids.NewV7().String()) }
 	newWriteOffID := func() writeoff.ID { return writeoff.ID(ids.NewV7().String()) }
@@ -159,7 +157,7 @@ func wireOrders(deps hostDeps, imports importDeps) ordersapp.Application {
 			RequestDiscountApproval: orderscommand.NewRequestDiscountApprovalHandler(tx, quotations, approvals, policyReplica, now, newApprovalID),
 			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, orders, writeOffs, approvals, balances, documentNumbers, policyReplica, now,
 				newWriteOffID, newApprovalID),
-			DecideApproval:     orderscommand.NewDecideApprovalHandler(tx, approvals, deciders, orders, writeOffs, balances, documentNumbers, now, newWriteOffID),
+			DecideApproval:     orderscommand.NewDecideApprovalHandler(tx, approvals, team, policyReplica, orders, writeOffs, balances, documentNumbers, now, newWriteOffID),
 			RecordTokenPayment: orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
 			ConfirmOrder:       orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, enqueuer, customerAccounts, customerAccounts, policyReplica, now),
 			PackOrder:          orderscommand.NewPackOrderHandler(tx, orders, enqueuer, stockGuard, now),

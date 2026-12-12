@@ -21,7 +21,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -129,14 +128,14 @@ func decodeQuotationBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 // membership, rank, impersonation, and the kinds it may approve (authn.Satisfies, the token's
 // effective permissions). The one reading of the token for Orders' decide rule: the approvals routes
 // use it, and so does the composition root's Home bridge.
-func CallerOf(r *http.Request) decide.Caller {
+func CallerOf(r *http.Request) approval.Caller {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok || c == nil {
-		return decide.Caller{}
+		return approval.Caller{}
 	}
 	ctx := r.Context()
 	p := permission.IdentityPermissions.Orders
-	return decide.Caller{
+	return approval.Caller{
 		MembershipID:  membership.ID(c.MembershipID),
 		Rank:          c.Rank,
 		Impersonating: c.IsImpersonation(),
@@ -224,7 +223,7 @@ func quotationCustomerInScope(w http.ResponseWriter, log *slog.Logger, r *http.R
 // /orders/quotations/{id} and every quotation write's answer (ADR 0074), under
 // the same lead scope: a quotation on a lead outside it is query.ErrQuotationNotFound.
 // It carries the current revision's discount against the caller's own limit.
-func readQuotationDto(ctx context.Context, a app.Application, tid tenant.ID, id quotation.ID, caller decide.Caller) (QuotationDto, error) {
+func readQuotationDto(ctx context.Context, a app.Application, tid tenant.ID, id quotation.ID, caller approval.Caller) (QuotationDto, error) {
 	scope, err := quotationScope(ctx, a)
 	if err != nil {
 		return QuotationDto{}, err

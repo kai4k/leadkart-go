@@ -9,7 +9,6 @@ package app
 
 import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
@@ -19,7 +18,7 @@ type Application struct {
 	Queries  Queries
 	// LeadTeam answers who reports to a member. The HTTP port needs it to resolve a
 	// caller's team scope (leadscope, ADR 0075) before it calls the scoped queries.
-	LeadTeam decide.TeamReader
+	LeadTeam query.TeamReader
 	// Leads answers which member a lead is assigned to. The HTTP port needs it to check
 	// that a new quotation's lead is in the caller's scope (ADR 0076 W3).
 	Leads query.LeadSource

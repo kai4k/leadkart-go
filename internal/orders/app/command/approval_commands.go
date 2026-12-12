@@ -7,9 +7,11 @@ import (
 	"math"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -33,8 +35,8 @@ type BalanceReader interface {
 	Outstanding(ctx context.Context, tenantID tenant.ID, orderID order.ID) (invoiceID string, outstandingPaise int64, err error)
 }
 
-// Caller is who is acting (the decide rule's shape, shared with the approval reads).
-type Caller = decide.Caller
+// Caller is who is acting (the approval domain's decide rule shape, shared with the approval reads).
+type Caller = approval.Caller
 
 // stampedRank is the rank written on a request: a missing claim is the most junior.
 func stampedRank(rank *int) int {
@@ -319,7 +321,8 @@ type DecideApprovalCommand struct {
 type DecideApprovalHandler struct {
 	uow       pg.UnitOfWork
 	approvals approval.Repository
-	deciders  decide.Deciders
+	team      TeamReader
+	policy    PolicyReader
 	orders    order.Repository
 	writeOffs writeoff.Repository
 	balances  BalanceReader
@@ -330,17 +333,17 @@ type DecideApprovalHandler struct {
 
 // NewDecideApprovalHandler wires the handler.
 func NewDecideApprovalHandler(
-	uow pg.UnitOfWork, approvals approval.Repository, deciders decide.Deciders, orders order.Repository,
+	uow pg.UnitOfWork, approvals approval.Repository, team TeamReader, policy PolicyReader, orders order.Repository,
 	writeOffs writeoff.Repository, balances BalanceReader, numbers documentnumber.Allocator, now func() time.Time,
 	newWOID func() writeoff.ID,
 ) DecideApprovalHandler {
-	if uow == nil || approvals == nil || orders == nil || writeOffs == nil || balances == nil || numbers == nil || newWOID == nil {
+	if uow == nil || approvals == nil || team == nil || policy == nil || orders == nil || writeOffs == nil || balances == nil || numbers == nil || newWOID == nil {
 		panic("command: NewDecideApprovalHandler: every dependency is required")
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return DecideApprovalHandler{uow: uow, approvals: approvals, deciders: deciders, orders: orders, writeOffs: writeOffs, balances: balances, numbers: numbers, now: now, newWOID: newWOID}
+	return DecideApprovalHandler{uow: uow, approvals: approvals, team: team, policy: policy, orders: orders, writeOffs: writeOffs, balances: balances, numbers: numbers, now: now, newWOID: newWOID}
 }
 
 // Handle runs the decision. A request the caller may not see is [approval.ErrNotFound] (out of
@@ -350,7 +353,7 @@ func (h DecideApprovalHandler) Handle(ctx context.Context, cmd DecideApprovalCom
 	if err != nil {
 		return fmt.Errorf("orders decide_approval: %w", err)
 	}
-	facts, err := h.deciders.FactsForRequests(ctx, cmd.TenantID, cmd.Caller, loaded)
+	facts, err := h.facts(ctx, cmd.TenantID, cmd.Caller, loaded)
 	if err != nil {
 		return fmt.Errorf("orders decide_approval: %w", err)
 	}
@@ -410,4 +413,22 @@ func (h DecideApprovalHandler) approve(ctx context.Context, tid tenant.ID, r *ap
 		return err
 	}
 	return r.Approve(d, w.ID().String(), now)
+}
+
+// facts reads the decide facts of the caller for r: the company's policy, and the reporting tree
+// below the caller only when r is someone else's and the caller is not above everyone.
+func (h DecideApprovalHandler) facts(ctx context.Context, tid tenant.ID, c Caller, r *approval.Request) (approval.DecisionFacts, error) {
+	v, err := h.policy.ReadPolicy(ctx, tid)
+	if err != nil {
+		return approval.DecisionFacts{}, fmt.Errorf("read policy: %w", err)
+	}
+	var below []membership.ID
+	if approval.SubtreeNeeded(c, r) {
+		nodes, err := h.team.Subtree(ctx, tenancy.ID(tid), c.MembershipID.String())
+		if err != nil {
+			return approval.DecisionFacts{}, fmt.Errorf("subtree: %w", err)
+		}
+		below = approval.Below(c.MembershipID, hierarchy.IDs(nodes))
+	}
+	return approval.NewDecisionFacts(v.Policy, c, below), nil
 }
