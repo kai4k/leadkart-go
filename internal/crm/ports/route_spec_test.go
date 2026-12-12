@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	codeRoutesPath = "http.go"
-	specPath       = "../../../api/openapi.yaml"
-	crmPrefix      = "/api/v1/crm/"
+	codeRoutesPath   = "http.go"
+	importRoutesPath = "import_http.go"
+	specPath         = "../../../api/openapi.yaml"
+	crmPrefix        = "/api/v1/crm/"
 )
 
 type routeKey struct {
@@ -34,13 +35,18 @@ type routeKey struct {
 func (r routeKey) String() string { return r.method + " " + r.path }
 
 // TestArch_RouteHasSpecOperation walks every mux.Handle registration
-// under internal/crm/ports/http.go + every operation in
+// under internal/crm/ports/http.go and import_http.go + every operation in
 // api/openapi.yaml, restricted to the /api/v1/crm/* prefix, and
 // asserts the two sets are equal.
 func TestArch_RouteHasSpecOperation(t *testing.T) {
 	t.Parallel()
 
 	codeRoutes, err := extractCodeRoutes(codeRoutesPath)
+	if err == nil {
+		var imp []routeKey
+		imp, err = extractCodeRoutes(importRoutesPath)
+		codeRoutes = append(codeRoutes, imp...)
+	}
 	if err != nil {
 		t.Fatalf("extract code routes: %v", err)
 	}

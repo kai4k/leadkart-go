@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
@@ -819,8 +818,3 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		Incomplete:    len(v.MissingFields) > 0,
 	}
 }
-
-// BulkRoutes are the bulk import routes this module serves (design 2026-12-12 §4.9): none yet. cmd/api
-// composes every module's into the idempotency middleware's oversize answer, so the Leads sheet's
-// route joins here (and in this module's mux) without an edit to the composition root.
-func BulkRoutes() []bulkimporthttp.Route { return nil }

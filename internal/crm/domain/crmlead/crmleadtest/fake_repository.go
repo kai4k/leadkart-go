@@ -115,9 +115,16 @@ func (r *FakeRepository) Add(_ context.Context, l *crmlead.CrmLead) error {
 // same phone, and so does the fake (a caller that must not, the workbook import, asks ListByPhones).
 func (r *FakeRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
 	seen := map[string]bool{}
+	seenKeys := map[string]bool{}
 	for _, l := range ls {
 		if l.TenantID() != tenantID {
 			return errors.New("fake: a lead of another tenant in the chunk")
+		}
+		if o := l.Origin(); o != nil {
+			if seenKeys[o.SourceKey] || r.keyHeld(tenantID, o.SourceKey) {
+				return crmlead.ErrSourceKeyTaken
+			}
+			seenKeys[o.SourceKey] = true
 		}
 		phone := l.Profile().PhoneE164
 		if phone == "" {
@@ -326,4 +333,27 @@ func matchesFilter(l *crmlead.CrmLead, f crmlead.ListFilter) bool {
 		return false
 	}
 	return true
+}
+
+// keyHeld mirrors uq_crm_leads_source_key: a lead of tenantID carries key.
+func (r *FakeRepository) keyHeld(tenantID tenant.ID, key string) bool {
+	for _, l := range r.ByID {
+		if o := l.Origin(); o != nil && l.TenantID() == tenantID && o.SourceKey == key {
+			return true
+		}
+	}
+	return false
+}
+
+// ListIDsBySourceKeys mirrors the adapter: the customers of tenantID carrying one of keys.
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]crmlead.Keyed, error) {
+	out := map[string]crmlead.Keyed{}
+	for _, k := range keys {
+		for _, l := range r.ByID {
+			if o := l.Origin(); o != nil && l.TenantID() == tenantID && o.SourceKey == k {
+				out[k] = crmlead.Keyed{ID: l.ID(), ImportID: o.ImportID}
+			}
+		}
+	}
+	return out, nil
 }

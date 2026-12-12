@@ -42,7 +42,7 @@ func NewCancelReminderHandler(reminders reminder.Repository, leads crmlead.Repos
 		panic("command: NewCancelReminderHandler leads repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCancelReminderHandler now required")
 	}
 	return CancelReminderHandler{reminders: reminders, leads: leads, now: now}
 }

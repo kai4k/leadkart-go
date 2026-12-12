@@ -3,7 +3,6 @@ package subscribers
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,15 +49,11 @@ const HandlerCreateCallbackReminder = "crm.subscribers.CreateCallbackReminder"
 // shape as the lead-purchased subscriber.
 type CallbackReminderCreator struct {
 	cmd command.CreateReminderHandler
-	log *slog.Logger
 }
 
-// NewCallbackReminderCreator wires the subscriber. log is required.
-func NewCallbackReminderCreator(cmd command.CreateReminderHandler, log *slog.Logger) *CallbackReminderCreator {
-	if log == nil {
-		panic("subscribers: NewCallbackReminderCreator log required")
-	}
-	return &CallbackReminderCreator{cmd: cmd, log: log}
+// NewCallbackReminderCreator wires the subscriber.
+func NewCallbackReminderCreator(cmd command.CreateReminderHandler) *CallbackReminderCreator {
+	return &CallbackReminderCreator{cmd: cmd}
 }
 
 // Handle is the typed cqrs handler for `crm.call_logged.v1`. Topic routing +
@@ -75,7 +70,7 @@ func (h *CallbackReminderCreator) Handle(ctx context.Context, evt *integrationev
 	// The assigned-to membership is the LoggedBy member — the caller
 	// who took the call owns the follow-up unless re-assigned by a
 	// manager. (Manager-reassignment is a Manual reminder by design.)
-	out, err := h.cmd.Handle(ctx, command.CreateReminderCommand{
+	_, err := h.cmd.Handle(ctx, command.CreateReminderCommand{
 		TenantID:               tenant.ID(evt.TenantIDClaim.String()),
 		LeadID:                 crmlead.ID(evt.LeadID.String()),
 		AssignedToMembershipID: evt.LoggedByMembershipID.String(),
@@ -91,14 +86,6 @@ func (h *CallbackReminderCreator) Handle(ctx context.Context, evt *integrationev
 		// The partial-unique-index guard makes the retry safe.
 		return fmt.Errorf("crm subscribers: create callback reminder: %w", err)
 	}
-	if out.AlreadyExisted {
-		h.log.InfoContext(ctx, "crm: callback-reminder duplicate (idempotency hit)",
-			"call_id", evt.CallID.String(), "lead_id", evt.LeadID.String())
-		return nil
-	}
-	h.log.InfoContext(ctx, "crm: callback reminder created",
-		"reminder_id", out.ReminderID.String(), "call_id", evt.CallID.String(),
-		"lead_id", evt.LeadID.String(), "due_at", evt.CallbackWindowStartAt.Format(time.RFC3339))
 	return nil
 }
 

@@ -19,6 +19,7 @@ import (
 // in ONE multi-row INSERT ... SELECT FROM unnest (InsertCrmLeads; ADR 0080: never COPY), joining the
 // chunk's transaction when ctx carries one, else its own under [pg.TxScopeTenant] (the GUC bound from
 // the explicit tenantID, ADR 0062). A present phone the company already holds is [crmlead.ErrPhoneTaken].
+// The leads' Registered events reach the outbox in the same transaction, as one batched event.
 func (r *CrmLeadRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
 	if len(ls) == 0 {
 		return nil
@@ -32,9 +33,12 @@ func (r *CrmLeadRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls 
 			if taken := mapPhoneTaken(err); errors.Is(taken, crmlead.ErrPhoneTaken) {
 				return taken
 			}
+			if mapped := mapSourceKeyTaken(err); errors.Is(mapped, crmlead.ErrSourceKeyTaken) {
+				return mapped
+			}
 			return fmt.Errorf("crm lead repo: insert many: %w", err)
 		}
-		return nil
+		return drainLeadsEvents(ctx, tx, tenantID, ls)
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
@@ -94,6 +98,7 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		}
 		rows.ExtraProfiles = append(rows.ExtraProfiles, string(extra))
 		rows.ImportIds = append(rows.ImportIds, uuidParamOpt(l.ImportID()))
+		rows.SourceKeys = append(rows.SourceKeys, sourceKeyOf(l))
 		rows.ConvertedAts = append(rows.ConvertedAts, pgconv.PgTimestamp(l.ConvertedAt()))
 		rows.ConvertedByMembershipIds = append(rows.ConvertedByMembershipIds, uuidParamOpt(l.ConvertedByMembershipID()))
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(l.CreatedAt()))
@@ -104,15 +109,12 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 }
 
 // importableLead refuses a lead the chunk statement would not store whole: of another tenant, with
-// events, an assignee, a purchase, product ranges or dosage forms.
+// an assignee, a purchase, product ranges or dosage forms.
 func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
 	p := l.Profile()
 	switch {
 	case l.TenantID() != tenantID:
 		return fmt.Errorf("crm lead repo: insert many: a lead of %s in the chunk of %s", l.TenantID(), tenantID)
-	// draining is safe: a lead with events fails the whole chunk, and one without has nothing to lose
-	case len(l.PullEvents()) > 0:
-		return fmt.Errorf("crm lead repo: insert many: lead %s has events this path would lose", l.ID())
 	case l.AssigneeMembershipID() != "" || l.SourcePurchaseID() != "" || len(p.ProductRanges) > 0 ||
 		len(p.DosageForms) > 0:
 		return fmt.Errorf("crm lead repo: insert many: lead %s carries what this path does not store", l.ID())
@@ -145,6 +147,34 @@ func (r *CrmLeadRepository) ListByPhones(ctx context.Context, tenantID tenant.ID
 		}
 		for _, row := range rows {
 			out[row.Phone] = crmlead.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return out, run(ctx, tx)
+	}
+	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// ListIDsBySourceKeys satisfies [crmlead.Repository]: the keys among keys that a customer of tenantID
+// carries as the key an import landed it under, each with its lead id and import; it joins the
+// transaction on ctx when there is one.
+func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]crmlead.Keyed, error) {
+	out := map[string]crmlead.Keyed{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("crm lead repo: %w", err)
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: tid, Keys: keys})
+		if err != nil {
+			return fmt.Errorf("crm lead repo: ids by source keys: %w", err)
+		}
+		for _, row := range rows {
+			out[row.SourceKey] = crmlead.Keyed{ID: crmlead.ID(pgconv.UUIDFromPg(row.ID).String()), ImportID: pgconv.UUIDFromPg(row.ImportID)}
 		}
 		return nil
 	}

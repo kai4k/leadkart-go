@@ -3,7 +3,6 @@ package command
 import (
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
@@ -110,27 +109,15 @@ func readPayableRow(r ImportOpeningPayableRow, today time.Time) payableRow {
 }
 
 // payableEntryKind reads the Entry cell (Bill, Opening difference; empty is Bill), compared as
-// [choiceKey] reads it; false when it names neither.
+// [bulkimport.ChoiceKey] reads it; false when it names neither.
 func payableEntryKind(cell string) (openingpayable.Kind, bool) {
-	switch choiceKey(cell) {
+	switch bulkimport.ChoiceKey(cell) {
 	case "", "bill":
 		return openingpayable.KindBill, true
 	case "openingdifference":
 		return openingpayable.KindDifference, true
 	}
 	return "", false
-}
-
-// choiceKey is a cell in the form a choice is compared in: letters only, lower case ("Opening difference"
-// and "OPENING-DIFFERENCE" are one key).
-func choiceKey(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if unicode.IsLetter(r) {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }
 
 // reason records why the row cannot land.

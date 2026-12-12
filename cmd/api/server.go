@@ -97,6 +97,7 @@ func newServer(
 		ports.AddBulkRoutes(mux, log, identityApp, cfg.bulkBudget, verifier, validator)
 		inventoryports.AddBulkRoutes(mux, log, inventoryAppInstance, cfg.bulkBudget, verifier, validator)
 		ordersports.AddBulkRoutes(mux, log, ordersApp, cfg.bulkBudget, verifier, validator)
+		crmports.AddBulkRoutes(mux, log, crmApp, cfg.bulkBudget, verifier, validator)
 		if cfg.purchase != nil {
 			purchaseports.AddBulkRoutes(mux, log, *cfg.purchase, cfg.bulkBudget, verifier, validator)
 		}

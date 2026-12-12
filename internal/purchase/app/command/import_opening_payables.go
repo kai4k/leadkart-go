@@ -30,7 +30,7 @@ type ImportOpeningPayableRowsCommand struct {
 	Request   bulkimport.LandingRequest[ImportOpeningPayableRow]
 	CommandID uuid.UUID
 	Retry     *bulkimport.RetryOf
-	// Released and OnStale are the released-rows subscriber's: see [chunkIn].
+	// Released and OnStale are the released-rows subscriber's: see [bulkimport.ChunkIn].
 	Released bool
 	OnStale  func(row bulkimport.RowRef, cause error)
 	ChunkID  uuid.UUID
@@ -70,17 +70,17 @@ func NewImportOpeningPayableRowsHandler(uow pg.TenantUnitOfWork, payables openin
 		now: now, newID: newID, newChunkID: newChunkID}
 }
 
-// Handle lands the chunk and answers every row's outcome, in row order ([runChunk]).
+// Handle lands the chunk and answers every row's outcome, in row order ([bulkimport.RunChunk]).
 func (h ImportOpeningPayableRowsHandler) Handle(ctx context.Context, cmd ImportOpeningPayableRowsCommand) (bulkimport.LandingResult, error) {
-	return runChunk(ctx, chunkSteps[ImportOpeningPayableRow]{kind: bulkimport.KindOpeningPayables, uow: h.uow, held: h.held,
-		dry: func(ctx context.Context, req bulkimport.LandingRequest[ImportOpeningPayableRow]) ([]bulkimport.Landed, error) {
+	return bulkimport.RunChunk(ctx, bulkimport.ChunkSteps[ImportOpeningPayableRow]{Kind: bulkimport.KindOpeningPayables, InTenantTx: h.uow.WithinTenantTx, Read: readHeld(h.held), Conflict: keyTaken,
+		Dry: func(ctx context.Context, req bulkimport.LandingRequest[ImportOpeningPayableRow]) ([]bulkimport.Landed, error) {
 			out, _, _, err := h.decide(ctx, cmd, req, false, h.now())
 			return out, err
 		},
-		land: func(ctx context.Context, req bulkimport.LandingRequest[ImportOpeningPayableRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
+		Land: func(ctx context.Context, req bulkimport.LandingRequest[ImportOpeningPayableRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
-		chunkIn[ImportOpeningPayableRow]{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
+		bulkimport.ChunkIn[ImportOpeningPayableRow]{TenantID: cmd.TenantID.String(), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
 			Released: cmd.Released, OnStale: cmd.OnStale})
 }
 
@@ -139,7 +139,7 @@ func (h ImportOpeningPayableRowsHandler) decide(ctx context.Context, cmd ImportO
 	for i, r := range rows {
 		keys[i] = r.Key
 	}
-	there, err := h.payables.ListIDsBySourceKeys(ctx, cmd.TenantID, storableKeys(keys))
+	there, err := h.payables.ListIDsBySourceKeys(ctx, cmd.TenantID, bulkimport.StorableKeys(keys))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("import opening payables: known keys: %w", err)
 	}
@@ -215,7 +215,7 @@ func (h ImportOpeningPayableRowsHandler) link(ctx context.Context, tid tenant.ID
 	}
 	parents := bulkimport.Parents{Resolved: map[string]string{}, Assumed: map[string]bool{}}
 	if len(partyKeys) > 0 {
-		got, err := h.suppliers.ListIDsBySourceKeys(ctx, tid, storableKeys(partyKeys))
+		got, err := h.suppliers.ListIDsBySourceKeys(ctx, tid, bulkimport.StorableKeys(partyKeys))
 		if err != nil {
 			return nil, fmt.Errorf("import opening payables: suppliers: %w", err)
 		}

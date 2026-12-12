@@ -32,6 +32,7 @@ import (
 	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
 	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
@@ -113,7 +114,9 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	inventory := inventoryapp.Application{Commands: inventoryapp.Commands{
 		ImportProducts: &inventorycommand.ImportProductsHandler{}, ImportBatches: &inventorycommand.ImportBatchesHandler{}}}
 	inventoryports.AddRoutes(mux, log, inventory, verifier, validator)
-	crmports.AddRoutes(mux, log, crmapp.Application{}, verifier, validator)
+	// CRM serves its customers import only when wired (cmd/api): mounted wired, as in production
+	crm := crmapp.Application{Commands: crmapp.Commands{ImportCustomers: &crmcommand.ImportCustomersHandler{}}}
+	crmports.AddRoutes(mux, log, crm, verifier, validator)
 	tasksports.AddRoutes(mux, log, tasksapp.Application{}, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchapp.Application{}, verifier, validator)
 	// Orders serves its workbook imports only when wired (cmd/api): mounted wired, as in production
@@ -138,6 +141,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	inventoryports.AddBulkRoutes(mux, log, inventory, openBulkBudget{}, verifier, validator)
 	ordersports.AddBulkRoutes(mux, log, orders, openBulkBudget{}, verifier, validator)
 	purchaseports.AddBulkRoutes(mux, log, purchase, openBulkBudget{}, verifier, validator)
+	crmports.AddBulkRoutes(mux, log, crm, openBulkBudget{}, verifier, validator)
 	return mux
 }
 

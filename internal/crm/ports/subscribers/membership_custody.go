@@ -3,7 +3,6 @@ package subscribers
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -24,15 +23,11 @@ const (
 // membership event announces.
 type MembershipCustodySubscriber struct {
 	refresh jobs.CustodyRefresher
-	log     *slog.Logger
 }
 
-// NewMembershipCustodySubscriber wires the subscriber. log is required.
-func NewMembershipCustodySubscriber(refresh jobs.CustodyRefresher, log *slog.Logger) *MembershipCustodySubscriber {
-	if log == nil {
-		panic("subscribers: NewMembershipCustodySubscriber log required")
-	}
-	return &MembershipCustodySubscriber{refresh: refresh, log: log}
+// NewMembershipCustodySubscriber wires the subscriber.
+func NewMembershipCustodySubscriber(refresh jobs.CustodyRefresher) *MembershipCustodySubscriber {
+	return &MembershipCustodySubscriber{refresh: refresh}
 }
 
 // HandleLeft is the typed cqrs handler for `identity.membership_left.v1`.
@@ -46,12 +41,9 @@ func (s *MembershipCustodySubscriber) HandleReactivated(ctx context.Context, evt
 }
 
 func (s *MembershipCustodySubscriber) run(ctx context.Context, tenantID tenant.ID, memberID string) error {
-	n, err := s.refresh.Refresh(ctx, tenantID, memberID)
+	_, err := s.refresh.Refresh(ctx, tenantID, memberID)
 	if err != nil {
 		return fmt.Errorf("crm subscribers: refresh reminder custody: %w", err) // retry
-	}
-	if n > 0 {
-		s.log.InfoContext(ctx, "crm: reminder custody refreshed", "member_id", memberID, "tenant_id", tenantID.String(), "reminders", n)
 	}
 	return nil
 }

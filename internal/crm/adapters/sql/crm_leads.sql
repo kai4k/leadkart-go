@@ -28,7 +28,7 @@ INSERT INTO crm.crm_leads (
     lost_at, lost_by_membership_id, lost_reason,
     created_at, created_by_membership_id,
     assignment_version,
-    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -41,7 +41,7 @@ INSERT INTO crm.crm_leads (
     $27, $28, $29,
     $30, $31,
     $32,
-    $33, $34, $35, $36, $37, $38, $39
+    $33, $34, $35, $36, $37, $38, $39, $40
 );
 
 -- name: GetCrmLeadByID :one
@@ -56,7 +56,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -74,7 +74,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -94,7 +94,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -257,7 +257,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
@@ -301,7 +301,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  stage = 'converted'
@@ -353,7 +353,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  source_purchase_id IS NULL
@@ -403,7 +403,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL
@@ -451,7 +451,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads l
 WHERE  l.tenant_id = $1
   AND  l.id IN (SELECT h.lead_id FROM crm.assignment_history h
@@ -502,7 +502,7 @@ INSERT INTO crm.crm_leads (
     business_type, medicine_system, order_value, buy_timeline,
     has_drug_licence, has_gst, gst_verified,
     gstin, address_line1, address_line2, drug_licence_numbers, contact_person, extra_profile,
-    import_id, converted_at, converted_by_membership_id,
+    import_id, source_key, converted_at, converted_by_membership_id,
     created_at, created_by_membership_id, operator_person_id
 )
 SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
@@ -511,7 +511,7 @@ SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
        u.has_drug_licence, u.has_gst, u.gst_verified,
        NULLIF(u.gstin, ''), NULLIF(u.address_line1, ''), NULLIF(u.address_line2, ''),
        NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''), u.extra_profile::jsonb,
-       u.import_id, u.converted_at, u.converted_by_membership_id,
+       u.import_id, NULLIF(u.source_key, ''), u.converted_at, u.converted_by_membership_id,
        u.created_at, u.created_by_membership_id, u.operator_person_id
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(stages)::text[]) AS stage,
@@ -536,8 +536,39 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(contact_persons)::text[]) AS contact_person,
                unnest(sqlc.arg(extra_profiles)::text[]) AS extra_profile,
                unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
+               unnest(sqlc.arg(source_keys)::text[]) AS source_key,
                unnest(sqlc.arg(converted_ats)::timestamptz[]) AS converted_at,
                unnest(sqlc.arg(converted_by_membership_ids)::uuid[]) AS converted_by_membership_id,
                unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at,
                unnest(sqlc.arg(created_by_membership_ids)::uuid[]) AS created_by_membership_id,
                unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id) AS u;
+
+-- name: ListCrmLeadIDsBySourceKeys :many
+-- The keys among `keys` some customer of the company carries as the key an import landed it under (the
+-- record is its own claim, design 2026-12-12 §4.2.1), each with its lead id and the import that landed it.
+-- Served by uq_crm_leads_source_key.
+SELECT source_key::text AS source_key, id, import_id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  source_key = ANY(sqlc.arg('keys')::text[]);
+
+-- name: GetCrmLeadAssignee :one
+-- The current assignee of one lead (NULL when unassigned); no row when the company has no such lead.
+SELECT assignee_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  id = sqlc.arg('lead_id');
+
+-- name: GetCrmLeadParty :one
+-- What a sale's GST needs of a customer lead: its name and its state code (NULL when none is recorded).
+SELECT contact_name, state_code
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  id = sqlc.arg('lead_id');
+
+-- name: ListCrmLeadIDsAssignedTo :many
+-- The leads assigned to any of the members: one probe of the (tenant, assignee) index per member.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  assignee_membership_id = ANY(sqlc.arg('member_ids')::uuid[]);

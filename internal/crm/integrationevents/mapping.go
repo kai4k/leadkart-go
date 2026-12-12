@@ -5,6 +5,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
@@ -38,36 +40,8 @@ func FromDomainEvent(d any) (Event, error) {
 
 	// ----- crmlead aggregate -----------------------------------------
 
-	case crmlead.CreatedEvent:
-		leadID, err := parseUUID("lead_id", e.LeadID.String())
-		if err != nil {
-			return nil, err
-		}
-		tenantID, err := parseUUID("tenant_id", e.TenantID.String())
-		if err != nil {
-			return nil, err
-		}
-		var purchase uuid.UUID
-		if e.SourcePurchaseID != "" {
-			purchase, err = parseUUID("source_purchase_id", e.SourcePurchaseID)
-			if err != nil {
-				return nil, err
-			}
-		}
-		var createdBy uuid.UUID
-		if e.CreatedByMembershipID != "" {
-			createdBy, err = parseUUID("created_by_membership_id", e.CreatedByMembershipID)
-			if err != nil {
-				return nil, err
-			}
-		}
-		return CrmLeadCreatedV1{
-			LeadID:                leadID,
-			TenantIDClaim:         tenantID,
-			SourcePurchaseID:      purchase,
-			CreatedByMembershipID: createdBy,
-			OccurredAtUTC:         e.At.UTC(),
-		}, nil
+	case crmlead.Registered:
+		return leadsRegistered(e)
 
 	case crmlead.AssignedEvent:
 		leadID, err := parseUUID("lead_id", e.LeadID.String())
@@ -407,3 +381,61 @@ var ErrInvalidUUID = invalidUUIDErr("crm integrationevents: invalid uuid")
 type invalidUUIDErr string
 
 func (u invalidUUIDErr) Error() string { return string(u) }
+
+// leadsRegistered is a lead's Registered as a batch of one.
+func leadsRegistered(e crmlead.Registered) (Event, error) {
+	leadID, err := parseUUID("lead_id", e.LeadID.String())
+	if err != nil {
+		return nil, err
+	}
+	tenantID, err := parseUUID("tenant_id", e.TenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	item := RegisteredLead{LeadID: leadID, Stage: e.Stage.String()}
+	if e.Assignee != "" {
+		if item.Assignee, err = parseUUID("assignee", e.Assignee); err != nil {
+			return nil, err
+		}
+	}
+	out := LeadsRegisteredV1{TenantIDClaim: tenantID, Source: string(e.Source), OccurredAtUTC: e.At.UTC(), Items: []RegisteredLead{item}}
+	if e.Origin != nil {
+		out.ImportID = e.Origin.ImportID
+	}
+	return out, nil
+}
+
+// FromDomainEvents maps the events of one write and batches what the design batches (design 2026-12-12
+// §4.8, [bulkimport.BatchEvents]): the Registered events of leads that share a company, a source and an
+// import become one [LeadsRegisteredV1], placed where the first of them stood. Every other fact stays its
+// own event, in order.
+func FromDomainEvents(ds []any) ([]Event, error) {
+	evs := make([]Event, 0, len(ds))
+	for _, d := range ds {
+		ev, err := FromDomainEvent(d)
+		if err != nil {
+			return nil, err
+		}
+		evs = append(evs, ev)
+	}
+	return bulkimport.BatchEvents(evs, batchKeyOf, mergeBatch), nil
+}
+
+// batchKeyOf is the batch an event belongs to; false for an event that stands alone.
+func batchKeyOf(e Event) (batchKey, bool) {
+	b, ok := e.(batchable)
+	if !ok {
+		return batchKey{}, false
+	}
+	return b.batchKey(), true
+}
+
+// mergeBatch folds a later event of a batch into the first.
+func mergeBatch(first, later Event) Event {
+	f, okFirst := first.(batchable)
+	l, okLater := later.(batchable)
+	if !okFirst || !okLater { // only batchable events reach here (batchKeyOf admitted them)
+		return first
+	}
+	return f.merge(l)
+}

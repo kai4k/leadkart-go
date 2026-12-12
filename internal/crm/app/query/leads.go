@@ -166,13 +166,13 @@ type GetLeadQuery struct {
 
 // GetLeadHandler runs the single-lead read.
 type GetLeadHandler struct {
-	leads crmlead.Repository
+	leads LeadLoader
 }
 
 // NewGetLeadHandler wires the handler.
-func NewGetLeadHandler(leads crmlead.Repository) GetLeadHandler {
+func NewGetLeadHandler(leads LeadLoader) GetLeadHandler {
 	if leads == nil {
-		panic("query: NewGetLeadHandler leads repository required")
+		panic("query: NewGetLeadHandler leads read model required")
 	}
 	return GetLeadHandler{leads: leads}
 }
@@ -216,13 +216,13 @@ type ListLeadsQuery struct {
 
 // ListLeadsHandler runs the cursor-paginated list query.
 type ListLeadsHandler struct {
-	leads crmlead.Repository
+	leads LeadPager
 }
 
 // NewListLeadsHandler wires the handler.
-func NewListLeadsHandler(leads crmlead.Repository) ListLeadsHandler {
+func NewListLeadsHandler(leads LeadPager) ListLeadsHandler {
 	if leads == nil {
-		panic("query: NewListLeadsHandler leads repository required")
+		panic("query: NewListLeadsHandler leads read model required")
 	}
 	return ListLeadsHandler{leads: leads}
 }
