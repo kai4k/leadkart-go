@@ -1,8 +1,6 @@
 package subscribers_test
 
 import (
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -14,12 +12,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 	"github.com/leadkart/leadkart-go/internal/platform/ports/subscribers"
 )
-
-// silentLog returns a no-output *slog.Logger for tests — required by
-// subscriber constructors per Mat Ryer canon (no nil-fallback).
-func silentLog() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
-}
 
 func buildHandler(t *testing.T) (*subscribers.TenantRegisteredIngestor, *platformtest.FakeLeadCreditRepository) {
 	t.Helper()
