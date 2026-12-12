@@ -72,7 +72,7 @@ func NewCreateConsignmentNoteHandler(
 	newID func() consignmentnote.ID,
 ) CreateConsignmentNoteHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewCreateConsignmentNoteHandler now required")
 	}
 	return CreateConsignmentNoteHandler{uow: uow, notes: notes, now: now, newID: newID}
 }

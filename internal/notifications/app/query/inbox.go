@@ -65,11 +65,11 @@ type ListInboxQuery struct {
 
 // ListInboxHandler returns the recipient's inbox as read-model Views.
 type ListInboxHandler struct {
-	repo notification.Repository
+	repo InboxLister
 }
 
 // NewListInboxHandler wires the handler.
-func NewListInboxHandler(repo notification.Repository) ListInboxHandler {
+func NewListInboxHandler(repo InboxLister) ListInboxHandler {
 	return ListInboxHandler{repo: repo}
 }
 
@@ -94,11 +94,11 @@ type UnreadCountQuery struct {
 
 // UnreadCountHandler returns the unread count.
 type UnreadCountHandler struct {
-	repo notification.Repository
+	repo UnreadCounter
 }
 
 // NewUnreadCountHandler wires the handler.
-func NewUnreadCountHandler(repo notification.Repository) UnreadCountHandler {
+func NewUnreadCountHandler(repo UnreadCounter) UnreadCountHandler {
 	return UnreadCountHandler{repo: repo}
 }
 

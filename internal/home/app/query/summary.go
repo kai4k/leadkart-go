@@ -143,7 +143,7 @@ func NewSummaryHandler(d Deps) SummaryHandler {
 		panic("query: NewSummaryHandler needs its facts and the lead source")
 	}
 	if d.Now == nil {
-		d.Now = time.Now
+		panic("query: NewSummaryHandler now required")
 	}
 	return SummaryHandler{
 		targets: d.Targets, orders: d.Orders, leads: d.Leads, companies: d.Companies, assigned: d.Assigned,

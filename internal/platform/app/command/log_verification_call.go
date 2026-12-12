@@ -57,7 +57,7 @@ func NewLogVerificationCallHandler(
 		panic("command: NewLogVerificationCallHandler newCallID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewLogVerificationCallHandler now required")
 	}
 	return LogVerificationCallHandler{
 		uow: uow, calls: calls, contacts: contacts, now: now, newCallID: newCallID,

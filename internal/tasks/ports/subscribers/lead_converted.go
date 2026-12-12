@@ -3,7 +3,6 @@ package subscribers
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
@@ -29,20 +28,16 @@ const FollowUpWindow = 90 * 24 * time.Hour
 // reminder for the converting salesperson per BRD §6.8.
 type LeadConvertedSubscriber struct {
 	create command.AutoCreateFollowUpHandler
-	log    *slog.Logger
 	now    func() time.Time
 }
 
 // NewLeadConvertedSubscriber wires the subscriber. `now` is the
-// injected clock (Pure Domain canon — ADR 0047); nil → time.Now.
-func NewLeadConvertedSubscriber(create command.AutoCreateFollowUpHandler, log *slog.Logger, now func() time.Time) *LeadConvertedSubscriber {
-	if log == nil {
-		panic("subscribers: NewLeadConvertedSubscriber log required")
-	}
+// injected clock (Pure Domain canon — ADR 0047); a nil clock panics.
+func NewLeadConvertedSubscriber(create command.AutoCreateFollowUpHandler, now func() time.Time) *LeadConvertedSubscriber {
 	if now == nil {
-		now = time.Now
+		panic("subscribers: NewLeadConvertedSubscriber now required")
 	}
-	return &LeadConvertedSubscriber{create: create, log: log, now: now}
+	return &LeadConvertedSubscriber{create: create, now: now}
 }
 
 // Handle is the typed cqrs handler for `crm.lead_converted.v1`. Topic routing +
@@ -52,23 +47,14 @@ func NewLeadConvertedSubscriber(create command.AutoCreateFollowUpHandler, log *s
 func (h *LeadConvertedSubscriber) Handle(ctx context.Context, evt *integrationevents.CrmLeadConvertedV1) error {
 	leadID := evt.LeadID.String()
 	due := h.now().UTC().Add(FollowUpWindow)
-	out, err := h.create.Handle(ctx, command.AutoCreateFollowUpCommand{
+	if _, err := h.create.Handle(ctx, command.AutoCreateFollowUpCommand{
 		TenantID:                tenant.ID(evt.TenantIDClaim.String()),
 		LeadID:                  leadID,
 		ConvertedByMembershipID: evt.ConvertedByMembershipID.String(),
 		DueAt:                   due,
-	})
-	if err != nil {
+	}); err != nil {
 		// retry — source-uniqueness partial index makes the replay safe.
 		return fmt.Errorf("tasks subscribers: auto-create follow-up: %w", err)
 	}
-	if out.AlreadyExisted {
-		h.log.InfoContext(ctx, "tasks: follow-up duplicate (idempotency hit)",
-			"lead_id", leadID, "work_item_id", out.WorkItemID.String())
-		return nil
-	}
-	h.log.InfoContext(ctx, "tasks: follow-up auto-created",
-		"lead_id", leadID, "work_item_id", out.WorkItemID.String(),
-		"tenant_id", evt.TenantIDClaim.String(), "due_at", due.Format(time.RFC3339))
 	return nil
 }

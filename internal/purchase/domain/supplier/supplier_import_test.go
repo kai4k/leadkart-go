@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -18,10 +19,10 @@ func manufacturerWithoutLicences() supplier.NewInput {
 
 func TestNewImported_ManufacturerWithoutLicencesIsIncomplete(t *testing.T) {
 	t.Parallel()
-	s, err := supplier.NewImported(manufacturerWithoutLicences())
+	s, err := supplier.NewImported(manufacturerWithoutLicences(), anOrigin())
 	require.NoError(t, err)
 	require.Equal(t, []string{"drug_licence", "mfg_licence"}, completeness.Fields(s.MissingFields()))
-	require.Empty(t, s.PullEvents(), "an import records no event: one integration event per chunk")
+	require.Len(t, s.PullEvents(), 1, "the Registered event, which the adapter batches into one per chunk")
 	require.True(t, s.IsActive())
 }
 
@@ -42,7 +43,7 @@ func TestNewImported_GapsByKindBlockReceivingGoods(t *testing.T) {
 	} {
 		in := manufacturerWithoutLicences()
 		in.Details.Kind = tc.kind
-		s, err := supplier.NewImported(in)
+		s, err := supplier.NewImported(in, anOrigin())
 		require.NoError(t, err, tc.kind)
 		require.Equal(t, tc.want, s.MissingFields(), tc.kind)
 	}
@@ -50,10 +51,10 @@ func TestNewImported_GapsByKindBlockReceivingGoods(t *testing.T) {
 
 func TestNewImported_ATraderWithItsDrugLicenceIsComplete(t *testing.T) {
 	t.Parallel()
-	s, err := supplier.NewImported(input(trader()))
+	s, err := supplier.NewImported(input(trader()), anOrigin())
 	require.NoError(t, err)
 	require.Empty(t, s.MissingFields(), "a trader needs no manufacturing licence")
-	full, err := supplier.NewImported(input(manufacturer()))
+	full, err := supplier.NewImported(input(manufacturer()), anOrigin())
 	require.NoError(t, err)
 	require.Empty(t, full.MissingFields(), "a manufacturer with both licences is complete")
 }
@@ -79,7 +80,7 @@ func TestRequireLicencesToReceive(t *testing.T) {
 		{"a trader with its licence", trader(), ""},
 		{"a manufacturer with both", manufacturer(), ""},
 	} {
-		s, err := supplier.NewImported(input(tc.d))
+		s, err := supplier.NewImported(input(tc.d), anOrigin())
 		require.NoError(t, err, tc.name)
 		err = s.RequireLicencesToReceive()
 		if tc.field == "" {
@@ -93,7 +94,7 @@ func TestRequireLicencesToReceive(t *testing.T) {
 	}
 	noMfg := manufacturer()
 	noMfg.MfgLicence = ""
-	s, err := supplier.NewImported(input(noMfg))
+	s, err := supplier.NewImported(input(noMfg), anOrigin())
 	require.NoError(t, err)
 	m, ok := errors.AsType[*completeness.MissingError](s.RequireLicencesToReceive())
 	require.True(t, ok)
@@ -104,7 +105,7 @@ func TestNewImported_OneMissingLicenceIsOneGap(t *testing.T) {
 	t.Parallel()
 	d := manufacturer()
 	d.MfgLicence = ""
-	s, err := supplier.NewImported(input(d))
+	s, err := supplier.NewImported(input(d), anOrigin())
 	require.NoError(t, err)
 	require.Equal(t, []string{"mfg_licence"}, completeness.Fields(s.MissingFields()))
 }
@@ -113,7 +114,7 @@ func TestNewImported_StateStaysRequired(t *testing.T) {
 	t.Parallel()
 	in := manufacturerWithoutLicences()
 	in.Details.StateCode = ""
-	_, err := supplier.NewImported(in)
+	_, err := supplier.NewImported(in, anOrigin())
 	require.ErrorIs(t, err, supplier.ErrInvalid, "a supplier with neither a GSTIN nor a state is to fix (Ruling 12)")
 }
 
@@ -123,20 +124,20 @@ func TestNewImported_ExactlyOneAuthor(t *testing.T) {
 
 	byOperator := manufacturerWithoutLicences()
 	byOperator.Actor, byOperator.Operator = "", operator
-	s, err := supplier.NewImported(byOperator)
+	s, err := supplier.NewImported(byOperator, anOrigin())
 	require.NoError(t, err, "LeadKart staff import inside operator scope without a membership (H1)")
 	require.Equal(t, operator, s.OperatorPersonID())
 	require.True(t, s.CreatedBy().IsZero())
 
 	both := manufacturerWithoutLicences()
 	both.Operator = operator
-	_, err = supplier.NewImported(both)
+	_, err = supplier.NewImported(both, anOrigin())
 	require.ErrorIs(t, err, supplier.ErrInvalid)
 	require.ErrorIs(t, err, completeness.ErrAuthor)
 
 	neither := manufacturerWithoutLicences()
 	neither.Actor = ""
-	_, err = supplier.NewImported(neither)
+	_, err = supplier.NewImported(neither, anOrigin())
 	require.ErrorIs(t, err, completeness.ErrAuthor)
 }
 
@@ -167,7 +168,7 @@ func TestKind_SupplierIsValid(t *testing.T) {
 
 func TestUpdate_ImportedManufacturerKeepsItsMissingLicences(t *testing.T) {
 	t.Parallel()
-	s, err := supplier.NewImported(manufacturerWithoutLicences())
+	s, err := supplier.NewImported(manufacturerWithoutLicences(), anOrigin())
 	require.NoError(t, err)
 	d := s.Details()
 	d.Phone = "+91 98765 43210"
@@ -202,7 +203,7 @@ func TestUpdate_BecomingAManufacturerNeedsTheLicences(t *testing.T) {
 
 func TestUpdate_AnImportedTraderKeepsItsMissingDrugLicence(t *testing.T) {
 	t.Parallel()
-	s, err := supplier.NewImported(input(supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}))
+	s, err := supplier.NewImported(input(supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27"}), anOrigin())
 	require.NoError(t, err)
 	d := s.Details()
 	d.Phone = "+91 98765 43210"
@@ -270,4 +271,26 @@ func TestBatchMaker(t *testing.T) {
 	require.NoError(t, err)
 	name, licence = tr.BatchMaker("Cipla Ltd", "MFG/GJ/777")
 	require.Equal(t, [2]string{"Cipla Ltd", "MFG/GJ/777"}, [2]string{name, licence})
+}
+
+func TestNewImported_RecordsRegisteredFromImport(t *testing.T) {
+	t.Parallel()
+	o := anOrigin()
+	s, err := supplier.NewImported(input(manufacturer()), o)
+	require.NoError(t, err)
+	require.Equal(t, &o, s.Origin())
+	require.Equal(t, []supplier.Event{supplier.Registered{SupplierID: s.ID(), TenantID: s.TenantID(),
+		Source: supplier.SourceImport, Origin: &o, Kind: supplier.KindManufacturer, At: now}}, s.PullEvents())
+}
+
+func TestNewImported_RefusesAnOriginNoKeyCanHold(t *testing.T) {
+	t.Parallel()
+	for name, o := range map[string]bulkimport.Origin{
+		"no import": {SourceKey: "S1"},
+		"no key":    {ImportID: uuid.New()},
+		"a NUL key": {ImportID: uuid.New(), SourceKey: "S\x001"},
+	} {
+		_, err := supplier.NewImported(input(manufacturer()), o)
+		require.ErrorIs(t, err, supplier.ErrInvalid, name)
+	}
 }

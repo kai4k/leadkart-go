@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -150,9 +151,7 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	if n := supplierCount(t, f, token); n != 4 {
 		t.Fatalf("after the commit: %d suppliers, want 4", n)
 	}
-	if claimed, held := ledgerRows(t, f, owner, rows); claimed != 3 || held != 2 {
-		t.Fatalf("after the commit: %d claimed keys, %d open inbox rows; want 3 and 2", claimed, held)
-	}
+	waitForClaims(t, f, owner, rows, 3, 2) // the chunk event's claims and holds reach the read models asynchronously
 	type importLine struct {
 		CreatedCount int    `json:"created_count"`
 		FailedCount  int    `json:"failed_count"`
@@ -173,7 +172,8 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 
 	// 3. A new run lands nothing twice: every landed row is already there, and each to-fix row has
 	// one open inbox row.
-	rerun := sendSuppliers(t, f, token, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
+	rerunID := uuid.New()
+	rerun := sendSuppliers(t, f, token, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: rerunID, FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
 	if got := landedStates(rerun.Results); !slices.Equal(got, []bulkimport.State{"already_there", "already_there", "to_fix", "already_there", "to_fix"}) {
 		t.Fatalf("rerun states = %v", got)
 	}
@@ -185,6 +185,13 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	if n := supplierCount(t, f, token); n != 4 {
 		t.Fatalf("after the rerun: %d suppliers, want 4", n)
 	}
+	// The rerun's holds reach the inbox through its chunk event; the log line of ITS import shows the chunk was
+	// applied (the inbox and the log are written in one transaction), and only then are the open rows read.
+	waitFor(t, "the rerun's chunk is on the import log", func() bool {
+		r := f.do(t, http.MethodGet, "/api/v1/imports/"+rerunID.String(), token, nil)
+		return r.status == http.StatusOK && decodeInto[importLine](t, r.body).FailedCount == 2
+	})
+	waitForClaims(t, f, owner, rows, 3, 2)
 	open := openInboxRows(t, f, owner, rows)
 	perKey := map[string]int{}
 	for _, row := range open {
@@ -192,6 +199,11 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	}
 	if len(open) != 2 || perKey["S3"] != 1 || perKey["S5"] != 1 {
 		t.Fatalf("open inbox rows per key = %v, want S3 and S5 once each", perKey)
+	}
+	for _, row := range open { // the open twin was refreshed by the rerun (its import the last to hold it), not held again
+		if row.LastImportID() != rerunID.String() {
+			t.Fatalf("open row %s is last held by import %s, want the rerun's %s", row.SourceKey(), row.LastImportID(), rerunID)
+		}
 	}
 }
 
@@ -206,15 +218,25 @@ func openInboxRows(t *testing.T, f e2eFixture, owner registeredTenant, rows []co
 	return open
 }
 
-// ledgerRows counts the rows' keys the source-key ledger holds and their open inbox rows.
+// ledgerRows counts the rows' keys the Import module's claimed-key read model holds and their open inbox rows
+// (the record is its own claim; the chunk's event feeds both).
 func ledgerRows(t *testing.T, f e2eFixture, owner registeredTenant, rows []command.ImportSupplierRow) (claimed, held int) {
 	t.Helper()
-	keys, err := importsadapters.NewSourceKeyLedger(f.Pool, pg.NewTransactor(f.Pool)).
-		GetByKeys(t.Context(), tenant.ID(owner.TenantID), string(bulkimport.KindSuppliers), sourceKeys(rows))
+	keys, err := importsadapters.NewClaimedKeys(f.Pool, pg.NewTransactor(f.Pool)).
+		ListByKeys(t.Context(), tenant.ID(owner.TenantID), bulkimport.KindSuppliers, sourceKeys(rows))
 	if err != nil {
 		t.Fatalf("claimed keys: %v", err)
 	}
 	return len(keys), len(openInboxRows(t, f, owner, rows))
+}
+
+// waitForClaims waits, bounded, until the read models hold exactly claimed keys and held open rows for rows.
+func waitForClaims(t *testing.T, f e2eFixture, owner registeredTenant, rows []command.ImportSupplierRow, claimed, held int) {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("%d claimed keys and %d open inbox rows", claimed, held), func() bool {
+		gotClaimed, gotHeld := ledgerRows(t, f, owner, rows)
+		return gotClaimed == claimed && gotHeld == held
+	})
 }
 
 func sourceKeys(rows []command.ImportSupplierRow) []string {
@@ -282,11 +304,16 @@ func TestE2E_SuppliersBulk_RowsHoldingNULAreHeld(t *testing.T) {
 	if r := res.Results[1].Reasons; len(r) != 1 || r[0].Code != "invalid_characters" || r[0].Field != "name" {
 		t.Fatalf("row 1 reasons = %+v, want invalid_characters on name", r)
 	}
-	held, err := importsadapters.NewInboxRepository(f.Pool, pg.NewTransactor(f.Pool)).
-		ListByFilter(t.Context(), tenant.ID(owner.TenantID), importsinbox.Filter{ImportID: importID.String(), Status: importsinbox.StatusOpen}, pagination.Cursor{}, 10)
-	if err != nil {
-		t.Fatalf("held rows: %v", err)
-	}
+	var held []*importsinbox.Row
+	waitFor(t, "the two to-fix rows are held in the inbox", func() bool { // the chunk event feeds the inbox asynchronously
+		var err error
+		held, err = importsadapters.NewInboxRepository(f.Pool, pg.NewTransactor(f.Pool)).
+			ListByFilter(t.Context(), tenant.ID(owner.TenantID), importsinbox.Filter{ImportID: importID.String(), Status: importsinbox.StatusOpen}, pagination.Cursor{}, 10)
+		if err != nil {
+			t.Fatalf("held rows: %v", err)
+		}
+		return len(held) == 2
+	})
 	keys := map[string]map[string]string{}
 	for _, row := range held {
 		var p map[string]string

@@ -76,7 +76,7 @@ func TestApplyAdvance(t *testing.T) {
 	require.EqualValues(t, 1, p.Version())
 	ev := p.PullEvents()
 	require.Len(t, ev, 1)
-	require.Equal(t, payment.ActionAdvanceApplied, ev[0].(payment.ChangedEvent).Action)
+	require.IsType(t, payment.AdvanceApplied{}, ev[0])
 }
 
 // An allocation names a bill or an opening payable (what was owed at the cut-over), exactly one; the

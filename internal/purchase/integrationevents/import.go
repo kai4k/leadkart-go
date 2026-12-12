@@ -9,10 +9,11 @@ import (
 )
 
 // SuppliersImportedV1 — one committed chunk of a supplier import (workbook importer, ADR 0081), or
-// one retry from the Import inbox (ChunkFacts.Retry): the suppliers it created, complete or incomplete,
-// in the chunk's row order. Its counts are the chunk's: Created counts the created and incomplete
-// rows, Failed the to-fix rows new to the inbox (0 on a retry). One event per chunk, never one per
-// supplier; the import log reads it. Wire alias: `purchase.suppliers_imported.v1`. Tenant-scoped.
+// one retry of held rows (ChunkFacts.Retry): the suppliers it created, complete or incomplete, in the
+// chunk's row order. Its counts are the chunk's: Created counts the created and incomplete rows, Failed
+// every to-fix row (0 on a retry). It is the one feed of the import log and the Import inbox (design
+// 2026-12-12 §4.2.3): ChunkFacts carries a claim per landed row, the to-fix rows to hold, the retried
+// rows' outcomes and the kinds a retry may cascade to. One event per chunk, never one per supplier. Wire alias: `purchase.suppliers_imported.v1`. Tenant-scoped.
 type SuppliersImportedV1 struct {
 	bulkimport.ChunkFacts
 	TenantIDClaim uuid.UUID   `json:"tenant_id"`
@@ -33,11 +34,11 @@ var (
 	_              = register(SuppliersImportedV1{})
 )
 
-// OpeningPayablesImportedV1 — one committed chunk of an opening_payables import (workbook importer,
-// ADR 0081), or one retry from the Import inbox (ChunkFacts.Retry): the opening payables it posted,
-// in the chunk's row order. Its ChunkFacts carry the counts, the keys it claimed and the to-fix rows
-// it holds for the Import inbox. One event per chunk, never one per payable; the imports module reads
-// it. Wire alias: `purchase.opening_payables_imported.v1`. Tenant-scoped.
+// OpeningPayablesImportedV1 — one committed chunk of an opening_payables import (workbook importer, ADR
+// 0081), or one retry of held rows (ChunkFacts.Retry): the opening payables it posted, in the chunk's row
+// order. As [SuppliersImportedV1], it is the one feed of the import log and the Import inbox, and carries
+// the chunk's claims, to-fix rows, retried rows and cascade kinds. One event per chunk. Wire alias
+// `purchase.opening_payables_imported.v1`. Tenant-scoped.
 type OpeningPayablesImportedV1 struct {
 	bulkimport.ChunkFacts
 	TenantIDClaim uuid.UUID   `json:"tenant_id"`

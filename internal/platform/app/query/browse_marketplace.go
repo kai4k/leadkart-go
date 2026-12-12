@@ -41,14 +41,14 @@ type MarketplaceLeadView struct {
 }
 
 // BrowseMarketplaceHandler returns a page of unsold marketplace leads matching
-// the filter. Reads via platformlead.Repository.ListForMarketplace to keep the
+// the filter. Reads via the platformlead repository's ListForMarketplace to keep the
 // read path consistent with the write-side RLS posture.
 type BrowseMarketplaceHandler struct {
-	leads platformlead.Repository
+	leads MarketplaceLister
 }
 
 // NewBrowseMarketplaceHandler wires the handler.
-func NewBrowseMarketplaceHandler(leads platformlead.Repository) BrowseMarketplaceHandler {
+func NewBrowseMarketplaceHandler(leads MarketplaceLister) BrowseMarketplaceHandler {
 	return BrowseMarketplaceHandler{leads: leads}
 }
 

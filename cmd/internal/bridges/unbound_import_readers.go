@@ -25,8 +25,8 @@ func (UnboundCustomerKeys) CustomersByKey(context.Context, tenant.ID, []string) 
 
 // UnboundHeldRows stands for the Import inbox's held-row query, for every module whose command reads
 // held rows (orders command.HeldRowReader; Purchase adopts it). It is the one placeholder: it fails closed
-// with [ErrImportReaderUnbound], never with a module's "row not found", which a released retry reads as a
-// stale row to skip. X1 replaces it with the Import inbox's reader.
+// with [ErrImportReaderUnbound], never with [bulkimport.ErrHeldRowNotFound]: a not-found would answer a false
+// 404 on the retry route, and a release would fail as [bulkimport.ErrReleasedRowAbsent]. X1 replaces it with the Import inbox's reader.
 type UnboundHeldRows struct{}
 
 // HeldRow answers [ErrImportReaderUnbound].

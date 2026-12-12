@@ -6,22 +6,27 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// Event is the sealed marker every job-work domain event satisfies.
+// Event is the sealed marker every jobwork domain event satisfies.
 type Event interface{ isJobWorkEvent() }
 
-// The actions a [ChangedEvent] names.
-const (
-	ActionSent     = "sent"
-	ActionReceived = "received"
-)
+// One event per fact (design 2026-12-12 §4.6): each type names one thing that happened.
 
-// ChangedEvent fires when material is sent and when a receipt comes back.
-type ChangedEvent struct {
+// Sent — material was sent to a job worker.
+type Sent struct {
 	ChallanID   ID
 	TenantID    tenant.ID
 	JobWorkerID string
-	Action      string
 	At          time.Time
 }
 
-func (ChangedEvent) isJobWorkEvent() {}
+func (Sent) isJobWorkEvent() {}
+
+// Received — a job worker's receipt came back.
+type Received struct {
+	ChallanID   ID
+	TenantID    tenant.ID
+	JobWorkerID string
+	At          time.Time
+}
+
+func (Received) isJobWorkEvent() {}

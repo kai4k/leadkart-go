@@ -1,4 +1,0 @@
-# TestArch_QueryHandlersReadThroughReadModels, platform: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
-# Owner N5 (M3): query handlers read through a ReadModel in app/query.
-internal/platform/app/query/browse_marketplace.go
-internal/platform/app/query/get_lead_credit_balance.go

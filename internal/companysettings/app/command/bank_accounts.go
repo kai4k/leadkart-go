@@ -31,7 +31,7 @@ func NewCreateBankAccountHandler(accounts bankaccount.Repository, now func() tim
 		panic("command: NewCreateBankAccountHandler accounts and newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCreateBankAccountHandler now required")
 	}
 	return CreateBankAccountHandler{accounts: accounts, now: now, newID: newID}
 }
@@ -70,7 +70,7 @@ func NewUpdateBankAccountHandler(accounts bankaccount.Repository, now func() tim
 		panic("command: NewUpdateBankAccountHandler accounts required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewUpdateBankAccountHandler now required")
 	}
 	return UpdateBankAccountHandler{accounts: accounts, now: now}
 }
@@ -109,7 +109,7 @@ func NewSetBankAccountActiveHandler(accounts bankaccount.Repository, now func() 
 		panic("command: NewSetBankAccountActiveHandler accounts required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewSetBankAccountActiveHandler now required")
 	}
 	return SetBankAccountActiveHandler{accounts: accounts, now: now}
 }

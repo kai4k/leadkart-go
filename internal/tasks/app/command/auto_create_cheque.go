@@ -56,7 +56,7 @@ func NewAutoCreateChequeFollowUpHandler(repo workitem.Repository, now func() tim
 		panic("command: NewAutoCreateChequeFollowUpHandler newWorkItemID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAutoCreateChequeFollowUpHandler now required")
 	}
 	return AutoCreateChequeFollowUpHandler{repo: repo, now: now, newWorkItemID: newWorkItemID}
 }

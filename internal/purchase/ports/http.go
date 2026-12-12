@@ -45,7 +45,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		return
 	}
 	if a.Now == nil {
-		a.Now = time.Now
+		panic("purchase: Application.Now is required")
 	}
 	s := server{log: log, a: a}
 	pu := permission.IdentityPermissions.Purchase

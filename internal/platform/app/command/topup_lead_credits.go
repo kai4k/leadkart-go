@@ -40,7 +40,7 @@ func NewTopupLeadCreditsHandler(
 	now func() time.Time,
 ) TopupLeadCreditsHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewTopupLeadCreditsHandler now required")
 	}
 	return TopupLeadCreditsHandler{uow: uow, credits: credits, now: now}
 }

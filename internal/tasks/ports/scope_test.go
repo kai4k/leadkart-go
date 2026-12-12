@@ -318,3 +318,21 @@ func TestListWorkItems_ForwardsTheScope(t *testing.T) {
 		t.Fatalf("an unresolved scope: %d (logs %q), want 500 and an ERROR log", rec.Code, logs.String())
 	}
 }
+
+// N3 (M2): the dashboard counts are as of the injected clock, never the wall clock. The world's
+// clock is 2026-11-20; every task falls due two days later, so they are upcoming (as of the wall clock they would be past).
+func TestTasksHTTP_AsOfComesFromTheInjectedClock(t *testing.T) {
+	t.Parallel()
+	w := newScopeWorld(t)
+	c := w.claims()
+	ctx := tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(c.TenantID))
+	rec := httptest.NewRecorder()
+	handleDashboard(silent(), w.app).ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/tasks/work-items/dashboard", http.NoBody))
+	var out DashboardResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v %s", err, rec.Body.String())
+	}
+	if out.Upcoming == 0 {
+		t.Errorf("upcoming %d of %d pending, want every due-in-two-days task upcoming as of the injected clock", out.Upcoming, out.TotalPending)
+	}
+}

@@ -43,7 +43,7 @@ func NewCreateUnverifiedContactHandler(
 		panic("command: NewCreateUnverifiedContactHandler newContactID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCreateUnverifiedContactHandler now required")
 	}
 	return CreateUnverifiedContactHandler{contacts: contacts, now: now, newContactID: newContactID}
 }

@@ -34,8 +34,7 @@ func NewReader(pool *pgxpool.Pool, tx *pg.Transactor) *Reader {
 }
 
 var (
-	_ query.SupplierNamer       = (*Reader)(nil)
-	_ query.SupplierTermsReader = (*Reader)(nil)
+	_ query.SupplierNamer = (*Reader)(nil)
 )
 
 // read runs fn on a tenant-scoped transaction (joining the caller's).
@@ -207,29 +206,6 @@ func (r *Reader) SupplierFactsByIDs(ctx context.Context, tenantID tenant.ID, ids
 	return out, err
 }
 
-// SupplierTermsByIDs answers the payment terms of the company's suppliers among ids (an id not of the
-// company is not answered).
-func (r *Reader) SupplierTermsByIDs(ctx context.Context, tenantID tenant.ID, ids []string) ([]query.SupplierPaymentTerms, error) {
-	tid, err := uuid.Parse(tenantID.String())
-	if err != nil {
-		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)
-	}
-	uids, err := pgconv.ParseUUIDs("supplier id", ids)
-	if err != nil {
-		return nil, fmt.Errorf("purchase reader: %w", err)
-	}
-	var out []query.SupplierPaymentTerms
-	err = r.read(ctx, tenantID, func(q *db.Queries) error {
-		rows, qerr := q.ListSupplierTermsByIDs(ctx, db.ListSupplierTermsByIDsParams{TenantID: pgconv.PgUUID(tid), Ids: uids})
-		for _, x := range rows {
-			out = append(out, query.SupplierPaymentTerms{ID: idStr(x.ID), PaymentTermsDays: int(x.PaymentTermsDays),
-				MSMECategory: supplier.MSMECategory(x.MsmeCategory)})
-		}
-		return qerr
-	})
-	return out, err
-}
-
 // SupplierFactsByNames answers, per name asked, every supplier of the company whose name equals it
 // as the list compares names (trimmed, case ignored).
 func (r *Reader) SupplierFactsByNames(ctx context.Context, tenantID tenant.ID, names []string) (map[string][]query.SupplierFact, error) {
@@ -368,4 +344,22 @@ func (r MaterialReader) Movements(ctx context.Context, tenantID tenant.ID, mater
 	}, func(x query.MovementRow) pagination.Cursor {
 		return pagination.Cursor{SortValue: x.OccurredAt, ID: x.ID}
 	})
+}
+
+// SupplierFactsByKeys answers the facts of the company's suppliers that carry one of keys as the key an
+// import landed them under, keyed by that key (a key no supplier of the company carries is absent).
+func (r *Reader) SupplierFactsByKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]query.SupplierFact, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)
+	}
+	out := map[string]query.SupplierFact{}
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.ListSupplierFactsBySourceKeys(ctx, db.ListSupplierFactsBySourceKeysParams{TenantID: pgconv.PgUUID(tid), SourceKeys: keys})
+		for _, x := range rows {
+			out[x.SourceKey] = query.SupplierFact{ID: idStr(x.ID), Name: x.Name, MfgLicence: x.MfgLicence}
+		}
+		return qerr
+	})
+	return out, err
 }

@@ -145,7 +145,7 @@ func New(in NewInput) (*Payment, error) {
 	p := &Payment{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, amount: in.AmountPaise,
 		method: in.Method, reference: ref, paidOn: in.PaidOn.UTC(), allocations: append([]Allocation(nil), in.Allocations...),
 		onAccount: in.AmountPaise - allocated, createdAt: now, createdBy: in.Actor}
-	p.recordEvent(ChangedEvent{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: p.amount, Action: ActionRecorded, At: now})
+	p.recordEvent(Recorded{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: p.amount, At: now})
 	return p, nil
 }
 
@@ -189,7 +189,7 @@ func (p *Payment) ApplyAdvance(as []Allocation, now time.Time) error {
 	p.allocations = mergeAllocations(p.allocations, as)
 	p.onAccount -= sum
 	p.version++
-	p.recordEvent(ChangedEvent{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: sum, Action: ActionAdvanceApplied, At: now.UTC()})
+	p.recordEvent(AdvanceApplied{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: sum, At: now.UTC()})
 	return nil
 }
 

@@ -23,21 +23,25 @@ type Commands struct {
 	CreateSupplier command.CreateSupplierHandler
 	ChangeSupplier command.ChangeSupplierHandler
 	// ImportSuppliers lands a suppliers workbook chunk row by row (ADR 0081). Nil until the composition
-	// root wires it with the ledger and the bulk import budget: Purchase then serves no import route.
-	ImportSuppliers     *command.ImportSuppliersHandler
-	CreateMaterial      command.CreateMaterialHandler
-	ChangeMaterial      command.ChangeMaterialHandler
-	CreatePurchaseOrder command.CreatePurchaseOrderHandler
-	ChangePurchaseOrder command.ChangePurchaseOrderHandler
-	PostGoodsReceipt    command.PostGoodsReceiptHandler
-	PostBill            command.PostBillHandler
-	AcceptBillVariance  command.AcceptBillVarianceHandler
-	RecordPayment       command.RecordPaymentHandler
-	ApplyAdvance        command.ApplyAdvanceHandler
-	IssueDebitNote      command.IssueDebitNoteHandler
-	RecordCreditNote    command.RecordCreditNoteHandler
-	SendJobWork         command.SendJobWorkHandler
-	ReceiveJobWork      command.ReceiveJobWorkHandler
+	// root wires it (the record is its own claim; the chunk's event feeds the Import inbox): Purchase then
+	// serves no import route.
+	ImportSuppliers *command.ImportSuppliersHandler
+	// ImportOpeningPayables lands an opening_payables workbook chunk row by row (design 2026-12-12 §4.3). Nil
+	// until the composition root wires it: Purchase then serves no such route.
+	ImportOpeningPayables *command.ImportOpeningPayableRowsHandler
+	CreateMaterial        command.CreateMaterialHandler
+	ChangeMaterial        command.ChangeMaterialHandler
+	CreatePurchaseOrder   command.CreatePurchaseOrderHandler
+	ChangePurchaseOrder   command.ChangePurchaseOrderHandler
+	PostGoodsReceipt      command.PostGoodsReceiptHandler
+	PostBill              command.PostBillHandler
+	AcceptBillVariance    command.AcceptBillVarianceHandler
+	RecordPayment         command.RecordPaymentHandler
+	ApplyAdvance          command.ApplyAdvanceHandler
+	IssueDebitNote        command.IssueDebitNoteHandler
+	RecordCreditNote      command.RecordCreditNoteHandler
+	SendJobWork           command.SendJobWorkHandler
+	ReceiveJobWork        command.ReceiveJobWorkHandler
 }
 
 // Queries aggregates all Purchase query handlers.

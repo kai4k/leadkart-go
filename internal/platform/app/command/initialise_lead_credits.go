@@ -47,7 +47,7 @@ func NewInitialiseLeadCreditsHandler(
 	now func() time.Time,
 ) InitialiseLeadCreditsHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewInitialiseLeadCreditsHandler now required")
 	}
 	return InitialiseLeadCreditsHandler{uow: uow, credits: credits, now: now}
 }

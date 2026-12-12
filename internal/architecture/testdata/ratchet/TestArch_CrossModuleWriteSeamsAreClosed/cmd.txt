@@ -4,6 +4,5 @@
 # Owner X3 (design 4.2, 4.3): the import seam goes; each module's kind lands through its own route.
 cmd/internal/bridges/import_landers.go:inventorycommand.ImportBatchesHandler
 cmd/internal/bridges/import_landers.go:inventorycommand.ImportProductsHandler
-cmd/internal/bridges/import_landers.go:purchasecommand.ImportSuppliersHandler
 cmd/internal/bridges/import_ledger.go:importscommand.LandRowsHandler
 # Owner X2 (design 4.1 row 22): Home reads its approvals queue through the Home query.

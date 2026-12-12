@@ -59,7 +59,7 @@ func NewCreateWorkItemHandler(
 		panic("command: NewCreateWorkItemHandler newWorkItemID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCreateWorkItemHandler now required")
 	}
 	return CreateWorkItemHandler{repo: repo, memberships: memberships, now: now, newWorkItemID: newWorkItemID}
 }
