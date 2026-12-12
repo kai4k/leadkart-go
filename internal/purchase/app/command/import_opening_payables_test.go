@@ -272,3 +272,17 @@ func TestImportOpeningPayables_RetryLandsUnderTheHeldImport(t *testing.T) {
 	require.Len(t, ev.Retried, 2)
 	require.Equal(t, &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "NOBODY"}, ev.Retried[1].WaitingFor)
 }
+
+// A key an earlier chunk of the SAME import landed is a repeat inside the workbook (ADR 0081 rule 2): the
+// second row is held as duplicate_in_workbook, not skipped as already there.
+func TestImportOpeningPayables_AKeyAnEarlierChunkOfTheImportLandedIsADuplicate(t *testing.T) {
+	t.Parallel()
+	r := newPayablesRig(t)
+	imp := uuid.New()
+	first := r.land(t, imp, false, payable("B1", "S30"))
+	require.Equal(t, []bulkimport.State{"created"}, states(first))
+	second := r.land(t, imp, false, payable("B1", "S30", billNumber("INV-OTHER")))
+	require.Equal(t, []bulkimport.State{"to_fix"}, states(second))
+	require.Equal(t, bulkimport.CodeDuplicateInWorkbook, second.Rows[0].Reasons[0].Code)
+	require.Len(t, r.w.openings.Store, 1)
+}

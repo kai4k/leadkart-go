@@ -89,11 +89,11 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ss []*su
 }
 
 // ListIDsBySourceKeys answers the keys among keys that a supplier of the tenant carries, with its id.
-func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]supplier.ID, error) {
-	out := map[string]supplier.ID{}
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]supplier.Keyed, error) {
+	out := map[string]supplier.Keyed{}
 	for _, o := range r.Suppliers {
 		if og := o.Origin(); og != nil && o.TenantID() == tenantID && slices.Contains(keys, og.SourceKey) {
-			out[og.SourceKey] = o.ID()
+			out[og.SourceKey] = supplier.Keyed{ID: o.ID(), ImportID: og.ImportID}
 		}
 	}
 	return out, nil

@@ -162,7 +162,7 @@ JOIN   purchase.suppliers s ON s.tenant_id = sqlc.arg('tenant_id') AND s.name_ke
 -- The suppliers of the company that carry one of the keys as the key an import landed them under (rule 3,
 -- already_there; design 2026-12-12 §4.2.1). Served by uq_purchase_suppliers_source_key; bounded by the keys
 -- asked (one chunk's).
-SELECT source_key::text AS source_key, id
+SELECT source_key::text AS source_key, id, import_id
 FROM   purchase.suppliers
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    source_key = ANY(sqlc.arg('keys')::text[]);

@@ -73,7 +73,7 @@ JOIN   purchase.opening_payables o
 -- name: ListOpeningPayableIDsBySourceKeys :many
 -- The company's openings carrying one of the source keys (the record is its own claim: design 2026-12-12
 -- §4.2.1). Served by uq_purchase_opening_payables_source_key.
-SELECT id, source_key
+SELECT id, source_key, import_id
 FROM   purchase.opening_payables
 WHERE  tenant_id  = sqlc.arg('tenant_id')
 AND    source_key = ANY(sqlc.arg('source_keys')::text[]);

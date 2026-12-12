@@ -214,7 +214,8 @@ func NewImported(in NewInput, origin bulkimport.Origin) (*Supplier, error) {
 	now := in.Now.UTC()
 	s := &Supplier{id: in.ID, tenantID: in.TenantID, d: d, active: !in.Inactive, createdAt: now, updatedAt: now,
 		createdBy: in.Actor, operatorPersonID: in.Operator, origin: &origin}
-	s.record(Registered{SupplierID: s.id, TenantID: s.tenantID, Source: SourceImport, Origin: &origin, Kind: d.Kind, At: now})
+	recorded := origin // the event holds its own copy: the aggregate's provenance is not reachable through it
+	s.record(Registered{SupplierID: s.id, TenantID: s.tenantID, Source: SourceImport, Origin: &recorded, Kind: d.Kind, At: now})
 	return s, nil
 }
 
@@ -425,7 +426,16 @@ func (s *Supplier) CreatedBy() membership.ID { return s.createdBy }
 func (s *Supplier) OperatorPersonID() uuid.UUID { return s.operatorPersonID }
 
 // Origin returns the import and the row key the supplier landed under; nil for one made by hand.
-func (s *Supplier) Origin() *bulkimport.Origin { return s.origin }
+func (s *Supplier) Origin() *bulkimport.Origin { return copyOrigin(s.origin) }
+
+// copyOrigin is a copy of o, so a caller cannot change the provenance a record keeps; nil stays nil.
+func copyOrigin(o *bulkimport.Origin) *bulkimport.Origin {
+	if o == nil {
+		return nil
+	}
+	c := *o
+	return &c
+}
 
 // PullEvents drains the recorded domain events.
 func (s *Supplier) PullEvents() []Event {

@@ -371,7 +371,7 @@ func TestOpeningPayableRepository_SourceKeyAndNaturalKeyUnique(t *testing.T) {
 	require.Equal(t, &bulkimport.Origin{ImportID: imp, SourceKey: "B1"}, got.Origin(), "the key travels on the record")
 	byKey, err := b.openings.ListIDsBySourceKeys(ctx, b.tid, []string{"B1", "B2", "B3"})
 	require.NoError(t, err)
-	require.Equal(t, map[string]openingpayable.ID{"B1": a.ID(), "B2": c.ID()}, byKey)
+	require.Equal(t, map[string]openingpayable.Keyed{"B1": {ID: a.ID(), ImportID: imp}, "B2": {ID: c.ID(), ImportID: imp}}, byKey)
 	none, err := b.openings.ListIDsBySourceKeys(ctx, tenant.ID(ids.NewV7().String()), []string{"B1"})
 	require.NoError(t, err)
 	require.Empty(t, none, "another company's keys are not this one's")

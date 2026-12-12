@@ -426,7 +426,7 @@ func (q *Queries) ListSupplierFactsBySourceKeys(ctx context.Context, arg ListSup
 }
 
 const listSupplierIDsBySourceKeys = `-- name: ListSupplierIDsBySourceKeys :many
-SELECT source_key::text AS source_key, id
+SELECT source_key::text AS source_key, id, import_id
 FROM   purchase.suppliers
 WHERE  tenant_id = $1
 AND    source_key = ANY($2::text[])
@@ -440,6 +440,7 @@ type ListSupplierIDsBySourceKeysParams struct {
 type ListSupplierIDsBySourceKeysRow struct {
 	SourceKey string
 	ID        pgtype.UUID
+	ImportID  pgtype.UUID
 }
 
 // The suppliers of the company that carry one of the keys as the key an import landed them under (rule 3,
@@ -454,7 +455,7 @@ func (q *Queries) ListSupplierIDsBySourceKeys(ctx context.Context, arg ListSuppl
 	var items []ListSupplierIDsBySourceKeysRow
 	for rows.Next() {
 		var i ListSupplierIDsBySourceKeysRow
-		if err := rows.Scan(&i.SourceKey, &i.ID); err != nil {
+		if err := rows.Scan(&i.SourceKey, &i.ID, &i.ImportID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

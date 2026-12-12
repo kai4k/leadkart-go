@@ -326,7 +326,8 @@ func NewImported(in NewInput, origin bulkimport.Origin) (*OpeningPayable, error)
 		return nil, err
 	}
 	o.origin = &origin
-	o.record(Registered{PayableID: o.id, TenantID: o.tenantID, SupplierID: o.supplierID, OpenPaise: o.openPaise, Origin: &origin, At: o.createdAt})
+	recorded := origin // the event holds its own copy: the aggregate's provenance is not reachable through it
+	o.record(Registered{PayableID: o.id, TenantID: o.tenantID, SupplierID: o.supplierID, OpenPaise: o.openPaise, Origin: &recorded, At: o.createdAt})
 	return o, nil
 }
 
@@ -346,4 +347,10 @@ func (o *OpeningPayable) PullEvents() []Event {
 }
 
 // Origin returns the import and row key the entry landed under; nil for one no import landed.
-func (o *OpeningPayable) Origin() *bulkimport.Origin { return o.origin }
+func (o *OpeningPayable) Origin() *bulkimport.Origin {
+	if o.origin == nil {
+		return nil
+	}
+	c := *o.origin
+	return &c
+}

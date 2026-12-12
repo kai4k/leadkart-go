@@ -43,8 +43,8 @@ func NewHeldRowsReleasedSubscriber(suppliers command.ImportSuppliersHandler, pay
 
 // Handle is the typed cqrs handler for `imports.held_rows_released.v1`. Another module's kind is none of its
 // business (nil). A row the inbox no longer holds open at the version released (edited, dismissed or
-// landed since), or one whose payload is no row, is acknowledged and logged: there is nothing to retry. A
-// failure to land (a store error, a key another commit took) is returned and retried.
+// landed since), or one whose payload is no row, is skipped and logged: there is nothing to retry for it,
+// and the other rows of the release land. A failure to land (a store error, a key another commit took) is returned and retried.
 func (h *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importsevents.HeldRowsReleasedV1) error {
 	kind := bulkimport.Kind(evt.Kind)
 	if kind != bulkimport.KindSuppliers && kind != bulkimport.KindOpeningPayables {
@@ -61,11 +61,17 @@ func (h *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	tid := tenant.ID(evt.TenantIDClaim.String())
 	// The chunk is the release's: a redelivery is the same chunk to the import log.
 	chunkID := uuid.NewSHA1(evt.ReleaseID, []byte(evt.Kind+evt.ImportID.String()))
+	// A row gone stale since the release (dismissed, edited, landed, no longer a row) is skipped and told here;
+	// the rest of the group lands. Nothing left lands nothing, and records no chunk.
+	stale := func(row bulkimport.RowRef, cause error) {
+		h.log.WarnContext(ctx, "purchase: released row skipped", "release_id", evt.ReleaseID.String(), "kind", evt.Kind,
+			"import_id", evt.ImportID.String(), "row_id", row.RowID.String(), "version", row.Version, "reason", cause.Error())
+	}
 	var err error
 	if kind == bulkimport.KindSuppliers {
-		_, err = h.suppliers.Handle(ctx, command.ImportSuppliersCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunkID})
+		_, err = h.suppliers.Handle(ctx, command.ImportSuppliersCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunkID, Released: true, OnStale: stale})
 	} else {
-		_, err = h.payables.Handle(ctx, command.ImportOpeningPayableRowsCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunkID})
+		_, err = h.payables.Handle(ctx, command.ImportOpeningPayableRowsCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunkID, Released: true, OnStale: stale})
 	}
 	switch {
 	case err == nil:

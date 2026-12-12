@@ -119,8 +119,8 @@ func (r *SupplierRepository) ListLiveGSTINs(ctx context.Context, tenantID tenant
 
 // ListIDsBySourceKeys satisfies [supplier.Repository]: the keys among keys that a supplier of tenantID
 // carries, with its id; it joins the transaction on ctx.
-func (r *SupplierRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]supplier.ID, error) {
-	out := map[string]supplier.ID{}
+func (r *SupplierRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]supplier.Keyed, error) {
+	out := map[string]supplier.Keyed{}
 	if len(keys) == 0 {
 		return out, nil
 	}
@@ -134,7 +134,7 @@ func (r *SupplierRepository) ListIDsBySourceKeys(ctx context.Context, tenantID t
 			return fmt.Errorf("supplier repo: ids by source keys: %w", err)
 		}
 		for _, row := range rows {
-			out[row.SourceKey] = supplier.ID(pgconv.UUIDFromPg(row.ID).String())
+			out[row.SourceKey] = supplier.Keyed{ID: supplier.ID(pgconv.UUIDFromPg(row.ID).String()), ImportID: pgconv.UUIDFromPg(row.ImportID)}
 		}
 		return nil
 	})

@@ -82,7 +82,7 @@ func TestSupplierRepository_SourceKeyIsUnique(t *testing.T) {
 
 	keys, err := repo.ListIDsBySourceKeys(ctx, tid, []string{"S1", "S2", "S3"})
 	require.NoError(t, err)
-	require.Equal(t, map[string]supplier.ID{"S1": first.ID()}, keys)
+	require.Equal(t, map[string]supplier.Keyed{"S1": {ID: first.ID(), ImportID: imp}}, keys, "the key answers its record and the import that landed it")
 	none, err := repo.ListIDsBySourceKeys(ctx, tenant.ID(ids.NewV7().String()), []string{"S1"})
 	require.NoError(t, err)
 	require.Empty(t, none, "another company's keys are not this one's")

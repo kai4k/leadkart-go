@@ -138,3 +138,30 @@ func TestHeldRowsReleased_AStaleRowIsAcknowledged(t *testing.T) {
 	require.Error(t, r.sub.Handle(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), other))
 	require.Empty(t, r.suppliers.Suppliers)
 }
+
+// One stale row of a released group does not block the rest: the open row lands, the one edited since
+// (version 3) is skipped. A group of only stale rows lands nothing and records no chunk.
+func TestHeldRowsReleased_AStaleRowDoesNotBlockTheRest(t *testing.T) {
+	t.Parallel()
+	r := newReleaseRig()
+	imp := uuid.New()
+	stale := r.release(bulkimport.KindSuppliers, imp, command.ImportSupplierRow{Key: "S1", Name: "Stale Co", Kind: "Packing", State: "27"})
+	fresh := r.release(bulkimport.KindSuppliers, imp, command.ImportSupplierRow{Key: "S2", Name: "Fresh Co", Kind: "Packing", State: "27"})
+	v := r.held[stale.Rows[0].RowID]
+	v.Version = 3
+	r.held[stale.Rows[0].RowID] = v
+
+	both := *fresh
+	both.Rows = append([]importsevents.ReleasedRow{stale.Rows[0]}, fresh.Rows...)
+	require.NoError(t, r.handle(t, &both))
+	require.Len(t, r.suppliers.Suppliers, 1, "the fresh row lands")
+	require.Len(t, r.chunks.events, 1)
+	ev := r.chunks.events[0].(integrationevents.SuppliersImportedV1)
+	require.Len(t, ev.Retried, 1, "only the row that was retried is reported")
+	require.Equal(t, fresh.Rows[0].RowID, ev.Retried[0].RowID)
+
+	only := *stale
+	require.NoError(t, r.handle(t, &only))
+	require.Len(t, r.suppliers.Suppliers, 1)
+	require.Len(t, r.chunks.events, 1, "all stale: no chunk recorded")
+}

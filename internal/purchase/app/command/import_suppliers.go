@@ -74,7 +74,10 @@ type ImportSuppliersCommand struct {
 	Request   bulkimport.LandingRequest[ImportSupplierRow]
 	CommandID uuid.UUID
 	Retry     *bulkimport.RetryOf
-	ChunkID   uuid.UUID
+	// Released and OnStale are the released-rows subscriber's: see [chunkIn].
+	Released bool
+	OnStale  func(row bulkimport.RowRef, cause error)
+	ChunkID  uuid.UUID
 }
 
 // ImportEventEnqueuer writes the chunk events no aggregate carries to the outbox, in the transaction on
@@ -130,7 +133,8 @@ func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersC
 		land: func(ctx context.Context, req bulkimport.LandingRequest[ImportSupplierRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
-		chunkIn[ImportSupplierRow]{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry})
+		chunkIn[ImportSupplierRow]{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
+			Released: cmd.Released, OnStale: cmd.OnStale})
 }
 
 // land writes what decide judged, in the transaction on ctx: the new suppliers (their Registered event
@@ -187,20 +191,17 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 	for _, r := range rows {
 		keys = append(keys, r.Key)
 	}
-	there, err := h.suppliers.ListIDsBySourceKeys(ctx, tenantID, keys)
+	there, err := h.suppliers.ListIDsBySourceKeys(ctx, tenantID, storableKeys(keys))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("import suppliers: known keys: %w", err)
 	}
-	// The record says the key is there, whoever landed it: a key an earlier chunk of this very import landed is
-	// already there too (the repeat in the workbook is only a key not yet landed). So the import a found key
-	// names is no import's id, as bulkimport.Triage reads it.
-	anyImport := uuid.Max
+	// The record says the key is there, and which import landed it: Triage tells a repeat inside this import
+	// (duplicate_in_workbook, ADR 0081 rule 2) from a key an earlier import landed (already_there). On a
+	// retry TriageImport is the nil id, so a key the retried row's own import landed since is already there.
 	known := make(map[string]bulkimport.Known, len(there))
-	for k, id := range there {
-		known[k] = bulkimport.Known{RecordID: id.String(), ImportID: anyImport}
+	for k, r := range there {
+		known[k] = bulkimport.Known{RecordID: r.ID.String(), ImportID: r.ImportID}
 	}
-	// A retry lands a row its import held: a key that import landed since (another row of it) is already
-	// there, not a repeat in the workbook.
 	out := bulkimport.Triage(bulkimport.KindSuppliers, bulkimport.TriageImport(req.ImportID, retry), rows, known, req.AssumeKeys[bulkimport.KindSuppliers])
 	drafts := make([]supplierDraft, len(rows))
 	gstinDrafts := make([]supplier.Draft, len(rows)) // the rows still to decide, for the one GSTIN rule

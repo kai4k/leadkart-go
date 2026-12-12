@@ -25,6 +25,10 @@ type chunkIn[R any] struct { // arch-test:bare-any-generic — R is a kind's row
 	Request   bulkimport.LandingRequest[R]
 	CommandID uuid.UUID
 	Retry     *bulkimport.RetryOf
+	// Released marks a retry the inbox released (a parent landed): a row that went stale meanwhile is skipped,
+	// told to OnStale, and the rest lands; without it one stale row refuses the whole retry (the route's rule).
+	Released bool
+	OnStale  func(row bulkimport.RowRef, cause error)
 }
 
 // chunkSteps is what a per-row kind brings to [runChunk]: its transaction and held-row reader, a dry run
@@ -75,14 +79,19 @@ func retryChunk[R any](ctx context.Context, s chunkSteps[R], in chunkIn[R]) (bul
 	if err := completeness.CheckAuthor(authorOf(in.Actor), in.Actor.OperatorPersonID); err != nil {
 		return bulkimport.LandingResult{}, fmt.Errorf("import %s: %w", s.kind, err)
 	}
-	req, err := readHeldRows[R](ctx, s.held, in.TenantID, s.kind, in.Retry)
+	req, kept, err := readHeldRows[R](ctx, s.held, in, s.kind)
 	if err != nil {
 		return bulkimport.LandingResult{}, err
 	}
+	if len(kept) == 0 { // every released row went stale: nothing to land, no chunk to record
+		return bulkimport.LandingResult{}, nil
+	}
+	retry := *in.Retry
+	retry.Rows = kept
 	var out []bulkimport.Landed
 	err = s.uow.WithinTenantTx(ctx, in.TenantID.String(), func(ctx context.Context) error {
 		var lerr error
-		out, lerr = s.land(ctx, req, in.Retry)
+		out, lerr = s.land(ctx, req, &retry)
 		return lerr
 	})
 	if err = asConflict(s.kind, err); err != nil {
@@ -121,35 +130,59 @@ func authorOf(a bulkimport.Actor) string {
 
 // readHeldRows reads the rows of a retry into the chunk they land as: every row open, at the version
 // asked, of kind, of one import, its payload strictly a row R. A row the inbox does not know, or of
-// another kind, is [ErrHeldRowNotFound]
-// (a kind's retry never reveals another's rows).
-func readHeldRows[R any](ctx context.Context, held HeldRowReader, tenantID tenant.ID, kind bulkimport.Kind, retry *bulkimport.RetryOf) (bulkimport.LandingRequest[R], error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
+// another kind, is [ErrHeldRowNotFound] (a kind's retry never reveals another's rows). A retry of the
+// route refuses on the first such row; a released retry (in.Released) skips it, tells in.OnStale, and
+// lands the rest. It answers the chunk and the references of the rows kept, in order.
+func readHeldRows[R any](ctx context.Context, held HeldRowReader, in chunkIn[R], kind bulkimport.Kind) (bulkimport.LandingRequest[R], []bulkimport.RowRef, error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
 	req := bulkimport.LandingRequest[R]{}
+	retry := in.Retry
 	if len(retry.Rows) == 0 || len(retry.Rows) > bulkimport.MaxRows {
-		return req, fmt.Errorf("import %s: retry: %w", kind, ErrHeldRowNotFound)
+		return req, nil, fmt.Errorf("import %s: retry: %w", kind, ErrHeldRowNotFound)
 	}
+	kept := make([]bulkimport.RowRef, 0, len(retry.Rows))
 	for _, ref := range retry.Rows {
-		v, err := held.HeldRow(ctx, tenantID, ref.RowID)
-		switch {
-		case err != nil:
-			return req, fmt.Errorf("import %s: retry: %w", kind, err)
-		case v.Kind != kind:
-			return req, fmt.Errorf("import %s: retry: %w", kind, ErrHeldRowNotFound)
-		case !v.Open:
-			return req, fmt.Errorf("import %s: retry: %w", kind, ErrHeldRowClosed)
-		case v.Version != ref.Version:
-			return req, fmt.Errorf("import %s: retry: %w", kind, ErrHeldRowMoved)
-		case req.ImportID != uuid.Nil && req.ImportID != v.ImportID:
-			return req, fmt.Errorf("import %s: retry: the rows are of two imports: %w", kind, ErrHeldRowNotFound)
+		row, importID, err := readHeldRow[R](ctx, held, in.TenantID, kind, ref)
+		if err == nil && req.ImportID != uuid.Nil && req.ImportID != importID {
+			err = ErrHeldRowNotFound // the rows are of two imports
 		}
-		row, err := decodeHeldRow[R](v.Payload)
 		if err != nil {
-			return req, fmt.Errorf("import %s: retry: %w", kind, err)
+			if in.Released && isStaleRow(err) {
+				if in.OnStale != nil {
+					in.OnStale(ref, err)
+				}
+				continue
+			}
+			return req, nil, fmt.Errorf("import %s: retry: %w", kind, err)
 		}
-		req.ImportID = v.ImportID
+		req.ImportID = importID
 		req.Rows = append(req.Rows, row)
+		kept = append(kept, ref)
 	}
-	return req, nil
+	return req, kept, nil
+}
+
+// readHeldRow reads one held row as a row R and the import that held it.
+func readHeldRow[R any](ctx context.Context, held HeldRowReader, tenantID tenant.ID, kind bulkimport.Kind, ref bulkimport.RowRef) (R, uuid.UUID, error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
+	var zero R
+	v, err := held.HeldRow(ctx, tenantID, ref.RowID)
+	switch {
+	case err != nil:
+		return zero, uuid.Nil, err
+	case v.Kind != kind:
+		return zero, uuid.Nil, ErrHeldRowNotFound
+	case !v.Open:
+		return zero, uuid.Nil, ErrHeldRowClosed
+	case v.Version != ref.Version:
+		return zero, uuid.Nil, ErrHeldRowMoved
+	}
+	row, err := decodeHeldRow[R](v.Payload)
+	return row, v.ImportID, err
+}
+
+// isStaleRow is a held row that is no longer there to retry: gone, closed, edited since or no longer a row.
+func isStaleRow(err error) bool {
+	return errors.Is(err, ErrHeldRowNotFound) || errors.Is(err, ErrHeldRowClosed) ||
+		errors.Is(err, ErrHeldRowMoved) || errors.Is(err, ErrHeldPayloadInvalid)
 }
 
 // decodeHeldRow reads a held payload strictly into a row: an unknown member, or text that is no row, is
@@ -180,4 +213,16 @@ func chunkIDs(tenantID tenant.ID, what string, ids []string) (uuid.UUID, []uuid.
 		out = append(out, id)
 	}
 	return tid, out, nil
+}
+
+// storableKeys is keys without the ones no record can hold (blank, over-long, holding U+0000): such a key
+// is its row's own problem (bulkimport.Triage), and the database must never be asked for it.
+func storableKeys(keys []string) []string {
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if bulkimport.SourceKeyCode(k) == "" {
+			out = append(out, k)
+		}
+	}
+	return out
 }

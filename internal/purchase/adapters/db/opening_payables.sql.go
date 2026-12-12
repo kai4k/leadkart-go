@@ -233,7 +233,7 @@ func (q *Queries) ListOpeningPayableIDsByKeys(ctx context.Context, arg ListOpeni
 }
 
 const listOpeningPayableIDsBySourceKeys = `-- name: ListOpeningPayableIDsBySourceKeys :many
-SELECT id, source_key
+SELECT id, source_key, import_id
 FROM   purchase.opening_payables
 WHERE  tenant_id  = $1
 AND    source_key = ANY($2::text[])
@@ -247,6 +247,7 @@ type ListOpeningPayableIDsBySourceKeysParams struct {
 type ListOpeningPayableIDsBySourceKeysRow struct {
 	ID        pgtype.UUID
 	SourceKey *string
+	ImportID  pgtype.UUID
 }
 
 // The company's openings carrying one of the source keys (the record is its own claim: design 2026-12-12
@@ -260,7 +261,7 @@ func (q *Queries) ListOpeningPayableIDsBySourceKeys(ctx context.Context, arg Lis
 	var items []ListOpeningPayableIDsBySourceKeysRow
 	for rows.Next() {
 		var i ListOpeningPayableIDsBySourceKeysRow
-		if err := rows.Scan(&i.ID, &i.SourceKey); err != nil {
+		if err := rows.Scan(&i.ID, &i.SourceKey, &i.ImportID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

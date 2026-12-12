@@ -55,6 +55,7 @@ func TestFromDomainEvent_MapsEveryFactToItsTopic(t *testing.T) {
 		{bill.VarianceAccepted{BillID: bill.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.bill_variance_accepted.v1"},
 		{bill.Paid{BillID: bill.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.bill_paid.v1"},
 		{bill.Debited{BillID: bill.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.bill_debited.v1"},
+		{openingpayable.Registered{PayableID: openingpayable.ID(newID()), TenantID: tid, SupplierID: sup, OpenPaise: 5, At: at}, "purchase.opening_payables_posted.v1"},
 		{payment.Recorded{PaymentID: payment.ID(newID()), TenantID: tid, SupplierID: sup, AmountPaise: 5, At: at}, "purchase.supplier_paid.v1"},
 		{payment.AdvanceApplied{PaymentID: payment.ID(newID()), TenantID: tid, SupplierID: sup, AmountPaise: 5, At: at}, "purchase.advance_applied.v1"},
 		{debitnote.Issued{NoteID: debitnote.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.debit_note_issued.v1"},

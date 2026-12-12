@@ -587,3 +587,23 @@ func TestImportSuppliers_TakenKeyIsImportConflict(t *testing.T) {
 	require.ErrorIs(t, err, bulkimport.ErrConflict)
 	require.Empty(t, r.events.events)
 }
+
+// A key an earlier chunk of the SAME import landed is a repeat inside the workbook (ADR 0081 rule 2): the
+// second row is held as duplicate_in_workbook, not skipped as already there with the first row's record.
+func TestImportSuppliers_AKeyAnEarlierChunkOfTheImportLandedIsADuplicate(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	imp := uuid.New()
+	land := func(rs ...command.ImportSupplierRow) bulkimport.LandingResult {
+		res, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID,
+			Actor:     bulkimport.Actor{MembershipID: uuid.MustParse(string(r.w.actor))},
+			Request:   bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: imp, FileName: "suppliers.xlsx", Rows: rs},
+			CommandID: uuid.New()})
+		require.NoError(t, err)
+		return res
+	}
+	require.Equal(t, []bulkimport.State{"created"}, states(land(supplierRow("D1", "First", gstin(validGSTIN27), licences(drugLicence, "")))))
+	second := land(supplierRow("D1", "Second", state("27"), licences(drugLicence, "")))
+	require.Equal(t, []bulkimport.State{"to_fix"}, states(second))
+	require.Equal(t, bulkimport.CodeDuplicateInWorkbook, second.Rows[0].Reasons[0].Code)
+}

@@ -30,7 +30,10 @@ type ImportOpeningPayableRowsCommand struct {
 	Request   bulkimport.LandingRequest[ImportOpeningPayableRow]
 	CommandID uuid.UUID
 	Retry     *bulkimport.RetryOf
-	ChunkID   uuid.UUID
+	// Released and OnStale are the released-rows subscriber's: see [chunkIn].
+	Released bool
+	OnStale  func(row bulkimport.RowRef, cause error)
+	ChunkID  uuid.UUID
 }
 
 // ImportOpeningPayableRowsHandler lands a chunk of a supplier's open bills row by row (ADR 0081, design
@@ -77,7 +80,8 @@ func (h ImportOpeningPayableRowsHandler) Handle(ctx context.Context, cmd ImportO
 		land: func(ctx context.Context, req bulkimport.LandingRequest[ImportOpeningPayableRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
-		chunkIn[ImportOpeningPayableRow]{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry})
+		chunkIn[ImportOpeningPayableRow]{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
+			Released: cmd.Released, OnStale: cmd.OnStale})
 }
 
 // land writes what decide judged, in the transaction on ctx: the entries (their Registered event drains
@@ -135,16 +139,19 @@ func (h ImportOpeningPayableRowsHandler) decide(ctx context.Context, cmd ImportO
 	for i, r := range rows {
 		keys[i] = r.Key
 	}
-	there, err := h.payables.ListIDsBySourceKeys(ctx, cmd.TenantID, keys)
+	there, err := h.payables.ListIDsBySourceKeys(ctx, cmd.TenantID, storableKeys(keys))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("import opening payables: known keys: %w", err)
 	}
-	// The record says the key is there, whoever landed it (see ImportSuppliersHandler.decide).
+	// The record says the key is there, and which import landed it: Triage tells a repeat inside this import
+	// (duplicate_in_workbook) from a key an earlier import landed (already_there).
 	known := make(map[string]bulkimport.Known, len(there))
-	for k, id := range there {
-		known[k] = bulkimport.Known{RecordID: id.String(), ImportID: uuid.Max}
+	for k, r := range there {
+		known[k] = bulkimport.Known{RecordID: r.ID.String(), ImportID: r.ImportID}
 	}
 	out := bulkimport.Triage(bulkimport.KindOpeningPayables, bulkimport.TriageImport(req.ImportID, retry), rows, known, req.AssumeKeys[bulkimport.KindOpeningPayables])
+	// The business day is the market's (its UTC offset is MARKET data, not a company setting: the policy's
+	// default is every company's), as the bills route reads it.
 	today := expiry.BusinessDay(now, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
 	drafts, err := h.link(ctx, cmd.TenantID, req, out, today)
 	if err != nil {
@@ -208,12 +215,12 @@ func (h ImportOpeningPayableRowsHandler) link(ctx context.Context, tid tenant.ID
 	}
 	parents := bulkimport.Parents{Resolved: map[string]string{}, Assumed: map[string]bool{}}
 	if len(partyKeys) > 0 {
-		got, err := h.suppliers.ListIDsBySourceKeys(ctx, tid, partyKeys)
+		got, err := h.suppliers.ListIDsBySourceKeys(ctx, tid, storableKeys(partyKeys))
 		if err != nil {
 			return nil, fmt.Errorf("import opening payables: suppliers: %w", err)
 		}
 		for k, id := range got {
-			parents.Resolved[k] = id.String()
+			parents.Resolved[k] = id.ID.String()
 		}
 	}
 	for _, k := range req.AssumeKeys[bulkimport.KindSuppliers] {

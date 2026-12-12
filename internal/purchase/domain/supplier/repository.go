@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -30,7 +32,7 @@ type Repository interface {
 
 	// ListIDsBySourceKeys answers, among keys, the suppliers of tenantID that carry one as the key an import
 	// landed them under (design 2026-12-12 §4.2.1: the record is its own claim), each with its id.
-	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]ID, error)
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
 
 	// ListLiveGSTINs answers, among gstins, those a live (active) supplier of tenantID holds, each with
 	// that supplier's id.
@@ -53,4 +55,11 @@ type Repository interface {
 type PaymentTerms struct {
 	Days int
 	MSME MSMECategory
+}
+
+// Keyed is a record named by its source key: its id and the import that landed it (what ADR 0081 rule 2
+// tells a repeat inside one workbook from a key an earlier import landed by).
+type Keyed struct {
+	ID       ID
+	ImportID uuid.UUID
 }

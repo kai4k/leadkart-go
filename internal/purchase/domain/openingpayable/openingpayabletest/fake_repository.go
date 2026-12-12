@@ -107,20 +107,20 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id op
 }
 
 // sourceKeys is the set of source keys tenantID's entries carry.
-func (f *FakeRepository) sourceKeys(tenantID tenant.ID) map[string]openingpayable.ID {
-	out := map[string]openingpayable.ID{}
+func (f *FakeRepository) sourceKeys(tenantID tenant.ID) map[string]openingpayable.Keyed {
+	out := map[string]openingpayable.Keyed{}
 	for id, p := range f.Store {
 		if o := p.Origin(); o != nil && p.TenantID() == tenantID {
-			out[o.SourceKey] = id
+			out[o.SourceKey] = openingpayable.Keyed{ID: id, ImportID: o.ImportID}
 		}
 	}
 	return out
 }
 
 // ListIDsBySourceKeys satisfies [openingpayable.Repository].
-func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]openingpayable.ID, error) {
+func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]openingpayable.Keyed, error) {
 	all := f.sourceKeys(tenantID)
-	out := make(map[string]openingpayable.ID, len(keys))
+	out := make(map[string]openingpayable.Keyed, len(keys))
 	for _, k := range keys {
 		if id, ok := all[k]; ok {
 			out[k] = id

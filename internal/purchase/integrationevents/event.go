@@ -14,11 +14,14 @@
 //   - purchase.debit_note_issued.v1, purchase.credit_note_recorded.v1
 //   - purchase.job_work_{sent,received}.v1
 //   - purchase.order_overdue.v1, purchase.bill_due.v1 — the daily scan
-//   - purchase.suppliers_imported.v1 — one committed chunk of a supplier import (ADR 0081)
+//   - purchase.opening_payables_posted.v1 — opening payables posted (batched: N by import)
+//   - purchase.suppliers_imported.v1, purchase.opening_payables_imported.v1 — one committed chunk of a
+//     workbook import (ADR 0081): its claims, to-fix rows and retried rows, the Import inbox's feed
 //
-// Purchase consumes nothing: it is driven by its own HTTP surface. Stock moves through Inventory's own
-// command inside the same transaction (a bridge at the composition root), so Inventory publishes its
-// own stock_movement_logged event.
+// Purchase consumes companysettings.policy_changed.v1 / policy_republished.v1 (its replica of the commerce
+// policy) and imports.held_rows_released.v1 (the rows of its kinds that a landed parent released). Stock
+// moves through Inventory's own command inside the same transaction (a bridge at the composition root), so
+// Inventory publishes its own stock_movement_logged event.
 package integrationevents
 
 import (

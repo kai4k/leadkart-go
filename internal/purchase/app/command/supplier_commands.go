@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -132,8 +133,12 @@ func (h ChangeSupplierHandler) Handle(ctx context.Context, cmd ChangeSupplierCom
 	if err := requireTenant("change supplier", cmd.TenantID); err != nil {
 		return ChangeSupplierResult{}, err
 	}
+	live, err := h.liveGSTINs(ctx, cmd)
+	if err != nil {
+		return ChangeSupplierResult{}, err
+	}
 	now := h.now()
-	err := h.suppliers.UpdateByID(ctx, cmd.TenantID, cmd.SupplierID, func(s *supplier.Supplier) (bool, error) {
+	err = h.suppliers.UpdateByID(ctx, cmd.TenantID, cmd.SupplierID, func(s *supplier.Supplier) (bool, error) {
 		var merr error
 		switch cmd.Change {
 		case SupplierUpdate:
@@ -146,9 +151,50 @@ func (h ChangeSupplierHandler) Handle(ctx context.Context, cmd ChangeSupplierCom
 			merr = errors.New("change supplier: unknown change")
 		}
 		if merr == nil && cmd.Change != SupplierDeactivate {
-			merr = refuseTakenGSTIN(ctx, h.suppliers, s)
+			merr = gstinClash(s, live)
 		}
 		return merr == nil, merr
 	})
 	return ChangeSupplierResult{}, err
+}
+
+// liveGSTINs reads, before the supplier's row is locked, the live supplier that holds the GSTIN this change
+// would leave on the supplier ([supplier.GSTINClashes]'s input); the closure under the lock only judges. nil
+// for a change that leaves no GSTIN to judge. The unique index stays the backstop for a race.
+func (h ChangeSupplierHandler) liveGSTINs(ctx context.Context, cmd ChangeSupplierCommand) (map[string]supplier.ID, error) {
+	var g string
+	switch cmd.Change {
+	case SupplierUpdate:
+		g = strings.ToUpper(strings.TrimSpace(cmd.Details.GSTIN)) // as the aggregate keeps it
+	case SupplierReactivate:
+		s, err := h.suppliers.GetByID(ctx, cmd.TenantID, cmd.SupplierID)
+		if err != nil {
+			return nil, err
+		}
+		g = s.Details().GSTIN
+	}
+	if g == "" {
+		return map[string]supplier.ID{}, nil
+	}
+	live, err := h.suppliers.ListLiveGSTINs(ctx, cmd.TenantID, []string{g})
+	if err != nil {
+		return nil, fmt.Errorf("supplier live gstins: %w", err)
+	}
+	return live, nil
+}
+
+// gstinClash is the pure judgement under the lock: [supplier.ErrGSTINTaken] when another supplier of live
+// holds the GSTIN s now carries as an active supplier (s itself is not its own clash).
+func gstinClash(s *supplier.Supplier, live map[string]supplier.ID) error {
+	others := make(map[string]supplier.ID, len(live))
+	for g, id := range live {
+		if id != s.ID() {
+			others[g] = id
+		}
+	}
+	d := []supplier.Draft{{GSTIN: s.Details().GSTIN, Active: s.IsActive()}}
+	if _, clash := supplier.GSTINClashes(d, others)[0]; clash {
+		return supplier.ErrGSTINTaken
+	}
+	return nil
 }

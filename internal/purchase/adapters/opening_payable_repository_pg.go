@@ -256,8 +256,8 @@ func openingPayableOrigin(row db.PurchaseOpeningPayable) *bulkimport.Origin {
 
 // ListIDsBySourceKeys satisfies [openingpayable.Repository]: one read of every key, in the ambient
 // transaction or a tenant-scoped read of its own.
-func (r *OpeningPayableRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]openingpayable.ID, error) {
-	out := make(map[string]openingpayable.ID, len(keys))
+func (r *OpeningPayableRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]openingpayable.Keyed, error) {
+	out := make(map[string]openingpayable.Keyed, len(keys))
 	if len(keys) == 0 {
 		return out, nil
 	}
@@ -272,7 +272,7 @@ func (r *OpeningPayableRepository) ListIDsBySourceKeys(ctx context.Context, tena
 		}
 		for _, row := range rows {
 			if row.SourceKey != nil {
-				out[*row.SourceKey] = openingpayable.ID(pgconv.UUIDFromPg(row.ID).String())
+				out[*row.SourceKey] = openingpayable.Keyed{ID: openingpayable.ID(pgconv.UUIDFromPg(row.ID).String()), ImportID: pgconv.UUIDFromPg(row.ImportID)}
 			}
 		}
 		return nil
