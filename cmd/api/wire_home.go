@@ -27,7 +27,7 @@ import (
 type homeWiring struct {
 	handler   homequery.SummaryHandler
 	team      homequery.TeamReader
-	approvals *homequery.ApprovalQueueHandler
+	approvals homequery.ApprovalQueueHandler
 	// completeness answers GET /data-completeness (workbook importer Task 12): each module counts its own
 	// records' gaps; Identity's tenant states the company's.
 	completeness *homequery.CompletenessHandler
@@ -56,7 +56,7 @@ func wireHome(deps hostDeps) homeWiring {
 		bridges.HomeOrderApprovals{Queue: ordersquery.NewOldestDecidableApprovalsHandler(wireOrdersApprovalReads(deps))},
 		bridges.HomeEmailChanges{List: identityquery.NewDecidableEmailChangeRequestsHandler(tx, identityadapters.NewEmailChangeRequestRepository(pool, tx), authorityReads, now)}, identityFacts)
 	return homeWiring{
-		approvals: &approvals,
+		approvals: approvals,
 		handler: homequery.NewSummaryHandler(homequery.Deps{
 			Orders:    ordersadapters.NewHomeFacts(pool, tx),
 			Leads:     crmadapters.NewLeadDirectory(pool, tx),

@@ -41,7 +41,7 @@ const (
 	// SourceStaffEmailChangeRequested one LeadKart staff decide, told to staff.
 	SourceEmailChangeRequested      = "email_change_request"
 	SourceStaffEmailChangeRequested = "staff_email_change_request"
-	// SourceMembersImported is one chunk of an import, told to the existing managers it adds reports to.
+	// SourceMembersImported is a registration event (a manual add or an import chunk), told to the managers it adds reports to.
 	SourceMembersImported = "members_imported"
 	// SourceMemberSignedInElsewhere is a member's login signing in on another device and ending its earlier
 	// session, told to that company (one device per login); the source id opens with the membership.

@@ -135,18 +135,23 @@ func TestCompanySettingsConstructors_PanicOnNilNow(t *testing.T) {
 	accounts := bankaccounttest.NewFakeRepository()
 	newID := func() string { return "id" }
 	for name, build := range map[string]func(){
-		"create bank account":   func() { command.NewCreateBankAccountHandler(accounts, nil, func() bankaccount.ID { return "a" }) },
-		"update bank account":   func() { command.NewUpdateBankAccountHandler(accounts, nil) },
-		"set bank account":      func() { command.NewSetBankAccountActiveHandler(accounts, nil) },
-		"change settings":       func() { command.NewChangeSettingsHandler(repo, nil, nil) },
-		"add gst rate":          func() { command.NewAddGSTRateHandler(repo, nil, newID) },
-		"update gst rate":       func() { command.NewUpdateGSTRateHandler(repo, nil) },
-		"republish":             func() { command.NewRepublishHandler(repo, nil) },
-		"add schedule class":    func() { command.NewAddScheduleClassHandler(repo, nil, newID) },
-		"rename schedule class": func() { command.NewRenameScheduleClassHandler(repo, nil) },
-		"deactivate class":      func() { command.NewDeactivateScheduleClassHandler(repo, nil) },
-		"reactivate class":      func() { command.NewReactivateScheduleClassHandler(repo, nil) },
+		"NewCreateBankAccountHandler":       func() { command.NewCreateBankAccountHandler(accounts, nil, func() bankaccount.ID { return "a" }) },
+		"NewUpdateBankAccountHandler":       func() { command.NewUpdateBankAccountHandler(accounts, nil) },
+		"NewSetBankAccountActiveHandler":    func() { command.NewSetBankAccountActiveHandler(accounts, nil) },
+		"NewChangeSettingsHandler":          func() { command.NewChangeSettingsHandler(repo, noUsage{}, nil) },
+		"NewAddGSTRateHandler":              func() { command.NewAddGSTRateHandler(repo, nil, newID) },
+		"NewUpdateGSTRateHandler":           func() { command.NewUpdateGSTRateHandler(repo, nil) },
+		"NewRepublishHandler":               func() { command.NewRepublishHandler(repo, nil) },
+		"NewAddScheduleClassHandler":        func() { command.NewAddScheduleClassHandler(repo, nil, newID) },
+		"NewRenameScheduleClassHandler":     func() { command.NewRenameScheduleClassHandler(repo, nil) },
+		"NewDeactivateScheduleClassHandler": func() { command.NewDeactivateScheduleClassHandler(repo, nil) },
+		"NewReactivateScheduleClassHandler": func() { command.NewReactivateScheduleClassHandler(repo, nil) },
 	} {
-		require.Panics(t, build, name)
+		require.PanicsWithValue(t, "command: "+name+" now required", build)
 	}
 }
+
+// noUsage is a ScheduleUsageReader with nothing to report: the nil-now row must reach the clock check.
+type noUsage struct{}
+
+func (noUsage) ProductsWithSchedule(context.Context, tenant.ID) (int64, error) { return 0, nil }

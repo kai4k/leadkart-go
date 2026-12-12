@@ -95,10 +95,13 @@ func approvalCaller(c homequery.Caller) approval.Caller {
 	return approval.Caller{
 		MembershipID: membership.ID(c.MembershipID), Rank: c.Rank, Impersonating: c.Impersonating,
 		MayApprove: func(k approval.Kind) bool {
-			if k == approval.KindDiscount {
+			switch k {
+			case approval.KindDiscount:
 				return c.MayApproveDiscount
+			case approval.KindWriteOff:
+				return c.MayApproveWriteOff
 			}
-			return c.MayApproveWriteOff
+			return false // a kind the Home does not know is not approved by it
 		},
 	}
 }

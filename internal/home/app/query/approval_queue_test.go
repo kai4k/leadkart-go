@@ -65,7 +65,7 @@ func TestApprovalQueue_CountIsTheSumAndCappedIsTheOr(t *testing.T) {
 	require.EqualValues(t, 3+100+2, got.Count)
 	require.True(t, got.CountCapped, "one capped queue makes the sum a floor")
 
-	exact := query.NewApprovalQueueHandler(permissionQueue{query.PermissionRequests{Count: 3}}, nil, nil, namesOf{})
+	exact := query.NewApprovalQueueHandler(permissionQueue{query.PermissionRequests{Count: 3}}, orderQueue{}, emailQueue{}, namesOf{})
 	got, err = exact.For(decider()).Decidable(t.Context(), "t1", 5)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, got.Count)
@@ -120,4 +120,5 @@ func TestApprovalQueue_NoQueueWhenTheCallerDecidesNothing(t *testing.T) {
 	require.False(t, query.ApprovalQueueHandler{}.For(decider()).Decides(), "no queue wired: nothing to decide in")
 
 	require.Panics(t, func() { query.NewApprovalQueueHandler(nil, nil, nil, nil) })
+	require.Panics(t, func() { query.NewApprovalQueueHandler(permissionQueue{}, orderQueue{}, nil, namesOf{}) }, "a queue left nil would silently under-count")
 }
