@@ -5,16 +5,15 @@
 // never join one already in ctx (the repositories do). A step of the dispatch that wrapped
 // itself in either would silently open a second transaction on a second connection: not
 // atomic, and a deadlock on a small pool. The behavioural proofs
-// (cmd/api/dispatch_transaction_e2e_test.go, notably the one-connection pool and the failure
-// injected at each step) catch it at run time; this gate catches the shape at review time.
+// (cmd/api/dispatch_saga_e2e_test.go, notably the one-connection pool: every saga step commits
+// on its own) catch it at run time; this gate catches the shape at review time.
 //
 // The invariants, each one a string the files must (not) contain:
 //   - the Inventory shipment step and the Orders dispatch step open no transaction of their own
 //     (no WithinTx / WithinTenantTx / UnitOfWork in their code);
-//   - the Dispatch handler opens exactly the one tenant transaction (WithinTenantTx);
-//   - both composition-root bridges fail closed when ctx carries no transaction: gated by
-//     TestArch_CrossModuleWriteSeamsAreClosed (bridges_arch_test.go), which checks every
-//     method of every seam file.
+//   - (X4E-4) the Dispatch handler of the dispatch no longer opens a transaction: the dispatch is a saga, so there is
+//     no Dispatch handler to gate; the two steps above and the repositories below go with the saga's last
+//     task (X4E-6), which deletes the cross-module shipment code they gate.
 //
 // arch-test:no-negative-fixture — the assertion target is the text of four production files;
 // a fixture that opened a nested transaction in one of them would itself break the build of
@@ -92,15 +91,6 @@ func TestArch_DispatchStepsJoinTheDispatchTransaction(t *testing.T) {
 		}
 	}
 
-	// The Dispatch handler: exactly one tenant transaction.
-	dispatch := read("internal/dispatch/app/command/status_transitions.go")
-	handler, ok := between(dispatch, "func (h MarkDispatchedHandler) Handle(", "// ----- MarkInTransit")
-	if !ok {
-		t.Fatal("internal/dispatch/app/command/status_transitions.go: MarkDispatchedHandler.Handle was not found")
-	}
-	if n := strings.Count(handler, "WithinTenantTx("); n != 1 {
-		t.Errorf("MarkDispatchedHandler.Handle opens %d tenant transactions; want exactly 1 (ADR 0072)", n)
-	}
 }
 
 // TestArch_DispatchPathRepositoriesJoinTheTransactionInCtx gates the root of the trap: a

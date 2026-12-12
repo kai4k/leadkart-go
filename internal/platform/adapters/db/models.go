@@ -280,6 +280,12 @@ type DispatchConsignmentNote struct {
 	CreatedByMembershipID pgtype.UUID
 	// The customer lead of the note's order, copied when the note is created (a note follows its order's lead scope, ADR 0076 N-9). Not an FK (ADR 0001).
 	CustomerLeadID pgtype.UUID
+	// The last dispatch attempt (a UUIDv7 minted per accepted request): an answer for another attempt is ignored (design X4E §2).
+	DispatchAttemptID   pgtype.UUID
+	DispatchRequestedAt pgtype.Timestamptz
+	DispatchRequestedBy pgtype.UUID
+	DispatchFailureCode string
+	DispatchFailedAt    pgtype.Timestamptz
 }
 
 // Cross-tenant email→tenant index for login. NOT RLS-scoped (intentional — login flow predates tenant context). Maintained via Watermill events.

@@ -57,7 +57,11 @@ func TestConsignmentNoteReader_ListPagesNarrowsAndStaysInTheCompany(t *testing.T
 	n1, n2, n3 := add(tid, leadA, base), add(tid, leadB, base.Add(time.Minute)), add(tid, leadA, base.Add(2*time.Minute))
 	add(other, leadA, base.Add(time.Hour))
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, n2.ID(), func(c *consignmentnote.ConsignmentNote) (bool, error) {
-		return true, c.MarkDispatched("DOCKET-1", membership.ID(ids.NewV7().String()), base.Add(3*time.Minute))
+		at, attempt := base.Add(3*time.Minute), ids.NewV7().String()
+		if err := c.RequestDispatch(attempt, "DOCKET-1", membership.ID(ids.NewV7().String()), at); err != nil {
+			return false, err
+		}
+		return c.CompleteDispatch(attempt, at), nil
 	}))
 
 	idsOf := func(rows []query.ConsignmentNoteView) []string {

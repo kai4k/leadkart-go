@@ -4,7 +4,8 @@
 //
 // Lifecycle:
 //
-//	pending → dispatched → in_transit → delivered | failed
+//	pending → dispatching → dispatched → in_transit → delivered | failed
+//	              ↘ dispatch_failed (a new attempt returns it to dispatching)
 //
 // Created by a subscriber on `orders.order_packed.v1` (warehouse
 // flips Order to packed; Dispatch creates a pending ConsignmentNote
@@ -49,6 +50,10 @@ var ErrInvalid = errors.New("consignmentnote: invalid")
 // ErrInvalidTransition — illegal (cur, target) status edge. Map to 409.
 var ErrInvalidTransition = errors.New("consignmentnote: invalid status transition")
 
+// ErrDispatchInProgress — the note is dispatching (a saga attempt is running): a person may not move it, and a
+// request to dispatch it with another docket is refused until the attempt settles. Map to 409 dispatch_in_progress.
+var ErrDispatchInProgress = errors.New("consignmentnote: a dispatch is in progress")
+
 // ID is a UUIDv7.
 type ID string
 
@@ -81,21 +86,28 @@ func (l LeadID) String() string { return string(l) }
 // ConsignmentNote is the aggregate root. One row per shipment in
 // `dispatch.consignment_notes`.
 type ConsignmentNote struct {
-	id                    ID
-	tenantID              tenant.ID
-	orderID               OrderID
-	customerLeadID        LeadID
-	status                Status
-	carrierName           string
-	docketNumber          string
-	boxCount              int32
-	weightGrams           int64
-	expectedDeliveryAt    *time.Time
-	dispatchedAt          *time.Time
-	inTransitAt           *time.Time
-	deliveredAt           *time.Time
-	failedAt              *time.Time
-	failureReason         string
+	id                 ID
+	tenantID           tenant.ID
+	orderID            OrderID
+	customerLeadID     LeadID
+	status             Status
+	carrierName        string
+	docketNumber       string
+	boxCount           int32
+	weightGrams        int64
+	expectedDeliveryAt *time.Time
+	dispatchedAt       *time.Time
+	inTransitAt        *time.Time
+	deliveredAt        *time.Time
+	failedAt           *time.Time
+	failureReason      string
+	// the saga of the last dispatch attempt (design X4E §2): its id, when and by whom it was asked, and how
+	// it ended when it failed. dispatchFailureCode and dispatchFailedAt are empty unless dispatch_failed.
+	dispatchAttemptID     string
+	dispatchRequestedAt   *time.Time
+	dispatchRequestedBy   membership.ID
+	dispatchFailureCode   FailureCode
+	dispatchFailedAt      *time.Time
 	createdAt             time.Time
 	createdByMembershipID membership.ID
 
@@ -212,6 +224,11 @@ type Snapshot struct {
 	DeliveredAt           *time.Time
 	FailedAt              *time.Time
 	FailureReason         string
+	DispatchAttemptID     string
+	DispatchRequestedAt   *time.Time
+	DispatchRequestedBy   membership.ID
+	DispatchFailureCode   FailureCode
+	DispatchFailedAt      *time.Time
 	CreatedAt             time.Time
 	CreatedByMembershipID membership.ID
 }
@@ -234,6 +251,11 @@ func UnmarshalFromDB(s Snapshot) *ConsignmentNote {
 		deliveredAt:           s.DeliveredAt,
 		failedAt:              s.FailedAt,
 		failureReason:         s.FailureReason,
+		dispatchAttemptID:     s.DispatchAttemptID,
+		dispatchRequestedAt:   s.DispatchRequestedAt,
+		dispatchRequestedBy:   s.DispatchRequestedBy,
+		dispatchFailureCode:   s.DispatchFailureCode,
+		dispatchFailedAt:      s.DispatchFailedAt,
 		createdAt:             s.CreatedAt,
 		createdByMembershipID: s.CreatedByMembershipID,
 	}
@@ -295,9 +317,40 @@ func (cn *ConsignmentNote) CreatedByMembershipID() membership.ID { return cn.cre
 
 // ----- State transitions ----------------------------------------------------
 
-// ValidateDocketNumber is the docket number rule of [ConsignmentNote.MarkDispatched] on its
-// own: required, within the database limit. The dispatch asks it before it moves any stock,
-// so a bad docket is refused before the order and the stock are touched.
+// DispatchAttemptID returns the id of the last dispatch attempt (a UUIDv7 minted when the dispatch was
+// accepted); empty until one was requested.
+func (cn *ConsignmentNote) DispatchAttemptID() string { return cn.dispatchAttemptID }
+
+// DispatchRequestedAt returns when the last attempt was asked (or sent again while stalled).
+func (cn *ConsignmentNote) DispatchRequestedAt() *time.Time { return cn.dispatchRequestedAt }
+
+// DispatchRequestedBy returns who asked for the last attempt: the actor of its outcome.
+func (cn *ConsignmentNote) DispatchRequestedBy() membership.ID { return cn.dispatchRequestedBy }
+
+// DispatchFailureCode returns why the last attempt failed; empty unless the note is dispatch_failed.
+func (cn *ConsignmentNote) DispatchFailureCode() FailureCode { return cn.dispatchFailureCode }
+
+// DispatchFailedAt returns when the last attempt failed; nil unless the note is dispatch_failed.
+func (cn *ConsignmentNote) DispatchFailedAt() *time.Time { return cn.dispatchFailedAt }
+
+// Stalled reports a dispatching note whose request is older than after: the answer did not arrive in
+// the time the saga needs. It is derived on read and never stored; there is no timer that fails the note
+// (a timer racing a late success is the one way to leave work half-done, design X4E §6).
+func (cn *ConsignmentNote) Stalled(now time.Time, after time.Duration) bool {
+	return IsStalled(cn.status, cn.dispatchRequestedAt, now, after)
+}
+
+// IsStalled is the rule of [ConsignmentNote.Stalled] on the three facts it reads, for the read side that holds a
+// row's status and request time without the aggregate.
+func IsStalled(status Status, requestedAt *time.Time, now time.Time, after time.Duration) bool {
+	return status == StatusDispatching && requestedAt != nil && now.Sub(*requestedAt) > after
+}
+
+// ----- State transitions ----------------------------------------------------
+
+// ValidateDocketNumber is the docket number rule of [ConsignmentNote.RequestDispatch] on its
+// own: required, within the database limit. The dispatch asks it before it reads anything or
+// sends a request, so a bad docket is refused before the saga starts.
 func ValidateDocketNumber(docketNumber string) error {
 	doc := strings.TrimSpace(docketNumber)
 	if doc == "" {
@@ -309,36 +362,130 @@ func ValidateDocketNumber(docketNumber string) error {
 	return nil
 }
 
-// MarkDispatched flips pending → dispatched, recording the docket
-// number assigned by the carrier. docketNumber is required (the
-// pending → dispatched transition exists to capture this docket).
-// Idempotent on self when the docketNumber matches; differing docket
-// on re-call is ErrInvalid (operator typo or wrong carrier).
-func (cn *ConsignmentNote) MarkDispatched(docketNumber string, actor membership.ID, now time.Time) error {
+// RequestDispatch starts one dispatch attempt: pending or dispatch_failed → dispatching with the
+// docket, recording [DispatchRequestedEvent] (Orders answers it). attemptID is a UUID minted by the
+// caller; actor asked.
+//
+// A note already dispatching with the same docket starts nothing (a second press while the
+// saga runs; the same attempt is sent again only by [ConsignmentNote.ResendDispatch]); with another docket
+// it is [ErrDispatchInProgress]. A note already dispatched with the same docket is a no-op, with another
+// docket [ErrInvalid] (operator typo or wrong carrier). Any later status refuses the edge.
+func (cn *ConsignmentNote) RequestDispatch(attemptID, docketNumber string, actor membership.ID, now time.Time) error {
 	if err := ValidateDocketNumber(docketNumber); err != nil {
 		return err
 	}
 	doc := strings.TrimSpace(docketNumber)
-	if cn.status == StatusDispatched {
+	switch cn.status {
+	case StatusDispatching:
 		if cn.docketNumber != doc {
-			return fmt.Errorf("%w: docket_number mismatch on re-mark (existing %q, supplied %q)",
-				ErrInvalid, cn.docketNumber, doc)
+			return fmt.Errorf("%w: docket_number %q requested while %q is being dispatched", ErrDispatchInProgress, doc, cn.docketNumber)
 		}
-		return nil // idempotent
+		return nil
+	case StatusDispatched:
+		if cn.docketNumber != doc {
+			return fmt.Errorf("%w: docket_number mismatch on re-mark (existing %q, supplied %q)", ErrInvalid, cn.docketNumber, doc)
+		}
+		return nil
+	case StatusPending, StatusDispatchFailed:
+	default:
+		return fmt.Errorf("%w: %s → %s not permitted", ErrInvalidTransition, cn.status, StatusDispatching)
 	}
-	if err := cn.advance(StatusDispatched, actor, now); err != nil {
+	if err := validateUUID("attempt_id", attemptID); err != nil {
 		return err
 	}
-	cn.docketNumber = doc
-	if cn.dispatchedAt == nil {
-		cn.dispatchedAt = &now
+	if err := validateUUID("actor", actor.String()); err != nil {
+		return err
 	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	cn.status = StatusDispatching
+	cn.docketNumber = doc
+	cn.dispatchAttemptID = attemptID
+	cn.dispatchRequestedBy = actor
+	cn.dispatchRequestedAt = &now
+	cn.dispatchFailureCode, cn.dispatchFailedAt = "", nil
+	cn.recordDispatchRequested()
 	return nil
 }
 
+// ResendDispatch sends the request of a stalled attempt again, with the same attempt id: the participants
+// answer from their ledgers, so a lost hop heals and nothing acts twice. It reports whether it did. The
+// stall clock restarts, so a note is sent again at most once per bound.
+func (cn *ConsignmentNote) ResendDispatch(now time.Time, stallAfter time.Duration) bool {
+	if !cn.Stalled(now, stallAfter) {
+		return false
+	}
+	cn.dispatchRequestedAt = &now
+	cn.recordDispatchRequested()
+	return true
+}
+
+func (cn *ConsignmentNote) recordDispatchRequested() {
+	cn.recordEvent(DispatchRequestedEvent{
+		ConsignmentNoteID: cn.id,
+		TenantID:          cn.tenantID,
+		OrderID:           cn.orderID,
+		AttemptID:         cn.dispatchAttemptID,
+		DocketNumber:      cn.docketNumber,
+		RequestedBy:       cn.dispatchRequestedBy,
+		RequestedAt:       *cn.dispatchRequestedAt,
+	})
+}
+
+// CompleteDispatch settles the attempt as a success: dispatching → dispatched, stamping dispatchedAt and
+// recording the status change (the Dispatched integration event). An answer for another attempt, or for a
+// note no longer dispatching, changes nothing (a redelivery, or a late answer of an older attempt). It reports
+// whether the note moved.
+func (cn *ConsignmentNote) CompleteDispatch(attemptID string, now time.Time) bool {
+	if cn.status != StatusDispatching || cn.dispatchAttemptID != attemptID || now.IsZero() {
+		return false
+	}
+	cn.status = StatusDispatched
+	cn.dispatchedAt = &now
+	cn.recordEvent(StatusChangedEvent{
+		ConsignmentNoteID:        cn.id,
+		TenantID:                 cn.tenantID,
+		OrderID:                  cn.orderID,
+		PriorStatus:              StatusDispatching,
+		NewStatus:                StatusDispatched,
+		TransitionedAt:           now,
+		TransitionedByMembership: cn.dispatchRequestedBy,
+	})
+	return true
+}
+
+// FailDispatch settles the attempt as a failure: dispatching → dispatch_failed with the refusing module's
+// code, from the closed list [FailureCode] (else [ErrInvalid]). Another attempt or another state changes
+// nothing. It reports whether the note moved.
+func (cn *ConsignmentNote) FailDispatch(attemptID string, code FailureCode, now time.Time) (bool, error) {
+	if !code.IsValid() {
+		return false, fmt.Errorf("%w: failure code %q not in catalogue", ErrInvalid, code)
+	}
+	if cn.status != StatusDispatching || cn.dispatchAttemptID != attemptID || now.IsZero() {
+		return false, nil
+	}
+	cn.status = StatusDispatchFailed
+	cn.dispatchFailureCode = code
+	cn.dispatchFailedAt = &now
+	cn.recordEvent(DispatchFailedEvent{
+		ConsignmentNoteID: cn.id,
+		TenantID:          cn.tenantID,
+		OrderID:           cn.orderID,
+		AttemptID:         attemptID,
+		Code:              code,
+		RequestedBy:       cn.dispatchRequestedBy,
+		FailedAt:          now,
+	})
+	return true, nil
+}
+
 // MarkInTransit flips dispatched → in_transit. Typically driven by
-// the carrier-webhook subscriber.
+// the carrier-webhook subscriber. A dispatching note is [ErrDispatchInProgress].
 func (cn *ConsignmentNote) MarkInTransit(actor membership.ID, now time.Time) error {
+	if cn.status == StatusDispatching {
+		return ErrDispatchInProgress
+	}
 	if err := cn.advance(StatusInTransit, actor, now); err != nil {
 		return err
 	}
@@ -351,8 +498,12 @@ func (cn *ConsignmentNote) MarkInTransit(actor membership.ID, now time.Time) err
 // MarkDelivered transitions to the terminal-success state. Publishes
 // DeliveredEvent → Orders subscriber transitions Order to delivered.
 // Acceptable from dispatched OR in_transit (some carriers skip the
-// in-transit scan + jump straight from dispatched → delivered).
+// in-transit scan + jump straight from dispatched → delivered). A dispatching
+// note is [ErrDispatchInProgress].
 func (cn *ConsignmentNote) MarkDelivered(actor membership.ID, now time.Time) error {
+	if cn.status == StatusDispatching {
+		return ErrDispatchInProgress
+	}
 	if err := cn.advance(StatusDelivered, actor, now); err != nil {
 		return err
 	}
@@ -363,9 +514,25 @@ func (cn *ConsignmentNote) MarkDelivered(actor membership.ID, now time.Time) err
 }
 
 // MarkFailed transitions to the terminal-failure state with a
-// carrier-supplied reason. Acceptable from pending / dispatched /
-// in_transit (any non-terminal state).
+// carrier-supplied reason. Acceptable from pending / dispatch_failed / dispatched /
+// in_transit (any non-terminal state a person may move). A dispatching note is
+// [ErrDispatchInProgress]: only the saga, or a cancelled order ([ConsignmentNote.CancelForOrder]), ends it.
 func (cn *ConsignmentNote) MarkFailed(reason string, actor membership.ID, now time.Time) error {
+	if cn.status == StatusDispatching {
+		return ErrDispatchInProgress
+	}
+	return cn.fail(reason, actor, now)
+}
+
+// CancelForOrder fails the note because its order was cancelled (a compensation, not a person's
+// edge): from any non-terminal status, a dispatching note included. A cancelled order is either refused
+// by Orders (the cancel committed first, so the attempt fails anyway) or was already dispatched, so
+// failing the note is consistent either way; the attempt's late success then no longer applies.
+func (cn *ConsignmentNote) CancelForOrder(reason string, actor membership.ID, now time.Time) error {
+	return cn.fail("order cancelled: "+reason, actor, now)
+}
+
+func (cn *ConsignmentNote) fail(reason string, actor membership.ID, now time.Time) error {
 	r := strings.TrimSpace(reason)
 	if r == "" {
 		return fmt.Errorf("%w: failure reason required", ErrInvalid)

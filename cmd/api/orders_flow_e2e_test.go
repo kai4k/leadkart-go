@@ -216,6 +216,9 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 // skips: cancel requires a reason (400), cancel persists reason + terminal
 // state (204), out-of-order transitions map to 409, and the whole surface is
 // 401 without a bearer token.
+//
+// Cancel while the order is `dispatching` (409 order_dispatch_in_progress) needs the dispatch saga running, so
+// it is proven in TestE2E_DispatchSaga_CancelWhileDispatchingIsRefused (dispatch_saga_e2e_test.go).
 func TestE2E_Orders_CancelAndGuards(t *testing.T) {
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "orderscancel")

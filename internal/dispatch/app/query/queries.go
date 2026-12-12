@@ -21,23 +21,29 @@ var ErrConsignmentNoteNotFound = errors.New("dispatch query: consignment note no
 // ConsignmentNoteView is the read-side projection of a ConsignmentNote
 // aggregate.
 type ConsignmentNoteView struct {
-	ID                    string
-	TenantID              string
-	OrderID               string
-	CustomerLeadID        string // the order's customer lead (RG2-I2)
-	OrderNumberDisplay    string // SO-0412, named by Orders (RW2-2); "" when unknown
-	CustomerName          string // the lead's contact name (RW2-2); "" when the lead is gone
-	Status                string
-	CarrierName           string
-	DocketNumber          string
-	BoxCount              int32
-	WeightGrams           int64
-	ExpectedDeliveryAt    *time.Time
-	DispatchedAt          *time.Time
-	InTransitAt           *time.Time
-	DeliveredAt           *time.Time
-	FailedAt              *time.Time
-	FailureReason         string
+	ID                 string
+	TenantID           string
+	OrderID            string
+	CustomerLeadID     string // the order's customer lead (RG2-I2)
+	OrderNumberDisplay string // SO-0412, named by Orders (RW2-2); "" when unknown
+	CustomerName       string // the lead's contact name (RW2-2); "" when the lead is gone
+	Status             string
+	CarrierName        string
+	DocketNumber       string
+	BoxCount           int32
+	WeightGrams        int64
+	ExpectedDeliveryAt *time.Time
+	DispatchedAt       *time.Time
+	InTransitAt        *time.Time
+	DeliveredAt        *time.Time
+	FailedAt           *time.Time
+	FailureReason      string
+	// the last dispatch attempt (design X4E §2): when it was asked, whether the answer is overdue (derived on
+	// read with the injected clock, never stored) and, for dispatch_failed, why and when.
+	DispatchRequestedAt   *time.Time
+	Stalled               bool
+	DispatchFailureCode   string
+	DispatchFailedAt      *time.Time
 	CreatedAt             time.Time
 	CreatedByMembershipID string
 }
@@ -61,6 +67,9 @@ func NewConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNote
 		DeliveredAt:           cn.DeliveredAt(),
 		FailedAt:              cn.FailedAt(),
 		FailureReason:         cn.FailureReason(),
+		DispatchRequestedAt:   cn.DispatchRequestedAt(),
+		DispatchFailureCode:   cn.DispatchFailureCode().String(),
+		DispatchFailedAt:      cn.DispatchFailedAt(),
 		CreatedAt:             cn.CreatedAt(),
 		CreatedByMembershipID: cn.CreatedByMembershipID().String(),
 	}

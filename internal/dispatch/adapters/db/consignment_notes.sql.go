@@ -15,7 +15,8 @@ const getConsignmentNoteByID = `-- name: GetConsignmentNoteByID :one
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 `
@@ -41,6 +42,11 @@ func (q *Queries) GetConsignmentNoteByID(ctx context.Context, id pgtype.UUID) (D
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.CustomerLeadID,
+		&i.DispatchAttemptID,
+		&i.DispatchRequestedAt,
+		&i.DispatchRequestedBy,
+		&i.DispatchFailureCode,
+		&i.DispatchFailedAt,
 	)
 	return i, err
 }
@@ -49,7 +55,8 @@ const getConsignmentNoteByIDForUpdate = `-- name: GetConsignmentNoteByIDForUpdat
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE
@@ -78,6 +85,11 @@ func (q *Queries) GetConsignmentNoteByIDForUpdate(ctx context.Context, id pgtype
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.CustomerLeadID,
+		&i.DispatchAttemptID,
+		&i.DispatchRequestedAt,
+		&i.DispatchRequestedBy,
+		&i.DispatchFailureCode,
+		&i.DispatchFailedAt,
 	)
 	return i, err
 }
@@ -86,7 +98,8 @@ const getConsignmentNoteByOrderID = `-- name: GetConsignmentNoteByOrderID :one
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1
 `
@@ -112,6 +125,11 @@ func (q *Queries) GetConsignmentNoteByOrderID(ctx context.Context, orderID pgtyp
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.CustomerLeadID,
+		&i.DispatchAttemptID,
+		&i.DispatchRequestedAt,
+		&i.DispatchRequestedBy,
+		&i.DispatchFailureCode,
+		&i.DispatchFailedAt,
 	)
 	return i, err
 }
@@ -181,7 +199,8 @@ const listConsignmentNotesPage = `-- name: ListConsignmentNotesPage :many
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR status = $2)
@@ -235,6 +254,11 @@ func (q *Queries) ListConsignmentNotesPage(ctx context.Context, arg ListConsignm
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
 			&i.CustomerLeadID,
+			&i.DispatchAttemptID,
+			&i.DispatchRequestedAt,
+			&i.DispatchRequestedBy,
+			&i.DispatchFailureCode,
+			&i.DispatchFailedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -250,7 +274,8 @@ const listConsignmentNotesPageOfLeads = `-- name: ListConsignmentNotesPageOfLead
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $1
 AND    customer_lead_id = ANY($2::uuid[])
@@ -310,6 +335,11 @@ func (q *Queries) ListConsignmentNotesPageOfLeads(ctx context.Context, arg ListC
 			&i.CreatedAt,
 			&i.CreatedByMembershipID,
 			&i.CustomerLeadID,
+			&i.DispatchAttemptID,
+			&i.DispatchRequestedAt,
+			&i.DispatchRequestedBy,
+			&i.DispatchFailureCode,
+			&i.DispatchFailedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -329,23 +359,33 @@ UPDATE dispatch.consignment_notes SET
     in_transit_at  = $5,
     delivered_at   = $6,
     failed_at      = $7,
-    failure_reason = $8
+    failure_reason = $8,
+    dispatch_attempt_id   = $9,
+    dispatch_requested_at = $10,
+    dispatch_requested_by = $11,
+    dispatch_failure_code = $12,
+    dispatch_failed_at    = $13
 WHERE id = $1
 `
 
 type UpdateConsignmentNoteStateParams struct {
-	ID            pgtype.UUID
-	Status        string
-	DocketNumber  string
-	DispatchedAt  pgtype.Timestamptz
-	InTransitAt   pgtype.Timestamptz
-	DeliveredAt   pgtype.Timestamptz
-	FailedAt      pgtype.Timestamptz
-	FailureReason string
+	ID                  pgtype.UUID
+	Status              string
+	DocketNumber        string
+	DispatchedAt        pgtype.Timestamptz
+	InTransitAt         pgtype.Timestamptz
+	DeliveredAt         pgtype.Timestamptz
+	FailedAt            pgtype.Timestamptz
+	FailureReason       string
+	DispatchAttemptID   pgtype.UUID
+	DispatchRequestedAt pgtype.Timestamptz
+	DispatchRequestedBy pgtype.UUID
+	DispatchFailureCode string
+	DispatchFailedAt    pgtype.Timestamptz
 }
 
-// Persists the mutable lifecycle columns. The immutable shipment facts
-// (carrier, box_count, weight, expected_delivery, created_*) never change.
+// Persists the mutable lifecycle columns, the dispatch saga's attempt included. The immutable shipment
+// facts (carrier, box_count, weight, expected_delivery, created_*) never change.
 func (q *Queries) UpdateConsignmentNoteState(ctx context.Context, arg UpdateConsignmentNoteStateParams) error {
 	_, err := q.db.Exec(ctx, updateConsignmentNoteState,
 		arg.ID,
@@ -356,6 +396,11 @@ func (q *Queries) UpdateConsignmentNoteState(ctx context.Context, arg UpdateCons
 		arg.DeliveredAt,
 		arg.FailedAt,
 		arg.FailureReason,
+		arg.DispatchAttemptID,
+		arg.DispatchRequestedAt,
+		arg.DispatchRequestedBy,
+		arg.DispatchFailureCode,
+		arg.DispatchFailedAt,
 	)
 	return err
 }

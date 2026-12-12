@@ -1,4 +1,4 @@
-// wire_dispatch.go — the worker side of the Dispatch module (ADR 0063, BRD §6.6).
+// wire_dispatch.go — the worker side of the Dispatch module (ADR 0063, BRD §6.6, design X4E §2).
 package main
 
 import (
@@ -13,7 +13,9 @@ import (
 )
 
 // wireDispatch wires Dispatch's subscribers. Consumes the Orders `orders.order_packed.v1` event → mint
-// a pending ConsignmentNote slot; `orders.order_cancelled.v1` → fail the consignment (compensation).
+// a pending ConsignmentNote slot; `orders.order_cancelled.v1` → fail the consignment (compensation);
+// and, as the initiator of the dispatch saga, `orders.order_dispatched.v1` / `orders.order_dispatch_refused.v1`
+// → the note ends dispatched or dispatch_failed.
 func wireDispatch(deps hostDeps) moduleWiring {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	dispatchRepo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
@@ -22,8 +24,14 @@ func wireDispatch(deps hostDeps) moduleWiring {
 	dispatchOrderPacked := dispatchsubscribers.NewOrderPackedIngestor(dispatchCreate)
 	dispatchOrderCancelled := dispatchsubscribers.NewOrderCancelledSubscriber(
 		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo),
-		dispatchcommand.NewMarkFailedHandler(dispatchRepo, time.Now),
+		dispatchcommand.NewCancelForOrderHandler(dispatchRepo, time.Now),
 		logger,
 	)
-	return moduleWiring{handlers: dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)}
+	dispatchOutcome := dispatchsubscribers.NewDispatchOutcomeSubscriber(
+		dispatchcommand.NewCompleteDispatchHandler(dispatchRepo, time.Now),
+		dispatchcommand.NewFailDispatchHandler(dispatchRepo, time.Now),
+	)
+	return moduleWiring{handlers: append(
+		dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled),
+		dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)}
 }

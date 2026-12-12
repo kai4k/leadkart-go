@@ -46,6 +46,7 @@ import (
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
@@ -75,6 +76,10 @@ type fulfilmentOptions struct {
 	keep func(handlerName string) bool
 	// extra handlers are registered after keep is applied (a test's own observers of the bus).
 	extra []cqrs.EventHandler
+	// shipLedger and shipBatches wrap what the dispatch saga's stock step reads and locks (a test makes two orders look at
+	// the same batches in opposite orders, or hold each batch lock a moment).
+	shipLedger  func(inventorycommand.ReservationLedger) inventorycommand.ReservationLedger
+	shipBatches func(batch.Repository) batch.Repository
 }
 
 // startFulfilmentStack runs the production event path for an order's fulfilment:
@@ -99,7 +104,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	}
 	t.Cleanup(func() { _ = s.pubsub.Close() })
 
-	// Inventory: reserve on confirm, release on cancel (the shipment is Dispatch's transaction).
+	// Inventory: reserve on confirm, release on cancel; the shipment is a step of the dispatch saga (below).
 	batches := inventoryadapters.NewBatchRepository(pool, tx)
 	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
 	policy := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
@@ -127,11 +132,35 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	release := inventorysubscribers.NewReleaseStockSubscriber(
 		inventorycommand.NewReleaseOrderStockHandler(tx, batches, movements, movements, time.Now, newMID), log)
 	dispatchCancelled := dispatchsubscribers.NewOrderCancelledSubscriber(
-		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo), dispatchcommand.NewMarkFailedHandler(dispatchRepo, time.Now), log)
+		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo), dispatchcommand.NewCancelForOrderHandler(dispatchRepo, time.Now), log)
+	dispatchOutcome := dispatchsubscribers.NewDispatchOutcomeSubscriber(
+		dispatchcommand.NewCompleteDispatchHandler(dispatchRepo, time.Now), dispatchcommand.NewFailDispatchHandler(dispatchRepo, time.Now))
+
+	// The dispatch saga (design X4E §2): Orders decides against its ledger, Inventory ships the hold against the
+	// confirmed items, and the answers settle the order and the note. Built the way cmd/worker builds them.
+	inventoryRequests := inventoryadapters.NewStockRequestRepository(pool, tx)
+	inventoryOutbox := inventoryadapters.NewOutboxEnqueuer()
+	shipBatches, shipLedger := batch.Repository(batches), inventorycommand.ReservationLedger(movements)
+	if opts.shipBatches != nil {
+		shipBatches = opts.shipBatches(shipBatches)
+	}
+	if opts.shipLedger != nil {
+		shipLedger = opts.shipLedger(shipLedger)
+	}
+	shipStarted := inventorysubscribers.NewOrderDispatchStartedSubscriber(inventorycommand.NewShipOrderForDispatchHandler(
+		tx, inventoryRequests, shipBatches, movements, shipLedger, policy, inventoryOutbox, time.Now, newMID))
+	dispatchRequests := ordersadapters.NewDispatchRequestRepository(pool, tx)
+	dispatchOutbox := ordersadapters.NewOutboxEnqueuer()
+	ordersSaga := orderssubscribers.NewDispatchSagaSubscriber(
+		orderscommand.NewStartDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now),
+		orderscommand.NewConfirmDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now),
+		orderscommand.NewReverseDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now))
 
 	var handlers []cqrs.EventHandler
-	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil, nil, nil, nil, nil)...)
+	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil, nil, shipStarted, nil, nil)...)
 	handlers = append(handlers, dispatchsubscribers.Handlers(dispatchPacked, dispatchCancelled)...)
+	handlers = append(handlers, dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)
+	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersSaga)...)
 	handlers = append(handlers, orderssubscribers.Handlers(
 		orderssubscribers.NewAutoInvoiceSubscriber(invoiceOrder),
 		orderssubscribers.NewConsignmentCreatedSubscriber(attach, log), nil, nil, nil, nil)...)
@@ -281,9 +310,7 @@ func TestE2E_Orders_AnOrderHoldingExpiredStockCannotBePackedInvoicedOrDispatched
 		t.Fatalf("manual note: %d %s", mk.status, mk.body)
 	}
 	noteID, _ := invObj(t, mk.body)["consignment_note_id"].(string)
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes/"+noteID+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BDX-1"}); r.status != http.StatusConflict || errorCode(t, r.body) != "order_not_invoiced" {
-		t.Fatalf("dispatch of a note on an uninvoiced order: %d %s; want 409 order_not_invoiced", r.status, r.body)
-	}
+	dispatchRefusedWith(t, f, tok, noteID, "BDX-1", "order_not_invoiced")
 
 	// The order is not stuck: it can still be cancelled.
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired"}); r.status != http.StatusOK {
@@ -366,9 +393,7 @@ func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testi
 	inCompany(func(tx pgx.Tx) error {
 		return tx.QueryRow(t.Context(), `SELECT id::text FROM dispatch.consignment_notes WHERE order_id = $1`, orderID).Scan(&noteID)
 	})
-	if r := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes/"+noteID+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BDX-1"}); r.status != http.StatusConflict || errorCode(t, r.body) != "order_not_invoiced" {
-		t.Fatalf("dispatch of the pending note: %d %s; want 409 order_not_invoiced", r.status, r.body)
-	}
+	dispatchRefusedWith(t, f, tok, noteID, "BDX-1", "order_not_invoiced")
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired"}); r.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}

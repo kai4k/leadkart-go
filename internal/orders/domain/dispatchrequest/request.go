@@ -7,6 +7,7 @@ package dispatchrequest
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,14 +70,17 @@ const (
 func (r Reason) String() string { return string(r) }
 
 // IsValid reports whether r is in the catalogue.
-func (r Reason) IsValid() bool {
-	switch r {
-	case ReasonOrderNotInvoiced, ReasonOrderNotDispatchable, ReasonOrderStockMismatch,
-		ReasonOrderStockNotHeld, ReasonOrderStockExpired:
-		return true
-	}
-	return false
+func (r Reason) IsValid() bool { return slices.Contains(reasonCatalogue, r) }
+
+// reasonCatalogue is the closed list, in one place.
+var reasonCatalogue = []Reason{
+	ReasonOrderNotInvoiced, ReasonOrderNotDispatchable, ReasonOrderStockMismatch,
+	ReasonOrderStockNotHeld, ReasonOrderStockExpired,
 }
+
+// Reasons is the closed list of refusal reasons (a copy), for the contract test that compares it with
+// Inventory's shipment refusals and Dispatch's failure codes.
+func Reasons() []Reason { return slices.Clone(reasonCatalogue) }
 
 // ParseReason converts an untrusted wire string (an Inventory refusal) to a [Reason], or [ErrInvalid].
 func ParseReason(raw string) (Reason, error) {

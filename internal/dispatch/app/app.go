@@ -45,7 +45,7 @@ type Application struct {
 // Commands aggregates all Dispatch command handlers.
 type Commands struct {
 	CreateConsignmentNote command.CreateConsignmentNoteHandler
-	MarkDispatched        command.MarkDispatchedHandler
+	RequestDispatch       command.RequestDispatchHandler
 	MarkInTransit         command.MarkInTransitHandler
 	MarkDelivered         command.MarkDeliveredHandler
 	MarkFailed            command.MarkFailedHandler
