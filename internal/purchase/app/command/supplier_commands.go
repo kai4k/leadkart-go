@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -165,7 +164,7 @@ func (h ChangeSupplierHandler) liveGSTINs(ctx context.Context, cmd ChangeSupplie
 	var g string
 	switch cmd.Change {
 	case SupplierUpdate:
-		g = strings.ToUpper(strings.TrimSpace(cmd.Details.GSTIN)) // as the aggregate keeps it
+		g = supplier.NormaliseGSTIN(cmd.Details.GSTIN)
 	case SupplierReactivate:
 		s, err := h.suppliers.GetByID(ctx, cmd.TenantID, cmd.SupplierID)
 		if err != nil {

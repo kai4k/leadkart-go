@@ -262,9 +262,12 @@ func normalise(d Details, mayMiss licencesMayMiss) (Details, error) {
 	return normaliseLicences(d, mayMiss)
 }
 
+// NormaliseGSTIN is the GSTIN as a supplier keeps it (trimmed, upper case): the one place the form is decided.
+func NormaliseGSTIN(g string) string { return strings.ToUpper(strings.TrimSpace(g)) }
+
 // normaliseIdentity settles the GSTIN, PAN and state code: the GSTIN fixes the state and carries the PAN.
 func normaliseIdentity(d Details) (Details, error) {
-	d.GSTIN = strings.ToUpper(strings.TrimSpace(d.GSTIN))
+	d.GSTIN = NormaliseGSTIN(d.GSTIN)
 	d.PAN = strings.ToUpper(strings.TrimSpace(d.PAN))
 	d.StateCode = strings.TrimSpace(d.StateCode)
 	if d.GSTIN != "" {

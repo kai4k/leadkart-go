@@ -172,7 +172,8 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 
 	// 3. A new run lands nothing twice: every landed row is already there, and each to-fix row has
 	// one open inbox row.
-	rerun := sendSuppliers(t, f, token, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
+	rerunID := uuid.New()
+	rerun := sendSuppliers(t, f, token, bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: rerunID, FileName: "suppliers.xlsx", LastChunk: true, Rows: rows})
 	if got := landedStates(rerun.Results); !slices.Equal(got, []bulkimport.State{"already_there", "already_there", "to_fix", "already_there", "to_fix"}) {
 		t.Fatalf("rerun states = %v", got)
 	}
@@ -184,6 +185,12 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	if n := supplierCount(t, f, token); n != 4 {
 		t.Fatalf("after the rerun: %d suppliers, want 4", n)
 	}
+	// The rerun's holds reach the inbox through its chunk event; the log line of ITS import shows the chunk was
+	// applied (the inbox and the log are written in one transaction), and only then are the open rows read.
+	waitFor(t, "the rerun's chunk is on the import log", func() bool {
+		r := f.do(t, http.MethodGet, "/api/v1/imports/"+rerunID.String(), token, nil)
+		return r.status == http.StatusOK && decodeInto[importLine](t, r.body).FailedCount == 2
+	})
 	waitForClaims(t, f, owner, rows, 3, 2)
 	open := openInboxRows(t, f, owner, rows)
 	perKey := map[string]int{}
@@ -192,6 +199,11 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	}
 	if len(open) != 2 || perKey["S3"] != 1 || perKey["S5"] != 1 {
 		t.Fatalf("open inbox rows per key = %v, want S3 and S5 once each", perKey)
+	}
+	for _, row := range open { // the open twin was refreshed by the rerun (its import the last to hold it), not held again
+		if row.LastImportID() != rerunID.String() {
+			t.Fatalf("open row %s is last held by import %s, want the rerun's %s", row.SourceKey(), row.LastImportID(), rerunID)
+		}
 	}
 }
 
