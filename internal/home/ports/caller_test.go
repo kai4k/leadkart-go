@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/home/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -52,6 +53,14 @@ func TestCallerOf_ReadsTheTokenTheQueuesPreCheck(t *testing.T) {
 		got := callerOf(tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(tid)))
 		require.True(t, got.DecidesPermissions)
 		require.True(t, got.DecidesEmailChanges)
+	})
+	t.Run("below the Administrator tier, email changes are not decided", func(t *testing.T) {
+		t.Parallel()
+		for _, below := range []int{11, int(authority.RankManager)} {
+			c := at(&jwt.Claims{Rank: &below, Permissions: []string{permission.IdentityPermissions.Users.Update}})
+			got := callerOf(tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(tid)))
+			require.False(t, got.DecidesEmailChanges, "rank %d", below)
+		}
 	})
 	t.Run("a member with no approving permission", func(t *testing.T) {
 		t.Parallel()
