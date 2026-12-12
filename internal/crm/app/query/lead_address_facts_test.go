@@ -2,7 +2,6 @@ package query_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -32,7 +31,7 @@ func TestLeadAddressFacts_AnswersTheReadersFactsOrNotFound(t *testing.T) {
 	require.Equal(t, query.LeadAddressFacts{Name: "Sharma Medicals", HasAddress: true}, got)
 
 	_, err = h.Handle(t.Context(), query.LeadAddressFactsQuery{TenantID: testTenantID, LeadID: "01923400-0000-7000-8000-aaaaaaaa0099"})
-	require.True(t, errors.Is(err, query.ErrLeadNotFound))
+	require.ErrorIs(t, err, query.ErrLeadNotFound)
 
 	_, err = h.Handle(t.Context(), query.LeadAddressFactsQuery{LeadID: leadIDA})
 	require.Error(t, err)
