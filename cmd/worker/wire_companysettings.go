@@ -21,7 +21,7 @@ func wireCompanySettings(deps hostDeps, workers *river.Workers) (moduleWiring, e
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	companysettingsRepo := companysettingsadapters.NewSettingsRepository(pool, tx)
 	companysettingsTenantRegistered := companysettingssubscribers.NewTenantRegisteredSubscriber(
-		companysettingscommand.NewSeedSettingsHandler(companysettingsRepo, time.Now), logger)
+		companysettingscommand.NewSeedSettingsHandler(companysettingsRepo, time.Now))
 	companysettingsRepublish := companysettingscommand.NewRepublishHandler(companysettingsRepo, time.Now)
 	companysettingsStoredTenants := companysettingsadapters.NewStoredTenantsLister(pool, tx)
 	// companysettings: daily republish of every stored commerce policy (ADR 0070).

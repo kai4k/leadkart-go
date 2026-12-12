@@ -44,7 +44,7 @@ func NewAddGSTRateHandler(settings commercesettings.Repository, now func() time.
 		panic("command: NewAddGSTRateHandler settings and newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAddGSTRateHandler now required")
 	}
 	return AddGSTRateHandler{settings: settings, now: now, newID: newID}
 }
@@ -100,7 +100,7 @@ func NewUpdateGSTRateHandler(settings commercesettings.Repository, now func() ti
 		panic("command: NewUpdateGSTRateHandler settings required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewUpdateGSTRateHandler now required")
 	}
 	return UpdateGSTRateHandler{settings: settings, now: now}
 }

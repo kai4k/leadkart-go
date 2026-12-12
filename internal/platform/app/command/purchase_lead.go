@@ -80,7 +80,7 @@ func NewPurchaseLeadHandler(
 		panic("command: NewPurchaseLeadHandler newPurchaseID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewPurchaseLeadHandler now required")
 	}
 	return PurchaseLeadHandler{
 		uow: uow, leads: leads, credits: credits, tiers: tiers, outboxEnq: outboxEnq,

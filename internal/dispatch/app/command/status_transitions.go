@@ -139,7 +139,7 @@ func NewMarkDispatchedHandler(uow pg.TenantUnitOfWork, notes consignmentnote.Rep
 		panic("command: NewMarkDispatchedHandler uow, order, stock and address steps required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewMarkDispatchedHandler now required")
 	}
 	return MarkDispatchedHandler{uow: uow, notes: notes, orders: orders, stock: stock, address: address, now: now}
 }
@@ -221,7 +221,7 @@ type MarkInTransitHandler struct {
 // NewMarkInTransitHandler wires the handler.
 func NewMarkInTransitHandler(notes consignmentnote.Repository, now func() time.Time) MarkInTransitHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewMarkInTransitHandler now required")
 	}
 	return MarkInTransitHandler{notes: notes, now: now}
 }
@@ -257,7 +257,7 @@ type MarkDeliveredHandler struct {
 // NewMarkDeliveredHandler wires the handler.
 func NewMarkDeliveredHandler(notes consignmentnote.Repository, now func() time.Time) MarkDeliveredHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewMarkDeliveredHandler now required")
 	}
 	return MarkDeliveredHandler{notes: notes, now: now}
 }
@@ -292,7 +292,7 @@ type MarkFailedHandler struct {
 // NewMarkFailedHandler wires the handler.
 func NewMarkFailedHandler(notes consignmentnote.Repository, now func() time.Time) MarkFailedHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewMarkFailedHandler now required")
 	}
 	return MarkFailedHandler{notes: notes, now: now}
 }

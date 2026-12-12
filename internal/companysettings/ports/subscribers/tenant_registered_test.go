@@ -1,8 +1,6 @@
 package subscribers_test
 
 import (
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -19,8 +17,7 @@ func TestTenantRegisteredSubscriber_SeedsVersionOneOnceAndReplayIsHarmless(t *te
 	t.Parallel()
 	repo := commercesettingstest.NewFakeRepository()
 	now := func() time.Time { return time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC) }
-	sub := subscribers.NewTenantRegisteredSubscriber(command.NewSeedSettingsHandler(repo, now),
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sub := subscribers.NewTenantRegisteredSubscriber(command.NewSeedSettingsHandler(repo, now))
 	tid := uuid.New()
 	evt := &identityevents.TenantRegisteredV1{TenantID: tid, Slug: "acme", OccurredAtUTC: now()}
 
@@ -41,7 +38,7 @@ func TestTenantRegisteredSubscriber_SeedsVersionOneOnceAndReplayIsHarmless(t *te
 func TestHandlers_RegistersTheSeedHandlerUnderItsStableName(t *testing.T) {
 	t.Parallel()
 	sub := subscribers.NewTenantRegisteredSubscriber(
-		command.NewSeedSettingsHandler(commercesettingstest.NewFakeRepository(), time.Now), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		command.NewSeedSettingsHandler(commercesettingstest.NewFakeRepository(), time.Now))
 	hs := subscribers.Handlers(sub)
 	if len(hs) != 1 || hs[0].HandlerName() != "companysettings.subscribers.SeedSettings" {
 		t.Fatalf("handlers = %v", hs)

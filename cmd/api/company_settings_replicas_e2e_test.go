@@ -142,7 +142,7 @@ func startPolicyStack(t *testing.T, pool *pgxpool.Pool, ordersLate bool) policyS
 	settings := companysettingsadapters.NewSettingsRepository(pool, tx)
 	var handlers []cqrs.EventHandler
 	handlers = append(handlers, companysettingssubscribers.Handlers(
-		companysettingssubscribers.NewTenantRegisteredSubscriber(companysettingscommand.NewSeedSettingsHandler(settings, time.Now), log))...)
+		companysettingssubscribers.NewTenantRegisteredSubscriber(companysettingscommand.NewSeedSettingsHandler(settings, time.Now)))...)
 	handlers = append(handlers, inventorysubscribers.Handlers(nil, nil,
 		inventorysubscribers.NewPolicyChangedSubscriber(inventorycommand.NewApplyPolicyHandler(tx, s.inventory), log))...)
 	handlers = append(handlers, purchasesubscribers.Handlers(
@@ -349,7 +349,7 @@ func companyPolicyHandlers(pool *pgxpool.Pool) []cqrs.EventHandler {
 	tx := pg.NewTransactor(pool)
 	return slices.Concat(
 		companysettingssubscribers.Handlers(companysettingssubscribers.NewTenantRegisteredSubscriber(
-			companysettingscommand.NewSeedSettingsHandler(companysettingsadapters.NewSettingsRepository(pool, tx), time.Now), log)),
+			companysettingscommand.NewSeedSettingsHandler(companysettingsadapters.NewSettingsRepository(pool, tx), time.Now))),
 		inventorysubscribers.Handlers(nil, nil, inventorysubscribers.NewPolicyChangedSubscriber(
 			inventorycommand.NewApplyPolicyHandler(tx, inventoryadapters.NewPolicyReplicaRepository(pool, tx)), log)),
 		purchasesubscribers.Handlers(purchasesubscribers.NewPolicyChangedSubscriber(
