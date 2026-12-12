@@ -928,6 +928,20 @@ type OrdersDepositSlipCheque struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
+// Orders' decision ledger of the dispatch saga: one row per dispatch attempt, started then dispatched or refused; a request delivered again is answered from it (design X4E §2).
+type OrdersDispatchRequest struct {
+	TenantID              pgtype.UUID
+	ID                    pgtype.UUID
+	OrderID               pgtype.UUID
+	ConsignmentNoteID     pgtype.UUID
+	Status                string
+	Reason                string
+	Items                 []byte
+	CreatedByMembershipID pgtype.UUID
+	DecidedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
 // Gap-free QT-/SO- counters per (tenant, kind). The allocator upserts last_used + 1 inside the document's own transaction; rollback gives the number back (LB-8).
 type OrdersDocumentNumberSequence struct {
 	TenantID pgtype.UUID
