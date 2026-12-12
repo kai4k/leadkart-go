@@ -1,6 +1,7 @@
 package messaging
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/ThreeDotsLabs/watermill"
@@ -38,13 +39,27 @@ func NewWireAliasMarshaler() WireAliasMarshaler { return WireAliasMarshaler{} }
 // JSONMarshaler — that adds a struct-name "name" key the consumer never reads
 // (dispatch is by event_type), dead weight on every outbox row.
 func (m WireAliasMarshaler) Marshal(v any) (*message.Message, error) {
-	payload, err := json.Marshal(v)
+	payload, err := marshalPayload(v)
 	if err != nil {
 		return nil, err
 	}
 	msg := message.NewMessage(watermill.NewUUID(), payload)
 	msg.Metadata.Set(HeaderEventType, m.Name(v))
 	return msg, nil
+}
+
+// marshalPayload is json.Marshal without HTML escaping: `<`, `>` and `&` stay one
+// byte instead of six, which keeps the largest import chunk event small (P-IM-1).
+// The encoder's trailing newline is dropped so the bytes differ from json.Marshal
+// only by the escapes.
+func marshalPayload(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // Unmarshal decodes the JSON payload into v. The EventProcessor already
