@@ -44,6 +44,7 @@ func TestArch_NoPackageSingletons(t *testing.T) {
 
 	// pkgs whose New* call at package scope is allowed (pure construction
 	// of a value, not a service-locator anti-pattern).
+	// arch-relaxation: TestArch_NoPackageSingletons | Packages whose New* call at package scope only constructs a value (errors.New, regexp.MustCompile); not a service locator.
 	allowedPkgs := map[string]bool{
 		"errors":     true, // errors.New
 		"errs":       true, // common/errs.New — sentinel factory
@@ -212,6 +213,7 @@ func TestArch_ConstructorsEnumerateAllDeps(t *testing.T) {
 	// its deps as parameters. The previous slog.Default nil-fallback
 	// exemptions (cache/hybrid.go, messaging/router.go) were retired in
 	// the May 2026 slog-injection sweep.
+	// arch-relaxation: TestArch_ConstructorsEnumerateAllDeps | Per-module Application facades compose sub-constructors through keyword-argument structs.
 	allowFiles := []string{
 		"internal/identity/app/app.go", // Application facade composes sub-ctors
 		"internal/inventory/app/app.go",
@@ -303,6 +305,7 @@ func TestArch_ConstructorsEnumerateAllDeps(t *testing.T) {
 func TestArch_NoSyncOnceOutsideAdapters(t *testing.T) {
 	t.Parallel()
 
+	// arch-relaxation: TestArch_NoSyncOnceOutsideAdapters | The permission catalogue is a Flyweight intern (Vernon IDDD ch. 6).
 	allowAdditional := []string{
 		"internal/identity/domain/permission/permission.go", // Flyweight intern
 	}

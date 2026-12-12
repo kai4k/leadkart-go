@@ -193,6 +193,7 @@ func TestArch_SpecHasNoNullNodes(t *testing.T) {
 func TestArch_RoutesPrefixedAPIV1(t *testing.T) {
 	t.Parallel()
 
+	// arch-relaxation: TestArch_RoutesPrefixedAPIV1 | Root, docs, openapi, favicon and the probe routes sit outside /api/v1.
 	exempt := map[string]bool{
 		"/":             true,
 		"/docs":         true,
@@ -456,6 +457,7 @@ func TestArch_CursorParamsCanonical(t *testing.T) {
 	// Omni-search uses `limit` (max results per category) — per ADR
 	// 0040 this is a CAP, not cursor pagination. Tracked in
 	// KNOWN_VIOLATIONS.md if the team decides to rename later.
+	// arch-relaxation: TestArch_CursorParamsCanonical | Typeahead and omni-search take a hard `limit` cap, not a page size (ADR 0040).
 	opAllowList := map[string]bool{
 		"GET /api/v1/search": true,
 		// The member picker is a top-N typeahead like the omni-search: `limit` is a

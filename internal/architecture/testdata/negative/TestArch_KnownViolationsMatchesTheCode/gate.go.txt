@@ -1,0 +1,10 @@
+package fixture
+
+func TestArch_Fixture(t *testing.T) {
+	// arch-relaxation: TestArch_Fixture | the fixture's one exception
+	allow := map[string]bool{
+		"a.go": true,
+		"b.go": true,
+	}
+	_ = allow
+}
