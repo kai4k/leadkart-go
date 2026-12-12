@@ -3,7 +3,6 @@ package command
 import (
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
@@ -50,10 +49,10 @@ const (
 	fieldOpenAmount = "open_amount"
 )
 
-// entryKind reads the Entry cell (Bill, Opening difference; empty is Bill), compared as [choiceKey]
+// entryKind reads the Entry cell (Bill, Opening difference; empty is Bill), compared as [bulkimport.ChoiceKey]
 // reads it; false when it names neither.
 func entryKind(cell string) (openingreceivable.Kind, bool) {
-	switch choiceKey(cell) {
+	switch bulkimport.ChoiceKey(cell) {
 	case "", "bill":
 		return openingreceivable.KindBill, true
 	case "openingdifference":
@@ -174,16 +173,4 @@ func (b *billRow) billAmount(raw string) {
 		return
 	}
 	b.billAmountPaise = &paise
-}
-
-// choiceKey is a cell in the form a choice is compared in: letters only, lower case ("Opening
-// difference" and "OPENINGDIFFERENCE" are one key).
-func choiceKey(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if unicode.IsLetter(r) {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }

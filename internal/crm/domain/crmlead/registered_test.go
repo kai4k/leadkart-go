@@ -14,7 +14,7 @@ import (
 
 // Every way a lead comes to be records Registered, once, with how it came to be: the manual factories as
 // manual, a purchase as purchased, an import as import under its origin.
-func TestRegistered_EveryFactoryRecordsItOnce(t *testing.T) {
+func TestCrmLead_EveryFactoryRecordsRegistered(t *testing.T) {
 	t.Parallel()
 	tid := tenant.ID(ids.NewV7().String())
 	origin := anOrigin()

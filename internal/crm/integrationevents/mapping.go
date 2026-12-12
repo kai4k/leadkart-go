@@ -5,6 +5,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
@@ -404,43 +406,36 @@ func leadsRegistered(e crmlead.Registered) (Event, error) {
 }
 
 // FromDomainEvents maps the events of one write and batches what the design batches (design 2026-12-12
-// §4.8): the Registered events of leads that share a company, a source and an import become one
-// [LeadsRegisteredV1] (AddMany drains N items; Add drains one), placed where the first of them stood. Every
-// other fact stays its own event, in order.
+// §4.8, [bulkimport.BatchEvents]): the Registered events of leads that share a company, a source and an
+// import become one [LeadsRegisteredV1], placed where the first of them stood. Every other fact stays its
+// own event, in order.
 func FromDomainEvents(ds []any) ([]Event, error) {
-	type slot struct {
-		ev    Event
-		batch int // an index into batches, or -1
-	}
-	slots := make([]slot, 0, len(ds))
-	var batches []batchable
-	at := map[batchKey]int{} // the batch's index in batches
+	evs := make([]Event, 0, len(ds))
 	for _, d := range ds {
 		ev, err := FromDomainEvent(d)
 		if err != nil {
 			return nil, err
 		}
-		batch, ok := ev.(batchable)
-		if !ok {
-			slots = append(slots, slot{ev: ev, batch: -1})
-			continue
-		}
-		k := batch.batchKey()
-		if i, seen := at[k]; seen {
-			batches[i] = batches[i].merge(batch)
-			continue
-		}
-		at[k] = len(batches)
-		slots = append(slots, slot{batch: len(batches)})
-		batches = append(batches, batch)
+		evs = append(evs, ev)
 	}
-	out := make([]Event, len(slots))
-	for i, s := range slots {
-		if s.batch >= 0 {
-			out[i] = batches[s.batch]
-		} else {
-			out[i] = s.ev
-		}
+	return bulkimport.BatchEvents(evs, batchKeyOf, mergeBatch), nil
+}
+
+// batchKeyOf is the batch an event belongs to; false for an event that stands alone.
+func batchKeyOf(e Event) (batchKey, bool) {
+	b, ok := e.(batchable)
+	if !ok {
+		return batchKey{}, false
 	}
-	return out, nil
+	return b.batchKey(), true
+}
+
+// mergeBatch folds a later event of a batch into the first.
+func mergeBatch(first, later Event) Event {
+	f, okFirst := first.(batchable)
+	l, okLater := later.(batchable)
+	if !okFirst || !okLater { // only batchable events reach here (batchKeyOf admitted them)
+		return first
+	}
+	return f.merge(l)
 }

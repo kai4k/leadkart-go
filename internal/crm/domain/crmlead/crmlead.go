@@ -877,3 +877,6 @@ func isValidIndianMobile(s string) bool {
 	}
 	return true
 }
+
+// ValidPincode reports whether s is a pincode a lead may carry: the India-Post rule its profile is held to.
+func ValidPincode(s string) bool { return pincodePattern.MatchString(s) }

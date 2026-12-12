@@ -74,7 +74,7 @@ type ImportSuppliersCommand struct {
 	Request   bulkimport.LandingRequest[ImportSupplierRow]
 	CommandID uuid.UUID
 	Retry     *bulkimport.RetryOf
-	// Released and OnStale are the released-rows subscriber's: see [chunkIn].
+	// Released and OnStale are the released-rows subscriber's: see [bulkimport.ChunkIn].
 	Released bool
 	OnStale  func(row bulkimport.RowRef, cause error)
 	ChunkID  uuid.UUID
@@ -119,21 +119,21 @@ func NewImportSuppliersHandler(uow pg.TenantUnitOfWork, suppliers supplier.Repos
 		newID: newID, newChunkID: newChunkID}
 }
 
-// Handle lands the chunk and answers every row's outcome, in row order ([runChunk]). A commit without a
+// Handle lands the chunk and answers every row's outcome, in row order ([bulkimport.RunChunk]). A commit without a
 // command id is bulkimport.ErrCommandIDRequired, refused before anything is read; a dry run or a commit
 // then is checked again here (the port checked it and spent the company's bulk budget first). A record or
 // a key another import took under the commit is bulkimport.ErrConflict, and nothing of the chunk is
 // written. A retry reads its held rows and lands them under the import that held them (design §4.2.3).
 func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersCommand) (bulkimport.LandingResult, error) {
-	return runChunk(ctx, chunkSteps[ImportSupplierRow]{kind: bulkimport.KindSuppliers, uow: h.uow, held: h.held,
-		dry: func(ctx context.Context, req bulkimport.LandingRequest[ImportSupplierRow]) ([]bulkimport.Landed, error) {
+	return bulkimport.RunChunk(ctx, bulkimport.ChunkSteps[ImportSupplierRow]{Kind: bulkimport.KindSuppliers, InTenantTx: h.uow.WithinTenantTx, Read: readHeld(h.held), Conflict: keyTaken,
+		Dry: func(ctx context.Context, req bulkimport.LandingRequest[ImportSupplierRow]) ([]bulkimport.Landed, error) {
 			out, _, _, err := h.decide(ctx, cmd.TenantID, cmd.Actor, req, false, h.now())
 			return out, err
 		},
-		land: func(ctx context.Context, req bulkimport.LandingRequest[ImportSupplierRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
+		Land: func(ctx context.Context, req bulkimport.LandingRequest[ImportSupplierRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
-		chunkIn[ImportSupplierRow]{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
+		bulkimport.ChunkIn[ImportSupplierRow]{TenantID: cmd.TenantID.String(), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
 			Released: cmd.Released, OnStale: cmd.OnStale})
 }
 
@@ -191,7 +191,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 	for _, r := range rows {
 		keys = append(keys, r.Key)
 	}
-	there, err := h.suppliers.ListIDsBySourceKeys(ctx, tenantID, storableKeys(keys))
+	there, err := h.suppliers.ListIDsBySourceKeys(ctx, tenantID, bulkimport.StorableKeys(keys))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("import suppliers: known keys: %w", err)
 	}

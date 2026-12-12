@@ -8,8 +8,9 @@ import (
 
 // RegisteredLead is one lead of a [LeadsRegisteredV1].
 type RegisteredLead struct {
-	LeadID   uuid.UUID `json:"lead_id"`
-	Stage    string    `json:"stage"`
+	LeadID uuid.UUID `json:"lead_id"`
+	Stage  string    `json:"stage"`
+	// Assignee is empty at registration: an assignment follows as crm.lead_assigned.v1 in the same write.
 	Assignee uuid.UUID `json:"assignee,omitzero"`
 }
 
@@ -62,7 +63,7 @@ func (e LeadsRegisteredV1) batchKey() batchKey {
 
 func (e LeadsRegisteredV1) merge(other batchable) batchable {
 	if o, ok := other.(LeadsRegisteredV1); ok {
-		e.Items = append(append([]RegisteredLead(nil), e.Items...), o.Items...)
+		e.Items = append(e.Items, o.Items...)
 	}
 	return e
 }

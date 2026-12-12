@@ -92,7 +92,7 @@ func (e SuppliersRegisteredV1) batchKey() batchKey {
 
 func (e SuppliersRegisteredV1) merge(other batchable) batchable {
 	if o, ok := other.(SuppliersRegisteredV1); ok {
-		e.Items = append(append([]RegisteredSupplier(nil), e.Items...), o.Items...)
+		e.Items = append(e.Items, o.Items...)
 	}
 	return e
 }
@@ -103,7 +103,7 @@ func (e OpeningPayablesPostedV1) batchKey() batchKey {
 
 func (e OpeningPayablesPostedV1) merge(other batchable) batchable {
 	if o, ok := other.(OpeningPayablesPostedV1); ok {
-		e.Items = append(append([]PostedPayable(nil), e.Items...), o.Items...)
+		e.Items = append(e.Items, o.Items...)
 	}
 	return e
 }

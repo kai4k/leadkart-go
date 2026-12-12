@@ -27,7 +27,7 @@ type ImportCustomersCommand struct {
 	Request   bulkimport.LandingRequest[ImportCustomerRow]
 	CommandID uuid.UUID
 	Retry     *bulkimport.RetryOf
-	// Released and OnStale are the released-rows subscriber's: see [chunkIn].
+	// Released and OnStale are the released-rows subscriber's: see [bulkimport.ChunkIn].
 	Released bool
 	OnStale  func(row bulkimport.RowRef, cause error)
 	ChunkID  uuid.UUID
@@ -63,19 +63,20 @@ func NewImportCustomersHandler(uow pg.TenantUnitOfWork, leads crmlead.Repository
 		newID: newID, newChunkID: newChunkID}
 }
 
-// Handle lands the chunk and answers every row's outcome, in row order ([ImportCustomersHandler.runChunk]).
+// Handle lands the chunk and answers every row's outcome, in row order ([bulkimport.RunChunk]).
 // A commit without a command id is bulkimport.ErrCommandIDRequired, refused before anything is read. A key or
 // phone another import took under the commit is bulkimport.ErrConflict, and nothing of the chunk is written.
 func (h ImportCustomersHandler) Handle(ctx context.Context, cmd ImportCustomersCommand) (bulkimport.LandingResult, error) {
-	return h.runChunk(ctx, chunkSteps{
-		dry: func(ctx context.Context, req bulkimport.LandingRequest[ImportCustomerRow]) ([]bulkimport.Landed, error) {
-			out, _, _, err := h.decide(ctx, cmd.TenantID, cmd.Actor, req, false, h.now())
+	return bulkimport.RunChunk(ctx, bulkimport.ChunkSteps[ImportCustomerRow]{Kind: bulkimport.KindCustomers,
+		InTenantTx: h.uow.WithinTenantTx, Read: h.readHeld, Conflict: keyTaken,
+		Dry: func(ctx context.Context, req bulkimport.LandingRequest[ImportCustomerRow]) ([]bulkimport.Landed, error) {
+			out, _, _, err := h.decide(ctx, cmd.TenantID, cmd.Actor, req, decideDry, h.now())
 			return out, err
 		},
-		land: func(ctx context.Context, req bulkimport.LandingRequest[ImportCustomerRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
+		Land: func(ctx context.Context, req bulkimport.LandingRequest[ImportCustomerRow], retry *bulkimport.RetryOf) ([]bulkimport.Landed, error) {
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
-		chunkIn{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
+		bulkimport.ChunkIn[ImportCustomerRow]{TenantID: cmd.TenantID.String(), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
 			Released: cmd.Released, OnStale: cmd.OnStale})
 }
 
@@ -83,7 +84,7 @@ func (h ImportCustomersHandler) Handle(ctx context.Context, cmd ImportCustomersC
 // with them) and the chunk's event, which carries the claims, the to-fix rows to hold and, on a retry, how
 // each retried row landed.
 func (h ImportCustomersHandler) land(ctx context.Context, cmd ImportCustomersCommand, req bulkimport.LandingRequest[ImportCustomerRow], retry *bulkimport.RetryOf, now time.Time) ([]bulkimport.Landed, error) {
-	out, made, holds, err := h.decide(ctx, cmd.TenantID, cmd.Actor, req, retry != nil, now)
+	out, made, holds, err := h.decide(ctx, cmd.TenantID, cmd.Actor, req, landMode(retry != nil), now)
 	if err != nil {
 		return nil, err
 	}
@@ -120,15 +121,34 @@ func (h ImportCustomersHandler) land(ctx context.Context, cmd ImportCustomersCom
 	return out, nil
 }
 
+// decideMode is what decide judges for: a first landing, a retry of held rows (their to-fix rows are held
+// already) or a dry run (which writes nothing, so it names no record it would make).
+type decideMode int
+
+const (
+	decideCommit decideMode = iota
+	decideRetry
+	decideDry
+)
+
+// landMode is the mode of a write: a retry when the chunk retries held rows.
+func landMode(retry bool) decideMode {
+	if retry {
+		return decideRetry
+	}
+	return decideCommit
+}
+
 // decide judges every row of the chunk and builds the leads of the rows that land, in row order, and the
 // to-fix rows as the inbox would hold them (none on a retry: they are held already). It reads only.
-func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[ImportCustomerRow], retry bool, now time.Time) ([]bulkimport.Landed, []*crmlead.CrmLead, []bulkimport.Held, error) {
+func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[ImportCustomerRow], mode decideMode, now time.Time) ([]bulkimport.Landed, []*crmlead.CrmLead, []bulkimport.Held, error) {
+	retry := mode == decideRetry
 	rows := req.Rows
 	keys := make([]string, 0, len(rows))
 	for _, r := range rows {
 		keys = append(keys, r.Key)
 	}
-	there, err := h.leads.ListIDsBySourceKeys(ctx, tenantID, storableKeys(keys))
+	there, err := h.leads.ListIDsBySourceKeys(ctx, tenantID, bulkimport.StorableKeys(keys))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("import customers: known keys: %w", err)
 	}
@@ -167,7 +187,7 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("import customers: row %d: %w", i, err)
 		}
-		l, err := crmlead.NewImported(h.newID(), tenantID, c.profile, origin, authorOf(actor), actor.OperatorPersonID, now)
+		l, err := crmlead.NewImported(h.newID(), tenantID, c.profile, origin, bulkimport.AuthorOf(actor), actor.OperatorPersonID, now)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("import customers: row %d: %w", i, err)
 		}
@@ -179,7 +199,9 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		}
 		byKey[rows[i].Key] = out[i].ID
 	}
-	nameRepeatedPhones(out, byKey)
+	if mode != decideDry { // a dry run names no lead: none is written
+		nameRepeatedPhones(out, byKey)
+	}
 	if retry {
 		return out, made, nil, nil
 	}

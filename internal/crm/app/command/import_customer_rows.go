@@ -3,7 +3,6 @@ package command
 import (
 	"fmt"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
@@ -155,7 +154,7 @@ func (c *customerRow) pincode(raw string) {
 		return
 	}
 	pin := strings.ReplaceAll(s, " ", "")
-	if len(pin) != 6 || pin[0] < '1' || pin[0] > '9' || strings.IndexFunc(pin, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+	if !crmlead.ValidPincode(pin) {
 		c.note(fieldPincode, completeness.NoteInvalid, s)
 		return
 	}
@@ -191,7 +190,7 @@ func (c *customerRow) gstinAndState(rawGSTIN, rawState string) {
 	}
 }
 
-// businessTypes and medicineSystems map a cell, compared as [choiceKey] reads it, to CRM's value.
+// businessTypes and medicineSystems map a cell, compared as [bulkimport.ChoiceKey] reads it, to CRM's value.
 //
 //nolint:gochecknoglobals // read-only tables
 var (
@@ -205,22 +204,10 @@ func (c *customerRow) choice(field, raw string, table map[string]string) string 
 	if s == "" {
 		return ""
 	}
-	v, ok := table[choiceKey(s)]
+	v, ok := table[bulkimport.ChoiceKey(s)]
 	if !ok {
 		c.note(field, completeness.NoteInvalid, s)
 		return ""
 	}
 	return v
-}
-
-// choiceKey is a cell in the form a choice is compared in: letters only, lower case ("Third party",
-// "third-party" and "THIRDPARTY" are one key).
-func choiceKey(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if unicode.IsLetter(r) {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }

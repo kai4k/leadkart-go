@@ -43,7 +43,7 @@ type Registered struct {
 	Source   RegisteredSource
 	Origin   *bulkimport.Origin
 	Stage    Stage
-	Assignee string // empty: a lead is registered unassigned
+	Assignee string // a lead is registered unassigned: CreateLead's assignment follows as crm.lead_assigned.v1 in the same write
 	At       time.Time
 }
 
