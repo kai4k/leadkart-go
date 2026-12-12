@@ -518,3 +518,20 @@ func TestOrder_CancelWhileDispatchingIsRefused(t *testing.T) {
 	require.Equal(t, order.StateDispatching, o.State())
 	require.Empty(t, o.PullEvents())
 }
+
+// The confirmed items summed per product, in first-seen order: what a dispatch hands to Inventory.
+func TestOrder_ConfirmedPerProduct_SumsLinesOfAProduct(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	a, b := ids.NewV7().String(), ids.NewV7().String()
+	mk := func(p string, q int32) quotation.LineItem {
+		li := sampleItems()[0]
+		li.ProductID, li.Quantity = p, q
+		return li
+	}
+	in.ConfirmedItems = []quotation.LineItem{mk(a, 4), mk(b, 7), mk(a, 6)}
+	o, err := order.New(in)
+	require.NoError(t, err)
+
+	require.Equal(t, []order.ProductQuantity{{ProductID: a, Quantity: 10}, {ProductID: b, Quantity: 7}}, o.ConfirmedPerProduct())
+}

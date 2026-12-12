@@ -323,6 +323,29 @@ func (o *Order) CustomerLeadID() quotation.CustomerLeadID { return o.customerLea
 // State returns the current lifecycle state.
 func (o *Order) State() State { return o.state }
 
+// ProductQuantity is the quantity of one product the order confirmed (its lines of the product summed).
+type ProductQuantity struct {
+	ProductID string
+	Quantity  int64
+}
+
+// ConfirmedPerProduct sums the confirmed lines per product, in first-seen order: what a dispatch hands to
+// Inventory, which ships a hold only when it equals it.
+func (o *Order) ConfirmedPerProduct() []ProductQuantity {
+	var out []ProductQuantity
+	at := map[string]int{}
+	for _, it := range o.confirmedItems {
+		i, seen := at[it.ProductID]
+		if !seen {
+			i = len(out)
+			at[it.ProductID] = i
+			out = append(out, ProductQuantity{ProductID: it.ProductID})
+		}
+		out[i].Quantity += int64(it.Quantity)
+	}
+	return out
+}
+
 // ConfirmedItems returns a defensive copy of the frozen items snapshot.
 func (o *Order) ConfirmedItems() []quotation.LineItem {
 	out := make([]quotation.LineItem, len(o.confirmedItems))
@@ -486,6 +509,12 @@ func (o *Order) MarkDispatched(actor membership.ID, now time.Time) error {
 	if o.state != StateInvoiced {
 		return fmt.Errorf("%w: %s → %s not permitted", ErrInvalidTransition, o.state, StateDispatched)
 	}
+	return o.advanceDispatched(actor, now)
+}
+
+// advanceDispatched is the one edge into dispatched: the state moves (with its event) and dispatchedAt is
+// stamped once.
+func (o *Order) advanceDispatched(actor membership.ID, now time.Time) error {
 	if err := o.advance(StateDispatched, actor, now); err != nil {
 		return err
 	}
@@ -508,34 +537,28 @@ func (o *Order) StartDispatch(actor membership.ID, now time.Time) error {
 // ConfirmDispatch completes the attempt once the stock shipped: dispatching → dispatched, stamping
 // dispatchedAt and attaching the consignment note. Any other state is [ErrInvalidTransition].
 func (o *Order) ConfirmDispatch(consignmentNoteID string, actor membership.ID, now time.Time) error {
-	if o.state != StateDispatching {
-		return fmt.Errorf("%w: %s → %s not permitted", ErrInvalidTransition, o.state, StateDispatched)
-	}
-	if actor == "" {
-		return fmt.Errorf("%w: actor required", ErrInvalid)
-	}
-	if now.IsZero() {
-		return fmt.Errorf("%w: now required", ErrInvalid)
+	if err := o.fromDispatching(StateDispatched); err != nil {
+		return err
 	}
 	if err := o.AttachConsignment(consignmentNoteID); err != nil {
 		return err
 	}
-	o.state = StateDispatched
-	if o.dispatchedAt == nil {
-		o.dispatchedAt = &now
+	return o.advanceDispatched(actor, now)
+}
+
+// fromDispatching is the guard of both edges out of dispatching: any other state is [ErrInvalidTransition].
+func (o *Order) fromDispatching(to State) error {
+	if o.state != StateDispatching {
+		return fmt.Errorf("%w: %s → %s not permitted", ErrInvalidTransition, o.state, to)
 	}
-	o.recordEvent(AdvancedEvent{
-		OrderID: o.id, TenantID: o.tenantID, PriorState: StateDispatching, NewState: StateDispatched,
-		TransitionedAt: now, TransitionedByMembership: actor,
-	})
 	return nil
 }
 
 // ReverseDispatch is the saga's compensation: Inventory refused, so dispatching → invoiced and the
 // order can be dispatched again. Any other state is [ErrInvalidTransition].
 func (o *Order) ReverseDispatch(actor membership.ID, now time.Time) error {
-	if o.state != StateDispatching {
-		return fmt.Errorf("%w: %s → %s not permitted", ErrInvalidTransition, o.state, StateInvoiced)
+	if err := o.fromDispatching(StateInvoiced); err != nil {
+		return err
 	}
 	if actor == "" {
 		return fmt.Errorf("%w: actor required", ErrInvalid)

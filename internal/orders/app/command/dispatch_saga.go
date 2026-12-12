@@ -16,18 +16,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
-// Orders' refusal codes of the dispatch saga (design X4E §2), the wire strings Dispatch stores as the
-// note's failure code. Inventory's own codes pass through [ReverseDispatchHandler] unchanged.
-const (
-	// DispatchRefusedNotInvoiced: the order is unknown to the company, or has no invoice yet.
-	DispatchRefusedNotInvoiced = "order_not_invoiced"
-	// DispatchRefusedNotDispatchable: the order has an invoice but is in a state goods do not leave from
-	// (cancelled, already dispatching, dispatched or later).
-	DispatchRefusedNotDispatchable = "order_not_dispatchable"
-	// DispatchRefusedStockMismatch: the order confirmed no items to ship.
-	DispatchRefusedStockMismatch = "order_stock_mismatch"
-)
-
 // dispatchSaga is what the three handlers share: one tenant transaction over the order and the
 // dispatch-request ledger (two aggregates of this module), and the answer they enqueue.
 type dispatchSaga struct {
@@ -93,7 +81,7 @@ func (s dispatchSaga) answer(ctx context.Context, r *dispatchrequest.Request) er
 		}
 	case dispatchrequest.StatusRefused:
 		ev = integrationevents.OrderDispatchRefusedV1{
-			OrderID: oid, ConsignmentNoteID: note, AttemptID: attempt, Reason: r.Reason(),
+			OrderID: oid, ConsignmentNoteID: note, AttemptID: attempt, Reason: r.Reason().String(),
 			TenantIDClaim: tid, OccurredAtUTC: at,
 		}
 	default:
@@ -111,33 +99,26 @@ func (s dispatchSaga) settle(ctx context.Context, tenantID tenant.ID, attempt di
 	mark func(r *dispatchrequest.Request, now time.Time) error,
 ) error {
 	return s.uow.WithinTenantTx(ctx, tenantID.String(), func(ctx context.Context) error {
-		req, err := s.requests.GetByID(ctx, tenantID, attempt)
+		var settled *dispatchrequest.Request
+		// The ledger row is locked once, first; the mutated row is what the answer is made from.
+		err := s.requests.UpdateByID(ctx, tenantID, attempt, func(req *dispatchrequest.Request) (bool, error) {
+			settled = req
+			if req.Status() != dispatchrequest.StatusStarted {
+				return false, nil
+			}
+			now := s.now().UTC()
+			if err := s.orders.UpdateByID(ctx, tenantID, req.OrderID(), func(o *order.Order) (bool, error) {
+				if err := apply(o, req, now); err != nil {
+					return false, err
+				}
+				return true, nil
+			}); err != nil {
+				return false, fmt.Errorf("update order: %w", err)
+			}
+			return true, mark(req, now)
+		})
 		if err != nil {
-			return fmt.Errorf("orders dispatch saga: read request: %w", err)
-		}
-		if req.Status() != dispatchrequest.StatusStarted {
-			return s.answer(ctx, req)
-		}
-		now := s.now().UTC()
-		if err := s.orders.UpdateByID(ctx, tenantID, req.OrderID(), func(o *order.Order) (bool, error) {
-			if err := apply(o, req, now); err != nil {
-				return false, err
-			}
-			return true, nil
-		}); err != nil {
-			return fmt.Errorf("orders dispatch saga: update order: %w", err)
-		}
-		if err := s.requests.UpdateByID(ctx, tenantID, attempt, func(r *dispatchrequest.Request) (bool, error) {
-			if err := mark(r, now); err != nil {
-				return false, err
-			}
-			return true, nil
-		}); err != nil {
 			return fmt.Errorf("orders dispatch saga: settle request: %w", err)
-		}
-		settled, err := s.requests.GetByID(ctx, tenantID, attempt)
-		if err != nil {
-			return fmt.Errorf("orders dispatch saga: re-read request: %w", err)
 		}
 		return s.answer(ctx, settled)
 	})
@@ -183,14 +164,14 @@ func (h StartDispatchHandler) Handle(ctx context.Context, cmd StartDispatchComma
 			ID: cmd.AttemptID, TenantID: cmd.TenantID, OrderID: cmd.OrderID, ConsignmentNoteID: cmd.ConsignmentNoteID,
 			RequestedBy: cmd.RequestedBy, Now: now,
 		}
-		reason := ""
+		var reason dispatchrequest.Reason
 		err = h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
 			items := confirmedItems(o)
 			switch {
 			case o.State() != order.StateInvoiced:
 				reason = notInvoicedReason(o)
 			case len(items) == 0:
-				reason = DispatchRefusedStockMismatch
+				reason = dispatchrequest.ReasonOrderStockMismatch
 			default:
 				if err := o.StartDispatch(cmd.RequestedBy, now); err != nil {
 					return false, err
@@ -201,7 +182,7 @@ func (h StartDispatchHandler) Handle(ctx context.Context, cmd StartDispatchComma
 			return false, nil
 		})
 		if errors.Is(err, order.ErrNotFound) {
-			reason, err = DispatchRefusedNotInvoiced, nil
+			reason, err = dispatchrequest.ReasonOrderNotInvoiced, nil
 		}
 		if err != nil {
 			return fmt.Errorf("orders start_dispatch: %w", err)
@@ -225,25 +206,19 @@ func (h StartDispatchHandler) Handle(ctx context.Context, cmd StartDispatchComma
 // notInvoicedReason is the refusal for an order that is not invoiced: no invoice yet answers
 // order_not_invoiced; an order with an invoice in a state goods do not leave from (cancelled, dispatching,
 // dispatched or later) answers order_not_dispatchable, as the single-transaction dispatch did.
-func notInvoicedReason(o *order.Order) string {
+func notInvoicedReason(o *order.Order) dispatchrequest.Reason {
 	if o.State() == order.StateCancelled || o.InvoiceID() != "" {
-		return DispatchRefusedNotDispatchable
+		return dispatchrequest.ReasonOrderNotDispatchable
 	}
-	return DispatchRefusedNotInvoiced
+	return dispatchrequest.ReasonOrderNotInvoiced
 }
 
-// confirmedItems sums the order's confirmed lines per product, in first-seen order.
+// confirmedItems is the order's confirmed quantity per product, as the ledger and Inventory take it.
 func confirmedItems(o *order.Order) []dispatchrequest.Item {
-	var out []dispatchrequest.Item
-	at := map[string]int{}
-	for _, it := range o.ConfirmedItems() {
-		i, seen := at[it.ProductID]
-		if !seen {
-			i = len(out)
-			at[it.ProductID] = i
-			out = append(out, dispatchrequest.Item{ProductID: it.ProductID})
-		}
-		out[i].Quantity += int64(it.Quantity)
+	per := o.ConfirmedPerProduct()
+	out := make([]dispatchrequest.Item, len(per))
+	for i, p := range per {
+		out[i] = dispatchrequest.Item{ProductID: p.ProductID, Quantity: p.Quantity}
 	}
 	return out
 }
@@ -287,7 +262,7 @@ func (h ConfirmDispatchHandler) Handle(ctx context.Context, cmd ConfirmDispatchC
 type ReverseDispatchCommand struct {
 	TenantID  tenant.ID
 	AttemptID dispatchrequest.ID
-	Reason    string
+	Reason    dispatchrequest.Reason
 }
 
 // ReverseDispatchHandler compensates a started attempt: the order back to invoiced, the ledger row

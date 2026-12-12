@@ -70,10 +70,14 @@ func (s *DispatchSagaSubscriber) HandleShipped(ctx context.Context, evt *invento
 
 // HandleShipRefused is the typed cqrs handler for `inventory.order_stock_ship_refused.v1`.
 func (s *DispatchSagaSubscriber) HandleShipRefused(ctx context.Context, evt *inventoryevents.OrderStockShipRefusedV1) error {
+	reason, err := dispatchrequest.ParseReason(evt.Reason) // a code outside the closed list is an error: dead letter, never a made-up answer
+	if err != nil {
+		return fmt.Errorf("orders order-stock-ship-refused: %w", err)
+	}
 	if err := s.reverse.Handle(ctx, command.ReverseDispatchCommand{
 		TenantID:  tenant.ID(evt.TenantIDClaim.String()),
 		AttemptID: dispatchrequest.ID(evt.AttemptID.String()),
-		Reason:    evt.Reason,
+		Reason:    reason,
 	}); err != nil {
 		return fmt.Errorf("orders order-stock-ship-refused: %w", err)
 	}

@@ -66,12 +66,12 @@ func TestDispatchRequestRepository_RoundTripAndUpdate(t *testing.T) {
 	require.Nil(t, got.DecidedAt())
 
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, req.ID(), func(r *dispatchrequest.Request) (bool, error) {
-		return true, r.MarkRefused("order_stock_expired", nowUTC())
+		return true, r.MarkRefused(dispatchrequest.ReasonOrderStockExpired, nowUTC())
 	}))
 	got, err = repo.GetByID(t.Context(), tid, req.ID())
 	require.NoError(t, err)
 	require.Equal(t, dispatchrequest.StatusRefused, got.Status())
-	require.Equal(t, "order_stock_expired", got.Reason())
+	require.Equal(t, dispatchrequest.ReasonOrderStockExpired, got.Reason())
 	require.NotNil(t, got.DecidedAt())
 
 	_, err = repo.GetByID(t.Context(), tid, dispatchrequest.ID(uuid.NewString()))
@@ -89,7 +89,7 @@ func TestDispatchRequestRepository_AddTwiceConflicts(t *testing.T) {
 	first, err := dispatchrequest.NewStarted(in)
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), first))
-	second, err := dispatchrequest.NewRefused(in, "order_not_invoiced")
+	second, err := dispatchrequest.NewRefused(in, dispatchrequest.ReasonOrderNotInvoiced)
 	require.NoError(t, err)
 
 	require.ErrorIs(t, repo.Add(t.Context(), second), dispatchrequest.ErrAlreadyExists)
@@ -147,4 +147,39 @@ func TestDispatchRequest_StartIsAtomicWithTheOrder(t *testing.T) {
 	row, err = requests.GetByID(t.Context(), tid, cmd.AttemptID)
 	require.NoError(t, err)
 	require.Equal(t, dispatchrequest.StatusDispatched, row.Status())
+}
+
+// SQL-contract: the refused row passes the decision CHECK (reason set, decided_at set), the order goes back to invoiced through the state CHECK, and a second delivery is answered from the row.
+func TestDispatchRequest_ReverseAgainstPostgres(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	orders, requests := adapters.NewOrderRepository(pool, tx), adapters.NewDispatchRequestRepository(pool, tx)
+	tid, actor := tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	id := invoicedOrderIn(t, orders, tid, actor)
+	outbox := adapters.NewOutboxEnqueuer()
+	cmd := command.StartDispatchCommand{
+		TenantID: tid, AttemptID: dispatchrequest.ID(uuid.NewString()), OrderID: id, ConsignmentNoteID: uuid.NewString(), RequestedBy: actor,
+	}
+	require.NoError(t, command.NewStartDispatchHandler(tx, orders, requests, outbox, nowUTC).Handle(t.Context(), cmd))
+
+	rev := command.ReverseDispatchCommand{TenantID: tid, AttemptID: cmd.AttemptID, Reason: dispatchrequest.ReasonOrderStockExpired}
+	reverse := command.NewReverseDispatchHandler(tx, orders, requests, outbox, nowUTC)
+	require.NoError(t, reverse.Handle(t.Context(), rev))
+	require.NoError(t, reverse.Handle(t.Context(), rev), "a second delivery is answered from the ledger")
+
+	got, err := orders.GetByID(t.Context(), tid, id)
+	require.NoError(t, err)
+	require.Equal(t, order.StateInvoiced, got.State())
+	row, err := requests.GetByID(t.Context(), tid, cmd.AttemptID)
+	require.NoError(t, err)
+	require.Equal(t, dispatchrequest.StatusRefused, row.Status())
+	require.Equal(t, dispatchrequest.ReasonOrderStockExpired, row.Reason())
+	require.NotNil(t, row.DecidedAt())
+
+	// the order can be dispatched again by a new attempt
+	again := cmd
+	again.AttemptID = dispatchrequest.ID(uuid.NewString())
+	require.NoError(t, command.NewStartDispatchHandler(tx, orders, requests, outbox, nowUTC).Handle(t.Context(), again))
+	got, _ = orders.GetByID(t.Context(), tid, id)
+	require.Equal(t, order.StateDispatching, got.State())
 }

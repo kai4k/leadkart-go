@@ -352,3 +352,8 @@ func TestAutoInvoice_MissingFieldIsNonRetryable(t *testing.T) {
 	require.Equal(t, order.StatePacked, f.orderState(t))
 	require.Empty(t, f.invoices.Store, "no invoice is issued")
 }
+
+// WithinTenantTx runs the closure directly: the fake repositories need no real tx.
+func (fakeUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
+}

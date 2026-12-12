@@ -47,11 +47,11 @@ CREATE INDEX idx_orders_dispatch_requests_order
 
 ALTER TABLE orders.dispatch_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders.dispatch_requests FORCE ROW LEVEL SECURITY;
-CREATE POLICY dispatch_requests_select ON orders.dispatch_requests FOR SELECT
+CREATE POLICY orders_dispatch_requests_select ON orders.dispatch_requests FOR SELECT
     USING (tenant_id = app.current_tenant() OR app.is_platform());
-CREATE POLICY dispatch_requests_insert ON orders.dispatch_requests FOR INSERT
+CREATE POLICY orders_dispatch_requests_insert ON orders.dispatch_requests FOR INSERT
     WITH CHECK (tenant_id = app.current_tenant() OR app.is_platform());
-CREATE POLICY dispatch_requests_update ON orders.dispatch_requests FOR UPDATE
+CREATE POLICY orders_dispatch_requests_update ON orders.dispatch_requests FOR UPDATE
     USING (tenant_id = app.current_tenant() OR app.is_platform())
     WITH CHECK (tenant_id = app.current_tenant() OR app.is_platform());
 

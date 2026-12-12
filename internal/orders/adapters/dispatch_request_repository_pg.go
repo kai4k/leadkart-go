@@ -105,7 +105,7 @@ func (r *DispatchRequestRepository) UpdateByID(ctx context.Context, tenantID ten
 			return merr
 		}
 		if err := q.UpdateDispatchRequest(ctx, db.UpdateDispatchRequestParams{
-			TenantID: tp, ID: ip, Status: agg.Status().String(), Reason: agg.Reason(),
+			TenantID: tp, ID: ip, Status: agg.Status().String(), Reason: agg.Reason().String(),
 			DecidedAt: pgconv.PgTimestampPtr(agg.DecidedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(agg.UpdatedAt()),
 		}); err != nil {
 			return fmt.Errorf("orders repo: update dispatch request: %w", err)
@@ -140,7 +140,7 @@ func insertDispatchRequestParams(req *dispatchrequest.Request) (db.InsertDispatc
 		return db.InsertDispatchRequestParams{}, fmt.Errorf("orders repo: marshal dispatch items: %w", err)
 	}
 	return db.InsertDispatchRequestParams{
-		TenantID: tp, ID: ip, OrderID: op, ConsignmentNoteID: np, Status: req.Status().String(), Reason: req.Reason(),
+		TenantID: tp, ID: ip, OrderID: op, ConsignmentNoteID: np, Status: req.Status().String(), Reason: req.Reason().String(),
 		Items: items, CreatedByMembershipID: by, DecidedAt: pgconv.PgTimestampPtr(req.DecidedAt()),
 		UpdatedAt: pgconv.PgRequiredTimestamp(req.UpdatedAt()),
 	}, nil
@@ -154,7 +154,7 @@ func dispatchRequestFromRow(row db.OrdersDispatchRequest) (*dispatchrequest.Requ
 	return dispatchrequest.UnmarshalFromDB(dispatchrequest.Snapshot{
 		ID: dispatchrequest.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID: order.ID(pgconv.UUIDFromPg(row.OrderID).String()), ConsignmentNoteID: pgconv.UUIDFromPg(row.ConsignmentNoteID).String(),
-		Status: dispatchrequest.Status(row.Status), Reason: row.Reason, Items: items,
+		Status: dispatchrequest.Status(row.Status), Reason: dispatchrequest.Reason(row.Reason), Items: items,
 		RequestedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()), DecidedAt: pgconv.TimePtrFromPg(row.DecidedAt),
 		UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 	}), nil

@@ -46,6 +46,47 @@ const (
 // String returns the wire form.
 func (s Status) String() string { return string(s) }
 
+// Reason is why an attempt was refused: a closed list of wire codes, Orders' own and the ones Inventory's refusal
+// carries. They are the codes Dispatch stores as the note's failure code.
+type Reason string
+
+// Closed catalogue, wire-stable.
+const (
+	// ReasonOrderNotInvoiced: the order is unknown to the company, or has no invoice yet.
+	ReasonOrderNotInvoiced Reason = "order_not_invoiced"
+	// ReasonOrderNotDispatchable: the order has an invoice but is in a state goods do not leave from (cancelled,
+	// already dispatching, dispatched or later).
+	ReasonOrderNotDispatchable Reason = "order_not_dispatchable"
+	// ReasonOrderStockMismatch: Orders: the order confirmed no items; Inventory: the hold is not equal to them.
+	ReasonOrderStockMismatch Reason = "order_stock_mismatch"
+	// ReasonOrderStockNotHeld (Inventory): the order holds no stock to ship.
+	ReasonOrderStockNotHeld Reason = "order_stock_not_held"
+	// ReasonOrderStockExpired (Inventory): a held batch is past its printed expiry month.
+	ReasonOrderStockExpired Reason = "order_stock_expired"
+)
+
+// String returns the wire form.
+func (r Reason) String() string { return string(r) }
+
+// IsValid reports whether r is in the catalogue.
+func (r Reason) IsValid() bool {
+	switch r {
+	case ReasonOrderNotInvoiced, ReasonOrderNotDispatchable, ReasonOrderStockMismatch,
+		ReasonOrderStockNotHeld, ReasonOrderStockExpired:
+		return true
+	}
+	return false
+}
+
+// ParseReason converts an untrusted wire string (an Inventory refusal) to a [Reason], or [ErrInvalid].
+func ParseReason(raw string) (Reason, error) {
+	r := Reason(raw)
+	if !r.IsValid() {
+		return "", fmt.Errorf("%w: reason %q not in catalogue", ErrInvalid, raw)
+	}
+	return r, nil
+}
+
 // Item is one product of the order's confirmed items, summed per product.
 type Item struct {
 	ProductID string `json:"product_id"`
@@ -59,7 +100,7 @@ type Request struct {
 	orderID           order.ID
 	consignmentNoteID string
 	status            Status
-	reason            string
+	reason            Reason
 	items             []Item
 	requestedBy       membership.ID
 	decidedAt         *time.Time
@@ -111,13 +152,12 @@ func NewStarted(in Input) (*Request, error) {
 
 // NewRefused records an attempt Orders refused at the start; reason is the wire code. Items may be empty
 // (the order may not exist, or have no confirmed items).
-func NewRefused(in Input, reason string) (*Request, error) {
+func NewRefused(in Input, reason Reason) (*Request, error) {
 	if err := in.validate(); err != nil {
 		return nil, err
 	}
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return nil, fmt.Errorf("%w: reason required", ErrInvalid)
+	if !reason.IsValid() {
+		return nil, fmt.Errorf("%w: reason %q not in catalogue", ErrInvalid, reason)
 	}
 	decided := in.Now
 	return &Request{
@@ -134,7 +174,7 @@ type Snapshot struct {
 	OrderID           order.ID
 	ConsignmentNoteID string
 	Status            Status
-	Reason            string
+	Reason            Reason
 	Items             []Item
 	RequestedBy       membership.ID
 	DecidedAt         *time.Time
@@ -166,10 +206,9 @@ func (r *Request) MarkDispatched(now time.Time) error {
 
 // MarkRefused settles a started attempt as refused with Inventory's reason. Idempotent on refused; a
 // dispatched one is [ErrInvalidTransition].
-func (r *Request) MarkRefused(reason string, now time.Time) error {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return fmt.Errorf("%w: reason required", ErrInvalid)
+func (r *Request) MarkRefused(reason Reason, now time.Time) error {
+	if !reason.IsValid() {
+		return fmt.Errorf("%w: reason %q not in catalogue", ErrInvalid, reason)
 	}
 	switch r.status {
 	case StatusRefused:
@@ -182,7 +221,7 @@ func (r *Request) MarkRefused(reason string, now time.Time) error {
 	return nil
 }
 
-func (r *Request) settle(to Status, reason string, now time.Time) {
+func (r *Request) settle(to Status, reason Reason, now time.Time) {
 	r.status, r.reason, r.decidedAt, r.updatedAt = to, reason, &now, now
 }
 
@@ -202,7 +241,7 @@ func (r *Request) ConsignmentNoteID() string { return r.consignmentNoteID }
 func (r *Request) Status() Status { return r.status }
 
 // Reason is the refusal code; empty unless refused.
-func (r *Request) Reason() string { return r.reason }
+func (r *Request) Reason() Reason { return r.reason }
 
 // Items returns a copy of the confirmed items sent to Inventory.
 func (r *Request) Items() []Item { return append([]Item(nil), r.items...) }
