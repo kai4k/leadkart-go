@@ -1,8 +1,6 @@
 package subscribers_test
 
 import (
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -22,8 +20,7 @@ func newChequeSub(repo *workitemtest.FakeRepository, now time.Time) *subscribers
 	newID := func() workitem.ID { return workitem.ID(uuid.NewString()) }
 	return subscribers.NewChequeSubscriber(
 		command.NewAutoCreateChequeFollowUpHandler(repo, clock, newID),
-		command.NewAutoCompleteBySourceHandler(repo, clock),
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+		command.NewAutoCompleteBySourceHandler(repo, clock))
 }
 
 func openOf(repo *workitemtest.FakeRepository, entityType, chequeID string) *workitem.WorkItem {

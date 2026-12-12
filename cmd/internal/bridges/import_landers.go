@@ -8,7 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
-	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
 
 // LandFunc runs one kind's own import handler in its retry mode (ADR 0081): inside the caller's
@@ -44,14 +43,13 @@ func (l rowLander[R]) Land(ctx context.Context, in importscommand.LandRows) ([]b
 
 // ImportHandlers are the per-row kinds' import handlers, as their modules' apps hold them.
 type ImportHandlers struct {
-	Suppliers *purchasecommand.ImportSuppliersHandler
 }
 
 // ImportLanders is the Import inbox's lander of every per-row kind, each over that kind's own handler
-// with Retry set; customers and opening_payables, retried by their own modules, refuse.
-func ImportLanders(h ImportHandlers) map[bulkimport.Kind]importscommand.RowLander {
+// with Retry set; every kind is retried by its own module now, so each refuses.
+func ImportLanders(_ ImportHandlers) map[bulkimport.Kind]importscommand.RowLander {
 	return map[bulkimport.Kind]importscommand.RowLander{
-		bulkimport.KindSuppliers:          RowLanderOf(h.suppliers),
+		bulkimport.KindSuppliers:          retriedByItsModule{kind: bulkimport.KindSuppliers},
 		bulkimport.KindProducts:           retriedByItsModule{kind: bulkimport.KindProducts},
 		bulkimport.KindBatches:            retriedByItsModule{kind: bulkimport.KindBatches},
 		bulkimport.KindCustomerAccounts:   retriedByItsModule{kind: bulkimport.KindCustomerAccounts},
@@ -59,10 +57,6 @@ func ImportLanders(h ImportHandlers) map[bulkimport.Kind]importscommand.RowLande
 		bulkimport.KindCustomers:          retriedByItsModule{kind: bulkimport.KindCustomers},
 		bulkimport.KindOpeningPayables:    retriedByItsModule{kind: bulkimport.KindOpeningPayables},
 	}
-}
-
-func (h ImportHandlers) suppliers(ctx context.Context, tid tenant.ID, a bulkimport.Actor, req bulkimport.LandingRequest[purchasecommand.ImportSupplierRow]) (bulkimport.LandingResult, error) {
-	return h.Suppliers.Handle(ctx, purchasecommand.ImportSuppliersCommand{TenantID: tid, Actor: a, Request: req, Retry: true})
 }
 
 // errRetriedByItsModule is a retry from the Import inbox of a kind whose rows its own module retries

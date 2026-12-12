@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
 // HandoverSummaryQuery asks what one member holds in Tasks (ADR 0076 handover): the tasks half of
@@ -26,11 +25,11 @@ type HandoverSummaryView struct {
 // HandoverSummaryHandler runs the handover-summary query. The scope check (is this member inside
 // the caller's scope) belongs to the caller: the handler answers for the member it is given.
 type HandoverSummaryHandler struct {
-	repo workitem.Repository
+	repo OpenCounter
 }
 
 // NewHandoverSummaryHandler wires the handler.
-func NewHandoverSummaryHandler(repo workitem.Repository) HandoverSummaryHandler {
+func NewHandoverSummaryHandler(repo OpenCounter) HandoverSummaryHandler {
 	if repo == nil {
 		panic("query: NewHandoverSummaryHandler repo required")
 	}

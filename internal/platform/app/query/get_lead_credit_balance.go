@@ -28,11 +28,11 @@ var ErrCreditRowNotFound = errors.New("lead credit: row not found")
 
 // GetLeadCreditBalanceHandler returns the per-tenant balance projection.
 type GetLeadCreditBalanceHandler struct {
-	credits leadcredit.Repository
+	credits LeadCreditLoader
 }
 
 // NewGetLeadCreditBalanceHandler wires the handler.
-func NewGetLeadCreditBalanceHandler(credits leadcredit.Repository) GetLeadCreditBalanceHandler {
+func NewGetLeadCreditBalanceHandler(credits LeadCreditLoader) GetLeadCreditBalanceHandler {
 	return GetLeadCreditBalanceHandler{credits: credits}
 }
 

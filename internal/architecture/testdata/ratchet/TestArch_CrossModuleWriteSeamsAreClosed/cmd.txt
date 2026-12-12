@@ -2,7 +2,6 @@
 # The D1 closed seams (dispatch_shipment.go, purchase.go's stock pair) are not here: they are the
 # named d1ClosedSeams list in bridges_arch_test.go, owner X4.
 # Owner X3 (design 4.2, 4.3): the import seam goes; each module's kind lands through its own route.
-cmd/internal/bridges/import_landers.go:purchasecommand.ImportSuppliersHandler
 cmd/internal/bridges/import_ledger.go:importscommand.LandRowsHandler
 # Owner X2 (design 4.1 row 22): Home reads its approvals queue through the Home query.
 cmd/internal/bridges/home_approvals.go:identitycommand.ListDecidableEmailChangeRequestsHandler

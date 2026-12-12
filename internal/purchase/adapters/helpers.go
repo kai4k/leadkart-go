@@ -73,13 +73,9 @@ func drainEvents(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, domainEvent
 	if err != nil {
 		return err
 	}
-	mapped := make([]integrationevents.Event, 0, len(domainEvents))
-	for _, d := range domainEvents {
-		ie, merr := integrationevents.FromDomainEvent(d)
-		if merr != nil {
-			return fmt.Errorf("purchase adapters: map event: %w", merr)
-		}
-		mapped = append(mapped, ie)
+	mapped, err := integrationevents.FromDomainEvents(domainEvents)
+	if err != nil {
+		return fmt.Errorf("purchase adapters: map events: %w", err)
 	}
 	return messaging.PublishOutbox(ctx, tx, integrationevents.Topic, tid, mapped)
 }

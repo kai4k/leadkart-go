@@ -10,10 +10,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier/suppliertest"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
@@ -27,41 +27,6 @@ const (
 	mfgLicence   = "ML/MH/1"
 )
 
-// fakeLedger is the imports module's store as a per-row kind sees it: the keys earlier imports
-// claimed, and every Land the kind ran.
-type fakeLedger struct {
-	known map[string]bulkimport.Known
-	lands []bulkimport.Landing
-	reads int
-}
-
-func (l *fakeLedger) Known(_ context.Context, _ tenancy.ID, kind bulkimport.Kind, keys []string) (map[string]bulkimport.Known, error) {
-	l.reads++
-	out := map[string]bulkimport.Known{}
-	for _, k := range keys {
-		if v, ok := l.known[k]; ok && kind == bulkimport.KindSuppliers {
-			out[k] = v
-		}
-	}
-	return out, nil
-}
-
-func (l *fakeLedger) Land(_ context.Context, _ tenancy.ID, _ uuid.UUID, _ bulkimport.Kind, _ bulkimport.Actor, in bulkimport.Landing) (int, error) {
-	l.lands = append(l.lands, in)
-	return len(in.Holds), nil
-}
-
-// heldKeys is the source keys the ledger was asked to hold, in order.
-func (l *fakeLedger) heldKeys() []string {
-	var out []string
-	for _, land := range l.lands {
-		for _, h := range land.Holds {
-			out = append(out, h.SourceKey)
-		}
-	}
-	return out
-}
-
 type fakeEnqueuer struct{ events []integrationevents.Event }
 
 func (e *fakeEnqueuer) EnqueueInTx(_ context.Context, evs ...integrationevents.Event) error {
@@ -72,19 +37,41 @@ func (e *fakeEnqueuer) EnqueueInTx(_ context.Context, evs ...integrationevents.E
 type importRig struct {
 	w          *world
 	h          command.ImportSuppliersHandler
-	ledger     *fakeLedger
+	held       *fakeHeldRows
 	events     *fakeEnqueuer
 	existingID supplier.ID
+	// s0ID is the supplier an earlier import landed under the key S0.
+	s0ID supplier.ID
+}
+
+// fakeHeldRows is the Import inbox's held rows as the retry reads them.
+type fakeHeldRows struct {
+	rows map[uuid.UUID]bulkimport.HeldRowView
+}
+
+func (f *fakeHeldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
+	if v, ok := f.rows[id]; ok {
+		return v, nil
+	}
+	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
+}
+
+// chunkEvent is the one SuppliersImportedV1 the run enqueued.
+func (r *importRig) chunkEvent(t *testing.T) integrationevents.SuppliersImportedV1 {
+	t.Helper()
+	require.Len(t, r.events.events, 1)
+	ev, ok := r.events.events[0].(integrationevents.SuppliersImportedV1)
+	require.True(t, ok)
+	return ev
 }
 
 func newImportRig(t *testing.T) *importRig {
 	t.Helper()
 	w := newWorld(t)
-	r := &importRig{w: w, ledger: &fakeLedger{known: map[string]bulkimport.Known{
-		"S0": {RecordID: newID(), ImportID: uuid.New()},
-	}}, events: &fakeEnqueuer{}}
+	r := &importRig{w: w, held: &fakeHeldRows{rows: map[uuid.UUID]bulkimport.HeldRowView{}}, events: &fakeEnqueuer{}}
 	r.existingID = w.manufacturer(takenGSTIN)
-	r.h = command.NewImportSuppliersHandler(w.uow, w.suppliers, r.ledger, r.events, clock,
+	r.s0ID = w.importedUnderKey("S0")
+	r.h = command.NewImportSuppliersHandler(w.uow, w.suppliers, r.held, r.events, clock,
 		func() supplier.ID { return supplier.ID(newID()) }, uuid.New)
 	return r
 }
@@ -155,7 +142,7 @@ func TestImportSuppliers_RowsLandInTheirStates(t *testing.T) {
 	require.Equal(t, bulkimport.Reason{Code: "clashes_with", Field: "gstin", RecordID: r.existingID.String()}, res.Rows[2].Reasons[0])
 	require.Equal(t, []completeness.Note{{Field: "gstin", Code: "invalid", Original: "27ABCDE"}}, res.Rows[3].Notes)
 	require.Equal(t, bulkimport.Reason{Code: "required", Field: "state"}, res.Rows[4].Reasons[0])
-	require.Equal(t, r.ledger.known["S0"].RecordID, res.Rows[5].ID)
+	require.Equal(t, r.s0ID.String(), res.Rows[5].ID)
 
 	s4, err := r.w.suppliers.GetByID(t.Context(), r.w.tenantID, supplier.ID(res.Rows[3].ID))
 	require.NoError(t, err)
@@ -170,18 +157,14 @@ func TestImportSuppliers_RowsLandInTheirStates(t *testing.T) {
 func TestImportSuppliers_CommitHoldsToFixRowsAndEmitsOneEvent(t *testing.T) {
 	t.Parallel()
 	r := newImportRig(t)
-	res := commit(t, r, theSixRows())
-	require.Equal(t, []string{"S3", "S5"}, r.ledger.heldKeys())
-	require.Len(t, r.ledger.lands, 1, "one Land per chunk: its claims before its holds")
-	require.Equal(t, map[string]string{"S1": res.Rows[0].ID, "S2": res.Rows[1].ID, "S4": res.Rows[3].ID}, r.ledger.lands[0].Claims)
+	commit(t, r, theSixRows())
+	ev := r.chunkEvent(t)
+	require.Equal(t, []string{"S3", "S5"}, heldKeys(ev))
 	var held command.ImportSupplierRow
-	require.NoError(t, json.Unmarshal(r.ledger.lands[0].Holds[0].Payload, &held))
+	require.NoError(t, json.Unmarshal(ev.Holds[0].Payload, &held))
 	require.Equal(t, theSixRows()[2], held, "the inbox keeps the row as sent")
 	require.Equal(t, 1, r.w.suppliers.AddManyCalls, "one statement per chunk")
 
-	require.Len(t, r.events.events, 1)
-	ev, ok := r.events.events[0].(integrationevents.SuppliersImportedV1)
-	require.True(t, ok)
 	require.Equal(t, 3, ev.Created)
 	require.Equal(t, 1, ev.Incomplete)
 	require.Equal(t, 1, ev.AlreadyThere)
@@ -199,8 +182,7 @@ func TestImportSuppliers_ADryRunReadsOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []bulkimport.State{"created", "incomplete", "to_fix", "created", "to_fix", "already_there"}, states(res))
 	require.Empty(t, res.Rows[0].ID, "a dry run creates nothing, so names no record")
-	require.Equal(t, r.ledger.known["S0"].RecordID, res.Rows[5].ID)
-	require.Empty(t, r.ledger.lands)
+	require.Equal(t, r.s0ID.String(), res.Rows[5].ID)
 	require.Empty(t, r.events.events)
 	require.Zero(t, r.w.suppliers.AddManyCalls)
 	require.Equal(t, int32(0), r.w.uow.runs.Load(), "a dry run opens no transaction")
@@ -213,21 +195,7 @@ func TestImportSuppliers_ACommitWithoutACommandIDIsRefused(t *testing.T) {
 		Actor:   bulkimport.Actor{MembershipID: uuid.MustParse(string(r.w.actor))},
 		Request: bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), Rows: theSixRows()}})
 	require.ErrorIs(t, err, bulkimport.ErrCommandIDRequired)
-	require.Zero(t, r.ledger.reads, "nothing read")
-}
-
-// A retry from the Import inbox is one step of the inbox's own transaction: without one it fails
-// closed. (In one, it holds nothing and its event says Retry: the cmd/api and adapter integration
-// tests run it in a real transaction.)
-func TestImportSuppliers_RetryJoinsTheTransactionAndHoldsNothing(t *testing.T) {
-	t.Parallel()
-	r := newImportRig(t)
-	_, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID,
-		Actor:   bulkimport.Actor{MembershipID: uuid.MustParse(string(r.w.actor))},
-		Request: bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), Rows: theSixRows()}, Retry: true})
-	require.ErrorIs(t, err, pg.ErrNoActiveTx)
-	require.Zero(t, r.ledger.reads)
-	require.Empty(t, r.events.events)
+	require.Empty(t, r.events.events, "nothing written")
 }
 
 func TestImportSuppliers_NormalisesTheRow(t *testing.T) {
@@ -324,7 +292,7 @@ func TestImportSuppliers_ExactlyOneAuthor(t *testing.T) {
 			Request: bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), Rows: theSixRows()}})
 		require.ErrorIs(t, err, completeness.ErrAuthor)
 	}
-	require.Zero(t, r.ledger.reads)
+	require.Empty(t, r.events.events)
 	operator := uuid.New()
 	res, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID, Actor: bulkimport.Actor{OperatorPersonID: operator},
 		CommandID: uuid.New(), Request: bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), Rows: theSixRows()[:1]}})
@@ -394,8 +362,7 @@ func TestImportSuppliers_ARowHoldingNULIsHeld(t *testing.T) {
 	require.Equal(t, []completeness.Note{{Field: "address", Code: "invalid_characters"}}, res.Rows[2].Notes, "address_1 feeds the address, noted once")
 	require.Equal(t, []completeness.Note{{Field: "phone", Code: "invalid_characters"}}, res.Rows[3].Notes, "a row Triage stopped: the held copy names it")
 
-	require.Len(t, r.ledger.lands, 1)
-	holds := r.ledger.lands[0].Holds
+	holds := r.chunkEvent(t).Holds
 	require.Len(t, holds, 4)
 	for i, h := range holds {
 		want, err := json.Marshal(sent[i])
@@ -407,14 +374,236 @@ func TestImportSuppliers_ARowHoldingNULIsHeld(t *testing.T) {
 	require.Equal(t, []completeness.Note{{Field: "kind", Code: "invalid_characters"}}, kinded.Rows[0].Notes, "a note never quotes a NUL")
 }
 
-// A retry lands under the import that held its row (its claims and its log line name it): one naming
-// none is refused before anything is read (Task 7 review N2).
-func TestImportSuppliers_ARetryNamesItsImport(t *testing.T) {
+// addSpy counts the suppliers that reached the store: a clash the handler refuses by the domain rule never does.
+type addSpy struct {
+	*suppliertest.FakeRepository
+	adds int
+}
+
+func (s *addSpy) Add(ctx context.Context, sup *supplier.Supplier) error {
+	s.adds++
+	return s.FakeRepository.Add(ctx, sup)
+}
+
+// The live-GSTIN rule is the domain's (supplier.GSTINClashes), asked before the insert: the index is only
+// the backstop for a race.
+func TestCreateSupplier_ClashIsTheDomainRule(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.manufacturer(takenGSTIN)
+	spy := &addSpy{FakeRepository: w.suppliers}
+	h := command.NewCreateSupplierHandler(spy, clock, func() supplier.ID { return supplier.ID(newID()) })
+	_, err := h.Handle(t.Context(), command.CreateSupplierCommand{TenantID: w.tenantID, Actor: w.actor,
+		Details: supplier.Details{Name: "Twin", Kind: supplier.KindPacking, GSTIN: takenGSTIN}})
+	require.ErrorIs(t, err, supplier.ErrGSTINTaken)
+	require.Zero(t, spy.adds, "refused before the insert")
+
+	_, err = h.Handle(t.Context(), command.CreateSupplierCommand{TenantID: w.tenantID, Actor: w.actor,
+		Details: supplier.Details{Name: "Fresh", Kind: supplier.KindPacking, GSTIN: validGSTIN27}})
+	require.NoError(t, err)
+	require.Equal(t, 1, spy.adds)
+}
+
+// Reactivating a supplier whose GSTIN another live supplier took meanwhile is the same rule.
+func TestChangeSupplier_ReactivateIsRefusedOnATakenGSTIN(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	old := w.manufacturer(takenGSTIN)
+	h := command.NewChangeSupplierHandler(w.suppliers, clock)
+	_, err := h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: old, Change: command.SupplierDeactivate})
+	require.NoError(t, err)
+	w.manufacturer(takenGSTIN)
+	_, err = h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: old, Change: command.SupplierReactivate})
+	require.ErrorIs(t, err, supplier.ErrGSTINTaken)
+}
+
+// The import judges its rows by the domain's rule: its to-fix reasons are the rule's clashes.
+func TestImportSuppliers_ClashesWithComeFromTheDomain(t *testing.T) {
 	t.Parallel()
 	r := newImportRig(t)
-	_, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID,
-		Actor:   bulkimport.Actor{MembershipID: uuid.MustParse(string(r.w.actor))},
-		Request: bulkimport.LandingRequest[command.ImportSupplierRow]{Rows: theSixRows()}, Retry: true})
-	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
-	require.Zero(t, r.ledger.reads)
+	res := commit(t, r, rows(
+		supplierRow("G1", "Live clash", gstin(takenGSTIN), licences(drugLicence, "")),
+		supplierRow("G2", "First", gstin(validGSTIN27), licences(drugLicence, "")),
+		supplierRow("G3", "Second", gstin(validGSTIN27), licences(drugLicence, ""))))
+	want := supplier.GSTINClashes([]supplier.Draft{
+		{Key: "G1", GSTIN: takenGSTIN, Active: true}, {Key: "G2", GSTIN: validGSTIN27, Active: true}, {Key: "G3", GSTIN: validGSTIN27, Active: true},
+	}, map[string]supplier.ID{takenGSTIN: r.existingID})
+	require.Len(t, want, 2)
+	require.Equal(t, bulkimport.Reason{Code: "clashes_with", Field: "gstin", RecordID: want[0].Live.String()}, res.Rows[0].Reasons[0])
+	require.Equal(t, bulkimport.Reason{Code: "clashes_with", Field: "gstin",
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: want[2].FirstKey}}, res.Rows[2].Reasons[0])
+	require.Equal(t, bulkimport.State("created"), res.Rows[1].State)
+}
+
+// heldKeys is the source keys the chunk event asks the inbox to hold, in order.
+func heldKeys(ev integrationevents.SuppliersImportedV1) []string {
+	var out []string
+	for _, h := range ev.Holds {
+		out = append(out, h.SourceKey)
+	}
+	return out
+}
+
+// Rule 3 reads the suppliers' own keys: a key a supplier carries is already there, with that supplier.
+func TestImportSuppliers_AlreadyThereFromTheRecordsOwnKey(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	res := commit(t, r, rows(supplierRow("S0", "Again"), supplierRow("S9", "New Co", state("27"), licences(drugLicence, ""))))
+	require.Equal(t, []bulkimport.State{"already_there", "created"}, states(res))
+	require.Equal(t, r.s0ID.String(), res.Rows[0].ID)
+	require.Equal(t, 1, r.w.suppliers.AddManyCalls)
+	// the supplier it made carries its key and the import that landed it
+	made, err := r.w.suppliers.GetByID(t.Context(), r.w.tenantID, supplier.ID(res.Rows[1].ID))
+	require.NoError(t, err)
+	require.Equal(t, "S9", made.Origin().SourceKey)
+	require.Equal(t, res.ImportID, made.Origin().ImportID)
+}
+
+// The to-fix rows travel on the chunk event, as the inbox keeps them: the row as sent, its reasons.
+func TestImportSuppliers_HoldsTravelOnTheChunkEvent(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	commit(t, r, theSixRows())
+	ev := r.chunkEvent(t)
+	require.Equal(t, []string{"S3", "S5"}, heldKeys(ev))
+	require.Equal(t, 2, ev.Failed)
+	require.Equal(t, "clashes_with", ev.Holds[0].Reasons[0].Code)
+	require.Equal(t, "required", ev.Holds[1].Reasons[0].Code)
+	require.Nil(t, ev.Holds[0].WaitingFor)
+	require.False(t, ev.Retry)
+	require.Empty(t, ev.Retried)
+}
+
+// A created or incomplete row claims its key with its record, and says whether it landed incomplete.
+func TestImportSuppliers_ClaimsTravelOnTheChunkEvent(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	res := commit(t, r, theSixRows())
+	require.Equal(t, []bulkimport.Claim{
+		{SourceKey: "S1", RecordID: res.Rows[0].ID},
+		{SourceKey: "S2", RecordID: res.Rows[1].ID, Incomplete: true},
+		{SourceKey: "S4", RecordID: res.Rows[3].ID},
+	}, r.chunkEvent(t).Claims)
+}
+
+// holdRow puts a row in the fake inbox, open at version 3, held by import imp.
+func (r *importRig) holdRow(imp uuid.UUID, row command.ImportSupplierRow) bulkimport.RowRef {
+	payload, err := json.Marshal(row)
+	if err != nil {
+		panic(err)
+	}
+	id := uuid.New()
+	r.held.rows[id] = bulkimport.HeldRowView{RowID: id, ImportID: imp, Kind: bulkimport.KindSuppliers, SourceKey: row.Key,
+		Payload: payload, Version: 3, Open: true}
+	return bulkimport.RowRef{RowID: id, Version: 3}
+}
+
+func (r *importRig) retry(t *testing.T, refs ...bulkimport.RowRef) (bulkimport.LandingResult, error) {
+	t.Helper()
+	return r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID,
+		Actor: bulkimport.Actor{MembershipID: uuid.MustParse(string(r.w.actor))}, CommandID: uuid.New(),
+		Retry: &bulkimport.RetryOf{Rows: refs, CascadeKinds: []bulkimport.Kind{bulkimport.KindProducts}}})
+}
+
+// A retry lands the held rows under the import that held them, in the handler's own transaction, and its
+// event names the retried rows and the kinds the cascade may release; it holds nothing.
+func TestImportSuppliers_RetryLandsUnderTheHeldImport(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	imp := uuid.New()
+	fixed := r.holdRow(imp, supplierRow("R1", "Fixed Co", state("27"), licences(drugLicence, "")))
+	still := r.holdRow(imp, supplierRow("R2", "Still Nowhere"))
+	there := r.holdRow(imp, supplierRow("S0", "Landed Meanwhile"))
+
+	res, err := r.retry(t, fixed, still, there)
+	require.NoError(t, err)
+	require.Equal(t, imp, res.ImportID)
+	require.Equal(t, []bulkimport.State{"created", "to_fix", "already_there"}, states(res))
+	made, err := r.w.suppliers.GetByID(t.Context(), r.w.tenantID, supplier.ID(res.Rows[0].ID))
+	require.NoError(t, err)
+	require.Equal(t, bulkimport.Origin{ImportID: imp, SourceKey: "R1"}, *made.Origin(), "landed under the held row's import")
+
+	ev := r.chunkEvent(t)
+	require.True(t, ev.Retry)
+	require.Equal(t, imp, ev.ImportID)
+	require.Equal(t, 1, ev.Created)
+	require.Equal(t, 1, ev.AlreadyThere)
+	require.Zero(t, ev.Failed, "a retry holds nothing: its rows are in the inbox already")
+	require.Empty(t, ev.Holds)
+	require.Equal(t, []bulkimport.Kind{bulkimport.KindProducts}, ev.CascadeKinds)
+	require.Equal(t, []bulkimport.Claim{{SourceKey: "R1", RecordID: res.Rows[0].ID}}, ev.Claims)
+	require.Len(t, ev.Retried, 3)
+	require.Equal(t, bulkimport.RetriedRow{RowID: still.RowID, Version: 3, State: "to_fix", Reasons: res.Rows[1].Reasons}, ev.Retried[1])
+	require.Equal(t, bulkimport.State("already_there"), ev.Retried[2].State)
+}
+
+// A row that is missing, closed, of another version, of another kind or no row of the kind is refused
+// before anything is written.
+func TestImportSuppliers_RetryRefusesAClosedOrMovedRow(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	imp := uuid.New()
+	ok := r.holdRow(imp, supplierRow("R1", "Fixed Co", state("27")))
+	closed := r.holdRow(imp, supplierRow("R2", "Closed Co", state("27")))
+	v := r.held.rows[closed.RowID]
+	v.Open = false
+	r.held.rows[closed.RowID] = v
+	other := r.holdRow(imp, supplierRow("R3", "Product Row"))
+	v = r.held.rows[other.RowID]
+	v.Kind = bulkimport.KindProducts
+	r.held.rows[other.RowID] = v
+	elsewhere := r.holdRow(uuid.New(), supplierRow("R4", "Other Import", state("27")))
+	bad := r.holdRow(imp, supplierRow("R5", "Bad"))
+	v = r.held.rows[bad.RowID]
+	v.Payload = []byte(`{"source_key":"R5","name":"Bad","colour":"red"}`)
+	r.held.rows[bad.RowID] = v
+
+	for name, tc := range map[string]struct {
+		refs []bulkimport.RowRef
+		want error
+	}{
+		"missing":      {[]bulkimport.RowRef{{RowID: uuid.New(), Version: 3}}, bulkimport.ErrHeldRowNotFound},
+		"closed":       {[]bulkimport.RowRef{ok, closed}, bulkimport.ErrHeldRowClosed},
+		"moved":        {[]bulkimport.RowRef{{RowID: ok.RowID, Version: 2}}, bulkimport.ErrHeldRowMoved},
+		"another kind": {[]bulkimport.RowRef{other}, bulkimport.ErrHeldRowNotFound},
+		"two imports":  {[]bulkimport.RowRef{ok, elsewhere}, bulkimport.ErrHeldRowNotFound},
+		"not a row":    {[]bulkimport.RowRef{bad}, bulkimport.ErrHeldPayloadInvalid},
+		"none":         {nil, bulkimport.ErrHeldRowNotFound},
+	} {
+		_, err := r.retry(t, tc.refs...)
+		require.ErrorIs(t, err, tc.want, name)
+	}
+	require.Empty(t, r.events.events)
+	require.Zero(t, r.w.suppliers.AddManyCalls)
+}
+
+// Two commits of one key racing: the second one's insert is refused by the key's unique index, which the
+// bulk contract answers as its conflict, nothing written.
+func TestImportSuppliers_TakenKeyIsImportConflict(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	r.w.suppliers.AddErr = supplier.ErrSourceKeyTaken
+	_, err := r.run(t, false, rows(supplierRow("C1", "Late Co", state("27"), licences(drugLicence, ""))))
+	require.ErrorIs(t, err, bulkimport.ErrConflict)
+	require.Empty(t, r.events.events)
+}
+
+// A key an earlier chunk of the SAME import landed is a repeat inside the workbook (ADR 0081 rule 2): the
+// second row is held as duplicate_in_workbook, not skipped as already there with the first row's record.
+func TestImportSuppliers_AKeyAnEarlierChunkOfTheImportLandedIsADuplicate(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	imp := uuid.New()
+	land := func(rs ...command.ImportSupplierRow) bulkimport.LandingResult {
+		res, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID,
+			Actor:     bulkimport.Actor{MembershipID: uuid.MustParse(string(r.w.actor))},
+			Request:   bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: imp, FileName: "suppliers.xlsx", Rows: rs},
+			CommandID: uuid.New()})
+		require.NoError(t, err)
+		return res
+	}
+	require.Equal(t, []bulkimport.State{"created"}, states(land(supplierRow("D1", "First", gstin(validGSTIN27), licences(drugLicence, "")))))
+	second := land(supplierRow("D1", "Second", state("27"), licences(drugLicence, "")))
+	require.Equal(t, []bulkimport.State{"to_fix"}, states(second))
+	require.Equal(t, bulkimport.CodeDuplicateInWorkbook, second.Rows[0].Reasons[0].Code)
 }

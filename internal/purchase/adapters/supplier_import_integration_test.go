@@ -44,11 +44,11 @@ func TestListSuppliers_MissingFilter(t *testing.T) {
 		return s
 	}
 	maker := add(supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: operator,
-		Details: supplier.Details{Name: "Nemo Labs", Kind: supplier.KindManufacturer, StateCode: "27", MfgLicence: "MH-MFG-0001"}, Now: supplierImportedAt}))
+		Details: supplier.Details{Name: "Nemo Labs", Kind: supplier.KindManufacturer, StateCode: "27", MfgLicence: "MH-MFG-0001"}, Now: supplierImportedAt}, anOrigin()))
 	add(supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: operator,
-		Details: supplier.Details{Name: "Trade Link", Kind: supplier.KindSupplier, StateCode: "27"}, Now: supplierImportedAt}))
+		Details: supplier.Details{Name: "Trade Link", Kind: supplier.KindSupplier, StateCode: "27"}, Now: supplierImportedAt}, anOrigin()))
 	add(supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: operator,
-		Details: supplier.Details{Name: "Box Co", Kind: supplier.KindPacking, StateCode: "27"}, Now: supplierImportedAt}))
+		Details: supplier.Details{Name: "Box Co", Kind: supplier.KindPacking, StateCode: "27"}, Now: supplierImportedAt}, anOrigin()))
 	add(supplier.New(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Actor: membership.ID(uuid.NewString()),
 		Details: supplier.Details{Name: "Full Maker", Kind: supplier.KindManufacturer, StateCode: "27", DrugLicence: "MH-DL-20B-0001", MfgLicence: "MH-MFG-0002"}, Now: supplierImportedAt}))
 

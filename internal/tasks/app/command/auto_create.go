@@ -48,7 +48,7 @@ func NewAutoCreateFromCallLogHandler(repo workitem.Repository, now func() time.T
 		panic("command: NewAutoCreateFromCallLogHandler newWorkItemID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAutoCreateFromCallLogHandler now required")
 	}
 	return AutoCreateFromCallLogHandler{repo: repo, now: now, newWorkItemID: newWorkItemID}
 }
@@ -148,7 +148,7 @@ func NewAutoCreateFollowUpHandler(repo workitem.Repository, now func() time.Time
 		panic("command: NewAutoCreateFollowUpHandler newWorkItemID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAutoCreateFollowUpHandler now required")
 	}
 	return AutoCreateFollowUpHandler{repo: repo, now: now, newWorkItemID: newWorkItemID}
 }
@@ -242,7 +242,7 @@ func NewAutoCompleteBySourceHandler(repo workitem.Repository, now func() time.Ti
 		panic("command: NewAutoCompleteBySourceHandler repo required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAutoCompleteBySourceHandler now required")
 	}
 	return AutoCompleteBySourceHandler{repo: repo, now: now}
 }

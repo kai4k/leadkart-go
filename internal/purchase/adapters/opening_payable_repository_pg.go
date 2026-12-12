@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -21,6 +22,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
+
+// uqOpeningPayableSourceKey is the unique index a landed key races on (migration 20261212010002).
+const uqOpeningPayableSourceKey = "uq_purchase_opening_payables_source_key"
 
 // OpeningPayableRepository is the pgx/sqlc-backed [openingpayable.Repository].
 type OpeningPayableRepository struct {
@@ -48,12 +52,19 @@ func (r *OpeningPayableRepository) AddMany(ctx context.Context, tenantID tenant.
 	}
 	return runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		if err := r.q.WithTx(tx).InsertOpeningPayables(ctx, params); err != nil {
+			if isUnique(err, uqOpeningPayableSourceKey) {
+				return fmt.Errorf("opening payable repo: insert: %w: %w", openingpayable.ErrSourceKeyTaken, err)
+			}
 			if isUnique(err, "uq_purchase_opening_payables_bill") || isUnique(err, "uq_purchase_opening_payables_difference") {
 				return fmt.Errorf("opening payable repo: insert: %w: %w", openingpayable.ErrDuplicate, err)
 			}
 			return fmt.Errorf("opening payable repo: insert: %w", err)
 		}
-		return nil
+		var events []openingpayable.Event
+		for _, p := range ps {
+			events = append(events, p.PullEvents()...)
+		}
+		return drainEvents(ctx, tx, tenantID, toAny(events))
 	})
 }
 
@@ -66,7 +77,7 @@ func insertOpeningPayablesParams(tenantID tenant.ID, ps []*openingpayable.Openin
 	p := db.InsertOpeningPayablesParams{
 		TenantID: tid, Ids: make([]pgtype.UUID, n), SupplierIds: make([]pgtype.UUID, n), Kinds: make([]string, n),
 		Numbers: make([]string, n), BillDates: make([]pgtype.Date, n), DueOns: make([]pgtype.Date, n), TermsDays: make([]int32, n),
-		HasBillAmount: make([]bool, n), BillAmounts: make([]int64, n), OpenPaise: make([]int64, n), ImportIds: make([]pgtype.UUID, n),
+		HasBillAmount: make([]bool, n), BillAmounts: make([]int64, n), OpenPaise: make([]int64, n), ImportIds: make([]pgtype.UUID, n), SourceKeys: make([]string, n),
 		CreatedAts: make([]pgtype.Timestamptz, n), CreatedBys: make([]pgtype.UUID, n), OperatorPersonIds: make([]pgtype.UUID, n),
 	}
 	for i, o := range ps {
@@ -97,6 +108,9 @@ func insertOpeningPayablesParams(tenantID tenant.ID, ps []*openingpayable.Openin
 			p.HasBillAmount[i], p.BillAmounts[i] = true, *amount
 		}
 		p.OpenPaise[i] = o.OpenPaise()
+		if origin := o.Origin(); origin != nil {
+			p.SourceKeys[i] = origin.SourceKey
+		}
 		p.CreatedAts[i] = pgconv.PgRequiredTimestamp(o.CreatedAt())
 	}
 	return p, nil
@@ -190,6 +204,7 @@ func openingPayableFromRow(row db.PurchaseOpeningPayable) *openingpayable.Openin
 		OpenPaise: row.OpenPaise, PaidPaise: row.PaidPaise, OutstandingPaise: row.OutstandingPaise, ImportID: idStr(row.ImportID),
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: membership.ID(optional(row.CreatedByMembershipID)), OperatorPerson: optional(row.OperatorPersonID),
+		Origin: openingPayableOrigin(row),
 	})
 }
 
@@ -222,6 +237,43 @@ func (r *OpeningPayableRepository) ListIDsByKey(ctx context.Context, tenantID te
 			k := openingpayable.KeyOf(pgconv.UUIDFromPg(row.SupplierID).String(), openingpayable.Kind(row.Kind), row.Number,
 				pgconv.TimeFromPgDate(row.BillDate))
 			out[k] = openingpayable.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// openingPayableOrigin is the origin a row carries; nil for an entry posted without a key.
+func openingPayableOrigin(row db.PurchaseOpeningPayable) *bulkimport.Origin {
+	if row.SourceKey == nil || !row.ImportID.Valid {
+		return nil
+	}
+	return &bulkimport.Origin{ImportID: pgconv.UUIDFromPg(row.ImportID), SourceKey: *row.SourceKey}
+}
+
+// ListIDsBySourceKeys satisfies [openingpayable.Repository]: one read of every key, in the ambient
+// transaction or a tenant-scoped read of its own.
+func (r *OpeningPayableRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]openingpayable.Keyed, error) {
+	out := make(map[string]openingpayable.Keyed, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	err = runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListOpeningPayableIDsBySourceKeys(ctx, db.ListOpeningPayableIDsBySourceKeysParams{TenantID: tid, SourceKeys: keys})
+		if qerr != nil {
+			return fmt.Errorf("opening payable repo: list ids by source key: %w", qerr)
+		}
+		for _, row := range rows {
+			if row.SourceKey != nil {
+				out[*row.SourceKey] = openingpayable.Keyed{ID: openingpayable.ID(pgconv.UUIDFromPg(row.ID).String()), ImportID: pgconv.UUIDFromPg(row.ImportID)}
+			}
 		}
 		return nil
 	})

@@ -78,13 +78,13 @@ type IssueDebitNoteHandler struct {
 	newID     func() debitnote.ID
 }
 
-// NewIssueDebitNoteHandler wires the handler; newID is required, now nil → time.Now.
+// NewIssueDebitNoteHandler wires the handler; newID is required, now is required.
 func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, notes debitnote.Repository, bills bill.Repository, receipts goodsreceipt.Repository, suppliers supplier.Repository, company CompanyStateResolver, stock StockReturner, numbers docnumber.Allocator, now func() time.Time, newID func() debitnote.ID) IssueDebitNoteHandler {
 	if newID == nil {
 		panic("command: NewIssueDebitNoteHandler newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return IssueDebitNoteHandler{uow: uow, notes: notes, bills: bills, receipts: receipts, suppliers: suppliers, company: company,
 		stock: stock, numbers: numbers, now: now, newID: newID}
@@ -302,10 +302,10 @@ type RecordCreditNoteHandler struct {
 	now   func() time.Time
 }
 
-// NewRecordCreditNoteHandler wires the handler; now nil → time.Now.
+// NewRecordCreditNoteHandler wires the handler; now is required.
 func NewRecordCreditNoteHandler(notes debitnote.Repository, now func() time.Time) RecordCreditNoteHandler {
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return RecordCreditNoteHandler{notes: notes, now: now}
 }

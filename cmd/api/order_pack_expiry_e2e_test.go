@@ -112,7 +112,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	dispatchRepo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
 	dispatchPacked := dispatchsubscribers.NewOrderPackedIngestor(
 		dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, time.Now,
-			func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }), log)
+			func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }))
 
 	// Orders: auto-invoice on pack, dispatched on the consignment note.
 	orderRepo := ordersadapters.NewOrderRepository(pool, tx)

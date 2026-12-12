@@ -3,7 +3,6 @@ package subscribers
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strconv"
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
@@ -45,15 +44,11 @@ const (
 type ChequeSubscriber struct {
 	create       command.AutoCreateChequeFollowUpHandler
 	autoComplete command.AutoCompleteBySourceHandler
-	log          *slog.Logger
 }
 
 // NewChequeSubscriber wires the subscriber.
-func NewChequeSubscriber(create command.AutoCreateChequeFollowUpHandler, autoComplete command.AutoCompleteBySourceHandler, log *slog.Logger) *ChequeSubscriber {
-	if log == nil {
-		panic("subscribers: NewChequeSubscriber log required")
-	}
-	return &ChequeSubscriber{create: create, autoComplete: autoComplete, log: log}
+func NewChequeSubscriber(create command.AutoCreateChequeFollowUpHandler, autoComplete command.AutoCompleteBySourceHandler) *ChequeSubscriber {
+	return &ChequeSubscriber{create: create, autoComplete: autoComplete}
 }
 
 // returnSource names one bounce of a cheque, the source id of its legal follow-ups: a second bounce of the
@@ -69,7 +64,7 @@ func (h *ChequeSubscriber) HandleBounced(ctx context.Context, evt *ordersevents.
 		return nil
 	}
 	due := evt.MemoReceivedOn.UTC().AddDate(0, 0, demandNoticeWindowDays)
-	out, err := h.create.Handle(ctx, command.AutoCreateChequeFollowUpCommand{
+	_, err := h.create.Handle(ctx, command.AutoCreateChequeFollowUpCommand{
 		TenantID: tenant.ID(evt.TenantID), SourceEntityType: sourceDemandNotice, ChequeID: returnSource(evt.ChequeID, evt.Presentation), LeadID: evt.CustomerLeadID,
 		AssignedTo:  evt.RecordedByMembershipID,
 		Title:       "Send the demand notice for a bounced cheque by " + due.Format(dateLayout),
@@ -78,9 +73,6 @@ func (h *ChequeSubscriber) HandleBounced(ctx context.Context, evt *ordersevents.
 	})
 	if err != nil {
 		return fmt.Errorf("tasks subscribers: cheque bounced: %w", err)
-	}
-	if out.AlreadyExisted {
-		h.log.InfoContext(ctx, "tasks: cheque demand-notice task duplicate (idempotency hit)", "cheque_id", evt.ChequeID)
 	}
 	return nil
 }

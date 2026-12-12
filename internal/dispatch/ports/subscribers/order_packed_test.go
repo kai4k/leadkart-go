@@ -39,7 +39,7 @@ func buildHandler(t *testing.T) (*subscribers.OrderPackedIngestor, *consignmentn
 		fixedNow,
 		func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) },
 	)
-	return subscribers.NewOrderPackedIngestor(cmd, silentLog()), repo
+	return subscribers.NewOrderPackedIngestor(cmd), repo
 }
 
 func validEvent(tenantID, orderID string) ordersevents.OrderPackedV1 {

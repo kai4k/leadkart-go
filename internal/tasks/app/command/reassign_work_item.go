@@ -50,7 +50,7 @@ func NewReassignWorkItemHandler(
 		panic("command: NewReassignWorkItemHandler memberships required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewReassignWorkItemHandler now required")
 	}
 	return ReassignWorkItemHandler{repo: repo, memberships: memberships, now: now}
 }

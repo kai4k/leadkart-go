@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"go/ast"
@@ -18,8 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
 )
 
 // The composition root builds the one bulkimport.Ledger the per-row kinds take (ADR 0081), over the
@@ -32,22 +29,6 @@ func TestImportDeps_TheLedgerIsWiredFromTheImportsApp(t *testing.T) {
 			Payload: json.RawMessage(`{"source_key":"S1"}`), Reasons: []bulkimport.Reason{{Code: "invalid"}}}}})
 	if !errors.Is(err, pg.ErrNoActiveTx) || n != 0 {
 		t.Fatalf("Land = %d, %v; want 0, pg.ErrNoActiveTx", n, err)
-	}
-}
-
-// The ledger a module's app builder takes in importDeps is the one its bulk route lands through: the
-// supplier import reads the claimed keys from it.
-func TestImportDeps_TheLedgerReachesTheSupplierImport(t *testing.T) {
-	t.Parallel()
-	ledger := &refusingLedger{}
-	app := wirePurchase(newHostDeps(nil, nil, nil, time.Now), importDeps{Ledger: ledger})
-	_, err := app.Commands.ImportSuppliers.Handle(t.Context(), purchasecommand.ImportSuppliersCommand{
-		TenantID: tenant.ID(uuid.NewString()),
-		Actor:    bulkimport.Actor{MembershipID: uuid.New()},
-		Request: bulkimport.LandingRequest[purchasecommand.ImportSupplierRow]{DryRun: true, ImportID: uuid.New(),
-			Rows: []purchasecommand.ImportSupplierRow{{Key: "S1", Name: "Medisun Labs"}}}})
-	if !errors.Is(err, errLedgerRead) || ledger.reads != 1 {
-		t.Fatalf("Handle = %v after %d ledger reads; want the importDeps ledger read once", err, ledger.reads)
 	}
 }
 
@@ -74,29 +55,15 @@ func TestImportDeps_WithoutALedgerTheKindsStayUnwired(t *testing.T) {
 func TestImportDeps_WiresEveryKind(t *testing.T) {
 	t.Parallel()
 	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now))
-	h := apps.handlers()
 	orders := wireOrders(newHostDeps(nil, nil, nil, time.Now), importDeps{})
 	if orders.Commands.ImportCustomerAccounts == nil || orders.Commands.ImportOpeningReceivables == nil {
 		t.Fatalf("Orders imports = %v, %v; want both wired (they need no ledger: each record carries its own key)",
 			orders.Commands.ImportCustomerAccounts != nil, orders.Commands.ImportOpeningReceivables != nil)
 	}
-	if h.Suppliers == nil {
-		t.Fatalf("handlers = %+v; want the supplier kind wired", h)
+	if apps.Inventory.Commands.ImportProducts == nil || apps.Inventory.Commands.ImportBatches == nil || apps.Purchase.Commands.ImportSuppliers == nil {
+		t.Fatalf("catalogue imports wired = %v, %v, supplier import wired = %v; want every kind wired",
+			apps.Inventory.Commands.ImportProducts != nil, apps.Inventory.Commands.ImportBatches != nil, apps.Purchase.Commands.ImportSuppliers != nil)
 	}
-}
-
-var errLedgerRead = errors.New("the importDeps ledger was read")
-
-// refusingLedger answers every read with errLedgerRead, so a caller that reached it says so.
-type refusingLedger struct{ reads int }
-
-func (l *refusingLedger) Known(context.Context, tenancy.ID, bulkimport.Kind, []string) (map[string]bulkimport.Known, error) {
-	l.reads++
-	return nil, errLedgerRead
-}
-
-func (l *refusingLedger) Land(context.Context, tenancy.ID, uuid.UUID, bulkimport.Kind, bulkimport.Actor, bulkimport.Landing) (int, error) {
-	return 0, errLedgerRead
 }
 
 type allowEveryChunk struct{}

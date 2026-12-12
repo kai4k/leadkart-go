@@ -8,7 +8,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -18,12 +17,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
@@ -111,54 +106,6 @@ func TestE2E_Inbox_EditKeepsTheRowOpenAndMovesNoLine(t *testing.T) {
 	// an edit lands nothing: both lines keep their counts (the products module's retry moves them)
 	waitForLine(t, f, token, impP, "the products line after the edit", inboxLogLine{CreatedCount: 1, FailedCount: 1, Status: "done"})
 	waitForLine(t, f, token, impB, "the batches line after the edit", inboxLogLine{CreatedCount: 1, FailedCount: 1, Status: "done"})
-}
-
-// Every per-row kind's real handler, in its retry mode through the inbox's landers, answers a key its
-// own import claimed already_there, with the record: a retry tells a repeat by no import
-// (bulkimport.TriageImport), so a second retry of a landed row is never duplicate_in_workbook (Task 11
-// review M6). Each kind lands its row once (the claim), then again under the same import, in order (the
-// batch's product lands before it).
-func TestE2E_Inbox_ARetryOfAKeyItsImportClaimedIsAlreadyThere(t *testing.T) {
-	f, owner := newInboxWorld(t)
-	tid := tenant.ID(owner.TenantID)
-	actor := bulkimport.Actor{MembershipID: uuid.MustParse(owner.MembershipID)}
-	landers := bridges.ImportLanders(wireImporting(depsOf(f.Pool, time.Now)).handlers())
-	tx := pg.NewTransactor(f.Pool)
-	for _, c := range []struct {
-		kind bulkimport.Kind
-		row  string
-	}{
-		{bulkimport.KindSuppliers, `{"source_key":"S1","name":"Fixed Co","kind":"Packing","state":"27"}`},
-		// The catalogue kinds (products, batches) and the Orders kinds (customer_accounts, opening_receivables)
-		// are retried by their own modules, through /inventory/{products,batches}/bulk/retry and
-		// /orders/*/bulk/retry: their module-route e2e is restored by X3.
-	} {
-		// arch-test:serial — the kinds land in order on one company: a batch needs its product landed, a bill its customer.
-		t.Run(string(c.kind), func(t *testing.T) {
-			importID := uuid.New()
-			land := func(what string) bulkimport.Landed {
-				t.Helper()
-				var out []bulkimport.Landed
-				err := tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
-					var err error
-					out, err = landers[c.kind].Land(ctx, importscommand.LandRows{TenantID: tid, Actor: actor, Kind: c.kind,
-						ImportID: importID, FileName: "nemo.xlsx", Payloads: []json.RawMessage{json.RawMessage(c.row)}})
-					return err
-				})
-				if err != nil || len(out) != 1 {
-					t.Fatalf("%s %s: %v, %+v", c.kind, what, err, out)
-				}
-				return out[0]
-			}
-			first := land("first retry")
-			if first.State != bulkimport.StateCreated && first.State != bulkimport.StateIncomplete {
-				t.Fatalf("%s: the first retry = %+v, want it landed", c.kind, first)
-			}
-			if again := land("second retry"); again.State != bulkimport.StateAlreadyThere || again.ID != first.ID {
-				t.Fatalf("%s: the second retry = %+v, want already_there %s", c.kind, again, first.ID)
-			}
-		})
-	}
 }
 
 // Another company's inbox row does not exist for the caller: its read, edit and dismissal are 404

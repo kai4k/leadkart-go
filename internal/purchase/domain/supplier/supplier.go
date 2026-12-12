@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
@@ -151,7 +152,9 @@ type Supplier struct {
 	// operatorPersonID is the LeadKart staff person who imported the supplier inside operator scope;
 	// uuid.Nil otherwise (then createdBy is set).
 	operatorPersonID uuid.UUID
-	events           []Event
+	// origin is the import and the row key a workbook import landed the supplier under; nil for one made by hand.
+	origin *bulkimport.Origin
+	events []Event
 }
 
 // New constructs an active supplier a member entered by hand: it holds every licence its kind needs
@@ -175,7 +178,7 @@ func New(in NewInput) (*Supplier, error) {
 	}
 	now := in.Now.UTC()
 	s := &Supplier{id: in.ID, tenantID: in.TenantID, d: d, active: true, createdAt: now, updatedAt: now, createdBy: in.Actor}
-	s.recordEvent(ChangedEvent{SupplierID: s.id, TenantID: s.tenantID, Action: ActionCreated, At: now})
+	s.record(Registered{SupplierID: s.id, TenantID: s.tenantID, Source: SourceManual, Kind: d.Kind, At: now})
 	return s, nil
 }
 
@@ -187,14 +190,14 @@ func validateIDs(in NewInput) error {
 	return validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String())
 }
 
-// NewImported constructs a supplier a workbook import created, active unless in.Inactive (the row's
-// Status). It keeps every rule of [New]
-// (a GSTIN or a known state code is required: Ruling 12) but one: it may come without the licences
-// its kind needs, and [Supplier.MissingFields] names them. It records no domain event: the import emits one
-// integration event per committed chunk, never one per supplier. Its author is exactly one of
+// NewImported constructs a supplier a workbook import created from the row keyed origin.SourceKey, active
+// unless in.Inactive (the row's Status). It keeps every rule of [New] (a GSTIN or a known state code is
+// required: Ruling 12) but one: it may come without the licences its kind needs, and
+// [Supplier.MissingFields] names them. It records [Registered] from the import, as [New] records it from
+// a member; the adapter batches a chunk's into one integration event. Its author is exactly one of
 // in.Actor and in.Operator ([completeness.CheckAuthor], preflight H1). Returns [ErrInvalid] (wrapped)
 // on violation.
-func NewImported(in NewInput) (*Supplier, error) {
+func NewImported(in NewInput, origin bulkimport.Origin) (*Supplier, error) {
 	if err := validateIDs(in); err != nil {
 		return nil, err
 	}
@@ -205,9 +208,15 @@ func NewImported(in NewInput) (*Supplier, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := bulkimport.NewOrigin(origin.ImportID, origin.SourceKey); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	now := in.Now.UTC()
-	return &Supplier{id: in.ID, tenantID: in.TenantID, d: d, active: !in.Inactive, createdAt: now, updatedAt: now,
-		createdBy: in.Actor, operatorPersonID: in.Operator}, nil
+	s := &Supplier{id: in.ID, tenantID: in.TenantID, d: d, active: !in.Inactive, createdAt: now, updatedAt: now,
+		createdBy: in.Actor, operatorPersonID: in.Operator, origin: &origin}
+	recorded := origin // the event holds its own copy: the aggregate's provenance is not reachable through it
+	s.record(Registered{SupplierID: s.id, TenantID: s.tenantID, Source: SourceImport, Origin: &recorded, Kind: d.Kind, At: now})
+	return s, nil
 }
 
 // licencesMayMiss names the licences a kind holds that may stay a gap: none on [New], every one on
@@ -253,9 +262,12 @@ func normalise(d Details, mayMiss licencesMayMiss) (Details, error) {
 	return normaliseLicences(d, mayMiss)
 }
 
+// NormaliseGSTIN is the GSTIN as a supplier keeps it (trimmed, upper case): the one place the form is decided.
+func NormaliseGSTIN(g string) string { return strings.ToUpper(strings.TrimSpace(g)) }
+
 // normaliseIdentity settles the GSTIN, PAN and state code: the GSTIN fixes the state and carries the PAN.
 func normaliseIdentity(d Details) (Details, error) {
-	d.GSTIN = strings.ToUpper(strings.TrimSpace(d.GSTIN))
+	d.GSTIN = NormaliseGSTIN(d.GSTIN)
 	d.PAN = strings.ToUpper(strings.TrimSpace(d.PAN))
 	d.StateCode = strings.TrimSpace(d.StateCode)
 	if d.GSTIN != "" {
@@ -335,7 +347,7 @@ func (s *Supplier) Update(d Details, now time.Time) error {
 	}
 	s.d = nd
 	s.touch(now)
-	s.recordEvent(ChangedEvent{SupplierID: s.id, TenantID: s.tenantID, Action: ActionUpdated, At: s.updatedAt})
+	s.recordEvent(Updated{SupplierID: s.id, TenantID: s.tenantID, At: s.updatedAt})
 	return nil
 }
 
@@ -346,7 +358,7 @@ func (s *Supplier) Deactivate(now time.Time) error {
 	}
 	s.active = false
 	s.touch(now)
-	s.recordEvent(ChangedEvent{SupplierID: s.id, TenantID: s.tenantID, Action: ActionDeactivated, At: s.updatedAt})
+	s.recordEvent(Deactivated{SupplierID: s.id, TenantID: s.tenantID, At: s.updatedAt})
 	return nil
 }
 
@@ -357,7 +369,7 @@ func (s *Supplier) Reactivate(now time.Time) error {
 	}
 	s.active = true
 	s.touch(now)
-	s.recordEvent(ChangedEvent{SupplierID: s.id, TenantID: s.tenantID, Action: ActionReactivated, At: s.updatedAt})
+	s.recordEvent(Reactivated{SupplierID: s.id, TenantID: s.tenantID, At: s.updatedAt})
 	return nil
 }
 
@@ -378,12 +390,14 @@ type Snapshot struct {
 	CreatedBy membership.ID
 	// OperatorPersonID is the LeadKart staff person who imported the supplier; uuid.Nil otherwise.
 	OperatorPersonID uuid.UUID
+	// Origin is the import and key the supplier landed under; nil for one made by hand.
+	Origin *bulkimport.Origin
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(sn Snapshot) *Supplier {
 	return &Supplier{id: sn.ID, tenantID: sn.TenantID, d: sn.Details, active: sn.Active, version: sn.Version,
-		createdAt: sn.CreatedAt, updatedAt: sn.UpdatedAt, createdBy: sn.CreatedBy, operatorPersonID: sn.OperatorPersonID}
+		createdAt: sn.CreatedAt, updatedAt: sn.UpdatedAt, createdBy: sn.CreatedBy, operatorPersonID: sn.OperatorPersonID, origin: sn.Origin}
 }
 
 // ID returns the primary key.
@@ -414,6 +428,18 @@ func (s *Supplier) CreatedBy() membership.ID { return s.createdBy }
 // uuid.Nil when a member created it.
 func (s *Supplier) OperatorPersonID() uuid.UUID { return s.operatorPersonID }
 
+// Origin returns the import and the row key the supplier landed under; nil for one made by hand.
+func (s *Supplier) Origin() *bulkimport.Origin { return copyOrigin(s.origin) }
+
+// copyOrigin is a copy of o, so a caller cannot change the provenance a record keeps; nil stays nil.
+func copyOrigin(o *bulkimport.Origin) *bulkimport.Origin {
+	if o == nil {
+		return nil
+	}
+	c := *o
+	return &c
+}
+
 // PullEvents drains the recorded domain events.
 func (s *Supplier) PullEvents() []Event {
 	out := s.events
@@ -422,3 +448,8 @@ func (s *Supplier) PullEvents() []Event {
 }
 
 func (s *Supplier) recordEvent(e Event) { s.events = append(s.events, e) }
+
+// record is [Supplier.recordEvent] under the name TestArch_ImportableAggregatesRecordRegistered looks
+// for in a factory (record(Registered{…})); TestArch_MutatorsEmitEventsOnStateChange looks for
+// recordEvent in a mutator. Both gates are binding, so the aggregate answers to both names.
+func (s *Supplier) record(e Event) { s.recordEvent(e) }

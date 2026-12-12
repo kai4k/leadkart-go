@@ -38,7 +38,7 @@ func NewSeedSettingsHandler(settings commercesettings.Repository, now func() tim
 		panic("command: NewSeedSettingsHandler settings required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewSeedSettingsHandler now required")
 	}
 	return SeedSettingsHandler{settings: settings, now: now}
 }

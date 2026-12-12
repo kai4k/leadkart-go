@@ -133,12 +133,12 @@ type GetSupplierQuery struct {
 
 // GetSupplierHandler reads one supplier with what is owed to it.
 type GetSupplierHandler struct {
-	repo supplier.Repository
+	repo SupplierGetter
 	r    SupplierReader
 }
 
 // NewGetSupplierHandler wires the handler.
-func NewGetSupplierHandler(repo supplier.Repository, r SupplierReader) GetSupplierHandler {
+func NewGetSupplierHandler(repo SupplierGetter, r SupplierReader) GetSupplierHandler {
 	return GetSupplierHandler{repo: repo, r: r}
 }
 
@@ -213,10 +213,10 @@ type GetMaterialQuery struct {
 }
 
 // GetMaterialHandler reads one packing material.
-type GetMaterialHandler struct{ repo material.Repository }
+type GetMaterialHandler struct{ repo MaterialGetter }
 
 // NewGetMaterialHandler wires the handler.
-func NewGetMaterialHandler(repo material.Repository) GetMaterialHandler {
+func NewGetMaterialHandler(repo MaterialGetter) GetMaterialHandler {
 	return GetMaterialHandler{repo: repo}
 }
 
@@ -238,12 +238,12 @@ type ListMaterialMovementsQuery struct {
 
 // ListMaterialMovementsHandler lists one material's ledger, newest first.
 type ListMaterialMovementsHandler struct {
-	repo material.Repository
+	repo MaterialGetter
 	r    MaterialReader
 }
 
 // NewListMaterialMovementsHandler wires the handler.
-func NewListMaterialMovementsHandler(repo material.Repository, r MaterialReader) ListMaterialMovementsHandler {
+func NewListMaterialMovementsHandler(repo MaterialGetter, r MaterialReader) ListMaterialMovementsHandler {
 	return ListMaterialMovementsHandler{repo: repo, r: r}
 }
 
@@ -319,13 +319,13 @@ type GetOrderQuery struct {
 
 // GetOrderHandler reads one order with its supplier and its receipts.
 type GetOrderHandler struct {
-	repo  purchaseorder.Repository
+	repo  OrderGetter
 	r     OrderReader
 	names SupplierNamer
 }
 
 // NewGetOrderHandler wires the handler.
-func NewGetOrderHandler(repo purchaseorder.Repository, r OrderReader, names SupplierNamer) GetOrderHandler {
+func NewGetOrderHandler(repo OrderGetter, r OrderReader, names SupplierNamer) GetOrderHandler {
 	return GetOrderHandler{repo: repo, r: r, names: names}
 }
 
@@ -391,13 +391,13 @@ type GetReceiptQuery struct {
 
 // GetReceiptHandler reads one receipt with its supplier and the bills that cover it.
 type GetReceiptHandler struct {
-	repo  goodsreceipt.Repository
+	repo  ReceiptGetter
 	r     ReceiptReader
 	names SupplierNamer
 }
 
 // NewGetReceiptHandler wires the handler.
-func NewGetReceiptHandler(repo goodsreceipt.Repository, r ReceiptReader, names SupplierNamer) GetReceiptHandler {
+func NewGetReceiptHandler(repo ReceiptGetter, r ReceiptReader, names SupplierNamer) GetReceiptHandler {
 	return GetReceiptHandler{repo: repo, r: r, names: names}
 }
 
@@ -458,12 +458,12 @@ type GetBillQuery struct {
 
 // GetBillHandler reads one bill with its supplier.
 type GetBillHandler struct {
-	repo  bill.Repository
+	repo  BillGetter
 	names SupplierNamer
 }
 
 // NewGetBillHandler wires the handler.
-func NewGetBillHandler(repo bill.Repository, names SupplierNamer) GetBillHandler {
+func NewGetBillHandler(repo BillGetter, names SupplierNamer) GetBillHandler {
 	return GetBillHandler{repo: repo, names: names}
 }
 
@@ -591,12 +591,12 @@ type GetPaymentQuery struct {
 
 // GetPaymentHandler reads one payment with its supplier.
 type GetPaymentHandler struct {
-	repo  payment.Repository
+	repo  PaymentGetter
 	names SupplierNamer
 }
 
 // NewGetPaymentHandler wires the handler.
-func NewGetPaymentHandler(repo payment.Repository, names SupplierNamer) GetPaymentHandler {
+func NewGetPaymentHandler(repo PaymentGetter, names SupplierNamer) GetPaymentHandler {
 	return GetPaymentHandler{repo: repo, names: names}
 }
 
@@ -653,12 +653,12 @@ type GetDebitNoteQuery struct {
 
 // GetDebitNoteHandler reads one debit note with its supplier.
 type GetDebitNoteHandler struct {
-	repo  debitnote.Repository
+	repo  DebitNoteGetter
 	names SupplierNamer
 }
 
 // NewGetDebitNoteHandler wires the handler.
-func NewGetDebitNoteHandler(repo debitnote.Repository, names SupplierNamer) GetDebitNoteHandler {
+func NewGetDebitNoteHandler(repo DebitNoteGetter, names SupplierNamer) GetDebitNoteHandler {
 	return GetDebitNoteHandler{repo: repo, names: names}
 }
 
@@ -725,12 +725,12 @@ type GetChallanQuery struct {
 
 // GetChallanHandler reads one challan with its job worker.
 type GetChallanHandler struct {
-	repo  jobwork.Repository
+	repo  ChallanGetter
 	names SupplierNamer
 }
 
 // NewGetChallanHandler wires the handler.
-func NewGetChallanHandler(repo jobwork.Repository, names SupplierNamer) GetChallanHandler {
+func NewGetChallanHandler(repo ChallanGetter, names SupplierNamer) GetChallanHandler {
 	return GetChallanHandler{repo: repo, names: names}
 }
 
@@ -833,12 +833,12 @@ type SupplierStatementQuery struct {
 
 // SupplierStatementHandler lists one supplier's bills, payments and debit notes, newest first.
 type SupplierStatementHandler struct {
-	repo supplier.Repository
+	repo SupplierGetter
 	r    StatementReader
 }
 
 // NewSupplierStatementHandler wires the handler.
-func NewSupplierStatementHandler(repo supplier.Repository, r StatementReader) SupplierStatementHandler {
+func NewSupplierStatementHandler(repo SupplierGetter, r StatementReader) SupplierStatementHandler {
 	return SupplierStatementHandler{repo: repo, r: r}
 }
 

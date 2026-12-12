@@ -158,13 +158,13 @@ type CreatePurchaseOrderHandler struct {
 	newID     func() purchaseorder.ID
 }
 
-// NewCreatePurchaseOrderHandler wires the handler; newID is required, now nil → time.Now.
+// NewCreatePurchaseOrderHandler wires the handler; newID is required, now is required.
 func NewCreatePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductFinder, materials material.Repository, numbers docnumber.Allocator, now func() time.Time, newID func() purchaseorder.ID) CreatePurchaseOrderHandler {
 	if newID == nil {
 		panic("command: NewCreatePurchaseOrderHandler newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return CreatePurchaseOrderHandler{uow: uow, orders: orders, suppliers: suppliers, stamper: itemStamper{products: products, materials: materials},
 		numbers: numbers, now: now, newID: newID}
@@ -241,10 +241,10 @@ type ChangePurchaseOrderHandler struct {
 	now       func() time.Time
 }
 
-// NewChangePurchaseOrderHandler wires the handler; now nil → time.Now.
+// NewChangePurchaseOrderHandler wires the handler; now is required.
 func NewChangePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductFinder, materials material.Repository, now func() time.Time) ChangePurchaseOrderHandler {
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return ChangePurchaseOrderHandler{uow: uow, orders: orders, suppliers: suppliers, stamper: itemStamper{products: products, materials: materials}, now: now}
 }

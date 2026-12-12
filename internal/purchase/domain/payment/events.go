@@ -9,21 +9,26 @@ import (
 // Event is the sealed marker every payment domain event satisfies.
 type Event interface{ isPaymentEvent() }
 
-// The actions a [ChangedEvent] names: the payment was recorded, or money held on account was set
-// against bills (AmountPaise is then the amount applied).
-const (
-	ActionRecorded       = "recorded"
-	ActionAdvanceApplied = "advance_applied"
-)
+// One event per fact (design 2026-12-12 §4.6): each type names one thing that happened.
 
-// ChangedEvent fires when a payment is recorded or its advance is applied.
-type ChangedEvent struct {
+// Recorded — a supplier payment was recorded (AmountPaise is the payment).
+type Recorded struct {
 	PaymentID   ID
 	TenantID    tenant.ID
 	SupplierID  string
 	AmountPaise int64
-	Action      string
 	At          time.Time
 }
 
-func (ChangedEvent) isPaymentEvent() {}
+func (Recorded) isPaymentEvent() {}
+
+// AdvanceApplied — money held on account was set against bills (AmountPaise is the amount applied).
+type AdvanceApplied struct {
+	PaymentID   ID
+	TenantID    tenant.ID
+	SupplierID  string
+	AmountPaise int64
+	At          time.Time
+}
+
+func (AdvanceApplied) isPaymentEvent() {}

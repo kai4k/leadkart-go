@@ -6,6 +6,53 @@ import (
 	"github.com/google/uuid"
 )
 
+// One integration event per fact (design 2026-12-12 §4.6): every type here names one thing that happened,
+// with no discriminator field. The wire fields of one family share their names.
+
+// PurchaseOrderDraftedV1 — a purchase order was drafted. Wire alias `purchase.po_drafted.v1`.
+type PurchaseOrderDraftedV1 struct {
+	OrderID       uuid.UUID `json:"order_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (PurchaseOrderDraftedV1) Topic() string { return "purchase.po_drafted.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e PurchaseOrderDraftedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e PurchaseOrderDraftedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = PurchaseOrderDraftedV1{}
+	_              = register(PurchaseOrderDraftedV1{})
+)
+
+// PurchaseOrderEditedV1 — a draft purchase order was edited. Wire alias `purchase.po_edited.v1`.
+type PurchaseOrderEditedV1 struct {
+	OrderID       uuid.UUID `json:"order_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (PurchaseOrderEditedV1) Topic() string { return "purchase.po_edited.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e PurchaseOrderEditedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e PurchaseOrderEditedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = PurchaseOrderEditedV1{}
+	_              = register(PurchaseOrderEditedV1{})
+)
+
 // PurchaseOrderPlacedV1 — a purchase order was sent to the supplier. Wire alias `purchase.po_placed.v1`.
 type PurchaseOrderPlacedV1 struct {
 	OrderID       uuid.UUID `json:"order_id"`
@@ -23,28 +70,76 @@ func (e PurchaseOrderPlacedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 // TenantID satisfies [TenantScoped].
 func (e PurchaseOrderPlacedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-var _ = register(PurchaseOrderPlacedV1{})
+var (
+	_ TenantScoped = PurchaseOrderPlacedV1{}
+	_              = register(PurchaseOrderPlacedV1{})
+)
 
-// PurchaseOrderChangedV1 — any other change of a purchase order (created, edited, received,
-// short_closed, cancelled). Wire alias `purchase.purchase_order_changed.v1`.
-type PurchaseOrderChangedV1 struct {
+// PurchaseOrderReceivedV1 — a purchase order was received in full. Wire alias `purchase.po_received.v1`.
+type PurchaseOrderReceivedV1 struct {
 	OrderID       uuid.UUID `json:"order_id"`
 	TenantIDClaim uuid.UUID `json:"tenant_id"`
 	SupplierID    uuid.UUID `json:"supplier_id"`
-	Action        string    `json:"action"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.
-func (PurchaseOrderChangedV1) Topic() string { return "purchase.purchase_order_changed.v1" }
+func (PurchaseOrderReceivedV1) Topic() string { return "purchase.po_received.v1" }
 
 // OccurredAt returns the domain timestamp.
-func (e PurchaseOrderChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+func (e PurchaseOrderReceivedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
 // TenantID satisfies [TenantScoped].
-func (e PurchaseOrderChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+func (e PurchaseOrderReceivedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-var _ = register(PurchaseOrderChangedV1{})
+var (
+	_ TenantScoped = PurchaseOrderReceivedV1{}
+	_              = register(PurchaseOrderReceivedV1{})
+)
+
+// PurchaseOrderShortClosedV1 — a purchase order was closed with part of it not received. Wire alias `purchase.po_short_closed.v1`.
+type PurchaseOrderShortClosedV1 struct {
+	OrderID       uuid.UUID `json:"order_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (PurchaseOrderShortClosedV1) Topic() string { return "purchase.po_short_closed.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e PurchaseOrderShortClosedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e PurchaseOrderShortClosedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = PurchaseOrderShortClosedV1{}
+	_              = register(PurchaseOrderShortClosedV1{})
+)
+
+// PurchaseOrderCancelledV1 — a purchase order was cancelled. Wire alias `purchase.po_cancelled.v1`.
+type PurchaseOrderCancelledV1 struct {
+	OrderID       uuid.UUID `json:"order_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (PurchaseOrderCancelledV1) Topic() string { return "purchase.po_cancelled.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e PurchaseOrderCancelledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e PurchaseOrderCancelledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = PurchaseOrderCancelledV1{}
+	_              = register(PurchaseOrderCancelledV1{})
+)
 
 // GoodsReceivedV1 — a goods receipt was posted and its stock came in. Wire alias `purchase.goods_received.v1`.
 type GoodsReceivedV1 struct {
@@ -63,7 +158,10 @@ func (e GoodsReceivedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 // TenantID satisfies [TenantScoped].
 func (e GoodsReceivedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-var _ = register(GoodsReceivedV1{})
+var (
+	_ TenantScoped = GoodsReceivedV1{}
+	_              = register(GoodsReceivedV1{})
+)
 
 // GoodsReceiptBilledV1 — a bill took part of a receipt. Wire alias `purchase.goods_receipt_billed.v1`.
 type GoodsReceiptBilledV1 struct {
@@ -82,7 +180,10 @@ func (e GoodsReceiptBilledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 // TenantID satisfies [TenantScoped].
 func (e GoodsReceiptBilledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-var _ = register(GoodsReceiptBilledV1{})
+var (
+	_ TenantScoped = GoodsReceiptBilledV1{}
+	_              = register(GoodsReceiptBilledV1{})
+)
 
 // BillPostedV1 — a supplier bill was entered. Wire alias `purchase.bill_posted.v1`.
 type BillPostedV1 struct {
@@ -101,28 +202,332 @@ func (e BillPostedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 // TenantID satisfies [TenantScoped].
 func (e BillPostedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-var _ = register(BillPostedV1{})
+var (
+	_ TenantScoped = BillPostedV1{}
+	_              = register(BillPostedV1{})
+)
 
-// BillChangedV1 — any other change of a bill (variance_accepted, paid, debited). Wire alias
-// `purchase.bill_changed.v1`.
-type BillChangedV1 struct {
+// BillVarianceAcceptedV1 — the variance of a supplier bill against its receipt was accepted. Wire alias `purchase.bill_variance_accepted.v1`.
+type BillVarianceAcceptedV1 struct {
 	BillID        uuid.UUID `json:"bill_id"`
 	TenantIDClaim uuid.UUID `json:"tenant_id"`
 	SupplierID    uuid.UUID `json:"supplier_id"`
-	Action        string    `json:"action"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.
-func (BillChangedV1) Topic() string { return "purchase.bill_changed.v1" }
+func (BillVarianceAcceptedV1) Topic() string { return "purchase.bill_variance_accepted.v1" }
 
 // OccurredAt returns the domain timestamp.
-func (e BillChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+func (e BillVarianceAcceptedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
 // TenantID satisfies [TenantScoped].
-func (e BillChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+func (e BillVarianceAcceptedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-var _ = register(BillChangedV1{})
+var (
+	_ TenantScoped = BillVarianceAcceptedV1{}
+	_              = register(BillVarianceAcceptedV1{})
+)
+
+// BillPaidV1 — a supplier bill was paid in full. Wire alias `purchase.bill_paid.v1`.
+type BillPaidV1 struct {
+	BillID        uuid.UUID `json:"bill_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (BillPaidV1) Topic() string { return "purchase.bill_paid.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e BillPaidV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e BillPaidV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = BillPaidV1{}
+	_              = register(BillPaidV1{})
+)
+
+// BillDebitedV1 — a debit note was set against a supplier bill. Wire alias `purchase.bill_debited.v1`.
+type BillDebitedV1 struct {
+	BillID        uuid.UUID `json:"bill_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (BillDebitedV1) Topic() string { return "purchase.bill_debited.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e BillDebitedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e BillDebitedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = BillDebitedV1{}
+	_              = register(BillDebitedV1{})
+)
+
+// DebitNoteIssuedV1 — a debit note was issued. Wire alias `purchase.debit_note_issued.v1`.
+type DebitNoteIssuedV1 struct {
+	NoteID        uuid.UUID `json:"note_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (DebitNoteIssuedV1) Topic() string { return "purchase.debit_note_issued.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e DebitNoteIssuedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e DebitNoteIssuedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = DebitNoteIssuedV1{}
+	_              = register(DebitNoteIssuedV1{})
+)
+
+// CreditNoteRecordedV1 — the supplier's credit-note number was recorded on a debit note. Wire alias `purchase.credit_note_recorded.v1`.
+type CreditNoteRecordedV1 struct {
+	NoteID        uuid.UUID `json:"note_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CreditNoteRecordedV1) Topic() string { return "purchase.credit_note_recorded.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e CreditNoteRecordedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CreditNoteRecordedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = CreditNoteRecordedV1{}
+	_              = register(CreditNoteRecordedV1{})
+)
+
+// SupplierUpdatedV1 — a supplier's details were changed. Wire alias `purchase.supplier_updated.v1`.
+type SupplierUpdatedV1 struct {
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (SupplierUpdatedV1) Topic() string { return "purchase.supplier_updated.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e SupplierUpdatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e SupplierUpdatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = SupplierUpdatedV1{}
+	_              = register(SupplierUpdatedV1{})
+)
+
+// SupplierDeactivatedV1 — a supplier was made inactive. Wire alias `purchase.supplier_deactivated.v1`.
+type SupplierDeactivatedV1 struct {
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (SupplierDeactivatedV1) Topic() string { return "purchase.supplier_deactivated.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e SupplierDeactivatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e SupplierDeactivatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = SupplierDeactivatedV1{}
+	_              = register(SupplierDeactivatedV1{})
+)
+
+// SupplierReactivatedV1 — an inactive supplier was made active again. Wire alias `purchase.supplier_reactivated.v1`.
+type SupplierReactivatedV1 struct {
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (SupplierReactivatedV1) Topic() string { return "purchase.supplier_reactivated.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e SupplierReactivatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e SupplierReactivatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = SupplierReactivatedV1{}
+	_              = register(SupplierReactivatedV1{})
+)
+
+// MaterialRegisteredV1 — a packing material was registered. Wire alias `purchase.material_registered.v1`.
+type MaterialRegisteredV1 struct {
+	MaterialID    uuid.UUID `json:"material_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (MaterialRegisteredV1) Topic() string { return "purchase.material_registered.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e MaterialRegisteredV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e MaterialRegisteredV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = MaterialRegisteredV1{}
+	_              = register(MaterialRegisteredV1{})
+)
+
+// MaterialUpdatedV1 — a packing material's details were changed. Wire alias `purchase.material_updated.v1`.
+type MaterialUpdatedV1 struct {
+	MaterialID    uuid.UUID `json:"material_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (MaterialUpdatedV1) Topic() string { return "purchase.material_updated.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e MaterialUpdatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e MaterialUpdatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = MaterialUpdatedV1{}
+	_              = register(MaterialUpdatedV1{})
+)
+
+// MaterialDeactivatedV1 — a packing material was made inactive. Wire alias `purchase.material_deactivated.v1`.
+type MaterialDeactivatedV1 struct {
+	MaterialID    uuid.UUID `json:"material_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (MaterialDeactivatedV1) Topic() string { return "purchase.material_deactivated.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e MaterialDeactivatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e MaterialDeactivatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = MaterialDeactivatedV1{}
+	_              = register(MaterialDeactivatedV1{})
+)
+
+// MaterialReactivatedV1 — an inactive packing material was made active again. Wire alias `purchase.material_reactivated.v1`.
+type MaterialReactivatedV1 struct {
+	MaterialID    uuid.UUID `json:"material_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (MaterialReactivatedV1) Topic() string { return "purchase.material_reactivated.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e MaterialReactivatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e MaterialReactivatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = MaterialReactivatedV1{}
+	_              = register(MaterialReactivatedV1{})
+)
+
+// MaterialStockMovedV1 — a packing material's stock moved. Wire alias `purchase.material_stock_moved.v1`.
+type MaterialStockMovedV1 struct {
+	MaterialID    uuid.UUID `json:"material_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (MaterialStockMovedV1) Topic() string { return "purchase.material_stock_moved.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e MaterialStockMovedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e MaterialStockMovedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = MaterialStockMovedV1{}
+	_              = register(MaterialStockMovedV1{})
+)
+
+// JobWorkSentV1 — material was sent to a job worker. Wire alias `purchase.job_work_sent.v1`.
+type JobWorkSentV1 struct {
+	ChallanID     uuid.UUID `json:"challan_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	JobWorkerID   uuid.UUID `json:"job_worker_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (JobWorkSentV1) Topic() string { return "purchase.job_work_sent.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e JobWorkSentV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e JobWorkSentV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = JobWorkSentV1{}
+	_              = register(JobWorkSentV1{})
+)
+
+// JobWorkReceivedV1 — a job worker's receipt came back. Wire alias `purchase.job_work_received.v1`.
+type JobWorkReceivedV1 struct {
+	ChallanID     uuid.UUID `json:"challan_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	JobWorkerID   uuid.UUID `json:"job_worker_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (JobWorkReceivedV1) Topic() string { return "purchase.job_work_received.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e JobWorkReceivedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e JobWorkReceivedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = JobWorkReceivedV1{}
+	_              = register(JobWorkReceivedV1{})
+)
 
 // SupplierPaidV1 — a supplier payment was recorded. Wire alias `purchase.supplier_paid.v1`.
 type SupplierPaidV1 struct {
@@ -144,29 +549,30 @@ func (e SupplierPaidV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var _ = register(SupplierPaidV1{})
 
-// PaymentChangedV1 — any later change of a supplier payment (advance_applied: money held on account set
-// against a bill). Wire alias `purchase.payment_changed.v1`.
-type PaymentChangedV1 struct {
+var _ TenantScoped = SupplierPaidV1{}
+
+// AdvanceAppliedV1 — money a supplier held on account was set against bills (AmountPaise is the amount
+// applied). Wire alias `purchase.advance_applied.v1`.
+type AdvanceAppliedV1 struct {
 	PaymentID     uuid.UUID `json:"payment_id"`
 	TenantIDClaim uuid.UUID `json:"tenant_id"`
 	SupplierID    uuid.UUID `json:"supplier_id"`
-	Action        string    `json:"action"`
 	AmountPaise   int64     `json:"amount_paise"`
-	OccurredAtUTC time.Time `json:"occurred_at"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
-// Topic returns the wire topic.
-func (PaymentChangedV1) Topic() string { return "purchase.payment_changed.v1" }
+// Topic returns the canonical wire alias.
+func (AdvanceAppliedV1) Topic() string { return "purchase.advance_applied.v1" }
 
 // OccurredAt returns the domain timestamp.
-func (e PaymentChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+func (e AdvanceAppliedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
 // TenantID satisfies [TenantScoped].
-func (e PaymentChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+func (e AdvanceAppliedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
-	_              = register(PaymentChangedV1{})
-	_ TenantScoped = PaymentChangedV1{}
+	_ TenantScoped = AdvanceAppliedV1{}
+	_              = register(AdvanceAppliedV1{})
 )
 
 // OrderOverdueV1 — the daily scan: a placed or part-received purchase order is past its expected date
@@ -231,119 +637,3 @@ var (
 	_ TenantScoped = OrderOverdueV1{}
 	_ TenantScoped = BillDueV1{}
 )
-
-// DebitNoteIssuedV1 — a debit note was issued. Wire alias `purchase.debit_note_issued.v1`.
-type DebitNoteIssuedV1 struct {
-	NoteID        uuid.UUID `json:"note_id"`
-	TenantIDClaim uuid.UUID `json:"tenant_id"`
-	SupplierID    uuid.UUID `json:"supplier_id"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (DebitNoteIssuedV1) Topic() string { return "purchase.debit_note_issued.v1" }
-
-// OccurredAt returns the domain timestamp.
-func (e DebitNoteIssuedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// TenantID satisfies [TenantScoped].
-func (e DebitNoteIssuedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
-
-var _ = register(DebitNoteIssuedV1{})
-
-// DebitNoteChangedV1 — the supplier's credit-note number was recorded. Wire alias
-// `purchase.debit_note_changed.v1`.
-type DebitNoteChangedV1 struct {
-	NoteID        uuid.UUID `json:"note_id"`
-	TenantIDClaim uuid.UUID `json:"tenant_id"`
-	SupplierID    uuid.UUID `json:"supplier_id"`
-	Action        string    `json:"action"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (DebitNoteChangedV1) Topic() string { return "purchase.debit_note_changed.v1" }
-
-// OccurredAt returns the domain timestamp.
-func (e DebitNoteChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// TenantID satisfies [TenantScoped].
-func (e DebitNoteChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
-
-var _ = register(DebitNoteChangedV1{})
-
-// SupplierChangedV1 — a supplier was created, updated, deactivated or reactivated. Wire alias
-// `purchase.supplier_changed.v1`.
-type SupplierChangedV1 struct {
-	SupplierID    uuid.UUID `json:"supplier_id"`
-	TenantIDClaim uuid.UUID `json:"tenant_id"`
-	Action        string    `json:"action"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (SupplierChangedV1) Topic() string { return "purchase.supplier_changed.v1" }
-
-// OccurredAt returns the domain timestamp.
-func (e SupplierChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// TenantID satisfies [TenantScoped].
-func (e SupplierChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
-
-var _ = register(SupplierChangedV1{})
-
-// MaterialChangedV1 — a packing material was created, updated, switched or moved. Wire alias
-// `purchase.material_changed.v1`.
-type MaterialChangedV1 struct {
-	MaterialID    uuid.UUID `json:"material_id"`
-	TenantIDClaim uuid.UUID `json:"tenant_id"`
-	Action        string    `json:"action"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (MaterialChangedV1) Topic() string { return "purchase.material_changed.v1" }
-
-// OccurredAt returns the domain timestamp.
-func (e MaterialChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// TenantID satisfies [TenantScoped].
-func (e MaterialChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
-
-var _ = register(MaterialChangedV1{})
-
-// JobWorkChangedV1 — material was sent to a job worker, or a receipt came back. Wire alias
-// `purchase.job_work_changed.v1`.
-type JobWorkChangedV1 struct {
-	ChallanID     uuid.UUID `json:"challan_id"`
-	TenantIDClaim uuid.UUID `json:"tenant_id"`
-	JobWorkerID   uuid.UUID `json:"job_worker_id"`
-	Action        string    `json:"action"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (JobWorkChangedV1) Topic() string { return "purchase.job_work_changed.v1" }
-
-// OccurredAt returns the domain timestamp.
-func (e JobWorkChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// TenantID satisfies [TenantScoped].
-func (e JobWorkChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
-
-var _ = register(JobWorkChangedV1{})
-
-// Every Purchase event belongs to one company: the compile-time scope assertions the routing and the
-// audit enrichment rely on.
-var _ TenantScoped = PurchaseOrderPlacedV1{}
-var _ TenantScoped = PurchaseOrderChangedV1{}
-var _ TenantScoped = GoodsReceivedV1{}
-var _ TenantScoped = GoodsReceiptBilledV1{}
-var _ TenantScoped = BillPostedV1{}
-var _ TenantScoped = BillChangedV1{}
-var _ TenantScoped = SupplierPaidV1{}
-var _ TenantScoped = DebitNoteIssuedV1{}
-var _ TenantScoped = DebitNoteChangedV1{}
-var _ TenantScoped = SupplierChangedV1{}
-var _ TenantScoped = MaterialChangedV1{}
-var _ TenantScoped = JobWorkChangedV1{}

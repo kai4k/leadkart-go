@@ -85,7 +85,7 @@ type Billing string
 const (
 	Unbilled      Billing = "unbilled"
 	PartBilled    Billing = "part_billed"
-	Billed        Billing = "billed"
+	FullyBilled   Billing = "billed"
 	NothingToBill Billing = "nothing_to_bill"
 )
 
@@ -310,7 +310,7 @@ func New(in NewInput) (*GoodsReceipt, error) {
 	g := &GoodsReceipt{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID,
 		purchaseOrderID: in.PurchaseOrderID, supplierRef: ref, receivedOn: in.ReceivedOn.UTC(), billing: billing,
 		notes: notes, lines: lines, createdAt: now, createdBy: in.Actor}
-	g.recordEvent(ChangedEvent{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, Action: ActionPosted, At: now})
+	g.recordEvent(Posted{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, At: now})
 	return g, nil
 }
 
@@ -336,14 +336,14 @@ func (g *GoodsReceipt) ApplyBilling(qs []BillQty, now time.Time) error {
 		l.BilledQty += q.Qty
 	}
 	g.lines = next
-	g.billing = Billed
+	g.billing = FullyBilled
 	for _, l := range g.lines {
 		if l.Unbilled() > 0 {
 			g.billing = PartBilled
 		}
 	}
 	g.version++
-	g.recordEvent(ChangedEvent{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, Action: ActionBilled, At: now.UTC()})
+	g.recordEvent(Billed{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, At: now.UTC()})
 	return nil
 }
 

@@ -62,7 +62,7 @@ func NewAddScheduleClassHandler(settings commercesettings.Repository, now func()
 		panic("command: NewAddScheduleClassHandler settings and newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAddScheduleClassHandler now required")
 	}
 	return AddScheduleClassHandler{settings: settings, now: now, newID: newID}
 }
@@ -114,7 +114,7 @@ func NewRenameScheduleClassHandler(settings commercesettings.Repository, now fun
 		panic("command: NewRenameScheduleClassHandler settings required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewRenameScheduleClassHandler now required")
 	}
 	return RenameScheduleClassHandler{settings: settings, now: now}
 }
@@ -166,7 +166,7 @@ func NewDeactivateScheduleClassHandler(settings commercesettings.Repository, now
 		panic("command: NewDeactivateScheduleClassHandler settings required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewDeactivateScheduleClassHandler now required")
 	}
 	return DeactivateScheduleClassHandler{settings: settings, now: now}
 }
@@ -189,7 +189,7 @@ func NewReactivateScheduleClassHandler(settings commercesettings.Repository, now
 		panic("command: NewReactivateScheduleClassHandler settings required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewReactivateScheduleClassHandler now required")
 	}
 	return ReactivateScheduleClassHandler{settings: settings, now: now}
 }

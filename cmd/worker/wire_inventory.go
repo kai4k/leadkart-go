@@ -11,8 +11,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
-	importsquery "github.com/leadkart/leadkart-go/internal/imports/app/query"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventoryjobs "github.com/leadkart/leadkart-go/internal/inventory/app/jobs"
@@ -77,13 +75,11 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 }
 
 // wireInventoryImports builds the products and batches imports the cascade's retries land through. The
-// released rows carry their payloads, but the handlers are the ones the HTTP retry uses, so they take the
-// inbox read too. A maker key resolves to the supplier the import landed under it, through the imports
-// ledger (interim, until Purchase answers keys).
+// handlers are the ones the HTTP retry uses, so they take the held-row read too. A maker key resolves to
+// the supplier Purchase landed under it.
 func wireInventoryImports(deps hostDeps, policy *inventoryadapters.PolicyReplicaRepository) *inventorysubscribers.HeldRowsReleasedSubscriber {
 	pool, tx := deps.Pool, deps.Tx
-	keys := bridges.ImportLedger{Keys: importsquery.NewKnownKeysHandler(importsadapters.NewSourceKeyLedger(pool, tx))}
-	suppliers := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx)), Keys: keys}
+	suppliers := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx))}
 	products := inventoryadapters.NewProductRepository(pool, tx)
 	newProductID := func() product.ID { return product.ID(ids.NewV7().String()) }
 	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
