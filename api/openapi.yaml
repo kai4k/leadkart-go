@@ -8270,6 +8270,100 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/crm/customers/bulk:
+    post:
+      tags: [crm]
+      summary: Import customers in chunks, row by row (the Customers sheet of the import workbook, as CRM leads)
+      description: |
+        Workbook importer (ADR 0081; `docs/import/workbook-v1.md`, sheet Customers). CRM owns the `customers` kind: each
+        customer lands as a converted lead of source `imported`, carrying the import and the row's `source_key`. The chunk
+        contract is the Suppliers one (`POST /purchase/suppliers/bulk`): 1 to 500 rows under the 1 MiB body limit, a dry
+        run first, `import_id` on every later chunk (a commit without one is 400, `errors: {import_id: [required]}`),
+        200 `{import_id, results}` for a dry run and a commit alike, a row problem never refuses the chunk.
+
+        Every row ends in one state:
+        - `created`: a customer lead, complete (`id`; none on a dry run).
+        - `incomplete`: a customer lead missing a field the sheet may leave out (`phone`, `pincode`, `address`,
+          `state_code`); `missing_fields` names each.
+        - `already_there`: its source key was imported before; skipped, `id` names that lead.
+        - `to_fix`: `reasons` say why; a commit holds the row in the Import inbox. `required` / `too_long` on
+          `source_key` or `name`; `duplicate_in_workbook` (the key on an earlier row; `ref` names it); `clashes_with`
+          on `phone` (a lead of the company holds it: `record_id`; or an earlier row of the chunk: `ref`).
+
+        A commit is one transaction: its leads, the source keys they claim, its to-fix rows held in the inbox and one
+        `crm.customers_imported.v1` event (the import log, `GET /imports?kind=customers`). A key or phone another import
+        took meanwhile is 409 `import_conflict`, nothing written. `X-Command-Id` is required on a commit (400
+        `import_command_id_required` without it) and replays the stored 200 to a retry. Every chunk spends one token of
+        the company's bulk import budget (429 `import_rate_limited`).
+
+        Gate `crm.customers.import` (admin tier). LeadKart staff import through an impersonation session; under
+        `X-Tenant-Id` the route is read only, as every CRM write.
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: false
+          description: The chunk's idempotency key (UUID). Required on a commit; a dry run may omit it.
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportCustomersRequest' }
+      responses:
+        '200':
+          description: Every row's outcome, in row order
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: "`import_conflict`: a key or phone was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/customers/bulk/retry:
+    post:
+      tags: [crm]
+      summary: Land one held customer row of the Import inbox again
+      description: |
+        The retry of a customers row the Import inbox holds (conformance design §4.2.3): CRM reads the held row at the
+        `version` the caller read and lands its payload under the row's import, as a one-row chunk (the same rules as
+        `POST /crm/customers/bulk`). It spends none of the company's bulk budget. The answer is the row's outcome; the
+        inbox row itself changes asynchronously, typically within 2 s.
+
+        `X-Command-Id` is required (400 `import_command_id_required` without it) and replays the stored 200 to a repeat.
+        404 `inbox_row_not_found` (no such row, or one of another kind); 409 `inbox_row_closed`, `version_conflict` or
+        `import_conflict`; 422 `inbox_payload_invalid` (always with `errors`); a body over 1 KiB is 400 `import_request_invalid`.
+
+        Gate `crm.customers.import` (admin tier). Impersonation sessions retry as they import.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: the held payload is not a row of this kind; `errors` always names the member (`unknown_field`, `invalid`, or `payload: invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/crm/reminders:
     get:
       tags: [crm]
@@ -12192,6 +12286,18 @@ components:
         email: { type: string }
         business_type: { type: string, description: "PCD or Third party." }
         medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
+
+    BulkImportCustomersRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean, description: "Each row's state only: nothing is written." }
+        import_id: { type: string, format: uuid, description: "Go's: minted on the sheet's first dry run (sent without one) and sent on every later chunk. A commit must send it." }
+        file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
+        last_chunk: { type: boolean, description: "This is the import's final chunk." }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed; at most 1,500 in all." }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/CustomerImportRow' } }
 
     CustomerAccountImportRow:
       type: object

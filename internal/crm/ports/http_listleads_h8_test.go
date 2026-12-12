@@ -42,6 +42,9 @@ func (r *recordingLeadsRepo) Add(context.Context, *crmlead.CrmLead) error { pani
 func (r *recordingLeadsRepo) AddMany(context.Context, tenant.ID, []*crmlead.CrmLead) error {
 	panic("unused")
 }
+func (r *recordingLeadsRepo) ListIDsBySourceKeys(context.Context, tenant.ID, []string) (map[string]crmlead.Keyed, error) {
+	panic("unused")
+}
 func (r *recordingLeadsRepo) GetByID(context.Context, tenant.ID, crmlead.ID) (*crmlead.CrmLead, error) {
 	panic("unused")
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -66,9 +67,39 @@ func (r *CrmLeadRepository) Add(ctx context.Context, l *crmlead.CrmLead) error {
 func (r *CrmLeadRepository) addOnTx(ctx context.Context, tx pgx.Tx, l *crmlead.CrmLead) error {
 	q := r.q.WithTx(tx)
 	if err := insertLeadRow(ctx, q, l); err != nil {
-		return mapPhoneTaken(err)
+		return mapKeyAndPhone(err)
 	}
 	return drainLeadEvents(ctx, tx, l)
+}
+
+// mapKeyAndPhone maps the unique violations an insert may raise.
+func mapKeyAndPhone(err error) error { return mapSourceKeyTaken(mapPhoneTaken(err)) }
+
+// sourceKeyIndex is the unique index that stops two customers of a company sharing an import key.
+const sourceKeyIndex = "uq_crm_leads_source_key"
+
+// mapSourceKeyTaken turns the key guard's unique violation into the domain refusal; any other error passes through.
+func mapSourceKeyTaken(err error) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == pg.SQLStateUniqueViolation && pgErr.ConstraintName == sourceKeyIndex {
+		return crmlead.ErrSourceKeyTaken
+	}
+	return err
+}
+
+// sourceKeyOf is the key a lead was imported under; "" for one that was not.
+func sourceKeyOf(l *crmlead.CrmLead) string {
+	if o := l.Origin(); o != nil {
+		return o.SourceKey
+	}
+	return ""
+}
+
+// originOf is the origin a row carries: nil unless an import landed it.
+func originOf(row db.CrmCrmLead) *bulkimport.Origin {
+	if row.SourceKey == nil || !row.ImportID.Valid {
+		return nil
+	}
+	return &bulkimport.Origin{ImportID: pgconv.UUIDFromPg(row.ImportID), SourceKey: *row.SourceKey}
 }
 
 // phoneGuardIndex is the unique index that stops two hand-entered leads of a company sharing a phone.
@@ -472,6 +503,7 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		DrugLicenceNumbers:      pgconv.ZeroToNil(p.DrugLicenceNumbers),
 		ContactPerson:           pgconv.ZeroToNil(p.ContactPerson),
 		ImportID:                uuidParamOpt(l.ImportID()),
+		SourceKey:               pgconv.ZeroToNil(sourceKeyOf(l)),
 		OperatorPersonID:        pgconv.PgUUIDOrNull(l.OperatorPersonID()),
 	})
 }
@@ -608,7 +640,7 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 		LostReason:              row.LostReason,
 		CreatedAt:               pgconv.TimeFromPg(row.CreatedAt),
 		CreatedByMembershipID:   uuidStringOrEmpty(row.CreatedByMembershipID),
-		ImportID:                uuidStringOrEmpty(row.ImportID),
+		Origin:                  originOf(row),
 		OperatorPersonID:        pgconv.UUIDFromPg(row.OperatorPersonID),
 
 		ProfileUpdatedAt:             pgconv.TimeFromPg(row.ProfileUpdatedAt),

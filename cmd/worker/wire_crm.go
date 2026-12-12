@@ -8,6 +8,7 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -29,6 +30,8 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	crmCreateReminder := crmcommand.NewCreateReminderHandler(crmLeads, crmReminders, tx, time.Now, newCrmReminderID)
 	crmIngest := crmsubscribers.NewPurchasedLeadIngestor(
 		crmcommand.NewIngestPurchasedLeadHandler(crmLeads, time.Now, newCrmLeadID), logger)
+	crmImportCustomers := crmcommand.NewImportCustomersHandler(tx, crmLeads, crmLeads, bridges.UnboundHeldRows{}, crmadapters.NewOutboxEnqueuer(), time.Now, newCrmLeadID, ids.NewV7)
+	crmHeldRowsReleased := crmsubscribers.NewHeldRowsReleasedSubscriber(crmImportCustomers, logger)
 	crmCallback := crmsubscribers.NewCallbackReminderCreator(crmCreateReminder, logger)
 	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes
 	// it at creation, the membership events refresh it the moment a member leaves or returns, and the
@@ -49,7 +52,7 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 		return moduleWiring{}, fmt.Errorf("register crm reminder custody worker: %w", err)
 	}
 	return moduleWiring{
-		handlers: crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover),
+		handlers: append(crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover), crmsubscribers.HeldRowsReleasedHandlers(crmHeldRowsReleased)...),
 		periodics: []*river.PeriodicJob{
 			river.NewPeriodicJob(
 				river.PeriodicInterval(crmjobs.MatureLeadScanInterval),

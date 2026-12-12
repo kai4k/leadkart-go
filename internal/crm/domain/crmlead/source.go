@@ -36,7 +36,7 @@ func (l *CrmLead) Source() Source {
 	switch {
 	case l.sourcePurchaseID != "":
 		return SourcePurchased
-	case l.importID != "":
+	case l.origin != nil:
 		return SourceImported
 	default:
 		return SourceManual

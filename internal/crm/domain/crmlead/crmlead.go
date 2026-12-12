@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -195,8 +196,9 @@ type CrmLead struct {
 	// subscriber. Manual-import paths (slice 2+) leave these zero.
 	sourcePurchaseID     string // platform.lead-purchased.v1 PurchaseID; UNIQUE on the table
 	sourcePlatformLeadID string // platform_leads.id
-	// importID is the workbook import that created the lead (a customer, [NewImported]); "" otherwise.
-	importID string
+	// origin is the import and the row key a workbook import landed the lead under (a customer, [NewImported]); nil
+	// for a lead entered by hand or bought.
+	origin *bulkimport.Origin
 
 	// Current assignee (mirrored from the latest crm.assignment_history row).
 	// Cleared (zero) when the lead has never been assigned.
@@ -425,7 +427,7 @@ type Snapshot struct {
 	LostReason              string
 	CreatedAt               time.Time
 	CreatedByMembershipID   string
-	ImportID                string
+	Origin                  *bulkimport.Origin
 	OperatorPersonID        uuid.UUID
 
 	ProfileUpdatedAt             time.Time
@@ -454,7 +456,7 @@ func UnmarshalFromDB(s Snapshot) *CrmLead {
 		lostReason:              s.LostReason,
 		createdAt:               s.CreatedAt,
 		createdByMembershipID:   s.CreatedByMembershipID,
-		importID:                s.ImportID,
+		origin:                  s.Origin,
 		operatorPersonID:        s.OperatorPersonID,
 
 		profileUpdatedAt:             s.ProfileUpdatedAt,

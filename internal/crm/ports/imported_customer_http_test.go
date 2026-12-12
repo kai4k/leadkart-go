@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -21,7 +22,7 @@ func (w *accessWorld) importedCustomer(t *testing.T) *crmlead.CrmLead {
 	t.Helper()
 	l, err := crmlead.NewImported(crmlead.ID(uuid.NewString()), tenant.ID(w.tenantID),
 		crmlead.Profile{ContactName: "Sharma Medicals", City: "Pune", GSTIN: "27ABCDE1234F1Z5", AddressLine1: "Shop 4"},
-		uuid.NewString(), w.owner, uuid.Nil, time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC))
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "C1"}, w.owner, uuid.Nil, time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	require.NoError(t, w.leads.Add(t.Context(), l))
 	return l

@@ -114,7 +114,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -165,6 +165,7 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.ContactPerson,
 		&i.ImportID,
 		&i.OperatorPersonID,
+		&i.SourceKey,
 	)
 	return i, err
 }
@@ -181,7 +182,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -235,6 +236,7 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.ContactPerson,
 		&i.ImportID,
 		&i.OperatorPersonID,
+		&i.SourceKey,
 	)
 	return i, err
 }
@@ -251,7 +253,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -305,6 +307,7 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.ContactPerson,
 		&i.ImportID,
 		&i.OperatorPersonID,
+		&i.SourceKey,
 	)
 	return i, err
 }
@@ -367,7 +370,7 @@ INSERT INTO crm.crm_leads (
     lost_at, lost_by_membership_id, lost_reason,
     created_at, created_by_membership_id,
     assignment_version,
-    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -380,7 +383,7 @@ INSERT INTO crm.crm_leads (
     $27, $28, $29,
     $30, $31,
     $32,
-    $33, $34, $35, $36, $37, $38, $39
+    $33, $34, $35, $36, $37, $38, $39, $40
 )
 `
 
@@ -424,6 +427,7 @@ type InsertCrmLeadParams struct {
 	ContactPerson           *string
 	ImportID                pgtype.UUID
 	OperatorPersonID        pgtype.UUID
+	SourceKey               *string
 }
 
 // CrmLead queries — crm.crm_leads is RLS+FORCE per ADR 0006 +
@@ -484,6 +488,7 @@ func (q *Queries) InsertCrmLead(ctx context.Context, arg InsertCrmLeadParams) er
 		arg.ContactPerson,
 		arg.ImportID,
 		arg.OperatorPersonID,
+		arg.SourceKey,
 	)
 	return err
 }
@@ -495,7 +500,7 @@ INSERT INTO crm.crm_leads (
     business_type, medicine_system, order_value, buy_timeline,
     has_drug_licence, has_gst, gst_verified,
     gstin, address_line1, address_line2, drug_licence_numbers, contact_person, extra_profile,
-    import_id, converted_at, converted_by_membership_id,
+    import_id, source_key, converted_at, converted_by_membership_id,
     created_at, created_by_membership_id, operator_person_id
 )
 SELECT u.id, $1::uuid, u.stage, u.temperature,
@@ -504,7 +509,7 @@ SELECT u.id, $1::uuid, u.stage, u.temperature,
        u.has_drug_licence, u.has_gst, u.gst_verified,
        NULLIF(u.gstin, ''), NULLIF(u.address_line1, ''), NULLIF(u.address_line2, ''),
        NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''), u.extra_profile::jsonb,
-       u.import_id, u.converted_at, u.converted_by_membership_id,
+       u.import_id, NULLIF(u.source_key, ''), u.converted_at, u.converted_by_membership_id,
        u.created_at, u.created_by_membership_id, u.operator_person_id
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::text[]) AS stage,
@@ -529,11 +534,12 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($22::text[]) AS contact_person,
                unnest($23::text[]) AS extra_profile,
                unnest($24::uuid[]) AS import_id,
-               unnest($25::timestamptz[]) AS converted_at,
-               unnest($26::uuid[]) AS converted_by_membership_id,
-               unnest($27::timestamptz[]) AS created_at,
-               unnest($28::uuid[]) AS created_by_membership_id,
-               unnest($29::uuid[]) AS operator_person_id) AS u
+               unnest($25::text[]) AS source_key,
+               unnest($26::timestamptz[]) AS converted_at,
+               unnest($27::uuid[]) AS converted_by_membership_id,
+               unnest($28::timestamptz[]) AS created_at,
+               unnest($29::uuid[]) AS created_by_membership_id,
+               unnest($30::uuid[]) AS operator_person_id) AS u
 `
 
 type InsertCrmLeadsParams struct {
@@ -561,6 +567,7 @@ type InsertCrmLeadsParams struct {
 	ContactPersons           []string
 	ExtraProfiles            []string
 	ImportIds                []pgtype.UUID
+	SourceKeys               []string
 	ConvertedAts             []pgtype.Timestamptz
 	ConvertedByMembershipIds []pgtype.UUID
 	CreatedAts               []pgtype.Timestamptz
@@ -602,6 +609,7 @@ func (q *Queries) InsertCrmLeads(ctx context.Context, arg InsertCrmLeadsParams) 
 		arg.ContactPersons,
 		arg.ExtraProfiles,
 		arg.ImportIds,
+		arg.SourceKeys,
 		arg.ConvertedAts,
 		arg.ConvertedByMembershipIds,
 		arg.CreatedAts,
@@ -623,7 +631,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads l
 WHERE  l.tenant_id = $1
   AND  l.id IN (SELECT h.lead_id FROM crm.assignment_history h
@@ -768,7 +776,49 @@ func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLea
 			&i.ContactPerson,
 			&i.ImportID,
 			&i.OperatorPersonID,
+			&i.SourceKey,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCrmLeadIDsBySourceKeys = `-- name: ListCrmLeadIDsBySourceKeys :many
+SELECT source_key::text AS source_key, id, import_id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  source_key = ANY($2::text[])
+`
+
+type ListCrmLeadIDsBySourceKeysParams struct {
+	TenantID pgtype.UUID
+	Keys     []string
+}
+
+type ListCrmLeadIDsBySourceKeysRow struct {
+	SourceKey string
+	ID        pgtype.UUID
+	ImportID  pgtype.UUID
+}
+
+// The keys among `keys` some customer of the company carries as the key an import landed it under (the
+// record is its own claim, design 2026-12-12 §4.2.1), each with its lead id and the import that landed it.
+// Served by uq_crm_leads_source_key.
+func (q *Queries) ListCrmLeadIDsBySourceKeys(ctx context.Context, arg ListCrmLeadIDsBySourceKeysParams) ([]ListCrmLeadIDsBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listCrmLeadIDsBySourceKeys, arg.TenantID, arg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCrmLeadIDsBySourceKeysRow
+	for rows.Next() {
+		var i ListCrmLeadIDsBySourceKeysRow
+		if err := rows.Scan(&i.SourceKey, &i.ID, &i.ImportID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -791,7 +841,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  ($2::text IS NULL OR stage = $2::text)
@@ -921,6 +971,7 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 			&i.ContactPerson,
 			&i.ImportID,
 			&i.OperatorPersonID,
+			&i.SourceKey,
 		); err != nil {
 			return nil, err
 		}
@@ -944,7 +995,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  stage = 'converted'
@@ -1085,6 +1136,7 @@ func (q *Queries) ListCustomerCrmLeadsPage(ctx context.Context, arg ListCustomer
 			&i.ContactPerson,
 			&i.ImportID,
 			&i.OperatorPersonID,
+			&i.SourceKey,
 		); err != nil {
 			return nil, err
 		}
@@ -1194,7 +1246,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  source_purchase_id IS NULL
@@ -1328,6 +1380,7 @@ func (q *Queries) ListManualCrmLeadsPage(ctx context.Context, arg ListManualCrmL
 			&i.ContactPerson,
 			&i.ImportID,
 			&i.OperatorPersonID,
+			&i.SourceKey,
 		); err != nil {
 			return nil, err
 		}
@@ -1387,7 +1440,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL
@@ -1515,6 +1568,7 @@ func (q *Queries) ListUnassignedCrmLeadsPage(ctx context.Context, arg ListUnassi
 			&i.ContactPerson,
 			&i.ImportID,
 			&i.OperatorPersonID,
+			&i.SourceKey,
 		); err != nil {
 			return nil, err
 		}

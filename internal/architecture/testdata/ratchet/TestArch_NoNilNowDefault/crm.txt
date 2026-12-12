@@ -3,7 +3,6 @@
 internal/crm/app/command/assign_lead.go
 internal/crm/app/command/cancel_reminder.go
 internal/crm/app/command/create_reminder.go
-internal/crm/app/command/import_customer_leads.go
 internal/crm/app/command/ingest_purchased_lead.go
 internal/crm/app/command/lead_transitions.go
 internal/crm/app/command/log_call.go

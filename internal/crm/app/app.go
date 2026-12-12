@@ -68,6 +68,9 @@ type Commands struct {
 	CreateReminder        command.CreateReminderHandler
 	MarkReminderSent      command.MarkReminderSentHandler
 	CancelReminder        command.CancelReminderHandler
+	// ImportCustomers is the customers kind of the workbook importer (D5); nil until the composition root wires it,
+	// and an unwired CRM serves no such route.
+	ImportCustomers *command.ImportCustomersHandler
 }
 
 // Queries aggregates all CRM query handlers. Read-side only — no state
