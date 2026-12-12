@@ -125,6 +125,7 @@ var sqlLiteralRE = regexp.MustCompile(`(?is)^\s*(SELECT\s.*\sFROM\s|INSERT\s+INT
 
 // poolFiles build the pool and carry it in hostDeps (Task 0.1 moved the pool out of the
 // mains into wire_host.go); they may name *pgxpool.Pool and nothing else of the driver.
+// arch-relaxation: TestArch_CmdHoldsNoSQL | The files that build the pool may import pgxpool and nothing else of the driver (ADR 0085); cmd/bootstrap and cmd/migrate are exempt wholesale.
 var poolFiles = map[string]bool{
 	"cmd/api/wire_host.go":    true,
 	"cmd/worker/main.go":      true,
