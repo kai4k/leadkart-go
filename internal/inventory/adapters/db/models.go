@@ -647,18 +647,6 @@ type ImportsInboxRow struct {
 	Version                     int32
 }
 
-// Source-key ledger: (company, kind, source key) → the record an imported row became; claimed once, never changed or deleted (ADR 0081).
-type ImportsSourceKey struct {
-	TenantID              pgtype.UUID
-	Kind                  string
-	SourceKey             string
-	RecordID              pgtype.UUID
-	ImportID              pgtype.UUID
-	CreatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
-	OperatorPersonID      pgtype.UUID
-}
-
 // Dedup ledger for the expiry and reorder scans. PK (tenant, kind, subject, emission_key): one expiry alert per warning tier, one reorder alert per business day, one expired-on-hand alert per batch.
 type InventoryAlertEmission struct {
 	TenantID    pgtype.UUID
@@ -760,6 +748,19 @@ type InventoryStockMovement struct {
 	OccurredAt        pgtype.Timestamptz
 	// The LeadKart staff person who posted the movement inside operator scope (an imported batch's opening stock, ADR 0080); NULL otherwise.
 	OperatorPersonID pgtype.UUID
+}
+
+// Inventory decision ledger of the saga requests (design X4E): one row per request id, decided once with its effect and reply; answered again from here. Append-only, tenant-scoped, FORCE RLS.
+type InventoryStockRequest struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	Kind                  string
+	SourceID              string
+	Outcome               string
+	Reason                string
+	Answer                []byte
+	CreatedByMembershipID pgtype.UUID
+	DecidedAt             pgtype.Timestamptz
 }
 
 // Notification aggregate. Tenant-scoped, FORCE RLS. Recipient-scoped at query time. unread → read/dismissed lifecycle. Kept, never purged; the default inbox reads the live rows off idx_notifications_recipient_live_keyset.

@@ -51,6 +51,7 @@ func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 		"creditnote":        "append-only reversal document (ADR 0063 §3 — once issued, immutable)",
 		"payment":           "append-only payment receipt (ADR 0063 §3 — each receipt is a new row; refunds are new rows, not mutations)",
 		"writeoff":          "append-only settlement voucher (ADR 0063 §3, as creditnote — once posted, immutable)",
+		"stockrequest":      "append-only decision ledger of the saga requests (design X4E §1, ADR 0081 — decided once; UPDATE and DELETE revoked, migration 20261212090003)",
 		"openingreceivable": "append-only opening balance (ADR 0063 §3 as payment; posted once by a workbook import, ADR 0081 — UPDATE and DELETE revoked, migration 20261210040003)",
 	}
 

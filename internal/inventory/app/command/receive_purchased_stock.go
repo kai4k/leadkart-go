@@ -4,32 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/humantext"
-	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
-// ErrBatchMismatch is returned when goods arrive under a batch number the product already has, but
-// with another printed expiry or MRP: the manufacturer's batch number names one batch, so the two
-// cannot both be right and the receipt is refused rather than merged.
-var ErrBatchMismatch = errors.New("inventory: the batch exists with another expiry or MRP")
+// ErrBatchMismatch is the receipt rule's refusal of a batch number the product already has under another expiry
+// or MRP ([receiving.ErrBatchMismatch]).
+var ErrBatchMismatch = receiving.ErrBatchMismatch
 
-// MakerError refuses the printed maker of a NEW batch from a goods receipt. Field is the batch member
-// (manufacturer_name or manufacturing_licence_number); Code is the humantext wire code: required (the
-// name when neither the receipt nor the product names one, the licence: it has no default), too_long
-// (over the batch column) or invalid_characters. An existing batch keeps its maker and needs neither.
-type MakerError struct{ Field, Code string }
-
-func (e *MakerError) Error() string {
-	return "inventory: the new batch's " + e.Field + ": " + e.Code
-}
+// MakerError refuses the printed maker of a NEW batch from a goods receipt ([receiving.MakerError]).
+type MakerError = receiving.MakerError
 
 // ReceivePurchasedStockCommand takes goods from a supplier into stock: the quantity (accepted plus
 // free units; rejected units never come in) goes into the batch the manufacturer's batch number
@@ -64,21 +54,18 @@ type ReceivePurchasedStockResult struct {
 
 // ReceivePurchasedStockHandler is ONE STEP of the goods-receipt transaction (ADR 0072 shape): it owns
 // no transaction. Every repository it calls joins the transaction in ctx, and the composition-root
-// bridge refuses a ctx that carries none, so stock never comes in without its receipt.
+// bridge refuses a ctx that carries none, so stock never comes in without its receipt. (The saga's
+// [ReceiveGoodsReceiptHandler] runs the same step for every line of a receipt; the bridge goes at X4E-6.)
 //
-// A new batch is built by the one inbound step AddBatch uses ([inboundStep]): the same rules hold on
-// both paths (manufacture date not in the future, a valid spec, no stock into an expired batch). An
-// existing batch takes the units at the landed rate and re-costs to the weighted average.
+// A line is judged by [receiving.JudgeLine], the one rule the receipt judge shares. A new batch is built by
+// the one inbound step AddBatch uses ([inboundStep]): the same rules hold on both paths (manufacture date
+// not in the future, a valid spec, no stock into an expired batch). An existing batch takes the units at
+// the landed rate and re-costs to the weighted average.
 //
 // arch-test:idempotency-via-source-reference — a replayed receipt is stopped by its own number (the
 // receipt row is unique per company), never by this step.
 type ReceivePurchasedStockHandler struct {
-	products  product.Repository
-	batches   batch.Repository
-	movements stockmovement.Repository
-	policy    PolicyReader
-	now       func() time.Time
-	step      inboundStep
+	step receiveStep
 }
 
 // NewReceivePurchasedStockHandler wires the handler. The ID factories and the clock are required.
@@ -89,8 +76,8 @@ func NewReceivePurchasedStockHandler(products product.Repository, batches batch.
 	if now == nil {
 		panic("command: NewReceivePurchasedStockHandler now required")
 	}
-	return ReceivePurchasedStockHandler{products: products, batches: batches, movements: movements, policy: policy,
-		now: now, step: inboundStep{newBatchID: newBatchID, newMovementID: newMovementID}}
+	return ReceivePurchasedStockHandler{step: receiveStep{products: products, batches: batches, movements: movements, policy: policy,
+		now: now, inbound: inboundStep{newBatchID: newBatchID, newMovementID: newMovementID}}}
 }
 
 // Handle receives the stock. Refusals: product.ErrNotFound / product.ErrInactive, batch.ErrInvalid
@@ -105,116 +92,135 @@ func (h ReceivePurchasedStockHandler) Handle(ctx context.Context, cmd ReceivePur
 	if cmd.Quantity <= 0 {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("%w: quantity must be > 0 (got %d)", batch.ErrInvalid, cmd.Quantity)
 	}
-	p, err := h.products.GetByID(ctx, cmd.TenantID, cmd.ProductID)
+	p, facts, err := h.step.lookup(ctx, cmd)
 	if err != nil {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: load product: %w", err)
+		return ReceivePurchasedStockResult{}, err
 	}
-	if !p.IsActive() {
-		return ReceivePurchasedStockResult{}, product.ErrInactive
-	}
-	w, err := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
+	w, err := h.step.window(ctx, cmd.TenantID)
 	if err != nil {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: %w", err)
+		return ReceivePurchasedStockResult{}, err
 	}
-	now := h.now()
-	existing, err := h.batches.GetByProductAndNumber(ctx, cmd.TenantID, cmd.ProductID, cmd.BatchNumber)
+	warnings, err := receiving.JudgeLine(facts, lineOf(cmd), w)
+	if err != nil {
+		return ReceivePurchasedStockResult{}, err
+	}
+	res, err := h.step.apply(ctx, p, cmd, w)
+	res.Warnings = warnings
+	return res, err
+}
+
+// receiveStep is the one receipt step both receipt handlers run: read what a line is judged against
+// ([receiveStep.lookup]), then write it ([receiveStep.apply]). The caller judges between the two, so the
+// saga handler can judge every line before it writes any.
+type receiveStep struct {
+	products  product.Repository
+	batches   batch.Repository
+	movements stockmovement.Repository
+	policy    PolicyReader
+	now       func() time.Time
+	inbound   inboundStep
+}
+
+// lineOf is the receipt line a command states.
+func lineOf(cmd ReceivePurchasedStockCommand) receiving.ReceiptLine {
+	return receiving.ReceiptLine{ProductID: cmd.ProductID, BatchNumber: cmd.BatchNumber, ManufactureDate: cmd.ManufactureDate,
+		ExpiryDate: cmd.ExpiryDate, ManufacturerName: cmd.ManufacturerName, ManufacturingLicenceNumber: cmd.ManufacturingLicenceNumber,
+		MRPPaise: cmd.MRPPaise, LandedRatePaise: cmd.LandedRatePaise, Quantity: cmd.Quantity}
+}
+
+// lookup reads the product and the batch the number names: what a line is judged against. A product that
+// is not the company's is a fact (ProductFound false), not an error.
+func (s receiveStep) lookup(ctx context.Context, cmd ReceivePurchasedStockCommand) (*product.Product, receiving.LineFacts, error) {
+	var facts receiving.LineFacts
+	p, err := s.products.GetByID(ctx, cmd.TenantID, cmd.ProductID)
 	switch {
 	case err == nil:
-		return h.addToBatch(ctx, existing, cmd, now, w)
+		facts = receiving.LineFacts{ProductFound: true, ProductActive: p.IsActive(), ProductManufacturer: p.Manufacturer()}
+	case errors.Is(err, product.ErrNotFound):
+		return nil, facts, nil
+	default:
+		return nil, facts, fmt.Errorf("receive purchased stock: load product: %w", err)
+	}
+	existing, err := s.batches.GetByProductAndNumber(ctx, cmd.TenantID, cmd.ProductID, cmd.BatchNumber)
+	switch {
+	case err == nil:
+		mrp, hasMRP := existing.MRPPaise()
+		facts.Batch = &receiving.ExistingBatch{ExpiryDate: existing.ExpiryDate(), MRPPaise: mrp, HasMRP: hasMRP}
 	case errors.Is(err, batch.ErrNotFound):
-		return h.createBatch(ctx, p, cmd, now, w)
+	default:
+		return nil, facts, fmt.Errorf("receive purchased stock: find batch: %w", err)
+	}
+	return p, facts, nil
+}
+
+// window is the company's expiry rule now.
+func (s receiveStep) window(ctx context.Context, tenantID tenant.ID) (batch.SaleWindow, error) {
+	w, err := saleWindow(ctx, s.policy, tenantID, s.now())
+	if err != nil {
+		return w, fmt.Errorf("receive purchased stock: %w", err)
+	}
+	return w, nil
+}
+
+// apply writes a judged line: the units into the batch that exists, or into a new one.
+func (s receiveStep) apply(ctx context.Context, p *product.Product, cmd ReceivePurchasedStockCommand, w batch.SaleWindow) (ReceivePurchasedStockResult, error) {
+	now := s.now()
+	existing, err := s.batches.GetByProductAndNumber(ctx, cmd.TenantID, cmd.ProductID, cmd.BatchNumber)
+	switch {
+	case err == nil:
+		return s.addToBatch(ctx, existing, cmd, now, w)
+	case errors.Is(err, batch.ErrNotFound):
+		return s.createBatch(ctx, p, cmd, now, w)
 	default:
 		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: find batch: %w", err)
 	}
 }
 
-func (h ReceivePurchasedStockHandler) inbound(cmd ReceivePurchasedStockCommand) inboundLine {
+func (s receiveStep) inboundLine(cmd ReceivePurchasedStockCommand) inboundLine {
 	ref := cmd.SourceReference
 	return inboundLine{Actor: cmd.ActorMembershipID, Quantity: cmd.Quantity, Reason: truncateReason("goods receipt " + cmd.SourceReference),
 		SourceReference: &ref}
 }
 
-func (h ReceivePurchasedStockHandler) addToBatch(ctx context.Context, b *batch.Batch, cmd ReceivePurchasedStockCommand, now time.Time, w batch.SaleWindow) (ReceivePurchasedStockResult, error) {
-	// A batch missing its expiry or MRP (an imported batch) is not the receipt's batch either: the
-	// printed facts are filled on the batch first (PATCH /inventory/batches/{id}), never guessed here.
-	if mrp, hasMRP := b.MRPPaise(); !b.ExpiryDate().Equal(cmd.ExpiryDate.UTC()) || !hasMRP || mrp != cmd.MRPPaise {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("%w: batch %s", ErrBatchMismatch, cmd.BatchNumber)
-	}
+func (s receiveStep) addToBatch(ctx context.Context, b *batch.Batch, cmd ReceivePurchasedStockCommand, now time.Time, w batch.SaleWindow) (ReceivePurchasedStockResult, error) {
 	var m *stockmovement.Movement
-	err := h.batches.UpdateByID(ctx, cmd.TenantID, b.ID(), func(loaded *batch.Batch) (bool, error) {
+	err := s.batches.UpdateByID(ctx, cmd.TenantID, b.ID(), func(loaded *batch.Batch) (bool, error) {
 		if merr := loaded.ReceivePurchase(cmd.Quantity, cmd.LandedRatePaise, now, w.Today); merr != nil {
 			return false, merr
 		}
 		var merr error
-		m, merr = h.step.movement(loaded, h.inbound(cmd), now)
+		m, merr = s.inbound.movement(loaded, s.inboundLine(cmd), now)
 		return merr == nil, merr
 	})
 	if err != nil {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: add to batch: %w", err)
 	}
-	if err := h.movements.Add(ctx, m); err != nil {
+	if err := s.movements.Add(ctx, m); err != nil {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: persist movement: %w", err)
 	}
-	return ReceivePurchasedStockResult{BatchID: b.ID(), Warnings: sellableWarnings(w, b.ExpiryDate())}, nil
+	return ReceivePurchasedStockResult{BatchID: b.ID()}, nil
 }
 
-func (h ReceivePurchasedStockHandler) createBatch(ctx context.Context, p *product.Product, cmd ReceivePurchasedStockCommand, now time.Time, w batch.SaleWindow) (ReceivePurchasedStockResult, error) {
-	maker, licence, err := printedMaker(p, cmd)
+func (s receiveStep) createBatch(ctx context.Context, p *product.Product, cmd ReceivePurchasedStockCommand, now time.Time, w batch.SaleWindow) (ReceivePurchasedStockResult, error) {
+	maker, licence, err := receiving.PrintedMaker(p.Manufacturer(), cmd.ManufacturerName, cmd.ManufacturingLicenceNumber)
 	if err != nil {
 		return ReceivePurchasedStockResult{}, err
 	}
-	b, m, err := h.step.newBatch(p, batch.Spec{
+	b, m, err := s.inbound.newBatch(p, batch.Spec{
 		BatchNumber: cmd.BatchNumber, ManufactureDate: cmd.ManufactureDate, ExpiryDate: cmd.ExpiryDate,
 		ManufacturerName: maker, ManufacturingLicenceNumber: licence,
 		MRPPaise: cmd.MRPPaise, PurchasePricePaise: cmd.LandedRatePaise,
-	}, h.inbound(cmd), now, w)
+	}, s.inboundLine(cmd), now, w)
 	if err != nil {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: %w", err)
 	}
 	// two receipts creating the same new batch at once: the second insert answers batch.ErrBatchNumberTaken
 	// (the partial unique index), which the bridge maps to a conflict, never a 500
-	if err := h.batches.Add(ctx, b); err != nil {
+	if err := s.batches.Add(ctx, b); err != nil {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: persist batch: %w", err)
 	}
-	if err := h.movements.Add(ctx, m); err != nil {
+	if err := s.movements.Add(ctx, m); err != nil {
 		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: persist movement: %w", err)
 	}
-	return ReceivePurchasedStockResult{BatchID: b.ID(), Created: true, Warnings: sellableWarnings(w, b.ExpiryDate())}, nil
-}
-
-func sellableWarnings(w batch.SaleWindow, expiryDate time.Time) []string {
-	if w.IsSellable(expiryDate) {
-		return nil
-	}
-	return []string{WarningPastSellableCutoff}
-}
-
-// printedMaker answers the maker a new batch carries: the receipt's, the name falling back to the
-// product's manufacturer. A missing or over-long one is a [*MakerError], never a guess or a bare
-// invalid_batch.
-func printedMaker(p *product.Product, cmd ReceivePurchasedStockCommand) (name, licence string, err error) {
-	name, licence = strings.TrimSpace(cmd.ManufacturerName), strings.TrimSpace(cmd.ManufacturingLicenceNumber)
-	if name == "" {
-		name = p.Manufacturer()
-	}
-	if err := makerMember("manufacturer_name", name, batch.ManufacturerNameMaxLen); err != nil {
-		return "", "", err
-	}
-	if err := makerMember("manufacturing_licence_number", licence, batch.ManufacturingLicenceMax); err != nil {
-		return "", "", err
-	}
-	return name, licence, nil
-}
-
-// makerMember checks one member of the printed maker by the batch column's rule (textlimit.Chars).
-func makerMember(field, v string, maxChars int) error {
-	switch err := textlimit.Chars(field, v, maxChars); {
-	case v == "":
-		return &MakerError{Field: field, Code: humantext.CodeRequired}
-	case errors.Is(err, textlimit.ErrInvalidCharacters):
-		return &MakerError{Field: field, Code: humantext.Code}
-	case err != nil:
-		return &MakerError{Field: field, Code: humantext.CodeTooLong}
-	}
-	return nil
+	return ReceivePurchasedStockResult{BatchID: b.ID(), Created: true}, nil
 }

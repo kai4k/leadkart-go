@@ -28,6 +28,9 @@ func Handlers(
 	release *ReleaseStockSubscriber,
 	policyChanged *PolicyChangedSubscriber,
 	heldReleased *HeldRowsReleasedSubscriber,
+	dispatchStarted *OrderDispatchStartedSubscriber,
+	receiptRecorded *GoodsReceiptRecordedSubscriber,
+	noteRecorded *DebitNoteRecordedSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if reserve != nil {
@@ -52,6 +55,18 @@ func Handlers(
 		// already_there) and the import log settles each row at the version it was read at, so a
 		// late delivery lands what is still owed and nothing twice; the chunk id is derived from the release.
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerHeldRowsReleased, heldReleased.Handle)))
+	}
+	// The saga requests (design X4E): each is decided once in the request ledger, so a late run is always
+	// right: it answers again what was decided, or decides what nothing had, and a lost one leaves a
+	// Pending order, receipt or note waiting for good.
+	if dispatchStarted != nil {
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOrderDispatchStarted, dispatchStarted.Handle)))
+	}
+	if receiptRecorded != nil {
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerGoodsReceiptRecorded, receiptRecorded.Handle)))
+	}
+	if noteRecorded != nil {
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerDebitNoteRecorded, noteRecorded.Handle)))
 	}
 	return handlers
 }

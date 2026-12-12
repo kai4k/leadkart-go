@@ -29,6 +29,12 @@ type ReturnStockToMakerCommand struct {
 // arch-test:idempotency-via-source-reference — a replayed debit note is stopped by its own number (the
 // note row is unique per company), never by this step.
 type ReturnStockToMakerHandler struct {
+	step returnStep
+}
+
+// returnStep is the one return of units to the maker: the handler above and the saga's
+// [ReturnDebitNoteGoodsHandler] both run it per batch.
+type returnStep struct {
 	batches       batch.Repository
 	movements     stockmovement.Repository
 	policy        PolicyReader
@@ -44,12 +50,16 @@ func NewReturnStockToMakerHandler(batches batch.Repository, movements stockmovem
 	if now == nil {
 		panic("command: NewReturnStockToMakerHandler now required")
 	}
-	return ReturnStockToMakerHandler{batches: batches, movements: movements, policy: policy, now: now, newMovementID: newMovementID}
+	return ReturnStockToMakerHandler{step: returnStep{batches: batches, movements: movements, policy: policy, now: now, newMovementID: newMovementID}}
 }
 
 // Handle writes the return_to_maker movement. batch.ErrNotFound for a missing batch;
 // batch.ErrInsufficientQuarantined when fewer units than asked are in quarantine.
 func (h ReturnStockToMakerHandler) Handle(ctx context.Context, cmd ReturnStockToMakerCommand) error {
+	return h.step.returnBatch(ctx, cmd)
+}
+
+func (h returnStep) returnBatch(ctx context.Context, cmd ReturnStockToMakerCommand) error {
 	if cmd.TenantID.IsZero() || cmd.BatchID.IsZero() {
 		return errors.New("return stock to maker: tenant id and batch id required")
 	}

@@ -50,4 +50,7 @@ type Queries struct {
 	// GetPolicy reads the replica of the company commerce policy (ADR 0070).
 	ScheduleUsage query.ScheduleUsageHandler
 	GetPolicy     query.GetPolicyHandler
+	// JudgeReceipt answers which lines of a goods receipt Inventory would refuse, by the rule the receipt
+	// step runs (design X4E §3). Purchase asks it before it posts.
+	JudgeReceipt query.JudgeReceiptHandler
 }

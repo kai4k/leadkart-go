@@ -28,6 +28,10 @@ import (
 //	orders.order_confirmed.v1 → reserve FEFO stock (guard: available)
 //	orders.order_cancelled.v1 → release the hold if still held
 //
+// and the three saga requests, each answered by event: orders.order_dispatch_started.v1 ships the hold,
+// purchase.goods_receipt_recorded.v1 takes the receipt's stock in, purchase.debit_note_recorded.v1 returns the
+// note's units to the maker.
+//
 // The hold is shipped (release + outbound) by Dispatch's own transaction when the goods leave, not by
 // an event (ADR 0072); the pack no longer touches stock. The StockMovementRepository doubles as the
 // ReservationLedger (the outstanding-by-batch reads driving release). The rescan enqueuer it returns
@@ -42,6 +46,17 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 	inventoryPolicyReplica := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
 	inventoryReserve := inventorycommand.NewReserveOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, inventoryOutbox, inventoryPolicyReplica, time.Now, newStockMovementID)
 	inventoryRelease := inventorycommand.NewReleaseOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, time.Now, newStockMovementID)
+	// The saga requests (design X4E): Orders and Purchase ask by event, each request is decided once in
+	// inventory.stock_requests together with its effect and its reply, in one tenant transaction.
+	inventoryRequests := inventoryadapters.NewStockRequestRepository(pool, tx)
+	inventoryProducts := inventoryadapters.NewProductRepository(pool, tx)
+	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
+	inventoryDispatchStartedSub := inventorysubscribers.NewOrderDispatchStartedSubscriber(inventorycommand.NewShipOrderForDispatchHandler(
+		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, inventoryPolicyReplica, inventoryOutbox, time.Now, newStockMovementID))
+	inventoryReceiptRecordedSub := inventorysubscribers.NewGoodsReceiptRecordedSubscriber(inventorycommand.NewReceiveGoodsReceiptHandler(
+		tx, inventoryRequests, inventoryProducts, inventoryBatchRepo, inventoryMovementRepo, inventoryPolicyReplica, inventoryOutbox, time.Now, newBatchID, newStockMovementID))
+	inventoryNoteRecordedSub := inventorysubscribers.NewDebitNoteRecordedSubscriber(inventorycommand.NewReturnDebitNoteGoodsHandler(
+		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryPolicyReplica, inventoryOutbox, time.Now, newStockMovementID))
 	inventoryReserveSub := inventorysubscribers.NewReserveStockSubscriber(inventoryReserve, logger)
 	inventoryReleaseSub := inventorysubscribers.NewReleaseStockSubscriber(inventoryRelease, logger)
 	// companysettings.policy_changed.v1 -> Inventory's replica of the company
@@ -68,7 +83,7 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 		return moduleWiring{}, nil, fmt.Errorf("register inventory reorder scan worker: %w", err)
 	}
 	return moduleWiring{
-		handlers: inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub),
+		handlers: inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub),
 		// 00:30 at the market default offset, and at worker start; the ledger makes a re-run a no-op.
 		periodics: []*river.PeriodicJob{inventoryjobs.ExpiryPeriodicJob(), inventoryjobs.ReorderPeriodicJob()},
 	}, inventoryRescanEnqueuer, nil
