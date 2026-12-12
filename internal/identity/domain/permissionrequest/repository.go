@@ -109,3 +109,7 @@ type Repository interface {
 		cursor pagination.Cursor,
 	) (pagination.Page[*Request], error)
 }
+
+// ApproverQueueWindow bounds one approver-queue call: at most this many pending requests are
+// examined, so a call costs a fixed number of reads however many requests wait.
+const ApproverQueueWindow = 100

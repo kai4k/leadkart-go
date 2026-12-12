@@ -22,7 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
-	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -37,9 +37,9 @@ const ordersApprovalWindow = 100
 
 // HomeApprovals binds each Home request to its caller's approver queue.
 type HomeApprovals struct {
-	Queue        identitycommand.OldestDecidablePermissionRequestsHandler
+	Queue        identityquery.OldestDecidablePermissionRequestsHandler
 	Orders       ordersquery.OldestDecidableApprovalsHandler
-	EmailChanges identitycommand.ListDecidableEmailChangeRequestsHandler
+	EmailChanges identityquery.DecidableEmailChangeRequestsHandler
 	Names        homequery.IdentityReader
 }
 
@@ -57,9 +57,9 @@ var _ homeports.ApprovalsFor = HomeApprovals{}.For
 
 // approverQueue is one caller's queue.
 type approverQueue struct {
-	queue        identitycommand.OldestDecidablePermissionRequestsHandler
+	queue        identityquery.OldestDecidablePermissionRequestsHandler
 	orders       ordersquery.OldestDecidableApprovalsHandler
-	emailChanges identitycommand.ListDecidableEmailChangeRequestsHandler
+	emailChanges identityquery.DecidableEmailChangeRequestsHandler
 	names        homequery.IdentityReader
 	actor        authority.Actor
 	caller       approval.Caller
@@ -90,7 +90,7 @@ func (q approverQueue) Decides() bool {
 // company's pending requests (the GET /email-change-requests?role=approver rule), its count a
 // floor when more wait.
 func (q approverQueue) emailChangeApprovals(ctx context.Context, tenantID tenancy.ID) (homefacts.KindApprovals, []homefacts.PendingRequest, []string, error) {
-	res, err := q.emailChanges.Handle(ctx, identitycommand.ListDecidableEmailChangeRequestsQuery{
+	res, err := q.emailChanges.Handle(ctx, identityquery.DecidableEmailChangeRequestsQuery{
 		TenantID: tenant.ID(tenantID), Actor: q.actor, PageSize: ordersApprovalWindow,
 	})
 	if err != nil {
@@ -98,11 +98,11 @@ func (q approverQueue) emailChangeApprovals(ctx context.Context, tenantID tenanc
 	}
 	var rows []homefacts.PendingRequest
 	var requesters []string
-	for _, r := range res.Page.Items {
-		rows = append(rows, homefacts.PendingRequest{ID: r.ID().String(), Kind: homefacts.ApprovalKindEmailChange, CreatedAt: r.CreatedAt()})
-		requesters = append(requesters, r.RequesterMembershipID().String())
+	for _, r := range res.Items {
+		rows = append(rows, homefacts.PendingRequest{ID: r.ID, Kind: homefacts.ApprovalKindEmailChange, CreatedAt: r.CreatedAt})
+		requesters = append(requesters, r.RequesterMembershipID)
 	}
-	k := homefacts.KindApprovals{Count: int64(len(rows)), Capped: res.Page.HasMore}
+	k := homefacts.KindApprovals{Count: int64(len(rows)), Capped: res.HasMore}
 	if len(rows) > 0 {
 		k.Oldest = rows[0]
 	}
@@ -133,7 +133,7 @@ func (d *approvalsDraft) identityRow(r homefacts.PendingRequest, requester strin
 }
 
 func (q approverQueue) addPermissions(ctx context.Context, tenantID tenancy.ID, rows int, d *approvalsDraft) error {
-	res, err := q.queue.Handle(ctx, identitycommand.OldestDecidablePermissionRequestsQuery{
+	res, err := q.queue.Handle(ctx, identityquery.OldestDecidablePermissionRequestsQuery{
 		TenantID: tenant.ID(tenantID), Rows: rows, Actor: q.actor,
 	})
 	if err != nil {
@@ -141,7 +141,7 @@ func (q approverQueue) addPermissions(ctx context.Context, tenantID tenancy.ID, 
 	}
 	d.out.Count, d.out.CountCapped = res.Count, res.Capped
 	for _, r := range res.Oldest {
-		d.identityRow(homefacts.PendingRequest{ID: r.ID().String(), CreatedAt: r.CreatedAt()}, r.RequesterMembershipID().String())
+		d.identityRow(homefacts.PendingRequest{ID: r.ID, CreatedAt: r.CreatedAt}, r.RequesterMembershipID)
 	}
 	if res.Count > 0 && len(d.oldest) > 0 {
 		d.kind("", homefacts.KindApprovals{Count: res.Count, Capped: res.Capped, Oldest: d.oldest[0]})

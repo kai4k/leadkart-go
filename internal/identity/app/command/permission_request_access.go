@@ -31,7 +31,7 @@ import (
 // of reads in one transaction however many requests or approvers there are. A call may return fewer items than the window (the
 // policy filtered the rest out); next_cursor continues after the last request
 // examined.
-const approverQueueWindow = 100
+const approverQueueWindow = permissionrequest.ApproverQueueWindow
 
 // AuthorizePermissionRequestViewCommand asks whether Actor may read one request.
 type AuthorizePermissionRequestViewCommand struct {

@@ -10,7 +10,6 @@ internal/identity/app/command/import_members.go
 internal/identity/app/command/logout.go
 internal/identity/app/command/permission_request.go
 internal/identity/app/command/permission_request_access.go
-internal/identity/app/command/permission_request_oldest.go
 internal/identity/app/command/person_platform.go
 internal/identity/app/command/refresh.go
 internal/identity/app/command/register_tenant.go

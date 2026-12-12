@@ -1,0 +1,127 @@
+// identity_facts.go — the read models other modules' questions to Identity ask, over the existing
+// repositories: no SQL of their own.
+package adapters
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
+	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// platformSlug is LeadKart's own tenant (cmd/bootstrap seeds it).
+const platformSlug = "platform"
+
+// WorkMembers implements [query.WorkMemberReader]: a member and the permissions they effectively hold.
+type WorkMembers struct {
+	memberships membership.Repository
+	resolver    *permissions.Resolver
+}
+
+// NewWorkMembers wires the adapter.
+func NewWorkMembers(m membership.Repository, r *permissions.Resolver) *WorkMembers {
+	if m == nil || r == nil {
+		panic("adapters: NewWorkMembers memberships and resolver required")
+	}
+	return &WorkMembers{memberships: m, resolver: r}
+}
+
+var _ query.WorkMemberReader = (*WorkMembers)(nil)
+
+// GetWorkMember satisfies [query.WorkMemberReader].
+func (w *WorkMembers) GetWorkMember(ctx context.Context, tenantID tenant.ID, id membership.ID) (query.WorkMember, error) {
+	ctx = tenancy.WithID(ctx, tenancy.ID(tenantID.String()))
+	m, err := w.memberships.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return query.WorkMember{}, err
+	}
+	if m.Status() != membership.StatusActive {
+		return query.WorkMember{}, nil
+	}
+	held, err := w.resolver.ResolveForLoaded(ctx, m)
+	if err != nil {
+		return query.WorkMember{}, fmt.Errorf("resolve: %w", err)
+	}
+	names := make([]string, 0, len(held))
+	for _, h := range held {
+		names = append(names, h.Name())
+	}
+	return query.WorkMember{Active: true, Permissions: names}, nil
+}
+
+// EmailChangeApproverFacts implements [query.EmailChangeApproverReadModel] over the holder reader
+// and the tenant repository.
+type EmailChangeApproverFacts struct {
+	*PermissionHolderReader
+	tenants interface {
+		GetBySlug(ctx context.Context, s slug.Slug) (*tenant.Tenant, error)
+	}
+}
+
+// NewEmailChangeApproverFacts wires the adapter.
+func NewEmailChangeApproverFacts(h *PermissionHolderReader, t *TenantRepository) *EmailChangeApproverFacts {
+	if h == nil || t == nil {
+		panic("adapters: NewEmailChangeApproverFacts holders and tenants required")
+	}
+	return &EmailChangeApproverFacts{PermissionHolderReader: h, tenants: t}
+}
+
+var _ query.EmailChangeApproverReadModel = (*EmailChangeApproverFacts)(nil)
+
+// PlatformTenantID is LeadKart's own tenant, or zero while there is none.
+func (f *EmailChangeApproverFacts) PlatformTenantID(ctx context.Context) (tenant.ID, error) {
+	s, err := slug.New(platformSlug)
+	if err != nil {
+		return "", err
+	}
+	t, err := f.tenants.GetBySlug(ctx, s)
+	switch {
+	case errors.Is(err, tenant.ErrNotFound):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	return t.ID(), nil
+}
+
+// SignedInElsewhereFacts implements [query.SignedInElsewhereReadModel].
+type SignedInElsewhereFacts struct {
+	*PermissionHolderReader
+	memberships membership.Repository
+	persons     person.Repository
+}
+
+// NewSignedInElsewhereFacts wires the adapter.
+func NewSignedInElsewhereFacts(h *PermissionHolderReader, m membership.Repository, p person.Repository) *SignedInElsewhereFacts {
+	if h == nil || m == nil || p == nil {
+		panic("adapters: NewSignedInElsewhereFacts holders, memberships and persons required")
+	}
+	return &SignedInElsewhereFacts{PermissionHolderReader: h, memberships: m, persons: p}
+}
+
+var _ query.SignedInElsewhereReadModel = (*SignedInElsewhereFacts)(nil)
+
+// GetMember satisfies [query.SignedInElsewhereReadModel].
+func (f *SignedInElsewhereFacts) GetMember(ctx context.Context, tenantID tenant.ID, id membership.ID) (query.SignedInElsewhereMember, error) {
+	m, err := f.memberships.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return query.SignedInElsewhereMember{}, err
+	}
+	return query.SignedInElsewhereMember{ID: m.ID(), PersonID: m.PersonID(), Status: m.Status(), ReportsTo: m.ReportsTo()}, nil
+}
+
+// PersonName satisfies [query.SignedInElsewhereReadModel].
+func (f *SignedInElsewhereFacts) PersonName(ctx context.Context, id person.ID) (string, error) {
+	p, err := f.persons.GetByID(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return p.DisplayName(), nil
+}
