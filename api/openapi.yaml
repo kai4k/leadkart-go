@@ -6941,7 +6941,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`, or is over 1 KiB: never a 413; `errors` names `row_id` or `version` as `required` or `invalid`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -7060,7 +7060,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`, or is over 1 KiB: never a 413; `errors` names `row_id` or `version` as `required` or `invalid`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -12106,8 +12106,8 @@ components:
       additionalProperties: false
       description: |
         The body of a kind's `POST …/bulk/retry` (conformance design §4.2.3): the Import inbox row to land again, at the
-        version the caller read. The owning module reads the held row and lands its payload under the row's import;
-        `X-Command-Id` is required. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed`,
+        version the caller read (a body over 1 KiB, or any member but these two, is 400 `import_request_invalid`). The owning
+        module reads the held row and lands its payload under the row's import; `X-Command-Id` is required. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed`,
         `version_conflict` or `import_conflict`; 422 `inbox_payload_invalid`.
       properties:
         row_id: { type: string, format: uuid }

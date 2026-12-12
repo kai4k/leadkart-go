@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsevents "github.com/leadkart/leadkart-go/internal/imports/integrationevents"
@@ -50,7 +51,7 @@ func (h releaseHeld) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulk
 	if v, ok := h[id]; ok {
 		return v, nil
 	}
-	return bulkimport.HeldRowView{}, command.ErrHeldRowNotFound
+	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 }
 
 const (
@@ -108,11 +109,13 @@ func TestHeldRowsReleased_LandsOnlyOrdersKinds(t *testing.T) {
 	require.Equal(t, w.importID, evt.ImportID, "the row lands under the import that held it")
 	require.Equal(t, []bulkimport.Kind{bulkimport.KindCustomerAccounts, bulkimport.KindOpeningReceivables}, evt.CascadeKinds, "an unknown kind is dropped")
 
-	// a release of a kind its authority does not cover lands nothing (defence in depth)
+	// a release of a kind its own cascade does not cover lands nothing and is dead-lettered
 	ctx, uncovered := w.release(t, bulkimport.KindCustomerAccounts, uuid.New(), row)
 	uncovered.CascadeKinds = []string{"opening_receivables"}
 	before := len(w.outbox.events)
-	require.NoError(t, w.sub.Handle(ctx, uncovered))
+	err := w.sub.Handle(ctx, uncovered)
+	require.ErrorIs(t, err, bulkimport.ErrReleaseOutsideCascade)
+	require.True(t, messaging.IsNonRetryable(err), "a redelivery cannot cure it: the dead letter and the poison alert")
 	require.Len(t, w.outbox.events, before, "a kind outside the release's cascade kinds is not retried")
 
 	// a payload that names another tenant than the envelope is refused outright
@@ -148,4 +151,17 @@ func TestHeldRowsReleased_RedeliveryLandsNothingTwice(t *testing.T) {
 	ctx, again := w.release(t, bulkimport.KindCustomerAccounts, uuid.New(), importsevents.ReleasedRow{RowID: w.row, Version: 2, SourceKey: "C1"})
 	require.NoError(t, w.sub.Handle(ctx, again))
 	require.NotEqual(t, first.ChunkID, w.outbox.events[2].(integrationevents.CustomerAccountsImportedV1).ChunkID)
+}
+
+// A release naming a row the inbox does not hold fails closed, and is retried (a redelivery may meet the
+// row): it is never acked as stale, and never dead-lettered at once.
+func TestHeldRowsReleased_AMissingRowFailsTheReleaseClosed(t *testing.T) {
+	t.Parallel()
+	w := newReleaseWorld(t)
+	ctx, evt := w.release(t, bulkimport.KindCustomerAccounts, uuid.New(), importsevents.ReleasedRow{RowID: uuid.New(), Version: 1, SourceKey: "C9"})
+
+	err := w.sub.Handle(ctx, evt)
+	require.ErrorIs(t, err, bulkimport.ErrReleasedRowAbsent)
+	require.False(t, messaging.IsNonRetryable(err))
+	require.Empty(t, w.outbox.events)
 }

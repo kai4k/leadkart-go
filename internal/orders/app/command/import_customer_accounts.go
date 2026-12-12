@@ -80,20 +80,20 @@ type accountChunk struct {
 // row rules, the parent customers, the accounts, one event) or a retry of held rows (the same, under
 // the import that held them). A commit without a command id is [bulkimport.ErrCommandIDRequired]; a key
 // another commit landed meanwhile is [bulkimport.ErrConflict]. A retry of a row that is missing, of
-// another kind, closed or edited since is refused ([ErrHeldRowNotFound] and its kin).
+// another kind, closed or edited since is refused ([bulkimport.ErrHeldRowNotFound] and its kin).
 func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCustomerAccountsCommand) (bulkimport.LandingResult, error) {
 	c := accountChunk{tenant: cmd.TenantID, actor: cmd.Actor, importID: cmd.Request.ImportID, rows: cmd.Request.Rows,
 		assume: cmd.Request.AssumeKeys, dryRun: cmd.Request.DryRun, fileName: cmd.Request.FileName,
 		lastChunk: cmd.Request.LastChunk, retry: cmd.Retry, chunkID: cmd.ChunkID}
 	if cmd.Retry != nil {
-		held, err := readHeldRows[ImportCustomerAccountRow](ctx, h.held, cmd.TenantID, bulkimport.KindCustomerAccounts, cmd.Retry, cmd.Released)
+		held, err := readHeld[ImportCustomerAccountRow](ctx, h.held, cmd.TenantID, bulkimport.KindCustomerAccounts, cmd.Retry, cmd.Released)
 		if err != nil {
 			return bulkimport.LandingResult{}, err
 		}
-		if len(held.rows) == 0 {
-			return bulkimport.LandingResult{ImportID: held.importID}, nil // every released row was stale
+		if len(held.Rows) == 0 {
+			return bulkimport.LandingResult{ImportID: held.ImportID}, nil // every released row was stale
 		}
-		c.importID, c.rows, c.refs, c.dryRun = held.importID, held.rows, held.refs, false
+		c.importID, c.rows, c.refs, c.dryRun = held.ImportID, held.Rows, held.Refs, false
 	}
 	if err := bulkimport.CheckStart(bulkimport.Start{Actor: cmd.Actor, ImportID: c.importID, DryRun: c.dryRun,
 		Retry: cmd.Retry != nil, CommandID: cmd.CommandID}); err != nil {
@@ -287,7 +287,7 @@ func (h ImportCustomerAccountsHandler) write(ctx context.Context, c accountChunk
 	chunk := bulkimport.Chunk{Tenant: tenancy.ID(c.tenant.String()), Actor: c.actor, ImportID: c.importID, Kind: bulkimport.KindCustomerAccounts,
 		FileName: c.fileName, LastChunk: c.lastChunk}
 	if c.retry != nil {
-		retried, chunk.Retry, chunk.CascadeKinds = retriedRows(c.refs, rows), true, c.retry.CascadeKinds
+		retried, chunk.Retry, chunk.CascadeKinds = bulkimport.RetriedRows(c.refs, rows), true, c.retry.CascadeKinds
 	}
 	evt := integrationevents.CustomerAccountsImportedV1{ChunkFacts: bulkimport.ChunkFactsOf(chunk, rows, holds, retried, chunkID, at),
 		TenantID: c.tenant.String(), LeadIDs: leadIDs}
