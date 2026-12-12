@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 )
 
 // Refresh meets no per-address limit (owner decision 2026-11-29): its budget is the

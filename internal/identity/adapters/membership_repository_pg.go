@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	integrationevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
 // permission-override kind constants — mirror of the
@@ -85,8 +86,8 @@ func (r *MembershipRepository) addOnTx(ctx context.Context, tx pgx.Tx, m *member
 // AddMany satisfies [membership.Repository]: the memberships of one tenant in ONE multi-row
 // statement and their role assignments in a second (INSERT ... SELECT FROM unnest; never COPY,
 // which row-level security refuses), in the ambient unit of work or a tenant-scoped transaction
-// of its own. An imported membership has no events, so none are drained; a membership that has
-// some is refused (this path would lose them). A person already in the tenant is
+// of its own. Their [membership.Registered] events drain as ONE batched integration event; a
+// membership with any other change is refused (this path would lose it). A person already in the tenant is
 // [membership.ErrAlreadyMember] and the statement writes nothing.
 func (r *MembershipRepository) AddMany(ctx context.Context, tenantID tenant.ID, ms []*membership.Membership) error {
 	if len(ms) == 0 {
@@ -104,13 +105,12 @@ func (r *MembershipRepository) AddMany(ctx context.Context, tenantID tenant.ID, 
 			}
 			return fmt.Errorf("membership repo: insert many: %w", err)
 		}
-		if len(roles.MembershipIds) == 0 {
-			return nil
+		if len(roles.MembershipIds) > 0 {
+			if err := q.InsertRoleAssignments(ctx, roles); err != nil {
+				return fmt.Errorf("membership repo: insert many role assignments: %w", err)
+			}
 		}
-		if err := q.InsertRoleAssignments(ctx, roles); err != nil {
-			return fmt.Errorf("membership repo: insert many role assignments: %w", err)
-		}
-		return nil
+		return drainMembershipEvents(ctx, tx, ms...)
 	})
 }
 
@@ -132,7 +132,7 @@ func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (d
 		if m.TenantID() != tenantID {
 			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: a membership of %s in the batch of %s", m.TenantID(), tenantID)
 		}
-		if m.HasPendingEvents() {
+		if !m.OnlyRegisteredPending() {
 			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: membership %s has events this path would lose", m.ID())
 		}
 		if m.Designation() != "" || m.Department() != "" || m.StatusMessage() != "" || len(m.GrantedPermissions()) > 0 || len(m.RevokedPermissions()) > 0 {
@@ -1021,22 +1021,45 @@ func persistMembershipStatus(ctx context.Context, q *db.Queries, m *membership.M
 	return nil
 }
 
-func drainMembershipEvents(ctx context.Context, tx pgx.Tx, m *membership.Membership) error {
-	evs := m.PullEvents()
-	if len(evs) == 0 {
+// drainMembershipEvents writes the events of ms to the outbox in tx: their Registered facts as ONE
+// batched integration event per source (an Add drains one, an AddMany its N), every other event as
+// its own.
+func drainMembershipEvents(ctx context.Context, tx pgx.Tx, ms ...*membership.Membership) error {
+	var registered []membership.Registered
+	var rest []any
+	for _, m := range ms {
+		for _, e := range m.PullEvents() {
+			if r, ok := e.(membership.Registered); ok {
+				registered = append(registered, r)
+				continue
+			}
+			rest = append(rest, e)
+		}
+	}
+	if len(registered) == 0 && len(rest) == 0 {
 		return nil
 	}
-	tid, err := parseTenantIDForMembership(m.TenantID())
+	tid, err := parseTenantIDForMembership(ms[0].TenantID())
 	if err != nil {
 		return err
 	}
-	asAny := make([]any, len(evs))
-	for i, e := range evs {
-		asAny[i] = e
-	}
-	mapped, err := mapDomainEvents(asAny)
+	mapped, err := mapDomainEvents(rest)
 	if err != nil {
 		return fmt.Errorf("membership repo: map events: %w", err)
+	}
+	// The registration is the first fact of a new member (the aggregate records it at New, before a
+	// manager is assigned), so its batched event goes out first: a consumer never sees a manager
+	// change for a member it has not seen registered.
+	if len(registered) > 0 {
+		batched, err := integrationevents.MembersRegistered(registered)
+		if err != nil {
+			return fmt.Errorf("membership repo: registered event: %w", err)
+		}
+		first := make([]integrationevents.Event, 0, len(batched)+len(mapped))
+		for _, e := range batched {
+			first = append(first, e)
+		}
+		mapped = append(first, mapped...)
 	}
 	return writeOutboxEvents(ctx, tx, tid, mapped)
 }

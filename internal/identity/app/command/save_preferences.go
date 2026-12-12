@@ -23,13 +23,13 @@ type SavePreferencesHandler struct {
 	now  func() time.Time
 }
 
-// NewSavePreferencesHandler wires the handler. A nil now is time.Now.
+// NewSavePreferencesHandler wires the handler. `now` is required.
 func NewSavePreferencesHandler(repo preference.Repository, now func() time.Time) SavePreferencesHandler {
 	if repo == nil {
 		panic("command: NewSavePreferencesHandler repo required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewSavePreferencesHandler now required")
 	}
 	return SavePreferencesHandler{repo: repo, now: now}
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -35,7 +36,7 @@ func purchased(t *testing.T, tid tenant.ID, mobile string, now time.Time) *crmle
 
 func imported(t *testing.T, tid tenant.ID, name, mobile string) *crmlead.CrmLead {
 	t.Helper()
-	l, err := crmlead.NewImported(newID(), tid, crmlead.Profile{ContactName: name, PhoneE164: mobile}, uuid.NewString(), uuid.NewString(), uuid.Nil, at)
+	l, err := crmlead.NewImported(newID(), tid, crmlead.Profile{ContactName: name, PhoneE164: mobile}, bulkimport.Origin{ImportID: uuid.New(), SourceKey: uuid.NewString()}, uuid.NewString(), uuid.Nil, at)
 	require.NoError(t, err)
 	return l
 }

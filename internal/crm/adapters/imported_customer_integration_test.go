@@ -21,7 +21,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
@@ -43,7 +45,7 @@ func importedLeadRepo(t *testing.T) *adapters.CrmLeadRepository {
 // operator is set, else the member membership.
 func importedCustomer(t *testing.T, tid tenant.ID, p crmlead.Profile, importID, membership string, operator uuid.UUID) *crmlead.CrmLead {
 	t.Helper()
-	l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tid, p, importID, membership, operator, importedAt)
+	l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tid, p, bulkimport.Origin{ImportID: uuid.MustParse(importID), SourceKey: ids.NewV7().String()}, membership, operator, importedAt)
 	require.NoError(t, err)
 	return l
 }
@@ -146,11 +148,12 @@ func TestListLeads_MissingFilter(t *testing.T) {
 func TestCustomerLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "cu")
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, import_id, operator_person_id, created_at)
+	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, import_id, source_key, operator_person_id, created_at)
 		SELECT gen_random_uuid(), md5('cu' || (g % 6))::uuid,
 		       CASE WHEN g > 59400 THEN 'converted' ELSE 'new' END, 'warm', 'Lead ' || g,
 		       CASE WHEN g > 59400 AND g % 2 = 0 THEN NULL ELSE '+9196' || lpad(g::text, 8, '0') END,
 		       CASE WHEN g > 59400 THEN md5('ci' || (g % 6))::uuid END,
+		       CASE WHEN g > 59400 THEN 'k' || g END,
 		       CASE WHEN g > 59400 THEN md5('co')::uuid END,
 		       now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)
@@ -315,4 +318,52 @@ func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testi
 		require.Equal(t, []string{"idx_crm_leads_tenant_phone"}, pgtest.IndexNames(got), "%s plan does not read the phone index:\n%s", mode, got)
 		require.NotContains(t, got, "Seq Scan", "%s plan scans the whole table:\n%s", mode, got)
 	}
+}
+
+// A company's source key belongs to one customer: a second lead under the same key (of the same or another
+// import) is refused whole, another company may use the key, and the key read answers lead and import.
+func TestCrmLeadRepository_SourceKeyIsUnique(t *testing.T) {
+	repo := importedLeadRepo(t)
+	ctx := t.Context()
+	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	member := uuid.NewString()
+	withKey := func(tid tenant.ID, importID uuid.UUID, key, name string) *crmlead.CrmLead {
+		l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: name},
+			bulkimport.Origin{ImportID: importID, SourceKey: key}, member, uuid.Nil, importedAt)
+		require.NoError(t, err)
+		return l
+	}
+	imp := uuid.New()
+	first := withKey(tid, imp, "C1", "First")
+	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{first}))
+
+	require.ErrorIs(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{withKey(tid, uuid.New(), "C1", "Second")}), crmlead.ErrSourceKeyTaken)
+	require.NoError(t, repo.AddMany(ctx, other, []*crmlead.CrmLead{withKey(other, uuid.New(), "C1", "Elsewhere")}))
+
+	got, err := repo.ListIDsBySourceKeys(ctx, tid, []string{"C1", "C2"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]crmlead.Keyed{"C1": {ID: first.ID(), ImportID: imp}}, got)
+}
+
+// A chunk's customers are registered by ONE integration event, however many the chunk lands (design §4.8):
+// the Registered events of AddMany reach the outbox in the chunk's transaction as one batch.
+//
+// arch-test:no-parallel — outbox-observing test; uses TruncateAll.
+func TestCrmLeadRepository_AddMany_OneRegisteredEventPerChunk(t *testing.T) {
+	sharedPG.TruncateAll(t)
+	pool := crmRepoFixture(t)
+	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
+	tid := tenant.ID(ids.NewV7().String())
+	imp := uuid.New()
+	var ls []*crmlead.CrmLead
+	for i := range 3 {
+		l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: fmt.Sprintf("Customer %d", i)},
+			bulkimport.Origin{ImportID: imp, SourceKey: fmt.Sprintf("C%d", i)}, uuid.NewString(), uuid.Nil, importedAt)
+		require.NoError(t, err)
+		ls = append(ls, l)
+	}
+	require.NoError(t, repo.AddMany(t.Context(), tid, ls))
+
+	rows := messagingtest.DrainOutbox(t.Context(), t, pool)
+	require.Equal(t, []string{"crm.leads_registered.v1"}, messagingtest.EventTypes(rows))
 }

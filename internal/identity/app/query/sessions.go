@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 )
 
 // ----- ListSessionsQuery ----------------------------------------------------
@@ -42,11 +41,11 @@ type SessionView struct {
 
 // ListSessionsHandler is the read-side handler.
 type ListSessionsHandler struct {
-	families refreshtoken.Repository
+	families ActiveSessionReader
 }
 
 // NewListSessionsHandler wires the handler.
-func NewListSessionsHandler(families refreshtoken.Repository) ListSessionsHandler {
+func NewListSessionsHandler(families ActiveSessionReader) ListSessionsHandler {
 	if families == nil {
 		panic("query: NewListSessionsHandler families repository required")
 	}

@@ -146,7 +146,7 @@ func NewAssignLeadHandler(leads crmlead.Repository, history assignmenthistory.Re
 		panic("command: NewAssignLeadHandler newHistID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAssignLeadHandler now required")
 	}
 	return AssignLeadHandler{leads: leads, history: history, reminders: reminders, uow: uow, members: members, now: now, newHistID: newHistID}
 }

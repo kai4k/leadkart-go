@@ -47,7 +47,7 @@ func NewHandoverSubscribers(pool *pgxpool.Pool, tx *pg.Transactor, tree *identit
 		Bulk:  crmcommand.NewBulkAssignLeadsHandler(assign, crmLeads, tx, newBatch),
 		Reads: crmadapters.NewHandoverReadsPG(pool, tx), Reminders: crmReminders, Perms: perms, Team: tree,
 		UoW: tx, Enqueuer: crmadapters.NewOutboxEnqueuer(), Now: time.Now,
-	}), log)
+	}))
 
 	tasksRepo := tasksadapters.NewWorkItemRepository(pool, tx)
 	tasks := taskssubscribers.NewMemberHandoverSubscriber(taskscommand.NewMemberHandoverHandler(taskscommand.MemberHandoverDeps{

@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -20,11 +21,11 @@ func TestOldestDecidable_CostsTheSameForAShortAndALongQueue(t *testing.T) {
 	p := permission.IdentityPermissions
 	perms := []string{p.Crm.Leads.Read, p.Crm.Leads.ReadAll, p.Crm.Leads.Assign}
 	var lastLimit int
-	run := func(requesters int) (res command.OldestDecidablePermissionRequestsResult, first *permissionrequest.Request, txs int, n tallyCounts) {
+	run := func(requesters int) (res query.OldestDecidablePermissionRequestsResult, first *permissionrequest.Request, txs int, n tallyCounts) {
 		w := newPRWorld(t)
 		c := w.cast(t)
 		n = tallyCounts{}
-		h := command.NewOldestDecidablePermissionRequestsHandler(txCounter{n: &txs}, w.reqs, tallyMembers{Repository: w.members, n: n}, tallyRoles{Repository: w.roles, n: n}, tallyPersons{Repository: anyPersons{}, n: n}, awClock)
+		h := query.NewOldestDecidablePermissionRequestsHandler(txCounter{n: &txs}, w.reqs, command.NewAuthorityReads(tallyMembers{Repository: w.members, n: n}, tallyRoles{Repository: w.roles, n: n}, tallyPersons{Repository: anyPersons{}, n: n}), awClock)
 		for range requesters {
 			m := w.member(t, w.exec)
 			for _, perm := range perms {
@@ -35,7 +36,7 @@ func TestOldestDecidable_CostsTheSameForAShortAndALongQueue(t *testing.T) {
 			}
 		}
 		admin := actorAs(t, c.admin.ID(), authority.RankAdmin)
-		res, err := h.Handle(t.Context(), command.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: admin, Rows: 5})
+		res, err := h.Handle(t.Context(), query.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: admin, Rows: 5})
 		require.NoError(t, err)
 		lastLimit = w.reqs.LastOldestLimit()
 		return res, first, txs, n
@@ -49,8 +50,8 @@ func TestOldestDecidable_CostsTheSameForAShortAndALongQueue(t *testing.T) {
 	require.True(t, long.Capped, "more wait than the window: the count is a floor")
 	require.Len(t, short.Oldest, 5)
 	require.Len(t, long.Oldest, 5)
-	require.Equal(t, firstShort.ID(), short.Oldest[0].ID(), "the longest-waiting comes first")
-	require.Equal(t, firstLong.ID(), long.Oldest[0].ID())
+	require.Equal(t, firstShort.ID().String(), short.Oldest[0].ID, "the longest-waiting comes first")
+	require.Equal(t, firstLong.ID().String(), long.Oldest[0].ID)
 	require.Equal(t, 1, txsShort)
 	require.Equal(t, 1, txsLong, "one read transaction, not one per window")
 	require.Zero(t, nShort["members.GetByIDs"]+nLong["members.GetByIDs"], "no requester is projected: the store applies the rule the rows and the count share")
@@ -67,7 +68,7 @@ func TestOldestDecidable_CountsOnlyWhatTheCallerMayDecide(t *testing.T) {
 	p := permission.IdentityPermissions
 	w := newPRWorld(t)
 	c := w.cast(t)
-	h := command.NewOldestDecidablePermissionRequestsHandler(fakeUoW{}, w.reqs, w.members, w.roles, anyPersons{}, awClock)
+	h := query.NewOldestDecidablePermissionRequestsHandler(fakeUoW{}, w.reqs, command.NewAuthorityReads(w.members, w.roles, anyPersons{}), awClock)
 	owner, peer := w.member(t, w.owner), w.member(t, w.admin)
 	for _, perm := range []string{p.Crm.Leads.Read, p.Crm.Leads.ReadAll, p.Crm.Leads.Assign, p.Tasks.WorkItems.Reassign, p.Users.View, p.Roles.View} {
 		w.pending(t, owner, perm, 0)
@@ -79,13 +80,13 @@ func TestOldestDecidable_CountsOnlyWhatTheCallerMayDecide(t *testing.T) {
 	w.pending(t, c.admin, p.Crm.Leads.Assign, 0) // the caller's own: never theirs to decide
 
 	admin := actorAs(t, c.admin.ID(), authority.RankAdmin)
-	res, err := h.Handle(t.Context(), command.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: admin, Rows: 5})
+	res, err := h.Handle(t.Context(), query.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: admin, Rows: 5})
 	require.NoError(t, err)
 	require.EqualValues(t, 2, res.Count, "only what the Administrator may decide: no request of a member they do not outrank, never their own")
 	require.False(t, res.Capped)
 	var got []permissionrequest.ID
 	for _, r := range res.Oldest {
-		got = append(got, r.ID())
+		got = append(got, permissionrequest.ID(r.ID))
 	}
 	require.Equal(t, []permissionrequest.ID{mgrs.ID(), leftReq.ID()}, got, "the rows are the counted set, oldest first")
 	var queued []permissionrequest.ID
@@ -104,25 +105,25 @@ func TestOldestDecidable_FollowsTheQueuesRules(t *testing.T) {
 	c := w.cast(t)
 	var txs int
 	n := tallyCounts{}
-	h := command.NewOldestDecidablePermissionRequestsHandler(txCounter{n: &txs}, w.reqs, tallyMembers{Repository: w.members, n: n}, tallyRoles{Repository: w.roles, n: n}, tallyPersons{Repository: anyPersons{}, n: n}, awClock)
+	h := query.NewOldestDecidablePermissionRequestsHandler(txCounter{n: &txs}, w.reqs, command.NewAuthorityReads(tallyMembers{Repository: w.members, n: n}, tallyRoles{Repository: w.roles, n: n}, tallyPersons{Repository: anyPersons{}, n: n}), awClock)
 	mine := w.pending(t, c.exec, p.Crm.Leads.Read, 0)
 	for range 4 {
 		w.pending(t, w.member(t, w.exec), p.Crm.Leads.Read, 0)
 	}
 	exec := actorAs(t, c.other.ID(), authority.RankUser, p.Crm.Leads.Read)
-	res, err := h.Handle(t.Context(), command.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: exec, Rows: 5})
+	res, err := h.Handle(t.Context(), query.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: exec, Rows: 5})
 	require.NoError(t, err)
 	require.Zero(t, res.Count)
 	require.Empty(t, res.Oldest)
 	require.Zero(t, txs+len(n), "a caller who can decide nothing costs no read")
 
 	tl := actorAs(t, c.tl.ID(), authority.RankTeamLead, p.Roles.Approve, p.Crm.Leads.Read)
-	res, err = h.Handle(t.Context(), command.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: tl, Rows: 5})
+	res, err = h.Handle(t.Context(), query.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Actor: tl, Rows: 5})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, res.Count)
 	require.Len(t, res.Oldest, 1)
-	require.Equal(t, mine.ID(), res.Oldest[0].ID())
+	require.Equal(t, mine.ID().String(), res.Oldest[0].ID)
 
-	_, err = h.Handle(t.Context(), command.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Rows: 5})
+	_, err = h.Handle(t.Context(), query.OldestDecidablePermissionRequestsQuery{TenantID: awTenant, Rows: 5})
 	require.ErrorIs(t, err, authority.ErrNoAuthority, "the zero actor is refused")
 }

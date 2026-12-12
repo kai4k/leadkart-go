@@ -45,13 +45,13 @@ type RevokeSessionHandler struct {
 }
 
 // NewRevokeSessionHandler wires the handler. `now` is the explicit time
-// source per the clock-injection refactor. Nil → time.Now.
+// source per the clock-injection refactor. `now` is required.
 func NewRevokeSessionHandler(families refreshtoken.Repository, persons person.Repository, uow pg.UnitOfWork, now func() time.Time) RevokeSessionHandler {
 	if families == nil {
 		panic("command: NewRevokeSessionHandler families repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewRevokeSessionHandler now required")
 	}
 	return RevokeSessionHandler{families: families, sessions: newSessionEnder(persons, uow, "NewRevokeSessionHandler"), now: now}
 }
@@ -140,13 +140,13 @@ type RevokeAllSessionsHandler struct {
 }
 
 // NewRevokeAllSessionsHandler wires the handler. `now` is the explicit
-// time source per the clock-injection refactor. Nil → time.Now.
+// time source per the clock-injection refactor. `now` is required.
 func NewRevokeAllSessionsHandler(families refreshtoken.Repository, persons person.Repository, uow pg.UnitOfWork, now func() time.Time) RevokeAllSessionsHandler {
 	if families == nil {
 		panic("command: NewRevokeAllSessionsHandler families repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewRevokeAllSessionsHandler now required")
 	}
 	return RevokeAllSessionsHandler{families: families, sessions: newSessionEnder(persons, uow, "NewRevokeAllSessionsHandler"), now: now}
 }

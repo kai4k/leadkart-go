@@ -79,13 +79,13 @@ type ListPendingRemindersQuery struct {
 
 // ListPendingRemindersHandler runs the dashboard list.
 type ListPendingRemindersHandler struct {
-	reminders reminder.Repository
+	reminders PendingReminderLister
 }
 
 // NewListPendingRemindersHandler wires the handler.
-func NewListPendingRemindersHandler(reminders reminder.Repository) ListPendingRemindersHandler {
+func NewListPendingRemindersHandler(reminders PendingReminderLister) ListPendingRemindersHandler {
 	if reminders == nil {
-		panic("query: NewListPendingRemindersHandler reminders repository required")
+		panic("query: NewListPendingRemindersHandler reminders read model required")
 	}
 	return ListPendingRemindersHandler{reminders: reminders}
 }

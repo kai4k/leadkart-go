@@ -38,4 +38,5 @@ func TestGetHeldRow_AnotherCompanysRowIsNotFound(t *testing.T) {
 	h := query.NewGetHeldRowHandler(seededInbox(t))
 	_, err := h.Handle(t.Context(), query.GetHeldRowQuery{TenantID: "0190a000-0000-7000-8000-00000000ffff", RowID: p9})
 	require.ErrorIs(t, err, query.ErrInboxRowNotFound)
+	require.ErrorIs(t, err, bulkimport.ErrHeldRowNotFound, "the kernel's read answers not-found only for a row the inbox does not hold")
 }

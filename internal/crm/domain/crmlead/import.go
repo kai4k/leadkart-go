@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -35,23 +36,23 @@ const (
 // GapFields is every field a customer may miss, in the order [CrmLead.MissingFields] lists them.
 func GapFields() []string { return []string{FieldPhone, FieldPincode, FieldAddress, FieldStateCode} }
 
-// NewImported constructs a customer a workbook import created (importID): a lead at [StageConverted]
+// NewImported constructs a customer a workbook import created from the row keyed origin.SourceKey: a lead at [StageConverted]
 // (converted at now, by the importing member when there is one), source [SourceImported]. Only the
 // name is required; the phone is optional and checked only when present, and one phone per company
 // still holds when it is (the partial unique index). Every other profile rule of [New] holds. Its
 // author is exactly one of createdByMembershipID and operator, the LeadKart staff person importing
-// inside operator scope ([completeness.CheckAuthor], preflight H1). It records no domain event: the
-// import emits one integration event per committed chunk, never one per customer. Returns
+// inside operator scope ([completeness.CheckAuthor], preflight H1). It records [Registered]: the
+// adapter that stores a chunk batches its customers' events into one integration event. Returns
 // [ErrInvalid] (wrapped) on violation.
-func NewImported(id ID, tenantID tenant.ID, p Profile, importID, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
+func NewImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
 	if err := validateUUIDString("id", id.String()); err != nil {
 		return nil, err
 	}
 	if err := validateUUIDString("tenant id", strings.TrimSpace(tenantID.String())); err != nil {
 		return nil, err
 	}
-	if err := validateUUIDString("import id", importID); err != nil {
-		return nil, err
+	if _, err := bulkimport.NewOrigin(origin.ImportID, origin.SourceKey); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if err := completeness.CheckAuthor(createdByMembershipID, operator); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -63,23 +64,39 @@ func NewImported(id ID, tenantID tenant.ID, p Profile, importID, createdByMember
 	if now.IsZero() {
 		return nil, fmt.Errorf("%w: now required", ErrInvalid)
 	}
-	return &CrmLead{
+	l := &CrmLead{
 		id:                      id,
 		tenantID:                tenantID,
 		profile:                 p,
 		stage:                   StageConverted,
 		temperature:             TemperatureWarm,
-		importID:                importID,
+		origin:                  &origin,
 		convertedAt:             now,
 		convertedByMembershipID: createdByMembershipID,
 		createdAt:               now,
 		createdByMembershipID:   createdByMembershipID,
 		operatorPersonID:        operator,
-	}, nil
+	}
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, At: now})
+	return l, nil
 }
 
 // ImportID returns the workbook import that created the lead; "" for a lead not imported.
-func (l *CrmLead) ImportID() string { return l.importID }
+func (l *CrmLead) ImportID() string {
+	if l.origin == nil {
+		return ""
+	}
+	return l.origin.ImportID.String()
+}
+
+// Origin returns the import and the source key the lead was landed under; nil for a lead not imported.
+func (l *CrmLead) Origin() *bulkimport.Origin {
+	if l.origin == nil {
+		return nil
+	}
+	o := *l.origin
+	return &o
+}
 
 // OperatorPersonID returns the LeadKart staff person who imported the lead inside operator scope;
 // uuid.Nil otherwise.
@@ -125,7 +142,7 @@ func (l *CrmLead) RequirePhone() error {
 // phonePolicyOf is the phone rule of an edit: a lead keeps needing its phone, but an imported
 // customer, whose phone is optional until it has one.
 func (l *CrmLead) phonePolicyOf() phonePolicy {
-	if l.importID != "" {
+	if l.origin != nil {
 		return phoneOptional
 	}
 	return phoneRequired

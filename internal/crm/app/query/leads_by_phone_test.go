@@ -4,8 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
@@ -18,7 +20,7 @@ func TestLeadsByPhone_NamesTheLeadHoldingEachPhone(t *testing.T) {
 	leads := crmleadtest.NewFakeRepository()
 	l, err := crmlead.NewImported("01923400-0000-7000-8000-eeeeeeee0001", tid,
 		crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "+919829012345"},
-		"01923400-0000-7000-8000-dddddddd0001", "01923400-0000-7000-8000-cccccccc00a1", [16]byte{},
+		bulkimport.Origin{ImportID: uuid.MustParse("01923400-0000-7000-8000-dddddddd0001"), SourceKey: "C1"}, "01923400-0000-7000-8000-cccccccc00a1", [16]byte{},
 		time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	require.NoError(t, leads.Add(t.Context(), l))

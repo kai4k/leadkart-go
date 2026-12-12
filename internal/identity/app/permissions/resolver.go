@@ -45,10 +45,10 @@ type Resolver struct {
 // substitute fakes without reaching into infrastructure.
 //
 // `now` is the explicit time source for evaluating time-bound permission
-// overlays per ADR 0055. Composition root wires `time.Now`. Nil → time.Now.
+// overlays per ADR 0055. Composition root wires `time.Now`. `now` is required.
 func NewResolver(memberships membership.Repository, roles role.Repository, now func() time.Time) *Resolver {
 	if now == nil {
-		now = time.Now
+		panic("permissions: NewResolver now required")
 	}
 	return &Resolver{memberships: memberships, roles: roles, now: now}
 }

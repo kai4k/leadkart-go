@@ -18,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
-	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	notificationsapp "github.com/leadkart/leadkart-go/internal/notifications/app"
@@ -62,7 +61,7 @@ func TestBulkRoutes_AreExactlyTheRoutesTheModulesServe(t *testing.T) {
 	}
 
 	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now))
-	srv := newServer(silentLogger(), app.Application{}, platformapp.Application{}, apps.Inventory, crmapp.Application{}, tasksapp.Application{},
+	srv := newServer(silentLogger(), app.Application{}, platformapp.Application{}, apps.Inventory, wireCrm(newHostDeps(nil, nil, nil, time.Now)), tasksapp.Application{},
 		dispatchapp.Application{}, apps.Orders, notificationsapp.Application{}, companysettingsapp.Application{}, noVerifier{}, noStamp{},
 		withPurchase(apps.Purchase), withBulkImports(allowEveryChunk{}))
 	for _, path := range declared {

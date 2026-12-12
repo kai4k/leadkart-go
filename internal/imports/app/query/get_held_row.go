@@ -33,11 +33,12 @@ func NewGetHeldRowHandler(rows InboxRows) GetHeldRowHandler {
 	return GetHeldRowHandler{rows: rows}
 }
 
-// Handle answers the row or [ErrInboxRowNotFound].
+// Handle answers the row or [ErrInboxRowNotFound], which also matches [bulkimport.ErrHeldRowNotFound] (the
+// kernel's read of a held row: a row the inbox does not hold).
 func (h GetHeldRowHandler) Handle(ctx context.Context, q GetHeldRowQuery) (bulkimport.HeldRowView, error) {
 	r, err := h.rows.GetByID(ctx, q.TenantID, q.RowID)
 	if errors.Is(err, inbox.ErrNotFound) {
-		return bulkimport.HeldRowView{}, ErrInboxRowNotFound
+		return bulkimport.HeldRowView{}, fmt.Errorf("%w: %w", ErrInboxRowNotFound, bulkimport.ErrHeldRowNotFound)
 	}
 	if err != nil {
 		return bulkimport.HeldRowView{}, fmt.Errorf("get held row: %w", err)

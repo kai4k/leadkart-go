@@ -105,7 +105,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ms []*me
 		if m.TenantID() != tenantID {
 			return fmt.Errorf("membershiptest: AddMany of tenant %s got a membership of %s", tenantID, m.TenantID())
 		}
-		if m.HasPendingEvents() || m.Designation() != "" || m.Department() != "" || m.StatusMessage() != "" ||
+		if !m.OnlyRegisteredPending() || m.Designation() != "" || m.Department() != "" || m.StatusMessage() != "" ||
 			len(m.GrantedPermissions()) > 0 || len(m.RevokedPermissions()) > 0 {
 			return fmt.Errorf("membershiptest: AddMany got membership %s with what the adapter would lose", m.ID())
 		}

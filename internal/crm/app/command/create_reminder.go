@@ -100,7 +100,7 @@ func NewCreateReminderHandler(
 		panic("command: NewCreateReminderHandler uow required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCreateReminderHandler now required")
 	}
 	return CreateReminderHandler{
 		leads:         leads,

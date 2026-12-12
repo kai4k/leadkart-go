@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -17,25 +18,29 @@ import (
 
 var importNow = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 
+// anOrigin is the origin of a customer some import landed under the key C1.
+func anOrigin() bulkimport.Origin { return bulkimport.Origin{ImportID: uuid.New(), SourceKey: "C1"} }
+
 func imported(t *testing.T, p crmlead.Profile) *crmlead.CrmLead {
 	t.Helper()
 	l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), p,
-		ids.NewV7().String(), ids.NewV7().String(), uuid.Nil, importNow)
+		anOrigin(), ids.NewV7().String(), uuid.Nil, importNow)
 	require.NoError(t, err)
 	return l
 }
 
 func TestNewImported_CustomerWithoutPhone(t *testing.T) {
 	t.Parallel()
-	importID, actor := ids.NewV7().String(), ids.NewV7().String()
+	origin, actor := anOrigin(), ids.NewV7().String()
 	l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
-		crmlead.Profile{ContactName: "Sharma Medicals"}, importID, actor, uuid.Nil, importNow)
+		crmlead.Profile{ContactName: "Sharma Medicals"}, origin, actor, uuid.Nil, importNow)
 	require.NoError(t, err)
 	require.Equal(t, crmlead.SourceImported, l.Source())
 	require.Equal(t, crmlead.StageConverted, l.Stage())
-	require.Empty(t, l.PullEvents(), "an import records no event: one integration event per chunk")
+	require.Len(t, l.PullEvents(), 1, "an import records Registered, which the adapter batches into one integration event per chunk")
 	require.Equal(t, []string{"phone", "pincode", "address", "state_code"}, completeness.Fields(l.MissingFields()))
-	require.Equal(t, importID, l.ImportID())
+	require.Equal(t, origin.ImportID.String(), l.ImportID())
+	require.Equal(t, origin, *l.Origin())
 	require.Equal(t, importNow, l.ConvertedAt())
 	require.Equal(t, actor, l.ConvertedByMembershipID())
 	require.Equal(t, actor, l.CreatedByMembershipID())
@@ -51,7 +56,7 @@ func TestNewImported_CompleteCustomerHasNoGaps(t *testing.T) {
 func TestNewImported_APhoneThatIsPresentIsChecked(t *testing.T) {
 	t.Parallel()
 	_, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
-		crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "98765"}, ids.NewV7().String(), ids.NewV7().String(), uuid.Nil, importNow)
+		crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "98765"}, anOrigin(), ids.NewV7().String(), uuid.Nil, importNow)
 	require.ErrorIs(t, err, crmlead.ErrPhoneInvalid)
 }
 
@@ -59,19 +64,21 @@ func TestNewImported_NeedsTheImportAndExactlyOneAuthor(t *testing.T) {
 	t.Parallel()
 	id, tid := crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
 	p := crmlead.Profile{ContactName: "Sharma Medicals"}
-	_, err := crmlead.NewImported(id, tid, p, "", ids.NewV7().String(), uuid.Nil, importNow)
+	_, err := crmlead.NewImported(id, tid, p, bulkimport.Origin{SourceKey: "C1"}, ids.NewV7().String(), uuid.Nil, importNow)
 	require.ErrorIs(t, err, crmlead.ErrInvalid, "the import id is required")
+	_, err = crmlead.NewImported(id, tid, p, bulkimport.Origin{ImportID: uuid.New()}, ids.NewV7().String(), uuid.Nil, importNow)
+	require.ErrorIs(t, err, crmlead.ErrInvalid, "the source key is required")
 
 	operator := uuid.New()
-	l, err := crmlead.NewImported(id, tid, p, ids.NewV7().String(), "", operator, importNow)
+	l, err := crmlead.NewImported(id, tid, p, anOrigin(), "", operator, importNow)
 	require.NoError(t, err, "LeadKart staff import inside operator scope (H1)")
 	require.Equal(t, operator, l.OperatorPersonID())
 	require.Empty(t, l.CreatedByMembershipID())
 	require.Empty(t, l.ConvertedByMembershipID())
 
-	_, err = crmlead.NewImported(id, tid, p, ids.NewV7().String(), ids.NewV7().String(), operator, importNow)
+	_, err = crmlead.NewImported(id, tid, p, anOrigin(), ids.NewV7().String(), operator, importNow)
 	require.ErrorIs(t, err, completeness.ErrAuthor)
-	_, err = crmlead.NewImported(id, tid, p, ids.NewV7().String(), "", uuid.Nil, importNow)
+	_, err = crmlead.NewImported(id, tid, p, anOrigin(), "", uuid.Nil, importNow)
 	require.ErrorIs(t, err, completeness.ErrAuthor)
 }
 
@@ -108,11 +115,11 @@ func TestProfile_NewColumnsAreChecked(t *testing.T) {
 	} {
 		p.ContactName = "Sharma Medicals"
 		_, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()), p,
-			ids.NewV7().String(), ids.NewV7().String(), uuid.Nil, importNow)
+			anOrigin(), ids.NewV7().String(), uuid.Nil, importNow)
 		require.ErrorIs(t, err, crmlead.ErrInvalid, name)
 	}
 	_, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String()),
-		crmlead.Profile{ContactName: "Sharma Medicals", GSTIN: "27ABCDE1234F1Z"}, ids.NewV7().String(), ids.NewV7().String(), uuid.Nil, importNow)
+		crmlead.Profile{ContactName: "Sharma Medicals", GSTIN: "27ABCDE1234F1Z"}, anOrigin(), ids.NewV7().String(), uuid.Nil, importNow)
 	require.ErrorIs(t, err, crmlead.ErrGSTINInvalid)
 }
 
@@ -190,9 +197,9 @@ func TestSource_Imported(t *testing.T) {
 
 func TestUnmarshalFromDB_KeepsTheImport(t *testing.T) {
 	t.Parallel()
-	op := uuid.New()
-	l := crmlead.UnmarshalFromDB(crmlead.Snapshot{ID: "x", ImportID: "imp", OperatorPersonID: op})
-	require.Equal(t, "imp", l.ImportID())
+	op, imp := uuid.New(), uuid.New()
+	l := crmlead.UnmarshalFromDB(crmlead.Snapshot{ID: "x", Origin: &bulkimport.Origin{ImportID: imp, SourceKey: "C1"}, OperatorPersonID: op})
+	require.Equal(t, imp.String(), l.ImportID())
 	require.Equal(t, op, l.OperatorPersonID())
 	require.Equal(t, crmlead.SourceImported, l.Source())
 }

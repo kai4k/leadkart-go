@@ -13,7 +13,7 @@ var allEvents []Event //nolint:gochecknoglobals // arch-test registry mirror of 
 // register appends e to the package-level catalogue + returns it
 // unchanged so the caller can write a single-line var block:
 //
-//	var _ = register(CrmLeadCreatedV1{})
+//	var _ = register(LeadsRegisteredV1{})
 //
 // The return-passthrough lets compile-time assertions sit alongside
 // without an extra statement.

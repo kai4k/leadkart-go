@@ -157,8 +157,4 @@ func (h *InvalidateSecurityStampCache) invalidate(
 		)
 		return
 	}
-	h.log.InfoContext(ctx, "security stamp cache invalidated",
-		"person_id", personID,
-		"reason", reason,
-	)
 }

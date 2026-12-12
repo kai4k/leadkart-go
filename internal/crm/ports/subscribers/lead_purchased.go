@@ -3,7 +3,6 @@ package subscribers
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -35,25 +34,18 @@ const (
 //     short-circuit silently per the established subscriber pattern.
 type PurchasedLeadIngestor struct {
 	cmd command.IngestPurchasedLeadHandler
-	log *slog.Logger
 }
 
-// NewPurchasedLeadIngestor wires the subscriber. Both args required.
-// log is mandatory — pass slog.New(slog.NewTextHandler(io.Discard, nil))
-// in tests that don't want output. Mat Ryer canon (NewServer takes the
-// logger explicitly); no nil-fallback.
-func NewPurchasedLeadIngestor(cmd command.IngestPurchasedLeadHandler, log *slog.Logger) *PurchasedLeadIngestor {
-	if log == nil {
-		panic("subscribers: NewPurchasedLeadIngestor log required")
-	}
-	return &PurchasedLeadIngestor{cmd: cmd, log: log}
+// NewPurchasedLeadIngestor wires the subscriber.
+func NewPurchasedLeadIngestor(cmd command.IngestPurchasedLeadHandler) *PurchasedLeadIngestor {
+	return &PurchasedLeadIngestor{cmd: cmd}
 }
 
 // Handle decodes the envelope + dispatches to the command handler.
 // Returns nil on duplicate (the command's AlreadyExisted result short-
 // circuits without error) — Watermill ACKs the message.
 func (h *PurchasedLeadIngestor) Handle(ctx context.Context, evt *platformevents.LeadPurchasedV1) error {
-	out, err := h.cmd.Handle(ctx, command.IngestPurchasedLeadCommand{
+	_, err := h.cmd.Handle(ctx, command.IngestPurchasedLeadCommand{
 		PurchaseID:              evt.PurchaseID,
 		TenantID:                tenant.ID(evt.TenantID),
 		PlatformLeadID:          evt.PlatformLeadID,
@@ -65,14 +57,6 @@ func (h *PurchasedLeadIngestor) Handle(ctx context.Context, evt *platformevents.
 		// natural-key (PurchaseID) idempotency check makes the retry safe.
 		return fmt.Errorf("crm subscribers: ingest: %w", err)
 	}
-	if out.AlreadyExisted {
-		h.log.InfoContext(ctx, "crm: lead-purchased duplicate (idempotency hit)",
-			"purchase_id", evt.PurchaseID, "lead_id", out.LeadID.String())
-		return nil
-	}
-	h.log.InfoContext(ctx, "crm: lead ingested",
-		"purchase_id", evt.PurchaseID, "lead_id", out.LeadID.String(),
-		"tenant_id", evt.TenantID)
 	return nil
 }
 

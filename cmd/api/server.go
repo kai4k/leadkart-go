@@ -6,6 +6,7 @@ package main
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/openapi"
@@ -96,6 +97,7 @@ func newServer(
 		ports.AddBulkRoutes(mux, log, identityApp, cfg.bulkBudget, verifier, validator)
 		inventoryports.AddBulkRoutes(mux, log, inventoryAppInstance, cfg.bulkBudget, verifier, validator)
 		ordersports.AddBulkRoutes(mux, log, ordersApp, cfg.bulkBudget, verifier, validator)
+		crmports.AddBulkRoutes(mux, log, crmApp, cfg.bulkBudget, verifier, validator)
 		if cfg.purchase != nil {
 			purchaseports.AddBulkRoutes(mux, log, *cfg.purchase, cfg.bulkBudget, verifier, validator)
 		}
@@ -113,7 +115,7 @@ func newServer(
 	// Every request an operator runs in a company that is not theirs is recorded (ADR 0076 P4).
 	var scopeOpts []authn.TenantScopeOption
 	if cfg.scopeAccess != nil {
-		scopeOpts = append(scopeOpts, authn.WithScopeAccessRecorder(cfg.scopeAccess))
+		scopeOpts = append(scopeOpts, authn.WithScopeAccessRecorder(cfg.scopeAccess, cfg.now))
 	}
 	return authn.PlatformTenant(ports.NewPlatformTenantResolver(log, identityApp))(
 		authn.TenantScope(ports.NewTenantScopeResolver(identityApp).Lookup, log, scopeOpts...)(mux))
@@ -121,6 +123,7 @@ func newServer(
 
 type serverConfig struct {
 	scopeAccess authn.ScopeAccessRecorder
+	now         func() time.Time
 	home        *homeWiring
 	purchase    *purchaseapp.Application
 	imports     *importsapp.Application
@@ -156,8 +159,8 @@ func withBulkImports(budget bulkimporthttp.Limiter) serverOption {
 }
 
 // withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).
-func withScopeAccessRecorder(rec authn.ScopeAccessRecorder) serverOption {
-	return func(c *serverConfig) { c.scopeAccess = rec }
+func withScopeAccessRecorder(rec authn.ScopeAccessRecorder, now func() time.Time) serverOption {
+	return func(c *serverConfig) { c.scopeAccess, c.now = rec, now }
 }
 
 // addRootHelpers registers humane handlers for the cross-cutting URLs

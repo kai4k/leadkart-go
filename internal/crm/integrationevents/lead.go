@@ -6,29 +6,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// CrmLeadCreatedV1 — a CrmLead has been minted in a tenant. Source path
-// is either the lead-purchased subscriber (SourcePurchaseID populated)
-// or a manual import (SourcePurchaseID == uuid.Nil; manual path lands
-// in slice 2+).
-//
-// Wire alias: `crm.lead_created.v1`. Tenant-scoped.
-type CrmLeadCreatedV1 struct {
-	LeadID                uuid.UUID `json:"lead_id"`
-	TenantIDClaim         uuid.UUID `json:"tenant_id"`
-	SourcePurchaseID      uuid.UUID `json:"source_purchase_id,omitzero"` // omit when manual-import path
-	CreatedByMembershipID uuid.UUID `json:"created_by_membership_id,omitzero"`
-	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (CrmLeadCreatedV1) Topic() string { return "crm.lead_created.v1" }
-
-// OccurredAt returns the domain timestamp.
-func (e CrmLeadCreatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// TenantID satisfies [TenantScoped].
-func (e CrmLeadCreatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
-
 // CrmLeadAssignedV1 — a CrmLead's current assignee changed (first
 // assignment or reassignment). AssignmentHistory row written in the
 // same transaction by the command handler.
@@ -193,7 +170,6 @@ func (e CrmLeadLostV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 // Event. Build fails if a future field-rename or method drop breaks
 // the contract.
 var (
-	_ TenantScoped = CrmLeadCreatedV1{}
 	_ TenantScoped = CrmLeadAssignedV1{}
 	_ TenantScoped = CrmLeadStageChangedV1{}
 	_ TenantScoped = CrmLeadTemperatureChangedV1{}
@@ -201,7 +177,6 @@ var (
 	_ TenantScoped = CrmLeadConvertedV1{}
 	_ TenantScoped = CrmLeadLostV1{}
 
-	_ = register(CrmLeadCreatedV1{})
 	_ = register(CrmLeadAssignedV1{})
 	_ = register(CrmLeadStageChangedV1{})
 	_ = register(CrmLeadTemperatureChangedV1{})

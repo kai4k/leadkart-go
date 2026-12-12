@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -65,8 +66,8 @@ func TestTenantMutations_ValueObjectErrorsAre422WithTheField(t *testing.T) {
 			t.Parallel()
 			repo := tenanttest.NewFakeRepository()
 			var a app.Application
-			a.Commands.UpdateTenantStatutory = command.NewUpdateTenantStatutoryHandler(repo, nil)
-			a.Commands.UpdateTenantAdminContact = command.NewUpdateTenantAdminContactHandler(repo, nil)
+			a.Commands.UpdateTenantStatutory = command.NewUpdateTenantStatutoryHandler(repo, time.Now)
+			a.Commands.UpdateTenantAdminContact = command.NewUpdateTenantAdminContactHandler(repo, time.Now)
 			rec := azServeApp(t, a, azClaims(p.Tenants.Update), "PATCH", "/api/v1/tenants/"+azTenant+"/"+tc.path, tc.body)
 			if rec.Code != http.StatusUnprocessableEntity {
 				t.Fatalf("status %d %s, want 422", rec.Code, rec.Body.String())
@@ -143,8 +144,8 @@ func TestTenantMutations_OtherInvalidInputIsNever500(t *testing.T) {
 			t.Parallel()
 			repo := tenanttest.NewFakeRepository()
 			var a app.Application
-			a.Commands.UpdateTenantSettings = command.NewUpdateTenantSettingsHandler(repo, nil)
-			a.Commands.UpdateTenantDisplayPreferences = command.NewUpdateTenantDisplayPreferencesHandler(repo, nil)
+			a.Commands.UpdateTenantSettings = command.NewUpdateTenantSettingsHandler(repo, time.Now)
+			a.Commands.UpdateTenantDisplayPreferences = command.NewUpdateTenantDisplayPreferencesHandler(repo, time.Now)
 			rec := azServeApp(t, a, azClaims(tc.perm), tc.method, "/api/v1/tenants/"+azTenant+"/"+tc.path, tc.body)
 			if rec.Code != http.StatusUnprocessableEntity {
 				t.Fatalf("status %d %s, want 422", rec.Code, rec.Body.String())

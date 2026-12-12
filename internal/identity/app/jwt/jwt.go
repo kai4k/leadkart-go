@@ -191,7 +191,7 @@ type Issuer struct {
 // be at least 32 bytes (returns error if shorter — RFC 7518 §3.2).
 //
 // now is the time source — production wires time.Now; tests wire a
-// fixed clock to avoid flakes around midnight UTC. Pass nil for time.Now.
+// fixed clock to avoid flakes around midnight UTC.
 func NewIssuer(current SigningKey, previous []SigningKey, now func() time.Time) (*Issuer, error) {
 	if current.KeyID == "" {
 		return nil, errors.New("jwt: current SigningKey.KeyID required")
@@ -200,7 +200,7 @@ func NewIssuer(current SigningKey, previous []SigningKey, now func() time.Time) 
 		return nil, fmt.Errorf("jwt: HS256 secret must be ≥32 bytes (got %d)", len(current.Secret))
 	}
 	if now == nil {
-		now = time.Now
+		panic("jwt: NewIssuer now required")
 	}
 	return &Issuer{current: current, previous: previous, now: now}, nil
 }

@@ -74,7 +74,7 @@ func NewIngestPurchasedLeadHandler(leads crmlead.Repository, now func() time.Tim
 		panic("command: NewIngestPurchasedLeadHandler newLeadID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewIngestPurchasedLeadHandler now required")
 	}
 	return IngestPurchasedLeadHandler{leads: leads, now: now, newLeadID: newLeadID}
 }

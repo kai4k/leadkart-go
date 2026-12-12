@@ -39,13 +39,13 @@ type UpdateTenantProfileHandler struct {
 }
 
 // NewUpdateTenantProfileHandler wires the handler. `now` is the
-// explicit time source per the clock-injection refactor. Nil → time.Now.
+// explicit time source per the clock-injection refactor. `now` is required.
 func NewUpdateTenantProfileHandler(tenants tenant.Repository, now func() time.Time) UpdateTenantProfileHandler {
 	if tenants == nil {
 		panic("command: NewUpdateTenantProfileHandler tenants repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewUpdateTenantProfileHandler now required")
 	}
 	return UpdateTenantProfileHandler{tenants: tenants, now: now}
 }
@@ -92,13 +92,13 @@ type UpdateTenantStatutoryHandler struct {
 }
 
 // NewUpdateTenantStatutoryHandler wires the handler. `now` is the
-// explicit time source per the clock-injection refactor. Nil → time.Now.
+// explicit time source per the clock-injection refactor. `now` is required.
 func NewUpdateTenantStatutoryHandler(tenants tenant.Repository, now func() time.Time) UpdateTenantStatutoryHandler {
 	if tenants == nil {
 		panic("command: NewUpdateTenantStatutoryHandler tenants repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewUpdateTenantStatutoryHandler now required")
 	}
 	return UpdateTenantStatutoryHandler{tenants: tenants, now: now}
 }
@@ -173,13 +173,13 @@ type UpdateTenantAdminContactHandler struct {
 }
 
 // NewUpdateTenantAdminContactHandler wires the handler. `now` is the
-// explicit time source per the clock-injection refactor. Nil → time.Now.
+// explicit time source per the clock-injection refactor. `now` is required.
 func NewUpdateTenantAdminContactHandler(tenants tenant.Repository, now func() time.Time) UpdateTenantAdminContactHandler {
 	if tenants == nil {
 		panic("command: NewUpdateTenantAdminContactHandler tenants repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewUpdateTenantAdminContactHandler now required")
 	}
 	return UpdateTenantAdminContactHandler{tenants: tenants, now: now}
 }
@@ -247,13 +247,13 @@ type UpdateTenantSettingsHandler struct {
 }
 
 // NewUpdateTenantSettingsHandler wires the handler. `now` is the
-// explicit time source per the clock-injection refactor. Nil → time.Now.
+// explicit time source per the clock-injection refactor. `now` is required.
 func NewUpdateTenantSettingsHandler(tenants tenant.Repository, now func() time.Time) UpdateTenantSettingsHandler {
 	if tenants == nil {
 		panic("command: NewUpdateTenantSettingsHandler tenants repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewUpdateTenantSettingsHandler now required")
 	}
 	return UpdateTenantSettingsHandler{tenants: tenants, now: now}
 }
@@ -304,13 +304,13 @@ type UpdateTenantDisplayPreferencesHandler struct {
 }
 
 // NewUpdateTenantDisplayPreferencesHandler wires the handler. `now` is
-// the explicit time source per the clock-injection refactor. Nil → time.Now.
+// the explicit time source per the clock-injection refactor. `now` is required.
 func NewUpdateTenantDisplayPreferencesHandler(tenants tenant.Repository, now func() time.Time) UpdateTenantDisplayPreferencesHandler {
 	if tenants == nil {
 		panic("command: NewUpdateTenantDisplayPreferencesHandler tenants repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewUpdateTenantDisplayPreferencesHandler now required")
 	}
 	return UpdateTenantDisplayPreferencesHandler{tenants: tenants, now: now}
 }

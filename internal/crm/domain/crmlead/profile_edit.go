@@ -50,7 +50,12 @@ func NewManual(id ID, tenantID tenant.ID, p Profile, createdByMembershipID strin
 	if !pincodePattern.MatchString(p.Pincode) {
 		return nil, fmt.Errorf("%w: %w: pincode %q must match %s", ErrInvalid, ErrPincodeInvalid, p.Pincode, pincodeRegex)
 	}
-	return New(id, tenantID, p, createdByMembershipID, now)
+	l, err := build(id, tenantID, p, createdByMembershipID, now)
+	if err != nil {
+		return nil, err
+	}
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredManual, Stage: l.stage, At: now})
+	return l, nil
 }
 
 // UpdateProfile applies a partial edit to the lead's contact and profile and reports whether

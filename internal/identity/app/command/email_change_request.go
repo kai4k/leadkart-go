@@ -7,9 +7,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
@@ -57,7 +55,6 @@ type EmailChangeRequestHandlers struct {
 	Cancel        CancelEmailChangeRequestHandler
 	Decide        DecideEmailChangeRequestHandler
 	DecideAsStaff StaffDecideEmailChangeRequestHandler
-	ListDecidable ListDecidableEmailChangeRequestsHandler
 	Authorize     AuthorizeEmailChangeRequestViewHandler
 	Leavers       EmailChangeLeavers
 	Rerouter      EmailChangeRerouter
@@ -84,8 +81,8 @@ func NewEmailChangeRequestHandlers(guard PersonChangeGuard, uow pg.UnitOfWork, l
 	return EmailChangeRequestHandlers{
 		newID: newID, c: c, Cancel: CancelEmailChangeRequestHandler{c: c},
 		Decide: DecideEmailChangeRequestHandler{c: c}, DecideAsStaff: StaffDecideEmailChangeRequestHandler{c: c},
-		ListDecidable: ListDecidableEmailChangeRequestsHandler{c: c}, Authorize: AuthorizeEmailChangeRequestViewHandler{c: c},
-		Leavers: EmailChangeLeavers{c: c}, Rerouter: EmailChangeRerouter{c: c},
+		Authorize: AuthorizeEmailChangeRequestViewHandler{c: c},
+		Leavers:   EmailChangeLeavers{c: c}, Rerouter: EmailChangeRerouter{c: c},
 	}
 }
 
@@ -435,83 +432,6 @@ func (h EmailChangeRerouter) RouteToStaff(ctx context.Context, tenantID tenant.I
 	return h.c.requests.UpdateByID(ctx, tenantID, pending.ID(), func(r *emailchange.Request) (bool, error) {
 		return r.RouteToStaff(now), nil
 	})
-}
-
-// ----- Reads decided by authority ------------------------------------------------------
-
-// ListDecidableEmailChangeRequestsQuery is one page of the company's approver queue.
-type ListDecidableEmailChangeRequestsQuery struct {
-	TenantID tenant.ID
-	Actor    authority.Actor
-	PageSize int
-	Cursor   pagination.Cursor
-}
-
-// ListDecidableEmailChangeRequestsResult is the page: only requests the caller may decide.
-type ListDecidableEmailChangeRequestsResult struct {
-	Page pagination.Page[*emailchange.Request]
-}
-
-// ListDecidableEmailChangeRequestsHandler is the company's approver queue.
-type ListDecidableEmailChangeRequestsHandler struct{ c emailChangeCore }
-
-// Handle is one page of the company's pending queue, oldest first, kept to the requests
-// the caller may decide ([authority.Actor.MayManageCredentials] on the fresh actor, in ONE
-// read transaction: one list, one batch of requesters). A caller who may change no
-// sign-in in the company reads nothing. A page may hold fewer items than pageSize while
-// has_more is true.
-func (h ListDecidableEmailChangeRequestsHandler) Handle(ctx context.Context, q ListDecidableEmailChangeRequestsQuery) (ListDecidableEmailChangeRequestsResult, error) {
-	page, err := h.list(ctx, q.TenantID, q.Actor, q.PageSize, q.Cursor)
-	return ListDecidableEmailChangeRequestsResult{Page: page}, err
-}
-
-func (h ListDecidableEmailChangeRequestsHandler) list(ctx context.Context, tenantID tenant.ID, actor authority.Actor, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
-	c := h.c
-	out := pagination.Page[*emailchange.Request]{Items: []*emailchange.Request{}}
-	if actor.MayManageCredentialsIn(tenantID) != nil {
-		return out, nil
-	}
-	now := c.w.now()
-	err := c.w.uow.WithinTx(tenancy.WithID(ctx, tenancy.ID(tenantID.String())), pg.TxScopeTenant, func(ctx context.Context) error {
-		fresh, err := c.w.facts.freshActor(ctx, tenantID, actor, now)
-		if err != nil {
-			return err
-		}
-		page, err := c.requests.ListPending(ctx, tenantID, emailchange.ApproverCompany, pagination.ClampPageSize(pageSize), cursor)
-		if err != nil {
-			return fmt.Errorf("list pending: %w", err)
-		}
-		out.HasMore, out.NextCursor = page.HasMore, page.NextCursor
-		ids := make([]membership.ID, 0, len(page.Items))
-		for _, r := range page.Items {
-			ids = append(ids, r.RequesterMembershipID())
-		}
-		loaded, err := c.w.facts.memberships.GetByIDs(ctx, tenantID, ids)
-		if err != nil {
-			return fmt.Errorf("load requesters: %w", err)
-		}
-		results, err := c.w.facts.projectBatch(ctx, tenantID, loaded, now)
-		if err != nil {
-			return err
-		}
-		may := make(map[membership.ID]bool, len(results))
-		for i, r := range results {
-			may[loaded[i].ID()] = r.err == nil && fresh.MayManageCredentials(r.member) == nil
-		}
-		for _, r := range page.Items {
-			if may[r.RequesterMembershipID()] {
-				out.Items = append(out.Items, r)
-			}
-		}
-		return nil
-	})
-	if errors.Is(err, authority.ErrNoAuthority) {
-		return out, nil
-	}
-	if err != nil {
-		return out, fmt.Errorf("list_decidable_email_change_requests: %w", err)
-	}
-	return out, nil
 }
 
 // AuthorizeEmailChangeRequestViewCommand asks whether Actor may read request RequestID of

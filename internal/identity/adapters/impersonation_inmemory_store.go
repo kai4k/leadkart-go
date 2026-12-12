@@ -21,10 +21,10 @@ type ImpersonationInMemoryStore struct {
 }
 
 // NewImpersonationInMemoryStore constructs an empty store. Pass time.Now
-// in production or a fixed clock in tests; nil defaults to time.Now.
+// in production or a fixed clock in tests; `now` is required.
 func NewImpersonationInMemoryStore(now func() time.Time) *ImpersonationInMemoryStore {
 	if now == nil {
-		now = time.Now
+		panic("adapters: NewImpersonationInMemoryStore now required")
 	}
 	return &ImpersonationInMemoryStore{
 		sessions: make(map[string]impersonation.Session),

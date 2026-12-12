@@ -63,7 +63,7 @@ func TestReceivableStore_ListExtendRemind(t *testing.T) {
 	// extension
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	newID := func() string { return uuid.NewString() }
-	change := command.NewChangeDueDateHandler(tx, store, policy, nil, newID)
+	change := command.NewChangeDueDateHandler(tx, store, policy, time.Now, newID)
 	to := time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, change.Handle(ctx, command.ChangeDueDateCommand{TenantID: tid, InvoiceID: invA.String(), DueOn: to, Reason: "customer asked", By: actor}))
 	got, err := store.Get(ctx, tid, invA.String())
@@ -77,7 +77,7 @@ func TestReceivableStore_ListExtendRemind(t *testing.T) {
 	require.ErrorIs(t, change.Handle(otherCtx, command.ChangeDueDateCommand{TenantID: other, InvoiceID: invA.String(), DueOn: from, Reason: "x", By: actor}), receivable.ErrNotFound, "another company's invoice is not found")
 
 	// reminder
-	remind := command.NewLogReminderHandler(tx, store, nil, newID)
+	remind := command.NewLogReminderHandler(tx, store, time.Now, newID)
 	_, err = remind.Handle(ctx, command.LogReminderCommand{TenantID: tid, InvoiceID: invB.String(), Channel: receivable.ChannelWhatsApp, Note: "sent link", By: actor})
 	require.NoError(t, err)
 	got, err = store.Get(ctx, tid, invB.String())
