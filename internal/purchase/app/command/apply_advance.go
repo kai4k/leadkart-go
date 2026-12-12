@@ -33,10 +33,10 @@ type ApplyAdvanceHandler struct {
 	now      func() time.Time
 }
 
-// NewApplyAdvanceHandler wires the handler; now nil → time.Now.
+// NewApplyAdvanceHandler wires the handler; now is required.
 func NewApplyAdvanceHandler(uow pg.TenantUnitOfWork, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, now func() time.Time) ApplyAdvanceHandler {
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return ApplyAdvanceHandler{uow: uow, payments: payments, bills: bills, openings: openings, now: now}
 }

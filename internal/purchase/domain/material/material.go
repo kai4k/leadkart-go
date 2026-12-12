@@ -141,7 +141,7 @@ func New(in NewInput) (*Material, error) {
 	}
 	now := in.Now.UTC()
 	m := &Material{id: in.ID, tenantID: in.TenantID, d: d, nameKey: NameKey(d.Name), active: true, createdAt: now, updatedAt: now, createdBy: in.Actor}
-	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionCreated, At: now})
+	m.recordEvent(Registered{MaterialID: m.id, TenantID: m.tenantID, At: now})
 	return m, nil
 }
 
@@ -153,7 +153,7 @@ func (m *Material) Update(d Details, now time.Time) error {
 	}
 	m.d, m.nameKey = nd, NameKey(nd.Name)
 	m.touch(now)
-	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionUpdated, At: m.updatedAt})
+	m.recordEvent(Updated{MaterialID: m.id, TenantID: m.tenantID, At: m.updatedAt})
 	return nil
 }
 
@@ -164,7 +164,7 @@ func (m *Material) Deactivate(now time.Time) error {
 	}
 	m.active = false
 	m.touch(now)
-	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionDeactivated, At: m.updatedAt})
+	m.recordEvent(Deactivated{MaterialID: m.id, TenantID: m.tenantID, At: m.updatedAt})
 	return nil
 }
 
@@ -175,7 +175,7 @@ func (m *Material) Reactivate(now time.Time) error {
 	}
 	m.active = true
 	m.touch(now)
-	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionReactivated, At: m.updatedAt})
+	m.recordEvent(Reactivated{MaterialID: m.id, TenantID: m.tenantID, At: m.updatedAt})
 	return nil
 }
 
@@ -202,7 +202,7 @@ func (m *Material) Apply(kind MovementKind, qty int64, reference string, actor m
 	m.touch(now)
 	m.pending = append(m.pending, Movement{Kind: kind, Quantity: qty, OnHandAfter: m.onHand, Reference: ref,
 		Actor: actor, OccurredAt: m.updatedAt, MovementID: movementID})
-	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionMoved, At: m.updatedAt})
+	m.recordEvent(StockMoved{MaterialID: m.id, TenantID: m.tenantID, At: m.updatedAt})
 	return nil
 }
 

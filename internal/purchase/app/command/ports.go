@@ -9,6 +9,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -173,4 +176,12 @@ func companyStateOf(ctx context.Context, r CompanyStateResolver, tenantID tenant
 		return "", err
 	}
 	return c.State()
+}
+
+// HeldRowReader reads one held row of the Import inbox: its import, kind, key, payload (the row as
+// sent), version and whether it is still open. Bound at the composition root to the imports module's
+// held-row query (a read in its own transaction); [bulkimport.ErrHeldRowNotFound] ONLY for a row the inbox does not
+// hold (an unbound or failing reader answers another error: a route answers 500, a release is redelivered).
+type HeldRowReader interface {
+	HeldRow(ctx context.Context, tenantID tenant.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
 }

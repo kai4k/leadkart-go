@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -103,12 +104,19 @@ type OpeningPayable struct {
 	updatedAt       time.Time
 	createdBy       membership.ID
 	operatorPerson  string
+	origin          *bulkimport.Origin
+	events          []Event
 }
 
-// New posts an opening payable. A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero; a
+// build checks the input and makes the entry; its factories record the fact.
+//
+// An opening payable is posted by an import: [NewImported] is the factory the importer calls, [New] the
+// same entry with no origin (tests and the Orders poster that [NewImported] replaces).
+//
+// A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero; a
 // bill needs a Number, a difference may have none. Dates are calendar dates: the wall-clock date of
 // the time given, kept at midnight UTC. Nothing is paid yet: the outstanding amount is the open one.
-func New(in NewInput) (*OpeningPayable, error) {
+func build(in NewInput) (*OpeningPayable, error) {
 	for _, f := range [...]struct{ name, v string }{
 		{"id", in.ID.String()}, {"tenant_id", in.TenantID.String()}, {"supplier_id", in.SupplierID},
 		{"import_id", in.ImportID},
@@ -179,7 +187,7 @@ func calendarDate(t time.Time) time.Time {
 // an advance (it owes nothing), is [ErrExceedsOutstanding]; a non-positive amount is [ErrInvalid].
 //
 // It records no domain event, as Orders' opening receivable records none (T9 review m5): the allocating
-// payment's own ChangedEvent (recorded, or advance_applied) is the event of this change, in the same
+// payment's own Recorded or AdvanceApplied event is the event of this change, in the same
 // transaction, and nothing consumes a per-payable settlement event.
 func (o *OpeningPayable) ApplyPayment(amount int64, now time.Time) error {
 	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
@@ -215,6 +223,8 @@ type Snapshot struct {
 	UpdatedAt        time.Time
 	CreatedBy        membership.ID
 	OperatorPerson   string
+	// Origin is the import and key the entry landed under; nil when it carries no key.
+	Origin *bulkimport.Origin
 }
 
 // UnmarshalFromDB rehydrates without validating.
@@ -224,7 +234,7 @@ func UnmarshalFromDB(s Snapshot) *OpeningPayable {
 		billDate: s.BillDate, dueOn: s.DueOn, termsDays: s.TermsDays, billAmountPaise: s.BillAmountPaise,
 		openPaise: s.OpenPaise, paid: s.PaidPaise, outstanding: s.OutstandingPaise, importID: s.ImportID,
 		version: s.Version, createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy,
-		operatorPerson: s.OperatorPerson,
+		operatorPerson: s.OperatorPerson, origin: s.Origin,
 	}
 }
 
@@ -290,3 +300,58 @@ func (o *OpeningPayable) CreatedBy() membership.ID { return o.createdBy }
 
 // OperatorPersonID returns the LeadKart operator's person who posted it ("" when a member did).
 func (o *OpeningPayable) OperatorPersonID() string { return o.operatorPerson }
+
+// New posts an opening payable that no import landed (no origin): see [build] for the rules. It records
+// [Registered]. No production code calls it today (opening payables arrive by import, [NewImported]); it is
+// kept for the posting path of Task X3 or a manual entry, and for the domain's own tests.
+func New(in NewInput) (*OpeningPayable, error) {
+	o, err := build(in)
+	if err != nil {
+		return nil, err
+	}
+	o.record(Registered{PayableID: o.id, TenantID: o.tenantID, SupplierID: o.supplierID, OpenPaise: o.openPaise, At: o.createdAt})
+	return o, nil
+}
+
+// NewImported posts the opening payable the import of origin landed from the row keyed by origin's key:
+// the entry carries the import and the key, which is the claim that it landed (design §4.2.1). The input's
+// ImportID is the origin's. It records [Registered] with the origin. An origin no key can hold is
+// [ErrInvalid].
+func NewImported(in NewInput, origin bulkimport.Origin) (*OpeningPayable, error) {
+	if _, err := bulkimport.NewOrigin(origin.ImportID, origin.SourceKey); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	in.ImportID = origin.ImportID.String()
+	o, err := build(in)
+	if err != nil {
+		return nil, err
+	}
+	o.origin = &origin
+	recorded := origin // the event holds its own copy: the aggregate's provenance is not reachable through it
+	o.record(Registered{PayableID: o.id, TenantID: o.tenantID, SupplierID: o.supplierID, OpenPaise: o.openPaise, Origin: &recorded, At: o.createdAt})
+	return o, nil
+}
+
+// recordEvent notes a fact for the adapter to drain.
+func (o *OpeningPayable) recordEvent(e Event) { o.events = append(o.events, e) }
+
+// record is [OpeningPayable.recordEvent] under the name TestArch_ImportableAggregatesRecordRegistered
+// looks for in a factory (record(Registered{…})); TestArch_MutatorsEmitEventsOnStateChange looks for
+// recordEvent in a mutator. Both gates bind, so the aggregate answers to both names.
+func (o *OpeningPayable) record(e Event) { o.recordEvent(e) }
+
+// PullEvents drains the recorded domain events.
+func (o *OpeningPayable) PullEvents() []Event {
+	out := o.events
+	o.events = nil
+	return out
+}
+
+// Origin returns the import and row key the entry landed under; nil for one no import landed.
+func (o *OpeningPayable) Origin() *bulkimport.Origin {
+	if o.origin == nil {
+		return nil
+	}
+	c := *o.origin
+	return &c
+}

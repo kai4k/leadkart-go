@@ -63,13 +63,13 @@ type PostBillHandler struct {
 }
 
 // NewPostBillHandler wires the handler; the tolerances (rate variance, invoice total) and newID are
-// required, now nil → time.Now.
+// required, now is required.
 func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStateResolver, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() bill.ID) PostBillHandler {
 	if newID == nil || limits == nil {
 		panic("command: NewPostBillHandler tolerances and newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return PostBillHandler{uow: uow, bills: bills, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, limits: limits, now: now, newID: newID}
 }
@@ -240,10 +240,10 @@ type AcceptBillVarianceHandler struct {
 	now   func() time.Time
 }
 
-// NewAcceptBillVarianceHandler wires the handler; now nil → time.Now.
+// NewAcceptBillVarianceHandler wires the handler; now is required.
 func NewAcceptBillVarianceHandler(bills bill.Repository, now func() time.Time) AcceptBillVarianceHandler {
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return AcceptBillVarianceHandler{bills: bills, now: now}
 }

@@ -223,7 +223,7 @@ func New(in NewInput) (*PurchaseOrder, error) {
 	po := &PurchaseOrder{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.Details.SupplierID,
 		state: StateDraft, expectedOn: in.Details.ExpectedOn, notes: notes, lines: lines,
 		createdAt: now, updatedAt: now, createdBy: in.Actor}
-	po.recordEvent(ChangedEvent{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, Action: ActionCreated, At: now})
+	po.recordEvent(Drafted{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, At: now})
 	return po, nil
 }
 
@@ -243,7 +243,7 @@ func (po *PurchaseOrder) Edit(d Details, now time.Time) error {
 	}
 	po.supplierID, po.expectedOn, po.notes, po.lines = d.SupplierID, d.ExpectedOn, notes, lines
 	po.touch(now)
-	po.recordEvent(ChangedEvent{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, Action: ActionEdited, At: po.updatedAt})
+	po.recordEvent(Edited{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, At: po.updatedAt})
 	return nil
 }
 
@@ -254,7 +254,7 @@ func (po *PurchaseOrder) Place(now time.Time) error {
 	}
 	po.state = StatePlaced
 	po.touch(now)
-	po.recordEvent(ChangedEvent{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, Action: ActionPlaced, At: po.updatedAt})
+	po.recordEvent(Placed{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, At: po.updatedAt})
 	return nil
 }
 
@@ -269,7 +269,7 @@ func (po *PurchaseOrder) Cancel(reason string, now time.Time) error {
 	}
 	po.state, po.reason = StateCancelled, r
 	po.touch(now)
-	po.recordEvent(ChangedEvent{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, Action: ActionCancelled, At: po.updatedAt})
+	po.recordEvent(Cancelled{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, At: po.updatedAt})
 	return nil
 }
 
@@ -284,7 +284,7 @@ func (po *PurchaseOrder) ShortClose(reason string, now time.Time) error {
 	}
 	po.state, po.reason = StateShortClosed, r
 	po.touch(now)
-	po.recordEvent(ChangedEvent{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, Action: ActionShortClosed, At: po.updatedAt})
+	po.recordEvent(ShortClosed{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, At: po.updatedAt})
 	return nil
 }
 
@@ -324,7 +324,7 @@ func (po *PurchaseOrder) ApplyReceipt(rs []LineReceipt, overBps int, now time.Ti
 		po.state = StateReceived
 	}
 	po.touch(now)
-	po.recordEvent(ChangedEvent{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, Action: ActionReceived, At: po.updatedAt})
+	po.recordEvent(Received{OrderID: po.id, TenantID: po.tenantID, SupplierID: po.supplierID, At: po.updatedAt})
 	return nil
 }
 

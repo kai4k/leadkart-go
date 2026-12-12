@@ -124,7 +124,7 @@ func TestNormaliseImport_NewImportedTakesWhatItKeeps(t *testing.T) {
 	t.Parallel()
 	d, _ := supplier.NormaliseImport(supplier.Details{Name: "Medisun Labs", Kind: supplier.KindManufacturer, GSTIN: "bad",
 		StateCode: "27", PAN: "bad", DrugLicence: "x", Phone: strings.Repeat("9", 40), PaymentTermsDays: -1}, supplier.ImportCells{})
-	s, err := supplier.NewImported(input(d))
+	s, err := supplier.NewImported(input(d), anOrigin())
 	require.NoError(t, err)
 	require.Equal(t, []string{"drug_licence", "mfg_licence"}, completeness.Fields(s.MissingFields()))
 }
@@ -133,10 +133,9 @@ func TestNewImported_StartsInactiveWhenTheRowSaysSo(t *testing.T) {
 	t.Parallel()
 	in := manufacturerWithoutLicences()
 	in.Inactive = true
-	s, err := supplier.NewImported(in)
+	s, err := supplier.NewImported(in, anOrigin())
 	require.NoError(t, err)
 	require.False(t, s.IsActive())
-	require.Empty(t, s.PullEvents())
 }
 
 func TestNew_ASupplierMadeByHandStartsActive(t *testing.T) {

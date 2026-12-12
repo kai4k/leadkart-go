@@ -76,10 +76,10 @@ type Scanner struct {
 	now  func() time.Time
 }
 
-// NewScanner wires the scanner; now nil → time.Now.
+// NewScanner wires the scanner; now is required.
 func NewScanner(repo DueScanRepo, now func() time.Time) *Scanner {
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return &Scanner{repo: repo, now: now}
 }

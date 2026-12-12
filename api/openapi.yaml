@@ -9109,6 +9109,147 @@ paths:
         '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/suppliers/bulk/retry:
+    post:
+      tags: [purchase]
+      summary: Land one held supplier row of the Import inbox again
+      description: |
+        The retry of a suppliers row the Import inbox holds (conformance design §4.2.3): Purchase reads the held row at
+        the `version` the caller read and lands its payload under the row's import, as a one-row chunk (the same rules
+        as `POST /purchase/suppliers/bulk`; the row may land, wait or stay to fix). It spends none of the company's bulk
+        budget. When it lands, rows of the kinds the caller may import that wait on its key are released in turn. The
+        answer is the row's outcome; the inbox row itself changes asynchronously, typically within 2 s.
+
+        `X-Command-Id` is required (400 `import_command_id_required` without it) and replays the stored 200 to a repeat.
+        404 `inbox_row_not_found` (no such row, or one of another kind); 409 `inbox_row_closed`, `version_conflict` (the
+        row was edited or dismissed since the caller read it) or `import_conflict`; 422 `inbox_payload_invalid` (always with `errors`); a body over 1 KiB is 400 `import_request_invalid`.
+
+        Gate `purchase.suppliers.import` (admin tier). Impersonation sessions retry as they import.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: the held payload is not a row of this kind; `errors` always names the member (`unknown_field`, `invalid`, or `payload: invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/purchase/opening-payables/bulk/retry:
+    post:
+      tags: [purchase]
+      summary: Land one held opening-payable row of the Import inbox again
+      description: |
+        The retry of an opening_payables row the Import inbox holds (conformance design §4.2.3), as
+        `POST /purchase/suppliers/bulk/retry` does for a supplier: the row may land (its supplier has landed since),
+        keep waiting for it, or stay to fix. `X-Command-Id` is required. 404 `inbox_row_not_found`; 409
+        `inbox_row_closed`, `version_conflict` or `import_conflict`; 422 `inbox_payload_invalid` (always with `errors`); a body over 1 KiB is 400 `import_request_invalid`.
+
+        Gate `purchase.suppliers.import` (admin tier).
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: the held payload is not a row of this kind; `errors` always names the member (`unknown_field`, `invalid`, or `payload: invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/purchase/opening-payables/bulk:
+    post:
+      tags: [purchase]
+      summary: Import a supplier's open bills in chunks, row by row (the supplier rows of the Open bills sheet)
+      description: |
+        Workbook importer (ADR 0081; `docs/import/workbook-v1.md`, sheet Open bills, the rows owed to a supplier).
+        What the company owed a supplier on the day it moved to LeadKart. The chunk contract is the Suppliers one
+        (`POST /purchase/suppliers/bulk`): 1 to 500 rows, a dry run first, `import_id` on every later chunk,
+        200 `{import_id, results}` for a dry run and a commit alike, a row problem never refuses the chunk.
+
+        Every row ends in one state:
+        - `created`: an opening payable (`id`; none on a dry run). A bill is owed (a positive `open_amount`); a
+          negative one is an advance the company paid, which stands on the supplier's account.
+        - `already_there`: its source key was imported before; skipped, `id` names that opening payable.
+        - `to_fix`: `reasons` say why, and its `notes` too; a commit holds the row in the Import inbox.
+          `required` / `too_long` / `invalid_characters` on `source_key`; `duplicate_in_workbook` (the key on an
+          earlier row of the import; `ref` names it); `required` on `party_key`, `bill_number` (a bill), `bill_date`
+          or `open_amount`; `invalid` on `entry` (neither Bill nor Opening difference), `bill_date` (not a
+          YYYY-MM-DD date, or after the company's business day), `due_date` (not a date, or before the bill date) or
+          `open_amount` (not money, or zero); `waiting_for` on `party_key` (`ref` names the supplier row the bill
+          waits for: no supplier carries that source key yet, or its row is still to fix; the retry lands it once
+          the supplier is there); `clashes_with` on `bill_number` (a bill) or `entry` (a difference), the entry
+          already posted for that natural key (`record_id`), or an earlier row of the chunk (`ref`, and the
+          `record_id` it posted). A bill's natural key is its supplier, number and bill date; a supplier has one
+          difference.
+
+        Values: `entry` Bill or Opening difference in any case (empty: Bill); `due_date` empty is the bill date plus
+        the supplier's payment terms (45 days at most for a micro or small supplier); `bill_amount`, information
+        only, is dropped with a note when it is not money.
+
+        A commit is one transaction: its opening payables (each carries the import and its source key, the claim that
+        it landed), its to-fix rows held in the inbox and one `purchase.opening_payables_imported.v1` event (the
+        import log, `GET /imports?kind=opening_payables`), then one `purchase.opening_payables_posted.v1`.
+        A key or natural key another import took meanwhile is 409 `import_conflict`, nothing written.
+        `X-Command-Id` is required on a commit and replays the stored 200 to a retry. Every chunk spends one token of
+        the company's bulk import budget (429 `import_rate_limited`).
+
+        Gate `purchase.suppliers.import` (admin tier). LeadKart staff import through an impersonation session; under
+        `X-Tenant-Id` the route is read only, as every Purchase write.
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: false
+          description: The chunk's idempotency key (UUID). Required on a commit; a dry run may omit it.
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportOpeningPayablesRequest' }
+      responses:
+        '200':
+          description: Every row's outcome, in row order
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: "`import_conflict`: a key or natural key was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/purchase/suppliers/options:
     get:
@@ -13370,6 +13511,33 @@ components:
         email: { type: string }
         payment_terms_days: { type: string, description: "A whole number of days, 0 to 365." }
         status: { type: string, description: "Active or Inactive (any case); empty is Active." }
+
+    BulkImportOpeningPayablesRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean, description: "Each row's state only: nothing is written." }
+        import_id: { type: string, format: uuid, description: "Go's: minted on the sheet's first dry run (sent without one) and sent on every later chunk. A commit must send it." }
+        file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
+        last_chunk: { type: boolean, description: "This is the import's final chunk." }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed (the suppliers' keys of earlier sheets); at most 1,500 keys in all." }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportOpeningPayableRow' } }
+
+    BulkImportOpeningPayableRow:
+      type: object
+      additionalProperties: false
+      required: [source_key, party_key]
+      description: One supplier row of the Open bills sheet (workbook v1); every cell as text, Go parses each value.
+      properties:
+        source_key: { type: string, description: "Opaque, at most 200 characters, stable across exports." }
+        party_key: { type: string, description: "The source key of the supplier the bill is owed to (a Suppliers sheet row)." }
+        entry: { type: string, description: "Bill or Opening difference (any case); empty is Bill." }
+        bill_number: { type: string, description: "The supplier's bill number, at most 100 characters; required on a bill, none on a difference." }
+        bill_date: { type: string, description: "YYYY-MM-DD, not after the company's business day." }
+        due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; empty is the bill date plus the supplier's payment terms." }
+        bill_amount: { type: string, description: "The bill's full amount in rupees, information only." }
+        open_amount: { type: string, description: "What was still open at the cut-over, in rupees (at most 2 decimals); negative is an advance the company paid; never zero." }
 
     MissingFieldGap:
       type: object

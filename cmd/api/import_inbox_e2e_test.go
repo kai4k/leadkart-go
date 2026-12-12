@@ -117,7 +117,8 @@ func TestE2E_Inbox_EditKeepsTheRowOpenAndMovesNoLine(t *testing.T) {
 // own import claimed already_there, with the record: a retry tells a repeat by no import
 // (bulkimport.TriageImport), so a second retry of a landed row is never duplicate_in_workbook (Task 11
 // review M6). Each kind lands its row once (the claim), then again under the same import, in order (the
-// batch's product lands before it).
+// batch's product lands before it). Suppliers are retried by Purchase's own command (its tests), so the
+// inbox lander refuses that kind.
 func TestE2E_Inbox_ARetryOfAKeyItsImportClaimedIsAlreadyThere(t *testing.T) {
 	f, owner := newInboxWorld(t)
 	tid := tenant.ID(owner.TenantID)
@@ -128,7 +129,6 @@ func TestE2E_Inbox_ARetryOfAKeyItsImportClaimedIsAlreadyThere(t *testing.T) {
 		kind bulkimport.Kind
 		row  string
 	}{
-		{bulkimport.KindSuppliers, `{"source_key":"S1","name":"Fixed Co","kind":"Packing","state":"27"}`},
 		{bulkimport.KindProducts, `{"source_key":"P1","name":"NEMOCIN 250"}`},
 		{bulkimport.KindBatches, `{"source_key":"B1","product_key":"P1","batch_number":"NB1","expiry":"2099-03"}`},
 		// The Orders kinds (customer_accounts, opening_receivables) are retried by their own module, through

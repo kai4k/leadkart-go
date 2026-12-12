@@ -10,10 +10,10 @@
 -- operator_person_ids is the author that is not set (ADR 0080: exactly one is). Nothing is paid yet.
 INSERT INTO purchase.opening_payables (
     id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-    paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id
+    paid_paise, outstanding_paise, import_id, source_key, version, created_at, updated_at, created_by_membership_id, operator_person_id
 )
 SELECT u.id, sqlc.arg('tenant_id')::uuid, u.supplier_id, u.kind, u.number, u.bill_date, u.due_on, u.terms_days,
-       CASE WHEN u.has_bill_amount THEN u.bill_amount END, u.open_paise, 0, u.open_paise, u.import_id, 0,
+       CASE WHEN u.has_bill_amount THEN u.bill_amount END, u.open_paise, 0, u.open_paise, u.import_id, NULLIF(u.source_key, ''), 0,
        u.created_at, u.created_at, u.created_by, u.operator_person_id
 FROM   (SELECT unnest(sqlc.arg('ids')::uuid[])                AS id,
                unnest(sqlc.arg('supplier_ids')::uuid[])       AS supplier_id,
@@ -26,13 +26,14 @@ FROM   (SELECT unnest(sqlc.arg('ids')::uuid[])                AS id,
                unnest(sqlc.arg('bill_amounts')::bigint[])     AS bill_amount,
                unnest(sqlc.arg('open_paise')::bigint[])       AS open_paise,
                unnest(sqlc.arg('import_ids')::uuid[])         AS import_id,
+               unnest(sqlc.arg('source_keys')::text[])          AS source_key,
                unnest(sqlc.arg('created_ats')::timestamptz[]) AS created_at,
                unnest(sqlc.arg('created_bys')::uuid[])        AS created_by,
                unnest(sqlc.arg('operator_person_ids')::uuid[]) AS operator_person_id) AS u;
 
 -- name: GetOpeningPayable :one
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key
 FROM   purchase.opening_payables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
@@ -40,7 +41,7 @@ AND    id        = sqlc.arg('id');
 -- name: GetOpeningPayableForUpdate :one
 -- The row a payment allocation settles, locked so two payments racing for it queue.
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key
 FROM   purchase.opening_payables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')
@@ -68,3 +69,11 @@ JOIN   purchase.opening_payables o
  AND   o.supplier_id = k.supplier_id
  AND   o.kind        = k.kind
  AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date));
+
+-- name: ListOpeningPayableIDsBySourceKeys :many
+-- The company's openings carrying one of the source keys (the record is its own claim: design 2026-12-12
+-- §4.2.1). Served by uq_purchase_opening_payables_source_key.
+SELECT id, source_key, import_id
+FROM   purchase.opening_payables
+WHERE  tenant_id  = sqlc.arg('tenant_id')
+AND    source_key = ANY(sqlc.arg('source_keys')::text[]);

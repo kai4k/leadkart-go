@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -194,8 +196,21 @@ func (w *world) importedTrader(drugLicence string) supplier.ID {
 	w.t.Helper()
 	id := supplier.ID(newID())
 	s, err := supplier.NewImported(supplier.NewInput{ID: id, TenantID: w.tenantID, Actor: w.actor, Now: fixedNow,
-		Details: supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27", PaymentTermsDays: 30, DrugLicence: drugLicence}})
+		Details: supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27", PaymentTermsDays: 30, DrugLicence: drugLicence}}, anOrigin())
 	require.NoError(w.t, err)
 	require.NoError(w.t, w.suppliers.Add(w.t.Context(), s))
+	return id
+}
+
+// importedUnderKey adds a supplier an earlier import landed under key: what makes the key already there.
+func (w *world) importedUnderKey(key string) supplier.ID {
+	w.t.Helper()
+	id := supplier.ID(newID())
+	s, err := supplier.NewImported(supplier.NewInput{ID: id, TenantID: w.tenantID, Actor: w.actor, Now: fixedNow,
+		Details: supplier.Details{Name: "Earlier", Kind: supplier.KindPacking, StateCode: "27"}},
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: key})
+	require.NoError(w.t, err)
+	require.NoError(w.t, w.suppliers.AddMany(w.t.Context(), w.tenantID, []*supplier.Supplier{s}))
+	w.suppliers.AddManyCalls = 0
 	return id
 }
