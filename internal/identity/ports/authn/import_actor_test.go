@@ -1,6 +1,7 @@
 package authn_test
 
 import (
+	"slices"
 	"testing"
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
@@ -9,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
@@ -55,5 +57,30 @@ func TestImportCaller(t *testing.T) {
 	}
 	if _, _, ok := authn.ImportCaller(tenancy.WithID(t.Context(), tenancy.ID(tenantA))); ok {
 		t.Error("no claims: want not ok")
+	}
+}
+
+// The cascade of a retry releases rows only of the kinds the caller may import: each kind is gated by
+// its module's import permission, and nothing is importable without claims.
+func TestImportableKinds_FollowTheCallersImportPermissions(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	for name, tc := range map[string]struct {
+		perms []string
+		want  []bulkimport.Kind
+	}{
+		"orders only":    {[]string{p.Orders.Customers.Import}, []bulkimport.Kind{bulkimport.KindCustomerAccounts, bulkimport.KindOpeningReceivables}},
+		"crm and orders": {[]string{p.Crm.Customers.Import, p.Orders.Customers.Import}, []bulkimport.Kind{bulkimport.KindCustomers, bulkimport.KindCustomerAccounts, bulkimport.KindOpeningReceivables}},
+		"none":           {nil, nil},
+	} {
+		admin := 10 // the import permissions are held at the Administrator tier or above
+		claims := &jwt.Claims{TenantID: tenantA, MembershipID: uuid.NewString(), Rank: &admin, Permissions: tc.perms}
+		ctx := tenancy.WithID(authn.WithClaims(t.Context(), claims), tenancy.ID(tenantA))
+		if got := authn.ImportableKinds(ctx); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: ImportableKinds = %v, want %v", name, got, tc.want)
+		}
+	}
+	if got := authn.ImportableKinds(t.Context()); len(got) != 0 {
+		t.Errorf("no claims: ImportableKinds = %v, want none", got)
 	}
 }

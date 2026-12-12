@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan/targetplantest"
 )
 
 const (
@@ -30,46 +31,6 @@ const (
 	tLeaver  = "44444444-4444-4444-4444-444444444444"
 	tOutside = "55555555-5555-5555-5555-555555555555"
 )
-
-// fakePlans keeps the stored plans in memory with UpdateMonth's contract; stale names the
-// member-months a concurrent first save "already stored" (the repository's StaleError).
-type fakePlans struct {
-	stored map[string]*targetplan.Plan
-	stale  map[string]int
-	months []targetplan.Period
-}
-
-func (f *fakePlans) UpdateMonth(_ context.Context, tn tenant.ID, period targetplan.Period, members []membership.ID, fn func(map[membership.ID]*targetplan.Plan) (bool, error)) error {
-	f.months = append(f.months, period)
-	m := map[membership.ID]*targetplan.Plan{}
-	for _, id := range members {
-		if p, ok := f.stored[string(id)+period.String()]; ok {
-			m[id] = targetplan.UnmarshalFromDB(targetplan.Snapshot{TenantID: tn, ID: p.ID(), MembershipID: id, Period: period, ValuePaise: p.ValuePaise(), Lines: p.Lines(), Version: p.Version()})
-			continue
-		}
-		p, _ := targetplan.New(tn, uuid.NewString(), id, period)
-		m[id] = p
-	}
-	ok, err := fn(m)
-	if err != nil || !ok {
-		return err
-	}
-	for id, p := range m {
-		if v, lost := f.stale[string(id)+period.String()]; lost && p.Version() == 1 {
-			return &targetplan.StaleError{MembershipID: id, Period: period, CurrentVersion: v}
-		}
-	}
-	for id, p := range m {
-		if p.TakeChange() != nil {
-			f.stored[string(id)+period.String()] = p
-		}
-	}
-	return nil
-}
-
-func (f *fakePlans) UpdateByID(context.Context, tenant.ID, string, func(*targetplan.Plan) (bool, error)) error {
-	return targetplan.ErrNotFound
-}
 
 // fakeUoWCount runs the closure directly and counts the transactions it opened.
 type fakeUoWCount struct{ opened *int }
@@ -145,7 +106,7 @@ func reachOf(t *testing.T, in leadscope.ReachInput) leadscope.Reach {
 	return r
 }
 
-func newSetTargets(plans *fakePlans, opened *int, active ...string) command.SetTargetsHandler {
+func newSetTargets(plans *targetplantest.FakeRepository, opened *int, active ...string) command.SetTargetsHandler {
 	act := map[string]bool{}
 	for _, a := range active {
 		act[a] = true
@@ -229,7 +190,7 @@ func TestSetTargets(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			plans := &fakePlans{stored: map[string]*targetplan.Plan{}}
+			plans := targetplantest.NewFakeRepository()
 			cmd := base(tc.as)
 			cmd.Reach = reachOf(t, tc.as)
 			tc.mutate(&cmd)
@@ -243,7 +204,7 @@ func TestSetTargets(t *testing.T) {
 
 func TestSetTargets_SavesAndIsIdempotent(t *testing.T) {
 	t.Parallel()
-	plans := &fakePlans{stored: map[string]*targetplan.Plan{}}
+	plans := targetplantest.NewFakeRepository()
 	h := newSetTargets(plans, nil)
 	cmd := command.SetTargetsCommand{
 		TenantID: tTenant, Actor: tManager, Reach: reachOf(t, leadscope.ReachInput{MembershipID: tManager, Team: true}),
@@ -252,7 +213,7 @@ func TestSetTargets_SavesAndIsIdempotent(t *testing.T) {
 	if err := h.Handle(t.Context(), cmd); err != nil {
 		t.Fatal(err)
 	}
-	if p := plans.stored[tRep+"2026-12"]; p == nil || p.Version() != 1 {
+	if p := plans.Stored[tRep+"2026-12"]; p == nil || p.Version() != 1 {
 		t.Fatalf("stored = %+v", p)
 	}
 	// the same plan at the new version changes nothing
@@ -260,7 +221,7 @@ func TestSetTargets_SavesAndIsIdempotent(t *testing.T) {
 	if err := h.Handle(t.Context(), cmd); err != nil {
 		t.Fatal(err)
 	}
-	if p := plans.stored[tRep+"2026-12"]; p.Version() != 1 {
+	if p := plans.Stored[tRep+"2026-12"]; p.Version() != 1 {
 		t.Errorf("version = %d, want 1 (no change)", p.Version())
 	}
 	// a stale version is refused with the current one
@@ -276,7 +237,7 @@ func TestSetTargets_SavesAndIsIdempotent(t *testing.T) {
 // names the member, the month and the version now stored.
 func TestSetTargets_ALostFirstSaveIsAConflict(t *testing.T) {
 	t.Parallel()
-	plans := &fakePlans{stored: map[string]*targetplan.Plan{}, stale: map[string]int{tRep + "2026-12": 1}}
+	plans := &targetplantest.FakeRepository{Stored: map[string]*targetplan.Plan{}, Stale: map[string]int{tRep + "2026-12": 1}}
 	err := newSetTargets(plans, nil).Handle(t.Context(), command.SetTargetsCommand{
 		TenantID: tTenant, Actor: tManager, Reach: reachOf(t, leadscope.ReachInput{MembershipID: tManager, Team: true}),
 		Plans: []command.TargetPlanInput{{MembershipID: tRep, Period: "2026-12", ValuePaise: i64(100)}},
@@ -299,28 +260,28 @@ func TestSetTargets_AcrossMonths_AllOrNone(t *testing.T) {
 			{MembershipID: tRep, Period: "2027-02", ValuePaise: i64(400)},
 		}}
 	}
-	plans := &fakePlans{stored: map[string]*targetplan.Plan{}}
+	plans := targetplantest.NewFakeRepository()
 	opened := 0
 	if err := newSetTargets(plans, &opened).Handle(t.Context(), spread(0)); err != nil {
 		t.Fatal(err)
 	}
-	if opened != 1 || !slices.Equal(plans.months, []targetplan.Period{"2027-01", "2027-02", "2027-03"}) {
-		t.Errorf("one transaction (%d), the months in order: %v", opened, plans.months)
+	if opened != 1 || !slices.Equal(plans.Months, []targetplan.Period{"2027-01", "2027-02", "2027-03"}) {
+		t.Errorf("one transaction (%d), the months in order: %v", opened, plans.Months)
 	}
-	if len(plans.stored) != 3 {
-		t.Fatalf("stored %d months, want 3", len(plans.stored))
+	if len(plans.Stored) != 3 {
+		t.Fatalf("stored %d months, want 3", len(plans.Stored))
 	}
 
 	// the third month is stale: the save fails as a whole (the transaction's rollback of the first
 	// two months is the integration test's to prove)
-	plans = &fakePlans{stored: map[string]*targetplan.Plan{}}
+	plans = targetplantest.NewFakeRepository()
 	var vc *command.VersionConflictError
 	if err := newSetTargets(plans, nil).Handle(t.Context(), spread(2)); !errors.As(err, &vc) || vc.Period != "2027-03" {
 		t.Fatalf("err = %v", err)
 	}
 	// a single month opens no unit of work of its own (the repository's transaction)
 	opened = 0
-	if err := newSetTargets(&fakePlans{stored: map[string]*targetplan.Plan{}}, &opened).Handle(t.Context(), command.SetTargetsCommand{
+	if err := newSetTargets(targetplantest.NewFakeRepository(), &opened).Handle(t.Context(), command.SetTargetsCommand{
 		TenantID: tTenant, Actor: tManager, Reach: reach, Plans: []command.TargetPlanInput{{MembershipID: tRep, Period: "2027-01", ValuePaise: i64(1)}},
 	}); err != nil || opened != 0 {
 		t.Fatalf("one month: %v, opened %d", err, opened)

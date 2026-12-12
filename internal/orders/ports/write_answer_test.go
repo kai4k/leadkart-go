@@ -18,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -71,7 +70,7 @@ func TestWriteQuotationResult_TheGETBodyThe204AndTheReadFailure(t *testing.T) {
 	build := func(r quotation.Repository, assignee string) app.Application {
 		return app.Application{Queries: app.Queries{
 			GetQuotation:      query.NewGetQuotationHandler(r, assignees{lead: lead, assignee: assignee}),
-			QuotationDiscount: query.NewQuotationDiscountHandler(query.NewApprovalReads(approvaltest.NewFakeRepository(), decide.New(noTeam{}, quotationtest.Policy{}), noNames{})),
+			QuotationDiscount: query.NewQuotationDiscountHandler(query.NewApprovalReads(approvaltest.NewFakeRepository(), noTeam{}, quotationtest.Policy{}, noNames{})),
 		}}
 	}
 	request := func(perms ...string) *http.Request {

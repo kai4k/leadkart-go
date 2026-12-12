@@ -6840,33 +6840,30 @@ paths:
   /api/v1/orders/customer-accounts/bulk:
     post:
       tags: [orders]
-      summary: Import customers with their credit accounts, row by row (workbook importer)
+      summary: Land customers' credit accounts, row by row (workbook importer)
       description: |
-        Workbook importer (ADR 0081), the Customers sheet. The browser sends the sheet in chunks of 1 to 500 rows, each
-        under the 1 MiB body limit, first as a dry run (`dry_run: true`: every row's state, nothing written; a first dry
-        run may leave `import_id` out and Go mints it) and then for real. Every row lands on its own, in one of four
-        states: `created`, `incomplete` (created with `missing_fields`), `already_there` (its `source_key` was imported
-        before: skipped, `id` names the customer) or `to_fix` (`reasons`; a commit holds it in the Import inbox). A row
-        that cannot land never stops the others.
-
-        Each customer becomes a CRM lead at stage `converted`, source `imported`, carrying the import; no follow-up task
-        is opened for it (no `crm.lead_converted.v1`). A row that gives `credit_limit` (rupees, not negative) or
-        `terms_days` (0 to 365) also gets its Orders customer account (`GET /orders/customer-accounts/{leadId}`, version
-        1, history reason `Imported`); the lead and its account commit together. Only `name` and `source_key` are
-        required. The phone is read as an Indian mobile (`98290 12345`, `+91-98290-12345`, `09829012345`) and stored
-        +91 and 10 digits; the state comes from the GSTIN, else the `state` column (a name, a former name, an alpha or
-        a GST code). A value Go cannot keep (phone, pincode, state, gstin, pan, email, business_type, medicine_system,
-        credit_limit, terms_days, or a text over 200 characters) is left empty with a `notes` entry. A customer missing
-        `phone` (blocks calling), `pincode` or `address` (dispatch) or `state_code` (quoting, invoicing) lands
+        Workbook importer (ADR 0081), the Customers sheet's second landing: its first landing is the `customers` kind
+        (CRM, `POST /crm/customers/bulk`), this one is each customer's credit account. The browser sends the sheet in
+        chunks of 1 to 500 rows, each under the 1 MiB body limit, first as a dry run (`dry_run: true`: every row's
+        state, nothing written; a first dry run may leave `import_id` out and Go mints it) and then for real. Every row
+        lands on its own, in one of three states: `created`, `already_there` (its `source_key` was landed before: the
+        account carries the key itself; skipped, `id` names the customer) or `to_fix` (`reasons`; a commit holds it in
+        the Import inbox). A row that cannot land never stops the others. An account has no gaps, so no row is
         `incomplete`.
 
-        `to_fix` reasons: `required` / `too_long` (`source_key`, `name`), `invalid` (`name`), `duplicate_in_workbook`
-        (the key is on an earlier row of the import), `clashes_with` `phone` (one phone is one customer: `record_id` is
-        the lead already holding it, an earlier chunk's customer included; a repeat of an earlier row of the chunk names
-        that row in `ref` and, on a commit, its new lead in `record_id`).
+        A row is `{source_key, credit_limit, terms_days}`; any other member is refused (400, `errors` names `rows`).
+        Its parent is the `customers` row of the same `source_key`: a customer not landed yet leaves the row `to_fix`
+        `waiting_for` it (`ref` kind `customers`), and the Import inbox retries the row when it lands. A landed row is
+        the customer's Orders account (`GET /orders/customer-accounts/{leadId}`, version 1, history reason `Imported`)
+        carrying the row's `source_key`; a row giving neither value still lands, as an account on the company
+        defaults. `credit_limit` is rupees, at most 2 decimals, not negative; `terms_days` is whole days, 0 to 365; a
+        value Go cannot keep is left empty with a `notes` entry.
+
+        `to_fix` reasons: `required` / `too_long` (`source_key`), `duplicate_in_workbook` (the key is on an earlier row
+        of the import), `waiting_for` (`ref` the customer not landed yet).
 
         A commit needs `X-Command-Id` (400 `import_command_id_required` without it, nothing read); a chunk retried
-        under it replays the stored 200. A lead written by someone else during the commit is 409 `import_conflict`
+        under it replays the stored 200. An account written by someone else during the commit is 409 `import_conflict`
         when it persists; a fresh dry run names the row. Every chunk spends one token of the company's bulk import
         budget (429 `import_rate_limited` with `Retry-After`). A body over 1 MiB is 413 `import_chunk_too_large`.
         Members holding `orders.customers.import` import; LeadKart staff import inside an impersonation session (the
@@ -6888,7 +6885,7 @@ paths:
             schema: { $ref: '#/components/schemas/BulkImportCustomerAccountsRequest' }
       responses:
         '200':
-          description: The import and every row's outcome, in row order; a commit's created and incomplete rows carry the new lead `id`
+          description: The import and every row's outcome, in row order; a commit's created rows carry the customer's lead `id`
           headers:
             X-Idempotent-Replay:
               description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
@@ -6904,42 +6901,90 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/orders/opening-bills/bulk:
+  /api/v1/orders/customer-accounts/bulk/retry:
     post:
       tags: [orders]
-      summary: Import customers' and suppliers' open bills, row by row (workbook importer)
+      summary: Land an Import inbox row of the customer_accounts kind again
       description: |
-        Workbook importer (ADR 0081), the Open bills sheet, chunked and answered as the Customers sheet is (dry run,
-        then commit; `created`, `already_there` or `to_fix`, never `incomplete`: an entry has no gaps). `party_kind`
-        (`Customer` or `Supplier`) says whose bill it is and which sheet `party_key` names: a customer's
-        (`customer_accounts`) becomes an Orders opening receivable (`GET /orders/opening-receivables/{id}`), a
-        supplier's (`suppliers`) a Purchase opening payable; a chunk mixing both commits in one transaction, and any
-        failure of either side writes nothing. Each is posted once per `source_key`: a rerun of the workbook answers
-        `already_there` and posts nothing twice. Each is also posted once per natural key: a bill once per (party,
-        `bill_number`, `bill_date`), an opening difference once per party; a row naming one already posted under
-        another `source_key` is `to_fix` `clashes_with`.
+        Retry of one held row of the `customer_accounts` kind (conformance design §4.2.3): the caller sends the inbox row
+        and the version it read (`BulkRetryRequest`); Orders reads the held row, lands its payload through the same
+        command as `POST /api/v1/orders/customer-accounts/bulk` under the import that held the row, and answers the row's outcome as a
+        chunk does (`BulkRetryAnswer`). A customer not landed yet leaves the row to fix, waiting for it. The inbox row itself changes when the import log consumes the chunk's
+        event, typically within 2 s: a read right after may still show it `open`. Rows of other kinds waiting on
+        what this retry lands are released for their owners to retry, for the kinds the caller may import.
 
-        `entry` is `Bill` (the default) or `Opening difference` (the party's ledger total less its open bills; no bill
-        number). `bill_number` is required only for a bill. `bill_date` (YYYY-MM-DD) and a non-zero `open_amount`
-        (rupees, at most 2 decimals; negative is an advance: received from a customer, paid to a supplier) are
-        required. `due_date` is kept when given (never before the bill date); else it is the bill date plus the
-        customer account's terms, else the company default (`credit.default_terms_days`), or plus the supplier's
-        payment terms (at most 45 days for a micro or small supplier, as a purchase bill's). `bill_amount` is
-        information only: a value that is not money is left out with a `notes` entry.
+        `X-Command-Id` is required (400 `import_command_id_required`); a retry repeated under it replays the stored
+        200. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed` (resolved or
+        dismissed), `version_conflict` (edited since read) or `import_conflict` (the company changed under the
+        retry); 422 `inbox_payload_invalid` (the held payload is not the kind's row; `errors` names the member).
+        Members holding `orders.customers.import` retry; LeadKart staff inside an impersonation session.
+      x-required-permissions: [orders.customers.import]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: The retry's idempotency key (UUID; see the XCommandId component).
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier retry with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: the held payload is not the kind's row", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
-        `to_fix` reasons: `required` (`source_key`, `party_kind`, `party_key`, `bill_number` of a bill, `bill_date`,
-        `open_amount`), `invalid` (`party_kind`, `entry`, `bill_date`, one after the company's business day included,
-        `due_date`, `open_amount`, zero included), `too_long` (`source_key`, `party_key`, `bill_number` over 100
-        characters), `invalid_characters` (U+0000 in any cell), `duplicate_in_workbook`, `clashes_with` (`field`
-        `bill_number` for a bill, `entry` for an opening difference; `record_id` the opening already posted with that
-        natural key; a repeat of an earlier row of the chunk names it in `ref` and, on a commit, its new opening in
-        `record_id`), `waiting_for` (`field` `party_key`, `ref` the customer or supplier not landed yet: the inbox
-        retries the row once it lands).
+  /api/v1/orders/opening-receivables/bulk:
+    post:
+      tags: [orders]
+      summary: Post customers' open bills as opening receivables, row by row (workbook importer)
+      description: |
+        Workbook importer (ADR 0081), the Open bills sheet's customer rows, chunked and answered as the Customers
+        sheet is (dry run, then commit; `created`, `already_there` or `to_fix`, never `incomplete`: an entry has no
+        gaps). `party_key` names the customer by the `source_key` its `customer_accounts` row landed under; a row
+        naming one not landed yet is `to_fix` `waiting_for` it, and the Import inbox retries the row when it lands.
+        A row is `OpeningReceivableImportRow`; a supplier's rows are Purchase's `opening_payables` kind, and a
+        `party_kind` member is refused (400, `errors` names `rows`). A landed row is an Orders opening receivable
+        (`GET /orders/opening-receivables/{id}`) carrying the row's `source_key`: a rerun of the workbook answers
+        `already_there` and posts nothing twice. Each is also posted once per natural key: a bill once per
+        (customer, `bill_number`, `bill_date`), an opening difference once per customer; a row naming one already
+        posted under another `source_key` is `to_fix` `clashes_with`.
+
+        `entry` is `Bill` (the default) or `Opening difference` (the customer's ledger total less its open bills; no
+        bill number). `bill_number` is required only for a bill. `bill_date` (YYYY-MM-DD) and a non-zero `open_amount`
+        (rupees, at most 2 decimals; negative is an advance received) are required. `due_date` is kept when given
+        (never before the bill date); else it is the bill date plus the customer account's terms, else the company
+        default (`credit.default_terms_days`). `bill_amount` is information only: a value that is not money is left
+        out with a `notes` entry.
+
+        `to_fix` reasons: `required` (`source_key`, `party_key`, `bill_number` of a bill, `bill_date`, `open_amount`),
+        `invalid` (`entry`, `bill_date`, one after the company's business day included, `due_date`, `open_amount`, zero
+        included), `too_long` (`source_key`, `party_key`, `bill_number` over 100 characters), `invalid_characters`
+        (U+0000 in any cell), `duplicate_in_workbook`, `clashes_with` (`field` `bill_number` for a bill, `entry` for an
+        opening difference; `record_id` the opening already posted with that natural key; a repeat of an earlier row
+        of the chunk names it in `ref` and, on a commit, its new opening in `record_id`), `waiting_for` (`field`
+        `party_key`, `ref` the customer account not landed yet).
 
         A commit needs `X-Command-Id` (400 `import_command_id_required`); a chunk retried under it replays the stored
-        200. A key another commit claimed, or an opening of the same natural key another commit posted, meanwhile is
-        409 `import_conflict`. Every chunk spends one token of the company's bulk import budget (429
-        `import_rate_limited`). A body over 1 MiB is 413 `import_chunk_too_large`.
+        200. A key, or an opening of the same natural key, another commit posted meanwhile is 409 `import_conflict`.
+        Every chunk spends one token of the company's bulk import budget (429 `import_rate_limited`). A body over
+        1 MiB is 413 `import_chunk_too_large`.
         Members holding `orders.customers.import` import; LeadKart staff import inside an impersonation session (the
         operator is recorded as the author).
       x-required-permissions: [orders.customers.import]
@@ -6956,10 +7001,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/BulkImportOpeningBillsRequest' }
+            schema: { $ref: '#/components/schemas/BulkImportOpeningReceivablesRequest' }
       responses:
         '200':
-          description: The import and every row's outcome, in row order; a commit's created rows carry the new opening receivable's or payable's `id`
+          description: The import and every row's outcome, in row order; a commit's created rows carry the new opening receivable's `id`
           headers:
             X-Idempotent-Replay:
               description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
@@ -6972,6 +7017,55 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/opening-receivables/bulk/retry:
+    post:
+      tags: [orders]
+      summary: Land an Import inbox row of the opening_receivables kind again
+      description: |
+        Retry of one held row of the `opening_receivables` kind (conformance design §4.2.3): the caller sends the inbox row
+        and the version it read (`BulkRetryRequest`); Orders reads the held row, lands its payload through the same
+        command as `POST /api/v1/orders/opening-receivables/bulk` under the import that held the row, and answers the row's outcome as a
+        chunk does (`BulkRetryAnswer`). A customer account not landed yet leaves the row to fix, waiting for it. The inbox row itself changes when the import log consumes the chunk's
+        event, typically within 2 s: a read right after may still show it `open`. Rows of other kinds waiting on
+        what this retry lands are released for their owners to retry, for the kinds the caller may import.
+
+        `X-Command-Id` is required (400 `import_command_id_required`); a retry repeated under it replays the stored
+        200. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed` (resolved or
+        dismissed), `version_conflict` (edited since read) or `import_conflict` (the company changed under the
+        retry); 422 `inbox_payload_invalid` (the held payload is not the kind's row; `errors` names the member).
+        Members holding `orders.customers.import` retry; LeadKart staff inside an impersonation session.
+      x-required-permissions: [orders.customers.import]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: The retry's idempotency key (UUID; see the XCommandId component).
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier retry with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: the held payload is not the kind's row", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -11918,34 +12012,10 @@ components:
         import_id: { type: string, format: uuid, description: "Go's: minted on the sheet's first dry run (sent without one) and sent on every later chunk. A commit must send it." }
         file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
         last_chunk: { type: boolean, description: "This is the import's final chunk." }
-        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys this run takes as landed (earlier chunks of the sheet; a repeat is `duplicate_in_workbook`). At most 1,500 in all." }
-        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportCustomerRow' } }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys this run takes as landed (the `customers` keys of earlier sheets, and earlier chunks of this one; a repeat is `duplicate_in_workbook`). At most 1,500 in all." }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/CustomerAccountImportRow' } }
 
-    BulkImportCustomerRow:
-      type: object
-      additionalProperties: false
-      description: One customer as the sheet has it; every value a string, parsed by Go.
-      properties:
-        source_key: { type: string, description: "The exporter's stable key of the customer (at most 200 characters); required." }
-        name: { type: string, description: "The customer's name (at most 200 characters); required." }
-        contact_person: { type: string }
-        address_line1: { type: string }
-        address_line2: { type: string }
-        city: { type: string }
-        district: { type: string }
-        pincode: { type: string, description: "Six digits, not starting with 0." }
-        state: { type: string, description: "A state name, former name, alpha or GST code; the GSTIN's state wins, and a cell naming another state is noted." }
-        gstin: { type: string }
-        pan: { type: string }
-        drug_licence_numbers: { type: string }
-        phone: { type: string, description: "An Indian mobile, as people write it." }
-        email: { type: string }
-        credit_limit: { type: string, description: "Rupees, at most 2 decimals, not negative." }
-        terms_days: { type: string, description: "Whole days, 0 to 365." }
-        business_type: { type: string, description: "PCD or Third party." }
-        medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
-
-    BulkImportOpeningBillsRequest:
+    BulkImportOpeningReceivablesRequest:
       type: object
       additionalProperties: false
       required: [dry_run, file_name, last_chunk, rows]
@@ -11954,23 +12024,8 @@ components:
         import_id: { type: string, format: uuid, description: "Go's: minted on the sheet's first dry run (sent without one) and sent on every later chunk. A commit must send it." }
         file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
         last_chunk: { type: boolean, description: "This is the import's final chunk." }
-        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys this run takes as landed (the `customer_accounts` and `suppliers` keys the rows' `party_key` names, and earlier chunks of the sheet). At most 1,500 in all." }
-        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportOpeningBillRow' } }
-
-    BulkImportOpeningBillRow:
-      type: object
-      additionalProperties: false
-      description: One open bill or opening difference as the sheet has it; every value a string, parsed by Go.
-      properties:
-        source_key: { type: string, description: "The exporter's stable key of the entry (at most 200 characters); required." }
-        party_kind: { type: string, description: "`Customer` or `Supplier` (case ignored); required." }
-        party_key: { type: string, description: "The `source_key` of the customer (Customers sheet) or supplier (Suppliers sheet); required." }
-        entry: { type: string, description: "`Bill` (default when empty) or `Opening difference`." }
-        bill_number: { type: string, description: "The old system's bill number (at most 100 characters); required for a bill only." }
-        bill_date: { type: string, description: "YYYY-MM-DD; required." }
-        due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; when empty it is worked out from the terms." }
-        bill_amount: { type: string, description: "The bill's full amount in rupees (information only)." }
-        open_amount: { type: string, description: "What was still open at the cut-over, in rupees, at most 2 decimals, not zero; negative is an advance. Required." }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys this run takes as landed (the `customer_accounts` keys the rows' `party_key` names, and earlier chunks of the sheet). At most 1,500 in all." }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/OpeningReceivableImportRow' } }
 
     CustomerImportRow:
       type: object

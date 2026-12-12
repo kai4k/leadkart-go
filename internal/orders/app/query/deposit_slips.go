@@ -87,12 +87,12 @@ func (h ListDepositSlipsPageHandler) Handle(ctx context.Context, q ListDepositSl
 
 // GetDepositSlipHandler reads one slip with its cheques.
 type GetDepositSlipHandler struct {
-	slips depositslip.Repository
+	slips DepositSlipLoader
 	rows  DepositSlipReader
 }
 
 // NewGetDepositSlipHandler wires the handler.
-func NewGetDepositSlipHandler(slips depositslip.Repository, rows DepositSlipReader) GetDepositSlipHandler {
+func NewGetDepositSlipHandler(slips DepositSlipLoader, rows DepositSlipReader) GetDepositSlipHandler {
 	if slips == nil || rows == nil {
 		panic("query: NewGetDepositSlipHandler slips and reader required")
 	}

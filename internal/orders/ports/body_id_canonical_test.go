@@ -22,7 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
@@ -66,7 +65,7 @@ func newBodyIDWorld() *bodyIDWorld {
 			ReviseQuotation: command.NewReviseQuotationHandler(inlineUoW{}, repo, approvals, catalog, policy, quotationtest.SupplyStates{}, standard30{}, now),
 		}, Queries: app.Queries{
 			GetQuotation:      query.NewGetQuotationHandler(repo, unusedLeadSource{}),
-			QuotationDiscount: query.NewQuotationDiscountHandler(query.NewApprovalReads(approvals, decide.New(noTeam{}, policy), noNames{})),
+			QuotationDiscount: query.NewQuotationDiscountHandler(query.NewApprovalReads(approvals, noTeam{}, policy, noNames{})),
 		}},
 	}
 }

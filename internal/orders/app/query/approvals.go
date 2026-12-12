@@ -7,16 +7,17 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
 // ErrApprovalNotFound is a request that does not exist or that the caller may not see (out of
@@ -68,18 +69,19 @@ type ApprovalView struct {
 // ApprovalReads is what every approval read shares: the requests, the decide rule, and the names of
 // members and customers. Each read is its own handler over it.
 type ApprovalReads struct {
-	approvals approval.Repository
-	deciders  decide.Deciders
+	approvals ApprovalReadModel
+	team      TeamReader
+	policyRd  PolicyReader
 	names     MemberNameReader
 	customers customerNames
 }
 
 // NewApprovalReads wires the shared readers.
-func NewApprovalReads(approvals approval.Repository, deciders decide.Deciders, names MemberNameReader, opts ...Option) ApprovalReads {
-	if approvals == nil || names == nil {
-		panic("query: NewApprovalReads approvals and names required")
+func NewApprovalReads(approvals ApprovalReadModel, team TeamReader, policy PolicyReader, names MemberNameReader, opts ...Option) ApprovalReads {
+	if approvals == nil || team == nil || policy == nil || names == nil {
+		panic("query: NewApprovalReads approvals, team, policy and names required")
 	}
-	return ApprovalReads{approvals: approvals, deciders: deciders, names: names, customers: customerNames{newSettings(opts).customers}}
+	return ApprovalReads{approvals: approvals, team: team, policyRd: policy, names: names, customers: customerNames{newSettings(opts).customers}}
 }
 
 // ListApprovalsHandler serves a box (GET /orders/approvals).
@@ -112,7 +114,7 @@ func (h GetApprovalHandler) Handle(ctx context.Context, q GetApprovalQuery) (*Ap
 // kind are counted, and Rows of them (the longest-waiting across the kinds) are shown.
 type OldestDecidableQuery struct {
 	TenantID tenant.ID
-	Caller   decide.Caller
+	Caller   approval.Caller
 	Window   int
 	Rows     int
 }
@@ -136,7 +138,7 @@ type QuotationDiscountQuery struct {
 	QuotationID string
 	Revision    int64
 	Bps         int32
-	Caller      decide.Caller
+	Caller      approval.Caller
 }
 
 // QuotationDiscountHandler serves a quotation revision's discount summary.
@@ -156,7 +158,7 @@ func (h QuotationDiscountHandler) Handle(ctx context.Context, q QuotationDiscoun
 // own permission and limit) and optional for mine.
 type ListApprovalsQuery struct {
 	TenantID tenant.ID
-	Caller   decide.Caller
+	Caller   approval.Caller
 	Box      string
 	Kind     approval.Kind
 	Cursor   pagination.Cursor
@@ -168,13 +170,13 @@ type ListApprovalsQuery struct {
 // is their own request.
 func (h ApprovalReads) list(ctx context.Context, q ListApprovalsQuery) (pagination.Page[ApprovalView], error) {
 	var (
-		facts decide.Facts
+		facts approval.DecisionFacts
 		err   error
 	)
 	if q.Box == BoxToDecide {
-		facts, err = h.deciders.FactsFor(ctx, q.TenantID, q.Caller)
+		facts, err = h.facts(ctx, q.TenantID, q.Caller, true)
 	} else {
-		facts, err = h.deciders.FactsForRequests(ctx, q.TenantID, q.Caller)
+		facts, err = h.facts(ctx, q.TenantID, q.Caller, false)
 	}
 	if err != nil {
 		return pagination.Page[ApprovalView]{}, fmt.Errorf("orders list_approvals: %w", err)
@@ -206,7 +208,7 @@ func (h ApprovalReads) list(ctx context.Context, q ListApprovalsQuery) (paginati
 type GetApprovalQuery struct {
 	TenantID tenant.ID
 	ID       approval.ID
-	Caller   decide.Caller
+	Caller   approval.Caller
 }
 
 // Get returns the request, or [ErrApprovalNotFound] when it does not exist or the caller may not
@@ -219,7 +221,7 @@ func (h ApprovalReads) get(ctx context.Context, q GetApprovalQuery) (*ApprovalVi
 	if err != nil {
 		return nil, fmt.Errorf("orders get_approval: %w", err)
 	}
-	facts, err := h.deciders.FactsForRequests(ctx, q.TenantID, q.Caller, r)
+	facts, err := h.facts(ctx, q.TenantID, q.Caller, approval.SubtreeNeeded(q.Caller, r))
 	if err != nil {
 		return nil, fmt.Errorf("orders get_approval: %w", err)
 	}
@@ -257,8 +259,8 @@ type KindCount struct {
 // counted; read models are built only for the rows the Home shows (the rows longest-waiting across
 // the kinds, and each kind's own oldest), so the member-name and customer reads cover at most
 // rows + one per kind, never the whole window (APR-I6).
-func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenant.ID, c decide.Caller, window, rows int) (Decidable, error) {
-	facts, err := h.deciders.FactsFor(ctx, tid, c)
+func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenant.ID, c approval.Caller, window, rows int) (Decidable, error) {
+	facts, err := h.facts(ctx, tid, c, true)
 	if err != nil {
 		return Decidable{}, fmt.Errorf("orders oldest_decidable: %w", err)
 	}
@@ -310,7 +312,7 @@ func (h ApprovalReads) oldestDecidable(ctx context.Context, tid tenant.ID, c dec
 }
 
 // views maps requests to read models with ONE member-name read and ONE customer read per page.
-func (h ApprovalReads) views(ctx context.Context, tid tenant.ID, facts decide.Facts, rows []*approval.Request) ([]ApprovalView, error) {
+func (h ApprovalReads) views(ctx context.Context, tid tenant.ID, facts approval.DecisionFacts, rows []*approval.Request) ([]ApprovalView, error) {
 	out := make([]ApprovalView, 0, len(rows))
 	members, leads := []string{}, []string{}
 	for _, r := range rows {
@@ -338,7 +340,7 @@ func (h ApprovalReads) views(ctx context.Context, tid tenant.ID, facts decide.Fa
 	return out, nil
 }
 
-func approvalView(r *approval.Request, facts decide.Facts, names map[string]string, contacts map[string]leadcontact.Contact) ApprovalView {
+func approvalView(r *approval.Request, facts approval.DecisionFacts, names map[string]string, contacts map[string]leadcontact.Contact) ApprovalView {
 	s := r.Subject()
 	v := ApprovalView{
 		ID: r.ID().String(), Kind: string(r.Kind()), State: string(r.State()), Ref: s.Ref,
@@ -376,8 +378,8 @@ type DiscountApprovalView struct {
 }
 
 // Discount reads the summary for a revision whose largest line discount is bps.
-func (h ApprovalReads) discount(ctx context.Context, tid tenant.ID, quotationID string, revision int64, bps int32, c decide.Caller) (DiscountView, error) {
-	p, err := h.deciders.Policy(ctx, tid)
+func (h ApprovalReads) discount(ctx context.Context, tid tenant.ID, quotationID string, revision int64, bps int32, c approval.Caller) (DiscountView, error) {
+	p, err := h.policy(ctx, tid)
 	if err != nil {
 		return DiscountView{}, fmt.Errorf("orders quotation_discount: %w", err)
 	}
@@ -410,13 +412,13 @@ type WriteOffView struct {
 
 // ListWriteOffsByOrderHandler reads an order's write-offs under the order's lead scope.
 type ListWriteOffsByOrderHandler struct {
-	orders    order.Repository
-	writeOffs writeoff.Repository
+	orders    OrderLoader
+	writeOffs WriteOffLoader
 	leads     LeadSource
 }
 
 // NewListWriteOffsByOrderHandler wires the handler.
-func NewListWriteOffsByOrderHandler(orders order.Repository, writeOffs writeoff.Repository, leads LeadSource) ListWriteOffsByOrderHandler {
+func NewListWriteOffsByOrderHandler(orders OrderLoader, writeOffs WriteOffLoader, leads LeadSource) ListWriteOffsByOrderHandler {
 	if orders == nil || writeOffs == nil || leads == nil {
 		panic("query: NewListWriteOffsByOrderHandler orders, writeOffs and leads required")
 	}
@@ -455,4 +457,32 @@ func (h ListWriteOffsByOrderHandler) Handle(ctx context.Context, q ListWriteOffs
 	return pagination.BuildPage(out, size, func(v WriteOffView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.IssuedAt, ID: v.ID}
 	}), nil
+}
+
+// policy reads the company's commerce policy from Orders' replica.
+func (h ApprovalReads) policy(ctx context.Context, tid tenant.ID) (commercepolicy.Policy, error) {
+	p, err := h.policyRd.ReadPolicy(ctx, tid)
+	if err != nil {
+		return commercepolicy.Policy{}, fmt.Errorf("read policy: %w", err)
+	}
+	return p.Policy, nil
+}
+
+// facts reads the caller's decide facts: the policy always, and the reporting tree below the caller
+// when withTree and the caller is not above everyone (the decide box and the Home window bound their
+// pages by it; the caller's own requests need no walk).
+func (h ApprovalReads) facts(ctx context.Context, tid tenant.ID, c approval.Caller, withTree bool) (approval.DecisionFacts, error) {
+	p, err := h.policy(ctx, tid)
+	if err != nil {
+		return approval.DecisionFacts{}, err
+	}
+	var below []membership.ID
+	if withTree && approval.SubtreeNeededForBox(c) {
+		nodes, err := h.team.Subtree(ctx, tenancy.ID(tid), c.MembershipID.String())
+		if err != nil {
+			return approval.DecisionFacts{}, fmt.Errorf("subtree: %w", err)
+		}
+		below = approval.Below(c.MembershipID, hierarchy.IDs(nodes))
+	}
+	return approval.NewDecisionFacts(p, c, below), nil
 }

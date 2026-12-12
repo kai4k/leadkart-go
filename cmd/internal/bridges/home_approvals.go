@@ -26,7 +26,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
-	ordersdecide "github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -63,7 +62,7 @@ type approverQueue struct {
 	emailChanges identitycommand.ListDecidableEmailChangeRequestsHandler
 	names        homequery.IdentityReader
 	actor        authority.Actor
-	caller       ordersdecide.Caller
+	caller       approval.Caller
 }
 
 func (q approverQueue) decidesPermissions() bool {

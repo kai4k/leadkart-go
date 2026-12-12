@@ -10,13 +10,13 @@ type Route struct {
 
 // routes is the client's own route table (design 2026-12-12 §4.9: the route table left common),
 // one per workbook v1 sheet kind, pinned to api/openapi.yaml by TestRoutes_MatchTheSpec. The Open
-// bills sheet keeps the opening-bills route until it is split by party kind (Tasks O3 and X3).
+// bills sheet keeps one route, now the customers' opening-receivables one, until it is split by party kind (Task X3).
 var routes = []Route{
 	{Kind: "suppliers", Path: "/api/v1/purchase/suppliers/bulk"},
 	{Kind: "products", Path: "/api/v1/inventory/products/bulk"},
 	{Kind: "batches", Path: "/api/v1/inventory/batches/bulk"},
 	{Kind: "customer_accounts", Path: "/api/v1/orders/customer-accounts/bulk"},
-	{Kind: "opening_bills", Path: "/api/v1/orders/opening-bills/bulk"},
+	{Kind: "opening_bills", Path: "/api/v1/orders/opening-receivables/bulk"},
 }
 
 // Routes is the client's route table, a fresh copy.

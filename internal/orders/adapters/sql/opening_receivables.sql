@@ -9,11 +9,11 @@
 -- created_bys or operator_person_ids is the author that is not set (ADR 0080: exactly one is).
 INSERT INTO orders.opening_receivables (
     id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days,
-    bill_amount_paise, open_paise, import_id, created_at, created_by_membership_id, operator_person_id
+    bill_amount_paise, open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
 )
 SELECT u.id, sqlc.arg('tenant_id')::uuid, u.customer_lead_id, u.kind, u.number, u.bill_date, u.due_on, u.terms_days,
        CASE WHEN u.has_bill_amount THEN u.bill_amount END, u.open_paise, u.import_id, u.created_at, u.created_by,
-       u.operator_person_id
+       u.operator_person_id, NULLIF(u.source_key, '')
 FROM   (SELECT unnest(sqlc.arg('ids')::uuid[])                AS id,
                unnest(sqlc.arg('customer_lead_ids')::uuid[])  AS customer_lead_id,
                unnest(sqlc.arg('kinds')::text[])              AS kind,
@@ -27,11 +27,12 @@ FROM   (SELECT unnest(sqlc.arg('ids')::uuid[])                AS id,
                unnest(sqlc.arg('import_ids')::uuid[])         AS import_id,
                unnest(sqlc.arg('created_ats')::timestamptz[]) AS created_at,
                unnest(sqlc.arg('created_bys')::uuid[])        AS created_by,
-               unnest(sqlc.arg('operator_person_ids')::uuid[]) AS operator_person_id) AS u;
+               unnest(sqlc.arg('operator_person_ids')::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg('source_keys')::text[])        AS source_key) AS u;
 
 -- name: GetOpeningReceivable :one
 SELECT id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise,
-       open_paise, import_id, created_at, created_by_membership_id, operator_person_id
+       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
 FROM   orders.opening_receivables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
@@ -62,3 +63,11 @@ JOIN   orders.opening_receivables o
  AND   o.customer_lead_id = k.customer_lead_id
  AND   o.kind             = k.kind
  AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date));
+
+-- name: ListOpeningReceivablesBySourceKeys :many
+-- The entries an import landed under one of the keys: each key's entry and the import that landed it.
+-- Served by uq_orders_opening_receivables_source_key.
+SELECT id, source_key::text AS source_key, import_id
+FROM   orders.opening_receivables
+WHERE  tenant_id  = sqlc.arg('tenant_id')::uuid
+AND    source_key = ANY(sqlc.arg('source_keys')::text[]);

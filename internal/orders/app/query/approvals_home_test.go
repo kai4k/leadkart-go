@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
@@ -77,9 +76,9 @@ func TestOldestDecidable_CountsTheWindowNamesOnlyWhatTheHomeShows(t *testing.T) 
 		add(i, approval.KindDiscount)
 	}
 	var asked []int
-	reads := query.NewApprovalReads(repo, decide.New(noTeam{}, initialPolicy{}), countingNames{asked: &asked})
+	reads := query.NewApprovalReads(repo, noTeam{}, initialPolicy{}, countingNames{asked: &asked})
 	ten := 10
-	admin := decide.Caller{MembershipID: "admin", Rank: &ten, MayApprove: func(approval.Kind) bool { return true }}
+	admin := approval.Caller{MembershipID: "admin", Rank: &ten, MayApprove: func(approval.Kind) bool { return true }}
 
 	got, err := query.NewOldestDecidableApprovalsHandler(reads).Handle(t.Context(), query.OldestDecidableQuery{
 		TenantID: tid, Caller: admin, Window: 25, Rows: 2,

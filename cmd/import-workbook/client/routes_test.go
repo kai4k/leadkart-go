@@ -12,7 +12,7 @@ import (
 )
 
 // Every route the client calls is a POST operation of the contract, and every workbook v1 sheet kind
-// has exactly one (the old opening-bills path until Tasks O3 and X3 split the Open bills sheet).
+// has exactly one (the Open bills sheet on the customers' route until Task X3 splits it by party kind).
 func TestRoutes_MatchTheSpec(t *testing.T) {
 	t.Parallel()
 	var spec struct {

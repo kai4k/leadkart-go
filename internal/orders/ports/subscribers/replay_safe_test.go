@@ -18,7 +18,7 @@ func TestHandlers_OnlyThePolicyReplicaIsReplaySafe(t *testing.T) {
 	handlers := subscribers.Handlers(
 		&subscribers.AutoInvoiceSubscriber{}, &subscribers.ConsignmentCreatedSubscriber{},
 		&subscribers.ConsignmentDeliveredSubscriber{}, &subscribers.CancelCompensationSubscriber{},
-		&subscribers.PolicyChangedSubscriber{})
+		&subscribers.PolicyChangedSubscriber{}, &subscribers.HeldRowsReleasedSubscriber{})
 
 	require.ElementsMatch(t,
 		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished},
