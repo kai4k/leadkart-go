@@ -22,6 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
 
 // expiryHorizonDays caps how far ahead an expiring batch is looked for (the index bound);
@@ -99,19 +100,11 @@ func (h *HomeFacts) StockAlerts(ctx context.Context, tenantID tenancy.ID, today 
 	return out, err
 }
 
-// LowStockProduct is an active product under its reorder level, sellable units only.
-type LowStockProduct struct {
-	ProductID    string
-	ProductName  string
-	OnHand       int64
-	ReorderLevel int64
-}
-
 // ProductsBelowReorder lists the active products under their reorder level, counting sellable units only
 // (on hand less quarantined, expiry not before the company's sellable bound at today): the same query as
 // the Home's low-stock alert, so Purchase's reorder suggestions and the alert can never disagree. The
 // lowest stock comes first, at most limit.
-func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]LowStockProduct, error) {
+func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]query.LowStockProduct, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("inventory low stock: parse tenant id: %w", err)
@@ -121,12 +114,12 @@ func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID
 		return nil, fmt.Errorf("inventory low stock: policy: %w", err)
 	}
 	minSellable := expiry.MinSellableExpiry(today, pol.Policy.Expiry.StopMonthsBefore)
-	out := []LowStockProduct{}
+	out := []query.LowStockProduct{}
 	err = h.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := h.q.WithTx(tx).HomeStockLow(ctx, db.HomeStockLowParams{TenantID: pgconv.PgUUID(tid), MinSellable: pgconv.PgDate(minSellable),
 			PerKind: int32(limit)}) //nolint:gosec // bounded by the caller (purchase query.ReorderLimit)
 		for _, row := range rows {
-			out = append(out, LowStockProduct{ProductID: pgID(row.ProductID), ProductName: row.ProductName, OnHand: row.StockOnHand, ReorderLevel: row.ReorderLevel})
+			out = append(out, query.LowStockProduct{ProductID: pgID(row.ProductID), ProductName: row.ProductName, OnHand: row.StockOnHand, ReorderLevel: row.ReorderLevel})
 		}
 		return qerr
 	})

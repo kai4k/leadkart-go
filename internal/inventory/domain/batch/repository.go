@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -17,6 +19,17 @@ var ErrNotFound = errs.New(errs.KindNotFound, "batch", "batch not found")
 // ErrBatchNumberTaken — adapter surfaces this on the partial-unique-
 // index violation for (product_id, batch_number).
 var ErrBatchNumberTaken = errs.New(errs.KindAlreadyExists, "batch", "batch_number already exists for this product")
+
+// ErrSourceKeyTaken - adapter surfaces this on the unique-index violation for (tenant_id,
+// source_key): the tenant already holds a batch landed from that import source key. The import's
+// commit maps it to bulkimport.ErrConflict.
+var ErrSourceKeyTaken = errs.New(errs.KindAlreadyExists, "batch", "source key already taken in this tenant")
+
+// Keyed is a batch named by its source key: its id and the import that landed it.
+type Keyed struct {
+	ID       ID
+	ImportID uuid.UUID
+}
 
 // ListFilter is the filter set the GET /v1/inventory/products/{id}/batches
 // endpoint surfaces. A batch is never deleted (ADR 0073).
@@ -86,10 +99,14 @@ type Repository interface {
 
 	// AddMany persists the batches of one import chunk (all of one tenant) in ONE multi-row
 	// statement, joining the ambient unit of work or opening a tenant transaction of its own.
-	// Imported batches carry no events; a batch that has some is refused (this path would lose
-	// them). ErrBatchNumberTaken when a batch number is taken; product.ErrNotFound when a product
+	// Each imported batch records [Registered]; the chunk's are one integration event. A batch with
+	// any other event is refused (this path would lose it). ErrBatchNumberTaken when a batch number is taken; product.ErrNotFound when a product
 	// is not the tenant's. All or nothing.
 	AddMany(ctx context.Context, tenantID tenant.ID, bs []*Batch) error
+
+	// ListIDsBySourceKeys answers the batches of the tenant landed from one of keys (an import source
+	// key, uq_batches_source_key), keyed by the source key. Joins the ambient unit of work.
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
 
 	// ListIDsByNumber answers the batches of the tenant that hold one of keys (a batch number
 	// under a product: uq_batches_product_number). An import reads it to name the record a row's

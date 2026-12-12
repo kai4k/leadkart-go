@@ -11,7 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -24,7 +24,7 @@ func TestUpdateProductHandler_FillsAMissingFieldOnce(t *testing.T) {
 	t.Parallel()
 	repo := newFakeProductRepo()
 	tid, actor := newTenantID(t), newMembershipID(t)
-	p, err := product.NewImported(testNewProductID(), tid, "", uuid.New(), product.ImportSpec{SKU: "IMP-1", Name: "Imported"}, fixedNow)
+	p, err := product.NewImported(testNewProductID(), tid, "", uuid.New(), testOrigin(), product.ImportSpec{SKU: "IMP-1", Name: "Imported"}, fixedNow)
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), p))
 	h := newUpdate(repo, commercepolicy.DrugScheduleOptional)
@@ -46,10 +46,10 @@ func TestFillBatchHandler_FillsTheExpiryOnceThenTheBatchMaySell(t *testing.T) {
 	products, batches := newFakeProductRepo(), newFakeBatchRepo()
 	tid, actor := newTenantID(t), newMembershipID(t)
 	p := seedProduct(t, products, tid, actor, "FILL-1")
-	b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, batch.ImportSpec{BatchNumber: "NB1"}, fixedNow)
+	b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, testOrigin(), batch.ImportSpec{BatchNumber: "NB1"}, fixedNow)
 	require.NoError(t, err)
 	require.NoError(t, batches.Add(t.Context(), b))
-	h := command.NewFillBatchHandler(batches, sellabilitytest.Resolver(fixedNow), func() time.Time { return fixedNow })
+	h := command.NewFillBatchHandler(batches, policytest.Default(), func() time.Time { return fixedNow })
 	fill := func(f batch.Fill) command.FillBatchCommand {
 		return command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: b.ID(), Fill: f}
 	}
@@ -75,10 +75,10 @@ func TestLogStockMovementHandler_ABatchWithoutExpiryNeverLeavesAsASale(t *testin
 	products, batches, movements := newFakeProductRepo(), newFakeBatchRepo(), newFakeMovementRepo()
 	tid, actor := newTenantID(t), newMembershipID(t)
 	p := seedProduct(t, products, tid, actor, "NOEXP-1")
-	b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, batch.ImportSpec{BatchNumber: "NB1"}, fixedNow)
+	b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, testOrigin(), batch.ImportSpec{BatchNumber: "NB1"}, fixedNow)
 	require.NoError(t, err)
 	require.NoError(t, batches.Add(t.Context(), b))
-	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, sellabilitytest.Resolver(fixedNow), func() time.Time { return fixedNow }, testNewMovementID)
+	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
 	log := func(mt batch.MovementType, dir batch.Direction, qty int64) error {
 		_, err := h.Handle(t.Context(), command.LogStockMovementCommand{
 			TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: mt, Direction: dir, Quantity: qty, Reason: "count",
@@ -102,10 +102,10 @@ func TestFillBatchHandler_RefusesAManufactureDateInTheFuture(t *testing.T) {
 	products, batches := newFakeProductRepo(), newFakeBatchRepo()
 	tid, actor := newTenantID(t), newMembershipID(t)
 	p := seedProduct(t, products, tid, actor, "FILL-2")
-	b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, batch.ImportSpec{BatchNumber: "NB2"}, fixedNow)
+	b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, testOrigin(), batch.ImportSpec{BatchNumber: "NB2"}, fixedNow)
 	require.NoError(t, err)
 	require.NoError(t, batches.Add(t.Context(), b))
-	h := command.NewFillBatchHandler(batches, sellabilitytest.Resolver(fixedNow), func() time.Time { return fixedNow })
+	h := command.NewFillBatchHandler(batches, policytest.Default(), func() time.Time { return fixedNow })
 
 	tomorrow := time.Date(fixedNow.Year(), fixedNow.Month(), fixedNow.Day()+1, 0, 0, 0, 0, time.UTC)
 	err = h.Handle(t.Context(), command.FillBatchCommand{TenantID: tid, ActorMembershipID: actor, BatchID: b.ID(), Fill: batch.Fill{ManufactureDate: &tomorrow}})

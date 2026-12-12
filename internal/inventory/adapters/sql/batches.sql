@@ -10,7 +10,7 @@ INSERT INTO inventory.batches (
     mrp_paise, purchase_price_paise,
     quantity_on_hand, version,
     created_at, updated_at,
-    supplier_id, created_by_membership_id, operator_person_id
+    supplier_id, created_by_membership_id, operator_person_id, import_id, source_key
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -18,7 +18,7 @@ INSERT INTO inventory.batches (
     $9, $10,
     $11, $12,
     $13, $14,
-    $15, $16, $17
+    $15, $16, $17, $18, $19
 );
 
 -- name: GetBatchByID :one
@@ -30,7 +30,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_at, updated_at,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id
+       supplier_id, operator_person_id,
+       import_id, source_key
 FROM   inventory.batches
 WHERE  id = $1;
 
@@ -45,7 +46,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_at, updated_at,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id
+       supplier_id, operator_person_id,
+       import_id, source_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    batch_number = $2;
@@ -98,7 +100,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_at, updated_at,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id
+       supplier_id, operator_person_id,
+       import_id, source_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    (sqlc.arg(include_expired)::boolean OR expiry_date IS NULL OR expiry_date >= sqlc.arg(min_sellable)::date)
@@ -126,7 +129,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_at, updated_at,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id
+       supplier_id, operator_person_id,
+       import_id, source_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -191,7 +195,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_at, updated_at,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id
+       supplier_id, operator_person_id,
+       import_id, source_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -212,12 +217,14 @@ ORDER  BY expiry_date IS NOT NULL, created_at ASC, id ASC;
 INSERT INTO inventory.batches (
     id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
     manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise,
-    supplier_id, created_by_membership_id, operator_person_id, quantity_on_hand, version, created_at, updated_at
+    supplier_id, created_by_membership_id, operator_person_id, import_id, source_key,
+    quantity_on_hand, version, created_at, updated_at
 )
 SELECT u.id, u.product_id, sqlc.arg(tenant_id)::uuid, u.batch_number, u.manufacture_date, u.expiry_date,
        NULLIF(u.manufacturer_name, ''), NULLIF(u.manufacturing_licence_number, ''),
        NULLIF(u.mrp_paise, -1), NULLIF(u.purchase_price_paise, -1),
-       u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.quantity_on_hand, u.version, u.created_at, u.created_at
+       u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.import_id, NULLIF(u.source_key, ''),
+       u.quantity_on_hand, u.version, u.created_at, u.created_at
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(product_ids)::uuid[]) AS product_id,
                unnest(sqlc.arg(batch_numbers)::text[]) AS batch_number,
@@ -230,9 +237,20 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(supplier_ids)::uuid[]) AS supplier_id,
                unnest(sqlc.arg(created_by_membership_ids)::uuid[]) AS created_by_membership_id,
                unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
+               unnest(sqlc.arg(source_keys)::text[]) AS source_key,
                unnest(sqlc.arg(quantities_on_hand)::bigint[]) AS quantity_on_hand,
                unnest(sqlc.arg(versions)::bigint[]) AS version,
                unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS u;
+
+-- name: ListBatchIDsBySourceKeys :many
+-- The batches landed from one of the source keys asked (an import's own claim on the record, design
+-- 2026-12-12 section 4.2.1): the record and the import that landed it. Bounded by the keys asked
+-- (one chunk's rows); served by uq_batches_source_key.
+SELECT id, source_key, import_id
+FROM   inventory.batches
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+AND    source_key = ANY(sqlc.arg(source_keys)::text[]);
 
 -- name: ListBatchIDsByNumbers :many
 -- The batches holding one of the (product, batch number) pairs asked (uq_batches_product_number): an

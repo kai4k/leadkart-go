@@ -9,13 +9,13 @@ INSERT INTO inventory.products (
     gst_rate_bps, manufacturer, is_active, created_at, updated_at,
     reorder_level, expiry_alert_threshold_days, product_category,
     gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
-    own_brand, created_by_membership_id, operator_person_id
+    own_brand, created_by_membership_id, operator_person_id, import_id, source_key
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12,
     $13, $14, $15,
     $16, $17, $18, $19, $20, $21,
-    $22, $23, $24
+    $22, $23, $24, $25, $26
 );
 
 -- name: GetProductSkuHolderActive :many
@@ -36,7 +36,8 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        created_by_membership_id, reorder_level, expiry_alert_threshold_days,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
-       own_brand, operator_person_id
+       own_brand, operator_person_id,
+       import_id, source_key
 FROM   inventory.products
 WHERE  id = $1;
 
@@ -78,7 +79,8 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        created_by_membership_id, reorder_level, expiry_alert_threshold_days,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
-       own_brand, operator_person_id
+       own_brand, operator_person_id,
+       import_id, source_key
 FROM   inventory.products
 WHERE  tenant_id = $1
 AND    (NOT sqlc.arg(active_only)::boolean OR is_active = true)
@@ -301,13 +303,13 @@ INSERT INTO inventory.products (
     id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, gst_rate_id,
     manufacturer, is_active, own_brand, product_category, expiry_alert_threshold_days,
     default_sale_rate_paise, composition, drug_schedule_class_id, created_by_membership_id, operator_person_id,
-    created_at, updated_at
+    import_id, source_key, created_at, updated_at
 )
 SELECT u.id, sqlc.arg(tenant_id)::uuid, u.sku, u.name, NULLIF(u.dosage_form, ''), NULLIF(u.pack_size, ''),
        NULLIF(u.hsn_code, ''), NULLIF(u.gst_rate_bps, -1), u.gst_rate_id,
        u.manufacturer, u.is_active, NULLIF(u.own_brand, '')::boolean, u.product_category, u.expiry_alert_threshold_days,
        u.default_sale_rate_paise, u.composition, u.drug_schedule_class_id, u.created_by_membership_id, u.operator_person_id,
-       u.created_at, u.created_at
+       u.import_id, NULLIF(u.source_key, ''), u.created_at, u.created_at
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(skus)::text[]) AS sku,
                unnest(sqlc.arg(names)::text[]) AS name,
@@ -326,6 +328,8 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(drug_schedule_class_ids)::uuid[]) AS drug_schedule_class_id,
                unnest(sqlc.arg(created_by_membership_ids)::uuid[]) AS created_by_membership_id,
                unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
+               unnest(sqlc.arg(source_keys)::text[]) AS source_key,
                unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS u;
 
 -- name: ListProductIDsBySKUs :many
@@ -337,9 +341,29 @@ FROM   inventory.products
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
 AND    sku = ANY(sqlc.arg(skus)::text[]);
 
+-- name: ListProductIDsBySourceKeys :many
+-- The products landed from one of the source keys asked (an import's own claim on the record,
+-- design 2026-12-12 section 4.2.1): the record and the import that landed it. Bounded by the keys
+-- asked (one chunk's rows); served by uq_products_source_key.
+SELECT id, source_key, import_id
+FROM   inventory.products
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+AND    source_key = ANY(sqlc.arg(source_keys)::text[]);
+
 -- name: ListProductCategoryGstDefaults :many
 -- The platform reference table of product categories (BRD Appendix C.5), in category order: the
 -- product form's category options. shared.* has no RLS and no tenant (read-only reference data).
 SELECT category, default_gst_rate_bps
 FROM   shared.product_category_gst_defaults
 ORDER  BY category;
+
+-- name: ListProductFacts :many
+-- What other modules ask of a set of products: name, HSN, whether the GST rate is set, active. Driven by the
+-- ids, one primary-key probe each (as HomeProductNames), so the company's catalogue is never scanned.
+SELECT p.id, p.name, p.hsn_code, p.gst_rate_bps, p.is_active
+FROM   unnest(sqlc.arg('ids')::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, name, hsn_code, gst_rate_bps, is_active FROM inventory.products
+    WHERE  tenant_id = sqlc.arg('tenant_id') AND id = x.id
+    LIMIT  1
+) p;

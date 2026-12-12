@@ -308,7 +308,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	}, healthCheckTimeout)
 	adminSrv := obs.NewAdminServer(cfg.Listen.WorkerAdmin, health)
 
-	inventoryRescanEnqueuer.client = riverClient
+	inventoryRescanEnqueuer.Bind(riverClient)
 	return runWorkerServices(ctx, logger, outboxForwarder, router, riverClient, adminSrv)
 }
 

@@ -13,12 +13,12 @@ import (
 // cancelled order holds stock for good), so its dead letters wait for a person; there is no
 // consume handler any more (ADR 0072). The release is replayed: cancellation is terminal and a release
 // only drains what is still held. The policy replica opts in too (newer version only).
-func TestHandlers_OnlyThePolicyReplicaAndTheReleaseAreReplaySafe(t *testing.T) {
+func TestHandlers_OnlyThePolicyReplicaTheReleaseAndTheReleasedRowsAreReplaySafe(t *testing.T) {
 	t.Parallel()
 	handlers := subscribers.Handlers(
-		&subscribers.ReserveStockSubscriber{}, &subscribers.ReleaseStockSubscriber{}, &subscribers.PolicyChangedSubscriber{})
+		&subscribers.ReserveStockSubscriber{}, &subscribers.ReleaseStockSubscriber{}, &subscribers.PolicyChangedSubscriber{}, &subscribers.HeldRowsReleasedSubscriber{})
 
 	require.ElementsMatch(t,
-		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished, subscribers.HandlerReleaseStock},
+		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished, subscribers.HandlerReleaseStock, subscribers.HandlerHeldRowsReleased},
 		messaging.ReplaySafeHandlerNames(handlers))
 }

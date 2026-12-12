@@ -77,7 +77,7 @@ func TestNew_HappyPath_SetsFieldsAndEmitsCreated(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("events: got %d want 1", len(evs))
 	}
-	created, ok := evs[0].(product.CreatedEvent)
+	created, ok := evs[0].(product.Registered)
 	if !ok {
 		t.Fatalf("event type: got %T", evs[0])
 	}

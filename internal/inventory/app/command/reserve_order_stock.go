@@ -14,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -84,23 +83,23 @@ type ReserveOrderStockHandler struct {
 	movements     stockmovement.Repository
 	ledger        ReservationLedger
 	enqueuer      OutboxEnqueuer
-	window        sellability.Resolver
+	policy        PolicyReader
 	now           func() time.Time
 	newMovementID func() stockmovement.ID
 }
 
 // NewReserveOrderStockHandler wires the handler. newMovementID is required
-// (TestArch_HandlersInjectIDFactory); now nil → time.Now.
-func NewReserveOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, enqueuer OutboxEnqueuer, window sellability.Resolver, now func() time.Time, newMovementID func() stockmovement.ID) ReserveOrderStockHandler {
+// (TestArch_HandlersInjectIDFactory);.
+func NewReserveOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, enqueuer OutboxEnqueuer, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ReserveOrderStockHandler {
 	if newMovementID == nil {
 		panic("command: NewReserveOrderStockHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewReserveOrderStockHandler now required")
 	}
 	return ReserveOrderStockHandler{
 		uow: uow, batches: batches, movements: movements, ledger: ledger,
-		enqueuer: enqueuer, window: window, now: now, newMovementID: newMovementID,
+		enqueuer: enqueuer, policy: policy, now: now, newMovementID: newMovementID,
 	}
 }
 
@@ -136,7 +135,7 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 
 	now := h.now()
 	// The ONE expiry bound: FEFO never offers a batch past the company cut-off.
-	w, err := h.window.Resolve(ctx, cmd.TenantID)
+	w, err := saleWindow(ctx, h.policy, cmd.TenantID, now)
 	if err != nil {
 		return ReserveOrderStockResult{}, fmt.Errorf("reserve order stock: %w", err)
 	}
@@ -165,7 +164,7 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 // full plan (shortfalls empty) or the shortfalls (plan ignored). A batch whose
 // printed MRP is below the line's sale rate is never allocated (DPCO): its units
 // do not count as available, so a line only such stock could fill is a shortfall.
-func (h ReserveOrderStockHandler) plan(ctx context.Context, cmd ReserveOrderStockCommand, w sellability.Window) ([]allocation, []integrationevents.ReservationShortfall, error) {
+func (h ReserveOrderStockHandler) plan(ctx context.Context, cmd ReserveOrderStockCommand, w batch.SaleWindow) ([]allocation, []integrationevents.ReservationShortfall, error) {
 	var plan []allocation
 	var shortfalls []integrationevents.ReservationShortfall
 	for _, line := range cmd.Lines {
@@ -217,7 +216,7 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 		// The window is resolved AGAIN inside the transaction: the plan was made before it,
 		// and the business day or the company rule may have moved since (review S6). A batch
 		// that is no longer sellable is refused (the retry plans again and sees the shortfall).
-		w, werr := h.window.Resolve(ctx, cmd.TenantID)
+		w, werr := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
 		if werr != nil {
 			return fmt.Errorf("reserve order stock: %w", werr)
 		}

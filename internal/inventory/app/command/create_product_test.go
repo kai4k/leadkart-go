@@ -10,7 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -23,7 +23,7 @@ type lists struct {
 	classOff string
 }
 
-func policyLists(mode string) (sellabilitytest.Policy, lists) {
+func policyLists(mode string) (policytest.Reader, lists) {
 	l := lists{eighteen: uuid.NewString(), nilRated: uuid.NewString(), retired: uuid.NewString(), classA: uuid.NewString(), classB: uuid.NewString(), classOff: uuid.NewString()}
 	p := commercepolicy.Default()
 	p.Tax.GSTRates = []commercepolicy.GSTRate{
@@ -35,7 +35,7 @@ func policyLists(mode string) (sellabilitytest.Policy, lists) {
 		{ID: l.classA, Label: "Class A", Active: true}, {ID: l.classB, Label: "Class B", Active: true},
 		{ID: l.classOff, Label: "Class Off", Active: false},
 	}}
-	return sellabilitytest.Policy{Value: commercepolicy.Versioned{Version: 3, Policy: p}}, l
+	return policytest.Reader{Value: commercepolicy.Versioned{Version: 3, Policy: p}}, l
 }
 
 func newCreate(repo product.Repository, mode string) (command.CreateProductHandler, lists) {
@@ -54,7 +54,7 @@ func baseCreate(t *testing.T, sku, rateID string) command.CreateProductCommand {
 
 func fieldCodes(t *testing.T, err error, field string) []string {
 	t.Helper()
-	var r *command.FieldRefusal
+	var r *product.FieldRefusal
 	if !errors.As(err, &r) {
 		t.Fatalf("err = %v, want a field refusal", err)
 	}
@@ -90,13 +90,13 @@ func TestCreateProductHandler_GSTComesOnlyFromTheCompanyList(t *testing.T) {
 
 	cmd := baseCreate(t, "G-1", "")
 	cmd.ProductCategory = "Nutraceuticals" // the old category fallback must not apply
-	if _, err := h.Handle(t.Context(), cmd); !slices.Equal(fieldCodes(t, err, "gst_rate_id"), []string{command.CodeRequired}) {
+	if _, err := h.Handle(t.Context(), cmd); !slices.Equal(fieldCodes(t, err, "gst_rate_id"), []string{product.CodeRequired}) {
 		t.Fatalf("no rate: %v", err)
 	}
-	if _, err := h.Handle(t.Context(), baseCreate(t, "G-2", uuid.NewString())); !slices.Equal(fieldCodes(t, err, "gst_rate_id"), []string{command.CodeNotInList}) {
+	if _, err := h.Handle(t.Context(), baseCreate(t, "G-2", uuid.NewString())); !slices.Equal(fieldCodes(t, err, "gst_rate_id"), []string{product.CodeNotInList}) {
 		t.Fatalf("a rate that is not in the list: %v", err)
 	}
-	if _, err := h.Handle(t.Context(), baseCreate(t, "G-3", l.retired)); !slices.Equal(fieldCodes(t, err, "gst_rate_id"), []string{command.CodeInactive}) {
+	if _, err := h.Handle(t.Context(), baseCreate(t, "G-3", l.retired)); !slices.Equal(fieldCodes(t, err, "gst_rate_id"), []string{product.CodeInactive}) {
 		t.Fatalf("a deactivated rate: %v", err)
 	}
 	if repo.AddCalls != 0 {
@@ -123,12 +123,12 @@ func TestCreateProductHandler_DrugScheduleFollowsTheCompanyModeAndList(t *testin
 	}{
 		{"optional, none", commercepolicy.DrugScheduleOptional, nil, nil},
 		{"optional, a class of the list", commercepolicy.DrugScheduleOptional, ptr("A"), nil},
-		{"optional, a class not in the list", commercepolicy.DrugScheduleOptional, ptr("x"), []string{command.CodeNotInList}},
+		{"optional, a class not in the list", commercepolicy.DrugScheduleOptional, ptr("x"), []string{product.CodeNotInList}},
 		{"off, none", commercepolicy.DrugScheduleOff, nil, nil},
-		{"off, a class", commercepolicy.DrugScheduleOff, ptr("A"), []string{command.CodeScheduleIsOff}},
-		{"optional, an inactive class", commercepolicy.DrugScheduleOptional, ptr("off"), []string{command.CodeInactive}},
-		{"required, none", commercepolicy.DrugScheduleRequired, nil, []string{command.CodeRequired}},
-		{"required, blank", commercepolicy.DrugScheduleRequired, ptr(""), []string{command.CodeRequired}},
+		{"off, a class", commercepolicy.DrugScheduleOff, ptr("A"), []string{product.CodeScheduleIsOff}},
+		{"optional, an inactive class", commercepolicy.DrugScheduleOptional, ptr("off"), []string{product.CodeInactive}},
+		{"required, none", commercepolicy.DrugScheduleRequired, nil, []string{product.CodeRequired}},
+		{"required, blank", commercepolicy.DrugScheduleRequired, ptr(""), []string{product.CodeRequired}},
 		{"required, a class", commercepolicy.DrugScheduleRequired, ptr("B"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -263,5 +263,19 @@ func TestCreateProductHandler_FormFields(t *testing.T) {
 					p.ProductCategory(), p.ReorderLevel(), p.ExpiryAlertThresholdDays(), tc.wantThreshold)
 			}
 		})
+	}
+}
+
+// Create stays strict whatever an import tolerates: a product with no rate is refused, nothing written.
+func TestCreateProduct_StillRequiresAGSTRate(t *testing.T) {
+	t.Parallel()
+	repo := newFakeProductRepo()
+	h, _ := newCreate(repo, commercepolicy.DrugScheduleOptional)
+	_, err := h.Handle(t.Context(), baseCreate(t, "R-1", ""))
+	if !errors.Is(err, product.ErrFieldRefused) || !slices.Equal(fieldCodes(t, err, "gst_rate_id"), []string{product.CodeRequired}) {
+		t.Fatalf("err = %v, want gst_rate_id required", err)
+	}
+	if repo.AddCalls != 0 {
+		t.Fatalf("a refused product was written: %d", repo.AddCalls)
 	}
 }
