@@ -74,6 +74,13 @@ type Deps struct {
 // defaultHandlerTimeout bounds one handler attempt (see [Deps.HandlerTimeout]).
 const defaultHandlerTimeout = 5 * time.Second
 
+// SagaStallAfter is how long a saga record (a consignment note dispatching, a goods receipt or a debit
+// note pending) may wait for its confirmation before it reads stalled (design X4E §6). It is derived on
+// read and never stored: nothing times a saga out, because a timer racing a late success could leave work
+// half done. It exceeds the longest a single hop can hold the lane ([RetryBudget] with the defaults, about
+// 55 s), so a record is never called stalled while a hop is still being retried.
+const SagaStallAfter = 2 * time.Minute
+
 // RetryBudget is the longest a single message can hold the delivery lane: every
 // attempt may run its full timeout and the backoffs sit between them. The outbox
 // forwarder AckDeadline must stay above it, or the message is delivered a second
@@ -129,6 +136,7 @@ const defaultRouterCloseTimeout = 30 * time.Second
 //   - CorrelationIDMiddleware    propagate / generate correlation_id
 //   - TraceContextMiddleware     extract W3C trace ctx → consumer span
 //   - TenantContextMiddleware    metadata → ctx via tenancy.WithID
+//   - ActorFromMetadata          actor_id + act_* metadata → ctx (the saga hops keep the person and the claim)
 //
 // Per-handler middleware (applied at [Router.AddSubscriber], outermost
 // first) is the canonical resilience stack — see [Router.AddSubscriber]
@@ -181,6 +189,7 @@ func NewRouter(deps Deps) (*Router, error) {
 		CorrelationIDMiddleware,
 		TraceContextMiddleware,
 		TenantContextMiddleware,
+		ActorFromMetadata(), // the person and the act claim of the producer, before any handler's idempotency or writes
 	)
 
 	// PoisonQueue salvages a handler error to DeadLetterTopic. Built once
