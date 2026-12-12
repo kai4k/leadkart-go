@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
@@ -118,7 +119,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	for i, c := range tried {
 		ids[i] = c.Company.MembershipID
 	}
-	outs, err := h.logins.UpdateAfterFailedLogins(ctx, ids, now)
+	outs, err := h.logins.UpdateByIDsOnFailedLogins(ctx, ids, login.StandardLockoutPolicy(), now)
 	if err != nil {
 		return verifiedLogin{}, fmt.Errorf("login: register attempt: %w", err)
 	}

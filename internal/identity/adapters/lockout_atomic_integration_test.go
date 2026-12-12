@@ -108,7 +108,7 @@ func seedLogin(t *testing.T, addr string) (*adapters.LoginRepository, *membershi
 // registerOne counts one failed attempt on m's login through the statement.
 func registerOne(t *testing.T, logins *adapters.LoginRepository, m membership.ID, now time.Time) (person.LockoutOutcome, error) {
 	t.Helper()
-	outs, err := logins.UpdateAfterFailedLogins(t.Context(), []membership.ID{m}, now)
+	outs, err := logins.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{m}, login.StandardLockoutPolicy(), now)
 	if err != nil {
 		return person.LockoutOutcome{}, err
 	}
@@ -274,7 +274,7 @@ func TestLoginRepository_TheLockIsAnnouncedOnceByAddLockEvents(t *testing.T) {
 	var crossedAt time.Time
 	for i := range person.MaxFailedLogins + 3 {
 		at := lockoutBase.Add(time.Duration(i) * time.Second)
-		outs, err := logins.UpdateAfterFailedLogins(t.Context(), []membership.ID{m.ID()}, at)
+		outs, err := logins.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{m.ID()}, login.StandardLockoutPolicy(), at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -291,7 +291,7 @@ func TestLoginRepository_TheLockIsAnnouncedOnceByAddLockEvents(t *testing.T) {
 	if err := logins.AddLockEvents(t.Context(), crossing, crossedAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := logins.UpdateAfterSuccessfulLogin(t.Context(), m.ID(), lockoutBase.Add(person.LockoutDuration+time.Hour), time.Time{}); err != nil {
+	if _, err := logins.UpdateByIDOnSuccessfulLogin(t.Context(), m.ID(), lockoutBase.Add(person.LockoutDuration+time.Hour), time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	rows := drainOutboxRows(t, fix)[before:]
@@ -317,12 +317,12 @@ func TestLoginRepository_EachLoginCountsAndClearsOnItsOwnRow(t *testing.T) {
 	logins, x := seedLogin(t, "two-x-"+ids.NewV7().String()[24:]+"@example.test")
 	_, z := seedLogin(t, "two-z-"+ids.NewV7().String()[24:]+"@example.test")
 	for i := range person.MaxFailedLogins - 1 {
-		outs, err := logins.UpdateAfterFailedLogins(t.Context(), []membership.ID{z.ID(), x.ID()}, lockoutBase.Add(time.Duration(i)*time.Second))
+		outs, err := logins.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{z.ID(), x.ID()}, login.StandardLockoutPolicy(), lockoutBase.Add(time.Duration(i)*time.Second))
 		if err != nil || len(outs) != 2 || outs[x.ID()].FailedCount != i+1 || outs[z.ID()].FailedCount != i+1 {
 			t.Fatalf("attempt %d: %+v (%v), want both logins at %d", i+1, outs, err, i+1)
 		}
 	}
-	if c, err := logins.UpdateAfterSuccessfulLogin(t.Context(), x.ID(), lockoutBase.Add(time.Minute), time.Time{}); err != nil || !c.Cleared {
+	if c, err := logins.UpdateByIDOnSuccessfulLogin(t.Context(), x.ID(), lockoutBase.Add(time.Minute), time.Time{}); err != nil || !c.Cleared {
 		t.Fatalf("clear x: %+v (%v)", c, err)
 	}
 	gx, _ := logins.GetByID(t.Context(), x.ID())
@@ -343,7 +343,7 @@ func TestLoginRepository_EachLoginCountsAndClearsOnItsOwnRow(t *testing.T) {
 //
 // arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
 // phantom key), so rows never overlap; no TruncateAll, no process-global state.
-func TestLoginRepository_UpdateAfterAcceptedElsewhere_MatchesTheAggregatePolicy(t *testing.T) {
+func TestLoginRepository_UpdateByIDOnAcceptedElsewhere_MatchesTheAggregatePolicy(t *testing.T) {
 	t.Parallel()
 	for name, offsets := range lockoutSequences() {
 		for _, later := range []bool{false, true} {
@@ -375,7 +375,7 @@ func TestLoginRepository_UpdateAfterAcceptedElsewhere_MatchesTheAggregatePolicy(
 					}
 					agg.RegisterFailedLogin(at.Add(time.Second))
 				}
-				if err := logins.UpdateAfterAcceptedElsewhere(t.Context(), m.ID(), mine, at); err != nil {
+				if err := logins.UpdateByIDOnAcceptedElsewhere(t.Context(), m.ID(), mine, at); err != nil {
 					t.Fatal(err)
 				}
 				agg.RevertFailedLogin(aggMine, at)
@@ -411,7 +411,7 @@ func registerAggregate(l *login.Login, now time.Time) person.LockoutOutcome {
 //
 // arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
-func TestLoginRepository_UpdateAfterAcceptedElsewhere_AnUndoneLockLeavesNoEvent(t *testing.T) {
+func TestLoginRepository_UpdateByIDOnAcceptedElsewhere_AnUndoneLockLeavesNoEvent(t *testing.T) {
 	sharedPG.TruncateAll(t)
 	fix := newOutboxFixture(t)
 	logins, m := seedLogin(t, "revert-event@example.test")
@@ -426,7 +426,7 @@ func TestLoginRepository_UpdateAfterAcceptedElsewhere_AnUndoneLockLeavesNoEvent(
 	if err != nil || !tenth.JustLocked {
 		t.Fatalf("the tenth: %+v (%v), want it locked", tenth, err)
 	}
-	if err := logins.UpdateAfterAcceptedElsewhere(t.Context(), m.ID(), tenth, at); err != nil {
+	if err := logins.UpdateByIDOnAcceptedElsewhere(t.Context(), m.ID(), tenth, at); err != nil {
 		t.Fatal(err)
 	}
 	got, err := logins.GetByID(t.Context(), m.ID())
@@ -453,12 +453,12 @@ func TestLoginRepository_AddLockEvents_ALockLiftedBeforeTheAnnouncementIsNotAnno
 	fix := newOutboxFixture(t)
 	lift := map[string]func(t *testing.T, logins *adapters.LoginRepository, id membership.ID, o person.LockoutOutcome, at time.Time){
 		"undone by the attempt's acceptance": func(t *testing.T, logins *adapters.LoginRepository, id membership.ID, o person.LockoutOutcome, at time.Time) {
-			if err := logins.UpdateAfterAcceptedElsewhere(t.Context(), id, o, at); err != nil {
+			if err := logins.UpdateByIDOnAcceptedElsewhere(t.Context(), id, o, at); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"cleared by a success that may clear it": func(t *testing.T, logins *adapters.LoginRepository, id membership.ID, o person.LockoutOutcome, at time.Time) {
-			if c, err := logins.UpdateAfterSuccessfulLogin(t.Context(), id, at, o.LockedUntil); err != nil || !c.Cleared {
+			if c, err := logins.UpdateByIDOnSuccessfulLogin(t.Context(), id, at, o.LockedUntil); err != nil || !c.Cleared {
 				t.Fatalf("clear: %+v (%v)", c, err)
 			}
 		},
@@ -473,7 +473,7 @@ func TestLoginRepository_AddLockEvents_ALockLiftedBeforeTheAnnouncementIsNotAnno
 				}
 			}
 			at := lockoutBase.Add(time.Minute)
-			outs, err := logins.UpdateAfterFailedLogins(t.Context(), []membership.ID{m.ID()}, at)
+			outs, err := logins.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{m.ID()}, login.StandardLockoutPolicy(), at)
 			if err != nil || !outs[m.ID()].JustLocked {
 				t.Fatalf("the tenth: %+v (%v), want it locked", outs, err)
 			}
@@ -491,15 +491,15 @@ func TestLoginRepository_AddLockEvents_ALockLiftedBeforeTheAnnouncementIsNotAnno
 
 // arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
 // phantom key), so rows never overlap; no TruncateAll, no process-global state.
-func TestLoginRepository_UpdateAfterSuccessfulLogin_UnknownLoginIsNotFound(t *testing.T) {
+func TestLoginRepository_UpdateByIDOnSuccessfulLogin_UnknownLoginIsNotFound(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewLoginRepository(pool, pg.NewTransactor(pool))
-	_, err := repo.UpdateAfterSuccessfulLogin(t.Context(), membership.ID(ids.NewV7().String()), lockoutBase, time.Time{})
+	_, err := repo.UpdateByIDOnSuccessfulLogin(t.Context(), membership.ID(ids.NewV7().String()), lockoutBase, time.Time{})
 	if !errors.Is(err, login.ErrNotFound) {
 		t.Fatalf("err = %v, want login.ErrNotFound", err)
 	}
-	outs, err := repo.UpdateAfterFailedLogins(t.Context(), []membership.ID{membership.ID(ids.NewV7().String())}, lockoutBase)
+	outs, err := repo.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{membership.ID(ids.NewV7().String())}, login.StandardLockoutPolicy(), lockoutBase)
 	if err != nil || len(outs) != 0 {
 		t.Fatalf("an unknown login counted: %+v (%v)", outs, err)
 	}
@@ -622,5 +622,70 @@ func TestPhantomLockoutRepository_PurgeExpired_DeletesOnlyDeadRowsInBatches(t *t
 	var left int
 	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM identity.login_phantom_failures`).Scan(&left); err != nil || left != 2 {
 		t.Fatalf("%d rows left (err %v), want fresh + locked", left, err)
+	}
+}
+
+// policySequences are attempt times, derived from p, that hit every edge of its rule: the
+// threshold inside one window, attempts while locked, a window that elapses mid-run, a lock that
+// expires (then a fresh run), and a failure exactly one window old.
+func policySequences(p login.LockoutPolicy) map[string][]time.Duration {
+	secs := func(n int, step time.Duration) []time.Duration {
+		out := make([]time.Duration, n)
+		for i := range out {
+			out[i] = time.Duration(i) * step
+		}
+		return out
+	}
+	n := p.MaxFailures
+	last := time.Duration(n-1) * time.Second
+	return map[string][]time.Duration{
+		"threshold in one window":         secs(n, time.Second),
+		"attempts while locked":           secs(n+4, time.Second),
+		"window elapses before threshold": append(secs(n-1, time.Second), last+p.Window+time.Second, last+p.Window+2*time.Second),
+		"exactly one window old":          append(secs(n-1, time.Second), last-time.Second+p.Window, last-time.Second+p.Window+time.Second),
+		"lock expires then a fresh run":   append(secs(n, time.Second), last+p.LockFor+p.Window+time.Minute, last+p.LockFor+p.Window+time.Minute+time.Second),
+		"lock expires inside the window":  append(secs(n, time.Second), last-time.Second+p.LockFor+time.Second, last-time.Second+p.LockFor+2*time.Second),
+	}
+}
+
+// The statement takes its thresholds from the policy it is handed and agrees with the aggregate
+// under that same policy, whatever the policy is (M1: the SQL has no knobs of its own).
+//
+// arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
+// phantom key), so rows never overlap; no TruncateAll, no process-global state.
+func TestLockout_SQLMatchesTheAggregatePolicy(t *testing.T) {
+	t.Parallel()
+	policies := map[string]login.LockoutPolicy{
+		"standard":       login.StandardLockoutPolicy(),
+		"strict":         {MaxFailures: 3, Window: 2 * time.Minute, LockFor: time.Minute},
+		"lenient":        {MaxFailures: 25, Window: time.Hour, LockFor: 5 * time.Minute},
+		"single failure": {MaxFailures: 1, Window: 30 * time.Second, LockFor: 10 * time.Second},
+	}
+	for pname, policy := range policies {
+		for name, offsets := range policySequences(policy) {
+			t.Run(pname+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				logins, m := seedLogin(t, "policy-"+ids.NewV7().String()[24:]+"@example.test")
+				agg, err := login.New(login.OwnerOf(m))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i, off := range offsets {
+					now := lockoutBase.Add(off)
+					was := agg.IsLocked(now)
+					agg.RegisterFailedLoginUnder(policy, now)
+					want := step{agg.FailedLoginCount(), agg.LockedUntil(), !was && agg.IsLocked(now)}
+					outs, err := logins.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{m.ID()}, policy, now)
+					if err != nil {
+						t.Fatalf("attempt %d: %v", i+1, err)
+					}
+					o := outs[m.ID()]
+					got := step{o.FailedCount, o.LockedUntil, o.JustLocked}
+					if got.count != want.count || !got.locked.Equal(want.locked) || got.justLocked != want.justLocked {
+						t.Fatalf("attempt %d at +%v under %+v: statement %+v, aggregate %+v", i+1, off, policy, got, want)
+					}
+				}
+			})
+		}
 	}
 }

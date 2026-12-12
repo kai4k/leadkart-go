@@ -1,6 +1,0 @@
-# TestArch_TDL_RepositoryGrammar, identity: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
-# Owner IDa2 (M1, design §4.10): the three atomic lockout statements become UpdateByIDsOnFailedLogins,
-# UpdateByIDOnSuccessfulLogin and UpdateByIDOnAcceptedElsewhere over login.LockoutPolicy.
-internal/identity/domain/login/repository.go:Repository.UpdateAfterAcceptedElsewhere
-internal/identity/domain/login/repository.go:Repository.UpdateAfterFailedLogins
-internal/identity/domain/login/repository.go:Repository.UpdateAfterSuccessfulLogin

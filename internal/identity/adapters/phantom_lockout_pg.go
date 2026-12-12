@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -57,13 +58,14 @@ func (r *PhantomLockoutRepository) rowKey(e email.Address) []byte { return r.pse
 // wrote.
 func (r *PhantomLockoutRepository) RegisterFailure(ctx context.Context, e email.Address, now time.Time) (person.LockoutOutcome, error) {
 	var out person.LockoutOutcome
+	policy := login.StandardLockoutPolicy()
 	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		row, err := r.q.WithTx(tx).RegisterPhantomLoginFailure(ctx, db.RegisterPhantomLoginFailureParams{
 			Key:        r.rowKey(e),
 			Now:        pgconv.PgRequiredTimestamp(now),
-			WindowSecs: person.LockoutWindow.Seconds(),
-			MaxFailed:  person.MaxFailedLogins,
-			LockSecs:   person.LockoutDuration.Seconds(),
+			WindowSecs: policy.Window.Seconds(),
+			MaxFailed:  int32(policy.MaxFailures), //nolint:gosec // a policy knob, small
+			LockSecs:   policy.LockFor.Seconds(),
 		})
 		if err != nil {
 			return fmt.Errorf("phantom lockout: register: %w", err)

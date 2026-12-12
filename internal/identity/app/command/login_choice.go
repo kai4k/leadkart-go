@@ -158,12 +158,12 @@ func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []sig
 				continue
 			}
 			// A login gone since the registration has nothing to undo.
-			if err := h.logins.UpdateAfterAcceptedElsewhere(ctx, id, v.attempts[id], v.at); err != nil && !errors.Is(err, login.ErrNotFound) {
+			if err := h.logins.UpdateByIDOnAcceptedElsewhere(ctx, id, v.attempts[id], v.at); err != nil && !errors.Is(err, login.ErrNotFound) {
 				return fmt.Errorf("login: revert attempt: %w", err)
 			}
 			continue
 		}
-		cleared, err := h.logins.UpdateAfterSuccessfulLogin(ctx, id, h.now(), v.ownLock(id))
+		cleared, err := h.logins.UpdateByIDOnSuccessfulLogin(ctx, id, h.now(), v.ownLock(id))
 		switch {
 		case errors.Is(err, login.ErrNotFound):
 			return v.refused

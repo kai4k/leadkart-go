@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -39,7 +40,7 @@ func TestLogin_CorrectPasswordWhileConcurrentFailuresLockTheAccount_IsRefusedAnd
 			// The rest of a batch of wrong guesses lands while this correct one is
 			// being verified, and crosses the threshold.
 			for range person.MaxFailedLogins {
-				if _, err := rig.logins.UpdateAfterFailedLogins(t.Context(), []membership.ID{m.ID()}, testNow); err != nil {
+				if _, err := rig.logins.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{m.ID()}, login.StandardLockoutPolicy(), testNow); err != nil {
 					t.Errorf("concurrent failure: %v", err)
 				}
 			}

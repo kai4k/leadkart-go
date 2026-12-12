@@ -41,7 +41,13 @@ func (l *Login) IsLocked(now time.Time) bool {
 //
 // The stamp does not rotate: a failed attempt is not a credential change. NOT idempotent.
 func (l *Login) RegisterFailedLogin(now time.Time) {
-	if !l.lastFailedLoginAt.IsZero() && now.Sub(l.lastFailedLoginAt) > person.LockoutWindow {
+	l.RegisterFailedLoginUnder(StandardLockoutPolicy(), now)
+}
+
+// RegisterFailedLoginUnder is [Login.RegisterFailedLogin] under p: the rule the repository's atomic
+// statement implements for the same p.
+func (l *Login) RegisterFailedLoginUnder(p LockoutPolicy, now time.Time) {
+	if !l.lastFailedLoginAt.IsZero() && now.Sub(l.lastFailedLoginAt) > p.Window {
 		l.failedLoginCount = 0
 		if !l.lockedUntil.IsZero() && !now.Before(l.lockedUntil) {
 			l.lockedUntil = time.Time{}
@@ -50,8 +56,8 @@ func (l *Login) RegisterFailedLogin(now time.Time) {
 	l.failedLoginCount++
 	l.lastFailedLoginAt = now
 	// Gate on !IsLocked(now), not lockedUntil.IsZero(): an expired lock must still allow re-locking.
-	if l.failedLoginCount >= person.MaxFailedLogins && !l.IsLocked(now) {
-		l.lockedUntil = now.Add(person.LockoutDuration)
+	if l.failedLoginCount >= p.MaxFailures && !l.IsLocked(now) {
+		l.lockedUntil = now.Add(p.LockFor)
 		l.recordEvent(AccountLockedEvent{Owner: l.Owner(), LockedUntil: l.lockedUntil, FailedCount: l.failedLoginCount, At: now})
 	}
 }
