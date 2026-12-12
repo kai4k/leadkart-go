@@ -51,14 +51,15 @@ var (
 
 // GoodsReceiptFailedV1 — a Pending goods receipt failed: Inventory refused and nothing came in. The receipt keeps its number and is final. Reason is Inventory's code. Wire alias `purchase.goods_receipt_failed.v1`. Tenant-scoped.
 type GoodsReceiptFailedV1 struct {
-	ReceiptID     uuid.UUID `json:"receipt_id"`
-	Number        string    `json:"number"`
-	Reason        string    `json:"reason"`
-	LineNo        int       `json:"line_no"`
-	Field         string    `json:"field,omitzero"`
-	FieldCode     string    `json:"field_code,omitzero"`
-	TenantIDClaim uuid.UUID `json:"tenant_id"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+	ReceiptID             uuid.UUID `json:"receipt_id"`
+	Number                string    `json:"number"`
+	Reason                string    `json:"reason"`
+	LineNo                int       `json:"line_no"`
+	Field                 string    `json:"field,omitzero"`
+	FieldCode             string    `json:"field_code,omitzero"`
+	RequestedByMembership uuid.UUID `json:"requested_by_membership"`
+	TenantIDClaim         uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.
@@ -108,12 +109,13 @@ var (
 
 // DebitNoteFailedV1 — a Pending debit note failed: Inventory refused and nothing was sent back. The note keeps its number and is final. Reason is Inventory's code; BatchID the batch it refused. Wire alias `purchase.debit_note_failed.v1`. Tenant-scoped.
 type DebitNoteFailedV1 struct {
-	NoteID        uuid.UUID `json:"note_id"`
-	Number        string    `json:"number"`
-	Reason        string    `json:"reason"`
-	BatchID       uuid.UUID `json:"batch_id,omitzero"`
-	TenantIDClaim uuid.UUID `json:"tenant_id"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+	NoteID                uuid.UUID `json:"note_id"`
+	Number                string    `json:"number"`
+	Reason                string    `json:"reason"`
+	BatchID               uuid.UUID `json:"batch_id,omitzero"`
+	RequestedByMembership uuid.UUID `json:"requested_by_membership"`
+	TenantIDClaim         uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

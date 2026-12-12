@@ -15,9 +15,10 @@ import (
 // subscriber, write their rows and their own outbox messages as the same person and under the same claim
 // as the single transaction did (design X4E §7).
 //
-// A malformed id is dropped, never half-restored (the audit feed and the outbox refuse it too); a message
-// that carries none leaves the context bare. It runs before the idempotency middleware on every handler,
-// as a global router middleware.
+// A malformed person id restores no person. A claim is restored whole or not at all: an operator or session id
+// that is present but malformed drops the claim (the audit feed and the outbox refuse a half claim), and a
+// reason alone is no claim. A message that carries none leaves the context bare. It runs before the
+// idempotency middleware on every handler, as a global router middleware.
 func ActorFromMetadata() message.HandlerMiddleware {
 	return func(h message.HandlerFunc) message.HandlerFunc {
 		return func(msg *message.Message) ([]*message.Message, error) {
@@ -25,15 +26,7 @@ func ActorFromMetadata() message.HandlerMiddleware {
 			if person := validUUIDHeader(msg, HeaderActorID); person != "" {
 				ctx = actor.WithPerson(ctx, person)
 			}
-			claim := actclaim.Claim{
-				OperatorID: validUUIDHeader(msg, HeaderActOperatorID),
-				SessionID:  validUUIDHeader(msg, HeaderActSessionID),
-				Reason:     msg.Metadata.Get(HeaderActReason),
-			}
-			if claim.OperatorID == "" && claim.SessionID == "" {
-				claim = actclaim.Claim{} // a reason alone is not a claim
-			}
-			if !claim.IsZero() {
+			if claim, ok := actClaimOf(msg); ok {
 				ctx = actclaim.WithContext(ctx, claim)
 			}
 			msg.SetContext(ctx)
@@ -49,4 +42,23 @@ func validUUIDHeader(msg *message.Message, key string) string {
 		return ""
 	}
 	return v
+}
+
+// actClaimOf reads the act claim off msg: whole, or not at all.
+func actClaimOf(msg *message.Message) (actclaim.Claim, bool) {
+	claim := actclaim.Claim{Reason: msg.Metadata.Get(HeaderActReason)}
+	for key, dst := range map[string]*string{HeaderActOperatorID: &claim.OperatorID, HeaderActSessionID: &claim.SessionID} {
+		v := msg.Metadata.Get(key)
+		if v == "" {
+			continue
+		}
+		if _, err := uuid.Parse(v); err != nil {
+			return actclaim.Claim{}, false
+		}
+		*dst = v
+	}
+	if claim.OperatorID == "" && claim.SessionID == "" {
+		return actclaim.Claim{}, false // a reason alone is not a claim
+	}
+	return claim, true
 }

@@ -63,21 +63,55 @@ func TestActorFromMetadata_NoMetadataLeavesCtxBare(t *testing.T) {
 	require.False(t, hasClaim)
 }
 
-// A claim with a malformed operator id is dropped, never half-restored: the outbox would refuse it anyway.
-func TestActorFromMetadata_IgnoresAMalformedActClaim(t *testing.T) {
+// A claim is restored whole or not at all: any act id that is present but malformed drops the claim (the
+// outbox and the audit feed refuse a half claim), a reason alone is no claim, and the person is judged apart.
+func TestActorFromMetadata_DropsAPartlyMalformedClaimWhole(t *testing.T) {
 	t.Parallel()
-	msg := message.NewMessage(uuid.NewString(), nil)
-	msg.Metadata.Set(HeaderActOperatorID, "not-a-uuid")
-
-	seen := run(t, msg)
-
-	_, hasClaim := actclaim.FromContext(seen.Context())
-	require.False(t, hasClaim)
+	valid := uuid.NewString()
+	for _, tc := range []struct {
+		name     string
+		metadata map[string]string
+	}{
+		{"malformed operator alone", map[string]string{HeaderActOperatorID: "not-a-uuid"}},
+		{"malformed operator, valid session", map[string]string{HeaderActOperatorID: "not-a-uuid", HeaderActSessionID: valid, HeaderActReason: "r"}},
+		{"valid operator, malformed session", map[string]string{HeaderActOperatorID: valid, HeaderActSessionID: "x", HeaderActReason: "r"}},
+		{"reason alone", map[string]string{HeaderActReason: "ticket 42"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			msg := message.NewMessage(uuid.NewString(), nil)
+			for k, v := range tc.metadata {
+				msg.Metadata.Set(k, v)
+			}
+			_, hasClaim := actclaim.FromContext(run(t, msg).Context())
+			require.False(t, hasClaim)
+		})
+	}
 }
 
-// A Pending saga record reads stalled only after every retry of every hop could have run (design X4E §6).
+// A malformed actor_id restores no person but leaves a valid claim alone, and a valid operator with no session
+// is a whole claim (the session is optional).
+func TestActorFromMetadata_JudgesThePersonAndTheClaimApart(t *testing.T) {
+	t.Parallel()
+	operator := uuid.NewString()
+	msg := message.NewMessage(uuid.NewString(), nil)
+	msg.Metadata.Set(HeaderActorID, "nope")
+	msg.Metadata.Set(HeaderActOperatorID, operator)
+
+	ctx := run(t, msg).Context()
+
+	_, hasPerson := actor.PersonFromContext(ctx)
+	require.False(t, hasPerson)
+	claim, ok := actclaim.FromContext(ctx)
+	require.True(t, ok)
+	require.Equal(t, actclaim.Claim{OperatorID: operator}, claim)
+}
+
+// A Pending saga record reads stalled only after every hop of the longest saga could have spent its whole retry
+// budget on the shared lane (design X4E §6): dispatch settles in SagaMaxHops sequential hops.
 func TestSagaStallAfter_ExceedsTheRetryBudget(t *testing.T) {
 	t.Parallel()
-	require.Greater(t, SagaStallAfter, RetryBudget(DefaultRetry, defaultHandlerTimeout))
-	require.Equal(t, 2*time.Minute, SagaStallAfter)
+	require.Equal(t, 4, SagaMaxHops)
+	require.Greater(t, SagaStallAfter, SagaMaxHops*RetryBudget(DefaultRetry, defaultHandlerTimeout))
+	require.Equal(t, 5*time.Minute, SagaStallAfter)
 }

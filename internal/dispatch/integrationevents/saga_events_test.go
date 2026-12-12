@@ -39,3 +39,12 @@ func TestConsignmentNoteDispatchedV1_CarriesTheAttemptID(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, `attempt_id`, field.Tag.Get("json"))
 }
+
+// A failure names who asked for the work that failed, so a later subscriber can tell them (the schema freezes
+// at X6: the field costs nothing now).
+func TestConsignmentDispatchFailedV1_NamesWhoRequestedIt(t *testing.T) {
+	t.Parallel()
+	field, ok := reflect.TypeOf(integrationevents.ConsignmentDispatchFailedV1{}).FieldByName("RequestedByMembership")
+	require.True(t, ok)
+	require.Equal(t, "requested_by_membership", field.Tag.Get("json"))
+}

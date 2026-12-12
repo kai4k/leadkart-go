@@ -74,12 +74,17 @@ type Deps struct {
 // defaultHandlerTimeout bounds one handler attempt (see [Deps.HandlerTimeout]).
 const defaultHandlerTimeout = 5 * time.Second
 
-// SagaStallAfter is how long a saga record (a consignment note dispatching, a goods receipt or a debit
-// note pending) may wait for its confirmation before it reads stalled (design X4E §6). It is derived on
-// read and never stored: nothing times a saga out, because a timer racing a late success could leave work
-// half done. It exceeds the longest a single hop can hold the lane ([RetryBudget] with the defaults, about
-// 55 s), so a record is never called stalled while a hop is still being retried.
-const SagaStallAfter = 2 * time.Minute
+// SagaMaxHops is the most sequential hops one saga takes to settle: a dispatch is requested, started, shipped
+// or refused, then dispatched or refused (design X4E §2); a goods receipt and a debit note take two. Each hop
+// is a message on the one delivery lane every company shares.
+const SagaMaxHops = 4
+
+// SagaStallAfter is how long a saga record (a consignment note dispatching, a goods receipt or a debit note
+// pending) may wait for its confirmation before it reads stalled (design X4E §6). It is derived on read and
+// never stored: nothing times a saga out, because a timer racing a late success could leave work half done.
+// It exceeds [SagaMaxHops] times [RetryBudget] with the defaults (4 x about 55 s), so a record is not called
+// stalled while its hops are still being retried within their budgets.
+const SagaStallAfter = 5 * time.Minute
 
 // RetryBudget is the longest a single message can hold the delivery lane: every
 // attempt may run its full timeout and the backoffs sit between them. The outbox
@@ -277,7 +282,7 @@ func (r *Router) AddSubscriber(handlerName string, topic string, fn SubscriberHa
 // RawRouter exposes the underlying Watermill *message.Router so the cqrs
 // EventProcessor ([NewEventProcessor]) can register its typed handlers on
 // the SAME router that already carries the global setup middleware
-// (CorrelationID / TraceContext / TenantContext). The per-handler
+// (CorrelationID / TraceContext / TenantContext / ActorFromMetadata). The per-handler
 // resilience stack is NOT applied here — use [Router.AddCqrsHandler] to
 // attach a cqrs handler with the canonical stack.
 func (r *Router) RawRouter() *message.Router { return r.router }

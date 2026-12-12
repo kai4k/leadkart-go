@@ -37,12 +37,13 @@ var (
 
 // ConsignmentDispatchFailedV1 — an attempt ended: the order or the stock refused, so the note is dispatch_failed (it may be tried again). Reason is the code the refusing module gave. Wire alias `dispatch.consignment_dispatch_failed.v1`. Tenant-scoped.
 type ConsignmentDispatchFailedV1 struct {
-	ConsignmentNoteID uuid.UUID `json:"consignment_note_id"`
-	OrderID           uuid.UUID `json:"order_id"`
-	AttemptID         uuid.UUID `json:"attempt_id"`
-	Reason            string    `json:"reason"`
-	TenantIDClaim     uuid.UUID `json:"tenant_id"`
-	OccurredAtUTC     time.Time `json:"occurred_at_utc"`
+	ConsignmentNoteID     uuid.UUID `json:"consignment_note_id"`
+	OrderID               uuid.UUID `json:"order_id"`
+	AttemptID             uuid.UUID `json:"attempt_id"`
+	Reason                string    `json:"reason"`
+	RequestedByMembership uuid.UUID `json:"requested_by_membership"`
+	TenantIDClaim         uuid.UUID `json:"tenant_id"`
+	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.
