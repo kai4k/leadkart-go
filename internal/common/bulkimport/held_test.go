@@ -104,7 +104,7 @@ func TestReadHeldRows_AFailedReadIsNoRefusal(t *testing.T) {
 	refs := []bulkimport.RowRef{{RowID: uuid.New()}}
 	_, err := bulkimport.ReadHeldRows[retryRow](t.Context(), read, bulkimport.KindSuppliers, refs)
 	require.ErrorIs(t, err, down)
-	_, err = bulkimport.ReadReleasedRows[retryRow](t.Context(), read, bulkimport.KindSuppliers, refs)
+	_, err = bulkimport.ReadReleasedRows[retryRow](t.Context(), read, bulkimport.KindSuppliers, suppliersCascade, refs)
 	require.ErrorIs(t, err, down, "a release retries a failed read too")
 }
 
@@ -113,7 +113,7 @@ func TestReadHeldRows_RefusesMoreThanAChunk(t *testing.T) {
 	refs := make([]bulkimport.RowRef, bulkimport.MaxRows+1)
 	_, err := bulkimport.ReadHeldRows[retryRow](t.Context(), inbox(), bulkimport.KindSuppliers, refs)
 	require.Error(t, err)
-	_, err = bulkimport.ReadReleasedRows[retryRow](t.Context(), inbox(), bulkimport.KindSuppliers, refs)
+	_, err = bulkimport.ReadReleasedRows[retryRow](t.Context(), inbox(), bulkimport.KindSuppliers, suppliersCascade, refs)
 	require.Error(t, err)
 }
 
@@ -129,7 +129,7 @@ func TestReadReleasedRows_AStaleRowDoesNotBlockTheRest(t *testing.T) {
 	bad := openRow(imp, 1, `not json`)
 	refs := []bulkimport.RowRef{{RowID: moved.RowID, Version: 2}, refOf(lands), refOf(closed), refOf(bad)}
 
-	got, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), inbox(moved, lands, closed, bad), bulkimport.KindSuppliers, refs)
+	got, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), inbox(moved, lands, closed, bad), bulkimport.KindSuppliers, suppliersCascade, refs)
 	require.NoError(t, err)
 	require.Equal(t, imp, got.ImportID)
 	require.Equal(t, []retryRow{{retryKey: retryKey{"S2"}, Name: "Beta"}}, got.Rows)
@@ -159,7 +159,7 @@ func TestReadReleasedRows_ARowNotTheReleasesFailsClosed(t *testing.T) {
 		"another kind's":    refOf(product),
 		"of another import": refOf(other),
 	} {
-		_, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), read, bulkimport.KindSuppliers, []bulkimport.RowRef{refOf(lands), ref})
+		_, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), read, bulkimport.KindSuppliers, suppliersCascade, []bulkimport.RowRef{refOf(lands), ref})
 		require.ErrorIs(t, err, bulkimport.ErrReleasedRowAbsent, name)
 		require.NotErrorIs(t, err, bulkimport.ErrHeldRowNotFound, name)
 	}
@@ -169,7 +169,7 @@ func TestReadReleasedRows_EveryRowStaleLandsNothing(t *testing.T) {
 	t.Parallel()
 	closed := openRow(uuid.New(), 1, `{"source_key":"S1","name":"Alpha"}`)
 	closed.Open = false
-	got, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), inbox(closed), bulkimport.KindSuppliers, []bulkimport.RowRef{refOf(closed)})
+	got, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), inbox(closed), bulkimport.KindSuppliers, suppliersCascade, []bulkimport.RowRef{refOf(closed)})
 	require.NoError(t, err)
 	require.Empty(t, got.Rows)
 	require.Empty(t, got.Refs)
@@ -238,4 +238,34 @@ func TestParseKinds_KeepsTheKnownInOrder(t *testing.T) {
 	require.Equal(t, []bulkimport.Kind{bulkimport.KindBatches, bulkimport.KindSuppliers},
 		bulkimport.ParseKinds([]string{"batches", "leads", "", "suppliers"}))
 	require.Empty(t, bulkimport.ParseKinds(nil))
+}
+
+// suppliersCascade is a release's snapshot of the kinds its retrying person could import, suppliers among them.
+var suppliersCascade = []bulkimport.Kind{bulkimport.KindSuppliers, bulkimport.KindOpeningPayables}
+
+// A release lands only a kind inside its own cascade snapshot (review M-5): a release of any other kind is an
+// imports bug widening authority, refused before a row is read, and never worth a redelivery.
+func TestReadReleasedRows_RefusesAKindOutsideItsCascade(t *testing.T) {
+	t.Parallel()
+	row := openRow(uuid.New(), 1, `{"source_key":"S1","name":"Alpha"}`)
+	reads := 0
+	read := func(ctx context.Context, id uuid.UUID) (bulkimport.HeldRowView, error) {
+		reads++
+		return inbox(row)(ctx, id)
+	}
+	for name, cascade := range map[string][]bulkimport.Kind{
+		"no cascade":        nil,
+		"other kinds only":  {bulkimport.KindProducts, bulkimport.KindBatches},
+		"the parent's only": {bulkimport.KindCustomers},
+	} {
+		got, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), read, bulkimport.KindSuppliers, cascade, []bulkimport.RowRef{refOf(row)})
+		require.ErrorIs(t, err, bulkimport.ErrReleaseOutsideCascade, name)
+		require.NotErrorIs(t, err, bulkimport.ErrReleasedRowAbsent, name)
+		require.Empty(t, got.Rows, name)
+	}
+	require.Zero(t, reads, "a refused release reads no row")
+
+	got, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), read, bulkimport.KindSuppliers, suppliersCascade, []bulkimport.RowRef{refOf(row)})
+	require.NoError(t, err)
+	require.Len(t, got.Rows, 1)
 }

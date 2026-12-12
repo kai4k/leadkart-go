@@ -35,6 +35,10 @@ var (
 	// fails closed (redelivered, then dead-lettered), never skipped ([ReadReleasedRows]). It does not
 	// match [ErrHeldRowNotFound], so no subscriber can take it for a stale row.
 	ErrReleasedRowAbsent = errors.New("bulk import: a released row is not the release's to land")
+	// ErrReleaseOutsideCascade is a release of a kind outside its own cascade snapshot (the kinds the
+	// retrying person could import): an imports bug widening authority. [ReadReleasedRows] refuses it
+	// before reading a row; a redelivery cannot cure it, so the subscriber answers it NonRetryable.
+	ErrReleaseOutsideCascade = errors.New("bulk import: a release of a kind outside its cascade")
 )
 
 // Problem codes of a kind's retry route (POST …/bulk/retry), beside the bulk codes.
@@ -114,8 +118,13 @@ func ReadHeldRows[R any](ctx context.Context, read HeldRowRead, kind Kind, refs 
 //
 // A release re-checks no permission: its rows land as the event's snapshot, the actor who retried and
 // the cascade kinds ([ParseKinds]) that person could import when the retry ran (a subscriber has no
-// session to re-check against). The person's own retry route gated both at that moment.
-func ReadReleasedRows[R any](ctx context.Context, read HeldRowRead, kind Kind, refs []RowRef) (HeldRows[R], error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
+// session to re-check against). The person's own retry route gated both at that moment. cascade is
+// that snapshot, the release's own: a kind outside it is [ErrReleaseOutsideCascade] before any row is
+// read (defence in depth against an imports bug widening authority).
+func ReadReleasedRows[R any](ctx context.Context, read HeldRowRead, kind Kind, cascade []Kind, refs []RowRef) (HeldRows[R], error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
+	if !slices.Contains(cascade, kind) {
+		return HeldRows[R]{}, fmt.Errorf("bulk import %s: release under cascade %v: %w", kind, cascade, ErrReleaseOutsideCascade)
+	}
 	return readHeld[R](ctx, read, kind, refs, true)
 }
 
