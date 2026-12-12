@@ -177,8 +177,7 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($14::uuid[]) AS membership_id,
                unnest($15::uuid[]) AS operator_person_id,
                unnest($16::timestamptz[]) AS created_at) AS r
-ON CONFLICT (tenant_id, kind, source_key, fingerprint) WHERE status = 'open'
-DO NOTHING
+ON CONFLICT DO NOTHING -- no target: the open-twin index AND the id (a chunk applied twice, ADR 0067)
 RETURNING id
 `
 
@@ -206,7 +205,8 @@ type InsertInboxRowsParams struct {
 // key and fingerprint: uq_imports_inbox_rows_open_twin) exists is not written: a concurrent hold of the
 // same row waits on the index and then leaves the twin as it is. Rows are written in array order, which
 // the caller sorts by the index's columns (kind, source_key, fingerprint): two inserts of the same rows
-// then lock them in one order and never deadlock. Answers the id of every row written. An empty
+// then lock them in one order and never deadlock. A row whose id is there already (the same chunk
+// applied again) is not written either. Answers the id of every row written. An empty
 // waiting-for kind is no parent; an empty resolved state is none (open).
 func (q *Queries) InsertInboxRows(ctx context.Context, arg InsertInboxRowsParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, insertInboxRows,

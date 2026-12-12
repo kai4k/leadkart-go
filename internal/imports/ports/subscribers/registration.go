@@ -23,8 +23,9 @@ func Handlers(identity *IdentityChunksSubscriber) []cqrs.EventHandler {
 	// reopens or rewrites a closed one; a hold arriving late is the row the import found to fix, and
 	// a hold row a person dismissed since is added again as open (the content is still to fix; the
 	// person dismisses it once more); a retried row is applied only at the version its retry read; a
-	// retry chunk's release carries ids derived from the chunk, so the receiving module takes it once, and
-	// the module's own retry route judges the caller's permission when it acts on the released rows.
+	// retry chunk's release carries ids derived from the chunk, so a receiving subscriber takes it once,
+	// and it retries the released rows using the actor and the kinds the event carries (it does not
+	// re-check the actor's permission now).
 	return []cqrs.EventHandler{
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMembersImported, identity.HandleMembersImported)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMemberImportRefused, identity.HandleMemberImportRefused)),

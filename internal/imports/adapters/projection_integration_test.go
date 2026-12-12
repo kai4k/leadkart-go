@@ -33,6 +33,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters"
+	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	"github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
@@ -223,4 +224,31 @@ func TestImportInbox_CascadeOfThousandsOfRowsFitsOneAttempt(t *testing.T) {
 		}
 	}
 	require.Equal(t, children/bulkimport.MaxRows, released, "one release event per 500 rows")
+}
+
+// ADR 0067: the apply is idempotent on its own, not only behind the chunk ledger. One chunk applied
+// twice with the ledger bypassed (apply handler called directly, nothing recorded) adds each held row
+// once: the open ones on the twin index, the resolved ones on the row id.
+//
+// arch-test:parallel-safe — a fresh tenant and import ids, every table RLS-scoped.
+func TestImportInbox_ApplyingOneChunkTwiceWithoutTheLedgerHoldsEachRowOnce(t *testing.T) {
+	t.Parallel()
+	r := newProjectionRig(t)
+	imp := uuid.New()
+	rec := uuid.NewString()
+	// K1 is claimed already (its hold lands resolved, already there); K2 stays open.
+	require.NoError(t, r.deliver(t, bulkimport.KindProducts, imp, bulkimport.ChunkFacts{Created: 1, Claims: claim("K1", rec)}))
+	f := bulkimport.ChunkFacts{ImportID: imp, ChunkID: uuid.New(), Kind: bulkimport.KindProducts, ActorMembershipID: r.actor, At: t0,
+		Failed: 2, Holds: []bulkimport.Held{held("K1", `{"source_key":"K1"}`), held("K2", `{"source_key":"K2"}`)}}
+	for range 2 {
+		err := r.tx.WithinTenantTx(t.Context(), r.tid.String(), func(ctx context.Context) error {
+			return r.apply.Handle(ctx, command.ApplyChunk{TenantID: r.tid, Kind: bulkimport.KindProducts, Facts: f})
+		})
+		require.NoError(t, err)
+	}
+	k1, k2 := r.rowsOf(t, bulkimport.KindProducts, "K1"), r.rowsOf(t, bulkimport.KindProducts, "K2")
+	require.Len(t, k1, 1)
+	require.Equal(t, inbox.StatusResolved, k1[0].Status())
+	require.Len(t, k2, 1)
+	require.Equal(t, inbox.StatusOpen, k2[0].Status())
 }

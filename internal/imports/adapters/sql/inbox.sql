@@ -4,7 +4,8 @@
 -- key and fingerprint: uq_imports_inbox_rows_open_twin) exists is not written: a concurrent hold of the
 -- same row waits on the index and then leaves the twin as it is. Rows are written in array order, which
 -- the caller sorts by the index's columns (kind, source_key, fingerprint): two inserts of the same rows
--- then lock them in one order and never deadlock. Answers the id of every row written. An empty
+-- then lock them in one order and never deadlock. A row whose id is there already (the same chunk
+-- applied again) is not written either. Answers the id of every row written. An empty
 -- waiting-for kind is no parent; an empty resolved state is none (open).
 INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons,
                                 waiting_for_kind, waiting_for_key, status, record_id, resolved_state,
@@ -27,8 +28,7 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(membership_ids)::uuid[]) AS membership_id,
                unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
                unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS r
-ON CONFLICT (tenant_id, kind, source_key, fingerprint) WHERE status = 'open'
-DO NOTHING
+ON CONFLICT DO NOTHING -- no target: the open-twin index AND the id (a chunk applied twice, ADR 0067)
 RETURNING id;
 
 -- name: ListOpenInboxTwins :many
