@@ -378,6 +378,53 @@ func (q *Queries) ListSupplierFactsByNames(ctx context.Context, arg ListSupplier
 	return items, nil
 }
 
+const listSupplierFactsBySourceKeys = `-- name: ListSupplierFactsBySourceKeys :many
+SELECT source_key::text AS source_key, id, name, mfg_licence
+FROM   purchase.suppliers
+WHERE  tenant_id  = $1
+AND    source_key = ANY($2::text[])
+`
+
+type ListSupplierFactsBySourceKeysParams struct {
+	TenantID   pgtype.UUID
+	SourceKeys []string
+}
+
+type ListSupplierFactsBySourceKeysRow struct {
+	SourceKey  string
+	ID         pgtype.UUID
+	Name       string
+	MfgLicence string
+}
+
+// The facts of the company's suppliers that carry one of the keys as the key an import landed them under
+// (design 2026-12-12 §4.2.2: another module's import links a supplier by its source key). Served by
+// uq_purchase_suppliers_source_key; bounded by the keys asked (one chunk's cells).
+func (q *Queries) ListSupplierFactsBySourceKeys(ctx context.Context, arg ListSupplierFactsBySourceKeysParams) ([]ListSupplierFactsBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierFactsBySourceKeys, arg.TenantID, arg.SourceKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierFactsBySourceKeysRow
+	for rows.Next() {
+		var i ListSupplierFactsBySourceKeysRow
+		if err := rows.Scan(
+			&i.SourceKey,
+			&i.ID,
+			&i.Name,
+			&i.MfgLicence,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSupplierIDsBySourceKeys = `-- name: ListSupplierIDsBySourceKeys :many
 SELECT source_key::text AS source_key, id
 FROM   purchase.suppliers

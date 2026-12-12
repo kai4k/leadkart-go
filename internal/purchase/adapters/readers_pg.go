@@ -369,3 +369,21 @@ func (r MaterialReader) Movements(ctx context.Context, tenantID tenant.ID, mater
 		return pagination.Cursor{SortValue: x.OccurredAt, ID: x.ID}
 	})
 }
+
+// SupplierFactsByKeys answers the facts of the company's suppliers that carry one of keys as the key an
+// import landed them under, keyed by that key (a key no supplier of the company carries is absent).
+func (r *Reader) SupplierFactsByKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]query.SupplierFact, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)
+	}
+	out := map[string]query.SupplierFact{}
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.ListSupplierFactsBySourceKeys(ctx, db.ListSupplierFactsBySourceKeysParams{TenantID: pgconv.PgUUID(tid), SourceKeys: keys})
+		for _, x := range rows {
+			out[x.SourceKey] = query.SupplierFact{ID: idStr(x.ID), Name: x.Name, MfgLicence: x.MfgLicence}
+		}
+		return qerr
+	})
+	return out, err
+}

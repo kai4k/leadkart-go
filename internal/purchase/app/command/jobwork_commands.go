@@ -55,13 +55,13 @@ type SendJobWorkHandler struct {
 	newMoveID func() string
 }
 
-// NewSendJobWorkHandler wires the handler; both ID factories are required, now nil → time.Now.
+// NewSendJobWorkHandler wires the handler; both ID factories are required, now is required.
 func NewSendJobWorkHandler(uow pg.TenantUnitOfWork, challans jobwork.Repository, materials material.Repository, suppliers supplier.Repository, numbers docnumber.Allocator, now func() time.Time, newID func() jobwork.ID, newMoveID func() string) SendJobWorkHandler {
 	if newID == nil || newMoveID == nil {
 		panic("command: NewSendJobWorkHandler ID factories required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return SendJobWorkHandler{uow: uow, challans: challans, materials: materials, suppliers: suppliers, numbers: numbers, now: now, newID: newID, newMoveID: newMoveID}
 }
@@ -165,13 +165,13 @@ type ReceiveJobWorkHandler struct {
 	newMoveID func() string
 }
 
-// NewReceiveJobWorkHandler wires the handler; newMoveID is required, now nil → time.Now.
+// NewReceiveJobWorkHandler wires the handler; newMoveID is required, now is required.
 func NewReceiveJobWorkHandler(uow pg.TenantUnitOfWork, challans jobwork.Repository, materials material.Repository, receipts goodsreceipt.Repository, now func() time.Time, newMoveID func() string) ReceiveJobWorkHandler {
 	if newMoveID == nil {
 		panic("command: NewReceiveJobWorkHandler newMoveID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return ReceiveJobWorkHandler{uow: uow, challans: challans, materials: materials, receipts: receipts, now: now, newMoveID: newMoveID}
 }

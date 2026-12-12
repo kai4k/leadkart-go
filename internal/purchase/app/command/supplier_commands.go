@@ -38,13 +38,13 @@ type CreateSupplierHandler struct {
 	newID     func() supplier.ID
 }
 
-// NewCreateSupplierHandler wires the handler; newID is required, now nil → time.Now.
+// NewCreateSupplierHandler wires the handler; newID is required, now is required.
 func NewCreateSupplierHandler(suppliers supplier.Repository, now func() time.Time, newID func() supplier.ID) CreateSupplierHandler {
 	if newID == nil {
 		panic("command: NewCreateSupplierHandler newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return CreateSupplierHandler{suppliers: suppliers, now: now, newID: newID}
 }
@@ -119,10 +119,10 @@ type ChangeSupplierHandler struct {
 	now       func() time.Time
 }
 
-// NewChangeSupplierHandler wires the handler; now nil → time.Now.
+// NewChangeSupplierHandler wires the handler; now is required.
 func NewChangeSupplierHandler(suppliers supplier.Repository, now func() time.Time) ChangeSupplierHandler {
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return ChangeSupplierHandler{suppliers: suppliers, now: now}
 }

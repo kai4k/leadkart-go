@@ -166,3 +166,12 @@ SELECT source_key::text AS source_key, id
 FROM   purchase.suppliers
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    source_key = ANY(sqlc.arg('keys')::text[]);
+
+-- name: ListSupplierFactsBySourceKeys :many
+-- The facts of the company's suppliers that carry one of the keys as the key an import landed them under
+-- (design 2026-12-12 §4.2.2: another module's import links a supplier by its source key). Served by
+-- uq_purchase_suppliers_source_key; bounded by the keys asked (one chunk's cells).
+SELECT source_key::text AS source_key, id, name, mfg_licence
+FROM   purchase.suppliers
+WHERE  tenant_id  = sqlc.arg('tenant_id')
+AND    source_key = ANY(sqlc.arg('source_keys')::text[]);

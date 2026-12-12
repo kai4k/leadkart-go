@@ -57,13 +57,13 @@ type RecordPaymentHandler struct {
 	newID     func() payment.ID
 }
 
-// NewRecordPaymentHandler wires the handler; newID is required, now nil → time.Now.
+// NewRecordPaymentHandler wires the handler; newID is required, now is required.
 func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, suppliers supplier.Repository, cash CashLedger, numbers docnumber.Allocator, now func() time.Time, newID func() payment.ID) RecordPaymentHandler {
 	if newID == nil {
 		panic("command: NewRecordPaymentHandler newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return RecordPaymentHandler{uow: uow, payments: payments, bills: bills, openings: openings, suppliers: suppliers, cash: cash, numbers: numbers, now: now, newID: newID}
 }

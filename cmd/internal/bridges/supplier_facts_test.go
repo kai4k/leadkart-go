@@ -36,3 +36,7 @@ func TestSupplierFacts_AnswersPurchaseFacts(t *testing.T) {
 		ByName: map[string]inventorycommand.SupplierFact{"aster pharma": {ID: "s2", Name: "Aster Pharma"}},
 	}, got)
 }
+
+func (supplierFactsReader) SupplierFactsByKeys(context.Context, tenant.ID, []string) (map[string]purchasequery.SupplierFact, error) {
+	return map[string]purchasequery.SupplierFact{}, nil
+}
