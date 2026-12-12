@@ -18,7 +18,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
+	importsinbox "github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
 // The customers import (CRM's own kind, design 2026-12-12 §4.3) through the real public chain and Postgres:
@@ -86,6 +91,10 @@ func TestE2E_CustomersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 		t.Fatalf("C3 reason = %+v, want clashes_with phone", c)
 	}
 
+	if dry.Results[2].Reasons[0].RecordID != "" {
+		t.Fatalf("a dry run names no record for the phone repeat, got %q", dry.Results[2].Reasons[0].RecordID)
+	}
+
 	res := sendCustomers(t, f, token, bulkimport.LandingRequest[crmcommand.ImportCustomerRow]{ImportID: dry.ImportID, FileName: "customers.xlsx", LastChunk: true, Rows: rows})
 	if got := landedStates(res.Results); !slices.Equal(got, want) {
 		t.Fatalf("commit states = %v, want %v", got, want)
@@ -112,6 +121,22 @@ func TestE2E_CustomersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	if created != 2 {
 		t.Fatalf("log line created = %d, want 2", created)
 	}
+
+	// The chunk's holds (C3, the keyless row) reach the inbox through its event, asynchronously.
+	waitFor(t, "two open inbox rows of kind customers", func() bool {
+		open, err := importsadapters.NewInboxRepository(f.Pool, pg.NewTransactor(f.Pool)).
+			ListByFilter(t.Context(), tenant.ID(owner.TenantID), importsinbox.Filter{Status: importsinbox.StatusOpen}, pagination.Cursor{}, 10)
+		if err != nil {
+			t.Fatalf("open inbox rows: %v", err)
+		}
+		n := 0
+		for _, row := range open {
+			if row.Kind() == string(bulkimport.KindCustomers) {
+				n++
+			}
+		}
+		return n == 2
+	})
 
 	// A new run lands nothing twice: each landed row is already there under the lead it created.
 	rerun := sendCustomers(t, f, token, bulkimport.LandingRequest[crmcommand.ImportCustomerRow]{ImportID: uuid.New(), FileName: "customers.xlsx", LastChunk: true, Rows: rows[:2]})

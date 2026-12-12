@@ -161,6 +161,18 @@ func TestCustomersByKey_OnlyImportedCustomers(t *testing.T) {
 	require.Nil(t, rows.asked, "nothing asked, nothing read")
 }
 
+// A key no record can hold (U+0000: Postgres refuses it with 22021) is never asked of the reader.
+func TestCustomersByKey_NeverAsksForAKeyNoRecordCanHold(t *testing.T) {
+	t.Parallel()
+	rows := &leadRows{keys: map[string]string{"C1": "L1"}}
+	h := query.NewCustomersByKeyHandler(rows)
+
+	got, err := h.Handle(t.Context(), query.CustomersByKeyQuery{TenantID: readersTenant, Keys: []string{"C1", "C\x002"}})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"C1": "L1"}, got)
+	require.Equal(t, []string{"C1"}, rows.asked)
+}
+
 // Which of the members hold a lead now.
 func TestLeadOwnersAmong_AreTheHolders(t *testing.T) {
 	t.Parallel()

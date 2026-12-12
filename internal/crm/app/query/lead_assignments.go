@@ -9,11 +9,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// LeadAssignmentReadModel is what the lead scope of other modules reads of CRM's assignments: the leads
+// LeadAssignmentsReader is what the lead scope of other modules reads of CRM's assignments: the leads
 // held by some members, and the assignee of one lead.
-type LeadAssignmentReadModel interface {
-	// AssigneeOf is [LeadAssigneeReader.AssigneeOf].
-	AssigneeOf(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (string, error)
+type LeadAssignmentsReader interface {
+	LeadAssigneeReader
 	// IDsAssignedTo are the ids of the leads assigned to any of members.
 	IDsAssignedTo(ctx context.Context, tenantID tenant.ID, members []string) ([]string, error)
 }
@@ -28,11 +27,11 @@ type LeadAssignmentsQuery struct {
 // this lead assigned to), for the modules whose rows follow a lead (the composition root binds their
 // LeadSource ports to it).
 type LeadAssignmentsHandler struct {
-	model LeadAssignmentReadModel
+	model LeadAssignmentsReader
 }
 
 // NewLeadAssignmentsHandler wires the handler.
-func NewLeadAssignmentsHandler(model LeadAssignmentReadModel) LeadAssignmentsHandler {
+func NewLeadAssignmentsHandler(model LeadAssignmentsReader) LeadAssignmentsHandler {
 	if model == nil {
 		panic("query: NewLeadAssignmentsHandler read model required")
 	}

@@ -51,7 +51,7 @@ func TestFromDomainEvent_RegisteredV1(t *testing.T) {
 
 // One write's Registered events of one source and import are one integration event, placed where the first
 // stood; another source, another import and every other fact stay apart, in order.
-func TestFromDomainEvents_BatchesRegisteredLeadsOfOneWrite(t *testing.T) {
+func TestFromDomainEvent_LeadsRegisteredIsBatched(t *testing.T) {
 	t.Parallel()
 	imp, other := uuid.New(), uuid.New()
 	second, third := uuid.New(), uuid.New()

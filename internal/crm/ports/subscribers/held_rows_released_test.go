@@ -139,7 +139,9 @@ func TestHeldRowsReleased_AStaleRowDoesNotBlockTheRest(t *testing.T) {
 	require.NoError(t, r.handle(t, &only))
 	require.Len(t, r.chunks.events, 1, "all stale: no chunk recorded")
 
-	require.Error(t, r.sub.Handle(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), fresh))
+	mismatch := r.sub.Handle(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), fresh)
+	require.Error(t, mismatch)
+	require.True(t, messaging.IsNonRetryable(mismatch), "another company's envelope is refused for good")
 }
 
 // A row the inbox does not hold fails the release (retried, then dead-lettered); a kind outside its cascade

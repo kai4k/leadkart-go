@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -42,11 +43,7 @@ func (h CustomersByKeyHandler) Handle(ctx context.Context, q CustomersByKeyQuery
 		return nil, errors.New("crm customers_by_key: tenant id required")
 	}
 	asked := make([]string, 0, len(q.Keys))
-	for _, k := range q.Keys {
-		if k != "" {
-			asked = append(asked, k)
-		}
-	}
+	asked = append(asked, bulkimport.StorableKeys(q.Keys)...)
 	if len(asked) == 0 {
 		return map[string]string{}, nil
 	}

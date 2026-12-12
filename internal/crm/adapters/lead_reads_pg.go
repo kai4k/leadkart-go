@@ -28,9 +28,9 @@ type LeadReads struct {
 }
 
 var (
-	_ query.LeadAssignmentReadModel = (*LeadReads)(nil)
-	_ query.LeadPartyReader         = (*LeadReads)(nil)
-	_ query.CustomerKeyReader       = (*LeadReads)(nil)
+	_ query.LeadAssignmentsReader = (*LeadReads)(nil)
+	_ query.LeadPartyReader       = (*LeadReads)(nil)
+	_ query.CustomerKeyReader     = (*LeadReads)(nil)
 )
 
 // NewLeadReads wires the read model.
@@ -95,7 +95,7 @@ func (r *LeadReads) LeadParty(ctx context.Context, tenantID tenant.ID, leadID cr
 	return party, err
 }
 
-// IDsAssignedTo satisfies [query.LeadAssignmentReadModel].
+// IDsAssignedTo satisfies [query.LeadAssignmentsReader].
 func (r *LeadReads) IDsAssignedTo(ctx context.Context, tenantID tenant.ID, members []string) ([]string, error) {
 	out := []string{}
 	if len(members) == 0 {

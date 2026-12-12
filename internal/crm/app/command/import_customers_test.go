@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimp
 }
 
 type importRig struct {
+	held   heldRows
 	leads  *crmleadtest.FakeRepository
 	events *chunkLog
 	h      command.ImportCustomersHandler
@@ -44,8 +46,8 @@ type importRig struct {
 }
 
 func newImportRig() *importRig {
-	r := &importRig{leads: crmleadtest.NewFakeRepository(), events: &chunkLog{}, actor: bulkimport.Actor{MembershipID: uuid.New()}}
-	r.h = command.NewImportCustomersHandler(crmleadtest.InlineTenantUoW{}, r.leads, r.leads, heldRows{}, r.events,
+	r := &importRig{held: heldRows{}, leads: crmleadtest.NewFakeRepository(), events: &chunkLog{}, actor: bulkimport.Actor{MembershipID: uuid.New()}}
+	r.h = command.NewImportCustomersHandler(crmleadtest.InlineTenantUoW{}, r.leads, r.leads, r.held, r.events,
 		func() time.Time { return importAt }, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, uuid.New)
 	return r
 }
@@ -151,4 +153,93 @@ func TestNewImportCustomersHandler_PanicsOnNilNow(t *testing.T) {
 		command.NewImportCustomersHandler(crmleadtest.InlineTenantUoW{}, leads, leads, heldRows{}, &chunkLog{}, nil,
 			func() crmlead.ID { return "" }, uuid.New)
 	})
+}
+
+// A dry run names no record a commit would make: a phone an earlier row repeats is to fix with a ref to that
+// row and NO record_id (the lead is never written), where the commit names the lead it did write.
+func TestImportCustomers_DryRunNamesNoRecordForAPhoneRepeat(t *testing.T) {
+	t.Parallel()
+	r := newImportRig()
+	rows := []command.ImportCustomerRow{
+		{Key: "C1", Name: "Sharma Medicals", Phone: "9829012345"},
+		{Key: "C3", Name: "Twin Pharma", Phone: "98290 12345"}}
+	dry, err := r.h.Handle(t.Context(), command.ImportCustomersCommand{TenantID: importTenant, Actor: r.actor,
+		Request: bulkimport.LandingRequest[command.ImportCustomerRow]{DryRun: true, ImportID: uuid.New(), FileName: "c.xlsx", LastChunk: true, Rows: rows}})
+	require.NoError(t, err)
+	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete, bulkimport.StateToFix}, states(dry))
+	require.Equal(t, bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: "phone", Ref: &bulkimport.Ref{Kind: bulkimport.KindCustomers, SourceKey: "C1"}}, dry.Rows[1].Reasons[0])
+	require.Empty(t, r.leads.ByID, "a dry run writes nothing")
+
+	res := r.commit(t, uuid.New(), rows...)
+	require.Equal(t, res.Rows[0].ID, res.Rows[1].Reasons[0].RecordID, "the commit names the lead it wrote")
+}
+
+// A key repeated in a later chunk of the SAME import is a repeat in the workbook; the same key under another
+// import is a key already there.
+func TestImportCustomers_AKeyRepeatedInALaterChunkOfOneImport(t *testing.T) {
+	t.Parallel()
+	r := newImportRig()
+	imp := uuid.New()
+	first := r.commit(t, imp, command.ImportCustomerRow{Key: "C9", Name: "A"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete}, states(first))
+
+	second := r.commit(t, imp, command.ImportCustomerRow{Key: "C9", Name: "A again"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateToFix}, states(second))
+	require.Equal(t, bulkimport.CodeDuplicateInWorkbook, second.Rows[0].Reasons[0].Code)
+
+	other := r.commit(t, uuid.New(), command.ImportCustomerRow{Key: "C9", Name: "A"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateAlreadyThere}, states(other))
+	require.Equal(t, first.Rows[0].ID, other.Rows[0].ID)
+}
+
+func (r *importRig) hold(kind bulkimport.Kind, imp uuid.UUID, row command.ImportCustomerRow, version int64, open bool) bulkimport.RowRef {
+	payload, err := json.Marshal(row)
+	if err != nil {
+		panic(err)
+	}
+	id := uuid.New()
+	r.held[id] = bulkimport.HeldRowView{RowID: id, ImportID: imp, Kind: kind, Payload: payload, Version: version, Open: open}
+	return bulkimport.RowRef{RowID: id, Version: version}
+}
+
+func (r *importRig) retry(t *testing.T, refs ...bulkimport.RowRef) (bulkimport.LandingResult, error) {
+	t.Helper()
+	return r.h.Handle(t.Context(), command.ImportCustomersCommand{TenantID: importTenant, Actor: r.actor, CommandID: uuid.New(),
+		Retry: &bulkimport.RetryOf{Rows: refs}})
+}
+
+// The route's strict retry: a held row whose phone is now free lands under the held row's own import and the
+// event names it as retried; a row that is closed, moved or missing refuses the retry and writes nothing.
+func TestImportCustomers_RetryOfAHeldRowLandsUnderItsImportOrRefuses(t *testing.T) {
+	t.Parallel()
+	r := newImportRig()
+	imp := uuid.New()
+	ref := r.hold(bulkimport.KindCustomers, imp, command.ImportCustomerRow{Key: "C5", Name: "Held Co", Phone: "9829012345"}, 2, true)
+
+	res, err := r.retry(t, ref)
+	require.NoError(t, err)
+	require.Equal(t, imp, res.ImportID, "landed under the held row's import")
+	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete}, states(res))
+	require.Len(t, r.leads.ByID, 1)
+	ev := r.events.events[0].(integrationevents.CustomersImportedV1)
+	require.True(t, ev.Retry)
+	require.Equal(t, []bulkimport.RowRef{ref}, rowRefs(ev.Retried))
+
+	closed := r.hold(bulkimport.KindCustomers, imp, command.ImportCustomerRow{Key: "C6", Name: "Closed Co"}, 2, false)
+	_, err = r.retry(t, closed)
+	require.ErrorIs(t, err, bulkimport.ErrHeldRowClosed)
+	moved := r.hold(bulkimport.KindCustomers, imp, command.ImportCustomerRow{Key: "C7", Name: "Moved Co"}, 3, true)
+	_, err = r.retry(t, bulkimport.RowRef{RowID: moved.RowID, Version: 2})
+	require.ErrorIs(t, err, bulkimport.ErrHeldRowMoved)
+	_, err = r.retry(t, bulkimport.RowRef{RowID: uuid.New(), Version: 2})
+	require.ErrorIs(t, err, bulkimport.ErrHeldRowNotFound)
+	require.Len(t, r.leads.ByID, 1, "the refused retries wrote nothing")
+}
+
+func rowRefs(rows []bulkimport.RetriedRow) []bulkimport.RowRef {
+	out := make([]bulkimport.RowRef, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, bulkimport.RowRef{RowID: r.RowID, Version: r.Version})
+	}
+	return out
 }
