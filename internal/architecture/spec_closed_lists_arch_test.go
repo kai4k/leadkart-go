@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
@@ -83,5 +84,40 @@ func TestArch_SpecGstStateCodesAreTheCurrentStates(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("GstStateCode enum %v, want gststate.Current() %v", got, want)
+	}
+}
+
+// arch-test:no-negative-fixture (a comparison of two lists; a fixture would be a second spec file)
+// Conformance design §5 row 1: ImportKind is bulkimport.Kinds(), the closed list of import kinds the
+// import log, the inbox and data completeness name.
+func TestArch_SpecImportKindsAreBulkimportKinds(t *testing.T) {
+	t.Parallel()
+	want := make([]string, 0)
+	for _, k := range bulkimport.Kinds() {
+		want = append(want, string(k))
+	}
+	got := specEnum(t, "ImportKind")
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("ImportKind enum %v, want bulkimport.Kinds() %v", got, want)
+	}
+}
+
+// arch-test:no-negative-fixture (a presence check over the one spec file)
+// Conformance design §5: the import contract's components land before the routes that use them, so the
+// web can generate types while the module lanes build the handlers.
+func TestArch_SpecImportContractComponentsExist(t *testing.T) {
+	t.Parallel()
+	comps, _ := loadSpec(t)["components"].(map[string]any)
+	schemas, _ := comps["schemas"].(map[string]any)
+	for _, name := range []string{
+		"ImportKind", "BulkRetryRequest", "BulkRetryAnswer",
+		"CustomerImportRow", "CustomerAccountImportRow",
+		"OpeningReceivableImportRow", "OpeningPayableImportRow", "InboxRowEditRequest",
+	} {
+		if _, ok := schemas[name].(map[string]any); !ok {
+			t.Errorf("openapi.yaml: no components.schemas.%s", name)
+		}
 	}
 }

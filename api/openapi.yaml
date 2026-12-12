@@ -11027,8 +11027,8 @@ components:
 
     ImportKind:
       type: string
-      enum: [suppliers, products, batches, users, leads, customer_accounts, opening_bills]
-      description: What an import creates (the closed list of bulk import kinds).
+      enum: [suppliers, products, batches, users, customers, customer_accounts, opening_receivables, opening_payables]
+      description: "What an import creates: the closed list of bulk import kinds (`bulkimport.Kinds()`). One (sheet, kind) is one import: a Customers sheet makes a `customers` and a `customer_accounts` import, an Open bills sheet up to an `opening_receivables` and an `opening_payables` one."
 
     ImportStatus:
       type: string
@@ -11996,6 +11996,115 @@ components:
         due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; when empty it is worked out from the terms." }
         bill_amount: { type: string, description: "The bill's full amount in rupees (information only)." }
         open_amount: { type: string, description: "What was still open at the cut-over, in rupees, at most 2 decimals, not zero; negative is an advance. Required." }
+
+    CustomerImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One customer as the Customers sheet has it, for the `customers` kind (CRM, `POST /crm/customers/bulk`, permission
+        `crm.customers.import`): the lead profile, every value a string, parsed by Go. The same sheet row also lands as a
+        `customer_accounts` row (`CustomerAccountImportRow`) under the same `source_key` (conformance design §4.3).
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the customer (at most 200 characters); required." }
+        name: { type: string, description: "The customer's name (at most 200 characters); required." }
+        contact_person: { type: string }
+        address_line1: { type: string }
+        address_line2: { type: string }
+        city: { type: string }
+        district: { type: string }
+        pincode: { type: string, description: "Six digits, not starting with 0." }
+        state: { type: string, description: "A state name, former name, alpha or GST code; the GSTIN's state wins, and a cell naming another state is noted." }
+        gstin: { type: string }
+        pan: { type: string }
+        drug_licence_numbers: { type: string }
+        phone: { type: string, description: "An Indian mobile, as people write it." }
+        email: { type: string }
+        business_type: { type: string, description: "PCD or Third party." }
+        medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
+
+    CustomerAccountImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One customer's credit terms as the Customers sheet has them, for the `customer_accounts` kind (Orders,
+        `POST /orders/customer-accounts/bulk`, permission `orders.customers.import`). The parent is the `customers` row of
+        the same `source_key`: a customer not landed yet leaves the row `to_fix` `waiting_for` it (conformance design §4.3).
+      properties:
+        source_key: { type: string, description: "The customer's key (at most 200 characters); required." }
+        credit_limit: { type: string, description: "Rupees, at most 2 decimals, not negative." }
+        terms_days: { type: string, description: "Whole days, 0 to 365." }
+
+    OpeningReceivableImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One customer's open bill or opening difference as the Open bills sheet has it (a row whose Party kind is
+        `Customer`), for the `opening_receivables` kind (Orders, `POST /orders/opening-receivables/bulk`, permission
+        `orders.customers.import`); every value a string, parsed by Go. The parent is the `customer_accounts` row
+        `party_key` names.
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the entry (at most 200 characters); required." }
+        party_key: { type: string, description: "The `source_key` of the customer (Customers sheet); required." }
+        entry: { type: string, description: "`Bill` (default when empty) or `Opening difference`." }
+        bill_number: { type: string, description: "The old system's bill number (at most 100 characters); required for a bill only." }
+        bill_date: { type: string, description: "YYYY-MM-DD; required." }
+        due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; when empty it is worked out from the terms." }
+        bill_amount: { type: string, description: "The bill's full amount in rupees (information only)." }
+        open_amount: { type: string, description: "What was still open at the cut-over, in rupees, at most 2 decimals, not zero; negative is an advance received. Required." }
+
+    OpeningPayableImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One supplier's open bill or opening difference as the Open bills sheet has it (a row whose Party kind is
+        `Supplier`), for the `opening_payables` kind (Purchase, `POST /purchase/opening-payables/bulk`, permission
+        `purchase.suppliers.import`); every value a string, parsed by Go. The parent is the `suppliers` row `party_key`
+        names.
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the entry (at most 200 characters); required." }
+        party_key: { type: string, description: "The `source_key` of the supplier (Suppliers sheet); required." }
+        entry: { type: string, description: "`Bill` (default when empty) or `Opening difference`." }
+        bill_number: { type: string, description: "The supplier's bill number (at most 100 characters); required for a bill only." }
+        bill_date: { type: string, description: "YYYY-MM-DD; required." }
+        due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; when empty it is the bill date plus the supplier's payment terms." }
+        bill_amount: { type: string, description: "The bill's full amount in rupees (information only)." }
+        open_amount: { type: string, description: "What was still open at the cut-over, in rupees, at most 2 decimals, not zero; negative is an advance paid. Required." }
+
+    BulkRetryRequest:
+      type: object
+      required: [row_id, version]
+      additionalProperties: false
+      description: |
+        The body of a kind's `POST …/bulk/retry` (conformance design §4.2.3): the Import inbox row to land again, at the
+        version the caller read. The owning module reads the held row and lands its payload under the row's import;
+        `X-Command-Id` is required. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed`,
+        `version_conflict` or `import_conflict`; 422 `inbox_payload_invalid`.
+      properties:
+        row_id: { type: string, format: uuid }
+        version: { type: integer, format: int64, minimum: 0 }
+
+    BulkRetryAnswer:
+      type: object
+      required: [import_id, row_id, result]
+      description: |
+        The answer of a kind's retry: the row's outcome as a chunk answers it. The inbox row itself changes
+        asynchronously, typically within 2 s; a read right after the retry may still show it `open`.
+      properties:
+        import_id: { type: string, format: uuid, description: "The import that held the row." }
+        row_id: { type: string, format: uuid }
+        result: { $ref: '#/components/schemas/BulkLandedRow' }
+
+    InboxRowEditRequest:
+      type: object
+      required: [version, payload]
+      additionalProperties: false
+      description: |
+        The body of `PATCH /imports/inbox/{rowId}`: the edited row, at the version the caller read. The payload is the
+        kind's row, an object of strings; a keyed row keeps its `source_key` (422 `inbox_payload_invalid` otherwise). An
+        edit that repeats an open row of the same kind and key is 409 `inbox_row_duplicate` with `twin_row_id`.
+      properties:
+        version: { type: integer, format: int64, minimum: 0 }
+        payload: { type: object, additionalProperties: { type: string }, description: "The kind's row as its bulk endpoint takes it." }
 
     BulkLandingAnswer:
       type: object
