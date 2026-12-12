@@ -8,12 +8,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
-	"github.com/leadkart/leadkart-go/internal/imports/domain/sourcekey"
 )
 
 var (
@@ -76,7 +76,7 @@ func TestNewRow_Invariants(t *testing.T) {
 		"no tenant":        func(in *inbox.NewRowInput) { in.TenantID = "" },
 		"no import":        func(in *inbox.NewRowInput) { in.ImportID = "" },
 		"no kind":          func(in *inbox.NewRowInput) { in.Kind = " " },
-		"key too long":     func(in *inbox.NewRowInput) { in.SourceKey = strings.Repeat("k", sourcekey.MaxRunes+1) },
+		"key too long":     func(in *inbox.NewRowInput) { in.SourceKey = strings.Repeat("k", bulkimport.MaxSourceKeyRunes+1) },
 		"no payload":       func(in *inbox.NewRowInput) { in.Payload = nil },
 		"no fingerprint":   func(in *inbox.NewRowInput) { in.Fingerprint = nil },
 		"short print":      func(in *inbox.NewRowInput) { in.Fingerprint = fp1[:8] },
@@ -124,7 +124,7 @@ func TestRow_EditOfAKeylessRowNamesItsKey(t *testing.T) {
 	r, err := inbox.NewRow(in)
 	require.NoError(t, err)
 	require.ErrorIs(t, r.Edit([]byte(`{"source_key":" "}`), fp2, " ", t0), inbox.ErrInvalid)
-	long := strings.Repeat("k", sourcekey.MaxRunes+1)
+	long := strings.Repeat("k", bulkimport.MaxSourceKeyRunes+1)
 	require.ErrorIs(t, r.Edit([]byte(`{}`), fp2, long, t0), inbox.ErrInvalid)
 	require.NoError(t, r.Edit([]byte(`{"source_key":"B7"}`), fp2, "B7", t0))
 	require.Equal(t, "B7", r.SourceKey())

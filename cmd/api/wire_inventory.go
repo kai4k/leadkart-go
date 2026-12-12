@@ -31,10 +31,9 @@ import (
 // per CLAUDE.md "Each module owns its Postgres schema. No cross-schema
 // joins" — same connection pool, distinct schemas, distinct outboxes.
 //
-// The catalogue import kinds (products, batches) land through the import ledger (their routes
-// spend the per-company bulk budget at the port), built once in main (imports): a zero importDeps (a fixture that imports
-// nothing) leaves them unwired.
-func wireInventory(deps hostDeps, imports importDeps) inventoryapp.Application {
+// The catalogue import kinds (products, batches) land on their own keys, and hold their to-fix rows
+// through the imports module's events (their routes spend the per-company bulk budget at the port).
+func wireInventory(deps hostDeps) inventoryapp.Application {
 	pool, tx := deps.Pool, deps.Tx
 	products := inventoryadapters.NewProductRepository(pool, tx)
 	productReader := inventoryadapters.NewProductReader(pool, tx)
@@ -72,9 +71,6 @@ func wireInventory(deps hostDeps, imports importDeps) inventoryapp.Application {
 			ScheduleUsage:            inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx)),
 			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
 		},
-	}
-	if imports.Ledger == nil {
-		return inventory // unwired: Inventory serves no import route
 	}
 	// A batch's maker and a product's contract manufacturer resolve to Purchase's suppliers
 	// through the chunk's transaction (ADR 0072).

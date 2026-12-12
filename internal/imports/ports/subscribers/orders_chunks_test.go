@@ -24,7 +24,7 @@ func newOrdersSub() (*subscribers.OrdersChunksSubscriber, *importlogtest.FakeRep
 func customersChunk(importID uuid.UUID, created, incomplete, failed int, last bool, when time.Time) bulkimport.ChunkFacts {
 	return bulkimport.ChunkFacts{ImportID: importID, ChunkID: uuid.New(), Kind: bulkimport.KindCustomerAccounts,
 		FileName: "customers.xlsx", ActorMembershipID: uuid.New(), Created: created, Incomplete: incomplete, Failed: failed,
-		LastChunk: last, At: when}
+		Holds: holdsOf(failed), LastChunk: last, At: when}
 }
 
 // Each landed customer_accounts chunk adds its counts to the import's one log line, once.

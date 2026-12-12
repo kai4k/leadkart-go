@@ -59,7 +59,7 @@ func newReleaseRig() *releaseRig {
 	now := func() time.Time { return at }
 	sup := command.NewImportSuppliersHandler(tenantUoW{}, r.suppliers, r.held, r.chunks, now,
 		func() supplier.ID { return supplier.ID(ids.NewV7().String()) }, uuid.New)
-	pay := command.NewImportOpeningPayableRowsHandler(tenantUoW{}, r.payables, r.suppliers, r.held, r.chunks, now,
+	pay := command.NewImportOpeningPayablesHandler(tenantUoW{}, r.payables, r.suppliers, r.held, r.chunks, now,
 		func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }, uuid.New)
 	r.sub = subscribers.NewHeldRowsReleasedSubscriber(sup, pay, slog.New(slog.NewJSONHandler(r.logs, nil)))
 	return r

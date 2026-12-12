@@ -28,8 +28,8 @@ import (
 // Postgres and the outbox: GET /api/v1/imports/inbox, GET /api/v1/imports/inbox/{rowId} and
 // PATCH /api/v1/imports/inbox/{rowId}, wired as cmd/api wires them.
 
-// newInboxWorld is a chain fixture serving the per-row kinds and the imports module with its retry,
-// every kind's handler over the one ledger, as main builds them (wireImporting).
+// newInboxWorld is a chain fixture serving the per-row kinds (each with its own retry route) and the imports
+// module, as main builds them (wireImporting).
 func newInboxWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	t.Helper()
 	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {

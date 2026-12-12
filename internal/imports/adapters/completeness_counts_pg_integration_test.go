@@ -38,7 +38,7 @@ func TestCompletenessCounts_Imports_OpenInboxRowsPerKind(t *testing.T) {
 	require.NoError(t, r.rows.UpdateByID(t.Context(), r.tid, dismissed.ID(), func(row *inbox.Row) (bool, error) {
 		return true, row.Dismiss("Duplicate", importlog.Actor{MembershipID: membership.ID(uuid.NewString())}, t0.Add(time.Minute))
 	}))
-	require.NoError(t, r.claimKeys(t, uuid.NewString(), bulkimport.KindSuppliers, map[string]string{"S1": uuid.NewString()}))
+	r.claimKeys(t, uuid.NewString(), bulkimport.KindSuppliers, map[string]string{"S1": uuid.NewString()})
 	other := newLedgerRig(t)
 	other.holdRows(t, uuid.NewString(), bulkimport.KindBatches, held("B1", `{"source_key":"B1"}`))
 

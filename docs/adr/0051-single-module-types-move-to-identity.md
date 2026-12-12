@@ -143,7 +143,7 @@ The conformance redesign (design §4.9, I1, I2) closes `internal/common`: every 
 - `homefacts`: the Home read-contract values (its interfaces moved to their consumers)
 - `leadscope`: `Reach`, `Scope` and the pure visibility rule (its interfaces moved to their consumers)
 - `hierarchy`: `Node` and pure tree helpers (`Reader` moved to its consumers)
-- `bulkimport`: the bulk-import published language (ADR 0084). The `Ledger` interface is the one recorded impurity and goes with the import seam (Task X3)
+- `bulkimport`: the bulk-import published language (ADR 0084). The `Ledger` interface, its one recorded impurity, went with the import seam (Task X3)
 - `drugschedule`: drug schedule table
 - `indianfy`: Indian number and name formatting
 - `refdata/pincode`: the pincode table

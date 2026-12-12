@@ -95,7 +95,7 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 		t.Fatalf("wireIdentity: %v", err)
 	}
 
-	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformapp.Application{}, wireInventory(depsOf(pool, nil), importDeps{}), crmapp.Application{}, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil), importDeps{}), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
+	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformapp.Application{}, wireInventory(depsOf(pool, nil)), crmapp.Application{}, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
 	t.Cleanup(srv.Close)
 
 	full := ids.NewV7().String()
@@ -205,7 +205,7 @@ func TestHTTPFlow_LoginInvalidCredentials_Returns401(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wireIdentity: %v", err)
 	}
-	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformapp.Application{}, wireInventory(depsOf(pool, nil), importDeps{}), crmapp.Application{}, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil), importDeps{}), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
+	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformapp.Application{}, wireInventory(depsOf(pool, nil)), crmapp.Application{}, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
 	t.Cleanup(srv.Close)
 
 	resp := postJSON(t, srv.URL+"/api/v1/auth/login", ports.LoginRequest{

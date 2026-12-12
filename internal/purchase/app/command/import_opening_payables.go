@@ -35,7 +35,7 @@ type ImportOpeningPayableRowsCommand struct {
 	ChunkID  uuid.UUID
 }
 
-// ImportOpeningPayableRowsHandler lands a chunk of a supplier's open bills row by row (ADR 0081, design
+// ImportOpeningPayablesHandler lands a chunk of a supplier's open bills row by row (ADR 0081, design
 // 2026-12-12 §4.3): what the company owed a supplier at the cut-over. Every row ends created, already
 // there (its key is on an entry), or to fix. bulkimport.Triage applies rules 1 to 3 (the record is its own
 // claim); this handler the row rules ([readPayableRow]), rule 5 (the supplier is linked through the
@@ -47,7 +47,7 @@ type ImportOpeningPayableRowsCommand struct {
 // Registered event), then ONE OpeningPayablesImportedV1 that carries the chunk's claims and its to-fix
 // rows for the Import inbox, which the imports module projects. A retry reads its held rows, lands them
 // the same way under their import, and its event names them (Retried).
-type ImportOpeningPayableRowsHandler struct {
+type ImportOpeningPayablesHandler struct {
 	uow        pg.TenantUnitOfWork
 	payables   openingpayable.Repository
 	suppliers  supplier.Repository
@@ -58,19 +58,19 @@ type ImportOpeningPayableRowsHandler struct {
 	newChunkID func() uuid.UUID
 }
 
-// NewImportOpeningPayableRowsHandler wires the handler; every dependency is required.
-func NewImportOpeningPayableRowsHandler(uow pg.TenantUnitOfWork, payables openingpayable.Repository, suppliers supplier.Repository, held HeldRowReader,
+// NewImportOpeningPayablesHandler wires the handler; every dependency is required.
+func NewImportOpeningPayablesHandler(uow pg.TenantUnitOfWork, payables openingpayable.Repository, suppliers supplier.Repository, held HeldRowReader,
 	events ImportEventEnqueuer, now func() time.Time, newID func() openingpayable.ID, newChunkID func() uuid.UUID,
-) ImportOpeningPayableRowsHandler {
+) ImportOpeningPayablesHandler {
 	if uow == nil || payables == nil || suppliers == nil || held == nil || events == nil || now == nil || newID == nil || newChunkID == nil {
-		panic("command: NewImportOpeningPayableRowsHandler all dependencies required")
+		panic("command: NewImportOpeningPayablesHandler all dependencies required")
 	}
-	return ImportOpeningPayableRowsHandler{uow: uow, payables: payables, suppliers: suppliers, held: held, events: events,
+	return ImportOpeningPayablesHandler{uow: uow, payables: payables, suppliers: suppliers, held: held, events: events,
 		now: now, newID: newID, newChunkID: newChunkID}
 }
 
 // Handle lands the chunk and answers every row's outcome, in row order ([bulkimport.RunChunk]).
-func (h ImportOpeningPayableRowsHandler) Handle(ctx context.Context, cmd ImportOpeningPayableRowsCommand) (bulkimport.LandingResult, error) {
+func (h ImportOpeningPayablesHandler) Handle(ctx context.Context, cmd ImportOpeningPayableRowsCommand) (bulkimport.LandingResult, error) {
 	return bulkimport.RunChunk(ctx, bulkimport.ChunkSteps[ImportOpeningPayableRow]{Kind: bulkimport.KindOpeningPayables, InTenantTx: h.uow.WithinTenantTx, Read: readHeld(h.held), Conflict: keyTaken,
 		Dry: func(ctx context.Context, req bulkimport.LandingRequest[ImportOpeningPayableRow]) ([]bulkimport.Landed, error) {
 			out, _, _, err := h.decide(ctx, cmd, req, false, h.now())
@@ -86,7 +86,7 @@ func (h ImportOpeningPayableRowsHandler) Handle(ctx context.Context, cmd ImportO
 // land writes what decide judged, in the transaction on ctx: the entries (their Registered event drains
 // with them) and the chunk's event, which carries the claims, the to-fix rows to hold and, on a retry, how
 // each retried row landed.
-func (h ImportOpeningPayableRowsHandler) land(ctx context.Context, cmd ImportOpeningPayableRowsCommand, req bulkimport.LandingRequest[ImportOpeningPayableRow], retry *bulkimport.RetryOf, now time.Time) ([]bulkimport.Landed, error) {
+func (h ImportOpeningPayablesHandler) land(ctx context.Context, cmd ImportOpeningPayableRowsCommand, req bulkimport.LandingRequest[ImportOpeningPayableRow], retry *bulkimport.RetryOf, now time.Time) ([]bulkimport.Landed, error) {
 	out, made, holds, err := h.decide(ctx, cmd, req, retry != nil, now)
 	if err != nil {
 		return nil, err
@@ -132,7 +132,7 @@ type payableDraft struct {
 
 // decide judges every row of the chunk and builds the entries of the rows that land, in row order, and the
 // to-fix rows as the inbox would hold them (none on a retry: they are held already). It reads only.
-func (h ImportOpeningPayableRowsHandler) decide(ctx context.Context, cmd ImportOpeningPayableRowsCommand, req bulkimport.LandingRequest[ImportOpeningPayableRow], retry bool, now time.Time) ([]bulkimport.Landed, []*openingpayable.OpeningPayable, []bulkimport.Held, error) {
+func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpeningPayableRowsCommand, req bulkimport.LandingRequest[ImportOpeningPayableRow], retry bool, now time.Time) ([]bulkimport.Landed, []*openingpayable.OpeningPayable, []bulkimport.Held, error) {
 	rows := req.Rows
 	keys := make([]string, len(rows))
 	for i, r := range rows {
@@ -199,7 +199,7 @@ func (h ImportOpeningPayableRowsHandler) decide(ctx context.Context, cmd ImportO
 // link reads the rows Triage left undecided (the row rules) and links each to its supplier by the
 // suppliers' own source keys: a key no supplier carries makes the row wait for it (waiting_for), unless a
 // dry run assumes it landed. The drafts are by row index; a row with a reason is still a draft.
-func (h ImportOpeningPayableRowsHandler) link(ctx context.Context, tid tenant.ID, req bulkimport.LandingRequest[ImportOpeningPayableRow], out []bulkimport.Landed, today time.Time) (map[int]*payableDraft, error) {
+func (h ImportOpeningPayablesHandler) link(ctx context.Context, tid tenant.ID, req bulkimport.LandingRequest[ImportOpeningPayableRow], out []bulkimport.Landed, today time.Time) (map[int]*payableDraft, error) {
 	drafts := make(map[int]*payableDraft, len(out))
 	var partyKeys []string
 	for i := range out {
@@ -242,7 +242,7 @@ func (h ImportOpeningPayableRowsHandler) link(ctx context.Context, tid tenant.ID
 // readPosted reads what the rows that can land depend on: the entries already holding their natural keys
 // (posted, by key) and the payment terms of their suppliers (the days a missing due date is worked out from;
 // bill.TermsDays: capped for a micro or small supplier, as a posted bill's due date is).
-func (h ImportOpeningPayableRowsHandler) readPosted(ctx context.Context, tid tenant.ID, drafts map[int]*payableDraft) (map[openingpayable.Key]openingpayable.ID, map[string]int, error) {
+func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenant.ID, drafts map[int]*payableDraft) (map[openingpayable.Key]openingpayable.ID, map[string]int, error) {
 	var keys []openingpayable.Key
 	var suppliers []supplier.ID
 	seen := map[string]bool{}
@@ -293,7 +293,7 @@ func clashes(d *payableDraft, i int, first map[payableKey]int, posted map[openin
 
 // entry builds the opening payable a landing row posts, carrying its origin (the import and the row's
 // key). A missing due date is the bill date plus termsDays.
-func (h ImportOpeningPayableRowsHandler) entry(cmd ImportOpeningPayableRowsCommand, importID uuid.UUID, key string, d *payableDraft, termsDays int, now time.Time) (*openingpayable.OpeningPayable, error) {
+func (h ImportOpeningPayablesHandler) entry(cmd ImportOpeningPayableRowsCommand, importID uuid.UUID, key string, d *payableDraft, termsDays int, now time.Time) (*openingpayable.OpeningPayable, error) {
 	origin, err := bulkimport.NewOrigin(importID, key)
 	if err != nil {
 		return nil, err

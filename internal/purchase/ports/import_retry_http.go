@@ -32,7 +32,7 @@ func retrySuppliers(h *command.ImportSuppliersHandler) bulkimporthttp.RetryFunc 
 }
 
 // retryOpeningPayables is the opening_payables kind's retry.
-func retryOpeningPayables(h *command.ImportOpeningPayableRowsHandler) bulkimporthttp.RetryFunc {
+func retryOpeningPayables(h *command.ImportOpeningPayablesHandler) bulkimporthttp.RetryFunc {
 	return func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
 		return h.Handle(ctx, command.ImportOpeningPayableRowsCommand{TenantID: tenant.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
 	}

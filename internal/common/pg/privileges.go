@@ -81,10 +81,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		// The import log is updated as chunks arrive and never deleted; its chunk ledger is append-only (ADR 0080).
 		"imports.import_log":    {"SELECT", "INSERT", "UPDATE"},
 		"imports.import_chunks": {"SELECT", "INSERT"},
-		// A claimed source key is never rewritten or deleted; an inbox row is resolved or dismissed, never
-		// deleted (ADR 0081).
-		"imports.source_keys": {"SELECT", "INSERT"},
-		"imports.inbox_rows":  {"SELECT", "INSERT", "UPDATE"},
+		// An inbox row is resolved or dismissed, never deleted (ADR 0081).
+		"imports.inbox_rows": {"SELECT", "INSERT", "UPDATE"},
 		// The claimed keys read model of the inbox's projection: added once, never changed or deleted.
 		"imports.claimed_keys": {"SELECT", "INSERT"},
 		// The opening balances of the workbook importer are never deleted; an opening receivable is posted

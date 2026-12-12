@@ -28,7 +28,7 @@ type Commands struct {
 	ImportSuppliers *command.ImportSuppliersHandler
 	// ImportOpeningPayables lands an opening_payables workbook chunk row by row (design 2026-12-12 §4.3). Nil
 	// until the composition root wires it: Purchase then serves no such route.
-	ImportOpeningPayables *command.ImportOpeningPayableRowsHandler
+	ImportOpeningPayables *command.ImportOpeningPayablesHandler
 	CreateMaterial        command.CreateMaterialHandler
 	ChangeMaterial        command.ChangeMaterialHandler
 	CreatePurchaseOrder   command.CreatePurchaseOrderHandler

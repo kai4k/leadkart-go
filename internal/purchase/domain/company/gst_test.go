@@ -28,3 +28,14 @@ func TestGST_State(t *testing.T) {
 		t.Fatalf("missing = %+v", miss)
 	}
 }
+
+// ErrMissingGSTIN is Purchase's own sentinel: a company without a GSTIN matches it and the kernel's
+// ErrMissingField, but another record's missing field does not match it.
+func TestErrMissingGSTIN_IsNotEveryMissingField(t *testing.T) {
+	t.Parallel()
+	_, err := company.GST{ID: "t-1", Name: "Medisun"}.State()
+	require.ErrorIs(t, err, company.ErrMissingGSTIN)
+	require.ErrorIs(t, err, completeness.ErrMissingField)
+	other := &completeness.MissingError{Kind: completeness.KindCompany, RecordID: "t-1", Field: "pan", Action: completeness.ActionPurchasing}
+	require.NotErrorIs(t, other, company.ErrMissingGSTIN)
+}

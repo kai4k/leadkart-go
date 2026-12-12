@@ -450,7 +450,7 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *t
 		t.Fatalf("one-connection pool: %v", err)
 	}
 	t.Cleanup(one.Close)
-	app := wirePurchase(depsOf(one, time.Now), importDeps{Ledger: importLedger(wireImports(depsOf(one, time.Now)))})
+	app := wirePurchase(depsOf(one, time.Now))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()

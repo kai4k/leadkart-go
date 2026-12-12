@@ -128,25 +128,6 @@ func TestTriageImport_ARetryRepeatsNoImport(t *testing.T) {
 	require.Equal(t, "r1", got[0].ID)
 }
 
-// A chunk's landing claims its created and incomplete rows (key → record) and names the incomplete
-// ones, so the inbox rows the claim resolves read how their record landed.
-func TestLandingOf_ClaimsTheLandedRows(t *testing.T) {
-	t.Parallel()
-	holds := []bulkimport.Held{{SourceKey: "S4"}}
-	l := bulkimport.LandingOf([]bulkimport.Landed{
-		{SourceKey: "S1", State: bulkimport.StateCreated, ID: "r1"},
-		{SourceKey: "S2", State: bulkimport.StateIncomplete, ID: "r2"},
-		{SourceKey: "S3", State: bulkimport.StateAlreadyThere, ID: "r3"},
-		{SourceKey: "S4", State: bulkimport.StateToFix},
-	}, holds)
-	require.Equal(t, map[string]string{"S1": "r1", "S2": "r2"}, l.Claims)
-	require.Equal(t, map[string]bool{"S2": true}, l.Incomplete)
-	require.Equal(t, holds, l.Holds)
-
-	none := bulkimport.LandingOf([]bulkimport.Landed{{SourceKey: "S1", State: bulkimport.StateCreated, ID: "r1"}}, nil)
-	require.Nil(t, none.Incomplete)
-}
-
 // The name cell's member is the kind's: batches name theirs batch_number, every other kind name. It
 // is a fact of the published language, not a method a row implements (conformance L0 fix round 1:
 // a kernel leaf declares no interface beyond its type-parameter constraints).

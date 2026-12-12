@@ -44,7 +44,6 @@ import (
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
-	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
@@ -126,12 +125,10 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	ordersports.AddRoutes(mux, log, orders, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
-	// Purchase serves its workbook import only when wired (cmd/api, importDeps): mounted wired, as in production
-	purchase := purchaseapp.Application{Now: time.Now, Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}, ImportOpeningPayables: &purchasecommand.ImportOpeningPayableRowsHandler{}}}
+	// Purchase serves its workbook import only when wired (cmd/api): mounted wired, as in production
+	purchase := purchaseapp.Application{Now: time.Now, Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}, ImportOpeningPayables: &purchasecommand.ImportOpeningPayablesHandler{}}}
 	purchaseports.AddRoutes(mux, log, purchase, verifier, validator)
-	// the Import inbox serves its retry only when wired (cmd/api, withInboxRetry): mounted wired, as in production
-	importsports.AddRoutes(mux, log, importsapp.Application{Commands: importsapp.Commands{
-		RetryRow: &importscommand.RetryRowHandler{}}}, verifier, validator)
+	importsports.AddRoutes(mux, log, importsapp.Application{}, verifier, validator)
 	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, homequery.ApprovalQueueHandler{}, nil, verifier, validator)
 	// The Home serves GET /data-completeness only when wired (cmd/api buildHomeApp): mounted wired, as in production
 	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []homequery.CompletenessCounter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})

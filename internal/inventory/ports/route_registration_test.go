@@ -54,7 +54,7 @@ func TestArch_RouteRegistration_NoConflicts(t *testing.T) {
 }
 
 // Each catalogue import (products, batches) is served only once the composition root wires it (its
-// ledger and budget): an Inventory app without it has no such route, so the request is a 404, never a
+// commands and budget): an Inventory app without it has no such route, so the request is a 404, never a
 // nil handler's 500 (the rule Orders' imports follow).
 func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
 	t.Parallel()

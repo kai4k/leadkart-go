@@ -78,6 +78,9 @@ type e2eFixture struct {
 	// person's stamp and then log the person in again evict it (evictStamp), as the
 	// production stamp-rotation subscriber does.
 	stamps *adapters.SecurityStampCache
+	// abort, when set, cancels every request of the fixture once closed, and each request carries a
+	// timeout: a rig that bounds its steps (import_conformance_e2e_test.go) sets it.
+	abort <-chan struct{}
 }
 
 func newE2EFixture(t *testing.T) e2eFixture {
@@ -181,10 +184,10 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 	if err != nil {
 		t.Fatalf("trusted proxies: %v", err)
 	}
-	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, now)), wireInventory(depsOf(pool, nil), importDeps{}), wireCrm(depsOf(pool, now)), wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, appsNow), importDeps{}), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator,
+	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, now)), wireInventory(depsOf(pool, nil)), wireCrm(depsOf(pool, now)), wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, appsNow)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator,
 		withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.Meter("leadkart/e2e")), time.Now),
 		withHome(wireHome(depsOf(pool, homeNow))),
-		withPurchase(wirePurchase(depsOf(pool, time.Now), importDeps{Ledger: importLedger(wireImports(depsOf(pool, time.Now)))})))))
+		withPurchase(wirePurchase(depsOf(pool, time.Now))))))
 	t.Cleanup(srv.Close)
 	return e2eFixture{
 		URL:     srv.URL,
@@ -461,6 +464,18 @@ func (f e2eFixture) tryDo(ctx context.Context, method, path, token string, body 
 			return httpResp{}, fmt.Errorf("encode body: %w", err)
 		}
 		buf = enc
+	}
+	if f.abort != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		go func() {
+			select {
+			case <-f.abort:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
 	}
 	req, err := http.NewRequestWithContext(ctx, method, f.URL+path, buf)
 	if err != nil {

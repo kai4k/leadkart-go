@@ -93,7 +93,7 @@ func (r *projectionRig) deliver(t *testing.T, kind bulkimport.Kind, importID uui
 	}
 	f.Failed = len(f.Holds)
 	return r.tx.WithinTenantTx(t.Context(), r.tid.String(), func(ctx context.Context) error {
-		if err := r.apply.Handle(ctx, command.ApplyChunk{TenantID: r.tid, Kind: kind, Facts: f}); err != nil {
+		if _, err := r.apply.Handle(ctx, command.ApplyChunk{TenantID: r.tid, Kind: kind, Facts: f}); err != nil {
 			return err
 		}
 		return r.record.Handle(ctx, command.ChunkOutcome{Facts: f, TenantID: r.tid, Committed: true})
@@ -213,7 +213,7 @@ func TestImportInbox_ApplyAndRecordAreOneTransaction(t *testing.T) {
 	err := r.tx.WithinTenantTx(t.Context(), r.tid.String(), func(ctx context.Context) error {
 		f := facts
 		f.Kind, f.ImportID, f.FileName, f.ActorMembershipID, f.At, f.Failed = bulkimport.KindProducts, imp, "f.xlsx", r.actor, t0, 1
-		if err := r.apply.Handle(ctx, command.ApplyChunk{TenantID: r.tid, Kind: bulkimport.KindProducts, Facts: f}); err != nil {
+		if _, err := r.apply.Handle(ctx, command.ApplyChunk{TenantID: r.tid, Kind: bulkimport.KindProducts, Facts: f}); err != nil {
 			return err
 		}
 		return context.Canceled // the record step fails: W2, everything rolls back

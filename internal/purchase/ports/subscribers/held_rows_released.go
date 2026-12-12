@@ -27,12 +27,12 @@ const HandlerHeldRowsReleased = "purchase.subscribers.HeldRowsReleased"
 // owning module retries its own rows.
 type HeldRowsReleasedSubscriber struct {
 	suppliers command.ImportSuppliersHandler
-	payables  command.ImportOpeningPayableRowsHandler
+	payables  command.ImportOpeningPayablesHandler
 	log       *slog.Logger
 }
 
 // NewHeldRowsReleasedSubscriber wires the subscriber. log is required.
-func NewHeldRowsReleasedSubscriber(suppliers command.ImportSuppliersHandler, payables command.ImportOpeningPayableRowsHandler, log *slog.Logger) *HeldRowsReleasedSubscriber {
+func NewHeldRowsReleasedSubscriber(suppliers command.ImportSuppliersHandler, payables command.ImportOpeningPayablesHandler, log *slog.Logger) *HeldRowsReleasedSubscriber {
 	if log == nil {
 		panic("subscribers: NewHeldRowsReleasedSubscriber log required")
 	}

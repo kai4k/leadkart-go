@@ -36,6 +36,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
+	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 )
 
@@ -46,7 +47,7 @@ import (
 func newE2EChainFixture(t *testing.T, mutate func(*config.AppConfig)) (e2eFixture, identityWiring) {
 	t.Helper()
 	return newE2EChainFixtureOf(t, mutate, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
-		return crmapp.Application{}, wireOrders(depsOf(pool, nil), importDeps{}), nil
+		return crmapp.Application{}, wireOrders(depsOf(pool, nil)), nil
 	})
 }
 
@@ -54,6 +55,16 @@ func newE2EChainFixture(t *testing.T, mutate func(*config.AppConfig)) (e2eFixtur
 // compose builds (a test that needs the real CRM, or a module wired over another).
 func newE2EChainFixtureOf(t *testing.T, mutate func(*config.AppConfig),
 	compose func(*pgxpool.Pool, identityWiring) (crmapp.Application, ordersapp.Application, []serverOption),
+) (e2eFixture, identityWiring) {
+	t.Helper()
+	return newE2EChainFixtureWith(t, mutate, compose, nil)
+}
+
+// newE2EChainFixtureWith is newE2EChainFixtureOf with Inventory composed by inventoryOf (nil: the host's
+// own wiring on the fixture's pool), for a test that serves Inventory from a pool of its own.
+func newE2EChainFixtureWith(t *testing.T, mutate func(*config.AppConfig),
+	compose func(*pgxpool.Pool, identityWiring) (crmapp.Application, ordersapp.Application, []serverOption),
+	inventoryOf func(*pgxpool.Pool) inventoryapp.Application,
 ) (e2eFixture, identityWiring) {
 	t.Helper()
 	pool := startWiredPostgresForHTTP(t)
@@ -74,8 +85,10 @@ func newE2EChainFixtureOf(t *testing.T, mutate func(*config.AppConfig),
 	}
 	crm, orders, opts := compose(pool, wiring)
 	// Inventory's catalogue kinds wired, as cmd/api wires them, so the catalogue e2e reaches its handlers.
-	imports := wireImports(depsOf(pool, time.Now))
-	inventory := wireInventory(depsOf(pool, nil), importDeps{Ledger: importLedger(imports)})
+	inventory := wireInventory(depsOf(pool, nil))
+	if inventoryOf != nil {
+		inventory = inventoryOf(pool)
+	}
 	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), inventory, crm, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), orders, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, append(opts, withBulkImports(wiring.BulkImport))...)))
 	t.Cleanup(srv.Close)
 	return e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}, wiring

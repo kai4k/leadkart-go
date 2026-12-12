@@ -30,7 +30,7 @@ func wirePurchase(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	now := func() time.Time { return time.Now().UTC() }
 	supplierImport := purchasecommand.NewImportSuppliersHandler(tx, suppliers, deps.HeldRows, purchaseadapters.NewOutboxEnqueuer(), now,
 		func() supplier.ID { return supplier.ID(ids.NewV7().String()) }, ids.NewV7)
-	payableImport := purchasecommand.NewImportOpeningPayableRowsHandler(tx, payables, suppliers, deps.HeldRows, purchaseadapters.NewOutboxEnqueuer(), now,
+	payableImport := purchasecommand.NewImportOpeningPayablesHandler(tx, payables, suppliers, deps.HeldRows, purchaseadapters.NewOutboxEnqueuer(), now,
 		func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }, ids.NewV7)
 	heldRowsReleasedSub := purchasesubscribers.NewHeldRowsReleasedSubscriber(supplierImport, payableImport, logger)
 	// Purchase daily scan: orders past their expected date, bills coming due (one alert a day each).

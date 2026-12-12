@@ -242,7 +242,8 @@ func TestImportInbox_ApplyingOneChunkTwiceWithoutTheLedgerHoldsEachRowOnce(t *te
 		Failed: 2, Holds: []bulkimport.Held{held("K1", `{"source_key":"K1"}`), held("K2", `{"source_key":"K2"}`)}}
 	for range 2 {
 		err := r.tx.WithinTenantTx(t.Context(), r.tid.String(), func(ctx context.Context) error {
-			return r.apply.Handle(ctx, command.ApplyChunk{TenantID: r.tid, Kind: bulkimport.KindProducts, Facts: f})
+			_, err := r.apply.Handle(ctx, command.ApplyChunk{TenantID: r.tid, Kind: bulkimport.KindProducts, Facts: f})
+			return err
 		})
 		require.NoError(t, err)
 	}

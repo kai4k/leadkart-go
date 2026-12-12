@@ -33,7 +33,6 @@ func TestEditRow_KeepsAValidSourceKey(t *testing.T) {
 	require.Equal(t, inbox.StatusOpen, got.Status(), "an edit lands nothing")
 	require.Equal(t, before+1, got.Version())
 	require.JSONEq(t, `{"source_key":"P9","name":"NEMOCIN 500 INJ","sku":"NEM500-B"}`, string(got.Payload()))
-	require.Empty(t, r.calls, "no lander runs")
 }
 
 func TestEditRow_KeylessRowNamesItsKey(t *testing.T) {

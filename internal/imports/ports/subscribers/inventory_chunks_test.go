@@ -18,7 +18,7 @@ import (
 
 func catalogChunk(importID uuid.UUID, kind bulkimport.Kind, created, failed int, last bool, when time.Time) bulkimport.ChunkFacts {
 	return bulkimport.ChunkFacts{ImportID: importID, ChunkID: uuid.New(), Kind: kind, FileName: "nemo.xlsx",
-		ActorMembershipID: uuid.New(), Created: created, Failed: failed, LastChunk: last, At: when}
+		ActorMembershipID: uuid.New(), Created: created, Failed: failed, Holds: holdsOf(failed), LastChunk: last, At: when}
 }
 
 // Inventory's catalogue chunks land in their import's log line, each counted once.
