@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every request carries t.Context(); the log's router and forwarder
-// stop with the test (runImportLog); the one-connection test bounds each step itself (within).
+// stop with the test (runImportLog); the one-connection test bounds each step with a watchdog (within).
 //
 // arch-test:no-synctest — HTTP round trips, Postgres and the outbox on the real clock.
 
@@ -138,19 +138,16 @@ func onePoolOf(t *testing.T, pool *pgxpool.Pool) *pgxpool.Pool {
 	return one
 }
 
-// within fails the test when step does not return in d: a step that waits on a second connection.
-func within(t *testing.T, d time.Duration, what string, step func()) {
+// within runs step on the test goroutine with a watchdog: a step that waits for a connection it cannot get
+// is released after d by closing pool (its blocked acquires fail), and the test fails.
+func within(t *testing.T, d time.Duration, what string, pool *pgxpool.Pool, step func()) {
 	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		step()
-	}()
-	select {
-	case <-done:
-	case <-time.After(d):
-		t.Fatalf("%s did not return in %s: it waits for a connection it cannot get", what, d)
-	}
+	timer := time.AfterFunc(d, func() {
+		t.Errorf("%s did not return in %s: it waits for a connection it cannot get", what, d)
+		pool.Close()
+	})
+	defer timer.Stop()
+	step()
 }
 
 // post sends one chunk as the owner, under a fresh command id.
@@ -365,8 +362,42 @@ func TestImportInbox_RedeliveredReleaseLandsNothingTwice(t *testing.T) {
 	}
 	batchID := resolved[0].RecordID
 	c := catalogClient{f: r.f, owner: r.owner}
-	if stock, moves := c.onHand(t, batchID); stock != 10 || len(moves) != 1 {
-		t.Fatalf("before: on hand %d, movements %d, want 10 and 1", stock, len(moves))
+	token := r.owner.AccessToken
+	b := r.f.do(t, http.MethodGet, "/api/v1/inventory/batches/"+batchID, token, nil)
+	r.f.wantStatus(t, "GET batch", b, http.StatusOK)
+	productID := decodeInto[struct {
+		ProductID string `json:"product_id"`
+	}](t, b.body).ProductID
+	// the product's whole stock: its batches and its ledger, whichever batch carries them
+	stockOf := func() (batches, movements int, onHand int64) {
+		lb := r.f.do(t, http.MethodGet, "/api/v1/inventory/products/"+productID+"/batches", token, nil)
+		r.f.wantStatus(t, "list batches", lb, http.StatusOK)
+		for _, it := range decodeInto[struct {
+			Items []struct {
+				QuantityOnHand int64 `json:"quantity_on_hand"`
+			} `json:"items"`
+		}](t, lb.body).Items {
+			batches++
+			onHand += it.QuantityOnHand
+		}
+		lm := r.f.do(t, http.MethodGet, "/api/v1/inventory/products/"+productID+"/movements", token, nil)
+		r.f.wantStatus(t, "list movements", lm, http.StatusOK)
+		movements = len(decodeInto[struct {
+			Items []json.RawMessage `json:"items"`
+		}](t, lm.body).Items)
+		return batches, movements, onHand
+	}
+	if nb, nm, stock := stockOf(); nb != 1 || nm != 1 || stock != 10 {
+		t.Fatalf("before: %d batches, %d movements, %d on hand for the product, want 1, 1 and 10", nb, nm, stock)
+	}
+	lineOf := func() inboxLogLine {
+		res := r.f.do(t, http.MethodGet, "/api/v1/imports/"+impB.String(), token, nil)
+		r.f.wantStatus(t, "GET import", res, http.StatusOK)
+		return decodeInto[inboxLogLine](t, res.body)
+	}
+	lineBefore := lineOf()
+	if lineBefore.CreatedCount != 1 {
+		t.Fatalf("batches line before the redelivery = %+v, want created 1", lineBefore)
 	}
 	releases := r.releasedOf("batches")
 	if len(releases) == 0 {
@@ -380,16 +411,20 @@ func TestImportInbox_RedeliveredReleaseLandsNothingTwice(t *testing.T) {
 			}
 		}
 	}
-	if stock, moves := c.onHand(t, batchID); stock != 10 || len(moves) != 1 {
-		t.Fatalf("after: on hand %d, movements %d, want 10 and 1", stock, len(moves))
+	// the outbox drains in order: once a chunk sent after the redelivery shows on its log line, every event the
+	// redelivery emitted was handled before it
+	marker := uuid.New()
+	wantCatalogStates(t, "marker", c.products(t, marker, inventorycommand.ImportProductRow{Key: "PM", Name: "MARKER 10"}), bulkimport.StateIncomplete)
+	r.waitCreated(t, "the marker chunk's log line", marker, 1)
+	if nb, nm, stock := stockOf(); nb != 1 || nm != 1 || stock != 10 {
+		t.Fatalf("after: %d batches, %d movements, %d on hand for the product, want 1, 1 and 10", nb, nm, stock)
 	}
-	after := inboxRows(t, r.f, r.owner.AccessToken, "batches", "resolved")
+	after := inboxRows(t, r.f, token, "batches", "resolved")
 	if len(after) != 1 || after[0].Version != resolved[0].Version || after[0].RecordID != batchID {
 		t.Fatalf("batch rows after = %+v, want B1 untouched at %+v", after, resolved[0])
 	}
-	line := r.f.do(t, http.MethodGet, "/api/v1/imports/"+impB.String(), r.owner.AccessToken, nil)
-	if got := decodeInto[inboxLogLine](t, line.body); got.CreatedCount != 1 {
-		t.Fatalf("batches line after the redelivery = %+v, want created 1", got)
+	if got := lineOf(); got != lineBefore {
+		t.Fatalf("batches line after the redelivery = %+v, want it as the cascade left it, %+v", got, lineBefore)
 	}
 }
 
@@ -398,9 +433,9 @@ func TestImportInbox_RedeliveredReleaseLandsNothingTwice(t *testing.T) {
 // first would never return.
 func TestImports_NoChunkOpensASecondConnection(t *testing.T) {
 	r := newConformanceRig(t, conformanceOpts{oneConnection: true})
-	within(t, 90*time.Second, "the catalogue chunks and their cascade", func() { r.productsToBatches(t) })
-	within(t, 90*time.Second, "the customers chunks and their cascade", func() { r.customersToReceivables(t) })
-	within(t, 90*time.Second, "the suppliers chunks and their cascade", func() { r.suppliersToPayables(t) })
+	within(t, 90*time.Second, "the catalogue chunks and their cascade", r.importPool, func() { r.productsToBatches(t) })
+	within(t, 90*time.Second, "the customers chunks and their cascade", r.importPool, func() { r.customersToReceivables(t) })
+	within(t, 90*time.Second, "the suppliers chunks and their cascade", r.importPool, func() { r.suppliersToPayables(t) })
 	if n := r.importPool.Config().MaxConns; n != 1 {
 		t.Fatalf("the importing pool holds %d connections, want 1", n)
 	}
@@ -514,8 +549,20 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 		body := func(imp uuid.UUID) any {
 			return bulkimport.LandingRequest[purchasecommand.ImportOpeningPayableRow]{ImportID: imp, FileName: "b.xlsx", LastChunk: true, Rows: []purchasecommand.ImportOpeningPayableRow{row}}
 		}
-		wantLandedOnce(t, commitConcurrently(t.Context(), r.f, r.owner.AccessToken, path, 3, body), func() bulkimport.Landed {
+		got := commitConcurrently(t.Context(), r.f, r.owner.AccessToken, path, 3, body)
+		wantLandedOnce(t, got, func() bulkimport.Landed {
 			return r.post(t, path, body(uuid.New()))[0]
+		})
+		// a loser that was told it clashes was held; the winner's claim resolves that row whichever came first
+		var clashes int
+		for _, o := range got {
+			if o.clash != "" {
+				clashes++
+			}
+		}
+		waitFor(t, "no open payable row is left", func() bool {
+			return len(inboxRows(t, r.f, r.owner.AccessToken, "opening_payables", "open")) == 0 &&
+				len(inboxRows(t, r.f, r.owner.AccessToken, "opening_payables", "resolved")) >= clashes
 		})
 	})
 }

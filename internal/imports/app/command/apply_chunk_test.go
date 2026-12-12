@@ -461,7 +461,7 @@ func TestApplyChunk_ADuplicateInWorkbookStaysOpenInEveryOrder(t *testing.T) {
 	record := "0190e000-0000-7000-8000-0000000000a1"
 	lands := bulkimport.ChunkFacts{Created: 1, Claims: []bulkimport.Claim{{SourceKey: "S1", RecordID: record}}}
 	held := bulkimport.ChunkFacts{Failed: 1, Holds: []bulkimport.Held{dup}}
-	both := bulkimport.ChunkFacts{Created: 1, Failed: 1, Claims: lands.Claims, Holds: held.Holds}
+	both := bulkimport.ChunkFacts{ChunkID: uuid.New(), Created: 1, Failed: 1, Claims: lands.Claims, Holds: held.Holds} // one chunk id: a redelivery is the same chunk
 	for _, tc := range []struct {
 		name   string
 		chunks []bulkimport.ChunkFacts

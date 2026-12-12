@@ -49,7 +49,7 @@ func BulkRoutes() []bulkimporthttp.Route {
 // AddBulkRoutes registers the workbook importer's catalogue kinds ([BulkRoutes]; products, and batches
 // with their opening stock, per-row chunks, ADR 0081) over the company's bulk budget, which each route
 // spends once per dry run or commit after the chunk's start is checked. They ride one permission of
-// their own, and are served only once the composition root wired their commands (their commands).
+// their own, and are served only once the composition root wired their commands.
 func AddBulkRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, budget bulkimporthttp.Limiter, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if budget == nil {
 		panic("inventory ports: AddBulkRoutes budget required")
