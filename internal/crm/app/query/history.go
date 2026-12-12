@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
-	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -42,13 +40,13 @@ type ListAssignmentHistoryQuery struct {
 
 // ListAssignmentHistoryHandler runs the assignment-history read.
 type ListAssignmentHistoryHandler struct {
-	history assignmenthistory.Repository
+	history AssignmentHistoryLister
 }
 
 // NewListAssignmentHistoryHandler wires the handler.
-func NewListAssignmentHistoryHandler(history assignmenthistory.Repository) ListAssignmentHistoryHandler {
+func NewListAssignmentHistoryHandler(history AssignmentHistoryLister) ListAssignmentHistoryHandler {
 	if history == nil {
-		panic("query: NewListAssignmentHistoryHandler history repository required")
+		panic("query: NewListAssignmentHistoryHandler history read model required")
 	}
 	return ListAssignmentHistoryHandler{history: history}
 }
@@ -95,13 +93,13 @@ type ListCallLogsQuery struct {
 
 // ListCallLogsHandler runs the call-log read.
 type ListCallLogsHandler struct {
-	calls calllog.Repository
+	calls CallLogLister
 }
 
 // NewListCallLogsHandler wires the handler.
-func NewListCallLogsHandler(calls calllog.Repository) ListCallLogsHandler {
+func NewListCallLogsHandler(calls CallLogLister) ListCallLogsHandler {
 	if calls == nil {
-		panic("query: NewListCallLogsHandler call-log repository required")
+		panic("query: NewListCallLogsHandler call-log read model required")
 	}
 	return ListCallLogsHandler{calls: calls}
 }

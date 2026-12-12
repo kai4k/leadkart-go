@@ -51,7 +51,7 @@ func TestMembershipCustodySubscriber_RefreshesOnLeavingAndReturning(t *testing.T
 		}, member.String() + "->"},
 	} {
 		store := &custodyStoreSpy{}
-		sub := subscribers.NewMembershipCustodySubscriber(jobs.NewCustodyRefresher(store, custodyDirectory{active: tc.active}), silentLog())
+		sub := subscribers.NewMembershipCustodySubscriber(jobs.NewCustodyRefresher(store, custodyDirectory{active: tc.active}))
 		if err := tc.fire(sub); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

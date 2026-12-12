@@ -108,7 +108,7 @@ func NewMatureLeadScanWorker(scanner LeadScanner, create command.CreateReminderH
 		panic("jobs: NewMatureLeadScanWorker log required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("jobs: NewMatureLeadScanWorker now required")
 	}
 	return &MatureLeadScanWorker{
 		scanner: scanner,

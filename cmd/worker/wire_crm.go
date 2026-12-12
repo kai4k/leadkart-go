@@ -29,15 +29,15 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	newCrmReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
 	crmCreateReminder := crmcommand.NewCreateReminderHandler(crmLeads, crmReminders, tx, time.Now, newCrmReminderID)
 	crmIngest := crmsubscribers.NewPurchasedLeadIngestor(
-		crmcommand.NewIngestPurchasedLeadHandler(crmLeads, time.Now, newCrmLeadID), logger)
+		crmcommand.NewIngestPurchasedLeadHandler(crmLeads, time.Now, newCrmLeadID))
 	crmImportCustomers := crmcommand.NewImportCustomersHandler(tx, crmLeads, crmLeads, bridges.UnboundHeldRows{}, crmadapters.NewOutboxEnqueuer(), time.Now, newCrmLeadID, ids.NewV7)
 	crmHeldRowsReleased := crmsubscribers.NewHeldRowsReleasedSubscriber(crmImportCustomers, logger)
-	crmCallback := crmsubscribers.NewCallbackReminderCreator(crmCreateReminder, logger)
+	crmCallback := crmsubscribers.NewCallbackReminderCreator(crmCreateReminder)
 	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes
 	// it at creation, the membership events refresh it the moment a member leaves or returns, and the
 	// hourly custody sweep repairs the rest. All three read the shared tree reader.
 	reminderCustody := crmadapters.NewReminderCustodyPG(pool, tx)
-	crmMembershipCustody := crmsubscribers.NewMembershipCustodySubscriber(crmjobs.NewCustodyRefresher(reminderCustody, reminderTree), logger)
+	crmMembershipCustody := crmsubscribers.NewMembershipCustodySubscriber(crmjobs.NewCustodyRefresher(reminderCustody, reminderTree))
 
 	// CRM mature-lead daily scan (BRD §4.7) — flags converted leads
 	// with no reorder activity in the configured window.

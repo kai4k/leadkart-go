@@ -73,7 +73,7 @@ func NewLogCallHandler(leads crmlead.Repository, calls calllog.Repository, uow p
 		panic("command: NewLogCallHandler newCallID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewLogCallHandler now required")
 	}
 	return LogCallHandler{leads: leads, calls: calls, uow: uow, now: now, newCallID: newCallID}
 }

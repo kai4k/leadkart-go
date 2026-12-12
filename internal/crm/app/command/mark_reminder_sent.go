@@ -43,7 +43,7 @@ func NewMarkReminderSentHandler(reminders reminder.Repository, leads crmlead.Rep
 		panic("command: NewMarkReminderSentHandler leads repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewMarkReminderSentHandler now required")
 	}
 	return MarkReminderSentHandler{reminders: reminders, leads: leads, now: now}
 }

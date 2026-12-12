@@ -3,7 +3,6 @@ package subscribers
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,15 +27,11 @@ const (
 // identity.membership_left.v1 says (ADR 0077, 0079). An event without a plan is none of its business.
 type MemberHandoverSubscriber struct {
 	handler command.MemberHandoverHandler
-	log     *slog.Logger
 }
 
-// NewMemberHandoverSubscriber wires the subscriber. log is required.
-func NewMemberHandoverSubscriber(h command.MemberHandoverHandler, log *slog.Logger) *MemberHandoverSubscriber {
-	if log == nil {
-		panic("subscribers: NewMemberHandoverSubscriber log required")
-	}
-	return &MemberHandoverSubscriber{handler: h, log: log}
+// NewMemberHandoverSubscriber wires the subscriber.
+func NewMemberHandoverSubscriber(h command.MemberHandoverHandler) *MemberHandoverSubscriber {
+	return &MemberHandoverSubscriber{handler: h}
 }
 
 // Handle is the typed cqrs handler for `identity.membership_left.v1`.
@@ -65,6 +60,5 @@ func (s *MemberHandoverSubscriber) run(ctx context.Context, tenantID, leaver uui
 	if err := s.handler.Handle(ctx, cmd); err != nil {
 		return fmt.Errorf("crm subscribers: member handover: %w", err) // retry
 	}
-	s.log.InfoContext(ctx, "crm: leads handed over", "member_id", plan.From, "handover_id", plan.ID, "tenant_id", cmd.TenantID.String())
 	return nil
 }

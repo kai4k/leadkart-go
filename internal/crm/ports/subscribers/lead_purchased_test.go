@@ -61,7 +61,7 @@ func validEvent(tenantID string, purchase string) platformevents.LeadPurchasedV1
 func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }), silentLog())
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
 	tenantID := uuid.NewString()
 	purchase := uuid.NewString()
 	evt := validEvent(tenantID, purchase)
@@ -80,7 +80,7 @@ func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 func TestPurchasedLeadIngestor_IdempotentOnReplay(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }), silentLog())
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
 	tenantID := uuid.NewString()
 	purchase := uuid.NewString()
 	evt := validEvent(tenantID, purchase)

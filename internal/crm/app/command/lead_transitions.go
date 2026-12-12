@@ -45,7 +45,7 @@ func NewChangeLeadStageHandler(leads crmlead.Repository, now func() time.Time) C
 		panic("command: NewChangeLeadStageHandler leads repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewChangeLeadStageHandler now required")
 	}
 	return ChangeLeadStageHandler{leads: leads, now: now}
 }
@@ -110,7 +110,7 @@ func NewChangeLeadTemperatureHandler(leads crmlead.Repository, now func() time.T
 		panic("command: NewChangeLeadTemperatureHandler leads repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewChangeLeadTemperatureHandler now required")
 	}
 	return ChangeLeadTemperatureHandler{leads: leads, now: now}
 }
@@ -172,7 +172,7 @@ func NewConvertLeadHandler(leads crmlead.Repository, now func() time.Time) Conve
 		panic("command: NewConvertLeadHandler leads repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewConvertLeadHandler now required")
 	}
 	return ConvertLeadHandler{leads: leads, now: now}
 }
@@ -231,7 +231,7 @@ func NewLoseLeadHandler(leads crmlead.Repository, now func() time.Time) LoseLead
 		panic("command: NewLoseLeadHandler leads repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewLoseLeadHandler now required")
 	}
 	return LoseLeadHandler{leads: leads, now: now}
 }

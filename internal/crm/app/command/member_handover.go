@@ -94,7 +94,7 @@ func NewMemberHandoverHandler(d MemberHandoverDeps) MemberHandoverHandler {
 		panic("command: NewMemberHandoverHandler reads, reminders, permissions, team, uow and enqueuer required")
 	}
 	if d.Now == nil {
-		d.Now = time.Now
+		panic("command: NewMemberHandoverHandler now required")
 	}
 	return MemberHandoverHandler{bulk: d.Bulk, reads: d.Reads, reminders: d.Reminders, perms: d.Perms, team: d.Team, uow: d.UoW, enqueuer: d.Enqueuer, now: d.Now}
 }
