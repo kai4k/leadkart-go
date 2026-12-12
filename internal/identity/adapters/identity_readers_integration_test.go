@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
@@ -137,5 +138,7 @@ func TestIdentityReaders_UnderRLS(t *testing.T) {
 	require.Empty(t, assigned, "nor the roles assigned to them")
 	_, err = dbtx.Exec(t.Context(), `INSERT INTO identity.roles (id, tenant_id, name, hierarchy_level, created_at) VALUES ($1, $2, 'Sneaky', 40, now())`,
 		ids.NewV7().String(), tnA.String())
-	require.Error(t, err, "RLS refuses a write that names another company")
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr, "RLS refuses a write that names another company")
+	require.Equal(t, "42501", pgErr.Code, "insufficient_privilege: the row violates the tenant policy")
 }
