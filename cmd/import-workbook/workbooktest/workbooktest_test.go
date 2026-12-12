@@ -45,9 +45,16 @@ func TestBuild_IsAValidV1Workbook(t *testing.T) {
 func TestBuild_IsSeeded(t *testing.T) {
 	t.Parallel()
 	a, b := read(t, 7, workbooktest.Small), read(t, 7, workbooktest.Small)
-	require.Equal(t, a.Sheets, b.Sheets)
+	rows := func(b *workbook.Book) [][]workbook.Row { // a sheet's layout holds funcs, which never compare equal
+		var out [][]workbook.Row
+		for _, s := range b.Sheets {
+			out = append(out, s.Rows)
+		}
+		return out
+	}
+	require.Equal(t, rows(a), rows(b))
 	c := read(t, 8, workbooktest.Small)
-	require.NotEqual(t, a.Sheets, c.Sheets)
+	require.NotEqual(t, rows(a), rows(c))
 }
 
 func TestBuild_ProblemsAddEachProblemRow(t *testing.T) {

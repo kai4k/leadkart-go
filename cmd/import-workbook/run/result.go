@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
@@ -73,6 +74,7 @@ func writeResultSheet(f *excelize.File, s *sheetRun, title string) error {
 	if err := sw.SetRow("A2", headers); err != nil {
 		return err
 	}
+	merged := s.merged()
 	for i, row := range s.data.Rows {
 		cells := make([]any, 0, len(headers))
 		cells = append(cells, row.Number)
@@ -83,7 +85,7 @@ func writeResultSheet(f *excelize.File, s *sheetRun, title string) error {
 		if s.data.Refused != "" {
 			warnings = append([]string{"sheet refused: " + s.data.Refused}, warnings...)
 		}
-		o := s.outcomes[i]
+		o := merged[i]
 		cells = append(cells, stateLabels[o.State], reasonsText(o), missingText(o), notesText(o), strings.Join(warnings, "; "), o.ID)
 		ref, err := excelize.CoordinatesToCellName(1, i+3)
 		if err != nil {
@@ -140,4 +142,59 @@ func notesText(o client.Landed) string {
 		parts = append(parts, s)
 	}
 	return strings.Join(parts, "; ")
+}
+
+// merged is each source row's outcome: what every kind the row landed as answered, joined into one.
+func (s *sheetRun) merged() []client.Landed {
+	parts := make([][]client.Landed, len(s.data.Rows))
+	for i, o := range s.local {
+		if o.State != "" {
+			parts[i] = append(parts[i], o)
+		}
+	}
+	for _, k := range s.kinds {
+		for p, i := range k.rows {
+			parts[i] = append(parts[i], k.outcomes[p])
+		}
+	}
+	out := make([]client.Landed, len(parts))
+	for i, p := range parts {
+		out[i] = mergeOutcomes(p)
+	}
+	return out
+}
+
+// badness orders the states: the worst of a row's outcomes is the one the result shows. A row a kind
+// has not answered (State "") is the worst, so a run that stopped never shows a row done.
+func badness(s bulkimport.State) int {
+	switch s {
+	case bulkimport.StateAlreadyThere:
+		return 1
+	case bulkimport.StateCreated:
+		return 2
+	case bulkimport.StateIncomplete:
+		return 3
+	case bulkimport.StateToFix:
+		return 4
+	}
+	return 5
+}
+
+// mergeOutcomes joins one row's outcomes of its kinds: the worst state wins; reasons, gaps and notes
+// are joined in kind order; the id is the first kind's alone (the root of the link chain: a customer's, never its account's).
+func mergeOutcomes(parts []client.Landed) client.Landed {
+	var out client.Landed
+	for n, p := range parts {
+		if n == 0 {
+			out = p
+			continue
+		}
+		if badness(p.State) > badness(out.State) {
+			out.State = p.State
+		}
+		out.Reasons = append(slices.Clone(out.Reasons), p.Reasons...)
+		out.MissingFields = append(slices.Clone(out.MissingFields), p.MissingFields...)
+		out.Notes = append(slices.Clone(out.Notes), p.Notes...)
+	}
+	return out
 }

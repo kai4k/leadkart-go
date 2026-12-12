@@ -212,10 +212,12 @@ func TestClient_LandsOnlyTheWorkbookKinds(t *testing.T) {
 	api.bulk = []func(http.ResponseWriter){landed(1)}
 	c := newClient(srv, admin(), &sleeps{})
 	for _, s := range workbook.V1() {
-		_, err := c.Land(t.Context(), s.Kind, chunk)
-		require.NoError(t, err, s.Kind)
-		path, _ := client.PathOf(s.Kind)
-		require.Len(t, api.callsTo(path), 1, s.Kind)
+		for _, k := range s.Kinds {
+			_, err := c.Land(t.Context(), k.Kind, chunk)
+			require.NoError(t, err, k.Kind)
+			path, _ := client.PathOf(k.Kind)
+			require.Len(t, api.callsTo(path), 1, k.Kind)
+		}
 	}
 	_, err := c.Land(t.Context(), "users", chunk)
 	require.ErrorContains(t, err, `no workbook route for kind "users"`)

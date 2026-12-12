@@ -48,7 +48,7 @@ func readDocTables(t *testing.T, path string) []string {
 func sheetsAsRows(sheets []workbook.Sheet) []string {
 	var out []string
 	for _, s := range sheets {
-		out = append(out, "# "+s.Name+" (`"+s.Kind+"`)")
+		out = append(out, "# "+s.Name+" (`"+s.Key+"`)")
 		for _, c := range s.Columns {
 			typ := string(c.Type)
 			if c.Type == workbook.Choice {
@@ -84,9 +84,11 @@ func TestV1_LinkOrder(t *testing.T) {
 	t.Parallel()
 	var kinds []string
 	for _, s := range workbook.V1() {
-		kinds = append(kinds, s.Kind)
+		for _, k := range s.Kinds {
+			kinds = append(kinds, k.Kind)
+		}
 	}
-	require.Equal(t, []string{"suppliers", "products", "batches", "customer_accounts", "opening_bills"}, kinds)
+	require.Equal(t, []string{"suppliers", "products", "batches", "customers", "customer_accounts", "opening_receivables", "opening_payables"}, kinds)
 }
 
 func TestV1_OnlySourceKeyAndTheNameColumnAreRequired(t *testing.T) {
@@ -172,24 +174,92 @@ func TestV1_ReadMeLabels(t *testing.T) {
 	require.Equal(t, []string{workbook.VersionLabel, workbook.SourceLabel, workbook.YearLabel, workbook.CutOverLabel}, labels)
 }
 
-// Every v1 sheet lands as one or more bulk-import kinds (design 2026-12-12 §4.3: the Open bills sheet
-// as the customer and the supplier bills); internal/ never imports cmd/, so the tie lives here.
+// Every kind a v1 sheet lands as is an import kind; internal/ never imports cmd/, so the tie lives here.
 func TestV1Kinds_AreImportKinds(t *testing.T) {
 	t.Parallel()
-	lands := map[string][]bulkimport.Kind{
-		"suppliers":         {bulkimport.KindSuppliers},
-		"products":          {bulkimport.KindProducts},
-		"batches":           {bulkimport.KindBatches},
-		"customer_accounts": {bulkimport.KindCustomerAccounts},
-		"opening_bills":     {bulkimport.KindOpeningReceivables, bulkimport.KindOpeningPayables},
-	}
-	require.Len(t, workbook.V1(), len(lands))
 	for _, s := range workbook.V1() {
-		kinds, ok := lands[s.Kind]
-		require.True(t, ok, s.Kind)
-		for _, k := range kinds {
-			_, ok := bulkimport.ParseKind(string(k))
-			require.True(t, ok, "%s lands as %s", s.Kind, k)
+		require.NotEmpty(t, s.Kinds, s.Key)
+		for _, k := range s.Kinds {
+			_, ok := bulkimport.ParseKind(k.Kind)
+			require.True(t, ok, "%s lands as %s", s.Key, k.Kind)
 		}
 	}
+}
+
+func layoutSheet(t *testing.T, key string) workbook.Sheet {
+	t.Helper()
+	for _, s := range workbook.V1() {
+		if s.Key == key {
+			return s
+		}
+	}
+	t.Fatalf("no v1 sheet %q", key)
+	return workbook.Sheet{}
+}
+
+func kindsOf(s workbook.Sheet) []string {
+	var out []string
+	for _, k := range s.Kinds {
+		out = append(out, k.Kind)
+	}
+	return out
+}
+
+// Customers is the CRM lead profile first, then the Orders credit terms of the same key.
+func TestLayout_CustomersLandAsTwoKinds(t *testing.T) {
+	t.Parallel()
+	s := layoutSheet(t, "customers")
+	require.Equal(t, []string{"customers", "customer_accounts"}, kindsOf(s))
+	require.Equal(t, []string{"source_key", "credit_limit", "terms_days"}, s.Kinds[1].Members)
+	require.NotContains(t, s.Kinds[0].Members, "credit_limit")
+	require.NotContains(t, s.Kinds[0].Members, "terms_days")
+	require.Contains(t, s.Kinds[0].Members, "source_key")
+	require.Contains(t, s.Kinds[0].Members, "business_type")
+	require.Nil(t, s.Kinds[0].Filter, "every row lands as both")
+	require.Nil(t, s.Kinds[1].Filter)
+}
+
+// Open bills splits by Party kind, and the row drops it.
+func TestLayout_OpenBillsSplitByPartyKind(t *testing.T) {
+	t.Parallel()
+	s := layoutSheet(t, "opening_bills")
+	require.Equal(t, []string{"opening_receivables", "opening_payables"}, kindsOf(s))
+	require.Equal(t, "party_kind", s.RoutedBy)
+	for _, k := range s.Kinds {
+		require.NotContains(t, k.Members, "party_kind", k.Kind)
+		require.Contains(t, k.Members, "party_key", k.Kind)
+	}
+	customer, supplier := s.Kinds[0].Filter, s.Kinds[1].Filter
+	require.True(t, customer(map[string]string{"party_kind": "Customer"}))
+	require.True(t, customer(map[string]string{"party_kind": " customer "}))
+	require.False(t, customer(map[string]string{"party_kind": "Supplier"}))
+	require.True(t, supplier(map[string]string{"party_kind": "SUPPLIER"}))
+	for _, blank := range []map[string]string{{}, {"party_kind": " "}, {"party_kind": "Vendor"}} {
+		require.False(t, customer(blank) || supplier(blank), "%v is neither", blank)
+	}
+}
+
+// The doc's "How sheets land" table names each sheet, kind and route as the layout does, in order.
+func TestV1_HowSheetsLandMatchesTheDoc(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../docs/import/workbook-v1.md")
+	require.NoError(t, err)
+	_, section, ok := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n## How sheets land\n")
+	require.True(t, ok)
+	section, _, _ = strings.Cut(section, "\n## ")
+	var doc []string
+	for _, line := range strings.Split(section, "\n") {
+		if !strings.HasPrefix(line, "| ") || strings.HasPrefix(line, "| Sheet ") {
+			continue
+		}
+		cells := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), "|")
+		doc = append(doc, strings.TrimSpace(cells[0])+"|"+strings.Trim(strings.TrimSpace(cells[1]), "`")+"|"+strings.Trim(strings.TrimSpace(cells[2]), "`"))
+	}
+	var want []string
+	for _, s := range workbook.V1() {
+		for _, k := range s.Kinds {
+			want = append(want, s.Name+"|"+k.Kind+"|"+k.Path)
+		}
+	}
+	require.Equal(t, want, doc)
 }
