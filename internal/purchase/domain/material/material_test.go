@@ -81,3 +81,26 @@ func TestApply_Refusals(t *testing.T) {
 	require.NoError(t, m.Deactivate(now))
 	require.ErrorIs(t, m.Apply(material.MovementReceipt, 5, "", actor, "x", now), material.ErrInactive)
 }
+
+// A goods receipt accepted while the material was active completes even if it was deactivated since: the
+// confirmation of a pending receipt cannot refuse (design X4E §3).
+func TestMaterial_ApplyPostedReceiptOnAnInactiveMaterial(t *testing.T) {
+	t.Parallel()
+	m := carton(t)
+	require.NoError(t, m.Deactivate(now))
+	m.PullMovements()
+	require.ErrorIs(t, m.Apply(material.MovementReceipt, 100, "GRN-0001", actor, ids.NewV7().String(), now), material.ErrInactive, "the ordinary step still refuses")
+
+	move := ids.NewV7().String()
+	require.NoError(t, m.ApplyPostedReceipt(100, "GRN-0001", actor, move, now))
+	require.EqualValues(t, 100, m.OnHand())
+	require.False(t, m.IsActive(), "the material stays inactive")
+	got := m.PullMovements()
+	require.Len(t, got, 1)
+	require.Equal(t, material.MovementReceipt, got[0].Kind)
+	require.Equal(t, move, got[0].MovementID)
+	require.EqualValues(t, 100, got[0].OnHandAfter)
+
+	require.ErrorIs(t, m.ApplyPostedReceipt(0, "GRN-0001", actor, ids.NewV7().String(), now), material.ErrInvalid, "a receipt is positive")
+	require.ErrorIs(t, m.ApplyPostedReceipt(-5, "GRN-0001", actor, ids.NewV7().String(), now), material.ErrInvalid)
+}

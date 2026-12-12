@@ -11,6 +11,8 @@ package debitnote
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
@@ -19,8 +21,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
-// ErrInvalid is the sentinel for constructor and mutator invariant violations (422).
-var ErrInvalid = errors.New("debitnote: invalid")
+// Errors of the aggregate.
+var (
+	// ErrInvalid is the sentinel for constructor and mutator invariant violations (422).
+	ErrInvalid = errors.New("debitnote: invalid")
+	// ErrNotPending — the note is no longer waiting for Inventory's answer (409 not_pending): it was issued, or
+	// failed, and either is final.
+	ErrNotPending = errors.New("debitnote: the note is not pending")
+	// ErrFailed — a failed note takes no supplier credit note (409 debit_note_failed).
+	ErrFailed = errors.New("debitnote: the note failed")
+)
 
 // MaxLines bounds a document.
 const MaxLines = 100
@@ -109,11 +119,55 @@ type DebitNote struct {
 	billID            string
 	reason            Reason
 	supplierCreditRef string
-	lines             []Line
-	version           int64
-	createdAt         time.Time
-	createdBy         membership.ID
-	events            []Event
+	status            Status
+	failure           Failure
+	failedAt          time.Time
+	// requestedAt is when the request to Inventory was last sent: the issue, or a resend.
+	requestedAt time.Time
+	lines       []Line
+	version     int64
+	createdAt   time.Time
+	createdBy   membership.ID
+	events      []Event
+}
+
+// Status is where the note stands in the debit-note return saga (design X4E §4).
+type Status string
+
+// The closed set of statuses; they match the CHECK of purchase.debit_notes.status. A goods return is pending
+// until Inventory sends the units back, then issued (final) or failed (final: it keeps its number and its
+// reason, and the bill's outstanding is restored). A short or rate-difference note is issued at once.
+const (
+	StatusPending Status = "pending"
+	StatusIssued  Status = "issued"
+	StatusFailed  Status = "failed"
+)
+
+// FailureCode is why Inventory refused a return: its closed list of reasons.
+type FailureCode string
+
+// The reasons a pending note fails with (Inventory's codes, design X4E §4).
+const (
+	FailureBatchNotFound  FailureCode = "batch_not_found"
+	FailureNotQuarantined FailureCode = "not_quarantined"
+)
+
+// IsValid reports whether c is in the closed list.
+func (c FailureCode) IsValid() bool { return c == FailureBatchNotFound || c == FailureNotQuarantined }
+
+// ParseFailureCode answers the code a wire reason names, or ErrInvalid for one outside the list.
+func ParseFailureCode(s string) (FailureCode, error) {
+	c := FailureCode(s)
+	if !c.IsValid() {
+		return "", fmt.Errorf("%w: failure reason %q is unknown", ErrInvalid, s)
+	}
+	return c, nil
+}
+
+// Failure is why a note failed: the code and the batch Inventory refused.
+type Failure struct {
+	Code    FailureCode
+	BatchID string
 }
 
 func buildLines(reason Reason, in []LineInput) ([]Line, error) {
@@ -187,13 +241,83 @@ func New(in NewInput) (*DebitNote, error) {
 	}
 	now := in.Now.UTC()
 	d := &DebitNote{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, billID: in.BillID,
-		reason: in.Reason, lines: lines, createdAt: now, createdBy: in.Actor}
+		reason: in.Reason, status: StatusIssued, lines: lines, createdAt: now, createdBy: in.Actor, requestedAt: now}
+	if in.Reason.ReturnsGoods() {
+		d.status = StatusPending
+		d.recordEvent(d.recorded(now))
+		return d, nil
+	}
 	d.recordEvent(Issued{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, At: now})
 	return d, nil
 }
 
+// recorded is the request to Inventory: the units to send back, summed per batch, in batch id order (the order
+// Inventory locks them in).
+func (d *DebitNote) recorded(at time.Time) Recorded {
+	perBatch := map[string]int64{}
+	for _, l := range d.lines {
+		perBatch[l.BatchID] += l.Qty
+	}
+	returns := make([]Return, 0, len(perBatch))
+	for id, q := range perBatch {
+		returns = append(returns, Return{BatchID: id, Quantity: q})
+	}
+	slices.SortFunc(returns, func(a, b Return) int { return strings.Compare(a.BatchID, b.BatchID) })
+	return Recorded{NoteID: d.id, TenantID: d.tenantID, NumberSeq: d.numberSeq, SupplierID: d.supplierID, Returns: returns,
+		RecordedBy: d.createdBy, At: at}
+}
+
+// Issue settles a pending note as issued: Inventory sent the goods back. A note that is not pending is
+// [ErrNotPending].
+func (d *DebitNote) Issue(now time.Time) error {
+	if d.status != StatusPending {
+		return fmt.Errorf("%w: it is %s", ErrNotPending, d.status)
+	}
+	d.status = StatusIssued
+	d.version++
+	d.recordEvent(Issued{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, At: now.UTC()})
+	return nil
+}
+
+// Fail settles a pending note as failed: Inventory refused and nothing was sent back. The note is final and
+// keeps its number and the reason. A note that is not pending is [ErrNotPending]; a code outside the closed
+// list is [ErrInvalid].
+func (d *DebitNote) Fail(f Failure, now time.Time) error {
+	if d.status != StatusPending {
+		return fmt.Errorf("%w: it is %s", ErrNotPending, d.status)
+	}
+	if !f.Code.IsValid() {
+		return fmt.Errorf("%w: failure reason %q is unknown", ErrInvalid, f.Code)
+	}
+	d.status, d.failure, d.failedAt = StatusFailed, f, now.UTC()
+	d.version++
+	d.recordEvent(Failed{NoteID: d.id, TenantID: d.tenantID, NumberSeq: d.numberSeq, Failure: f, RequestedBy: d.createdBy, At: d.failedAt})
+	return nil
+}
+
+// Resend asks Inventory again, with the same request: only while the note is pending ([ErrNotPending]
+// otherwise). Inventory answers a request it already decided from its ledger, so nothing acts twice.
+func (d *DebitNote) Resend(now time.Time) error {
+	if d.status != StatusPending {
+		return fmt.Errorf("%w: it is %s", ErrNotPending, d.status)
+	}
+	d.requestedAt = now.UTC()
+	d.version++
+	d.recordEvent(d.recorded(d.requestedAt))
+	return nil
+}
+
+// Stalled reports whether the note has waited for Inventory longer than after: derived from the clock, never
+// stored (nothing times a saga out, design X4E §6).
+func (d *DebitNote) Stalled(now time.Time, after time.Duration) bool {
+	return d.status == StatusPending && now.Sub(d.requestedAt) >= after
+}
+
 // RecordCreditNote notes the supplier's GST credit-note number against this debit note.
 func (d *DebitNote) RecordCreditNote(ref string, now time.Time) error {
+	if d.status == StatusFailed {
+		return fmt.Errorf("%w: a failed note takes no supplier credit note", ErrFailed)
+	}
 	r, err := validate.Text(ErrInvalid, "supplier_credit_ref", ref, 100, false)
 	if err != nil {
 		return err
@@ -220,6 +344,10 @@ type Snapshot struct {
 	BillID            string
 	Reason            Reason
 	SupplierCreditRef string
+	Status            Status
+	Failure           Failure
+	FailedAt          time.Time
+	RequestedAt       time.Time
 	Lines             []Line
 	Version           int64
 	CreatedAt         time.Time
@@ -229,7 +357,7 @@ type Snapshot struct {
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *DebitNote {
 	return &DebitNote{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
-		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, lines: s.Lines, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
 }
 
 // Version is the optimistic-concurrency token.
@@ -269,6 +397,18 @@ func (d *DebitNote) BillID() string { return d.billID }
 
 // Reason returns why the note was issued.
 func (d *DebitNote) Reason() Reason { return d.reason }
+
+// Status returns where the note stands: pending, issued or failed.
+func (d *DebitNote) Status() Status { return d.status }
+
+// Failure returns why the note failed; the zero Failure unless it did.
+func (d *DebitNote) Failure() Failure { return d.failure }
+
+// FailedAt returns when the note failed; the zero time unless it did.
+func (d *DebitNote) FailedAt() time.Time { return d.failedAt }
+
+// RequestedAt returns when the request to Inventory was last sent.
+func (d *DebitNote) RequestedAt() time.Time { return d.requestedAt }
 
 // SupplierCreditRef returns the supplier's credit-note number, or "".
 func (d *DebitNote) SupplierCreditRef() string { return d.supplierCreditRef }

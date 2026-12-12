@@ -283,8 +283,6 @@ func TestArch_CrossModuleWriteSeamsAreClosed(t *testing.T) {
 var d1ClosedSeams = map[string]string{
 	"cmd/internal/bridges/dispatch_shipment.go:OrderShipper.MarkOrderDispatched:TxFromContext": "ADR 0072, D1: the order leaves with its consignment note; X4 starts it with pg.RequireTx",
 	"cmd/internal/bridges/dispatch_shipment.go:StockShipper.ShipOrderStock:TxFromContext":      "ADR 0072, D1: the stock leaves with its consignment note; X4 starts it with pg.RequireTx",
-	"cmd/internal/bridges/purchase.go:inventorycommand.ReceivePurchasedStockHandler":           "ADR 0072 amendment, D1: a goods receipt takes its stock in; X4 moves it to purchase_stock.go",
-	"cmd/internal/bridges/purchase.go:inventorycommand.ReturnStockToMakerHandler":              "ADR 0072 amendment, D1: a return to the maker sends its stock out; X4 moves it to purchase_stock.go",
 }
 
 // arch-test:no-negative-fixture (a liveness check of a named list against the repo)

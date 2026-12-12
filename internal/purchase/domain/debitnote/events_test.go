@@ -12,9 +12,17 @@ func TestDebitNote_StepsRecordTheirFact(t *testing.T) {
 	t.Parallel()
 	d, err := debitnote.New(input(debitnote.ReasonExpired, goods()))
 	require.NoError(t, err)
+	require.IsType(t, debitnote.Recorded{}, d.PullEvents()[0], "a goods return waits for Inventory")
+	require.NoError(t, d.Issue(now))
 	require.IsType(t, debitnote.Issued{}, d.PullEvents()[0])
 	require.NoError(t, d.RecordCreditNote("CN/22", now))
 	evs := d.PullEvents()
 	require.Len(t, evs, 1)
 	require.IsType(t, debitnote.CreditNoteRecorded{}, evs[0])
+
+	f, err := debitnote.New(input(debitnote.ReasonExpired, goods()))
+	require.NoError(t, err)
+	f.PullEvents()
+	require.NoError(t, f.Fail(debitnote.Failure{Code: debitnote.FailureNotQuarantined, BatchID: f.Lines()[0].BatchID}, now))
+	require.IsType(t, debitnote.Failed{}, f.PullEvents()[0])
 }

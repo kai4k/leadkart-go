@@ -70,3 +70,14 @@ type Cancelled struct {
 }
 
 func (Cancelled) isPurchaseOrderEvent() {}
+
+// ReceiptReversed — the quantities of a failed goods receipt were taken off the order again.
+type ReceiptReversed struct {
+	OrderID    ID
+	ReceiptID  string
+	TenantID   tenant.ID
+	SupplierID string
+	At         time.Time
+}
+
+func (ReceiptReversed) isPurchaseOrderEvent() {}

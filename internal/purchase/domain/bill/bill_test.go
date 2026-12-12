@@ -237,3 +237,31 @@ func TestNew_Refusals(t *testing.T) {
 	_, err = bill.New(input(inState, 0, big))
 	require.ErrorIs(t, err, bill.ErrInvalid, "a rate over the bound")
 }
+
+// A debit note that fails puts its amount back on what is owed (design X4E §4): the compensation of the lock
+// the note took when it was issued.
+func TestBill_ReverseDebitRestoresTheOutstanding(t *testing.T) {
+	t.Parallel()
+	b, err := bill.New(input(inState, 525000, line(5000, 5000)))
+	require.NoError(t, err)
+	require.NoError(t, b.ApplyDebit(25000, now))
+	require.NoError(t, b.ApplyDebit(10000, now))
+	require.NoError(t, b.ApplyPayment(100000, now), "a payment between the lock and the failure")
+	b.PullEvents()
+	note := ids.NewV7().String()
+
+	require.NoError(t, b.ReverseDebit(note, 25000, now))
+	require.EqualValues(t, 10000, b.Debited())
+	require.EqualValues(t, 525000-100000-10000, b.Outstanding())
+	require.Equal(t, b.Total(), b.Paid()+b.Debited()+b.Outstanding())
+	evs := b.PullEvents()
+	require.Len(t, evs, 1)
+	dr, ok := evs[0].(bill.DebitReversed)
+	require.True(t, ok)
+	require.Equal(t, note, dr.NoteID)
+	require.EqualValues(t, 25000, dr.AmountPaise)
+
+	require.ErrorIs(t, b.ReverseDebit(note, 10001, now), bill.ErrInvalid, "more than the bill was ever debited")
+	require.ErrorIs(t, b.ReverseDebit(note, 0, now), bill.ErrInvalid)
+	require.EqualValues(t, 10000, b.Debited(), "a refused reversal changes nothing")
+}

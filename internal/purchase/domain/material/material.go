@@ -185,6 +185,21 @@ func (m *Material) Apply(kind MovementKind, qty int64, reference string, actor m
 	if !m.active {
 		return ErrInactive
 	}
+	return m.apply(kind, qty, reference, actor, movementID, now)
+}
+
+// ApplyPostedReceipt adds the units of a goods receipt that was accepted while the material was active: a
+// receipt only, positive, with no active check, because a pending receipt confirmed after the material was
+// deactivated must still complete (nothing may refuse a step Inventory already took, design X4E §3). The
+// material stays inactive.
+func (m *Material) ApplyPostedReceipt(qty int64, reference string, actor membership.ID, movementID string, now time.Time) error {
+	if qty <= 0 {
+		return fmt.Errorf("%w: a posted receipt adds a positive quantity (got %d)", ErrInvalid, qty)
+	}
+	return m.apply(MovementReceipt, qty, reference, actor, movementID, now)
+}
+
+func (m *Material) apply(kind MovementKind, qty int64, reference string, actor membership.ID, movementID string, now time.Time) error {
 	if qty == 0 {
 		return fmt.Errorf("%w: quantity must be non-zero", ErrInvalid)
 	}

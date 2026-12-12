@@ -156,3 +156,64 @@ func TestShortClose(t *testing.T) {
 	require.Equal(t, purchaseorder.StateShortClosed, po.State())
 	require.False(t, po.State().Receivable())
 }
+
+// ReverseReceipt is the compensation of a failed goods receipt: it takes the receipt's quantities off again and
+// recomputes the state from what is left, whatever state the order has moved to meanwhile (design X4E §3).
+func TestPurchaseOrder_ReverseReceiptNeverRefuses(t *testing.T) {
+	t.Parallel()
+	full := []purchaseorder.LineReceipt{{LineNo: 1, Qty: 100, Free: 10}, {LineNo: 2, Qty: 500}}
+	receipt := ids.NewV7().String()
+	placed := func(t *testing.T) *purchaseorder.PurchaseOrder {
+		t.Helper()
+		po := draft(t)
+		require.NoError(t, po.Place(now))
+		return po
+	}
+
+	t.Run("a fully received order is placed again", func(t *testing.T) {
+		t.Parallel()
+		po := placed(t)
+		require.NoError(t, po.ApplyReceipt(full, 0, now))
+		require.Equal(t, purchaseorder.StateReceived, po.State())
+		po.PullEvents()
+		require.NoError(t, po.ReverseReceipt(receipt, full, now))
+		require.Equal(t, purchaseorder.StatePlaced, po.State())
+		for _, l := range po.Lines() {
+			require.Zero(t, l.ReceivedQty)
+			require.Zero(t, l.ReceivedFreeQty)
+		}
+		evs := po.PullEvents()
+		require.Len(t, evs, 1)
+		rr, ok := evs[0].(purchaseorder.ReceiptReversed)
+		require.True(t, ok)
+		require.Equal(t, receipt, rr.ReceiptID)
+		require.Equal(t, po.ID(), rr.OrderID)
+	})
+	t.Run("an earlier receipt keeps the order part received", func(t *testing.T) {
+		t.Parallel()
+		po := placed(t)
+		require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 40}}, 0, now))
+		require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 60, Free: 10}, {LineNo: 2, Qty: 500}}, 0, now))
+		require.NoError(t, po.ReverseReceipt(receipt, []purchaseorder.LineReceipt{{LineNo: 1, Qty: 60, Free: 10}, {LineNo: 2, Qty: 500}}, now))
+		require.Equal(t, purchaseorder.StatePartReceived, po.State())
+		require.EqualValues(t, 40, po.Lines()[0].ReceivedQty)
+	})
+	t.Run("after a short-close the quantities come back and the state stays closed", func(t *testing.T) {
+		t.Parallel()
+		po := placed(t)
+		require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 10}}, 0, now))
+		require.NoError(t, po.ShortClose("supplier out of stock", now))
+		require.NoError(t, po.ReverseReceipt(receipt, []purchaseorder.LineReceipt{{LineNo: 1, Qty: 10}}, now))
+		require.Equal(t, purchaseorder.StateShortClosed, po.State())
+		require.Zero(t, po.Lines()[0].ReceivedQty)
+	})
+	t.Run("a line that is not on the order or holds less is skipped or floored, never refused", func(t *testing.T) {
+		t.Parallel()
+		po := placed(t)
+		require.NoError(t, po.ApplyReceipt([]purchaseorder.LineReceipt{{LineNo: 1, Qty: 5}}, 0, now))
+		require.NoError(t, po.ReverseReceipt(receipt, []purchaseorder.LineReceipt{{LineNo: 1, Qty: 50, Free: 3}, {LineNo: 9, Qty: 1}}, now))
+		require.Zero(t, po.Lines()[0].ReceivedQty)
+		require.Zero(t, po.Lines()[0].ReceivedFreeQty)
+		require.Equal(t, purchaseorder.StatePlaced, po.State())
+	})
+}

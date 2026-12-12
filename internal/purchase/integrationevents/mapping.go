@@ -10,6 +10,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
@@ -129,6 +130,8 @@ func fromPurchaseOrder(d any) (ev Event, ok bool, err error) {
 		ev, err = mapDoc(e.OrderID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return PurchaseOrderCancelledV1{OrderID: id, TenantIDClaim: t, SupplierID: s, OccurredAtUTC: e.At.UTC()}
 		})
+	case purchaseorder.ReceiptReversed:
+		ev, err = poReceiptReversed(e)
 	default:
 		return nil, false, nil
 	}
@@ -138,10 +141,14 @@ func fromPurchaseOrder(d any) (ev Event, ok bool, err error) {
 // fromReceiptAndBill maps the facts of a goods receipt and a bill; ok is false for any other event.
 func fromReceiptAndBill(d any) (ev Event, ok bool, err error) {
 	switch e := d.(type) {
-	case goodsreceipt.Posted:
+	case goodsreceipt.Received:
 		ev, err = mapDoc(e.ReceiptID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return GoodsReceivedV1{ReceiptID: id, TenantIDClaim: t, SupplierID: s, OccurredAtUTC: e.At.UTC()}
 		})
+	case goodsreceipt.Recorded:
+		ev, err = goodsReceiptRecorded(e)
+	case goodsreceipt.Failed:
+		ev, err = goodsReceiptFailed(e)
 	case goodsreceipt.Billed:
 		ev, err = mapDoc(e.ReceiptID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return GoodsReceiptBilledV1{ReceiptID: id, TenantIDClaim: t, SupplierID: s, OccurredAtUTC: e.At.UTC()}
@@ -162,6 +169,8 @@ func fromReceiptAndBill(d any) (ev Event, ok bool, err error) {
 		ev, err = mapDoc(e.BillID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return BillDebitedV1{BillID: id, TenantIDClaim: t, SupplierID: s, OccurredAtUTC: e.At.UTC()}
 		})
+	case bill.DebitReversed:
+		ev, err = billDebitReversed(e)
 	default:
 		return nil, false, nil
 	}
@@ -179,6 +188,10 @@ func fromPaymentNoteAndJobWork(d any) (ev Event, ok bool, err error) {
 		ev, err = mapDoc(e.PaymentID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return AdvanceAppliedV1{PaymentID: id, TenantIDClaim: t, SupplierID: s, AmountPaise: e.AmountPaise, OccurredAtUTC: e.At.UTC()}
 		})
+	case debitnote.Recorded:
+		ev, err = debitNoteRecorded(e)
+	case debitnote.Failed:
+		ev, err = debitNoteFailed(e)
 	case debitnote.Issued:
 		ev, err = mapDoc(e.NoteID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return DebitNoteIssuedV1{NoteID: id, TenantIDClaim: t, SupplierID: s, OccurredAtUTC: e.At.UTC()}
@@ -281,4 +294,111 @@ func parseUUID(name, s string) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("%w: %s=%q: %w", ErrInvalidUUID, name, s, err)
 	}
 	return u, nil
+}
+
+// goodsReceiptRecorded is the request Inventory takes a receipt's product lines in on.
+func goodsReceiptRecorded(e goodsreceipt.Recorded) (Event, error) {
+	id, t, s, err := ids(e.ReceiptID.String(), e.TenantID.String(), e.SupplierID)
+	if err != nil {
+		return nil, err
+	}
+	by, err := parseUUID("recorded_by_membership", e.RecordedBy.String())
+	if err != nil {
+		return nil, err
+	}
+	lines := make([]RecordedReceiptLine, 0, len(e.Lines))
+	for _, l := range e.Lines {
+		product, perr := parseUUID("product_id", l.ItemID)
+		if perr != nil {
+			return nil, perr
+		}
+		lines = append(lines, RecordedReceiptLine{LineNo: l.LineNo, ProductID: product, BatchNumber: l.BatchNumber, ManufactureDate: l.MfgDate,
+			ExpiryDate: l.ExpiryDate, ManufacturerName: l.ManufacturerName, ManufacturingLicenceNumber: l.ManufacturingLicenceNumber,
+			MRPPaise: l.MRPPaise, LandedRatePaise: l.LandedRatePaise, Quantity: l.Quantity})
+	}
+	return GoodsReceiptRecordedV1{ReceiptID: id, Number: docnumber.Format(docnumber.KindGoodsReceipt, e.NumberSeq), SupplierID: s, Lines: lines,
+		RecordedByMembership: by, TenantIDClaim: t, OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// goodsReceiptFailed is the receipt's end when Inventory refused.
+func goodsReceiptFailed(e goodsreceipt.Failed) (Event, error) {
+	id, t, _, err := ids(e.ReceiptID.String(), e.TenantID.String(), "")
+	if err != nil {
+		return nil, err
+	}
+	by, err := parseUUID("requested_by_membership", e.RequestedBy.String())
+	if err != nil {
+		return nil, err
+	}
+	return GoodsReceiptFailedV1{ReceiptID: id, Number: docnumber.Format(docnumber.KindGoodsReceipt, e.NumberSeq), Reason: string(e.Failure.Code),
+		LineNo: e.Failure.LineNo, Field: e.Failure.Field, FieldCode: e.Failure.FieldCode, RequestedByMembership: by, TenantIDClaim: t,
+		OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// debitNoteRecorded is the request Inventory sends a goods-return note's units back to the maker on.
+func debitNoteRecorded(e debitnote.Recorded) (Event, error) {
+	id, t, s, err := ids(e.NoteID.String(), e.TenantID.String(), e.SupplierID)
+	if err != nil {
+		return nil, err
+	}
+	by, err := parseUUID("recorded_by_membership", e.RecordedBy.String())
+	if err != nil {
+		return nil, err
+	}
+	returns := make([]RecordedReturn, 0, len(e.Returns))
+	for _, r := range e.Returns {
+		b, berr := parseUUID("batch_id", r.BatchID)
+		if berr != nil {
+			return nil, berr
+		}
+		returns = append(returns, RecordedReturn{BatchID: b, Quantity: r.Quantity})
+	}
+	return DebitNoteRecordedV1{NoteID: id, Number: docnumber.Format(docnumber.KindDebitNote, e.NumberSeq), SupplierID: s, Returns: returns,
+		RecordedByMembership: by, TenantIDClaim: t, OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// debitNoteFailed is the note's end when Inventory refused.
+func debitNoteFailed(e debitnote.Failed) (Event, error) {
+	id, t, _, err := ids(e.NoteID.String(), e.TenantID.String(), "")
+	if err != nil {
+		return nil, err
+	}
+	by, err := parseUUID("requested_by_membership", e.RequestedBy.String())
+	if err != nil {
+		return nil, err
+	}
+	out := DebitNoteFailedV1{NoteID: id, Number: docnumber.Format(docnumber.KindDebitNote, e.NumberSeq), Reason: string(e.Failure.Code),
+		RequestedByMembership: by, TenantIDClaim: t, OccurredAtUTC: e.At.UTC()}
+	if e.Failure.BatchID != "" {
+		if out.BatchID, err = parseUUID("batch_id", e.Failure.BatchID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// poReceiptReversed is the compensation of the over-receipt lock of a failed receipt.
+func poReceiptReversed(e purchaseorder.ReceiptReversed) (Event, error) {
+	id, t, _, err := ids(e.OrderID.String(), e.TenantID.String(), "")
+	if err != nil {
+		return nil, err
+	}
+	receipt, err := parseUUID("receipt_id", e.ReceiptID)
+	if err != nil {
+		return nil, err
+	}
+	return POReceiptReversedV1{OrderID: id, ReceiptID: receipt, TenantIDClaim: t, OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// billDebitReversed is the compensation of the debit lock of a failed note.
+func billDebitReversed(e bill.DebitReversed) (Event, error) {
+	id, t, _, err := ids(e.BillID.String(), e.TenantID.String(), "")
+	if err != nil {
+		return nil, err
+	}
+	note, err := parseUUID("note_id", e.NoteID)
+	if err != nil {
+		return nil, err
+	}
+	return BillDebitReversedV1{BillID: id, NoteID: note, AmountPaise: e.AmountPaise, TenantIDClaim: t, OccurredAtUTC: e.At.UTC()}, nil
 }

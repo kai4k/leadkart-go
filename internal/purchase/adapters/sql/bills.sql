@@ -163,6 +163,7 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     SELECT 'debit_note'::text, d.id, d.number_seq, ''::text, (d.created_at AT TIME ZONE 'Asia/Kolkata')::date, d.amount_paise, 0::bigint, d.created_at
     FROM   purchase.debit_notes d
     WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id')
+    AND    (d.status = 'issued' OR (d.status = 'pending' AND d.bill_id IS NOT NULL))
     UNION ALL
     SELECT 'opening_bill'::text, o.id, 0::bigint, o.number, o.bill_date,
            GREATEST(-o.open_paise, 0)::bigint, GREATEST(o.open_paise, 0)::bigint, o.created_at
@@ -187,4 +188,4 @@ SELECT (coalesce((SELECT sum(b.outstanding_paise) FROM purchase.bills b
         + coalesce((SELECT -sum(o.outstanding_paise) FROM purchase.opening_payables o
                   WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id') AND o.outstanding_paise < 0), 0)
         + coalesce((SELECT sum(d.amount_paise) FROM purchase.debit_notes d
-                  WHERE d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id') AND d.bill_id IS NULL), 0))::bigint AS on_account_paise;
+                  WHERE d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id') AND d.bill_id IS NULL AND d.status = 'issued'), 0))::bigint AS on_account_paise;

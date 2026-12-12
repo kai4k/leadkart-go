@@ -1,7 +1,8 @@
 // Package command holds the Purchase command handlers: the handler IS the orchestrator and the
-// contract (TDL). The two steps that touch another module (stock in and out of Inventory, the product
-// catalogue, the company's state code) are small ports declared here and bound at the composition
-// root, where a step joins the caller's transaction or fails closed without one (ADR 0072).
+// contract (TDL). What Purchase asks of another module (the receipt judge and the quarantine read of Inventory, the
+// product catalogue, the company's state code) are small read ports declared here and bound at the composition
+// root; stock itself moves by event: a goods receipt and a debit note are sagas, Pending then confirmed or failed
+// (design X4E).
 package command
 
 import (
@@ -12,7 +13,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 )
@@ -25,8 +25,6 @@ var (
 	ErrProductInactive = errors.New("purchase: product is inactive")
 	// ErrBatchMismatch — the batch exists with another expiry or MRP (409 batch_mismatch).
 	ErrBatchMismatch = errors.New("purchase: the batch exists with another expiry or MRP")
-	// ErrBatchConflict — another receipt created the same new batch at the same moment; post again (409 batch_conflict).
-	ErrBatchConflict = errors.New("purchase: another receipt created this batch at the same moment")
 	// ErrBatchInvalid — Inventory refused the batch facts (a manufacture date in the future, a bad spec) (422 invalid_batch).
 	ErrBatchInvalid = errors.New("purchase: the batch facts are refused")
 	// ErrBatchExpired — the batch is past its printed expiry (409 batch_expired).
@@ -41,16 +39,12 @@ var (
 	ErrWrongSupplier = errors.New("purchase: the document belongs to another supplier")
 	// ErrItemMismatch — a receipt line names another item than the order line it receives (422 item_mismatch).
 	ErrItemMismatch = errors.New("purchase: the line names another item than the order line")
+	// ErrReceiptNotReceived — a bill names a receipt that is not received: pending (Inventory has not taken the stock in) or
+	// failed (409 receipt_not_received).
+	ErrReceiptNotReceived = errors.New("purchase: the receipt is not received")
 	// ErrBillNotOfSupplier — a payment or debit note names a bill of another supplier (422 supplier_mismatch).
 	ErrBillNotOfSupplier = errors.New("purchase: the bill belongs to another supplier")
 )
-
-// MakerError — Inventory refused the printed maker of a NEW batch; Field is the receipt line member
-// (manufacturer_name or manufacturing_licence_number), Code Inventory's wire code (required, too_long,
-// invalid_characters). The receipt answers it as a [*LineError] on the line.
-type MakerError struct{ Field, Code string }
-
-func (e *MakerError) Error() string { return "purchase: the new batch's " + e.Field + ": " + e.Code }
 
 // The field purchasing needs (completeness code): a product line's GST rate.
 const (
@@ -75,10 +69,10 @@ type ProductFinder interface {
 	Product(ctx context.Context, tenantID tenant.ID, productID string) (ItemFacts, error)
 }
 
-// ReceiveStockRequest is the stock of one goods-receipt line going into Inventory.
-type ReceiveStockRequest struct {
-	TenantID                   tenant.ID
-	Actor                      membership.ID
+// JudgedLine is one product line of a goods receipt about to be posted, as Inventory judges it: the batch it names, the
+// maker printed on it (resolved for the supplier) and the units that would come in (accepted plus free).
+type JudgedLine struct {
+	LineNo                     int
 	ProductID                  string
 	BatchNumber                string
 	ManufactureDate            time.Time
@@ -88,36 +82,38 @@ type ReceiveStockRequest struct {
 	MRPPaise                   int64
 	LandedRatePaise            int64
 	Quantity                   int64
-	// Reference is the receipt number (GRN-0001) the ledger row keeps.
-	Reference string
 }
 
-// ReceiveStockResult names the batch the stock went into.
-type ReceiveStockResult struct {
-	BatchID string
-	// Warnings are non-fatal conditions Inventory reports (past the sellable cut-off).
-	Warnings []string
+// LineVerdict is the judgement of one line: Code is Inventory's refusal code (empty when accepted), Field and
+// FieldCode the printed field a maker or date refusal names, Warnings the non-fatal conditions.
+type LineVerdict struct {
+	LineNo    int
+	Warnings  []string
+	Code      string
+	Field     string
+	FieldCode string
 }
 
-// StockReceiver takes stock into Inventory as ONE STEP of the receipt's transaction: it joins the
-// transaction in ctx and fails closed without one.
-type StockReceiver interface {
-	ReceiveStock(ctx context.Context, r ReceiveStockRequest) (ReceiveStockResult, error)
+// The codes of a refusing [LineVerdict]: Inventory's receipt reasons (design X4E §3).
+const (
+	VerdictProductNotFound = "product_not_found"
+	VerdictProductInactive = "product_inactive"
+	VerdictBatchMismatch   = "batch_mismatch"
+	VerdictBatchExpired    = "batch_expired"
+	VerdictInvalidBatch    = "invalid_batch"
+)
+
+// ReceiptAssessor asks Inventory, before a goods receipt is posted, which of its product lines it would refuse. It is a
+// read: it writes nothing, and runs before the receipt's transaction. The saga then refuses only what changed in
+// between. The answer is aligned with the lines asked.
+type ReceiptAssessor interface {
+	JudgeReceipt(ctx context.Context, tenantID tenant.ID, lines []JudgedLine) ([]LineVerdict, error)
 }
 
-// ReturnStockRequest sends quarantined units of a batch back to the manufacturer.
-type ReturnStockRequest struct {
-	TenantID tenant.ID
-	Actor    membership.ID
-	BatchID  string
-	Quantity int64
-	// Reference is the debit note number (DN-0001) the ledger row keeps.
-	Reference string
-}
-
-// StockReturner sends stock back as ONE STEP of the debit note's transaction (same rule as StockReceiver).
-type StockReturner interface {
-	ReturnStock(ctx context.Context, r ReturnStockRequest) error
+// QuarantineReader answers how many units of a batch are in quarantine: [ErrBatchNotFound] when the batch is not
+// the company's. A read, before the debit note's transaction; Inventory decides again when it sends the units back.
+type QuarantineReader interface {
+	Quarantined(ctx context.Context, tenantID tenant.ID, batchID string) (int64, error)
 }
 
 // CompanyStateResolver answers the company's own GST facts (Identity's record).

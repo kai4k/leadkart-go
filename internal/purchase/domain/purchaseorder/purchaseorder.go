@@ -328,6 +328,45 @@ func (po *PurchaseOrder) ApplyReceipt(rs []LineReceipt, overBps int, now time.Ti
 	return nil
 }
 
+// ReverseReceipt takes the quantities of a goods receipt that failed off the lines again: the compensation of the
+// over-receipt lock [PurchaseOrder.ApplyReceipt] took when the receipt was posted. It never refuses: a line
+// that is not on the order is skipped, a quantity larger than the line holds floors at zero. Unless the order was
+// closed meanwhile (short-closed, cancelled: the person's decision stands) the state is recomputed from the
+// quantities left. receiptID names the receipt that failed, for the event.
+func (po *PurchaseOrder) ReverseReceipt(receiptID string, rs []LineReceipt, now time.Time) error {
+	next := append([]Line(nil), po.lines...)
+	for _, r := range rs {
+		if r.LineNo < 1 || r.LineNo > len(next) {
+			continue
+		}
+		l := &next[r.LineNo-1]
+		l.ReceivedQty = max(0, l.ReceivedQty-r.Qty)
+		l.ReceivedFreeQty = max(0, l.ReceivedFreeQty-r.Free)
+	}
+	po.lines = next
+	if po.state.Receivable() || po.state == StateReceived {
+		po.state = StatePlaced
+		if po.anyReceived() {
+			po.state = StatePartReceived
+		}
+		if po.fullyReceived() {
+			po.state = StateReceived
+		}
+	}
+	po.touch(now)
+	po.recordEvent(ReceiptReversed{OrderID: po.id, ReceiptID: receiptID, TenantID: po.tenantID, SupplierID: po.supplierID, At: po.updatedAt})
+	return nil
+}
+
+func (po *PurchaseOrder) anyReceived() bool {
+	for _, l := range po.lines {
+		if l.ReceivedQty > 0 || l.ReceivedFreeQty > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func withExcess(qty int64, overBps int) int64 { return qty + qty*int64(overBps)/10000 }
 
 func (po *PurchaseOrder) fullyReceived() bool {

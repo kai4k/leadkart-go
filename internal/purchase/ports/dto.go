@@ -28,6 +28,9 @@ type CreatedResponse struct {
 	// Warnings are non-fatal conditions: past_sellable_cutoff (a received batch is already past the
 	// company cut-off) and cash_over_limit (cash above 10,000 rupees to one supplier in a day).
 	Warnings []string `json:"warnings,omitzero"`
+	// Status is the saga state of a goods receipt or a debit note that waits for Inventory (pending) or is already
+	// settled (received, issued); empty for every other document.
+	Status string `json:"status,omitzero"`
 }
 
 // ListResponse is the keyset envelope of every list (ADR 0038).
@@ -306,19 +309,37 @@ type GoodsReceiptDto struct {
 	Bills           []LinkedDocDto   `json:"bills"`
 	Version         int64            `json:"version"`
 	CreatedAt       time.Time        `json:"created_at"`
+	// the saga: pending (Inventory has not answered) | received | failed; stalled is a pending receipt that has waited
+	// five minutes or more (derived, never stored); failure is why a failed receipt failed
+	Status  string             `json:"status"`
+	Stalled bool               `json:"stalled"`
+	Failure *ReceiptFailureDto `json:"failure,omitzero"`
+}
+
+// ReceiptFailureDto is why Inventory refused a receipt: the code, the line it refused and, for a printed-field
+// refusal, the field and its code.
+type ReceiptFailureDto struct {
+	Code      string    `json:"code"`
+	LineNo    int       `json:"line_no,omitzero"`
+	Field     string    `json:"field,omitzero"`
+	FieldCode string    `json:"field_code,omitzero"`
+	FailedAt  time.Time `json:"failed_at"`
 }
 
 // GoodsReceiptRowDto is one line of the receipt list.
 type GoodsReceiptRowDto struct {
-	ID              string    `json:"id"`
-	Number          string    `json:"number"`
-	SupplierID      string    `json:"supplier_id"`
-	SupplierName    string    `json:"supplier_name"`
-	PurchaseOrderID string    `json:"purchase_order_id,omitzero"`
-	SupplierRef     string    `json:"supplier_ref"`
-	ReceivedOn      string    `json:"received_on"`
-	Billing         string    `json:"billing"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID              string             `json:"id"`
+	Number          string             `json:"number"`
+	SupplierID      string             `json:"supplier_id"`
+	SupplierName    string             `json:"supplier_name"`
+	PurchaseOrderID string             `json:"purchase_order_id,omitzero"`
+	SupplierRef     string             `json:"supplier_ref"`
+	ReceivedOn      string             `json:"received_on"`
+	Billing         string             `json:"billing"`
+	CreatedAt       time.Time          `json:"created_at"`
+	Status          string             `json:"status"`
+	Stalled         bool               `json:"stalled"`
+	Failure         *ReceiptFailureDto `json:"failure,omitzero"`
 }
 
 // ReceiptLineRequest is one line a person types on a goods receipt. Dates are YYYY-MM-DD; the expiry is
@@ -566,6 +587,17 @@ type DebitNoteDto struct {
 	AmountPaise       int64              `json:"amount_paise"`
 	Version           int64              `json:"version"`
 	CreatedAt         time.Time          `json:"created_at"`
+	// the saga: pending | issued | failed; a short or rate_difference note is issued at once
+	Status  string               `json:"status"`
+	Stalled bool                 `json:"stalled"`
+	Failure *DebitNoteFailureDto `json:"failure,omitzero"`
+}
+
+// DebitNoteFailureDto is why Inventory refused to send a note's goods back: the code and the batch it named.
+type DebitNoteFailureDto struct {
+	Code     string    `json:"code"`
+	BatchID  string    `json:"batch_id,omitzero"`
+	FailedAt time.Time `json:"failed_at"`
 }
 
 // DebitNoteLineRequest is what the caller states of one line; the server stamps the rest. A goods return
@@ -582,15 +614,18 @@ type DebitNoteLineRequest struct {
 
 // DebitNoteRowDto is one line of the debit-note list.
 type DebitNoteRowDto struct {
-	ID                string    `json:"id"`
-	Number            string    `json:"number"`
-	SupplierID        string    `json:"supplier_id"`
-	SupplierName      string    `json:"supplier_name"`
-	BillID            string    `json:"bill_id,omitzero"`
-	Reason            string    `json:"reason"`
-	SupplierCreditRef string    `json:"supplier_credit_ref"`
-	AmountPaise       int64     `json:"amount_paise"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID                string               `json:"id"`
+	Number            string               `json:"number"`
+	SupplierID        string               `json:"supplier_id"`
+	SupplierName      string               `json:"supplier_name"`
+	BillID            string               `json:"bill_id,omitzero"`
+	Reason            string               `json:"reason"`
+	SupplierCreditRef string               `json:"supplier_credit_ref"`
+	AmountPaise       int64                `json:"amount_paise"`
+	CreatedAt         time.Time            `json:"created_at"`
+	Status            string               `json:"status"`
+	Stalled           bool                 `json:"stalled"`
+	Failure           *DebitNoteFailureDto `json:"failure,omitzero"`
 }
 
 // DebitNoteRequest is the body of POST /debit-notes. An expired or damaged note names the batch of each

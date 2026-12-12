@@ -55,31 +55,34 @@ type IssueDebitNoteCommand struct {
 	Lines  []DebitNoteLine
 }
 
-// IssueDebitNoteResult carries the note's id and its number.
+// IssueDebitNoteResult carries the note's id, its number and its status: pending for a goods return (Inventory has
+// yet to send the units back), issued for the other reasons.
 type IssueDebitNoteResult struct {
 	NoteID debitnote.ID
 	Number string
+	Status debitnote.Status
 }
 
 // IssueDebitNoteHandler issues a debit note: ONE tenant transaction. Every line is stamped by the server
 // (rate, HSN, GST and the tax heads through common/gsttax); the note's value with GST comes off the
-// bill's outstanding amount under the bill's lock; the goods of an expired or damaged return leave
-// quarantine through Inventory's return_to_maker step, batches in id order.
+// bill's outstanding amount under the bill's lock (the semantic lock of a pending note). A goods return is saved
+// Pending, its units checked against the quarantine first (a read, before the transaction), and its recorded event
+// asks Inventory to send them back; the other reasons are issued at once.
 type IssueDebitNoteHandler struct {
-	uow       pg.TenantUnitOfWork
-	notes     debitnote.Repository
-	bills     bill.Repository
-	receipts  goodsreceipt.Repository
-	suppliers supplier.Repository
-	company   CompanyStateResolver
-	stock     StockReturner
-	numbers   docnumber.Allocator
-	now       func() time.Time
-	newID     func() debitnote.ID
+	uow        pg.TenantUnitOfWork
+	notes      debitnote.Repository
+	bills      bill.Repository
+	receipts   goodsreceipt.Repository
+	suppliers  supplier.Repository
+	company    CompanyStateResolver
+	quarantine QuarantineReader
+	numbers    docnumber.Allocator
+	now        func() time.Time
+	newID      func() debitnote.ID
 }
 
 // NewIssueDebitNoteHandler wires the handler; newID is required, now is required.
-func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, notes debitnote.Repository, bills bill.Repository, receipts goodsreceipt.Repository, suppliers supplier.Repository, company CompanyStateResolver, stock StockReturner, numbers docnumber.Allocator, now func() time.Time, newID func() debitnote.ID) IssueDebitNoteHandler {
+func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, notes debitnote.Repository, bills bill.Repository, receipts goodsreceipt.Repository, suppliers supplier.Repository, company CompanyStateResolver, quarantine QuarantineReader, numbers docnumber.Allocator, now func() time.Time, newID func() debitnote.ID) IssueDebitNoteHandler {
 	if newID == nil {
 		panic("command: NewIssueDebitNoteHandler newID required")
 	}
@@ -87,7 +90,7 @@ func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, notes debitnote.Repositor
 		panic("purchase: now is required")
 	}
 	return IssueDebitNoteHandler{uow: uow, notes: notes, bills: bills, receipts: receipts, suppliers: suppliers, company: company,
-		stock: stock, numbers: numbers, now: now, newID: newID}
+		quarantine: quarantine, numbers: numbers, now: now, newID: newID}
 }
 
 // Handle issues the note. Refusals: supplier.ErrNotFound, a company without a GSTIN (*completeness.MissingError), debitnote.ErrInvalid,
@@ -124,6 +127,9 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		if err := taxLines(lines, sup.Details(), companyState); err != nil {
 			return err
 		}
+		if err := h.checkQuarantine(ctx, cmd, lines); err != nil {
+			return err
+		}
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindDebitNote)
 		if err != nil {
 			return fmt.Errorf("issue debit note: %w", err)
@@ -139,13 +145,10 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 				return err
 			}
 		}
-		if err := h.returnGoods(ctx, cmd, d, number); err != nil {
-			return err
-		}
 		if err := h.notes.Add(ctx, d); err != nil {
 			return err
 		}
-		out = IssueDebitNoteResult{NoteID: d.ID(), Number: number}
+		out = IssueDebitNoteResult{NoteID: d.ID(), Number: number, Status: d.Status()}
 		return nil
 	})
 	return out, err
@@ -261,14 +264,16 @@ func (h IssueDebitNoteHandler) lowerBill(ctx context.Context, cmd IssueDebitNote
 	})
 }
 
-// returnGoods sends the quarantined units of an expired or damaged note back to the maker, per batch,
-// batches in id order (a batch on two lines goes back in one step).
-func (h IssueDebitNoteHandler) returnGoods(ctx context.Context, cmd IssueDebitNoteCommand, d *debitnote.DebitNote, number string) error {
-	if !d.Reason().ReturnsGoods() {
+// checkQuarantine is the early answer for a goods return: every batch named is Inventory's and holds the units
+// the note sends back in quarantine ([ErrBatchNotFound], [ErrNotQuarantined]), batches in id order (a batch on two
+// lines is asked once, for its sum). It reads Inventory's batch; Inventory decides again when it sends the units
+// back, and a note that changed in between fails Pending to Failed with the reason.
+func (h IssueDebitNoteHandler) checkQuarantine(ctx context.Context, cmd IssueDebitNoteCommand, lines []debitnote.LineInput) error {
+	if !cmd.Reason.ReturnsGoods() {
 		return nil
 	}
 	perBatch := map[string]int64{}
-	for _, l := range d.Lines() {
+	for _, l := range lines {
 		perBatch[l.BatchID] += l.Qty
 	}
 	batchIDs := make([]string, 0, len(perBatch))
@@ -277,8 +282,12 @@ func (h IssueDebitNoteHandler) returnGoods(ctx context.Context, cmd IssueDebitNo
 	}
 	slices.Sort(batchIDs)
 	for _, id := range batchIDs {
-		if err := h.stock.ReturnStock(ctx, ReturnStockRequest{TenantID: cmd.TenantID, Actor: cmd.Actor, BatchID: id, Quantity: perBatch[id], Reference: number}); err != nil {
+		held, err := h.quarantine.Quarantined(ctx, cmd.TenantID, id)
+		if err != nil {
 			return err
+		}
+		if held < perBatch[id] {
+			return fmt.Errorf("%w: batch %s holds %d in quarantine, %d to send back", ErrNotQuarantined, id, held, perBatch[id])
 		}
 	}
 	return nil

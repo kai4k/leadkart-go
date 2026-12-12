@@ -526,6 +526,7 @@ const receiptsToBillCount = `-- name: ReceiptsToBillCount :one
 SELECT (count(*))::bigint AS to_bill
 FROM   purchase.goods_receipts
 WHERE  tenant_id = $1
+AND    status = 'received'
 AND    billing IN ('unbilled', 'part_billed')
 `
 

@@ -54,11 +54,11 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		          (ARRAY['draft','placed','part_received','received','cancelled'])[1 + g % 5], current_date + (g % 30), '[]'::jsonb, 100, 0,
 		          now() - (g || ' minutes')::interval, now(), gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
-		`INSERT INTO purchase.goods_receipts (id, tenant_id, number_seq, supplier_id, supplier_ref, received_on, billing, lines, version, created_at, created_by_membership_id)
+		`INSERT INTO purchase.goods_receipts (id, tenant_id, number_seq, supplier_id, supplier_ref, received_on, billing, lines, version, created_at, created_by_membership_id, status, requested_at)
 		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 'CH-' || g, current_date,
 		          (ARRAY['unbilled','part_billed','billed','billed','billed'])[1 + g % 5],
 		          jsonb_build_array(jsonb_build_object('item_id', md5('item' || (g % 400))::uuid::text, 'kind', 'product', 'rate_paise', 100)), 0,
-		          now() - (g || ' minutes')::interval, gen_random_uuid()
+		          now() - (g || ' minutes')::interval, gen_random_uuid(), 'received', now()
 		   FROM generate_series(1, 30000) g`,
 		`INSERT INTO purchase.bills (id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
 		        lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id)
@@ -77,9 +77,9 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 100, 'neft', current_date, '[]'::jsonb, 0,
 		          now() - (g || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
-		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id)
+		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)
 		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 'short', '[]'::jsonb, 100, 100,
-		          now() - (g || ' minutes')::interval, gen_random_uuid()
+		          now() - (g || ' minutes')::interval, gen_random_uuid(), 'issued', now()
 		   FROM generate_series(1, 30000) g`,
 		`INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
 		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, current_date - (g % 730), (ARRAY['open','closed'])[1 + g % 2], '[]'::jsonb, 100, 0,

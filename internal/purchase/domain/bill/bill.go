@@ -412,6 +412,20 @@ func (b *Bill) ApplyDebit(amount int64, now time.Time) error {
 	return nil
 }
 
+// ReverseDebit puts the amount of a debit note that failed back on what is owed: the compensation of the lock
+// [Bill.ApplyDebit] took when the note was issued. It refuses only an amount the bill never debited ([ErrInvalid]):
+// for an amount it did debit it never refuses, whatever was paid meanwhile (it only raises the outstanding).
+func (b *Bill) ReverseDebit(noteID string, amount int64, now time.Time) error {
+	if amount <= 0 || amount > b.debited {
+		return fmt.Errorf("%w: %d asked back of %d debited", ErrInvalid, amount, b.debited)
+	}
+	b.debited -= amount
+	b.outstanding += amount
+	b.touch(now)
+	b.recordEvent(DebitReversed{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, NoteID: noteID, AmountPaise: amount, At: b.updatedAt})
+	return nil
+}
+
 func (b *Bill) take(amount int64) error {
 	if amount <= 0 {
 		return fmt.Errorf("%w: amount must be > 0", ErrInvalid)

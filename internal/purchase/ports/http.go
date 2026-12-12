@@ -170,7 +170,12 @@ func searchPageQuery(w http.ResponseWriter, r *http.Request) (query.Page, bool) 
 
 // created answers a create: 201 with the new id, its number and any warnings (ADR 0074's own envelope for a create).
 func created(w http.ResponseWriter, id, number string, warnings []string) {
-	httpanswer.WriteJSON(w, http.StatusCreated, CreatedResponse{ID: id, Number: number, Warnings: warnings})
+	createdWith(w, id, number, "", warnings)
+}
+
+// createdWith answers a create of a saga document with its status (pending until Inventory answers).
+func createdWith(w http.ResponseWriter, id, number, status string, warnings []string) {
+	httpanswer.WriteJSON(w, http.StatusCreated, CreatedResponse{ID: id, Number: number, Warnings: warnings, Status: status})
 }
 
 // answerWrite answers a write on an existing resource (ADR 0074): the resource as its GET returns it to a

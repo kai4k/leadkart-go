@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -66,14 +67,19 @@ func (r *GoodsReceiptRepository) Add(ctx context.Context, g *goodsreceipt.GoodsR
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: g.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
 			PurchaseOrderID: po, SupplierRef: g.SupplierRef(), ReceivedOn: pgconv.PgDate(g.ReceivedOn()), Billing: string(g.Billing()),
 			Notes: g.Notes(), Lines: lines, Version: g.Version(), CreatedAt: pgconv.PgRequiredTimestamp(g.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+			Status: string(g.Status()), FailureCode: string(g.Failure().Code), FailureLineNo: lineNo32(g.Failure().LineNo), FailureField: g.Failure().Field,
+			FailureFieldCode: g.Failure().FieldCode, FailedAt: pgconv.PgTimestamp(g.FailedAt()), RequestedAt: pgconv.PgRequiredTimestamp(g.RequestedAt()),
 		}); err != nil {
 			return fmt.Errorf("goods receipt repo: insert: %w", err)
 		}
 		if err := r.addKeys(ctx, tx, g, pgconv.PgUUID(tid), pgconv.PgUUID(sup), pgconv.PgUUID(id), pgconv.PgUUID(by)); err != nil {
 			return err
 		}
-		if err := r.recordLastPurchases(ctx, tx, g, pgconv.PgUUID(tid), pgconv.PgUUID(sup), pgconv.PgUUID(id), pgconv.PgUUID(by)); err != nil {
-			return err
+		// a pending receipt is a last purchase only once Inventory took it in (UpdateByID)
+		if g.Status() == goodsreceipt.StatusReceived {
+			if err := r.recordLastPurchases(ctx, tx, g, pgconv.PgUUID(tid), pgconv.PgUUID(sup), pgconv.PgUUID(id), pgconv.PgUUID(by)); err != nil {
+				return err
+			}
 		}
 		return drainEvents(ctx, tx, g.TenantID(), toAny(g.PullEvents()))
 	})
@@ -97,6 +103,27 @@ func (r *GoodsReceiptRepository) recordLastPurchases(ctx context.Context, tx pgx
 		}
 	}
 	return nil
+}
+
+// recordLastPurchasesOf is recordLastPurchases for a receipt that Inventory took in after it was posted.
+func (r *GoodsReceiptRepository) recordLastPurchasesOf(ctx context.Context, tx pgx.Tx, g *goodsreceipt.GoodsReceipt) error {
+	tid, err := parseID("tenant id", g.TenantID().String())
+	if err != nil {
+		return err
+	}
+	sup, err := parseID("supplier id", g.SupplierID())
+	if err != nil {
+		return err
+	}
+	id, err := parseID("goods receipt id", g.ID().String())
+	if err != nil {
+		return err
+	}
+	by, err := parseID("created_by", g.CreatedBy().String())
+	if err != nil {
+		return err
+	}
+	return r.recordLastPurchases(ctx, tx, g, pgconv.PgUUID(tid), pgconv.PgUUID(sup), pgconv.PgUUID(id), pgconv.PgUUID(by))
 }
 
 // addKeys writes the duplicate-guard keys of the receipt (PUR-I7) under a savepoint: when another receipt
@@ -194,18 +221,20 @@ func (r *GoodsReceiptRepository) GetByID(ctx context.Context, tenantID tenant.ID
 	return out, err
 }
 
-// UpdateByID row-locks the receipt, runs mutator and persists the billing progress with its events.
+// UpdateByID row-locks the receipt, runs mutator and persists the billing progress and the saga state with its events.
 func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id goodsreceipt.ID, mutator func(*goodsreceipt.GoodsReceipt) (bool, error)) error {
 	uid, err := parseID("goods receipt id", id.String())
 	if err != nil {
 		return err
 	}
+	wasPending := false
 	return runInTxUpdate(ctx, r.tx, tenantID,
 		func(ctx context.Context, tx pgx.Tx) (*goodsreceipt.GoodsReceipt, error) {
 			row, lerr := r.q.WithTx(tx).GetGoodsReceiptByIDForUpdate(ctx, pgconv.PgUUID(uid))
 			if lerr != nil {
 				return nil, goodsReceiptLookupErr(lerr)
 			}
+			wasPending = row.Status == string(goodsreceipt.StatusPending)
 			return rowToGoodsReceipt(row)
 		},
 		mutator,
@@ -214,10 +243,17 @@ func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant
 			if perr != nil {
 				return perr
 			}
-			if perr := r.q.WithTx(tx).UpdateGoodsReceiptBilling(ctx, db.UpdateGoodsReceiptBillingParams{
-				ID: pgconv.PgUUID(uid), Billing: string(g.Billing()), Lines: lines, Version: g.Version(),
+			if perr := r.q.WithTx(tx).UpdateGoodsReceipt(ctx, db.UpdateGoodsReceiptParams{
+				ID: pgconv.PgUUID(uid), Billing: string(g.Billing()), Lines: lines, Version: g.Version(), Status: string(g.Status()),
+				FailureCode: string(g.Failure().Code), FailureLineNo: lineNo32(g.Failure().LineNo), FailureField: g.Failure().Field,
+				FailureFieldCode: g.Failure().FieldCode, FailedAt: pgconv.PgTimestamp(g.FailedAt()), RequestedAt: pgconv.PgRequiredTimestamp(g.RequestedAt()),
 			}); perr != nil {
 				return fmt.Errorf("goods receipt repo: update: %w", perr)
+			}
+			if wasPending && g.Status() == goodsreceipt.StatusReceived {
+				if perr := r.recordLastPurchasesOf(ctx, tx, g); perr != nil {
+					return perr
+				}
 			}
 			return drainEvents(ctx, tx, tenantID, toAny(g.PullEvents()))
 		})
@@ -244,6 +280,16 @@ func rowToGoodsReceipt(row db.PurchaseGoodsReceipt) (*goodsreceipt.GoodsReceipt,
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), PurchaseOrderID: po,
 		SupplierRef: row.SupplierRef, ReceivedOn: pgconv.TimeFromPgDate(row.ReceivedOn), Billing: goodsreceipt.Billing(row.Billing),
 		Notes: row.Notes, Lines: lines, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
+		Status: goodsreceipt.Status(row.Status), FailedAt: pgconv.TimeFromPg(row.FailedAt), RequestedAt: pgconv.TimeFromPg(row.RequestedAt),
+		Failure:   goodsreceipt.Failure{Code: goodsreceipt.FailureCode(row.FailureCode), LineNo: int(row.FailureLineNo), Field: row.FailureField, FieldCode: row.FailureFieldCode},
 		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
+}
+
+// lineNo32 is a line number as the column holds it; a receipt has at most a few hundred lines, so the range check never fails.
+func lineNo32(n int) int32 {
+	if n < 0 || n > math.MaxInt32 {
+		return 0
+	}
+	return int32(n)
 }

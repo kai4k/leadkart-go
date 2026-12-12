@@ -48,30 +48,35 @@ AND    method = 'cash';
 -- name: InsertDebitNote :exec
 INSERT INTO purchase.debit_notes (
     id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
-    taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16);
+    taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
+    status, failure_code, failure_batch_id, failed_at, requested_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21);
 
 -- name: GetDebitNoteByID :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
-       taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id
+       taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
+       status, failure_code, failure_batch_id, failed_at, requested_at
 FROM   purchase.debit_notes
 WHERE  id = $1;
 
 -- name: GetDebitNoteByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
-       taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id
+       taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
+       status, failure_code, failure_batch_id, failed_at, requested_at
 FROM   purchase.debit_notes
 WHERE  id = $1
 FOR UPDATE;
 
--- name: UpdateDebitNoteCreditRef :exec
-UPDATE purchase.debit_notes SET supplier_credit_ref = $2, version = $3
+-- name: UpdateDebitNote :exec
+-- What moves after a note is issued: the supplier's credit-note number, and the saga (status, failure, the request time).
+UPDATE purchase.debit_notes SET supplier_credit_ref = $2, version = $3, status = $4, failure_code = $5, failure_batch_id = $6,
+       failed_at = $7, requested_at = $8
 WHERE id = $1;
 
 -- name: ListDebitNotesPage :many
 -- The debit-note list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
 SELECT d.id, d.number_seq, d.supplier_id, s.name AS supplier_name, d.bill_id, d.reason, d.supplier_credit_ref,
-       d.amount_paise, d.created_at
+       d.amount_paise, d.created_at, d.status, d.failure_code, d.failure_batch_id, d.failed_at, d.requested_at
 FROM   purchase.debit_notes d
 JOIN   purchase.suppliers s ON s.id = d.supplier_id
 WHERE  d.tenant_id = sqlc.arg('tenant_id')

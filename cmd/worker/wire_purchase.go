@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -33,12 +34,24 @@ func wirePurchase(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	payableImport := purchasecommand.NewImportOpeningPayablesHandler(tx, payables, suppliers, deps.HeldRows, purchaseadapters.NewOutboxEnqueuer(), now,
 		func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }, ids.NewV7)
 	heldRowsReleasedSub := purchasesubscribers.NewHeldRowsReleasedSubscriber(supplierImport, payableImport, logger)
+	// inventory.purchased_stock_received.v1 / purchased_stock_refused.v1 / stock_returned_to_maker.v1 / stock_return_refused.v1 -> the
+	// pending goods receipt or debit note settled (design X4E §3, §4). A material accepted while active completes at
+	// confirm, so every answer of the closed list can be applied.
+	receipts, orders, materials, bills, notes := purchaseadapters.NewGoodsReceiptRepository(pool, tx), purchaseadapters.NewPurchaseOrderRepository(pool, tx),
+		purchaseadapters.NewMaterialRepository(pool, tx), purchaseadapters.NewBillRepository(pool, tx), purchaseadapters.NewDebitNoteRepository(pool, tx)
+	newLedgerID := func() string { return ids.NewV7().String() }
+	stockOutcomesSub := purchasesubscribers.NewStockOutcomesSubscriber(
+		purchasecommand.NewConfirmReceiptHandler(tx, receipts, materials, now, newLedgerID),
+		purchasecommand.NewFailReceiptHandler(tx, receipts, orders, now),
+		purchasecommand.NewIssueDebitNoteOnReturnHandler(tx, notes, now),
+		purchasecommand.NewFailDebitNoteHandler(tx, notes, bills, now))
 	// Purchase daily scan: orders past their expected date, bills coming due (one alert a day each).
 	if err := river.AddWorkerSafely(workers, purchasejobs.NewDueScanWorker(purchaseadapters.NewDueScanRepository(pool, tx), logger, time.Now)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register purchase due scan worker: %w", err)
 	}
 	return moduleWiring{
-		handlers:  append(purchasesubscribers.Handlers(purchasePolicyChangedSub), purchasesubscribers.HeldRowsReleasedHandlers(heldRowsReleasedSub)...),
+		handlers: slices.Concat(purchasesubscribers.Handlers(purchasePolicyChangedSub), purchasesubscribers.HeldRowsReleasedHandlers(heldRowsReleasedSub),
+			purchasesubscribers.StockOutcomeHandlers(stockOutcomesSub)),
 		periodics: []*river.PeriodicJob{purchasejobs.DuePeriodicJob()},
 	}, nil
 }

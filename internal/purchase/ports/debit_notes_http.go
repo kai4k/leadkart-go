@@ -18,6 +18,7 @@ import (
 //	GET  /api/v1/purchase/debit-notes                          list (keyset; ?supplier_id=)
 //	GET  /api/v1/purchase/debit-notes/{noteId}                 read
 //	POST /api/v1/purchase/debit-notes/{noteId}/credit-notes    record the supplier's GST credit-note number
+//	POST /api/v1/purchase/debit-notes/{noteId}/retry           send a pending note's request to Inventory again
 func (s server) debitNoteRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
 	p := permission.IdentityPermissions.Purchase.Bills
 	read := authn.RequirePermission(verifier, validator, p.Read)
@@ -26,6 +27,7 @@ func (s server) debitNoteRoutes(mux *http.ServeMux, verifier authn.Verifier, val
 	mux.Handle("GET /api/v1/purchase/debit-notes", read(http.HandlerFunc(s.listDebitNotes)))
 	mux.Handle("GET /api/v1/purchase/debit-notes/{noteId}", read(http.HandlerFunc(s.getDebitNote)))
 	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/credit-notes", manage(http.HandlerFunc(s.recordCreditNote)))
+	mux.Handle("POST /api/v1/purchase/debit-notes/{noteId}/retry", manage(http.HandlerFunc(s.retryDebitNote)))
 }
 
 func (s server) readDebitNote(ctx context.Context, tid tenant.ID, id string) (DebitNoteDto, error) {
@@ -33,7 +35,7 @@ func (s server) readDebitNote(ctx context.Context, tid tenant.ID, id string) (De
 	if err != nil {
 		return DebitNoteDto{}, err
 	}
-	return debitNoteDto(v), nil
+	return debitNoteDto(v, s.a.Now()), nil
 }
 
 func (s server) issueDebitNote(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +58,7 @@ func (s server) issueDebitNote(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err, "issue debit note")
 		return
 	}
-	created(w, out.NoteID.String(), out.Number, nil)
+	createdWith(w, out.NoteID.String(), out.Number, string(out.Status), nil)
 }
 
 func (s server) getDebitNote(w http.ResponseWriter, r *http.Request) {
@@ -113,5 +115,23 @@ func (s server) listDebitNotes(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err, "list debit notes")
 		return
 	}
-	writeOK(w, listOf(page, debitNoteRowDto))
+	writeOK(w, listOf(page, debitNoteRowDto(s.a.Now())))
+}
+
+// retryDebitNote is "Try again" of a pending goods-return note whose answer is late: the request goes to Inventory
+// again, as it was and under the same id, so the units go back once. A note that is no longer pending answers 409
+// not_pending.
+func (s server) retryDebitNote(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "noteId")
+	if !ok {
+		return
+	}
+	err := s.a.Commands.ResendStockRequest.Handle(r.Context(), command.ResendStockRequestCommand{TenantID: tid, Note: debitnote.ID(id)})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "retry debit note", err, func(ctx context.Context) (DebitNoteDto, error) {
+		return s.readDebitNote(ctx, tid, id)
+	})
 }

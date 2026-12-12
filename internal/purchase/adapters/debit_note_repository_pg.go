@@ -68,6 +68,8 @@ func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) e
 			BillID: billID, Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines,
 			TaxablePaise: d.Taxable(), CgstPaise: cgst, SgstPaise: sgst, IgstPaise: igst, AmountPaise: d.Amount(), Version: d.Version(),
 			CreatedAt: pgconv.PgRequiredTimestamp(d.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+			Status: string(d.Status()), FailureCode: string(d.Failure().Code), FailureBatchID: d.Failure().BatchID,
+			FailedAt: pgconv.PgTimestamp(d.FailedAt()), RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()),
 		}); err != nil {
 			return fmt.Errorf("debit note repo: insert: %w", err)
 		}
@@ -109,8 +111,10 @@ func (r *DebitNoteRepository) UpdateByID(ctx context.Context, tenantID tenant.ID
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, d *debitnote.DebitNote) error {
-			if perr := r.q.WithTx(tx).UpdateDebitNoteCreditRef(ctx, db.UpdateDebitNoteCreditRefParams{
-				ID: pgconv.PgUUID(uid), SupplierCreditRef: d.SupplierCreditRef(), Version: d.Version(),
+			if perr := r.q.WithTx(tx).UpdateDebitNote(ctx, db.UpdateDebitNoteParams{
+				ID: pgconv.PgUUID(uid), SupplierCreditRef: d.SupplierCreditRef(), Version: d.Version(), Status: string(d.Status()),
+				FailureCode: string(d.Failure().Code), FailureBatchID: d.Failure().BatchID, FailedAt: pgconv.PgTimestamp(d.FailedAt()),
+				RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()),
 			}); perr != nil {
 				return fmt.Errorf("debit note repo: update: %w", perr)
 			}
@@ -137,7 +141,9 @@ func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
 	return debitnote.UnmarshalFromDB(debitnote.Snapshot{
 		ID: debitnote.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), BillID: billID,
-		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, Lines: lines, Version: row.Version,
+		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, Status: debitnote.Status(row.Status),
+		Failure: debitnote.Failure{Code: debitnote.FailureCode(row.FailureCode), BatchID: row.FailureBatchID}, FailedAt: pgconv.TimeFromPg(row.FailedAt),
+		RequestedAt: pgconv.TimeFromPg(row.RequestedAt), Lines: lines, Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

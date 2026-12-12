@@ -55,28 +55,41 @@ func (c *counter) Allocate(_ context.Context, _ tenant.ID, _ membership.ID, kind
 	return c.next[kind], nil
 }
 
-// fakeStock stands in for Inventory's two steps; it records what it was asked and can be told to refuse.
-type fakeStock struct {
-	received []command.ReceiveStockRequest
-	returned []command.ReturnStockRequest
-	recvErr  error
-	retErr   error
+// fakeJudge stands in for Inventory's receipt judge: it records the lines it was asked and refuses the lines (by line
+// number) a test names; every other line is accepted with the warnings the test sets.
+type fakeJudge struct {
+	asked    [][]command.JudgedLine
+	refuse   map[int]command.LineVerdict
+	warnings []string
+	err      error
 }
 
-func (f *fakeStock) ReceiveStock(_ context.Context, r command.ReceiveStockRequest) (command.ReceiveStockResult, error) {
-	if f.recvErr != nil {
-		return command.ReceiveStockResult{}, f.recvErr
+func (f *fakeJudge) JudgeReceipt(_ context.Context, _ tenant.ID, lines []command.JudgedLine) ([]command.LineVerdict, error) {
+	f.asked = append(f.asked, lines)
+	if f.err != nil {
+		return nil, f.err
 	}
-	f.received = append(f.received, r)
-	return command.ReceiveStockResult{BatchID: newID()}, nil
+	out := make([]command.LineVerdict, 0, len(lines))
+	for _, l := range lines {
+		v, refused := f.refuse[l.LineNo]
+		if !refused {
+			v = command.LineVerdict{Warnings: f.warnings}
+		}
+		v.LineNo = l.LineNo
+		out = append(out, v)
+	}
+	return out, nil
 }
 
-func (f *fakeStock) ReturnStock(_ context.Context, r command.ReturnStockRequest) error {
-	if f.retErr != nil {
-		return f.retErr
+// fakeQuarantine stands in for Inventory's batch read: the units each known batch holds in quarantine.
+type fakeQuarantine struct{ held map[string]int64 }
+
+func (f *fakeQuarantine) Quarantined(_ context.Context, _ tenant.ID, batchID string) (int64, error) {
+	n, ok := f.held[batchID]
+	if !ok {
+		return 0, command.ErrBatchNotFound
 	}
-	f.returned = append(f.returned, r)
-	return nil
+	return n, nil
 }
 
 // fakeCatalogue answers the product facts of the products it knows.
@@ -107,23 +120,24 @@ func (c fakeCash) CashPaidOn(context.Context, tenant.ID, string, time.Time) (int
 
 // world is the module wired on fakes.
 type world struct {
-	t         *testing.T
-	tenantID  tenant.ID
-	actor     membership.ID
-	uow       *passThroughUoW
-	nums      *counter
-	suppliers *suppliertest.FakeRepository
-	materials *materialtest.FakeRepository
-	orders    *purchaseordertest.FakeRepository
-	receipts  *goodsreceipttest.FakeRepository
-	bills     *billtest.FakeRepository
-	payments  *paymenttest.FakeRepository
-	openings  *openingpayabletest.FakeRepository
-	notes     *debitnotetest.FakeRepository
-	challans  *jobworktest.FakeRepository
-	stock     *fakeStock
-	products  fakeCatalogue
-	productID string
+	t          *testing.T
+	tenantID   tenant.ID
+	actor      membership.ID
+	uow        *passThroughUoW
+	nums       *counter
+	suppliers  *suppliertest.FakeRepository
+	materials  *materialtest.FakeRepository
+	orders     *purchaseordertest.FakeRepository
+	receipts   *goodsreceipttest.FakeRepository
+	bills      *billtest.FakeRepository
+	payments   *paymenttest.FakeRepository
+	openings   *openingpayabletest.FakeRepository
+	notes      *debitnotetest.FakeRepository
+	challans   *jobworktest.FakeRepository
+	judge      *fakeJudge
+	quarantine *fakeQuarantine
+	products   fakeCatalogue
+	productID  string
 	// limits is the company's purchase tolerances (the policy defaults unless a test changes them)
 	limits fakeTolerances
 }
@@ -144,7 +158,7 @@ func newWorld(t *testing.T) *world {
 		suppliers: suppliertest.NewFakeRepository(), materials: materialtest.NewFakeRepository(), orders: purchaseordertest.NewFakeRepository(),
 		receipts: goodsreceipttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
 		openings: openingpayabletest.NewFakeRepository(),
-		notes:    debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), stock: &fakeStock{}, productID: newID(),
+		notes:    debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), judge: &fakeJudge{}, quarantine: &fakeQuarantine{held: map[string]int64{}}, productID: newID(),
 		limits: defaultTolerances}
 	w.products = fakeCatalogue{products: map[string]command.ItemFacts{
 		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, GSTRateSet: true, Active: true},
