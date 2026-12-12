@@ -52,7 +52,7 @@ func NewCreateNotificationHandler(repo notification.Repository, now func() time.
 		panic("command: NewCreateNotificationHandler newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCreateNotificationHandler now required")
 	}
 	return CreateNotificationHandler{repo: repo, now: now, newID: newID}
 }

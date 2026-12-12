@@ -59,7 +59,7 @@ func NewChangeSettingsHandler(settings commercesettings.Repository, usage Schedu
 		panic("command: NewChangeSettingsHandler settings and usage required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewChangeSettingsHandler now required")
 	}
 	return ChangeSettingsHandler{settings: settings, usage: usage, now: now}
 }

@@ -28,7 +28,7 @@ type MarkNotificationReadHandler struct {
 // NewMarkNotificationReadHandler wires the handler (now nil → time.Now).
 func NewMarkNotificationReadHandler(repo notification.Repository, now func() time.Time) MarkNotificationReadHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewMarkNotificationReadHandler now required")
 	}
 	return MarkNotificationReadHandler{repo: repo, now: now}
 }
@@ -66,7 +66,7 @@ type DismissNotificationHandler struct {
 // NewDismissNotificationHandler wires the handler (now nil → time.Now).
 func NewDismissNotificationHandler(repo notification.Repository, now func() time.Time) DismissNotificationHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewDismissNotificationHandler now required")
 	}
 	return DismissNotificationHandler{repo: repo, now: now}
 }
@@ -108,7 +108,7 @@ type MarkAllReadHandler struct {
 // NewMarkAllReadHandler wires the handler (now nil → time.Now).
 func NewMarkAllReadHandler(repo notification.Repository, now func() time.Time) MarkAllReadHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewMarkAllReadHandler now required")
 	}
 	return MarkAllReadHandler{repo: repo, now: now}
 }

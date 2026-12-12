@@ -55,7 +55,7 @@ func NewHandoverSubscribers(pool *pgxpool.Pool, tx *pg.Transactor, tree *identit
 			taskscommand.NewReassignWorkItemHandler(tasksRepo, TaskMembers{Directory: tree}, time.Now), tasksRepo, newBatch),
 		Repo: tasksRepo, Reads: tasksadapters.NewHandoverReadsPG(pool, tx), Perms: perms, Team: tree,
 		UoW: tx, Enqueuer: tasksadapters.NewOutboxEnqueuer(), Now: time.Now,
-	}), log)
+	}))
 
 	store := identityadapters.NewMemberHandoverPG(pool, tx)
 	results := identitysubscribers.NewHandoverResults(store, store, identityadapters.NewMemberNamesPG(pool, tx), identityadapters.NewOutboxEnqueuer(), tx, log)

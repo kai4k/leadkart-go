@@ -28,7 +28,7 @@ func NewRepublishHandler(settings commercesettings.Repository, now func() time.T
 		panic("command: NewRepublishHandler settings required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewRepublishHandler now required")
 	}
 	return RepublishHandler{settings: settings, now: now}
 }

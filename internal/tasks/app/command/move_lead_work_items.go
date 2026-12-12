@@ -60,7 +60,7 @@ func NewMoveLeadWorkItemsHandler(repo workitem.Repository, owner workitem.LeadOw
 		panic("command: NewMoveLeadWorkItemsHandler lead ownership required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewMoveLeadWorkItemsHandler now required")
 	}
 	return MoveLeadWorkItemsHandler{repo: repo, owner: owner, now: now}
 }

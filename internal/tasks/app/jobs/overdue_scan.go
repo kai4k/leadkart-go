@@ -58,7 +58,7 @@ func NewOverdueScanWorker(repo workitem.Repository, markOverdue command.MarkOver
 		panic("jobs: NewOverdueScanWorker log required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("jobs: NewOverdueScanWorker now required")
 	}
 	return &OverdueScanWorker{repo: repo, markOverdue: markOverdue, log: log, now: now}
 }

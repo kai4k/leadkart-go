@@ -13,9 +13,9 @@ import (
 // LeadCredit row for the new tenant (BRD §6.2). Cross-module consumer of the Identity
 // `identity.events` topic; idempotent via natural-key precheck.
 func wirePlatform(deps hostDeps) moduleWiring {
-	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
+	pool, tx := deps.Pool, deps.Tx
 	platformCredits := platformadapters.NewLeadCreditRepository(pool, tx)
 	platformTenantRegistered := platformsubscribers.NewTenantRegisteredIngestor(
-		platformcommand.NewInitialiseLeadCreditsHandler(tx, platformCredits, time.Now), logger)
+		platformcommand.NewInitialiseLeadCreditsHandler(tx, platformCredits, time.Now))
 	return moduleWiring{handlers: platformsubscribers.Handlers(platformTenantRegistered)}
 }

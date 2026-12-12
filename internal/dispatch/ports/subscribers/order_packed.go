@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -40,18 +39,11 @@ const (
 // subscribers (e.g. BlueDart API call).
 type OrderPackedIngestor struct {
 	cmd command.CreateConsignmentNoteHandler
-	log *slog.Logger
 }
 
-// NewOrderPackedIngestor wires the subscriber. log is mandatory.
-func NewOrderPackedIngestor(
-	cmd command.CreateConsignmentNoteHandler,
-	log *slog.Logger,
-) *OrderPackedIngestor {
-	if log == nil {
-		panic("subscribers: NewOrderPackedIngestor log required")
-	}
-	return &OrderPackedIngestor{cmd: cmd, log: log}
+// NewOrderPackedIngestor wires the subscriber.
+func NewOrderPackedIngestor(cmd command.CreateConsignmentNoteHandler) *OrderPackedIngestor {
+	return &OrderPackedIngestor{cmd: cmd}
 }
 
 // Handle is the typed cqrs handler for `orders.order_packed.v1`. Topic
@@ -69,7 +61,7 @@ func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.Orde
 		t := evt.ExpectedDeliveryAtUTC.UTC()
 		eta = &t
 	}
-	out, err := h.cmd.Handle(ctx, command.CreateConsignmentNoteCommand{
+	_, err := h.cmd.Handle(ctx, command.CreateConsignmentNoteCommand{
 		TenantID:              tenant.ID(evt.TenantID),
 		OrderID:               consignmentnote.OrderID(evt.OrderID),
 		CustomerLeadID:        consignmentnote.LeadID(evt.CustomerLeadID),
@@ -87,14 +79,6 @@ func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.Orde
 		// retry — DB hiccup or transient; idempotent so safe.
 		return fmt.Errorf("dispatch subscribers: create consignment note: %w", err)
 	}
-	if out.AlreadyExisted {
-		h.log.InfoContext(ctx, "dispatch: consignment note already existed (idempotency hit)",
-			"order_id", evt.OrderID, "consignment_note_id", out.ConsignmentNoteID.String())
-		return nil
-	}
-	h.log.InfoContext(ctx, "dispatch: consignment note slot created",
-		"order_id", evt.OrderID, "consignment_note_id", out.ConsignmentNoteID.String(),
-		"carrier", defaultCarrierName(evt.CarrierName))
 	return nil
 }
 

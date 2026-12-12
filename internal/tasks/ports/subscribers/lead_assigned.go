@@ -64,9 +64,5 @@ func (h *LeadAssignedSubscriber) Handle(ctx context.Context, evt *integrationeve
 		h.log.WarnContext(ctx, "tasks: stale lead-assigned event (a newer assignment was applied first); tasks follow the lead's current holder",
 			"lead_id", evt.LeadID.String(), "tenant_id", evt.TenantIDClaim.String(), "event_assignment_version", evt.AssignmentVersion)
 	}
-	if out.Moved > 0 {
-		h.log.InfoContext(ctx, "tasks: open tasks followed their reassigned lead",
-			"lead_id", evt.LeadID.String(), "moved", out.Moved, "tenant_id", evt.TenantIDClaim.String())
-	}
 	return nil
 }

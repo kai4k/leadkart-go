@@ -12,7 +12,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -37,11 +36,11 @@ type GetSettingsQuery struct {
 // GetSettingsHandler reads the policy. A tenant with no stored policy reads the
 // defaults at version 0 (commercepolicy.Initial), never a not-found.
 type GetSettingsHandler struct {
-	settings commercesettings.Repository
+	settings SettingsLoader
 }
 
 // NewGetSettingsHandler wires the handler.
-func NewGetSettingsHandler(settings commercesettings.Repository) GetSettingsHandler {
+func NewGetSettingsHandler(settings SettingsLoader) GetSettingsHandler {
 	if settings == nil {
 		panic("query: NewGetSettingsHandler settings required")
 	}
@@ -85,11 +84,11 @@ type ListGSTRatesQuery struct {
 
 // ListGSTRatesHandler reads the list (empty for a company that has not added one).
 type ListGSTRatesHandler struct {
-	settings commercesettings.Repository
+	settings SettingsLoader
 }
 
 // NewListGSTRatesHandler wires the handler.
-func NewListGSTRatesHandler(settings commercesettings.Repository) ListGSTRatesHandler {
+func NewListGSTRatesHandler(settings SettingsLoader) ListGSTRatesHandler {
 	if settings == nil {
 		panic("query: NewListGSTRatesHandler settings required")
 	}
@@ -137,11 +136,11 @@ type ListScheduleClassesQuery struct {
 
 // ListScheduleClassesHandler reads the list.
 type ListScheduleClassesHandler struct {
-	settings commercesettings.Repository
+	settings SettingsLoader
 }
 
 // NewListScheduleClassesHandler wires the handler.
-func NewListScheduleClassesHandler(settings commercesettings.Repository) ListScheduleClassesHandler {
+func NewListScheduleClassesHandler(settings SettingsLoader) ListScheduleClassesHandler {
 	if settings == nil {
 		panic("query: NewListScheduleClassesHandler settings required")
 	}

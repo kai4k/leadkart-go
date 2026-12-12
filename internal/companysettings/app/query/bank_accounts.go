@@ -91,11 +91,11 @@ type GetBankAccountQuery struct {
 
 // GetBankAccountHandler reads one account.
 type GetBankAccountHandler struct {
-	accounts bankaccount.Repository
+	accounts BankAccountLoader
 }
 
 // NewGetBankAccountHandler wires the handler.
-func NewGetBankAccountHandler(accounts bankaccount.Repository) GetBankAccountHandler {
+func NewGetBankAccountHandler(accounts BankAccountLoader) GetBankAccountHandler {
 	if accounts == nil {
 		panic("query: NewGetBankAccountHandler accounts required")
 	}

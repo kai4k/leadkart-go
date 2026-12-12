@@ -4,7 +4,6 @@ package subscribers
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
@@ -26,26 +25,20 @@ const HandlerSeedSettings = "companysettings.subscribers.SeedSettings"
 // policy_changed event so Orders and Inventory learn it like any other version.
 type TenantRegisteredSubscriber struct {
 	seed command.SeedSettingsHandler
-	log  *slog.Logger
 }
 
-// NewTenantRegisteredSubscriber wires the subscriber. log is required.
-func NewTenantRegisteredSubscriber(seed command.SeedSettingsHandler, log *slog.Logger) *TenantRegisteredSubscriber {
-	if log == nil {
-		panic("subscribers: NewTenantRegisteredSubscriber log required")
-	}
-	return &TenantRegisteredSubscriber{seed: seed, log: log}
+// NewTenantRegisteredSubscriber wires the subscriber.
+func NewTenantRegisteredSubscriber(seed command.SeedSettingsHandler) *TenantRegisteredSubscriber {
+	return &TenantRegisteredSubscriber{seed: seed}
 }
 
 // Handle is the typed cqrs handler for `identity.tenant_registered.v1`. Returns
 // nil on a replay (the policy already exists).
 func (h *TenantRegisteredSubscriber) Handle(ctx context.Context, evt *identityevents.TenantRegisteredV1) error {
-	out, err := h.seed.Handle(ctx, command.SeedSettingsCommand{TenantID: tenant.ID(evt.TenantID.String())})
+	_, err := h.seed.Handle(ctx, command.SeedSettingsCommand{TenantID: tenant.ID(evt.TenantID.String())})
 	if err != nil {
 		return fmt.Errorf("companysettings tenant registered: %w", err)
 	}
-	h.log.InfoContext(ctx, "companysettings: policy seeded",
-		"tenant_id", evt.TenantID.String(), "already_existed", out.AlreadyExisted)
 	return nil
 }
 

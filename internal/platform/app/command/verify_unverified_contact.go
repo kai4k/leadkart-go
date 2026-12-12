@@ -58,7 +58,7 @@ func NewVerifyUnverifiedContactHandler(
 		panic("command: NewVerifyUnverifiedContactHandler newLeadID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewVerifyUnverifiedContactHandler now required")
 	}
 	return VerifyUnverifiedContactHandler{
 		uow: uow, contacts: contacts, leads: leads, outboxEnq: outboxEnq,
