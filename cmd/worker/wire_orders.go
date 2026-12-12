@@ -71,7 +71,7 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	ordersImportReceivables := orderscommand.NewImportOpeningReceivablesHandler(tx, ordersadapters.NewOpeningReceivableRepository(pool, tx),
 		ordersAccounts, ordersPolicyReplica, bridges.UnboundHeldRows{}, ordersadapters.NewOutboxEnqueuer(), time.Now,
 		func() string { return ids.NewV7().String() }, ids.NewV7)
-	ordersHeldRowsReleasedSub := orderssubscribers.NewHeldRowsReleasedSubscriber(&ordersImportAccounts, &ordersImportReceivables, logger)
+	ordersHeldRowsReleasedSub := orderssubscribers.NewHeldRowsReleasedSubscriber(&ordersImportAccounts, &ordersImportReceivables)
 
 	// Orders: the receivable scan raises the due-soon and overdue alerts (design invoice-due-dates).
 	if err := river.AddWorkerSafely(workers, ordersjobs.NewReceivableScanWorker(ordersadapters.NewReceivableScanRepository(pool, tx), ordersPolicyReplica, logger, time.Now)); err != nil {

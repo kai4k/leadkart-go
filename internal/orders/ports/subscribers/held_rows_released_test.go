@@ -3,8 +3,6 @@ package subscribers_test
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -79,7 +77,7 @@ func newReleaseWorld(t *testing.T) *releaseWorld {
 	accounts := command.NewImportCustomerAccountsHandler(releaseUoW{}, releaseCustomers{"C1": releaseLead}, w.accounts, w.held, w.outbox, at, uuid.New)
 	// opening receivables are never reached by these releases: their handler is built over empty fakes
 	receivables := command.ImportOpeningReceivablesHandler{}
-	w.sub = subscribers.NewHeldRowsReleasedSubscriber(&accounts, &receivables, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w.sub = subscribers.NewHeldRowsReleasedSubscriber(&accounts, &receivables)
 	return w
 }
 
@@ -88,7 +86,7 @@ func (w *releaseWorld) release(t *testing.T, kind bulkimport.Kind, release uuid.
 	t.Helper()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(releaseTenant))
 	return ctx, &importsevents.HeldRowsReleasedV1{ReleaseID: release, TenantIDClaim: tid, ImportID: w.importID, Kind: string(kind),
-		Actor: bulkimport.Actor{MembershipID: uuid.New()}, CascadeKinds: []string{"opening_receivables", "nonsense"}, Rows: rows}
+		Actor: bulkimport.Actor{MembershipID: uuid.New()}, CascadeKinds: []string{"customer_accounts", "opening_receivables", "nonsense"}, Rows: rows}
 }
 
 // The release names every module's kind; Orders lands its own and leaves the rest to their owners.
@@ -108,7 +106,14 @@ func TestHeldRowsReleased_LandsOnlyOrdersKinds(t *testing.T) {
 	require.True(t, ok)
 	require.True(t, evt.Retry)
 	require.Equal(t, w.importID, evt.ImportID, "the row lands under the import that held it")
-	require.Equal(t, []bulkimport.Kind{bulkimport.KindOpeningReceivables}, evt.CascadeKinds, "an unknown kind is dropped")
+	require.Equal(t, []bulkimport.Kind{bulkimport.KindCustomerAccounts, bulkimport.KindOpeningReceivables}, evt.CascadeKinds, "an unknown kind is dropped")
+
+	// a release of a kind its authority does not cover lands nothing (defence in depth)
+	ctx, uncovered := w.release(t, bulkimport.KindCustomerAccounts, uuid.New(), row)
+	uncovered.CascadeKinds = []string{"opening_receivables"}
+	before := len(w.outbox.events)
+	require.NoError(t, w.sub.Handle(ctx, uncovered))
+	require.Len(t, w.outbox.events, before, "a kind outside the release's cascade kinds is not retried")
 
 	// a payload that names another tenant than the envelope is refused outright
 	ctx, forged := w.release(t, bulkimport.KindCustomerAccounts, uuid.New(), row)

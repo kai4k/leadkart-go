@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -159,7 +160,7 @@ func (r *TargetPlanRepository) updateOnTx(
 	}
 	// Written in member order, the order the rows were locked in, so two grids that name the same
 	// members in opposite order queue on one another's first insert instead of deadlocking.
-	for _, m := range slices.Sorted(slices.Values(members)) {
+	for _, m := range byUUID(members) {
 		p := plans[m]
 		change := p.TakeChange()
 		if change == nil {
@@ -170,6 +171,17 @@ func (r *TargetPlanRepository) updateOnTx(
 		}
 	}
 	return nil
+}
+
+// byUUID is members in the order Postgres sorts their ids (the bytes of the uuid), whatever the
+// spelling of the text: the order the rows were locked in. The ids were parsed already, so a malformed
+// one cannot reach here.
+func byUUID(members []membership.ID) []membership.ID {
+	return slices.SortedFunc(slices.Values(members), func(a, b membership.ID) int {
+		ua, _ := uuid.Parse(a.String())
+		ub, _ := uuid.Parse(b.String())
+		return bytes.Compare(ua[:], ub[:])
+	})
 }
 
 // updatedByOf is the member who last changed a plan; "" when platform staff did (NULL).

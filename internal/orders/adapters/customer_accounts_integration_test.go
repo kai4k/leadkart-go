@@ -9,6 +9,7 @@ package adapters_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
@@ -35,6 +38,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 func intPtr(v int) *int { return &v }
@@ -545,4 +549,46 @@ func TestCustomerAccountRepository_SourceKeyIsUnique(t *testing.T) {
 	require.Len(t, known, 1)
 	require.Equal(t, first, known["C1"].RecordID)
 	require.Equal(t, one.Origin().ImportID, known["C1"].ImportID)
+
+	// A customer that has an account (the primary key, not the source key) is its own sentinel.
+	err = repo.AddMany(ctx, tid, []*customeraccount.Account{build(tid, first, "C9")})
+	require.ErrorIs(t, err, customeraccount.ErrAccountExists)
+	require.NotErrorIs(t, err, customeraccount.ErrSourceKeyTaken)
+
+	have, err := repo.ListLeadIDsWithAccount(ctx, tid, []string{first, second})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{first: true}, have, "only the customer with an account")
+	other2, err := repo.ListLeadIDsWithAccount(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, []string{first})
+	require.NoError(t, err)
+	require.Empty(t, other2, "another company's accounts are not seen")
+}
+
+// A customer is registered when an account is stored for them, not when an update merely ran: a
+// function that answers "persist" without changing anything stores nothing and announces nothing.
+func TestCustomerAccount_RegisteredOnlyWhenStored(t *testing.T) {
+	pool := ordersPool(t)
+	repo := adapters.NewCustomerAccountRepository(pool, pg.NewTransactor(pool))
+	tid := tenant.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	lead := uuid.NewString()
+	registered := func() int {
+		n := 0
+		for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+			if row.Message.Metadata.Get(messaging.HeaderEventType) == integrationevents.TopicCustomerAccountsRegisteredV1 &&
+				strings.Contains(string(row.Message.Payload), tid.String()) {
+				n++
+			}
+		}
+		return n
+	}
+
+	require.NoError(t, repo.UpdateByID(ctx, tid, lead, -1, func(*customeraccount.Account) (bool, error) { return true, nil }))
+	require.Zero(t, registered(), "nothing was stored, nothing was registered")
+
+	ten := 10
+	require.NoError(t, repo.UpdateByID(ctx, tid, lead, -1, func(a *customeraccount.Account) (bool, error) {
+		return true, a.Change(customeraccount.ChangeInput{TermsDays: &ten, Hold: customeraccount.HoldAuto, Reason: "set",
+			By: membership.ID(uuid.NewString()), Now: time.Now().UTC()})
+	}))
+	require.Equal(t, 1, registered())
 }

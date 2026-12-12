@@ -189,3 +189,15 @@ func TestCovers_FollowsTheTierLimits(t *testing.T) {
 		}
 	}
 }
+
+// A decide box holds other members' requests only: the tree is read unless the caller is above everyone.
+func TestSubtreeNeededForBox_UnlessTheAdministratorTier(t *testing.T) {
+	t.Parallel()
+	thirty, ten := 30, 10
+	if !approval.SubtreeNeededForBox(approval.Caller{MembershipID: lead, Rank: &thirty}) {
+		t.Error("a lead's box is the requests of those below them")
+	}
+	if approval.SubtreeNeededForBox(approval.Caller{MembershipID: admin, Rank: &ten}) {
+		t.Error("the administrator tier needs no walk")
+	}
+}

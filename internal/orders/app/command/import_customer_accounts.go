@@ -141,6 +141,9 @@ func (h ImportCustomerAccountsHandler) land(ctx context.Context, c accountChunk)
 	if err != nil {
 		return bulkimport.LandingResult{}, err
 	}
+	if err := h.clash(ctx, c, rows, parsed, leads); err != nil {
+		return bulkimport.LandingResult{}, err
+	}
 	for i := range parsed {
 		rows[i].State = bulkimport.StateCreated
 		if !c.dryRun {
@@ -191,6 +194,51 @@ func (h ImportCustomerAccountsHandler) link(ctx context.Context, c accountChunk,
 	return leads, nil
 }
 
+// clash leaves to fix every row whose customer already has an account, however it was set (by hand, or by
+// an earlier import under another key): clashes_with, naming the customer's record. A customer a later row
+// of the chunk names again clashes with the earlier row, which lands. The row leaves parsed; an import only
+// creates accounts for customers that have none.
+func (h ImportCustomerAccountsHandler) clash(ctx context.Context, c accountChunk, rows []bulkimport.Landed,
+	parsed map[int]accountRow, leads map[int]string,
+) error {
+	ids := make([]string, 0, len(parsed))
+	for i := range parsed {
+		if leads[i] != "" { // a customer a dry run only assumes has no id, so no account to read
+			ids = append(ids, leads[i])
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	has, err := h.accounts.ListLeadIDsWithAccount(ctx, c.tenant, ids)
+	if err != nil {
+		return fmt.Errorf("orders import: customers with an account: %w", err)
+	}
+	first := map[string]int{}
+	for i := range rows {
+		if _, ok := parsed[i]; !ok {
+			continue
+		}
+		lead := leads[i]
+		if lead == "" {
+			continue
+		}
+		reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: fieldSourceKey}
+		switch j, earlier := first[lead]; {
+		case has[lead]:
+			reason.RecordID = lead
+		case earlier:
+			reason.Ref = &bulkimport.Ref{Kind: bulkimport.KindCustomerAccounts, SourceKey: rows[j].SourceKey}
+		default:
+			first[lead] = i
+			continue
+		}
+		rows[i].State, rows[i].Reasons = bulkimport.StateToFix, []bulkimport.Reason{reason}
+		delete(parsed, i)
+	}
+	return nil
+}
+
 // write lands the chunk inside the transaction on ctx: the accounts, then the chunk's one event.
 func (h ImportCustomerAccountsHandler) write(ctx context.Context, c accountChunk, rows []bulkimport.Landed,
 	parsed map[int]accountRow, leads map[int]string, holds []bulkimport.Held) error {
@@ -225,7 +273,7 @@ func (h ImportCustomerAccountsHandler) write(ctx context.Context, c accountChunk
 	}
 	if len(accounts) > 0 {
 		if err := h.accounts.AddMany(ctx, c.tenant, accounts); err != nil {
-			if errors.Is(err, customeraccount.ErrSourceKeyTaken) {
+			if errors.Is(err, customeraccount.ErrSourceKeyTaken) || errors.Is(err, customeraccount.ErrAccountExists) {
 				err = fmt.Errorf("%w: %w", bulkimport.ErrConflict, err)
 			}
 			return fmt.Errorf("orders import: accounts: %w", err)

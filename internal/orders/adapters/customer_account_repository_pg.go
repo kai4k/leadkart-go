@@ -135,10 +135,14 @@ func (r *CustomerAccountRepository) UpdateByID(ctx context.Context, tenantID ten
 		if err != nil || !persist {
 			return err
 		}
-		for _, ch := range a.PullChanges() {
+		changes := a.PullChanges()
+		for _, ch := range changes {
 			if err := r.store(ctx, q, tid, lid, ch); err != nil {
 				return err
 			}
+		}
+		if len(changes) == 0 {
+			return nil // nothing was stored, so nothing was registered
 		}
 		return registerAccounts(ctx, tx, a.PullEvents(), a.UpdatedAt())
 	}
@@ -179,8 +183,9 @@ func (r *CustomerAccountRepository) store(ctx context.Context, q *db.Queries, ti
 // rows: one multi-row INSERT ... SELECT FROM unnest per table (ADR 0080), joining the chunk's
 // transaction when ctx carries one, else its own tenant-scoped one, then the one batched
 // customer_accounts_registered event of the chunk's accounts, in the same transaction. A key (or a
-// customer) that already has an account, met on the write, is [customeraccount.ErrSourceKeyTaken]: an
-// import only creates accounts for customers that have none.
+// customer) that already has an account, met on the write, is [customeraccount.ErrSourceKeyTaken] or
+// [customeraccount.ErrAccountExists] by the constraint that refused it: an import only creates accounts
+// for customers that have none.
 func (r *CustomerAccountRepository) AddMany(ctx context.Context, tenantID tenant.ID, accounts []*customeraccount.Account) error {
 	if len(accounts) == 0 {
 		return nil
@@ -194,7 +199,10 @@ func (r *CustomerAccountRepository) AddMany(ctx context.Context, tenantID tenant
 		if err := q.InsertImportedCustomerAccounts(ctx, rows); err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == pg.SQLStateUniqueViolation {
-				return fmt.Errorf("customer accounts: insert imported: %w: %w", customeraccount.ErrSourceKeyTaken, err)
+				if pgErr.ConstraintName == sourceKeyIndex {
+					return fmt.Errorf("customer accounts: insert imported: %w: %w", customeraccount.ErrSourceKeyTaken, err)
+				}
+				return fmt.Errorf("customer accounts: insert imported: %w: %w", customeraccount.ErrAccountExists, err)
 			}
 			return fmt.Errorf("customer accounts: insert imported: %w", err)
 		}
@@ -203,6 +211,37 @@ func (r *CustomerAccountRepository) AddMany(ctx context.Context, tenantID tenant
 		}
 		return registerAccounts(ctx, tx, registered, at)
 	})
+}
+
+// sourceKeyIndex is the unique index on (tenant, source_key); a unique violation of any other
+// constraint of the table is the primary key, a customer that has an account.
+const sourceKeyIndex = "uq_orders_customer_accounts_source_key"
+
+// ListLeadIDsWithAccount satisfies [customeraccount.Repository].
+func (r *CustomerAccountRepository) ListLeadIDsWithAccount(ctx context.Context, tenantID tenant.ID, leadIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(leadIDs))
+	if len(leadIDs) == 0 {
+		return out, nil
+	}
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	leads, err := pgconv.ParseUUIDs("customer lead id", leadIDs)
+	if err != nil {
+		return nil, err
+	}
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListCustomerAccountLeadIDs(ctx, db.ListCustomerAccountLeadIDsParams{TenantID: tid, CustomerLeadIds: leads})
+		if qerr != nil {
+			return fmt.Errorf("customer accounts: list leads with an account: %w", qerr)
+		}
+		for _, id := range rows {
+			out[pgconv.UUIDFromPg(id).String()] = true
+		}
+		return nil
+	})
+	return out, err
 }
 
 // registerAccounts writes the one batched event of the accounts' Registered facts in tx; none, none.

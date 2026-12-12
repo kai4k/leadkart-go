@@ -139,4 +139,10 @@ Uber goleak README, Khorikov *Unit Testing* §8.
 4. The next PR that closes the violation removes BOTH the `t.Skip` AND
    its row here.
 
+## Live skip register
+
+| Test | Owner | Reason | Removed by |
+|---|---|---|---|
+| `cmd/api` `TestE2E_WorkbookImport_FreshCompany` | X3 | The workbook chain needs the CRM `customers` kind (C1), the CLI routing of the Customers and Open bills sheets to the narrowed Orders rows (CLI1), the bound `CustomerKeyReader` / `HeldRowReader` readers (X1) and the retired Imports ledger (X3). Until then the Orders account route refuses the old row shape (400) or answers 500 from its unbound reader. | X3 (F1 must see it green) |
+
 See also: the parent process discipline in `doc.go` ("Process discipline").

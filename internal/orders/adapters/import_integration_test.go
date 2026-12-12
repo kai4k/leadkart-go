@@ -137,7 +137,9 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 	})
 }
 
-// The same commit run again lands nothing and posts nothing.
+// A key already landed posts nothing again. Within its own import it is a repeat in the workbook (to fix);
+// from another import it is already there, with the first record's id. (The replay of one command id is
+// the idempotency middleware's: cmd/api's opening_receivables bulk e2e.)
 func TestImports_ReplayedCommitPostsNothing(t *testing.T) {
 	t.Run("opening_receivables", func(t *testing.T) {
 		t.Parallel()
@@ -147,12 +149,18 @@ func TestImports_ReplayedCommitPostsNothing(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, bulkimport.StateCreated, first.Rows[0].State)
 
-		again, err := w.commit(t, w.handler, importID, bill("B1", "INV-1"))
+		sameImport, err := w.commit(t, w.handler, importID, bill("B1", "INV-1"))
 		require.NoError(t, err)
-		require.NotEqual(t, bulkimport.StateCreated, again.Rows[0].State, "the row is known, not landed again")
+		require.Equal(t, bulkimport.StateToFix, sameImport.Rows[0].State)
+		require.Equal(t, bulkimport.CodeDuplicateInWorkbook, sameImport.Rows[0].Reasons[0].Code)
+
+		otherImport, err := w.commit(t, w.handler, uuid.New(), bill("B1", "INV-1"))
+		require.NoError(t, err)
+		require.Equal(t, bulkimport.StateAlreadyThere, otherImport.Rows[0].State)
+		require.Equal(t, first.Rows[0].ID, otherImport.Rows[0].ID, "names the record the first import posted")
 
 		posted, _ := w.postedAndImported(t)
-		require.Equal(t, 1, posted)
+		require.Equal(t, 1, posted, "the balance is posted once")
 	})
 }
 

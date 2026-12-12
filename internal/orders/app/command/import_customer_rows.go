@@ -27,6 +27,7 @@ func (r ImportCustomerAccountRow) Label() string { return "customer account" }
 
 // The credit row's members a note names.
 const (
+	fieldSourceKey   = "source_key"
 	fieldCreditLimit = "credit_limit"
 	fieldTermsDays   = "terms_days"
 )

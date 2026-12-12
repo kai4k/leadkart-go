@@ -477,7 +477,7 @@ func (h ApprovalReads) facts(ctx context.Context, tid tenant.ID, c approval.Call
 		return approval.DecisionFacts{}, err
 	}
 	var below []membership.ID
-	if withTree && !commercepolicy.IsAdminTier(c.Rank) {
+	if withTree && approval.SubtreeNeededForBox(c) {
 		nodes, err := h.team.Subtree(ctx, tenancy.ID(tid), c.MembershipID.String())
 		if err != nil {
 			return approval.DecisionFacts{}, fmt.Errorf("subtree: %w", err)

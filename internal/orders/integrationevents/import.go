@@ -9,9 +9,8 @@ import (
 )
 
 // CustomerAccountsImportedV1 — one landed chunk of a customer_accounts import (ADR 0081): its counts
-// for the import log and the customers it created (CRM leads, converted, source imported; in row
-// order). One event per chunk, never one per customer; CRM emits no crm.lead_converted.v1 for them,
-// so no follow-up task is opened. A retry from the Import inbox carries Retry. Wire alias:
+// for the import log and the customers whose credit accounts it created (CRM's customers, named by
+// the keys the accounts landed under; in row order). One event per chunk, never one per account. A retry from the Import inbox carries Retry. Wire alias:
 // `orders.customer_accounts_imported.v1`. Tenant-scoped.
 type CustomerAccountsImportedV1 struct {
 	bulkimport.ChunkFacts

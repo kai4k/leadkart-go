@@ -31,11 +31,16 @@ func (c Caller) Permitted(kind Kind) bool { return c.MayApprove != nil && c.MayA
 // tier is above everyone, and on the caller's own requests the walk cannot change the answer (the
 // requester is never a decider of their own request, and may always see it).
 func SubtreeNeeded(c Caller, rs ...*Request) bool {
-	if commercepolicy.IsAdminTier(c.Rank) {
+	if !SubtreeNeededForBox(c) {
 		return false
 	}
 	return slices.ContainsFunc(rs, func(r *Request) bool { return r.Requester() != c.MembershipID })
 }
+
+// SubtreeNeededForBox reports whether the reporting tree must be read to list the caller's decide box,
+// which holds only other members' requests: it is needed unless the caller is in the Administrator tier,
+// above everyone.
+func SubtreeNeededForBox(c Caller) bool { return !commercepolicy.IsAdminTier(c.Rank) }
 
 // Below is the members below the caller in a reporting tree walk (the ids of the caller and everyone
 // under them, any depth): the walk with the caller excluded.

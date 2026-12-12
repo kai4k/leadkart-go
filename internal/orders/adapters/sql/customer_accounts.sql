@@ -191,6 +191,14 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    customer_lead_id = ANY(sqlc.arg('customer_lead_ids')::uuid[])
 AND    terms_days IS NOT NULL;
 
+-- name: ListCustomerAccountLeadIDs :many
+-- The customers among the leads asked that have an account (an import judges a row against it before
+-- it writes). Served by the primary key (tenant_id, customer_lead_id); bounded by the leads asked.
+SELECT customer_lead_id
+FROM   orders.customer_accounts
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    customer_lead_id = ANY(sqlc.arg('customer_lead_ids')::uuid[]);
+
 -- name: ListCustomerAccountsBySourceKeys :many
 -- The accounts among the keys asked that carry one as their source key (an import's "known keys", the
 -- spec's already_there): the key, the customer lead (the account's id) and the import that landed it.

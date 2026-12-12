@@ -247,6 +247,40 @@ func (q *Queries) InsertImportedCustomerAccounts(ctx context.Context, arg Insert
 	return err
 }
 
+const listCustomerAccountLeadIDs = `-- name: ListCustomerAccountLeadIDs :many
+SELECT customer_lead_id
+FROM   orders.customer_accounts
+WHERE  tenant_id = $1
+AND    customer_lead_id = ANY($2::uuid[])
+`
+
+type ListCustomerAccountLeadIDsParams struct {
+	TenantID        pgtype.UUID
+	CustomerLeadIds []pgtype.UUID
+}
+
+// The customers among the leads asked that have an account (an import judges a row against it before
+// it writes). Served by the primary key (tenant_id, customer_lead_id); bounded by the leads asked.
+func (q *Queries) ListCustomerAccountLeadIDs(ctx context.Context, arg ListCustomerAccountLeadIDsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listCustomerAccountLeadIDs, arg.TenantID, arg.CustomerLeadIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var customer_lead_id pgtype.UUID
+		if err := rows.Scan(&customer_lead_id); err != nil {
+			return nil, err
+		}
+		items = append(items, customer_lead_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCustomerAccountTerms = `-- name: ListCustomerAccountTerms :many
 SELECT customer_lead_id, terms_days::int AS terms_days
 FROM   orders.customer_accounts

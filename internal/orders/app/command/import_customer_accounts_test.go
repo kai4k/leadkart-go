@@ -292,3 +292,41 @@ func mustAccount(t *testing.T, ai *accountImport, lead string) *customeraccount.
 	require.NoError(t, err)
 	return a
 }
+
+// A customer who already has an account (set by hand, or landed by an earlier import under another key)
+// is a clash of its own row: to fix, naming the account's customer. The rest of the chunk lands, and a
+// re-run does not turn into a 409 for ever.
+func TestImportCustomerAccounts_ACustomerWithAnAccountIsAClash(t *testing.T) {
+	t.Parallel()
+	ai := newAccountImport(t)
+	ten := 10
+	require.NoError(t, ai.accounts.UpdateByID(t.Context(), custTenant, leadL1, -1, func(a *customeraccount.Account) (bool, error) {
+		return true, a.Change(customeraccount.ChangeInput{TermsDays: &ten, Hold: customeraccount.HoldAuto, Reason: "set by hand",
+			By: "01923400-0000-7000-8000-cccccccc00a2", Now: custAt})
+	}))
+
+	res := ai.run(t, false, accountRow("C1", "50000", "45"), accountRow("C2", "", ""))
+	require.Equal(t, []bulkimport.State{bulkimport.StateToFix, bulkimport.StateCreated}, states(res))
+	require.Len(t, res.Rows[0].Reasons, 1)
+	require.Equal(t, bulkimport.CodeClashesWith, res.Rows[0].Reasons[0].Code)
+	require.Equal(t, leadL1, res.Rows[0].Reasons[0].RecordID, "names the customer whose account is there")
+
+	a, err := ai.accounts.GetByID(t.Context(), custTenant, leadL1)
+	require.NoError(t, err)
+	require.Equal(t, 10, *a.TermsDays(), "the hand-set account is not touched")
+
+	dry := ai.run(t, true, accountRow("C1", "50000", "45"))
+	require.Equal(t, []bulkimport.State{bulkimport.StateToFix}, states(dry), "a dry run says the same")
+}
+
+// Two keys of one chunk that name one customer: the second is a clash with the first row.
+func TestImportCustomerAccounts_TwoKeysOfOneCustomerClashInTheChunk(t *testing.T) {
+	t.Parallel()
+	ai := newAccountImport(t)
+	ai.customers["C1-again"] = leadL1
+
+	res := ai.run(t, false, accountRow("C1", "", ""), accountRow("C1-again", "", ""))
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateToFix}, states(res))
+	require.Equal(t, bulkimport.CodeClashesWith, res.Rows[1].Reasons[0].Code)
+	require.Equal(t, &bulkimport.Ref{Kind: bulkimport.KindCustomerAccounts, SourceKey: "C1"}, res.Rows[1].Reasons[0].Ref)
+}

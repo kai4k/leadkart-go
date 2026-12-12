@@ -44,7 +44,7 @@ func (r *FakeRepository) AddMany(_ context.Context, tid tenant.ID, accounts []*c
 	for _, a := range accounts {
 		key := a.Origin().SourceKey
 		if _, taken := r.rows[key2(tid, a.LeadID())]; taken || a.TenantID() != tid {
-			return fmt.Errorf("fake customer accounts: lead %s has an account, or is of another company: %w", a.LeadID(), customeraccount.ErrSourceKeyTaken)
+			return fmt.Errorf("fake customer accounts: lead %s has an account, or is of another company: %w", a.LeadID(), customeraccount.ErrAccountExists)
 		}
 		if key != "" && (seen[key] || r.byKey(tid, key) != "") {
 			return fmt.Errorf("fake customer accounts: key %s: %w", key, customeraccount.ErrSourceKeyTaken)
@@ -83,6 +83,17 @@ func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tid tenant.ID, k
 // Registered is the Registered facts of every account stored, in order.
 func (r *FakeRepository) Registered() []customeraccount.Registered {
 	return append([]customeraccount.Registered(nil), r.events...)
+}
+
+// ListLeadIDsWithAccount answers the stored accounts among leadIDs.
+func (r *FakeRepository) ListLeadIDsWithAccount(_ context.Context, tid tenant.ID, leadIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, lead := range leadIDs {
+		if _, ok := r.rows[key2(tid, lead)]; ok {
+			out[lead] = true
+		}
+	}
+	return out, nil
 }
 
 // ListTermsDays answers the stored accounts among leadIDs that set their own terms.

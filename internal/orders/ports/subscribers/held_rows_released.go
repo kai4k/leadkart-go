@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -30,15 +30,14 @@ const HandlerHeldRowsReleased = "orders.subscribers.HeldRowsReleased"
 type HeldRowsReleasedSubscriber struct {
 	accounts    *command.ImportCustomerAccountsHandler
 	receivables *command.ImportOpeningReceivablesHandler
-	log         *slog.Logger
 }
 
 // NewHeldRowsReleasedSubscriber wires the subscriber; every argument is required.
-func NewHeldRowsReleasedSubscriber(accounts *command.ImportCustomerAccountsHandler, receivables *command.ImportOpeningReceivablesHandler, log *slog.Logger) *HeldRowsReleasedSubscriber {
-	if accounts == nil || receivables == nil || log == nil {
+func NewHeldRowsReleasedSubscriber(accounts *command.ImportCustomerAccountsHandler, receivables *command.ImportOpeningReceivablesHandler) *HeldRowsReleasedSubscriber {
+	if accounts == nil || receivables == nil {
 		panic("subscribers: NewHeldRowsReleasedSubscriber requires every dependency")
 	}
-	return &HeldRowsReleasedSubscriber{accounts: accounts, receivables: receivables, log: log}
+	return &HeldRowsReleasedSubscriber{accounts: accounts, receivables: receivables}
 }
 
 // Handle is the typed cqrs handler for `imports.held_rows_released.v1`. The tenant is the message
@@ -47,6 +46,9 @@ func (s *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	kind := bulkimport.Kind(evt.Kind)
 	if kind != bulkimport.KindCustomerAccounts && kind != bulkimport.KindOpeningReceivables {
 		return nil // another module's kind
+	}
+	if !slices.Contains(evt.CascadeKinds, evt.Kind) {
+		return nil // the release's authority does not cover the kind: nothing is retried under it
 	}
 	envelope, ok := tenancy.FromContext(ctx)
 	if !ok || envelope.String() != evt.TenantIDClaim.String() {
@@ -85,7 +87,7 @@ func releasedChunkID(release uuid.UUID, kind bulkimport.Kind, importID uuid.UUID
 // land never will (dead-lettered), a company that changed under the chunk is tried again.
 func releasedRetryError(err error) error {
 	switch {
-	case errors.Is(err, command.ErrHeldPayloadInvalid), errors.Is(err, bulkimport.ErrCommandIDRequired), errors.Is(err, bulkimport.ErrRetryWithoutImport):
+	case errors.Is(err, bulkimport.ErrCommandIDRequired), errors.Is(err, bulkimport.ErrRetryWithoutImport):
 		return messaging.NonRetryable(fmt.Errorf("orders held rows released: %w", err))
 	default:
 		return fmt.Errorf("orders held rows released: %w", err)
