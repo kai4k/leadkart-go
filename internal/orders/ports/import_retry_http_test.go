@@ -53,7 +53,7 @@ type heldRows map[uuid.UUID]bulkimport.HeldRowView
 func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
 	v, ok := h[id]
 	if !ok {
-		return bulkimport.HeldRowView{}, command.ErrHeldRowNotFound
+		return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 	}
 	return v, nil
 }
@@ -154,6 +154,7 @@ func TestOrdersHTTP_RetryRefusals(t *testing.T) {
 		"a moved row":             {retryBody(w.open, 2), cmd, "version_conflict", http.StatusConflict},
 		"no version":              {`{"row_id":"` + w.open.String() + `"}`, cmd, "import_request_invalid", http.StatusBadRequest},
 		"an unknown member":       {`{"row_id":"` + w.open.String() + `","version":3,"x":1}`, cmd, "import_request_invalid", http.StatusBadRequest},
+		"a body over 1 KiB":       {`{"row_id":"` + w.open.String() + `","version":3,"pad":"` + strings.Repeat("x", 2048) + `"}`, cmd, "import_request_invalid", http.StatusBadRequest},
 	} {
 		rec := w.post(t, tc.body, tc.command)
 		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.code) {
