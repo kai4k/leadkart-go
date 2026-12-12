@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
 	"github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
@@ -19,7 +18,7 @@ import (
 
 func newOrdersSub() (*subscribers.OrdersChunksSubscriber, *importlogtest.FakeRepository) {
 	repo := importlogtest.NewFakeRepository()
-	return subscribers.NewOrdersChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo.Chunks(), repo), silentLog()), repo
+	return subscribers.NewOrdersChunksSubscriber(newIngest(repo)), repo
 }
 
 func customersChunk(importID uuid.UUID, created, incomplete, failed int, last bool, when time.Time) bulkimport.ChunkFacts {
@@ -67,7 +66,7 @@ func TestOrdersChunks_HandlerIsNamedAndReplaySafe(t *testing.T) {
 	sub, _ := newOrdersSub()
 	hs := subscribers.OrdersHandlers(sub)
 	if len(hs) != 2 || hs[0].HandlerName() != "imports.subscribers.CustomerAccountsImported" ||
-		hs[1].HandlerName() != "imports.subscribers.OpeningBillsImported" {
+		hs[1].HandlerName() != "imports.subscribers.OpeningReceivablesImported" {
 		t.Fatalf("handlers = %v", hs)
 	}
 	if got := messaging.ReplaySafeHandlerNames(hs); len(got) != 2 {
@@ -78,8 +77,8 @@ func TestOrdersChunks_HandlerIsNamedAndReplaySafe(t *testing.T) {
 	}
 }
 
-// Each landed opening_bills chunk adds its counts to its import's log line, once, under its kind.
-func TestOrdersChunks_RecordOpeningBillsChunks(t *testing.T) {
+// Each landed opening_receivables chunk adds its counts to its import's log line, once, under its kind.
+func TestOrdersChunks_RecordOpeningReceivablesChunks(t *testing.T) {
 	t.Parallel()
 	sub, repo := newOrdersSub()
 	tid, importID := uuid.New(), uuid.New()
@@ -89,7 +88,7 @@ func TestOrdersChunks_RecordOpeningBillsChunks(t *testing.T) {
 	evt := &ordersevents.OpeningReceivablesImportedV1{ChunkFacts: facts, TenantID: tid.String(),
 		ReceivableIDs: []uuid.UUID{uuid.New()}}
 	for range 2 {
-		if err := sub.HandleOpeningBillsImported(ctx, evt); err != nil {
+		if err := sub.HandleOpeningReceivablesImported(ctx, evt); err != nil {
 			t.Fatalf("handle: %v", err)
 		}
 	}
@@ -98,10 +97,10 @@ func TestOrdersChunks_RecordOpeningBillsChunks(t *testing.T) {
 		t.Fatalf("GetByID: %v", err)
 	}
 	if e.Created() != 5 || e.Failed() != 1 || e.Kind() != string(bulkimport.KindOpeningReceivables) {
-		t.Fatalf("entry = created %d failed %d kind %s; want 5, 1, opening_bills", e.Created(), e.Failed(), e.Kind())
+		t.Fatalf("entry = created %d failed %d kind %s; want 5, 1, opening_receivables", e.Created(), e.Failed(), e.Kind())
 	}
 	other := tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString()))
-	if err := sub.HandleOpeningBillsImported(other, evt); err == nil || !messaging.IsNonRetryable(err) {
+	if err := sub.HandleOpeningReceivablesImported(other, evt); err == nil || !messaging.IsNonRetryable(err) {
 		t.Fatalf("another tenant's envelope = %v; want a non-retryable refusal", err)
 	}
 }

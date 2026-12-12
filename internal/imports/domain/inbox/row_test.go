@@ -206,3 +206,21 @@ func TestRow_Recheck(t *testing.T) {
 	require.NoError(t, r.Resolve("0190e000-0000-7000-8000-000000000002", inbox.LandedCreated, t0))
 	require.ErrorIs(t, r.Recheck(waiting, parent, t0), inbox.ErrClosed)
 }
+
+func TestRow_HeldAgainRefreshesReasonsAndTheLastImport(t *testing.T) {
+	t.Parallel()
+	r := newRow(t)
+	clash := []inbox.Reason{{Code: "clashes_with", Field: "batch_number", RecordID: "r7"}}
+	later := "0190b000-0000-7000-8000-000000000002"
+	require.NoError(t, r.HeldAgain(later, clash, nil, t0.Add(time.Hour)))
+	require.Equal(t, clash, r.Reasons())
+	require.Nil(t, r.WaitingFor())
+	require.Equal(t, later, r.LastImportID())
+	require.Equal(t, "0190b000-0000-7000-8000-000000000001", r.ImportID(), "the first import still counts the row")
+	require.Equal(t, t0.Add(time.Hour), r.UpdatedAt())
+
+	require.ErrorIs(t, r.HeldAgain("", clash, nil, t0), inbox.ErrInvalid)
+	require.ErrorIs(t, r.HeldAgain(later, nil, nil, t0), inbox.ErrInvalid, "a to-fix row has a reason")
+	require.NoError(t, r.Dismiss("not ours", staff, t0))
+	require.ErrorIs(t, r.HeldAgain(later, clash, nil, t0), inbox.ErrClosed)
+}

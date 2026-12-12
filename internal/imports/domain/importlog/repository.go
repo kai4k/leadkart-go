@@ -35,4 +35,8 @@ type ChunkLedger interface {
 	// Add records chunk c of import id and reports whether it was new; false (nothing written)
 	// when the chunk id is already in the ledger.
 	Add(ctx context.Context, tenantID tenant.ID, id ID, c Chunk) (bool, error)
+
+	// ExistsChunk reports whether the chunk is in the ledger already: the inbox's apply of the chunk is
+	// then done (it commits with the ledger row).
+	ExistsChunk(ctx context.Context, tenantID tenant.ID, chunkID string) (bool, error)
 }

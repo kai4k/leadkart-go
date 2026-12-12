@@ -10319,35 +10319,21 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/imports/inbox/{rowId}/retry:
-    post:
+    patch:
       tags: [imports]
-      summary: Retry an open Import inbox row, edited or not
+      summary: Edit an open Import inbox row
       description: |
-        Lands the row again through its kind's import, in one transaction, as part of the import that held it. `payload`
-        (optional) replaces the row's members first: the kind's row as its bulk endpoint takes it, strict (an unknown
-        member is 422 `inbox_payload_invalid` naming it). The `source_key` of a keyed row is not editable (422
-        `inbox_payload_invalid`, `errors.source_key: ["not_editable"]`); a row held without a key takes one that passes
-        the key rules (`too_long`, `invalid_characters`). A text holding a NUL character is `invalid_characters`.
-
-        A `created` or `incomplete` outcome resolves the row with the record (`record_id`, `resolved_state`); a key
-        imported meanwhile resolves it `already_there`; a row held without a key resolves too once it lands. A row still
-        `to_fix` stays open with its new `reasons` and `waiting_for`.
-
-        Once the row lands, the rows waiting for it land in the same request, down the whole chain (a supplier, then
-        its products, then their batches): each level lists the open rows waiting for the keys the level above landed,
-        keeps those of a kind the caller may import (a child of another kind keeps waiting), and lands them in chunks of
-        at most 500 rows per import and kind, each chunk under its own savepoint. Each landed child resolves; one still
-        `to_fix` stays open with new reasons. When another transaction takes a key or record of a chunk meanwhile,
-        that chunk rolls back alone: its rows stay open, listed in `children_left_open` (retry them), and the row's own
-        fix commits. Each chunk counts once on its import's log line: `failed_count` falls and `created_count` rises by
-        the rows landed, `status` unchanged.
+        Replaces the open row's `payload` and nothing else: the row stays open at the next `version` and nothing lands.
+        The row's owning module retries it (its own route reads the edited row through the imports query port). Imports
+        checks the shape, never the kind's fields: `payload` is one JSON object whose members are all strings (a
+        number, `null`, a nested object or an array member is 422 `inbox_payload_invalid` naming it), no text holds a
+        NUL character (`invalid_characters`). The `source_key` of a keyed row is not editable (422
+        `inbox_payload_invalid`, `errors.source_key: ["not_editable"]`); a row held without a key must name one that
+        passes the key rules (`required`, `too_long`, `invalid_characters`).
 
         409 `version_conflict` when `version` is not the row's; 409 `inbox_row_closed` when the row is resolved or
         dismissed; 409 `inbox_row_duplicate` when the edit makes it the same as another open row of the inbox
-        (`twin_row_id` names that row); 409 `import_conflict` when another transaction took the row's own key or record
-        meanwhile (nothing written: retry again). 200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074),
-        with `children_left_open`.
+        (`twin_row_id` names that row). 200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074).
       x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
@@ -10357,20 +10343,20 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/RetryInboxRowRequest' }
+            schema: { $ref: '#/components/schemas/InboxRowEditRequest' }
       responses:
         '200':
-          description: The row after the retry
+          description: The row after the edit
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RetryInboxRowAnswer' }
+              schema: { $ref: '#/components/schemas/InboxRow' }
         '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
-        '400': { description: "`invalid_row_id`; `invalid_body` (not one JSON object of the request's members, or `version` missing: `errors.version: [\"required\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_row_id`; `invalid_body` (not one JSON object of the request's members, or `version` or `payload` missing: `errors.version: [\"required\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`version_conflict`, `inbox_row_closed`, `inbox_row_duplicate` (`twin_row_id`: the open row the edit would repeat), `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`inbox_payload_invalid`: `errors` names the member (`source_key: [\"not_editable\"]`, a key's `too_long` / `invalid_characters`, a member's `unknown_field` / `invalid` / `invalid_characters`, or `payload: [\"invalid\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`version_conflict`, `inbox_row_closed`, `inbox_row_duplicate` (`twin_row_id`: the open row the edit would repeat)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: `errors` names the member (`source_key: [\"not_editable\"]`, a key's `required` / `too_long` / `invalid_characters`, a member's `invalid` / `invalid_characters`, or `payload: [\"invalid\"]`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -10895,7 +10881,7 @@ components:
         error:  { type: string, description: 'machine-parseable code (LeadKart legacy). On an authenticated route a 401 carries `unauthenticated`, `stale_token` (refresh and retry) or `session_replaced` (the person signed in on another device: the session is over, do not refresh).' }
         message: { type: string, description: 'human-readable message (LeadKart legacy)' }
         existing_lead_id: { type: string, format: uuid, description: 'Only on 409 `duplicate_phone`, and only to a caller who may read that lead: the lead that already holds the phone.' }
-        twin_row_id: { type: string, format: uuid, description: 'Only on 409 `inbox_row_duplicate` of an Import inbox retry: the open row of the same kind the edit would repeat (retry or dismiss that one instead). Absent when the twin closed before it could be named.' }
+        twin_row_id: { type: string, format: uuid, description: 'Only on 409 `inbox_row_duplicate` of an Import inbox edit: the open row of the same kind the edit would repeat (dismiss that one, or retry it from its module). Absent when the twin closed before it could be named.' }
         holders: { type: integer, minimum: 0, description: 'Only on 409 `role_in_use`: how many members, active or inactive, still hold the role.' }
         holder_names: { type: array, maxItems: 5, items: { type: string }, description: 'Only on 409 `role_in_use`: display names of up to 5 of the holders.' }
         attempts_left:
@@ -11187,10 +11173,10 @@ components:
         dismiss_reason: { type: string, description: "A dismissed row's reason." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-        version: { type: integer, format: int64, minimum: 0, description: "Named by a retry or a dismissal (409 `version_conflict` when stale)." }
+        version: { type: integer, format: int64, minimum: 0, description: "Named by an edit or a dismissal (409 `version_conflict` when stale)." }
 
     InboxRow:
-      description: One row of the Import inbox, as its read, its retry and its dismissal answer it.
+      description: One row of the Import inbox, as its read, its edit and its dismissal answer it.
       allOf:
         - $ref: '#/components/schemas/InboxRowSummary'
         - type: object
@@ -11198,14 +11184,6 @@ components:
           properties:
             waiting_children: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/InboxChild' }, description: "The rows, any status, waiting for this one, of a kind the caller may import, oldest first: at most the oldest 100." }
             waiting_children_total: { type: integer, minimum: 0, description: "How many rows, any status, of a kind the caller may import, wait for this one; above 100, `waiting_children` lists the oldest 100 (the rest are in `GET /imports/inbox`, by kind; there is no parent filter)." }
-
-    RetryInboxRowAnswer:
-      description: The answer of an Import inbox retry, the row as its read answers it.
-      allOf:
-        - $ref: '#/components/schemas/InboxRow'
-        - type: object
-          properties:
-            children_left_open: { type: array, items: { type: string, format: uuid }, description: "Rows waiting for this one whose chunk another transaction raced: still open, to retry. Absent when every child chunk committed." }
 
     InboxChild:
       type: object
@@ -11223,14 +11201,6 @@ components:
         items: { type: array, items: { $ref: '#/components/schemas/InboxRowSummary' } }
         has_more: { type: boolean }
         next_cursor: { type: string }
-
-    RetryInboxRowRequest:
-      type: object
-      required: [version]
-      additionalProperties: false
-      properties:
-        version: { type: integer, format: int64, minimum: 0 }
-        payload: { type: object, additionalProperties: true, description: "The edited row: the kind's row as its bulk endpoint takes it; a keyed row keeps its `source_key`." }
 
     DismissInboxRowRequest:
       type: object

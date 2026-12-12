@@ -637,6 +637,8 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		// subscriber; the line carries its author as actor_membership_id (or operator_person_id for staff).
 		"imports.import_log":    "event-fed import log (carries actor_membership_id, or operator_person_id for platform staff) per ADR 0080",
 		"imports.import_chunks": "system-written dedup ledger — no human author; chunk_id PK (ADR 0080)",
+		// The inbox projection (design 2026-12-12 §4.2.3): the keys the records carry, applied from the chunk events.
+		"imports.claimed_keys": "event-fed read model of the keys the records carry — no human author; (tenant, kind, source_key) PK (conformance design 2026-12-12 §4.2.3)",
 	}
 
 	// Match CREATE TABLE <schema>.<name> ( ... ); for any schema.

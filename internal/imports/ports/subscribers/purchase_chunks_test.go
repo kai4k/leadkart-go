@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
 	"github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
@@ -19,7 +18,7 @@ import (
 
 func newPurchaseSub() (*subscribers.PurchaseChunksSubscriber, *importlogtest.FakeRepository) {
 	repo := importlogtest.NewFakeRepository()
-	return subscribers.NewPurchaseChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo.Chunks(), repo), silentLog()), repo
+	return subscribers.NewPurchaseChunksSubscriber(newIngest(repo)), repo
 }
 
 func suppliersChunk(importID uuid.UUID, created, failed int, retry bool, when time.Time) bulkimport.ChunkFacts {
@@ -67,10 +66,11 @@ func TestPurchaseChunks_HandlerIsNamedAndReplaySafe(t *testing.T) {
 	t.Parallel()
 	sub, _ := newPurchaseSub()
 	hs := subscribers.PurchaseHandlers(sub)
-	if len(hs) != 1 || hs[0].HandlerName() != "imports.subscribers.SuppliersImported" {
+	if len(hs) != 2 || hs[0].HandlerName() != "imports.subscribers.SuppliersImported" ||
+		hs[1].HandlerName() != "imports.subscribers.OpeningPayablesImported" {
 		t.Fatalf("handlers = %v", hs)
 	}
-	if got := messaging.ReplaySafeHandlerNames(hs); len(got) != 1 {
+	if got := messaging.ReplaySafeHandlerNames(hs); len(got) != 2 {
 		t.Fatalf("replay-safe handlers = %v, want it", got)
 	}
 }

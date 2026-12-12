@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
@@ -42,19 +41,11 @@ func (h LandRowsHandler) hold(ctx context.Context, cmd LandRowsCommand, by impor
 	if len(fresh) == 0 {
 		return 0, nil
 	}
-	added, err := h.inbox.AddOrRefreshTwins(ctx, fresh...)
+	added, err := holdOpen(ctx, h.inbox, cmd.TenantID, fresh, nil, now)
 	if err != nil {
 		return 0, fmt.Errorf("hold rows: %w", err)
 	}
 	return added, nil
-}
-
-// heldKey is the key a row is held under: "" when the key itself is to fix ([bulkimport.SourceKeyCode]).
-func heldKey(key string) string {
-	if bulkimport.SourceKeyCode(key) != "" {
-		return ""
-	}
-	return key
 }
 
 // hasTwin reports whether rows holds r's twin (same key and fingerprint; one chunk is one kind).
