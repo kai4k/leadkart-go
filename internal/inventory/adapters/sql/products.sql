@@ -356,3 +356,14 @@ AND    source_key = ANY(sqlc.arg(source_keys)::text[]);
 SELECT category, default_gst_rate_bps
 FROM   shared.product_category_gst_defaults
 ORDER  BY category;
+
+-- name: ListProductFacts :many
+-- What other modules ask of a set of products: name, HSN, whether the GST rate is set, active. Driven by the
+-- ids, one primary-key probe each (as HomeProductNames), so the company's catalogue is never scanned.
+SELECT p.id, p.name, p.hsn_code, p.gst_rate_bps, p.is_active
+FROM   unnest(sqlc.arg('ids')::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, name, hsn_code, gst_rate_bps, is_active FROM inventory.products
+    WHERE  tenant_id = sqlc.arg('tenant_id') AND id = x.id
+    LIMIT  1
+) p;

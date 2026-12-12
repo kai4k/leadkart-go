@@ -456,6 +456,57 @@ func (q *Queries) ListProductCategoryGstDefaults(ctx context.Context) ([]ListPro
 	return items, nil
 }
 
+const listProductFacts = `-- name: ListProductFacts :many
+SELECT p.id, p.name, p.hsn_code, p.gst_rate_bps, p.is_active
+FROM   unnest($1::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, name, hsn_code, gst_rate_bps, is_active FROM inventory.products
+    WHERE  tenant_id = $2 AND id = x.id
+    LIMIT  1
+) p
+`
+
+type ListProductFactsParams struct {
+	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
+}
+
+type ListProductFactsRow struct {
+	ID         pgtype.UUID
+	Name       string
+	HsnCode    *string
+	GstRateBps *int32
+	IsActive   bool
+}
+
+// What other modules ask of a set of products: name, HSN, whether the GST rate is set, active. Driven by the
+// ids, one primary-key probe each (as HomeProductNames), so the company's catalogue is never scanned.
+func (q *Queries) ListProductFacts(ctx context.Context, arg ListProductFactsParams) ([]ListProductFactsRow, error) {
+	rows, err := q.db.Query(ctx, listProductFacts, arg.Ids, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductFactsRow
+	for rows.Next() {
+		var i ListProductFactsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.HsnCode,
+			&i.GstRateBps,
+			&i.IsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProductIDsBySKUs = `-- name: ListProductIDsBySKUs :many
 SELECT id, sku
 FROM   inventory.products
