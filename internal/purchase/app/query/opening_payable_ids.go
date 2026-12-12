@@ -23,6 +23,9 @@ type OpeningPayableIDsQuery struct {
 // OpeningPayableIDsHandler answers the opening payables holding a natural key: what an opening_bills
 // import judges a supplier's bill against, so a bill posted under another source key is answered as a
 // clash and never posted twice (final review I1).
+//
+// Deleted by Task X3: its one caller is Orders' opening_bills bridge; the opening_payables kind reads the
+// entries' natural keys from its own repository.
 type OpeningPayableIDsHandler struct {
 	r OpeningPayableKeysReader
 }

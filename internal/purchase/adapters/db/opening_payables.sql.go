@@ -13,7 +13,7 @@ import (
 
 const getOpeningPayable = `-- name: GetOpeningPayable :one
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key
 FROM   purchase.opening_payables
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -46,13 +46,14 @@ func (q *Queries) GetOpeningPayable(ctx context.Context, arg GetOpeningPayablePa
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
 		&i.OperatorPersonID,
+		&i.SourceKey,
 	)
 	return i, err
 }
 
 const getOpeningPayableForUpdate = `-- name: GetOpeningPayableForUpdate :one
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key
 FROM   purchase.opening_payables
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -87,6 +88,7 @@ func (q *Queries) GetOpeningPayableForUpdate(ctx context.Context, arg GetOpening
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
 		&i.OperatorPersonID,
+		&i.SourceKey,
 	)
 	return i, err
 }
@@ -95,10 +97,10 @@ const insertOpeningPayables = `-- name: InsertOpeningPayables :exec
 
 INSERT INTO purchase.opening_payables (
     id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-    paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id
+    paid_paise, outstanding_paise, import_id, source_key, version, created_at, updated_at, created_by_membership_id, operator_person_id
 )
 SELECT u.id, $1::uuid, u.supplier_id, u.kind, u.number, u.bill_date, u.due_on, u.terms_days,
-       CASE WHEN u.has_bill_amount THEN u.bill_amount END, u.open_paise, 0, u.open_paise, u.import_id, 0,
+       CASE WHEN u.has_bill_amount THEN u.bill_amount END, u.open_paise, 0, u.open_paise, u.import_id, NULLIF(u.source_key, ''), 0,
        u.created_at, u.created_at, u.created_by, u.operator_person_id
 FROM   (SELECT unnest($2::uuid[])                AS id,
                unnest($3::uuid[])       AS supplier_id,
@@ -111,9 +113,10 @@ FROM   (SELECT unnest($2::uuid[])                AS id,
                unnest($10::bigint[])     AS bill_amount,
                unnest($11::bigint[])       AS open_paise,
                unnest($12::uuid[])         AS import_id,
-               unnest($13::timestamptz[]) AS created_at,
-               unnest($14::uuid[])        AS created_by,
-               unnest($15::uuid[]) AS operator_person_id) AS u
+               unnest($13::text[])          AS source_key,
+               unnest($14::timestamptz[]) AS created_at,
+               unnest($15::uuid[])        AS created_by,
+               unnest($16::uuid[]) AS operator_person_id) AS u
 `
 
 type InsertOpeningPayablesParams struct {
@@ -129,6 +132,7 @@ type InsertOpeningPayablesParams struct {
 	BillAmounts       []int64
 	OpenPaise         []int64
 	ImportIds         []pgtype.UUID
+	SourceKeys        []string
 	CreatedAts        []pgtype.Timestamptz
 	CreatedBys        []pgtype.UUID
 	OperatorPersonIds []pgtype.UUID
@@ -156,6 +160,7 @@ func (q *Queries) InsertOpeningPayables(ctx context.Context, arg InsertOpeningPa
 		arg.BillAmounts,
 		arg.OpenPaise,
 		arg.ImportIds,
+		arg.SourceKeys,
 		arg.CreatedAts,
 		arg.CreatedBys,
 		arg.OperatorPersonIds,
@@ -217,6 +222,45 @@ func (q *Queries) ListOpeningPayableIDsByKeys(ctx context.Context, arg ListOpeni
 			&i.Number,
 			&i.BillDate,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpeningPayableIDsBySourceKeys = `-- name: ListOpeningPayableIDsBySourceKeys :many
+SELECT id, source_key
+FROM   purchase.opening_payables
+WHERE  tenant_id  = $1
+AND    source_key = ANY($2::text[])
+`
+
+type ListOpeningPayableIDsBySourceKeysParams struct {
+	TenantID   pgtype.UUID
+	SourceKeys []string
+}
+
+type ListOpeningPayableIDsBySourceKeysRow struct {
+	ID        pgtype.UUID
+	SourceKey *string
+}
+
+// The company's openings carrying one of the source keys (the record is its own claim: design 2026-12-12
+// §4.2.1). Served by uq_purchase_opening_payables_source_key.
+func (q *Queries) ListOpeningPayableIDsBySourceKeys(ctx context.Context, arg ListOpeningPayableIDsBySourceKeysParams) ([]ListOpeningPayableIDsBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listOpeningPayableIDsBySourceKeys, arg.TenantID, arg.SourceKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpeningPayableIDsBySourceKeysRow
+	for rows.Next() {
+		var i ListOpeningPayableIDsBySourceKeysRow
+		if err := rows.Scan(&i.ID, &i.SourceKey); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

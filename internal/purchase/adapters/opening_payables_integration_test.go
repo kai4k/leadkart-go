@@ -7,13 +7,16 @@
 package adapters_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -26,6 +29,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
 // openingBooks is one company with one supplier and the purchase adapters over the shared pool.
@@ -323,4 +327,67 @@ func TestOpeningPayables_ANaturalKeyIsPostedOnce(t *testing.T) {
 	ledger, err := adapters.StatementReader{Reader: b.reader}.Statement(t.Context(), b.tid, b.supplier.String(), query.Page{PageSize: 50})
 	require.NoError(t, err)
 	require.Len(t, ledger.Items, 2, "nothing posted twice")
+}
+
+// landed is an opening payable an import landed from the row keyed key, of the supplier sup, as the
+// natural key number and bill date name it.
+func (b openingBooks) landed(sup supplier.ID, imp uuid.UUID, key, number string) *openingpayable.OpeningPayable {
+	b.t.Helper()
+	o, err := openingpayable.NewImported(openingpayable.NewInput{
+		ID: openingpayable.ID(ids.NewV7().String()), TenantID: b.tid, SupplierID: sup.String(), Kind: openingpayable.KindBill, Number: number,
+		BillDate: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), TermsDays: 30, OpenPaise: 90_000, Actor: b.actor, Now: time.Now().UTC(),
+	}, bulkimport.Origin{ImportID: imp, SourceKey: key})
+	require.NoError(b.t, err)
+	return o
+}
+
+// postedOf is the opening_payables_posted events of one company in the outbox, in order.
+func postedOf(t *testing.T, tid tenant.ID) []integrationevents.OpeningPayablesPostedV1 {
+	t.Helper()
+	var out []integrationevents.OpeningPayablesPostedV1
+	for _, r := range messagingtest.RowsForTopic(messagingtest.DrainOutbox(t.Context(), t, purchasePool(t)), integrationevents.Topic) {
+		var ev integrationevents.OpeningPayablesPostedV1
+		if err := json.Unmarshal(r.Message.Payload, &ev); err != nil || len(ev.Items) == 0 || ev.Items[0].PayableID == uuid.Nil ||
+			ev.TenantIDClaim.String() != tid.String() {
+			continue // not this company's, or another topic's event sharing the outbox
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
+// An import's entries carry the key they landed under, unique per company, beside the natural key (a bill
+// is its supplier, number and date): either clash refuses the whole chunk, with its own sentinel; the
+// chunk's Registered events leave as one batched event.
+func TestOpeningPayableRepository_SourceKeyAndNaturalKeyUnique(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	imp := uuid.New()
+	a, c := b.landed(b.supplier, imp, "B1", "INV-1"), b.landed(b.supplier, imp, "B2", "INV-2")
+	require.NoError(t, b.openings.AddMany(ctx, b.tid, []*openingpayable.OpeningPayable{a, c}))
+
+	got, err := b.openings.GetByID(ctx, b.tid, a.ID())
+	require.NoError(t, err)
+	require.Equal(t, &bulkimport.Origin{ImportID: imp, SourceKey: "B1"}, got.Origin(), "the key travels on the record")
+	byKey, err := b.openings.ListIDsBySourceKeys(ctx, b.tid, []string{"B1", "B2", "B3"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]openingpayable.ID{"B1": a.ID(), "B2": c.ID()}, byKey)
+	none, err := b.openings.ListIDsBySourceKeys(ctx, tenant.ID(ids.NewV7().String()), []string{"B1"})
+	require.NoError(t, err)
+	require.Empty(t, none, "another company's keys are not this one's")
+
+	fresh := b.landed(b.supplier, uuid.New(), "B9", "INV-9")
+	sameKey := b.landed(b.supplier, uuid.New(), "B1", "INV-3")
+	require.ErrorIs(t, b.openings.AddMany(ctx, b.tid, []*openingpayable.OpeningPayable{fresh, sameKey}), openingpayable.ErrSourceKeyTaken)
+	sameBill := b.landed(b.supplier, uuid.New(), "B4", "INV-1")
+	require.ErrorIs(t, b.openings.AddMany(ctx, b.tid, []*openingpayable.OpeningPayable{sameBill}), openingpayable.ErrDuplicate)
+	_, err = b.openings.GetByID(ctx, b.tid, fresh.ID())
+	require.ErrorIs(t, err, openingpayable.ErrNotFound, "one statement: nothing of a refused chunk is written")
+
+	evs := postedOf(t, b.tid)
+	require.Len(t, evs, 1, "one event for the chunk, never one per entry; a refused chunk leaves none")
+	require.Equal(t, imp, evs[0].ImportID)
+	require.Len(t, evs[0].Items, 2)
+	require.Equal(t, a.ID().String(), evs[0].Items[0].PayableID.String())
+	require.Equal(t, int64(90_000), evs[0].Items[0].OpenPaise)
 }

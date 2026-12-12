@@ -1471,6 +1471,8 @@ type PurchaseOpeningPayable struct {
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	OperatorPersonID      pgtype.UUID
+	// The key of the workbook row the entry was landed from; NULL for one posted without a key. Unique per company.
+	SourceKey *string
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070 D6, G4). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.

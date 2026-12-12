@@ -36,10 +36,21 @@ type Repository interface {
 	// that supplier's id.
 	ListLiveGSTINs(ctx context.Context, tenantID tenant.ID, gstins []string) (map[string]ID, error)
 
+	// ListPaymentTermsByIDs answers the payment terms of the suppliers of tenantID among ids (an id of no
+	// supplier of the company is absent): what an import works a missing due date out from.
+	ListPaymentTermsByIDs(ctx context.Context, tenantID tenant.ID, ids []ID) (map[ID]PaymentTerms, error)
+
 	// GetByID returns the supplier or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Supplier, error)
 
 	// UpdateByID row-locks the supplier, runs mutator, persists and drains events when it returns
 	// (true, nil); (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*Supplier) (bool, error)) error
+}
+
+// PaymentTerms are what a supplier's bills fall due by: its terms in days and its MSME category, which
+// caps them for a micro or small supplier ([MSMECategory.DueDateCapped]).
+type PaymentTerms struct {
+	Days int
+	MSME MSMECategory
 }

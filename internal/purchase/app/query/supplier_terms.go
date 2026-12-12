@@ -31,6 +31,9 @@ type SupplierTermsQuery struct {
 // SupplierTermsHandler answers, per supplier, the days its bill is due after (bill.TermsDays: its
 // payment terms, capped for a micro or small supplier): what an opening_bills import works a supplier's
 // missing due date out from, the rule a posted bill's due date follows.
+//
+// Deleted by Task X3: its one caller is Orders' opening_bills bridge; the opening_payables kind reads the
+// suppliers' terms from the suppliers' repository.
 type SupplierTermsHandler struct {
 	r SupplierTermsReader
 }

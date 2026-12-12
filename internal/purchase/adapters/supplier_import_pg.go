@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -134,6 +135,37 @@ func (r *SupplierRepository) ListIDsBySourceKeys(ctx context.Context, tenantID t
 		}
 		for _, row := range rows {
 			out[row.SourceKey] = supplier.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	})
+	return out, err
+}
+
+// ListPaymentTermsByIDs satisfies [supplier.Repository]: the payment terms of the suppliers of tenantID
+// among ids (an id of no supplier of the company is absent); it joins the transaction on ctx.
+func (r *SupplierRepository) ListPaymentTermsByIDs(ctx context.Context, tenantID tenant.ID, ids []supplier.ID) (map[supplier.ID]supplier.PaymentTerms, error) {
+	out := make(map[supplier.ID]supplier.PaymentTerms, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("supplier repo: %w", err)
+	}
+	uids := make([]pgtype.UUID, len(ids))
+	for i, id := range ids {
+		if uids[i], err = pgconv.ParseUUID("supplier id", id.String()); err != nil {
+			return nil, fmt.Errorf("supplier repo: %w", err)
+		}
+	}
+	err = runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListSupplierTermsByIDs(ctx, db.ListSupplierTermsByIDsParams{TenantID: tid, Ids: uids})
+		if err != nil {
+			return fmt.Errorf("supplier repo: payment terms: %w", err)
+		}
+		for _, row := range rows {
+			out[supplier.ID(pgconv.UUIDFromPg(row.ID).String())] = supplier.PaymentTerms{Days: int(row.PaymentTermsDays),
+				MSME: supplier.MSMECategory(row.MsmeCategory)}
 		}
 		return nil
 	})

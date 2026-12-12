@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -39,7 +40,7 @@ func ids(doc, company, supplierID string) (d, t, s uuid.UUID, err error) {
 // an UNKNOWN domain event type: programmer error, fail loud (the same stance as the other modules' mappers).
 // A supplier's Registered maps to a [SuppliersRegisteredV1] of one item; [FromDomainEvents] batches them.
 func FromDomainEvent(d any) (Event, error) {
-	for _, from := range []func(any) (Event, bool, error){fromSupplier, fromMaterial, fromPurchaseOrder, fromReceiptAndBill, fromPaymentNoteAndJobWork} {
+	for _, from := range []func(any) (Event, bool, error){fromSupplier, fromMaterial, fromPurchaseOrder, fromReceiptAndBill, fromPaymentNoteAndJobWork, fromOpeningPayable} {
 		if ev, ok, err := from(d); ok {
 			return ev, err
 		}
@@ -204,6 +205,22 @@ func mapOwn(id, company string, build func(id, tenant uuid.UUID) Event) (Event, 
 	return build(i, t), err
 }
 
+// fromOpeningPayable maps the fact of an opening payable; ok is false for any other event. A payable's
+// Registered maps to an [OpeningPayablesPostedV1] of one item; [FromDomainEvents] batches them.
+func fromOpeningPayable(d any) (ev Event, ok bool, err error) {
+	e, is := d.(openingpayable.Registered)
+	if !is {
+		return nil, false, nil
+	}
+	id, t, s, err := ids(e.PayableID.String(), e.TenantID.String(), e.SupplierID)
+	out := OpeningPayablesPostedV1{TenantIDClaim: t, OccurredAtUTC: e.At.UTC(),
+		Items: []PostedPayable{{PayableID: id, SupplierID: s, OpenPaise: e.OpenPaise}}}
+	if e.Origin != nil {
+		out.ImportID = e.Origin.ImportID
+	}
+	return out, true, err
+}
+
 // mapDoc maps a fact of a document that also names its supplier (or job worker).
 func mapDoc(id, company, party string, build func(id, tenant, party uuid.UUID) Event) (Event, error) {
 	i, t, p, err := ids(id, company, party)
@@ -223,7 +240,7 @@ func suppliersRegistered(e supplier.Registered) (Event, error) {
 
 // FromDomainEvents maps the events of one write and batches what the design batches (design
 // 2026-12-12 §4.8): the Registered events of suppliers that share a company, a source and an import
-// become one [SuppliersRegisteredV1] (AddMany drains N items; Add drains one), placed where the first of
+// become one [SuppliersRegisteredV1], and an import's opening payables one [OpeningPayablesPostedV1] (AddMany drains N items; Add drains one), placed where the first of
 // them stood. Every other fact stays its own event, in order.
 func FromDomainEvents(ds []any) ([]Event, error) {
 	type slot struct {
@@ -231,26 +248,26 @@ func FromDomainEvents(ds []any) ([]Event, error) {
 		batch int // an index into batches, or -1
 	}
 	slots := make([]slot, 0, len(ds))
-	var batches []SuppliersRegisteredV1
-	at := map[registeredBatchKey]int{} // the batch's index in batches
+	var batches []batchable
+	at := map[batchKey]int{} // the batch's index in batches
 	for _, d := range ds {
 		ev, err := FromDomainEvent(d)
 		if err != nil {
 			return nil, err
 		}
-		reg, ok := ev.(SuppliersRegisteredV1)
+		batch, ok := ev.(batchable)
 		if !ok {
 			slots = append(slots, slot{ev: ev, batch: -1})
 			continue
 		}
-		k := registeredBatchKey{tenant: reg.TenantIDClaim, source: reg.Source, importID: reg.ImportID}
+		k := batch.batchKey()
 		if i, seen := at[k]; seen {
-			batches[i].Items = append(batches[i].Items, reg.Items...)
+			batches[i] = batches[i].merge(batch)
 			continue
 		}
 		at[k] = len(batches)
 		slots = append(slots, slot{batch: len(batches)})
-		batches = append(batches, reg)
+		batches = append(batches, batch)
 	}
 	out := make([]Event, len(slots))
 	for i, s := range slots {
@@ -261,13 +278,6 @@ func FromDomainEvents(ds []any) ([]Event, error) {
 		}
 	}
 	return out, nil
-}
-
-// registeredBatchKey is what the suppliers of one batched Registered event share.
-type registeredBatchKey struct {
-	tenant   uuid.UUID
-	source   string
-	importID uuid.UUID
 }
 
 // parseUUID parses and returns ErrInvalidUUID on failure.

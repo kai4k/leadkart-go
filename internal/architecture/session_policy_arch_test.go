@@ -124,7 +124,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
 	// Purchase serves its workbook import only when wired (cmd/api, importDeps): mounted wired, as in production
-	purchase := purchaseapp.Application{Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}}}
+	purchase := purchaseapp.Application{Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}, ImportOpeningPayables: &purchasecommand.ImportOpeningPayableRowsHandler{}}}
 	purchaseports.AddRoutes(mux, log, purchase, verifier, validator)
 	// the Import inbox serves its retry only when wired (cmd/api, withInboxRetry): mounted wired, as in production
 	importsports.AddRoutes(mux, log, importsapp.Application{Commands: importsapp.Commands{

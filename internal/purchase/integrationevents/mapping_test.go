@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -109,4 +110,29 @@ func TestFromDomainEvents_BatchesTheRegisteredSuppliersOfOneImport(t *testing.T)
 	require.Equal(t, "manual", byHand.Source)
 	require.Zero(t, byHand.ImportID)
 	require.Len(t, byHand.Items, 1)
+}
+
+func TestFromDomainEvents_BatchesTheOpeningPayablesOfOneImport(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(newID())
+	imp := uuid.New()
+	posted := func(key string, paise int64) openingpayable.Registered {
+		o, err := bulkimport.NewOrigin(imp, key)
+		require.NoError(t, err)
+		return openingpayable.Registered{PayableID: openingpayable.ID(newID()), TenantID: tid, SupplierID: newID(), OpenPaise: paise, Origin: &o, At: at}
+	}
+	a, b := posted("A", 1500), posted("B", -400)
+	other := supplier.Updated{SupplierID: supplier.ID(newID()), TenantID: tid, At: at}
+
+	out, err := integrationevents.FromDomainEvents([]any{a, other, b})
+	require.NoError(t, err)
+	require.Len(t, out, 2, "the two entries of one import share one event")
+	got := out[0].(integrationevents.OpeningPayablesPostedV1)
+	require.Equal(t, "purchase.opening_payables_posted.v1", got.Topic())
+	require.Equal(t, imp, got.ImportID)
+	require.Len(t, got.Items, 2)
+	require.Equal(t, a.PayableID.String(), got.Items[0].PayableID.String())
+	require.Equal(t, a.SupplierID, got.Items[0].SupplierID.String())
+	require.Equal(t, int64(-400), got.Items[1].OpenPaise)
+	require.Equal(t, "purchase.supplier_updated.v1", out[1].Topic())
 }

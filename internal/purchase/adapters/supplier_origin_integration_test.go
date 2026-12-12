@@ -116,3 +116,21 @@ func TestSupplierRepository_AddManyDrainsOneRegisteredEvent(t *testing.T) {
 	require.Len(t, evs[1].Items, 1)
 	require.Zero(t, evs[1].ImportID)
 }
+
+// The terms of the suppliers asked come in one read; an id of another company is not answered.
+func TestSupplierRepository_ListPaymentTermsByIDs(t *testing.T) {
+	pool := purchasePool(t)
+	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
+	ctx := t.Context()
+	tid := tenant.ID(ids.NewV7().String())
+	s := importedUnder(t, tid, "Terms Co", "T1", uuid.New())
+	require.NoError(t, repo.AddMany(ctx, tid, []*supplier.Supplier{s}))
+
+	got, err := repo.ListPaymentTermsByIDs(ctx, tid, []supplier.ID{s.ID(), supplier.ID(ids.NewV7().String())})
+	require.NoError(t, err)
+	require.Equal(t, map[supplier.ID]supplier.PaymentTerms{s.ID(): {Days: s.Details().PaymentTermsDays, MSME: s.Details().MSMECategory}}, got)
+
+	other, err := repo.ListPaymentTermsByIDs(ctx, tenant.ID(ids.NewV7().String()), []supplier.ID{s.ID()})
+	require.NoError(t, err)
+	require.Empty(t, other)
+}

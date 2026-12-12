@@ -33,3 +33,28 @@ var (
 	_ TenantScoped = SuppliersImportedV1{}
 	_              = register(SuppliersImportedV1{})
 )
+
+// OpeningPayablesImportedV1 — one committed chunk of an opening_payables import (workbook importer, ADR
+// 0081), or one retry of held rows (ChunkFacts.Retry): the opening payables it posted, in the chunk's row
+// order. As [SuppliersImportedV1], it is the one feed of the import log and the Import inbox, and carries
+// the chunk's claims, to-fix rows, retried rows and cascade kinds. One event per chunk. Wire alias
+// `purchase.opening_payables_imported.v1`. Tenant-scoped.
+type OpeningPayablesImportedV1 struct {
+	bulkimport.ChunkFacts
+	TenantIDClaim uuid.UUID   `json:"tenant_id"`
+	PayableIDs    []uuid.UUID `json:"payable_ids"`
+}
+
+// Topic returns the canonical wire alias.
+func (OpeningPayablesImportedV1) Topic() string { return "purchase.opening_payables_imported.v1" }
+
+// OccurredAt returns when the chunk committed.
+func (e OpeningPayablesImportedV1) OccurredAt() time.Time { return e.At }
+
+// TenantID satisfies [TenantScoped].
+func (e OpeningPayablesImportedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = OpeningPayablesImportedV1{}
+	_              = register(OpeningPayablesImportedV1{})
+)

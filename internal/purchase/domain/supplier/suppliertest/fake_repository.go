@@ -119,16 +119,30 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id suppl
 	return s, nil
 }
 
-// UpdateByID runs the mutator on the stored supplier and drains its events.
+// UpdateByID runs the mutator on a copy of the stored supplier, stored when it asks to persist, and drains its events.
 func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id supplier.ID, mutator func(*supplier.Supplier) (bool, error)) error {
 	s, err := r.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err
 	}
-	persist, err := mutator(s)
+	cp := *s // the row stays as it was until the update lands: a refusal, or the one GSTIN rule, reads it so
+	persist, err := mutator(&cp)
 	if err != nil || !persist {
 		return err
 	}
-	_ = s.PullEvents()
+	_ = cp.PullEvents()
+	r.Suppliers[id] = &cp
 	return nil
+}
+
+// ListPaymentTermsByIDs satisfies [supplier.Repository].
+func (r *FakeRepository) ListPaymentTermsByIDs(_ context.Context, tenantID tenant.ID, ids []supplier.ID) (map[supplier.ID]supplier.PaymentTerms, error) {
+	out := make(map[supplier.ID]supplier.PaymentTerms, len(ids))
+	for _, id := range ids {
+		if s, ok := r.Suppliers[id]; ok && s.TenantID() == tenantID {
+			d := s.Details()
+			out[id] = supplier.PaymentTerms{Days: d.PaymentTermsDays, MSME: d.MSMECategory}
+		}
+	}
+	return out, nil
 }
