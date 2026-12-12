@@ -74,7 +74,9 @@ import (
 //	GET customer-accounts                    the customers who owe or have an account, longest overdue first (payments.read)
 //	GET/PUT customer-accounts/{leadId}       a customer's credit terms, limit and hold (payments.read / credit.manage)
 //	POST customer-accounts/bulk              a chunk of the workbook importer's customers (customers.import)
+//	POST customer-accounts/bulk/retry        land an Import inbox row of that kind again (customers.import)
 //	POST opening-receivables/bulk            a chunk of the workbook importer's customer open bills (customers.import)
+//	POST opening-receivables/bulk/retry      land an Import inbox row of that kind again (customers.import)
 //	GET  cheques, cheques/{chequeId}         the cheque register (payments.read)
 //	POST cheques, PUT cheques/{id}/allocations   log a cheque, set what it pays (payments.record)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}

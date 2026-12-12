@@ -30,6 +30,9 @@ type ImportCustomerAccountsCommand struct {
 	// ChunkID names the chunk of a retry the released-rows subscriber runs, derived from the release
 	// event so a redelivery is the same chunk to the import log; zero mints one.
 	ChunkID uuid.UUID
+	// Released marks a retry the cascade runs: a row gone, closed, edited since or not the kind's row is
+	// left in the inbox for its person and the others land.
+	Released bool
 }
 
 // ImportCustomerAccountsHandler lands a customer_accounts chunk row by row (ADR 0081, design
@@ -83,9 +86,12 @@ func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCus
 		assume: cmd.Request.AssumeKeys, dryRun: cmd.Request.DryRun, fileName: cmd.Request.FileName,
 		lastChunk: cmd.Request.LastChunk, retry: cmd.Retry, chunkID: cmd.ChunkID}
 	if cmd.Retry != nil {
-		held, err := readHeldRows[ImportCustomerAccountRow](ctx, h.held, cmd.TenantID, bulkimport.KindCustomerAccounts, cmd.Retry)
+		held, err := readHeldRows[ImportCustomerAccountRow](ctx, h.held, cmd.TenantID, bulkimport.KindCustomerAccounts, cmd.Retry, cmd.Released)
 		if err != nil {
 			return bulkimport.LandingResult{}, err
+		}
+		if len(held.rows) == 0 {
+			return bulkimport.LandingResult{ImportID: held.importID}, nil // every released row was stale
 		}
 		c.importID, c.rows, c.refs, c.dryRun = held.importID, held.rows, held.refs, false
 	}

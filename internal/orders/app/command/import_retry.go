@@ -51,12 +51,17 @@ type heldRows[R any] struct { // arch-test:bare-any-generic — R is the kind's 
 }
 
 // readHeldRows reads each of retry's rows of kind through reader and decodes its payload into R,
-// strictly. A row that is missing, of another kind, closed or at another version than the caller read
-// is refused (the sentinels above); the rows must belong to one import.
-func readHeldRows[R any](ctx context.Context, reader HeldRowReader, tid tenant.ID, kind bulkimport.Kind, retry *bulkimport.RetryOf) (heldRows[R], error) { // arch-test:bare-any-generic — see heldRows.
+// strictly. A row that is missing, of another kind, closed, at another version than the caller read or
+// not the kind's row is refused (the sentinels above); the rows must belong to one import. With released
+// (the cascade's rows, not one person's) such a row is left in the inbox for its person instead: the
+// others land.
+func readHeldRows[R any](ctx context.Context, reader HeldRowReader, tid tenant.ID, kind bulkimport.Kind, retry *bulkimport.RetryOf, released bool) (heldRows[R], error) { // arch-test:bare-any-generic — see heldRows.
 	var out heldRows[R]
 	for _, ref := range retry.Rows {
 		v, err := reader.HeldRow(ctx, tid, ref.RowID)
+		if released && (errors.Is(err, ErrHeldRowNotFound) || err == nil && (v.Kind != kind || !v.Open || v.Version != ref.Version)) {
+			continue
+		}
 		switch {
 		case errors.Is(err, ErrHeldRowNotFound):
 			return heldRows[R]{}, err
@@ -73,6 +78,9 @@ func readHeldRows[R any](ctx context.Context, reader HeldRowReader, tid tenant.I
 		}
 		var row R
 		if err := decodeStrict(v.Payload, &row); err != nil {
+			if released {
+				continue
+			}
 			return heldRows[R]{}, err
 		}
 		out.importID = v.ImportID

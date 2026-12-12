@@ -29,6 +29,7 @@ import (
 //	dispatch.consignment_note_created → attach (links the note; no state change)
 //	dispatch.consignment_delivered    → attach + deliver (the order is already dispatched)
 //	orders.order_cancelled.v1         → cancellation-note compensation
+//	imports.held_rows_released.v1     → the released rows of Orders' import kinds, retried
 func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	ordersOrderRepo := ordersadapters.NewOrderRepository(pool, tx)
@@ -62,12 +63,22 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	ordersPolicyChangedSub := orderssubscribers.NewPolicyChangedSubscriber(
 		orderscommand.NewApplyPolicyHandler(tx, ordersPolicyReplica), logger)
 
+	// imports.held_rows_released.v1 -> the held rows of Orders' import kinds, retried (the cascade). The
+	// readers it needs from CRM and the Import inbox are bound by the composition root (Task X1).
+	ordersAccounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
+	ordersImportAccounts := orderscommand.NewImportCustomerAccountsHandler(tx, bridges.UnboundCustomerKeys{}, ordersAccounts,
+		bridges.UnboundHeldRows{}, ordersadapters.NewOutboxEnqueuer(), time.Now, ids.NewV7)
+	ordersImportReceivables := orderscommand.NewImportOpeningReceivablesHandler(tx, ordersadapters.NewOpeningReceivableRepository(pool, tx),
+		ordersAccounts, ordersPolicyReplica, bridges.UnboundHeldRows{}, ordersadapters.NewOutboxEnqueuer(), time.Now,
+		func() string { return ids.NewV7().String() }, ids.NewV7)
+	ordersHeldRowsReleasedSub := orderssubscribers.NewHeldRowsReleasedSubscriber(&ordersImportAccounts, &ordersImportReceivables, logger)
+
 	// Orders: the receivable scan raises the due-soon and overdue alerts (design invoice-due-dates).
 	if err := river.AddWorkerSafely(workers, ordersjobs.NewReceivableScanWorker(ordersadapters.NewReceivableScanRepository(pool, tx), ordersPolicyReplica, logger, time.Now)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register orders receivable scan worker: %w", err)
 	}
 	return moduleWiring{
-		handlers:  orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub),
+		handlers:  orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub),
 		periodics: []*river.PeriodicJob{ordersjobs.ReceivableScanPeriodicJob()},
 	}, nil
 }

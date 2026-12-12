@@ -6901,6 +6901,55 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/customer-accounts/bulk/retry:
+    post:
+      tags: [orders]
+      summary: Land an Import inbox row of the customer_accounts kind again
+      description: |
+        Retry of one held row of the `customer_accounts` kind (conformance design §4.2.3): the caller sends the inbox row
+        and the version it read (`BulkRetryRequest`); Orders reads the held row, lands its payload through the same
+        command as `POST /api/v1/orders/customer-accounts/bulk` under the import that held the row, and answers the row's outcome as a
+        chunk does (`BulkRetryAnswer`). A customer not landed yet leaves the row to fix, waiting for it. The inbox row itself changes when the import log consumes the chunk's
+        event, typically within 2 s: a read right after may still show it `open`. Rows of other kinds waiting on
+        what this retry lands are released for their owners to retry, for the kinds the caller may import.
+
+        `X-Command-Id` is required (400 `import_command_id_required`); a retry repeated under it replays the stored
+        200. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed` (resolved or
+        dismissed), `version_conflict` (edited since read) or `import_conflict` (the company changed under the
+        retry); 422 `inbox_payload_invalid` (the held payload is not the kind's row; `errors` names the member).
+        Members holding `orders.customers.import` retry; LeadKart staff inside an impersonation session.
+      x-required-permissions: [orders.customers.import]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: The retry's idempotency key (UUID; see the XCommandId component).
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier retry with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: the held payload is not the kind's row", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/opening-receivables/bulk:
     post:
       tags: [orders]
@@ -6968,6 +7017,55 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/opening-receivables/bulk/retry:
+    post:
+      tags: [orders]
+      summary: Land an Import inbox row of the opening_receivables kind again
+      description: |
+        Retry of one held row of the `opening_receivables` kind (conformance design §4.2.3): the caller sends the inbox row
+        and the version it read (`BulkRetryRequest`); Orders reads the held row, lands its payload through the same
+        command as `POST /api/v1/orders/opening-receivables/bulk` under the import that held the row, and answers the row's outcome as a
+        chunk does (`BulkRetryAnswer`). A customer account not landed yet leaves the row to fix, waiting for it. The inbox row itself changes when the import log consumes the chunk's
+        event, typically within 2 s: a read right after may still show it `open`. Rows of other kinds waiting on
+        what this retry lands are released for their owners to retry, for the kinds the caller may import.
+
+        `X-Command-Id` is required (400 `import_command_id_required`); a retry repeated under it replays the stored
+        200. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed` (resolved or
+        dismissed), `version_conflict` (edited since read) or `import_conflict` (the company changed under the
+        retry); 422 `inbox_payload_invalid` (the held payload is not the kind's row; `errors` names the member).
+        Members holding `orders.customers.import` retry; LeadKart staff inside an impersonation session.
+      x-required-permissions: [orders.customers.import]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: The retry's idempotency key (UUID; see the XCommandId component).
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier retry with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: the held payload is not the kind's row", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 

@@ -63,8 +63,10 @@ func AddBulkRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, budg
 	customersImport := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Orders.Customers.Import)
 	if a.Commands.ImportCustomerAccounts != nil {
 		mux.Handle("POST /api/v1/orders/customer-accounts/bulk", customersImport(handleImportCustomerAccounts(log, a.Commands.ImportCustomerAccounts, budget)))
+		mux.Handle("POST /api/v1/orders/customer-accounts/bulk/retry", customersImport(handleRetryCustomerAccounts(log, a.Commands.ImportCustomerAccounts)))
 	}
 	if a.Commands.ImportOpeningReceivables != nil {
 		mux.Handle("POST /api/v1/orders/opening-receivables/bulk", customersImport(handleImportOpeningReceivables(log, a.Commands.ImportOpeningReceivables, budget)))
+		mux.Handle("POST /api/v1/orders/opening-receivables/bulk/retry", customersImport(handleRetryOpeningReceivables(log, a.Commands.ImportOpeningReceivables)))
 	}
 }
