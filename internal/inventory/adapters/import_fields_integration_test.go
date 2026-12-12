@@ -33,7 +33,7 @@ func (r *stockRig) importedProduct(t *testing.T, spec product.ImportSpec) *produ
 	if spec.Name == "" {
 		spec.Name = "Imported Drug"
 	}
-	p, err := product.NewImported(product.ID(ids.NewV7().String()), r.tid, "", uuid.New(), spec, fixedNow)
+	p, err := product.NewImported(product.ID(ids.NewV7().String()), r.tid, "", uuid.New(), testOrigin(), spec, fixedNow)
 	require.NoError(t, err)
 	return p
 }
@@ -42,7 +42,7 @@ func (r *stockRig) importedProduct(t *testing.T, spec product.ImportSpec) *produ
 func (r *stockRig) importedBatch(t *testing.T, productID product.ID, spec batch.ImportSpec, stocked int64) *batch.Batch {
 	t.Helper()
 	spec.BatchNumber = "NB-" + ids.NewV7().String()[24:]
-	b, err := batch.NewImported(batch.ID(ids.NewV7().String()), productID, r.tid, r.actor, uuid.Nil, spec, fixedNow)
+	b, err := batch.NewImported(batch.ID(ids.NewV7().String()), productID, r.tid, r.actor, uuid.Nil, testOrigin(), spec, fixedNow)
 	require.NoError(t, err)
 	require.NoError(t, r.batches.AddMany(r.ctx, r.tid, []*batch.Batch{b}))
 	if stocked > 0 {
@@ -80,7 +80,7 @@ func TestProductRepository_ImportedProductRoundTrips(t *testing.T) {
 	// One statement: a SKU the company already has refuses the whole chunk.
 	again := rig.importedProduct(t, product.ImportSpec{})
 	dup := rig.importedProduct(t, product.ImportSpec{})
-	dupSKU, err := product.NewImported(dup.ID(), rig.tid, "", uuid.New(), product.ImportSpec{SKU: bare.SKU(), Name: "Twin"}, fixedNow)
+	dupSKU, err := product.NewImported(dup.ID(), rig.tid, "", uuid.New(), testOrigin(), product.ImportSpec{SKU: bare.SKU(), Name: "Twin"}, fixedNow)
 	require.NoError(t, err)
 	require.ErrorIs(t, rig.products.AddMany(rig.ctx, rig.tid, []*product.Product{again, dupSKU}), product.ErrSKUTaken)
 	_, err = rig.products.GetByID(rig.ctx, rig.tid, again.ID())
@@ -132,7 +132,7 @@ func TestBatchRepository_ImportedBatchRoundTrips(t *testing.T) {
 	require.Empty(t, gotFull.SupplierID())
 
 	// A batch number the product already has refuses the chunk.
-	twin, err := batch.NewImported(batch.ID(ids.NewV7().String()), pid, rig.tid, rig.actor, uuid.Nil, batch.ImportSpec{BatchNumber: bare.BatchNumber()}, fixedNow)
+	twin, err := batch.NewImported(batch.ID(ids.NewV7().String()), pid, rig.tid, rig.actor, uuid.Nil, testOrigin(), batch.ImportSpec{BatchNumber: bare.BatchNumber()}, fixedNow)
 	require.NoError(t, err)
 	require.ErrorIs(t, rig.batches.AddMany(rig.ctx, rig.tid, []*batch.Batch{twin}), batch.ErrBatchNumberTaken)
 

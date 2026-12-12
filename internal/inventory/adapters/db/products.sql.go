@@ -55,7 +55,8 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        created_by_membership_id, reorder_level, expiry_alert_threshold_days,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
-       own_brand, operator_person_id
+       own_brand, operator_person_id,
+       import_id, source_key
 FROM   inventory.products
 WHERE  id = $1
 `
@@ -90,6 +91,8 @@ func (q *Queries) GetProductByID(ctx context.Context, id pgtype.UUID) (Inventory
 		&i.DrugScheduleClassID,
 		&i.OwnBrand,
 		&i.OperatorPersonID,
+		&i.ImportID,
+		&i.SourceKey,
 	)
 	return i, err
 }
@@ -249,13 +252,13 @@ INSERT INTO inventory.products (
     gst_rate_bps, manufacturer, is_active, created_at, updated_at,
     reorder_level, expiry_alert_threshold_days, product_category,
     gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
-    own_brand, created_by_membership_id, operator_person_id
+    own_brand, created_by_membership_id, operator_person_id, import_id, source_key
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12,
     $13, $14, $15,
     $16, $17, $18, $19, $20, $21,
-    $22, $23, $24
+    $22, $23, $24, $25, $26
 )
 `
 
@@ -284,6 +287,8 @@ type InsertProductParams struct {
 	OwnBrand                 *bool
 	CreatedByMembershipID    pgtype.UUID
 	OperatorPersonID         pgtype.UUID
+	ImportID                 pgtype.UUID
+	SourceKey                *string
 }
 
 // Product queries — inventory.products is tenant-scoped + RLS-FORCE.
@@ -316,6 +321,8 @@ func (q *Queries) InsertProduct(ctx context.Context, arg InsertProductParams) er
 		arg.OwnBrand,
 		arg.CreatedByMembershipID,
 		arg.OperatorPersonID,
+		arg.ImportID,
+		arg.SourceKey,
 	)
 	return err
 }
@@ -325,13 +332,13 @@ INSERT INTO inventory.products (
     id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, gst_rate_id,
     manufacturer, is_active, own_brand, product_category, expiry_alert_threshold_days,
     default_sale_rate_paise, composition, drug_schedule_class_id, created_by_membership_id, operator_person_id,
-    created_at, updated_at
+    import_id, source_key, created_at, updated_at
 )
 SELECT u.id, $1::uuid, u.sku, u.name, NULLIF(u.dosage_form, ''), NULLIF(u.pack_size, ''),
        NULLIF(u.hsn_code, ''), NULLIF(u.gst_rate_bps, -1), u.gst_rate_id,
        u.manufacturer, u.is_active, NULLIF(u.own_brand, '')::boolean, u.product_category, u.expiry_alert_threshold_days,
        u.default_sale_rate_paise, u.composition, u.drug_schedule_class_id, u.created_by_membership_id, u.operator_person_id,
-       u.created_at, u.created_at
+       u.import_id, NULLIF(u.source_key, ''), u.created_at, u.created_at
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::text[]) AS sku,
                unnest($4::text[]) AS name,
@@ -350,7 +357,9 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($17::uuid[]) AS drug_schedule_class_id,
                unnest($18::uuid[]) AS created_by_membership_id,
                unnest($19::uuid[]) AS operator_person_id,
-               unnest($20::timestamptz[]) AS created_at) AS u
+               unnest($20::uuid[]) AS import_id,
+               unnest($21::text[]) AS source_key,
+               unnest($22::timestamptz[]) AS created_at) AS u
 `
 
 type InsertProductsParams struct {
@@ -373,6 +382,8 @@ type InsertProductsParams struct {
 	DrugScheduleClassIds     []pgtype.UUID
 	CreatedByMembershipIds   []pgtype.UUID
 	OperatorPersonIds        []pgtype.UUID
+	ImportIds                []pgtype.UUID
+	SourceKeys               []string
 	CreatedAts               []pgtype.Timestamptz
 }
 
@@ -405,6 +416,8 @@ func (q *Queries) InsertProducts(ctx context.Context, arg InsertProductsParams) 
 		arg.DrugScheduleClassIds,
 		arg.CreatedByMembershipIds,
 		arg.OperatorPersonIds,
+		arg.ImportIds,
+		arg.SourceKeys,
 		arg.CreatedAts,
 	)
 	return err
@@ -473,6 +486,47 @@ func (q *Queries) ListProductIDsBySKUs(ctx context.Context, arg ListProductIDsBy
 	for rows.Next() {
 		var i ListProductIDsBySKUsRow
 		if err := rows.Scan(&i.ID, &i.Sku); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductIDsBySourceKeys = `-- name: ListProductIDsBySourceKeys :many
+SELECT id, source_key, import_id
+FROM   inventory.products
+WHERE  tenant_id = $1::uuid
+AND    source_key = ANY($2::text[])
+`
+
+type ListProductIDsBySourceKeysParams struct {
+	TenantID   pgtype.UUID
+	SourceKeys []string
+}
+
+type ListProductIDsBySourceKeysRow struct {
+	ID        pgtype.UUID
+	SourceKey *string
+	ImportID  pgtype.UUID
+}
+
+// The products landed from one of the source keys asked (an import's own claim on the record,
+// design 2026-12-12 section 4.2.1): the record and the import that landed it. Bounded by the keys
+// asked (one chunk's rows); served by uq_products_source_key.
+func (q *Queries) ListProductIDsBySourceKeys(ctx context.Context, arg ListProductIDsBySourceKeysParams) ([]ListProductIDsBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listProductIDsBySourceKeys, arg.TenantID, arg.SourceKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductIDsBySourceKeysRow
+	for rows.Next() {
+		var i ListProductIDsBySourceKeysRow
+		if err := rows.Scan(&i.ID, &i.SourceKey, &i.ImportID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -803,7 +857,8 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        created_by_membership_id, reorder_level, expiry_alert_threshold_days,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
-       own_brand, operator_person_id
+       own_brand, operator_person_id,
+       import_id, source_key
 FROM   inventory.products
 WHERE  tenant_id = $1
 AND    (NOT $2::boolean OR is_active = true)
@@ -871,6 +926,8 @@ func (q *Queries) ListProductsByTenantPage(ctx context.Context, arg ListProducts
 			&i.DrugScheduleClassID,
 			&i.OwnBrand,
 			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
 		); err != nil {
 			return nil, err
 		}

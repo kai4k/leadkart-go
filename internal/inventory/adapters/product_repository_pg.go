@@ -207,6 +207,7 @@ func insertProductRow(ctx context.Context, q *db.Queries, p *product.Product) er
 		}
 		return product.ErrSKUTakenByInactive
 	}
+	importID, sourceKey := originColumns(p.Origin())
 	err = q.InsertProduct(ctx, db.InsertProductParams{
 		ID:                    pgconv.PgUUID(pid),
 		TenantID:              pgconv.PgUUID(tid),
@@ -234,8 +235,13 @@ func insertProductRow(ctx context.Context, q *db.Queries, p *product.Product) er
 		Composition:              p.Composition(),
 		StorageCondition:         p.StorageCondition(),
 		DrugScheduleClassID:      optionalUUID(p.DrugScheduleClassID()),
+		ImportID:                 importID,
+		SourceKey:                sourceKey,
 	})
 	if err != nil {
+		if isSourceKeyViolation(err) {
+			return product.ErrSourceKeyTaken
+		}
 		if isSKUUniqueViolation(err) {
 			return product.ErrSKUTaken
 		}
@@ -306,6 +312,7 @@ func rowToProduct(row db.InventoryProduct) (*product.Product, error) {
 		Composition:              row.Composition,
 		StorageCondition:         row.StorageCondition,
 		DrugScheduleClassID:      uuidString(row.DrugScheduleClassID),
+		Origin:                   originFromColumns(row.ImportID, row.SourceKey),
 		CreatedAt:                pgconv.TimeFromPg(row.CreatedAt),
 		UpdatedAt:                pgconv.TimeFromPg(row.UpdatedAt),
 	}), nil
@@ -331,6 +338,14 @@ func drainProductEvents(ctx context.Context, tx pgx.Tx, p *product.Product) erro
 		return fmt.Errorf("product repo: map events: %w", err)
 	}
 	return writeOutboxEvents(ctx, tx, tid, mapped)
+}
+
+// constraintProductSourceKey is the unique index on (tenant_id, source_key) of the imported products.
+const constraintProductSourceKey = "uq_products_source_key"
+
+// isSourceKeyViolation reports whether err is a unique violation of the source key index.
+func isSourceKeyViolation(err error) bool {
+	return isUniqueViolationOn(err, constraintProductSourceKey)
 }
 
 // constraintProductTenantSku is the unique index on
@@ -406,18 +421,26 @@ func (r *ProductRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps 
 	if len(ps) == 0 {
 		return nil
 	}
-	rows, err := insertProductsParams(tenantID, ps)
+	rows, events, err := insertProductsParams(tenantID, ps)
 	if err != nil {
 		return err
 	}
+	tid := rows.TenantID
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		if err := r.q.WithTx(tx).InsertProducts(ctx, rows); err != nil {
-			if isSKUUniqueViolation(err) {
+			switch {
+			case isSourceKeyViolation(err):
+				return product.ErrSourceKeyTaken
+			case isSKUUniqueViolation(err):
 				return product.ErrSKUTaken
 			}
 			return fmt.Errorf("product repo: insert many: %w", err)
 		}
-		return nil
+		mapped, err := mapDomainEvents(events)
+		if err != nil {
+			return fmt.Errorf("product repo: map events: %w", err)
+		}
+		return writeOutboxEvents(ctx, tx, uuid.UUID(tid.Bytes), mapped)
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
@@ -428,10 +451,13 @@ func (r *ProductRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps 
 // insertProductsParams is the column arrays of [ProductRepository.AddMany], one element per
 // product; a missing value is the array's neutral element (” for the texts, -1 for the rate,
 // ” for own_brand), stored NULL by the statement.
-func insertProductsParams(tenantID tenant.ID, ps []*product.Product) (db.InsertProductsParams, error) {
+//
+// It also answers the products' Registered events: the chunk's one integration event is written
+// with the rows, in the same transaction.
+func insertProductsParams(tenantID tenant.ID, ps []*product.Product) (db.InsertProductsParams, []any, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
-		return db.InsertProductsParams{}, fmt.Errorf("product repo: %w", err)
+		return db.InsertProductsParams{}, nil, fmt.Errorf("product repo: %w", err)
 	}
 	n := len(ps)
 	rows := db.InsertProductsParams{
@@ -442,18 +468,22 @@ func insertProductsParams(tenantID tenant.ID, ps []*product.Product) (db.InsertP
 		ExpiryAlertThresholdDays: make([]int32, 0, n), DefaultSaleRatePaise: make([]int64, 0, n),
 		Compositions: make([]string, 0, n), DrugScheduleClassIds: make([]pgtype.UUID, 0, n),
 		CreatedByMembershipIds: make([]pgtype.UUID, 0, n), OperatorPersonIds: make([]pgtype.UUID, 0, n),
-		CreatedAts: make([]pgtype.Timestamptz, 0, n),
+		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
 	}
+	var events []any
 	for _, p := range ps {
 		if p.TenantID() != tenantID {
-			return db.InsertProductsParams{}, fmt.Errorf("product repo: insert many: a product of %s in the batch of %s", p.TenantID(), tenantID)
+			return db.InsertProductsParams{}, nil, fmt.Errorf("product repo: insert many: a product of %s in the batch of %s", p.TenantID(), tenantID)
 		}
-		if len(p.PullEvents()) > 0 {
-			return db.InsertProductsParams{}, fmt.Errorf("product repo: insert many: product %s has events this path would lose", p.ID())
+		for _, e := range p.PullEvents() {
+			if _, ok := e.(product.Registered); !ok {
+				return db.InsertProductsParams{}, nil, fmt.Errorf("product repo: insert many: product %s has an event this path would lose: %T", p.ID(), e)
+			}
+			events = append(events, e)
 		}
 		id, err := pgconv.ParseUUID("product id", p.ID().String())
 		if err != nil {
-			return db.InsertProductsParams{}, fmt.Errorf("product repo: %w", err)
+			return db.InsertProductsParams{}, nil, fmt.Errorf("product repo: %w", err)
 		}
 		rate := int32(-1)
 		if v := gstRateColumn(p); v != nil {
@@ -481,9 +511,45 @@ func insertProductsParams(tenantID tenant.ID, ps []*product.Product) (db.InsertP
 		rows.DrugScheduleClassIds = append(rows.DrugScheduleClassIds, optionalUUID(p.DrugScheduleClassID()))
 		rows.CreatedByMembershipIds = append(rows.CreatedByMembershipIds, optionalUUID(p.CreatedBy().String()))
 		rows.OperatorPersonIds = append(rows.OperatorPersonIds, pgconv.PgUUIDOrNull(p.OperatorPersonID()))
+		importID, sourceKey := originColumns(p.Origin())
+		rows.ImportIds = append(rows.ImportIds, importID)
+		key := ""
+		if sourceKey != nil {
+			key = *sourceKey
+		}
+		rows.SourceKeys = append(rows.SourceKeys, key)
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(p.CreatedAt()))
 	}
-	return rows, nil
+	return rows, events, nil
+}
+
+// ListIDsBySourceKeys satisfies [product.Repository]: the tenant's products landed from one of keys,
+// keyed by source key, in the ambient unit of work or a tenant-scoped read of its own.
+func (r *ProductRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]product.Keyed, error) {
+	out := make(map[string]product.Keyed, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("product repo: %w", err)
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListProductIDsBySourceKeys(ctx, db.ListProductIDsBySourceKeysParams{TenantID: tid, SourceKeys: keys})
+		if qerr != nil {
+			return fmt.Errorf("product repo: list ids by source key: %w", qerr)
+		}
+		for _, row := range rows {
+			if row.SourceKey != nil {
+				out[*row.SourceKey] = product.Keyed{ID: product.ID(pgconv.UUIDFromPg(row.ID).String()), ImportID: pgconv.UUIDFromPg(row.ImportID)}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ListIDsBySKU satisfies [product.Repository]: the tenant's products (active or inactive) holding

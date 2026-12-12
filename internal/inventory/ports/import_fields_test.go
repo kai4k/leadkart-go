@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -54,7 +55,7 @@ func TestInventoryHTTP_PatchBatchIsFillOnly(t *testing.T) {
 	tid := uuid.NewString()
 	repo := batchtest.NewFakeRepository()
 	b, err := batch.NewImported(batch.ID(uuid.NewString()), product.ID(uuid.NewString()), tenant.ID(tid), "", uuid.New(),
-		batch.ImportSpec{BatchNumber: "NB24"}, time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC))
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "k"}, batch.ImportSpec{BatchNumber: "NB24"}, time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), b))
 	window := policytest.Default()

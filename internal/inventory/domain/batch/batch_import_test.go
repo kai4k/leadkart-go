@@ -1,6 +1,7 @@
 package batch_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -18,7 +20,7 @@ func ptr[T any](v T) *T { return &v }
 func importedBatch(t *testing.T, spec batch.ImportSpec) *batch.Batch {
 	t.Helper()
 	id, pid, tid, actor := freshIDs(t)
-	b, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, spec, fixedNow)
+	b, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, testOrigin(), spec, fixedNow)
 	require.NoError(t, err)
 	return b
 }
@@ -30,7 +32,7 @@ func TestImport_BatchWithoutExpiryTakesStockButCannotBeReserved(t *testing.T) {
 	require.NoError(t, b.ApplyMovement(batch.MovementInbound, 10, fixedNow, today))
 	require.ErrorIs(t, b.ApplyMovement(batch.MovementReservation, 1, fixedNow, today), batch.ErrExpiryMissing)
 	require.Equal(t, []string{"expiry_date", "mrp", "purchase_price", "manufacturer_name", "manufacturing_licence_number"}, completeness.Fields(b.MissingFields()))
-	require.Empty(t, b.PullEvents())
+	require.Len(t, b.PullEvents(), 1) // Registered only
 	require.False(t, b.HasExpiry())
 }
 
@@ -86,7 +88,7 @@ func TestImport_RefusesAnInvalidValue(t *testing.T) {
 		"manufacturer too long":   {BatchNumber: "B", ManufacturerName: strings.Repeat("m", 201)},
 		"negative purchase price": {BatchNumber: "B", ManufactureDate: mfg, PurchasePricePaise: ptr(int64(-1))},
 	} {
-		_, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, spec, fixedNow)
+		_, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, testOrigin(), spec, fixedNow)
 		require.ErrorIs(t, err, batch.ErrInvalid, name)
 	}
 }
@@ -128,7 +130,7 @@ func TestNormaliseImport_DropsInvalidOptionalWithANote(t *testing.T) {
 		{Field: "purchase_price", Code: "invalid", Original: "-2"},
 	}, notes)
 	id, pid, tid, actor := freshIDs(t)
-	_, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, spec, fixedNow)
+	_, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, testOrigin(), spec, fixedNow)
 	require.NoError(t, err, "a normalised spec always imports")
 }
 
@@ -191,18 +193,18 @@ func TestImport_RecordsExactlyOneAuthor(t *testing.T) {
 	operator := uuid.New()
 	spec := batch.ImportSpec{BatchNumber: "B1"}
 
-	byStaff, err := batch.NewImported(id, pid, tid, "", operator, spec, fixedNow)
+	byStaff, err := batch.NewImported(id, pid, tid, "", operator, testOrigin(), spec, fixedNow)
 	require.NoError(t, err)
 	require.True(t, byStaff.CreatedBy().IsZero())
 	require.Equal(t, operator, byStaff.OperatorPersonID())
 
-	byMember, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, spec, fixedNow)
+	byMember, err := batch.NewImported(id, pid, tid, actor, uuid.Nil, testOrigin(), spec, fixedNow)
 	require.NoError(t, err)
 	require.Equal(t, actor, byMember.CreatedBy())
 
-	_, err = batch.NewImported(id, pid, tid, actor, operator, spec, fixedNow)
+	_, err = batch.NewImported(id, pid, tid, actor, operator, testOrigin(), spec, fixedNow)
 	require.ErrorIs(t, err, batch.ErrInvalid, "two authors")
-	_, err = batch.NewImported(id, pid, tid, "", uuid.Nil, spec, fixedNow)
+	_, err = batch.NewImported(id, pid, tid, "", uuid.Nil, testOrigin(), spec, fixedNow)
 	require.ErrorIs(t, err, batch.ErrInvalid, "no author")
 }
 
@@ -243,4 +245,48 @@ func TestNormaliseImport_ANULIsNeverQuoted(t *testing.T) {
 	t.Parallel()
 	_, notes := batch.NormaliseImport(batch.ImportSpec{BatchNumber: "NB24", ManufacturerName: "Aster\x00", SupplierID: "S\x001"})
 	require.Equal(t, []completeness.Note{{Field: "manufacturer_name", Code: "invalid_characters"}, {Field: "supplier_id", Code: "invalid_characters"}}, notes)
+}
+
+func TestBatch_NewAndNewImportedRecordRegistered(t *testing.T) {
+	t.Parallel()
+	bid, pid, tid, actor := freshIDs(t)
+	mfg, exp := farFutureDates()
+
+	manual, err := batch.New(bid, pid, tid, actor, batch.Spec{
+		BatchNumber: "LOT-1", ManufactureDate: mfg, ExpiryDate: exp, ManufacturerName: "Acme", ManufacturingLicenceNumber: "ML-1", MRPPaise: 100, PurchasePricePaise: 50,
+	}, fixedNow)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	evs := manual.PullEvents()
+	reg, ok := evs[0].(batch.Registered)
+	if len(evs) != 1 || !ok || reg.Source != batch.SourceManual || reg.BatchID != bid || reg.ProductID != pid || reg.ActorID != actor {
+		t.Fatalf("manual events: %#v", evs)
+	}
+
+	origin := testOrigin()
+	imported, err := batch.NewImported(bid, pid, tid, actor, uuid.Nil, origin, batch.ImportSpec{BatchNumber: "LOT-2"}, fixedNow)
+	if err != nil {
+		t.Fatalf("NewImported: %v", err)
+	}
+	if err := imported.ApplyMovement(batch.MovementInbound, 30, fixedNow, fixedNow); err != nil {
+		t.Fatalf("opening stock: %v", err)
+	}
+	evs = imported.PullEvents()
+	reg, ok = evs[0].(batch.Registered)
+	if len(evs) != 1 || !ok || reg.Source != batch.SourceImport || reg.Origin != origin {
+		t.Fatalf("imported events: %#v", evs)
+	}
+	if reg.OpeningQty != 30 {
+		t.Fatalf("opening qty is the stock the batch is saved with: %d", reg.OpeningQty)
+	}
+}
+
+func TestNewImported_RefusesABatchWithoutAnOrigin(t *testing.T) {
+	t.Parallel()
+	bid, pid, tid, actor := freshIDs(t)
+	_, err := batch.NewImported(bid, pid, tid, actor, uuid.Nil, bulkimport.Origin{}, batch.ImportSpec{BatchNumber: "LOT-2"}, fixedNow)
+	if !errors.Is(err, batch.ErrInvalid) {
+		t.Fatalf("err: %v", err)
+	}
 }

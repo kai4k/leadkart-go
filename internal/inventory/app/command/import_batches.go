@@ -98,7 +98,7 @@ func (h ImportBatchesHandler) Handle(ctx context.Context, cmd ImportBatchesComma
 		func(ctx context.Context, res []bulkimport.Landed, drafts []batchDraft, holds []bulkimport.Held) error {
 			return h.write(ctx, c, res, drafts, holds)
 		},
-		batch.ErrBatchNumberTaken)
+		batch.ErrBatchNumberTaken, batch.ErrSourceKeyTaken)
 }
 
 // batchDraft is a row being judged: its product (the record, or on a dry run the assumed key's
@@ -306,7 +306,11 @@ func (h ImportBatchesHandler) build(c chunkMeta, w batch.SaleWindow, r ImportBat
 	d.makerFills = spec.MakerFills
 	m, op := c.author()
 	ref := c.sourceReference()
-	spec.BatchID, spec.MovementID, spec.ProductID, spec.TenantID = h.newBatchID(), h.newMovementID().String(), d.productID, c.tenantID
+	origin, err := bulkimport.NewOrigin(c.importID, r.Key)
+	if err != nil {
+		return nil, err
+	}
+	spec.BatchID, spec.MovementID, spec.ProductID, spec.TenantID, spec.Origin = h.newBatchID(), h.newMovementID().String(), d.productID, c.tenantID, origin
 	spec.Actor, spec.Operator, spec.Reason, spec.SourceReference, spec.At = m, op, OpeningStockReason, &ref, h.d.now()
 	b, opening, stockNotes, err := receiving.Receive(spec, d.stock, w, product.Lenient)
 	if err != nil {

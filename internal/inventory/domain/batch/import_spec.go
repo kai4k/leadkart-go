@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -45,6 +46,8 @@ type ReceiptSpec struct {
 	// inside operator scope). A batch added by hand has an actor.
 	Actor    membership.ID
 	Operator uuid.UUID
+	// Origin is the import and source key an imported batch carries (lenient receipts only).
+	Origin bulkimport.Origin
 	// Printed are the facts as printed on the carton; money nil and a zero time are none.
 	Printed ImportSpec
 	// MakerFills are the maker fields a supplier an import dry run assumes lands fills on commit, so

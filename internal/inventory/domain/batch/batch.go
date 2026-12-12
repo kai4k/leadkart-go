@@ -29,6 +29,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -216,8 +217,10 @@ type Batch struct {
 	supplierID string
 	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
 	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
-	createdBy           membership.ID
-	operatorPersonID    uuid.UUID
+	createdBy        membership.ID
+	operatorPersonID uuid.UUID
+	// origin is the import and source key the batch landed from; zero for one made by hand.
+	origin              bulkimport.Origin
 	quantityOnHand      int64
 	quantityReserved    int64
 	quantityQuarantined int64
@@ -228,10 +231,10 @@ type Batch struct {
 }
 
 // New constructs a brand-new Batch with quantity_on_hand = 0 + version = 0.
-// Returns ErrInvalid (wrapped) on invariant violation. Emits AddedEvent.
+// Returns ErrInvalid (wrapped) on invariant violation. Records Registered (source manual).
 //
 // actorID is the membership that added the batch — populates
-// AddedEvent.ActorID for the integration mapper.
+// Registered.ActorID for the integration mapper.
 //
 // `now` is the explicit instant for createdAt + updatedAt + event
 // timestamp. Per the clock-injection refactor (post-Wave-9), the
@@ -310,16 +313,7 @@ func New(id ID, productID product.ID, tenantID tenant.ID, actorID membership.ID,
 		createdAt:                  now,
 		updatedAt:                  now,
 	}
-	b.recordEvent(AddedEvent{
-		BatchID:        id,
-		ProductID:      productID,
-		TenantID:       tenantID,
-		ActorID:        actorID,
-		BatchNumber:    bn,
-		ExpiryDate:     b.expiryDate,
-		QuantityOnHand: 0,
-		At:             now,
-	})
+	b.record(Registered{BatchID: id, ProductID: productID, TenantID: tenantID, ActorID: actorID, Source: SourceManual, At: now})
 	return b, nil
 }
 
@@ -327,6 +321,11 @@ func New(id ID, productID product.ID, tenantID tenant.ID, actorID membership.ID,
 
 // ID returns the Batch's primary key.
 func (b *Batch) ID() ID { return b.id }
+
+// Origin is the import and source key the batch landed from; ok is false for a batch made by hand.
+func (b *Batch) Origin() (o bulkimport.Origin, ok bool) {
+	return b.origin, b.origin != bulkimport.Origin{}
+}
 
 // ProductID returns the FK to [product.Product].
 func (b *Batch) ProductID() product.ID { return b.productID }
@@ -671,8 +670,10 @@ type Snapshot struct {
 	PurchasePricePaise *int64
 	SupplierID         string
 	// CreatedBy and OperatorPersonID are the author of an imported batch; both zero otherwise.
-	CreatedBy           membership.ID
-	OperatorPersonID    uuid.UUID
+	CreatedBy        membership.ID
+	OperatorPersonID uuid.UUID
+	// Origin is the import and source key the batch landed from; zero for one made by hand.
+	Origin              bulkimport.Origin
 	QuantityOnHand      int64
 	QuantityReserved    int64
 	QuantityQuarantined int64
@@ -696,6 +697,7 @@ func UnmarshalFromDB(s Snapshot) *Batch {
 		supplierID:                 s.SupplierID,
 		createdBy:                  s.CreatedBy,
 		operatorPersonID:           s.OperatorPersonID,
+		origin:                     s.Origin,
 		quantityOnHand:             s.QuantityOnHand,
 		quantityReserved:           s.QuantityReserved,
 		quantityQuarantined:        s.QuantityQuarantined,
@@ -721,9 +723,19 @@ func (b *Batch) PullEvents() []Event {
 	}
 	out := b.events
 	b.events = nil
+	for i, e := range out {
+		if r, ok := e.(Registered); ok {
+			r.OpeningQty = b.quantityOnHand // the stock it was saved with
+			out[i] = r
+		}
+	}
 	return out
 }
 
 func (b *Batch) recordEvent(e Event) {
 	b.events = append(b.events, e)
 }
+
+// record records the fact that the aggregate was registered: the one thing a factory records, whatever
+// path made it (design 2026-12-12 section 4.8).
+func (b *Batch) record(e Registered) { b.recordEvent(e) }

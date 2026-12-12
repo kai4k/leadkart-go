@@ -105,7 +105,7 @@ func (h ImportProductsHandler) Handle(ctx context.Context, cmd ImportProductsCom
 		func(ctx context.Context, res []bulkimport.Landed, drafts []productDraft, holds []bulkimport.Held) error {
 			return h.write(ctx, c, res, drafts, holds)
 		},
-		product.ErrSKUTaken, product.ErrSKUTakenByInactive)
+		product.ErrSKUTaken, product.ErrSKUTakenByInactive, product.ErrSourceKeyTaken)
 }
 
 // productDraft is a row being judged: its SKU, the product it builds once it is built, and the
@@ -180,7 +180,11 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 			spec.Manufacturer = f.Name
 		}
 		spec, dropped := product.NormaliseImport(spec)
-		p, err := product.NewImported(h.newProductID(), c.tenantID, m, op, spec, now)
+		origin, err := bulkimport.NewOrigin(c.importID, r.Key)
+		if err != nil {
+			return nil, nil, fmt.Errorf("row %d: %w", i, err)
+		}
+		p, err := product.NewImported(h.newProductID(), c.tenantID, m, op, origin, spec, now)
 		if err != nil {
 			return nil, nil, fmt.Errorf("row %d: %w", i, err)
 		}

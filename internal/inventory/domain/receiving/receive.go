@@ -109,7 +109,7 @@ func NewInboundMovement(b *batch.Batch, spec batch.ReceiptSpec, qty int64, m pro
 // build is the batch of spec: [batch.New] strict, [batch.NewImported] lenient.
 func build(spec batch.ReceiptSpec, printed batch.ImportSpec, m product.Mode) (*batch.Batch, error) {
 	if m == product.Lenient {
-		b, err := batch.NewImported(spec.BatchID, spec.ProductID, spec.TenantID, spec.Actor, spec.Operator, printed, spec.At)
+		b, err := batch.NewImported(spec.BatchID, spec.ProductID, spec.TenantID, spec.Actor, spec.Operator, spec.Origin, printed, spec.At)
 		if err != nil {
 			return nil, err
 		}

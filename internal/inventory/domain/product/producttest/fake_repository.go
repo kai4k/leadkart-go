@@ -172,12 +172,22 @@ func (r *FakeRepository) ListPage(_ context.Context, _ tenant.ID, _ product.List
 // added; a product of another tenant or with events is refused.
 func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*product.Product) error {
 	seen := map[string]bool{}
+	keys := map[string]bool{}
 	for _, existing := range r.Products {
 		if existing.TenantID() == tenantID {
 			seen[existing.SKU()] = true
+			if o, ok := existing.Origin(); ok {
+				keys[o.SourceKey] = true
+			}
 		}
 	}
 	for _, p := range ps {
+		if o, ok := p.Origin(); ok {
+			if keys[o.SourceKey] {
+				return product.ErrSourceKeyTaken
+			}
+			keys[o.SourceKey] = true
+		}
 		if p.TenantID() != tenantID {
 			return fmt.Errorf("fake product repo: add many: a product of %s in the batch of %s", p.TenantID(), tenantID)
 		}
@@ -187,8 +197,10 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*pr
 		seen[p.SKU()] = true
 	}
 	for _, p := range ps {
-		if len(p.PullEvents()) > 0 {
-			return fmt.Errorf("fake product repo: add many: product %s has events this path would lose", p.ID())
+		for _, e := range p.PullEvents() {
+			if _, ok := e.(product.Registered); !ok {
+				return fmt.Errorf("fake product repo: add many: product %s has an event this path would lose: %T", p.ID(), e)
+			}
 		}
 	}
 	for _, p := range ps {
@@ -208,6 +220,22 @@ func (r *FakeRepository) ListIDsBySKU(_ context.Context, tenantID tenant.ID, sku
 	for _, p := range r.Products {
 		if p.TenantID() == tenantID && want[p.SKU()] {
 			out[p.SKU()] = p.ID()
+		}
+	}
+	return out, nil
+}
+
+// ListIDsBySourceKeys answers the tenant's products landed from one of keys, keyed by source key, as
+// the adapter's read.
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]product.Keyed, error) {
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := map[string]product.Keyed{}
+	for _, p := range r.Products {
+		if o, ok := p.Origin(); ok && p.TenantID() == tenantID && want[o.SourceKey] {
+			out[o.SourceKey] = product.Keyed{ID: p.ID(), ImportID: o.ImportID}
 		}
 	}
 	return out, nil

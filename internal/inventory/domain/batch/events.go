@@ -3,6 +3,7 @@ package batch
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -13,20 +14,29 @@ type Event interface {
 	isBatchEvent()
 }
 
-// AddedEvent fires on [New]. The wire counterpart is BatchAddedV1.
-// ActorID is the membership that added the batch.
-type AddedEvent struct {
-	BatchID        ID
-	ProductID      product.ID
-	TenantID       tenant.ID
-	ActorID        membership.ID
-	BatchNumber    string
-	ExpiryDate     time.Time
-	QuantityOnHand int64
-	At             time.Time
+// The ways a batch comes to exist (Registered.Source). Closed list: the wire names them.
+const (
+	SourceManual = "manual" // added by hand ([New])
+	SourceImport = "import" // landed by a workbook import ([NewImported])
+)
+
+// Registered fires when a batch comes to exist, on either path ([New] and [NewImported]). ActorID is
+// the adding membership (zero when a LeadKart operator imported it). Origin is the import and source
+// key an imported batch carries; zero for one made by hand. OpeningQty is the stock the batch holds
+// when it is persisted: [Batch.PullEvents] stamps it, as the batch takes its opening stock before
+// it is saved.
+type Registered struct {
+	BatchID    ID
+	ProductID  product.ID
+	TenantID   tenant.ID
+	ActorID    membership.ID
+	Source     string
+	Origin     bulkimport.Origin
+	OpeningQty int64
+	At         time.Time
 }
 
-func (AddedEvent) isBatchEvent() {}
+func (Registered) isBatchEvent() {}
 
 // FilledEvent fires on [Batch.Fill] when the fill set at least one missing field. The wire
 // counterpart is BatchFilledV1. Fields lists the filled field codes (FieldExpiryDate, ...).

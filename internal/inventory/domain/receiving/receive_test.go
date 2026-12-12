@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -23,7 +24,7 @@ func spec(printed batch.ImportSpec) batch.ReceiptSpec {
 	return batch.ReceiptSpec{
 		BatchID: batch.ID(uuid.NewString()), MovementID: uuid.NewString(), ProductID: product.ID(uuid.NewString()),
 		TenantID: "00000000-0000-0000-0000-0000000000aa", Actor: "00000000-0000-0000-0000-0000000000bb",
-		Printed: printed, Reason: "Opening stock", SourceReference: &ref, At: now,
+		Origin: bulkimport.Origin{ImportID: uuid.New(), SourceKey: "k"}, Printed: printed, Reason: "Opening stock", SourceReference: &ref, At: now,
 	}
 }
 
