@@ -36,6 +36,23 @@ func TestCallerOf_ReadsTheTokenTheQueuesPreCheck(t *testing.T) {
 		require.False(t, got.Impersonating)
 		require.True(t, got.DecidesOrders())
 	})
+	t.Run("a write-off-only approver", func(t *testing.T) {
+		t.Parallel()
+		c := at(&jwt.Claims{Rank: &rank, Permissions: []string{orders.WriteOffs.Approve}})
+		got := callerOf(tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(tid)))
+		require.True(t, got.MayApproveWriteOff)
+		require.False(t, got.MayApproveDiscount)
+		require.True(t, got.DecidesOrders())
+	})
+	t.Run("the Administrator tier decides permission requests and email changes", func(t *testing.T) {
+		t.Parallel()
+		admin := 0
+		idp := permission.IdentityPermissions
+		c := at(&jwt.Claims{Rank: &admin, Permissions: []string{idp.Roles.Approve, idp.Users.Update}})
+		got := callerOf(tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(tid)))
+		require.True(t, got.DecidesPermissions)
+		require.True(t, got.DecidesEmailChanges)
+	})
 	t.Run("a member with no approving permission", func(t *testing.T) {
 		t.Parallel()
 		c := at(&jwt.Claims{Rank: &rank})

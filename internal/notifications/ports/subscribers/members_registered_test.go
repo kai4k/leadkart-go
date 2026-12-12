@@ -51,8 +51,8 @@ func TestMembersRegistered_OneNoticePerActiveManager(t *testing.T) {
 	require.Len(t, two, 1)
 	require.Len(t, one, 1)
 	require.Equal(t, "New people in your team", two[0].Title())
-	require.Equal(t, "2 people were added to report to you.", two[0].Body())
-	require.Equal(t, "1 person was added to report to you.", one[0].Body())
+	require.Equal(t, "2 people were imported to report to you. They can sign in once an admin activates them.", two[0].Body())
+	require.Equal(t, "1 person was imported to report to you. They can sign in once an admin activates them.", one[0].Body())
 	require.Equal(t, notification.CategoryMembersImported, two[0].Category())
 	require.Equal(t, subscribers.SourceMembersImported, two[0].SourceEntityType())
 	require.Equal(t, "/settings/users", two[0].DeepLink())
@@ -101,4 +101,36 @@ func TestMembersRegistered_RedeliveryIsDeduped(t *testing.T) {
 	require.Len(t, noticesFor(t, repo, tid, manager), 1)
 	require.NoError(t, sub.Handle(t.Context(), second))
 	require.Len(t, noticesFor(t, repo, tid, manager), 2)
+}
+
+// ADR 0083: the import body stays word for word, with its activation line (imported members are created
+// Inactive); a manual add is worded neutrally with none (the member is Active). The event carries no
+// per-member status, so the source is what the words follow, singular and plural alike.
+func TestMembersRegistered_BodyFollowsTheSource(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		source string
+		n      int
+		want   string
+	}{
+		{"import", 1, "1 person was imported to report to you. They can sign in once an admin activates them."},
+		{"import", 3, "3 people were imported to report to you. They can sign in once an admin activates them."},
+		{"manual", 1, "1 person was added to report to you."},
+		{"manual", 3, "3 people were added to report to you."},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			t.Parallel()
+			repo := notificationtest.NewFakeRepository()
+			sub := newRegisteredSub(repo)
+			tid, manager := uuid.New(), uuid.New()
+			items := make([]identityevents.MemberRegisteredItem, tc.n)
+			for i := range items {
+				items[i] = item(manager, true)
+			}
+			require.NoError(t, sub.Handle(t.Context(), &identityevents.MembersRegisteredV1{TenantIDClaim: tid, Source: tc.source, Items: items}))
+			got := noticesFor(t, repo, tid, manager)
+			require.Len(t, got, 1)
+			require.Equal(t, tc.want, got[0].Body())
+		})
+	}
 }

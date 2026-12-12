@@ -66,7 +66,7 @@ func (h *MembersRegisteredSubscriber) Handle(ctx context.Context, evt *identitye
 			RecipientMembershipID: membership.ID(manager.String()),
 			Category:              notification.CategoryMembersImported,
 			Title:                 "New people in your team",
-			Body:                  membersRegisteredBody(r.count),
+			Body:                  membersRegisteredBody(evt.Source, r.count),
 			SourceModule:          "identity",
 			SourceEntityType:      SourceMembersImported,
 			SourceEntityID:        r.first.String(),
@@ -78,7 +78,18 @@ func (h *MembersRegisteredSubscriber) Handle(ctx context.Context, evt *identitye
 	return nil
 }
 
-func membersRegisteredBody(n int) string {
+// membersRegisteredBody words the notice by how the members came to be (ADR 0083 keeps the import body):
+// an import creates them Inactive, so the manager is told they cannot sign in until an admin activates
+// them; a manual add creates an Active member, who can sign in at once. The event carries no per-member
+// status, so the source is the fact the wording follows.
+func membersRegisteredBody(source string, n int) string {
+	if source == string(membership.SourceImport) {
+		const tail = " imported to report to you. They can sign in once an admin activates them."
+		if n == 1 {
+			return "1 person was" + tail
+		}
+		return fmt.Sprintf("%d people were", n) + tail
+	}
 	if n == 1 {
 		return "1 person was added to report to you."
 	}
