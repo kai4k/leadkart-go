@@ -102,6 +102,26 @@ func (q *Queries) FindLeadHoldingPhone(ctx context.Context, arg FindLeadHoldingP
 	return i, err
 }
 
+const getCrmLeadAssignee = `-- name: GetCrmLeadAssignee :one
+SELECT assignee_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  id = $2
+`
+
+type GetCrmLeadAssigneeParams struct {
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
+}
+
+// The current assignee of one lead (NULL when unassigned); no row when the company has no such lead.
+func (q *Queries) GetCrmLeadAssignee(ctx context.Context, arg GetCrmLeadAssigneeParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getCrmLeadAssignee, arg.TenantID, arg.LeadID)
+	var assignee_membership_id pgtype.UUID
+	err := row.Scan(&assignee_membership_id)
+	return assignee_membership_id, err
+}
+
 const getCrmLeadByID = `-- name: GetCrmLeadByID :one
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
@@ -309,6 +329,31 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.OperatorPersonID,
 		&i.SourceKey,
 	)
+	return i, err
+}
+
+const getCrmLeadParty = `-- name: GetCrmLeadParty :one
+SELECT contact_name, state_code
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  id = $2
+`
+
+type GetCrmLeadPartyParams struct {
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
+}
+
+type GetCrmLeadPartyRow struct {
+	ContactName string
+	StateCode   *string
+}
+
+// What a sale's GST needs of a customer lead: its name and its state code (NULL when none is recorded).
+func (q *Queries) GetCrmLeadParty(ctx context.Context, arg GetCrmLeadPartyParams) (GetCrmLeadPartyRow, error) {
+	row := q.db.QueryRow(ctx, getCrmLeadParty, arg.TenantID, arg.LeadID)
+	var i GetCrmLeadPartyRow
+	err := row.Scan(&i.ContactName, &i.StateCode)
 	return i, err
 }
 
@@ -781,6 +826,39 @@ func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLea
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCrmLeadIDsAssignedTo = `-- name: ListCrmLeadIDsAssignedTo :many
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  assignee_membership_id = ANY($2::uuid[])
+`
+
+type ListCrmLeadIDsAssignedToParams struct {
+	TenantID  pgtype.UUID
+	MemberIds []pgtype.UUID
+}
+
+// The leads assigned to any of the members: one probe of the (tenant, assignee) index per member.
+func (q *Queries) ListCrmLeadIDsAssignedTo(ctx context.Context, arg ListCrmLeadIDsAssignedToParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listCrmLeadIDsAssignedTo, arg.TenantID, arg.MemberIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

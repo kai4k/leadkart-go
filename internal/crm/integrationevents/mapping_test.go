@@ -17,12 +17,12 @@ import (
 // All UUIDs used in this test are deterministic so a snapshot-shaped
 // assertion is trivial to write.
 var (
-	leadID     = uuid.MustParse("01923400-0000-7000-8000-000000000001")
-	tenantID   = uuid.MustParse("01923400-0000-7000-8000-000000000002")
-	memberA    = uuid.MustParse("01923400-0000-7000-8000-000000000003")
-	memberB    = uuid.MustParse("01923400-0000-7000-8000-000000000004")
-	callID     = uuid.MustParse("01923400-0000-7000-8000-000000000006")
-	at         = time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	leadID   = uuid.MustParse("01923400-0000-7000-8000-000000000001")
+	tenantID = uuid.MustParse("01923400-0000-7000-8000-000000000002")
+	memberA  = uuid.MustParse("01923400-0000-7000-8000-000000000003")
+	memberB  = uuid.MustParse("01923400-0000-7000-8000-000000000004")
+	callID   = uuid.MustParse("01923400-0000-7000-8000-000000000006")
+	at       = time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
 )
 
 func registered(lead uuid.UUID, source crmlead.RegisteredSource, origin *bulkimport.Origin) crmlead.Registered {

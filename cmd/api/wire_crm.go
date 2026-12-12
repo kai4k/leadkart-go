@@ -34,6 +34,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 	newHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
 	newReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
 
+	reads := crmadapters.NewLeadReads(pool, tx)
 	tree := newProductionHierarchyReader(tx)
 	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, tree, now, newHistoryID)
 	importCustomers := crmcommand.NewImportCustomersHandler(tx, leads, leads, bridges.UnboundHeldRows{}, crmadapters.NewOutboxEnqueuer(), now, newCrmLeadID, ids.NewV7)
@@ -69,6 +70,12 @@ func wireCrm(deps hostDeps) crmapp.Application {
 
 			ListReminderAssignments: crmquery.NewListReminderAssignmentsHandler(crmadapters.NewReminderAssignmentHistoryPG(pool, tx)),
 			ListClosedLeadReminders: crmquery.NewListClosedLeadRemindersHandler(reminders),
+
+			LeadOwner:       crmquery.NewLeadOwnerHandler(reads),
+			LeadParty:       crmquery.NewLeadPartyHandler(reads),
+			LeadAssignments: crmquery.NewLeadAssignmentsHandler(reads),
+			CustomersByKey:  crmquery.NewCustomersByKeyHandler(reads),
+			LeadOwnersAmong: crmquery.NewLeadOwnersAmongHandler(crmadapters.NewLeadOwners(pool, tx)),
 		},
 	}
 }

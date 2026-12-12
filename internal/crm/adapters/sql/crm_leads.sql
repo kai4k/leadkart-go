@@ -551,3 +551,24 @@ SELECT source_key::text AS source_key, id, import_id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  source_key = ANY(sqlc.arg('keys')::text[]);
+
+-- name: GetCrmLeadAssignee :one
+-- The current assignee of one lead (NULL when unassigned); no row when the company has no such lead.
+SELECT assignee_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  id = sqlc.arg('lead_id');
+
+-- name: GetCrmLeadParty :one
+-- What a sale's GST needs of a customer lead: its name and its state code (NULL when none is recorded).
+SELECT contact_name, state_code
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  id = sqlc.arg('lead_id');
+
+-- name: ListCrmLeadIDsAssignedTo :many
+-- The leads assigned to any of the members: one probe of the (tenant, assignee) index per member.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  assignee_membership_id = ANY(sqlc.arg('member_ids')::uuid[]);

@@ -86,4 +86,11 @@ type Queries struct {
 	ListReminderAssignments query.ListReminderAssignmentsHandler
 	// ListClosedLeadReminders is a lead's sent and cancelled reminders, newest closed first.
 	ListClosedLeadReminders query.ListClosedLeadRemindersHandler
+	// The questions other modules ask of CRM's leads (conformance design 4.3); the composition root binds
+	// their ports to these.
+	LeadOwner       query.LeadOwnerHandler
+	LeadParty       query.LeadPartyHandler
+	LeadAssignments query.LeadAssignmentsHandler
+	CustomersByKey  query.CustomersByKeyHandler
+	LeadOwnersAmong query.LeadOwnersAmongHandler
 }
