@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
@@ -114,5 +115,31 @@ func TestInboxHTTP_APlainRetryAnswersNoChildrenLeftOpen(t *testing.T) {
 		"/api/v1/imports/inbox/"+productRow.String()+"/retry", "", `{"version":0,"payload":{"source_key":"P9","name":"NEMOCIN","sku":"NEM500-B"}}`)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "children_left_open") {
 		t.Fatalf("answer = %d %s, want 200 without children_left_open", rec.Code, rec.Body.String())
+	}
+}
+
+// Design D5 (review L0 round 1): every import kind reads by the permission that runs it, so no kind
+// answers import_kind_unavailable: customers by crm.customers.import, opening payables by the
+// suppliers' import permission, opening receivables with the customer accounts.
+func TestKindPermission_EveryKindReadsByItsImportPermission(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	want := map[bulkimport.Kind]string{
+		bulkimport.KindUsers:              p.Users.Import,
+		bulkimport.KindSuppliers:          p.Purchase.Suppliers.Import,
+		bulkimport.KindProducts:           p.Inventory.Catalog.Import,
+		bulkimport.KindBatches:            p.Inventory.Catalog.Import,
+		bulkimport.KindCustomers:          p.Crm.Customers.Import,
+		bulkimport.KindCustomerAccounts:   p.Orders.Customers.Import,
+		bulkimport.KindOpeningReceivables: p.Orders.Customers.Import,
+		bulkimport.KindOpeningPayables:    p.Purchase.Suppliers.Import,
+	}
+	if !maps.Equal(kindPermission, want) {
+		t.Fatalf("kindPermission = %v, want %v", kindPermission, want)
+	}
+	for _, k := range bulkimport.Kinds() {
+		if _, ok := kindPermission[k]; !ok {
+			t.Errorf("kind %s has no read permission", k)
+		}
 	}
 }

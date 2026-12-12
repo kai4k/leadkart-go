@@ -2,6 +2,7 @@ package architecture_test
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
@@ -119,5 +120,70 @@ func TestArch_SpecImportContractComponentsExist(t *testing.T) {
 		if _, ok := schemas[name].(map[string]any); !ok {
 			t.Errorf("openapi.yaml: no components.schemas.%s", name)
 		}
+	}
+}
+
+// arch-test:no-negative-fixture (a comparison of two lists; a fixture would be a second spec file)
+// Conformance design §5 row 1 (review L0 round 1): ImportRowKind is the kinds that land row by row
+// (bulkimport Kind.LandsPerRow): the kinds an inbox row, its children and data completeness's to_fix
+// name, and the inbox's kind filter takes.
+func TestArch_SpecImportRowKindsAreThePerRowKinds(t *testing.T) {
+	t.Parallel()
+	want := make([]string, 0)
+	for _, k := range bulkimport.Kinds() {
+		if k.LandsPerRow() {
+			want = append(want, string(k))
+		}
+	}
+	got := specEnum(t, "ImportRowKind")
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("ImportRowKind enum %v, want the per-row bulkimport kinds %v", got, want)
+	}
+}
+
+// arch-test:no-negative-fixture (a walk of the one spec file; the fixture would be a second spec)
+// Review L0 round 1: an import kind list lives in two components only, ImportKind and ImportRowKind;
+// every other place refers to one of them, so the next kind is added once. An inline enum holding two
+// or more import kinds anywhere else in the spec fails.
+func TestArch_SpecImportKindListsAreComponents(t *testing.T) {
+	t.Parallel()
+	kinds := map[string]bool{}
+	for _, k := range bulkimport.Kinds() {
+		kinds[string(k)] = true
+	}
+	// opening_bills, the kind the conformance redesign deleted, counts too: a stale copy still holds it.
+	kinds["opening_bills"] = true
+	allowed := map[string]bool{
+		"components/schemas/ImportKind":    true,
+		"components/schemas/ImportRowKind": true,
+	}
+	var walk func(node any, at string)
+	walk = func(node any, at string) {
+		switch n := node.(type) {
+		case map[string]any:
+			if raw, ok := n["enum"].([]any); ok && !allowed[at] {
+				held := 0
+				for _, v := range raw {
+					if s, ok := v.(string); ok && kinds[s] {
+						held++
+					}
+				}
+				if held >= 2 {
+					t.Errorf("openapi.yaml %s: an inline import kind enum %v; $ref ImportKind or ImportRowKind", at, raw)
+				}
+			}
+			for k, v := range n {
+				walk(v, at+"/"+k)
+			}
+		case []any:
+			for i, v := range n {
+				walk(v, at+"/"+strconv.Itoa(i))
+			}
+		}
+	}
+	for k, v := range loadSpec(t) {
+		walk(v, k)
 	}
 }

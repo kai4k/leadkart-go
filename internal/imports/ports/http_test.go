@@ -97,7 +97,6 @@ func TestImportsHTTP_KindGate(t *testing.T) {
 	}{
 		{"no kind", "/api/v1/imports", true, http.StatusBadRequest, ErrCodeInvalidFilter},
 		{"not a kind", "/api/v1/imports?kind=staff", true, http.StatusBadRequest, ErrCodeInvalidFilter},
-		{"a kind not built yet", "/api/v1/imports?kind=customers", true, http.StatusBadRequest, ErrCodeImportKindUnavailable},
 		{"a kind the caller may not import", "/api/v1/imports?kind=users", false, http.StatusForbidden, ErrCodeForbidden},
 		{"a bad cursor", "/api/v1/imports?kind=users&cursor=nope", true, http.StatusBadRequest, ErrCodeInvalidCursor},
 		{"a bad page size", "/api/v1/imports?kind=users&page_size=0", true, http.StatusBadRequest, "invalid_page_size"},
