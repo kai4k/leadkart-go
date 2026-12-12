@@ -30,6 +30,7 @@ import (
 	importsinbox "github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	importsevents "github.com/leadkart/leadkart-go/internal/imports/integrationevents"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
+	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
@@ -62,6 +63,8 @@ type conformanceRig struct {
 	inventory *inventorysubscribers.HeldRowsReleasedSubscriber
 	// importPool is the pool the importing modules run on.
 	importPool *pgxpool.Pool
+	// cancelRequests aborts the rig's requests in flight (and every later one).
+	cancelRequests func()
 
 	mu       sync.Mutex
 	released []importsevents.HeldRowsReleasedV1
@@ -88,7 +91,7 @@ func newConformanceRig(t *testing.T, opts conformanceOpts) *conformanceRig {
 	var orders ordersapp.Application
 	var apps importingApps
 	var importPool *pgxpool.Pool
-	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+	fx, _ := newE2EChainFixtureWith(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		importPool = pool
 		if opts.oneConnection {
 			importPool = onePoolOf(t, pool)
@@ -97,8 +100,11 @@ func newConformanceRig(t *testing.T, opts conformanceOpts) *conformanceRig {
 		apps = wireImporting(deps)
 		crm, orders = wireCrm(deps), apps.Orders
 		return crm, orders, []serverOption{withPurchase(apps.Purchase), withImports(apps.Imports)}
-	})
-	rig := &conformanceRig{f: fx, importPool: importPool}
+	}, func(*pgxpool.Pool) inventoryapp.Application { return apps.Inventory }) // the one Inventory the cascade retries through
+	abort := make(chan struct{})
+	var once sync.Once
+	fx.abort = abort
+	rig := &conformanceRig{f: fx, importPool: importPool, cancelRequests: func() { once.Do(func() { close(abort) }) }}
 	rig.inventory = inventorysubscribers.NewHeldRowsReleasedSubscriber(apps.Inventory.Commands.ImportProducts, apps.Inventory.Commands.ImportBatches, silentLogger())
 	cascade := [][]cqrs.EventHandler{
 		inventorysubscribers.Handlers(nil, nil, nil, rig.inventory),
@@ -138,16 +144,26 @@ func onePoolOf(t *testing.T, pool *pgxpool.Pool) *pgxpool.Pool {
 	return one
 }
 
-// within runs step on the test goroutine with a watchdog: a step that waits for a connection it cannot get
-// is released after d by closing pool (its blocked acquires fail), and the test fails.
-func within(t *testing.T, d time.Duration, what string, pool *pgxpool.Pool, step func()) {
+// within runs step on the test goroutine under a watchdog: after d the rig's requests are cancelled (a
+// request cancelled by its client cancels the server's context, and a handler blocked on a connection it
+// cannot get returns), the step fails on its own, and the test reports what timed out.
+func within(t *testing.T, d time.Duration, what string, r *conformanceRig, step func()) {
 	t.Helper()
-	timer := time.AfterFunc(d, func() {
+	if boundedStep(d, r, step) {
 		t.Errorf("%s did not return in %s: it waits for a connection it cannot get", what, d)
-		pool.Close()
+	}
+}
+
+// boundedStep runs step, cancelling the rig's requests after d; it answers whether d passed first.
+func boundedStep(d time.Duration, r *conformanceRig, step func()) (timedOut bool) {
+	var fired atomic.Bool
+	timer := time.AfterFunc(d, func() {
+		fired.Store(true)
+		r.cancelRequests()
 	})
 	defer timer.Stop()
 	step()
+	return fired.Load()
 }
 
 // post sends one chunk as the owner, under a fresh command id.
@@ -433,9 +449,9 @@ func TestImportInbox_RedeliveredReleaseLandsNothingTwice(t *testing.T) {
 // first would never return.
 func TestImports_NoChunkOpensASecondConnection(t *testing.T) {
 	r := newConformanceRig(t, conformanceOpts{oneConnection: true})
-	within(t, 90*time.Second, "the catalogue chunks and their cascade", r.importPool, func() { r.productsToBatches(t) })
-	within(t, 90*time.Second, "the customers chunks and their cascade", r.importPool, func() { r.customersToReceivables(t) })
-	within(t, 90*time.Second, "the suppliers chunks and their cascade", r.importPool, func() { r.suppliersToPayables(t) })
+	within(t, 90*time.Second, "the catalogue chunks and their cascade", r, func() { r.productsToBatches(t) })
+	within(t, 90*time.Second, "the customers chunks and their cascade", r, func() { r.customersToReceivables(t) })
+	within(t, 90*time.Second, "the suppliers chunks and their cascade", r, func() { r.suppliersToPayables(t) })
 	if n := r.importPool.Config().MaxConns; n != 1 {
 		t.Fatalf("the importing pool holds %d connections, want 1", n)
 	}
@@ -565,4 +581,30 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 				len(inboxRows(t, r.f, r.owner.AccessToken, "opening_payables", "resolved")) >= clashes
 		})
 	})
+}
+
+// The watchdog releases a step that waits for a connection: with the importing pool's only connection held
+// by the test, a chunk's request blocks, and the step fails within the bound instead of hanging.
+func TestWithin_ReleasesAStepBlockedOnTheConnection(t *testing.T) {
+	r := newConformanceRig(t, conformanceOpts{oneConnection: true})
+	held, err := r.importPool.Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("hold the connection: %v", err)
+	}
+	defer held.Release()
+	var reqErr error
+	var resp httpResp
+	start := time.Now()
+	timedOut := boundedStep(3*time.Second, r, func() {
+		resp, reqErr = r.f.tryDo(t.Context(), http.MethodPost, "/api/v1/inventory/products/bulk", r.owner.AccessToken,
+			bulkimport.LandingRequest[inventorycommand.ImportProductRow]{ImportID: uuid.New(), FileName: "p.xlsx", LastChunk: true,
+				Rows: []inventorycommand.ImportProductRow{{Key: "P1", Name: "NEMOCIN 250"}}},
+			map[string]string{"X-Command-Id": uuid.NewString(), "X-Forwarded-For": "198.51.100.34"})
+	})
+	if !timedOut || reqErr == nil {
+		t.Fatalf("timedOut = %v, request error = %v, answer %d %s: want the blocked request cancelled by the watchdog", timedOut, reqErr, resp.status, resp.body)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Fatalf("the blocked step took %s to fail, want about the 3s bound", took)
+	}
 }
