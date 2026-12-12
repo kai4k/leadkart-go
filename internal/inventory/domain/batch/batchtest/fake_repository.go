@@ -275,10 +275,20 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, bs []*ba
 		number  string
 	}
 	seen := map[key]bool{}
+	keys := map[string]bool{}
 	for _, existing := range r.Batches {
 		seen[key{existing.ProductID(), existing.BatchNumber()}] = true
+		if o, ok := existing.Origin(); ok && existing.TenantID() == tenantID {
+			keys[o.SourceKey] = true
+		}
 	}
 	for _, b := range bs {
+		if o, ok := b.Origin(); ok {
+			if keys[o.SourceKey] {
+				return batch.ErrSourceKeyTaken
+			}
+			keys[o.SourceKey] = true
+		}
 		if b.TenantID() != tenantID {
 			return fmt.Errorf("fake batch repo: add many: a batch of %s in the batch of %s", b.TenantID(), tenantID)
 		}
@@ -289,8 +299,10 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, bs []*ba
 		seen[k] = true
 	}
 	for _, b := range bs {
-		if len(b.PullEvents()) > 0 {
-			return fmt.Errorf("fake batch repo: add many: batch %s has events this path would lose", b.ID())
+		for _, e := range b.PullEvents() {
+			if _, ok := e.(batch.Registered); !ok {
+				return fmt.Errorf("fake batch repo: add many: batch %s has an event this path would lose: %T", b.ID(), e)
+			}
 		}
 	}
 	for _, b := range bs {
@@ -310,6 +322,22 @@ func (r *FakeRepository) ListIDsByNumber(_ context.Context, tenantID tenant.ID, 
 		k := batch.NumberKey{ProductID: b.ProductID(), BatchNumber: b.BatchNumber()}
 		if b.TenantID() == tenantID && want[k] {
 			out[k] = b.ID()
+		}
+	}
+	return out, nil
+}
+
+// ListIDsBySourceKeys answers the tenant's batches landed from one of keys, keyed by source key, as
+// the adapter's read.
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]batch.Keyed, error) {
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := map[string]batch.Keyed{}
+	for _, b := range r.Batches {
+		if o, ok := b.Origin(); ok && b.TenantID() == tenantID && want[o.SourceKey] {
+			out[o.SourceKey] = batch.Keyed{ID: b.ID(), ImportID: o.ImportID}
 		}
 	}
 	return out, nil

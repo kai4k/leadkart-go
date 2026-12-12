@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
 
@@ -25,20 +24,20 @@ type FillBatchCommand struct {
 // FillBatchHandler runs the fill under the repository's transaction (TDL UpdateFn).
 type FillBatchHandler struct {
 	batches batch.Repository
-	window  sellability.Resolver
+	policy  PolicyReader
 	now     func() time.Time
 }
 
 // NewFillBatchHandler wires the handler. window resolves the company business day a manufacture
-// date may not pass (as create); now is the injected clock (nil → time.Now).
-func NewFillBatchHandler(batches batch.Repository, window sellability.Resolver, now func() time.Time) FillBatchHandler {
+// date may not pass (as create); now is the injected clock.
+func NewFillBatchHandler(batches batch.Repository, policy PolicyReader, now func() time.Time) FillBatchHandler {
 	if batches == nil {
 		panic("command: NewFillBatchHandler batches required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewFillBatchHandler now required")
 	}
-	return FillBatchHandler{batches: batches, window: window, now: now}
+	return FillBatchHandler{batches: batches, policy: policy, now: now}
 }
 
 // Handle applies the fill. batch.ErrManufactureDateInFuture → 422 manufacture_date in_future (as
@@ -49,11 +48,11 @@ func (h FillBatchHandler) Handle(ctx context.Context, cmd FillBatchCommand) erro
 		return errors.New("fill_batch: tenant id required")
 	}
 	if mfg := cmd.Fill.ManufactureDate; mfg != nil {
-		w, err := h.window.Resolve(ctx, cmd.TenantID)
+		w, err := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
 		if err != nil {
 			return fmt.Errorf("fill batch: resolve business day: %w", err)
 		}
-		if err := checkManufactureDate(*mfg, w); err != nil {
+		if err := w.CheckManufactureDate(*mfg); err != nil {
 			return err
 		}
 	}

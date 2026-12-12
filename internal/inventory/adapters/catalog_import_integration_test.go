@@ -53,7 +53,7 @@ func TestImportedStock_BatchesAndOpeningMovementsLandInOneStatementEach(t *testi
 		if byStaff {
 			actor, op, ref = "", operator, nil
 		}
-		b, err := batch.NewImported(batch.ID(ids.NewV7().String()), pid, rig.tid, actor, op, batch.ImportSpec{BatchNumber: number, ExpiryDate: expiry}, fixedNow)
+		b, err := batch.NewImported(batch.ID(ids.NewV7().String()), pid, rig.tid, actor, op, testOrigin(), batch.ImportSpec{BatchNumber: number, ExpiryDate: expiry}, fixedNow)
 		require.NoError(t, err)
 		require.NoError(t, b.ApplyMovement(batch.MovementInbound, stock, fixedNow, fixedNow))
 		m, err := stockmovement.NewImported(stockmovement.ID(ids.NewV7().String()), stockmovement.Spec{

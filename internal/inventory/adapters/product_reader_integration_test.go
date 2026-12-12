@@ -22,7 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -111,10 +110,10 @@ func viewIDs(views []query.ProductView) []string {
 
 func monthEnd(y int, m time.Month) time.Time { return expiry.MonthEnd(y, m) }
 
-func windowAt(now time.Time, stopMonths int) sellability.Window {
+func windowAt(now time.Time, stopMonths int) batch.SaleWindow {
 	p := commercepolicy.Default()
 	p.Expiry.StopMonthsBefore = stopMonths
-	return sellability.FromPolicy(p, now)
+	return batch.SaleWindowFrom(p, now)
 }
 
 // TestProductReader_StockBucketsAndFilters pins the product read model under the

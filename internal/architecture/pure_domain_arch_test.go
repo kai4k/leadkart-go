@@ -258,6 +258,7 @@ func TestArch_NoUUIDGenerationInDomain(t *testing.T) {
 	//
 	// We MATCH on file path suffix (forward slashes) so the allow-list
 	// stays stable across OS-specific path separators.
+	// arch-relaxation: TestArch_NoUUIDGenerationInDomain | Sub-entity ids minted inside their own aggregate (Wild Workouts, Vernon IDDD ch. 5 sub-entity composition).
 	allowList := []string{
 		"internal/identity/domain/refreshtoken/family.go",   // Token children minted inside the Family aggregate (sub-entity composition)
 		"internal/identity/domain/person/credential.go",     // Reset-token + email-change-token (sub-VO mint inside credential rotation)
@@ -460,6 +461,7 @@ func TestArch_NoGoroutinesInDomain(t *testing.T) {
 	// sync.Once for one-shot intern-pool initialisation. No goroutines
 	// are spawned; no channels are used; the lock guards a startup-time
 	// memoisation. Documented in KNOWN_VIOLATIONS.md.
+	// arch-relaxation: TestArch_NoGoroutinesInDomain | The permission catalogue is a Flyweight intern guarded by sync.Once; it spawns no goroutine (Vernon IDDD ch. 6, Gang of Four Flyweight).
 	syncImportAllowList := []string{
 		"internal/identity/domain/permission/permission.go",
 	}

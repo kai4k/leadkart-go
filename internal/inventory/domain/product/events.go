@@ -3,6 +3,7 @@ package product
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -14,23 +15,26 @@ type Event interface {
 	isProductEvent()
 }
 
-// CreatedEvent fires on [New]. ActorID is the initiating membership; set at construction
-// so the integration mapper has a single authoritative source.
-type CreatedEvent struct {
-	ProductID    ID
-	TenantID     tenant.ID
-	ActorID      membership.ID
-	SKU          string
-	Name         string
-	DosageForm   string
-	PackSize     string
-	HSNCode      string
-	GSTRateBps   int
-	Manufacturer string
-	At           time.Time
+// The ways a product comes to exist (Registered.Source). Closed list: the wire names them.
+const (
+	SourceManual = "manual" // created by hand ([New])
+	SourceImport = "import" // landed by a workbook import ([NewImported])
+)
+
+// Registered fires when a product comes to exist, on either path ([New] and [NewImported]): the one
+// fact "a product was registered", whatever made it. ActorID is the creating membership (zero when
+// a LeadKart operator imported it: the author is then the operator person, who has no membership).
+// Origin is the import and source key an imported product carries; zero for one made by hand.
+type Registered struct {
+	ProductID ID
+	TenantID  tenant.ID
+	ActorID   membership.ID
+	Source    string
+	Origin    bulkimport.Origin
+	At        time.Time
 }
 
-func (CreatedEvent) isProductEvent() {}
+func (Registered) isProductEvent() {}
 
 // UpdatedEvent fires when [Product.Update] mutates one or more fields.
 // ChangedFields holds snake_case wire-stable identifiers, sorted alphabetically.

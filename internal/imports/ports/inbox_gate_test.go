@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -13,11 +12,12 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
 // M4: one source for the gate. The imports routes admit a caller holding the import permission of any
-// kind, and that set is exactly kindPermission's (the handlers' own rule). The gate's permissions are
+// kind, and that set is exactly authn.ImportPermission's over the kinds (the handlers' own rule). The gate's permissions are
 // written out in AddRoutes (the route-gate table reads them there), so this pins them to the map.
 func TestImportsGate_AdmitsExactlyTheKindsImportPermissions(t *testing.T) {
 	t.Parallel()
@@ -35,10 +35,15 @@ func TestImportsGate_AdmitsExactlyTheKindsImportPermissions(t *testing.T) {
 		}
 		return true
 	})
-	want := slices.Sorted(maps.Values(kindPermission))
+	var want []string
+	for _, k := range bulkimport.Kinds() {
+		perm, _ := authn.ImportPermission(k)
+		want = append(want, perm)
+	}
+	slices.Sort(want)
 	slices.Sort(gate)
 	if !slices.Equal(slices.Compact(want), gate) {
-		t.Fatalf("the imports gate admits %v; kindPermission holds %v", gate, slices.Compact(want))
+		t.Fatalf("the imports gate admits %v; ImportPermission holds %v", gate, slices.Compact(want))
 	}
 }
 
@@ -91,26 +96,11 @@ func TestInboxHTTP_PatchNamesTheTwin(t *testing.T) {
 }
 
 // Design D5 (review L0 round 1): every import kind reads by the permission that runs it, so no kind
-// answers import_kind_unavailable: customers by crm.customers.import, opening payables by the
-// suppliers' import permission, opening receivables with the customer accounts.
+// answers import_kind_unavailable (the table itself is authn.ImportPermission's, pinned in authn).
 func TestKindPermission_EveryKindReadsByItsImportPermission(t *testing.T) {
 	t.Parallel()
-	p := permission.IdentityPermissions
-	want := map[bulkimport.Kind]string{
-		bulkimport.KindUsers:              p.Users.Import,
-		bulkimport.KindSuppliers:          p.Purchase.Suppliers.Import,
-		bulkimport.KindProducts:           p.Inventory.Catalog.Import,
-		bulkimport.KindBatches:            p.Inventory.Catalog.Import,
-		bulkimport.KindCustomers:          p.Crm.Customers.Import,
-		bulkimport.KindCustomerAccounts:   p.Orders.Customers.Import,
-		bulkimport.KindOpeningReceivables: p.Orders.Customers.Import,
-		bulkimport.KindOpeningPayables:    p.Purchase.Suppliers.Import,
-	}
-	if !maps.Equal(kindPermission, want) {
-		t.Fatalf("kindPermission = %v, want %v", kindPermission, want)
-	}
 	for _, k := range bulkimport.Kinds() {
-		if _, ok := kindPermission[k]; !ok {
+		if _, ok := authn.ImportPermission(k); !ok {
 			t.Errorf("kind %s has no read permission", k)
 		}
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -98,7 +99,10 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 // takes the opening stock in as an inbound movement). It records no domain event: the import
 // emits one integration event per committed chunk, never one per batch. actor and operator are
 // its author ([completeness.CheckAuthor]). Returns [ErrInvalid] (wrapped) on violation.
-func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membership.ID, operator uuid.UUID, spec ImportSpec, now time.Time) (*Batch, error) {
+func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membership.ID, operator uuid.UUID, origin bulkimport.Origin, spec ImportSpec, now time.Time) (*Batch, error) {
+	if origin == (bulkimport.Origin{}) {
+		return nil, fmt.Errorf("%w: origin required (the import and the row's source key)", ErrInvalid)
+	}
 	for _, f := range []struct{ name, val string }{
 		{"id", id.String()}, {"product_id", productID.String()}, {"tenant_id", tenantID.String()},
 	} {
@@ -143,7 +147,7 @@ func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membersh
 		id: id, productID: productID, tenantID: tenantID, batchNumber: texts[0],
 		manufactureDate: utcOrZero(spec.ManufactureDate), expiryDate: utcOrZero(spec.ExpiryDate),
 		manufacturerName: texts[1], manufacturingLicenceNumber: texts[2], supplierID: supplier,
-		createdBy: actor, operatorPersonID: operator,
+		createdBy: actor, operatorPersonID: operator, origin: origin,
 		createdAt: now.UTC(), updatedAt: now.UTC(),
 	}
 	if err := checkMoney(spec.MRPPaise, spec.PurchasePricePaise); err != nil {
@@ -155,6 +159,7 @@ func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membersh
 	if spec.PurchasePricePaise != nil {
 		b.purchasePricePaise, b.hasPurchasePrice = *spec.PurchasePricePaise, true
 	}
+	b.record(Registered{BatchID: id, ProductID: productID, TenantID: tenantID, ActorID: actor, Source: SourceImport, Origin: origin, At: now.UTC()})
 	return b, nil
 }
 

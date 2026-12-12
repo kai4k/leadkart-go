@@ -23,6 +23,7 @@ import (
 )
 
 // kernelLeaves are the pure packages; the key is the path under internal/common.
+// arch-relaxation: TestArch_CommonPackagesAreClassified | Kernel list 1, the pure leaf packages every module may import, one line each (ADR 0051 amended; Vernon IDDD ch. 13 Shared Kernel). Each leaf is held pure by TestArch_KernelLeavesArePure.
 var kernelLeaves = map[string]string{
 	"errs":            "error kinds",
 	"ids":             "typed-ID factories",
@@ -56,12 +57,14 @@ var kernelLeaves = map[string]string{
 }
 
 // kernelProtocols are shared algorithms co-owned by the modules named.
+// arch-relaxation: TestArch_CommonPackagesAreClassified | Kernel list 2, protocols co-owned by the modules named (ADR 0051 amended).
 var kernelProtocols = map[string]string{
 	"handover":     "ADR 0077: identity, crm, tasks",
 	"bulktransfer": "ADR 0076 L6: crm, tasks",
 }
 
 // kernelSubstrate is the infrastructure every module uses.
+// arch-relaxation: TestArch_CommonPackagesAreClassified | Kernel list 3, the infrastructure every module uses (ADR 0051 amended).
 var kernelSubstrate = map[string]string{
 	"pg":                      "transactor",
 	"pg/rlstest":              "test helper",
@@ -87,6 +90,7 @@ var kernelSubstrate = map[string]string{
 }
 
 // kernelPortsOnly are helpers importable only from */ports and cmd.
+// arch-relaxation: TestArch_CommonPackagesAreClassified | Kernel list 4, helpers importable only from ports and cmd (ADR 0051 amended).
 var kernelPortsOnly = map[string]string{
 	"completenesshttp": "completeness HTTP writers",
 	"bulkimporthttp":   "bulk-import HTTP plumbing",

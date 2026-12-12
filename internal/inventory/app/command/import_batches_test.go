@@ -10,12 +10,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch/batchtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product/producttest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement/stockmovementtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
@@ -25,7 +26,8 @@ type batchWorld struct {
 	h         command.ImportBatchesHandler
 	batches   *batchtest.FakeRepository
 	movements *stockmovementtest.FakeRepository
-	ledger    *fakeLedger
+	products  *producttest.FakeRepository
+	suppliers *fakeSuppliers
 	events    *fakeEvents
 	tid       tenant.ID
 	actor     bulkimport.Actor
@@ -36,10 +38,10 @@ type batchWorld struct {
 func newBatchWorld(t *testing.T, suppliers ...command.SupplierFact) batchWorld {
 	t.Helper()
 	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
-	w := batchWorld{batches: newFakeBatchRepo(), movements: newFakeMovementRepo(), ledger: newFakeLedger(), events: &fakeEvents{},
-		tid: newTenantID(t), actor: bulkimport.Actor{MembershipID: uuid.MustParse(newMembershipID(t).String())}, product: testNewProductID()}
-	w.ledger.claimed(bulkimport.KindProducts, "1001", w.product.String())
-	w.h = command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.movements, pol, fakeSuppliers{list: suppliers}, w.ledger, w.events,
+	w := batchWorld{batches: newFakeBatchRepo(), products: newFakeProductRepo(), movements: newFakeMovementRepo(), suppliers: newFakeSuppliers(suppliers...),
+		events: &fakeEvents{}, tid: newTenantID(t), actor: bulkimport.Actor{MembershipID: uuid.MustParse(newMembershipID(t).String())}}
+	w.product = landedProduct(t, w.products, w.tid, "1001").ID()
+	w.h = command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.products, w.movements, pol, w.suppliers, newFakeHeldRows(), w.events,
 		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID, uuid.New)
 	return w
 }
@@ -134,8 +136,9 @@ func TestImportBatches_OwnerRulesForProblemRows(t *testing.T) {
 	require.NotNil(t, moves[0].SourceReference(), "the movement names the import that posted it")
 	require.Equal(t, "import:"+res.ImportID.String(), *moves[0].SourceReference())
 	require.Equal(t, w.product, b5.ProductID())
-	require.Equal(t, []string{"B3", "B4"}, w.ledger.heldKeys())
-	require.Equal(t, &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P9"}, w.ledger.lands[0].landing.Holds[1].WaitingFor)
+	facts := chunkFacts(t, w.events.got[0])
+	require.Equal(t, []string{"B3", "B4"}, heldKeys(facts))
+	require.Equal(t, &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P9"}, facts.Holds[1].WaitingFor)
 }
 
 func TestImportBatches_ACompleteRowIsCreated(t *testing.T) {
@@ -178,8 +181,7 @@ func TestImportBatches_InvalidOptionalValuesAreDroppedWithANote(t *testing.T) {
 func TestImportBatches_ABatchNumberClash(t *testing.T) {
 	t.Parallel()
 	w := newBatchWorld(t)
-	p := seedProduct(t, newFakeProductRepo(), w.tid, newMembershipID(t), "NEM500")
-	w.ledger.claimed(bulkimport.KindProducts, "2002", p.ID().String())
+	p := landedProduct(t, w.products, w.tid, "2002")
 	held := seedBatch(t, w.batches, p, newMembershipID(t), "NB1")
 	res := w.commit(t,
 		batchRow("B1", "2002", "NB1"),
@@ -196,7 +198,7 @@ func TestImportBatches_ABatchNumberClash(t *testing.T) {
 func TestImportBatches_AProductKeyNeverResolvesToASupplier(t *testing.T) {
 	t.Parallel()
 	w := newBatchWorld(t)
-	w.ledger.claimed(bulkimport.KindSuppliers, "3003", uuid.NewString())
+	w.suppliers.keys["3003"] = uuid.NewString() // a supplier key: never a product's
 	res := w.commit(t, batchRow("B1", "3003", "NB1"))
 	require.Equal(t, bulkimport.StateToFix, res.Rows[0].State)
 	require.Equal(t, bulkimport.Reason{Code: "waiting_for", Field: "product_key", Ref: &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "3003"}}, res.Rows[0].Reasons[0])
@@ -213,7 +215,6 @@ func TestImportBatches_DryRunTrustsAssumedProducts(t *testing.T) {
 	require.Empty(t, res.Rows[0].ID)
 	require.Empty(t, w.batches.Batches)
 	require.Empty(t, w.movements.Movements)
-	require.Empty(t, w.ledger.lands)
 	require.Empty(t, w.events.got)
 }
 
@@ -222,7 +223,7 @@ func TestImportBatches_SupplierLinkIsInformation(t *testing.T) {
 	medisun := command.SupplierFact{ID: uuid.NewString(), Name: "Medisun Labs", MfgLicence: "ML-77"}
 	aster := command.SupplierFact{ID: uuid.NewString(), Name: "Aster Pharma"}
 	w := newBatchWorld(t, medisun, aster)
-	w.ledger.claimed(bulkimport.KindSuppliers, "S1", medisun.ID)
+	w.suppliers.keys["S1"] = medisun.ID
 	full := func(r *command.ImportBatchRow) { r.Expiry, r.MRP, r.PurchasePrice = "2027-03", "10", "5" }
 	res := w.commit(t,
 		batchRow("B1", "1001", "NB1", full, batchMaker("", "S1", "")),
@@ -257,7 +258,7 @@ func TestImportBatches_TheSuppliersLicenceGoesOnlyWithItsName(t *testing.T) {
 	t.Parallel()
 	medisun := command.SupplierFact{ID: uuid.NewString(), Name: "Medisun Labs", MfgLicence: "ML-77"}
 	w := newBatchWorld(t, medisun)
-	w.ledger.claimed(bulkimport.KindSuppliers, "S1", medisun.ID)
+	w.suppliers.keys["S1"] = medisun.ID
 	full := func(r *command.ImportBatchRow) { r.Expiry, r.MRP, r.PurchasePrice = "2027-03", "10", "5" }
 	res := w.commit(t,
 		batchRow("B1", "1001", "NB1", full, batchMaker("MEDISUN LABS", "S1", "")),
@@ -304,13 +305,12 @@ func TestImportBatches_ARecordTheDomainRefusesFailsTheChunk(t *testing.T) {
 	t.Parallel()
 	w := newBatchWorld(t)
 	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
-	h := command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.movements, pol, fakeSuppliers{}, w.ledger, w.events,
+	h := command.NewImportBatchesHandler(&fakeUoW{}, w.batches, w.products, w.movements, pol, newFakeSuppliers(), newFakeHeldRows(), w.events,
 		func() time.Time { return fixedNow }, func() batch.ID { return "not-a-uuid" }, testNewMovementID, uuid.New)
 	_, err := h.Handle(t.Context(), command.ImportBatchesCommand{TenantID: w.tid, Actor: w.actor, CommandID: uuid.New(),
 		Request: bulkimport.LandingRequest[command.ImportBatchRow]{ImportID: uuid.New(), Rows: []command.ImportBatchRow{batchRow("B1", "1001", "NB1", printed)}}})
 	require.ErrorIs(t, err, batch.ErrInvalid)
 	require.Empty(t, w.batches.Batches)
-	require.Empty(t, w.ledger.lands)
 	require.Empty(t, w.events.got)
 }
 
@@ -319,10 +319,9 @@ func TestImportBatches_CommitClaimsAndEmitsOneEvent(t *testing.T) {
 	w := newBatchWorld(t)
 	res := w.commit(t, batchRow("B1", "1001", "NB1", printed, stock("3")), batchRow("B2", "1001", "NB2"), batchRow("B3", "P9", "NB3"))
 	require.Equal(t, []bulkimport.State{"created", "incomplete", "to_fix"}, states(res))
-	land := w.ledger.lands[0]
-	require.Equal(t, bulkimport.KindBatches, land.kind)
-	require.Equal(t, map[string]string{"B1": res.Rows[0].ID, "B2": res.Rows[1].ID}, land.landing.Claims)
 	require.Len(t, w.events.got, 1)
+	require.Equal(t, []bulkimport.Claim{{SourceKey: "B1", RecordID: res.Rows[0].ID}, {SourceKey: "B2", RecordID: res.Rows[1].ID, Incomplete: true}},
+		chunkFacts(t, w.events.got[0]).Claims, "the chunk event carries the keys the records now hold")
 	ev, ok := w.events.got[0].(integrationevents.BatchesImportedV1)
 	require.True(t, ok)
 	require.Equal(t, bulkimport.KindBatches, ev.Kind)
@@ -347,19 +346,34 @@ func TestImportBatches_LeadKartStaffPostTheOpeningStock(t *testing.T) {
 	require.True(t, moves[0].ActorMembershipID().IsZero())
 }
 
-func TestImportBatches_ARetryRunsOnlyInsideTheCallersTransaction(t *testing.T) {
-	t.Parallel()
-	w := newBatchWorld(t)
-	_, err := w.h.Handle(t.Context(), command.ImportBatchesCommand{TenantID: w.tid, Actor: w.actor, Retry: true,
-		Request: bulkimport.LandingRequest[command.ImportBatchRow]{ImportID: uuid.New(), Rows: []command.ImportBatchRow{batchRow("B1", "1001", "NB1")}}})
-	require.ErrorIs(t, err, pg.ErrNoActiveTx)
-	require.Empty(t, w.batches.Batches)
-}
-
 func TestImportBatches_ACommitWithoutACommandIDIsRefused(t *testing.T) {
 	t.Parallel()
 	w := newBatchWorld(t)
 	_, err := w.h.Handle(t.Context(), command.ImportBatchesCommand{TenantID: w.tid, Actor: w.actor,
 		Request: bulkimport.LandingRequest[command.ImportBatchRow]{ImportID: uuid.New(), Rows: []command.ImportBatchRow{batchRow("B1", "1001", "NB1")}}})
 	require.ErrorIs(t, err, bulkimport.ErrCommandIDRequired)
+}
+
+// The import and the hand-made batch share one inbound rule, [receiving.Receive]: what the create
+// path refuses, the import lands with a note (never a second, divergent judgement).
+func TestImportBatches_UsesTheOneInboundRule(t *testing.T) {
+	t.Parallel()
+	w := newBatchWorld(t)
+	productRepo := newFakeProductRepo()
+	actor := newMembershipID(t)
+	p := seedProduct(t, productRepo, w.tid, actor, "RULE-1")
+	byHand := command.NewAddBatchHandler(&fakeUoW{}, productRepo, w.batches, w.movements, policytest.Default(),
+		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
+
+	// an expired batch with stock: refused by hand, landed without its stock by import
+	_, err := byHand.Handle(t.Context(), command.AddBatchCommand{
+		TenantID: w.tid, ProductID: p.ID(), ActorMembershipID: actor, BatchNumber: "OLD",
+		ExpiryDate: time.Date(2025, 1, 31, 0, 0, 0, 0, time.UTC), ManufacturerName: "Acme", ManufacturingLicenceNumber: "ML-1",
+		MRPPaise: 100, PurchasePricePaise: 50, InitialQuantity: 10,
+	})
+	require.ErrorIs(t, err, batch.ErrExpired)
+	res := w.commit(t, batchRow("O1", "1001", "OLD", expiry("2025-01"), stock("10")))
+	require.Equal(t, []completeness.Note{{Field: "opening_stock", Code: "expired_no_stock", Original: "10"}}, res.Rows[0].Notes)
+	require.Empty(t, w.movementsOf(res.Rows[0].ID))
+	require.Zero(t, w.stored(t, res.Rows[0].ID).QuantityOnHand())
 }

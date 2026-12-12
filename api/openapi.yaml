@@ -4196,6 +4196,76 @@ paths:
         '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /api/v1/inventory/products/bulk/retry:
+    post:
+      tags: [inventory]
+      summary: Retry one held product row of the Import inbox
+      description: |
+        Lands the held row again through the products import, in this module's own transaction, as part of the import
+        that held it (design 2026-12-12 section 4.2.3). `version` is the row's version the caller read. The rows waiting
+        on what lands (batches waiting on a product key) are released by the Imports module after the chunk commits.
+        `X-Command-Id` is required. 200 answers the row's outcome (`result`, as a bulk chunk's row).
+      x-required-permissions: [inventory.catalog.import]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: "The retry's idempotency key (UUID); without it, 400 `import_command_id_required`."
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RetryHeldRowRequest' }
+      responses:
+        '200':
+          description: How the held row landed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RetryHeldRowAnswer' }
+        '400': { description: "`invalid_body` (not one JSON object of the request's members; `row_id` or `version` missing) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict`, `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: `errors` names the member of the held payload", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/inventory/batches/bulk/retry:
+    post:
+      tags: [inventory]
+      summary: Retry one held batch row of the Import inbox
+      description: |
+        As `POST /inventory/products/bulk/retry`, for a held batch row: it lands with its opening stock when its product
+        key is landed.
+      x-required-permissions: [inventory.catalog.import]
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: true
+          description: "The retry's idempotency key (UUID); without it, 400 `import_command_id_required`."
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RetryHeldRowRequest' }
+      responses:
+        '200':
+          description: How the held row landed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RetryHeldRowAnswer' }
+        '400': { description: "`invalid_body` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict`, `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/inventory/products/{productId}:
     get:
       tags: [inventory]
@@ -12389,6 +12459,22 @@ components:
       properties:
         import_id: { type: string, format: uuid }
         results: { type: array, items: { $ref: '#/components/schemas/BulkLandedRow' } }
+
+    RetryHeldRowRequest:
+      type: object
+      additionalProperties: false
+      required: [row_id, version]
+      properties:
+        row_id: { type: string, format: uuid, description: "The held row (an Import inbox row)." }
+        version: { type: integer, format: int64, description: "The row's version the caller read." }
+
+    RetryHeldRowAnswer:
+      type: object
+      required: [import_id, row_id, result]
+      properties:
+        import_id: { type: string, format: uuid, description: "The import that held the row." }
+        row_id: { type: string, format: uuid }
+        result: { $ref: '#/components/schemas/BulkLandedRow' }
 
     BulkLandedRow:
       type: object

@@ -7,18 +7,13 @@
 package main
 
 import (
-	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 )
@@ -190,38 +185,5 @@ func TestE2E_CatalogBulk_ByAnOperator(t *testing.T) {
 	_, moves := c.onHand(t, landed[0].ID)
 	if len(moves) != 1 || moves[0]["operator_person_id"] != opPerson || moves[0]["actor_membership_id"] != nil {
 		t.Fatalf("movements = %+v, want one opening stock by the operator %s and no member", moves, opPerson)
-	}
-}
-
-// A retry from the Import inbox runs inside its caller's transaction (P27): without one it is
-// refused and nothing lands; inside one, the held row lands with the transaction.
-func TestE2E_CatalogBulk_ARetryLandsInTheCallersTransaction(t *testing.T) {
-	fx, _ := newE2EChainFixture(t, nil)
-	c := catalogClient{f: fx, owner: fx.registerAndLogin(t, "catalogretry")}
-	importID := uuid.New()
-	wantCatalogStates(t, "products", c.products(t, importID, inventorycommand.ImportProductRow{Key: "P9", Name: "LATE PRODUCT"}), bulkimport.StateIncomplete)
-
-	inv := wireInventory(depsOf(fx.Pool, nil), importDeps{Ledger: importLedger(wireImports(depsOf(fx.Pool, time.Now)))})
-	tid := tenant.ID(c.owner.TenantID)
-	ctx := tenancy.WithID(t.Context(), tenancy.ID(c.owner.TenantID))
-	cmd := inventorycommand.ImportBatchesCommand{TenantID: tid, Retry: true,
-		Actor: bulkimport.Actor{MembershipID: uuid.MustParse(c.owner.MembershipID)},
-		Request: bulkimport.LandingRequest[inventorycommand.ImportBatchRow]{ImportID: importID, FileName: "nemo.xlsx",
-			Rows: []inventorycommand.ImportBatchRow{{Key: "B2", ProductKey: "P9", BatchNumber: "NB2", Expiry: "2099-01", OpeningStock: "4"}}}}
-	if _, err := inv.Commands.ImportBatches.Handle(ctx, cmd); err == nil {
-		t.Fatal("a retry without the caller's transaction landed")
-	}
-	var landed bulkimport.LandingResult
-	err := pg.NewTransactor(fx.Pool).WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		var err error
-		landed, err = inv.Commands.ImportBatches.Handle(ctx, cmd)
-		return err
-	})
-	if err != nil {
-		t.Fatalf("retry in a transaction: %v", err)
-	}
-	wantCatalogStates(t, "retry", landed.Rows, bulkimport.StateIncomplete)
-	if stock, moves := c.onHand(t, landed.Rows[0].ID); stock != 4 || len(moves) != 1 {
-		t.Fatalf("retried batch: on hand %d, %d movements; want 4 and one", stock, len(moves))
 	}
 }

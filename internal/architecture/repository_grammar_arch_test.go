@@ -20,6 +20,7 @@ var repositoryMethodRE = regexp.MustCompile(`^(Add|AddMany)$|^(Get|List|Count|Ex
 var repositoryForbiddenRE = regexp.MustCompile(`Or([A-Z]|$)|Save|Upsert|Refresh`)
 
 // repositoryGrammarAllowlist is closed; each entry names its reason and its canon. Nothing else.
+// arch-relaxation: TestArch_TDL_RepositoryGrammar | Closed list, one reason each: login's atomic lockout statements (ADR 0068 D12 as amended, M1), impersonation Store.Remove (a time-boxed grant revoked at once, ADR 0045, RFC 7009) and notification UpdateAllUnreadForRecipient (one set-based statement, EF Core ExecuteUpdate canon) (ADR 0085).
 var repositoryGrammarAllowlist = map[string]bool{
 	// login's atomic lockout statements (ADR 0068 D12, amended for M1; owner IDa2 renames them
 	// to these names).

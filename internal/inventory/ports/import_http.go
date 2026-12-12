@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
@@ -55,11 +54,24 @@ func AddBulkRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, budg
 	if budget == nil {
 		panic("inventory ports: AddBulkRoutes budget required")
 	}
-	catalogImport := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Inventory.Catalog.Import)
+	productsImport := authn.RequirePermission(verifier, stampValidator, importPermission(bulkimport.KindProducts))
+	batchesImport := authn.RequirePermission(verifier, stampValidator, importPermission(bulkimport.KindBatches))
 	if a.Commands.ImportProducts != nil {
-		mux.Handle("POST /api/v1/inventory/products/bulk", catalogImport(handleImportProducts(log, a.Commands.ImportProducts, budget)))
+		mux.Handle("POST /api/v1/inventory/products/bulk", productsImport(handleImportProducts(log, a.Commands.ImportProducts, budget)))
+		mux.Handle("POST /api/v1/inventory/products/bulk/retry", productsImport(bulkimporthttp.RetryHandler(log, "retry held product row", authn.ImportCaller, authn.ImportableKinds, a.Commands.ImportProducts.Retry)))
 	}
 	if a.Commands.ImportBatches != nil {
-		mux.Handle("POST /api/v1/inventory/batches/bulk", catalogImport(handleImportBatches(log, a.Commands.ImportBatches, budget)))
+		mux.Handle("POST /api/v1/inventory/batches/bulk", batchesImport(handleImportBatches(log, a.Commands.ImportBatches, budget)))
+		mux.Handle("POST /api/v1/inventory/batches/bulk/retry", batchesImport(bulkimporthttp.RetryHandler(log, "retry held batch row", authn.ImportCaller, authn.ImportableKinds, a.Commands.ImportBatches.Retry)))
 	}
+}
+
+// importPermission is the permission of a kind's bulk and retry routes, from the one kind-to-permission
+// table (authn.ImportPermission).
+func importPermission(kind bulkimport.Kind) string {
+	perm, ok := authn.ImportPermission(kind)
+	if !ok {
+		panic("inventory ports: no import permission for kind " + string(kind))
+	}
+	return perm
 }

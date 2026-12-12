@@ -290,6 +290,7 @@ func insertBatchRow(ctx context.Context, q *db.Queries, b *batch.Batch) error {
 	if err != nil {
 		return fmt.Errorf("batch repo: parse tenant_id: %w", err)
 	}
+	importID, sourceKey := originColumns(b.Origin())
 	err = q.InsertBatch(ctx, db.InsertBatchParams{
 		ID:                         pgconv.PgUUID(bid),
 		ProductID:                  pgconv.PgUUID(pid),
@@ -308,8 +309,13 @@ func insertBatchRow(ctx context.Context, q *db.Queries, b *batch.Batch) error {
 		SupplierID:                 optionalUUID(b.SupplierID()),
 		CreatedByMembershipID:      optionalUUID(b.CreatedBy().String()),
 		OperatorPersonID:           pgconv.PgUUIDOrNull(b.OperatorPersonID()),
+		ImportID:                   importID,
+		SourceKey:                  sourceKey,
 	})
 	if err != nil {
+		if isBatchSourceKeyViolation(err) {
+			return batch.ErrSourceKeyTaken
+		}
 		if isBatchNumberUniqueViolation(err) {
 			return batch.ErrBatchNumberTaken
 		}
@@ -389,6 +395,7 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 		SupplierID:                 uuidString(row.SupplierID),
 		CreatedBy:                  membership.ID(uuidString(row.CreatedByMembershipID)),
 		OperatorPersonID:           pgconv.UUIDFromPg(row.OperatorPersonID),
+		Origin:                     originFromColumns(row.ImportID, row.SourceKey),
 		QuantityOnHand:             row.QuantityOnHand,
 		QuantityReserved:           row.QuantityReserved,
 		QuantityQuarantined:        row.QuantityQuarantined,
@@ -399,6 +406,14 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 }
 
 const constraintBatchNumber = "uq_batches_product_number"
+
+// constraintBatchSourceKey is the unique index on (tenant_id, source_key) of the imported batches.
+const constraintBatchSourceKey = "uq_batches_source_key"
+
+// isBatchSourceKeyViolation reports whether err is a unique violation of the source key index.
+func isBatchSourceKeyViolation(err error) bool {
+	return isUniqueViolationOn(err, constraintBatchSourceKey)
+}
 
 // isBatchNumberUniqueViolation reports whether err is a unique-constraint
 // violation on the (product_id, batch_number) partial index.
@@ -460,13 +475,16 @@ func (r *BatchRepository) AddMany(ctx context.Context, tenantID tenant.ID, bs []
 	if len(bs) == 0 {
 		return nil
 	}
-	rows, err := insertBatchesParams(tenantID, bs)
+	rows, events, err := insertBatchesParams(tenantID, bs)
 	if err != nil {
 		return err
 	}
+	tid := rows.TenantID
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		if err := r.q.WithTx(tx).InsertBatches(ctx, rows); err != nil {
 			switch {
+			case isBatchSourceKeyViolation(err):
+				return batch.ErrSourceKeyTaken
 			case isBatchNumberUniqueViolation(err):
 				return batch.ErrBatchNumberTaken
 			case isFKViolation(err):
@@ -474,7 +492,11 @@ func (r *BatchRepository) AddMany(ctx context.Context, tenantID tenant.ID, bs []
 			}
 			return fmt.Errorf("batch repo: insert many: %w", err)
 		}
-		return nil
+		mapped, err := mapDomainEvents(events)
+		if err != nil {
+			return fmt.Errorf("batch repo: map events: %w", err)
+		}
+		return writeOutboxEvents(ctx, tx, uuid.UUID(tid.Bytes), mapped)
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
@@ -485,10 +507,13 @@ func (r *BatchRepository) AddMany(ctx context.Context, tenantID tenant.ID, bs []
 // insertBatchesParams is the column arrays of [BatchRepository.AddMany], one element per batch;
 // a missing value is the array's neutral element (” for the texts, -1 for the amounts, NULL for
 // the dates and the supplier), stored NULL by the statement.
-func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatchesParams, error) {
+//
+// It also answers the batches' Registered events (each stamped with its opening stock): the chunk's
+// one integration event is written with the rows, in the same transaction.
+func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatchesParams, []any, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
-		return db.InsertBatchesParams{}, fmt.Errorf("batch repo: %w", err)
+		return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: %w", err)
 	}
 	n := len(bs)
 	rows := db.InsertBatchesParams{
@@ -498,8 +523,9 @@ func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatche
 		MrpPaise: make([]int64, 0, n), PurchasePricePaise: make([]int64, 0, n), SupplierIds: make([]pgtype.UUID, 0, n),
 		CreatedByMembershipIds: make([]pgtype.UUID, 0, n), OperatorPersonIds: make([]pgtype.UUID, 0, n),
 		QuantitiesOnHand: make([]int64, 0, n), Versions: make([]int64, 0, n),
-		CreatedAts: make([]pgtype.Timestamptz, 0, n),
+		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
 	}
+	var events []any
 	amount := func(v int64, ok bool) int64 {
 		if !ok {
 			return -1
@@ -508,21 +534,24 @@ func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatche
 	}
 	for _, b := range bs {
 		if b.TenantID() != tenantID {
-			return db.InsertBatchesParams{}, fmt.Errorf("batch repo: insert many: a batch of %s in the batch of %s", b.TenantID(), tenantID)
+			return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: insert many: a batch of %s in the batch of %s", b.TenantID(), tenantID)
 		}
-		if len(b.PullEvents()) > 0 {
-			return db.InsertBatchesParams{}, fmt.Errorf("batch repo: insert many: batch %s has events this path would lose", b.ID())
+		for _, e := range b.PullEvents() {
+			if _, ok := e.(batch.Registered); !ok {
+				return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: insert many: batch %s has an event this path would lose: %T", b.ID(), e)
+			}
+			events = append(events, e)
 		}
 		if b.QuantityReserved() != 0 || b.QuantityQuarantined() != 0 {
-			return db.InsertBatchesParams{}, fmt.Errorf("batch repo: insert many: batch %s holds stock apart (only its opening stock goes in with it)", b.ID())
+			return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: insert many: batch %s holds stock apart (only its opening stock goes in with it)", b.ID())
 		}
 		id, err := pgconv.ParseUUID("batch id", b.ID().String())
 		if err != nil {
-			return db.InsertBatchesParams{}, fmt.Errorf("batch repo: %w", err)
+			return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: %w", err)
 		}
 		pid, err := pgconv.ParseUUID("product id", b.ProductID().String())
 		if err != nil {
-			return db.InsertBatchesParams{}, fmt.Errorf("batch repo: %w", err)
+			return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: %w", err)
 		}
 		rows.Ids = append(rows.Ids, id)
 		rows.ProductIds = append(rows.ProductIds, pid)
@@ -538,9 +567,45 @@ func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatche
 		rows.OperatorPersonIds = append(rows.OperatorPersonIds, pgconv.PgUUIDOrNull(b.OperatorPersonID()))
 		rows.QuantitiesOnHand = append(rows.QuantitiesOnHand, b.QuantityOnHand())
 		rows.Versions = append(rows.Versions, b.Version())
+		importID, sourceKey := originColumns(b.Origin())
+		rows.ImportIds = append(rows.ImportIds, importID)
+		key := ""
+		if sourceKey != nil {
+			key = *sourceKey
+		}
+		rows.SourceKeys = append(rows.SourceKeys, key)
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(b.CreatedAt()))
 	}
-	return rows, nil
+	return rows, events, nil
+}
+
+// ListIDsBySourceKeys satisfies [batch.Repository]: the tenant's batches landed from one of keys,
+// keyed by source key, in the ambient unit of work or a tenant-scoped read of its own.
+func (r *BatchRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]batch.Keyed, error) {
+	out := make(map[string]batch.Keyed, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("batch repo: %w", err)
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListBatchIDsBySourceKeys(ctx, db.ListBatchIDsBySourceKeysParams{TenantID: tid, SourceKeys: keys})
+		if qerr != nil {
+			return fmt.Errorf("batch repo: list ids by source key: %w", qerr)
+		}
+		for _, row := range rows {
+			if row.SourceKey != nil {
+				out[*row.SourceKey] = batch.Keyed{ID: batch.ID(pgconv.UUIDFromPg(row.ID).String()), ImportID: pgconv.UUIDFromPg(row.ImportID)}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ListIDsByNumber satisfies [batch.Repository]: the tenant's batches holding one of keys, in the

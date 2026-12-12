@@ -49,6 +49,7 @@ func TestArch_NoCrossModuleImports(t *testing.T) {
 	// sharedKernelAllowed lists the exact identity import paths every
 	// module may import. The list is deliberately closed — adding a
 	// new entry requires an ADR amendment.
+	// arch-relaxation: TestArch_NoCrossModuleImports | The identity packages every module may import, a closed list (Vernon IDDD ch. 13 Shared Kernel, ADR 0051).
 	sharedKernelAllowed := map[string]bool{
 		"github.com/leadkart/leadkart-go/internal/identity/domain/tenant":     true,
 		"github.com/leadkart/leadkart-go/internal/identity/domain/membership": true,

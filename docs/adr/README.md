@@ -39,7 +39,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0048 | `internal/platform/` merged into `internal/common/` (TDL strict-canon alignment) | Accepted |
 | 0049 | URL design rules + route-registration arch gate + integration-tag compile gate | Accepted |
 | 0050 | OpenAPI as code-of-record + spec/code drift CI gates | Accepted |
-| 0051 | Single-module types move out of `internal/common/` to `internal/identity/` | Accepted |
+| 0051 | Single-module types move out of `internal/common/` to `internal/identity/` | Accepted (amended 2026-12-12: the four closed `common` lists) |
 | 0052 | Canonical slug lookup via `?slug=` query param | Accepted |
 | 0053 | `MustChangePassword` flag + account lockout (NIST 800-63B §5.2.2) | Accepted |
 | 0054 | Role hierarchy — organizational tree (NO permission inheritance) | Superseded by 0058 |
@@ -55,20 +55,24 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0064 | Outbox as pure relay + Watermill Forwarder + RLS-where-it-matters (supersedes 0027 in part) | Accepted |
 | 0065 | Lead marketplace — multi-buyer + tiers + dynamic pricing (supersedes 0059 in part) | Accepted |
 | 0066 | Go 1.24–1.26 canon sweep + shared pgconv + arch-gate upgrades (transitive guard, depguard, visibility) | Accepted |
-| 0067 | Canonical Watermill cqrs messaging stack — EventBus/EventProcessor + wire-alias marshaler + resilience + durable DLQ (completes 0064; supersedes 0008/0009 in part) | Accepted |
-| 0068 | Authorization hardening — tenant.admin implication, X-Tenant-Id, must-change enforcement, refresh grace | Accepted |
+| 0067 | Canonical Watermill cqrs messaging stack — EventBus/EventProcessor + wire-alias marshaler + resilience + durable DLQ (completes 0064; supersedes 0008/0009 in part) | Accepted (amended 2026-12-12: RequireTx only for the closed seams) |
+| 0068 | Authorization hardening — tenant.admin implication, X-Tenant-Id, must-change enforcement, refresh grace | Accepted (D12 amended 2026-12-12: LockoutPolicy) |
 | 0069 | Rank hierarchy and grant authority — tiers, act-downward, grant ceiling, role edits act on holders, approver rule, owner invariants | Accepted |
 | 0070 | Company commerce settings — one owner module, a versioned policy with full history, event-fed replicas in Orders and Inventory | Accepted |
 | 0071 | Data is retained: people active or inactive, companies pending, active or suspended; privacy erasure deferred | Accepted |
-| 0072 | Dispatch is one database transaction: stock, order and consignment note change together, or none of them change (amends 0063 §4 and 0071) | Accepted |
+| 0072 | Dispatch is one database transaction: stock, order and consignment note change together, or none of them change (amends 0063 §4 and 0071) | Accepted (amended 2026-12-12: the closed seams) |
 | 0073 | Inactive, never deleted: products, roles and drug schedule classes are deactivated and reactivated, never deleted (extends 0071) | Accepted |
 | 0074 | A successful write answers the resource exactly as the GET answers this caller (204 without the read gate or after a failed read), never an error after the commit | Accepted |
 | 0075 | Which lead-linked records a caller sees: own, team or all, decided by permissions (orders, quotations; CRM through the same rule) | Accepted (amended by 0076) |
 | 0076 | Organisation hierarchy, record visibility and the people lifecycle: the reporting tree decides team scope, a write follows the read, a leaver rewrites nothing, platform access is logged with a reason (amends 0069 D3 and D8, 0075) | Accepted (amended by 0077) |
 | 0077 | A deactivation hands the leaver's work on: the plan rides the deactivation, requests are cancelled, reports re-parented, leads and tasks move from the outbox to the team lead, a named member or the lightest-loaded teammate (amends 0076 L2, L8) | Accepted |
 | 0078 | Account recovery without email: an admin resets a forgotten password (a temporary password shown once), a sign-in email changes by an admin's edit or an approved request, LeadKart staff decide for owners and multi-company people (supersedes the email flows of 0057) | Accepted |
-| 0080 | Bulk import: browser-driven chunks (approach B), credential-less imported people, `X-Command-Id` on the bulk routes, a per-company budget, and one event-fed import log (`imports` module, `GET /imports?kind=`) | Accepted |
-| 0081 | Workbook importer: the workbook kinds land per row (created, incomplete, already there, to fix), one source-key ledger, the Import inbox for rows to fix, claimed and held in the kind's chunk transaction through a composition-root bridge; `users` keeps the strict contract | Accepted |
+| 0080 | Bulk import: browser-driven chunks (approach B), credential-less imported people, `X-Command-Id` on the bulk routes, a per-company budget, and one event-fed import log (`imports` module, `GET /imports?kind=`) | Accepted (amended 2026-12-12: the kind list) |
+| 0081 | Workbook importer: the workbook kinds land per row (created, incomplete, already there, to fix), one source-key ledger, the Import inbox for rows to fix, claimed and held in the kind's chunk transaction through a composition-root bridge; `users` keeps the strict contract | Accepted (superseded in part by 0084) |
+| 0082 | Event schemas are pinned: every topic stays v1, a pre-launch baseline is recorded once (Task X6), then only an optional field may be added | Accepted |
+| 0083 | One event per domain fact, and a `Registered` event on every creation path (`Registered` domain fact, topic names kept) | Accepted |
+| 0084 | Imports: each module owns its source keys, the Import inbox is fed by events, a retry is the owning module's command (supersedes 0081 in part; amends 0080) | Accepted |
+| 0085 | The composition root binds queries; the cross-module write seams are closed; the repository grammar and its named exceptions | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 
