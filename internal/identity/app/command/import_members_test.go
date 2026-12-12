@@ -262,11 +262,10 @@ func TestImportMembers_DryRunWritesNothing(t *testing.T) {
 func TestImportMembers_ChunkEventCarriesFactsOnly(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
-	m := w.withEmail(t, w.member(t, w.manager), "boss@import.test")
+	w.withEmail(t, w.member(t, w.manager), "boss@import.test")
 	if _, err := w.run(t, w.adminActor(t), false, reportingTo(importRow("r1@import.test", w.exec), "boss@import.test")); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	_ = m
 	ev := w.eventsOf("identity.members_imported.v1")[0].event.(integrationevents.MembersImportedV1)
 	typ := reflect.TypeOf(ev)
 	for i := range typ.NumField() {
@@ -885,7 +884,7 @@ func TestImportMembers_RegisteredCarriesTheManagerAndWhetherActive(t *testing.T)
 func TestImportMembers_RegisteredSkipsInactiveManagers(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
-	active := w.withEmail(t, w.member(t, w.manager), "active.manager@import.test")
+	w.withEmail(t, w.member(t, w.manager), "active.manager@import.test")
 	off := w.memberSnap(t, membership.Snapshot{RoleAssignments: []role.ID{w.manager.ID()}, Status: membership.StatusInactive})
 	w.withEmail(t, off, "off.manager@import.test")
 
@@ -913,7 +912,6 @@ func TestImportMembers_RegisteredSkipsInactiveManagers(t *testing.T) {
 			t.Errorf("row %d: Registered = %+v, want reports_to_active %v", i, r, wantActive)
 		}
 	}
-	_ = active
 	if len(w.history.All()) != 3 {
 		t.Errorf("history rows = %d, want 3: every report still takes its manager", len(w.history.All()))
 	}

@@ -65,5 +65,13 @@ func TestWorkItemAssigned_StaffMoveHasNoActor(t *testing.T) {
 	require.NoError(t, sub.Handle(t.Context(), staff))
 	got := repo.ByID[wid]
 	require.Equal(t, to.String(), got.AssignedToMembershipID(), "the task follows the lead")
-	require.NotEqual(t, uuid.Nil.String(), got.AssignedByMembershipID(), "no member is named by a zero id")
+	var assigned []workitem.ReassignedEvent
+	for _, e := range repo.EmittedEventsByID[wid] {
+		if r, ok := e.(workitem.ReassignedEvent); ok {
+			assigned = append(assigned, r)
+		}
+	}
+	require.Len(t, assigned, 1)
+	require.Empty(t, assigned[0].ReassignedByMembershipID, "a staff move names no member")
+	require.Equal(t, operator.String(), assigned[0].ActOperatorID, "it names the operator")
 }

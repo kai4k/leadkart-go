@@ -109,7 +109,7 @@ type SessionTarget struct {
 type PhantomFailureCounter interface {
 	// RegisterFailure counts one attempt and returns the outcome read from the row
 	// the same statement wrote.
-	RegisterFailure(ctx context.Context, e email.Address, now time.Time) (person.LockoutOutcome, error)
+	RegisterFailure(ctx context.Context, e email.Address, policy login.LockoutPolicy, now time.Time) (person.LockoutOutcome, error)
 }
 
 // LoginHandler verifies credentials + issues a JWT + opens a refresh
@@ -146,6 +146,10 @@ type LoginHandler struct {
 
 	// phantom is the lockout counter for attempts with no usable account.
 	phantom PhantomFailureCounter
+
+	// lockout is the one policy both counters apply, a real login's and a phantom's, so a locked
+	// account and an unknown address lock alike (no existence oracle).
+	lockout login.LockoutPolicy
 
 	// gate bounds concurrent Argon2id work (nil = unbounded, tests only);
 	// production wiring passes the configured gate via [LoginHandler.WithArgonGate].
@@ -243,6 +247,7 @@ func NewLoginHandler(
 		panic("command: NewLoginHandler now required")
 	}
 	return LoginHandler{
+		lockout:     login.StandardLockoutPolicy(),
 		authRouter:  authRouter,
 		logins:      logins,
 		families:    families,

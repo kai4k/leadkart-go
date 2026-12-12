@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
@@ -119,7 +118,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	for i, c := range tried {
 		ids[i] = c.Company.MembershipID
 	}
-	outs, err := h.logins.UpdateByIDsOnFailedLogins(ctx, ids, login.StandardLockoutPolicy(), now)
+	outs, err := h.logins.UpdateByIDsOnFailedLogins(ctx, ids, h.lockout, now)
 	if err != nil {
 		return verifiedLogin{}, fmt.Errorf("login: register attempt: %w", err)
 	}
@@ -314,7 +313,7 @@ func (h LoginHandler) passwordMatches(ctx context.Context, password, encoded str
 func (h LoginHandler) failWithoutAccount(ctx context.Context, cmd LoginCommand, terminal []signin.Candidate) error {
 	password, oversize := person.BoundedPassword(cmd.Password)
 	now := h.now()
-	out, err := h.phantom.RegisterFailure(ctx, cmd.Email, now)
+	out, err := h.phantom.RegisterFailure(ctx, cmd.Email, h.lockout, now)
 	if err != nil {
 		return fmt.Errorf("login: register attempt: %w", err)
 	}

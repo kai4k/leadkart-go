@@ -1047,14 +1047,19 @@ func drainMembershipEvents(ctx context.Context, tx pgx.Tx, ms ...*membership.Mem
 	if err != nil {
 		return fmt.Errorf("membership repo: map events: %w", err)
 	}
+	// The registration is the first fact of a new member (the aggregate records it at New, before a
+	// manager is assigned), so its batched event goes out first: a consumer never sees a manager
+	// change for a member it has not seen registered.
 	if len(registered) > 0 {
 		batched, err := integrationevents.MembersRegistered(registered)
 		if err != nil {
 			return fmt.Errorf("membership repo: registered event: %w", err)
 		}
+		first := make([]integrationevents.Event, 0, len(batched)+len(mapped))
 		for _, e := range batched {
-			mapped = append(mapped, e)
+			first = append(first, e)
 		}
+		mapped = append(first, mapped...)
 	}
 	return writeOutboxEvents(ctx, tx, tid, mapped)
 }

@@ -163,7 +163,7 @@ func TestPhantomLockoutRepository_RegisterFailure_MatchesTheAggregatePolicy(t *t
 			}
 			want := aggregateRun(t, offsets)
 			for i, off := range offsets {
-				out, err := repo.RegisterFailure(t.Context(), addr, lockoutBase.Add(off))
+				out, err := repo.RegisterFailure(t.Context(), addr, login.StandardLockoutPolicy(), lockoutBase.Add(off))
 				if err != nil {
 					t.Fatalf("attempt %d: %v", i+1, err)
 				}
@@ -195,7 +195,7 @@ func TestRegisterFailedLogins_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing
 			return registerOne(t, logins, m.ID(), lockoutBase)
 		},
 		"phantom": func() (person.LockoutOutcome, error) {
-			return phantom.RegisterFailure(t.Context(), ghost, lockoutBase)
+			return phantom.RegisterFailure(t.Context(), ghost, login.StandardLockoutPolicy(), lockoutBase)
 		},
 	} {
 		var (
@@ -519,7 +519,7 @@ func TestPhantomLockoutRepository_StoresNoEmailOnlyAnHMAC(t *testing.T) {
 	a := adapters.NewPhantomLockoutRepository(pool, tx, []byte("server-secret-A-0123456789abcdef"))
 	b := adapters.NewPhantomLockoutRepository(pool, tx, []byte("server-secret-B-0123456789abcdef"))
 	for _, r := range []*adapters.PhantomLockoutRepository{a, b} {
-		if _, err := r.RegisterFailure(t.Context(), addr, lockoutBase); err != nil {
+		if _, err := r.RegisterFailure(t.Context(), addr, login.StandardLockoutPolicy(), lockoutBase); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -584,22 +584,22 @@ func TestPhantomLockoutRepository_PurgeExpired_DeletesOnlyDeadRowsInBatches(t *t
 	fresh := mk("fresh")        // one failure a minute ago: window still open
 	lockedStill := mk("locked") // locked until after now: must stay
 	for _, a := range []email.Address{old, oldA, oldB} {
-		if _, err := repo.RegisterFailure(t.Context(), a, now.Add(-person.LockoutWindow-time.Minute)); err != nil {
+		if _, err := repo.RegisterFailure(t.Context(), a, login.StandardLockoutPolicy(), now.Add(-person.LockoutWindow-time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := repo.RegisterFailure(t.Context(), fresh, now.Add(-time.Minute)); err != nil {
+	if _, err := repo.RegisterFailure(t.Context(), fresh, login.StandardLockoutPolicy(), now.Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	for range person.MaxFailedLogins {
-		if _, err := repo.RegisterFailure(t.Context(), lockedStill, now.Add(-time.Minute)); err != nil {
+		if _, err := repo.RegisterFailure(t.Context(), lockedStill, login.StandardLockoutPolicy(), now.Add(-time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// An expired lock whose window also passed is dead too.
 	expiredLock := mk("expired-lock")
 	for range person.MaxFailedLogins {
-		if _, err := repo.RegisterFailure(t.Context(), expiredLock, now.Add(-person.LockoutDuration-person.LockoutWindow-time.Hour)); err != nil {
+		if _, err := repo.RegisterFailure(t.Context(), expiredLock, login.StandardLockoutPolicy(), now.Add(-person.LockoutDuration-person.LockoutWindow-time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -616,7 +616,7 @@ func TestPhantomLockoutRepository_PurgeExpired_DeletesOnlyDeadRowsInBatches(t *t
 	if err != nil || n != 0 {
 		t.Fatalf("third purge deleted %d (err %v), want 0", n, err)
 	}
-	if out, err := repo.RegisterFailure(t.Context(), lockedStill, now); err != nil || !out.LockedAt(now) {
+	if out, err := repo.RegisterFailure(t.Context(), lockedStill, login.StandardLockoutPolicy(), now); err != nil || !out.LockedAt(now) {
 		t.Fatalf("an active lock was purged: outcome=%+v err=%v", out, err)
 	}
 	var left int

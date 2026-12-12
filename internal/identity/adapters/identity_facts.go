@@ -16,9 +16,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// platformSlug is LeadKart's own tenant (cmd/bootstrap seeds it).
-const platformSlug = "platform"
-
 // WorkMembers implements [query.WorkMemberReader]: a member and the permissions they effectively hold.
 type WorkMembers struct {
 	memberships membership.Repository
@@ -77,7 +74,7 @@ var _ query.EmailChangeApproverReadModel = (*EmailChangeApproverFacts)(nil)
 
 // PlatformTenantID is LeadKart's own tenant, or zero while there is none.
 func (f *EmailChangeApproverFacts) PlatformTenantID(ctx context.Context) (tenant.ID, error) {
-	s, err := slug.New(platformSlug)
+	s, err := slug.New(tenant.PlatformSlug)
 	if err != nil {
 		return "", err
 	}

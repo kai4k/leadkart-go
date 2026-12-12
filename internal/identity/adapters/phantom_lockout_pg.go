@@ -56,9 +56,8 @@ func (r *PhantomLockoutRepository) rowKey(e email.Address) []byte { return r.pse
 // RegisterFailure implements command.PhantomFailureCounter: one atomic upsert counts the
 // attempt and applies the lock policy, and the answer is read from the row it
 // wrote.
-func (r *PhantomLockoutRepository) RegisterFailure(ctx context.Context, e email.Address, now time.Time) (person.LockoutOutcome, error) {
+func (r *PhantomLockoutRepository) RegisterFailure(ctx context.Context, e email.Address, policy login.LockoutPolicy, now time.Time) (person.LockoutOutcome, error) {
 	var out person.LockoutOutcome
-	policy := login.StandardLockoutPolicy()
 	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		row, err := r.q.WithTx(tx).RegisterPhantomLoginFailure(ctx, db.RegisterPhantomLoginFailureParams{
 			Key:        r.rowKey(e),

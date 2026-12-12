@@ -95,9 +95,9 @@ type Commands struct {
 	ListDecidablePermissionRequests command.ListDecidablePermissionRequestsHandler
 
 	// Admin-managed sign-in (ADR 0078): an admin's password reset and email edit
-	// (company and staff), and the email-change request workflow. The approver queue
-	// and the single read decided by authority share the authority facts loader, so
-	// they live with the commands.
+	// (company and staff), and the email-change request workflow. The approver queues
+	// are queries (OldestDecidablePermissionRequests, DecidableEmailChangeRequests); the
+	// single read decided by authority shares the facts loader, so it lives with the commands.
 	AdminResetPassword              command.AdminResetPasswordHandler
 	PlatformResetPassword           command.PlatformResetPasswordHandler
 	ChangeUserEmail                 command.ChangeUserEmailHandler
