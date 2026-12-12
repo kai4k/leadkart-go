@@ -1,0 +1,166 @@
+// server.go — the public HTTP handler tree (Mat Ryer 2024 NewServer): route registration only; the
+// modules arrive built (wire_*.go).
+
+package main
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/leadkart/leadkart-go/internal/common/openapi"
+	"github.com/leadkart/leadkart-go/internal/identity/app"
+	"github.com/leadkart/leadkart-go/internal/identity/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+
+	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
+	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+
+	platformapp "github.com/leadkart/leadkart-go/internal/platform/app"
+	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
+
+	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+
+	tasksapp "github.com/leadkart/leadkart-go/internal/tasks/app"
+	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
+
+	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
+	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
+	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
+	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
+	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
+	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
+	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
+	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
+
+	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+
+	notificationsapp "github.com/leadkart/leadkart-go/internal/notifications/app"
+	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
+)
+
+// newServer builds the public HTTP handler tree per Mat Ryer 2024.
+//
+// Carries business endpoints ONLY. Probes (/alive, /ready, /health) +
+// pprof live on the admin listener (see [obs.NewAdminServer]).
+//
+// All dependencies arrive pre-built — main() owns wiring, this owns
+// route registration. Tests construct identityApp with fakes + pass
+// it directly.
+//
+// verifier + validator gate authenticated routes. Both must be non-nil
+// for the auth-route block to register; the test that only asserts
+// probe-route absence on the public mux passes (nil, nil).
+func newServer(
+	log *slog.Logger,
+	identityApp app.Application,
+	platformApp platformapp.Application,
+	inventoryAppInstance inventoryapp.Application,
+	crmApp crmapp.Application,
+	tasksApp tasksapp.Application,
+	dispatchApp dispatchapp.Application,
+	ordersApp ordersapp.Application,
+	notificationsApp notificationsapp.Application,
+	companySettingsApp companysettingsapp.Application,
+	verifier authn.Verifier,
+	validator authn.StampValidator,
+	opts ...serverOption,
+) http.Handler {
+	var cfg serverConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
+	mux := http.NewServeMux()
+	addRootHelpers(mux)
+	ports.AddRoutes(mux, log, identityApp, verifier, validator)
+	platformports.AddRoutes(mux, log, platformApp, verifier, validator)
+	inventoryports.AddRoutes(mux, log, inventoryAppInstance, verifier, validator)
+	crmports.AddRoutes(mux, log, crmApp, verifier, validator)
+	tasksports.AddRoutes(mux, log, tasksApp, verifier, validator)
+	dispatchports.AddRoutes(mux, log, dispatchApp, verifier, validator)
+	ordersports.AddRoutes(mux, log, ordersApp, verifier, validator)
+	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
+	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
+	if cfg.purchase != nil {
+		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator)
+	}
+	if cfg.imports != nil {
+		importsports.AddRoutes(mux, log, *cfg.imports, verifier, validator)
+	}
+	if cfg.home != nil {
+		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, ordersports.TargetReach, verifier, validator)
+		homeports.AddCompletenessRoutes(mux, log, cfg.home.completeness, verifier, validator)
+	}
+	if verifier == nil {
+		return mux
+	}
+	// ADR 0039 per-request scope selection (ADR 0068 D7): the single place
+	// X-Tenant-Id is read, wrapping the whole mux.
+	// Every actor knows LeadKart's own tenant id, read from the database (G2p).
+	// Every request an operator runs in a company that is not theirs is recorded (ADR 0076 P4).
+	var scopeOpts []authn.TenantScopeOption
+	if cfg.scopeAccess != nil {
+		scopeOpts = append(scopeOpts, authn.WithScopeAccessRecorder(cfg.scopeAccess))
+	}
+	return authn.PlatformTenant(ports.NewPlatformTenantResolver(log, identityApp))(
+		authn.TenantScope(ports.NewTenantScopeResolver(identityApp).Lookup, log, scopeOpts...)(mux))
+}
+
+type serverConfig struct {
+	scopeAccess authn.ScopeAccessRecorder
+	home        *homeWiring
+	purchase    *purchaseapp.Application
+	imports     *importsapp.Application
+}
+
+// serverOption configures newServer; tests that build the tree without a database pass none.
+type serverOption func(*serverConfig)
+
+// withHome serves the Home summary (web contract A-1).
+func withHome(h homeWiring) serverOption {
+	return func(c *serverConfig) { c.home = &h }
+}
+
+// withPurchase serves the Purchase module (suppliers, orders, goods in, bills, payments, packing
+// material, job work). An option, like the Home, so the many test servers that build the tree without
+// it stay as they are.
+func withPurchase(a purchaseapp.Application) serverOption {
+	return func(c *serverConfig) { c.purchase = &a }
+}
+
+// withImports serves the import log (GET /api/v1/imports, ADR 0080). An option, like Purchase, so the
+// test servers that build the tree without it stay as they are.
+func withImports(a importsapp.Application) serverOption {
+	return func(c *serverConfig) { c.imports = &a }
+}
+
+// withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).
+func withScopeAccessRecorder(rec authn.ScopeAccessRecorder) serverOption {
+	return func(c *serverConfig) { c.scopeAccess = rec }
+}
+
+// addRootHelpers registers humane handlers for the cross-cutting URLs
+// every browser + tooling client hits unprompted (root + favicon + spec
+// + docs UI). Not domain-owned — lives in the composition root per
+// Mat Ryer "the host owns URL structure decisions" canon.
+//
+//   - GET /              → 302 redirect to /docs (Scalar UI is the
+//     discoverable entrypoint for humans + AI)
+//   - GET /favicon.ico   → 204 No Content (Stripe / Auth0 convention —
+//     browsers stop asking after the first 204)
+//   - GET /openapi.yaml  → embedded OpenAPI 3.1 spec (ADR 0046)
+//   - GET /docs          → Scalar UI HTML page (renders the spec)
+//   - GET /docs/         → same handler (trailing-slash tolerance)
+func addRootHelpers(mux *http.ServeMux) {
+	mux.Handle("GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/docs", http.StatusFound)
+	}))
+	mux.Handle("GET /favicon.ico", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	mux.Handle("GET /openapi.yaml", openapi.SpecHandler())
+	mux.Handle("GET /docs", openapi.ScalarHandler())
+	mux.Handle("GET /docs/", openapi.ScalarHandler())
+}

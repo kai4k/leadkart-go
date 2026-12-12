@@ -66,9 +66,9 @@ import (
 func newWorkbookWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	t.Helper()
 	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
-		apps := buildImportingApps(pool, nil, w.BulkImport)
-		return buildCrmApp(pool, time.Now).App, apps.Orders, []serverOption{
-			withPurchase(apps.Purchase), withImports(apps.Imports), withHome(buildHomeApp(pool, time.Now)),
+		apps := wireImporting(depsOf(pool, time.Now), w.BulkImport)
+		return wireCrm(depsOf(pool, time.Now)), apps.Orders, []serverOption{
+			withPurchase(apps.Purchase), withImports(apps.Imports), withHome(wireHome(depsOf(pool, time.Now))),
 		}
 	})
 	return fx, fx.registerAndLogin(t, "wbe2e")

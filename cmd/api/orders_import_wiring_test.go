@@ -16,7 +16,7 @@ func (openBudget) Allow(string) (bool, time.Duration) { return true, 0 }
 // register their routes (no nil ledger's or nil budget's 500).
 func TestOrdersImports_AreWiredOnlyWithTheLedgerAndTheBudget(t *testing.T) {
 	t.Parallel()
-	ledger := importLedger(buildImportsApp(nil, time.Now))
+	ledger := importLedger(wireImports(newHostDeps(nil, nil, nil, time.Now)))
 	for _, tc := range []struct {
 		name  string
 		deps  importDeps

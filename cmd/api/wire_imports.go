@@ -11,7 +11,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
@@ -24,11 +23,11 @@ import (
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
 )
 
-// buildImportsApp wires the imports module. now is the readers' clock (a running import idle past
+// wireImports wires the imports module. now is the readers' clock (a running import idle past
 // importlog.StaleAfter reads stopped) and the ledger and inbox steps' clock. The inbox retry lands
 // through the per-row kinds' handlers, built after this app: withInboxRetry adds it.
-func buildImportsApp(pool *pgxpool.Pool, now func() time.Time) importsapp.Application {
-	tx := pg.NewTransactor(pool)
+func wireImports(deps hostDeps) importsapp.Application {
+	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	log := importsadapters.NewImportLogRepository(pool, tx)
 	keys := importsadapters.NewSourceKeyLedger(pool, tx)
 	rows := importsadapters.NewInboxRepository(pool, tx)
@@ -85,20 +84,20 @@ type importingApps struct {
 	Purchase  purchaseapp.Application
 }
 
-// buildImportingApps is the one composition of the imports module with the per-row kinds' modules: the
+// wireImporting is the one composition of the imports module with the per-row kinds' modules: the
 // imports module first (its ledger, in importDeps, goes to each kind's builder with the per-company bulk
 // budget), then Inventory, Orders and Purchase, then the Import inbox's retry over every kind's handler
 // (withInboxRetry). main and the e2e fixtures build them here and nowhere else.
-func buildImportingApps(pool *pgxpool.Pool, hybridCache *cache.HybridCache, budget bulkimport.Limiter) importingApps {
-	imports := buildImportsApp(pool, time.Now)
-	deps := importDeps{Ledger: importLedger(imports), Budget: budget}
+func wireImporting(deps hostDeps, budget bulkimport.Limiter) importingApps {
+	imports := wireImports(deps)
+	kinds := importDeps{Ledger: importLedger(imports), Budget: budget}
 	apps := importingApps{
 		Imports:   imports,
-		Inventory: buildInventoryApp(pool, hybridCache, deps),
-		Orders:    buildOrdersApp(pool, time.Now, deps),
-		Purchase:  buildPurchaseApp(pool, time.Now, deps),
+		Inventory: wireInventory(deps, kinds),
+		Orders:    wireOrders(deps, kinds),
+		Purchase:  wirePurchase(deps, kinds),
 	}
-	apps.Imports = withInboxRetry(pool, time.Now, imports, apps.handlers())
+	apps.Imports = withInboxRetry(deps.Pool, deps.Now, imports, apps.handlers())
 	return apps
 }
 

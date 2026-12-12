@@ -5,15 +5,10 @@
 package main
 
 import (
-	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
@@ -39,8 +34,8 @@ type homeWiring struct {
 	completeness *homequery.CompletenessHandler
 }
 
-func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
-	tx := pg.NewTransactor(pool)
+func wireHome(deps hostDeps) homeWiring {
+	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	identityFacts := identityadapters.NewHomeFacts(pool, tx)
 	// The caller's approver queue under the rules of GET /permission-requests?role=approver
 	// (review RG1-I2), read as one bounded window (review FG-I1): the same facts and policy over
@@ -66,11 +61,11 @@ func buildHomeApp(pool *pgxpool.Pool, now func() time.Time) homeWiring {
 		Company: bridges.CompanyGaps{Tenants: identityadapters.NewTenantRepository(pool, tx)},
 	})
 	return homeWiring{
-		approvals: homeApprovals{
-			queue:        approverQueue,
-			orders:       ordersquery.NewOldestDecidableApprovalsHandler(buildOrdersApprovalReads(pool, tx)),
-			emailChanges: emailChanges.ListDecidable,
-			names:        identityFacts,
+		approvals: bridges.HomeApprovals{
+			Queue:        approverQueue,
+			Orders:       ordersquery.NewOldestDecidableApprovalsHandler(wireOrdersApprovalReads(deps)),
+			EmailChanges: emailChanges.ListDecidable,
+			Names:        identityFacts,
 		}.For,
 		handler: homequery.NewSummaryHandler(homequery.Deps{
 			Orders:    ordersadapters.NewHomeFacts(pool, tx),

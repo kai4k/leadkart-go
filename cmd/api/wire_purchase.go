@@ -4,13 +4,8 @@
 package main
 
 import (
-	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
@@ -31,13 +26,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
-// buildPurchaseApp wires the Purchase module. A goods receipt and a debit note are each ONE tenant
+// wirePurchase wires the Purchase module. A goods receipt and a debit note are each ONE tenant
 // transaction that also moves Inventory's stock (ADR 0072 shape): the two stock steps are Inventory's own
 // commands, bound here, and every repository they call joins the transaction the handler opens. The
 // supplier import lands through imports.Ledger and spends imports.Budget; a zero importDeps (a fixture
 // that imports nothing) leaves it unwired.
-func buildPurchaseApp(pool *pgxpool.Pool, now func() time.Time, imports importDeps) purchaseapp.Application {
-	tx := pg.NewTransactor(pool)
+func wirePurchase(deps hostDeps, imports importDeps) purchaseapp.Application {
+	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	suppliers := purchaseadapters.NewSupplierRepository(pool, tx)
 	materials := purchaseadapters.NewMaterialRepository(pool, tx)
 	orders := purchaseadapters.NewPurchaseOrderRepository(pool, tx)

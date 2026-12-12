@@ -1,4 +1,4 @@
-// home_approvals_bridge.go — the composition-root bridge that gives the Home summary the
+// home_approvals.go — the bridge that gives the Home summary the
 // caller's own approver queue (review RG1-I2): one queue over three approval machines, Identity's
 // permission requests, Orders' discount and write-off requests (approvals design 2026-11-29) and
 // Identity's sign-in email-change requests (ADR 0078, review ACR-I4, GET
@@ -10,7 +10,7 @@
 // rules live in the two modules' handlers, which the Home may not import, so the bridge lives
 // here and reads each module's bounded window (review FG-I1): a fixed number of reads however
 // long the queues are. count is the sum, count_capped the OR, the rows the oldest across both.
-package main
+package bridges
 
 import (
 	"context"
@@ -35,25 +35,25 @@ import (
 // same window as Identity's queue (100), beyond which the count is a floor.
 const ordersApprovalWindow = 100
 
-// homeApprovals binds each Home request to its caller's approver queue.
-type homeApprovals struct {
-	queue        identitycommand.OldestDecidablePermissionRequestsHandler
-	orders       ordersquery.OldestDecidableApprovalsHandler
-	emailChanges identitycommand.ListDecidableEmailChangeRequestsHandler
-	names        homefacts.IdentityReader
+// HomeApprovals binds each Home request to its caller's approver queue.
+type HomeApprovals struct {
+	Queue        identitycommand.OldestDecidablePermissionRequestsHandler
+	Orders       ordersquery.OldestDecidableApprovalsHandler
+	EmailChanges identitycommand.ListDecidableEmailChangeRequestsHandler
+	Names        homefacts.IdentityReader
 }
 
 // For satisfies [homeports.ApprovalsFor]: the caller's authority, read from the verified token the
 // request carries (the same actor the approver queue routes build).
-func (a homeApprovals) For(r *http.Request) homefacts.ApprovalQueue {
+func (a HomeApprovals) For(r *http.Request) homefacts.ApprovalQueue {
 	return approverQueue{
-		queue: a.queue, orders: a.orders, emailChanges: a.emailChanges, names: a.names,
+		queue: a.Queue, orders: a.Orders, emailChanges: a.EmailChanges, names: a.Names,
 		// the caller as Orders' decide rule reads it: the orders port's one reading of the token
 		actor: authn.AuthorityFrom(r.Context()), caller: ordersports.CallerOf(r),
 	}
 }
 
-var _ homeports.ApprovalsFor = homeApprovals{}.For
+var _ homeports.ApprovalsFor = HomeApprovals{}.For
 
 // approverQueue is one caller's queue.
 type approverQueue struct {

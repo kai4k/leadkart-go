@@ -201,7 +201,7 @@ func TestE2E_CatalogBulk_ARetryLandsInTheCallersTransaction(t *testing.T) {
 	importID := uuid.New()
 	wantCatalogStates(t, "products", c.products(t, importID, inventorycommand.ImportProductRow{Key: "P9", Name: "LATE PRODUCT"}), bulkimport.StateIncomplete)
 
-	inv := buildInventoryApp(fx.Pool, nil, importDeps{Ledger: importLedger(buildImportsApp(fx.Pool, time.Now)), Budget: w.BulkImport})
+	inv := wireInventory(depsOf(fx.Pool, nil), importDeps{Ledger: importLedger(wireImports(depsOf(fx.Pool, time.Now))), Budget: w.BulkImport})
 	tid := tenant.ID(c.owner.TenantID)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(c.owner.TenantID))
 	cmd := inventorycommand.ImportBatchesCommand{TenantID: tid, Retry: true,

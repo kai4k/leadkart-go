@@ -343,8 +343,8 @@ func (n noteThenFail) UpdateByID(ctx context.Context, tid tenant.ID, id consignm
 	return n.fail
 }
 
-// buildTxDispatch is the PRODUCTION dispatch wiring (buildDispatchAppWith, the constructor
-// buildDispatchApp calls) on the given pool, with optional failures injected through its hooks.
+// buildTxDispatch is the PRODUCTION dispatch wiring (wireDispatchWith, the constructor
+// wireDispatch calls) on the given pool, with optional failures injected through its hooks.
 func buildTxDispatch(pool *pgxpool.Pool, h dispatchHooks) dispatchcommand.MarkDispatchedHandler {
 	hooks := dispatchWiringHooks{}
 	if h.failAfterNote != nil {
@@ -368,7 +368,7 @@ func buildTxDispatch(pool *pgxpool.Pool, h dispatchHooks) dispatchcommand.MarkDi
 		}
 		hooks.shipBatches = func(b batch.Repository) batch.Repository { return pausingBatches{Repository: b} }
 	}
-	return buildDispatchAppWith(pool, time.Now, hooks).Commands.MarkDispatched
+	return wireDispatchWith(depsOf(pool, time.Now), hooks).Commands.MarkDispatched
 }
 
 func (r txRig) handle(t *testing.T, h dispatchcommand.MarkDispatchedHandler, noteID, docket string) error {
