@@ -16,4 +16,3 @@ cmd/internal/bridges/supply_states.go:github.com/jackc/pgx/v5/pgtype
 cmd/internal/bridges/approvers.go:approval.ParseKind
 cmd/internal/bridges/approvers.go:authority.MayHoldAt
 cmd/internal/bridges/import_landers.go:importscommand.DecodePayloads
-cmd/internal/bridges/opening_payables.go:openingpayable.KeyOf

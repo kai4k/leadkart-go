@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -419,9 +420,9 @@ func TestCustomerAccount_AddManyImported(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	limit := int64(2_500_000)
 
-	a, err := customeraccount.NewImported(tid, byMember, intPtr(30), &limit, member, uuid.Nil, now)
+	a, err := customeraccount.NewImported(tid, byMember, intPtr(30), &limit, accountOrigin(t, "K-member"), member, uuid.Nil, now)
 	require.NoError(t, err)
-	b, err := customeraccount.NewImported(tid, byOperator, intPtr(0), nil, "", operator, now)
+	b, err := customeraccount.NewImported(tid, byOperator, intPtr(0), nil, accountOrigin(t, "K-operator"), "", operator, now)
 	require.NoError(t, err)
 	require.NoError(t, repo.AddMany(ctx, tid, []*customeraccount.Account{a, b}))
 
@@ -444,7 +445,7 @@ func TestCustomerAccount_AddManyImported(t *testing.T) {
 
 	// joined to a transaction that fails later: nothing stays
 	boom := errors.New("later step failed")
-	c, err := customeraccount.NewImported(tid, rolledBack, intPtr(15), nil, member, uuid.Nil, now)
+	c, err := customeraccount.NewImported(tid, rolledBack, intPtr(15), nil, accountOrigin(t, "K-rolled"), member, uuid.Nil, now)
 	require.NoError(t, err)
 	err = tx.WithinTenantTx(ctx, tid.String(), func(ctx context.Context) error {
 		if err := repo.AddMany(ctx, tid, []*customeraccount.Account{c}); err != nil {
@@ -483,7 +484,7 @@ func TestCustomerAccount_ListTermsDays(t *testing.T) {
 	own, zero, limitOnly, none, foreign := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	add := func(tid tenant.ID, lead string, terms *int, limit *int64) {
 		t.Helper()
-		a, err := customeraccount.NewImported(tid, lead, terms, limit, membership.ID(uuid.NewString()), uuid.Nil, now)
+		a, err := customeraccount.NewImported(tid, lead, terms, limit, accountOrigin(t, "K-"+lead), membership.ID(uuid.NewString()), uuid.Nil, now)
 		require.NoError(t, err)
 		require.NoError(t, repo.AddMany(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), tid, []*customeraccount.Account{a}))
 	}
@@ -499,4 +500,49 @@ func TestCustomerAccount_ListTermsDays(t *testing.T) {
 	empty, err := repo.ListTermsDays(ctx, tid, nil)
 	require.NoError(t, err)
 	require.Empty(t, empty)
+}
+
+// accountOrigin is the origin of a row of an import, keyed key.
+func accountOrigin(t *testing.T, key string) bulkimport.Origin {
+	t.Helper()
+	o, err := bulkimport.NewOrigin(uuid.New(), key)
+	require.NoError(t, err)
+	return o
+}
+
+// A source key is on one account of a company: a second import landing it is ErrSourceKeyTaken and
+// writes nothing (the chunk's other accounts included); another company may use the same key; the
+// known keys answer the lead and the import that landed each, and nothing for a key not there.
+func TestCustomerAccountRepository_SourceKeyIsUnique(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCustomerAccountRepository(pool, tx)
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	member := membership.ID(uuid.NewString())
+	first, second, third := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	build := func(tid tenant.ID, lead, key string) *customeraccount.Account {
+		t.Helper()
+		a, err := customeraccount.NewImported(tid, lead, intPtr(30), nil, accountOrigin(t, key), member, uuid.Nil, now)
+		require.NoError(t, err)
+		return a
+	}
+	one := build(tid, first, "C1")
+	require.NoError(t, repo.AddMany(ctx, tid, []*customeraccount.Account{one}))
+
+	err := repo.AddMany(ctx, tid, []*customeraccount.Account{build(tid, second, "C2"), build(tid, third, "C1")})
+	require.ErrorIs(t, err, customeraccount.ErrSourceKeyTaken)
+	got, err := repo.GetByID(ctx, tid, second)
+	require.NoError(t, err)
+	require.Zero(t, got.Version(), "the chunk's other account is not stored")
+
+	require.NoError(t, repo.AddMany(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other,
+		[]*customeraccount.Account{build(other, uuid.NewString(), "C1")}), "another company may use the key")
+
+	known, err := repo.ListIDsBySourceKeys(ctx, tid, []string{"C1", "C2"})
+	require.NoError(t, err)
+	require.Len(t, known, 1)
+	require.Equal(t, first, known["C1"].RecordID)
+	require.Equal(t, one.Origin().ImportID, known["C1"].ImportID)
 }

@@ -86,8 +86,8 @@ func TestOrdersChunks_RecordOpeningBillsChunks(t *testing.T) {
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	facts := customersChunk(importID, 5, 0, 1, true, at)
 	facts.Kind, facts.FileName = bulkimport.KindOpeningReceivables, "open-bills.xlsx"
-	evt := &ordersevents.OpeningBillsImportedV1{ChunkFacts: facts, TenantID: tid.String(),
-		ReceivableIDs: []uuid.UUID{uuid.New()}, PayableIDs: []uuid.UUID{uuid.New()}}
+	evt := &ordersevents.OpeningReceivablesImportedV1{ChunkFacts: facts, TenantID: tid.String(),
+		ReceivableIDs: []uuid.UUID{uuid.New()}}
 	for range 2 {
 		if err := sub.HandleOpeningBillsImported(ctx, evt); err != nil {
 			t.Fatalf("handle: %v", err)

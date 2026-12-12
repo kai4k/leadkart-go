@@ -13,7 +13,7 @@ import (
 
 const getOpeningReceivable = `-- name: GetOpeningReceivable :one
 SELECT id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise,
-       open_paise, import_id, created_at, created_by_membership_id, operator_person_id
+       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
 FROM   orders.opening_receivables
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -42,6 +42,7 @@ func (q *Queries) GetOpeningReceivable(ctx context.Context, arg GetOpeningReceiv
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
 		&i.OperatorPersonID,
+		&i.SourceKey,
 	)
 	return i, err
 }
@@ -50,11 +51,11 @@ const insertOpeningReceivables = `-- name: InsertOpeningReceivables :exec
 
 INSERT INTO orders.opening_receivables (
     id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days,
-    bill_amount_paise, open_paise, import_id, created_at, created_by_membership_id, operator_person_id
+    bill_amount_paise, open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
 )
 SELECT u.id, $1::uuid, u.customer_lead_id, u.kind, u.number, u.bill_date, u.due_on, u.terms_days,
        CASE WHEN u.has_bill_amount THEN u.bill_amount END, u.open_paise, u.import_id, u.created_at, u.created_by,
-       u.operator_person_id
+       u.operator_person_id, NULLIF(u.source_key, '')
 FROM   (SELECT unnest($2::uuid[])                AS id,
                unnest($3::uuid[])  AS customer_lead_id,
                unnest($4::text[])              AS kind,
@@ -68,7 +69,8 @@ FROM   (SELECT unnest($2::uuid[])                AS id,
                unnest($12::uuid[])         AS import_id,
                unnest($13::timestamptz[]) AS created_at,
                unnest($14::uuid[])        AS created_by,
-               unnest($15::uuid[]) AS operator_person_id) AS u
+               unnest($15::uuid[]) AS operator_person_id,
+               unnest($16::text[])        AS source_key) AS u
 `
 
 type InsertOpeningReceivablesParams struct {
@@ -87,6 +89,7 @@ type InsertOpeningReceivablesParams struct {
 	CreatedAts        []pgtype.Timestamptz
 	CreatedBys        []pgtype.UUID
 	OperatorPersonIds []pgtype.UUID
+	SourceKeys        []string
 }
 
 // Orders module — opening receivables (migration 20261210040001): what customers owed at the cut-over,
@@ -113,6 +116,7 @@ func (q *Queries) InsertOpeningReceivables(ctx context.Context, arg InsertOpenin
 		arg.CreatedAts,
 		arg.CreatedBys,
 		arg.OperatorPersonIds,
+		arg.SourceKeys,
 	)
 	return err
 }
@@ -171,6 +175,46 @@ func (q *Queries) ListOpeningReceivableIDsByKeys(ctx context.Context, arg ListOp
 			&i.Number,
 			&i.BillDate,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpeningReceivablesBySourceKeys = `-- name: ListOpeningReceivablesBySourceKeys :many
+SELECT id, source_key::text AS source_key, import_id
+FROM   orders.opening_receivables
+WHERE  tenant_id  = $1::uuid
+AND    source_key = ANY($2::text[])
+`
+
+type ListOpeningReceivablesBySourceKeysParams struct {
+	TenantID   pgtype.UUID
+	SourceKeys []string
+}
+
+type ListOpeningReceivablesBySourceKeysRow struct {
+	ID        pgtype.UUID
+	SourceKey string
+	ImportID  pgtype.UUID
+}
+
+// The entries an import landed under one of the keys: each key's entry and the import that landed it.
+// Served by uq_orders_opening_receivables_source_key.
+func (q *Queries) ListOpeningReceivablesBySourceKeys(ctx context.Context, arg ListOpeningReceivablesBySourceKeysParams) ([]ListOpeningReceivablesBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listOpeningReceivablesBySourceKeys, arg.TenantID, arg.SourceKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpeningReceivablesBySourceKeysRow
+	for rows.Next() {
+		var i ListOpeningReceivablesBySourceKeysRow
+		if err := rows.Scan(&i.ID, &i.SourceKey, &i.ImportID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

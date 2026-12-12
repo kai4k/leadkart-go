@@ -201,16 +201,18 @@ func (q *Queries) InsertImportedCustomerAccountHistory(ctx context.Context, arg 
 const insertImportedCustomerAccounts = `-- name: InsertImportedCustomerAccounts :exec
 INSERT INTO orders.customer_accounts (
     tenant_id, customer_lead_id, terms_days, limit_paise, hold, hold_reason, version,
-    created_by_membership_id, updated_by_membership_id, operator_person_id, updated_at
+    created_by_membership_id, updated_by_membership_id, operator_person_id, updated_at, import_id, source_key
 )
 SELECT $1::uuid, u.customer_lead_id, NULLIF(u.terms_days, -1), NULLIF(u.limit_paise, -1),
-       'auto', '', 1, u.created_by, u.created_by, u.operator_person_id, u.updated_at
+       'auto', '', 1, u.created_by, u.created_by, u.operator_person_id, u.updated_at, u.import_id, u.source_key
 FROM   (SELECT unnest($2::uuid[]) AS customer_lead_id,
                unnest($3::int[]) AS terms_days,
                unnest($4::bigint[]) AS limit_paise,
                unnest($5::uuid[]) AS created_by,
                unnest($6::uuid[]) AS operator_person_id,
-               unnest($7::timestamptz[]) AS updated_at) AS u
+               unnest($7::timestamptz[]) AS updated_at,
+               unnest($8::uuid[]) AS import_id,
+               unnest($9::text[]) AS source_key) AS u
 `
 
 type InsertImportedCustomerAccountsParams struct {
@@ -221,6 +223,8 @@ type InsertImportedCustomerAccountsParams struct {
 	CreatedBy         []pgtype.UUID
 	OperatorPersonIds []pgtype.UUID
 	UpdatedAts        []pgtype.Timestamptz
+	ImportIds         []pgtype.UUID
+	SourceKeys        []string
 }
 
 // The accounts of one workbook import chunk (customeraccount.NewImported) through
@@ -237,6 +241,8 @@ func (q *Queries) InsertImportedCustomerAccounts(ctx context.Context, arg Insert
 		arg.CreatedBy,
 		arg.OperatorPersonIds,
 		arg.UpdatedAts,
+		arg.ImportIds,
+		arg.SourceKeys,
 	)
 	return err
 }
@@ -272,6 +278,47 @@ func (q *Queries) ListCustomerAccountTerms(ctx context.Context, arg ListCustomer
 	for rows.Next() {
 		var i ListCustomerAccountTermsRow
 		if err := rows.Scan(&i.CustomerLeadID, &i.TermsDays); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerAccountsBySourceKeys = `-- name: ListCustomerAccountsBySourceKeys :many
+SELECT source_key::text AS source_key, customer_lead_id, import_id
+FROM   orders.customer_accounts
+WHERE  tenant_id = $1
+AND    source_key = ANY($2::text[])
+`
+
+type ListCustomerAccountsBySourceKeysParams struct {
+	TenantID   pgtype.UUID
+	SourceKeys []string
+}
+
+type ListCustomerAccountsBySourceKeysRow struct {
+	SourceKey      string
+	CustomerLeadID pgtype.UUID
+	ImportID       pgtype.UUID
+}
+
+// The accounts among the keys asked that carry one as their source key (an import's "known keys", the
+// spec's already_there): the key, the customer lead (the account's id) and the import that landed it.
+// Served by uq_orders_customer_accounts_source_key; bounded by the keys asked (at most a chunk).
+func (q *Queries) ListCustomerAccountsBySourceKeys(ctx context.Context, arg ListCustomerAccountsBySourceKeysParams) ([]ListCustomerAccountsBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listCustomerAccountsBySourceKeys, arg.TenantID, arg.SourceKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCustomerAccountsBySourceKeysRow
+	for rows.Next() {
+		var i ListCustomerAccountsBySourceKeysRow
+		if err := rows.Scan(&i.SourceKey, &i.CustomerLeadID, &i.ImportID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

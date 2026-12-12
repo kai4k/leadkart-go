@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 )
@@ -14,6 +15,8 @@ import (
 // FakeRepository is a map-backed [customeraccount.Repository], one instance per test.
 type FakeRepository struct {
 	rows map[string]customeraccount.Snapshot
+	// events are the Registered facts of every account stored, in order.
+	events []customeraccount.Registered
 }
 
 // NewFakeRepository returns an empty repository: every customer reads as all defaults.
@@ -23,36 +26,70 @@ func NewFakeRepository() *FakeRepository {
 
 var _ customeraccount.Repository = (*FakeRepository)(nil)
 
-func key(tid tenant.ID, lead string) string { return tid.String() + "/" + lead }
+func key2(tid tenant.ID, lead string) string { return tid.String() + "/" + lead }
 
 // GetByID returns the stored account or the all-defaults one.
 func (r *FakeRepository) GetByID(_ context.Context, tid tenant.ID, lead string) (*customeraccount.Account, error) {
-	if s, ok := r.rows[key(tid, lead)]; ok {
+	if s, ok := r.rows[key2(tid, lead)]; ok {
 		return customeraccount.UnmarshalFromDB(s), nil
 	}
 	return customeraccount.NewAccount(tid, lead)
 }
 
 // AddMany stores imported accounts, all or none; an account already stored for a lead is refused (the
-// table's primary key).
+// table's primary key), and so is a source key another account carries ([customeraccount.ErrSourceKeyTaken],
+// the unique index).
 func (r *FakeRepository) AddMany(_ context.Context, tid tenant.ID, accounts []*customeraccount.Account) error {
+	seen := map[string]bool{}
 	for _, a := range accounts {
-		if _, taken := r.rows[key(tid, a.LeadID())]; taken || a.TenantID() != tid {
-			return fmt.Errorf("fake customer accounts: lead %s has an account, or is of another company", a.LeadID())
+		key := a.Origin().SourceKey
+		if _, taken := r.rows[key2(tid, a.LeadID())]; taken || a.TenantID() != tid {
+			return fmt.Errorf("fake customer accounts: lead %s has an account, or is of another company: %w", a.LeadID(), customeraccount.ErrSourceKeyTaken)
 		}
+		if key != "" && (seen[key] || r.byKey(tid, key) != "") {
+			return fmt.Errorf("fake customer accounts: key %s: %w", key, customeraccount.ErrSourceKeyTaken)
+		}
+		seen[key] = true
 	}
 	for _, a := range accounts {
 		_ = a.PullChanges()
-		r.rows[key(tid, a.LeadID())] = snapshotOf(tid, a)
+		r.events = append(r.events, a.PullEvents()...)
+		r.rows[key2(tid, a.LeadID())] = snapshotOf(tid, a)
 	}
 	return nil
+}
+
+// byKey is the lead of the account carrying source key in tid, "" when none does.
+func (r *FakeRepository) byKey(tid tenant.ID, sourceKey string) string {
+	for _, s := range r.rows {
+		if s.TenantID == tid && s.Origin.SourceKey == sourceKey {
+			return s.LeadID
+		}
+	}
+	return ""
+}
+
+// ListIDsBySourceKeys answers the stored accounts carrying one of keys.
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+	out := map[string]bulkimport.Known{}
+	for _, k := range keys {
+		if lead := r.byKey(tid, k); lead != "" {
+			out[k] = bulkimport.Known{RecordID: lead, ImportID: r.rows[key2(tid, lead)].Origin.ImportID}
+		}
+	}
+	return out, nil
+}
+
+// Registered is the Registered facts of every account stored, in order.
+func (r *FakeRepository) Registered() []customeraccount.Registered {
+	return append([]customeraccount.Registered(nil), r.events...)
 }
 
 // ListTermsDays answers the stored accounts among leadIDs that set their own terms.
 func (r *FakeRepository) ListTermsDays(_ context.Context, tid tenant.ID, leadIDs []string) (map[string]int, error) {
 	out := map[string]int{}
 	for _, lead := range leadIDs {
-		if s, ok := r.rows[key(tid, lead)]; ok && s.TermsDays != nil {
+		if s, ok := r.rows[key2(tid, lead)]; ok && s.TermsDays != nil {
 			out[lead] = *s.TermsDays
 		}
 	}
@@ -62,7 +99,7 @@ func (r *FakeRepository) ListTermsDays(_ context.Context, tid tenant.ID, leadIDs
 func snapshotOf(tid tenant.ID, a *customeraccount.Account) customeraccount.Snapshot {
 	return customeraccount.Snapshot{
 		TenantID: tid, LeadID: a.LeadID(), TermsDays: a.TermsDays(), LimitPaise: a.LimitPaise(), Hold: a.Hold(),
-		HoldReason: a.HoldReason(), Version: a.Version(), UpdatedBy: a.UpdatedBy(), UpdatedAt: a.UpdatedAt(),
+		HoldReason: a.HoldReason(), Version: a.Version(), UpdatedBy: a.UpdatedBy(), UpdatedAt: a.UpdatedAt(), Origin: a.Origin(),
 	}
 }
 
@@ -80,7 +117,8 @@ func (r *FakeRepository) UpdateByID(ctx context.Context, tid tenant.ID, lead str
 		return err
 	}
 	_ = a.PullChanges()
-	r.rows[key(tid, lead)] = snapshotOf(tid, a)
+	r.events = append(r.events, a.PullEvents()...)
+	r.rows[key2(tid, lead)] = snapshotOf(tid, a)
 	return nil
 }
 

@@ -151,16 +151,18 @@ FROM (
 -- default); the author is a membership or the importing operator's person, the other NULL.
 INSERT INTO orders.customer_accounts (
     tenant_id, customer_lead_id, terms_days, limit_paise, hold, hold_reason, version,
-    created_by_membership_id, updated_by_membership_id, operator_person_id, updated_at
+    created_by_membership_id, updated_by_membership_id, operator_person_id, updated_at, import_id, source_key
 )
 SELECT sqlc.arg(tenant_id)::uuid, u.customer_lead_id, NULLIF(u.terms_days, -1), NULLIF(u.limit_paise, -1),
-       'auto', '', 1, u.created_by, u.created_by, u.operator_person_id, u.updated_at
+       'auto', '', 1, u.created_by, u.created_by, u.operator_person_id, u.updated_at, u.import_id, u.source_key
 FROM   (SELECT unnest(sqlc.arg(customer_lead_ids)::uuid[]) AS customer_lead_id,
                unnest(sqlc.arg(terms_days)::int[]) AS terms_days,
                unnest(sqlc.arg(limit_paise)::bigint[]) AS limit_paise,
                unnest(sqlc.arg(created_by)::uuid[]) AS created_by,
                unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
-               unnest(sqlc.arg(updated_ats)::timestamptz[]) AS updated_at) AS u;
+               unnest(sqlc.arg(updated_ats)::timestamptz[]) AS updated_at,
+               unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
+               unnest(sqlc.arg(source_keys)::text[]) AS source_key) AS u;
 
 -- name: InsertImportedCustomerAccountHistory :exec
 -- The history row of each account InsertImportedCustomerAccounts wrote (reason "Imported", version 1),
@@ -188,3 +190,12 @@ FROM   orders.customer_accounts
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    customer_lead_id = ANY(sqlc.arg('customer_lead_ids')::uuid[])
 AND    terms_days IS NOT NULL;
+
+-- name: ListCustomerAccountsBySourceKeys :many
+-- The accounts among the keys asked that carry one as their source key (an import's "known keys", the
+-- spec's already_there): the key, the customer lead (the account's id) and the import that landed it.
+-- Served by uq_orders_customer_accounts_source_key; bounded by the keys asked (at most a chunk).
+SELECT source_key::text AS source_key, customer_lead_id, import_id
+FROM   orders.customer_accounts
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    source_key = ANY(sqlc.arg('source_keys')::text[]);
