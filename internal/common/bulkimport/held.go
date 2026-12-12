@@ -29,6 +29,12 @@ var (
 	// ErrHeldPayloadInvalid is a held payload that is no row of the kind, always a [*HeldPayloadError]
 	// naming the member at fault: 422 [ErrCodeInboxPayloadInvalid].
 	ErrHeldPayloadInvalid = errors.New("bulk import: the held row's payload is not a row of this kind")
+	// ErrReleasedRowAbsent is a released row the read answers missing ([ErrHeldRowNotFound]), of
+	// another kind or of another import. Inbox rows are never deleted and imports groups a release by
+	// its kind and import, so this is a misbinding or an imports bug, never a person's doing: the release
+	// fails closed (redelivered, then dead-lettered), never skipped ([ReadReleasedRows]). It does not
+	// match [ErrHeldRowNotFound], so no subscriber can take it for a stale row.
+	ErrReleasedRowAbsent = errors.New("bulk import: a released row is not the release's to land")
 )
 
 // Problem codes of a kind's retry route (POST …/bulk/retry), beside the bulk codes.
@@ -62,8 +68,12 @@ func (e *HeldPayloadError) Error() string {
 func (e *HeldPayloadError) Unwrap() error { return ErrHeldPayloadInvalid }
 
 // HeldRowRead reads one held row of the company the caller closed over, through the imports module's
-// held-row query (the module's HeldRowReader port): [ErrHeldRowNotFound] when the inbox holds no such
-// row. A func, so the kernel declares no port.
+// held-row query (the module's HeldRowReader port). It answers [ErrHeldRowNotFound] only for a row the
+// inbox does not hold: the imports query's not-found must reach the module as it (the bridge maps or
+// wraps it). An unwired, placeholder or failing read answers any other error (an unbound reader its own
+// ErrHeldRowReaderUnbound-style sentinel, never not-found): the route answers 500, and a release is
+// redelivered rather than skipped. One row per call: a release of N rows reads N times (a batch read can
+// be added beside it later without breaking callers). A func, so the kernel declares no port.
 type HeldRowRead func(ctx context.Context, rowID uuid.UUID) (HeldRowView, error)
 
 // HeldRows is the rows of a retry, read through the inbox and decoded: the import that held them
@@ -95,10 +105,12 @@ func ReadHeldRows[R any](ctx context.Context, read HeldRowRead, kind Kind, refs 
 }
 
 // ReadReleasedRows reads the rows a release names (imports.held_rows_released.v1, the cascade of a
-// retry; owner decision D3) as [ReadHeldRows] does, except that a row the inbox no longer holds open at
-// the version released, of another kind or import, or whose payload is no row R, is skipped into
-// Skipped (left for its person to fix) and the rest land. Only a read that fails otherwise is an
-// error. With every row skipped, Rows is empty: the caller lands nothing and writes no chunk.
+// retry; owner decision D3) as [ReadHeldRows] does, except that a row a person made stale since the
+// release (closed: dismissed or landed meanwhile, [ErrHeldRowClosed]; edited, [ErrHeldRowMoved]; or
+// whose payload is no row R, [ErrHeldPayloadInvalid]) is skipped into Skipped (left for its person) and
+// the rest land. A row the read answers missing, of another kind or of another import fails the
+// release closed ([ErrReleasedRowAbsent]), as does a read that fails otherwise. With every row skipped,
+// Rows is empty: the caller lands nothing and writes no chunk.
 //
 // A release re-checks no permission: its rows land as the event's snapshot, the actor who retried and
 // the cascade kinds ([ParseKinds]) that person could import when the retry ran (a subscriber has no
@@ -126,8 +138,11 @@ func readHeld[R any](ctx context.Context, read HeldRowRead, kind Kind, refs []Ro
 			row, refusal = DecodeHeldRow[R](v.Payload)
 		}
 		if refusal != nil {
-			if !released {
+			switch {
+			case !released:
 				return HeldRows[R]{}, fmt.Errorf("bulk import %s: retry of row %s: %w", kind, ref.RowID, refusal)
+			case errors.Is(refusal, ErrHeldRowNotFound): // its text only: the not-found leaves the chain
+				return HeldRows[R]{}, fmt.Errorf("bulk import %s: release of row %s: %w: %s", kind, ref.RowID, ErrReleasedRowAbsent, refusal.Error())
 			}
 			out.Skipped = append(out.Skipped, SkippedRow{Ref: ref, Reason: refusal})
 			continue
@@ -155,13 +170,18 @@ func heldRefusal(v HeldRowView, kind Kind, ref RowRef, importID uuid.UUID) error
 	return nil
 }
 
-// DecodeHeldRow decodes a held payload strictly into the kind's row R: exactly one JSON object, no
-// member R does not have, every member of R's type. Otherwise it is a [*HeldPayloadError]: the first
-// unknown member by name ([CodeUnknownField]), the member of the wrong type ([CodeInvalid]), or the
-// payload ([FieldPayload], [CodeInvalid]).
+// DecodeHeldRow decodes a held payload strictly into the kind's row R: exactly one JSON object (null
+// is none), no member R does not have, every member of R's type. Member names are matched exactly
+// (case-sensitive, unlike encoding/json): a held payload is the row as marshalled, with its canonical
+// names. Otherwise it is a [*HeldPayloadError]: the first unknown member by name ([CodeUnknownField]),
+// the member of the wrong type ([CodeInvalid]), or the payload ([FieldPayload], [CodeInvalid]).
 func DecodeHeldRow[R any](payload json.RawMessage) (R, error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
 	var row R
-	if f := unknownMember(payload, rowMembers(reflect.TypeFor[R](), map[string]bool{})); f != "" {
+	if !bytes.HasPrefix(bytes.TrimLeft(payload, " \t\r\n"), []byte("{")) {
+		return row, &HeldPayloadError{Field: FieldPayload, Code: CodeInvalid}
+	}
+	members := rowMembers(reflect.TypeFor[R](), map[string]bool{})
+	if f := unknownMember(payload, members); f != "" {
 		return row, &HeldPayloadError{Field: f, Code: CodeUnknownField}
 	}
 	dec := json.NewDecoder(bytes.NewReader(payload))
@@ -173,14 +193,29 @@ func DecodeHeldRow[R any](payload json.RawMessage) (R, error) { // arch-test:bar
 		}
 		return row, &HeldPayloadError{Field: FieldPayload, Code: CodeInvalid}
 	}
-	if typed, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && typed.Field != "" {
-		return row, &HeldPayloadError{Field: typed.Field, Code: CodeInvalid}
+	if typed, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		return row, &HeldPayloadError{Field: memberOf(typed.Field, members), Code: CodeInvalid}
 	}
 	return row, &HeldPayloadError{Field: FieldPayload, Code: CodeInvalid}
 }
 
-// rowMembers collects the JSON member names of a row struct, its embedded structs' included.
+// memberOf is the payload's member a decode error's field path names: its first segment that is a
+// member of the row (encoding/json prefixes an embedded struct's type name); [FieldPayload] when none is.
+func memberOf(path string, members map[string]bool) string {
+	for seg := range strings.SplitSeq(path, ".") {
+		if members[seg] {
+			return seg
+		}
+	}
+	return FieldPayload
+}
+
+// rowMembers collects the JSON member names of a row struct, its embedded structs' (by value or by
+// pointer) included.
 func rowMembers(t reflect.Type, into map[string]bool) map[string]bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
 	if t.Kind() != reflect.Struct {
 		return into
 	}

@@ -12,12 +12,18 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 )
 
-// retryRow is a kind's row as a held payload decodes into it: an embedded part, a typed member.
+// retryRow is a kind's row as a held payload decodes into it: embedded parts (one by pointer), a typed member.
 type retryRow struct {
 	retryKey
+	*RetryNote
 	Name  string `json:"name"`
 	Count int    `json:"count,omitempty"`
 	Skip  string `json:"-"`
+}
+
+// RetryNote is embedded by pointer: its members are the row's too.
+type RetryNote struct {
+	Note string `json:"note"`
 }
 
 type retryKey struct {
@@ -105,12 +111,14 @@ func TestReadHeldRows_AFailedReadIsNoRefusal(t *testing.T) {
 func TestReadHeldRows_RefusesMoreThanAChunk(t *testing.T) {
 	t.Parallel()
 	refs := make([]bulkimport.RowRef, bulkimport.MaxRows+1)
-	_, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), inbox(), bulkimport.KindSuppliers, refs)
+	_, err := bulkimport.ReadHeldRows[retryRow](t.Context(), inbox(), bulkimport.KindSuppliers, refs)
+	require.Error(t, err)
+	_, err = bulkimport.ReadReleasedRows[retryRow](t.Context(), inbox(), bulkimport.KindSuppliers, refs)
 	require.Error(t, err)
 }
 
 // A release (the cascade, review-lane-P I-3) lands what is still open at the version released and reports
-// the rest: one stale row never blocks the others waiting on the same key.
+// the rest: a row a person closed, edited or left undecodable never blocks the others waiting on the key.
 func TestReadReleasedRows_AStaleRowDoesNotBlockTheRest(t *testing.T) {
 	t.Parallel()
 	imp := uuid.New()
@@ -119,24 +127,42 @@ func TestReadReleasedRows_AStaleRowDoesNotBlockTheRest(t *testing.T) {
 	closed := openRow(imp, 1, `{"source_key":"S3","name":"Gamma"}`)
 	closed.Open = false
 	bad := openRow(imp, 1, `not json`)
-	product := openRow(imp, 1, `{"source_key":"S4","name":"Delta"}`)
-	product.Kind = bulkimport.KindProducts
-	other := openRow(uuid.New(), 1, `{"source_key":"S5","name":"Eta"}`)
-	missing := bulkimport.RowRef{RowID: uuid.New(), Version: 1}
-	refs := []bulkimport.RowRef{{RowID: moved.RowID, Version: 2}, refOf(lands), refOf(closed), refOf(bad), refOf(product), refOf(other), missing}
+	refs := []bulkimport.RowRef{{RowID: moved.RowID, Version: 2}, refOf(lands), refOf(closed), refOf(bad)}
 
-	got, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), inbox(moved, lands, closed, bad, product, other), bulkimport.KindSuppliers, refs)
+	got, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), inbox(moved, lands, closed, bad), bulkimport.KindSuppliers, refs)
 	require.NoError(t, err)
 	require.Equal(t, imp, got.ImportID)
 	require.Equal(t, []retryRow{{retryKey: retryKey{"S2"}, Name: "Beta"}}, got.Rows)
 	require.Equal(t, []bulkimport.RowRef{refOf(lands)}, got.Refs)
-	want := []error{bulkimport.ErrHeldRowMoved, bulkimport.ErrHeldRowClosed, bulkimport.ErrHeldPayloadInvalid,
-		bulkimport.ErrHeldRowNotFound, bulkimport.ErrHeldRowNotFound, bulkimport.ErrHeldRowNotFound}
+	want := []error{bulkimport.ErrHeldRowMoved, bulkimport.ErrHeldRowClosed, bulkimport.ErrHeldPayloadInvalid}
 	require.Len(t, got.Skipped, len(want))
 	for i, w := range want {
 		require.ErrorIs(t, got.Skipped[i].Reason, w, "skipped %d", i)
 	}
-	require.Equal(t, missing, got.Skipped[5].Ref)
+	require.Equal(t, refOf(closed), got.Skipped[1].Ref)
+}
+
+// Inbox rows are never deleted and imports groups a release by its kind and import, so a released row the
+// read answers missing, of another kind or of another import is a misbinding or an imports bug, never a
+// person's doing: the release fails closed (redelivered, then dead-lettered), never skipped, and the error
+// is no not-found a subscriber could take for a stale row.
+func TestReadReleasedRows_ARowNotTheReleasesFailsClosed(t *testing.T) {
+	t.Parallel()
+	imp := uuid.New()
+	lands := openRow(imp, 1, `{"source_key":"S1","name":"Alpha"}`)
+	product := openRow(imp, 1, `{"source_key":"S2","name":"Beta"}`)
+	product.Kind = bulkimport.KindProducts
+	other := openRow(uuid.New(), 1, `{"source_key":"S3","name":"Gamma"}`)
+	read := inbox(lands, product, other)
+	for name, ref := range map[string]bulkimport.RowRef{
+		"missing":           {RowID: uuid.New(), Version: 1},
+		"another kind's":    refOf(product),
+		"of another import": refOf(other),
+	} {
+		_, err := bulkimport.ReadReleasedRows[retryRow](t.Context(), read, bulkimport.KindSuppliers, []bulkimport.RowRef{refOf(lands), ref})
+		require.ErrorIs(t, err, bulkimport.ErrReleasedRowAbsent, name)
+		require.NotErrorIs(t, err, bulkimport.ErrHeldRowNotFound, name)
+	}
 }
 
 func TestReadReleasedRows_EveryRowStaleLandsNothing(t *testing.T) {
@@ -158,14 +184,17 @@ func TestDecodeHeldRow_NamesTheMemberAtFault(t *testing.T) {
 		field   string
 		code    string
 	}{
-		"an unknown member, the first by name": {`{"source_key":"S1","zeta":"x","alpha":"y"}`, "alpha", bulkimport.CodeUnknownField},
-		"an unknown member holding U+0000":     {`{"source_key":"S1","a\u0000b":"y"}`, "ab", bulkimport.CodeUnknownField},
-		"a member named only by U+0000":        {`{"source_key":"S1","\u0000":"y"}`, bulkimport.FieldPayload, bulkimport.CodeUnknownField},
-		"a member of the json:\"-\" field":     {`{"source_key":"S1","Skip":"y"}`, "Skip", bulkimport.CodeUnknownField},
-		"a member of the wrong type":           {`{"source_key":"S1","count":"three"}`, "count", bulkimport.CodeInvalid},
-		"no object":                            {`"S1"`, bulkimport.FieldPayload, bulkimport.CodeInvalid},
-		"not json":                             {`{`, bulkimport.FieldPayload, bulkimport.CodeInvalid},
-		"data after the object":                {`{"source_key":"S1"} {}`, bulkimport.FieldPayload, bulkimport.CodeInvalid},
+		"an unknown member, the first by name":   {`{"source_key":"S1","zeta":"x","alpha":"y"}`, "alpha", bulkimport.CodeUnknownField},
+		"an unknown member holding U+0000":       {`{"source_key":"S1","a\u0000b":"y"}`, "ab", bulkimport.CodeUnknownField},
+		"a member named only by U+0000":          {`{"source_key":"S1","\u0000":"y"}`, bulkimport.FieldPayload, bulkimport.CodeUnknownField},
+		"a member of the json:\"-\" field":       {`{"source_key":"S1","Skip":"y"}`, "Skip", bulkimport.CodeUnknownField},
+		"a member of the wrong type":             {`{"source_key":"S1","count":"three"}`, "count", bulkimport.CodeInvalid},
+		"no object":                              {`"S1"`, bulkimport.FieldPayload, bulkimport.CodeInvalid},
+		"null":                                   {`null`, bulkimport.FieldPayload, bulkimport.CodeInvalid},
+		"a member named in another case":         {`{"source_key":"S1","Name":"x"}`, "Name", bulkimport.CodeUnknownField},
+		"a member of an embedded pointer, typed": {`{"source_key":"S1","note":7}`, "note", bulkimport.CodeInvalid},
+		"not json":                               {`{`, bulkimport.FieldPayload, bulkimport.CodeInvalid},
+		"data after the object":                  {`{"source_key":"S1"} {}`, bulkimport.FieldPayload, bulkimport.CodeInvalid},
 	} {
 		_, err := bulkimport.DecodeHeldRow[retryRow](json.RawMessage(tc.payload))
 		var pe *bulkimport.HeldPayloadError
@@ -173,9 +202,9 @@ func TestDecodeHeldRow_NamesTheMemberAtFault(t *testing.T) {
 		require.ErrorIs(t, err, bulkimport.ErrHeldPayloadInvalid, name)
 		require.Equal(t, bulkimport.HeldPayloadError{Field: tc.field, Code: tc.code}, *pe, name)
 	}
-	row, err := bulkimport.DecodeHeldRow[retryRow](json.RawMessage(`{"source_key":"S1","name":"Alpha","count":2}`))
+	row, err := bulkimport.DecodeHeldRow[retryRow](json.RawMessage(`{"source_key":"S1","name":"Alpha","count":2,"note":"n"}`))
 	require.NoError(t, err)
-	require.Equal(t, retryRow{retryKey: retryKey{"S1"}, Name: "Alpha", Count: 2}, row)
+	require.Equal(t, retryRow{retryKey: retryKey{"S1"}, RetryNote: &RetryNote{Note: "n"}, Name: "Alpha", Count: 2}, row)
 }
 
 func TestRetriedRows_StateEachRowAtTheVersionRead(t *testing.T) {
