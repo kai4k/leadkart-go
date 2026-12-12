@@ -11,8 +11,10 @@ package architecture_test
 import (
 	"go/ast"
 	"go/token"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -265,7 +267,42 @@ func TestArch_CrossModuleWriteSeamsAreClosed(t *testing.T) {
 	runRatchetedGate(t, "TestArch_CrossModuleWriteSeamsAreClosed", checkCrossModuleWriteSeamsAreClosed)
 }
 
+// d1ClosedSeams are the findings of the two cross-module writes the owner kept in one transaction
+// (design D1, keep; ADR 0072 and its amendment): dispatch ships the order and its stock with the
+// consignment note, and a goods receipt receives or returns the stock with the purchase document.
+// They are not debt to delete but seams to finish, so they are named here, not ratcheted. Owner X4:
+// it moves the purchase pair into the seam file purchase_stock.go and starts every seam method with
+// pg.RequireTx, deleting each entry as its finding goes. An entry that no longer names a finding
+// fails TestArch_D1ClosedSeamsAreLive.
+var d1ClosedSeams = map[string]string{
+	"cmd/internal/bridges/dispatch_shipment.go:OrderShipper.MarkOrderDispatched:TxFromContext": "ADR 0072, D1: the order leaves with its consignment note; X4 starts it with pg.RequireTx",
+	"cmd/internal/bridges/dispatch_shipment.go:StockShipper.ShipOrderStock:TxFromContext":      "ADR 0072, D1: the stock leaves with its consignment note; X4 starts it with pg.RequireTx",
+	"cmd/internal/bridges/purchase.go:inventorycommand.ReceivePurchasedStockHandler":           "ADR 0072 amendment, D1: a goods receipt takes its stock in; X4 moves it to purchase_stock.go",
+	"cmd/internal/bridges/purchase.go:inventorycommand.ReturnStockToMakerHandler":              "ADR 0072 amendment, D1: a return to the maker sends its stock out; X4 moves it to purchase_stock.go",
+}
+
+// arch-test:no-negative-fixture (a liveness check of a named list against the repo)
+// TestArch_D1ClosedSeamsAreLive fails on a d1ClosedSeams entry the write-seam gate no longer reports.
+func TestArch_D1ClosedSeamsAreLive(t *testing.T) {
+	t.Parallel()
+	live := map[string]bool{}
+	for _, f := range crossModuleWriteSeamFindings(t, repoRoot(t), ".go") {
+		live[f.key] = true
+	}
+	for _, k := range slices.Sorted(maps.Keys(d1ClosedSeams)) {
+		if !live[k] {
+			t.Errorf("d1ClosedSeams: %s no longer names a finding; delete the entry", k)
+		}
+	}
+}
+
+// checkCrossModuleWriteSeamsAreClosed is the gate's findings less the named D1 seams.
 func checkCrossModuleWriteSeamsAreClosed(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	return slices.DeleteFunc(crossModuleWriteSeamFindings(t, root, ext), func(f finding) bool { return d1ClosedSeams[f.key] != "" })
+}
+
+func crossModuleWriteSeamFindings(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
 	for _, dir := range []string{"cmd/api", "cmd/worker"} {

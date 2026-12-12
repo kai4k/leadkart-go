@@ -7,7 +7,6 @@ internal/identity/app/command/authority_support.go
 internal/identity/app/command/change_password.go
 internal/identity/app/command/impersonation.go
 internal/identity/app/command/import_members.go
-internal/identity/app/command/login.go
 internal/identity/app/command/logout.go
 internal/identity/app/command/permission_request.go
 internal/identity/app/command/permission_request_access.go
@@ -27,3 +26,5 @@ internal/identity/app/query/handover.go
 internal/identity/app/query/users.go
 internal/identity/ports/subscribers/registration.go
 internal/identity/ports/subscribers/revoke_families.go
+# Owner IDa1 (M2, with the login.go split; IDa owns identity/app/command/login*.go): the login handlers panic on a nil now.
+internal/identity/app/command/login.go
