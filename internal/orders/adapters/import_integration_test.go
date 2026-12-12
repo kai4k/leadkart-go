@@ -7,6 +7,7 @@ package adapters_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -37,7 +38,7 @@ func (importRules) CreditRules(context.Context, tenant.ID) (command.CreditRules,
 type noHeldRows struct{}
 
 func (noHeldRows) HeldRow(context.Context, tenant.ID, uuid.UUID) (bulkimport.HeldRowView, error) {
-	return bulkimport.HeldRowView{}, command.ErrHeldRowNotFound
+	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 }
 
 // blindToNaturalKeys is the repository that did not see a natural key posted meanwhile: the chunk was
@@ -87,7 +88,8 @@ func bill(key, number string) command.ImportOpeningReceivableRow {
 	return command.ImportOpeningReceivableRow{Key: key, PartyKey: "C1", BillNumber: number, BillDate: "2026-04-10", OpenAmount: "1000"}
 }
 
-// postedAndImported counts the company's opening_receivables_posted and _imported events in the outbox.
+// postedAndImported counts the company's opening_receivables_posted events in the outbox, and what its
+// _imported chunk events say they created.
 func (w *importWorld) postedAndImported(t *testing.T) (posted, imported int) {
 	t.Helper()
 	for _, row := range messagingtest.DrainOutbox(t.Context(), t, ordersPool(t)) {
@@ -98,7 +100,9 @@ func (w *importWorld) postedAndImported(t *testing.T) (posted, imported int) {
 		case integrationevents.TopicOpeningReceivablesPostedV1:
 			posted++
 		case integrationevents.TopicOpeningReceivablesImportedV1:
-			imported++
+			var evt integrationevents.OpeningReceivablesImportedV1
+			require.NoError(t, json.Unmarshal(row.Message.Payload, &evt))
+			imported += evt.Created // a chunk that found the key known is a chunk too, with nothing created
 		}
 	}
 	return posted, imported
@@ -133,7 +137,7 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 		require.Len(t, known, 1)
 		posted, imported := w.postedAndImported(t)
 		require.Equal(t, 1, posted, "the balance is posted once")
-		require.Equal(t, 1, imported, "one chunk landed")
+		require.Equal(t, 1, imported, "one entry created, by whichever chunk won")
 	})
 }
 
