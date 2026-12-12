@@ -1,11 +1,13 @@
 package workbook_test
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/leadkart/leadkart-go/cmd/import-workbook/workbook"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
@@ -28,7 +30,7 @@ func rowMembers(t *testing.T, row any) []string {
 func sheetMembers(t *testing.T, kind string) []string {
 	t.Helper()
 	for _, s := range workbook.V1() {
-		if s.Kind != kind {
+		if s.Key != kind {
 			continue
 		}
 		var out []string
@@ -54,4 +56,40 @@ func TestV1Members_MatchTheRowStruct_products(t *testing.T) {
 func TestV1Members_MatchTheRowStruct_batches(t *testing.T) {
 	t.Parallel()
 	require.ElementsMatch(t, sheetMembers(t, "batches"), rowMembers(t, inventorycommand.ImportBatchRow{}))
+}
+
+// Each kind the tool sends carries exactly the members the API's row schema declares (the spec's
+// *ImportRow, additionalProperties false): a rename on either side fails here, not as a 400.
+func TestV1Members_MatchTheSpecRows(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../api/openapi.yaml")
+	require.NoError(t, err)
+	var spec struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]any `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &spec))
+	rows := map[string]string{
+		"customers":           "CustomerImportRow",
+		"customer_accounts":   "CustomerAccountImportRow",
+		"opening_receivables": "OpeningReceivableImportRow",
+		"opening_payables":    "OpeningPayableImportRow",
+	}
+	for _, s := range workbook.V1() {
+		for _, k := range s.Kinds {
+			schema, ok := rows[k.Kind]
+			if !ok {
+				continue
+			}
+			var want []string
+			for m := range spec.Components.Schemas[schema].Properties {
+				want = append(want, m)
+			}
+			require.NotEmpty(t, want, schema)
+			require.ElementsMatch(t, want, k.Members, k.Kind)
+		}
+	}
 }

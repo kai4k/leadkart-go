@@ -64,7 +64,7 @@ func (f *fakeLander) of(kind string, dry bool) []client.Request {
 
 func v1(kind string) workbook.Sheet {
 	for _, s := range workbook.V1() {
-		if s.Kind == kind {
+		if s.Key == kind {
 			return s
 		}
 	}
@@ -116,8 +116,12 @@ func TestImport_RunsEveryDryRunBeforeAnyCommitInLinkOrder(t *testing.T) {
 	var sheets []workbook.SheetData
 	var kinds []string
 	for _, s := range workbook.V1() {
-		sheets = append(sheets, sheet(s.Kind, keyed(2, "K", nil)...))
-		kinds = append(kinds, s.Kind)
+		sheets = append(sheets, sheet(s.Key, keyed(2, "K", func(i int, m map[string]string) {
+			m["party_kind"] = []string{"Customer", "Supplier"}[i]
+		})...))
+		for _, k := range s.Kinds {
+			kinds = append(kinds, k.Kind)
+		}
 	}
 	importBook(t, l, false, sheets...)
 	var got []string
@@ -171,7 +175,7 @@ func TestImport_LinksAssumeTheirParentsKind(t *testing.T) {
 		sheet("suppliers", keyed(2, "S", nil)...),
 		sheet("products", map[string]string{"source_key": "P1", "name": "P", "manufacturer_key": "S1"}),
 		sheet("batches", map[string]string{"source_key": "B1", "batch_number": "B1", "product_key": "P1", "manufacturer_key": "S2"}),
-		sheet("customer_accounts", keyed(1, "C", nil)...),
+		sheet("customers", keyed(1, "C", nil)...),
 		sheet("opening_bills",
 			map[string]string{"source_key": "O1", "party_kind": "Customer", "party_key": "C1", "bill_number": "1"},
 			map[string]string{"source_key": "O2", "party_kind": " supplier ", "party_key": "S1", "bill_number": "2"},
@@ -180,7 +184,9 @@ func TestImport_LinksAssumeTheirParentsKind(t *testing.T) {
 	)
 	require.Equal(t, map[string][]string{"suppliers": {"S1"}}, l.dryRuns("products")[0].AssumeKeys)
 	require.Equal(t, map[string][]string{"products": {"P1"}, "suppliers": {"S2"}}, l.dryRuns("batches")[0].AssumeKeys)
-	require.Equal(t, map[string][]string{"customer_accounts": {"C1"}, "suppliers": {"S1"}}, l.dryRuns("opening_bills")[0].AssumeKeys)
+	require.Equal(t, map[string][]string{"customer_accounts": {"C1"}}, l.dryRuns("opening_receivables")[0].AssumeKeys)
+	require.Equal(t, map[string][]string{"suppliers": {"S1"}}, l.dryRuns("opening_payables")[0].AssumeKeys)
+	require.Equal(t, map[string][]string{"customers": {"C1"}}, l.dryRuns("customer_accounts")[0].AssumeKeys)
 }
 
 func TestImport_DuplicateKeysAcrossChunksAreAssumed(t *testing.T) {
@@ -281,13 +287,15 @@ func TestImport_PrintsEachSheetsCounts(t *testing.T) {
 		}
 		return bulkimport.StateCreated
 	}}
-	sums, out := importBook(t, l, false, sheet("suppliers", keyed(5, "S", nil)...), sheet("customer_accounts"))
+	sums, out := importBook(t, l, false, sheet("suppliers", keyed(5, "S", nil)...), sheet("customers"))
 	require.Equal(t, []run.SheetSummary{
 		{Sheet: "Suppliers", Kind: "suppliers", ImportID: "import-suppliers", Created: 1, Incomplete: 1, AlreadyThere: 1, ToFix: 2},
+		{Sheet: "Customers", Kind: "customers"},
 		{Sheet: "Customers", Kind: "customer_accounts"},
 	}, sums)
 	require.Contains(t, out, "Suppliers: created 1 · incomplete 1 · already there 1 · to fix 2\n")
-	require.Contains(t, out, "Customers: no rows\n")
+	require.Contains(t, out, "Customers (customers): no rows\n")
+	require.Contains(t, out, "Customers (customer_accounts): no rows\n")
 }
 
 func TestImport_SkipsARefusedSheetAndNamesIt(t *testing.T) {
@@ -309,7 +317,8 @@ func TestImport_SendsAnOpeningDifferenceWithoutABillNumber(t *testing.T) {
 	l := &fakeLander{}
 	diff := map[string]string{"source_key": "OB-DIFF", "party_kind": "Customer", "party_key": "C1", "entry": "Opening difference", "open_amount": "-250"}
 	importBook(t, l, false, sheet("opening_bills", diff))
-	require.Equal(t, []map[string]string{diff}, l.commits("opening_bills")[0].Rows)
+	want := map[string]string{"source_key": "OB-DIFF", "party_key": "C1", "entry": "Opening difference", "open_amount": "-250"} // party_kind routes the row and is not sent
+	require.Equal(t, []map[string]string{want}, l.commits("opening_receivables")[0].Rows)
 }
 
 func TestImport_AFailedDryRunStopsBeforeAnyCommit(t *testing.T) {
@@ -421,4 +430,45 @@ func TestImport_ACommitWaitsForTheCompanyGSTRatesToBeSeeded(t *testing.T) {
 	require.Len(t, dry.dryRuns(string(bulkimport.KindProducts)), 1)
 	require.Contains(t, out.String(), "warning: the company's settings are still being set up (no GST rates yet): a commit now is refused, run it again in a minute")
 	require.NotContains(t, out.String(), "has no active GST rate", "the per-percent list waits for the seeded rates")
+}
+
+// The customer row lands as the CRM customer first, then as the Orders account under the same key:
+// the account's dry run assumes the customer that passed, and each kind has its own import.
+func TestRun_LinkOrderPutsCustomersBeforeAccounts(t *testing.T) {
+	t.Parallel()
+	l := &fakeLander{}
+	importBook(t, l, false, sheet("customers",
+		map[string]string{"source_key": "C1", "name": "One", "phone": "9000000001", "credit_limit": "5000", "terms_days": "30"},
+		map[string]string{"source_key": "C2", "name": "Two"},
+	))
+	var got []string
+	for _, c := range l.calls {
+		got = append(got, fmt.Sprintf("%s dry=%t", c.kind, c.req.DryRun))
+	}
+	require.Equal(t, []string{"customers dry=true", "customer_accounts dry=true", "customers dry=false", "customer_accounts dry=false"}, got)
+	require.Equal(t, map[string][]string{"customers": {"C1", "C2"}}, l.dryRuns("customer_accounts")[0].AssumeKeys)
+	require.Equal(t, "import-customers", l.commits("customers")[0].ImportID)
+	require.Equal(t, "import-customer_accounts", l.commits("customer_accounts")[0].ImportID)
+	require.Equal(t, []map[string]string{
+		{"source_key": "C1", "name": "One", "phone": "9000000001"},
+		{"source_key": "C2", "name": "Two"},
+	}, l.commits("customers")[0].Rows, "the lead profile only")
+	require.Equal(t, []map[string]string{
+		{"source_key": "C1", "credit_limit": "5000", "terms_days": "30"},
+		{"source_key": "C2"},
+	}, l.commits("customer_accounts")[0].Rows, "the credit terms only")
+}
+
+// A customer the dry run held to fix is not assumed for its account: only keys that
+// passed a dry run are assumed.
+func TestRun_AnAccountAssumesOnlyCustomersThatPassed(t *testing.T) {
+	t.Parallel()
+	l := &fakeLander{state: func(kind, key string) bulkimport.State {
+		if kind == "customers" && key == "C2" {
+			return bulkimport.StateToFix
+		}
+		return bulkimport.StateCreated
+	}}
+	importBook(t, l, true, sheet("customers", keyed(2, "C", nil)...))
+	require.Equal(t, map[string][]string{"customers": {"C1"}}, l.dryRuns("customer_accounts")[0].AssumeKeys)
 }

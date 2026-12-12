@@ -40,7 +40,7 @@ type Options struct {
 	GSTRates GSTRates
 }
 
-// SheetSummary is one sheet's outcome.
+// SheetSummary is one (sheet, kind)'s outcome: a sheet that lands as two kinds has two.
 type SheetSummary struct {
 	Sheet, Kind, ImportID                    string
 	Created, Incomplete, AlreadyThere, ToFix int
@@ -48,18 +48,65 @@ type SheetSummary struct {
 	Refused string
 }
 
-// sheetRun is one sheet through the run: its chunks (row ranges, fixed by the dry run) and every
-// row's latest outcome.
+// sheetRun is one sheet through the run: the kinds it lands as, in link order, and the rows no kind
+// takes, which the importer answers itself.
 type sheetRun struct {
-	data     workbook.SheetData
-	importID string
-	chunks   [][2]int
-	outcomes []client.Landed // by row; State "" until the row is answered
+	data  workbook.SheetData
+	kinds []*kindRun
+	// local is each row's own answer, State "" for a row a kind takes: a row whose party kind names no
+	// kind is to fix here, before anything is sent.
+	local []client.Landed
 }
 
-// Import lands b. The dry runs go first, every sheet in link order, in chunks of at most
+// kindRun is one (sheet, kind) through the run: its own import, the sheet's rows it takes as the
+// members its route carries, its chunks (row ranges, fixed by the dry run) and each row's latest outcome.
+type kindRun struct {
+	sheet    *sheetRun
+	route    workbook.KindRoute
+	rows     []int               // the sheet's row indexes this kind takes
+	payload  []map[string]string // each of those rows as the route carries it
+	importID string
+	chunks   [][2]int
+	outcomes []client.Landed // by position in rows; State "" until the row is answered
+}
+
+func newSheetRun(d workbook.SheetData) *sheetRun {
+	s := &sheetRun{data: d, local: make([]client.Landed, len(d.Rows))}
+	for _, route := range d.Sheet.Kinds {
+		s.kinds = append(s.kinds, &kindRun{sheet: s, route: route})
+	}
+	for i, r := range d.Rows {
+		taken := false
+		for _, k := range s.kinds {
+			if k.route.Filter == nil || k.route.Filter(r.Members) {
+				k.rows = append(k.rows, i)
+				k.payload = append(k.payload, k.route.Carry(r.Members))
+				taken = true
+			}
+		}
+		if !taken && d.Refused == "" {
+			s.local[i] = unrouted(d.Sheet.RoutedBy, r.Members)
+		}
+	}
+	for _, k := range s.kinds {
+		k.outcomes = make([]client.Landed, len(k.rows))
+	}
+	return s
+}
+
+// unrouted is the answer for a row no kind takes: the member that routes it is blank (required) or
+// names no kind (invalid), the judgement Go makes of a party kind, made here where the routing is.
+func unrouted(member string, row map[string]string) client.Landed {
+	code := "invalid"
+	if strings.TrimSpace(row[member]) == "" {
+		code = "required"
+	}
+	return client.Landed{SourceKey: row[memberSourceKey], State: bulkimport.StateToFix, Reasons: []bulkimport.Reason{{Code: code, Field: member}}}
+}
+
+// Import lands b. The dry runs go first, every sheet's kinds in link order, in chunks of at most
 // bulkimport.MaxRows rows and [MaxChunkBytes] bytes; each dry-run chunk assumes the parent keys its
-// rows link to that passed the earlier sheets' dry runs, and its own sheet's keys that passed
+// rows link to that passed the earlier kinds' dry runs, and its own kind's keys that passed
 // earlier chunks and that it repeats. Then, unless opt.DryRun, the commits, with the same chunks
 // and import ids. A refused sheet is skipped and named. A failed dry run stops the run before any
 // commit; a failed commit stops it there (a re-run answers the landed rows already there). A commit
@@ -67,7 +114,7 @@ type sheetRun struct {
 func Import(ctx context.Context, l Lander, b *workbook.Book, opt Options) ([]SheetSummary, error) {
 	runs := make([]*sheetRun, len(b.Sheets))
 	for i, s := range b.Sheets {
-		runs[i] = &sheetRun{data: s, outcomes: make([]client.Landed, len(s.Rows))}
+		runs[i] = newSheetRun(s)
 	}
 	gst, err := gstCheck(ctx, opt.GSTRates, runs, opt.DryRun)
 	if err != nil {
@@ -88,35 +135,40 @@ func Import(ctx context.Context, l Lander, b *workbook.Book, opt Options) ([]She
 	return sums, err
 }
 
-// sendable reports whether the sheet is sent: read, with rows.
-func (s *sheetRun) sendable() bool { return s.data.Refused == "" && len(s.data.Rows) > 0 }
+// sendable reports whether the kind is sent: its sheet read, and rows taking it.
+func (k *kindRun) sendable() bool { return k.sheet.data.Refused == "" && len(k.rows) > 0 }
+
+// number is the sheet row number of the kind's row at position p.
+func (k *kindRun) number(p int) int { return k.sheet.data.Rows[k.rows[p]].Number }
 
 func dryRuns(ctx context.Context, l Lander, runs []*sheetRun, fileName string) error {
 	passed := map[string]map[string]bool{} // kind → the keys that passed a dry run
 	for _, s := range runs {
-		if !s.sendable() {
-			continue
-		}
-		kind := s.data.Sheet.Kind
-		for start := 0; start < len(s.data.Rows); {
-			req, end, err := s.nextChunk(start, fileName, passed)
-			if err != nil {
-				return fmt.Errorf("%w; nothing was written", err)
+		for _, k := range s.kinds {
+			if !k.sendable() {
+				continue
 			}
-			ans, err := land(ctx, l, s, start, end, req)
-			if err != nil {
-				return fmt.Errorf("dry run of %s, rows %d to %d: %w; nothing was written", s.data.Sheet.Name, s.data.Rows[start].Number, s.data.Rows[end-1].Number, err)
-			}
-			if s.importID == "" {
-				s.importID = ans.ImportID
-			}
-			for i := start; i < end; i++ {
-				if st := s.outcomes[i].State; st == bulkimport.StateCreated || st == bulkimport.StateIncomplete {
-					addKey(passed, kind, s.data.Rows[i].Members[memberSourceKey])
+			kind := k.route.Kind
+			for start := 0; start < len(k.rows); {
+				req, end, err := k.nextChunk(start, fileName, passed)
+				if err != nil {
+					return fmt.Errorf("%w; nothing was written", err)
 				}
+				ans, err := land(ctx, l, k, start, end, req)
+				if err != nil {
+					return fmt.Errorf("dry run of %s, rows %d to %d: %w; nothing was written", k.label(), k.number(start), k.number(end-1), err)
+				}
+				if k.importID == "" {
+					k.importID = ans.ImportID
+				}
+				for i := start; i < end; i++ {
+					if st := k.outcomes[i].State; st == bulkimport.StateCreated || st == bulkimport.StateIncomplete {
+						addKey(passed, kind, k.payload[i][memberSourceKey])
+					}
+				}
+				k.chunks = append(k.chunks, [2]int{start, end})
+				start = end
 			}
-			s.chunks = append(s.chunks, [2]int{start, end})
-			start = end
 		}
 	}
 	return nil
@@ -124,21 +176,31 @@ func dryRuns(ctx context.Context, l Lander, runs []*sheetRun, fileName string) e
 
 func commits(ctx context.Context, l Lander, runs []*sheetRun, fileName string) error {
 	for _, s := range runs {
-		clear(s.outcomes) // a row the commit does not reach has no outcome: the dry run's is not what landed
-		for n, c := range s.chunks {
-			req := client.Request{ImportID: s.importID, FileName: fileName, LastChunk: n == len(s.chunks)-1, Rows: s.rows(c[0], c[1])}
-			if _, err := land(ctx, l, s, c[0], c[1], req); err != nil {
-				return fmt.Errorf("commit of %s, rows %d to %d: %w; the rows before were imported, run the workbook again to go on (they answer already there)",
-					s.data.Sheet.Name, s.data.Rows[c[0]].Number, s.data.Rows[c[1]-1].Number, err)
+		for _, k := range s.kinds {
+			clear(k.outcomes) // a row the commit does not reach has no outcome: the dry run's is not what landed
+			for n, c := range k.chunks {
+				req := client.Request{ImportID: k.importID, FileName: fileName, LastChunk: n == len(k.chunks)-1, Rows: k.payload[c[0]:c[1]]}
+				if _, err := land(ctx, l, k, c[0], c[1], req); err != nil {
+					return fmt.Errorf("commit of %s, rows %d to %d: %w; the rows before were imported, run the workbook again to go on (they answer already there)",
+						k.label(), k.number(c[0]), k.number(c[1]-1), err)
+				}
 			}
 		}
 	}
 	return nil
 }
 
-// land sends rows [start, end) of s and keeps each row's outcome.
-func land(ctx context.Context, l Lander, s *sheetRun, start, end int, req client.Request) (client.Answer, error) {
-	ans, err := l.Land(ctx, s.data.Sheet.Kind, req)
+// label names the kind in a message: the sheet, and the kind when the sheet lands as several.
+func (k *kindRun) label() string {
+	if len(k.sheet.kinds) > 1 {
+		return k.sheet.data.Sheet.Name + " (" + k.route.Kind + ")"
+	}
+	return k.sheet.data.Sheet.Name
+}
+
+// land sends rows [start, end) of k and keeps each row's outcome.
+func land(ctx context.Context, l Lander, k *kindRun, start, end int, req client.Request) (client.Answer, error) {
+	ans, err := l.Land(ctx, k.route.Kind, req)
 	if err != nil {
 		return client.Answer{}, err
 	}
@@ -149,17 +211,9 @@ func land(ctx context.Context, l Lander, s *sheetRun, start, end int, req client
 		if r.Index < 0 || r.Index >= end-start {
 			return client.Answer{}, fmt.Errorf("the answer names row %d of a chunk of %d", r.Index, end-start)
 		}
-		s.outcomes[start+r.Index] = r
+		k.outcomes[start+r.Index] = r
 	}
 	return ans, nil
-}
-
-func (s *sheetRun) rows(start, end int) []map[string]string {
-	out := make([]map[string]string, 0, end-start)
-	for _, r := range s.data.Rows[start:end] {
-		out = append(out, r.Members)
-	}
-	return out
 }
 
 const memberSourceKey = "source_key"
@@ -174,48 +228,30 @@ func addKey(set map[string]map[string]bool, kind, key string) {
 	set[kind][key] = true
 }
 
-// link is one link column: the member and the kind of the parent it names, which for a party key
-// depends on the row.
+// link is one link column: the member and the kind of the parent it names.
 type link struct {
 	member string
-	parent func(row map[string]string) string
+	parent bulkimport.Kind
 }
 
-func always(kind bulkimport.Kind) func(map[string]string) string {
-	return func(map[string]string) string { return string(kind) }
-}
-
-// partyKind is the kind an open bill's party key names: Customer or Supplier, in any case.
-func partyKind(row map[string]string) string {
-	switch strings.ToLower(strings.TrimSpace(row["party_kind"])) {
-	case "customer":
-		return string(bulkimport.KindCustomerAccounts)
-	case "supplier":
-		return string(bulkimport.KindSuppliers)
-	}
-	return ""
-}
-
-// kindOpeningBills is the Open bills sheet's kind: one sheet of customer and supplier bills, sent to the
-// Orders opening-receivables route, which takes customers' rows only (no party_kind): CLI1 splits the
-// sheet by party kind (design 2026-12-12 §4.3, Tasks O3 and CLI1).
-const kindOpeningBills = "opening_bills"
-
-// links are each kind's link columns (docs/import/workbook-v1.md, "Source key").
-var links = map[string][]link{
-	string(bulkimport.KindProducts): {{member: "manufacturer_key", parent: always(bulkimport.KindSuppliers)}},
-	string(bulkimport.KindBatches): {
-		{member: "product_key", parent: always(bulkimport.KindProducts)},
-		{member: "manufacturer_key", parent: always(bulkimport.KindSuppliers)},
+// links are each kind's link columns (docs/import/workbook-v1.md, "Source key"): the Orders account
+// links the customer of its own key, an opening bill links the party of its kind.
+var links = map[bulkimport.Kind][]link{
+	bulkimport.KindProducts: {{"manufacturer_key", bulkimport.KindSuppliers}},
+	bulkimport.KindBatches: {
+		{"product_key", bulkimport.KindProducts},
+		{"manufacturer_key", bulkimport.KindSuppliers},
 	},
-	kindOpeningBills: {{member: "party_key", parent: partyKind}},
+	bulkimport.KindCustomerAccounts:   {{memberSourceKey, bulkimport.KindCustomers}},
+	bulkimport.KindOpeningReceivables: {{"party_key", bulkimport.KindCustomerAccounts}},
+	bulkimport.KindOpeningPayables:    {{"party_key", bulkimport.KindSuppliers}},
 }
 
 // assumed is a key a chunk assumes, of kind.
 type assumed struct{ kind, key string }
 
 // assumes are the keys row asks its chunk to assume that the chunk does not hold yet: its parents
-// that passed an earlier sheet's dry run, and its own key when an earlier chunk passed it.
+// that passed an earlier kind's dry run, and its own key when an earlier chunk passed it.
 func assumes(kind string, row map[string]string, passed map[string]map[string]bool, held map[string]map[string]bool) []assumed {
 	var out []assumed
 	add := func(k, key string) {
@@ -223,17 +259,17 @@ func assumes(kind string, row map[string]string, passed map[string]map[string]bo
 			out = append(out, assumed{kind: k, key: key})
 		}
 	}
-	for _, ln := range links[kind] {
-		add(ln.parent(row), row[ln.member])
+	for _, ln := range links[bulkimport.Kind(kind)] {
+		add(string(ln.parent), row[ln.member])
 	}
 	add(kind, row[memberSourceKey])
 	return out
 }
 
-// nextChunk is the dry-run chunk of s from row start: as many rows as fit [MaxChunkBytes] and
+// nextChunk is the dry-run chunk of k from row position start: as many rows as fit [MaxChunkBytes] and
 // bulkimport.MaxRows (and their assume_keys within bulkimport.MaxAssumeKeys), with its end.
-func (s *sheetRun) nextChunk(start int, fileName string, passed map[string]map[string]bool) (client.Request, int, error) {
-	kind := s.data.Sheet.Kind
+func (k *kindRun) nextChunk(start int, fileName string, passed map[string]map[string]bool) (client.Request, int, error) {
+	kind := k.route.Kind
 	envelope, err := encodedLen(client.Request{DryRun: true, ImportID: "00000000-0000-0000-0000-000000000000", FileName: fileName, Rows: []map[string]string{}})
 	if err != nil {
 		return client.Request{}, 0, err
@@ -242,8 +278,8 @@ func (s *sheetRun) nextChunk(start int, fileName string, passed map[string]map[s
 	held := map[string]map[string]bool{}
 	var order []assumed
 	end := start
-	for ; end < len(s.data.Rows) && end-start < bulkimport.MaxRows; end++ {
-		row := s.data.Rows[end].Members
+	for ; end < len(k.rows) && end-start < bulkimport.MaxRows; end++ {
+		row := k.payload[end]
 		cost, err := encodedLen(row)
 		if err != nil {
 			return client.Request{}, 0, err
@@ -260,7 +296,7 @@ func (s *sheetRun) nextChunk(start int, fileName string, passed map[string]map[s
 		}
 		if size+cost >= MaxChunkBytes || keys+len(adds) > bulkimport.MaxAssumeKeys {
 			if end == start {
-				return client.Request{}, 0, fmt.Errorf("%s row %d is over the %d bytes one request may carry", s.data.Sheet.Name, s.data.Rows[end].Number, MaxChunkBytes)
+				return client.Request{}, 0, fmt.Errorf("%s row %d is over the %d bytes one request may Carry", k.sheet.data.Sheet.Name, k.number(end), MaxChunkBytes)
 			}
 			break
 		}
@@ -270,7 +306,7 @@ func (s *sheetRun) nextChunk(start int, fileName string, passed map[string]map[s
 			order = append(order, a)
 		}
 	}
-	req := client.Request{DryRun: true, ImportID: s.importID, FileName: fileName, LastChunk: end == len(s.data.Rows), Rows: s.rows(start, end)}
+	req := client.Request{DryRun: true, ImportID: k.importID, FileName: fileName, LastChunk: end == len(k.rows), Rows: k.payload[start:end]}
 	for _, a := range order {
 		if req.AssumeKeys == nil {
 			req.AssumeKeys = map[string][]string{}
@@ -288,25 +324,49 @@ func encodedLen(v any) (int, error) {
 	return len(b), nil
 }
 
+// tally counts outcomes by state into sum.
+func (sum *SheetSummary) tally(outcomes []client.Landed) {
+	for _, o := range outcomes {
+		switch o.State {
+		case bulkimport.StateCreated:
+			sum.Created++
+		case bulkimport.StateIncomplete:
+			sum.Incomplete++
+		case bulkimport.StateAlreadyThere:
+			sum.AlreadyThere++
+		case bulkimport.StateToFix:
+			sum.ToFix++
+		}
+	}
+}
+
+// summarise is one summary per (sheet, kind), in run order, then one with an empty Kind for a sheet's
+// rows no kind took (answered to fix by the importer), when it has any.
 func summarise(runs []*sheetRun) []SheetSummary {
 	out := make([]SheetSummary, 0, len(runs))
 	for _, s := range runs {
-		sum := SheetSummary{Sheet: s.data.Sheet.Name, Kind: s.data.Sheet.Kind, ImportID: s.importID, Refused: s.data.Refused}
-		for _, o := range s.outcomes {
-			switch o.State {
-			case bulkimport.StateCreated:
-				sum.Created++
-			case bulkimport.StateIncomplete:
-				sum.Incomplete++
-			case bulkimport.StateAlreadyThere:
-				sum.AlreadyThere++
-			case bulkimport.StateToFix:
-				sum.ToFix++
-			}
+		for _, k := range s.kinds {
+			sum := SheetSummary{Sheet: s.data.Sheet.Name, Kind: k.route.Kind, ImportID: k.importID, Refused: s.data.Refused}
+			sum.tally(k.outcomes)
+			out = append(out, sum)
 		}
-		out = append(out, sum)
+		if sum := (SheetSummary{Sheet: s.data.Sheet.Name}); s.unroutedCount() > 0 {
+			sum.tally(s.local)
+			out = append(out, sum)
+		}
 	}
 	return out
+}
+
+// unroutedCount is the number of rows no kind took.
+func (s *sheetRun) unroutedCount() int {
+	n := 0
+	for _, o := range s.local {
+		if o.State != "" {
+			n++
+		}
+	}
+	return n
 }
 
 func printSummaries(w io.Writer, runs []*sheetRun, sums []SheetSummary, dryRun bool, err error, warning string) {
@@ -316,20 +376,38 @@ func printSummaries(w io.Writer, runs []*sheetRun, sums []SheetSummary, dryRun b
 	if dryRun && err == nil {
 		_, _ = fmt.Fprintln(w, "Dry run: nothing was written.")
 	}
-	for i, s := range sums {
-		switch {
-		case s.Refused != "":
-			_, _ = fmt.Fprintf(w, "%s: refused, %s; not imported\n", s.Sheet, s.Refused)
-		case len(runs[i].data.Rows) == 0:
-			_, _ = fmt.Fprintf(w, "%s: no rows\n", s.Sheet)
-		case s.ImportID == "":
-			_, _ = fmt.Fprintf(w, "%s: not sent\n", s.Sheet)
-		default:
-			_, _ = fmt.Fprintf(w, "%s: created %d · incomplete %d · already there %d · to fix %d\n",
-				s.Sheet, s.Created, s.Incomplete, s.AlreadyThere, s.ToFix)
+	i := 0
+	for _, r := range runs {
+		if r.data.Refused != "" {
+			_, _ = fmt.Fprintf(w, "%s: refused, %s; not imported\n", r.data.Sheet.Name, r.data.Refused)
+			i += len(r.kinds)
+			continue
+		}
+		for _, k := range r.kinds {
+			s := sums[i]
+			i++
+			switch {
+			case len(r.data.Rows) == 0:
+				_, _ = fmt.Fprintf(w, "%s: no rows\n", k.label())
+			case len(k.rows) == 0:
+				_, _ = fmt.Fprintf(w, "%s: no rows of this kind\n", k.label())
+			case s.ImportID == "":
+				_, _ = fmt.Fprintf(w, "%s: not sent\n", k.label())
+			default:
+				_, _ = fmt.Fprintf(w, "%s: %s\n", k.label(), s.counts())
+			}
+		}
+		if r.unroutedCount() > 0 {
+			s := sums[i]
+			i++
+			_, _ = fmt.Fprintf(w, "%s (no %s): %s\n", r.data.Sheet.Name, r.data.Sheet.RoutedBy, s.counts())
 		}
 	}
 	if warning != "" {
 		_, _ = fmt.Fprintln(w, warning)
 	}
+}
+
+func (s SheetSummary) counts() string {
+	return fmt.Sprintf("created %d · incomplete %d · already there %d · to fix %d", s.Created, s.Incomplete, s.AlreadyThere, s.ToFix)
 }

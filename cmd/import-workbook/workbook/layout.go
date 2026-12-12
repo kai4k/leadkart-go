@@ -3,6 +3,11 @@
 // twin is docs/import/workbook-v1.md; a test keeps the two identical.
 package workbook
 
+import (
+	"slices"
+	"strings"
+)
+
 // Version is the only workbook version the importer reads.
 const Version = 1
 
@@ -51,10 +56,29 @@ type Column struct {
 // Info is true for an information column (Notes, Filled from): read for the person, never sent to Go.
 func (c Column) Info() bool { return c.Member == "" }
 
-// Sheet is one sheet of the workbook, imported as one bulk-import kind.
+// KindRoute is one bulk-import kind a sheet lands as (design 2026-12-12 §4.3: a sheet lands as one or
+// more kinds, each with its own route, import and rows).
+type KindRoute struct {
+	// Kind is the bulk-import kind (bulkimport.Kind) and the key of its import.
+	Kind string
+	// Path is the kind's bulk route (POST).
+	Path string
+	// Members are the JSON members the kind's row carries; nil is every member of the sheet.
+	Members []string
+	// Filter picks the sheet rows the kind takes, by their members; nil is every row.
+	Filter func(members map[string]string) bool
+}
+
+// Sheet is one sheet of the workbook, imported as one or more bulk-import kinds, in link order (a
+// kind's parent is an earlier kind).
 type Sheet struct {
-	Name       string
-	Kind       string // suppliers | products | batches | customer_accounts | opening_bills
+	Name string
+	// Key names the sheet in the contract doc: suppliers, products, batches, customers, opening_bills.
+	Key   string
+	Kinds []KindRoute
+	// RoutedBy is the member whose value picks the kind of a row (party_kind); "" when every row
+	// lands as every kind.
+	RoutedBy   string
 	NameColumn string
 	Columns    []Column
 }
@@ -88,17 +112,37 @@ func requiredWhen(c Column, condition string) Column {
 }
 
 // sheet frames the columns with Source key first and Notes, Filled from last.
-func sheet(name, kind, nameColumn string, cols ...Column) Sheet {
+func sheet(name, key, nameColumn string, kinds []KindRoute, cols ...Column) Sheet {
 	all := []Column{required(text("Source key", "source_key"))}
 	all = append(all, cols...)
 	all = append(all, Column{Name: "Notes", Type: Text}, Column{Name: "Filled from", Type: Text})
-	return Sheet{Name: name, Kind: kind, NameColumn: nameColumn, Columns: all}
+	return Sheet{Name: name, Key: key, Kinds: kinds, NameColumn: nameColumn, Columns: all}
+}
+
+// one is the single kind of a sheet that lands as one.
+func one(kind, path string) []KindRoute { return []KindRoute{{Kind: kind, Path: path}} }
+
+// membersOf are the members of cols, information columns left out, without the dropped ones.
+func membersOf(cols []Column, drop ...string) []string {
+	var out []string
+	for _, c := range cols {
+		if !c.Info() && !slices.Contains(drop, c.Member) {
+			out = append(out, c.Member)
+		}
+	}
+	return out
+}
+
+// partyKindIs picks the Open bills rows of a party kind (Customer or Supplier, in any case).
+func partyKindIs(kind string) func(map[string]string) bool {
+	return func(m map[string]string) bool { return strings.EqualFold(strings.TrimSpace(m["party_kind"]), kind) }
 }
 
 // V1 returns the v1 sheets in link order: a link only points at an earlier sheet.
 func V1() []Sheet {
+	customers, openBills := customersSheet(), openBillsSheet()
 	return []Sheet{
-		sheet("Suppliers", "suppliers", "Name",
+		sheet("Suppliers", "suppliers", "Name", one("suppliers", "/api/v1/purchase/suppliers/bulk"),
 			required(text("Name", "name")),
 			choice("Kind", "kind", "Manufacturer", "Supplier", "Packing", "Other"),
 			text("Address 1", "address_1"),
@@ -116,7 +160,7 @@ func V1() []Sheet {
 			whole("Payment terms (days)", "payment_terms_days"),
 			choice("Status", "status", "Active", "Inactive"),
 		),
-		sheet("Products", "products", "Name",
+		sheet("Products", "products", "Name", one("products", "/api/v1/inventory/products/bulk"),
 			required(text("Name", "name")),
 			text("SKU", "sku"),
 			text("Packing", "pack_size"),
@@ -132,7 +176,7 @@ func V1() []Sheet {
 			text("Contract manufacturer", "manufacturer"),
 			text("Contract manufacturer key", "manufacturer_key"),
 		),
-		sheet("Batches", "batches", "Batch number",
+		sheet("Batches", "batches", "Batch number", one("batches", "/api/v1/inventory/batches/bulk"),
 			text("Product key", "product_key"),
 			required(text("Batch number", "batch_number")),
 			Column{Name: "Expiry (YYYY-MM)", Member: "expiry", Type: Month},
@@ -144,34 +188,73 @@ func V1() []Sheet {
 			text("Manufacturer key", "manufacturer_key"),
 			text("Manufacturing licence", "manufacturing_licence_number"),
 		),
-		sheet("Customers", "customer_accounts", "Name",
-			required(text("Name", "name")),
-			text("Contact name", "contact_person"),
-			text("Address 1", "address_line1"),
-			text("Address 2", "address_line2"),
-			text("City", "city"),
-			text("District", "district"),
-			text("PIN", "pincode"),
-			text("State", "state"),
-			text("GSTIN", "gstin"),
-			text("PAN", "pan"),
-			text("Drug licence numbers", "drug_licence_numbers"),
-			text("Mobile", "phone"),
-			text("Email", "email"),
-			money("Credit limit (₹)", "credit_limit"),
-			whole("Terms (days)", "terms_days"),
-			text("Business type", "business_type"),
-			text("Medicine system", "medicine_system"),
-		),
-		sheet("Open bills", "opening_bills", "Bill number",
-			choice("Party kind", "party_kind", "Customer", "Supplier"),
-			text("Party key", "party_key"),
-			choice("Entry", "entry", "Bill", "Opening difference"),
-			requiredWhen(text("Bill number", "bill_number"), "Entry is Bill"),
-			date("Bill date", "bill_date"),
-			date("Due date", "due_date"),
-			money("Bill amount (₹)", "bill_amount"),
-			money("Open amount (₹)", "open_amount"),
-		),
+		customers,
+		openBills,
 	}
+}
+
+// customersSheet lands every row twice: as the CRM customer (the lead profile), then as the Orders
+// customer account (its credit terms), the account's parent being the customer of the same key.
+func customersSheet() Sheet {
+	s := sheet("Customers", "customers", "Name", nil,
+		required(text("Name", "name")),
+		text("Contact name", "contact_person"),
+		text("Address 1", "address_line1"),
+		text("Address 2", "address_line2"),
+		text("City", "city"),
+		text("District", "district"),
+		text("PIN", "pincode"),
+		text("State", "state"),
+		text("GSTIN", "gstin"),
+		text("PAN", "pan"),
+		text("Drug licence numbers", "drug_licence_numbers"),
+		text("Mobile", "phone"),
+		text("Email", "email"),
+		money("Credit limit (₹)", "credit_limit"),
+		whole("Terms (days)", "terms_days"),
+		text("Business type", "business_type"),
+		text("Medicine system", "medicine_system"),
+	)
+	s.Kinds = []KindRoute{
+		{Kind: "customers", Path: "/api/v1/crm/customers/bulk", Members: membersOf(s.Columns, "credit_limit", "terms_days")},
+		{Kind: "customer_accounts", Path: "/api/v1/orders/customer-accounts/bulk", Members: []string{"source_key", "credit_limit", "terms_days"}},
+	}
+	return s
+}
+
+// openBillsSheet lands a row by its Party kind: a Customer's as an Orders opening receivable, a
+// Supplier's as a Purchase opening payable; the row drops party_kind. A row with another Party kind
+// lands as neither, and the run answers it to fix.
+func openBillsSheet() Sheet {
+	s := sheet("Open bills", "opening_bills", "Bill number", nil,
+		choice("Party kind", "party_kind", "Customer", "Supplier"),
+		text("Party key", "party_key"),
+		choice("Entry", "entry", "Bill", "Opening difference"),
+		requiredWhen(text("Bill number", "bill_number"), "Entry is Bill"),
+		date("Bill date", "bill_date"),
+		date("Due date", "due_date"),
+		money("Bill amount (₹)", "bill_amount"),
+		money("Open amount (₹)", "open_amount"),
+	)
+	members := membersOf(s.Columns, "party_kind")
+	s.RoutedBy = "party_kind"
+	s.Kinds = []KindRoute{
+		{Kind: "opening_receivables", Path: "/api/v1/orders/opening-receivables/bulk", Members: members, Filter: partyKindIs("Customer")},
+		{Kind: "opening_payables", Path: "/api/v1/purchase/opening-payables/bulk", Members: members, Filter: partyKindIs("Supplier")},
+	}
+	return s
+}
+
+// Carry is the row as the kind's route takes it: the members it names, the others dropped.
+func (r KindRoute) Carry(row map[string]string) map[string]string {
+	if r.Members == nil {
+		return row
+	}
+	out := make(map[string]string, len(r.Members))
+	for _, m := range r.Members {
+		if v, ok := row[m]; ok {
+			out[m] = v
+		}
+	}
+	return out
 }

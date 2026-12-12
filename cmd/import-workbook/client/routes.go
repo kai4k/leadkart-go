@@ -1,30 +1,29 @@
 package client
 
-import "slices"
+import "github.com/leadkart/leadkart-go/cmd/import-workbook/workbook"
 
-// Route is one workbook sheet kind's bulk route (POST) as this client calls it.
+// Route is one bulk-import kind's bulk route (POST) as this client calls it.
 type Route struct {
 	Kind string
 	Path string
 }
 
-// routes is the client's own route table (design 2026-12-12 §4.9: the route table left common),
-// one per workbook v1 sheet kind, pinned to api/openapi.yaml by TestRoutes_MatchTheSpec. The Open
-// bills sheet keeps one route, now the customers' opening-receivables one, until it is split by party kind (Task X3).
-var routes = []Route{
-	{Kind: "suppliers", Path: "/api/v1/purchase/suppliers/bulk"},
-	{Kind: "products", Path: "/api/v1/inventory/products/bulk"},
-	{Kind: "batches", Path: "/api/v1/inventory/batches/bulk"},
-	{Kind: "customer_accounts", Path: "/api/v1/orders/customer-accounts/bulk"},
-	{Kind: "opening_bills", Path: "/api/v1/orders/opening-receivables/bulk"},
+// Routes is the client's route table (design 2026-12-12 §4.9: the route table left common): one route
+// per kind the workbook v1 sheets land as, in link order, as the layout names them and pinned to
+// api/openapi.yaml by TestRoutes_MatchTheSpec.
+func Routes() []Route {
+	var out []Route
+	for _, s := range workbook.V1() {
+		for _, k := range s.Kinds {
+			out = append(out, Route{Kind: k.Kind, Path: k.Path})
+		}
+	}
+	return out
 }
 
-// Routes is the client's route table, a fresh copy.
-func Routes() []Route { return slices.Clone(routes) }
-
-// PathOf is the bulk route of the sheet kind; false for a kind the client does not land.
+// PathOf is the bulk route of the kind; false for a kind the client does not land.
 func PathOf(kind string) (string, bool) {
-	for _, r := range routes {
+	for _, r := range Routes() {
 		if r.Kind == kind {
 			return r.Path, true
 		}

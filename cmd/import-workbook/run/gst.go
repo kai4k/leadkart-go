@@ -41,7 +41,7 @@ func gstCheck(ctx context.Context, rates GSTRates, runs []*sheetRun, dryRun bool
 	}
 	used := map[int]int{} // bps → rows
 	for _, s := range runs {
-		if s.data.Sheet.Kind != string(bulkimport.KindProducts) || s.data.Refused != "" {
+		if s.data.Sheet.Key != string(bulkimport.KindProducts) || s.data.Refused != "" {
 			continue
 		}
 		for _, r := range s.data.Rows {

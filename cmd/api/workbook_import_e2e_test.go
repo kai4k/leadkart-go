@@ -161,7 +161,8 @@ func (im importer) run(t *testing.T, dryRun bool) (map[string]sheetCounts, lande
 		if s.Refused != "" {
 			t.Fatalf("%s refused: %s", s.Sheet, s.Refused)
 		}
-		counts[s.Sheet] = sheetCounts{Created: s.Created, Incomplete: s.Incomplete, AlreadyThere: s.AlreadyThere, ToFix: s.ToFix}
+		c := counts[s.Sheet]
+		counts[s.Sheet] = sheetCounts{Created: c.Created + s.Created, Incomplete: c.Incomplete + s.Incomplete, AlreadyThere: c.AlreadyThere + s.AlreadyThere, ToFix: c.ToFix + s.ToFix}
 	}
 	return counts, rec.landed
 }
@@ -224,7 +225,7 @@ func (l landedRows) rowAnswers(t *testing.T, s workbook.SheetData) []bulkimport.
 	seen := map[string]int{}
 	for _, r := range s.Rows {
 		key := r.Members["source_key"]
-		got := l[s.Sheet.Kind][key]
+		got := l[s.Sheet.Kinds[0].Kind][key]
 		if seen[key] >= len(got) {
 			t.Fatalf("no answer for %s row %d (%s)", s.Sheet.Name, r.Number, key)
 		}
@@ -364,7 +365,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		}
 		// No row is lost: every row of the sheet has exactly one answer, in one state.
 		answered := 0
-		for _, ls := range landed[s.Sheet.Kind] {
+		for _, ls := range landed[s.Sheet.Kinds[0].Kind] {
 			answered += len(ls)
 		}
 		if first[name].rows() != len(s.Rows) || answered != len(s.Rows) {
@@ -379,7 +380,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		}
 	}
 	for _, p := range workbooktest.ProblemRows() {
-		answers := landed[im.sheet(t, p.Sheet).Sheet.Kind][p.SourceKey]
+		answers := landed[im.sheet(t, p.Sheet).Sheet.Kinds[0].Kind][p.SourceKey]
 		if len(answers) == 0 {
 			t.Fatalf("no answer for %s %s", p.Sheet, p.SourceKey)
 		}
@@ -463,7 +464,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	var wantOpen []string
 	for _, p := range workbooktest.ProblemRows() {
 		if p.State == string(bulkimport.StateToFix) {
-			wantOpen = append(wantOpen, inboxKindOf(im.sheet(t, p.Sheet).Sheet.Kind)+" "+p.SourceKey)
+			wantOpen = append(wantOpen, inboxKindOf(im.sheet(t, p.Sheet).Sheet.Key)+" "+p.SourceKey)
 		}
 	}
 	gotOpen := make([]string, 0, len(inbox))

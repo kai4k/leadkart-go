@@ -104,9 +104,9 @@ func TestRead_SheetsInLinkOrder(t *testing.T) {
 	require.NoError(t, err)
 	var kinds []string
 	for _, s := range b.Sheets {
-		kinds = append(kinds, s.Sheet.Kind)
+		kinds = append(kinds, s.Sheet.Key)
 	}
-	require.Equal(t, []string{"suppliers", "products", "batches", "customer_accounts", "opening_bills"}, kinds)
+	require.Equal(t, []string{"suppliers", "products", "batches", "customers", "opening_bills"}, kinds)
 }
 
 func TestRead_RefusesOnlyTheSheetWithoutItsNameColumn(t *testing.T) {

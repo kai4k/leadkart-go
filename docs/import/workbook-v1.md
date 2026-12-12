@@ -6,13 +6,31 @@ This is the contract between whatever builds an import workbook (a MARG exporter
 
 - The workbook is an `.xlsx` file. No other format is read.
 - The sheets are, in link order: Suppliers, Products, Batches, Customers, Open bills. A link only points at an earlier sheet.
-- Each sheet is imported on its own as one import of one bulk-import kind.
+- Each sheet is imported on its own, as one or more bulk-import kinds, each its own import (see "How sheets land").
 - Unknown sheets and unknown columns are ignored with a warning. Missing optional columns are fine.
 - A known column that appears twice in a sheet's header refuses that sheet, naming the column. An unknown column that appears twice is ignored with a warning.
 - Merged cells read only in their top-left cell. The importer warns once per merged range, naming it.
 - A missing `Source key` column or a missing name column refuses that sheet only, not the workbook. Open bills is the exception: its name column, `Bill number`, is required only on a bill, so a sheet without it is read (an opening difference needs none; Go sends each bill back to be fixed).
 - Importer columns hold values, never formulas. A formula cell with no stored value reads as empty, and the importer names the sheet and cell in a warning. It never sends formula text.
 - `Notes` and `Filled from` are information columns. They are never sent to the server. The importer writes its own notes and the server's notes into the result workbook.
+
+## How sheets land
+
+The layout is unchanged: a sheet lands as one or more bulk-import kinds, in link order, and the importer routes each row. Every (sheet, kind) is one import with its own import id, `assume_keys` and result lines; the result workbook shows one row per source row, with the outcomes of its kinds merged: the worst state wins (to fix, then incomplete, then created, then already there) and the reasons are joined.
+
+| Sheet | Kind | Route | Rows | Carries |
+|---|---|---|---|---|
+| Suppliers | `suppliers` | `/api/v1/purchase/suppliers/bulk` | every row | every column |
+| Products | `products` | `/api/v1/inventory/products/bulk` | every row | every column |
+| Batches | `batches` | `/api/v1/inventory/batches/bulk` | every row | every column |
+| Customers | `customers` | `/api/v1/crm/customers/bulk` | every row | every column but `Credit limit` and `Terms (days)` |
+| Customers | `customer_accounts` | `/api/v1/orders/customer-accounts/bulk` | every row, after its customer | `Source key`, `Credit limit`, `Terms (days)` |
+| Open bills | `opening_receivables` | `/api/v1/orders/opening-receivables/bulk` | `Party kind` Customer | every column but `Party kind` |
+| Open bills | `opening_payables` | `/api/v1/purchase/opening-payables/bulk` | `Party kind` Supplier | every column but `Party kind` |
+
+A customer account's parent is the customer of the same `Source key`; a bill's parent is the customer account (receivable) or the supplier (payable) its `Party key` names. A customer held to fix leaves its account waiting for it, and the account lands when the customer is retried.
+
+An Open bills row whose `Party kind` is blank or neither Customer nor Supplier is held by neither kind: the importer never sends it and answers it to fix itself, `party_kind` `required` (blank) or `invalid`.
 
 ## Read me
 
@@ -41,7 +59,7 @@ The `Read me` sheet holds one label per row: the label in column A, its value in
 
 ## Source key
 
-Every sheet starts with `Source key`: required, opaque, at most 200 characters, unique within its sheet and stable across exports, so that running a workbook again is safe. The exporter keeps it stable. For MARG it is the MARG code, and a batch's key is `<item>|<batch>|<expiry>|<mrp>`. Keys are unique per sheet only: product `1001` and supplier `1001` can both exist. A link column (`Product key`, `Manufacturer key`, `Contract manufacturer key`, `Party key`) names a source key on its parent sheet.
+Every sheet starts with `Source key`: required, opaque, at most 200 characters, unique within its sheet and stable across exports, so that running a workbook again is safe. The exporter keeps it stable. For MARG it is the MARG code, and a batch's key is `<item>|<batch>|<expiry>|<mrp>`. Keys are unique per kind only: product `1001` and supplier `1001` can both exist, and so can a customer's bill and a supplier's bill of one Open bills sheet. A link column (`Product key`, `Manufacturer key`, `Contract manufacturer key`, `Party key`) names a source key on its parent sheet.
 
 Only `Source key` and each sheet's name column are required. On Open bills, `Bill number` is required only when `Entry` is `Bill`.
 
@@ -49,7 +67,7 @@ Only `Source key` and each sheet's name column are required. On Open bills, `Bil
 
 A dry run writes nothing, so a sheet's dry run cannot see the rows earlier sheets would land. Each dry-run chunk may carry `assume_keys` (ADR 0081): the source keys, per kind, that the run takes as landed. At most 1,500 keys a chunk, all kinds together (more is `400 import_request_invalid`, `errors: {assume_keys: ["too_many"]}`), so the importer sends only what the chunk needs, never a whole earlier sheet:
 
-- the parent keys its rows reference that passed the earlier sheets' dry runs, per link column (a Batches chunk: the `Product key` and `Manufacturer key` values of its rows; a Products chunk: its `Contract manufacturer key` values; an Open bills chunk: its `Party key` values);
+- the parent keys its rows reference that passed the earlier sheets' dry runs, per link column (a Batches chunk: the `Product key` and `Manufacturer key` values of its rows; a Products chunk: its `Contract manufacturer key` values; an Open bills chunk: its `Party key` values, each of the kind of its party; a Customers account chunk: its own keys, as customers);
 - the keys of its own sheet that passed earlier chunks of this sheet and that this chunk repeats (the server answers the repeat `duplicate_in_workbook`).
 
 The bound is per link column: a chunk of 500 rows references at most 500 parents in each of its link columns (two on Batches, one on Products and Open bills) and repeats at most 500 of its own keys, so the worst chunk, a full Batches chunk, needs 1,500 and the cap always fits. The keys count toward the 1 MiB body limit like the rows (`413 import_chunk_too_large`); a chunk with long keys is sent in fewer rows. A commit never carries `assume_keys`: it sees what earlier commits landed.
@@ -131,7 +149,7 @@ Defaults: `SKU` is the source key when empty. `Drug schedule` is the schedule cl
 
 A batch names its product by `Product key`. `Manufacturer` and `Manufacturer key` link to a supplier when one matches and otherwise stay text. `Mfg date` is optional on every batch. `Opening stock` must be a whole number; a fraction is sent back to be fixed, never rounded.
 
-## Customers (`customer_accounts`)
+## Customers (`customers`)
 
 | Column | Member | Type | Required |
 |---|---|---|---|
