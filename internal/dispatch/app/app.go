@@ -46,9 +46,6 @@ type Application struct {
 type Commands struct {
 	CreateConsignmentNote command.CreateConsignmentNoteHandler
 	RequestDispatch       command.RequestDispatchHandler
-	CompleteDispatch      command.CompleteDispatchHandler
-	FailDispatch          command.FailDispatchHandler
-	CancelForOrder        command.CancelForOrderHandler
 	MarkInTransit         command.MarkInTransitHandler
 	MarkDelivered         command.MarkDeliveredHandler
 	MarkFailed            command.MarkFailedHandler

@@ -11,7 +11,7 @@
 // movements, orders, notes) to compare the whole world before and after a dispatch; no API shows
 // the movement ledger by order, and none moves a batch expiry or a note's request time.
 
-// Dispatch is a saga (design X4E §2, ADR 0072 Amendment): the consignment note asks, Orders locks the
+// Dispatch is a saga (design X4E §2, ADR 0086, which supersedes ADR 0072): the consignment note asks, Orders locks the
 // order, Inventory ships the hold, and the answers settle the order and the note, each step in its own
 // transaction. The proofs run the real adapters on a real Postgres and the production bus (outbox
 // forwarder and router); the note's answer is awaited, never assumed.
@@ -37,11 +37,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	dispatchcommand "github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
@@ -309,6 +312,7 @@ func (r txRig) waitNote(t *testing.T, noteID, status string) dispatchports.Consi
 	t.Helper()
 	var n dispatchports.ConsignmentNoteDto
 	waitFor(t, "the note is "+status, func() bool {
+		n = dispatchports.ConsignmentNoteDto{} // a field the answer leaves out must not keep an earlier poll's value
 		x := r.f.authedJSON(t, http.MethodGet, "/api/v1/dispatch/consignment-notes/"+noteID, r.tok, nil)
 		return x.status == http.StatusOK && json.Unmarshal(x.body, &n) == nil && n.Status == status
 	})
@@ -822,6 +826,15 @@ func (h tapHandler) Handle(ctx context.Context, event any) error {
 // pool of ONE connection (the worker's bus cannot run on one: its forwarder holds the connection). A step that
 // opened a transaction while another is open would wait for a second connection that does not exist, and
 // would run into its deadline. The steps' own events still travel the real bus; no subscriber acts on them.
+// newShipHandler is Inventory's shipping step, wired as the worker wires it, on the pool.
+func newShipHandler(pool *pgxpool.Pool) inventorycommand.ShipOrderForDispatchHandler {
+	tx := pg.NewTransactor(pool)
+	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
+	return inventorycommand.NewShipOrderForDispatchHandler(tx, inventoryadapters.NewStockRequestRepository(pool, tx), inventoryadapters.NewBatchRepository(pool, tx),
+		movements, movements, inventoryadapters.NewPolicyReplicaRepository(pool, tx), inventoryadapters.NewOutboxEnqueuer(), time.Now,
+		func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })
+}
+
 func TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool(t *testing.T) {
 	steps := []string{
 		orderssubscribers.HandlerDispatchRequested, orderssubscribers.HandlerOrderStockShipped, orderssubscribers.HandlerOrderStockShipRefused,
@@ -850,11 +863,10 @@ func TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool(t *testing
 	start := orderscommand.NewStartDispatchHandler(tx, orderRepo, requests, ordersOutbox, time.Now)
 	confirm := orderscommand.NewConfirmDispatchHandler(tx, orderRepo, requests, ordersOutbox, time.Now)
 	reverse := orderscommand.NewReverseDispatchHandler(tx, orderRepo, requests, ordersOutbox, time.Now)
-	movements := inventoryadapters.NewStockMovementRepository(one, tx)
-	ship := inventorycommand.NewShipOrderForDispatchHandler(tx, inventoryadapters.NewStockRequestRepository(one, tx), inventoryadapters.NewBatchRepository(one, tx),
-		movements, movements, inventoryadapters.NewPolicyReplicaRepository(one, tx), inventoryadapters.NewOutboxEnqueuer(), time.Now,
-		func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })
+	ship := newShipHandler(one)
 	notes := dispatchadapters.NewConsignmentNoteRepository(one, tx)
+	request := dispatchcommand.NewRequestDispatchHandler(notes, bridges.CustomerAddress{Facts: crmquery.NewLeadAddressFactsHandler(crmadapters.NewLeadDirectory(one, tx))},
+		func() string { return ids.NewV7().String() }, time.Now, messaging.SagaStallAfter)
 	complete := dispatchcommand.NewCompleteDispatchHandler(notes, time.Now)
 	fail := dispatchcommand.NewFailDispatchHandler(notes, time.Now)
 
@@ -864,7 +876,10 @@ func TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool(t *testing
 		ctx, cancel := context.WithTimeout(r.tenantCtx(t), 30*time.Second)
 		defer cancel()
 		tid := tenant.ID(r.tid)
-		r.dispatched(t, o.noteID, "BDX-1C")
+		// The request step too: the note read, the customer's address read and the note's own update.
+		if err := request.Handle(ctx, dispatchcommand.RequestDispatchCommand{TenantID: tid, ConsignmentNoteID: consignmentnote.ID(o.noteID), DocketNumber: "BDX-1C", RequestedBy: r.actor}); err != nil {
+			t.Fatalf("request (Dispatch): %v", err)
+		}
 		attempt := r.attemptOf(t, o.noteID)
 		if err := start.Handle(ctx, orderscommand.StartDispatchCommand{TenantID: tid, AttemptID: dispatchrequest.ID(attempt), OrderID: order.ID(o.orderID), ConsignmentNoteID: o.noteID, RequestedBy: r.actor}); err != nil {
 			t.Fatalf("start (Orders): %v", err)
@@ -1236,5 +1251,156 @@ func dispatchRefusedWith(t *testing.T, f e2eFixture, tok, noteID, docket, code s
 	})
 	if n.DispatchFailure == nil || n.DispatchFailure.Code != code {
 		t.Fatalf("failure %+v; want %s", n.DispatchFailure, code)
+	}
+}
+
+// failOutboxInserts installs (or removes) a trigger, as the database owner, that makes every
+// insert into the shared outbox fail: a real failure of the one statement that writes the
+// events of the dispatch.
+func failOutboxInserts(t *testing.T, pool *pgxpool.Pool, on bool) {
+	t.Helper()
+	dsn, ok := ownerDSNs.Load(pool)
+	if !ok {
+		t.Fatal("no owner connection recorded for this fixture")
+	}
+	conn, err := pgx.Connect(t.Context(), dsn.(string))
+	if err != nil {
+		t.Fatalf("owner connect: %v", err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	stmts := []string{`DROP TRIGGER IF EXISTS lk_fail_outbox ON common.outbox`, `DROP FUNCTION IF EXISTS common.lk_fail_outbox()`}
+	if on {
+		stmts = []string{
+			`CREATE OR REPLACE FUNCTION common.lk_fail_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected outbox failure'; END $$`,
+			`CREATE TRIGGER lk_fail_outbox BEFORE INSERT ON common.outbox FOR EACH ROW EXECUTE FUNCTION common.lk_fail_outbox()`,
+		}
+	}
+	for _, s := range stmts {
+		if _, err := conn.Exec(context.WithoutCancel(t.Context()), s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+}
+
+// ----- proof 13: Orders refuses before the cancel reaches the note ------------------------
+
+// TestE2E_DispatchSaga_OrdersRefusesACancelledOrderBeforeTheCancelReachesTheNote holds the note's compensation
+// for the cancelled order (its first delivery is dropped, the late copy comes below), so the order of events is fixed: the order is cancelled, the note is dispatched
+// while still pending, Orders refuses (order_not_dispatchable) and the note ends dispatch_failed with that code.
+// Only then does the cancel reach the note, which ends failed.
+func TestE2E_DispatchSaga_OrdersRefusesACancelledOrderBeforeTheCancelReachesTheNote(t *testing.T) {
+	var late atomic.Bool
+	late.Store(true)
+	r := newTxRigWith(t, "dsgcancelfirst", fulfilmentOptions{wrap: func(h cqrs.EventHandler) cqrs.EventHandler {
+		if h.HandlerName() != dispatchsubscribers.HandlerOrderCancelled {
+			return h
+		}
+		return tapHandler{EventHandler: h, swallow: &late} // the cancel is delivered late, below
+	}})
+	o, _, batchID := r.oneLine(t, "SG-CANCELFIRST", 20)
+
+	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); x.status != http.StatusOK {
+		t.Fatalf("cancel: %d %s", x.status, x.body)
+	}
+	if n := r.note(t, o.noteID); n.Status != "pending" {
+		t.Fatalf("the note is %q; want pending (its compensation is held back)", n.Status)
+	}
+	r.dispatched(t, o.noteID, "BDX-CF")
+	n := r.waitNote(t, o.noteID, "dispatch_failed")
+	if n.DispatchFailure == nil || n.DispatchFailure.Code != "order_not_dispatchable" {
+		t.Fatalf("failure %+v; want order_not_dispatchable", n.DispatchFailure)
+	}
+	if st := r.orderState(t, o.orderID); st != "cancelled" {
+		t.Fatalf("the order is %q; want cancelled", st)
+	}
+	if rows, _ := r.movementsOf(t, o.orderID, "outbound"); rows != 0 {
+		t.Fatalf("%d outbound rows; want none", rows)
+	}
+
+	late.Store(false)
+	republish(t, r, ordersevents.Topic, ordersevents.OrderCancelledV1{OrderID: o.orderID, TenantID: r.tid, PriorState: "invoiced", Reason: "changed mind",
+		CancelledAtUTC: time.Now().UTC(), CancelledByMembership: r.actor.String()})
+	if done := r.waitNote(t, o.noteID, "failed"); done.DispatchFailure != nil {
+		t.Fatalf("a failed note shows the dispatch failure %+v", done.DispatchFailure)
+	}
+	waitFor(t, "the cancel releases the hold", func() bool { _, reserved := r.stockOf(t, batchID); return reserved == 0 })
+	if onHand, _ := r.stockOf(t, batchID); onHand != 20 {
+		t.Fatalf("on hand %d; want 20", onHand)
+	}
+}
+
+// ----- proof 14: a fault in the pivot step commits nothing --------------------------------
+
+// TestE2E_DispatchSaga_AFaultInTheShippingStepCommitsNothingAndTheRetryShipsOnce makes the one outbox insert of
+// Inventory's shipping step fail (a real trigger), so the step's stock, ledger row and answer must all roll
+// back; the note stays dispatching with nothing shipped. Once the fault is gone the same delivery ships the
+// hold once and the saga settles the note.
+func TestE2E_DispatchSaga_AFaultInTheShippingStepCommitsNothingAndTheRetryShipsOnce(t *testing.T) {
+	var idle atomic.Bool
+	idle.Store(true)
+	r := newTxRigWith(t, "dsgpivot", fulfilmentOptions{wrap: func(h cqrs.EventHandler) cqrs.EventHandler {
+		if h.HandlerName() != inventorysubscribers.HandlerOrderDispatchStarted {
+			return h
+		}
+		return tapHandler{EventHandler: h, swallow: &idle} // the shipping step is called by hand below
+	}})
+	o, _, batchID := r.oneLine(t, "SG-PIVOT", 20)
+	r.dispatched(t, o.noteID, "BDX-PV")
+	attempt := r.attemptOf(t, o.noteID)
+	var started ordersevents.OrderDispatchStartedV1
+	waitFor(t, "Orders' start reaches the bus", func() bool {
+		seen := r.bus.sagaOf("OrderDispatchStartedV1", o.orderID)
+		if len(seen) == 0 {
+			return false
+		}
+		started, _ = seen[0].event.(ordersevents.OrderDispatchStartedV1)
+		return true
+	})
+	expected := make([]inventorycommand.ProductQuantity, 0, len(started.Items))
+	for _, it := range started.Items {
+		expected = append(expected, inventorycommand.ProductQuantity{ProductID: it.ProductID.String(), Quantity: it.Quantity})
+	}
+	cmd := inventorycommand.ShipOrderForDispatchCommand{TenantID: tenant.ID(r.tid), RequestID: uuid.MustParse(attempt), OrderID: uuid.MustParse(o.orderID),
+		ConsignmentNoteID: uuid.MustParse(o.noteID), Actor: r.actor, Expected: expected}
+	ship := newShipHandler(r.f.Pool)
+	ctx, cancel := context.WithTimeout(r.tenantCtx(t), 30*time.Second)
+	defer cancel()
+
+	failOutboxInserts(t, r.f.Pool, true)
+	err := ship.Handle(ctx, cmd)
+	failOutboxInserts(t, r.f.Pool, false)
+	if err == nil {
+		t.Fatal("the shipping step succeeded with its outbox failing; want the fault returned")
+	}
+	if onHand, reserved := r.stockOf(t, batchID); onHand != 20 || reserved != 10 {
+		t.Fatalf("after the fault: stock on hand %d reserved %d; want 20 and 10", onHand, reserved)
+	}
+	if rel, _ := r.movementsOf(t, o.orderID, "release"); rel != 0 {
+		t.Fatalf("after the fault: %d release rows; want none", rel)
+	}
+	if out, _ := r.movementsOf(t, o.orderID, "outbound"); out != 0 {
+		t.Fatalf("after the fault: %d outbound rows; want none", out)
+	}
+	if got := r.scalar(t, `SELECT count(*)::text FROM inventory.stock_requests WHERE id = $1`, attempt); got != "0" {
+		t.Fatalf("after the fault: %s ledger rows; want none (the request was not decided)", got)
+	}
+	quiet(t)
+	if len(r.bus.sagaOf("OrderStockShippedV1", o.orderID)) != 0 || len(r.bus.sagaOf("OrderStockShipRefusedV1", o.orderID)) != 0 {
+		t.Fatal("after the fault: an answer reached the bus")
+	}
+	if got := r.noteStatus(t, o.noteID); got != "dispatching" {
+		t.Fatalf("after the fault: the note is %q; want dispatching", got)
+	}
+
+	// The delivery is retried: the hold ships once and the saga settles.
+	if err := ship.Handle(ctx, cmd); err != nil {
+		t.Fatalf("the retry: %v", err)
+	}
+	r.waitNote(t, o.noteID, "dispatched")
+	if onHand, reserved := r.stockOf(t, batchID); onHand != 10 || reserved != 0 {
+		t.Fatalf("after the retry: stock on hand %d reserved %d; want 10 and 0", onHand, reserved)
+	}
+	if out, _ := r.movementsOf(t, o.orderID, "outbound"); out != 1 {
+		t.Fatalf("after the retry: %d outbound rows; want 1", out)
 	}
 }

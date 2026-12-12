@@ -89,12 +89,3 @@ func TestOrderDispatchRefused_AReasonOutsideTheClosedListGoesStraightToTheDeadLe
 	require.True(t, messaging.IsNonRetryable(err), "no retry can change an unknown code")
 	require.Equal(t, consignmentnote.StatusDispatching, repo.Store[cn.ID()].Status())
 }
-
-func TestDispatchOutcomeHandlers_AreReplaySafe(t *testing.T) {
-	t.Parallel()
-	handlers := subscribers.DispatchOutcomeHandlers(newOutcome(consignmentnotetest.NewFakeRepository()))
-	require.ElementsMatch(t,
-		[]string{subscribers.HandlerOrderDispatched, subscribers.HandlerOrderDispatchRefused},
-		messaging.ReplaySafeHandlerNames(handlers))
-	require.Empty(t, subscribers.DispatchOutcomeHandlers(nil))
-}

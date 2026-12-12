@@ -1,6 +1,6 @@
 -- LeadKart Go — the Dispatch initiator of the dispatch saga (design X4E §2, §8, Task X4E-4).
 --
--- The consignment note is the saga's initiator (design X4E, which amends ADR 0072: the dispatch is no longer one transaction): a dispatch request saves it `dispatching`, Orders and Inventory
+-- The consignment note is the saga's initiator (design X4E, ADR 0086, which supersedes ADR 0072: the dispatch is no longer one transaction): a dispatch request saves it `dispatching`, Orders and Inventory
 -- answer by event, and it ends `dispatched` or `dispatch_failed` with the refusing module's code. dispatch_failed
 -- is not terminal (the note is one per order, so a failure the company can fix is tried again on it).
 --

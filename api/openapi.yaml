@@ -5805,7 +5805,7 @@ paths:
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: "The consignment note as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it: `dispatching`. Dispatch is a saga (ADR 0072 Amendment, design X4E): this call only asks. Orders locks the order and Inventory ships the hold, each in its own transaction, and the answer settles the note `dispatched`, or `dispatch_failed` with `dispatch_failure.code`. Read the note (or wait for `dispatch.consignment_note_dispatched.v1`) for the outcome. The same docket again while `dispatching` is a 200 that changes nothing, and once `stalled` it sends the same attempt again; after `dispatch_failed` a press starts a new attempt (the docket may change)."
+          description: "The consignment note as `GET /dispatch/consignment-notes/{consignmentNoteId}` returns it: `dispatching`. Dispatch is a saga (design X4E, ADR 0086): this call only asks. Orders locks the order and Inventory ships the hold, each in its own transaction, and the answer settles the note `dispatched`, or `dispatch_failed` with `dispatch_failure.code`. Read the note (or wait for `dispatch.consignment_note_dispatched.v1`) for the outcome. The same docket again while `dispatching` is a 200 that changes nothing, and once `stalled` it sends the same attempt again; after `dispatch_failed` a press starts a new attempt (the docket may change)."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConsignmentNoteDto' }
@@ -5815,11 +5815,11 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`dispatch_in_progress` — the note is `dispatching` for another docket (or a person is moving it by hand while the saga runs); wait for the outcome. `invalid_status_transition` — the note is `dispatched` or later with another docket, or `failed`. The refusals of the order and the goods (`order_not_invoiced`, `order_not_dispatchable`, `order_stock_not_held`, `order_stock_mismatch`, `order_stock_expired`) are no longer answers of this call: they arrive as `dispatch_failure.code` on a `dispatch_failed` note, and nothing moved (the order is back in `invoiced`)."
+          description: "`dispatch_in_progress` — the note is `dispatching` for another docket (or a person is moving it by hand while the saga runs); wait for the outcome. `invalid_status_transition` — the note is `in_transit`, `delivered` or `failed`. The refusals of the order and the goods (`order_not_invoiced`, `order_not_dispatchable`, `order_stock_not_held`, `order_stock_mismatch`, `order_stock_expired`) are no longer answers of this call: they arrive as `dispatch_failure.code` on a `dispatch_failed` note, and nothing moved (the order is back in `invoiced`)."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`docket_number_too_long` — over 100 characters; otherwise `invalid_body`; `docket_number_invalid_characters` — the docket number holds the NUL character (U+0000); `missing_field` — the customer has no address (`missing{kind: customer, field: address}`) or, with one, no pincode (`customer` `pincode`): the body names the customer (`missing{kind, record_id, record_name, field, action: dispatch}`), fill it first; the note stays as it was and nothing changes", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`docket_number_too_long` — over 100 characters; otherwise `invalid_body`, which is also the answer for another docket on a note already `dispatched` (the docket is fixed once the goods left); `docket_number_invalid_characters` — the docket number holds the NUL character (U+0000); `missing_field` — the customer has no address (`missing{kind: customer, field: address}`) or, with one, no pincode (`customer` `pincode`): the body names the customer (`missing{kind, record_id, record_name, field, action: dispatch}`), fill it first; the note stays as it was and nothing changes", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/dispatch/consignment-notes/{consignmentNoteId}/in-transit:
@@ -5843,7 +5843,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Invalid status transition
+          description: "`dispatch_in_progress` — the note is `dispatching` (the dispatch saga is running; wait for its outcome). `invalid_status_transition` — any other invalid status transition."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -5871,7 +5871,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Invalid status transition
+          description: "`dispatch_in_progress` — the note is `dispatching` (the dispatch saga is running; wait for its outcome). `invalid_status_transition` — any other invalid status transition."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -5904,7 +5904,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Invalid status transition
+          description: "`dispatch_in_progress` — the note is `dispatching` (the dispatch saga is running; wait for its outcome). `invalid_status_transition` — any other invalid status transition."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -14176,7 +14176,7 @@ components:
         delivered_at:             { type: string, format: date-time }
         failed_at:                { type: string, format: date-time }
         failure_reason:           { type: string }
-        dispatch_requested_at:    { type: string, format: date-time, description: 'When the last dispatch attempt was asked (the saga, ADR 0072 Amendment); absent on a note never asked' }
+        dispatch_requested_at:    { type: string, format: date-time, description: 'When the last dispatch attempt was asked (the saga, design X4E, ADR 0086); absent on a note never asked' }
         stalled:                  { type: boolean, description: 'True while `dispatching` and no answer came within 5 minutes of `dispatch_requested_at`: the same press of Dispatch (same docket) sends the attempt again. Derived on read; absent when false' }
         dispatch_failure:
           type: object

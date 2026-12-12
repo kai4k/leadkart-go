@@ -46,9 +46,6 @@ func wireDispatch(deps hostDeps) dispatchapp.Application {
 		Commands: dispatchapp.Commands{
 			CreateConsignmentNote: dispatchcommand.NewCreateConsignmentNoteHandler(tx, repo, now, newID),
 			RequestDispatch:       dispatchcommand.NewRequestDispatchHandler(repo, customerAddress, newAttemptID, now, messaging.SagaStallAfter),
-			CompleteDispatch:      dispatchcommand.NewCompleteDispatchHandler(repo, now),
-			FailDispatch:          dispatchcommand.NewFailDispatchHandler(repo, now),
-			CancelForOrder:        dispatchcommand.NewCancelForOrderHandler(repo, now),
 			MarkInTransit:         dispatchcommand.NewMarkInTransitHandler(repo, now),
 			MarkDelivered:         dispatchcommand.NewMarkDeliveredHandler(repo, now),
 			MarkFailed:            dispatchcommand.NewMarkFailedHandler(repo, now),

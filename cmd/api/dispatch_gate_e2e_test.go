@@ -120,7 +120,7 @@ func TestE2E_Dispatch_TheGateJudgesTheOrderAndItsGoods(t *testing.T) {
 		}
 	})
 
-	t.Run("invoiced while valid, the month ends with the goods in the warehouse: 409", func(t *testing.T) {
+	t.Run("invoiced while valid, the month ends with the goods in the warehouse: the note fails", func(t *testing.T) {
 		// arch-test:serial — the scenarios share one stack and one company; each runs to completion first.
 		batchID, noteID := flow("GATE-EXP")
 		now := time.Now().UTC()
