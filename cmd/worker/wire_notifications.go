@@ -64,7 +64,6 @@ func wireNotifications(deps hostDeps) moduleWiring {
 		notificationsEmailChangeSub)
 	handlers = append(handlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	handlers = append(handlers, notificationssubscribers.PurchaseAlertHandlers(notificationsPurchaseAlertSub)...)
-	handlers = append(handlers, notificationssubscribers.MembersImportedHandlers(notificationssubscribers.NewMembersImportedSubscriber(notificationsCreate, logger))...)
 	// One device per login (ADR 0079 amendment fix round 1): a sign-in that ends the login's earlier
 	// session tells that company's admins and the member's manager; no other company.
 	signedInElsewhere := bridges.SignedInElsewhere{

@@ -95,19 +95,18 @@ type Commands struct {
 	ListDecidablePermissionRequests command.ListDecidablePermissionRequestsHandler
 
 	// Admin-managed sign-in (ADR 0078): an admin's password reset and email edit
-	// (company and staff), and the email-change request workflow. The approver queue
-	// and the single read decided by authority share the authority facts loader, so
-	// they live with the commands.
-	AdminResetPassword               command.AdminResetPasswordHandler
-	PlatformResetPassword            command.PlatformResetPasswordHandler
-	ChangeUserEmail                  command.ChangeUserEmailHandler
-	ChangePersonEmail                command.ChangePersonEmailHandler
-	CreateEmailChangeRequest         command.CreateEmailChangeRequestHandler
-	CancelEmailChangeRequest         command.CancelEmailChangeRequestHandler
-	DecideEmailChangeRequest         command.DecideEmailChangeRequestHandler
-	StaffDecideEmailChangeRequest    command.StaffDecideEmailChangeRequestHandler
-	ListDecidableEmailChangeRequests command.ListDecidableEmailChangeRequestsHandler
-	AuthorizeEmailChangeRequestView  command.AuthorizeEmailChangeRequestViewHandler
+	// (company and staff), and the email-change request workflow. The approver queues
+	// are queries (OldestDecidablePermissionRequests, DecidableEmailChangeRequests); the
+	// single read decided by authority shares the facts loader, so it lives with the commands.
+	AdminResetPassword              command.AdminResetPasswordHandler
+	PlatformResetPassword           command.PlatformResetPasswordHandler
+	ChangeUserEmail                 command.ChangeUserEmailHandler
+	ChangePersonEmail               command.ChangePersonEmailHandler
+	CreateEmailChangeRequest        command.CreateEmailChangeRequestHandler
+	CancelEmailChangeRequest        command.CancelEmailChangeRequestHandler
+	DecideEmailChangeRequest        command.DecideEmailChangeRequestHandler
+	StaffDecideEmailChangeRequest   command.StaffDecideEmailChangeRequestHandler
+	AuthorizeEmailChangeRequestView command.AuthorizeEmailChangeRequestViewHandler
 }
 
 // Queries aggregates all Identity query handlers. Read-side only — no
@@ -157,4 +156,21 @@ type Queries struct {
 	GetEmailChangeRequest        query.GetEmailChangeRequestHandler
 	ListMyEmailChangeRequests    query.ListMyEmailChangeRequestsHandler
 	ListStaffEmailChangeRequests query.ListStaffEmailChangeRequestsHandler
+
+	// The approver queues the Home and the credentials surface read (decided by authority).
+	OldestDecidablePermissionRequests query.OldestDecidablePermissionRequestsHandler
+	DecidableEmailChangeRequests      query.DecidableEmailChangeRequestsHandler
+
+	// What other modules ask Identity (design 4.1, 4.5): the answers and the rules stay here.
+	CompanyGST                  query.CompanyGSTHandler
+	CompanyName                 query.CompanyNameHandler
+	CompanyGaps                 query.CompanyGapsHandler
+	IsCurrentMember             query.IsCurrentMemberHandler
+	Ancestors                   query.AncestorsHandler
+	RankedHolders               query.RankedHoldersHandler
+	ActiveHoldersOf             query.ActiveHoldersOfHandler
+	MayWork                     query.MayWorkHandler
+	TargetPeople                query.TargetPeopleHandler
+	EmailChangeApprovers        query.EmailChangeApproversHandler
+	SignedInElsewhereRecipients query.SignedInElsewhereRecipientsHandler
 }

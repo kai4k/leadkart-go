@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
@@ -27,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
@@ -304,13 +304,14 @@ func (w *credWorld) workflow() workflowRig {
 	return workflowRig{EmailChangeRequestHandlers: wf, Create: wf.NewCreate(unlimitedAttempts{})}
 }
 
-func listDecidable(t *testing.T, wf workflowRig, a authority.Actor) []*emailchange.Request {
+func (w *credWorld) listDecidable(t *testing.T, a authority.Actor) []query.EmailChangeRequestView {
 	t.Helper()
-	res, err := wf.ListDecidable.Handle(t.Context(), command.ListDecidableEmailChangeRequestsQuery{TenantID: awTenant, Actor: a, PageSize: 50})
+	h := query.NewDecidableEmailChangeRequestsHandler(fakeUoW{}, w.requestsRepo(), command.NewAuthorityReads(w.following(), w.roles, w.personsRepo()), awClock)
+	res, err := h.Handle(t.Context(), query.DecidableEmailChangeRequestsQuery{TenantID: awTenant, Actor: a, PageSize: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return res.Page.Items
+	return res.Items
 }
 
 func authorizeView(t *testing.T, wf workflowRig, id emailchange.ID, a authority.Actor) error {
@@ -1012,11 +1013,11 @@ func TestEmailChangeRequests_CompanyWorkflow(t *testing.T) {
 	if r, _ := w.requests.GetByID(t.Context(), awTenant, first); r.CancelCause() != emailchange.CancelSuperseded {
 		t.Fatalf("first request: %s %s, want superseded", r.State(), r.CancelCause())
 	}
-	if queue := listDecidable(t, wf, adminActor); len(queue) != 1 || queue[0].ID() != second {
+	if queue := w.listDecidable(t, adminActor); len(queue) != 1 || emailchange.ID(queue[0].ID) != second {
 		t.Fatalf("admin queue: %v", queue)
 	}
 	for name, a := range map[string]authority.Actor{"the requester": execActor, "an HR Manager": w.hrActor(t, hr)} {
-		if q := listDecidable(t, wf, a); len(q) != 0 {
+		if q := w.listDecidable(t, a); len(q) != 0 {
 			t.Errorf("%s sees the request in the approver queue", name)
 		}
 	}

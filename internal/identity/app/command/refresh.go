@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -172,7 +173,7 @@ func NewRefreshHandler(
 		panic("command: NewRefreshHandler requires the logins")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewRefreshHandler now required")
 	}
 	bindingKey, err := refreshmint.DeriveClientBindingKey(successorKey)
 	if err != nil {
@@ -360,7 +361,7 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		SecurityStamp: l.SecurityStamp().String(),
 		IsPlatform:    tn.Slug().String() == tenant.PlatformSlug, // match login.go — platform scope must survive refresh
 		IsSuperUser:   authClaims.IsSuperUser,
-		Permissions:   claimPermissionNames(authClaims.Permissions, tn.Slug().String()),
+		Permissions:   permission.ClaimNames(authClaims.Permissions, tn.Slug().String()),
 		Rank:          rankClaim(authClaims.Rank),
 		// Minted from the stored login, like sign-in: the flag survives refresh and
 		// is gone with the first token after the password change.

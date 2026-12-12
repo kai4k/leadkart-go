@@ -35,10 +35,10 @@ type LogoutHandler struct {
 
 // NewLogoutHandler wires the handler. `now` is the explicit time
 // source per the clock-injection refactor — composition root wires
-// `time.Now`. Nil → time.Now.
+// `time.Now`. `now` is required.
 func NewLogoutHandler(families refreshtoken.Repository, persons person.Repository, uow pg.UnitOfWork, now func() time.Time) LogoutHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewLogoutHandler now required")
 	}
 	return LogoutHandler{families: families, sessions: newSessionEnder(persons, uow, "NewLogoutHandler"), now: now}
 }

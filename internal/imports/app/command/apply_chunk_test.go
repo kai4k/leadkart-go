@@ -413,3 +413,20 @@ func TestFakeClaimedKeys_KeepsCompaniesApart(t *testing.T) {
 func claim(key, record string) []bulkimport.Claim {
 	return []bulkimport.Claim{{SourceKey: key, RecordID: record}}
 }
+
+// A hold replayed from the same chunk meets its own row (the id is derived from the chunk): a row a
+// person dismissed since stays dismissed, it is not added again as open.
+func TestApplyChunk_AReplayedHoldLeavesADismissedRowDismissed(t *testing.T) {
+	t.Parallel()
+	r := newApplyRig(t)
+	f := bulkimport.ChunkFacts{ChunkID: uuid.New(), Failed: 1, Holds: []bulkimport.Held{held("P9", `{"sku":"NEM500","source_key":"P9"}`)}}
+	require.NoError(t, r.apply(t, bulkimport.KindProducts, f))
+	row := r.rowOf(t, "products", "P9")
+	require.NoError(t, r.rows.UpdateByID(t.Context(), tenantA, row.ID(), func(x *inbox.Row) (bool, error) {
+		return true, x.Dismiss("duplicate", importlog.Actor{MembershipID: membership.ID(actor.String())}, at)
+	}))
+
+	require.NoError(t, r.apply(t, bulkimport.KindProducts, f))
+
+	require.Equal(t, inbox.StatusDismissed, r.rowOf(t, "products", "P9").Status(), "the one row, still dismissed")
+}

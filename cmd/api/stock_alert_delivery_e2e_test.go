@@ -32,7 +32,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventoryjobs "github.com/leadkart/leadkart-go/internal/inventory/app/jobs"
-	inventorysellability "github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
 	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
@@ -122,7 +121,7 @@ func TestE2E_StockAlerts_AnExpiryAlertReachesTheCompanyAdministrator(t *testing.
 
 	replica := inventoryadapters.NewPolicyReplicaRepository(f.Pool, tx)
 	scanner := inventoryjobs.NewScanner(inventoryadapters.NewAlertScanRepository(f.Pool, tx),
-		inventorysellability.NewResolver(replica, time.Now), log, time.Now)
+		replica, log, time.Now)
 	n, err := scanner.ScanExpiry(t.Context(), tid)
 	if err != nil || n != 2 {
 		t.Fatalf("first expiry scan raised %d alerts, err %v; want 2 (the tier and the expired batch)", n, err)

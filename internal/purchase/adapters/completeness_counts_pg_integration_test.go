@@ -50,7 +50,7 @@ func TestCompletenessCounts_Purchase_MatchTheDomain(t *testing.T) {
 				t.Fatalf("no case for supplier field %q", field)
 			}
 			s, err := supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: uuid.New(),
-				Details: d, Now: supplierImportedAt})
+				Details: d, Now: supplierImportedAt}, anOrigin())
 			require.NoError(t, err)
 			require.NoError(t, repo.Add(ctx, s))
 
@@ -88,7 +88,7 @@ func TestCompletenessCounts_Purchase_Population(t *testing.T) {
 		{Details: supplier.Details{Name: "Box Co", Kind: supplier.KindPacking, StateCode: "27"}},
 	} {
 		in.ID, in.TenantID, in.Operator, in.Now = supplier.ID(ids.NewV7().String()), tid, uuid.New(), supplierImportedAt
-		s, err := supplier.NewImported(in)
+		s, err := supplier.NewImported(in, anOrigin())
 		require.NoError(t, err)
 		require.NoError(t, repo.Add(ctx, s))
 		if !in.Inactive && in.Details.Kind == supplier.KindManufacturer {

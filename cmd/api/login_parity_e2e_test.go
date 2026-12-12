@@ -74,7 +74,8 @@ func newE2EChainFixtureOf(t *testing.T, mutate func(*config.AppConfig),
 	}
 	crm, orders, opts := compose(pool, wiring)
 	// Inventory's catalogue kinds wired, as cmd/api wires them, so the catalogue e2e reaches its handlers.
-	inventory := wireInventory(depsOf(pool, nil), importDeps{Ledger: importLedger(wireImports(depsOf(pool, time.Now)))})
+	imports := wireImports(depsOf(pool, time.Now))
+	inventory := wireInventory(depsOf(pool, nil), importDeps{Ledger: importLedger(imports)})
 	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), inventory, crm, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), orders, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, append(opts, withBulkImports(wiring.BulkImport))...)))
 	t.Cleanup(srv.Close)
 	return e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}, wiring

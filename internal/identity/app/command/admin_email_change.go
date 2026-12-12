@@ -50,7 +50,7 @@ type ChangeUserEmailHandler struct {
 
 // NewChangeUserEmailHandler wires the handler. attempts bounds the edits per acting person
 // (config email_change) and is required (re-review 4 R4): without it `email_taken` would be an
-// unlimited address oracle, so the handler is never built. `now` nil → time.Now.
+// unlimited address oracle, so the handler is never built.
 // newPersonID mints the person the membership moves to when the new address has none.
 func NewChangeUserEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository,
 	families refreshtoken.Repository, requests emailchange.Repository, attempts AttemptLimiter, now func() time.Time, newPersonID func() person.ID,
@@ -59,7 +59,7 @@ func NewChangeUserEmailHandler(guard PersonChangeGuard, memberships membership.R
 		panic("command: NewChangeUserEmailHandler memberships, persons, logins, families, requests, the attempt budget and newPersonID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewChangeUserEmailHandler now required")
 	}
 	w := newAuthorityWriter("NewChangeUserEmailHandler", guard.w.uow, guard.w.lock, memberships, guard.w.facts.roles, persons, now)
 	return ChangeUserEmailHandler{guard: guard, store: newCredentialStore(persons, logins, families, requests).moving(w, newPersonID),
@@ -109,7 +109,7 @@ type ChangePersonEmailHandler struct {
 }
 
 // NewChangePersonEmailHandler wires the handler. attempts bounds the edits per acting person and
-// is required (re-review 4 R4), as for [NewChangeUserEmailHandler]. `now` nil → time.Now.
+// is required (re-review 4 R4), as for [NewChangeUserEmailHandler].
 func NewChangePersonEmailHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository,
 	families refreshtoken.Repository, requests emailchange.Repository, attempts AttemptLimiter, now func() time.Time,
 ) ChangePersonEmailHandler {
@@ -117,7 +117,7 @@ func NewChangePersonEmailHandler(guard PersonChangeGuard, memberships membership
 		panic("command: NewChangePersonEmailHandler memberships, persons, logins, families, requests and the attempt budget required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewChangePersonEmailHandler now required")
 	}
 	return ChangePersonEmailHandler{staff: staffScope{memberships: memberships, guard: guard},
 		store: newCredentialStore(persons, logins, families, requests), attempts: attempts, now: now}

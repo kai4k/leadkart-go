@@ -116,6 +116,7 @@ func TestArch_NoNPlusOneInLoops(t *testing.T) {
 	// a small known catalog (e.g. system roles) — Brandur exception
 	// per "one-shot DDL-shaped initialization is not a request-path
 	// concern".
+	// arch-relaxation: TestArch_NoNPlusOneInLoops | Test code, the composition root and one-shot boot-time seeds iterate a small known set (Brandur: one-shot DDL-shaped initialisation is no request-path concern).
 	allow := []string{
 		"_test.go",
 		"/cmd/",
@@ -197,6 +198,7 @@ func TestArch_HTTPTimeoutsSetExplicit(t *testing.T) {
 
 	// Files where the http.Server intentionally omits one or more
 	// timeouts (long-lived pprof streams etc.).
+	// arch-relaxation: TestArch_HTTPTimeoutsSetExplicit | The pprof admin server omits ReadTimeout for streaming probes.
 	allowFiles := []string{
 		"internal/common/obs/admin.go", // pprof admin server — ReadTimeout omitted for streaming probes
 	}
@@ -342,6 +344,7 @@ func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 
 	// Domain-bounded handlers — explicit allow-list with cited rationale.
 	// Each entry MUST carry a comment explaining the invariant.
+	// arch-relaxation: TestArch_ListHandlersBoundedByPaginationShape | List handlers bounded by a domain invariant or another pagination shape; each entry cites its bound.
 	allow := map[string]string{
 		// Bounded by JWT scope: caller can only see THEIR sessions
 		// (refresh-token families per person, capped at MaxFamiliesPerPerson).

@@ -26,13 +26,16 @@ type ImportedMember struct {
 	RoleIDs []role.ID
 	// ReportsTo is the manager; zero = top of the tree. Never the member itself.
 	ReportsTo ID
+	// ReportsToActive is whether the manager is an Active member now (an existing one; a manager
+	// created in the same chunk starts Inactive): the fact the registered event carries.
+	ReportsToActive bool
 }
 
 // NewImported constructs a membership added by a bulk import: [StatusInactive] (the admin
 // activates imported members as a next step, which issues their passwords), with the row's
-// roles and manager and the import that created it. It records no domain event: the import
-// emits one integration event per committed chunk, never one per member, and the manager
-// change of a new member is recorded in the reporting-line history by the handler. Returns
+// roles and manager and the import that created it. It records [Registered] like [New]; the
+// repository's drain batches a chunk's into one integration event, and the manager change of a new
+// member is recorded in the reporting-line history by the handler. Returns
 // [ErrInvalid] (wrapped) on a zero id, a non-UUID id, role or import id, a duplicate role, a
 // member reporting to itself, or a member created by itself.
 func NewImported(in ImportedMember, now time.Time) (*Membership, error) {
@@ -72,7 +75,7 @@ func NewImported(in ImportedMember, now time.Time) (*Membership, error) {
 		}
 		roles = append(roles, r)
 	}
-	return &Membership{
+	m := &Membership{
 		id:              id,
 		personID:        in.PersonID,
 		tenantID:        in.TenantID,
@@ -82,7 +85,12 @@ func NewImported(in ImportedMember, now time.Time) (*Membership, error) {
 		reportsTo:       reportsTo,
 		createdBy:       createdBy,
 		importID:        importID,
-	}, nil
+	}
+	m.record(Registered{
+		MembershipID: id, PersonID: in.PersonID, TenantID: in.TenantID, ReportsTo: reportsTo,
+		ReportsToActive: !reportsTo.IsZero() && in.ReportsToActive, Source: SourceImport, ImportID: importID, At: m.joinedAt,
+	})
+	return m, nil
 }
 
 // optionalID canonicalises an optional membership id: zero stays zero.

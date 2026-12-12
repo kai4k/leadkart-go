@@ -49,12 +49,12 @@ type GetUserQuery struct {
 
 // GetUserHandler composes membership + person reads.
 type GetUserHandler struct {
-	memberships membership.Repository
-	persons     person.Repository
+	memberships MemberReader
+	persons     PersonReader
 }
 
 // NewGetUserHandler wires the handler.
-func NewGetUserHandler(m membership.Repository, p person.Repository) GetUserHandler {
+func NewGetUserHandler(m MemberReader, p PersonReader) GetUserHandler {
 	if m == nil {
 		panic("query: NewGetUserHandler memberships repository required")
 	}
@@ -96,12 +96,12 @@ type ListUsersQuery struct {
 
 // ListUsersHandler runs the list query.
 type ListUsersHandler struct {
-	memberships membership.Repository
-	persons     person.Repository
+	memberships MemberListReader
+	persons     PersonBatchReader
 }
 
 // NewListUsersHandler wires the handler.
-func NewListUsersHandler(m membership.Repository, p person.Repository) ListUsersHandler {
+func NewListUsersHandler(m MemberListReader, p PersonBatchReader) ListUsersHandler {
 	if m == nil {
 		panic("query: NewListUsersHandler memberships repository required")
 	}
@@ -170,12 +170,12 @@ type ListUsersPagedQuery struct {
 
 // ListUsersPagedHandler runs the keyset list query + Person hydration.
 type ListUsersPagedHandler struct {
-	memberships membership.Repository
-	persons     person.Repository
+	memberships MemberPageReadModel
+	persons     PersonBatchReader
 }
 
 // NewListUsersPagedHandler wires the handler.
-func NewListUsersPagedHandler(m membership.Repository, p person.Repository) ListUsersPagedHandler {
+func NewListUsersPagedHandler(m MemberPageReadModel, p PersonBatchReader) ListUsersPagedHandler {
 	if m == nil {
 		panic("query: NewListUsersPagedHandler memberships repository required")
 	}
@@ -302,14 +302,14 @@ type GetUserOverridesQuery struct {
 
 // GetUserOverridesHandler loads the overrides for callers allowed to change them.
 type GetUserOverridesHandler struct {
-	memberships membership.Repository
-	roles       role.Repository
-	persons     person.Repository
+	memberships MemberReader
+	roles       RolesIncludingInactiveReader
+	persons     PersonReader
 	now         func() time.Time
 }
 
-// NewGetUserOverridesHandler wires the handler. Nil `now` means time.Now.
-func NewGetUserOverridesHandler(m membership.Repository, r role.Repository, p person.Repository, now func() time.Time) GetUserOverridesHandler {
+// NewGetUserOverridesHandler wires the handler. `now` is required.
+func NewGetUserOverridesHandler(m MemberReader, r RolesIncludingInactiveReader, p PersonReader, now func() time.Time) GetUserOverridesHandler {
 	if m == nil {
 		panic("query: NewGetUserOverridesHandler memberships repository required")
 	}
@@ -320,7 +320,7 @@ func NewGetUserOverridesHandler(m membership.Repository, r role.Repository, p pe
 		panic("query: NewGetUserOverridesHandler persons repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("query: NewGetUserOverridesHandler now required")
 	}
 	return GetUserOverridesHandler{memberships: m, roles: r, persons: p, now: now}
 }
@@ -395,10 +395,10 @@ type UserStatusCounts struct {
 type CountUsersByStatusQuery struct{ TenantID tenant.ID }
 
 // CountUsersByStatusHandler reads the counts (one grouped read of the tenant's rows).
-type CountUsersByStatusHandler struct{ memberships membership.Repository }
+type CountUsersByStatusHandler struct{ memberships MemberCountReader }
 
 // NewCountUsersByStatusHandler wires the handler.
-func NewCountUsersByStatusHandler(m membership.Repository) CountUsersByStatusHandler {
+func NewCountUsersByStatusHandler(m MemberCountReader) CountUsersByStatusHandler {
 	if m == nil {
 		panic("query: NewCountUsersByStatusHandler memberships repository required")
 	}

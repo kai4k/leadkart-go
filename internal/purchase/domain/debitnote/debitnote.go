@@ -188,7 +188,7 @@ func New(in NewInput) (*DebitNote, error) {
 	now := in.Now.UTC()
 	d := &DebitNote{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, billID: in.BillID,
 		reason: in.Reason, lines: lines, createdAt: now, createdBy: in.Actor}
-	d.recordEvent(ChangedEvent{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, Action: ActionIssued, At: now})
+	d.recordEvent(Issued{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, At: now})
 	return d, nil
 }
 
@@ -207,7 +207,7 @@ func (d *DebitNote) RecordCreditNote(ref string, now time.Time) error {
 	}
 	d.supplierCreditRef = r
 	d.version++
-	d.recordEvent(ChangedEvent{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, Action: ActionCreditNoteRecorded, At: now.UTC()})
+	d.recordEvent(CreditNoteRecorded{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, At: now.UTC()})
 	return nil
 }
 

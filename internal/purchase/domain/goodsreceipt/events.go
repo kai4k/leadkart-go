@@ -6,22 +6,27 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// Event is the sealed marker every goods-receipt domain event satisfies.
+// Event is the sealed marker every goodsreceipt domain event satisfies.
 type Event interface{ isGoodsReceiptEvent() }
 
-// The actions a [ChangedEvent] names.
-const (
-	ActionPosted = "posted"
-	ActionBilled = "billed"
-)
+// One event per fact (design 2026-12-12 §4.6): each type names one thing that happened.
 
-// ChangedEvent fires when a receipt is posted and when a bill takes part of it.
-type ChangedEvent struct {
+// Posted — a goods receipt was posted.
+type Posted struct {
 	ReceiptID  ID
 	TenantID   tenant.ID
 	SupplierID string
-	Action     string
 	At         time.Time
 }
 
-func (ChangedEvent) isGoodsReceiptEvent() {}
+func (Posted) isGoodsReceiptEvent() {}
+
+// Billed — a bill took part of a receipt.
+type Billed struct {
+	ReceiptID  ID
+	TenantID   tenant.ID
+	SupplierID string
+	At         time.Time
+}
+
+func (Billed) isGoodsReceiptEvent() {}

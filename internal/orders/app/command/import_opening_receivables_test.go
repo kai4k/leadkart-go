@@ -493,5 +493,5 @@ func TestImportOpeningReceivables_RetryLandsUnderTheHeldImport(t *testing.T) {
 
 	_, err = b.h.Handle(t.Context(), command.ImportOpeningReceivablesCommand{TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor},
 		Retry: &bulkimport.RetryOf{Rows: []bulkimport.RowRef{{RowID: ready.RowID, Version: 1}}}})
-	require.ErrorIs(t, err, command.ErrHeldRowMoved)
+	require.ErrorIs(t, err, bulkimport.ErrHeldRowMoved)
 }

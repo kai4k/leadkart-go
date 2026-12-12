@@ -694,6 +694,8 @@ type InventoryBatch struct {
 	SupplierID pgtype.UUID
 	// The LeadKart staff person who imported the batch inside operator scope (ADR 0080); NULL otherwise.
 	OperatorPersonID pgtype.UUID
+	ImportID         pgtype.UUID
+	SourceKey        *string
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
@@ -736,6 +738,8 @@ type InventoryProduct struct {
 	OwnBrand *bool
 	// The LeadKart staff person who imported the product inside operator scope (ADR 0080); NULL otherwise.
 	OperatorPersonID pgtype.UUID
+	ImportID         pgtype.UUID
+	SourceKey        *string
 }
 
 // Append-only stock-movement ledger. Tenant-scoped, FORCE RLS. NO update/delete policies (Vernon IDDD append-only aggregate).
@@ -1486,6 +1490,8 @@ type PurchaseOpeningPayable struct {
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	OperatorPersonID      pgtype.UUID
+	// The key of the workbook row the entry was landed from; NULL for one posted without a key. Unique per company.
+	SourceKey *string
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070 D6, G4). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
@@ -1538,6 +1544,10 @@ type PurchaseSupplier struct {
 	NameKey               *string
 	// The LeadKart staff person who imported the supplier inside operator scope (ADR 0080); NULL otherwise.
 	OperatorPersonID pgtype.UUID
+	// The workbook import that landed the supplier; NULL for one entered by hand.
+	ImportID pgtype.UUID
+	// The key of the workbook row the supplier was landed from; NULL for one entered by hand. Unique per company.
+	SourceKey *string
 }
 
 type PurchaseSupplierPayment struct {

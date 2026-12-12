@@ -69,9 +69,9 @@ func (f *FakeRepository) UpdateByID(_ context.Context, owner login.Owner, update
 	return nil
 }
 
-// UpdateAfterFailedLogins applies the aggregate's own lockout policy to each stored login of ids, the
+// UpdateByIDsOnFailedLogins applies the aggregate's own lockout policy to each stored login of ids, the
 // in-memory twin of the adapter's atomic statement (an integration parity test pins the two).
-func (f *FakeRepository) UpdateAfterFailedLogins(_ context.Context, ids []membership.ID, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
+func (f *FakeRepository) UpdateByIDsOnFailedLogins(_ context.Context, ids []membership.ID, p login.LockoutPolicy, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
 	out := make(map[membership.ID]person.LockoutOutcome, len(ids))
 	for _, id := range ids {
 		l, ok := f.rows[id]
@@ -80,16 +80,16 @@ func (f *FakeRepository) UpdateAfterFailedLogins(_ context.Context, ids []member
 		}
 		was := l.IsLocked(now)
 		before := person.LockoutState{FailedCount: l.FailedLoginCount(), LastFailedAt: l.LastFailedLoginAt(), LockedUntil: l.LockedUntil()}
-		l.RegisterFailedLogin(now)
+		l.RegisterFailedLoginUnder(p, now)
 		_ = l.PullEvents() // a lock is announced once the attempt's outcome is known (AddLockEvents)
 		out[id] = person.LockoutOutcome{FailedCount: l.FailedLoginCount(), LockedUntil: l.LockedUntil(), JustLocked: !was && l.IsLocked(now), Before: before}
 	}
 	return out, nil
 }
 
-// UpdateAfterSuccessfulLogin applies the aggregate's own success rule, refusing to clear a lock in
+// UpdateByIDOnSuccessfulLogin applies the aggregate's own success rule, refusing to clear a lock in
 // force that is not ownLock: the in-memory twin of the adapter's conditional statement.
-func (f *FakeRepository) UpdateAfterSuccessfulLogin(_ context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
+func (f *FakeRepository) UpdateByIDOnSuccessfulLogin(_ context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
 	l, ok := f.rows[id]
 	if !ok {
 		return person.LockoutClear{}, login.ErrNotFound
@@ -102,9 +102,9 @@ func (f *FakeRepository) UpdateAfterSuccessfulLogin(_ context.Context, id member
 	return person.LockoutClear{Cleared: true}, nil
 }
 
-// UpdateAfterAcceptedElsewhere applies the aggregate's own revert rule: the in-memory twin of the
+// UpdateByIDOnAcceptedElsewhere applies the aggregate's own revert rule: the in-memory twin of the
 // adapter's atomic statement.
-func (f *FakeRepository) UpdateAfterAcceptedElsewhere(_ context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
+func (f *FakeRepository) UpdateByIDOnAcceptedElsewhere(_ context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
 	l, ok := f.rows[id]
 	if !ok {
 		return login.ErrNotFound

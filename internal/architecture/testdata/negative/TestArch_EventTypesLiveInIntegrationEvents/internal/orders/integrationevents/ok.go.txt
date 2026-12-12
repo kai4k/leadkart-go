@@ -1,0 +1,5 @@
+package integrationevents
+
+type BarV1 struct{}
+
+func (BarV1) Topic() string { return "orders.bar.v1" }

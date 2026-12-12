@@ -250,18 +250,14 @@ func TestLogout_RevokePersistError_Wrapped(t *testing.T) {
 	}
 }
 
-// TestNewLogoutHandler_NilNow_DefaultsToTimeNow covers the wiring
-// fallback: passing nil for `now` defaults to time.Now. Subtle but
-// load-bearing — composition root passes time.Now explicitly; this
-// ensures the handler never panics on a nil-clock construction.
-func TestNewLogoutHandler_NilNow_DefaultsToTimeNow(t *testing.T) {
+// TestNewLogoutHandler_NilNow_Panics: a handler never defaults its clock (M2); the composition root
+// passes it.
+func TestNewLogoutHandler_NilNow_Panics(t *testing.T) {
 	t.Parallel()
-	fams := refreshtokentest.NewFakeRepository()
-	// Pass nil for now — must not panic.
-	h := command.NewLogoutHandler(fams, persontest.NewFakeRepository(), fakeUoW{}, nil)
-	// Smoke: a zero-arg Handle on empty repo returns nil (idempotent).
-	err := h.Handle(t.Context(), command.LogoutCommand{RefreshTokenPlain: "x"})
-	if err != nil {
-		t.Fatalf("Handle: got %v, want nil", err)
-	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("want a panic on a nil now")
+		}
+	}()
+	command.NewLogoutHandler(refreshtokentest.NewFakeRepository(), persontest.NewFakeRepository(), fakeUoW{}, nil)
 }

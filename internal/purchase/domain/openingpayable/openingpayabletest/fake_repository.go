@@ -27,6 +27,10 @@ func NewFakeRepository() *FakeRepository {
 func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*openingpayable.OpeningPayable) error {
 	seen := map[openingpayable.ID]bool{}
 	keys := f.keys(tenantID)
+	sourceKeys := map[string]bool{}
+	for k := range f.sourceKeys(tenantID) {
+		sourceKeys[k] = true
+	}
 	for _, p := range ps {
 		if p.TenantID() != tenantID {
 			return fmt.Errorf("openingpayabletest: entry %s belongs to another company", p.ID())
@@ -36,6 +40,12 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*op
 		}
 		if keys[p.Key()] {
 			return fmt.Errorf("openingpayabletest: entry %s: %w", p.ID(), openingpayable.ErrDuplicate)
+		}
+		if o := p.Origin(); o != nil {
+			if sourceKeys[o.SourceKey] {
+				return fmt.Errorf("openingpayabletest: entry %s: %w", p.ID(), openingpayable.ErrSourceKeyTaken)
+			}
+			sourceKeys[o.SourceKey] = true
 		}
 		seen[p.ID()], keys[p.Key()] = true, true
 	}
@@ -94,4 +104,27 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id op
 	}
 	f.Store[id] = &cp
 	return nil
+}
+
+// sourceKeys is the set of source keys tenantID's entries carry.
+func (f *FakeRepository) sourceKeys(tenantID tenant.ID) map[string]openingpayable.Keyed {
+	out := map[string]openingpayable.Keyed{}
+	for id, p := range f.Store {
+		if o := p.Origin(); o != nil && p.TenantID() == tenantID {
+			out[o.SourceKey] = openingpayable.Keyed{ID: id, ImportID: o.ImportID}
+		}
+	}
+	return out
+}
+
+// ListIDsBySourceKeys satisfies [openingpayable.Repository].
+func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]openingpayable.Keyed, error) {
+	all := f.sourceKeys(tenantID)
+	out := make(map[string]openingpayable.Keyed, len(keys))
+	for _, k := range keys {
+		if id, ok := all[k]; ok {
+			out[k] = id
+		}
+	}
+	return out, nil
 }

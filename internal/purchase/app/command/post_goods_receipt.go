@@ -79,13 +79,13 @@ type PostGoodsReceiptHandler struct {
 }
 
 // NewPostGoodsReceiptHandler wires the handler; the tolerances (the over-receipt allowance) and both ID
-// factories are required, now nil → time.Now.
+// factories are required, now is required.
 func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, materials material.Repository, products ProductFinder, stock StockReceiver, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() goodsreceipt.ID, newMoveID func() string) PostGoodsReceiptHandler {
 	if newID == nil || newMoveID == nil || limits == nil {
 		panic("command: NewPostGoodsReceiptHandler tolerances and ID factories required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return PostGoodsReceiptHandler{uow: uow, receipts: receipts, orders: orders, suppliers: suppliers, materials: materials, stock: stock,
 		stamper: itemStamper{products: products, materials: materials}, numbers: numbers, limits: limits, now: now, newID: newID, newMoveID: newMoveID}

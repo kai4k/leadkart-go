@@ -20,9 +20,9 @@ func Handlers(identity *IdentityChunksSubscriber) []cqrs.EventHandler {
 	// Replay-safe, for the log and for the inbox. The log: a chunk already in the ledger records
 	// nothing, and a chunk older than the newest one recorded adds its counts without moving the
 	// status back. The inbox: claims add a key once and resolve only OPEN rows, so a late claim never
-	// reopens or rewrites a closed one; a hold arriving late is the row the import found to fix, and
-	// a hold row a person dismissed since is added again as open (the content is still to fix; the
-	// person dismisses it once more); a retried row is applied only at the version its retry read; a
+	// reopens or rewrites a closed one; a hold arriving late is the row the import found to fix: held rows have ids derived from
+	// their chunk, so a hold replayed from the same chunk meets its own row and leaves a dismissed or
+	// resolved one as it is; a retried row is applied only at the version its retry read; a
 	// retry chunk's release carries ids derived from the chunk, so a receiving subscriber takes it once,
 	// and it retries the released rows using the actor and the kinds the event carries (it does not
 	// re-check the actor's permission now).

@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -423,7 +424,7 @@ func newAuthorityWriter(ctor string, uow pg.UnitOfWork, lock AuthorityLocker, m 
 		panic("command: " + ctor + " uow, lock, memberships, roles and persons required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: newAuthorityWriter now required")
 	}
 	return authorityWriter{uow: uow, lock: lock, facts: authorityFacts{memberships: m, roles: r, persons: p}, now: now}
 }
@@ -448,7 +449,7 @@ func newTenantLockWriter(ctor string, uow pg.UnitOfWork, lock AuthorityLocker, n
 		panic("command: " + ctor + " uow and lock required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: newTenantLockWriter now required")
 	}
 	return authorityWriter{uow: uow, lock: lock, now: now}
 }
@@ -490,7 +491,7 @@ func (f authorityFacts) freshActor(ctx context.Context, tenantID tenant.ID, toke
 			viaRoles = append(viaRoles, authority.PermissionNames(r.Permissions())...)
 		}
 	}
-	narrowed := token.NarrowedBy(fresh, permissionNames(m.EffectivePermissions(live, now)), viaRoles)
+	narrowed := token.NarrowedBy(fresh, permission.Names(m.EffectivePermissions(live, now)), viaRoles)
 	if !narrowed.Valid() {
 		return authority.Actor{}, fmt.Errorf("%w: the acting member cannot act", authority.ErrNoAuthority)
 	}

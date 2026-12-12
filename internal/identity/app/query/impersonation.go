@@ -32,11 +32,11 @@ type ListImpersonationSessionsQuery struct {
 // ListImpersonationSessionsHandler runs the list query.
 type ListImpersonationSessionsHandler struct {
 	store   impersonation.Store
-	tenants tenant.Repository
+	tenants CompanyReader
 }
 
 // NewListImpersonationSessionsHandler wires the handler.
-func NewListImpersonationSessionsHandler(store impersonation.Store, tenants tenant.Repository) ListImpersonationSessionsHandler {
+func NewListImpersonationSessionsHandler(store impersonation.Store, tenants CompanyReader) ListImpersonationSessionsHandler {
 	if store == nil {
 		panic("query: NewListImpersonationSessionsHandler store required")
 	}

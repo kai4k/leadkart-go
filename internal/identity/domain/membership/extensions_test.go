@@ -14,7 +14,7 @@ import (
 )
 
 // freshMembership builds a brand-new Active Membership and drains the
-// CreatedEvent so per-test event assertions start from a clean slate.
+// Registered event so per-test event assertions start from a clean slate.
 func freshMembership(t *testing.T) *membership.Membership {
 	t.Helper()
 	m, err := membership.New(

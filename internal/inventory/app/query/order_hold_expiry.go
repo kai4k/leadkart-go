@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 )
 
 // HeldStockReader counts the batches an order still holds units on whose printed
@@ -20,15 +19,17 @@ type HeldStockReader interface {
 // stock that may no longer be sold? The composition root binds Orders' port to it.
 type OrderHoldExpiryHandler struct {
 	reader HeldStockReader
-	window sellability.Resolver
+	policy PolicyReader
+	now    func() time.Time
 }
 
 // NewOrderHoldExpiryHandler wires the handler.
-func NewOrderHoldExpiryHandler(reader HeldStockReader, window sellability.Resolver) OrderHoldExpiryHandler {
+func NewOrderHoldExpiryHandler(reader HeldStockReader, policy PolicyReader, now func() time.Time) OrderHoldExpiryHandler {
 	if reader == nil {
 		panic("query: NewOrderHoldExpiryHandler reader required")
 	}
-	return OrderHoldExpiryHandler{reader: reader, window: window}
+	requireWindow("NewOrderHoldExpiryHandler", policy, now)
+	return OrderHoldExpiryHandler{reader: reader, policy: policy, now: now}
 }
 
 // OrderHoldExpiryQuery names the order whose held stock is checked.
@@ -47,7 +48,7 @@ func (h OrderHoldExpiryHandler) Handle(ctx context.Context, q OrderHoldExpiryQue
 	if orderID == "" {
 		return false, errors.New("order hold expiry: order id required")
 	}
-	w, err := h.window.Resolve(ctx, tenantID)
+	w, err := saleWindow(ctx, h.policy, tenantID, h.now())
 	if err != nil {
 		return false, fmt.Errorf("order hold expiry: %w", err)
 	}

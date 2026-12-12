@@ -206,12 +206,13 @@ func (r *LoginRepository) GetSessionGuard(ctx context.Context, id person.ID) (Se
 	return out, nil
 }
 
-// UpdateAfterFailedLogins satisfies [login.Repository]: one atomic statement counts the attempt on
+// UpdateByIDsOnFailedLogins satisfies [login.Repository]: one atomic statement counts the attempt on
 // each login (see sql/logins.sql), in a platform-scoped transaction of its own (or the ambient
-// one). The policy constants come from the person package, so Go and SQL cannot drift apart (an
-// integration test replays sequences through both). It records no event: a lock is announced
+// one). The policy p is built by the domain ([login.StandardLockoutPolicy]) and the statement takes
+// nothing else, so Go and SQL cannot drift apart (TestLockout_SQLMatchesTheAggregatePolicy
+// replays sequences through both, over several policies). It records no event: a lock is announced
 // once the attempt's outcome is known ([LoginRepository.AddLockEvents]).
-func (r *LoginRepository) UpdateAfterFailedLogins(ctx context.Context, ids []membership.ID, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
+func (r *LoginRepository) UpdateByIDsOnFailedLogins(ctx context.Context, ids []membership.ID, p login.LockoutPolicy, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
 	uids := make([]pgtype.UUID, 0, len(ids))
 	for _, id := range ids {
 		if uid, err := uuid.Parse(id.String()); err == nil {
@@ -226,9 +227,9 @@ func (r *LoginRepository) UpdateAfterFailedLogins(ctx context.Context, ids []mem
 		rows, err := r.q.WithTx(tx).RegisterLoginFailedLogins(ctx, db.RegisterLoginFailedLoginsParams{
 			MembershipIds: uids,
 			Now:           pgconv.PgRequiredTimestamp(now),
-			WindowSecs:    person.LockoutWindow.Seconds(),
-			MaxFailed:     person.MaxFailedLogins,
-			LockSecs:      person.LockoutDuration.Seconds(),
+			WindowSecs:    p.Window.Seconds(),
+			MaxFailed:     int32(p.MaxFailures), //nolint:gosec // a policy knob, small
+			LockSecs:      p.LockFor.Seconds(),
 		})
 		if err != nil {
 			return fmt.Errorf("login repo: register failed logins: %w", err)
@@ -248,9 +249,9 @@ func (r *LoginRepository) UpdateAfterFailedLogins(ctx context.Context, ids []mem
 	return out, nil
 }
 
-// UpdateAfterSuccessfulLogin satisfies [login.Repository]: one conditional statement (see
+// UpdateByIDOnSuccessfulLogin satisfies [login.Repository]: one conditional statement (see
 // sql/logins.sql) clears the login's counter unless a lock other than ownLock is in force.
-func (r *LoginRepository) UpdateAfterSuccessfulLogin(ctx context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
+func (r *LoginRepository) UpdateByIDOnSuccessfulLogin(ctx context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return person.LockoutClear{}, login.ErrNotFound
@@ -287,10 +288,10 @@ func (r *LoginRepository) UpdateAfterSuccessfulLogin(ctx context.Context, id mem
 	return out, nil
 }
 
-// UpdateAfterAcceptedElsewhere satisfies [login.Repository]: one atomic statement (see
+// UpdateByIDOnAcceptedElsewhere satisfies [login.Repository]: one atomic statement (see
 // sql/logins.sql) undoes the attempt's count on the login; a lock it lifts was never announced,
 // so nothing is recorded.
-func (r *LoginRepository) UpdateAfterAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
+func (r *LoginRepository) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return login.ErrNotFound

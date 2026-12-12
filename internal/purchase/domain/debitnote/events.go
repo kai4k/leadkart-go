@@ -6,22 +6,27 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// Event is the sealed marker every debit-note domain event satisfies.
+// Event is the sealed marker every debitnote domain event satisfies.
 type Event interface{ isDebitNoteEvent() }
 
-// The actions a [ChangedEvent] names.
-const (
-	ActionIssued             = "issued"
-	ActionCreditNoteRecorded = "credit_note_recorded" //nolint:gosec // G101 false positive: an event action name, not a credential
-)
+// One event per fact (design 2026-12-12 §4.6): each type names one thing that happened.
 
-// ChangedEvent fires when a debit note is issued and when the supplier's credit-note number is recorded.
-type ChangedEvent struct {
+// Issued — a debit note was issued.
+type Issued struct {
 	NoteID     ID
 	TenantID   tenant.ID
 	SupplierID string
-	Action     string
 	At         time.Time
 }
 
-func (ChangedEvent) isDebitNoteEvent() {}
+func (Issued) isDebitNoteEvent() {}
+
+// CreditNoteRecorded — the supplier's credit-note number was recorded.
+type CreditNoteRecorded struct {
+	NoteID     ID
+	TenantID   tenant.ID
+	SupplierID string
+	At         time.Time
+}
+
+func (CreditNoteRecorded) isDebitNoteEvent() {}

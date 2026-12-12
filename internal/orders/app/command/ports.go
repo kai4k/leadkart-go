@@ -22,7 +22,8 @@ type CustomerKeyReader interface {
 // HeldRowReader reads a row the Import inbox holds, for the owning module's retry (design 2026-12-12
 // §4.2.3): its import, kind, key, payload (the row as sent, or as last edited), version and whether it
 // is still open. The composition root binds it to Imports' query. A row the inbox does not hold is
-// [ErrHeldRowNotFound].
+// [bulkimport.ErrHeldRowNotFound] (and only for such a row: any other failure, an unbound reader
+// included, is another error).
 type HeldRowReader interface {
 	HeldRow(ctx context.Context, tenantID tenant.ID, rowID uuid.UUID) (bulkimport.HeldRowView, error)
 }

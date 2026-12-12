@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
@@ -62,21 +61,21 @@ type ShipOrderStockHandler struct {
 	batches       batch.Repository
 	movements     stockmovement.Repository
 	ledger        ReservationLedger
-	window        sellability.Resolver
+	policy        PolicyReader
 	now           func() time.Time
 	newMovementID func() stockmovement.ID
 }
 
-// NewShipOrderStockHandler wires the handler. newMovementID required; now nil → time.Now.
-func NewShipOrderStockHandler(batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, window sellability.Resolver, now func() time.Time, newMovementID func() stockmovement.ID) ShipOrderStockHandler {
+// NewShipOrderStockHandler wires the handler. newMovementID and the clock are required.
+func NewShipOrderStockHandler(batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ShipOrderStockHandler {
 	if newMovementID == nil {
 		panic("command: NewShipOrderStockHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewShipOrderStockHandler now required")
 	}
 	return ShipOrderStockHandler{
-		batches: batches, movements: movements, ledger: ledger, window: window,
+		batches: batches, movements: movements, ledger: ledger, policy: policy,
 		now: now, newMovementID: newMovementID,
 	}
 }
@@ -109,7 +108,7 @@ func (h ShipOrderStockHandler) Handle(ctx context.Context, cmd ShipOrderStockCom
 	now := h.now()
 	// The shipment is judged on the company business day: units reserved before the
 	// printed expiry cannot ship after it (the outbound is refused, the tx rolls back).
-	w, err := h.window.Resolve(ctx, cmd.TenantID)
+	w, err := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
 	if err != nil {
 		return ShipOrderStockResult{}, fmt.Errorf("ship order stock: %w", err)
 	}

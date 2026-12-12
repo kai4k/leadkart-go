@@ -7,7 +7,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 )
 
 // ImportActor is who lands a bulk import's rows in the effective company (bulkimport.Actor, ADR 0080,
@@ -43,30 +42,4 @@ func ImportCaller(ctx context.Context) (tenancy.ID, bulkimport.Actor, bool) {
 		return "", bulkimport.Actor{}, false
 	}
 	return tenancy.ID(tid), actor, true
-}
-
-// importPermission is the permission that imports each per-row kind (design 2026-12-12 D5): the module's
-// own import permission, the one the kind's bulk route is gated by.
-var importPermission = map[bulkimport.Kind]string{
-	bulkimport.KindUsers:              permission.IdentityPermissions.Users.Import,
-	bulkimport.KindSuppliers:          permission.IdentityPermissions.Purchase.Suppliers.Import,
-	bulkimport.KindProducts:           permission.IdentityPermissions.Inventory.Catalog.Import,
-	bulkimport.KindBatches:            permission.IdentityPermissions.Inventory.Catalog.Import,
-	bulkimport.KindCustomers:          permission.IdentityPermissions.Crm.Customers.Import,
-	bulkimport.KindCustomerAccounts:   permission.IdentityPermissions.Orders.Customers.Import,
-	bulkimport.KindOpeningReceivables: permission.IdentityPermissions.Orders.Customers.Import,
-	bulkimport.KindOpeningPayables:    permission.IdentityPermissions.Purchase.Suppliers.Import,
-}
-
-// ImportableKinds are the kinds the caller on ctx may import, in [bulkimport.Kinds] order: the cascade
-// of a retry releases the rows waiting on what it lands only for these (design §4.2.3). Empty without
-// claims.
-func ImportableKinds(ctx context.Context) []bulkimport.Kind {
-	var out []bulkimport.Kind
-	for _, k := range bulkimport.Kinds() {
-		if perm, ok := importPermission[k]; ok && Satisfies(ctx, perm) {
-			out = append(out, k)
-		}
-	}
-	return out
 }

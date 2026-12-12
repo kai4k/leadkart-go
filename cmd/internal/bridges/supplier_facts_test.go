@@ -24,15 +24,26 @@ func (supplierFactsReader) SupplierFactsByNames(context.Context, tenant.ID, []st
 	}, nil
 }
 
-// The catalogue import sees Purchase's supplier facts as its own: by id, and by a name only one
+// The catalogue import sees Purchase's supplier facts as its own: by the key it landed under, and by a name only one
 // supplier carries.
 func TestSupplierFacts_AnswersPurchaseFacts(t *testing.T) {
 	t.Parallel()
 	b := SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(supplierFactsReader{})}
-	got, err := b.Facts(t.Context(), tenant.ID("t"), []string{"s1"}, []string{"aster pharma", "Twin"})
+	got, err := b.Facts(t.Context(), tenant.ID("t"), inventorycommand.SupplierFactsAsk{Keys: []string{"SUP-1", "SUP-9"}, Names: []string{"aster pharma", "Twin"}})
 	require.NoError(t, err)
 	require.Equal(t, inventorycommand.SupplierFactSet{
-		ByID:   map[string]inventorycommand.SupplierFact{"s1": {ID: "s1", Name: "Medisun Labs", MfgLicence: "ML-1"}},
+		ByKey:  map[string]inventorycommand.SupplierFact{"SUP-1": {ID: "s1", Name: "Medisun Labs", MfgLicence: "ML-1"}},
 		ByName: map[string]inventorycommand.SupplierFact{"aster pharma": {ID: "s2", Name: "Aster Pharma"}},
 	}, got)
+}
+
+// SUP-1 landed as supplier s1; SUP-9 landed nothing.
+func (supplierFactsReader) SupplierFactsByKeys(_ context.Context, _ tenant.ID, keys []string) (map[string]purchasequery.SupplierFact, error) {
+	out := map[string]purchasequery.SupplierFact{}
+	for _, k := range keys {
+		if k == "SUP-1" {
+			out[k] = purchasequery.SupplierFact{ID: "s1", Name: "Medisun Labs", MfgLicence: "ML-1"}
+		}
+	}
+	return out, nil
 }

@@ -133,11 +133,9 @@ func handleListEmailChangeRequests(log *slog.Logger, a app.Application) http.Han
 		var page pagination.Page[query.EmailChangeRequestView]
 		var err error
 		if role == "approver" {
-			var decidable command.ListDecidableEmailChangeRequestsResult
-			decidable, err = a.Commands.ListDecidableEmailChangeRequests.Handle(r.Context(), command.ListDecidableEmailChangeRequestsQuery{
+			page, err = a.Queries.DecidableEmailChangeRequests.Handle(r.Context(), query.DecidableEmailChangeRequestsQuery{
 				TenantID: tid, Actor: authn.AuthorityFrom(r.Context()), PageSize: pageSize, Cursor: cursor,
 			})
-			page = query.EmailChangeRequestPage(decidable.Page)
 		} else {
 			page, err = a.Queries.ListMyEmailChangeRequests.Handle(r.Context(), query.ListMyEmailChangeRequestsQuery{
 				TenantID: tid, RequesterMembershipID: mid, Cursor: cursor, PageSize: pageSize,

@@ -1,0 +1,2 @@
+# Pinned topics; the gate must report crm.unpinned.v1 as missing.
+crm.lead_created.v1 $ object required

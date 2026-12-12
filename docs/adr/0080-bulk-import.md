@@ -66,3 +66,7 @@ A company moving to LeadKart arrives with its team, suppliers, products, leads a
 
 - `docs/BFF_API_CHANGES.md` sections 5m, 5n and 5o.
 - `internal/common/bulkimport`, `internal/identity/app/command/import_members.go`, `internal/imports`.
+
+## Amendment 2026-12-12: the kind list (ADR 0084)
+
+The per-row kinds are now `suppliers`, `products`, `batches`, `customers`, `customer_accounts`, `opening_receivables` and `opening_payables`; `users` keeps the strict contract. `opening_bills` is replaced by `opening_receivables` (Orders) and `opening_payables` (Purchase), and `customers` (CRM, permission `crm.customers.import`) is new; `leads` is removed from the list (it was never available). Each kind's module owns its keys and its chunk event, and the import log is fed by those events as before, now also the inbox's feed (ADR 0084). The log's "one module, one read model" decision stands. Gates: `TestArch_SpecImportKindListsAreComponents`, `TestArch_SpecImportKindsAreBulkimportKinds`, `TestArch_SpecImportRowKindsAreThePerRowKinds`.

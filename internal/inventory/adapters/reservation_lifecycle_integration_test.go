@@ -7,7 +7,6 @@ package adapters_test
 
 import (
 	"context"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
 	"testing"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -55,9 +55,9 @@ func newReservationRig(t *testing.T) reservationRig {
 		batches: batches,
 		// movements satisfies both stockmovement.Repository (writer) and
 		// command.ReservationLedger (the outstanding-by-batch reads).
-		reserve: command.NewReserveOrderStockHandler(tx, batches, movements, movements, enq, sellabilitytest.Resolver(fixedNow), clk, newMID),
+		reserve: command.NewReserveOrderStockHandler(tx, batches, movements, movements, enq, policytest.Default(), clk, newMID),
 		release: command.NewReleaseOrderStockHandler(tx, batches, movements, movements, clk, newMID),
-		shipper: command.NewShipOrderStockHandler(batches, movements, movements, sellabilitytest.Resolver(fixedNow), clk, newMID),
+		shipper: command.NewShipOrderStockHandler(batches, movements, movements, policytest.Default(), clk, newMID),
 		tx:      tx,
 	}
 }

@@ -37,12 +37,12 @@ type GetReportingHistoryQuery struct {
 // GetReportingHistoryHandler reads a member's reporting-line history. The route's gate
 // (identity.users.view, or the member themself) is the port's job.
 type GetReportingHistoryHandler struct {
-	memberships membership.Repository
+	memberships MemberReader
 	history     membership.ReportingHistory
 }
 
 // NewGetReportingHistoryHandler wires the handler.
-func NewGetReportingHistoryHandler(m membership.Repository, h membership.ReportingHistory) GetReportingHistoryHandler {
+func NewGetReportingHistoryHandler(m MemberReader, h membership.ReportingHistory) GetReportingHistoryHandler {
 	if m == nil || h == nil {
 		panic("query: NewGetReportingHistoryHandler memberships and history required")
 	}

@@ -107,7 +107,7 @@ type AdminResetPasswordHandler struct {
 	now   func() time.Time
 }
 
-// NewAdminResetPasswordHandler wires the handler. `now` nil → time.Now.
+// NewAdminResetPasswordHandler wires the handler.
 func NewAdminResetPasswordHandler(guard PersonChangeGuard, persons person.Repository, logins login.Repository, families refreshtoken.Repository,
 	tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) AdminResetPasswordHandler {
@@ -115,7 +115,7 @@ func NewAdminResetPasswordHandler(guard PersonChangeGuard, persons person.Reposi
 		panic("command: NewAdminResetPasswordHandler persons, logins, families, tenants and the attempt budget required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAdminResetPasswordHandler now required")
 	}
 	return AdminResetPasswordHandler{guard: guard, store: newCredentialStore(persons, logins, families, nil),
 		temp: temporaryPasswords{tenants: tenants, attempts: attempts}, now: now}
@@ -177,7 +177,7 @@ type PlatformResetPasswordHandler struct {
 
 // NewPlatformResetPasswordHandler wires the handler. attempts bounds the resets per acting person
 // (config admin_password_reset, shared with the company admin's) and is required (re-review 4
-// R4): an unbudgeted reset would mint temporary passwords without limit. `now` nil → time.Now.
+// R4): an unbudgeted reset would mint temporary passwords without limit.
 func NewPlatformResetPasswordHandler(guard PersonChangeGuard, memberships membership.Repository, persons person.Repository, logins login.Repository,
 	families refreshtoken.Repository, tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) PlatformResetPasswordHandler {
@@ -185,7 +185,7 @@ func NewPlatformResetPasswordHandler(guard PersonChangeGuard, memberships member
 		panic("command: NewPlatformResetPasswordHandler memberships, persons, logins, families, tenants and the attempt budget required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewPlatformResetPasswordHandler now required")
 	}
 	return PlatformResetPasswordHandler{staff: staffScope{memberships: memberships, guard: guard},
 		store: newCredentialStore(persons, logins, families, nil), temp: temporaryPasswords{tenants: tenants, attempts: attempts}, now: now}

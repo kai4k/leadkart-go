@@ -11,7 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
-	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -22,14 +22,14 @@ import (
 // HomePermissionRequests is Identity's permission-request queue as the Home reads it, for the caller
 // the request context carries.
 type HomePermissionRequests struct {
-	Queue identitycommand.OldestDecidablePermissionRequestsHandler
+	Queue identityquery.OldestDecidablePermissionRequestsHandler
 }
 
 var _ homequery.PermissionRequestLister = HomePermissionRequests{}
 
 // OldestDecidable satisfies [homequery.PermissionRequestLister].
 func (b HomePermissionRequests) OldestDecidable(ctx context.Context, tenantID tenancy.ID, rows int) (homequery.PermissionRequests, error) {
-	res, err := b.Queue.Handle(ctx, identitycommand.OldestDecidablePermissionRequestsQuery{
+	res, err := b.Queue.Handle(ctx, identityquery.OldestDecidablePermissionRequestsQuery{
 		TenantID: tenant.ID(tenantID), Rows: rows, Actor: authn.AuthorityFrom(ctx),
 	})
 	if err != nil {
@@ -37,7 +37,7 @@ func (b HomePermissionRequests) OldestDecidable(ctx context.Context, tenantID te
 	}
 	out := homequery.PermissionRequests{Count: res.Count, Capped: res.Capped}
 	for _, r := range res.Oldest {
-		out.Oldest = append(out.Oldest, homequery.PendingRow{ID: r.ID().String(), RequesterMembershipID: r.RequesterMembershipID().String(), CreatedAt: r.CreatedAt()})
+		out.Oldest = append(out.Oldest, homequery.PendingRow{ID: r.ID, RequesterMembershipID: r.RequesterMembershipID, CreatedAt: r.CreatedAt})
 	}
 	return out, nil
 }
@@ -45,22 +45,22 @@ func (b HomePermissionRequests) OldestDecidable(ctx context.Context, tenantID te
 // HomeEmailChanges is Identity's email-change queue as the Home reads it, for the caller the request
 // context carries.
 type HomeEmailChanges struct {
-	List identitycommand.ListDecidableEmailChangeRequestsHandler
+	List identityquery.DecidableEmailChangeRequestsHandler
 }
 
 var _ homequery.EmailChangeLister = HomeEmailChanges{}
 
 // Decidable satisfies [homequery.EmailChangeLister].
 func (b HomeEmailChanges) Decidable(ctx context.Context, tenantID tenancy.ID, window int) (homequery.EmailChangeRequests, error) {
-	res, err := b.List.Handle(ctx, identitycommand.ListDecidableEmailChangeRequestsQuery{
+	res, err := b.List.Handle(ctx, identityquery.DecidableEmailChangeRequestsQuery{
 		TenantID: tenant.ID(tenantID), Actor: authn.AuthorityFrom(ctx), PageSize: window,
 	})
 	if err != nil {
 		return homequery.EmailChangeRequests{}, fmt.Errorf("email changes: %w", err)
 	}
-	out := homequery.EmailChangeRequests{HasMore: res.Page.HasMore}
-	for _, r := range res.Page.Items {
-		out.Rows = append(out.Rows, homequery.PendingRow{ID: r.ID().String(), RequesterMembershipID: r.RequesterMembershipID().String(), CreatedAt: r.CreatedAt()})
+	out := homequery.EmailChangeRequests{HasMore: res.HasMore}
+	for _, r := range res.Items {
+		out.Rows = append(out.Rows, homequery.PendingRow{ID: r.ID, RequesterMembershipID: r.RequesterMembershipID, CreatedAt: r.CreatedAt})
 	}
 	return out, nil
 }

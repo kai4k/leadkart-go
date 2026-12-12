@@ -55,7 +55,7 @@ type RevokeFamiliesOnSecurityChange struct {
 // the production wiring point passes *adapters.RefreshTokenFamilyRepository.
 //
 // `now` is the explicit time source per the clock-injection refactor —
-// composition root wires `time.Now`. Nil → time.Now.
+// composition root wires `time.Now`. `now` is required.
 func NewRevokeFamiliesOnSecurityChange(
 	families refreshtoken.Repository,
 	log *slog.Logger,
@@ -65,7 +65,7 @@ func NewRevokeFamiliesOnSecurityChange(
 		panic("subscribers: NewRevokeFamiliesOnSecurityChange log required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("subscribers: NewRevokeFamiliesOnSecurityChange now required")
 	}
 	return &RevokeFamiliesOnSecurityChange{
 		families: families,
@@ -163,10 +163,6 @@ func (h *RevokeFamiliesOnSecurityChange) revokeAllForTenant(ctx context.Context,
 			return fmt.Errorf("subscribers: list families for tenant %s: %w", tenantID, err)
 		}
 		if len(page) == 0 {
-			if total > 0 {
-				h.log.InfoContext(ctx, "revoked families on tenant status change",
-					"tenant_id", tenantID, "reason", reason, "count", total)
-			}
 			return nil
 		}
 		now := h.now()
@@ -233,10 +229,6 @@ func (h *RevokeFamiliesOnSecurityChange) revokeForTenantOpenedBy(
 		}
 		count++
 	}
-	if count > 0 {
-		h.log.InfoContext(ctx, "revoked tenant-scoped families on a membership change",
-			"person_id", personID, "tenant_id", tenantID, "count", count)
-	}
 	return nil
 }
 
@@ -280,7 +272,5 @@ func (h *RevokeFamiliesOnSecurityChange) revokeAll(
 			return fmt.Errorf("revoke family %s: %w", f.ID(), err)
 		}
 	}
-	h.log.InfoContext(ctx, "revoked families on security change",
-		"person_id", personID, "reason", reason, "count", len(actives))
 	return nil
 }

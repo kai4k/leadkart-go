@@ -9,7 +9,6 @@ import (
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	inventorysellability "github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
@@ -21,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -29,8 +29,8 @@ import (
 // wirePurchase wires the Purchase module. A goods receipt and a debit note are each ONE tenant
 // transaction that also moves Inventory's stock (ADR 0072 shape): the two stock steps are Inventory's own
 // commands, bound here, and every repository they call joins the transaction the handler opens. The
-// supplier import lands through imports.Ledger (its route spends the bulk budget at the port); a zero importDeps (a fixture
-// that imports nothing) leaves it unwired.
+// supplier import lands on the suppliers' own keys (its route spends the bulk budget at the port); a zero
+// importDeps (a fixture that imports nothing) leaves it unwired.
 func wirePurchase(deps hostDeps, imports importDeps) purchaseapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	suppliers := purchaseadapters.NewSupplierRepository(pool, tx)
@@ -60,15 +60,14 @@ func wirePurchase(deps hostDeps, imports importDeps) purchaseapp.Application {
 	batches := inventoryadapters.NewBatchRepository(pool, tx)
 	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
 	policy := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
-	window := inventorysellability.NewResolver(policy, now)
 	// the receipt and bill tolerances are the company's commerce policy (PUR-M4), read from Purchase's
 	// own replica of it (ADR 0070 D6, addendum G4)
 	limits := purchaseadapters.NewPolicyReplicaRepository(pool, tx)
 	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
 	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
 	stock := bridges.PurchaseStock{
-		Receive: inventorycommand.NewReceivePurchasedStockHandler(products, batches, movements, window, now, newBatchID, newMovementID),
-		Return:  inventorycommand.NewReturnStockToMakerHandler(batches, movements, window, now, newMovementID),
+		Receive: inventorycommand.NewReceivePurchasedStockHandler(products, batches, movements, policy, now, newBatchID, newMovementID),
+		Return:  inventorycommand.NewReturnStockToMakerHandler(batches, movements, policy, now, newMovementID),
 	}
 	catalogue := bridges.PurchaseProducts{Products: products}
 	company := bridges.PurchaseCompany{Tenants: identityadapters.NewTenantRepository(pool, tx)}
@@ -132,10 +131,13 @@ func wirePurchase(deps hostDeps, imports importDeps) purchaseapp.Application {
 				purchaseadapters.ReorderReader{Reader: base}),
 		},
 	}
-	if imports.Ledger != nil { // else unwired: Purchase serves no import route
-		importSuppliers := purchasecommand.NewImportSuppliersHandler(tx, suppliers, imports.Ledger,
+	if imports.Ledger != nil { // else unwired: Purchase serves no import route (the ledger itself goes with Task X3)
+		importSuppliers := purchasecommand.NewImportSuppliersHandler(tx, suppliers, bridges.UnboundHeldRows{},
 			purchaseadapters.NewOutboxEnqueuer(), now, newSupplierID, ids.NewV7)
 		app.Commands.ImportSuppliers = &importSuppliers
+		importPayables := purchasecommand.NewImportOpeningPayableRowsHandler(tx, openingPayables, suppliers, bridges.UnboundHeldRows{},
+			purchaseadapters.NewOutboxEnqueuer(), now, func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }, ids.NewV7)
+		app.Commands.ImportOpeningPayables = &importPayables
 	}
 	return app
 }

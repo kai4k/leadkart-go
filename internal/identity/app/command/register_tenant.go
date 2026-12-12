@@ -113,7 +113,7 @@ func (h RegisterTenantHandler) WithBreachChecker(c passwordpolicy.Checker) Regis
 // has no compile-time knowledge of pgx / sqlc.
 //
 // `now` is the explicit time source per the clock-injection refactor —
-// composition root wires `time.Now`. Nil → time.Now.
+// composition root wires `time.Now`. `now` is required.
 //
 // newTenantID / newPersonID / newMembershipID are the aggregate-ID
 // factories per the `TestArch_HandlersInjectIDFactory` discipline.
@@ -150,7 +150,7 @@ func NewRegisterTenantHandler(
 		panic("command: NewRegisterTenantHandler newMembershipID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewRegisterTenantHandler now required")
 	}
 	return RegisterTenantHandler{
 		uow:             uow,

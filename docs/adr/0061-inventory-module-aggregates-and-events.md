@@ -94,10 +94,10 @@ The catalog stays a single closed set across modules per ADR 0036 + ADR 0051 car
 
 Five wire-stable V1 events, all `TenantScoped` per Identity's pattern:
 
-- `inventory.product_created.v1`
+- `inventory.products_registered.v1` (replaced `product_created.v1`, 2026-12-12) - `source` (`manual` or `import`), `import_id`, `tenant_id`, `items[{product_id}]`: one event per write, so a product made by hand is one item and an import chunk is one event of N items.
 - `inventory.product_updated.v1` — carries `changed_fields[]` for diff-aware subscribers.
 - `inventory.product_deactivated.v1`
-- `inventory.batch_added.v1`
+- `inventory.batches_registered.v1` (replaced `batch_added.v1`, 2026-12-12) - as above with `items[{batch_id, product_id, opening_qty}]`.
 - `inventory.stock_movement_logged.v1` — carries `quantity` (signed) + `new_quantity_on_hand` so downstream can reconcile without re-query.
 - `inventory.batch_filled.v1` (added 2026-12-09, workbook importer) — `BatchFilledV1`, produced by `Batch.Fill` (`PATCH /inventory/batches/{batchId}`) when a fill sets at least one missing field: `batch_id`, `product_id`, `tenant_id`, `filled_fields[]`, `filled_at`, `filled_by_membership_id`, `occurred_at_utc`. Consumers: none yet (the outbox row is the audit trail of who completed the batch). A product fill reuses `inventory.product_updated.v1` (`changed_fields[]`).
 

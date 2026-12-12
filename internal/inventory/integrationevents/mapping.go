@@ -21,15 +21,13 @@ import (
 // wired the integration counterpart" failure.
 func FromDomainEvent(d any) (Event, error) {
 	switch e := d.(type) {
-	case product.CreatedEvent:
-		return ProductCreatedV1{
-			ProductID:             mustParseUUID(e.ProductID.String()),
-			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
-			SKU:                   e.SKU,
-			Name:                  e.Name,
-			CreatedAt:             e.At.UTC(),
-			CreatedByMembershipID: mustParseUUID(e.ActorID.String()),
-			OccurredAtUTC:         e.At.UTC(),
+	case product.Registered:
+		return ProductsRegisteredV1{
+			Source:        e.Source,
+			ImportID:      e.Origin.ImportID,
+			TenantIDClaim: mustParseUUID(e.TenantID.String()),
+			Items:         []ProductRegisteredItem{{ProductID: mustParseUUID(e.ProductID.String())}},
+			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
 	case product.UpdatedEvent:
@@ -60,17 +58,15 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC:             e.At.UTC(),
 		}, nil
 
-	case batch.AddedEvent:
-		return BatchAddedV1{
-			BatchID:             mustParseUUID(e.BatchID.String()),
-			ProductID:           mustParseUUID(e.ProductID.String()),
-			TenantIDClaim:       mustParseUUID(e.TenantID.String()),
-			BatchNumber:         e.BatchNumber,
-			ExpiryDate:          e.ExpiryDate.UTC(),
-			QuantityOnHand:      e.QuantityOnHand,
-			AddedAt:             e.At.UTC(),
-			AddedByMembershipID: mustParseUUID(e.ActorID.String()),
-			OccurredAtUTC:       e.At.UTC(),
+	case batch.Registered:
+		return BatchesRegisteredV1{
+			Source:        e.Source,
+			ImportID:      e.Origin.ImportID,
+			TenantIDClaim: mustParseUUID(e.TenantID.String()),
+			Items: []BatchRegisteredItem{{
+				BatchID: mustParseUUID(e.BatchID.String()), ProductID: mustParseUUID(e.ProductID.String()), OpeningQty: e.OpeningQty,
+			}},
+			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
 	case batch.FilledEvent:

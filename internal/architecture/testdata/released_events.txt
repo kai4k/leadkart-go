@@ -1,0 +1,3 @@
+# Released integration-event schemas (ADR 0082, design §4.7).
+# LK_EVENTS_BASELINE_PENDING: Task X6 records the baseline with LK_RECORD_EVENTS=1 and removes this line.
+# One line per field: topic field json-type required|optional.

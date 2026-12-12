@@ -36,20 +36,6 @@ const (
 	ErrCodeInternalError = "internal_error"
 )
 
-// kindPermission is the permission that reads each kind's imports: the one that runs them (design D5).
-// Every kind has one; a kind with no entry would answer 400 import_kind_unavailable. The workbook kinds
-// (ADR 0081) read by their module's import permission.
-var kindPermission = map[bulkimport.Kind]string{
-	bulkimport.KindUsers:              permission.IdentityPermissions.Users.Import,
-	bulkimport.KindSuppliers:          permission.IdentityPermissions.Purchase.Suppliers.Import,
-	bulkimport.KindProducts:           permission.IdentityPermissions.Inventory.Catalog.Import,
-	bulkimport.KindBatches:            permission.IdentityPermissions.Inventory.Catalog.Import,
-	bulkimport.KindCustomers:          permission.IdentityPermissions.Crm.Customers.Import,
-	bulkimport.KindCustomerAccounts:   permission.IdentityPermissions.Orders.Customers.Import,
-	bulkimport.KindOpeningReceivables: permission.IdentityPermissions.Orders.Customers.Import,
-	bulkimport.KindOpeningPayables:    permission.IdentityPermissions.Purchase.Suppliers.Import,
-}
-
 // AddRoutes registers the import log's HTTP reads and the import inbox (ADR 0081). When verifier or
 // stampValidator is nil the block stays unregistered (fixtures that only exercise unauthenticated
 // surface pass nil).
@@ -126,7 +112,7 @@ func kindOf(w http.ResponseWriter, r *http.Request, raw string) (bulkimport.Kind
 		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "kind must be one of the import kinds")
 		return "", false
 	}
-	perm, built := kindPermission[kind]
+	perm, built := authn.ImportPermission(kind)
 	if !built {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeImportKindUnavailable, "")
 		return "", false
@@ -161,7 +147,7 @@ func handleGetImport(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		if perm, built := kindPermission[bulkimport.Kind(v.Kind)]; !built || !authn.Satisfies(r.Context(), perm) {
+		if perm, built := authn.ImportPermission(bulkimport.Kind(v.Kind)); !built || !authn.Satisfies(r.Context(), perm) {
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeImportNotFound, "")
 			return
 		}

@@ -89,7 +89,6 @@ func (h *HandoverResults) insert(ctx context.Context, leaver membership.ID, r co
 	if err != nil {
 		return fmt.Errorf("identity subscribers: store handover result: %w", err) // retry
 	}
-	h.log.InfoContext(ctx, "identity: handover result stored", "handover_id", r.HandoverID, "kind", r.Kind, "tenant_id", r.TenantID.String())
 	return nil
 }
 

@@ -1,12 +1,14 @@
 package product_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -17,11 +19,11 @@ func ptr[T any](v T) *T { return &v }
 func TestImport_LeavesMissingOptionalFieldsEmpty(t *testing.T) {
 	t.Parallel()
 	id, tid, actor := freshIDs(t)
-	p, err := product.NewImported(id, tid, actor, uuid.Nil, product.ImportSpec{SKU: "1001", Name: "NEMOCIN 500 INJ", Active: true}, fixedNow)
+	p, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(), product.ImportSpec{SKU: "1001", Name: "NEMOCIN 500 INJ", Active: true}, fixedNow)
 	require.NoError(t, err)
 	require.Equal(t, []string{"dosage_form", "pack_size", "hsn_code", "gst_rate"}, completeness.Fields(p.MissingFields(false)))
 	require.Equal(t, []string{"dosage_form", "pack_size", "hsn_code", "gst_rate", "drug_schedule"}, completeness.Fields(p.MissingFields(true)))
-	require.Empty(t, p.PullEvents())
+	require.Len(t, p.PullEvents(), 1) // Registered only
 	_, hasRate := p.GSTRateBps()
 	require.False(t, hasRate)
 	require.Nil(t, p.OwnBrand())
@@ -33,7 +35,7 @@ func TestImport_LeavesMissingOptionalFieldsEmpty(t *testing.T) {
 func TestImport_MissingFieldsCarryWhatTheyBlock(t *testing.T) {
 	t.Parallel()
 	id, tid, actor := freshIDs(t)
-	p, err := product.NewImported(id, tid, actor, uuid.Nil, product.ImportSpec{SKU: "1001", Name: "NEMOCIN 500 INJ"}, fixedNow)
+	p, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(), product.ImportSpec{SKU: "1001", Name: "NEMOCIN 500 INJ"}, fixedNow)
 	require.NoError(t, err)
 	for _, g := range p.MissingFields(false) {
 		require.Equal(t, completeness.GapOf(completeness.KindProduct, g.Field), g)
@@ -45,7 +47,7 @@ func TestImport_KeepsEveryGivenField(t *testing.T) {
 	t.Parallel()
 	id, tid, actor := freshIDs(t)
 	rateID, classID := ids.NewV7().String(), ids.NewV7().String()
-	p, err := product.NewImported(id, tid, actor, uuid.Nil, product.ImportSpec{
+	p, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(), product.ImportSpec{
 		SKU: "1001", Name: "NEMOCIN 500 INJ", DosageForm: "Injection", PackSize: "1 vial", HSNCode: "30049099",
 		GSTRateID: rateID, GSTRateBps: 500, OwnBrand: ptr(true), Active: true, ProductCategory: "Antibiotic",
 		Manufacturer: "Nemo Labs", Composition: "Ceftriaxone", DrugScheduleClassID: classID, DefaultSaleRatePaise: 12000,
@@ -75,7 +77,7 @@ func TestImport_RefusesAMissingOrInvalidRequiredField(t *testing.T) {
 		"schedule not uuid":  {SKU: "1001", Name: "X", DrugScheduleClassID: "B"},
 		"negative sale rate": {SKU: "1001", Name: "X", DefaultSaleRatePaise: -1},
 	} {
-		_, err := product.NewImported(id, tid, actor, uuid.Nil, spec, fixedNow)
+		_, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(), spec, fixedNow)
 		require.ErrorIs(t, err, product.ErrInvalid, name)
 	}
 }
@@ -142,7 +144,7 @@ func TestNormaliseImport_EveryOptionalField(t *testing.T) {
 		{Field: "default_sale_rate_paise", Code: "invalid", Original: "-5"},
 	}, notes)
 	id, tid, actor := freshIDs(t)
-	_, err := product.NewImported(id, tid, actor, uuid.Nil, spec, fixedNow)
+	_, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(), spec, fixedNow)
 	require.NoError(t, err, "a normalised spec always imports")
 }
 
@@ -161,7 +163,7 @@ func TestFill_SetsOnlyMissingFields(t *testing.T) {
 	require.ErrorIs(t, p.Fill(actor, product.Fill{HSNCode: ptr("3003")}, fixedNow), completeness.ErrAlreadySet)
 	require.Equal(t, "30049099", p.HSNCode())
 
-	imported, err := product.NewImported(id, tid, actor, uuid.Nil, product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
+	imported, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(), product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
 	require.NoError(t, err)
 	later := fixedNow.Add(1)
 	require.NoError(t, imported.Fill(actor, product.Fill{HSNCode: ptr(" 3004 "), DosageForm: ptr("Tablet")}, later))
@@ -176,7 +178,7 @@ func TestFill_SetsOnlyMissingFields(t *testing.T) {
 func TestFill_NeverClearsAndValidates(t *testing.T) {
 	t.Parallel()
 	id, tid, actor := freshIDs(t)
-	p, err := product.NewImported(id, tid, actor, uuid.Nil, product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
+	p, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(), product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
 	require.NoError(t, err)
 	require.ErrorIs(t, p.Fill(actor, product.Fill{HSNCode: ptr("")}, fixedNow), product.ErrInvalid)
 	require.ErrorIs(t, p.Fill(actor, product.Fill{HSNCode: ptr("30049")}, fixedNow), product.ErrInvalid)
@@ -199,7 +201,7 @@ func TestFill_NamesTheFieldsAlreadySet(t *testing.T) {
 func TestFill_RecordsAnUpdateNamingTheFilledFields(t *testing.T) {
 	t.Parallel()
 	id, tid, actor := freshIDs(t)
-	p, err := product.NewImported(id, tid, actor, uuid.Nil, product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
+	p, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(), product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
 	require.NoError(t, err)
 	_ = p.PullEvents()
 	_, _, filler := freshIDs(t)
@@ -217,7 +219,7 @@ func TestFill_RecordsAnUpdateNamingTheFilledFields(t *testing.T) {
 func TestUpdate_SettingARateFillsTheGap(t *testing.T) {
 	t.Parallel()
 	id, tid, actor := freshIDs(t)
-	p, err := product.NewImported(id, tid, actor, uuid.Nil, product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
+	p, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(), product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
 	require.NoError(t, err)
 	rateID := ids.NewV7().String()
 	require.NoError(t, p.Update(actor, product.UpdateSpec{GSTRateBps: ptr(1800), GSTRateID: &rateID}, fixedNow))
@@ -235,19 +237,19 @@ func TestImport_RecordsExactlyOneAuthor(t *testing.T) {
 	operator := uuid.New()
 	spec := product.ImportSpec{SKU: "1001", Name: "X"}
 
-	byMember, err := product.NewImported(id, tid, actor, uuid.Nil, spec, fixedNow)
+	byMember, err := product.NewImported(id, tid, actor, uuid.Nil, testOrigin(), spec, fixedNow)
 	require.NoError(t, err)
 	require.Equal(t, actor, byMember.CreatedBy())
 	require.Equal(t, uuid.Nil, byMember.OperatorPersonID())
 
-	byStaff, err := product.NewImported(id, tid, "", operator, spec, fixedNow)
+	byStaff, err := product.NewImported(id, tid, "", operator, testOrigin(), spec, fixedNow)
 	require.NoError(t, err)
 	require.True(t, byStaff.CreatedBy().IsZero())
 	require.Equal(t, operator, byStaff.OperatorPersonID())
 
-	_, err = product.NewImported(id, tid, actor, operator, spec, fixedNow)
+	_, err = product.NewImported(id, tid, actor, operator, testOrigin(), spec, fixedNow)
 	require.ErrorIs(t, err, product.ErrInvalid, "two authors")
-	_, err = product.NewImported(id, tid, "", uuid.Nil, spec, fixedNow)
+	_, err = product.NewImported(id, tid, "", uuid.Nil, testOrigin(), spec, fixedNow)
 	require.ErrorIs(t, err, product.ErrInvalid, "no author")
 }
 
@@ -268,4 +270,45 @@ func TestNormaliseImport_ANULIsNeverQuoted(t *testing.T) {
 		DrugScheduleClassID: "H\x00"})
 	require.Equal(t, []completeness.Note{{Field: "dosage_form", Code: "invalid_characters"}, {Field: "hsn_code", Code: "invalid_characters"},
 		{Field: "drug_schedule", Code: "invalid_characters"}}, notes)
+}
+
+func TestProduct_NewAndNewImportedRecordRegistered(t *testing.T) {
+	t.Parallel()
+	id, tid, actor := freshIDs(t)
+
+	manual, err := product.New(id, tid, actor, validSpec(), fixedNow)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	evs := manual.PullEvents()
+	reg, ok := evs[0].(product.Registered)
+	if len(evs) != 1 || !ok || reg.Source != product.SourceManual || reg.ProductID != id || reg.ActorID != actor {
+		t.Fatalf("manual events: %#v", evs)
+	}
+	if _, has := manual.Origin(); has || reg.Origin != (bulkimport.Origin{}) {
+		t.Fatal("a product made by hand has no origin")
+	}
+
+	origin := testOrigin()
+	imported, err := product.NewImported(id, tid, actor, uuid.Nil, origin, product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
+	if err != nil {
+		t.Fatalf("NewImported: %v", err)
+	}
+	evs = imported.PullEvents()
+	reg, ok = evs[0].(product.Registered)
+	if len(evs) != 1 || !ok || reg.Source != product.SourceImport || reg.Origin != origin {
+		t.Fatalf("imported events: %#v", evs)
+	}
+	if got, has := imported.Origin(); !has || got != origin {
+		t.Fatalf("origin: %v %v", got, has)
+	}
+}
+
+func TestNewImported_RefusesAProductWithoutAnOrigin(t *testing.T) {
+	t.Parallel()
+	id, tid, actor := freshIDs(t)
+	_, err := product.NewImported(id, tid, actor, uuid.Nil, bulkimport.Origin{}, product.ImportSpec{SKU: "1001", Name: "X"}, fixedNow)
+	if !errors.Is(err, product.ErrInvalid) {
+		t.Fatalf("err: %v", err)
+	}
 }

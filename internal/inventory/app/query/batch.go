@@ -8,7 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -55,7 +54,7 @@ type BatchView struct {
 
 // projectBatch maps the write aggregate to the flat read View — the
 // single source of truth for batch read projection.
-func projectBatch(b *batch.Batch, w sellability.Window) BatchView {
+func projectBatch(b *batch.Batch, w batch.SaleWindow) BatchView {
 	sellable := b.HasExpiry() && w.IsSellable(b.ExpiryDate())
 	bk := b.Buckets(sellable)
 	var lastSellable time.Time
@@ -107,20 +106,31 @@ type GetBatchQuery struct {
 	BatchID  batch.ID
 }
 
+// BatchReadModel is what the batch queries read: one batch by id, a product's batches by page, and
+// its FEFO order. The write model's repository satisfies it; it is declared here so a query never
+// depends on the repository's write side.
+type BatchReadModel interface {
+	GetByID(ctx context.Context, tenantID tenant.ID, id batch.ID) (*batch.Batch, error)
+	ListByProductPage(ctx context.Context, tenantID tenant.ID, productID product.ID, filter batch.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*batch.Batch], error)
+	ListFefoForProduct(ctx context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error)
+}
+
 // GetBatchHandler returns a Batch or batch.ErrNotFound.
 type GetBatchHandler struct {
-	batches batch.Repository
-	window  sellability.Resolver
+	batches BatchReadModel
+	policy  PolicyReader
+	now     func() time.Time
 }
 
 // NewGetBatchHandler wires the handler.
-func NewGetBatchHandler(batches batch.Repository, window sellability.Resolver) GetBatchHandler {
-	return GetBatchHandler{batches: batches, window: window}
+func NewGetBatchHandler(batches BatchReadModel, policy PolicyReader, now func() time.Time) GetBatchHandler {
+	requireWindow("NewGetBatchHandler", policy, now)
+	return GetBatchHandler{batches: batches, policy: policy, now: now}
 }
 
 // Handle returns the batch View or batch.ErrNotFound.
 func (h GetBatchHandler) Handle(ctx context.Context, q GetBatchQuery) (BatchView, error) {
-	w, err := h.window.Resolve(ctx, q.TenantID)
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return BatchView{}, fmt.Errorf("get batch: %w", err)
 	}
@@ -145,18 +155,20 @@ type ListBatchesByProductQuery struct {
 
 // ListBatchesByProductHandler returns a keyset-paginated page.
 type ListBatchesByProductHandler struct {
-	batches batch.Repository
-	window  sellability.Resolver
+	batches BatchReadModel
+	policy  PolicyReader
+	now     func() time.Time
 }
 
 // NewListBatchesByProductHandler wires the handler.
-func NewListBatchesByProductHandler(batches batch.Repository, window sellability.Resolver) ListBatchesByProductHandler {
-	return ListBatchesByProductHandler{batches: batches, window: window}
+func NewListBatchesByProductHandler(batches BatchReadModel, policy PolicyReader, now func() time.Time) ListBatchesByProductHandler {
+	requireWindow("NewListBatchesByProductHandler", policy, now)
+	return ListBatchesByProductHandler{batches: batches, policy: policy, now: now}
 }
 
 // Handle returns the page of BatchView.
 func (h ListBatchesByProductHandler) Handle(ctx context.Context, q ListBatchesByProductQuery) (pagination.Page[BatchView], error) {
-	w, err := h.window.Resolve(ctx, q.TenantID)
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return pagination.Page[BatchView]{}, fmt.Errorf("list batches: %w", err)
 	}

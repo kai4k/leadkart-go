@@ -1,0 +1,1 @@
+internal/crm/integrationevents/catalogue.go

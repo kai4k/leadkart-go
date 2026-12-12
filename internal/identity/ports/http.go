@@ -19,11 +19,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -604,7 +604,7 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			// header carries integer seconds until unlock per RFC 7231
 			// §7.1.3 (the "delta-seconds" form, not the HTTP-date form
 			// — easier for SPAs to consume).
-			writeLockoutError(w, command.LockedUntilFromError(err))
+			writeLockoutErrorAt(w, command.LockedUntilFromError(err), command.LockedAsOfFromError(err))
 			return
 		case errors.Is(err, command.ErrInvalidCredentials):
 			// Every login refusal carries the attempt's countdown (review RG1-M1), a right
@@ -672,16 +672,12 @@ func writeInvalidCredentials(w http.ResponseWriter, attemptsLeft int) {
 	})
 }
 
-// writeLockoutError emits the 423 Locked surface for Login's lockout
+// writeLockoutErrorAt emits the 423 Locked surface for Login's lockout
 // branch per ADR 0053. Retry-After carries the seconds-until-unlock
 // per RFC 7231 §7.1.3 delta-seconds form. lockedUntil may be zero
 // (defensive — when LockedUntilFromError can't extract it); we still
 // emit 423 + a default Retry-After equal to person.LockoutDuration to
 // avoid leaking handler state.
-func writeLockoutError(w http.ResponseWriter, lockedUntil time.Time) {
-	writeLockoutErrorAt(w, lockedUntil, time.Now())
-}
-
 func writeLockoutErrorAt(w http.ResponseWriter, lockedUntil, now time.Time) {
 	// Rounded UP: a client that waits the advertised time must not meet the
 	// lock again for the sub-second remainder.

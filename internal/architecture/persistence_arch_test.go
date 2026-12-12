@@ -41,6 +41,7 @@ import (
 func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 	t.Parallel()
 
+	// arch-relaxation: TestArch_RepositoriesHaveUpdateByIDFn | Append-only aggregates have no UpdateByID: ADR 0059 § Optimistic concurrency, ADR 0060, ADR 0063 §3, ADR 0081 (Vernon IDDD ch. 10 on event-stream-ish aggregates). Each is documented in its repository.go.
 	exceptions := map[string]string{
 		"stockmovement":     "append-only ledger (per repository.go godoc)",
 		"verificationcall":  "append-only call log (per repository.go godoc)",
@@ -292,6 +293,7 @@ func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 
 	// Allow-list: adapters that never need to join a parent tx (read-
 	// only adapters; outbox forwarder; impersonation in-memory store).
+	// arch-relaxation: TestArch_AdaptersJoinParentUoW | Adapters that never join a parent transaction: read-only adapters, the outbox forwarder and writer, the impersonation in-memory store.
 	allowList := []string{
 		"internal/identity/adapters/audit_reader_pg.go",
 		"internal/identity/adapters/auth_router_pg.go",
@@ -456,6 +458,7 @@ func TestArch_PortsAdaptersDontDefineInterfaces(t *testing.T) {
 	t.Parallel()
 
 	type key struct{ fileSuffix, ifaceName string }
+	// arch-relaxation: TestArch_PortsAdaptersDontDefineInterfaces | Consumer-side interfaces for middleware-local substitution points where the consumer and the implementation ship in one bundle (Go proverb: accept interfaces at the consumer).
 	allowed := map[key]bool{
 		{"identity/adapters/impersonation_audit_pg.go", "ImpersonationAuditWriter"}:    true,
 		{"identity/adapters/security_stamp_cache.go", "PersonStampReader"}:             true,

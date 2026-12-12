@@ -24,3 +24,13 @@ func Handlers(policyChanged *PolicyChangedSubscriber) []cqrs.EventHandler {
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerPolicyRepublished, policyChanged.HandleRepublished)),
 	}
 }
+
+// HeldRowsReleasedHandlers returns the cqrs handler of the cascade (imports.held_rows_released.v1 → the rows
+// of Purchase's kinds retried). A nil subscriber is skipped.
+func HeldRowsReleasedHandlers(sub *HeldRowsReleasedSubscriber) []cqrs.EventHandler {
+	if sub == nil {
+		return nil
+	}
+	// Replay-safe: a landed row is a key its record carries, so the retry of it again writes nothing.
+	return []cqrs.EventHandler{messaging.ReplaySafe(cqrs.NewEventHandler(HandlerHeldRowsReleased, sub.Handle))}
+}
