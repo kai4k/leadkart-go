@@ -60,10 +60,10 @@ func newSuppliersWorld(t *testing.T) (e2eFixture, registeredTenant) {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
 	imports := wireImports(depsOf(pool, time.Now))
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), wireInventory(depsOf(pool, nil), importDeps{}), crmapp.Application{},
-		wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil), importDeps{}), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)),
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), wireInventory(depsOf(pool, nil)), crmapp.Application{},
+		wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)),
 		wiring.Issuer, wiring.StampValidator,
-		withPurchase(wirePurchase(depsOf(pool, time.Now), importDeps{Ledger: importLedger(imports)})),
+		withPurchase(wirePurchase(depsOf(pool, time.Now))),
 		withImports(imports), withBulkImports(wiring.BulkImport))))
 	t.Cleanup(srv.Close)
 	f := e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}
@@ -156,6 +156,7 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 		CreatedCount int    `json:"created_count"`
 		FailedCount  int    `json:"failed_count"`
 		Kind         string `json:"kind"`
+		Status       string `json:"status"`
 	}
 	var line importLine
 	waitFor(t, "the chunk is on the import log", func() bool {
@@ -189,7 +190,13 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	// applied (the inbox and the log are written in one transaction), and only then are the open rows read.
 	waitFor(t, "the rerun's chunk is on the import log", func() bool {
 		r := f.do(t, http.MethodGet, "/api/v1/imports/"+rerunID.String(), token, nil)
-		return r.status == http.StatusOK && decodeInto[importLine](t, r.body).FailedCount == 2
+		// the rerun holds no row new to the inbox (its twins are open already): the log never counts more
+		// failures than the inbox holds (P-1)
+		if r.status != http.StatusOK {
+			return false
+		}
+		l := decodeInto[importLine](t, r.body)
+		return l.Status == "done" && l.FailedCount == 0
 	})
 	waitForClaims(t, f, owner, rows, 3, 2)
 	open := openInboxRows(t, f, owner, rows)

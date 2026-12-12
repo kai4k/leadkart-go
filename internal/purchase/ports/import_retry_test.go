@@ -60,7 +60,7 @@ func newRetryRig(t *testing.T) *retryRig {
 	now := func() time.Time { return time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC) }
 	sup := command.NewImportSuppliersHandler(passThrough{}, r.suppliers, r.held, noEvents{}, now,
 		func() supplier.ID { return supplier.ID(ids.NewV7().String()) }, uuid.New)
-	pay := command.NewImportOpeningPayableRowsHandler(passThrough{}, openingpayabletest.NewFakeRepository(), r.suppliers, r.held, noEvents{}, now,
+	pay := command.NewImportOpeningPayablesHandler(passThrough{}, openingpayabletest.NewFakeRepository(), r.suppliers, r.held, noEvents{}, now,
 		func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }, uuid.New)
 	r.mux = http.NewServeMux()
 	ports.AddBulkRoutes(r.mux, slog.New(slog.NewTextHandler(io.Discard, nil)),

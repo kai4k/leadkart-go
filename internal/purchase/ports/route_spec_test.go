@@ -34,7 +34,7 @@ func TestPurchaseHTTP_OpeningPayablesBulkNeedsSuppliersImport(t *testing.T) {
 	t.Parallel()
 	const route = "/api/v1/purchase/opening-payables/bulk"
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	wired := app.Application{Commands: app.Commands{ImportOpeningPayables: &command.ImportOpeningPayableRowsHandler{}}}
+	wired := app.Application{Commands: app.Commands{ImportOpeningPayables: &command.ImportOpeningPayablesHandler{}}}
 
 	unwired := http.NewServeMux()
 	ports.AddBulkRoutes(unwired, log, app.Application{}, openBudget{}, stubVerifier{}, stubStampValidator{})

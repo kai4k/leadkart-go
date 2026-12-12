@@ -65,7 +65,7 @@ func handleImportSuppliers(log *slog.Logger, h *command.ImportSuppliersHandler, 
 
 // handleImportOpeningPayables is POST /api/v1/purchase/opening-payables/bulk: the same landing contract
 // for a supplier's open bills.
-func handleImportOpeningPayables(log *slog.Logger, h *command.ImportOpeningPayableRowsHandler, budget bulkimporthttp.Limiter) http.Handler {
+func handleImportOpeningPayables(log *slog.Logger, h *command.ImportOpeningPayablesHandler, budget bulkimporthttp.Limiter) http.Handler {
 	return bulkimporthttp.Handler(log, "purchase: import opening payables", authn.ImportCaller, budget,
 		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[command.ImportOpeningPayableRow], commandID uuid.UUID) (bulkimport.LandingResult, error) {
 			return h.Handle(ctx, command.ImportOpeningPayableRowsCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID})

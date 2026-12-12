@@ -20,10 +20,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
-	"github.com/leadkart/leadkart-go/internal/imports/domain/sourcekey"
 )
 
 // ErrInvalid is returned for a row or a change that breaks an invariant.
@@ -93,7 +93,7 @@ type NewRowInput struct {
 	ImportID string
 	Kind     string
 	// SourceKey is the row's key; "" when the key itself is the problem (blank, or over
-	// [sourcekey.MaxRunes]): the payload keeps what was sent.
+	// [bulkimport.MaxSourceKeyRunes]): the payload keeps what was sent.
 	SourceKey string
 	// Payload is the row's canonical JSON; Fingerprint its SHA-256 (the app layer's).
 	Payload     []byte
@@ -155,8 +155,8 @@ func checkNew(in NewRowInput) error {
 		return fmt.Errorf("%w: id, tenant and import required", ErrInvalid)
 	case strings.TrimSpace(in.Kind) == "":
 		return fmt.Errorf("%w: kind required", ErrInvalid)
-	case utf8.RuneCountInString(in.SourceKey) > sourcekey.MaxRunes:
-		return fmt.Errorf("%w: source key longer than %d characters", ErrInvalid, sourcekey.MaxRunes)
+	case utf8.RuneCountInString(in.SourceKey) > bulkimport.MaxSourceKeyRunes:
+		return fmt.Errorf("%w: source key longer than %d characters", ErrInvalid, bulkimport.MaxSourceKeyRunes)
 	case len(in.Payload) == 0 || len(in.Fingerprint) != FingerprintBytes:
 		return fmt.Errorf("%w: a payload and its fingerprint required", ErrInvalid)
 	case in.Now.IsZero():
@@ -249,8 +249,8 @@ func (r *Row) Edit(payload, fingerprint []byte, key string, now time.Time) error
 		return fmt.Errorf("%w: a payload and its fingerprint required", ErrInvalid)
 	case r.s.SourceKey != "" && key != r.s.SourceKey:
 		return fmt.Errorf("%w: the source key is not editable", ErrInvalid)
-	case strings.TrimSpace(key) == "" || utf8.RuneCountInString(key) > sourcekey.MaxRunes:
-		return fmt.Errorf("%w: the source key is 1 to %d characters", ErrInvalid, sourcekey.MaxRunes)
+	case strings.TrimSpace(key) == "" || utf8.RuneCountInString(key) > bulkimport.MaxSourceKeyRunes:
+		return fmt.Errorf("%w: the source key is 1 to %d characters", ErrInvalid, bulkimport.MaxSourceKeyRunes)
 	}
 	r.s.Payload, r.s.Fingerprint, r.s.SourceKey, r.s.UpdatedAt = slices.Clone(payload), slices.Clone(fingerprint), key, now.UTC()
 	return nil

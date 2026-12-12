@@ -1,3 +1,0 @@
-# TestArch_BridgesImportOnlyQueriesAndPorts, cmd: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
-# Owner X3: the import seam (import_landers.go) goes with its bridge, and opening_payables.go is already gone.
-cmd/internal/bridges/import_landers.go:importscommand.DecodePayloads

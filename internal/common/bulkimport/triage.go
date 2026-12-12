@@ -40,7 +40,7 @@ type Keyed interface {
 //     in assumed (a dry run's earlier chunks) is to fix, duplicate_in_workbook: the first row wins;
 //  3. a key an earlier import claimed is already there, with its record.
 //
-// known is what the ledger knows of the chunk's keys ([Ledger.Known]); assumed is the request's
+// known is what the ledger knows of the chunk's keys ([Known]); assumed is the request's
 // assume_keys of kind. A row Triage leaves with State "" is the kind's to decide (rules 4 to 7).
 func Triage[R Keyed](kind Kind, importID uuid.UUID, rows []R, known map[string]Known, assumed []string) []Landed {
 	out := make([]Landed, len(rows))
@@ -77,7 +77,7 @@ func Triage[R Keyed](kind Kind, importID uuid.UUID, rows []R, known map[string]K
 
 // Parents are the source keys of one parent kind that a chunk's rows link to (rule 5).
 type Parents struct {
-	// Resolved maps a parent's key to its record id ([Ledger.Known]).
+	// Resolved maps a parent's key to its record id ([Known]).
 	Resolved map[string]string
 	// Assumed are keys the dry run takes as landed (the request's assume_keys of the parent kind).
 	Assumed map[string]bool

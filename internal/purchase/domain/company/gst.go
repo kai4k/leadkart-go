@@ -8,7 +8,8 @@ import "github.com/leadkart/leadkart-go/internal/common/completeness"
 const fieldGSTIN = "gstin"
 
 // ErrMissingGSTIN is matched (errors.Is) by the problem [GST.State] answers for a company without a GSTIN;
-// the problem itself is a [*completeness.MissingError] naming the company.
+// the problem itself is a [*completeness.MissingError] naming the company. A domain package exports an Err
+// sentinel (TestArch_PackageExportsErrSentinels), and callers match this one, not the kernel's.
 var ErrMissingGSTIN = completeness.ErrMissingField
 
 // GST is the company as a purchase document's tax needs it, as Identity records it now.

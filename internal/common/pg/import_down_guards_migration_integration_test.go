@@ -21,7 +21,7 @@ import (
 const beforePerCompanyLogin = 20261208000001
 
 // Final review I2: a Down never destroys business records. The Downs that drop the opening balances,
-// the import ledger and inbox, and the per-company logins refuse while their table holds a row, newest
+// the import inbox, and the per-company logins refuse while their table holds a row, newest
 // first; each runs once its table is empty, and the whole set applies again.
 func TestMigrations_ADownRefusesWhileItsTableHoldsRows(t *testing.T) {
 	dsn := startPostgres(t)
@@ -53,8 +53,6 @@ func TestMigrations_ADownRefusesWhileItsTableHoldsRows(t *testing.T) {
 		{`SET LOCAL session_replication_role = replica`, nil},
 		{`INSERT INTO identity.membership_logins (membership_id, security_stamp, updated_at) VALUES ($1, $2, $3)`,
 			[]any{uuid.NewString(), uuid.NewString(), at}},
-		{`INSERT INTO imports.source_keys (tenant_id, kind, source_key, record_id, import_id, created_at, created_by_membership_id)
-			VALUES ($1, 'suppliers', 'S-1', $2, $3, $4, $5)`, []any{tenantID, uuid.NewString(), uuid.NewString(), at, uuid.NewString()}},
 		{`INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons,
 			status, created_by_membership_id, created_at, updated_at)
 			VALUES ($1, $2, $3, $3, 'suppliers', 'S-2', decode(repeat('ab', 32), 'hex'), '{}', '[{"code":"required"}]', 'open', $4, $5, $5)`,
@@ -77,7 +75,7 @@ func TestMigrations_ADownRefusesWhileItsTableHoldsRows(t *testing.T) {
 	}
 
 	// newest Down first: each guarded table stops the rollback until it is empty
-	for _, table := range []string{"purchase.opening_payables", "orders.opening_receivables", "imports.inbox_rows", "imports.source_keys", "identity.membership_logins"} {
+	for _, table := range []string{"purchase.opening_payables", "orders.opening_receivables", "imports.inbox_rows", "identity.membership_logins"} {
 		err := goose.DownToContext(ctx, db, dir, beforePerCompanyLogin)
 		if err == nil || !strings.Contains(err.Error(), table+" holds rows") {
 			t.Fatalf("down while %s holds a row: %v, want the Down refused naming it", table, err)

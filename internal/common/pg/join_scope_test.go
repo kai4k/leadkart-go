@@ -74,16 +74,3 @@ func TestJoinTxPgxPlatform_ScopeChecks(t *testing.T) {
 		})
 	}
 }
-
-// A savepoint is one step of the caller's transaction: without one it fails closed.
-func TestWithinSavepoint_NeedsTheCallersTransaction(t *testing.T) {
-	t.Parallel()
-	called := false
-	err := (&Transactor{}).WithinSavepoint(t.Context(), func(context.Context) error {
-		called = true
-		return nil
-	})
-	if !errors.Is(err, ErrNoActiveTx) || called {
-		t.Fatalf("WithinSavepoint = %v (fn called %v), want ErrNoActiveTx before fn", err, called)
-	}
-}

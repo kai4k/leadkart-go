@@ -3,6 +3,7 @@ package subscribers_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -128,4 +129,16 @@ func TestChunkSubscribers_EveryPerRowKindHasOne(t *testing.T) {
 	}
 	require.False(t, slices.Contains(topics, "orders.opening_bills_imported.v1"), "opening_bills is unsubscribed")
 	require.Contains(t, topics, "identity.members_imported.v1", "the team import still reaches the log")
+}
+
+// holdsOf is n distinct to-fix rows: a per-row chunk's failed count is the held rows new to the inbox
+// (design 2026-12-12 §4.2.3), so a chunk that fails n rows carries n holds.
+func holdsOf(n int) []bulkimport.Held {
+	out := make([]bulkimport.Held, n)
+	for i := range out {
+		key := fmt.Sprintf("H%d", i)
+		out[i] = bulkimport.Held{SourceKey: key, Payload: json.RawMessage(`{"source_key":"` + key + `"}`),
+			Reasons: []bulkimport.Reason{{Code: bulkimport.CodeInvalid, Field: "name"}}}
+	}
+	return out
 }

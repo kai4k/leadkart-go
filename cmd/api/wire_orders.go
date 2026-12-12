@@ -54,7 +54,7 @@ func wireOrdersApprovalReads(deps hostDeps) ordersquery.ApprovalReads {
 }
 
 // wireOrders wires Orders, its workbook kinds included ([withOrdersImports]).
-func wireOrders(deps hostDeps, _ importDeps) ordersapp.Application {
+func wireOrders(deps hostDeps) ordersapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	quotations := ordersadapters.NewQuotationRepository(pool, tx)
 	orders := ordersadapters.NewOrderRepository(pool, tx)

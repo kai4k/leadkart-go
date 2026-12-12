@@ -47,8 +47,8 @@ func newCustomersWorld(t *testing.T) (e2eFixture, registeredTenant) {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
 	imports := wireImports(depsOf(pool, time.Now))
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), wireInventory(depsOf(pool, nil), importDeps{}), wireCrm(depsOf(pool, time.Now)),
-		wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil), importDeps{}), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)),
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), wireInventory(depsOf(pool, nil)), wireCrm(depsOf(pool, time.Now)),
+		wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)),
 		wiring.Issuer, wiring.StampValidator,
 		withImports(imports), withBulkImports(wiring.BulkImport))))
 	t.Cleanup(srv.Close)

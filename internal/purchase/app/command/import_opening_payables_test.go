@@ -19,7 +19,7 @@ import (
 // landed, S30 on 30-day terms and S0 on none.
 type payablesRig struct {
 	w      *world
-	h      command.ImportOpeningPayableRowsHandler
+	h      command.ImportOpeningPayablesHandler
 	held   *fakeHeldRows
 	events *fakeEnqueuer
 	s30    supplier.ID
@@ -37,7 +37,7 @@ func newPayablesRig(t *testing.T) *payablesRig {
 		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "S30"})
 	require.NoError(t, err)
 	require.NoError(t, w.suppliers.AddMany(t.Context(), w.tenantID, []*supplier.Supplier{s}))
-	r.h = command.NewImportOpeningPayableRowsHandler(w.uow, w.openings, w.suppliers, r.held, r.events, clock,
+	r.h = command.NewImportOpeningPayablesHandler(w.uow, w.openings, w.suppliers, r.held, r.events, clock,
 		func() openingpayable.ID { return openingpayable.ID(newID()) }, uuid.New)
 	return r
 }

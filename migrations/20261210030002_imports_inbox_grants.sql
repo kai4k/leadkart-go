@@ -7,7 +7,8 @@
 -- imports.source_keys is SELECT, INSERT; imports.inbox_rows is SELECT, INSERT, UPDATE
 -- (pg.TablePrivilegeExceptions pins both).
 --
--- IDEMPOTENT; a NO-OP where the role does not exist.
+-- IDEMPOTENT; a NO-OP where the role does not exist. The source-key ledger was dropped later
+-- (20261212090001), so its lines apply only where the table still exists: the manual repair replays this file.
 
 -- +goose Up
 -- +goose StatementBegin
@@ -17,9 +18,11 @@ BEGIN
         RAISE NOTICE 'role leadkart_app does not exist: imports inbox grants skipped';
         RETURN;
     END IF;
-    GRANT SELECT, INSERT ON imports.source_keys TO leadkart_app;
+    IF to_regclass('imports.source_keys') IS NOT NULL THEN
+        GRANT SELECT, INSERT ON imports.source_keys TO leadkart_app;
+        REVOKE UPDATE, DELETE ON imports.source_keys FROM leadkart_app;
+    END IF;
     GRANT SELECT, INSERT, UPDATE ON imports.inbox_rows TO leadkart_app;
-    REVOKE UPDATE, DELETE ON imports.source_keys FROM leadkart_app;
     REVOKE DELETE ON imports.inbox_rows FROM leadkart_app;
 END
 $$;
@@ -32,7 +35,9 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'leadkart_app') THEN
         RETURN;
     END IF;
-    GRANT UPDATE, DELETE ON imports.source_keys TO leadkart_app;
+    IF to_regclass('imports.source_keys') IS NOT NULL THEN
+        GRANT UPDATE, DELETE ON imports.source_keys TO leadkart_app;
+    END IF;
     GRANT DELETE ON imports.inbox_rows TO leadkart_app;
 END
 $$;

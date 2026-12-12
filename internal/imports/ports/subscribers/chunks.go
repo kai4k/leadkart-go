@@ -16,7 +16,7 @@ import (
 // arch-test:idempotency-via-dedup-ledger — every kind's chunk subscriber applies and records its chunk in one tenant transaction (ChunkIngest.chunk): command.ApplyChunkHandler.Handle does nothing for a chunk already in imports.import_chunks, and command.RecordChunkHandler.Handle inserts the chunk id there (primary key, ON CONFLICT DO NOTHING) in the same transaction as the log line and the inbox's writes, which are each idempotent on their own (insert-if-absent, a resolve that is a no-op, a version-guarded update).
 
 // ChunkIngest is what every kind's subscriber hands a chunk event to: the inbox's apply and the import
-// log's record, one tenant transaction, one chunk ledger (design 2026-12-12 §4.2.3). A delivery that
+// log's record (its failed count: the held rows new to the inbox), one tenant transaction, one chunk ledger (design 2026-12-12 §4.2.3). A delivery that
 // fails leaves neither; a redelivery after the commit is a no-op for both.
 type ChunkIngest struct {
 	uow    pg.TenantUnitOfWork
@@ -48,8 +48,12 @@ func (s chunkRecorder) chunk(ctx context.Context, f bulkimport.ChunkFacts, paylo
 	}
 	tid := tenant.ID(payloadTenant)
 	err := s.ingest.uow.WithinTenantTx(ctx, payloadTenant, func(ctx context.Context) error {
-		if err := s.ingest.apply.Handle(ctx, command.ApplyChunk{TenantID: tid, Kind: f.Kind, Facts: f}); err != nil {
+		held, err := s.ingest.apply.Handle(ctx, command.ApplyChunk{TenantID: tid, Kind: f.Kind, Facts: f})
+		if err != nil {
 			return err
+		}
+		if f.Kind.LandsPerRow() && !f.Retry {
+			f.Failed = held // the log counts the rows new to the inbox, so its failed never exceeds the inbox's
 		}
 		return s.ingest.record.Handle(ctx, command.ChunkOutcome{Facts: f, TenantID: tid, Committed: committed})
 	})

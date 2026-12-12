@@ -42,6 +42,7 @@ func TestItc04_CompanyWithoutGSTINIsRefused(t *testing.T) {
 	_, err := h.Handle(t.Context(), itc04Query())
 
 	var miss *completeness.MissingError
+	require.ErrorIs(t, err, company.ErrMissingGSTIN)
 	require.ErrorAs(t, err, &miss)
 	require.Equal(t, "gstin", miss.Field)
 	require.Equal(t, "Medisun", miss.RecordName)

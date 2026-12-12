@@ -24,6 +24,7 @@ func newPurchaseSub() (*subscribers.PurchaseChunksSubscriber, *importlogtest.Fak
 func suppliersChunk(importID uuid.UUID, created, failed int, retry bool, when time.Time) bulkimport.ChunkFacts {
 	f := chunk(importID, created, failed, !retry, when)
 	f.Kind, f.Retry = bulkimport.KindSuppliers, retry
+	f.Holds = holdsOf(failed)
 	return f
 }
 

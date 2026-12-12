@@ -33,8 +33,8 @@ type ApplyChunk struct {
 //
 //  1. a chunk already in the chunk ledger is a no-op (the log and the inbox advance together);
 //  2. the claims join the claimed-keys read model, and resolve the open rows of their keys;
-//  3. the holds are added, resolved as already there when their key is claimed (a claim that came
-//     first), else refreshing their open twin, else added open;
+//  3. the holds are added, resolved as already there when their key is claimed (by an earlier chunk's
+//     claim; a key the chunk itself claims is a duplicate in the workbook and stays open), else refreshing their open twin, else added open;
 //  4. a retried row still to fix gets its new reasons, only at the version the retry read;
 //  5. a retry's claims release the open rows waiting for them, of the cascade kinds, in groups of at
 //     most [bulkimport.MaxRows], as imports.held_rows_released.v1 in the same transaction.
@@ -63,30 +63,34 @@ func NewApplyChunkHandler(chunks importlog.ChunkLedger, claimed ClaimedKeys, row
 
 // Handle applies the chunk once. A kind that does not land per row (users) has nothing to project. A
 // chunk the projection cannot read (no tenant, import or chunk id, a claim with no key or record) is
-// [ErrMalformedChunk].
-func (h ApplyChunkHandler) Handle(ctx context.Context, cmd ApplyChunk) error {
+// [ErrMalformedChunk]. It answers how many of the chunk's held rows are new to the inbox (a row whose
+// open twin the inbox holds already refreshes the twin and is not new); the import log counts those as
+// the chunk's failed rows, so its failed count never exceeds what the inbox holds. 0 for a chunk that
+// was applied before.
+func (h ApplyChunkHandler) Handle(ctx context.Context, cmd ApplyChunk) (int, error) {
 	f := cmd.Facts
 	if !cmd.Kind.LandsPerRow() {
-		return nil
+		return 0, nil
 	}
 	if cmd.TenantID.IsZero() || f.ImportID == uuid.Nil || f.ChunkID == uuid.Nil {
-		return fmt.Errorf("%w: tenant, import and chunk ids required", ErrMalformedChunk)
+		return 0, fmt.Errorf("%w: tenant, import and chunk ids required", ErrMalformedChunk)
 	}
 	done, err := h.chunks.ExistsChunk(ctx, cmd.TenantID, f.ChunkID.String())
 	if err != nil || done {
-		return err
+		return 0, err
 	}
 	now := h.now()
 	if err := h.claim(ctx, cmd, now); err != nil {
-		return err
+		return 0, err
 	}
-	if err := h.hold(ctx, cmd, now); err != nil {
-		return err
+	held, err := h.hold(ctx, cmd, now)
+	if err != nil {
+		return 0, err
 	}
 	if err := h.recheck(ctx, cmd, now); err != nil {
-		return err
+		return 0, err
 	}
-	return h.cascade(ctx, cmd, now)
+	return held, h.cascade(ctx, cmd, now)
 }
 
 // claim adds the claims to the read model and resolves the open rows of their keys with their records,
@@ -136,14 +140,14 @@ func (h ApplyChunkHandler) claim(ctx context.Context, cmd ApplyChunk, now time.T
 
 // hold adds the chunk's to-fix rows: resolved as already there when their key is claimed, refreshing
 // their open twin, else open.
-func (h ApplyChunkHandler) hold(ctx context.Context, cmd ApplyChunk, now time.Time) error {
+func (h ApplyChunkHandler) hold(ctx context.Context, cmd ApplyChunk, now time.Time) (int, error) {
 	if len(cmd.Facts.Holds) == 0 {
-		return nil
+		return 0, nil
 	}
 	by := logActor(cmd.Facts.ActorMembershipID, cmd.Facts.OperatorPersonID)
 	rows, err := h.heldRows(cmd, by, now)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	keys := make([]string, 0, len(rows))
 	for _, r := range rows {
@@ -153,24 +157,36 @@ func (h ApplyChunkHandler) hold(ctx context.Context, cmd ApplyChunk, now time.Ti
 	}
 	claimed, err := h.claimed.ListByKeys(ctx, cmd.TenantID, cmd.Kind, keys)
 	if err != nil {
-		return fmt.Errorf("apply chunk: list claimed keys: %w", err)
+		return 0, fmt.Errorf("apply chunk: list claimed keys: %w", err)
+	}
+	own := make(map[string]bool, len(cmd.Facts.Claims)) // the chunk's own claims: a hold of such a key is a duplicate in the workbook
+	for _, c := range cmd.Facts.Claims {
+		own[c.SourceKey] = true
 	}
 	var open, resolved []*inbox.Row
 	for _, r := range rows {
 		record, ok := claimed[r.SourceKey()]
-		if !ok || r.SourceKey() == "" {
+		if !ok || r.SourceKey() == "" || own[r.SourceKey()] || isDuplicateInWorkbook(r) {
 			open = append(open, r)
 			continue
 		}
 		if err := r.Resolve(record, inbox.LandedAlreadyThere, now); err != nil {
-			return fmt.Errorf("apply chunk: hold: %w", err)
+			return 0, fmt.Errorf("apply chunk: hold: %w", err)
 		}
 		resolved = append(resolved, r)
 	}
-	if _, err := holdOpen(ctx, h.rows, cmd.TenantID, open, resolved, now); err != nil {
-		return fmt.Errorf("apply chunk: %w", err)
+	added, err := holdOpen(ctx, h.rows, cmd.TenantID, open, resolved, now)
+	if err != nil {
+		return 0, fmt.Errorf("apply chunk: %w", err)
 	}
-	return nil
+	return added, nil
+}
+
+// isDuplicateInWorkbook reports whether the row was held as a second row of a key its workbook repeats:
+// it is never the row whose record landed, so a claim of the key does not resolve it, and a re-run of the
+// workbook refreshes its open twin.
+func isDuplicateInWorkbook(r *inbox.Row) bool {
+	return slices.ContainsFunc(r.Reasons(), func(x inbox.Reason) bool { return x.Code == bulkimport.CodeDuplicateInWorkbook })
 }
 
 // holdAttempts bounds how often [holdOpen] re-places holds whose twin changed under it.

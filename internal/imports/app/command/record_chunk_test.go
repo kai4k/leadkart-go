@@ -29,15 +29,7 @@ var (
 )
 
 // tenantUoW runs fn inline and counts the units of work; it records the tenant each was opened for.
-type tenantUoW struct{ tenants, savepoints *[]string }
-
-// WithinSavepoint records the savepoint and runs fn: the fakes keep no transaction to roll back.
-func (u tenantUoW) WithinSavepoint(ctx context.Context, fn func(context.Context) error) error {
-	if u.savepoints != nil {
-		*u.savepoints = append(*u.savepoints, "savepoint")
-	}
-	return fn(ctx)
-}
+type tenantUoW struct{ tenants *[]string }
 
 func (u tenantUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func(context.Context) error) error {
 	*u.tenants = append(*u.tenants, tenantID)
@@ -206,13 +198,15 @@ func TestRecordChunk_SharesTheChunkLedger(t *testing.T) {
 	f.Failed = 1
 	f.Holds = []bulkimport.Held{held("P1", `{"source_key":"P1"}`)}
 
-	require.NoError(t, apply.Handle(t.Context(), command.ApplyChunk{TenantID: tenantA, Kind: f.Kind, Facts: f}))
+	_, err := apply.Handle(t.Context(), command.ApplyChunk{TenantID: tenantA, Kind: f.Kind, Facts: f})
+	require.NoError(t, err)
 	require.Zero(t, r.entries.ChunkCount(), "the apply does not write the ledger")
 	require.NoError(t, r.handler().Handle(t.Context(), command.ChunkOutcome{Facts: f, TenantID: tenantA, Committed: true}))
 	require.Equal(t, 1, r.entries.ChunkCount())
 
 	f.Holds = append(f.Holds, held("P2", `{"source_key":"P2"}`))
-	require.NoError(t, apply.Handle(t.Context(), command.ApplyChunk{TenantID: tenantA, Kind: f.Kind, Facts: f}))
+	_, err = apply.Handle(t.Context(), command.ApplyChunk{TenantID: tenantA, Kind: f.Kind, Facts: f})
+	require.NoError(t, err)
 	require.NoError(t, r.handler().Handle(t.Context(), command.ChunkOutcome{Facts: f, TenantID: tenantA, Committed: true}))
 	require.Equal(t, 1, rows.Len(), "the redelivered chunk applied nothing more")
 	require.Equal(t, 1, r.entries.ChunkCount())

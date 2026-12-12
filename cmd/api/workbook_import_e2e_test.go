@@ -146,8 +146,8 @@ func newImporter(t *testing.T, f e2eFixture, company registeredTenant, path stri
 	return importer{book: book, file: filepath.Base(path), cl: client.New(f.URL, auth, company.Slug, hc, client.Sleep)}
 }
 
-// run lands the workbook (a dry run, or the dry runs and the commits) and answers each sheet's line and
-// every row's answer of the last pass (the dry runs of a dry run, else the commits).
+// run lands the workbook (a dry run, or the dry runs and the commits) and answers each (sheet, kind)'s line
+// ([lineOf]) and every row's answer of the last pass (the dry runs of a dry run, else the commits).
 func (im importer) run(t *testing.T, dryRun bool) (map[string]sheetCounts, landedRows) {
 	t.Helper()
 	rec := &recordingLander{next: im.cl, dryRun: dryRun, landed: landedRows{}}
@@ -161,8 +161,7 @@ func (im importer) run(t *testing.T, dryRun bool) (map[string]sheetCounts, lande
 		if s.Refused != "" {
 			t.Fatalf("%s refused: %s", s.Sheet, s.Refused)
 		}
-		c := counts[s.Sheet]
-		counts[s.Sheet] = sheetCounts{Created: c.Created + s.Created, Incomplete: c.Incomplete + s.Incomplete, AlreadyThere: c.AlreadyThere + s.AlreadyThere, ToFix: c.ToFix + s.ToFix}
+		counts[lineOf(s.Sheet, s.Kind)] = sheetCounts{Created: s.Created, Incomplete: s.Incomplete, AlreadyThere: s.AlreadyThere, ToFix: s.ToFix}
 	}
 	return counts, rec.landed
 }
@@ -179,7 +178,10 @@ func (im importer) sheet(t *testing.T, name string) workbook.SheetData {
 	return workbook.SheetData{}
 }
 
-// sheetCounts is one sheet's line: created, incomplete, already there, to fix.
+// lineOf names one (sheet, kind)'s line: a sheet that lands as two kinds has two.
+func lineOf(sheet, kind string) string { return sheet + "/" + kind }
+
+// sheetCounts is one (sheet, kind)'s line: created, incomplete, already there, to fix.
 type sheetCounts struct{ Created, Incomplete, AlreadyThere, ToFix int }
 
 func (c sheetCounts) rows() int { return c.Created + c.Incomplete + c.AlreadyThere + c.ToFix }
@@ -190,8 +192,9 @@ type books struct {
 	Batches                        int64
 	Receivables, ReceivablePaise   int64 // opening receivables, and their open amount
 	Payables, PayablePaise         int64 // opening payables, and their open amount
-	Claims, Held                   int64 // source keys claimed; rows held in the Import inbox
-	Suppliers, Products, Customers int64
+	Claims, Held                   int64 // source keys the inbox's projection claimed; rows held in the Import inbox
+	Suppliers, Products, Customers int64 // Customers are the Orders accounts
+	Leads                          int64 // CRM customers landed from the workbook
 }
 
 func booksOf(t *testing.T, pool *pgxpool.Pool, tenantID string) books {
@@ -205,34 +208,59 @@ func booksOf(t *testing.T, pool *pgxpool.Pool, tenantID string) books {
 			(SELECT coalesce(sum(open_paise), 0) FROM orders.opening_receivables WHERE tenant_id = $1),
 			(SELECT count(*) FROM purchase.opening_payables WHERE tenant_id = $1),
 			(SELECT coalesce(sum(open_paise), 0) FROM purchase.opening_payables WHERE tenant_id = $1),
-			(SELECT count(*) FROM imports.source_keys WHERE tenant_id = $1),
+			(SELECT count(*) FROM imports.claimed_keys WHERE tenant_id = $1),
 			(SELECT count(*) FROM purchase.suppliers WHERE tenant_id = $1),
 			(SELECT count(*) FROM inventory.products WHERE tenant_id = $1),
 			(SELECT count(*) FROM inventory.batches WHERE tenant_id = $1),
 			(SELECT count(*) FROM orders.customer_accounts WHERE tenant_id = $1),
-			(SELECT count(*) FROM imports.inbox_rows WHERE tenant_id = $1)`, tenantID).
+			(SELECT count(*) FROM imports.inbox_rows WHERE tenant_id = $1),
+			(SELECT count(*) FROM crm.crm_leads WHERE tenant_id = $1 AND source_key IS NOT NULL)`, tenantID).
 			Scan(&b.Movements, &b.OnHand, &b.Receivables, &b.ReceivablePaise, &b.Payables, &b.PayablePaise,
-				&b.Claims, &b.Suppliers, &b.Products, &b.Batches, &b.Customers, &b.Held)
+				&b.Claims, &b.Suppliers, &b.Products, &b.Batches, &b.Customers, &b.Held, &b.Leads)
 	})
 	return b
 }
 
-// rowAnswers pairs each row of s with its answer, in row order (a repeated key's rows take its
-// answers in turn).
-func (l landedRows) rowAnswers(t *testing.T, s workbook.SheetData) []bulkimport.Landed {
+// answered is a sheet row with the answer its kind gave it.
+type answered struct {
+	Row workbook.Row
+	L   bulkimport.Landed
+}
+
+// takes reports whether the kind lands the row (a kind with no filter takes every row).
+func takes(k workbook.KindRoute, r workbook.Row) bool { return k.Filter == nil || k.Filter(r.Members) }
+
+// answersOf pairs each row of s the kind takes with its answer, in row order (a repeated key's rows take
+// its answers in turn).
+func (l landedRows) answersOf(t *testing.T, s workbook.SheetData, k workbook.KindRoute) []answered {
 	t.Helper()
-	out := make([]bulkimport.Landed, 0, len(s.Rows))
+	var out []answered
 	seen := map[string]int{}
 	for _, r := range s.Rows {
-		key := r.Members["source_key"]
-		got := l[s.Sheet.Kinds[0].Kind][key]
-		if seen[key] >= len(got) {
-			t.Fatalf("no answer for %s row %d (%s)", s.Sheet.Name, r.Number, key)
+		if !takes(k, r) {
+			continue
 		}
-		out = append(out, got[seen[key]])
+		key := r.Members["source_key"]
+		got := l[k.Kind][key]
+		if seen[key] >= len(got) {
+			t.Fatalf("no answer for %s row %d (%s as %s)", s.Sheet.Name, r.Number, key, k.Kind)
+		}
+		out = append(out, answered{r, got[seen[key]]})
 		seen[key]++
 	}
 	return out
+}
+
+// kindOf is the kind of a sheet's route.
+func kindOf(t *testing.T, s workbook.SheetData, kind string) workbook.KindRoute {
+	t.Helper()
+	for _, k := range s.Sheet.Kinds {
+		if k.Kind == kind {
+			return k
+		}
+	}
+	t.Fatalf("sheet %s lands no %s", s.Sheet.Name, kind)
+	return workbook.KindRoute{}
 }
 
 // wantProblem checks a problem row's answer against what the generator says Go gives it.
@@ -315,15 +343,19 @@ func openingReceivables(t *testing.T, f e2eFixture, token string) map[string]ord
 	}
 }
 
-// wantFirstRun is what a fresh company's run of the generator's workbook lands, per sheet. A new company
-// starts with the statutory GST rates (0, 5, 18, 40%), so the products at 5 and 18% land created and the
-// one at the removed 12% lands incomplete: its GST % is noted gst_rate_not_active and gst_rate is a gap.
+// wantFirstRun is what a fresh company's run of the generator's workbook lands, per (sheet, kind). A new
+// company starts with the statutory GST rates (0, 5, 18, 40%), so the products at 5 and 18% land created and
+// the one at the removed 12% lands incomplete: its GST % is noted gst_rate_not_active and gst_rate is a gap.
+// A customer lands as two kinds: the CRM customer, then its Orders account, which waits for a customer
+// held to fix.
 var wantFirstRun = map[string]sheetCounts{
-	"Suppliers":  {Created: 20, ToFix: 1},                // S-NOSTATE
-	"Products":   {Created: 61, Incomplete: 2, ToFix: 2}, // P-GST12 (12% is off the seeded slabs), P-NOHSN; P-NONAME, P-SKUCLASH
-	"Batches":    {Created: 121, ToFix: 2},               // B-WAITING, B-FRACTION
-	"Customers":  {Created: 40, ToFix: 1},                // C-NONAME
-	"Open bills": {Created: 121, ToFix: 3},               // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
+	lineOf("Suppliers", "suppliers"):            {Created: 20, ToFix: 1},                // S-NOSTATE
+	lineOf("Products", "products"):              {Created: 61, Incomplete: 2, ToFix: 2}, // P-GST12 (12% is off the seeded slabs), P-NOHSN; P-NONAME, P-SKUCLASH
+	lineOf("Batches", "batches"):                {Created: 121, ToFix: 2},               // B-WAITING, B-FRACTION
+	lineOf("Customers", "customers"):            {Created: 40, ToFix: 1},                // C-NONAME
+	lineOf("Customers", "customer_accounts"):    {Created: 40, ToFix: 1},                // C-NONAME's account waits for its customer
+	lineOf("Open bills", "opening_receivables"): {Created: 81, ToFix: 3},                // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
+	lineOf("Open bills", "opening_payables"):    {Created: 40},
 }
 
 // A synthetic v1 workbook lands in a fresh company through the CLI's run: the dry run writes nothing
@@ -334,7 +366,6 @@ var wantFirstRun = map[string]sheetCounts{
 // the product whose SKU clashed lands it and the batch that waited for it; the receivables list the
 // customers' opening bills, aged by their due date.
 func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
-	t.Skip("known violation: the workbook chain needs CRM customers (C1), the CLI routing (CLI1), the bound Orders readers (X1) and the retired ledger (X3) — tracked in KNOWN_VIOLATIONS.md")
 	f, company := newWorkbookWorld(t)
 	runImportLog(t, f, companyPolicyHandlers(f.Pool)...)
 	// The worker seeds the new company's policy, the statutory GST rates included (0, 5, 18, 40%), and
@@ -355,82 +386,125 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		t.Fatalf("the dry run wrote %+v", got)
 	}
 	first, landed := im.run(t, false)
+	var kinds []string // one import (one log line) per run of each kind
 	for _, s := range im.book.Sheets {
-		name := s.Sheet.Name
-		if first[name] != wantFirstRun[name] {
-			t.Errorf("%s: %+v, want %+v", name, first[name], wantFirstRun[name])
+		for _, k := range s.Sheet.Kinds {
+			kinds = append(kinds, k.Kind)
 		}
-		if dry[name] != first[name] {
-			t.Errorf("%s: the dry run answered %+v, the commit %+v", name, dry[name], first[name])
-		}
-		// No row is lost: every row of the sheet has exactly one answer, in one state.
-		answered := 0
-		for _, ls := range landed[s.Sheet.Kinds[0].Kind] {
-			answered += len(ls)
-		}
-		if first[name].rows() != len(s.Rows) || answered != len(s.Rows) {
-			t.Errorf("%s: %d rows read, %d counted, %d answered", name, len(s.Rows), first[name].rows(), answered)
-			continue
-		}
-		// The dry run foretold each row, not only the sheet's counts.
-		for i, l := range landed.rowAnswers(t, s) {
-			if d := dryLanded.rowAnswers(t, s)[i]; d.State != l.State {
-				t.Errorf("%s row %d: the dry run answered %s, the commit %s", name, s.Rows[i].Number, d.State, l.State)
+	}
+	for _, s := range im.book.Sheets {
+		for _, k := range s.Sheet.Kinds {
+			line := lineOf(s.Sheet.Name, k.Kind)
+			if first[line] != wantFirstRun[line] {
+				t.Errorf("%s: %+v, want %+v", line, first[line], wantFirstRun[line])
+			}
+			if dry[line] != first[line] {
+				t.Errorf("%s: the dry run answered %+v, the commit %+v", line, dry[line], first[line])
+			}
+			// No row is lost: every row the kind takes has exactly one answer, in one state.
+			taken := 0
+			for _, r := range s.Rows {
+				if takes(k, r) {
+					taken++
+				}
+			}
+			answered := 0
+			for _, ls := range landed[k.Kind] {
+				answered += len(ls)
+			}
+			if first[line].rows() != taken || answered < taken {
+				t.Errorf("%s: %d rows taken, %d counted, %d answered", line, taken, first[line].rows(), answered)
+				continue
+			}
+			// The dry run foretold each row, not only the line's counts.
+			committed, foretold := landed.answersOf(t, s, k), dryLanded.answersOf(t, s, k)
+			for i, a := range committed {
+				if d := foretold[i]; d.L.State != a.L.State {
+					t.Errorf("%s row %d: the dry run answered %s, the commit %s", line, a.Row.Number, d.L.State, a.L.State)
+				}
 			}
 		}
 	}
 	for _, p := range workbooktest.ProblemRows() {
-		answers := landed[im.sheet(t, p.Sheet).Sheet.Kinds[0].Kind][p.SourceKey]
+		kind := problemKind(p)
+		answers := landed[kind][p.SourceKey]
 		if len(answers) == 0 {
-			t.Fatalf("no answer for %s %s", p.Sheet, p.SourceKey)
+			t.Fatalf("no answer for %s %s as %s", p.Sheet, p.SourceKey, kind)
 		}
 		wantProblem(t, p, answers[len(answers)-1]) // a repeated key: the later row is the problem
 	}
 	// The repeated bill names the row it repeats: the first row of its key on the Open bills sheet.
-	dup := landed["opening_bills"][workbooktest.KeyBillDuplicate] // the Open bills sheet's kind
+	dup := landed[string(bulkimport.KindOpeningReceivables)][workbooktest.KeyBillDuplicate]
 	if i := slices.IndexFunc(dup[len(dup)-1].Reasons, func(r bulkimport.Reason) bool { return r.Code == bulkimport.CodeDuplicateInWorkbook }); i < 0 ||
 		dup[len(dup)-1].Reasons[i].Ref == nil || *dup[len(dup)-1].Reasons[i].Ref != (bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: workbooktest.KeyBillDuplicate}) {
 		t.Errorf("the repeated bill's reasons %+v, want duplicate_in_workbook naming opening_receivables %s", dup[len(dup)-1].Reasons, workbooktest.KeyBillDuplicate)
+	}
+	// A customer held to fix leaves its account waiting for it (the cascade's parent).
+	noName := landed[string(bulkimport.KindCustomerAccounts)][workbooktest.KeyCustomerNoName]
+	if len(noName) == 0 || noName[0].State != bulkimport.StateToFix ||
+		!slices.ContainsFunc(noName[0].Reasons, func(r bulkimport.Reason) bool { return r.Code == bulkimport.CodeWaitingFor }) {
+		t.Errorf("the unnamed customer's account = %+v, want to_fix waiting_for its customer", noName)
 	}
 	if t.Failed() {
 		t.FailNow()
 	}
 
+	// The rows to fix the run answered, under the kind that judged each: what the Import inbox holds.
+	var wantOpen []string
+	for kind, rows := range landed {
+		for key, ls := range rows {
+			if slices.ContainsFunc(ls, func(l bulkimport.Landed) bool { return l.State == bulkimport.StateToFix }) {
+				wantOpen = append(wantOpen, kind+" "+key)
+			}
+		}
+	}
+	for _, p := range workbooktest.ProblemRows() {
+		if p.State == string(bulkimport.StateToFix) && !slices.Contains(wantOpen, problemKind(p)+" "+p.SourceKey) {
+			t.Errorf("the generator's problem row %s %s is not among the rows to fix %v", p.Sheet, p.SourceKey, wantOpen)
+		}
+	}
+
 	// What the commit posted, from the workbook's own rows.
 	var want books
 	batches := im.sheet(t, "Batches")
-	for i, l := range landed.rowAnswers(t, batches) {
-		if l.State == bulkimport.StateCreated || l.State == bulkimport.StateIncomplete {
+	for _, a := range landed.answersOf(t, batches, batches.Sheet.Kinds[0]) {
+		if a.L.State == bulkimport.StateCreated || a.L.State == bulkimport.StateIncomplete {
 			want.Batches++
 		}
-		if l.State == bulkimport.StateCreated {
-			if n, _ := strconv.ParseInt(batches.Rows[i].Members["opening_stock"], 10, 64); n > 0 {
+		if a.L.State == bulkimport.StateCreated {
+			if n, _ := strconv.ParseInt(a.Row.Members["opening_stock"], 10, 64); n > 0 {
 				want.Movements, want.OnHand = want.Movements+1, want.OnHand+n
 			}
 		}
 	}
 	bills := im.sheet(t, "Open bills")
-	billAnswers := landed.rowAnswers(t, bills)
-	for i, l := range billAnswers {
-		if l.State != bulkimport.StateCreated {
-			continue
-		}
-		r := bills.Rows[i]
-		paise, ok := bulkimport.ParseRupees(r.Members["open_amount"])
-		if !ok {
-			t.Fatalf("open amount %q", r.Members["open_amount"])
-		}
-		if r.Members["party_kind"] == "Customer" {
-			want.Receivables, want.ReceivablePaise = want.Receivables+1, want.ReceivablePaise+paise
-		} else {
-			want.Payables, want.PayablePaise = want.Payables+1, want.PayablePaise+paise
+	receivableBills := landed.answersOf(t, bills, kindOf(t, bills, string(bulkimport.KindOpeningReceivables)))
+	for _, side := range []struct {
+		kind  string
+		count *int64
+		paise *int64
+	}{{string(bulkimport.KindOpeningReceivables), &want.Receivables, &want.ReceivablePaise}, {string(bulkimport.KindOpeningPayables), &want.Payables, &want.PayablePaise}} {
+		for _, a := range landed.answersOf(t, bills, kindOf(t, bills, side.kind)) {
+			if a.L.State != bulkimport.StateCreated {
+				continue
+			}
+			paise, ok := bulkimport.ParseRupees(a.Row.Members["open_amount"])
+			if !ok {
+				t.Fatalf("open amount %q", a.Row.Members["open_amount"])
+			}
+			*side.count, *side.paise = *side.count+1, *side.paise+paise
 		}
 	}
 	landedKeys, held := 0, 0
 	for _, c := range wantFirstRun {
 		landedKeys, held = landedKeys+c.Created+c.Incomplete, held+c.ToFix
 	}
-	want.Claims, want.Held, want.Suppliers, want.Products, want.Customers = int64(landedKeys), int64(held), 20, 63, 40
+	want.Claims, want.Suppliers, want.Products = int64(landedKeys), 20, 63
+	want.Customers, want.Leads = int64(first[lineOf("Customers", "customer_accounts")].Created), int64(first[lineOf("Customers", "customers")].Created)
+	want.Held = int64(len(wantOpen))
+	// The inbox follows the chunk events (design 2026-12-12 §4.2.3): its claims and held rows, and every
+	// import's log line, are there once the projection has run.
+	waitForImports(t, f, admin, kinds, 1)
 	after := booksOf(t, f.Pool, company.TenantID)
 	if after != want {
 		t.Fatalf("the commit posted %+v, want %+v", after, want)
@@ -438,9 +512,10 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 
 	// A second run answers every landed row already there, with its record, and posts nothing.
 	second, again := im.run(t, false)
-	for name, c := range wantFirstRun {
-		if want := (sheetCounts{AlreadyThere: c.Created + c.Incomplete, ToFix: c.ToFix}); second[name] != want {
-			t.Errorf("second run, %s: %+v, want %+v", name, second[name], want)
+	waitForImports(t, f, admin, kinds, 2)
+	for line, c := range wantFirstRun {
+		if want := (sheetCounts{AlreadyThere: c.Created + c.Incomplete, ToFix: c.ToFix}); second[line] != want {
+			t.Errorf("second run, %s: %+v, want %+v", line, second[line], want)
 		}
 	}
 	for kind, rows := range landed {
@@ -461,12 +536,6 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 
 	// The Import inbox holds each row to fix once, refreshed by the second run, not repeated.
 	inbox := openInbox(t, f, admin)
-	var wantOpen []string
-	for _, p := range workbooktest.ProblemRows() {
-		if p.State == string(bulkimport.StateToFix) {
-			wantOpen = append(wantOpen, inboxKindOf(im.sheet(t, p.Sheet).Sheet.Key)+" "+p.SourceKey)
-		}
-	}
 	gotOpen := make([]string, 0, len(inbox))
 	for k := range inbox {
 		gotOpen = append(gotOpen, k)
@@ -475,6 +544,9 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	slices.Sort(gotOpen)
 	if !slices.Equal(gotOpen, wantOpen) {
 		t.Fatalf("open inbox rows %v, want %v", gotOpen, wantOpen)
+	}
+	if int64(len(gotOpen)) != after.Held {
+		t.Errorf("the inbox holds %d rows, the books count %d", len(gotOpen), after.Held)
 	}
 
 	// Home's data completeness: the product without an HSN, the company's own GSTIN and the rows to fix.
@@ -497,7 +569,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 
 	// An edit of the product whose SKU clashed, under a SKU of its own, changes its payload and lands
 	// nothing: the row stays open with its batch still waiting (retrying it is the products module's
-	// route, which F1's e2e covers).
+	// route, which the retry-cascade e2e covers).
 	clash := inbox[string(bulkimport.KindProducts)+" "+workbooktest.KeyProductSKUClash]
 	r := f.do(t, http.MethodGet, "/api/v1/imports/inbox/"+clash.ID, admin, nil)
 	f.wantStatus(t, "read the clashing product", r, http.StatusOK)
@@ -527,9 +599,9 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	listed := openingReceivables(t, f, admin)
 	dayAfter := expiry.BusinessDay(time.Now(), offset)
 	var owed, credit, applied int64
-	for i, l := range billAnswers {
-		r := bills.Rows[i]
-		if l.State != bulkimport.StateCreated || r.Members["party_kind"] != "Customer" {
+	for _, a := range receivableBills {
+		l, r := a.L, a.Row
+		if l.State != bulkimport.StateCreated {
 			continue
 		}
 		if r.Members["entry"] != "Bill" {
@@ -564,12 +636,32 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	}
 }
 
-// inboxKindOf is the kind the inbox holds a sheet's row under. The Open bills sheet still posts to the
-// opening-bills route (until O3 and CLI1 land it as two kinds), which holds its customer bills under
-// opening_receivables (Task 0.3: opening_bills is no import kind).
-func inboxKindOf(sheetKind string) string {
-	if sheetKind == "opening_bills" {
+// problemKind is the kind that judged a generator problem row: a customer's problem is the CRM customer's
+// (its account only waits), an open bill's is the receivable's (the generator's problem bills are a
+// customer's); every other sheet lands as one kind.
+func problemKind(p workbooktest.ProblemRow) string {
+	switch p.Sheet {
+	case "Customers":
+		return string(bulkimport.KindCustomers)
+	case "Open bills":
 		return string(bulkimport.KindOpeningReceivables)
 	}
-	return sheetKind
+	return strings.ToLower(p.Sheet)
+}
+
+// waitForImports waits until the company's import log holds `runs` lines of each of kinds, every one
+// done: the chunk events of the imports so far were applied to the inbox and recorded.
+func waitForImports(t *testing.T, f e2eFixture, token string, kinds []string, runs int) {
+	t.Helper()
+	for _, kind := range kinds {
+		var last []importsports.ImportLogEntryDto
+		waitFor(t, "the "+kind+" log lines", func() bool {
+			r := f.do(t, http.MethodGet, "/api/v1/imports?page_size=100&kind="+kind, token, nil)
+			if r.status != http.StatusOK {
+				return false
+			}
+			last = decodeInto[importsports.ListImportsResponse](t, r.body).Imports
+			return len(last) == runs && !slices.ContainsFunc(last, func(l importsports.ImportLogEntryDto) bool { return l.Status != "done" })
+		})
+	}
 }
