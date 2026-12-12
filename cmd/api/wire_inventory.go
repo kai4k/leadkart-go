@@ -80,9 +80,9 @@ func wireInventory(deps hostDeps, imports importDeps) inventoryapp.Application {
 	// through the chunk's transaction (ADR 0072).
 	supplierFacts := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx))}
 	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policyReplica, supplierFacts,
-		bridges.UnboundHeldRows{}, inventoryadapters.NewOutboxEnqueuer(), time.Now, newProductID, ids.NewV7)
+		deps.HeldRows, inventoryadapters.NewOutboxEnqueuer(), time.Now, newProductID, ids.NewV7)
 	importBatches := inventorycommand.NewImportBatchesHandler(tx, batches, products, movements, policyReplica, supplierFacts,
-		bridges.UnboundHeldRows{}, inventoryadapters.NewOutboxEnqueuer(), time.Now, newBatchID, newMovementID, ids.NewV7)
+		deps.HeldRows, inventoryadapters.NewOutboxEnqueuer(), time.Now, newBatchID, newMovementID, ids.NewV7)
 	inventory.Commands.ImportProducts, inventory.Commands.ImportBatches = &importProducts, &importBatches
 	return inventory
 }

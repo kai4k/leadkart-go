@@ -88,8 +88,8 @@ func wireDispatchWith(deps hostDeps, hooks dispatchWiringHooks) dispatchapp.Appl
 	return dispatchapp.Application{
 		// a consignment note follows its order's lead scope (ADR 0076 N-9)
 		LeadTeam:        newProductionHierarchyReader(tx),
-		LeadAssignments: newCrmLeadAssignments(pool, tx),
-		OrderLeads:      orderLeadLookup{tx: tx},
+		LeadAssignments: bridges.NewLeadAssignments(tx),
+		OrderLeads:      bridges.NewOrderLeads(tx),
 		Commands: dispatchapp.Commands{
 			CreateConsignmentNote: dispatchcommand.NewCreateConsignmentNoteHandler(tx, repo, now, newID),
 			MarkDispatched:        dispatchcommand.NewMarkDispatchedHandler(tx, notes, orderStep, stockStep, customerAddress, now),
@@ -101,7 +101,7 @@ func wireDispatchWith(deps hostDeps, hooks dispatchWiringHooks) dispatchapp.Appl
 			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo, noteNames),
 			GetConsignmentNoteByOrder: dispatchquery.NewGetConsignmentNoteByOrderHandler(repo, noteNames),
 			ListConsignmentNotes: dispatchquery.NewListConsignmentNotesPageHandler(
-				dispatchadapters.NewConsignmentNoteReader(pool, tx), newCrmLeadAssignments(pool, tx), noteNames),
+				dispatchadapters.NewConsignmentNoteReader(pool, tx), bridges.NewLeadAssignments(tx), noteNames),
 		},
 	}
 }

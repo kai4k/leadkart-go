@@ -13,8 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identityjobs "github.com/leadkart/leadkart-go/internal/identity/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/subscribers"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // wireIdentity wires Identity's subscribers and its purge job. signingKey is the server secret the
@@ -22,7 +20,7 @@ import (
 // results is the hand-over results subscriber the hand-over wiring built.
 func wireIdentity(deps hostDeps, workers *river.Workers, signingKey string, results *subscribers.HandoverResults) (moduleWiring, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
-	subWiring := buildSubscriberWiring(pool, deps.Cache)
+	subWiring := buildSubscriberWiring(tx, deps.Cache)
 	handlers := subscribers.Handlers(subWiring.Families, subWiring.StampCache, logger, time.Now)
 	handlers = append(handlers, subscribers.HandoverResultHandlers(results)...)
 
@@ -59,9 +57,9 @@ type subscriberWiring struct {
 
 // buildSubscriberWiring constructs the minimal wiring set the
 // subscriber-side of Identity needs. Tests can call this directly with
-// a testcontainers pool + miniredis-backed HybridCache.
-func buildSubscriberWiring(pool *pgxpool.Pool, hybridCache *cache.HybridCache) subscriberWiring {
-	tx := pg.NewTransactor(pool)
+// a testcontainers transactor + miniredis-backed HybridCache.
+func buildSubscriberWiring(tx *pg.Transactor, hybridCache *cache.HybridCache) subscriberWiring {
+	pool := tx.Pool()
 	persons := adapters.NewPersonRepository(pool, tx)
 	families := adapters.NewRefreshTokenFamilyRepository(pool, tx)
 	stampCache := adapters.NewSecurityStampCache(hybridCache, adapters.NewLoginRepository(pool, tx))

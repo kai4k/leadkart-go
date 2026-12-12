@@ -35,7 +35,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
-	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -177,10 +176,7 @@ func runEmailChangeNotices(t *testing.T, f e2eFixture) *identityStream {
 	log := silentLogger()
 	create := notificationscommand.NewCreateNotificationHandler(notificationsadapters.NewNotificationRepository(f.Pool, tx), time.Now,
 		func() notification.ID { return notification.ID(uuid.NewString()) })
-	holders := identityadapters.NewPermissionHolderReader(f.Pool, tx)
-	sub := notificationssubscribers.NewEmailChangeSubscriber(create, bridges.EmailChangeApprovers{
-		Holders: holders, Tenants: identityadapters.NewTenantRepository(f.Pool, tx), SuperUsers: holders,
-	}, log)
+	sub := notificationssubscribers.NewEmailChangeSubscriber(create, bridges.NewEmailChangeApprovers(tx), log)
 	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
 	t.Cleanup(func() { _ = stack.pubsub.Close() })
 	stream := &identityStream{}

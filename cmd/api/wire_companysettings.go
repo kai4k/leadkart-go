@@ -3,14 +3,8 @@
 package main
 
 import (
-	"context"
-
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-
-	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
-	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
 
 	companysettingsadapters "github.com/leadkart/leadkart-go/internal/companysettings/adapters"
 	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
@@ -30,7 +24,7 @@ func wireCompanySettings(deps hostDeps) companysettingsapp.Application {
 	bankAccounts := companysettingsadapters.NewBankAccountRepository(pool, tx)
 	// Inventory knows which drug schedule classes products carry; this module cannot read
 	// its schema, so the composition root binds the port to an Inventory query.
-	usage := scheduleUsageBridge{usage: inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx))}
+	usage := bridges.NewScheduleUsage(tx)
 
 	return companysettingsapp.Application{
 		Commands: companysettingsapp.Commands{
@@ -61,14 +55,4 @@ func wireCompanySettings(deps hostDeps) companysettingsapp.Application {
 			GetBankAccount:   companysettingsquery.NewGetBankAccountHandler(bankAccounts),
 		},
 	}
-}
-
-// scheduleUsageBridge binds the company settings port (which drug schedule classes
-// do products carry) to the Inventory query.
-type scheduleUsageBridge struct {
-	usage inventoryquery.ScheduleUsageHandler
-}
-
-func (b scheduleUsageBridge) ProductsWithSchedule(ctx context.Context, tenantID tenant.ID) (int64, error) {
-	return b.usage.ProductsWithAnyClass(ctx, tenantID)
 }

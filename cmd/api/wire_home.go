@@ -49,7 +49,7 @@ func wireHome(deps hostDeps) homeWiring {
 			inventoryadapters.NewCompletenessCounts(pool, tx), purchaseadapters.NewCompletenessCounts(pool, tx), crmadapters.NewCompletenessCounts(pool, tx),
 		},
 		ToFix:   importsadapters.NewToFixCounts(pool, tx),
-		Company: bridges.CompanyGaps{Tenants: identityadapters.NewTenantRepository(pool, tx)},
+		Company: bridges.NewCompanyGaps(tx),
 	})
 	approvals := homequery.NewApprovalQueueHandler(
 		bridges.HomePermissionRequests{Queue: approverQueue},
@@ -60,8 +60,8 @@ func wireHome(deps hostDeps) homeWiring {
 		handler: homequery.NewSummaryHandler(homequery.Deps{
 			Orders:    ordersadapters.NewHomeFacts(pool, tx),
 			Leads:     crmadapters.NewLeadDirectory(pool, tx),
-			Companies: bridges.CompanyName{Tenants: identityadapters.NewTenantRepository(pool, tx)},
-			Assigned:  newCrmLeadAssignments(pool, tx),
+			Companies: bridges.NewCompanyName(tx),
+			Assigned:  bridges.NewLeadAssignments(tx),
 			Reminders: crmadapters.NewHomeFacts(pool, tx),
 			Identity:  identityFacts,
 			// A consignment note follows its order's lead scope (ADR 0076 N-9, review RG1-C2) by
@@ -70,7 +70,7 @@ func wireHome(deps hostDeps) homeWiring {
 			Inventory: inventoryadapters.NewHomeFacts(pool, tx),
 			// "targets to set" counts exactly the people the targets grid offers (Orders' count over
 			// Identity's members and CRM's lead owners)
-			Targets: homeTargets{count: ordersquery.NewCountTargetsToSetHandler(ordersadapters.NewTargetReader(pool, tx), newTargetPeople(pool, tx))},
+			Targets: bridges.NewHomeTargets(tx),
 			Now:     now,
 		}),
 		team:         newProductionHierarchyReader(tx),

@@ -1,8 +1,10 @@
 package subscribers_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -64,6 +66,7 @@ type releaseWorld struct {
 	accounts *customeraccounttest.FakeRepository
 	outbox   *releaseOutbox
 	held     releaseHeld
+	logs     *bytes.Buffer
 	importID uuid.UUID
 	row      uuid.UUID
 }
@@ -78,7 +81,8 @@ func newReleaseWorld(t *testing.T) *releaseWorld {
 	accounts := command.NewImportCustomerAccountsHandler(releaseUoW{}, releaseCustomers{"C1": releaseLead}, w.accounts, w.held, w.outbox, at, uuid.New)
 	// opening receivables are never reached by these releases: their handler is built over empty fakes
 	receivables := command.ImportOpeningReceivablesHandler{}
-	w.sub = subscribers.NewHeldRowsReleasedSubscriber(&accounts, &receivables)
+	w.logs = &bytes.Buffer{}
+	w.sub = subscribers.NewHeldRowsReleasedSubscriber(&accounts, &receivables, slog.New(slog.NewTextHandler(w.logs, nil)))
 	return w
 }
 
@@ -144,6 +148,8 @@ func TestHeldRowsReleased_RedeliveryLandsNothingTwice(t *testing.T) {
 	first, second := w.outbox.events[0].(integrationevents.CustomerAccountsImportedV1), w.outbox.events[1].(integrationevents.CustomerAccountsImportedV1)
 	require.Equal(t, first.ChunkID, second.ChunkID, "a redelivery is the same chunk")
 	require.Len(t, first.Retried, 1, "the row edited since the release is left in the inbox")
+	require.Contains(t, w.logs.String(), "a released row was left in the inbox", "one Warn per skipped row (K-M1)")
+	require.Contains(t, w.logs.String(), stale.String())
 	require.Equal(t, bulkimport.StateCreated, first.Retried[0].State)
 	require.Equal(t, bulkimport.StateAlreadyThere, second.Retried[0].State)
 

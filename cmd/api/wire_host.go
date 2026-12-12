@@ -9,8 +9,12 @@ import (
 	"slices"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -34,12 +38,23 @@ type hostDeps struct {
 	Now   func() time.Time
 	Log   *slog.Logger
 	Cache *cache.HybridCache
+	// HeldRows is every per-row import kind's HeldRowReader, bound to the imports module's inbox.
+	HeldRows bridges.HeldRows
 }
 
 // newHostDeps builds the host dependencies over one pool: its transactor is the one every module's
 // repositories join (a transactor holds nothing but the pool).
 func newHostDeps(pool *pgxpool.Pool, hybridCache *cache.HybridCache, log *slog.Logger, now func() time.Time) hostDeps {
-	return hostDeps{Pool: pool, Tx: pg.NewTransactor(pool), Now: now, Log: log, Cache: hybridCache}
+	tx := pg.NewTransactor(pool)
+	return hostDeps{Pool: pool, Tx: tx, Now: now, Log: log, Cache: hybridCache, HeldRows: bridges.NewHeldRows(tx)}
+}
+
+// newProductionHierarchyReader is the one construction of the tree reader the running API uses: slog's
+// default logger and the global OpenTelemetry meter (identity/adapters ReportingTreePG, ADR 0076). The
+// work-item scope resolves through it; it passes through inactive members (N-3) and is cycle- and
+// depth-guarded (N-2).
+func newProductionHierarchyReader(tx *pg.Transactor) *identityadapters.ReportingTreePG {
+	return identityadapters.NewReportingTreePG(tx, slog.Default(), otel.Meter(identityadapters.ReportingTreeMeterName))
 }
 
 // tokenLimitedRoutes are the credential routes whose handler limits them per person, and no

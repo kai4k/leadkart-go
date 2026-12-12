@@ -23,7 +23,7 @@ import (
 // imports module's LandRows: it fails closed outside a chunk's transaction.
 func TestImportDeps_TheLedgerIsWiredFromTheImportsApp(t *testing.T) {
 	t.Parallel()
-	ledger := importLedger(wireImports(newHostDeps(nil, nil, nil, time.Now)))
+	ledger := importLedger(wireImports(lazyHostDeps(t)))
 	n, err := ledger.Land(t.Context(), tenancy.ID(uuid.NewString()), uuid.New(), bulkimport.KindSuppliers,
 		bulkimport.Actor{MembershipID: uuid.New()}, bulkimport.Landing{Holds: []bulkimport.Held{{SourceKey: "S1",
 			Payload: json.RawMessage(`{"source_key":"S1"}`), Reasons: []bulkimport.Reason{{Code: "invalid"}}}}})
@@ -40,11 +40,11 @@ func TestImportDeps_WithoutALedgerTheKindsStayUnwired(t *testing.T) {
 	for name, deps := range map[string]importDeps{
 		"zero": {},
 	} {
-		purchase := wirePurchase(newHostDeps(nil, nil, nil, time.Now), deps)
+		purchase := wirePurchase(lazyHostDeps(t), deps)
 		if purchase.Now == nil || purchase.Commands.ImportSuppliers != nil {
 			t.Errorf("%s: Purchase built %v, supplier import wired %v; want built, unwired", name, purchase.Now != nil, purchase.Commands.ImportSuppliers != nil)
 		}
-		inventory := wireInventory(newHostDeps(nil, nil, nil, time.Now), deps)
+		inventory := wireInventory(lazyHostDeps(t), deps)
 		if inventory.Commands.ImportProducts != nil || inventory.Commands.ImportBatches != nil {
 			t.Errorf("%s: the catalogue imports are wired; want unwired", name)
 		}
@@ -54,8 +54,8 @@ func TestImportDeps_WithoutALedgerTheKindsStayUnwired(t *testing.T) {
 // With its ledger and budget every per-row kind is wired.
 func TestImportDeps_WiresEveryKind(t *testing.T) {
 	t.Parallel()
-	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now))
-	orders := wireOrders(newHostDeps(nil, nil, nil, time.Now), importDeps{})
+	apps := wireImporting(lazyHostDeps(t))
+	orders := wireOrders(lazyHostDeps(t), importDeps{})
 	if orders.Commands.ImportCustomerAccounts == nil || orders.Commands.ImportOpeningReceivables == nil {
 		t.Fatalf("Orders imports = %v, %v; want both wired (they need no ledger: each record carries its own key)",
 			orders.Commands.ImportCustomerAccounts != nil, orders.Commands.ImportOpeningReceivables != nil)
@@ -75,11 +75,11 @@ func (allowEveryChunk) Allow(string) (bool, time.Duration) { return true, 0 }
 // module without the kinds never mounts the retry route.
 func TestImportsApp_TheRetryIsWiredWithTheKindsHandlers(t *testing.T) {
 	t.Parallel()
-	a := wireImports(newHostDeps(nil, nil, nil, time.Now))
+	a := wireImports(lazyHostDeps(t))
 	if a.Commands.RetryRow != nil {
 		t.Fatal("wireImports wired the retry without the kinds' handlers")
 	}
-	if withInboxRetry(nil, time.Now, a, bridges.ImportHandlers{}).Commands.RetryRow == nil {
+	if withInboxRetry(pg.NewTransactor(nil), time.Now, a, bridges.ImportHandlers{}).Commands.RetryRow == nil {
 		t.Fatal("withInboxRetry left the retry unwired")
 	}
 }
@@ -89,7 +89,7 @@ func TestImportsApp_TheRetryIsWiredWithTheKindsHandlers(t *testing.T) {
 // composition that drops withInboxRetry fails here (Task 11 review M6).
 func TestImportingApps_ServeTheInboxRetry(t *testing.T) {
 	t.Parallel()
-	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now))
+	apps := wireImporting(lazyHostDeps(t))
 	if apps.Imports.Commands.RetryRow == nil {
 		t.Fatal("wireImporting left the Import inbox retry unwired")
 	}

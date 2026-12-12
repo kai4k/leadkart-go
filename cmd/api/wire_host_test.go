@@ -17,6 +17,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
@@ -28,7 +29,7 @@ import (
 // Every module's repositories join one transactor over the one pool the host hands them.
 func TestNewHostDeps_OneTransactorOverThePool(t *testing.T) {
 	t.Parallel()
-	d := newHostDeps(nil, nil, nil, time.Now)
+	d := lazyHostDeps(t)
 	if d.Tx == nil {
 		t.Fatal("newHostDeps built no transactor")
 	}
@@ -60,8 +61,8 @@ func TestBulkRoutes_AreExactlyTheRoutesTheModulesServe(t *testing.T) {
 		t.Fatalf("bulk patterns the ports register = %v, bulkRoutes() = %v: a module's BulkRoutes and its mux disagree", registered, declared)
 	}
 
-	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now))
-	srv := newServer(silentLogger(), app.Application{}, platformapp.Application{}, apps.Inventory, wireCrm(newHostDeps(nil, nil, nil, time.Now)), tasksapp.Application{},
+	apps := wireImporting(lazyHostDeps(t))
+	srv := newServer(silentLogger(), app.Application{}, platformapp.Application{}, apps.Inventory, wireCrm(lazyHostDeps(t)), tasksapp.Application{},
 		dispatchapp.Application{}, apps.Orders, notificationsapp.Application{}, companysettingsapp.Application{}, noVerifier{}, noStamp{},
 		withPurchase(apps.Purchase), withBulkImports(allowEveryChunk{}))
 	for _, path := range declared {
@@ -113,4 +114,16 @@ func registeredBulkPaths(t *testing.T, internalDir string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// lazyHostDeps are the host dependencies over a pool that never connects (it dials on first use):
+// enough to build the wiring, whose adapters refuse a nil pool, without a database.
+func lazyHostDeps(t *testing.T) hostDeps {
+	t.Helper()
+	pool, err := pg.NewPool(t.Context(), "postgres://lazy:lazy@127.0.0.1:1/lazy", pg.PoolConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return newHostDeps(pool, nil, nil, time.Now)
 }

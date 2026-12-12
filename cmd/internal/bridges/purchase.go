@@ -4,16 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
-	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
 // ErrNoPurchaseTx is returned by a purchase stock step called with a ctx that carries no transaction.
@@ -89,81 +85,4 @@ func (b PurchaseStock) ReturnStock(ctx context.Context, r purchasecommand.Return
 		return fmt.Errorf("%w: %w", purchasecommand.ErrNotQuarantined, err)
 	}
 	return err
-}
-
-// PurchaseProducts binds Purchase's question (what does the catalogue say of this product) to the
-// Inventory product repository.
-type PurchaseProducts struct {
-	Products product.Repository
-}
-
-var _ purchasecommand.ProductFinder = PurchaseProducts{}
-
-// Product answers the catalogue facts a document line stamps.
-func (b PurchaseProducts) Product(ctx context.Context, tenantID tenant.ID, productID string) (purchasecommand.ItemFacts, error) {
-	p, err := b.Products.GetByID(ctx, tenantID, product.ID(productID))
-	if err != nil {
-		if errors.Is(err, product.ErrNotFound) {
-			return purchasecommand.ItemFacts{}, purchasecommand.ErrProductNotFound
-		}
-		return purchasecommand.ItemFacts{}, fmt.Errorf("purchase products: %w", err)
-	}
-	// A product imported without a rate answers GSTRateSet false: Purchase refuses the line (H2).
-	rate, set := p.GSTRateBps()
-	return purchasecommand.ItemFacts{Name: p.Name(), HSN: p.HSNCode(), GSTRateBps: rate, GSTRateSet: set, Active: p.IsActive()}, nil
-}
-
-// PurchaseLowStock binds Purchase's reorder suggestions to Inventory's low-stock read (the query of the
-// Home's low-stock alert, so both agree).
-type PurchaseLowStock struct {
-	Inventory *inventoryadapters.HomeFacts
-}
-
-var _ purchasequery.LowStockReader = PurchaseLowStock{}
-
-// ProductsBelowReorder answers the products under their reorder level, sellable units only.
-func (b PurchaseLowStock) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]purchasequery.LowStockItem, error) {
-	rows, err := b.Inventory.ProductsBelowReorder(ctx, tenantID, today, limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]purchasequery.LowStockItem, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, purchasequery.LowStockItem{ItemID: r.ProductID, Name: r.ProductName, OnHand: r.OnHand, ReorderLevel: r.ReorderLevel})
-	}
-	return out, nil
-}
-
-// PurchaseCompany binds Purchase's question (which state is this company in) to Identity's tenant
-// repository: the first two digits of the company's GSTIN.
-type PurchaseCompany struct {
-	Tenants tenant.Repository
-}
-
-var (
-	_ purchasecommand.CompanyStateResolver = PurchaseCompany{}
-	_ purchasequery.CompanyStateReader     = PurchaseCompany{}
-)
-
-// CompanyGST answers the company as recorded: StateCode "" when it has no GSTIN (Purchase refuses).
-func (b PurchaseCompany) CompanyGST(ctx context.Context, tenantID tenant.ID) (purchasecommand.CompanyGST, error) {
-	t, err := b.Tenants.GetByID(ctx, tenantID)
-	if err != nil {
-		return purchasecommand.CompanyGST{}, fmt.Errorf("purchase company state: %w", err)
-	}
-	out := purchasecommand.CompanyGST{ID: tenantID.String(), Name: t.DisplayName()}
-	if g := t.Statutory().GST(); !g.IsZero() {
-		out.StateCode = fmt.Sprintf("%02d", g.StateCode())
-	}
-	return out, nil
-}
-
-// StateCode answers the ITC-04 report's question with Purchase's own rule ([purchasecommand.CompanyGST.State]):
-// a company without a GSTIN answers the missing_field problem.
-func (b PurchaseCompany) StateCode(ctx context.Context, tenantID tenant.ID) (string, error) {
-	c, err := b.CompanyGST(ctx, tenantID)
-	if err != nil {
-		return "", err
-	}
-	return c.State()
 }

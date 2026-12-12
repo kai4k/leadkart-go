@@ -82,7 +82,7 @@ func retryChunk[R any](ctx context.Context, s ChunkSteps[R], in ChunkIn[R]) (Lan
 		return LandingResult{}, fmt.Errorf("import %s: retry: %w", s.Kind, err)
 	}
 	if len(held.Rows) == 0 { // every released row went stale: nothing to land, no chunk to record
-		return LandingResult{}, nil
+		return LandingResult{Skipped: held.Skipped}, nil
 	}
 	req := LandingRequest[R]{ImportID: held.ImportID, Rows: held.Rows}
 	retry := *in.Retry
@@ -96,7 +96,7 @@ func retryChunk[R any](ctx context.Context, s ChunkSteps[R], in ChunkIn[R]) (Lan
 	if err = asConflict(s, err); err != nil {
 		return LandingResult{}, err
 	}
-	return LandingResult{ImportID: req.ImportID, Rows: out}, nil
+	return LandingResult{ImportID: req.ImportID, Rows: out, Skipped: held.Skipped}, nil
 }
 
 // asConflict maps what two commits racing for one record or key raise to the bulk contract's conflict.

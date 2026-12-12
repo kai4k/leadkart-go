@@ -3,7 +3,6 @@
 package main
 
 import (
-	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
@@ -37,7 +36,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 	reads := crmadapters.NewLeadReads(pool, tx)
 	tree := newProductionHierarchyReader(tx)
 	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, tree, now, newHistoryID)
-	importCustomers := crmcommand.NewImportCustomersHandler(tx, leads, leads, bridges.UnboundHeldRows{}, crmadapters.NewOutboxEnqueuer(), now, newCrmLeadID, ids.NewV7)
+	importCustomers := crmcommand.NewImportCustomersHandler(tx, leads, leads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), now, newCrmLeadID, ids.NewV7)
 	return crmapp.Application{
 		// the team tier of the lead scope walks the reporting tree (ADR 0075, 0076); the same
 		// reader names who has left and who stands in for them

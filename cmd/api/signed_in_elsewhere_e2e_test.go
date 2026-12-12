@@ -24,7 +24,6 @@ import (
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
 	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
@@ -40,11 +39,7 @@ func runSignedInElsewhereNotices(t *testing.T, f e2eFixture) {
 	log := silentLogger()
 	create := notificationscommand.NewCreateNotificationHandler(notificationsadapters.NewNotificationRepository(f.Pool, tx), time.Now,
 		func() notification.ID { return notification.ID(uuid.NewString()) })
-	sub := notificationssubscribers.NewSignedInElsewhereSubscriber(create, bridges.SignedInElsewhere{
-		Memberships: identityadapters.NewMembershipRepository(f.Pool, tx),
-		Persons:     identityadapters.NewPersonRepository(f.Pool, tx),
-		Holders:     identityadapters.NewPermissionHolderReader(f.Pool, tx),
-	}, log)
+	sub := notificationssubscribers.NewSignedInElsewhereSubscriber(create, bridges.NewSignedInElsewhere(tx), log)
 	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
 	t.Cleanup(func() { _ = stack.pubsub.Close() })
 	stack.runRouter(t, notificationssubscribers.SignedInElsewhereHandlers(sub))
