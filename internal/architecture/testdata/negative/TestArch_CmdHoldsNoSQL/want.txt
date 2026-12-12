@@ -1,0 +1,2 @@
+cmd/api/lead_scope.go:sql
+cmd/api/lead_scope.go:github.com/jackc/pgx/v5/pgxpool

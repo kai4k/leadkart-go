@@ -1,0 +1,4 @@
+// Fixture: a command handler a test references; the gate must not report it.
+package command
+
+type CancelOrderHandler struct{}

@@ -1,0 +1,3 @@
+# TestArch_NoNilNowDefault, notifications: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/notifications/app/command/create_notification.go
+internal/notifications/app/command/inbox_actions.go

@@ -1,0 +1,14 @@
+// Fixture: a subscriber that narrates its success path.
+package subscribers
+
+import (
+	"context"
+	"log/slog"
+)
+
+type chunkRecorder struct{ log *slog.Logger }
+
+func (s chunkRecorder) chunk(ctx context.Context) error {
+	s.log.InfoContext(ctx, "imports: chunk recorded")
+	return nil
+}

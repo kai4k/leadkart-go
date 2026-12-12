@@ -1,0 +1,15 @@
+# TestArch_QueryHandlersReadThroughReadModels, identity: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/identity/app/query/capabilities.go
+internal/identity/app/query/email_change_request.go
+internal/identity/app/query/handover.go
+internal/identity/app/query/impersonation.go
+internal/identity/app/query/password_policy.go
+internal/identity/app/query/permission_request.go
+internal/identity/app/query/platform.go
+internal/identity/app/query/preferences.go
+internal/identity/app/query/reporting_history.go
+internal/identity/app/query/roles.go
+internal/identity/app/query/sessions.go
+internal/identity/app/query/tenant.go
+internal/identity/app/query/tenants_page.go
+internal/identity/app/query/users.go

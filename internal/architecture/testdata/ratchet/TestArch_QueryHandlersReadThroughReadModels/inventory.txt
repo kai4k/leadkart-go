@@ -1,0 +1,4 @@
+# TestArch_QueryHandlersReadThroughReadModels, inventory: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/inventory/app/query/batch.go
+internal/inventory/app/query/fefo_batches.go
+internal/inventory/app/query/movement.go

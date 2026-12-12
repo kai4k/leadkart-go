@@ -1,0 +1,6 @@
+// Fixture: a port may import the helper; the gate must not report it.
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
+
+var _ bulkimporthttp.Route

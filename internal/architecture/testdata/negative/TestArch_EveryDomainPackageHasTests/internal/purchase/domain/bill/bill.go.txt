@@ -1,0 +1,4 @@
+// Fixture: a tested domain package; the gate must not report it.
+package bill
+
+type Bill struct{}

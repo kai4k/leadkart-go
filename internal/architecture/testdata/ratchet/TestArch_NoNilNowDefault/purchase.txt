@@ -1,0 +1,13 @@
+# TestArch_NoNilNowDefault, purchase: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/purchase/app/command/apply_advance.go
+internal/purchase/app/command/debit_note_commands.go
+internal/purchase/app/command/import_suppliers.go
+internal/purchase/app/command/jobwork_commands.go
+internal/purchase/app/command/material_commands.go
+internal/purchase/app/command/post_bill.go
+internal/purchase/app/command/post_goods_receipt.go
+internal/purchase/app/command/purchase_order_commands.go
+internal/purchase/app/command/record_payment.go
+internal/purchase/app/command/supplier_commands.go
+internal/purchase/app/jobs/due_scan.go
+internal/purchase/ports/http.go

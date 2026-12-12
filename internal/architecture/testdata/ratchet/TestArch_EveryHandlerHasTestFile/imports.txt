@@ -1,0 +1,3 @@
+# TestArch_EveryHandlerHasTestFile, imports: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/imports/app/query/get_import.go
+internal/imports/app/query/list_imports.go

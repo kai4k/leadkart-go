@@ -1,0 +1,15 @@
+# TestArch_CrossModuleWriteSeamsAreClosed, cmd: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+cmd/internal/bridges/customer_leads.go:crmcommand.ImportCustomerLeadsHandler
+cmd/internal/bridges/dispatch_shipment.go:OrderShipper.MarkOrderDispatched:TxFromContext
+cmd/internal/bridges/dispatch_shipment.go:StockShipper.ShipOrderStock:TxFromContext
+cmd/internal/bridges/home_approvals.go:identitycommand.ListDecidableEmailChangeRequestsHandler
+cmd/internal/bridges/home_approvals.go:identitycommand.OldestDecidablePermissionRequestsHandler
+cmd/internal/bridges/import_landers.go:inventorycommand.ImportBatchesHandler
+cmd/internal/bridges/import_landers.go:inventorycommand.ImportProductsHandler
+cmd/internal/bridges/import_landers.go:orderscommand.ImportCustomerAccountsHandler
+cmd/internal/bridges/import_landers.go:orderscommand.ImportOpeningBillsHandler
+cmd/internal/bridges/import_landers.go:purchasecommand.ImportSuppliersHandler
+cmd/internal/bridges/import_ledger.go:importscommand.LandRowsHandler
+cmd/internal/bridges/opening_payables.go:purchasecommand.ImportOpeningPayablesHandler
+cmd/internal/bridges/purchase.go:inventorycommand.ReceivePurchasedStockHandler
+cmd/internal/bridges/purchase.go:inventorycommand.ReturnStockToMakerHandler

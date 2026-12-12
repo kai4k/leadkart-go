@@ -1,0 +1,4 @@
+# TestArch_EveryDomainPackageHasTests, crm: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/crm/domain/assignmenthistory/assignmenthistorytest
+internal/crm/domain/calllog/calllogtest
+internal/crm/domain/reminder/remindertest

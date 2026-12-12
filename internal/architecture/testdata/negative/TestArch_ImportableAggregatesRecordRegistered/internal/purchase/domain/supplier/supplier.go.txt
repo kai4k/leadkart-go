@@ -1,0 +1,18 @@
+// Fixture: the manual factory forgets the Registered event.
+package supplier
+
+type Supplier struct{ events []any }
+
+type Registered struct{ Source string }
+
+func (s *Supplier) record(e any) { s.events = append(s.events, e) }
+
+func New(name string) (*Supplier, error) {
+	return &Supplier{}, nil
+}
+
+func NewImported(name string) (*Supplier, error) {
+	s := &Supplier{}
+	s.record(Registered{Source: "import"})
+	return s, nil
+}

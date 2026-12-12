@@ -1,0 +1,5 @@
+# TestArch_TDL_RepositoryGrammar, orders: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/orders/domain/approval/repository.go:Repository.HasApprovedForRevision
+internal/orders/domain/approval/repository.go:Repository.List
+internal/orders/domain/customeraccount/account.go:Repository.Get
+internal/orders/domain/targetplan/targetplan.go:Repository.UpdateMonth

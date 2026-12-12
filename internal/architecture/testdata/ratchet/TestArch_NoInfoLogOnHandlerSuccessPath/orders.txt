@@ -1,0 +1,4 @@
+# TestArch_NoInfoLogOnHandlerSuccessPath, orders: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/orders/ports/subscribers/auto_invoice.go
+internal/orders/ports/subscribers/order_cancelled.go
+internal/orders/ports/subscribers/policy_changed.go

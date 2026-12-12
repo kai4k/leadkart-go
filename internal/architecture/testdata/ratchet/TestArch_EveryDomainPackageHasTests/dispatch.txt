@@ -1,0 +1,2 @@
+# TestArch_EveryDomainPackageHasTests, dispatch: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/dispatch/domain/consignmentnote/consignmentnotetest

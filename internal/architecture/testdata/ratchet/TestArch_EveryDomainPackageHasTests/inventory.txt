@@ -1,0 +1,4 @@
+# TestArch_EveryDomainPackageHasTests, inventory: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/inventory/domain/batch/batchtest
+internal/inventory/domain/product/producttest
+internal/inventory/domain/stockmovement/stockmovementtest

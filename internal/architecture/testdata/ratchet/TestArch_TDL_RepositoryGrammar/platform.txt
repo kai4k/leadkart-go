@@ -1,0 +1,3 @@
+# TestArch_TDL_RepositoryGrammar, platform: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/platform/domain/leadcredit/repository.go:Repository.UpsertWithVersion
+internal/platform/domain/platformlead/repository.go:Repository.MarketplaceBrowse

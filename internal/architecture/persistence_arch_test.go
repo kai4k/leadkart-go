@@ -553,7 +553,7 @@ func TestArch_AppDoesntImportPorts(t *testing.T) {
 //
 // Per ADR 0002 + ADR 0047 + Vernon IDDD ch. 4: domain is pure Go.
 // Substrate concerns enter via domain-declared interfaces. Allowed
-// common/* leaves: pure VOs + utilities + typed-ID factories.
+// common/* packages: the kernel leaves (kernel_arch_test.go, design §4.9).
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_DomainHasNoInfraImports(t *testing.T) {
 	t.Parallel()
@@ -568,28 +568,6 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 		"github.com/leadkart/leadkart-go/internal/common/pg":        "DB transactor — substrate",
 		"github.com/leadkart/leadkart-go/internal/common/messaging": "broker wrapper — substrate",
 		"github.com/leadkart/leadkart-go/internal/common/cache":     "cache wrapper — substrate",
-	}
-
-	allowedCommonLeaves := map[string]bool{
-		"errs":           true,
-		"ids":            true,
-		"slug":           true,
-		"email":          true,
-		"phone":          true,
-		"pan":            true,
-		"gst":            true,
-		"postaladdress":  true,
-		"druglicence":    true,
-		"pagination":     true,
-		"tenancy":        true,
-		"expiry":         true, // the one expiry rule (month-end storage, sellable window, business day); stdlib only (ADR 0070)
-		"lifecycle":      true, // the ?status= filter + status counts every inactive-not-deleted list shares; stdlib only
-		"textlimit":      true, // the one length check + wire code for free text; stdlib only
-		"humantext":      true, // the one rule for text people type that others read; pure rune checks
-		"parcel":         true, // the pack rules Orders and Dispatch must agree on; stdlib only
-		"commercepolicy": true, // the one company commerce policy value object + setting registry that companysettings, Orders and Inventory share (ADR 0070); stdlib + humantext + textlimit only
-		"gststate":       true, // the one list of Indian states and union territories with their GST codes, a customer's state is picked from (GOR-I1, ADR 0070 GST addendum); a frozen table, stdlib only
-		"completeness":   true, // the one gap table, import note, fill-only and import-author rule and missing_field error every module's incomplete records share (workbook importer); stdlib + errs + uuid + tenancy only (its HTTP writers live in completenesshttp, ports only)
 	}
 
 	type violation struct {
@@ -616,12 +594,11 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 				const commonPrefix = "github.com/leadkart/leadkart-go/internal/common/"
 				if strings.HasPrefix(imp, commonPrefix) {
 					rest := strings.TrimPrefix(imp, commonPrefix)
-					leaf := strings.SplitN(rest, "/", 2)[0]
-					if !allowedCommonLeaves[leaf] {
+					if kernelLeaves[rest] == "" {
 						violations = append(violations, violation{
 							file:   path,
 							imp:    imp,
-							reason: "common/" + leaf + " is not on the pure-VO allow-list",
+							reason: "common/" + rest + " is not a kernel leaf (kernel_arch_test.go)",
 						})
 					}
 				}
@@ -632,8 +609,7 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 	if len(violations) > 0 {
 		t.Logf("DOMAIN-PURITY VIOLATIONS — %d", len(violations))
 		t.Logf("Per ADR 0002 + 0047 + Vernon IDDD ch. 4: domain is pure Go.")
-		t.Logf("Allowed common/* leaves: errs, ids, slug, email, phone, pan,")
-		t.Logf("gst, postaladdress, druglicence, pagination, tenancy, humantext, parcel, textlimit, expiry, commercepolicy, lifecycle, gststate, completeness.")
+		t.Logf("Allowed common/* packages: the kernel leaves in kernel_arch_test.go: %s.", listKernel(kernelLeaves))
 		for _, v := range violations {
 			t.Errorf("%s\n  imports: %s\n  why: %s", v.file, v.imp, v.reason)
 		}

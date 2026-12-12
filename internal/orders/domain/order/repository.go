@@ -17,7 +17,7 @@ var ErrNotFound = errors.New("order: not found")
 //
 // NO business-verb methods (no Confirm/Cancel/MarkPacked); mutations call
 // Order's named methods inside the UpdateByID closure. Enforced by
-// [TestArch_TDL_RepositoryHasNoBusinessVerbMethods].
+// [TestArch_TDL_RepositoryGrammar].
 type Repository interface {
 	// Add persists a new aggregate (state=quotation_approved). Translates a
 	// 23505 on the (tenant_id, id) PK to a wrapped sentinel.

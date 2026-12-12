@@ -1,0 +1,3 @@
+# TestArch_EveryDomainPackageHasTests, companysettings: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/companysettings/domain/bankaccount/bankaccounttest
+internal/companysettings/domain/commercesettings/commercesettingstest

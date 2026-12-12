@@ -1,0 +1,2 @@
+# TestArch_QueryHandlersReadThroughReadModels, notifications: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/notifications/app/query/inbox.go

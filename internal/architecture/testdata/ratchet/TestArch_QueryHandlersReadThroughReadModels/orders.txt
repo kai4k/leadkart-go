@@ -1,0 +1,8 @@
+# TestArch_QueryHandlersReadThroughReadModels, orders: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/orders/app/query/approvals.go
+internal/orders/app/query/cheques.go
+internal/orders/app/query/credit_notes.go
+internal/orders/app/query/customer_accounts.go
+internal/orders/app/query/deposit_slips.go
+internal/orders/app/query/opening_receivables.go
+internal/orders/app/query/queries.go

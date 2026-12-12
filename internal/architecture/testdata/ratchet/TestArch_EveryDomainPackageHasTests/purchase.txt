@@ -1,0 +1,11 @@
+# TestArch_EveryDomainPackageHasTests, purchase: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/purchase/domain/bill/billtest
+internal/purchase/domain/debitnote/debitnotetest
+internal/purchase/domain/goodsreceipt/goodsreceipttest
+internal/purchase/domain/jobwork/jobworktest
+internal/purchase/domain/material/materialtest
+internal/purchase/domain/openingpayable/openingpayabletest
+internal/purchase/domain/payment/paymenttest
+internal/purchase/domain/purchaseorder/purchaseordertest
+internal/purchase/domain/supplier/suppliertest
+internal/purchase/domain/validate

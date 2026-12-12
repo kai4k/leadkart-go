@@ -1,0 +1,5 @@
+# TestArch_NoInfoLogOnHandlerSuccessPath, crm: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/crm/ports/subscribers/call_logged.go
+internal/crm/ports/subscribers/lead_purchased.go
+internal/crm/ports/subscribers/member_handover.go
+internal/crm/ports/subscribers/membership_custody.go

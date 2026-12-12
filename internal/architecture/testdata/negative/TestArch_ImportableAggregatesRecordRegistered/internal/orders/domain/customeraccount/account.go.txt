@@ -1,0 +1,13 @@
+// Fixture: an importable aggregate with no NewImported factory.
+package customeraccount
+
+type Account struct{}
+
+type Registered struct{}
+
+func record(any) {}
+
+func NewAccount() (*Account, error) {
+	record(&Registered{})
+	return &Account{}, nil
+}

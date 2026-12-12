@@ -1,0 +1,2 @@
+cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5
+cmd/internal/bridges/lead_owner.go:github.com/leadkart/leadkart-go/internal/orders/adapters

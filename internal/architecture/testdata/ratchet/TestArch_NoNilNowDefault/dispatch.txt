@@ -1,0 +1,3 @@
+# TestArch_NoNilNowDefault, dispatch: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/dispatch/app/command/create_consignment_note.go
+internal/dispatch/app/command/status_transitions.go

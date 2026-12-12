@@ -1,0 +1,13 @@
+# TestArch_BridgesImportOnlyQueriesAndPorts, cmd: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+cmd/internal/bridges/alert_recipients.go:github.com/leadkart/leadkart-go/internal/identity/adapters
+cmd/internal/bridges/approvers.go:github.com/leadkart/leadkart-go/internal/identity/adapters
+cmd/internal/bridges/approvers.go:github.com/leadkart/leadkart-go/internal/orders/app/decide
+cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/home/ports
+cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/orders/app/decide
+cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/orders/ports
+cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5
+cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5/pgtype
+cmd/internal/bridges/members.go:github.com/leadkart/leadkart-go/internal/identity/app/permissions
+cmd/internal/bridges/purchase.go:github.com/leadkart/leadkart-go/internal/inventory/adapters
+cmd/internal/bridges/supply_states.go:github.com/jackc/pgx/v5
+cmd/internal/bridges/supply_states.go:github.com/jackc/pgx/v5/pgtype

@@ -1,0 +1,16 @@
+# TestArch_NoNilNowDefault, inventory: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/inventory/app/command/add_batch.go
+internal/inventory/app/command/change_product_status.go
+internal/inventory/app/command/create_product.go
+internal/inventory/app/command/fill_batch.go
+internal/inventory/app/command/import_batches.go
+internal/inventory/app/command/import_products.go
+internal/inventory/app/command/log_stock_movement.go
+internal/inventory/app/command/receive_purchased_stock.go
+internal/inventory/app/command/release_order_stock.go
+internal/inventory/app/command/reserve_order_stock.go
+internal/inventory/app/command/return_stock_to_maker.go
+internal/inventory/app/command/ship_order_stock.go
+internal/inventory/app/command/update_product.go
+internal/inventory/app/jobs/jobs.go
+internal/inventory/app/sellability/sellability.go

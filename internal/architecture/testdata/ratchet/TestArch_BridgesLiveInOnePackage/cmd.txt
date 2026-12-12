@@ -1,0 +1,12 @@
+# TestArch_BridgesLiveInOnePackage, cmd: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+cmd/api/leadscope_bridge.go:crmLeadAssignments
+cmd/api/leadscope_bridge.go:orderLeadLookup
+cmd/api/leadscope_bridge.go:var _ dispatchapp.OrderLeadResolver
+cmd/api/targets_bridge.go:homeTargets
+cmd/api/targets_bridge.go:targetPeople
+cmd/api/targets_bridge.go:targetProducts
+cmd/api/targets_bridge.go:var _ homequery.TargetCounter
+cmd/api/targets_bridge.go:var _ targetplan.MemberLister
+cmd/api/targets_bridge.go:var _ targetplan.Products
+cmd/api/wire_companysettings.go:scheduleUsageBridge
+cmd/worker/wire_inventory.go:riverRescanEnqueuer

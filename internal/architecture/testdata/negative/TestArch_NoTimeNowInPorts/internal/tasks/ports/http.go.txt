@@ -1,0 +1,8 @@
+// Fixture: a port that reads the wall clock.
+package ports
+
+import "time"
+
+type server struct{ now func() time.Time }
+
+func newServer() server { return server{now: time.Now} }

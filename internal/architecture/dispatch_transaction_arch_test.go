@@ -12,8 +12,9 @@
 //   - the Inventory shipment step and the Orders dispatch step open no transaction of their own
 //     (no WithinTx / WithinTenantTx / UnitOfWork in their code);
 //   - the Dispatch handler opens exactly the one tenant transaction (WithinTenantTx);
-//   - both composition-root bridges fail closed when ctx carries no transaction
-//     (pg.TxFromContext checked in each step).
+//   - both composition-root bridges fail closed when ctx carries no transaction: gated by
+//     TestArch_CrossModuleWriteSeamsAreClosed (bridges_arch_test.go), which checks every
+//     method of every seam file.
 //
 // arch-test:no-negative-fixture — the assertion target is the text of four production files;
 // a fixture that opened a nested transaction in one of them would itself break the build of
@@ -99,12 +100,6 @@ func TestArch_DispatchStepsJoinTheDispatchTransaction(t *testing.T) {
 	}
 	if n := strings.Count(handler, "WithinTenantTx("); n != 1 {
 		t.Errorf("MarkDispatchedHandler.Handle opens %d tenant transactions; want exactly 1 (ADR 0072)", n)
-	}
-
-	// Both bridges fail closed without a transaction in ctx.
-	bridge := read("cmd/internal/bridges/dispatch_shipment.go")
-	if n := strings.Count(bridge, "pg.TxFromContext(ctx)"); n < 2 {
-		t.Errorf("cmd/internal/bridges/dispatch_shipment.go checks pg.TxFromContext %d time(s); want a check in BOTH steps so neither runs outside the dispatch transaction (ADR 0072)", n)
 	}
 }
 

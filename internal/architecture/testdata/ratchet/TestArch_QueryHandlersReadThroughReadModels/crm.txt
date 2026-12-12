@@ -1,0 +1,4 @@
+# TestArch_QueryHandlersReadThroughReadModels, crm: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/crm/app/query/history.go
+internal/crm/app/query/leads.go
+internal/crm/app/query/reminders.go

@@ -1,0 +1,5 @@
+# TestArch_ImportableAggregatesRecordRegistered, crm: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/crm/domain/crmlead:New
+internal/crm/domain/crmlead:NewFromPurchaseSnapshot
+internal/crm/domain/crmlead:NewImported
+internal/crm/domain/crmlead:NewManual

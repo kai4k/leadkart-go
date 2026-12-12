@@ -1,0 +1,4 @@
+# TestArch_NoInfoLogOnHandlerSuccessPath, inventory: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/inventory/ports/subscribers/policy_changed.go
+internal/inventory/ports/subscribers/release_stock.go
+internal/inventory/ports/subscribers/reserve_stock.go

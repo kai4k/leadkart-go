@@ -1,0 +1,7 @@
+// Fixture: one topic multiplexing several facts behind a discriminator.
+package integrationevents
+
+type SupplierChangedV1 struct {
+	SupplierID string
+	Action     string
+}

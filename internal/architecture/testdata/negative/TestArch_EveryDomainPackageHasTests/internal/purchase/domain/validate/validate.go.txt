@@ -1,0 +1,4 @@
+// Fixture: a domain package with no test.
+package validate
+
+func Positive(n int) bool { return n > 0 }

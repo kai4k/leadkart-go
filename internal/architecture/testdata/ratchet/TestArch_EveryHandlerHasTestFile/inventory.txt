@@ -1,0 +1,3 @@
+# TestArch_EveryHandlerHasTestFile, inventory: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/inventory/app/query/policy.go
+internal/inventory/app/query/schedule_usage.go

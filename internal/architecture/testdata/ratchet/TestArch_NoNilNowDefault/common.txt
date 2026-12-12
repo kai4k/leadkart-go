@@ -1,0 +1,7 @@
+# TestArch_NoNilNowDefault, common: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/common/audit/writer.go
+internal/common/email/gateway.go
+internal/common/idempotency/middleware.go
+internal/common/idempotency/store.go
+internal/common/indianfy/indianfy.go
+internal/common/jobs/dead_letter_replay.go

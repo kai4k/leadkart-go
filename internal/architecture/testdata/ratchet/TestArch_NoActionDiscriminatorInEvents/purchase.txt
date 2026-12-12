@@ -1,0 +1,16 @@
+# TestArch_NoActionDiscriminatorInEvents, purchase: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/purchase/domain/bill/events.go:ChangedEvent
+internal/purchase/domain/debitnote/events.go:ChangedEvent
+internal/purchase/domain/goodsreceipt/events.go:ChangedEvent
+internal/purchase/domain/jobwork/events.go:ChangedEvent
+internal/purchase/domain/material/events.go:ChangedEvent
+internal/purchase/domain/payment/events.go:ChangedEvent
+internal/purchase/domain/purchaseorder/events.go:ChangedEvent
+internal/purchase/domain/supplier/events.go:ChangedEvent
+internal/purchase/integrationevents/events.go:BillChangedV1
+internal/purchase/integrationevents/events.go:DebitNoteChangedV1
+internal/purchase/integrationevents/events.go:JobWorkChangedV1
+internal/purchase/integrationevents/events.go:MaterialChangedV1
+internal/purchase/integrationevents/events.go:PaymentChangedV1
+internal/purchase/integrationevents/events.go:PurchaseOrderChangedV1
+internal/purchase/integrationevents/events.go:SupplierChangedV1

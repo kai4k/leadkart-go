@@ -1,0 +1,19 @@
+// Fixture: a kernel leaf that reaches the database and declares a port.
+package leadscope
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+)
+
+type TeamReader interface {
+	Subtree(ctx context.Context, tenantID tenancy.ID, member uuid.UUID) ([]string, error)
+}
+
+type Number interface{ ~int | ~int64 }
+
+var _ pgx.Tx

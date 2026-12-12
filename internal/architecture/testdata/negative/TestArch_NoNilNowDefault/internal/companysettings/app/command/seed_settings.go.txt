@@ -1,0 +1,13 @@
+// Fixture: a constructor that quietly defaults a nil clock.
+package command
+
+import "time"
+
+type SeedSettingsHandler struct{ now func() time.Time }
+
+func NewSeedSettingsHandler(now func() time.Time) SeedSettingsHandler {
+	if now == nil {
+		now = time.Now
+	}
+	return SeedSettingsHandler{now: now}
+}

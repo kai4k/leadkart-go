@@ -1,0 +1,4 @@
+# TestArch_EveryHandlerHasTestFile, tasks: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/tasks/app/query/handover_summary.go
+internal/tasks/app/query/list_assignments.go
+internal/tasks/app/query/queries.go

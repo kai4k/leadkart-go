@@ -1,0 +1,3 @@
+# Fixture: a line that names no violation, one filed under the wrong module.
+internal/orders/ports/gone.go
+internal/tasks/ports/http.go

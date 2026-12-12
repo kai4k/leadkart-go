@@ -1,0 +1,4 @@
+# TestArch_PortsOnlyHelpersImportedFromPorts, inventory: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/inventory/app/command/import_batches.go:github.com/leadkart/leadkart-go/internal/common/bulkimporthttp
+internal/inventory/app/command/import_landing.go:github.com/leadkart/leadkart-go/internal/common/bulkimporthttp
+internal/inventory/app/command/import_products.go:github.com/leadkart/leadkart-go/internal/common/bulkimporthttp

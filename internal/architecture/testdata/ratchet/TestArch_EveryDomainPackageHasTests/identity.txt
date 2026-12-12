@@ -1,0 +1,8 @@
+# TestArch_EveryDomainPackageHasTests, identity: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/identity/domain/emailchange/emailchangetest
+internal/identity/domain/login/logintest
+internal/identity/domain/permissionrequest/permissionrequesttest
+internal/identity/domain/person/persontest
+internal/identity/domain/preference/preferencetest
+internal/identity/domain/role/roletest
+internal/identity/domain/tenant/tenanttest

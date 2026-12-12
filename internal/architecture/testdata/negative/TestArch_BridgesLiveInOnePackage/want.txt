@@ -1,0 +1,2 @@
+cmd/api/tasks_hierarchy.go:var _ taskscommand.TeamReader
+cmd/api/tasks_hierarchy.go:teamReader

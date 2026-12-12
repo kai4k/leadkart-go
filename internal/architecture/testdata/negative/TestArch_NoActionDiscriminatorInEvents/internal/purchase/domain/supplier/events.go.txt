@@ -1,0 +1,9 @@
+// Fixture: a domain event with a typed discriminator.
+package supplier
+
+type Action string
+
+type Changed struct {
+	ID     string
+	Action Action
+}

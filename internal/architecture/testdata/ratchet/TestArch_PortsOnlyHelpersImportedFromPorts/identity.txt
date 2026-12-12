@@ -1,0 +1,2 @@
+# TestArch_PortsOnlyHelpersImportedFromPorts, identity: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/identity/app/command/import_members.go:github.com/leadkart/leadkart-go/internal/common/bulkimporthttp

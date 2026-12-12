@@ -1,0 +1,8 @@
+# TestArch_NoNilNowDefault, platform: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/platform/app/command/create_unverified_contact.go
+internal/platform/app/command/initialise_lead_credits.go
+internal/platform/app/command/log_verification_call.go
+internal/platform/app/command/purchase_lead.go
+internal/platform/app/command/reject_unverified_contact.go
+internal/platform/app/command/topup_lead_credits.go
+internal/platform/app/command/verify_unverified_contact.go

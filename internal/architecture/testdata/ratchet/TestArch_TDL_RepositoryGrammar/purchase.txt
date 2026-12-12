@@ -1,0 +1,3 @@
+# TestArch_TDL_RepositoryGrammar, purchase: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/purchase/domain/goodsreceipt/repository.go:Repository.FindBooking
+internal/purchase/domain/goodsreceipt/repository.go:Repository.FindLatestWithBatch

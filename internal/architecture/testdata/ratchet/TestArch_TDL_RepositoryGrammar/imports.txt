@@ -1,0 +1,5 @@
+# TestArch_TDL_RepositoryGrammar, imports: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+internal/imports/domain/importlog/repository.go:ChunkLedger.AddChunk
+internal/imports/domain/inbox/repository.go:Repository.AddOrRefreshTwins
+internal/imports/domain/inbox/repository.go:Repository.List
+internal/imports/domain/sourcekey/ledger.go:Ledger.AddAll
