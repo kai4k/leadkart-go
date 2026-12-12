@@ -6,11 +6,11 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -194,6 +194,13 @@ type GetMyCompaniesQuery struct {
 	Session  refreshtoken.FamilyID
 }
 
+// MyCompanyView is one company a session may switch to.
+type MyCompanyView struct {
+	MembershipID membership.ID
+	TenantID     tenant.ID
+	DisplayName  string
+}
+
 // GetMyCompaniesHandler answers the companies a signed-in person may switch to (ADR 0079 and its
 // amendment): the ones they are Active in whose members may sign in now and whose login the
 // session's sign-in proved, its stamp unchanged since, the current one included. Read fresh on
@@ -213,7 +220,7 @@ func NewGetMyCompaniesHandler(l SignInCompanyLister, sessions SessionProofReader
 }
 
 // Handle answers the companies the session may switch to. See [GetMyCompaniesHandler].
-func (h GetMyCompaniesHandler) Handle(ctx context.Context, q GetMyCompaniesQuery) ([]signin.Company, error) {
+func (h GetMyCompaniesHandler) Handle(ctx context.Context, q GetMyCompaniesQuery) ([]MyCompanyView, error) {
 	personID, session := q.PersonID, q.Session
 	if h.lister == nil || h.sessions == nil {
 		return nil, errors.New("my companies: not wired")
@@ -221,11 +228,11 @@ func (h GetMyCompaniesHandler) Handle(ctx context.Context, q GetMyCompaniesQuery
 	f, err := h.sessions.GetByID(ctx, session)
 	switch {
 	case errors.Is(err, refreshtoken.ErrNotFound):
-		return []signin.Company{}, nil
+		return []MyCompanyView{}, nil
 	case err != nil:
 		return nil, fmt.Errorf("my companies: read the session: %w", err)
 	case f.PersonID() != personID:
-		return []signin.Company{}, nil
+		return []MyCompanyView{}, nil
 	}
 	all, err := h.lister.ListSignInCompanies(ctx, personID)
 	if err != nil {
@@ -239,5 +246,10 @@ func (h GetMyCompaniesHandler) Handle(ctx context.Context, q GetMyCompaniesQuery
 			proven = append(proven, c.Company)
 		}
 	}
-	return append([]signin.Company{}, signin.Open(proven)...), nil
+	open := signin.Open(proven)
+	out := make([]MyCompanyView, len(open))
+	for i, c := range open {
+		out[i] = MyCompanyView{MembershipID: c.MembershipID, TenantID: c.TenantID, DisplayName: c.DisplayName}
+	}
+	return out, nil
 }

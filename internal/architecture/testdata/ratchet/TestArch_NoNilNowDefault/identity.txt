@@ -26,5 +26,3 @@ internal/identity/app/query/handover.go
 internal/identity/app/query/users.go
 internal/identity/ports/subscribers/registration.go
 internal/identity/ports/subscribers/revoke_families.go
-# Owner IDa1 (M2, with the login.go split; IDa owns identity/app/command/login*.go): the login handlers panic on a nil now.
-internal/identity/app/command/login.go

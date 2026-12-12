@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -490,7 +491,7 @@ func (f authorityFacts) freshActor(ctx context.Context, tenantID tenant.ID, toke
 			viaRoles = append(viaRoles, authority.PermissionNames(r.Permissions())...)
 		}
 	}
-	narrowed := token.NarrowedBy(fresh, permissionNames(m.EffectivePermissions(live, now)), viaRoles)
+	narrowed := token.NarrowedBy(fresh, permission.Names(m.EffectivePermissions(live, now)), viaRoles)
 	if !narrowed.Valid() {
 		return authority.Actor{}, fmt.Errorf("%w: the acting member cannot act", authority.ErrNoAuthority)
 	}

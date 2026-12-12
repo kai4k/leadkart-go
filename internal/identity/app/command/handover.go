@@ -217,7 +217,7 @@ func (h MarkMemberLeftHandler) worksKinds(ctx context.Context, tenantID tenant.I
 			live = append(live, r)
 		}
 	}
-	held := permissionNames(m.EffectivePermissions(live, now))
+	held := permission.Names(m.EffectivePermissions(live, now))
 	p := permission.IdentityPermissions
 	return mem, permission.Holds(held, p.Crm.Leads.Manage), permission.Holds(held, p.Tasks.WorkItems.Manage), nil
 }
