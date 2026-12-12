@@ -83,7 +83,7 @@ type ListCustomerAccountsQuery struct {
 // ListCustomerAccountsHandler reads one page of the customers list.
 type ListCustomerAccountsHandler struct {
 	rows      CustomerAccountLister
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
 	now       func() time.Time
@@ -91,7 +91,7 @@ type ListCustomerAccountsHandler struct {
 
 // NewListCustomerAccountsHandler wires the handler (WithPolicy required: the business date, the grace
 // days and the defaults come from it).
-func NewListCustomerAccountsHandler(rows CustomerAccountLister, leads leadscope.LeadSource, opts ...Option) ListCustomerAccountsHandler {
+func NewListCustomerAccountsHandler(rows CustomerAccountLister, leads LeadSource, opts ...Option) ListCustomerAccountsHandler {
 	if rows == nil || leads == nil {
 		panic("query: NewListCustomerAccountsHandler rows and leads required")
 	}
@@ -162,14 +162,14 @@ type GetCustomerAccountQuery struct {
 type GetCustomerAccountHandler struct {
 	accounts  customeraccount.Repository
 	exposure  customeraccount.ExposureReader
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
 	now       func() time.Time
 }
 
 // NewGetCustomerAccountHandler wires the handler (WithPolicy required).
-func NewGetCustomerAccountHandler(accounts customeraccount.Repository, exposure customeraccount.ExposureReader, leads leadscope.LeadSource, opts ...Option) GetCustomerAccountHandler {
+func NewGetCustomerAccountHandler(accounts customeraccount.Repository, exposure customeraccount.ExposureReader, leads LeadSource, opts ...Option) GetCustomerAccountHandler {
 	if accounts == nil || exposure == nil || leads == nil {
 		panic("query: NewGetCustomerAccountHandler accounts, exposure and leads required")
 	}

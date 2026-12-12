@@ -68,7 +68,7 @@ type MemberHandoverHandler struct {
 	reads     HandoverLeadReads
 	reminders reminder.Repository
 	perms     LeadWorkAuthorizer
-	team      leadscope.TeamReader
+	team      TeamReader
 	uow       pg.UnitOfWork
 	enqueuer  OutboxEnqueuer
 	now       func() time.Time
@@ -81,7 +81,7 @@ type MemberHandoverDeps struct {
 	Reminders reminder.Repository
 	Perms     LeadWorkAuthorizer
 	// Team is the reporting tree a team-scoped caller's reach is resolved over.
-	Team     leadscope.TeamReader
+	Team     TeamReader
 	UoW      pg.UnitOfWork
 	Enqueuer OutboxEnqueuer
 	Now      func() time.Time

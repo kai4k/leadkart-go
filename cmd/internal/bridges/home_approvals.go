@@ -20,6 +20,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
@@ -40,12 +41,12 @@ type HomeApprovals struct {
 	Queue        identitycommand.OldestDecidablePermissionRequestsHandler
 	Orders       ordersquery.OldestDecidableApprovalsHandler
 	EmailChanges identitycommand.ListDecidableEmailChangeRequestsHandler
-	Names        homefacts.IdentityReader
+	Names        homequery.IdentityReader
 }
 
 // For satisfies [homeports.ApprovalsFor]: the caller's authority, read from the verified token the
 // request carries (the same actor the approver queue routes build).
-func (a HomeApprovals) For(r *http.Request) homefacts.ApprovalQueue {
+func (a HomeApprovals) For(r *http.Request) homequery.ApprovalQueue {
 	return approverQueue{
 		queue: a.Queue, orders: a.Orders, emailChanges: a.EmailChanges, names: a.Names,
 		// the caller as Orders' decide rule reads it: the orders port's one reading of the token
@@ -60,7 +61,7 @@ type approverQueue struct {
 	queue        identitycommand.OldestDecidablePermissionRequestsHandler
 	orders       ordersquery.OldestDecidableApprovalsHandler
 	emailChanges identitycommand.ListDecidableEmailChangeRequestsHandler
-	names        homefacts.IdentityReader
+	names        homequery.IdentityReader
 	actor        authority.Actor
 	caller       ordersdecide.Caller
 }
@@ -81,7 +82,7 @@ func (q approverQueue) decidesOrders() bool {
 		(c.Permitted(approval.KindDiscount) || c.Permitted(approval.KindWriteOff))
 }
 
-// Decides satisfies [homefacts.ApprovalQueue]: any queue's own pre-check on the token.
+// Decides satisfies [homequery.ApprovalQueue]: any queue's own pre-check on the token.
 func (q approverQueue) Decides() bool {
 	return q.decidesPermissions() || q.decidesOrders() || q.decidesEmailChanges()
 }
@@ -205,7 +206,7 @@ func (q approverQueue) nameRequesters(ctx context.Context, tenantID tenancy.ID, 
 	return nil
 }
 
-// Decidable satisfies [homefacts.ApprovalQueue]: one bounded read of each queue; the
+// Decidable satisfies [homequery.ApprovalQueue]: one bounded read of each queue; the
 // longest-waiting rows across them are named in one call.
 func (q approverQueue) Decidable(ctx context.Context, tenantID tenancy.ID, rows int) (homefacts.Approvals, error) {
 	d := approvalsDraft{requesterOf: map[string]string{}}

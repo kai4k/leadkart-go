@@ -27,7 +27,7 @@ import (
 // their manager changes). Reassigning the lead clears it (AssignLead moves the reminder).
 
 // Directory is the part of the reporting tree reminder custody needs. The composition root binds
-// it to the shared tree reader (common/hierarchy/hierarchypg); this package may not read
+// it to the shared tree reader (identity/adapters ReportingTreePG); this package may not read
 // Identity's schema.
 type Directory interface {
 	// LeftMemberIDs lists the company's members who have left.

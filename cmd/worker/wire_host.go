@@ -14,8 +14,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
-	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 )
 
 // hostDeps is what the worker host hands every module's wiring (wire_<module>.go): the one pool and
@@ -27,7 +27,7 @@ type hostDeps struct {
 	Now   func() time.Time
 	Log   *slog.Logger
 	Cache *cache.HybridCache
-	Tree  *hierarchypg.Reader
+	Tree  *identityadapters.ReportingTreePG
 }
 
 // newHostDeps builds the host dependencies over one pool: its transactor is the one every module's
@@ -36,7 +36,7 @@ func newHostDeps(pool *pgxpool.Pool, hybridCache *cache.HybridCache, log *slog.L
 	tx := pg.NewTransactor(pool)
 	return hostDeps{
 		Pool: pool, Tx: tx, Now: now, Log: log, Cache: hybridCache,
-		Tree: hierarchypg.New(tx, log, otel.Meter(hierarchypg.MeterName)),
+		Tree: identityadapters.NewReportingTreePG(tx, log, otel.Meter(identityadapters.ReportingTreeMeterName)),
 	}
 }
 

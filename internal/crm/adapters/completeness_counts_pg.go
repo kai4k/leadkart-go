@@ -1,5 +1,5 @@
 // completeness_counts_pg.go — the CRM side of GET /data-completeness (workbook importer Task 12): how
-// many of the company's customers miss each field, as [completeness.Counter].
+// many of the company's customers miss each field, as the Home's CompletenessCounter port.
 
 package adapters
 
@@ -19,20 +19,18 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 )
 
-// CompletenessCounts is the pgx/sqlc-backed [completeness.Counter] of customers.
+// CompletenessCounts is the pgx/sqlc-backed answer to the Home's CompletenessCounter port of customers.
 type CompletenessCounts struct {
 	tx *pg.Transactor
 	q  *db.Queries
 }
-
-var _ completeness.Counter = (*CompletenessCounts)(nil)
 
 // NewCompletenessCounts wires the counter.
 func NewCompletenessCounts(pool *pgxpool.Pool, tx *pg.Transactor) *CompletenessCounts {
 	return &CompletenessCounts{tx: tx, q: db.New(pool)}
 }
 
-// Counts satisfies [completeness.Counter]: the company's customers (leads at stage converted), in the
+// Counts satisfies the Home's CompletenessCounter port: the company's customers (leads at stage converted), in the
 // order of their gap fields (crmlead.GapFields). One aggregate statement in a tenant transaction.
 func (c *CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([]completeness.Total, []completeness.Count, error) {
 	tid, err := uuid.Parse(string(tenantID))

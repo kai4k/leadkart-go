@@ -13,7 +13,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
-	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -40,12 +39,12 @@ func (c Caller) Permitted(kind approval.Kind) bool { return c.MayApprove != nil 
 
 // Deciders works out the rule's facts from the reporting tree and the company's limits.
 type Deciders struct {
-	team   leadscope.TeamReader
+	team   TeamReader
 	policy PolicyReader
 }
 
 // New wires the rule's readers.
-func New(team leadscope.TeamReader, policy PolicyReader) Deciders {
+func New(team TeamReader, policy PolicyReader) Deciders {
 	if team == nil || policy == nil {
 		panic("decide: New team and policy required")
 	}
@@ -59,7 +58,7 @@ func New(team leadscope.TeamReader, policy PolicyReader) Deciders {
 // requester is in the decider's Subtree (less the decider) exactly when the decider is among the
 // requester's hierarchy Ancestors: the two walks follow the same reports_to links in opposite
 // directions, with the same depth cap and cycle stop (pinned against the database by
-// TestHierarchyReader_AncestorsAreExactlyTheInverseOfSubtree). The decide box reads the Subtree
+// TestReportingTreePG_AncestorsAreExactlyTheInverseOfSubtree). The decide box reads the Subtree
 // once per caller to bound a page of many requesters; the notification of the nearest approver
 // walks the requester's Ancestors.
 func (d Deciders) Subtree(ctx context.Context, tid tenant.ID, c Caller) ([]membership.ID, error) {

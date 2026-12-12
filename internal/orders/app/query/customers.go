@@ -24,7 +24,7 @@ const maxCustomerMatches = 2000
 // settings is what an Option configures on a query handler.
 type settings struct {
 	scopedListLog
-	customers leadcontact.Directory
+	customers LeadDirectory
 	policy    PolicyReader
 	members   MemberNameReader
 }
@@ -73,12 +73,12 @@ type Option func(*settings)
 // WithCustomers wires the lead-contact directory, the source of every customer name and phone an
 // order or quotation shows (LB-7) and of the customer-name search of the lists (LB-10). Without it a
 // view carries no customer and a search is refused as unavailable.
-func WithCustomers(dir leadcontact.Directory) Option {
+func WithCustomers(dir LeadDirectory) Option {
 	return func(s *settings) { s.customers = dir }
 }
 
 // customerNames is the handlers' use of the directory.
-type customerNames struct{ dir leadcontact.Directory }
+type customerNames struct{ dir LeadDirectory }
 
 // contacts reads the contact of every distinct lead of a page in ONE call (never one per row). With no
 // directory wired it answers an empty map.
@@ -133,7 +133,7 @@ func (c customerNames) nameQuotations(ctx context.Context, tid tenant.ID, rows [
 // leads the caller may see: a restricted caller is never refused because of leads outside their scope,
 // and the refusal tells them nothing about those leads. The result is always restricted when a search
 // ran (an empty list then means "nothing matches").
-func (c customerNames) leadFilter(ctx context.Context, tid tenant.ID, query string, scope leadscope.Scope, leads leadscope.LeadSource) (ids []string, restricted bool, err error) {
+func (c customerNames) leadFilter(ctx context.Context, tid tenant.ID, query string, scope leadscope.Scope, leads LeadSource) (ids []string, restricted bool, err error) {
 	if query == "" {
 		return scope.LeadFilter(ctx, leads, tenancy.ID(tid))
 	}

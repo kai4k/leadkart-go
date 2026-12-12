@@ -55,7 +55,7 @@ func fullBatchSpec() batch.ImportSpec {
 
 // countsByKind is the counter's answer keyed for asserting: the totals per kind, and per kind each
 // field some record misses.
-func countsByKind(t *testing.T, c completeness.Counter, tid tenancy.ID) (map[completeness.Kind]completeness.Total, map[completeness.Kind]map[string]int64) {
+func countsByKind(t *testing.T, c *adapters.CompletenessCounts, tid tenancy.ID) (map[completeness.Kind]completeness.Total, map[completeness.Kind]map[string]int64) {
 	t.Helper()
 	totals, counts, err := c.Counts(t.Context(), tid)
 	require.NoError(t, err)

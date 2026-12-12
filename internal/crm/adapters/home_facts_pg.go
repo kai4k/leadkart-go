@@ -1,6 +1,6 @@
 // home_facts_pg.go — the CRM side of the Home summary (web contract A-1): the caller's own
-// reminders ([homefacts.ReminderReader], home_reminders_pg.go). The Home names its customer leads
-// through the shared lead directory ([LeadDirectory], leadcontact.ContactReader), the one batched
+// reminders (the Home's ReminderReader port, home_reminders_pg.go). The Home names its customer leads
+// through the shared lead directory ([LeadDirectory], the Home's ContactReader port), the one batched
 // contact read Orders and Dispatch use too (RG2-M8).
 
 package adapters

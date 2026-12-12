@@ -204,13 +204,13 @@ type GetOrderQuery struct {
 // GetOrderHandler runs the single-order read.
 type GetOrderHandler struct {
 	orders    order.Repository
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	customers customerNames
 	members   MemberNameReader
 }
 
 // NewGetOrderHandler wires the handler. leads answers who a lead is assigned to.
-func NewGetOrderHandler(orders order.Repository, leads leadscope.LeadSource, opts ...Option) GetOrderHandler {
+func NewGetOrderHandler(orders order.Repository, leads LeadSource, opts ...Option) GetOrderHandler {
 	if orders == nil {
 		panic("query: NewGetOrderHandler orders required")
 	}
@@ -260,12 +260,12 @@ type GetQuotationQuery struct {
 // GetQuotationHandler runs the single-quotation read.
 type GetQuotationHandler struct {
 	quotations quotation.Repository
-	leads      leadscope.LeadSource
+	leads      LeadSource
 	customers  customerNames
 }
 
 // NewGetQuotationHandler wires the handler. leads answers who a lead is assigned to.
-func NewGetQuotationHandler(quotations quotation.Repository, leads leadscope.LeadSource, opts ...Option) GetQuotationHandler {
+func NewGetQuotationHandler(quotations quotation.Repository, leads LeadSource, opts ...Option) GetQuotationHandler {
 	if quotations == nil {
 		panic("query: NewGetQuotationHandler quotations required")
 	}
@@ -315,7 +315,7 @@ type GetInvoiceByOrderQuery struct {
 
 // orderVisible is the one check every order sub-resource read starts with: the order
 // exists and its lead is in scope, else [ErrOrderNotFound].
-func orderVisible(ctx context.Context, orders order.Repository, leads leadscope.LeadSource, tid tenant.ID, id order.ID, scope leadscope.Scope) error {
+func orderVisible(ctx context.Context, orders order.Repository, leads LeadSource, tid tenant.ID, id order.ID, scope leadscope.Scope) error {
 	o, err := orders.GetByID(ctx, tid, id)
 	if err != nil {
 		if errors.Is(err, order.ErrNotFound) {
@@ -337,11 +337,11 @@ func orderVisible(ctx context.Context, orders order.Repository, leads leadscope.
 type GetInvoiceByOrderHandler struct {
 	orders   order.Repository
 	invoices invoice.Repository
-	leads    leadscope.LeadSource
+	leads    LeadSource
 }
 
 // NewGetInvoiceByOrderHandler wires the handler.
-func NewGetInvoiceByOrderHandler(orders order.Repository, invoices invoice.Repository, leads leadscope.LeadSource) GetInvoiceByOrderHandler {
+func NewGetInvoiceByOrderHandler(orders order.Repository, invoices invoice.Repository, leads LeadSource) GetInvoiceByOrderHandler {
 	if orders == nil || invoices == nil || leads == nil {
 		panic("query: NewGetInvoiceByOrderHandler orders, invoices and leads required")
 	}
@@ -390,11 +390,11 @@ type ListPaymentsByOrderQuery struct {
 type ListPaymentsByOrderHandler struct {
 	orders   order.Repository
 	payments payment.Repository
-	leads    leadscope.LeadSource
+	leads    LeadSource
 }
 
 // NewListPaymentsByOrderHandler wires the handler.
-func NewListPaymentsByOrderHandler(orders order.Repository, payments payment.Repository, leads leadscope.LeadSource) ListPaymentsByOrderHandler {
+func NewListPaymentsByOrderHandler(orders order.Repository, payments payment.Repository, leads LeadSource) ListPaymentsByOrderHandler {
 	if orders == nil || payments == nil || leads == nil {
 		panic("query: NewListPaymentsByOrderHandler orders, payments and leads required")
 	}

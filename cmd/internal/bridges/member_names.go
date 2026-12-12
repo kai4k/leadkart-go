@@ -3,14 +3,14 @@ package bridges
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 )
 
 // MemberNames binds Orders' approval reads (who asked, who decided) to Identity's member directory,
 // one call per page. A leaver's name still resolves.
 type MemberNames struct {
-	Identity homefacts.IdentityReader
+	Identity homequery.IdentityReader
 }
 
 // MemberNames answers each membership id's display name.

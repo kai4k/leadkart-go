@@ -35,7 +35,7 @@ func (failingQuotations) GetByID(context.Context, tenant.ID, quotation.ID) (*quo
 	return nil, errors.New("read side down")
 }
 
-// assignees is a leadscope.LeadSource over one lead's assignee.
+// assignees is a query.LeadSource over one lead's assignee.
 type assignees struct{ lead, assignee string }
 
 func (a assignees) LeadIDsAssignedTo(context.Context, tenancy.ID, []string) ([]string, error) {

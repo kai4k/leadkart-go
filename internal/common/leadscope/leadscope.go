@@ -25,19 +25,19 @@
 //	Allows(assignee)         is a record owned by assignee visible; "" is an unassigned lead
 //	SeesUnassigned()         may the caller see leads with no assignee (CRM, V5)
 //	MayAssignTo(member)      is member an eligible assignment target for this caller (W5)
-//	LeadFilter / CanSeeLead  list filter and single-lead check over a [LeadSource]
+//	LeadFilter / CanSeeLead  list filter and single-lead check over the consumer's LeadSource port
 //
 // The zero Scope sees nothing, so a scope that was never resolved cannot leak. A
 // module that cannot resolve a scope (a database error) answers 500, never an
 // empty scope (ADR 0076 section 2.8).
 //
-// The tree comes from [hierarchy.Reader] and includes members who have left (H4): a
+// The tree comes from the consumer's TeamReader port and includes members who have left (H4): a
 // leaver's records stay visible to the chain above them. Left members are in
 // Members() and Allows(), and never in MayAssignTo(); an inactive member (ADR 0079)
 // has not left and stays assignable.
 //
 // The package knows no module: the hierarchy and the lead assignments arrive
-// through the two small interfaces below, bound in the composition root.
+// through each consumer's own TeamReader and LeadSource ports, bound in the composition root.
 package leadscope
 
 import (
@@ -53,24 +53,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
-// TeamReader answers who is under a member in the reporting tree. It is the one
-// method of [hierarchy.Reader] a scope needs.
-type TeamReader interface {
-	// Subtree returns the member and everyone under them, any depth, left or not.
-	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
-}
-
-// LeadSource answers which leads are assigned to whom. It is read-only and
-// tenant-scoped; the implementation lives in the composition root, because the
-// assignment is owned by CRM and another module may not read its schema.
-type LeadSource interface {
-	// LeadIDsAssignedTo returns the ids of the tenant's leads whose current
-	// assignee is one of members.
-	LeadIDsAssignedTo(ctx context.Context, tenantID tenancy.ID, members []string) ([]string, error)
-	// AssigneeOf returns a lead's current assignee ("" when it is unassigned) and whether the
-	// lead exists in the tenant at all: an unknown lead is not an unassigned one.
-	AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (assignee string, found bool, err error)
-}
+// The reading helpers below take their readers structurally: each consuming module declares its
+// own TeamReader and LeadSource port (design 2026-12-12 §4.9) and passes it here. This package
+// declares no port of its own.
 
 // Perms names the permissions of one module that widen what its read shows. A
 // module fills only the tiers it has: an empty name means "no such tier".
@@ -143,7 +128,9 @@ func (s Scope) MayAssignTo(member string) bool {
 // Resolve turns the caller's permissions into a Scope. A nil team is fine for a
 // module without a team tier (in.Team false); in.Team with no reader is a wiring
 // error, never a silent downgrade to own.
-func Resolve(ctx context.Context, team TeamReader, tenantID tenancy.ID, in Input) (Scope, error) {
+func Resolve(ctx context.Context, team interface {
+	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
+}, tenantID tenancy.ID, in Input) (Scope, error) {
 	if in.All {
 		return All(), nil
 	}
@@ -182,7 +169,9 @@ func Resolve(ctx context.Context, team TeamReader, tenantID tenancy.ID, in Input
 // The ids are the leads ASSIGNED to the scope's members; a scope that also sees
 // the unassigned pool exposes that through [Scope.SeesUnassigned] and the module
 // that has such leads (CRM) adds them itself.
-func (s Scope) LeadFilter(ctx context.Context, src LeadSource, tenantID tenancy.ID) (ids []string, restricted bool, err error) {
+func (s Scope) LeadFilter(ctx context.Context, src interface {
+	LeadIDsAssignedTo(ctx context.Context, tenantID tenancy.ID, members []string) ([]string, error)
+}, tenantID tenancy.ID) (ids []string, restricted bool, err error) {
 	if s.all {
 		return nil, false, nil
 	}
@@ -197,7 +186,9 @@ func (s Scope) LeadFilter(ctx context.Context, src LeadSource, tenantID tenancy.
 }
 
 // CanSeeLead reports whether one lead is visible to the scope.
-func (s Scope) CanSeeLead(ctx context.Context, src LeadSource, tenantID tenancy.ID, leadID string) (bool, error) {
+func (s Scope) CanSeeLead(ctx context.Context, src interface {
+	AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (assignee string, found bool, err error)
+}, tenantID tenancy.ID, leadID string) (bool, error) {
 	if s.all {
 		return true, nil
 	}
@@ -211,7 +202,9 @@ func (s Scope) CanSeeLead(ctx context.Context, src LeadSource, tenantID tenancy.
 // LeadAccess looks one lead up and answers whether it exists in the tenant and whether the scope
 // sees it, for the whole-company scope too (CanSeeLead answers true there without a lookup).
 // Quotation create uses it so an unknown lead id is 404 for every caller.
-func (s Scope) LeadAccess(ctx context.Context, src LeadSource, tenantID tenancy.ID, leadID string) (found, visible bool, err error) {
+func (s Scope) LeadAccess(ctx context.Context, src interface {
+	AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (assignee string, found bool, err error)
+}, tenantID tenancy.ID, leadID string) (found, visible bool, err error) {
 	assignee, found, err := src.AssigneeOf(ctx, tenantID, leadID)
 	if err != nil {
 		return false, false, fmt.Errorf("leadscope: lead assignee: %w", err)

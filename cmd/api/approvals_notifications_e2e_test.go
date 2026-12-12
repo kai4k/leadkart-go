@@ -27,7 +27,6 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
-	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -50,7 +49,7 @@ func runApprovalNotices(t *testing.T, f e2eFixture) {
 	create := notificationscommand.NewCreateNotificationHandler(notificationsadapters.NewNotificationRepository(f.Pool, tx), time.Now,
 		func() notification.ID { return notification.ID(uuid.NewString()) })
 	sub := notificationssubscribers.NewApprovalSubscriber(create, bridges.Approvers{
-		Tree:    hierarchypg.New(tx, log, otel.Meter(hierarchypg.MeterName)),
+		Tree:    identityadapters.NewReportingTreePG(tx, log, otel.Meter(identityadapters.ReportingTreeMeterName)),
 		Holders: identityadapters.NewPermissionHolderReader(f.Pool, tx),
 		Policy:  ordersadapters.NewPolicyReplicaRepository(f.Pool, tx),
 	}, log)

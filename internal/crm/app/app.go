@@ -15,7 +15,6 @@ package app
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
@@ -29,7 +28,7 @@ type Application struct {
 	// LeadTeam answers who reports to a member, for the team tier of the lead scope
 	// (crm.leads.read_team, ADR 0075). Bound at the composition root; nil is fine
 	// where no caller can hold the team permission.
-	LeadTeam leadscope.TeamReader
+	LeadTeam command.TeamReader
 	// Directory answers who has left the company and who stands in for a member (ADR 0076 H5): the
 	// handover queue and the reminders of a leaver. Bound at the composition root.
 	Directory MemberDirectory

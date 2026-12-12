@@ -6,7 +6,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
@@ -32,7 +31,7 @@ type HandoverSubscribers struct {
 }
 
 // NewHandoverSubscribers wires them on one pool and transactor; tree is the shared reporting-tree reader.
-func NewHandoverSubscribers(pool *pgxpool.Pool, tx *pg.Transactor, tree *hierarchypg.Reader, log *slog.Logger) HandoverSubscribers {
+func NewHandoverSubscribers(pool *pgxpool.Pool, tx *pg.Transactor, tree *identityadapters.ReportingTreePG, log *slog.Logger) HandoverSubscribers {
 	memberships := identityadapters.NewMembershipRepository(pool, tx)
 	perms := WorkPermissions{
 		Memberships: memberships,

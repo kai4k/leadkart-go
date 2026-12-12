@@ -15,26 +15,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
-	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 )
 
-// The team tier of every lead scope reads the reporting tree through the shared
-// hierarchypg.Reader (internal/common/hierarchy/hierarchypg, shared with cmd/worker), which
-// satisfies leadscope.TeamReader directly.
-var _ leadscope.TeamReader = (*hierarchypg.Reader)(nil)
+// The team tier of every lead scope reads the reporting tree through Identity's
+// adapters.ReportingTreePG (shared with cmd/worker); each consumer declares its own TeamReader port.
 
-// crmLeadAssignments answers leadscope.LeadSource from the current assignee
+// crmLeadAssignments answers each consumer's LeadSource port from the current assignee
 // recorded on crm.crm_leads (tenant-scoped transaction, so RLS binds too).
 type crmLeadAssignments struct {
 	pool *pgxpool.Pool
 	tx   *pg.Transactor
 }
-
-var _ leadscope.LeadSource = (*crmLeadAssignments)(nil)
 
 func newCrmLeadAssignments(pool *pgxpool.Pool, tx *pg.Transactor) *crmLeadAssignments {
 	return &crmLeadAssignments{pool: pool, tx: tx}
@@ -54,7 +48,7 @@ WHERE  tenant_id = $1
   AND  id = $2
 `
 
-// LeadIDsAssignedTo satisfies leadscope.LeadSource.
+// LeadIDsAssignedTo satisfies the consumers' LeadSource ports.
 func (a *crmLeadAssignments) LeadIDsAssignedTo(ctx context.Context, tenantID tenancy.ID, members []string) ([]string, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
@@ -136,7 +130,7 @@ func (l orderLeadLookup) LeadOfOrder(ctx context.Context, tenantID tenancy.ID, o
 	return lead, found, nil
 }
 
-// AssigneeOf satisfies leadscope.LeadSource.
+// AssigneeOf satisfies the consumers' LeadSource ports.
 func (a *crmLeadAssignments) AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (string, bool, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {

@@ -128,7 +128,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 		RetryRow: &importscommand.RetryRowHandler{}}}, verifier, validator)
 	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, nil, nil, verifier, validator)
 	// The Home serves GET /data-completeness only when wired (cmd/api buildHomeApp): mounted wired, as in production
-	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []completeness.Counter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})
+	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []homequery.CompletenessCounter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})
 	homeports.AddCompletenessRoutes(mux, log, &dataCompleteness, verifier, validator)
 	return mux
 }

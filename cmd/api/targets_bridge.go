@@ -13,12 +13,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -195,15 +195,15 @@ func (b targetProducts) ActiveProducts(ctx context.Context, tenantID tenant.ID, 
 	return out, err
 }
 
-// homeTargets answers homefacts.TargetCounter with Orders' count of the members still without a
+// homeTargets answers homequery.TargetCounter with Orders' count of the members still without a
 // target (the same people and reach the targets grid uses).
 type homeTargets struct {
 	count ordersquery.CountTargetsToSetHandler
 }
 
-var _ homefacts.TargetCounter = homeTargets{}
+var _ homequery.TargetCounter = homeTargets{}
 
-// ToSet satisfies homefacts.TargetCounter.
+// ToSet satisfies homequery.TargetCounter.
 func (h homeTargets) ToSet(ctx context.Context, tenantID tenancy.ID, reach leadscope.Reach, period string) (int64, error) {
 	return h.count.Handle(ctx, ordersquery.CountTargetsToSetQuery{TenantID: tenant.ID(string(tenantID)), Reach: reach, Period: period})
 }

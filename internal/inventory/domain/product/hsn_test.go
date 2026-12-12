@@ -1,10 +1,10 @@
-package hsncode_test
+package product_test
 
 import (
 	"errors"
 	"testing"
 
-	"github.com/leadkart/leadkart-go/internal/common/hsncode"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
 func TestNew_HappyPath(t *testing.T) {
@@ -14,7 +14,7 @@ func TestNew_HappyPath(t *testing.T) {
 		"0402", "040210", "04021010", // chapters 01-09 are real: a leading zero is allowed
 		"0101", "0000", // structurally valid; the master table is not consulted
 	} {
-		c, err := hsncode.New(raw)
+		c, err := product.NewHSN(raw)
 		if err != nil {
 			t.Errorf("New(%q): %v", raw, err)
 		}
@@ -27,7 +27,7 @@ func TestNew_HappyPath(t *testing.T) {
 func TestNew_TrimsSurroundingWhitespace(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{" 3004 ": "3004", "\t30041020\n": "30041020", " 0402": "0402"} {
-		c, err := hsncode.New(in)
+		c, err := product.NewHSN(in)
 		if err != nil || c.String() != want {
 			t.Errorf("New(%q) = %q, %v; want %q", in, c, err, want)
 		}
@@ -55,7 +55,7 @@ func TestNew_Rejects(t *testing.T) {
 		"٣٠٠٤",       // Arabic-Indic digits
 	}
 	for _, raw := range cases {
-		if _, err := hsncode.New(raw); !errors.Is(err, hsncode.ErrInvalid) {
+		if _, err := product.NewHSN(raw); !errors.Is(err, product.ErrInvalidHSN) {
 			t.Errorf("New(%q): got %v want ErrInvalid", raw, err)
 		}
 	}
@@ -68,12 +68,12 @@ func TestMustNew_PanicsOnInvalid(t *testing.T) {
 			t.Fatal("expected panic")
 		}
 	}()
-	_ = hsncode.MustNew("garbage") // arch-test:ignore-err -- MustNew returns Code (no error); test asserts the panic, not the discarded value.
+	_ = product.MustNewHSN("garbage") // arch-test:ignore-err -- MustNew returns HSN (no error); test asserts the panic, not the discarded value.
 }
 
 func TestAccessors(t *testing.T) {
 	t.Parallel()
-	full := hsncode.MustNew("30041020")
+	full := product.MustNewHSN("30041020")
 	if got := full.Chapter(); got != "30" {
 		t.Errorf("Chapter=%s want 30", got)
 	}
@@ -88,7 +88,7 @@ func TestAccessors(t *testing.T) {
 	}
 
 	// Shorter code — accessors return empty for unavailable layers.
-	heading := hsncode.MustNew("3004")
+	heading := product.MustNewHSN("3004")
 	if heading.Subheading() != "" {
 		t.Errorf("4-digit code Subheading=%q want empty", heading.Subheading())
 	}
@@ -100,13 +100,13 @@ func TestAccessors(t *testing.T) {
 func TestIsPharma(t *testing.T) {
 	t.Parallel()
 	for _, raw := range []string{"3004", "300410", "30041020"} {
-		if !hsncode.MustNew(raw).IsPharma() {
+		if !product.MustNewHSN(raw).IsPharma() {
 			t.Errorf("%s.IsPharma()=false want true (Chapter 30)", raw)
 		}
 	}
 	// Non-pharma chapters.
 	for _, raw := range []string{"2201", "8517", "84713010", "0402"} {
-		if hsncode.MustNew(raw).IsPharma() {
+		if product.MustNewHSN(raw).IsPharma() {
 			t.Errorf("%s.IsPharma()=true want false", raw)
 		}
 	}
@@ -114,10 +114,10 @@ func TestIsPharma(t *testing.T) {
 
 func TestIsZero(t *testing.T) {
 	t.Parallel()
-	if !hsncode.Code("").IsZero() {
+	if !product.HSN("").IsZero() {
 		t.Error("empty IsZero()=false")
 	}
-	if hsncode.MustNew("3004").IsZero() {
+	if product.MustNewHSN("3004").IsZero() {
 		t.Error("non-empty IsZero()=true")
 	}
 }

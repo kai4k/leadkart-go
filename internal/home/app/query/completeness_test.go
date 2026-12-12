@@ -72,7 +72,7 @@ func TestCompleteness_ComposesEveryModule(t *testing.T) {
 			{Kind: completeness.KindCustomer, Field: "address", Records: 900},
 		}}
 	h := query.NewCompletenessHandler(query.CompletenessDeps{
-		Counters: []completeness.Counter{inv, purchase, crm},
+		Counters: []query.CompletenessCounter{inv, purchase, crm},
 		ToFix:    fakeToFix{rows: map[string]int64{"products": 12, "opening_bills": 40, "suppliers": 12}},
 		Company: fakeCompany{gaps: []completeness.Gap{
 			completeness.GapOf(completeness.KindCompany, "pan"), completeness.GapOf(completeness.KindCompany, "gstin"),
@@ -111,7 +111,7 @@ func TestCompleteness_ComposesEveryModule(t *testing.T) {
 func TestCompleteness_NothingMissingIsEmptyNotNil(t *testing.T) {
 	t.Parallel()
 	h := query.NewCompletenessHandler(query.CompletenessDeps{
-		Counters: []completeness.Counter{&fakeCounter{totals: []completeness.Total{{Kind: completeness.KindCustomer}}}},
+		Counters: []query.CompletenessCounter{&fakeCounter{totals: []completeness.Total{{Kind: completeness.KindCustomer}}}},
 		ToFix:    fakeToFix{}, Company: fakeCompany{},
 	})
 	got, err := h.Handle(t.Context(), completenessTenant)
@@ -129,10 +129,10 @@ func TestCompleteness_AFailingReadFailsTheAnswer(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("boom")
 	for name, d := range map[string]query.CompletenessDeps{
-		"counter": {Counters: []completeness.Counter{&fakeCounter{err: boom}}, ToFix: fakeToFix{}, Company: fakeCompany{}},
-		"to fix":  {Counters: []completeness.Counter{inventoryCounter()}, ToFix: fakeToFix{err: boom}, Company: fakeCompany{}},
-		"company": {Counters: []completeness.Counter{inventoryCounter()}, ToFix: fakeToFix{}, Company: fakeCompany{err: boom}},
-		"a count without its kind's total": {Counters: []completeness.Counter{&fakeCounter{
+		"counter": {Counters: []query.CompletenessCounter{&fakeCounter{err: boom}}, ToFix: fakeToFix{}, Company: fakeCompany{}},
+		"to fix":  {Counters: []query.CompletenessCounter{inventoryCounter()}, ToFix: fakeToFix{err: boom}, Company: fakeCompany{}},
+		"company": {Counters: []query.CompletenessCounter{inventoryCounter()}, ToFix: fakeToFix{}, Company: fakeCompany{err: boom}},
+		"a count without its kind's total": {Counters: []query.CompletenessCounter{&fakeCounter{
 			counts: []completeness.Count{{Kind: completeness.KindBatch, Field: "mrp", Records: 1}},
 		}}, ToFix: fakeToFix{}, Company: fakeCompany{}},
 	} {

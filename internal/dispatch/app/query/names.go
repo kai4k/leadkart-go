@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
-	"github.com/leadkart/leadkart-go/internal/common/orderref"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -16,7 +14,7 @@ type Option func(*noteNames)
 
 // WithNames wires what names a note's order (its human number, from Orders) and the order's customer
 // (the lead's contact name, from CRM) on every note read (RW2-2). Without it a view names neither.
-func WithNames(orders orderref.NumberReader, leads leadcontact.ContactReader) Option {
+func WithNames(orders NumberReader, leads ContactReader) Option {
 	return func(n *noteNames) { n.orders, n.leads = orders, leads }
 }
 
@@ -24,8 +22,8 @@ func WithNames(orders orderref.NumberReader, leads leadcontact.ContactReader) Op
 // each source for the whole slice, never one per row. The rows were admitted by the caller's scope
 // first, so no name leaks.
 type noteNames struct {
-	orders orderref.NumberReader
-	leads  leadcontact.ContactReader
+	orders NumberReader
+	leads  ContactReader
 }
 
 func newNoteNames(opts []Option) noteNames {

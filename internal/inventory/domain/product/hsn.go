@@ -1,4 +1,4 @@
-// Package hsncode is the canonical HSN (Harmonized System of
+// hsn.go — the canonical HSN (Harmonized System of
 // Nomenclature) code VO used by Inventory products + Invoice tax lines
 // for GSTR-1 export. Per BRD §6.4 + §6.5 + GST canon.
 //
@@ -27,19 +27,10 @@
 // cadence). Operators are trusted to enter the correct code per their
 // CA's advice; we enforce structural validity only.
 //
-// WHY THIS LIVES IN internal/common (ADR 0051, reviewed for the commerce
-// integrity round): today its one production consumer is the Inventory product.
-// ADR 0051 moves module-specific POLICY out of the shared kernel (the breach
-// check, impersonation sessions) and keeps value-object primitives in it: its
-// own list names the email and slug value objects, each with one consumer. An
-// HSN code is such a primitive: the format is fixed by Indian GST law, not by an
-// Inventory decision, exactly like the GSTIN, PAN and drug-licence value objects
-// that sit beside it. Its second consumer is already designed: the invoice tax
-// lines Orders must print per HSN (BRD §6.4, GSTR-1), and Orders may not import
-// Inventory's domain (architecture rule 1), so a copy inside Inventory would have
-// to move back here, or the rule would be written twice and drift (the defect
-// the previous round fixed). It stays stdlib-only, with no Inventory type.
-package hsncode
+// It lives with the product (design 2026-12-12 §4.9, ADR 0051 amendment): Inventory is its one
+// consumer.
+
+package product
 
 import (
 	"errors"
@@ -48,29 +39,29 @@ import (
 	"strings"
 )
 
-// ErrInvalid is the sentinel for VO invariant failures.
-var ErrInvalid = errors.New("hsncode: invalid")
+// ErrInvalidHSN is the sentinel for VO invariant failures.
+var ErrInvalidHSN = errors.New("product: invalid HSN code")
 
-// pattern: 4, 6 or 8 ASCII digits, any first digit.
-var pattern = regexp.MustCompile(`^(?:[0-9]{4}|[0-9]{6}|[0-9]{8})$`)
+// hsnPattern: 4, 6 or 8 ASCII digits, any first digit.
+var hsnPattern = regexp.MustCompile(`^(?:[0-9]{4}|[0-9]{6}|[0-9]{8})$`)
 
-// Code is the validated HSN code string.
-type Code string
+// HSN is the validated HSN code string.
+type HSN string
 
-// New trims raw and validates it against the HSN rule above.
-func New(raw string) (Code, error) {
+// NewHSN trims raw and validates it against the HSN rule above.
+func NewHSN(raw string) (HSN, error) {
 	t := strings.TrimSpace(raw)
-	if !pattern.MatchString(t) {
-		return "", fmt.Errorf("%w: %q is not a valid HSN code (4, 6 or 8 digits)", ErrInvalid, t)
+	if !hsnPattern.MatchString(t) {
+		return "", fmt.Errorf("%w: %q is not a valid HSN code (4, 6 or 8 digits)", ErrInvalidHSN, t)
 	}
-	return Code(t), nil
+	return HSN(t), nil
 }
 
-// MustNew is the init-time / test variant — panics on invalid input.
+// MustNewHSN is the init-time / test variant — panics on invalid input.
 // NEVER use in request-path code per CLAUDE.md "MustNewX init-time
 // only" canon.
-func MustNew(raw string) Code {
-	c, err := New(raw)
+func MustNewHSN(raw string) HSN {
+	c, err := NewHSN(raw)
 	if err != nil {
 		panic(err)
 	}
@@ -78,25 +69,25 @@ func MustNew(raw string) Code {
 }
 
 // String returns the underlying digit string.
-func (c Code) String() string { return string(c) }
+func (c HSN) String() string { return string(c) }
 
 // IsZero reports whether c is unset.
-func (c Code) IsZero() bool { return c == "" }
+func (c HSN) IsZero() bool { return c == "" }
 
 // Chapter returns the first 2 digits as the chapter classifier. Every
-// valid Code has at least 2 digits — caller is guaranteed a non-empty
-// result for a non-zero Code.
-func (c Code) Chapter() string {
+// valid HSN has at least 2 digits — caller is guaranteed a non-empty
+// result for a non-zero HSN.
+func (c HSN) Chapter() string {
 	if len(c) < 2 {
 		return ""
 	}
 	return string(c[:2])
 }
 
-// Heading returns the first 4 digits, or empty when Code is shorter
+// Heading returns the first 4 digits, or empty when the code is shorter
 // than 4. Most pharma SKUs are 4+ digits, so this is the common
 // granularity for tenant reporting.
-func (c Code) Heading() string {
+func (c HSN) Heading() string {
 	if len(c) < 4 {
 		return ""
 	}
@@ -104,7 +95,7 @@ func (c Code) Heading() string {
 }
 
 // Subheading returns the first 6 digits, or empty when shorter.
-func (c Code) Subheading() string {
+func (c HSN) Subheading() string {
 	if len(c) < 6 {
 		return ""
 	}
@@ -113,13 +104,13 @@ func (c Code) Subheading() string {
 
 // Length returns the digit count — useful for GSTR-1 export which
 // needs to know the operator's chosen granularity.
-func (c Code) Length() int { return len(c) }
+func (c HSN) Length() int { return len(c) }
 
 // IsPharma reports whether the code falls under Chapter 30
 // (Pharmaceutical Products) of the Indian HSN tariff. This is the
 // dominant chapter for LeadKart's PCD-pharma tenants; the UI can use
 // the flag for a "verify chapter looks right" sanity prompt at
 // product-creation time.
-func (c Code) IsPharma() bool {
+func (c HSN) IsPharma() bool {
 	return c.Chapter() == "30"
 }

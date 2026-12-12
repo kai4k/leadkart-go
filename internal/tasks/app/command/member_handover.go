@@ -68,7 +68,7 @@ type MemberHandoverHandler struct {
 	repo     workitem.Repository
 	reads    HandoverTaskReads
 	perms    TaskWorkAuthorizer
-	team     leadscope.TeamReader
+	team     TeamReader
 	uow      pg.UnitOfWork
 	enqueuer OutboxEnqueuer
 	now      func() time.Time
@@ -81,7 +81,7 @@ type MemberHandoverDeps struct {
 	Reads HandoverTaskReads
 	Perms TaskWorkAuthorizer
 	// Team is the reporting tree a team-scoped caller's reach is resolved over.
-	Team     leadscope.TeamReader
+	Team     TeamReader
 	UoW      pg.UnitOfWork
 	Enqueuer OutboxEnqueuer
 	Now      func() time.Time

@@ -10,7 +10,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/common/hsncode"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -46,7 +45,7 @@ type ImportSpec struct {
 }
 
 // NormaliseImport drops each invalid optional value of spec, noting it, and trims the ones it
-// keeps; the row is then created incomplete. It judges with the domain's own rules (hsncode,
+// keeps; the row is then created incomplete. It judges with the domain's own rules (hsn.go,
 // textlimit, the GST slabs), so a normalised spec is refused by [NewImported] only for its required
 // fields (SKU and Name, which it leaves as they are).
 func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
@@ -65,7 +64,7 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	text(FieldDosageForm, &spec.DosageForm, DosageFormMaxLength)
 	text(FieldPackSize, &spec.PackSize, PackSizeMaxLength)
 	if h := strings.TrimSpace(spec.HSNCode); h != "" {
-		code, err := hsncode.New(h)
+		code, err := NewHSN(h)
 		if err != nil {
 			drop(FieldHSNCode, completeness.NoteInvalid, spec.HSNCode)
 		}
@@ -147,7 +146,7 @@ func NewImported(id ID, tenantID tenant.ID, actor membership.ID, operator uuid.U
 	}
 	dosage, packSize, manufacturer, category, hsn := texts[0], texts[1], texts[2], texts[3], texts[4]
 	if hsn != "" {
-		code, err := hsncode.New(hsn)
+		code, err := NewHSN(hsn)
 		if err != nil {
 			return nil, fmt.Errorf("%w: hsn_code: %w", ErrInvalid, err)
 		}
@@ -255,7 +254,7 @@ func (p *Product) Fill(actorID membership.ID, f Fill, now time.Time) error {
 			return validateBoundedTrim(v, FieldPackSize, PackSizeMinLength, PackSizeMaxLength)
 		}},
 		{FieldHSNCode, f.HSNCode, &p.hsnCode, func(v string) (string, error) {
-			code, err := hsncode.New(v)
+			code, err := NewHSN(v)
 			if err != nil {
 				return "", fmt.Errorf("%w: hsn_code: %w", ErrInvalid, err)
 			}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
@@ -43,7 +44,9 @@ type ReachInput struct {
 
 // ResolveReach turns the caller's tier into a Reach. The team tier reads the caller's subtree
 // once; a team input with no reader is a wiring error, never a silent "nobody".
-func ResolveReach(ctx context.Context, team TeamReader, tenantID tenancy.ID, in ReachInput) (Reach, error) {
+func ResolveReach(ctx context.Context, team interface {
+	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
+}, tenantID tenancy.ID, in ReachInput) (Reach, error) {
 	self, _ := canonicalUUID(in.MembershipID)
 	switch {
 	case in.AnyRank:

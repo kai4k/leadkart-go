@@ -1,5 +1,5 @@
 // home_facts_pg.go — the Dispatch side of the Home summary (web contract A-1): what this
-// module states about its own consignment notes, as [homefacts.DispatchReader]. Three
+// module states about its own consignment notes, as the Home's DispatchReader port. Three
 // bounded statements over the open notes, in one tenant transaction (RLS binds as well as
 // the tenant_id predicate), inside the caller's lead scope (a note follows its order's, and
 // carries that order's customer lead).
@@ -24,20 +24,18 @@ import (
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 )
 
-// HomeFacts is the pgx/sqlc-backed [homefacts.DispatchReader].
+// HomeFacts is the pgx/sqlc-backed answer to the Home's DispatchReader port.
 type HomeFacts struct {
 	tx *pg.Transactor
 	q  *db.Queries
 }
-
-var _ homefacts.DispatchReader = (*HomeFacts)(nil)
 
 // NewHomeFacts wires the reader.
 func NewHomeFacts(pool *pgxpool.Pool, tx *pg.Transactor) *HomeFacts {
 	return &HomeFacts{tx: tx, q: db.New(pool)}
 }
 
-// State satisfies [homefacts.DispatchReader]. A restricted scope reads the notes of its leads
+// State satisfies the Home's DispatchReader port. A restricted scope reads the notes of its leads
 // only, by the note's own customer_lead_id (review RG1-C2 on RG2-I2, the binding of the
 // dispatch list C-3); a scope that holds no lead has no note and reads nothing.
 func (h *HomeFacts) State(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, now, sendCutoff time.Time, roadRows, waitingRows int) (homefacts.DispatchState, error) {

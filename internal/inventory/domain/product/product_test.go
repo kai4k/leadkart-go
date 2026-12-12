@@ -361,7 +361,7 @@ func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
 func strPtr(s string) *string { return &s }
 func intPtr(i int) *int       { return &i }
 
-// I7: the Product domain uses the one HSN rule (common/hsncode): trimmed, ASCII
+// I7: the Product domain uses the one HSN rule (hsn.go): trimmed, ASCII
 // digits only, 4, 6 or 8 of them, leading zero allowed.
 func TestNew_HSNRule(t *testing.T) {
 	t.Parallel()

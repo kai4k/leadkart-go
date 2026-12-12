@@ -412,11 +412,11 @@ type WriteOffView struct {
 type ListWriteOffsByOrderHandler struct {
 	orders    order.Repository
 	writeOffs writeoff.Repository
-	leads     leadscope.LeadSource
+	leads     LeadSource
 }
 
 // NewListWriteOffsByOrderHandler wires the handler.
-func NewListWriteOffsByOrderHandler(orders order.Repository, writeOffs writeoff.Repository, leads leadscope.LeadSource) ListWriteOffsByOrderHandler {
+func NewListWriteOffsByOrderHandler(orders order.Repository, writeOffs writeoff.Repository, leads LeadSource) ListWriteOffsByOrderHandler {
 	if orders == nil || writeOffs == nil || leads == nil {
 		panic("query: NewListWriteOffsByOrderHandler orders, writeOffs and leads required")
 	}

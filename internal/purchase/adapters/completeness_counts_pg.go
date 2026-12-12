@@ -1,5 +1,5 @@
 // completeness_counts_pg.go — the Purchase side of GET /data-completeness (workbook importer Task 12):
-// how many of the company's suppliers miss each licence their kind needs, as [completeness.Counter].
+// how many of the company's suppliers miss each licence their kind needs, as the Home's CompletenessCounter port.
 
 package adapters
 
@@ -19,17 +19,15 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
-// CompletenessCounts is the pgx/sqlc-backed [completeness.Counter] of suppliers.
+// CompletenessCounts is the pgx/sqlc-backed answer to the Home's CompletenessCounter port of suppliers.
 type CompletenessCounts struct{ r *Reader }
-
-var _ completeness.Counter = CompletenessCounts{}
 
 // NewCompletenessCounts wires the counter.
 func NewCompletenessCounts(pool *pgxpool.Pool, tx *pg.Transactor) CompletenessCounts {
 	return CompletenessCounts{r: NewReader(pool, tx)}
 }
 
-// Counts satisfies [completeness.Counter]: the company's active suppliers, in the order of their gap
+// Counts satisfies the Home's CompletenessCounter port: the company's active suppliers, in the order of their gap
 // fields (supplier.GapFields). One aggregate statement in a tenant transaction.
 func (c CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([]completeness.Total, []completeness.Count, error) {
 	tid, err := uuid.Parse(string(tenantID))

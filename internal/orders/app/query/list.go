@@ -182,7 +182,7 @@ func (l scopedListLog) record(ctx context.Context, list string, tenantID tenant.
 // ListOrdersPageHandler returns a keyset-paginated page of orders.
 type ListOrdersPageHandler struct {
 	orders    OrderReader
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	measure   scopedListLog
 	customers customerNames
 	policy    PolicyReader
@@ -190,7 +190,7 @@ type ListOrdersPageHandler struct {
 }
 
 // NewListOrdersPageHandler wires the handler. leads answers which leads belong to a scope.
-func NewListOrdersPageHandler(orders OrderReader, leads leadscope.LeadSource, opts ...Option) ListOrdersPageHandler {
+func NewListOrdersPageHandler(orders OrderReader, leads LeadSource, opts ...Option) ListOrdersPageHandler {
 	if orders == nil {
 		panic("query: NewListOrdersPageHandler orders required")
 	}
@@ -256,14 +256,14 @@ type ListQuotationsPageQuery struct {
 // ListQuotationsPageHandler returns a keyset-paginated page of quotations.
 type ListQuotationsPageHandler struct {
 	quotations QuotationReader
-	leads      leadscope.LeadSource
+	leads      LeadSource
 	measure    scopedListLog
 	customers  customerNames
 	policy     PolicyReader
 }
 
 // NewListQuotationsPageHandler wires the handler.
-func NewListQuotationsPageHandler(quotations QuotationReader, leads leadscope.LeadSource, opts ...Option) ListQuotationsPageHandler {
+func NewListQuotationsPageHandler(quotations QuotationReader, leads LeadSource, opts ...Option) ListQuotationsPageHandler {
 	if quotations == nil {
 		panic("query: NewListQuotationsPageHandler quotations required")
 	}

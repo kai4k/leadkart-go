@@ -130,7 +130,7 @@ type HandoverDeps struct {
 	Store    HandoverStore
 	// Team is the reporting tree a team-scoped caller's write scope is resolved over (ADR 0076 W5);
 	// a caller whose scope is the company never reads it.
-	Team  leadscope.TeamReader
+	Team  TeamReader
 	NewID func() string
 }
 

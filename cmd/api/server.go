@@ -90,7 +90,7 @@ func newServer(
 		importsports.AddRoutes(mux, log, *cfg.imports, verifier, validator)
 	}
 	if cfg.home != nil {
-		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, ordersports.TargetReach, verifier, validator)
+		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, homeTargetReach, verifier, validator)
 		homeports.AddCompletenessRoutes(mux, log, cfg.home.completeness, verifier, validator)
 	}
 	if verifier == nil {

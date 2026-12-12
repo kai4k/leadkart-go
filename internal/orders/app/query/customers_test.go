@@ -15,7 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
-// directoryFake is a leadcontact.Directory over lead id -> contact that counts its calls. searchHits
+// directoryFake is a LeadDirectory over lead id -> contact that counts its calls. searchHits
 // are the company's leads whose name matches; assigneeOf says whose each one is, for the scoped search.
 type directoryFake struct {
 	contacts      map[string]leadcontact.Contact

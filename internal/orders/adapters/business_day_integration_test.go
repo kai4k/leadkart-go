@@ -36,7 +36,7 @@ func (noLeadSource) AssigneeOf(context.Context, tenancy.ID, string) (string, boo
 	panic("the whole company resolves no lead")
 }
 
-var _ leadscope.LeadSource = noLeadSource{}
+var _ query.LeadSource = noLeadSource{}
 
 // Integration todo 2 (RG1-I5 x RW2-3): one business-day conversion. A payment received and an order
 // placed at the same instant, 20:00 UTC on the 23rd (01:30 on the 24th at the default +05:30), fall

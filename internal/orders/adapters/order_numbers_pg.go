@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/internal/common/orderref"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -17,8 +16,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
 
-// OrderNumbers is the pgx/sqlc-backed [orderref.NumberReader]: the human numbers of a page of orders in
-// one read, for a module that holds only order ids (Dispatch, RW2-2). Tenant-scoped twice: the statement
+// OrderNumbers is the pgx/sqlc-backed order-number read (Dispatch's NumberReader port): the human
+// numbers of a page of orders in one read, for a module that holds only order ids (Dispatch, RW2-2). Tenant-scoped twice: the statement
 // filters tenant_id and the transaction binds the tenant GUC.
 type OrderNumbers struct {
 	tx *pg.Transactor
@@ -30,9 +29,7 @@ func NewOrderNumbers(pool *pgxpool.Pool, tx *pg.Transactor) *OrderNumbers {
 	return &OrderNumbers{tx: tx, q: db.New(pool)}
 }
 
-var _ orderref.NumberReader = (*OrderNumbers)(nil)
-
-// NumberDisplays satisfies [orderref.NumberReader].
+// NumberDisplays satisfies Dispatch's NumberReader port.
 func (o *OrderNumbers) NumberDisplays(ctx context.Context, tenantID tenancy.ID, orderIDs []string) (map[string]string, error) {
 	out := make(map[string]string, len(orderIDs))
 	if len(orderIDs) == 0 {

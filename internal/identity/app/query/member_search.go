@@ -77,12 +77,12 @@ type SearchMembersQuery struct {
 // SearchMembersHandler runs the picker search.
 type SearchMembersHandler struct {
 	index MemberSearcher
-	team  leadscope.TeamReader
+	team  TeamReader
 }
 
 // NewSearchMembersHandler wires the handler. team is the reporting-tree reader behind the team
 // tier of the reach (bound in the composition root); nil is fine only where no caller has a team tier.
-func NewSearchMembersHandler(index MemberSearcher, team leadscope.TeamReader) SearchMembersHandler {
+func NewSearchMembersHandler(index MemberSearcher, team TeamReader) SearchMembersHandler {
 	if index == nil {
 		panic("query: NewSearchMembersHandler member search index required")
 	}

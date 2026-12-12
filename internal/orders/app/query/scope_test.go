@@ -34,7 +34,7 @@ const (
 	scopeTenant = "0190a000-0000-7000-8000-0000000000ff"
 )
 
-// leadsFake is a leadscope.LeadSource over lead -> assignee.
+// leadsFake is a query.LeadSource over lead -> assignee.
 type leadsFake struct {
 	assignee map[string]string
 	err      error

@@ -6,6 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -16,7 +17,7 @@ type CompanyGaps struct {
 	Tenants tenant.Repository
 }
 
-var _ completeness.CompanyGapReader = CompanyGaps{}
+var _ homequery.CompanyGapReader = CompanyGaps{}
 
 // CompanyGaps answers the company profile's gaps, in the tenant's order.
 func (b CompanyGaps) CompanyGaps(ctx context.Context, tenantID tenancy.ID) ([]completeness.Gap, error) {

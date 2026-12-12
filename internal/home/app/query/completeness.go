@@ -50,16 +50,16 @@ type ToFixCompleteness struct {
 // CompletenessDeps are the counts each module states about its own records; nobody imports anyone.
 type CompletenessDeps struct {
 	// Counters are the modules' record counts; the kinds are answered in this order.
-	Counters []completeness.Counter
-	ToFix    completeness.ToFixCounter
-	Company  completeness.CompanyGapReader
+	Counters []CompletenessCounter
+	ToFix    ToFixCounter
+	Company  CompanyGapReader
 }
 
 // CompletenessHandler composes the view.
 type CompletenessHandler struct {
-	counters []completeness.Counter
-	toFix    completeness.ToFixCounter
-	company  completeness.CompanyGapReader
+	counters []CompletenessCounter
+	toFix    ToFixCounter
+	company  CompanyGapReader
 }
 
 // NewCompletenessHandler wires the handler.

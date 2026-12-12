@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/actclaim"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -212,6 +213,12 @@ func RequirePermissionOrSelf(verifier Verifier, validator StampValidator, pathVa
 	}
 }
 
+// teamReader is the reporting-tree read the two resolvers below pass to common/leadscope; each
+// caller hands in its own module's TeamReader port (ports declare no exported interface).
+type teamReader interface {
+	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
+}
+
 // ResolveLeadScope is the ONE place a caller's permissions become the scope of
 // lead-linked records they may read (ADR 0075, 0076): perms.ReadAll (or operator
 // reach, or tenant.admin through [Satisfies]) = the whole company; perms.ReadTeam
@@ -222,7 +229,7 @@ func RequirePermissionOrSelf(verifier Verifier, validator StampValidator, pathVa
 // nothing. The see-everything set (Owner and the Administrator tier through
 // tenant.admin, Super Admin and platform users holding platform.tenants.view)
 // is all-scope here, so no module has to name it.
-func ResolveLeadScope(ctx context.Context, team leadscope.TeamReader, perms leadscope.Perms) (leadscope.Scope, error) {
+func ResolveLeadScope(ctx context.Context, team teamReader, perms leadscope.Perms) (leadscope.Scope, error) {
 	in, ok := LeadScopeInput(ctx, perms)
 	if !ok {
 		return leadscope.Scope{}, nil
@@ -243,7 +250,7 @@ type ReachPerms struct {
 // member; perms.Company reaches every member the caller strictly outranks (the rank is the
 // caller's authority, an impersonation session Admin-equivalent); perms.Team the caller's
 // subtree. A read scope (read_all) widens nothing here. Without claims it reaches nobody.
-func ResolveReach(ctx context.Context, team leadscope.TeamReader, perms ReachPerms) (leadscope.Reach, error) {
+func ResolveReach(ctx context.Context, team teamReader, perms ReachPerms) (leadscope.Reach, error) {
 	c, ok := ClaimsFromContext(ctx)
 	if !ok {
 		return leadscope.Reach{}, nil

@@ -133,7 +133,7 @@ type ListChequesPageQuery struct {
 // ListChequesPageHandler returns a keyset page of cheques, oldest cheque date first.
 type ListChequesPageHandler struct {
 	rows      ChequeReader
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	measure   scopedListLog
 	customers customerNames
 	policy    PolicyReader
@@ -141,7 +141,7 @@ type ListChequesPageHandler struct {
 }
 
 // NewListChequesPageHandler wires the handler (WithPolicy required: the business date).
-func NewListChequesPageHandler(rows ChequeReader, leads leadscope.LeadSource, opts ...Option) ListChequesPageHandler {
+func NewListChequesPageHandler(rows ChequeReader, leads LeadSource, opts ...Option) ListChequesPageHandler {
 	if rows == nil || leads == nil {
 		panic("query: NewListChequesPageHandler reader and leads required")
 	}
@@ -250,14 +250,14 @@ type GetChequeQuery struct {
 type GetChequeHandler struct {
 	cheques   cheque.Repository
 	refs      ChequeReader
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
 	now       func() time.Time
 }
 
 // NewGetChequeHandler wires the handler (WithPolicy required). refs names the orders it pays.
-func NewGetChequeHandler(cheques cheque.Repository, refs ChequeReader, leads leadscope.LeadSource, opts ...Option) GetChequeHandler {
+func NewGetChequeHandler(cheques cheque.Repository, refs ChequeReader, leads LeadSource, opts ...Option) GetChequeHandler {
 	if cheques == nil || refs == nil || leads == nil {
 		panic("query: NewGetChequeHandler repository, order names and leads required")
 	}

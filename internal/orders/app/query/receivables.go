@@ -138,7 +138,7 @@ type ListReceivablesPageQuery struct {
 // ListReceivablesPageHandler returns a keyset page of open receivables, oldest due date first.
 type ListReceivablesPageHandler struct {
 	rows      ReceivableReader
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	measure   scopedListLog
 	customers customerNames
 	policy    PolicyReader
@@ -147,7 +147,7 @@ type ListReceivablesPageHandler struct {
 
 // NewListReceivablesPageHandler wires the handler. The policy option is required: the business
 // date and the due-soon window come from it.
-func NewListReceivablesPageHandler(rows ReceivableReader, leads leadscope.LeadSource, opts ...Option) ListReceivablesPageHandler {
+func NewListReceivablesPageHandler(rows ReceivableReader, leads LeadSource, opts ...Option) ListReceivablesPageHandler {
 	if rows == nil || leads == nil {
 		panic("query: NewListReceivablesPageHandler reader and leads required")
 	}
@@ -234,14 +234,14 @@ type ReceivableDetail struct {
 // GetReceivableHandler reads one receivable and its reminders.
 type GetReceivableHandler struct {
 	rows      ReceivableReader
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
 	now       func() time.Time
 }
 
 // NewGetReceivableHandler wires the handler (WithPolicy required).
-func NewGetReceivableHandler(rows ReceivableReader, leads leadscope.LeadSource, opts ...Option) GetReceivableHandler {
+func NewGetReceivableHandler(rows ReceivableReader, leads LeadSource, opts ...Option) GetReceivableHandler {
 	if rows == nil || leads == nil {
 		panic("query: NewGetReceivableHandler reader and leads required")
 	}

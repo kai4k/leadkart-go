@@ -5,8 +5,9 @@
 package main
 
 import (
+	"context"
+
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
-	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
@@ -21,13 +22,14 @@ import (
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 )
 
 // homeWiring is what newServer needs to serve the Home summary.
 type homeWiring struct {
 	handler   homequery.SummaryHandler
-	team      leadscope.TeamReader
+	team      homequery.TeamReader
 	approvals homeports.ApprovalsFor
 	// completeness answers GET /data-completeness (workbook importer Task 12): each module counts its own
 	// records' gaps; Identity's tenant states the company's.
@@ -54,7 +56,7 @@ func wireHome(deps hostDeps) homeWiring {
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, func() person.ID { return person.ID(ids.NewV7().String()) })
 	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{
 		// The kinds are answered in this order: products and batches, suppliers, customers.
-		Counters: []completeness.Counter{
+		Counters: []homequery.CompletenessCounter{
 			inventoryadapters.NewCompletenessCounts(pool, tx), purchaseadapters.NewCompletenessCounts(pool, tx), crmadapters.NewCompletenessCounts(pool, tx),
 		},
 		ToFix:   importsadapters.NewToFixCounts(pool, tx),
@@ -86,4 +88,10 @@ func wireHome(deps hostDeps) homeWiring {
 		team:         newProductionHierarchyReader(tx),
 		completeness: &dataCompleteness,
 	}
+}
+
+// homeTargetReach is Orders' sales-target reach as the Home asks it: the Home's TeamReader port
+// handed to Orders' rule, so the "targets to set" row counts exactly the members the grid offers.
+func homeTargetReach(ctx context.Context, team homequery.TeamReader) (leadscope.Reach, error) {
+	return ordersports.TargetReach(ctx, team)
 }

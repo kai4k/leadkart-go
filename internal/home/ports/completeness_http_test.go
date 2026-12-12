@@ -72,7 +72,7 @@ func (g companyOf) CompanyGaps(context.Context, tenancy.ID) ([]completeness.Gap,
 func TestHomeHTTP_DataCompleteness_GateAndShape(t *testing.T) {
 	t.Parallel()
 	h := query.NewCompletenessHandler(query.CompletenessDeps{
-		Counters: []completeness.Counter{countsOf{
+		Counters: []query.CompletenessCounter{countsOf{
 			totals: []completeness.Total{{Kind: completeness.KindProduct, Records: 1141, Incomplete: 640}},
 			counts: []completeness.Count{
 				{Kind: completeness.KindProduct, Field: "dosage_form", Records: 612},

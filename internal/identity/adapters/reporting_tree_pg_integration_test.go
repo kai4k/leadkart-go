@@ -1,21 +1,24 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
-// context.WithTimeout(90s) internally + testcontainers wait strategy bounds
-// container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
-
+// arch-test:no-timeout-needed — every test in this file uses the shared pgtest container (per
+// package); pgxpool internal conn timeouts and the package-level `task ci:test:int -timeout=15m`
+// bound execution, and every statement carries t.Context().
+//
 // arch-test:no-synctest — the second trigger writer blocks on a real Postgres advisory lock across the wire protocol,
 // which a virtual clock cannot advance.
+//
+// arch-test:raw-sql-justified — seeds members and persons in bulk (up to 5,000), sets a member's status and
+// rewires reports_to with the trigger on or off, as the schema owner; the repositories create one member at a
+// time and refuse by design the cycles and the over-deep chains this file must plant to prove the guards.
+//
+// SQL-CONTRACT COVERAGE for this file (ADR 0062, ADR 0076 H1-H12, ADR 0079): the reporting-tree reader
+// (ReportingTreePG) against a real database: Subtree, Ancestors, EffectiveManager, IsCurrentMember and
+// LeftMemberIDs over depth, an inactive member mid-chain, a leaver, another company, a cycle and the
+// depth cap; the plan of the upward walk; and the trigger that stops the bad write in the first place.
+// Every case in the ADR's hierarchy test matrix that is SQL lives here. The tests are serial (no
+// t.Parallel): some disable the reports-to trigger for the whole table while they plant a cycle.
 
-// arch-test:raw-sql-justified — seeds members and persons in bulk (up to 5,000) and rewires reports_to with the
-// trigger on or off, as the schema owner; the HTTP API creates one member at a time, hashes a password for each,
-// and refuses by design the cycles and the over-deep chains this file must plant to prove the guards.
-
-// The reporting-tree reader itself (ADR 0076 H1-H12), against a real database: depth, an inactive
-// member mid-chain, another company, a cycle, the depth cap, and the trigger that stops the bad
-// write in the first place. Every case in the ADR's hierarchy test matrix that is SQL lives here.
-
-package main
+package adapters_test
 
 import (
 	"bytes"
@@ -28,12 +31,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
-	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -42,33 +45,59 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// hierarchyWorld is a fixture plus a reader whose log and counter the tests can read.
-type hierarchyWorld struct {
-	f       e2eFixture
-	reader  *hierarchypg.Reader
-	logs    *bytes.Buffer
-	metrics *metric.ManualReader
-	owner   registeredTenant
+// treeCompany is one seeded company and its Company Owner's membership.
+type treeCompany struct {
+	TenantID     string
+	MembershipID string
 }
 
-func newHierarchyWorld(t *testing.T) hierarchyWorld {
+// treeWorld is a company on the shared pool plus a reader whose log and counter the tests can read.
+type treeWorld struct {
+	pool    *pgxpool.Pool
+	seed    *guardWorld
+	reader  *adapters.ReportingTreePG
+	logs    *bytes.Buffer
+	metrics *metric.ManualReader
+	owner   treeCompany
+}
+
+func newTreeWorld(t *testing.T) treeWorld {
 	t.Helper()
-	f := newE2EFixtureAt(t, time.Now)
+	pool := repoFixture(t)
+	tx := pg.NewTransactor(pool)
 	logs := &bytes.Buffer{}
 	reader := metric.NewManualReader()
 	mp := metric.NewMeterProvider(metric.WithReader(reader))
 	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) }) // arch-test:context-background — cleanup runs after the test context is canceled
-	return hierarchyWorld{
-		f:       f,
-		reader:  hierarchypg.New(pg.NewTransactor(f.Pool), slog.New(slog.NewTextHandler(logs, nil)), mp.Meter("test")),
+	w := treeWorld{
+		pool: pool,
+		seed: &guardWorld{seedTx: tx, persons: adapters.NewPersonRepository(pool, tx),
+			members: adapters.NewMembershipRepository(pool, tx), roles: adapters.NewRoleRepository(pool, tx)},
+		reader:  adapters.NewReportingTreePG(tx, slog.New(slog.NewTextHandler(logs, nil)), mp.Meter("test")),
 		logs:    logs,
 		metrics: reader,
-		owner:   f.registerAndLogin(t, "hier"),
 	}
+	w.owner = w.company(t)
+	return w
+}
+
+// company seeds a company and its Company Owner (the effective manager of last resort, H5).
+func (w treeWorld) company(t *testing.T) treeCompany {
+	t.Helper()
+	tn := seedTenant(t, adapters.NewTenantRepository(w.pool, w.seed.seedTx))
+	_, owner := w.seed.member(t, tn.ID(), w.seed.ownerRole(t, tn.ID()))
+	return treeCompany{TenantID: string(tn.ID()), MembershipID: string(owner.ID())}
+}
+
+// memberOf adds an active member to the company, reporting to nobody; the name is for the reader.
+func (w treeWorld) memberOf(t *testing.T, c treeCompany, _ string) string {
+	t.Helper()
+	_, m := w.seed.member(t, tenant.ID(c.TenantID))
+	return string(m.ID())
 }
 
 // step runs one named step of a world test.
-func (hierarchyWorld) step(t *testing.T, name string, fn func(*testing.T)) {
+func (treeWorld) step(t *testing.T, name string, fn func(*testing.T)) {
 	t.Helper()
 	// arch-test:serial — the steps share one world (one database, members changed in order), and a step
 	// can rewire the tree the next one reads.
@@ -77,13 +106,9 @@ func (hierarchyWorld) step(t *testing.T, name string, fn func(*testing.T)) {
 
 // ownerExec runs SQL as the schema owner (the application role cannot disable a trigger or seed
 // raw rows, and nothing else should).
-func (w hierarchyWorld) ownerExec(t *testing.T, sql string, args ...any) error { // arch-test:bare-any-generic — variadic SQL arguments
+func (w treeWorld) ownerExec(t *testing.T, sql string, args ...any) error { // arch-test:bare-any-generic — variadic SQL arguments
 	t.Helper()
-	dsn, ok := ownerDSNs.Load(w.f.Pool)
-	if !ok {
-		t.Fatal("no owner DSN for this fixture")
-	}
-	conn, err := pgx.Connect(t.Context(), dsn.(string))
+	conn, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
 	if err != nil {
 		t.Fatalf("owner connect: %v", err)
 	}
@@ -92,29 +117,29 @@ func (w hierarchyWorld) ownerExec(t *testing.T, sql string, args ...any) error {
 	return err
 }
 
-func (w hierarchyWorld) mustOwnerExec(t *testing.T, sql string, args ...any) { // arch-test:bare-any-generic — variadic SQL arguments
+func (w treeWorld) mustOwnerExec(t *testing.T, sql string, args ...any) { // arch-test:bare-any-generic — variadic SQL arguments
 	t.Helper()
 	if err := w.ownerExec(t, sql, args...); err != nil {
 		t.Fatalf("owner exec %q: %v", sql, err)
 	}
 }
 
-func (w hierarchyWorld) member(t *testing.T, name string) string {
+func (w treeWorld) member(t *testing.T, name string) string {
 	t.Helper()
-	return w.f.createMember(t, w.owner, name).membershipID
+	return w.memberOf(t, w.owner, name)
 }
 
-func (w hierarchyWorld) reportsTo(t *testing.T, member, manager string) {
+func (w treeWorld) reportsTo(t *testing.T, member, manager string) {
 	t.Helper()
 	w.mustOwnerExec(t, `UPDATE identity.tenant_memberships SET reports_to = $2 WHERE id = $1`, member, manager)
 }
 
-func (w hierarchyWorld) leave(t *testing.T, member string) {
+func (w treeWorld) leave(t *testing.T, member string) {
 	t.Helper()
 	w.mustOwnerExec(t, `UPDATE identity.tenant_memberships SET status = 'left', left_at = now() WHERE id = $1`, member)
 }
 
-func (w hierarchyWorld) subtree(t *testing.T, tenantID, member string) []hierarchy.Node {
+func (w treeWorld) subtree(t *testing.T, tenantID, member string) []hierarchy.Node {
 	t.Helper()
 	nodes, err := w.reader.Subtree(t.Context(), tenancy.ID(tenantID), member)
 	if err != nil {
@@ -123,7 +148,7 @@ func (w hierarchyWorld) subtree(t *testing.T, tenantID, member string) []hierarc
 	return nodes
 }
 
-func (w hierarchyWorld) truncations(t *testing.T) int64 {
+func (w treeWorld) truncations(t *testing.T) int64 {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
 	if err := w.metrics.Collect(t.Context(), &rm); err != nil {
@@ -154,8 +179,8 @@ func byID(nodes []hierarchy.Node) map[string]hierarchy.Node {
 }
 
 // H-1 to H-5, H-12: one world, many reads.
-func TestHierarchyReader_SubtreeAndEffectiveManager(t *testing.T) {
-	w := newHierarchyWorld(t)
+func TestReportingTreePG_SubtreeAndEffectiveManager(t *testing.T) {
+	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	// owner -> a -> b -> c -> d ; r is a root with nobody under it
 	a, b, c, d, r := w.member(t, "a"), w.member(t, "b"), w.member(t, "c"), w.member(t, "d"), w.member(t, "r")
@@ -210,8 +235,8 @@ func TestHierarchyReader_SubtreeAndEffectiveManager(t *testing.T) {
 		}
 	})
 	w.step(t, "H-5 another company is unreachable", func(t *testing.T) {
-		other := w.f.registerAndLogin(t, "hierother")
-		foreign := w.f.createMember(t, other, "x").membershipID
+		other := w.company(t)
+		foreign := w.memberOf(t, other, "x")
 		if err := w.ownerExec(t, `UPDATE identity.tenant_memberships SET reports_to = $2 WHERE id = $1`, a, foreign); err == nil {
 			t.Fatal("a reports_to in another company was accepted; the composite foreign key must refuse it")
 		}
@@ -255,8 +280,8 @@ func TestHierarchyReader_SubtreeAndEffectiveManager(t *testing.T) {
 // every pair (x, r) of a tree with a leaver in the middle, a second root and another branch,
 // x is in Ancestors(r) exactly when r is in Subtree(x) and x is not r. Ancestors come nearest first
 // with Depth the number of hops, the member never among them.
-func TestHierarchyReader_AncestorsAreExactlyTheInverseOfSubtree(t *testing.T) {
-	w := newHierarchyWorld(t)
+func TestReportingTreePG_AncestorsAreExactlyTheInverseOfSubtree(t *testing.T) {
+	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	// owner -> a -> b -> c ; b -> d ; owner -> e ; r (a root of its own)
 	a, b, c, d, e, r := w.member(t, "a"), w.member(t, "b"), w.member(t, "c"), w.member(t, "d"), w.member(t, "e"), w.member(t, "r")
@@ -295,7 +320,7 @@ func TestHierarchyReader_AncestorsAreExactlyTheInverseOfSubtree(t *testing.T) {
 	if got := ancestors(uuid.NewString()); len(got) != 0 {
 		t.Errorf("an unknown member's ancestors = %+v, want none", got)
 	}
-	other := w.f.registerAndLogin(t, "hieranc")
+	other := w.company(t)
 	if got, err := w.reader.Ancestors(t.Context(), tenancy.ID(other.TenantID), c); err != nil || len(got) != 0 {
 		t.Errorf("another company reading c's ancestors = %+v (%v), want none", got, err)
 	}
@@ -303,8 +328,8 @@ func TestHierarchyReader_AncestorsAreExactlyTheInverseOfSubtree(t *testing.T) {
 
 // The upward walk over a cycle written around the trigger never answers the member themself and
 // reports the truncation (H9), as the downward walk does.
-func TestHierarchyReader_AncestorsOverACycleExcludeTheMemberAndReport(t *testing.T) {
-	w := newHierarchyWorld(t)
+func TestReportingTreePG_AncestorsOverACycleExcludeTheMemberAndReport(t *testing.T) {
+	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	x, y, z := w.member(t, "x"), w.member(t, "y"), w.member(t, "z")
 	w.reportsTo(t, x, w.owner.MembershipID)
@@ -332,8 +357,8 @@ func TestHierarchyReader_AncestorsOverACycleExcludeTheMemberAndReport(t *testing
 // condition fixes the id and every key column before it (pgtest.UniqueKeys, read from the catalogue,
 // not pinned by name: the start row's tenant_id AND id may be served by either unique key, equally
 // well, APR-M7), and the plan has no Seq Scan and no Hash Join (no read of the company's members as a set).
-func TestHierarchyReader_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
-	w := newHierarchyWorld(t)
+func TestReportingTreePG_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
+	w := newTreeWorld(t)
 	root := w.seedBigTree(t, 5000)
 	nodes := w.subtree(t, w.owner.TenantID, root)
 	deepest := nodes[len(nodes)-1] // ordered by depth: a leaf of the deepest level
@@ -341,16 +366,16 @@ func TestHierarchyReader_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
 		t.Fatalf("Ancestors of a depth-%d leaf = %d nodes (%v), want %d", deepest.Depth, len(got), err, deepest.Depth)
 	}
 	// the unique keys of identity.tenant_memberships that contain id, read from the catalogue
-	memberKeys := pgtest.UniqueKeysWith(t, w.f.Pool, "identity.tenant_memberships", "id")
+	memberKeys := pgtest.UniqueKeysWith(t, w.pool, "identity.tenant_memberships", "id")
 
-	st := pgtest.Statement{SQL: hierarchypg.AncestorsSQL}
+	st := pgtest.Statement{SQL: adapters.ReportingAncestorsSQL}
 	args := []any{w.owner.TenantID, deepest.ID, int32(hierarchy.MaxReportingDepth)}
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, args...) },
 	} {
 		var got string
-		err := pg.NewTransactor(w.f.Pool).WithinTxPgxTenant(t.Context(), w.owner.TenantID, func(_ context.Context, tx pgx.Tx) error {
+		err := pg.NewTransactor(w.pool).WithinTxPgxTenant(t.Context(), w.owner.TenantID, func(_ context.Context, tx pgx.Tx) error {
 			var perr error
 			got, perr = plan(tx)
 			return perr
@@ -364,8 +389,8 @@ func TestHierarchyReader_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
 
 // H-6, H-7, H-8: the guards. The trigger is the second line of defence; the read must still
 // terminate when it is bypassed.
-func TestHierarchyReader_GuardsAgainstCyclesAndDepth(t *testing.T) {
-	w := newHierarchyWorld(t)
+func TestReportingTreePG_GuardsAgainstCyclesAndDepth(t *testing.T) {
+	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	x, y, z := w.member(t, "x"), w.member(t, "y"), w.member(t, "z")
 	w.reportsTo(t, x, w.owner.MembershipID)
@@ -429,7 +454,7 @@ func TestHierarchyReader_GuardsAgainstCyclesAndDepth(t *testing.T) {
 
 	w.step(t, "H-8b the trigger refuses a chain over the cap", func(t *testing.T) {
 		// a fresh chain of exactly the cap hangs off the owner; one more link must be refused
-		w2 := newHierarchyWorld(t)
+		w2 := newTreeWorld(t)
 		ids := w2.seedChainTriggerOn(t, w2.owner.TenantID, hierarchy.MaxReportingDepth, w2.owner.MembershipID)
 		extra := w2.seedMembers(t, w2.owner.TenantID, 1)[0]
 		err := w2.ownerExec(t, `UPDATE identity.tenant_memberships SET reports_to = $2 WHERE id = $1`, extra, ids[len(ids)-1])
@@ -441,8 +466,8 @@ func TestHierarchyReader_GuardsAgainstCyclesAndDepth(t *testing.T) {
 
 // Review G4 scope M-15: the upward walk over a cycle written by raw SQL never answers the member
 // themself, and reports the truncation like the downward walk does (H9).
-func TestHierarchyReader_EffectiveManagerOverACycleExcludesTheMemberAndReports(t *testing.T) {
-	w := newHierarchyWorld(t)
+func TestReportingTreePG_EffectiveManagerOverACycleExcludesTheMemberAndReports(t *testing.T) {
+	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	x, y, z := w.member(t, "x"), w.member(t, "y"), w.member(t, "z")
 	w.reportsTo(t, x, w.owner.MembershipID)
@@ -475,8 +500,8 @@ func TestHierarchyReader_EffectiveManagerOverACycleExcludesTheMemberAndReports(t
 }
 
 // Review G4 final M-5: the upward walk over a chain deeper than the cap reports a CAP, not a cycle.
-func TestHierarchyReader_EffectiveManagerOverATooDeepChainReportsTheCap(t *testing.T) {
-	w := newHierarchyWorld(t)
+func TestReportingTreePG_EffectiveManagerOverATooDeepChainReportsTheCap(t *testing.T) {
+	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	ids := w.seedChain(t, tid, hierarchy.MaxReportingDepth+6, w.owner.MembershipID)
 	before := w.truncations(t)
@@ -494,17 +519,14 @@ func TestHierarchyReader_EffectiveManagerOverATooDeepChainReportsTheCap(t *testi
 // Review G4 scope M-4: the trigger takes the tenant authority lock, so two writes that bypass the
 // command (seed, import, repair SQL) cannot each pass the check against the committed tree and
 // then close a cycle together: the second waits for the first, then sees it and refuses.
-func TestHierarchyTrigger_SerialisesConcurrentWritesThatBypassTheCommand(t *testing.T) {
-	w := newHierarchyWorld(t)
+func TestReportingTreePG_TriggerSerialisesConcurrentWritesThatBypassTheCommand(t *testing.T) {
+	w := newTreeWorld(t)
 	a, b := w.member(t, "a"), w.member(t, "b")
 	w.reportsTo(t, a, w.owner.MembershipID)
 	w.reportsTo(t, b, w.owner.MembershipID)
-	dsn, ok := ownerDSNs.Load(w.f.Pool)
-	if !ok {
-		t.Fatal("no owner DSN for this fixture")
-	}
+	dsn := sharedPG.OwnerDSN()
 	begin := func() pgx.Tx {
-		conn, err := pgx.Connect(t.Context(), dsn.(string))
+		conn, err := pgx.Connect(t.Context(), dsn)
 		if err != nil {
 			t.Fatalf("owner connect: %v", err)
 		}
@@ -529,7 +551,7 @@ func TestHierarchyTrigger_SerialisesConcurrentWritesThatBypassTheCommand(t *test
 	}()
 	// Deterministic, no timing window: either the second write completes while the first is open (the
 	// trigger does not serialise: fail) or Postgres shows it queued on the first one's authority lock.
-	if err := pgtest.RequireQueued(t.Context(), dsn.(string), "UPDATE identity.tenant_memberships SET reports_to%",
+	if err := pgtest.RequireQueued(t.Context(), dsn, "UPDATE identity.tenant_memberships SET reports_to%",
 		tx1.Conn().PgConn().PID(), secondDone); err != nil {
 		t.Errorf("the second write must queue behind the first's authority lock (the trigger serialises writers): %v", err)
 		require.NoError(t, tx1.Rollback(t.Context()))
@@ -551,9 +573,9 @@ func TestHierarchyTrigger_SerialisesConcurrentWritesThatBypassTheCommand(t *test
 // height of the subtree under a member, cycle-safe and capped, and a member's direct reports of
 // any status.
 func TestMembershipRepository_SubtreeHeightAndDirectReports(t *testing.T) {
-	w := newHierarchyWorld(t)
+	w := newTreeWorld(t)
 	tid := tenancy.ID(w.owner.TenantID)
-	repo := adapters.NewMembershipRepository(w.f.Pool, pg.NewTransactor(w.f.Pool))
+	repo := adapters.NewMembershipRepository(w.pool, pg.NewTransactor(w.pool))
 	a, b, c, d := w.member(t, "a"), w.member(t, "b"), w.member(t, "c"), w.member(t, "d")
 	w.reportsTo(t, b, a)
 	w.reportsTo(t, c, b)
@@ -605,7 +627,7 @@ func sortedCopy(in []string) []string {
 }
 
 // seedMembers inserts n active members straight into the tables (no HTTP, no hashing) and returns their ids.
-func (w hierarchyWorld) seedMembers(t *testing.T, tenantID string, n int) []string {
+func (w treeWorld) seedMembers(t *testing.T, tenantID string, n int) []string {
 	t.Helper()
 	members := make([]string, n)
 	persons := make([]string, n)
@@ -623,7 +645,7 @@ SELECT m, p, $3::uuid, 'active', now() FROM unnest($1::uuid[], $2::uuid[]) AS s(
 
 // seedChain makes n members, each reporting to the previous, the first to top, with the trigger off
 // (a chain this deep can only exist through raw SQL).
-func (w hierarchyWorld) seedChain(t *testing.T, tenantID string, n int, top string) []string {
+func (w treeWorld) seedChain(t *testing.T, tenantID string, n int, top string) []string {
 	t.Helper()
 	ids := w.seedMembers(t, tenantID, n)
 	w.mustOwnerExec(t, `ALTER TABLE identity.tenant_memberships DISABLE TRIGGER trg_memberships_reports_to_guard`)
@@ -632,7 +654,7 @@ func (w hierarchyWorld) seedChain(t *testing.T, tenantID string, n int, top stri
 	return ids
 }
 
-func (w hierarchyWorld) seedChainTriggerOn(t *testing.T, tenantID string, n int, top string) []string {
+func (w treeWorld) seedChainTriggerOn(t *testing.T, tenantID string, n int, top string) []string {
 	t.Helper()
 	ids := w.seedMembers(t, tenantID, n)
 	// link top-down so every write sees a chain no deeper than the one it extends
@@ -644,7 +666,7 @@ func (w hierarchyWorld) seedChainTriggerOn(t *testing.T, tenantID string, n int,
 	return ids
 }
 
-func (w hierarchyWorld) linkChain(t *testing.T, ids []string, top string) {
+func (w treeWorld) linkChain(t *testing.T, ids []string, top string) {
 	t.Helper()
 	managers := make([]string, len(ids))
 	managers[0] = top
@@ -657,8 +679,8 @@ FROM unnest($1::uuid[], $2::uuid[]) AS s(id, mgr) WHERE m.id = s.id`, ids, manag
 // H-11: the whole tree of a 5,000-member company. ADR 0076 F2 budget: 5 ms at the 95th percentile
 // on production hardware; a CI container is slower, so the test asserts correctness and a loose
 // ceiling, and the benchmark records the number.
-func TestHierarchyReader_WholeTreeOfFiveThousandMembers(t *testing.T) {
-	w := newHierarchyWorld(t)
+func TestReportingTreePG_WholeTreeOfFiveThousandMembers(t *testing.T) {
+	w := newTreeWorld(t)
 	root := w.seedBigTree(t, 5000)
 	// the first call plans and warms the caches; the budget is for the steady state
 	var best time.Duration
@@ -680,7 +702,7 @@ func TestHierarchyReader_WholeTreeOfFiveThousandMembers(t *testing.T) {
 }
 
 // seedBigTree builds n members as a tree with fan-out 8 under one root and returns the root.
-func (w hierarchyWorld) seedBigTree(t *testing.T, n int) string {
+func (w treeWorld) seedBigTree(t *testing.T, n int) string {
 	t.Helper()
 	ids := w.seedMembers(t, w.owner.TenantID, n)
 	managers := make([]string, n)
@@ -695,4 +717,97 @@ FROM unnest($1::uuid[], $2::uuid[]) AS s(id, mgr) WHERE m.id = s.id`, ids[1:], m
 	// would price the tenant index as a handful of rows and the budget would measure that guess
 	w.mustOwnerExec(t, `ANALYZE identity.tenant_memberships`)
 	return ids[0]
+}
+
+// setStatus puts a member in one of the three states, as the schema owner.
+func (w treeWorld) setStatus(t *testing.T, member, status string) {
+	t.Helper()
+	w.mustOwnerExec(t, `UPDATE identity.tenant_memberships SET status = $2 WHERE id = $1`, member, status)
+}
+
+func TestReportingTreePG_IsCurrentMember(t *testing.T) {
+	w := newTreeWorld(t)
+	tid := tenancy.ID(w.owner.TenantID)
+	active, inactive, left := w.member(t, "act"), w.member(t, "ina"), w.member(t, "lef")
+	w.setStatus(t, inactive, "inactive")
+	w.setStatus(t, left, "left")
+	other := w.company(t)
+	for name, tc := range map[string]struct {
+		tenant tenancy.ID
+		member string
+		want   bool
+	}{
+		"active":                  {tid, active, true},
+		"inactive stays current":  {tid, inactive, true},
+		"left":                    {tid, left, false},
+		"unknown id":              {tid, "0190a000-0000-7000-8000-0000000000dd", false},
+		"a member of another one": {tenancy.ID(other.TenantID), active, false},
+	} {
+		got, err := w.reader.IsCurrentMember(t.Context(), tc.tenant, tc.member)
+		if err != nil {
+			t.Fatalf("%s: IsCurrentMember: %v", name, err)
+		}
+		if got != tc.want {
+			t.Errorf("%s: IsCurrentMember = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestReportingTreePG_LeftMemberIDs(t *testing.T) {
+	w := newTreeWorld(t)
+	tid := tenancy.ID(w.owner.TenantID)
+	_, inactive, left := w.member(t, "act"), w.member(t, "ina"), w.member(t, "lef")
+	w.setStatus(t, inactive, "inactive")
+	w.setStatus(t, left, "left")
+	got, err := w.reader.LeftMemberIDs(t.Context(), tid)
+	if err != nil {
+		t.Fatalf("LeftMemberIDs: %v", err)
+	}
+	if !slices.Equal(got, []string{left}) {
+		t.Errorf("LeftMemberIDs = %v, want only the member who left (%s)", got, left)
+	}
+}
+
+func TestReportingTreePG_SubtreeMarksLeft(t *testing.T) {
+	w := newTreeWorld(t)
+	tid := w.owner.TenantID
+	active, inactive, left := w.member(t, "act"), w.member(t, "ina"), w.member(t, "lef")
+	for _, m := range []string{active, inactive, left} {
+		w.reportsTo(t, m, w.owner.MembershipID)
+	}
+	w.setStatus(t, inactive, "inactive")
+	w.setStatus(t, left, "left")
+	got := byID(w.subtree(t, tid, w.owner.MembershipID))
+	for id, wantLeft := range map[string]bool{w.owner.MembershipID: false, active: false, inactive: false, left: true} {
+		n, ok := got[id]
+		if !ok {
+			t.Errorf("member %s missing from the subtree", id)
+			continue
+		}
+		if n.Left != wantLeft {
+			t.Errorf("member %s: Left = %v, want %v", id, n.Left, wantLeft)
+		}
+	}
+	up, err := w.reader.Ancestors(t.Context(), tenancy.ID(tid), active)
+	if err != nil || len(up) != 1 || up[0].Left {
+		t.Errorf("Ancestors(active) = %+v, %v; want the owner, not left", up, err)
+	}
+}
+
+// Pins the existing rule: an inactive manager is passed over for the next active one above.
+func TestReportingTreePG_EffectiveManagerSkipsInactive(t *testing.T) {
+	w := newTreeWorld(t)
+	tid := tenancy.ID(w.owner.TenantID)
+	a, b, c := w.member(t, "a"), w.member(t, "b"), w.member(t, "c")
+	w.reportsTo(t, a, w.owner.MembershipID)
+	w.reportsTo(t, b, a)
+	w.reportsTo(t, c, b)
+	w.setStatus(t, b, "inactive")
+	got, err := w.reader.EffectiveManager(t.Context(), tid, c)
+	if err != nil {
+		t.Fatalf("EffectiveManager: %v", err)
+	}
+	if got != a {
+		t.Errorf("effective manager of c = %s, want a (%s): the inactive parent is skipped", got, a)
+	}
 }
