@@ -72,7 +72,7 @@ func newChequeClock(terms InvoiceTermsReader, now func() time.Time) chequeClock 
 		panic("command: cheque handlers need the invoice terms (business day)")
 	}
 	if now == nil {
-		now = time.Now
+		panic("newChequeClock requires a clock")
 	}
 	return chequeClock{terms: terms, now: now}
 }

@@ -17,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 )
@@ -61,7 +60,7 @@ func AddTargetRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ve
 // they strictly outrank for the Owner and Administrator tier (tenant.admin); any member for
 // platform staff. Never themselves, and a read scope (orders.orders.read_all) widens nothing.
 // The Home's "targets to set" row resolves the same reach.
-func TargetReach(ctx context.Context, team decide.TeamReader) (leadscope.Reach, error) {
+func TargetReach(ctx context.Context, team query.TeamReader) (leadscope.Reach, error) {
 	p := permission.IdentityPermissions
 	return authn.ResolveReach(ctx, team, authn.ReachPerms{Company: p.Meta.TenantAdmin, Team: p.Orders.Targets.Manage})
 }

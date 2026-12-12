@@ -196,8 +196,9 @@ func partyKind(row map[string]string) string {
 	return ""
 }
 
-// kindOpeningBills is the Open bills sheet's kind: one sheet of customer and supplier bills, landed on
-// the opening-bills route until it is split by party kind (design 2026-12-12 §4.3, Tasks O3 and X3).
+// kindOpeningBills is the Open bills sheet's kind: one sheet of customer and supplier bills, sent to the
+// Orders opening-receivables route, which takes customers' rows only (no party_kind): CLI1 splits the
+// sheet by party kind (design 2026-12-12 §4.3, Tasks O3 and CLI1).
 const kindOpeningBills = "opening_bills"
 
 // links are each kind's link columns (docs/import/workbook-v1.md, "Source key").

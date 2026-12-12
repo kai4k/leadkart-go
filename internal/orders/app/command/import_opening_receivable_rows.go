@@ -3,6 +3,7 @@ package command
 import (
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
@@ -10,12 +11,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
 
-// ImportOpeningBillRow is one row of an opening_bills chunk (workbook v1, the Open bills sheet), as the
-// browser sends it: every value a string, parsed here (ruling 14). PartyKind says whether PartyKey
-// names a customer (a customer_accounts key) or a supplier (a suppliers key).
-type ImportOpeningBillRow struct {
+// ImportOpeningReceivableRow is one row of an opening_receivables chunk (workbook v1, a customer's row of
+// the Open bills sheet), as the browser sends it: every value a string, parsed here (ruling 14). PartyKey
+// names the customer by the source key its customer_accounts row landed under; the sheet's party kind
+// is not Orders' to read (a supplier's rows are Purchase's kind).
+type ImportOpeningReceivableRow struct {
 	Key        string `json:"source_key"`
-	PartyKind  string `json:"party_kind"`
 	PartyKey   string `json:"party_key"`
 	Entry      string `json:"entry"`
 	BillNumber string `json:"bill_number"`
@@ -26,12 +27,12 @@ type ImportOpeningBillRow struct {
 }
 
 // SourceKey is the row's source key, as sent.
-func (r ImportOpeningBillRow) SourceKey() string { return r.Key }
+func (r ImportOpeningReceivableRow) SourceKey() string { return r.Key }
 
 // Label is the row's name for Triage, never empty: the Open bills sheet has no name cell every row
 // needs. Bill number is required only on a bill (ruling), a rule normaliseBill judges with the row's
 // other faults, so an entry typo or a missing date is answered with it (T10 review m1).
-func (r ImportOpeningBillRow) Label() string {
+func (r ImportOpeningReceivableRow) Label() string {
 	if n := strings.TrimSpace(r.BillNumber); n != "" {
 		return n
 	}
@@ -40,7 +41,6 @@ func (r ImportOpeningBillRow) Label() string {
 
 // The opening bill row's members a reason or a note names.
 const (
-	fieldPartyKind  = "party_kind"
 	fieldPartyKey   = "party_key"
 	fieldEntry      = "entry"
 	fieldBillNumber = "bill_number"
@@ -49,23 +49,6 @@ const (
 	fieldBillAmount = "bill_amount"
 	fieldOpenAmount = "open_amount"
 )
-
-// partyKind is who an opening bill is with: it decides the parent's kind and the aggregate (a
-// customer's is an Orders opening receivable, a supplier's a Purchase opening payable).
-type partyKind string
-
-const (
-	partyCustomer partyKind = "customer"
-	partySupplier partyKind = "supplier"
-)
-
-// parentKind is the kind whose source keys name the party.
-func (p partyKind) parentKind() bulkimport.Kind {
-	if p == partySupplier {
-		return bulkimport.KindSuppliers
-	}
-	return bulkimport.KindCustomerAccounts
-}
 
 // entryKind reads the Entry cell (Bill, Opening difference; empty is Bill), compared as [choiceKey]
 // reads it; false when it names neither.
@@ -82,10 +65,8 @@ func entryKind(cell string) (openingreceivable.Kind, bool) {
 // billRow is a row after the row rules: the entry it posts (the party not yet linked), the values it
 // dropped (notes) and why it cannot land (reasons; then it is to fix).
 type billRow struct {
-	party    partyKind
 	partyKey string
-	// partyID is the party's record (a customer's lead, a supplier), once linked; "" while a dry run
-	// assumes it.
+	// partyID is the customer's lead, once linked; "" while a dry run assumes it.
 	partyID         string
 	kind            openingreceivable.Kind
 	number          string
@@ -97,23 +78,13 @@ type billRow struct {
 }
 
 // normaliseBill applies the kind's row rules to a row Triage left undecided. Every fault of a value
-// the entry needs is a reason (party kind, party key, entry, bill number, bill date, due date, open
+// the entry needs is a reason (party key, entry, bill number, bill date, due date, open
 // amount: an entry is posted once and never changed, so Go never guesses one); the bill amount,
 // information only, is dropped with a note. A cell holding U+0000 is invalid_characters, never quoted.
 // A bill date after today (the company's business day) is invalid: the old books hold no bill from
 // the future (final review M10).
-func normaliseBill(r ImportOpeningBillRow, today time.Time) billRow {
+func normaliseBill(r ImportOpeningReceivableRow, today time.Time) billRow {
 	var b billRow
-	if s, ok := b.cell(fieldPartyKind, r.PartyKind); ok {
-		switch choiceKey(s) {
-		case "":
-			b.reason(bulkimport.CodeRequired, fieldPartyKind)
-		case string(partyCustomer), string(partySupplier):
-			b.party = partyKind(choiceKey(s))
-		default:
-			b.reason(bulkimport.CodeInvalid, fieldPartyKind)
-		}
-	}
 	b.partyKey = strings.TrimSpace(r.PartyKey)
 	if b.partyKey == "" {
 		b.reason(bulkimport.CodeRequired, fieldPartyKey)
@@ -203,4 +174,16 @@ func (b *billRow) billAmount(raw string) {
 		return
 	}
 	b.billAmountPaise = &paise
+}
+
+// choiceKey is a cell in the form a choice is compared in: letters only, lower case ("Opening
+// difference" and "OPENINGDIFFERENCE" are one key).
+func choiceKey(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

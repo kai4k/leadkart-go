@@ -96,7 +96,7 @@ func NewGetTargetsHandler(reader TargetReader, people targetplan.MemberLister, p
 		panic("query: NewGetTargetsHandler reader, people, products and policy required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewGetTargetsHandler requires a clock")
 	}
 	return GetTargetsHandler{reader: reader, people: people, products: products, policy: policy, now: now}
 }

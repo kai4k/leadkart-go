@@ -16,12 +16,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 // OpeningReceivableRepository is the pgx/sqlc-backed [openingreceivable.Repository]. Append-only.
@@ -41,7 +43,9 @@ var _ openingreceivable.Repository = (*OpeningReceivableRepository)(nil)
 
 // AddMany satisfies [openingreceivable.Repository]: one insert of every entry, then their receivables.
 // It joins the transaction on ctx (an import chunk's), else runs in its own tenant transaction. A natural
-// key already posted (the unique indexes of migration 20261211000001) is [openingreceivable.ErrDuplicate].
+// key already posted (the unique indexes of migration 20261211000001) is [openingreceivable.ErrDuplicate], a
+// source key already landed (migration 20261212030002) [openingreceivable.ErrSourceKeyTaken]. The entries'
+// Registered facts leave as one batched orders.opening_receivables_posted event, in the same transaction.
 func (r *OpeningReceivableRepository) AddMany(ctx context.Context, tenantID tenant.ID, rs []*openingreceivable.OpeningReceivable) error {
 	if len(rs) == 0 {
 		return nil
@@ -54,18 +58,45 @@ func (r *OpeningReceivableRepository) AddMany(ctx context.Context, tenantID tena
 		q := r.q.WithTx(tx)
 		if err := q.InsertOpeningReceivables(ctx, params); err != nil {
 			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == pg.SQLStateUniqueViolation &&
-				(pgErr.ConstraintName == "uq_orders_opening_receivables_bill" || pgErr.ConstraintName == "uq_orders_opening_receivables_difference") {
-				return fmt.Errorf("orders repo: insert opening receivables: %w: %w", openingreceivable.ErrDuplicate, err)
+			if errors.As(err, &pgErr) && pgErr.Code == pg.SQLStateUniqueViolation {
+				switch pgErr.ConstraintName {
+				case "uq_orders_opening_receivables_bill", "uq_orders_opening_receivables_difference":
+					return fmt.Errorf("orders repo: insert opening receivables: %w: %w", openingreceivable.ErrDuplicate, err)
+				case "uq_orders_opening_receivables_source_key":
+					return fmt.Errorf("orders repo: insert opening receivables: %w: %w", openingreceivable.ErrSourceKeyTaken, err)
+				}
 			}
 			return fmt.Errorf("orders repo: insert opening receivables: %w", err)
 		}
-		return refreshOpeningReceivables(ctx, q, params.TenantID, params.Ids)
+		if err := refreshOpeningReceivables(ctx, q, params.TenantID, params.Ids); err != nil {
+			return err
+		}
+		return postOpeningReceivables(ctx, tx, rs)
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
 	}
 	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// postOpeningReceivables writes the one batched event of the entries' Registered facts in tx.
+func postOpeningReceivables(ctx context.Context, tx pgx.Tx, rs []*openingreceivable.OpeningReceivable) error {
+	var facts []openingreceivable.Registered
+	for _, o := range rs {
+		facts = append(facts, o.PullEvents()...)
+	}
+	if len(facts) == 0 {
+		return nil
+	}
+	evt, err := integrationevents.OpeningReceivablesPosted(facts, rs[0].CreatedAt())
+	if err != nil {
+		return fmt.Errorf("orders repo: opening receivables posted event: %w", err)
+	}
+	tid, err := uuid.Parse(evt.TenantID)
+	if err != nil {
+		return fmt.Errorf("orders repo: opening receivables posted event tenant: %w", err)
+	}
+	return writeOutboxEvents(ctx, tx, tid, []integrationevents.Event{evt})
 }
 
 func insertOpeningReceivablesParams(tenantID tenant.ID, rs []*openingreceivable.OpeningReceivable) (db.InsertOpeningReceivablesParams, error) {
@@ -79,6 +110,7 @@ func insertOpeningReceivablesParams(tenantID tenant.ID, rs []*openingreceivable.
 		Numbers: make([]string, n), BillDates: make([]pgtype.Date, n), DueOns: make([]pgtype.Date, n), TermsDays: make([]int32, n),
 		HasBillAmount: make([]bool, n), BillAmounts: make([]int64, n), OpenPaise: make([]int64, n), ImportIds: make([]pgtype.UUID, n),
 		CreatedAts: make([]pgtype.Timestamptz, n), CreatedBys: make([]pgtype.UUID, n), OperatorPersonIds: make([]pgtype.UUID, n),
+		SourceKeys: make([]string, n),
 	}
 	for i, o := range rs {
 		if o.TenantID() != tenantID {
@@ -108,6 +140,7 @@ func insertOpeningReceivablesParams(tenantID tenant.ID, rs []*openingreceivable.
 			p.HasBillAmount[i], p.BillAmounts[i] = true, *amount
 		}
 		p.OpenPaise[i] = o.OpenPaise()
+		p.SourceKeys[i] = o.Origin().SourceKey // "" for an entry posted by hand: stored NULL
 		p.CreatedAts[i] = pgconv.PgRequiredTimestamp(o.CreatedAt())
 	}
 	return p, nil
@@ -145,7 +178,7 @@ func openingReceivableFromRow(row db.OrdersOpeningReceivable) *openingreceivable
 		BillDate: pgconv.TimeFromPgDate(row.BillDate), DueOn: pgconv.TimeFromPgDate(row.DueOn), TermsDays: int(row.TermsDays),
 		BillAmountPaise: row.BillAmountPaise, OpenPaise: row.OpenPaise, ImportID: pgconv.UUIDFromPg(row.ImportID).String(),
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(optionalID(row.CreatedByMembershipID)),
-		OperatorPerson: optionalID(row.OperatorPersonID),
+		OperatorPerson: optionalID(row.OperatorPersonID), Origin: originOf(row.SourceKey, row.ImportID),
 	})
 }
 
@@ -178,6 +211,41 @@ func (r *OpeningReceivableRepository) ListIDsByKey(ctx context.Context, tenantID
 			k := openingreceivable.KeyOf(pgconv.UUIDFromPg(row.CustomerLeadID).String(), openingreceivable.Kind(row.Kind), row.Number,
 				pgconv.TimeFromPgDate(row.BillDate))
 			out[k] = openingreceivable.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// originOf is the origin a stored entry carries: zero when it has no source key (posted by hand).
+func originOf(sourceKey *string, importID pgtype.UUID) bulkimport.Origin {
+	if sourceKey == nil {
+		return bulkimport.Origin{}
+	}
+	return bulkimport.Origin{ImportID: pgconv.UUIDFromPg(importID), SourceKey: *sourceKey}
+}
+
+// ListIDsBySourceKeys satisfies [openingreceivable.Repository]: one read of the entries landed under
+// keys, in the ambient transaction or a tenant-scoped read of its own.
+func (r *OpeningReceivableRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+	out := make(map[string]bulkimport.Known, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListOpeningReceivablesBySourceKeys(ctx, db.ListOpeningReceivablesBySourceKeysParams{TenantID: tid, SourceKeys: keys})
+		if qerr != nil {
+			return fmt.Errorf("orders repo: list opening receivables by source keys: %w", qerr)
+		}
+		for _, row := range rows {
+			out[row.SourceKey] = bulkimport.Known{RecordID: pgconv.UUIDFromPg(row.ID).String(), ImportID: pgconv.UUIDFromPg(row.ImportID)}
 		}
 		return nil
 	})

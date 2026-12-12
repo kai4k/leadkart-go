@@ -68,7 +68,7 @@ func NewInvoiceOrderHandler(
 		panic("command: NewInvoiceOrderHandler stock, MRP, parties and invoice terms required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewInvoiceOrderHandler requires a clock")
 	}
 	return InvoiceOrderHandler{
 		uow: uow, orders: orders, invoices: invoices, allocator: allocator, stock: deps.Stock, mrp: deps.MRP,

@@ -51,8 +51,8 @@ type discardWriter struct{}
 
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
 
-// Each workbook import (customer_accounts, opening_bills) is served only once the composition root
-// wires it (its ledger and budget): an Orders app without it has no such route, so the request is a
+// Each workbook import (customer_accounts, opening_receivables) is served only once the composition root
+// wires it (its readers and budget): an Orders app without it has no such route, so the request is a
 // 404 (or the mux's 405), never a nil handler's 500.
 func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
 	t.Parallel()
@@ -62,7 +62,7 @@ func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
 		wired       app.Commands
 	}{
 		{"customer_accounts", "/api/v1/orders/customer-accounts/bulk", app.Commands{ImportCustomerAccounts: &command.ImportCustomerAccountsHandler{}}},
-		{"opening_bills", "/api/v1/orders/opening-bills/bulk", app.Commands{ImportOpeningBills: &command.ImportOpeningBillsHandler{}}},
+		{"opening_receivables", "/api/v1/orders/opening-receivables/bulk", app.Commands{ImportOpeningReceivables: &command.ImportOpeningReceivablesHandler{}}},
 	} {
 		for _, mode := range []struct {
 			name string

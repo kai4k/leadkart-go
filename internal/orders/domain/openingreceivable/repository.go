@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -15,6 +16,10 @@ var ErrNotFound = errors.New("openingreceivable: not found")
 // ErrDuplicate — an entry with the same [Key] is already posted (a unique violation met on the write:
 // another commit posted it after the import judged its rows).
 var ErrDuplicate = errors.New("openingreceivable: an entry with this natural key is already posted")
+
+// ErrSourceKeyTaken — an entry with the same source key is already posted (a unique violation met on
+// the write: another commit landed the row after the import judged it).
+var ErrSourceKeyTaken = errors.New("openingreceivable: an entry with this source key is already posted")
 
 // Key is an entry's natural key, the way the old books name it (final review I1): a bill is its
 // customer, number and bill date (bill numbers repeat across financial years); a customer has one
@@ -44,8 +49,8 @@ func (o *OpeningReceivable) Key() Key { return KeyOf(o.customerLeadID, o.kind, o
 type Repository interface {
 	// AddMany posts the entries in one multi-row insert (ADR 0080: unnest, never COPY) and writes each
 	// one's receivable in the same transaction. Every entry belongs to tenantID. It joins the
-	// transaction on ctx when there is one. An entry whose [Key] is already posted is [ErrDuplicate]
-	// and posts none.
+	// transaction on ctx when there is one. An entry whose [Key] is already posted is [ErrDuplicate], one
+	// whose source key is, [ErrSourceKeyTaken]; either posts none.
 	AddMany(ctx context.Context, tenantID tenant.ID, rs []*OpeningReceivable) error
 
 	// GetByID returns the entry or [ErrNotFound].
@@ -54,4 +59,9 @@ type Repository interface {
 	// ListIDsByKey answers the tenant's entries holding one of keys, by key (a key no entry holds is
 	// absent). It joins the transaction on ctx when there is one.
 	ListIDsByKey(ctx context.Context, tenantID tenant.ID, keys []Key) (map[Key]ID, error)
+
+	// ListIDsBySourceKeys answers the entries an import landed under one of keys: each key's entry
+	// and the import that landed it (a key no entry holds is absent). It joins the transaction on
+	// ctx when there is one.
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]bulkimport.Known, error)
 }

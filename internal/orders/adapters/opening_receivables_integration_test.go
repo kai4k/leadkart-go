@@ -6,13 +6,17 @@
 package adapters_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -24,6 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 // openingAt is one opening entry of a customer: open paise owed (negative: an opening credit) due on due.
@@ -439,4 +444,57 @@ func mustOpening(t *testing.T, tid tenant.ID, lead string, e openingAt) *opening
 	})
 	require.NoError(t, err)
 	return o
+}
+
+// importedOpening is one entry a workbook import landed under key, of customer lead.
+func importedOpening(t *testing.T, tid tenant.ID, lead, key, number string) *openingreceivable.OpeningReceivable {
+	t.Helper()
+	origin, err := bulkimport.NewOrigin(uuid.New(), key)
+	require.NoError(t, err)
+	o, err := openingreceivable.NewImported(openingreceivable.NewInput{
+		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindBill, Number: number,
+		BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 100_000, Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+	}, origin)
+	require.NoError(t, err)
+	return o
+}
+
+// A source key is on one entry of a company: a second landing of it is ErrSourceKeyTaken (a natural key
+// clash stays ErrDuplicate) and posts nothing, the chunk's other entries included; another company may use
+// the key. A landing is one orders.opening_receivables_posted event; the known keys answer each key's entry
+// and the import that landed it.
+func TestOpeningReceivableRepository_SourceKeyIsUnique(t *testing.T) {
+	pool := ordersPool(t)
+	repo := adapters.NewOpeningReceivableRepository(pool, pg.NewTransactor(pool))
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	lead := uuid.NewString()
+	first := importedOpening(t, tid, lead, "B1", "INV-1")
+	require.NoError(t, repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{first}))
+
+	err := repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{importedOpening(t, tid, lead, "B2", "INV-2"), importedOpening(t, tid, lead, "B1", "INV-3")})
+	require.ErrorIs(t, err, openingreceivable.ErrSourceKeyTaken)
+	err = repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{importedOpening(t, tid, lead, "B9", "INV-1")})
+	require.ErrorIs(t, err, openingreceivable.ErrDuplicate, "the natural key is its own clash")
+	require.NoError(t, repo.AddMany(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other,
+		[]*openingreceivable.OpeningReceivable{importedOpening(t, other, uuid.NewString(), "B1", "INV-1")}), "another company may use the key")
+
+	known, err := repo.ListIDsBySourceKeys(ctx, tid, []string{"B1", "B2"})
+	require.NoError(t, err)
+	require.Len(t, known, 1, "the refused chunk posted nothing")
+	require.Equal(t, first.ID().String(), known["B1"].RecordID)
+	require.Equal(t, first.Origin().ImportID, known["B1"].ImportID)
+
+	got, err := repo.GetByID(ctx, tid, first.ID())
+	require.NoError(t, err)
+	require.Equal(t, first.Origin(), got.Origin(), "the origin survives the round trip")
+
+	posted := 0
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) == integrationevents.TopicOpeningReceivablesPostedV1 &&
+			strings.Contains(string(row.Message.Payload), tid.String()) {
+			posted++
+		}
+	}
+	require.Equal(t, 1, posted, "only the landing that committed left its event")
 }
