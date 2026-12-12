@@ -31,6 +31,8 @@ const (
 //
 //	POST /api/v1/purchase/suppliers/bulk         one chunk of the Suppliers sheet, row by row
 //	POST /api/v1/purchase/opening-payables/bulk  one chunk of a supplier's open bills, row by row
+//	POST /api/v1/purchase/suppliers/bulk/retry          land one held row of the suppliers kind again
+//	POST /api/v1/purchase/opening-payables/bulk/retry   land one held row of the opening_payables kind again
 //
 // Gate: purchase.suppliers.import for both (the opening payables are the suppliers' second sheet). LeadKart
 // staff import through an impersonation session (preflight H1); under the operator's X-Tenant-Id scope the
@@ -42,9 +44,11 @@ func AddBulkRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, budg
 	imp := authn.RequirePermission(verifier, validator, permission.IdentityPermissions.Purchase.Suppliers.Import)
 	if h := a.Commands.ImportSuppliers; h != nil {
 		mux.Handle("POST /api/v1/purchase/suppliers/bulk", imp(handleImportSuppliers(log, h, budget)))
+		mux.Handle("POST /api/v1/purchase/suppliers/bulk/retry", imp(handleRetry(log, retrySuppliersWhat, retrySuppliers(h))))
 	}
 	if h := a.Commands.ImportOpeningPayables; h != nil {
 		mux.Handle("POST /api/v1/purchase/opening-payables/bulk", imp(handleImportOpeningPayables(log, h, budget)))
+		mux.Handle("POST /api/v1/purchase/opening-payables/bulk/retry", imp(handleRetry(log, retryOpeningPayablesWhat, retryOpeningPayables(h))))
 	}
 }
 
