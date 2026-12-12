@@ -56,6 +56,11 @@ func TestImportDeps_WiresEveryKind(t *testing.T) {
 	t.Parallel()
 	apps := wireImporting(newHostDeps(nil, nil, nil, time.Now))
 	h := apps.handlers()
+	orders := wireOrders(newHostDeps(nil, nil, nil, time.Now), importDeps{})
+	if orders.Commands.ImportCustomerAccounts == nil || orders.Commands.ImportOpeningReceivables == nil {
+		t.Fatalf("Orders imports = %v, %v; want both wired (they need no ledger: each record carries its own key)",
+			orders.Commands.ImportCustomerAccounts != nil, orders.Commands.ImportOpeningReceivables != nil)
+	}
 	if h.Products == nil || h.Batches == nil {
 		t.Fatalf("handlers = %+v; want every kind wired", h)
 	}

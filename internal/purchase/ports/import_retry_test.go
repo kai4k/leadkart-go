@@ -182,4 +182,5 @@ func TestPurchaseHTTP_RetryOfAnotherKindIsNotFound(t *testing.T) {
 	rec = r.post(t, suppliersRetry, retryBody(bad, 4), uuid.NewString())
 	require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	require.Contains(t, rec.Body.String(), "inbox_payload_invalid")
+	require.Contains(t, rec.Body.String(), "unknown_field", "errors names the member at fault")
 }

@@ -302,7 +302,8 @@ func (o *OpeningPayable) CreatedBy() membership.ID { return o.createdBy }
 func (o *OpeningPayable) OperatorPersonID() string { return o.operatorPerson }
 
 // New posts an opening payable that no import landed (no origin): see [build] for the rules. It records
-// [Registered].
+// [Registered]. No production code calls it today (opening payables arrive by import, [NewImported]); it is
+// kept for the posting path of Task X3 or a manual entry, and for the domain's own tests.
 func New(in NewInput) (*OpeningPayable, error) {
 	o, err := build(in)
 	if err != nil {

@@ -78,12 +78,13 @@ func TestImportLanders_CoverEveryPerRowKind(t *testing.T) {
 	}
 }
 
-// Rows of customers and opening_payables are retried by their own modules' retry routes (design
+// Rows of suppliers, customers, customer_accounts, opening_receivables and opening_payables are retried by their own modules' retry routes (design
 // 2026-12-12 §4.2.3); the old inbox retry refuses them rather than land them through nothing.
 func TestImportLanders_TheModuleRetriedKindsRefuse(t *testing.T) {
 	t.Parallel()
 	landers := bridges.ImportLanders(bridges.ImportHandlers{})
-	for _, k := range []bulkimport.Kind{bulkimport.KindCustomers, bulkimport.KindOpeningPayables} {
+	for _, k := range []bulkimport.Kind{bulkimport.KindSuppliers, bulkimport.KindCustomers, bulkimport.KindCustomerAccounts,
+		bulkimport.KindOpeningReceivables, bulkimport.KindOpeningPayables} {
 		_, err := landers[k].Land(t.Context(), importscommand.LandRows{Kind: k})
 		require.ErrorContains(t, err, "retried by their own module", k)
 	}

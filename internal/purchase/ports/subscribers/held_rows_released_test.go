@@ -179,6 +179,7 @@ func TestHeldRowsReleased_AnAbsentRowOrAKindOutsideTheCascadeIsAnError(t *testin
 	require.ErrorIs(t, err, bulkimport.ErrReleasedRowAbsent)
 	require.False(t, messaging.IsNonRetryable(err), "retried, then dead-lettered")
 	require.Empty(t, r.suppliers.Suppliers)
+	require.Empty(t, r.chunks.events, "no chunk recorded")
 
 	outside := r.release(bulkimport.KindSuppliers, uuid.New(), command.ImportSupplierRow{Key: "S2", Name: "Out Co", Kind: "Packing", State: "27"})
 	outside.CascadeKinds = []string{string(bulkimport.KindOpeningPayables)}
@@ -186,4 +187,5 @@ func TestHeldRowsReleased_AnAbsentRowOrAKindOutsideTheCascadeIsAnError(t *testin
 	require.ErrorIs(t, err, bulkimport.ErrReleaseOutsideCascade)
 	require.True(t, messaging.IsNonRetryable(err))
 	require.Empty(t, r.suppliers.Suppliers)
+	require.Empty(t, r.chunks.events, "no chunk recorded")
 }
