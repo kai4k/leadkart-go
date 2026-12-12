@@ -44,7 +44,7 @@ func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimp
 	if v, ok := h[id]; ok {
 		return v, nil
 	}
-	return bulkimport.HeldRowView{}, command.ErrHeldRowNotFound
+	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 }
 
 // retryRig is Purchase's two kinds over fakes, with the member of permVerifier's token (admin tier).

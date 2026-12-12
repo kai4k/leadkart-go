@@ -102,7 +102,7 @@ func (h ImportOpeningPayableRowsHandler) land(ctx context.Context, cmd ImportOpe
 	var retried []bulkimport.RetriedRow
 	if retry != nil {
 		chunk.CascadeKinds = retry.CascadeKinds
-		retried = retriedRows(retry.Rows, out)
+		retried = bulkimport.RetriedRows(retry.Rows, out)
 	}
 	chunkID := cmd.ChunkID
 	if chunkID == uuid.Nil {

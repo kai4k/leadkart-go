@@ -1,9 +1,7 @@
 package command
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -79,15 +77,16 @@ func retryChunk[R any](ctx context.Context, s chunkSteps[R], in chunkIn[R]) (bul
 	if err := completeness.CheckAuthor(authorOf(in.Actor), in.Actor.OperatorPersonID); err != nil {
 		return bulkimport.LandingResult{}, fmt.Errorf("import %s: %w", s.kind, err)
 	}
-	req, kept, err := readHeldRows[R](ctx, s.held, in, s.kind)
+	held, err := readRetryRows[R](ctx, s.held, in, s.kind)
 	if err != nil {
-		return bulkimport.LandingResult{}, err
+		return bulkimport.LandingResult{}, fmt.Errorf("import %s: retry: %w", s.kind, err)
 	}
-	if len(kept) == 0 { // every released row went stale: nothing to land, no chunk to record
+	if len(held.Rows) == 0 { // every released row went stale: nothing to land, no chunk to record
 		return bulkimport.LandingResult{}, nil
 	}
+	req := bulkimport.LandingRequest[R]{ImportID: held.ImportID, Rows: held.Rows}
 	retry := *in.Retry
-	retry.Rows = kept
+	retry.Rows = held.Refs
 	var out []bulkimport.Landed
 	err = s.uow.WithinTenantTx(ctx, in.TenantID.String(), func(ctx context.Context) error {
 		var lerr error
@@ -109,17 +108,6 @@ func asConflict(kind bulkimport.Kind, err error) error {
 	return err
 }
 
-// retriedRows is how each retried row landed, as the chunk event states it: the inbox applies the outcome
-// of a row still to fix only at the version the retry read (a later edit or dismissal wins).
-func retriedRows(refs []bulkimport.RowRef, out []bulkimport.Landed) []bulkimport.RetriedRow {
-	rows := make([]bulkimport.RetriedRow, len(refs))
-	for i, ref := range refs {
-		rows[i] = bulkimport.RetriedRow{RowID: ref.RowID, Version: ref.Version, State: out[i].State,
-			Reasons: out[i].Reasons, WaitingFor: bulkimport.WaitingFor(out[i].Reasons)}
-	}
-	return rows
-}
-
 // authorOf is the importing member as text, empty for an operator.
 func authorOf(a bulkimport.Actor) string {
 	if a.MembershipID == uuid.Nil {
@@ -128,73 +116,27 @@ func authorOf(a bulkimport.Actor) string {
 	return a.MembershipID.String()
 }
 
-// readHeldRows reads the rows of a retry into the chunk they land as: every row open, at the version
-// asked, of kind, of one import, its payload strictly a row R. A row the inbox does not know, or of
-// another kind, is [ErrHeldRowNotFound] (a kind's retry never reveals another's rows). A retry of the
-// route refuses on the first such row; a released retry (in.Released) skips it, tells in.OnStale, and
-// lands the rest. It answers the chunk and the references of the rows kept, in order.
-func readHeldRows[R any](ctx context.Context, held HeldRowReader, in chunkIn[R], kind bulkimport.Kind) (bulkimport.LandingRequest[R], []bulkimport.RowRef, error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
-	req := bulkimport.LandingRequest[R]{}
-	retry := in.Retry
-	if len(retry.Rows) == 0 || len(retry.Rows) > bulkimport.MaxRows {
-		return req, nil, fmt.Errorf("import %s: retry: %w", kind, ErrHeldRowNotFound)
+// readRetryRows reads the held rows of a retry through the kernel (bulkimport.ReadHeldRows): all or nothing,
+// the route's rule. A released retry (in.Released) reads them with bulkimport.ReadReleasedRows instead, within
+// the release's own cascade: a row gone stale since (closed, edited, no longer a row) is skipped and told to
+// in.OnStale, and the rest lands; a row that is not the release's to land fails the release.
+func readRetryRows[R any](ctx context.Context, held HeldRowReader, in chunkIn[R], kind bulkimport.Kind) (bulkimport.HeldRows[R], error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
+	read := func(ctx context.Context, id uuid.UUID) (bulkimport.HeldRowView, error) {
+		return held.HeldRow(ctx, in.TenantID, id)
 	}
-	kept := make([]bulkimport.RowRef, 0, len(retry.Rows))
-	for _, ref := range retry.Rows {
-		row, importID, err := readHeldRow[R](ctx, held, in.TenantID, kind, ref)
-		if err == nil && req.ImportID != uuid.Nil && req.ImportID != importID {
-			err = ErrHeldRowNotFound // the rows are of two imports
+	if !in.Released {
+		return bulkimport.ReadHeldRows[R](ctx, read, kind, in.Retry.Rows)
+	}
+	rows, err := bulkimport.ReadReleasedRows[R](ctx, read, kind, in.Retry.CascadeKinds, in.Retry.Rows)
+	if err != nil {
+		return rows, err
+	}
+	for _, sk := range rows.Skipped {
+		if in.OnStale != nil {
+			in.OnStale(sk.Ref, sk.Reason)
 		}
-		if err != nil {
-			if in.Released && isStaleRow(err) {
-				if in.OnStale != nil {
-					in.OnStale(ref, err)
-				}
-				continue
-			}
-			return req, nil, fmt.Errorf("import %s: retry: %w", kind, err)
-		}
-		req.ImportID = importID
-		req.Rows = append(req.Rows, row)
-		kept = append(kept, ref)
 	}
-	return req, kept, nil
-}
-
-// readHeldRow reads one held row as a row R and the import that held it.
-func readHeldRow[R any](ctx context.Context, held HeldRowReader, tenantID tenant.ID, kind bulkimport.Kind, ref bulkimport.RowRef) (R, uuid.UUID, error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
-	var zero R
-	v, err := held.HeldRow(ctx, tenantID, ref.RowID)
-	switch {
-	case err != nil:
-		return zero, uuid.Nil, err
-	case v.Kind != kind:
-		return zero, uuid.Nil, ErrHeldRowNotFound
-	case !v.Open:
-		return zero, uuid.Nil, ErrHeldRowClosed
-	case v.Version != ref.Version:
-		return zero, uuid.Nil, ErrHeldRowMoved
-	}
-	row, err := decodeHeldRow[R](v.Payload)
-	return row, v.ImportID, err
-}
-
-// isStaleRow is a held row that is no longer there to retry: gone, closed, edited since or no longer a row.
-func isStaleRow(err error) bool {
-	return errors.Is(err, ErrHeldRowNotFound) || errors.Is(err, ErrHeldRowClosed) ||
-		errors.Is(err, ErrHeldRowMoved) || errors.Is(err, ErrHeldPayloadInvalid)
-}
-
-// decodeHeldRow reads a held payload strictly into a row: an unknown member, or text that is no row, is
-// [ErrHeldPayloadInvalid].
-func decodeHeldRow[R any](payload json.RawMessage) (R, error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
-	var row R
-	dec := json.NewDecoder(bytes.NewReader(payload))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&row); err != nil {
-		return row, fmt.Errorf("%w: %w", ErrHeldPayloadInvalid, err)
-	}
-	return row, nil
+	return rows, nil
 }
 
 // chunkIDs parses the company and the records a chunk made, as its event names them; what names the

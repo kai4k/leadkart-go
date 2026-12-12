@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsevents "github.com/leadkart/leadkart-go/internal/imports/integrationevents"
@@ -29,7 +30,7 @@ func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimp
 	if v, ok := h[id]; ok {
 		return v, nil
 	}
-	return bulkimport.HeldRowView{}, command.ErrHeldRowNotFound
+	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 }
 
 type chunkLog struct{ events []integrationevents.Event }
@@ -70,7 +71,7 @@ func (r *releaseRig) release(kind bulkimport.Kind, imp uuid.UUID, row any) *impo
 	r.held[id] = bulkimport.HeldRowView{RowID: id, ImportID: imp, Kind: kind, Payload: payload, Version: 2, Open: true}
 	return &importsevents.HeldRowsReleasedV1{ReleaseID: uuid.New(), TenantIDClaim: r.tid, ImportID: imp, Kind: string(kind),
 		Actor:        bulkimport.Actor{MembershipID: uuid.New()},
-		CascadeKinds: []string{string(bulkimport.KindOpeningPayables), "nonsense"},
+		CascadeKinds: []string{string(kind), string(bulkimport.KindOpeningPayables), "nonsense"},
 		Rows:         []importsevents.ReleasedRow{{RowID: id, Version: 2, Payload: payload}}, OccurredAtUTC: at}
 }
 
@@ -97,7 +98,7 @@ func TestHeldRowsReleased_LandsOnlyPurchaseKinds(t *testing.T) {
 	require.True(t, ok)
 	require.True(t, ev.Retry)
 	require.Equal(t, imp, ev.ImportID)
-	require.Equal(t, []bulkimport.Kind{bulkimport.KindOpeningPayables}, ev.CascadeKinds, "the release's cascade, kinds the product knows")
+	require.Equal(t, []bulkimport.Kind{bulkimport.KindSuppliers, bulkimport.KindOpeningPayables}, ev.CascadeKinds, "the release's cascade, kinds the product knows")
 
 	require.NoError(t, r.handle(t, r.release(bulkimport.KindOpeningPayables, imp,
 		command.ImportOpeningPayableRow{Key: "B1", PartyKey: "S1", BillNumber: "INV-1", BillDate: "2026-10-01", OpenAmount: "100"})))
@@ -164,4 +165,25 @@ func TestHeldRowsReleased_AStaleRowDoesNotBlockTheRest(t *testing.T) {
 	require.NoError(t, r.handle(t, &only))
 	require.Len(t, r.suppliers.Suppliers, 1)
 	require.Len(t, r.chunks.events, 1, "all stale: no chunk recorded")
+}
+
+// A row that is not the release's to land (the inbox holds none) fails the release: it is returned to be
+// retried and dead-lettered, never acknowledged as stale. A release of a kind outside its own cascade is
+// refused for good (NonRetryable).
+func TestHeldRowsReleased_AnAbsentRowOrAKindOutsideTheCascadeIsAnError(t *testing.T) {
+	t.Parallel()
+	r := newReleaseRig()
+	absent := r.release(bulkimport.KindSuppliers, uuid.New(), command.ImportSupplierRow{Key: "S1", Name: "Gone Co", Kind: "Packing", State: "27"})
+	delete(r.held, absent.Rows[0].RowID)
+	err := r.handle(t, absent)
+	require.ErrorIs(t, err, bulkimport.ErrReleasedRowAbsent)
+	require.False(t, messaging.IsNonRetryable(err), "retried, then dead-lettered")
+	require.Empty(t, r.suppliers.Suppliers)
+
+	outside := r.release(bulkimport.KindSuppliers, uuid.New(), command.ImportSupplierRow{Key: "S2", Name: "Out Co", Kind: "Packing", State: "27"})
+	outside.CascadeKinds = []string{string(bulkimport.KindOpeningPayables)}
+	err = r.handle(t, outside)
+	require.ErrorIs(t, err, bulkimport.ErrReleaseOutsideCascade)
+	require.True(t, messaging.IsNonRetryable(err))
+	require.Empty(t, r.suppliers.Suppliers)
 }

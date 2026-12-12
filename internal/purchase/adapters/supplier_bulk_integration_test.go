@@ -79,7 +79,7 @@ func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimp
 	if v, ok := h[id]; ok {
 		return v, nil
 	}
-	return bulkimport.HeldRowView{}, command.ErrHeldRowNotFound
+	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 }
 
 // A retry reads the held row, lands it under the import that held it in its own transaction (the record

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/google/uuid"
-
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -42,9 +40,10 @@ func NewHeldRowsReleasedSubscriber(suppliers command.ImportSuppliersHandler, pay
 }
 
 // Handle is the typed cqrs handler for `imports.held_rows_released.v1`. Another module's kind is none of its
-// business (nil). A row the inbox no longer holds open at the version released (edited, dismissed or
-// landed since), or one whose payload is no row, is skipped and logged: there is nothing to retry for it,
-// and the other rows of the release land. A failure to land (a store error, a key another commit took) is returned and retried.
+// business (nil). A row a person made stale since the release (edited, dismissed or landed meanwhile, or whose
+// payload is no row) is skipped and logged, and the other rows of the release land; a row that is not the
+// release's to land, an unbound reader or a failure to land is returned and retried; a kind outside its cascade
+// is dead-lettered at once.
 func (h *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importsevents.HeldRowsReleasedV1) error {
 	kind := bulkimport.Kind(evt.Kind)
 	if kind != bulkimport.KindSuppliers && kind != bulkimport.KindOpeningPayables {
@@ -54,13 +53,13 @@ func (h *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	if !ok || envelope.String() != evt.TenantIDClaim.String() {
 		return messaging.NonRetryable(fmt.Errorf("purchase held rows released: envelope tenant %q does not match payload tenant %s", envelope, evt.TenantIDClaim))
 	}
-	retry := &bulkimport.RetryOf{Rows: make([]bulkimport.RowRef, len(evt.Rows)), CascadeKinds: cascadeOf(evt.CascadeKinds)}
+	retry := &bulkimport.RetryOf{Rows: make([]bulkimport.RowRef, len(evt.Rows)), CascadeKinds: bulkimport.ParseKinds(evt.CascadeKinds)}
 	for i, r := range evt.Rows {
 		retry.Rows[i] = bulkimport.RowRef{RowID: r.RowID, Version: r.Version}
 	}
 	tid := tenant.ID(evt.TenantIDClaim.String())
 	// The chunk is the release's: a redelivery is the same chunk to the import log.
-	chunkID := uuid.NewSHA1(evt.ReleaseID, []byte(evt.Kind+evt.ImportID.String()))
+	chunkID := bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID)
 	// A row gone stale since the release (dismissed, edited, landed, no longer a row) is skipped and told here;
 	// the rest of the group lands. Nothing left lands nothing, and records no chunk.
 	stale := func(row bulkimport.RowRef, cause error) {
@@ -76,23 +75,12 @@ func (h *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, command.ErrHeldRowNotFound), errors.Is(err, command.ErrHeldRowClosed),
-		errors.Is(err, command.ErrHeldRowMoved), errors.Is(err, command.ErrHeldPayloadInvalid):
-		h.log.WarnContext(ctx, "purchase: released rows not retried", "release_id", evt.ReleaseID.String(),
-			"kind", evt.Kind, "import_id", evt.ImportID.String(), "reason", err.Error())
-		return nil
+	case errors.Is(err, bulkimport.ErrReleaseOutsideCascade):
+		// A release of a kind outside its own cascade: redelivery cannot cure it (an imports bug made visible).
+		return messaging.NonRetryable(fmt.Errorf("purchase held rows released: %w", err))
 	default:
+		// Including a row that is not the release's to land (bulkimport.ErrReleasedRowAbsent) and an unbound
+		// or failing reader: retried, then dead-lettered, never acknowledged.
 		return fmt.Errorf("purchase held rows released: %w", err)
 	}
-}
-
-// cascadeOf is the kinds the release names, those the product knows.
-func cascadeOf(names []string) []bulkimport.Kind {
-	var out []bulkimport.Kind
-	for _, n := range names {
-		if k, ok := bulkimport.ParseKind(n); ok {
-			out = append(out, k)
-		}
-	}
-	return out
 }

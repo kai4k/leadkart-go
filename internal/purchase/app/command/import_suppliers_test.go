@@ -53,7 +53,7 @@ func (f *fakeHeldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bu
 	if v, ok := f.rows[id]; ok {
 		return v, nil
 	}
-	return bulkimport.HeldRowView{}, command.ErrHeldRowNotFound
+	return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 }
 
 // chunkEvent is the one SuppliersImportedV1 the run enqueued.
@@ -562,13 +562,13 @@ func TestImportSuppliers_RetryRefusesAClosedOrMovedRow(t *testing.T) {
 		refs []bulkimport.RowRef
 		want error
 	}{
-		"missing":      {[]bulkimport.RowRef{{RowID: uuid.New(), Version: 3}}, command.ErrHeldRowNotFound},
-		"closed":       {[]bulkimport.RowRef{ok, closed}, command.ErrHeldRowClosed},
-		"moved":        {[]bulkimport.RowRef{{RowID: ok.RowID, Version: 2}}, command.ErrHeldRowMoved},
-		"another kind": {[]bulkimport.RowRef{other}, command.ErrHeldRowNotFound},
-		"two imports":  {[]bulkimport.RowRef{ok, elsewhere}, command.ErrHeldRowNotFound},
-		"not a row":    {[]bulkimport.RowRef{bad}, command.ErrHeldPayloadInvalid},
-		"none":         {nil, command.ErrHeldRowNotFound},
+		"missing":      {[]bulkimport.RowRef{{RowID: uuid.New(), Version: 3}}, bulkimport.ErrHeldRowNotFound},
+		"closed":       {[]bulkimport.RowRef{ok, closed}, bulkimport.ErrHeldRowClosed},
+		"moved":        {[]bulkimport.RowRef{{RowID: ok.RowID, Version: 2}}, bulkimport.ErrHeldRowMoved},
+		"another kind": {[]bulkimport.RowRef{other}, bulkimport.ErrHeldRowNotFound},
+		"two imports":  {[]bulkimport.RowRef{ok, elsewhere}, bulkimport.ErrHeldRowNotFound},
+		"not a row":    {[]bulkimport.RowRef{bad}, bulkimport.ErrHeldPayloadInvalid},
+		"none":         {nil, bulkimport.ErrHeldRowNotFound},
 	} {
 		_, err := r.retry(t, tc.refs...)
 		require.ErrorIs(t, err, tc.want, name)

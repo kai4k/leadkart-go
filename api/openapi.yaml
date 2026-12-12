@@ -9122,7 +9122,7 @@ paths:
 
         `X-Command-Id` is required (400 `import_command_id_required` without it) and replays the stored 200 to a repeat.
         404 `inbox_row_not_found` (no such row, or one of another kind); 409 `inbox_row_closed`, `version_conflict` (the
-        row was edited or dismissed since the caller read it) or `import_conflict`; 422 `inbox_payload_invalid`.
+        row was edited or dismissed since the caller read it) or `import_conflict`; 422 `inbox_payload_invalid` (always with `errors`); a body over 1 KiB is 400 `import_request_invalid`.
 
         Gate `purchase.suppliers.import` (admin tier). Impersonation sessions retry as they import.
       parameters:
@@ -9139,12 +9139,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`inbox_payload_invalid`: the held payload is not a row of this kind", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: the held payload is not a row of this kind; `errors` always names the member (`unknown_field`, `invalid`, or `payload: invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -9156,7 +9156,7 @@ paths:
         The retry of an opening_payables row the Import inbox holds (conformance design §4.2.3), as
         `POST /purchase/suppliers/bulk/retry` does for a supplier: the row may land (its supplier has landed since),
         keep waiting for it, or stay to fix. `X-Command-Id` is required. 404 `inbox_row_not_found`; 409
-        `inbox_row_closed`, `version_conflict` or `import_conflict`; 422 `inbox_payload_invalid`.
+        `inbox_row_closed`, `version_conflict` or `import_conflict`; 422 `inbox_payload_invalid` (always with `errors`); a body over 1 KiB is 400 `import_request_invalid`.
 
         Gate `purchase.suppliers.import` (admin tier).
       parameters:
@@ -9173,12 +9173,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`inbox_payload_invalid`: the held payload is not a row of this kind", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`: the held payload is not a row of this kind; `errors` always names the member (`unknown_field`, `invalid`, or `payload: invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
