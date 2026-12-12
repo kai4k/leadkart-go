@@ -103,23 +103,19 @@ func judgeExisting(b ExistingBatch, line ReceiptLine, w batch.SaleWindow) ([]str
 	return sellableWarnings(w, b.ExpiryDate), nil
 }
 
-// judgeNew judges a batch the line would make, with the primitives [Receive] builds it from and writes
-// nothing: no batch is built, so no id is needed. A manufacture date after the business day, a spec
-// [batch.CheckSpec] refuses, a printed expiry that is over.
+// judgeNew judges a batch the line would make by [CheckPrinted], the rule [Receive] applies, then the
+// inbound rule, and writes nothing: no batch is built, so no id is needed.
 func judgeNew(facts LineFacts, line ReceiptLine, w batch.SaleWindow) ([]string, error) {
 	maker, licence, err := PrintedMaker(facts.ProductManufacturer, line.ManufacturerName, line.ManufacturingLicenceNumber)
 	if err != nil {
 		return nil, err
 	}
-	if err := w.CheckManufactureDate(line.ManufactureDate); err != nil {
-		return nil, err
-	}
-	if err := batch.CheckSpec(batch.Spec{
+	if err := CheckPrinted(batch.Spec{
 		BatchNumber: line.BatchNumber, ManufactureDate: line.ManufactureDate, ExpiryDate: line.ExpiryDate,
 		ManufacturerName: maker, ManufacturingLicenceNumber: licence,
 		MRPPaise: line.MRPPaise, PurchasePricePaise: line.LandedRatePaise,
-	}); err != nil {
-		return nil, fmt.Errorf("construct batch: %w", err)
+	}, w); err != nil {
+		return nil, err
 	}
 	if err := w.CheckInbound(line.ExpiryDate); err != nil {
 		return nil, err

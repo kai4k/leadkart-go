@@ -46,10 +46,15 @@ const FieldOpeningStock = "opening_stock"
 func Receive(spec batch.ReceiptSpec, qty int64, w batch.SaleWindow, m product.Mode) (*batch.Batch, *stockmovement.Movement, []completeness.Note, error) {
 	var notes []completeness.Note
 	printed := spec.Printed
-	if w.ManufactureDateInFuture(printed.ManufactureDate) {
-		if m == product.Strict {
-			return nil, nil, nil, w.CheckManufactureDate(printed.ManufactureDate)
+	if m == product.Strict {
+		if err := CheckPrinted(batch.Spec{
+			BatchNumber: printed.BatchNumber, ManufactureDate: printed.ManufactureDate, ExpiryDate: printed.ExpiryDate,
+			ManufacturerName: printed.ManufacturerName, ManufacturingLicenceNumber: printed.ManufacturingLicenceNumber,
+			MRPPaise: amount(printed.MRPPaise), PurchasePricePaise: amount(printed.PurchasePricePaise),
+		}, w); err != nil {
+			return nil, nil, nil, err
 		}
+	} else if w.ManufactureDateInFuture(printed.ManufactureDate) {
 		notes = append(notes, completeness.DroppedNote(batch.FieldManufactureDate, NoteInFuture, printed.ManufactureDate.Format(time.DateOnly)))
 		printed.ManufactureDate = time.Time{}
 	}
@@ -78,6 +83,21 @@ func Receive(spec batch.ReceiptSpec, qty int64, w batch.SaleWindow, m product.Mo
 		return nil, nil, nil, err
 	}
 	return b, mv, notes, nil
+}
+
+// CheckPrinted is the rule the printed facts of a new batch must meet under [product.Strict]: the
+// manufacture date not after the company business day, and a spec [batch.CheckSpec] accepts. [Receive]
+// applies it, and so does the receipt judge ([JudgeLine]), so the judge and the write cannot drift. Whether
+// the batch may take stock in (its printed expiry) is [batch.SaleWindow.CheckInbound], judged apart because a
+// receipt of no units never asks it.
+func CheckPrinted(s batch.Spec, w batch.SaleWindow) error {
+	if err := w.CheckManufactureDate(s.ManufactureDate); err != nil {
+		return err
+	}
+	if err := batch.CheckSpec(s); err != nil {
+		return fmt.Errorf("construct batch: %w", err)
+	}
+	return nil
 }
 
 // NewInboundMovement is the inbound ledger row of qty units on b, after the movement was applied to b: it

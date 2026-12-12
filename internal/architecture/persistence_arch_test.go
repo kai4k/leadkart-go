@@ -22,6 +22,7 @@ package architecture_test
 
 import (
 	"go/ast"
+	"go/types"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -53,6 +54,7 @@ func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 
 	migrations := readAllMigrations(t)
 	var violations []string
+	marked := 0
 
 	for _, mod := range modulesUnderInternal(t) {
 		domainDir := filepath.Join(internalDir(t), mod, "domain")
@@ -69,12 +71,22 @@ func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 			walkGoFiles(t, pkgDir, false, func(path string, src []byte) {
 				_, f := parseFile(t, path, src)
 				for _, repo := range repositoryInterfaces(f) {
+					if appendOnlyMarker.MatchString(repo.doc) {
+						marked++
+					}
 					for _, finding := range appendOnlyFindings(repo, adapters, migrations) {
 						violations = append(violations, path+" — "+finding)
 					}
 				}
 			})
 		}
+	}
+
+	// A floor: a walk that finds nothing must not pass. Ten repositories carry the marker today; the floor
+	// only rises when more do.
+	const markedFloor = 10
+	if marked < markedFloor {
+		t.Errorf("the append-only walk found %d marked repositories, want at least %d: the gate is not reading them", marked, markedFloor)
 	}
 
 	if len(violations) > 0 {
@@ -91,7 +103,10 @@ func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 // repoInterface is a Repository interface as the gate reads it.
 type repoInterface struct {
 	methods []string
-	doc     string
+	// embedded names the interfaces the Repository embeds: their methods are not read here, so an
+	// append-only Repository may embed none.
+	embedded []string
+	doc      string
 }
 
 // repositoryInterfaces lists the `Repository` interfaces of a file with their method names and doc.
@@ -119,6 +134,9 @@ func repositoryInterfaces(f *ast.File) []repoInterface {
 				r.doc += ts.Doc.Text()
 			}
 			for _, m := range iface.Methods.List {
+				if len(m.Names) == 0 {
+					r.embedded = append(r.embedded, types.ExprString(m.Type))
+				}
 				for _, name := range m.Names {
 					r.methods = append(r.methods, name.Name)
 				}
@@ -130,8 +148,12 @@ func repositoryInterfaces(f *ast.File) []repoInterface {
 }
 
 var (
-	appendOnlyMarker  = regexp.MustCompile(`arch-test:append-only\s+table=([a-z_]+\.[a-z_]+)\s+—\s+\S`)
-	appendOnlyMethods = regexp.MustCompile(`^(Add|Get|List|Find|Count|Exists)`)
+	appendOnlyMarker = regexp.MustCompile(`arch-test:append-only\s+table=([a-z_]+\.[a-z_]+)\s+—\s+\S`)
+	// appendOnlyMethods is an exact verb: Add, Get, List, Find, Count or Exists, then an uppercase letter,
+	// a digit, an underscore or the end (so Getter and Addendum are not reads).
+	appendOnlyMethods = regexp.MustCompile(`^(Add|Get|List|Find|Count|Exists)([A-Z0-9_]|$)`)
+	// appendOnlyForbidden is a mutating word anywhere in a method name (AddOrUpdate, ListAndDelete).
+	appendOnlyForbidden = regexp.MustCompile(`(Update|Upsert|Set|Delete|Remove|Save|Put|Patch|Mark)([A-Z0-9_]|$)`)
 )
 
 // appendOnlyFindings judges one Repository. adapters is the module's adapters sources, migrations the
@@ -149,14 +171,20 @@ func appendOnlyFindings(r repoInterface, adapters []string, migrations string) [
 	table := marker[1]
 	var out []string
 	for _, m := range r.methods {
-		if !appendOnlyMethods.MatchString(m) {
+		if !appendOnlyMethods.MatchString(m) || appendOnlyForbidden.MatchString(m) {
 			out = append(out, "append-only Repository has the mutating method "+m)
 		}
 	}
-	mutates := regexp.MustCompile(`(?i)\bUPDATE\s+` + regexp.QuoteMeta(table) + `\b|\bDELETE\s+FROM\s+` + regexp.QuoteMeta(table) + `\b`)
+	for _, e := range r.embedded {
+		out = append(out, "append-only Repository embeds "+e+" whose methods the gate does not read; list them in the interface")
+	}
+	// Case-insensitive, any whitespace: UPDATE [ONLY], DELETE FROM [ONLY], TRUNCATE [TABLE] [ONLY], and an
+	// INSERT of the table that ends in ON CONFLICT ... DO UPDATE (an upsert is an update).
+	tbl := regexp.QuoteMeta(table)
+	mutates := regexp.MustCompile(`(?is)\bupdate\s+(only\s+)?` + tbl + `\b|\bdelete\s+from\s+(only\s+)?` + tbl + `\b|\btruncate\s+(table\s+)?(only\s+)?` + tbl + `\b|\binsert\s+into\s+` + tbl + `\b[^;]*?\bon\s+conflict\b[^;]*?\bdo\s+update\b`)
 	for _, src := range adapters {
 		if loc := mutates.FindString(src); loc != "" {
-			out = append(out, "append-only table "+table+" is changed by the adapters: `"+loc+"`")
+			out = append(out, "append-only table "+table+" is changed by the adapters: `"+strings.Join(strings.Fields(loc), " ")+"`")
 		}
 	}
 	if !regexp.MustCompile(`(?i)CREATE\s+TABLE\s+(IF NOT EXISTS\s+)?` + regexp.QuoteMeta(table) + `\b`).MatchString(migrations) {
@@ -227,6 +255,24 @@ func TestAppendOnlyGate_CatchesItsPlants(t *testing.T) {
 			adapters: []string{"-- name: Touch :exec\nUPDATE orders.payments SET amount = 1"}},
 		"a marked repository whose SQL has a DELETE": {repo: clean, mig: migrations, want: "is changed by the adapters",
 			adapters: []string{"delete from orders.payments where id = $1"}},
+		"a marked repository whose SQL upserts": {repo: clean, mig: migrations, want: "is changed by the adapters",
+			adapters: []string{"INSERT INTO orders.payments (id, amount)\nVALUES ($1, $2)\nON CONFLICT (id) DO UPDATE SET amount = EXCLUDED.amount"}},
+		"a marked repository whose SQL has UPDATE ONLY": {repo: clean, mig: migrations, want: "is changed by the adapters",
+			adapters: []string{"Update  ONLY orders.payments SET amount = 1"}},
+		"a marked repository whose SQL truncates": {repo: clean, mig: migrations, want: "is changed by the adapters",
+			adapters: []string{"TRUNCATE TABLE orders.payments"}},
+		"a marked repository whose SQL truncates without TABLE": {repo: clean, mig: migrations, want: "is changed by the adapters",
+			adapters: []string{"truncate orders.payments"}},
+		"a marked repository with AddOrUpdate": {mig: migrations, want: "mutating method AddOrUpdate",
+			repo: repoInterface{doc: marker, methods: []string{"Add", "AddOrUpdate"}}},
+		"a marked repository with a verb prefix only": {mig: migrations, want: "mutating method Getter",
+			repo: repoInterface{doc: marker, methods: []string{"Add", "Getter"}}},
+		"a marked repository with ListAndDelete": {mig: migrations, want: "mutating method ListAndDelete",
+			repo: repoInterface{doc: marker, methods: []string{"Add", "ListAndDelete"}}},
+		"a marked repository embedding an interface": {mig: migrations, want: "embeds Mutator",
+			repo: repoInterface{doc: marker, methods: []string{"Add"}, embedded: []string{"Mutator"}}},
+		"a read named like a settled thing is fine": {mig: migrations,
+			repo: repoInterface{doc: marker, methods: []string{"Add", "ListSettled", "GetByID", "ExistsOffset"}}},
 		"a marker naming a table no migration creates": {repo: clean, mig: "CREATE TABLE orders.other (id uuid);", want: "created by no migration"},
 	} {
 		t.Run(name, func(t *testing.T) {
