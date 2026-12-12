@@ -1,17 +1,16 @@
 -- Platform module lead-credits queries (ADR 0059). Optimistic-version
 -- balance ledger; see internal/platform/adapters/lead_credit_repository_pg.go.
 
--- name: InsertLeadCredit :exec
--- Inserts a fresh row with version=1 so post-INSERT reads return
--- Version=1. The repository's optimistic-version UPDATE path can
--- then unambiguously detect "fresh aggregate, no DB row" by checking
--- in-memory Version==0 (only NewForTenant emits 0; every loaded
--- aggregate carries >=1).
+-- name: InsertLeadCredit :execrows
+-- The tenant's first row, version 1 (every loaded aggregate carries >= 1). 0 rows when the
+-- tenant already has its row (a concurrent Add won): the repository answers ErrConflict and
+-- the transaction stays usable, so the handler re-reads in it (ADR 0059).
 INSERT INTO platform.lead_credits (
     tenant_id, balance, version, created_at, updated_at
 ) VALUES (
     $1, $2, 1, $3, $4
-);
+)
+ON CONFLICT (tenant_id) DO NOTHING;
 
 -- name: GetLeadCredit :one
 SELECT tenant_id, balance, version, created_at, updated_at

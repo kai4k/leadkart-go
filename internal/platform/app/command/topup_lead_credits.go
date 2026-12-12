@@ -87,20 +87,25 @@ func (h TopupLeadCreditsHandler) runOnce(
 	now := h.now()
 	var result TopupLeadCreditsResult
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		credit, err := h.credits.GetByTenant(ctx, cmd.TenantID)
-		switch {
-		case errors.Is(err, leadcredit.ErrNotFound):
-			credit, err = leadcredit.NewForTenant(cmd.TenantID, now)
-			if err != nil {
-				return fmt.Errorf("construct credit row: %w", err)
+		err := h.credits.UpdateByID(ctx, cmd.TenantID, func(credit *leadcredit.LeadCredit) (bool, error) {
+			if err := credit.Topup(cmd.Delta, cmd.Reason, cmd.AdjustedBy, now); err != nil {
+				return false, fmt.Errorf("topup: %w", err)
 			}
-		case err != nil:
-			return fmt.Errorf("load credit: %w", err)
+			result = TopupLeadCreditsResult{NewBalance: credit.Balance()}
+			return true, nil
+		})
+		if !errors.Is(err, leadcredit.ErrNotFound) {
+			return err // nil, ErrConflict (the outer loop retries) or a failure
+		}
+		// The tenant's first top-up creates its row; a concurrent Add is ErrConflict and retries.
+		credit, err := leadcredit.NewForTenant(cmd.TenantID, now)
+		if err != nil {
+			return fmt.Errorf("construct credit row: %w", err)
 		}
 		if err := credit.Topup(cmd.Delta, cmd.Reason, cmd.AdjustedBy, now); err != nil {
 			return fmt.Errorf("topup: %w", err)
 		}
-		if err := h.credits.UpsertWithVersion(ctx, credit); err != nil {
+		if err := h.credits.Add(ctx, credit); err != nil {
 			return err
 		}
 		result = TopupLeadCreditsResult{NewBalance: credit.Balance()}

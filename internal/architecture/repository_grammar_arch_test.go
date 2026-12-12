@@ -31,10 +31,6 @@ var repositoryGrammarAllowlist = map[string]bool{
 	// revoke it at once rather than at its TTL (ADR 0045; RFC 7009 token revocation). The
 	// never-delete rule covers business records; the audit trail keeps the session's history.
 	"internal/identity/domain/impersonation.Store.Remove": true,
-	// LeadCredit is written under an integer version, WHERE version = $loaded, and the purchase
-	// retries on conflict (ADR 0059; Vernon, IDDD ch. 10, optimistic concurrency on the
-	// aggregate's version). Version 0 inserts the tenant's first row; nothing is upserted blind.
-	"internal/platform/domain/leadcredit.Repository.UpsertWithVersion": true,
 	// Read-all is one set-based statement, WHERE state = 'unread', which is exactly MarkRead's
 	// rule; loading every unread notification to flip it adds a round trip per row and no
 	// invariant, and UpdateByID discards MarkedReadEvent as well (EF Core ExecuteUpdate, "bulk

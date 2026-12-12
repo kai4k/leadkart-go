@@ -44,7 +44,6 @@ func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 	exceptions := map[string]string{
 		"stockmovement":     "append-only ledger (per repository.go godoc)",
 		"verificationcall":  "append-only call log (per repository.go godoc)",
-		"leadcredit":        "optimistic-concurrency UpsertWithVersion (ADR 0059)",
 		"calllog":           "append-only CRM call log (ADR 0060 — no state-mutation methods after New)",
 		"assignmenthistory": "append-only CRM assignment audit (ADR 0060 — append-only Entry, no UpdateByID)",
 		"invoice":           "append-only tax invoice (ADR 0063 §3 — cancellation produces CreditNote, never mutates Invoice)",
