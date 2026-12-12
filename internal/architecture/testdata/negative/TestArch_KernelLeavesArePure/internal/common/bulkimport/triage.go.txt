@@ -1,0 +1,8 @@
+// Fixture: a method-set constraint used only as a type parameter is allowed.
+package bulkimport
+
+type Keyed interface {
+	SourceKey() string
+}
+
+func Triage[R Keyed](rows []R) int { return len(rows) }

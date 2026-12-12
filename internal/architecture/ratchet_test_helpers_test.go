@@ -8,7 +8,7 @@
 //   - against its negative fixture, testdata/negative/<TestArch_Name>/, a small tree that
 //     mirrors the repo layout with sources named *.go.txt (so neither the Go tool nor the
 //     other gates' walkers ever read them); the checker must report every key the fixture's
-//     want.txt lists;
+//     want.txt lists, and none its optional unwanted.txt lists (what the gate must allow);
 //   - against the repo, where a finding fails unless its key is listed in
 //     testdata/ratchet/<TestArch_Name>/<module>.txt (module = "cmd", "common" or the
 //     internal module's name).
@@ -85,6 +85,13 @@ func runRatchetedGate(t *testing.T, gate string, check gateCheck) {
 		for _, want := range ratchetLines(t, filepath.Join(dir, "want.txt")) {
 			if !reported[want] {
 				t.Errorf("%s misses the fixture violation %s (testdata/negative/%s/want.txt)", gate, want, gate)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, "unwanted.txt")); err == nil {
+			for _, ok := range ratchetLines(t, filepath.Join(dir, "unwanted.txt")) {
+				if reported[ok] {
+					t.Errorf("%s reports %s, which the fixture holds as allowed (testdata/negative/%s/unwanted.txt)", gate, ok, gate)
+				}
 			}
 		}
 	})

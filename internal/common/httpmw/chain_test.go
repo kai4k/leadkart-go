@@ -21,7 +21,7 @@ func publicChainFor(t *testing.T, trustedCSV string, routes httpmw.RouteRateLimi
 	}
 	chain := httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
-		IdempotencyStore: idempotency.NewInMemoryStore(nil),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
 		Now:              time.Now,
 		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 3},
 		TrustedProxies:   trusted,
@@ -117,7 +117,7 @@ func TestPublicChain_SignedInTrafficStillHasAnOuterAddressCeiling(t *testing.T) 
 	}
 	h := httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
-		IdempotencyStore: idempotency.NewInMemoryStore(nil),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
 		Now:              time.Now,
 		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 3},
 		MemberRateLimit:  httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 3},
@@ -166,7 +166,7 @@ func TestPublicChain_GlobalLimiterKeysSignedInTrafficByMember(t *testing.T) {
 	memberOf := func(r *http.Request) string { return r.Header.Get("X-Test-Member") }
 	h := httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
-		IdempotencyStore: idempotency.NewInMemoryStore(nil),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
 		Now:              time.Now,
 		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 3},
 		MemberRateLimit:  httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 5},
@@ -222,7 +222,7 @@ func TestPublicChain_MemberKeyNeedsAMemberRateLimit(t *testing.T) {
 	}()
 	httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
-		IdempotencyStore: idempotency.NewInMemoryStore(nil),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
 		Now:              time.Now,
 		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 1, Burst: 3},
 		MemberKey:        func(*http.Request) string { return "m" },

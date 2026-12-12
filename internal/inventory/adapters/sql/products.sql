@@ -336,3 +336,10 @@ SELECT id, sku
 FROM   inventory.products
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
 AND    sku = ANY(sqlc.arg(skus)::text[]);
+
+-- name: ListProductCategoryGstDefaults :many
+-- The platform reference table of product categories (BRD Appendix C.5), in category order: the
+-- product form's category options. shared.* has no RLS and no tenant (read-only reference data).
+SELECT category, default_gst_rate_bps
+FROM   shared.product_category_gst_defaults
+ORDER  BY category;

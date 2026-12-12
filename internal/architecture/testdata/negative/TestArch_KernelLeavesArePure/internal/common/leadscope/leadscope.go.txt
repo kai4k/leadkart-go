@@ -17,3 +17,5 @@ type TeamReader interface {
 type Number interface{ ~int | ~int64 }
 
 var _ pgx.Tx
+
+func Resolve(ctx context.Context, team TeamReader) error { return nil }

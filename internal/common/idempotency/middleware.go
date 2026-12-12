@@ -125,7 +125,7 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 		panic("idempotency: Middleware store required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("idempotency: Middleware clock required")
 	}
 	if ttl <= 0 {
 		ttl = DefaultTTL

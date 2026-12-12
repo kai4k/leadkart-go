@@ -558,6 +558,10 @@ func TestArch_AppDoesntImportPorts(t *testing.T) {
 func TestArch_DomainHasNoInfraImports(t *testing.T) {
 	t.Parallel()
 
+	// A leaf with an import finding (I/O, a driver, a non-leaf) is no leaf for a domain, ratcheted
+	// or not: the gate stays as strict as its old closed list of pure packages.
+	impure := impureKernelLeaves(t)
+
 	forbiddenPrefixes := map[string]string{
 		"github.com/jackc/pgx":               "DB driver — substrate concern",
 		"github.com/ThreeDotsLabs/watermill": "message broker — substrate",
@@ -594,11 +598,18 @@ func TestArch_DomainHasNoInfraImports(t *testing.T) {
 				const commonPrefix = "github.com/leadkart/leadkart-go/internal/common/"
 				if strings.HasPrefix(imp, commonPrefix) {
 					rest := strings.TrimPrefix(imp, commonPrefix)
-					if kernelLeaves[rest] == "" {
+					switch {
+					case kernelLeaves[rest] == "":
 						violations = append(violations, violation{
 							file:   path,
 							imp:    imp,
 							reason: "common/" + rest + " is not a kernel leaf (kernel_arch_test.go)",
+						})
+					case impure[rest]:
+						violations = append(violations, violation{
+							file:   path,
+							imp:    imp,
+							reason: "common/" + rest + " is a kernel leaf with an import TestArch_KernelLeavesArePure refuses (I/O or a non-leaf); a domain reaches no infrastructure through a leaf",
 						})
 					}
 				}

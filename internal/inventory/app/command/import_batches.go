@@ -44,9 +44,6 @@ func (r ImportBatchRow) SourceKey() string { return r.Key }
 // Label is the row's batch number ([bulkimport.Keyed]).
 func (r ImportBatchRow) Label() string { return r.BatchNumber }
 
-// LabelField names the batch number as the row's label ([bulkimport.LabelFielder]).
-func (r ImportBatchRow) LabelField() string { return importFieldBatchNumber }
-
 // ImportBatchesCommand is one chunk of a batches import, as [ImportProductsCommand].
 type ImportBatchesCommand struct {
 	TenantID  tenant.ID

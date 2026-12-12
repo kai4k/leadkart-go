@@ -410,6 +410,39 @@ func (q *Queries) InsertProducts(ctx context.Context, arg InsertProductsParams) 
 	return err
 }
 
+const listProductCategoryGstDefaults = `-- name: ListProductCategoryGstDefaults :many
+SELECT category, default_gst_rate_bps
+FROM   shared.product_category_gst_defaults
+ORDER  BY category
+`
+
+type ListProductCategoryGstDefaultsRow struct {
+	Category          string
+	DefaultGstRateBps int32
+}
+
+// The platform reference table of product categories (BRD Appendix C.5), in category order: the
+// product form's category options. shared.* has no RLS and no tenant (read-only reference data).
+func (q *Queries) ListProductCategoryGstDefaults(ctx context.Context) ([]ListProductCategoryGstDefaultsRow, error) {
+	rows, err := q.db.Query(ctx, listProductCategoryGstDefaults)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductCategoryGstDefaultsRow
+	for rows.Next() {
+		var i ListProductCategoryGstDefaultsRow
+		if err := rows.Scan(&i.Category, &i.DefaultGstRateBps); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProductIDsBySKUs = `-- name: ListProductIDsBySKUs :many
 SELECT id, sku
 FROM   inventory.products

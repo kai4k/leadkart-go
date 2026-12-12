@@ -1,11 +1,4 @@
 # TestArch_KernelLeavesArePure, common: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
 internal/common/bulkimport/ledger.go:interface
-internal/common/bulkimport/triage.go:interface
-internal/common/email/gateway.go:interface
 internal/common/leadscope/leadscope.go:interface
 internal/common/leadscope/reach.go:interface
-internal/common/refdata/gst_default.go:github.com/jackc/pgx/v5
-internal/common/refdata/gst_default.go:github.com/jackc/pgx/v5/pgxpool
-internal/common/refdata/gst_default.go:github.com/leadkart/leadkart-go/internal/common/cache
-internal/common/refdata/gst_default.go:interface
-internal/common/refdata/pincode/pincode.go:interface

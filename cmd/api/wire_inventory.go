@@ -8,7 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
-	"github.com/leadkart/leadkart-go/internal/common/refdata"
 
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
@@ -37,12 +36,11 @@ import (
 // per-company bulk budget, built once in main (imports): a zero importDeps (a fixture that imports
 // nothing) leaves them unwired.
 func wireInventory(deps hostDeps, imports importDeps) inventoryapp.Application {
-	pool, tx, hybridCache := deps.Pool, deps.Tx, deps.Cache
+	pool, tx := deps.Pool, deps.Tx
 	products := inventoryadapters.NewProductRepository(pool, tx)
 	productReader := inventoryadapters.NewProductReader(pool, tx)
 	batches := inventoryadapters.NewBatchRepository(pool, tx)
 	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
-	gstDefaults := refdata.NewGstDefaultReaderPG(pool, hybridCache)
 	// The company expiry rule (business day, cut-off, the one SQL bound) is read
 	// from the Inventory replica of the policy; it joins the caller transaction.
 	policyReplica := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
@@ -72,7 +70,7 @@ func wireInventory(deps hostDeps, imports importDeps) inventoryapp.Application {
 			ListBatchMovementsPage:   inventoryquery.NewListBatchMovementsPageHandler(movements),
 			ListProductMovementsPage: inventoryquery.NewListProductMovementsPageHandler(inventoryadapters.NewProductMovementReader(pool, tx)),
 			FefoBatches:              inventoryquery.NewFefoBatchesHandler(batches, window),
-			ListProductCategories:    inventoryquery.NewListProductCategoriesHandler(inventoryadapters.NewProductCategoryReader(gstDefaults)),
+			ListProductCategories:    inventoryquery.NewListProductCategoriesHandler(inventoryadapters.NewProductCategoryReader(pool)),
 			ScheduleUsage:            inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx)),
 			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
 		},

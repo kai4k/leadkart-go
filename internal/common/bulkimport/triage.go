@@ -12,8 +12,17 @@ import (
 // FieldSourceKey is the source key's member on every per-row kind's row (workbook v1).
 const FieldSourceKey = "source_key"
 
-// defaultLabelField is the name cell's member when the row does not name its own.
+// defaultLabelField is the name cell's member of every kind but batches.
 const defaultLabelField = "name"
+
+// LabelFieldOf is the row member a kind's name cell is (batches: batch_number; every other kind:
+// name). [Triage] names it in a required reason.
+func LabelFieldOf(k Kind) string {
+	if k == KindBatches {
+		return "batch_number"
+	}
+	return defaultLabelField
+}
 
 // Keyed is a per-row kind's row as [Triage] sees it.
 type Keyed interface {
@@ -21,12 +30,6 @@ type Keyed interface {
 	SourceKey() string
 	// Label is the name column's value.
 	Label() string
-}
-
-// LabelFielder is implemented by a row whose name column's member is not "name" (batches:
-// batch_number); [Triage] names that member in a required reason.
-type LabelFielder interface {
-	LabelField() string
 }
 
 // Triage applies the spec's row rules 1 to 3, in order, to a chunk's rows:
@@ -53,7 +56,7 @@ func Triage[R Keyed](kind Kind, importID uuid.UUID, rows []R, known map[string]K
 			reasons = append(reasons, Reason{Code: code, Field: FieldSourceKey})
 		}
 		if strings.TrimSpace(row.Label()) == "" {
-			reasons = append(reasons, Reason{Code: CodeRequired, Field: labelField(row)})
+			reasons = append(reasons, Reason{Code: CodeRequired, Field: LabelFieldOf(kind)})
 		}
 		k, claimed := known[key]
 		switch {
@@ -70,13 +73,6 @@ func Triage[R Keyed](kind Kind, importID uuid.UUID, rows []R, known map[string]K
 		out[i] = l
 	}
 	return out
-}
-
-func labelField(row any) string {
-	if f, ok := row.(LabelFielder); ok {
-		return f.LabelField()
-	}
-	return defaultLabelField
 }
 
 // Parents are the source keys of one parent kind that a chunk's rows link to (rule 5).

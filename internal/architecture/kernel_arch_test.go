@@ -51,7 +51,6 @@ var kernelLeaves = map[string]string{
 	"bulkimport":      "the bulk-import published language",
 	"drugschedule":    "drug schedule table",
 	"indianfy":        "Indian number and name formatting",
-	"refdata":         "reference-data tables; cmd/api seeds them",
 	"refdata/pincode": "the pincode table",
 	"leadcontact":     "the Contact value Orders, Dispatch and Home read (its ports moved to their consumers)",
 }
@@ -64,28 +63,27 @@ var kernelProtocols = map[string]string{
 
 // kernelSubstrate is the infrastructure every module uses.
 var kernelSubstrate = map[string]string{
-	"pg":                          "transactor",
-	"pg/rlstest":                  "test helper",
-	"pgconv":                      "pgtype conversions",
-	"pgtest":                      "test container",
-	"messaging":                   "Watermill wrapper",
-	"messaging/messagingtest":     "test helper",
-	"cache":                       "cache wrapper",
-	"jobs":                        "river wrapper",
-	"obs":                         "telemetry",
-	"config":                      "configuration",
-	"httpmw":                      "HTTP middleware",
-	"httpanswer":                  "problem writer",
-	"openapi":                     "spec embedding",
-	"realtime":                    "SSE hub",
-	"realtime/realtimetest":       "test helper",
-	"idempotency":                 "idempotency store",
-	"audit":                       "audit trail",
-	"audit/audittest":             "test helper",
-	"actor":                       "audit and outbox actor plumbing",
-	"actclaim":                    "acting-as claim",
-	"csvsafe":                     "CSV-injection escape; one consumer today, recorded not hidden",
-	"refdata/pincode/pincodetest": "test helper",
+	"pg":                      "transactor",
+	"pg/rlstest":              "test helper",
+	"pgconv":                  "pgtype conversions",
+	"pgtest":                  "test container",
+	"messaging":               "Watermill wrapper",
+	"messaging/messagingtest": "test helper",
+	"cache":                   "cache wrapper",
+	"jobs":                    "river wrapper",
+	"obs":                     "telemetry",
+	"config":                  "configuration",
+	"httpmw":                  "HTTP middleware",
+	"httpanswer":              "problem writer",
+	"openapi":                 "spec embedding",
+	"realtime":                "SSE hub",
+	"realtime/realtimetest":   "test helper",
+	"idempotency":             "idempotency store",
+	"audit":                   "audit trail",
+	"audit/audittest":         "test helper",
+	"actor":                   "audit and outbox actor plumbing",
+	"actclaim":                "acting-as claim",
+	"csvsafe":                 "CSV-injection escape; one consumer today, recorded not hidden",
 }
 
 // kernelPortsOnly are helpers importable only from */ports and cmd.
@@ -147,46 +145,139 @@ func checkCommonPackagesAreClassified(t *testing.T, root, ext string) []finding 
 	return out
 }
 
-// TestArch_KernelLeavesArePure fails when a kernel leaf imports anything but the stdlib,
-// github.com/google/uuid and other leaves, or declares an interface with methods. It replaces
-// the leaf map TestArch_DomainHasNoInfraImports kept.
+// TestArch_KernelLeavesArePure fails when a kernel leaf imports anything but the stdlib (never its
+// I/O and logging packages: database/sql, net, net/http, os, os/exec, io/fs, log/slog),
+// github.com/google/uuid and other leaves, or declares an interface with methods used other than
+// as a type-parameter constraint (a port: it belongs to its consumer). It replaces the leaf map
+// TestArch_DomainHasNoInfraImports kept; that gate admits only the leaves with no import finding
+// here.
 func TestArch_KernelLeavesArePure(t *testing.T) {
 	t.Parallel()
 	runRatchetedGate(t, "TestArch_KernelLeavesArePure", checkKernelLeavesArePure)
 }
 
+// leafIODenylist are stdlib packages that do I/O (or log): a kernel leaf never imports them.
+var leafIODenylist = map[string]bool{
+	"database/sql": true,
+	"net":          true,
+	"net/http":     true,
+	"os":           true,
+	"os/exec":      true,
+	"io/fs":        true,
+	"log/slog":     true,
+}
+
 func checkKernelLeavesArePure(t *testing.T, root, ext string) []finding {
 	t.Helper()
-	var out []finding
+	files := map[string][]*ast.File{} // leaf dir -> files
+	rels := map[*ast.File]string{}
 	walkSources(t, root, "internal/common", ext, false, func(rel string, src []byte) {
-		p := strings.TrimPrefix(filepath.ToSlash(filepath.Dir(rel)), "internal/common/")
-		if kernelLeaves[p] == "" {
+		dir := filepath.ToSlash(filepath.Dir(rel))
+		if kernelLeaves[strings.TrimPrefix(dir, "internal/common/")] == "" {
 			return
 		}
-		f := parseSource(t, rel, src)
-		if f == nil {
-			return
+		if f := parseSource(t, rel, src); f != nil {
+			files[dir] = append(files[dir], f)
+			rels[f] = rel
 		}
-		for _, imp := range importPaths(f) {
-			if isStdlib(imp) || imp == "github.com/google/uuid" {
+	})
+	var out []finding
+	for _, fs := range files {
+		ports := leafPorts(fs)
+		for _, f := range fs {
+			rel := rels[f]
+			for _, imp := range importPaths(f) {
+				if why := leafImportRefused(imp); why != "" {
+					out = append(out, finding{key: rel + ":" + imp, msg: why})
+				}
+			}
+			if ports[f] {
+				out = append(out, finding{key: rel + ":interface", msg: "a kernel leaf declares no interface beyond its type-parameter constraints; the port belongs to its consumer"})
+			}
+		}
+	}
+	return out
+}
+
+// leafImportRefused explains why a kernel leaf may not import imp, or returns "".
+func leafImportRefused(imp string) string {
+	switch {
+	case leafIODenylist[imp]:
+		return "a kernel leaf does no I/O and does not log"
+	case isStdlib(imp), imp == "github.com/google/uuid":
+		return ""
+	}
+	if cp, ok := commonPackageOf(imp); ok && kernelLeaves[cp] != "" {
+		return ""
+	}
+	return "a kernel leaf imports only the stdlib, uuid and other leaves"
+}
+
+// leafPorts reports, per file of one package, whether it declares an interface with methods that
+// is used other than as a type-parameter constraint (a port), or uses an anonymous one so.
+func leafPorts(fs []*ast.File) map[*ast.File]bool {
+	declared := map[string]*ast.File{} // named interfaces with methods -> declaring file
+	for _, f := range fs {
+		for _, d := range f.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok {
 				continue
 			}
-			if cp, ok := commonPackageOf(imp); ok && kernelLeaves[cp] != "" {
-				continue
+			for _, s := range gd.Specs {
+				if ts, ok := s.(*ast.TypeSpec); ok {
+					if it, ok := ts.Type.(*ast.InterfaceType); ok && hasMethods(it) {
+						declared[ts.Name.Name] = f
+					}
+				}
 			}
-			out = append(out, finding{key: rel + ":" + imp, msg: "a kernel leaf imports only the stdlib, uuid and other leaves"})
 		}
-		ifaces := 0
+	}
+	out := map[*ast.File]bool{}
+	for _, f := range fs {
+		var constraints []ast.Node // type-parameter lists
+		var specs []*ast.TypeSpec  // the named interfaces' own declarations
 		ast.Inspect(f, func(n ast.Node) bool {
-			if it, ok := n.(*ast.InterfaceType); ok && hasMethods(it) {
-				ifaces++
+			switch x := n.(type) {
+			case *ast.FuncType:
+				if x.TypeParams != nil {
+					constraints = append(constraints, x.TypeParams)
+				}
+			case *ast.TypeSpec:
+				if x.TypeParams != nil {
+					constraints = append(constraints, x.TypeParams)
+				}
+				if declared[x.Name.Name] == f {
+					specs = append(specs, x)
+				}
 			}
 			return true
 		})
-		if ifaces > 0 {
-			out = append(out, finding{key: rel + ":interface", msg: "a kernel leaf declares no interface; the port belongs to its consumer"})
+		within := func(n ast.Node, outer []ast.Node) bool {
+			for _, o := range outer {
+				if n.Pos() >= o.Pos() && n.End() <= o.End() {
+					return true
+				}
+			}
+			return false
 		}
-	})
+		var specNodes []ast.Node
+		for _, s := range specs {
+			specNodes = append(specNodes, s)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.Ident:
+				if df, ok := declared[x.Name]; ok && !within(x, constraints) && !within(x, specNodes) {
+					out[df] = true
+				}
+			case *ast.InterfaceType:
+				if hasMethods(x) && !within(x, constraints) && !within(x, specNodes) {
+					out[f] = true
+				}
+			}
+			return true
+		})
+	}
 	return out
 }
 
@@ -245,4 +336,20 @@ func listKernel(m map[string]string) string {
 	}
 	slices.Sort(keys)
 	return strings.Join(keys, ", ")
+}
+
+// impureKernelLeaves are the kernel leaves (paths under internal/common) with an import
+// TestArch_KernelLeavesArePure refuses, ratcheted or not. An interface finding does not count: a
+// port declared in the wrong place is not I/O.
+func impureKernelLeaves(t *testing.T) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	for _, f := range checkKernelLeavesArePure(t, repoRoot(t), ".go") {
+		rel, sym, _ := strings.Cut(f.key, ":")
+		if sym == "interface" {
+			continue
+		}
+		out[strings.TrimPrefix(filepath.ToSlash(filepath.Dir(rel)), "internal/common/")] = true
+	}
+	return out
 }
