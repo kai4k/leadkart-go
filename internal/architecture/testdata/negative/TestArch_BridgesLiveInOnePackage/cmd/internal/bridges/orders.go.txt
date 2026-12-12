@@ -1,0 +1,8 @@
+package bridges
+
+import "context"
+
+// OrderShipper is a bridge: its exported methods are the port it satisfies, in a bridge file.
+type OrderShipper struct{}
+
+func (OrderShipper) Ship(context.Context, string) error { return nil }

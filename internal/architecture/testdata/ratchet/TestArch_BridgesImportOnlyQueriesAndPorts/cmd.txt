@@ -11,3 +11,10 @@ cmd/internal/bridges/members.go:github.com/leadkart/leadkart-go/internal/identit
 cmd/internal/bridges/purchase.go:github.com/leadkart/leadkart-go/internal/inventory/adapters
 cmd/internal/bridges/supply_states.go:github.com/jackc/pgx/v5
 cmd/internal/bridges/supply_states.go:github.com/jackc/pgx/v5/pgtype
+# A bridge calling a domain or command rule (L0 fix round 1, review l0 bridge gate). Owners:
+# X1 rewrites approvers.go over Identity and Orders queries; X3 removes the import seam
+# (import_landers.go) and deletes opening_payables.go.
+cmd/internal/bridges/approvers.go:approval.ParseKind
+cmd/internal/bridges/approvers.go:authority.MayHoldAt
+cmd/internal/bridges/import_landers.go:importscommand.DecodePayloads
+cmd/internal/bridges/opening_payables.go:openingpayable.KeyOf

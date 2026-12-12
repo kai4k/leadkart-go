@@ -1,0 +1,16 @@
+package main
+
+import (
+	"context"
+
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+)
+
+type relay struct {
+	ship *orderscommand.ShipOrderHandler
+}
+
+// A struct field typed as another module's command handler, run from cmd/worker.
+func (r relay) run(ctx context.Context) error {
+	return r.ship.Handle(ctx, orderscommand.ShipOrder{})
+}

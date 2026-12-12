@@ -43,7 +43,10 @@ func isBridgeFile(rel string) bool {
 
 // TestArch_BridgesImportOnlyQueriesAndPorts fails when a bridge imports anything but query
 // handlers, the ports it satisfies, integration events, the identity shared kernel, domain
-// types, classified non-HTTP common packages and the stdlib (never pgx or database/sql).
+// types, classified non-HTTP common packages and the stdlib (never pgx or database/sql), and
+// when a bridge outside the closed seams uses more of a domain/ or app/command package than its
+// published types: a type (a conversion included), a composite literal, a constant or an Err*
+// sentinel, never a function (design §4.1: a bridge never calls a domain rule).
 func TestArch_BridgesImportOnlyQueriesAndPorts(t *testing.T) {
 	t.Parallel()
 	runRatchetedGate(t, "TestArch_BridgesImportOnlyQueriesAndPorts", checkBridgesImportOnlyQueriesAndPorts)
@@ -52,6 +55,7 @@ func TestArch_BridgesImportOnlyQueriesAndPorts(t *testing.T) {
 func checkBridgesImportOnlyQueriesAndPorts(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
+	decls := map[string]map[string]string{}
 	walkSources(t, root, bridgesDir, ext, false, func(rel string, src []byte) {
 		if !isBridgeFile(rel) {
 			return
@@ -64,6 +68,9 @@ func checkBridgesImportOnlyQueriesAndPorts(t *testing.T, root, ext string) []fin
 			if why := bridgeImportRefused(imp); why != "" {
 				out = append(out, finding{key: rel + ":" + imp, msg: why})
 			}
+		}
+		if writeSeamFiles[path.Base(rel)] == "" {
+			out = append(out, bridgeRuleUseFindings(t, root, ext, rel, f, decls)...)
 		}
 	})
 	return out
@@ -110,8 +117,8 @@ func under(rest, dir string) bool {
 	return rest == dir || strings.HasPrefix(rest, dir+"/")
 }
 
-// sqlLiteralRE matches a string literal that is SQL DML or DDL.
-var sqlLiteralRE = regexp.MustCompile(`(?s)^\s*(SELECT\s.*\sFROM\s|INSERT\s+INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|WITH\s+\w+\s+AS\s*\(|CREATE\s+(TABLE|INDEX|UNIQUE|SCHEMA|ROLE|EXTENSION|POLICY|FUNCTION|TRIGGER|OR\s+REPLACE)\s|ALTER\s+(TABLE|ROLE|SCHEMA|DEFAULT)\s|DROP\s+(TABLE|INDEX|SCHEMA|ROLE|POLICY)\s|TRUNCATE\s|GRANT\s)`)
+// sqlLiteralRE matches a string literal that is SQL DML or DDL, in any case (a recursive CTE included).
+var sqlLiteralRE = regexp.MustCompile(`(?is)^\s*(SELECT\s.*\sFROM\s|INSERT\s+INTO\s|UPDATE\s+\S+\s+SET\s|DELETE\s+FROM\s|WITH\s+(RECURSIVE\s+)?\w+(\s*\([^)]*\))?\s+AS\s*\(|CREATE\s+(TABLE|INDEX|UNIQUE|SCHEMA|ROLE|EXTENSION|POLICY|FUNCTION|TRIGGER|OR\s+REPLACE)\s|ALTER\s+(TABLE|ROLE|SCHEMA|DEFAULT)\s|DROP\s+(TABLE|INDEX|SCHEMA|ROLE|POLICY)\s|TRUNCATE\s|GRANT\s)`)
 
 // poolFiles build the pool and carry it in hostDeps (Task 0.1 moved the pool out of the
 // mains into wire_host.go); they may name *pgxpool.Pool and nothing else of the driver.
@@ -122,9 +129,9 @@ var poolFiles = map[string]bool{
 }
 
 // TestArch_CmdHoldsNoSQL fails on a SQL literal in any production file under cmd/ except
-// cmd/bootstrap and cmd/migrate (the seed and the migration runner are the database's own
-// tools), and on an import of pgx or database/sql outside them, cmd/api/main.go's pool
-// construction and the poolFiles.
+// cmd/bootstrap (the seed is the database's own tool), and on an import of pgx or database/sql
+// outside cmd/bootstrap, cmd/migrate (the migration runner names the driver; its SQL lives in
+// the migrations) and the poolFiles' pgxpool.
 func TestArch_CmdHoldsNoSQL(t *testing.T) {
 	t.Parallel()
 	runRatchetedGate(t, "TestArch_CmdHoldsNoSQL", checkCmdHoldsNoSQL)
@@ -134,7 +141,7 @@ func checkCmdHoldsNoSQL(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
 	walkSources(t, root, "cmd", ext, false, func(rel string, src []byte) {
-		if strings.HasPrefix(rel, "cmd/bootstrap/") || strings.HasPrefix(rel, "cmd/migrate/") {
+		if strings.HasPrefix(rel, "cmd/bootstrap/") {
 			return
 		}
 		f := parseSource(t, rel, src)
@@ -145,7 +152,7 @@ func checkCmdHoldsNoSQL(t *testing.T, root, ext string) []finding {
 			if imp != "database/sql" && !strings.HasPrefix(imp, "github.com/jackc/pgx") {
 				continue
 			}
-			if rel == "cmd/api/main.go" || (imp == "github.com/jackc/pgx/v5/pgxpool" && poolFiles[rel]) {
+			if strings.HasPrefix(rel, "cmd/migrate/") || (imp == "github.com/jackc/pgx/v5/pgxpool" && poolFiles[rel]) {
 				continue
 			}
 			out = append(out, finding{key: rel + ":" + imp, msg: "cmd holds no database access; the owner module's adapter does"})
@@ -169,8 +176,8 @@ func checkCmdHoldsNoSQL(t *testing.T, root, ext string) []finding {
 }
 
 // TestArch_BridgesLiveInOnePackage fails on a `var _ <internal pkg>.<Iface> = …` assertion
-// or an exported method (a port implementation) in cmd/api or cmd/worker: bridges live in
-// cmd/internal/bridges.
+// or an exported method (a port implementation) in cmd/api, cmd/worker or a bridges/*_wiring.go
+// file: bridges live in cmd/internal/bridges, in its bridge files.
 func TestArch_BridgesLiveInOnePackage(t *testing.T) {
 	t.Parallel()
 	runRatchetedGate(t, "TestArch_BridgesLiveInOnePackage", checkBridgesLiveInOnePackage)
@@ -179,8 +186,11 @@ func TestArch_BridgesLiveInOnePackage(t *testing.T) {
 func checkBridgesLiveInOnePackage(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
-	for _, dir := range []string{"cmd/api", "cmd/worker"} {
+	for _, dir := range []string{"cmd/api", "cmd/worker", bridgesDir} {
 		walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
+			if dir == bridgesDir && (path.Dir(rel) != bridgesDir || !strings.HasSuffix(rel, "_wiring.go")) {
+				return // a bridge file holds the port implementations
+			}
 			f := parseSource(t, rel, src)
 			if f == nil {
 				return
@@ -244,8 +254,10 @@ func recvTypeName(recv *ast.FieldList) string {
 }
 
 // TestArch_CrossModuleWriteSeamsAreClosed fails when a bridge outside the closed seam list
-// names another module's app/command handler, and when a seam's exported method does not
-// begin by proving it runs in the caller's transaction (pg.RequireTx). It replaces the bridge
+// names another module's app/command handler, when wiring (cmd/api, cmd/worker and
+// bridges/*_wiring.go) runs one (a .Handle call on a command handler: constructing it with its
+// New*Handler is wiring's job), and when a seam's exported method does not begin by proving it
+// runs in the caller's transaction (pg.RequireTx). It replaces the bridge
 // half of TestArch_DispatchStepsJoinTheDispatchTransaction: a seam method with no transaction
 // check at all is a finding no ratchet line lists.
 func TestArch_CrossModuleWriteSeamsAreClosed(t *testing.T) {
@@ -256,12 +268,23 @@ func TestArch_CrossModuleWriteSeamsAreClosed(t *testing.T) {
 func checkCrossModuleWriteSeamsAreClosed(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
+	for _, dir := range []string{"cmd/api", "cmd/worker"} {
+		walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
+			if f := parseSource(t, rel, src); f != nil {
+				out = append(out, wiringRunsCommandFindings(rel, f)...)
+			}
+		})
+	}
 	walkSources(t, root, bridgesDir, ext, false, func(rel string, src []byte) {
-		if path.Dir(rel) != bridgesDir || strings.HasSuffix(rel, "_wiring.go") {
+		if path.Dir(rel) != bridgesDir {
 			return
 		}
 		f := parseSource(t, rel, src)
 		if f == nil {
+			return
+		}
+		if strings.HasSuffix(rel, "_wiring.go") {
+			out = append(out, wiringRunsCommandFindings(rel, f)...)
 			return
 		}
 		seam := writeSeamFiles[path.Base(rel)] != ""
@@ -323,5 +346,201 @@ func seamTxFindings(rel string, f *ast.File) []finding {
 			out = append(out, finding{key: rel + ":" + name + ":no-tx-check", msg: "a seam method begins with pg.RequireTx; this one runs outside the caller's transaction"})
 		}
 	}
+	return out
+}
+
+// wiringRunsCommandFindings flags every .Handle call in a wiring file on an app/command handler: a
+// receiver reached through an Application's Commands, or a name the file binds to a command handler
+// (a field, parameter or variable of a command package's *Handler type, or a value built by its
+// New*Handler or a *Handler literal). Constructing a handler is wiring; running one is a write, and
+// writes across modules run only in the closed seam files.
+func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
+	names := importsByName(f)
+	isCommandPkg := func(x ast.Expr) bool {
+		id, ok := x.(*ast.Ident)
+		if !ok {
+			return false
+		}
+		_, rest, ok := internalModuleOf(names[id.Name])
+		return ok && under(rest, "app/command")
+	}
+	// handlerType reports a command package's *Handler type, through pointers.
+	handlerType := func(e ast.Expr) bool {
+		for {
+			s, ok := e.(*ast.StarExpr)
+			if !ok {
+				break
+			}
+			e = s.X
+		}
+		sel, ok := e.(*ast.SelectorExpr)
+		return ok && isCommandPkg(sel.X) && strings.HasSuffix(sel.Sel.Name, "Handler")
+	}
+	// handlerValue reports a command handler built here: New*Handler(...) or a *Handler literal, maybe behind &.
+	handlerValue := func(e ast.Expr) bool {
+		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+			e = u.X
+		}
+		switch v := e.(type) {
+		case *ast.CallExpr:
+			sel, ok := v.Fun.(*ast.SelectorExpr)
+			return ok && isCommandPkg(sel.X) && strings.HasPrefix(sel.Sel.Name, "New") && strings.HasSuffix(sel.Sel.Name, "Handler")
+		case *ast.CompositeLit:
+			return v.Type != nil && handlerType(v.Type)
+		}
+		return false
+	}
+	held := map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.Field:
+			if v.Type != nil && handlerType(v.Type) {
+				for _, nm := range v.Names {
+					held[nm.Name] = true
+				}
+			}
+		case *ast.ValueSpec:
+			for i, nm := range v.Names {
+				if (v.Type != nil && handlerType(v.Type)) || (i < len(v.Values) && handlerValue(v.Values[i])) {
+					held[nm.Name] = true
+				}
+			}
+		case *ast.AssignStmt:
+			for i, rhs := range v.Rhs {
+				if i < len(v.Lhs) && handlerValue(rhs) {
+					held[lastName(v.Lhs[i])] = true
+				}
+			}
+		}
+		return true
+	})
+	var out []finding
+	seen := map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Handle" {
+			return true
+		}
+		if !throughCommands(sel.X) && !held[lastName(sel.X)] {
+			return true
+		}
+		key := rel + ":" + exprString(sel.X) + ".Handle"
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, finding{key: key, msg: "wiring constructs command handlers and never runs one; a cross-module write runs only in the closed seam files"})
+		}
+		return true
+	})
+	return out
+}
+
+// lastName is the last name of an identifier or a selector chain ("" otherwise).
+func lastName(e ast.Expr) string {
+	switch v := e.(type) {
+	case *ast.Ident:
+		return v.Name
+	case *ast.SelectorExpr:
+		return v.Sel.Name
+	}
+	return ""
+}
+
+// throughCommands reports a selector chain that passes through an Application's Commands.
+func throughCommands(e ast.Expr) bool {
+	for {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		if sel.Sel.Name == "Commands" {
+			return true
+		}
+		e = sel.X
+	}
+}
+
+// bridgeRuleUseFindings flags every name a bridge uses from a domain/ or app/command package (the
+// identity shared kernel aside) that is a function or a non-Err* variable of that package: a bridge
+// converts types and calls query handlers, it never runs a domain or command rule. decls caches each
+// package's declared names (package dir -> name -> "type" | "func" | "const" | "var").
+func bridgeRuleUseFindings(t *testing.T, root, ext, rel string, f *ast.File, decls map[string]map[string]string) []finding {
+	t.Helper()
+	names := importsByName(f)
+	var out []finding
+	seen := map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		x, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		imp := names[x.Name]
+		mod, rest, ok := internalModuleOf(imp)
+		if !ok || (mod == "identity" && identitySharedKernel[rest]) || (!under(rest, "domain") && !under(rest, "app/command")) {
+			return true
+		}
+		dir := strings.TrimPrefix(imp, goModule)
+		if decls[dir] == nil {
+			decls[dir] = declaredNames(t, root, ext, dir)
+		}
+		switch kind := decls[dir][sel.Sel.Name]; {
+		case kind == "type", kind == "const", kind == "var" && strings.HasPrefix(sel.Sel.Name, "Err"):
+			return true
+		case kind == "":
+			return true // not declared in the package's own files (a generated or embedded name): no verdict
+		}
+		key := rel + ":" + x.Name + "." + sel.Sel.Name
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, finding{key: key, msg: "a bridge uses only the published types of " + mod + "/" + rest + "; it never calls a domain or command rule"})
+		}
+		return true
+	})
+	return out
+}
+
+// declaredNames are the top-level names the production files of package dir declare, by kind.
+func declaredNames(t *testing.T, root, ext, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
+		if path.Dir(rel) != dir {
+			return
+		}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil {
+					out[d.Name.Name] = "func"
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						out[s.Name.Name] = "type"
+					case *ast.ValueSpec:
+						kind := "var"
+						if d.Tok == token.CONST {
+							kind = "const"
+						}
+						for _, nm := range s.Names {
+							out[nm.Name] = kind
+						}
+					}
+				}
+			}
+		}
+	})
 	return out
 }

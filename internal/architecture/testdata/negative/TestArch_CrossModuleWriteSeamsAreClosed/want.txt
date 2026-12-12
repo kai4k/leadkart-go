@@ -1,2 +1,6 @@
 cmd/internal/bridges/customer_leads.go:crmcommand.ImportCustomersHandler
 cmd/internal/bridges/dispatch_shipment.go:OrderShipper.MarkOrderDispatched:no-tx-check
+cmd/api/wire_orders.go:a.Commands.Ship.Handle
+cmd/api/wire_orders.go:h.Handle
+cmd/worker/subscribers.go:r.ship.Handle
+cmd/internal/bridges/orders_wiring.go:h.Handle

@@ -1,0 +1,4 @@
+package billtest
+
+// FakeRepository is a test fake of bill.Repository: tests use it; it has no tests of its own.
+type FakeRepository struct{}

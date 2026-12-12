@@ -7,6 +7,7 @@
 package architecture_test
 
 import (
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -274,7 +275,9 @@ func firstHandlerName(body string) string {
 }
 
 // TestArch_EveryDomainPackageHasTests fails on a package under internal/*/domain with
-// production code and no test file (design §4.11 M6).
+// production code and no test file (design §4.11 M6). A test-helper package (its base name ends in
+// "test": the fakes of a domain package, such as suppliertest) is the tests' own code and is not
+// held to it, as the kernel lists hold pg/rlstest and the other helpers.
 func TestArch_EveryDomainPackageHasTests(t *testing.T) {
 	t.Parallel()
 	runRatchetedGate(t, "TestArch_EveryDomainPackageHasTests", checkEveryDomainPackageHasTests)
@@ -289,6 +292,9 @@ func checkEveryDomainPackageHasTests(t *testing.T, root, ext string) []finding {
 			return
 		}
 		dir := filepath.ToSlash(filepath.Dir(rel))
+		if strings.HasSuffix(path.Base(dir), "test") {
+			return
+		}
 		if strings.HasSuffix(rel, "_test.go") {
 			tested[dir] = true
 		} else {

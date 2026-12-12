@@ -1,0 +1,11 @@
+package main
+
+import (
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+var _ *pgxpool.Pool
+
+// the migration runner names the driver; its SQL lives in migrations, never in Go.
+const grantAll = `GRANT USAGE ON SCHEMA crm TO app`

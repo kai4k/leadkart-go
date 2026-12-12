@@ -1,0 +1,4 @@
+package main
+
+// lowercase SQL is SQL.
+const leadsOf = `select id from crm.leads where assignee = $1`

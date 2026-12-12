@@ -1,0 +1,33 @@
+package main
+
+import (
+	"context"
+
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
+	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+)
+
+// Wiring constructs handlers (allowed) and never runs another module's command itself.
+func wireOrders() ordersapp.Application {
+	ship := orderscommand.NewShipOrderHandler(nil)
+	var a ordersapp.Application
+	a.Commands.Ship = &ship
+	return a
+}
+
+// A closure in wiring that runs a command through the app's Commands: a write outside the seams.
+func shipFromWiring(ctx context.Context, a ordersapp.Application) error {
+	return a.Commands.Ship.Handle(ctx, orderscommand.ShipOrder{})
+}
+
+// A command handler held in a variable and run: also a write outside the seams.
+func runShip(ctx context.Context) error {
+	h := orderscommand.NewShipOrderHandler(nil)
+	return h.Handle(ctx, orderscommand.ShipOrder{})
+}
+
+// A query handler's Handle is a read: allowed.
+func countTargets(ctx context.Context, q ordersquery.CountTargetsHandler) (int, error) {
+	return q.Handle(ctx, ordersquery.CountTargets{})
+}

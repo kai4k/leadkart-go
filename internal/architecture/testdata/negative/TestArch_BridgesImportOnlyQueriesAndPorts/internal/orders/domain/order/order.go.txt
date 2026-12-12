@@ -1,0 +1,18 @@
+package order
+
+import "errors"
+
+// ID is an order's id.
+type ID string
+
+// Status is an order's state.
+type Status string
+
+// StatusShipped is a published value of Status.
+const StatusShipped Status = "shipped"
+
+// ErrNotFound is the published sentinel.
+var ErrNotFound = errors.New("order: not found")
+
+// RankOf is a domain rule: a bridge never calls it.
+func RankOf(s Status) int { return len(s) }

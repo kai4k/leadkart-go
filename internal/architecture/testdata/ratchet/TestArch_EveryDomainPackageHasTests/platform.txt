@@ -1,5 +1,0 @@
-# TestArch_EveryDomainPackageHasTests, platform: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
-internal/platform/domain/leadcredit/leadcredittest
-internal/platform/domain/platformlead/platformleadtest
-internal/platform/domain/unverifiedcontact/unverifiedcontacttest
-internal/platform/domain/verificationcall/verificationcalltest

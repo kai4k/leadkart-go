@@ -1,0 +1,7 @@
+package command
+
+// ShipOrder is a command's input type.
+type ShipOrder struct{ ID string }
+
+// Decide is a rule of the command package: a bridge never calls it.
+func Decide(ShipOrder) bool { return true }
