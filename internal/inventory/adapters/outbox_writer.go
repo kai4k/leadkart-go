@@ -62,7 +62,8 @@ func writeOutboxEvents(
 }
 
 // mapDomainEvents maps domain events to canonical integration events for
-// outbox storage. Returns nil, nil when the slice is empty.
+// outbox storage; the Registered facts of one write become one event per source and import
+// ([integrationevents.CoalesceRegistered]). Returns nil, nil when the slice is empty.
 func mapDomainEvents(domainEvents []any) ([]integrationevents.Event, error) {
 	if len(domainEvents) == 0 {
 		return nil, nil
@@ -78,5 +79,5 @@ func mapDomainEvents(domainEvents []any) ([]integrationevents.Event, error) {
 		}
 		out = append(out, ie)
 	}
-	return out, nil
+	return integrationevents.CoalesceRegistered(out), nil
 }

@@ -67,25 +67,27 @@ func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
 	if row.DestinationTopic != integrationevents.Topic {
 		t.Fatalf("destination topic: got %q want %q", row.DestinationTopic, integrationevents.Topic)
 	}
-	if got := row.Message.Metadata.Get(messaging.HeaderEventType); got != "inventory.product_created.v1" {
-		t.Fatalf("event_type: got %q want inventory.product_created.v1", got)
+	if got := row.Message.Metadata.Get(messaging.HeaderEventType); got != "inventory.products_registered.v1" {
+		t.Fatalf("event_type: got %q want inventory.products_registered.v1", got)
 	}
 	if got := row.Message.Metadata.Get(messaging.HeaderTenantID); got != tid.String() {
 		t.Fatalf("tenant_id: got %q want %q", got, tid.String())
 	}
 	var payload struct {
-		ProductID string `json:"product_id"`
-		TenantID  string `json:"tenant_id"`
-		SKU       string `json:"sku"`
+		Source   string `json:"source"`
+		TenantID string `json:"tenant_id"`
+		Items    []struct {
+			ProductID string `json:"product_id"`
+		} `json:"items"`
 	}
 	if err := json.Unmarshal(row.Message.Payload, &payload); err != nil {
 		t.Fatalf("payload unmarshal: %v", err)
 	}
-	if payload.ProductID != p.ID().String() {
-		t.Fatalf("payload product_id: got %q want %q", payload.ProductID, p.ID().String())
+	if len(payload.Items) != 1 || payload.Items[0].ProductID != p.ID().String() {
+		t.Fatalf("payload items: got %+v want product %q", payload.Items, p.ID().String())
 	}
-	if payload.SKU != "FWD-1" {
-		t.Fatalf("payload sku: got %q", payload.SKU)
+	if payload.Source != "manual" {
+		t.Fatalf("payload source: got %q", payload.Source)
 	}
 }
 

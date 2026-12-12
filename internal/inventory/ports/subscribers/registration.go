@@ -27,6 +27,7 @@ func Handlers(
 	reserve *ReserveStockSubscriber,
 	release *ReleaseStockSubscriber,
 	policyChanged *PolicyChangedSubscriber,
+	heldReleased *HeldRowsReleasedSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if reserve != nil {
@@ -45,6 +46,12 @@ func Handlers(
 		handlers = append(handlers,
 			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerPolicyChanged, policyChanged.Handle)),
 			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerPolicyRepublished, policyChanged.HandleRepublished)))
+	}
+	if heldReleased != nil {
+		// Replay-safe: a released row lands under its source key (a key landed meanwhile is
+		// already_there) and the import log settles each row at the version it was read at, so a
+		// late delivery lands what is still owed and nothing twice; the chunk id is derived from the release.
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerHeldRowsReleased, heldReleased.Handle)))
 	}
 	return handlers
 }

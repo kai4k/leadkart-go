@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -21,8 +22,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch/batchtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -54,13 +55,14 @@ func TestInventoryHTTP_PatchBatchIsFillOnly(t *testing.T) {
 	tid := uuid.NewString()
 	repo := batchtest.NewFakeRepository()
 	b, err := batch.NewImported(batch.ID(uuid.NewString()), product.ID(uuid.NewString()), tenant.ID(tid), "", uuid.New(),
-		batch.ImportSpec{BatchNumber: "NB24"}, time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC))
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "k"}, batch.ImportSpec{BatchNumber: "NB24"}, time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), b))
-	window := sellabilitytest.Resolver(time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC))
+	window := policytest.Default()
+	clock := func() time.Time { return time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC) }
 	a := app.Application{
-		Commands: app.Commands{FillBatch: command.NewFillBatchHandler(repo, window, nil)},
-		Queries:  app.Queries{GetBatch: query.NewGetBatchHandler(repo, window)},
+		Commands: app.Commands{FillBatch: command.NewFillBatchHandler(repo, window, clock)},
+		Queries:  app.Queries{GetBatch: query.NewGetBatchHandler(repo, window, clock)},
 	}
 	manage, read := permission.IdentityPermissions.Inventory.Stock.Manage, permission.IdentityPermissions.Inventory.Stock.Read
 	patch := func(body string) *httptest.ResponseRecorder {

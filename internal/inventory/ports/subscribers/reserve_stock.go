@@ -53,8 +53,7 @@ func NewReserveStockSubscriber(reserve command.ReserveOrderStockHandler, log *sl
 func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.OrderConfirmedV1) error {
 	lines := aggregateLines(evt.Items)
 	if len(lines) == 0 {
-		h.log.InfoContext(ctx, "inventory: order confirmed with no line items — nothing to reserve", "order_id", evt.OrderID)
-		return nil
+		return nil // nothing to reserve
 	}
 	res, err := h.reserve.Handle(ctx, command.ReserveOrderStockCommand{
 		TenantID:          tenant.ID(evt.TenantID),
@@ -67,7 +66,7 @@ func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.O
 	}
 	switch {
 	case res.AlreadyReserved:
-		h.log.DebugContext(ctx, "inventory: order already reserved (idempotent no-op)", "order_id", evt.OrderID)
+		// a redelivery: the hold is already there
 	case res.Gap != nil:
 		// A batch waiting for its expiry or MRP could fill the order: the shortfall is emitted and
 		// nothing is reserved; the gap is named for whoever fills it.
@@ -80,8 +79,6 @@ func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.O
 			h.log.WarnContext(ctx, "inventory: reservation shortfall — could not look for a batch waiting for a field",
 				"order_id", evt.OrderID, "err", res.GapUnknown)
 		}
-	case res.Reserved:
-		h.log.InfoContext(ctx, "inventory: stock reserved for order", "order_id", evt.OrderID, "lines", len(lines))
 	}
 	return nil
 }

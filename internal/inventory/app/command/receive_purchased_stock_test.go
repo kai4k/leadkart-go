@@ -8,7 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -18,7 +18,7 @@ func TestReceivePurchasedStock_CreatesTheBatchThenAddsToIt(t *testing.T) {
 	products, batches, movements := newFakeProductRepo(), newFakeBatchRepo(), newFakeMovementRepo()
 	tid, actor := newTenantID(t), newMembershipID(t)
 	p := seedProduct(t, products, tid, actor, "RC-1")
-	h := command.NewReceivePurchasedStockHandler(products, batches, movements, sellabilitytest.Resolver(fixedNow),
+	h := command.NewReceivePurchasedStockHandler(products, batches, movements, policytest.Default(),
 		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
 	cmd := command.ReceivePurchasedStockCommand{
 		TenantID: tid, ProductID: p.ID(), ActorMembershipID: actor, BatchNumber: "LOT-9",
@@ -67,7 +67,7 @@ func TestReceivePurchasedStock_RefusesAManufactureDateInTheFuture(t *testing.T) 
 	products, batches, movements := newFakeProductRepo(), newFakeBatchRepo(), newFakeMovementRepo()
 	tid, actor := newTenantID(t), newMembershipID(t)
 	p := seedProduct(t, products, tid, actor, "RC-9")
-	h := command.NewReceivePurchasedStockHandler(products, batches, movements, sellabilitytest.Resolver(fixedNow),
+	h := command.NewReceivePurchasedStockHandler(products, batches, movements, policytest.Default(),
 		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
 	_, err := h.Handle(t.Context(), command.ReceivePurchasedStockCommand{
 		TenantID: tid, ProductID: p.ID(), ActorMembershipID: actor, BatchNumber: "LOT-F",
@@ -89,7 +89,7 @@ func TestReceivePurchasedStock_RefusesAMismatchedExistingBatch(t *testing.T) {
 	tid, actor := newTenantID(t), newMembershipID(t)
 	p := seedProduct(t, products, tid, actor, "RC-2")
 	seeded := seedBatch(t, batches, p, actor, "LOT-1") // expiry 2028-01-31, MRP 25000
-	h := command.NewReceivePurchasedStockHandler(products, batches, movements, sellabilitytest.Resolver(fixedNow),
+	h := command.NewReceivePurchasedStockHandler(products, batches, movements, policytest.Default(),
 		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
 	base := command.ReceivePurchasedStockCommand{
 		TenantID: tid, ProductID: p.ID(), ActorMembershipID: actor, BatchNumber: "LOT-1",
@@ -117,7 +117,7 @@ func TestReceivePurchasedStock_Refusals(t *testing.T) {
 	products, batches, movements := newFakeProductRepo(), newFakeBatchRepo(), newFakeMovementRepo()
 	tid, actor := newTenantID(t), newMembershipID(t)
 	p := seedProduct(t, products, tid, actor, "RC-3")
-	h := command.NewReceivePurchasedStockHandler(products, batches, movements, sellabilitytest.Resolver(fixedNow),
+	h := command.NewReceivePurchasedStockHandler(products, batches, movements, policytest.Default(),
 		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
 	expired := command.ReceivePurchasedStockCommand{
 		TenantID: tid, ProductID: p.ID(), ActorMembershipID: actor, BatchNumber: "OLD",
@@ -153,7 +153,7 @@ func TestReceivePurchasedStock_TheNewBatchCarriesItsPrintedMaker(t *testing.T) {
 		t.Fatalf("products.Add: %v", err)
 	}
 	unnamed := seedProduct(t, products, tid, actor, "RC-U")
-	h := command.NewReceivePurchasedStockHandler(products, batches, movements, sellabilitytest.Resolver(fixedNow),
+	h := command.NewReceivePurchasedStockHandler(products, batches, movements, policytest.Default(),
 		func() time.Time { return fixedNow }, testNewBatchID, testNewMovementID)
 	base := command.ReceivePurchasedStockCommand{
 		TenantID: tid, ProductID: named.ID(), ActorMembershipID: actor, BatchNumber: "LOT-T",

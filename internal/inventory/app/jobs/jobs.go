@@ -9,7 +9,7 @@
 //     stock is below the reorder level, once per business day.
 //
 // The day, the stop-before months and the tiers are the company's, read through
-// the Inventory replica of the policy ([sellability.Resolver]); the rule itself
+// the Inventory replica of the policy ([PolicyReader], resolved by [batch.SaleWindowFrom]); the rule itself
 // is common/expiry. The dedup ledger is `inventory.alert_emissions`, keyed by
 // (tenant, kind, subject, emission_key): re-running within a tier or a day is a
 // no-op, and river retry on failure is safe. The events reach the outbox in the
@@ -36,7 +36,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
 
@@ -107,7 +107,7 @@ func TierFor(daysLeft int, tiers []int) (tier int, ok bool) {
 }
 
 // tiersFor merges the company warning tiers with the product own threshold.
-func tiersFor(w sellability.Window, productThreshold int) []int {
+func tiersFor(w batch.SaleWindow, productThreshold int) []int {
 	out := slices.Clone(w.WarningDays)
 	if productThreshold > 0 && !slices.Contains(out, productThreshold) {
 		out = append(out, productThreshold)
@@ -115,29 +115,44 @@ func tiersFor(w sellability.Window, productThreshold int) []int {
 	return out
 }
 
+// PolicyReader reads Inventory's replica of the company commerce policy (ADR 0070); the pg adapter
+// implements it.
+type PolicyReader interface {
+	ReadPolicy(ctx context.Context, tenantID tenant.ID) (commercepolicy.Versioned, error)
+}
+
+// saleWindow is the company's expiry rule at now.
+func saleWindow(ctx context.Context, p PolicyReader, tenantID tenant.ID, now time.Time) (batch.SaleWindow, error) {
+	v, err := p.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return batch.SaleWindow{}, fmt.Errorf("read the company policy: %w", err)
+	}
+	return batch.SaleWindowFrom(v.Policy, now), nil
+}
+
 // Scanner runs the scans for one tenant. The workers and the policy-changed
 // subscriber share it.
 type Scanner struct {
 	repo   AlertScanRepo
-	window sellability.Resolver
+	policy PolicyReader
 	log    *slog.Logger
 	now    func() time.Time
 }
 
-// NewScanner wires the scanner. now nil means time.Now.
-func NewScanner(repo AlertScanRepo, window sellability.Resolver, log *slog.Logger, now func() time.Time) *Scanner {
+// NewScanner wires the scanner. now is required.
+func NewScanner(repo AlertScanRepo, policy PolicyReader, log *slog.Logger, now func() time.Time) *Scanner {
 	if repo == nil || log == nil {
 		panic("jobs: NewScanner repo and log required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("jobs: NewScanner now required")
 	}
-	return &Scanner{repo: repo, window: window, log: log, now: now}
+	return &Scanner{repo: repo, policy: policy, log: log, now: now}
 }
 
 // ScanExpiry raises the expiry alerts of one tenant and returns how many were new.
 func (s *Scanner) ScanExpiry(ctx context.Context, tid uuid.UUID) (int, error) {
-	w, err := s.window.Resolve(ctx, tenant.ID(tid.String()))
+	w, err := saleWindow(ctx, s.policy, tenant.ID(tid.String()), s.now())
 	if err != nil {
 		return 0, fmt.Errorf("expiry scan: tenant %s window: %w", tid, err)
 	}
@@ -157,7 +172,7 @@ func (s *Scanner) ScanExpiry(ctx context.Context, tid uuid.UUID) (int, error) {
 	return emitted, nil
 }
 
-func (s *Scanner) scanBatch(ctx context.Context, w sellability.Window, c ExpiryCandidate, at time.Time) (int, error) {
+func (s *Scanner) scanBatch(ctx context.Context, w batch.SaleWindow, c ExpiryCandidate, at time.Time) (int, error) {
 	emitted := 0
 	// Units past the PRINTED expiry that are not set apart: the law requires them
 	// stored apart and marked "Not for sale". Once per batch.
@@ -200,7 +215,7 @@ func (s *Scanner) scanBatch(ctx context.Context, w sellability.Window, c ExpiryC
 
 // ScanReorder raises the reorder alerts of one tenant, once per business day.
 func (s *Scanner) ScanReorder(ctx context.Context, tid uuid.UUID) (int, error) {
-	w, err := s.window.Resolve(ctx, tenant.ID(tid.String()))
+	w, err := saleWindow(ctx, s.policy, tenant.ID(tid.String()), s.now())
 	if err != nil {
 		return 0, fmt.Errorf("reorder scan: tenant %s window: %w", tid, err)
 	}
@@ -245,8 +260,8 @@ type ExpiryScanWorker struct {
 }
 
 // NewExpiryScanWorker wires the worker.
-func NewExpiryScanWorker(repo AlertScanRepo, window sellability.Resolver, log *slog.Logger, now func() time.Time) *ExpiryScanWorker {
-	return &ExpiryScanWorker{repo: repo, scanner: NewScanner(repo, window, log, now), log: log}
+func NewExpiryScanWorker(repo AlertScanRepo, policy PolicyReader, log *slog.Logger, now func() time.Time) *ExpiryScanWorker {
+	return &ExpiryScanWorker{repo: repo, scanner: NewScanner(repo, policy, log, now), log: log}
 }
 
 // Timeout enforces JobTimeout per river canon.
@@ -319,8 +334,8 @@ type ReorderScanWorker struct {
 }
 
 // NewReorderScanWorker wires the worker.
-func NewReorderScanWorker(repo AlertScanRepo, window sellability.Resolver, log *slog.Logger, now func() time.Time) *ReorderScanWorker {
-	return &ReorderScanWorker{repo: repo, scanner: NewScanner(repo, window, log, now), log: log}
+func NewReorderScanWorker(repo AlertScanRepo, policy PolicyReader, log *slog.Logger, now func() time.Time) *ReorderScanWorker {
+	return &ReorderScanWorker{repo: repo, scanner: NewScanner(repo, policy, log, now), log: log}
 }
 
 // Timeout enforces JobTimeout per river canon.

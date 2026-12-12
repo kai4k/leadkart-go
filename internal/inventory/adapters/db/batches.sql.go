@@ -20,7 +20,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_at, updated_at,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id
+       supplier_id, operator_person_id,
+       import_id, source_key
 FROM   inventory.batches
 WHERE  id = $1
 `
@@ -48,6 +49,8 @@ func (q *Queries) GetBatchByID(ctx context.Context, id pgtype.UUID) (InventoryBa
 		&i.QuantityQuarantined,
 		&i.SupplierID,
 		&i.OperatorPersonID,
+		&i.ImportID,
+		&i.SourceKey,
 	)
 	return i, err
 }
@@ -61,7 +64,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_at, updated_at,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id
+       supplier_id, operator_person_id,
+       import_id, source_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    batch_number = $2
@@ -97,6 +101,8 @@ func (q *Queries) GetBatchByProductAndNumber(ctx context.Context, arg GetBatchBy
 		&i.QuantityQuarantined,
 		&i.SupplierID,
 		&i.OperatorPersonID,
+		&i.ImportID,
+		&i.SourceKey,
 	)
 	return i, err
 }
@@ -110,7 +116,7 @@ INSERT INTO inventory.batches (
     mrp_paise, purchase_price_paise,
     quantity_on_hand, version,
     created_at, updated_at,
-    supplier_id, created_by_membership_id, operator_person_id
+    supplier_id, created_by_membership_id, operator_person_id, import_id, source_key
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -118,7 +124,7 @@ INSERT INTO inventory.batches (
     $9, $10,
     $11, $12,
     $13, $14,
-    $15, $16, $17
+    $15, $16, $17, $18, $19
 )
 `
 
@@ -140,6 +146,8 @@ type InsertBatchParams struct {
 	SupplierID                 pgtype.UUID
 	CreatedByMembershipID      pgtype.UUID
 	OperatorPersonID           pgtype.UUID
+	ImportID                   pgtype.UUID
+	SourceKey                  *string
 }
 
 // Batch queries — inventory.batches is tenant-scoped + RLS-FORCE.
@@ -164,6 +172,8 @@ func (q *Queries) InsertBatch(ctx context.Context, arg InsertBatchParams) error 
 		arg.SupplierID,
 		arg.CreatedByMembershipID,
 		arg.OperatorPersonID,
+		arg.ImportID,
+		arg.SourceKey,
 	)
 	return err
 }
@@ -172,12 +182,14 @@ const insertBatches = `-- name: InsertBatches :exec
 INSERT INTO inventory.batches (
     id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
     manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise,
-    supplier_id, created_by_membership_id, operator_person_id, quantity_on_hand, version, created_at, updated_at
+    supplier_id, created_by_membership_id, operator_person_id, import_id, source_key,
+    quantity_on_hand, version, created_at, updated_at
 )
 SELECT u.id, u.product_id, $1::uuid, u.batch_number, u.manufacture_date, u.expiry_date,
        NULLIF(u.manufacturer_name, ''), NULLIF(u.manufacturing_licence_number, ''),
        NULLIF(u.mrp_paise, -1), NULLIF(u.purchase_price_paise, -1),
-       u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.quantity_on_hand, u.version, u.created_at, u.created_at
+       u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.import_id, NULLIF(u.source_key, ''),
+       u.quantity_on_hand, u.version, u.created_at, u.created_at
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::uuid[]) AS product_id,
                unnest($4::text[]) AS batch_number,
@@ -190,9 +202,11 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($11::uuid[]) AS supplier_id,
                unnest($12::uuid[]) AS created_by_membership_id,
                unnest($13::uuid[]) AS operator_person_id,
-               unnest($14::bigint[]) AS quantity_on_hand,
-               unnest($15::bigint[]) AS version,
-               unnest($16::timestamptz[]) AS created_at) AS u
+               unnest($14::uuid[]) AS import_id,
+               unnest($15::text[]) AS source_key,
+               unnest($16::bigint[]) AS quantity_on_hand,
+               unnest($17::bigint[]) AS version,
+               unnest($18::timestamptz[]) AS created_at) AS u
 `
 
 type InsertBatchesParams struct {
@@ -209,6 +223,8 @@ type InsertBatchesParams struct {
 	SupplierIds                 []pgtype.UUID
 	CreatedByMembershipIds      []pgtype.UUID
 	OperatorPersonIds           []pgtype.UUID
+	ImportIds                   []pgtype.UUID
+	SourceKeys                  []string
 	QuantitiesOnHand            []int64
 	Versions                    []int64
 	CreatedAts                  []pgtype.Timestamptz
@@ -239,6 +255,8 @@ func (q *Queries) InsertBatches(ctx context.Context, arg InsertBatchesParams) er
 		arg.SupplierIds,
 		arg.CreatedByMembershipIds,
 		arg.OperatorPersonIds,
+		arg.ImportIds,
+		arg.SourceKeys,
 		arg.QuantitiesOnHand,
 		arg.Versions,
 		arg.CreatedAts,
@@ -289,6 +307,47 @@ func (q *Queries) ListBatchIDsByNumbers(ctx context.Context, arg ListBatchIDsByN
 	return items, nil
 }
 
+const listBatchIDsBySourceKeys = `-- name: ListBatchIDsBySourceKeys :many
+SELECT id, source_key, import_id
+FROM   inventory.batches
+WHERE  tenant_id = $1::uuid
+AND    source_key = ANY($2::text[])
+`
+
+type ListBatchIDsBySourceKeysParams struct {
+	TenantID   pgtype.UUID
+	SourceKeys []string
+}
+
+type ListBatchIDsBySourceKeysRow struct {
+	ID        pgtype.UUID
+	SourceKey *string
+	ImportID  pgtype.UUID
+}
+
+// The batches landed from one of the source keys asked (an import's own claim on the record, design
+// 2026-12-12 section 4.2.1): the record and the import that landed it. Bounded by the keys asked
+// (one chunk's rows); served by uq_batches_source_key.
+func (q *Queries) ListBatchIDsBySourceKeys(ctx context.Context, arg ListBatchIDsBySourceKeysParams) ([]ListBatchIDsBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listBatchIDsBySourceKeys, arg.TenantID, arg.SourceKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBatchIDsBySourceKeysRow
+	for rows.Next() {
+		var i ListBatchIDsBySourceKeysRow
+		if err := rows.Scan(&i.ID, &i.SourceKey, &i.ImportID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBatchesByProductPage = `-- name: ListBatchesByProductPage :many
 SELECT id, product_id, tenant_id, batch_number,
        manufacture_date, expiry_date,
@@ -298,7 +357,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_at, updated_at,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id
+       supplier_id, operator_person_id,
+       import_id, source_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    ($2::boolean OR expiry_date IS NULL OR expiry_date >= $3::date)
@@ -361,6 +421,8 @@ func (q *Queries) ListBatchesByProductPage(ctx context.Context, arg ListBatchesB
 			&i.QuantityQuarantined,
 			&i.SupplierID,
 			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
 		); err != nil {
 			return nil, err
 		}
@@ -445,7 +507,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_at, updated_at,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id
+       supplier_id, operator_person_id,
+       import_id, source_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -500,6 +563,8 @@ func (q *Queries) ListFefoBatchesForProduct(ctx context.Context, arg ListFefoBat
 			&i.QuantityQuarantined,
 			&i.SupplierID,
 			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
 		); err != nil {
 			return nil, err
 		}
@@ -520,7 +585,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_at, updated_at,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id
+       supplier_id, operator_person_id,
+       import_id, source_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -566,6 +632,8 @@ func (q *Queries) ListIncompleteBatchesForProduct(ctx context.Context, arg ListI
 			&i.QuantityQuarantined,
 			&i.SupplierID,
 			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
 		); err != nil {
 			return nil, err
 		}

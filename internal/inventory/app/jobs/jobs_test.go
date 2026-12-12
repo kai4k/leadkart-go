@@ -13,7 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/jobs"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
 
@@ -117,7 +117,7 @@ func TestExpiryScan_OneAlertPerTierCrossedNeverPerDay(t *testing.T) {
 
 	run := func(now time.Time) {
 		t.Helper()
-		w := jobs.NewExpiryScanWorker(repo, sellabilitytest.Resolver(now), silentLogger(), func() time.Time { return now })
+		w := jobs.NewExpiryScanWorker(repo, policytest.Default(), silentLogger(), func() time.Time { return now })
 		if err := w.Work(t.Context(), &river.Job[jobs.ExpiryScanJob]{}); err != nil {
 			t.Fatalf("Work: %v", err)
 		}
@@ -151,7 +151,7 @@ func TestExpiryScan_TheProductThresholdIsAnExtraTierAndFarBatchesAreQuiet(t *tes
 	far := candidate(tid, time.Date(2028, 1, 31, 0, 0, 0, 0, time.UTC), 10, 0, 0, 0)
 	withThreshold := candidate(tid, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), 10, 0, 0, 200) // last sellable day 30 Nov: 190 days
 	repo.candidates[tid] = []jobs.ExpiryCandidate{far, withThreshold}
-	w := jobs.NewExpiryScanWorker(repo, sellabilitytest.Resolver(fixedNow), silentLogger(), clock)
+	w := jobs.NewExpiryScanWorker(repo, policytest.Default(), silentLogger(), clock)
 	if err := w.Work(t.Context(), &river.Job[jobs.ExpiryScanJob]{}); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestExpiryScan_ExpiredStockNotSetApartRaisesOneAlertPerBatch(t *testing.T) 
 	repo.tenants = []uuid.UUID{tid}
 	expired := candidate(tid, time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC), 30, 0, 10, 0) // 20 not set apart
 	repo.candidates[tid] = []jobs.ExpiryCandidate{expired}
-	w := jobs.NewExpiryScanWorker(repo, sellabilitytest.Resolver(fixedNow), silentLogger(), clock)
+	w := jobs.NewExpiryScanWorker(repo, policytest.Default(), silentLogger(), clock)
 	for range 3 {
 		if err := w.Work(t.Context(), &river.Job[jobs.ExpiryScanJob]{}); err != nil {
 			t.Fatal(err)
@@ -192,7 +192,7 @@ func TestExpiryScan_PastTheCutoffButInsideThePrintedMonthIsTierZero(t *testing.T
 	repo := newFake()
 	repo.tenants = []uuid.UUID{tid}
 	repo.candidates[tid] = []jobs.ExpiryCandidate{candidate(tid, time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC), 10, 0, 0, 0)}
-	w := jobs.NewExpiryScanWorker(repo, sellabilitytest.Resolver(fixedNow), silentLogger(), clock)
+	w := jobs.NewExpiryScanWorker(repo, policytest.Default(), silentLogger(), clock)
 	if err := w.Work(t.Context(), &river.Job[jobs.ExpiryScanJob]{}); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestExpiryScan_UsesTheCompanyWarningDays(t *testing.T) {
 	repo.candidates[tid] = []jobs.ExpiryCandidate{candidate(tid, time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), 10, 0, 0, 0)} // 68 days
 	p := commercepolicy.Default()
 	p.Expiry.WarningDays = []int{60, 10}
-	w := jobs.NewExpiryScanWorker(repo, sellabilitytest.ResolverWith(p, fixedNow), silentLogger(), clock)
+	w := jobs.NewExpiryScanWorker(repo, policytest.With(p), silentLogger(), clock)
 	if err := w.Work(t.Context(), &river.Job[jobs.ExpiryScanJob]{}); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestExpiryScan_OneTenantFailingDoesNotStopTheOthersButFailsTheJob(t *testin
 	repo.tenants = []uuid.UUID{bad, good}
 	repo.failTenant = bad
 	repo.candidates[good] = []jobs.ExpiryCandidate{candidate(good, time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), 10, 0, 0, 0)}
-	w := jobs.NewExpiryScanWorker(repo, sellabilitytest.Resolver(fixedNow), silentLogger(), clock)
+	w := jobs.NewExpiryScanWorker(repo, policytest.Default(), silentLogger(), clock)
 	if err := w.Work(t.Context(), &river.Job[jobs.ExpiryScanJob]{}); err == nil {
 		t.Fatal("a failed tenant must fail the job so river retries it")
 	}
@@ -240,7 +240,7 @@ func TestExpiryScan_ListTenantsFailure(t *testing.T) {
 	t.Parallel()
 	repo := newFake()
 	repo.listTenantsErr = errors.New("db down")
-	w := jobs.NewExpiryScanWorker(repo, sellabilitytest.Resolver(fixedNow), silentLogger(), clock)
+	w := jobs.NewExpiryScanWorker(repo, policytest.Default(), silentLogger(), clock)
 	if err := w.Work(t.Context(), &river.Job[jobs.ExpiryScanJob]{}); err == nil {
 		t.Fatal("a listing failure must fail the job")
 	}
@@ -253,7 +253,7 @@ func TestReorderScan_OneAlertPerBusinessDay(t *testing.T) {
 	repo.tenants = []uuid.UUID{tid}
 	repo.reorder[tid] = []jobs.ReorderProduct{{TenantID: tid, ProductID: uuid.New(), SKU: "AMOX", ReorderLevel: 100, StockOnHand: 25}}
 	run := func(now time.Time) {
-		w := jobs.NewReorderScanWorker(repo, sellabilitytest.Resolver(now), silentLogger(), func() time.Time { return now })
+		w := jobs.NewReorderScanWorker(repo, policytest.Default(), silentLogger(), func() time.Time { return now })
 		if err := w.Work(t.Context(), &river.Job[jobs.ReorderScanJob]{}); err != nil {
 			t.Fatal(err)
 		}
@@ -311,7 +311,7 @@ func TestExpiryScan_ARuleChangeThatMovesTheLastSellableDayRaisesTheTierAgain(t *
 		t.Helper()
 		p := commercepolicy.Default()
 		p.Expiry.StopMonthsBefore = stop
-		w := jobs.NewExpiryScanWorker(repo, sellabilitytest.ResolverWith(p, now), silentLogger(), func() time.Time { return now })
+		w := jobs.NewExpiryScanWorker(repo, policytest.With(p), silentLogger(), func() time.Time { return now })
 		if err := w.Work(t.Context(), &river.Job[jobs.ExpiryScanJob]{}); err != nil {
 			t.Fatal(err)
 		}
@@ -335,7 +335,7 @@ func TestExpiryRescanWorker_ScansTheNamedTenantOnly(t *testing.T) {
 	repo.tenants = []uuid.UUID{a, b}
 	repo.candidates[a] = []jobs.ExpiryCandidate{candidate(a, time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), 10, 0, 0, 0)}
 	repo.candidates[b] = []jobs.ExpiryCandidate{candidate(b, time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), 10, 0, 0, 0)}
-	scanner := jobs.NewScanner(repo, sellabilitytest.Resolver(fixedNow), silentLogger(), clock)
+	scanner := jobs.NewScanner(repo, policytest.Default(), silentLogger(), clock)
 	w := jobs.NewExpiryRescanWorker(scanner)
 	if err := w.Work(t.Context(), &river.Job[jobs.ExpiryRescanJob]{Args: jobs.ExpiryRescanJob{TenantID: a.String()}}); err != nil {
 		t.Fatal(err)

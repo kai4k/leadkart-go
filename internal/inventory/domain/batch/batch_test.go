@@ -86,7 +86,7 @@ func TestNew_HappyPath(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("events: %d", len(evs))
 	}
-	added, ok := evs[0].(batch.AddedEvent)
+	added, ok := evs[0].(batch.Registered)
 	if !ok {
 		t.Fatalf("event type: %T", evs[0])
 	}

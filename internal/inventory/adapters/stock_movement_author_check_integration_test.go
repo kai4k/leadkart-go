@@ -29,7 +29,7 @@ func TestStockMovements_ExactlyOneAuthor(t *testing.T) {
 	pool := repoFixture(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	b, err := batch.NewImported(batch.ID(ids.NewV7().String()), pid, rig.tid, rig.actor, uuid.Nil,
-		batch.ImportSpec{BatchNumber: "NB1", ExpiryDate: time.Date(2099, 3, 31, 0, 0, 0, 0, time.UTC)}, fixedNow)
+		testOrigin(), batch.ImportSpec{BatchNumber: "NB1", ExpiryDate: time.Date(2099, 3, 31, 0, 0, 0, 0, time.UTC)}, fixedNow)
 	require.NoError(t, err)
 	require.NoError(t, rig.batches.AddMany(rig.ctx, rig.tid, []*batch.Batch{b}))
 	insert := func(actor, operator any) error {

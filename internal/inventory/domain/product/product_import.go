@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -107,11 +108,13 @@ func isUUID(s string) bool {
 // NewImported constructs a product a workbook import created: SKU and Name are required, every
 // catalogue field may be missing ([Product.MissingFields] names them), the product starts
 // active or inactive as the row says, with the default alert threshold. A value that is
-// present must be valid ([NormaliseImport] drops the invalid ones first). It records no domain
-// event: the import emits one integration event per committed chunk, never one per product (as
-// membership.NewImported). actor and operator are its author ([completeness.CheckAuthor]). Returns
+// present must be valid ([NormaliseImport] drops the invalid ones first). It records [Registered]
+// (source import, with origin), which the repository batches into one integration event per chunk. actor and operator are its author ([completeness.CheckAuthor]). Returns
 // [ErrInvalid] (wrapped) on violation.
-func NewImported(id ID, tenantID tenant.ID, actor membership.ID, operator uuid.UUID, spec ImportSpec, now time.Time) (*Product, error) {
+func NewImported(id ID, tenantID tenant.ID, actor membership.ID, operator uuid.UUID, origin bulkimport.Origin, spec ImportSpec, now time.Time) (*Product, error) {
+	if origin == (bulkimport.Origin{}) {
+		return nil, fmt.Errorf("%w: origin required (the import and the row's source key)", ErrInvalid)
+	}
 	for _, f := range []struct{ name, val string }{{"id", id.String()}, {"tenantID", tenantID.String()}} {
 		if err := validateUUID(f.name, f.val); err != nil {
 			return nil, err
@@ -176,7 +179,7 @@ func NewImported(id ID, tenantID tenant.ID, actor membership.ID, operator uuid.U
 		ownBrand = &v
 	}
 	now = now.UTC()
-	return &Product{
+	p := &Product{
 		id: id, tenantID: tenantID, sku: sku, name: name,
 		dosageForm: dosage, packSize: packSize, hsnCode: hsn,
 		gstRateBps: spec.GSTRateBps, hasGSTRate: hasRate, gstRateID: extra.gstRateID,
@@ -185,8 +188,11 @@ func NewImported(id ID, tenantID tenant.ID, actor membership.ID, operator uuid.U
 		defaultSaleRatePaise: spec.DefaultSaleRatePaise, composition: extra.composition,
 		drugScheduleClassID: extra.drugScheduleClassID,
 		createdBy:           actor, operatorPersonID: operator,
+		origin:    origin,
 		createdAt: now, updatedAt: now,
-	}, nil
+	}
+	p.record(Registered{ProductID: id, TenantID: tenantID, ActorID: actor, Source: SourceImport, Origin: origin, At: now})
+	return p, nil
 }
 
 // Presence is what a product's gaps are judged on: its optional catalogue fields. A read model

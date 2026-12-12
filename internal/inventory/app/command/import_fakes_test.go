@@ -2,87 +2,73 @@ package command_test
 
 import (
 	"context"
-	"slices"
 	"strings"
+	"testing"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product/producttest"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
 
-// fakeLedger is the imports module's ledger as a kind sees it, in memory: what earlier imports
-// claimed, per kind, and every Land a commit ran.
-type fakeLedger struct {
-	known map[bulkimport.Kind]map[string]bulkimport.Known
-	lands []landCall
+// landedProduct adds to repo the product an earlier import landed under key (the record carries its own
+// key, design 2026-12-12 section 4.2.1).
+func landedProduct(t *testing.T, repo *producttest.FakeRepository, tid tenant.ID, key string) *product.Product {
+	t.Helper()
+	p, err := product.NewImported(testNewProductID(), tid, newMembershipID(t), uuid.Nil, bulkimport.Origin{ImportID: uuid.New(), SourceKey: key},
+		product.ImportSpec{SKU: "LANDED-" + key, Name: "Landed " + key, Active: true}, fixedNow)
+	require.NoError(t, err)
+	require.NoError(t, repo.AddMany(t.Context(), tid, []*product.Product{p}))
+	return p
 }
 
-type landCall struct {
-	importID uuid.UUID
-	kind     bulkimport.Kind
-	actor    bulkimport.Actor
-	landing  bulkimport.Landing
-}
-
-func newFakeLedger() *fakeLedger {
-	return &fakeLedger{known: map[bulkimport.Kind]map[string]bulkimport.Known{}}
-}
-
-// claimed records key of kind as landed by an earlier import, with its record.
-func (l *fakeLedger) claimed(kind bulkimport.Kind, key, recordID string) {
-	if l.known[kind] == nil {
-		l.known[kind] = map[string]bulkimport.Known{}
+// chunkFacts is the facts the chunk event carried: the one feed of the Import inbox.
+func chunkFacts(t *testing.T, ev integrationevents.Event) bulkimport.ChunkFacts {
+	t.Helper()
+	switch e := ev.(type) {
+	case integrationevents.ProductsImportedV1:
+		return e.ChunkFacts
+	case integrationevents.BatchesImportedV1:
+		return e.ChunkFacts
 	}
-	l.known[kind][key] = bulkimport.Known{RecordID: recordID, ImportID: uuid.New()}
+	t.Fatalf("not a chunk event: %T", ev)
+	return bulkimport.ChunkFacts{}
 }
 
-func (l *fakeLedger) Known(_ context.Context, _ tenancy.ID, kind bulkimport.Kind, keys []string) (map[string]bulkimport.Known, error) {
-	out := map[string]bulkimport.Known{}
-	for _, k := range keys {
-		if v, ok := l.known[kind][k]; ok {
-			out[k] = v
-		}
-	}
-	return out, nil
-}
-
-func (l *fakeLedger) Land(_ context.Context, _ tenancy.ID, importID uuid.UUID, kind bulkimport.Kind, actor bulkimport.Actor, landing bulkimport.Landing) (int, error) {
-	l.lands = append(l.lands, landCall{importID: importID, kind: kind, actor: actor, landing: landing})
-	if l.known[kind] == nil {
-		l.known[kind] = map[string]bulkimport.Known{}
-	}
-	for k, id := range landing.Claims {
-		l.known[kind][k] = bulkimport.Known{RecordID: id, ImportID: importID}
-	}
-	return len(landing.Holds), nil
-}
-
-// heldKeys is the source keys the last Land held, in order.
-func (l *fakeLedger) heldKeys() []string {
-	if len(l.lands) == 0 {
-		return nil
-	}
+// heldKeys is the source keys a chunk held, in order.
+func heldKeys(f bulkimport.ChunkFacts) []string {
 	var out []string
-	for _, h := range l.lands[len(l.lands)-1].landing.Holds {
+	for _, h := range f.Holds {
 		out = append(out, h.SourceKey)
 	}
 	return out
 }
 
-// fakeSuppliers answers the supplier facts of a fixed list.
-type fakeSuppliers struct{ list []command.SupplierFact }
+// fakeSuppliers answers the supplier facts of a fixed list; keys maps the source keys suppliers landed
+// under to their ids.
+type fakeSuppliers struct {
+	list []command.SupplierFact
+	keys map[string]string
+}
 
-func (s fakeSuppliers) Facts(_ context.Context, _ tenant.ID, ids, names []string) (command.SupplierFactSet, error) {
-	out := command.SupplierFactSet{ByID: map[string]command.SupplierFact{}, ByName: map[string]command.SupplierFact{}}
+func newFakeSuppliers(list ...command.SupplierFact) *fakeSuppliers {
+	return &fakeSuppliers{list: list, keys: map[string]string{}}
+}
+
+func (s *fakeSuppliers) Facts(_ context.Context, _ tenant.ID, ask command.SupplierFactsAsk) (command.SupplierFactSet, error) {
+	out := command.SupplierFactSet{ByKey: map[string]command.SupplierFact{}, ByName: map[string]command.SupplierFact{}}
 	for _, f := range s.list {
-		if slices.Contains(ids, f.ID) {
-			out.ByID[f.ID] = f
+		for _, k := range ask.Keys {
+			if s.keys[k] == f.ID {
+				out.ByKey[k] = f
+			}
 		}
-		for _, n := range names {
+		for _, n := range ask.Names {
 			if strings.EqualFold(strings.TrimSpace(n), f.Name) {
 				out.ByName[n] = f
 			}
