@@ -132,7 +132,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	// the Import inbox serves its retry only when wired (cmd/api, withInboxRetry): mounted wired, as in production
 	importsports.AddRoutes(mux, log, importsapp.Application{Commands: importsapp.Commands{
 		RetryRow: &importscommand.RetryRowHandler{}}}, verifier, validator)
-	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, nil, nil, verifier, validator)
+	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, homequery.ApprovalQueueHandler{}, nil, verifier, validator)
 	// The Home serves GET /data-completeness only when wired (cmd/api buildHomeApp): mounted wired, as in production
 	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []homequery.CompletenessCounter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})
 	homeports.AddCompletenessRoutes(mux, log, &dataCompleteness, verifier, validator)

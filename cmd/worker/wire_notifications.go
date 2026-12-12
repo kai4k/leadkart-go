@@ -62,6 +62,7 @@ func wireNotifications(deps hostDeps) moduleWiring {
 
 	handlers := notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub,
 		notificationsEmailChangeSub)
+	handlers = append(handlers, notificationssubscribers.MembersRegisteredHandlers(notificationssubscribers.NewMembersRegisteredSubscriber(notificationsCreate))...)
 	handlers = append(handlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	handlers = append(handlers, notificationssubscribers.PurchaseAlertHandlers(notificationsPurchaseAlertSub)...)
 	// One device per login (ADR 0079 amendment fix round 1): a sign-in that ends the login's earlier

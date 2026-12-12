@@ -77,6 +77,7 @@ type OrderApprovals struct {
 }
 
 // PermissionRequestLister is Identity's permission-request approver queue for the caller of ctx.
+// The request context carries the caller; a context without one reads as a caller who decides nothing.
 type PermissionRequestLister interface {
 	OldestDecidable(ctx context.Context, tenantID tenancy.ID, rows int) (PermissionRequests, error)
 }
@@ -87,6 +88,7 @@ type OrderApprovalLister interface {
 }
 
 // EmailChangeLister is Identity's email-change approver queue for the caller of ctx.
+// The request context carries the caller, as for [PermissionRequestLister].
 type EmailChangeLister interface {
 	Decidable(ctx context.Context, tenantID tenancy.ID, window int) (EmailChangeRequests, error)
 }
@@ -96,8 +98,8 @@ type MemberNamer interface {
 	MemberNames(ctx context.Context, tenantID tenancy.ID, membershipIDs []string) (map[string]homefacts.MemberName, error)
 }
 
-// ApprovalQueueHandler composes the caller's approver queue over the three queues. A queue left nil
-// is one nobody can decide in (a fixture that opts out).
+// ApprovalQueueHandler composes the caller's approver queue over the three queues. The zero
+// value decides nothing.
 type ApprovalQueueHandler struct {
 	permissions  PermissionRequestLister
 	orders       OrderApprovalLister
@@ -105,10 +107,11 @@ type ApprovalQueueHandler struct {
 	names        MemberNamer
 }
 
-// NewApprovalQueueHandler wires the handler: the names are required, each queue optional.
+// NewApprovalQueueHandler wires the handler: every queue and the names are required (the zero
+// [ApprovalQueueHandler] is the one "nothing wired" form).
 func NewApprovalQueueHandler(permissions PermissionRequestLister, orders OrderApprovalLister, emailChanges EmailChangeLister, names MemberNamer) ApprovalQueueHandler {
-	if names == nil {
-		panic("query: NewApprovalQueueHandler names required")
+	if permissions == nil || orders == nil || emailChanges == nil || names == nil {
+		panic("query: NewApprovalQueueHandler permissions, orders, email changes and names required")
 	}
 	return ApprovalQueueHandler{permissions: permissions, orders: orders, emailChanges: emailChanges, names: names}
 }

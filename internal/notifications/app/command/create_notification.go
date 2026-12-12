@@ -46,7 +46,7 @@ type CreateNotificationHandler struct {
 }
 
 // NewCreateNotificationHandler wires the handler. newID is required
-// (TestArch_HandlersInjectIDFactory); now nil → time.Now.
+// (TestArch_HandlersInjectIDFactory); a nil now panics.
 func NewCreateNotificationHandler(repo notification.Repository, now func() time.Time, newID func() notification.ID) CreateNotificationHandler {
 	if newID == nil {
 		panic("command: NewCreateNotificationHandler newID required")

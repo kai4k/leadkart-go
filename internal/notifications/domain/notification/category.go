@@ -94,8 +94,10 @@ const (
 	// is sent, the inbox is how the member learns it).
 	CategoryEmailChange Category = "email_change"
 
-	// CategoryMembersImported — people were imported to report to the recipient (an existing
-	// manager), one summary per chunk (identity.members_imported.v1).
+	// CategoryMembersImported — people were added to report to the recipient (a manager who was Active
+	// at registration), one summary per event, on both the manual and the import path
+	// (identity.members_registered.v1, owner decision D4). The name is the wire value of the first path built;
+	// the notice carries no author because the event names no actor (staff imports have none, ADR 0076).
 	CategoryMembersImported Category = "members_imported"
 
 	// CategoryMemberSignedInElsewhere — a member of the recipient's company signed in on another device,

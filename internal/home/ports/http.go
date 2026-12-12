@@ -32,9 +32,9 @@ const (
 type TargetReachFor func(ctx context.Context, team query.TeamReader) (leadscope.Reach, error)
 
 // AddRoutes registers the Home summary. team reads the reporting tree for the team
-// scope; approvals is the approver queue (nil: nobody decides); targetReach is the sales-target
+// scope; approvals is the approver queue (the zero value: nobody decides); targetReach is the sales-target
 // reach (nil reaches nobody); the handler is built by the composition root.
-func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, team query.TeamReader, approvals *query.ApprovalQueueHandler, targetReach TargetReachFor, verifier authn.Verifier, stampValidator authn.StampValidator) {
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, team query.TeamReader, approvals query.ApprovalQueueHandler, targetReach TargetReachFor, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
@@ -48,7 +48,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, h query.SummaryHandler, tea
 	mux.Handle("GET /api/v1/home/summary", authn.RejectTenantScope(signedIn(handleSummary(log, h, team, approvals, targetReach))))
 }
 
-func handleSummary(log *slog.Logger, h query.SummaryHandler, team query.TeamReader, approvals *query.ApprovalQueueHandler, targetReach TargetReachFor) http.Handler {
+func handleSummary(log *slog.Logger, h query.SummaryHandler, team query.TeamReader, approvals query.ApprovalQueueHandler, targetReach TargetReachFor) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenantID, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
@@ -71,9 +71,7 @@ func handleSummary(log *slog.Logger, h query.SummaryHandler, team query.TeamRead
 		q := query.Query{
 			TenantID: tenancy.ID(tenantID), MembershipID: claims.MembershipID, Kind: kind, Has: has, Scope: scope, Tier: tier(scope, has(p.ReadTeam)),
 		}
-		if approvals != nil {
-			q.Approvals = approvals.For(callerOf(r.Context()))
-		}
+		q.Approvals = approvals.For(callerOf(r.Context()))
 		if targetReach != nil {
 			q.TargetReach = func(ctx context.Context) (leadscope.Reach, error) { return targetReach(ctx, team) }
 		}
