@@ -14,6 +14,8 @@ package adapters_test
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,5 +100,51 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 			}
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.query, mode, got)
 		}
+	}
+}
+
+// ListOpenInboxTwins (the hold's refresh probe) probes the open-twin unique index once per held row:
+// 500 held rows against a company of 20,000, under a custom and a generic plan, never a scan.
+func TestInbox_ListOpenTwinsUsesTheTwinIndex(t *testing.T) {
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "imports.inbox_rows", Where: `tenant_id IN (SELECT md5('tw' || g)::uuid FROM generate_series(0, 4) g)`})
+	_, err = owner.Exec(ctx, `INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload,
+			reasons, status, created_by_membership_id, created_at, updated_at)
+		SELECT gen_random_uuid(), md5('tw' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, 'products', 'P' || g,
+		       sha256(g::text::bytea), jsonb_build_object('source_key', 'P' || g),
+		       '[{"code":"clashes_with","field":"sku"}]'::jsonb, 'open', gen_random_uuid(), now(), now()
+		FROM generate_series(1, 100000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE imports.inbox_rows`)
+	require.NoError(t, err)
+	var tid uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('tw1')::uuid`).Scan(&tid))
+	kinds, keys, prints := make([]string, 500), make([]string, 500), make([]string, 500)
+	for i := range kinds {
+		g := 1 + 5*i // company tw1 holds g % 5 = 1
+		kinds[i], keys[i] = "products", fmt.Sprintf("P%d", g)
+		var fp string
+		require.NoError(t, owner.QueryRow(ctx, `SELECT encode(sha256($1::text::bytea), 'hex')`, strconv.Itoa(g)).Scan(&fp))
+		prints[i] = `"\\x` + fp + `"` // a bytea[] literal's element
+	}
+
+	st := pgtest.ShippedStatement(t, "sql/inbox.sql", "ListOpenInboxTwins")
+	args := st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "kinds": kinds, "source_keys": keys, "fingerprints": "{" + strings.Join(prints, ",") + "}"})
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+	} {
+		dbtx, err := importsPool(t).Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
+		got, err := plan(dbtx)
+		require.NoError(t, dbtx.Rollback(ctx))
+		require.NoError(t, err)
+		t.Logf("ListOpenInboxTwins (%s plan):\n%s", mode, got)
+		require.Contains(t, pgtest.IndexNames(got), "uq_imports_inbox_rows_open_twin", "%s plan misses the twin index:\n%s", mode, got)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans the table:\n%s", mode, got)
 	}
 }

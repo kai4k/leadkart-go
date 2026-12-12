@@ -388,14 +388,14 @@ func TestImportLogRepository_PerRowChunkAndRetry(t *testing.T) {
 	t.Parallel()
 	repo, tx := newRepo(t)
 	tid := tenant.ID(uuid.NewString())
-	h := command.NewRecordChunkHandler(tx, repo.Chunks(), repo)
+	h := command.NewRecordChunkHandler(repo.Chunks(), repo)
 	imp := uuid.New()
 	base := bulkimport.ChunkFacts{ImportID: imp, Kind: bulkimport.KindBatches, FileName: "import.xlsx", OperatorPersonID: uuid.New()}
 	commit, retry := base, base
 	commit.ChunkID, commit.Created, commit.Incomplete, commit.AlreadyThere, commit.Failed, commit.LastChunk, commit.At = uuid.New(), 8, 3, 1, 2, true, t0
 	retry.ChunkID, retry.Created, retry.Retry, retry.At = uuid.New(), 1, true, t0.Add(time.Hour)
 	for _, o := range []command.ChunkOutcome{{Facts: commit, TenantID: tid, Committed: true}, {Facts: retry, TenantID: tid, Committed: true}, {Facts: retry, TenantID: tid, Committed: true}} {
-		require.NoError(t, h.Handle(t.Context(), o))
+		require.NoError(t, recordIn(t, tx, h, o))
 	}
 	e, err := repo.GetByID(t.Context(), tid, importlog.ID(imp.String()))
 	require.NoError(t, err)

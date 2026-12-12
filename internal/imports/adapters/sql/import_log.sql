@@ -43,3 +43,7 @@ AND    kind = sqlc.arg('kind')
 AND    (started_at, id) < (sqlc.arg('cursor_started_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY started_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: ExistsImportChunk :one
+-- Whether the chunk is in the ledger (its apply to the inbox is then done; primary key lookup).
+SELECT EXISTS (SELECT 1 FROM imports.import_chunks WHERE tenant_id = sqlc.arg('tenant_id') AND chunk_id = sqlc.arg('chunk_id'));
