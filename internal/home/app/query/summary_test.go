@@ -279,8 +279,7 @@ func TestAWidgetTheCallerMayNotSeeIsAbsent_AndItsFactsAreNeverRead(t *testing.T)
 
 func TestScopeIsResolvedOnce_AndEveryWidgetReadsInsideIt(t *testing.T) {
 	t.Parallel()
-	team, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
-	require.NoError(t, err)
+	team := leadscope.Resolve(leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"}, nil)
 	o := &fakeOrders{recent: []homefacts.OrderRow{{ID: "o1", Number: "SO-0007", CustomerLeadID: "l1", State: "packing", TotalPaise: 1290000}}}
 	l := &fakeLeads{names: leadNames{"l1": {Name: "Dr. Kulkarni Clinic", City: "Pune"}}}
 	a := &fakeAssigned{ids: []string{"l1", "l2"}}

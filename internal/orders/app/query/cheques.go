@@ -277,7 +277,7 @@ func (h GetChequeHandler) visible(ctx context.Context, q GetChequeQuery) (*chequ
 	if err != nil {
 		return nil, err
 	}
-	ok, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), c.CustomerLeadID())
+	ok, err := LeadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), c.CustomerLeadID())
 	if err != nil {
 		return nil, fmt.Errorf("orders get_cheque: scope: %w", err)
 	}

@@ -155,7 +155,7 @@ func (h GetOpeningReceivableHandler) visible(ctx context.Context, q GetOpeningRe
 	if err != nil {
 		return nil, err
 	}
-	ok, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), o.CustomerLeadID())
+	ok, err := LeadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), o.CustomerLeadID())
 	if err != nil {
 		return nil, fmt.Errorf("orders get_opening_receivable: scope: %w", err)
 	}

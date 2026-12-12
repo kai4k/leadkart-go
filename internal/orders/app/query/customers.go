@@ -135,7 +135,7 @@ func (c customerNames) nameQuotations(ctx context.Context, tid tenant.ID, rows [
 // ran (an empty list then means "nothing matches").
 func (c customerNames) leadFilter(ctx context.Context, tid tenant.ID, query string, scope leadscope.Scope, leads LeadSource) (ids []string, restricted bool, err error) {
 	if query == "" {
-		return scope.LeadFilter(ctx, leads, tenancy.ID(tid))
+		return leadIDsInScope(ctx, scope, leads, tenancy.ID(tid))
 	}
 	if c.dir == nil {
 		return nil, true, errors.New("customer search needs the lead directory wired")

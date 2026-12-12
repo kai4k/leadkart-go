@@ -337,7 +337,7 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 			// 404 lead_not_found for a lead that does not exist, whatever the caller's scope
 			// (the whole-company scope included), and for one outside the scope (review G4 M-1)
 			var found bool
-			found, visible, err = scope.LeadAccess(r.Context(), a.Leads, tenancy.ID(tid), lead)
+			found, visible, err = query.LeadAccess(r.Context(), scope, a.Leads, tenancy.ID(tid), lead)
 			if err != nil {
 				internal(w, log, r, "create quotation: scope check", err)
 				return

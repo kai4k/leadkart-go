@@ -10,7 +10,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -55,10 +54,6 @@ func (l leadsOf) AssigneeOf(_ context.Context, _ tenancy.ID, lead string) (strin
 	return a, ok, nil
 }
 
-type noTeam struct{}
-
-func (noTeam) Subtree(context.Context, tenancy.ID, string) ([]hierarchy.Node, error) { return nil, nil }
-
 func notes(n int) []query.ConsignmentNoteView {
 	base := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 	out := make([]query.ConsignmentNoteView, n)
@@ -70,8 +65,7 @@ func notes(n int) []query.ConsignmentNoteView {
 
 func scope(t *testing.T, in leadscope.Input) leadscope.Scope {
 	t.Helper()
-	s, err := leadscope.Resolve(t.Context(), noTeam{}, tenancy.ID(tidT), in)
-	require.NoError(t, err)
+	s := leadscope.Resolve(in, nil)
 	return s
 }
 

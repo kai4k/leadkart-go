@@ -69,8 +69,9 @@ func (f teamFake) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarc
 
 func scopeOf(t *testing.T, in leadscope.Input) leadscope.Scope {
 	t.Helper()
-	s, err := leadscope.Resolve(t.Context(), teamFake{under: map[string][]string{scopeMe: {scopeMe, scopeReport}}}, scopeTenant, in)
+	nodes, err := teamFake{under: map[string][]string{scopeMe: {scopeMe, scopeReport}}}.Subtree(t.Context(), scopeTenant, in.TeamRoot())
 	require.NoError(t, err)
+	s := leadscope.Resolve(in, nodes)
 	return s
 }
 

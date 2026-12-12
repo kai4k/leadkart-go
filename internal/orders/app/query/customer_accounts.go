@@ -112,7 +112,7 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: policy: %w", err)
 	}
-	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
+	leadIDs, restricted, err := leadIDsInScope(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID))
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
 	}
@@ -189,7 +189,7 @@ func (h GetCustomerAccountHandler) InScope(ctx context.Context, q GetCustomerAcc
 	}
 	// an unknown lead is never visible, whatever the caller's scope (a company-wide caller included):
 	// an account belongs to a customer that exists in the company
-	found, visible, err := q.Scope.LeadAccess(ctx, h.leads, tenancy.ID(q.TenantID), q.CustomerLeadID)
+	found, visible, err := LeadAccess(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), q.CustomerLeadID)
 	if err != nil {
 		return fmt.Errorf("orders get_customer_account: scope: %w", err)
 	}

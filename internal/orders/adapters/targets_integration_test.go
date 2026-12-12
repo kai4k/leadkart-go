@@ -224,8 +224,9 @@ func TestSetTargets_AcrossMonths_IsOneTransaction(t *testing.T) {
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	now := func() time.Time { return time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC) }
 	h := command.NewSetTargetsHandler(tx, repo, onePerson{id: rep}, noProducts{}, func(context.Context, tenant.ID) (int, error) { return 330, nil }, now)
-	reach, err := leadscope.ResolveReach(ctx, underMe{manager: manager, rep: rep}, tenancy.ID(tid.String()), leadscope.ReachInput{MembershipID: manager, Team: true})
+	nodes, err := underMe{manager: manager, rep: rep}.Subtree(ctx, tenancy.ID(tid.String()), manager)
 	require.NoError(t, err)
+	reach := leadscope.ResolveReach(leadscope.ReachInput{MembershipID: manager, Team: true}, nodes)
 	v := func(n int64) *int64 { return &n }
 	spread := func(marchVersion int) command.SetTargetsCommand {
 		return command.SetTargetsCommand{TenantID: tid, Actor: membership.ID(manager), Reach: reach, Plans: []command.TargetPlanInput{

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/handover"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -107,10 +108,15 @@ func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCom
 	}
 	in := cmd.Reach
 	in.MembershipID = cmd.Plan.RequestedBy
-	scope, err := leadscope.Resolve(ctx, h.team, tenancy.ID(cmd.TenantID.String()), in)
-	if err != nil {
-		return fmt.Errorf("crm member handover: caller's scope: %w", err)
+	var subtree []hierarchy.Node
+	if root := in.TeamRoot(); root != "" {
+		nodes, err := h.team.Subtree(ctx, tenancy.ID(cmd.TenantID.String()), root)
+		if err != nil {
+			return fmt.Errorf("crm member handover: caller's scope: %w", err)
+		}
+		subtree = nodes
 	}
+	scope := leadscope.Resolve(in, subtree)
 	out, err := handover.Run(ctx, cmd.Plan, leadMover{h: h, tid: cmd.TenantID, plan: cmd.Plan, scope: scope})
 	if err != nil {
 		return fmt.Errorf("crm member handover: %w", err)

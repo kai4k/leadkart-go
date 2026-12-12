@@ -24,11 +24,15 @@ type LeadFilter struct {
 // notesLeadFilter resolves the caller's ORDERS scope into the [LeadFilter] of a note read. A restricted
 // filter with no id means the caller sees no note: the read can answer empty without running.
 func notesLeadFilter(ctx context.Context, scope leadscope.Scope, leads LeadSource, tenantID tenant.ID) (LeadFilter, error) {
-	ids, restricted, err := scope.LeadFilter(ctx, leads, tenancy.ID(tenantID))
+	members, restricted := scope.LeadFilter()
+	if !restricted || len(members) == 0 {
+		return LeadFilter{Restricted: restricted}, nil
+	}
+	ids, err := leads.LeadIDsAssignedTo(ctx, tenancy.ID(tenantID), members)
 	if err != nil {
 		return LeadFilter{}, fmt.Errorf("notes lead filter: %w", err)
 	}
-	return LeadFilter{Restricted: restricted, IDs: ids}, nil
+	return LeadFilter{Restricted: true, IDs: ids}, nil
 }
 
 // SeesNothing reports a restricted filter that holds no lead.

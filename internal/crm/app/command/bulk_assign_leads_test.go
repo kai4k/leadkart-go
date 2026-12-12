@@ -10,7 +10,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
@@ -163,10 +162,7 @@ func TestBulkAssign_TargetRules(t *testing.T) {
 	}
 
 	next := w.leadOf(t, memLeaver, "")
-	ownScope, err := leadscope.Resolve(t.Context(), teamOf{}, tenancy.ID(testTenantID), leadscope.Input{MembershipID: memActor})
-	if err != nil {
-		t.Fatal(err)
-	}
+	ownScope := leadscope.Resolve(leadscope.Input{MembershipID: memActor}, nil)
 	_, err = w.bulk.Handle(t.Context(), command.BulkAssignLeadsCommand{TenantID: testTenantID, ToAssignee: memHeir, ActedBy: memActor, Reason: "r", LeadIDs: []crmlead.ID{next},
 		Scope: ownScope}) // an own scope hands a lead to nobody else
 	if !errors.Is(err, command.ErrAssigneeNotEligible) || w.holder(t, next) != memLeaver {

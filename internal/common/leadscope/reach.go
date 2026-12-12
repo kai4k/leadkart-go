@@ -1,13 +1,9 @@
 package leadscope
 
 import (
-	"context"
-	"errors"
-	"fmt"
 	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // Reach is whom a caller may act on in a write about members that follows the reporting tree
@@ -42,33 +38,37 @@ type ReachInput struct {
 	Team         bool
 }
 
-// ResolveReach turns the caller's tier into a Reach. The team tier reads the caller's subtree
-// once; a team input with no reader is a wiring error, never a silent "nobody".
-func ResolveReach(ctx context.Context, team interface {
-	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
-}, tenantID tenancy.ID, in ReachInput) (Reach, error) {
+// TeamRoot is the member whose reporting subtree [ResolveReach] needs, in canonical form: the
+// caller, when the input holds the team tier and nothing wider. "" means ResolveReach needs no
+// tree, and the caller reads none.
+func (in ReachInput) TeamRoot() string {
+	if in.AnyRank || in.Company || !in.Team {
+		return ""
+	}
+	self, _ := canonicalUUID(in.MembershipID)
+	return self
+}
+
+// ResolveReach turns the caller's tier into a Reach. subtree is the reporting tree under
+// [ReachInput.TeamRoot], which the caller reads through its own TeamReader port when TeamRoot is
+// not ""; it is ignored otherwise.
+func ResolveReach(in ReachInput, subtree []hierarchy.Node) Reach {
 	self, _ := canonicalUUID(in.MembershipID)
 	switch {
 	case in.AnyRank:
-		return Reach{self: self, company: true, anyRank: true}, nil
+		return Reach{self: self, company: true, anyRank: true}
 	case in.Company:
-		return Reach{self: self, company: true, rank: in.Rank}, nil
+		return Reach{self: self, company: true, rank: in.Rank}
 	case !in.Team || self == "":
-		return Reach{}, nil
-	case team == nil:
-		return Reach{}, errors.New("leadscope: team reach needs a TeamReader")
-	}
-	nodes, err := team.Subtree(ctx, tenantID, self)
-	if err != nil {
-		return Reach{}, fmt.Errorf("leadscope: list team: %w", err)
+		return Reach{}
 	}
 	r := Reach{self: self}
-	for _, n := range nodes {
+	for _, n := range subtree {
 		if c, ok := canonicalUUID(n.ID); ok && c != self && !slices.Contains(r.team, c) {
 			r.team = append(r.team, c)
 		}
 	}
-	return r, nil
+	return r
 }
 
 // Company reports whether the reach is company-wide (members are then not enumerated: the

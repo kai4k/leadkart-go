@@ -305,7 +305,7 @@ func handleRecordCheque(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "record cheque: scope", err)
 			return
 		}
-		visible, err := scope.CanSeeLead(r.Context(), a.Leads, tenancy.ID(tid), leadID)
+		visible, err := query.LeadVisible(r.Context(), scope, a.Leads, tenancy.ID(tid), leadID)
 		if err != nil {
 			internal(w, log, r, "record cheque: lead scope", err)
 			return
@@ -362,7 +362,7 @@ func handleRecordChequeSeries(log *slog.Logger, a app.Application) http.Handler 
 			internal(w, log, r, "record cheque series: scope", err)
 			return
 		}
-		visible, err := scope.CanSeeLead(r.Context(), a.Leads, tenancy.ID(tid), leadID)
+		visible, err := query.LeadVisible(r.Context(), scope, a.Leads, tenancy.ID(tid), leadID)
 		if err != nil {
 			internal(w, log, r, "record cheque series: lead scope", err)
 			return

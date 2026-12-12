@@ -2,6 +2,8 @@ package authn
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -219,6 +221,23 @@ type teamReader interface {
 	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
 }
 
+// subtreeUnder reads the reporting tree under root for the two resolvers below (common/leadscope
+// is pure; root is the input's TeamRoot). "" reads nothing. A team tier with no reader is a
+// wiring error, never a silent downgrade to own.
+func subtreeUnder(ctx context.Context, team teamReader, tenantID tenancy.ID, root string) ([]hierarchy.Node, error) {
+	if root == "" {
+		return nil, nil
+	}
+	if team == nil {
+		return nil, errors.New("authn: a team tier needs a TeamReader")
+	}
+	nodes, err := team.Subtree(ctx, tenantID, root)
+	if err != nil {
+		return nil, fmt.Errorf("authn: list team: %w", err)
+	}
+	return nodes, nil
+}
+
 // ResolveLeadScope is the ONE place a caller's permissions become the scope of
 // lead-linked records they may read (ADR 0075, 0076): perms.ReadAll (or operator
 // reach, or tenant.admin through [Satisfies]) = the whole company; perms.ReadTeam
@@ -235,7 +254,11 @@ func ResolveLeadScope(ctx context.Context, team teamReader, perms leadscope.Perm
 		return leadscope.Scope{}, nil
 	}
 	tenantID, _ := EffectiveTenantID(ctx)
-	return leadscope.Resolve(ctx, team, tenancy.ID(tenantID), in)
+	nodes, err := subtreeUnder(ctx, team, tenancy.ID(tenantID), in.TeamRoot())
+	if err != nil {
+		return leadscope.Scope{}, err
+	}
+	return leadscope.Resolve(in, nodes), nil
 }
 
 // ReachPerms names the permissions of one write about members: Company is the company-wide
@@ -263,7 +286,11 @@ func ResolveReach(ctx context.Context, team teamReader, perms ReachPerms) (leads
 		Team:         perms.Team != "" && Satisfies(ctx, perms.Team),
 	}
 	tenantID, _ := EffectiveTenantID(ctx)
-	return leadscope.ResolveReach(ctx, team, tenancy.ID(tenantID), in)
+	nodes, err := subtreeUnder(ctx, team, tenancy.ID(tenantID), in.TeamRoot())
+	if err != nil {
+		return leadscope.Reach{}, err
+	}
+	return leadscope.ResolveReach(in, nodes), nil
 }
 
 // LeadScopeInput is what [ResolveLeadScope] resolves: the caller's own membership and which scope

@@ -10,7 +10,7 @@ func TestResolveReach(t *testing.T) {
 	t.Parallel()
 	const above = "0190a000-0000-7000-8000-00000000000d"
 	// me manages report; peer sits beside me, above sits over me
-	team := &fakeTeam{under: map[string][]string{me: {me, report}}}
+	mine := subtree([]string{me, report})
 	type member struct {
 		id   string
 		rank int
@@ -39,10 +39,7 @@ func TestResolveReach(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			r, err := leadscope.ResolveReach(t.Context(), team, tid, tt.in)
-			if err != nil {
-				t.Fatal(err)
-			}
+			r := leadscope.ResolveReach(tt.in, mine)
 			for m, want := range tt.covers {
 				if got := r.Covers(m.id, m.rank); got != want {
 					t.Errorf("Covers(%s, rank %d) = %v, want %v", m.id, m.rank, got, want)
@@ -52,17 +49,37 @@ func TestResolveReach(t *testing.T) {
 	}
 }
 
-func TestResolveReach_TeamNeedsAReaderAndTheZeroReachCoversNobody(t *testing.T) {
+// The caller reads a subtree only for the team tier with nothing wider and a usable identity.
+func TestReachInput_TeamRoot(t *testing.T) {
 	t.Parallel()
-	if _, err := leadscope.ResolveReach(t.Context(), nil, tid, leadscope.ReachInput{MembershipID: me, Team: true}); err == nil {
-		t.Error("a team reach without a reader is a wiring error")
+	for name, tc := range map[string]struct {
+		in   leadscope.ReachInput
+		want string
+	}{
+		"team":                {leadscope.ReachInput{MembershipID: me, Team: true}, me},
+		"company needs none":  {leadscope.ReachInput{MembershipID: me, Company: true, Team: true}, ""},
+		"any rank needs none": {leadscope.ReachInput{MembershipID: me, AnyRank: true, Team: true}, ""},
+		"no tier":             {leadscope.ReachInput{MembershipID: me}, ""},
+		"no usable identity":  {leadscope.ReachInput{MembershipID: "x", Team: true}, ""},
+	} {
+		if got := tc.in.TeamRoot(); got != tc.want {
+			t.Errorf("%s: TeamRoot = %q, want %q", name, got, tc.want)
+		}
 	}
+}
+
+func TestResolveReach_TheZeroReachCoversNobody(t *testing.T) {
+	t.Parallel()
 	var zero leadscope.Reach
 	if zero.Any() || zero.Covers(report, 99) {
 		t.Error("the zero reach covers nobody")
 	}
-	r, err := leadscope.ResolveReach(t.Context(), &fakeTeam{}, tid, leadscope.ReachInput{MembershipID: me, Team: true})
-	if err != nil || r.Any() || len(r.Team()) != 0 {
-		t.Errorf("a team writer with nobody under them reaches nobody: %+v %v", r, err)
+	r := leadscope.ResolveReach(leadscope.ReachInput{MembershipID: me, Team: true}, nil)
+	if r.Any() || len(r.Team()) != 0 {
+		t.Errorf("a team writer with nobody under them reaches nobody: %+v", r)
+	}
+	// a tree handed to an input with no team tier widens nothing
+	if r := leadscope.ResolveReach(leadscope.ReachInput{MembershipID: me}, subtree([]string{me, report})); r.Any() {
+		t.Errorf("no tier must not take in a subtree it did not ask for: %+v", r)
 	}
 }

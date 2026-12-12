@@ -207,11 +207,15 @@ func (h SummaryHandler) Handle(ctx context.Context, q Query) (Summary, error) {
 	// restriction reaches nothing (fail closed), never the whole company.
 	r := homefacts.LeadRestriction{Restricted: true}
 	if n.leadScoped() {
-		leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.assigned, q.TenantID)
-		if err != nil {
-			return Summary{}, fmt.Errorf("home summary: scope: %w", err)
+		members, restricted := q.Scope.LeadFilter()
+		r = homefacts.LeadRestriction{Restricted: restricted}
+		if restricted && len(members) > 0 {
+			leadIDs, err := h.assigned.LeadIDsAssignedTo(ctx, q.TenantID, members)
+			if err != nil {
+				return Summary{}, fmt.Errorf("home summary: scope: %w", err)
+			}
+			r.LeadIDs = leadIDs
 		}
-		r = homefacts.LeadRestriction{Restricted: restricted, LeadIDs: leadIDs}
 	}
 
 	g, name, err := h.gather(ctx, q, r, clk, n)
