@@ -142,8 +142,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id = ANY(sqlc.arg('ids')::uuid[]);
 
 -- name: ListSupplierTermsByIDs :many
--- The payment terms of the given suppliers (an opening_bills import works a supplier's missing due date
--- out from them, through the OpeningPayables bridge). Bounded by the ids asked (one chunk's parties).
+-- The payment terms of the given suppliers (an opening_payables import works a supplier's missing due date
+-- out from them). Bounded by the ids asked (one chunk's parties).
 SELECT id, payment_terms_days, msme_category
 FROM   purchase.suppliers
 WHERE  tenant_id = sqlc.arg('tenant_id')

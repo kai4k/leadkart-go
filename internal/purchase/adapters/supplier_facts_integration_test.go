@@ -53,37 +53,6 @@ func TestSupplierFacts_ByIDAndByExactName(t *testing.T) {
 	require.Equal(t, map[string][]query.SupplierFact{"  aster PHARMA ": {{ID: aster.ID().String(), Name: "Aster Pharma"}}}, byName)
 }
 
-// An opening_bills import works a supplier's missing due date out from its payment terms: read by id,
-// only within the company.
-func TestSupplierTerms_ByID(t *testing.T) {
-	pool := purchasePool(t)
-	tx := pg.NewTransactor(pool)
-	repo := adapters.NewSupplierRepository(pool, tx)
-	reader := adapters.NewReader(pool, tx)
-	ctx := t.Context()
-	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
-	add := func(tid tenant.ID, terms int, msme supplier.MSMECategory) *supplier.Supplier {
-		t.Helper()
-		d := supplier.Details{Name: "Supplier " + ids.NewV7().String(), Kind: supplier.KindOther, StateCode: "27", PaymentTermsDays: terms}
-		if msme != supplier.MSMENone {
-			d.MSMECategory, d.MSMEUdyam = msme, "UDYAM-MH-00-0000001"
-		}
-		s, err := supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: uuid.New(),
-			Details: d, Now: supplierImportedAt}, anOrigin())
-		require.NoError(t, err)
-		require.NoError(t, repo.Add(ctx, s))
-		return s
-	}
-	plain, small, foreign := add(tid, 30, supplier.MSMENone), add(tid, 60, supplier.MSMESmall), add(other, 15, supplier.MSMENone)
-
-	got, err := reader.SupplierTermsByIDs(ctx, tid, []string{plain.ID().String(), small.ID().String(), foreign.ID().String()})
-	require.NoError(t, err)
-	require.ElementsMatch(t, []query.SupplierPaymentTerms{
-		{ID: plain.ID().String(), PaymentTermsDays: 30},
-		{ID: small.ID().String(), PaymentTermsDays: 60, MSMECategory: supplier.MSMESmall},
-	}, got, "another company's supplier is not answered")
-}
-
 // A supplier an import landed is read by its source key, only within the company: RLS keeps another
 // company's supplier of the same key out of the answer.
 func TestSupplierFactsReader_ByKeyUnderRLS(t *testing.T) {

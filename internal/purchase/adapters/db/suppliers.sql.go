@@ -532,8 +532,8 @@ type ListSupplierTermsByIDsRow struct {
 	MsmeCategory     string
 }
 
-// The payment terms of the given suppliers (an opening_bills import works a supplier's missing due date
-// out from them, through the OpeningPayables bridge). Bounded by the ids asked (one chunk's parties).
+// The payment terms of the given suppliers (an opening_payables import works a supplier's missing due date
+// out from them). Bounded by the ids asked (one chunk's parties).
 func (q *Queries) ListSupplierTermsByIDs(ctx context.Context, arg ListSupplierTermsByIDsParams) ([]ListSupplierTermsByIDsRow, error) {
 	rows, err := q.db.Query(ctx, listSupplierTermsByIDs, arg.TenantID, arg.Ids)
 	if err != nil {
