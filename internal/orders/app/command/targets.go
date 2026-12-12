@@ -124,7 +124,7 @@ func NewSetTargetsHandler(
 		panic("command: NewSetTargetsHandler uow, plans, people, products and offset required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewSetTargetsHandler requires a clock")
 	}
 	return SetTargetsHandler{uow: uow, plans: plans, people: people, products: products, offset: offset, now: now}
 }

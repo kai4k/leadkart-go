@@ -72,7 +72,7 @@ func NewRequestDiscountApprovalHandler(uow pg.UnitOfWork, quotations quotation.R
 		panic("command: NewRequestDiscountApprovalHandler uow, quotations, approvals, policy and newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewRequestDiscountApprovalHandler requires a clock")
 	}
 	return RequestDiscountApprovalHandler{uow: uow, quotations: quotations, approvals: approvals, policy: policy, now: now, newID: newID}
 }
@@ -185,7 +185,7 @@ func NewPostWriteOffHandler(
 		panic("command: NewPostWriteOffHandler: every dependency is required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewPostWriteOffHandler requires a clock")
 	}
 	return PostWriteOffHandler{uow: uow, orders: orders, writeOffs: writeOffs, approvals: approvals, balances: balances, numbers: numbers, policy: policy, now: now, newWOID: newWOID, newReqID: newReqID}
 }
@@ -341,7 +341,7 @@ func NewDecideApprovalHandler(
 		panic("command: NewDecideApprovalHandler: every dependency is required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewDecideApprovalHandler requires a clock")
 	}
 	return DecideApprovalHandler{uow: uow, approvals: approvals, team: team, policy: policy, orders: orders, writeOffs: writeOffs, balances: balances, numbers: numbers, now: now, newWOID: newWOID}
 }

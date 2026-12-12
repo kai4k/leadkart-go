@@ -135,7 +135,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil)...)
 	handlers = append(handlers, dispatchsubscribers.Handlers(dispatchPacked, dispatchCancelled)...)
 	handlers = append(handlers, orderssubscribers.Handlers(
-		orderssubscribers.NewAutoInvoiceSubscriber(invoiceOrder, log),
+		orderssubscribers.NewAutoInvoiceSubscriber(invoiceOrder),
 		orderssubscribers.NewConsignmentCreatedSubscriber(attach, log), nil, nil, nil, nil)...)
 	if opts.keep != nil {
 		kept := handlers[:0]

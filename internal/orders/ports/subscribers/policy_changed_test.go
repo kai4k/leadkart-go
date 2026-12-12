@@ -36,7 +36,7 @@ func (s *recordingStore) StoreIfNewer(_ context.Context, id tenant.ID, p commerc
 func TestPolicyChangedSubscriber_AppliesTheWholePolicyAndReplayIsHarmless(t *testing.T) {
 	t.Parallel()
 	store := &recordingStore{stored: map[tenant.ID]commercepolicy.Versioned{}}
-	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store), silentLog())
+	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store))
 	tid := uuid.New()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	pol := commercepolicy.Default()
@@ -66,7 +66,7 @@ func TestPolicyChangedSubscriber_AppliesTheWholePolicyAndReplayIsHarmless(t *tes
 
 func TestHandlers_RegistersThePolicyChangedHandlerUnderItsStableName(t *testing.T) {
 	t.Parallel()
-	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, &recordingStore{}), silentLog())
+	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, &recordingStore{}))
 	hs := subscribers.Handlers(nil, nil, nil, nil, sub, nil)
 	if len(hs) != 2 || hs[0].HandlerName() != subscribers.HandlerPolicyChanged || hs[1].HandlerName() != subscribers.HandlerPolicyRepublished || subscribers.HandlerPolicyChanged != "orders.subscribers.PolicyChanged" {
 		t.Fatalf("handlers = %v", hs)
@@ -78,7 +78,7 @@ func TestHandlers_RegistersThePolicyChangedHandlerUnderItsStableName(t *testing.
 func TestPolicyChangedSubscriber_RefusesAPayloadThatNamesAnotherTenant(t *testing.T) {
 	t.Parallel()
 	store := &recordingStore{stored: map[tenant.ID]commercepolicy.Versioned{}}
-	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store), silentLog())
+	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store))
 	envelope, payload := uuid.New(), uuid.New()
 	evt := &companysettingsevents.PolicyChangedV1{TenantIDClaim: payload, Version: 1 << 62, Policy: commercepolicy.Default(), OccurredAtUTC: now()}
 
@@ -97,7 +97,7 @@ func TestPolicyChangedSubscriber_RefusesAPayloadThatNamesAnotherTenant(t *testin
 func TestPolicyChangedSubscriber_AppliesARepublishUnderItsOwnHandler(t *testing.T) {
 	t.Parallel()
 	store := &recordingStore{stored: map[tenant.ID]commercepolicy.Versioned{}}
-	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store), silentLog())
+	sub := subscribers.NewPolicyChangedSubscriber(command.NewApplyPolicyHandler(tenantUoW{}, store))
 	tid := uuid.New()
 	evt := &companysettingsevents.PolicyRepublishedV1{TenantIDClaim: tid, Version: 3, Policy: commercepolicy.Default(), OccurredAtUTC: now()}
 	if err := sub.HandleRepublished(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), evt); err != nil {

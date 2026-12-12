@@ -53,15 +53,15 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	ordersDeliver := orderscommand.NewMarkOrderDeliveredHandler(ordersOrderRepo, time.Now)
 	ordersMint := orderscommand.NewMintCreditNoteHandler(tx, ordersCreditNoteRepo, ordersInvoiceRepo, ordersOrderRepo, ordersAllocator, time.Now, newOrdersCreditNoteID)
 	ordersCompensate := orderscommand.NewCompensateOrderCancellationHandler(ordersInvoiceRepo, ordersCreditNoteRepo, ordersMint)
-	ordersAutoInvoiceSub := orderssubscribers.NewAutoInvoiceSubscriber(ordersInvoiceOrder, logger)
+	ordersAutoInvoiceSub := orderssubscribers.NewAutoInvoiceSubscriber(ordersInvoiceOrder)
 	ordersConsignmentCreatedSub := orderssubscribers.NewConsignmentCreatedSubscriber(ordersAttach, logger)
 	ordersConsignmentDeliveredSub := orderssubscribers.NewConsignmentDeliveredSubscriber(ordersAttach, ordersDeliver, logger)
-	ordersCancelCompensationSub := orderssubscribers.NewCancelCompensationSubscriber(ordersCompensate, logger)
+	ordersCancelCompensationSub := orderssubscribers.NewCancelCompensationSubscriber(ordersCompensate)
 	// companysettings.policy_changed.v1 -> Orders' replica of the company commerce
 	// policy (ADR 0070): stored only when the version is newer, so replay is harmless.
 	ordersPolicyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
 	ordersPolicyChangedSub := orderssubscribers.NewPolicyChangedSubscriber(
-		orderscommand.NewApplyPolicyHandler(tx, ordersPolicyReplica), logger)
+		orderscommand.NewApplyPolicyHandler(tx, ordersPolicyReplica))
 
 	// imports.held_rows_released.v1 -> the held rows of Orders' import kinds, retried (the cascade). The
 	// readers it needs from CRM and the Import inbox are bound by the composition root (Task X1).

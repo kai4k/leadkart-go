@@ -105,7 +105,7 @@ func NewCreateDepositSlipHandler(uow pg.UnitOfWork, slips depositslip.Repository
 		panic("command: NewCreateDepositSlipHandler banks, numbers and newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewCreateDepositSlipHandler requires a clock")
 	}
 	return CreateDepositSlipHandler{uow: uow, slips: slips, cheques: cheques, banks: banks, numbers: numbers, now: now, newID: newID}
 }
@@ -170,7 +170,7 @@ type SetDepositSlipChequesHandler struct {
 // NewSetDepositSlipChequesHandler wires the handler.
 func NewSetDepositSlipChequesHandler(uow pg.UnitOfWork, slips depositslip.Repository, cheques cheque.Repository, now func() time.Time) SetDepositSlipChequesHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewSetDepositSlipChequesHandler requires a clock")
 	}
 	return SetDepositSlipChequesHandler{uow: uow, slips: slips, cheques: cheques, now: now}
 }

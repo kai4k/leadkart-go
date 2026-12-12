@@ -18,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
 // ErrApprovalNotFound is a request that does not exist or that the caller may not see (out of
@@ -70,7 +69,7 @@ type ApprovalView struct {
 // ApprovalReads is what every approval read shares: the requests, the decide rule, and the names of
 // members and customers. Each read is its own handler over it.
 type ApprovalReads struct {
-	approvals approval.Repository
+	approvals ApprovalReadModel
 	team      TeamReader
 	policyRd  PolicyReader
 	names     MemberNameReader
@@ -78,7 +77,7 @@ type ApprovalReads struct {
 }
 
 // NewApprovalReads wires the shared readers.
-func NewApprovalReads(approvals approval.Repository, team TeamReader, policy PolicyReader, names MemberNameReader, opts ...Option) ApprovalReads {
+func NewApprovalReads(approvals ApprovalReadModel, team TeamReader, policy PolicyReader, names MemberNameReader, opts ...Option) ApprovalReads {
 	if approvals == nil || team == nil || policy == nil || names == nil {
 		panic("query: NewApprovalReads approvals, team, policy and names required")
 	}
@@ -413,13 +412,13 @@ type WriteOffView struct {
 
 // ListWriteOffsByOrderHandler reads an order's write-offs under the order's lead scope.
 type ListWriteOffsByOrderHandler struct {
-	orders    order.Repository
-	writeOffs writeoff.Repository
+	orders    OrderLoader
+	writeOffs WriteOffLoader
 	leads     LeadSource
 }
 
 // NewListWriteOffsByOrderHandler wires the handler.
-func NewListWriteOffsByOrderHandler(orders order.Repository, writeOffs writeoff.Repository, leads LeadSource) ListWriteOffsByOrderHandler {
+func NewListWriteOffsByOrderHandler(orders OrderLoader, writeOffs WriteOffLoader, leads LeadSource) ListWriteOffsByOrderHandler {
 	if orders == nil || writeOffs == nil || leads == nil {
 		panic("query: NewListWriteOffsByOrderHandler orders, writeOffs and leads required")
 	}

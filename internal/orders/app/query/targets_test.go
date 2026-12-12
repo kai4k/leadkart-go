@@ -205,7 +205,7 @@ func TestGetTargets_RollsUpTheTreeOfThePeopleWhoSell(t *testing.T) {
 func TestGetTargets_CanSetFollowsTheReachNotTheReadScope(t *testing.T) {
 	t.Parallel()
 	board := &fakeBoard{data: query.BoardData{Achieved: map[string]int64{}}}
-	h := query.NewGetTargetsHandler(board, company(), names{}, policyOf("billed"), nil)
+	h := query.NewGetTargetsHandler(board, company(), names{}, policyOf("billed"), time.Now)
 	view, err := h.Handle(t.Context(), query.GetTargetsQuery{
 		TenantID: qTenant, CallerID: qRepA, Scope: leadscope.All(), Reach: reach(t, leadscope.ReachInput{MembershipID: qRepA, Team: true}),
 	})
@@ -246,7 +246,7 @@ func TestParsePeriodRange(t *testing.T) {
 		{"2026-10", "2026-12", true}, {"2026-11", "2026-11", true}, {"2026-04", "2027-03", true}, {"", "", true},
 		{"2026-12", "2026-10", false}, {"2026-01", "2027-01", false}, {"2026-1", "2026-12", false}, {"2026-11", "", false},
 	} {
-		h := query.NewGetTargetsHandler(&fakeBoard{data: query.BoardData{Achieved: map[string]int64{}}}, people{}, names{}, policyOf("billed"), nil)
+		h := query.NewGetTargetsHandler(&fakeBoard{data: query.BoardData{Achieved: map[string]int64{}}}, people{}, names{}, policyOf("billed"), time.Now)
 		_, err := h.Handle(t.Context(), query.GetTargetsQuery{TenantID: qTenant, CallerID: qOwner, Scope: leadscope.All(), From: tc.from, To: tc.to})
 		if (err == nil) != tc.ok {
 			t.Errorf("%s..%s: err = %v", tc.from, tc.to, err)

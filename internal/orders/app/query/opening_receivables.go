@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
@@ -67,9 +66,9 @@ type GetOpeningReceivableQuery struct {
 
 // GetOpeningReceivableHandler reads one opening receivable.
 type GetOpeningReceivableHandler struct {
-	openings  openingreceivable.Repository
+	openings  OpeningReceivableLoader
 	figures   OpeningFiguresReader
-	payments  payment.Repository
+	payments  PaymentReadModel
 	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
@@ -78,7 +77,7 @@ type GetOpeningReceivableHandler struct {
 
 // NewGetOpeningReceivableHandler wires the handler (WithPolicy required: the due status is derived on
 // the company's business date).
-func NewGetOpeningReceivableHandler(openings openingreceivable.Repository, figures OpeningFiguresReader, payments payment.Repository,
+func NewGetOpeningReceivableHandler(openings OpeningReceivableLoader, figures OpeningFiguresReader, payments PaymentReadModel,
 	leads LeadSource, opts ...Option,
 ) GetOpeningReceivableHandler {
 	if openings == nil || figures == nil || payments == nil || leads == nil {
