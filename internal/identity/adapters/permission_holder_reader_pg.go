@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -32,10 +33,7 @@ func NewPermissionHolderReader(pool *pgxpool.Pool, tx *pg.Transactor) *Permissio
 
 // RankedHolder is an active member who holds a permission, with their rank (authority.RankOf:
 // Owner 0, Administrator 10, ..., 99 with no role).
-type RankedHolder struct {
-	ID   membership.ID
-	Rank int
-}
+type RankedHolder = query.RankedHolder
 
 // ActiveHoldersWithRank returns the active memberships of the tenant that effectively hold at least
 // one of permissions, each with their rank, ordered by id. One read. "Effectively" is the token's

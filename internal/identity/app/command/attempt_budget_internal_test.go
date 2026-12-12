@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 )
 
 // A budget that was never wired refuses (re-review 5 M1): nil never means unlimited, whatever

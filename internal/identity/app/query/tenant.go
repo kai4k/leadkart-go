@@ -82,11 +82,11 @@ type PasswordPolicyView struct {
 
 // GetTenantHandler runs the read.
 type GetTenantHandler struct {
-	tenants tenant.Repository
+	tenants CompanyReader
 }
 
 // NewGetTenantHandler wires the handler.
-func NewGetTenantHandler(tenants tenant.Repository) GetTenantHandler {
+func NewGetTenantHandler(tenants CompanyReader) GetTenantHandler {
 	if tenants == nil {
 		panic("query: NewGetTenantHandler tenants repository required")
 	}
@@ -119,11 +119,11 @@ type GetTenantBySlugQuery struct {
 // GetTenantBySlugHandler runs the slug read. Returns
 // [tenant.ErrNotFound] when no row matches.
 type GetTenantBySlugHandler struct {
-	tenants tenant.Repository
+	tenants CompanyBySlugReader
 }
 
 // NewGetTenantBySlugHandler wires the handler.
-func NewGetTenantBySlugHandler(tenants tenant.Repository) GetTenantBySlugHandler {
+func NewGetTenantBySlugHandler(tenants CompanyBySlugReader) GetTenantBySlugHandler {
 	if tenants == nil {
 		panic("query: NewGetTenantBySlugHandler tenants repository required")
 	}

@@ -6,11 +6,10 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -46,13 +45,13 @@ type GetCapabilitiesQuery struct {
 // (Person.GetByID + RoleRepo.GetByIDs). Wrap with
 // CachedGetCapabilitiesHandler at the composition root.
 type GetCapabilitiesHandler struct {
-	persons     person.Repository
-	memberships membership.Repository
-	roles       role.Repository
+	persons     PersonReader
+	memberships MemberReader
+	roles       RolesByIDsReader
 }
 
 // NewGetCapabilitiesHandler wires the un-cached handler.
-func NewGetCapabilitiesHandler(p person.Repository, m membership.Repository, r role.Repository) GetCapabilitiesHandler {
+func NewGetCapabilitiesHandler(p PersonReader, m MemberReader, r RolesByIDsReader) GetCapabilitiesHandler {
 	if p == nil {
 		panic("query: NewGetCapabilitiesHandler persons repository required")
 	}
@@ -133,7 +132,7 @@ type capabilitiesCacheKey struct {
 // factory reads the membership first (1 DB hit) to resolve PersonID,
 // then delegates to the inner handler — same cost as un-cached.
 // Cache hit ratio is high per ADR 0042 (same user hits this on every page load).
-func NewCachedGetCapabilitiesHandler(inner GetCapabilitiesHandler, hc *cache.HybridCache, m membership.Repository) CachedGetCapabilitiesHandler {
+func NewCachedGetCapabilitiesHandler(inner GetCapabilitiesHandler, hc *cache.HybridCache, m MemberReader) CachedGetCapabilitiesHandler {
 	if hc == nil {
 		panic("query: NewCachedGetCapabilitiesHandler hybrid cache required")
 	}
@@ -194,6 +193,13 @@ type GetMyCompaniesQuery struct {
 	Session  refreshtoken.FamilyID
 }
 
+// MyCompanyView is one company a session may switch to.
+type MyCompanyView struct {
+	MembershipID membership.ID
+	TenantID     tenant.ID
+	DisplayName  string
+}
+
 // GetMyCompaniesHandler answers the companies a signed-in person may switch to (ADR 0079 and its
 // amendment): the ones they are Active in whose members may sign in now and whose login the
 // session's sign-in proved, its stamp unchanged since, the current one included. Read fresh on
@@ -213,7 +219,7 @@ func NewGetMyCompaniesHandler(l SignInCompanyLister, sessions SessionProofReader
 }
 
 // Handle answers the companies the session may switch to. See [GetMyCompaniesHandler].
-func (h GetMyCompaniesHandler) Handle(ctx context.Context, q GetMyCompaniesQuery) ([]signin.Company, error) {
+func (h GetMyCompaniesHandler) Handle(ctx context.Context, q GetMyCompaniesQuery) ([]MyCompanyView, error) {
 	personID, session := q.PersonID, q.Session
 	if h.lister == nil || h.sessions == nil {
 		return nil, errors.New("my companies: not wired")
@@ -221,11 +227,11 @@ func (h GetMyCompaniesHandler) Handle(ctx context.Context, q GetMyCompaniesQuery
 	f, err := h.sessions.GetByID(ctx, session)
 	switch {
 	case errors.Is(err, refreshtoken.ErrNotFound):
-		return []signin.Company{}, nil
+		return []MyCompanyView{}, nil
 	case err != nil:
 		return nil, fmt.Errorf("my companies: read the session: %w", err)
 	case f.PersonID() != personID:
-		return []signin.Company{}, nil
+		return []MyCompanyView{}, nil
 	}
 	all, err := h.lister.ListSignInCompanies(ctx, personID)
 	if err != nil {
@@ -239,5 +245,10 @@ func (h GetMyCompaniesHandler) Handle(ctx context.Context, q GetMyCompaniesQuery
 			proven = append(proven, c.Company)
 		}
 	}
-	return append([]signin.Company{}, signin.Open(proven)...), nil
+	open := signin.Open(proven)
+	out := make([]MyCompanyView, len(open))
+	for i, c := range open {
+		out[i] = MyCompanyView{MembershipID: c.MembershipID, TenantID: c.TenantID, DisplayName: c.DisplayName}
+	}
+	return out, nil
 }

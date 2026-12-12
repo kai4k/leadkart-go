@@ -135,7 +135,7 @@ func NewGetHandoversHandler(r HandoverReader, now func() time.Time) GetHandovers
 		panic("query: NewGetHandoversHandler reader required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("query: NewGetHandoversHandler now required")
 	}
 	return GetHandoversHandler{reads: r, now: now}
 }
@@ -172,7 +172,7 @@ func NewGetHandoverHandler(r HandoverReader, now func() time.Time) GetHandoverHa
 		panic("query: NewGetHandoverHandler reader required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("query: NewGetHandoverHandler now required")
 	}
 	return GetHandoverHandler{reads: r, now: now}
 }
@@ -227,11 +227,11 @@ type HandoverPlanner interface {
 // the request counts from the requests store.
 type HandoverPreviewHandler struct {
 	planner  HandoverPlanner
-	requests permissionrequest.Repository
+	requests HandoverRequestReadModel
 }
 
 // NewHandoverPreviewHandler wires the handler.
-func NewHandoverPreviewHandler(planner HandoverPlanner, p permissionrequest.Repository) HandoverPreviewHandler {
+func NewHandoverPreviewHandler(planner HandoverPlanner, p HandoverRequestReadModel) HandoverPreviewHandler {
 	if planner == nil || p == nil {
 		panic("query: NewHandoverPreviewHandler planner and requests required")
 	}

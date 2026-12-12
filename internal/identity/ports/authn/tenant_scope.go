@@ -137,11 +137,11 @@ func TenantScope(lookup TenantLookupFunc, log *slog.Logger, opts ...TenantScopeO
 				return
 			}
 			sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-			started := time.Now()
+			started := cfg.now()
 			next.ServeHTTP(sw, r.WithContext(ctx))
 			if sr.access != nil {
 				sr.access.Status = sw.status
-				sr.access.Duration = time.Since(started)
+				sr.access.Duration = cfg.now().Sub(started)
 				// the response is out; the record must not die with a canceled request
 				cfg.record(context.WithoutCancel(r.Context()), *sr.access)
 			}
@@ -171,11 +171,18 @@ type ScopeAccessRecorder func(ctx context.Context, a ScopeAccess)
 // TenantScopeOption configures [TenantScope].
 type TenantScopeOption func(*tenantScopeConfig)
 
-type tenantScopeConfig struct{ record ScopeAccessRecorder }
+type tenantScopeConfig struct {
+	record ScopeAccessRecorder
+	now    func() time.Time
+}
 
-// WithScopeAccessRecorder makes [TenantScope] hand every accepted foreign-company request to rec.
-func WithScopeAccessRecorder(rec ScopeAccessRecorder) TenantScopeOption {
-	return func(c *tenantScopeConfig) { c.record = rec }
+// WithScopeAccessRecorder makes [TenantScope] hand every accepted foreign-company request to rec,
+// its duration measured on now (the composition root's clock).
+func WithScopeAccessRecorder(rec ScopeAccessRecorder, now func() time.Time) TenantScopeOption {
+	if rec == nil || now == nil {
+		panic("authn: WithScopeAccessRecorder recorder and clock required")
+	}
+	return func(c *tenantScopeConfig) { c.record, c.now = rec, now }
 }
 
 // statusWriter remembers the status a handler wrote, for the access record.

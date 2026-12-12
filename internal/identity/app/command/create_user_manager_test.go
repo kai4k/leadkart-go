@@ -86,3 +86,52 @@ func TestCreateUser_ManagerRefusalsCreateNoOne(t *testing.T) {
 		})
 	}
 }
+
+// The registration of a manually added member carries the manager they were placed under and whether
+// that manager is Active: the facts the manager's notice is read from (design 4.8).
+func TestCreateUser_RegisteredCarriesTheManagerAndWhetherActive(t *testing.T) {
+	t.Parallel()
+	registeredOf := func(t *testing.T, w *authzWorld, id membership.ID) membership.Registered {
+		t.Helper()
+		got, err := w.members.GetByID(t.Context(), awTenant, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range got.PullEvents() {
+			if r, ok := e.(membership.Registered); ok {
+				return r
+			}
+		}
+		t.Fatal("no Registered event recorded")
+		return membership.Registered{}
+	}
+	t.Run("with an Active manager", func(t *testing.T) {
+		t.Parallel()
+		w := newAuthzWorld(t)
+		mgr := w.memberReporting(t, w.member(t, w.owner).ID(), w.manager)
+		h, _ := w.createUserHandler(t)
+		cmd := createUserCmd(t, "joiner@authz-world.test", w.adminActor(t))
+		cmd.ManagerID = mgr.ID()
+		res, err := h.Handle(t.Context(), cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := registeredOf(t, w, res.MembershipID)
+		if r.Source != membership.SourceManual || r.ReportsTo != mgr.ID() || !r.ReportsToActive {
+			t.Fatalf("got %+v, want manual, reports to %s, active", r, mgr.ID())
+		}
+	})
+	t.Run("without a manager", func(t *testing.T) {
+		t.Parallel()
+		w := newAuthzWorld(t)
+		h, _ := w.createUserHandler(t)
+		res, err := h.Handle(t.Context(), createUserCmd(t, "solo@authz-world.test", w.adminActor(t)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := registeredOf(t, w, res.MembershipID)
+		if !r.ReportsTo.IsZero() || r.ReportsToActive {
+			t.Fatalf("got %+v, want no manager", r)
+		}
+	})
+}

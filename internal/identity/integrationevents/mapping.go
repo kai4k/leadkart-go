@@ -273,13 +273,13 @@ func FromDomainEvent(d any) (Event, error) {
 
 	// ----- Membership -------------------------------------------------
 
-	case membership.CreatedEvent:
-		return MembershipCreatedV1{
-			MembershipID:  mustParseUUID(e.MembershipID.String()),
-			PersonID:      mustParseUUID(e.PersonID.String()),
-			TenantIDClaim: mustParseUUID(e.TenantID.String()),
-			OccurredAtUTC: e.At.UTC(),
-		}, nil
+	case membership.Registered:
+		// One member as one event; a repository's drain batches a transaction's with [MembersRegistered].
+		evs, err := MembersRegistered([]membership.Registered{e})
+		if err != nil {
+			return nil, err
+		}
+		return evs[0], nil
 
 	case membership.SwitchedOffEvent:
 		return MembershipSwitchedOffV1{

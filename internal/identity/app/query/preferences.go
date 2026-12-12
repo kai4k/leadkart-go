@@ -34,10 +34,10 @@ func preferencesViewOf(v preference.Values) PreferencesView {
 }
 
 // GetPreferencesHandler returns the saved look, or the defaults when nothing was saved yet.
-type GetPreferencesHandler struct{ repo preference.Repository }
+type GetPreferencesHandler struct{ repo PreferenceReader }
 
 // NewGetPreferencesHandler wires the handler.
-func NewGetPreferencesHandler(repo preference.Repository) GetPreferencesHandler {
+func NewGetPreferencesHandler(repo PreferenceReader) GetPreferencesHandler {
 	if repo == nil {
 		panic("query: NewGetPreferencesHandler repo required")
 	}

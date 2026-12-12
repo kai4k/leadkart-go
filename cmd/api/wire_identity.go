@@ -89,6 +89,9 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	// Admin-managed sign-in (ADR 0078): the email-change request workflow; a leaver's pending
 	// request is cancelled in the deactivation's transaction.
 	emailChangeRequests := adapters.NewEmailChangeRequestRepository(pool, tx)
+	authorityReads := command.NewAuthorityReads(memberships, roles, persons)
+	reportingTree := adapters.NewReportingTreePG(tx, slog.Default(), otel.Meter(adapters.ReportingTreeMeterName))
+	permissionHolders := adapters.NewPermissionHolderReader(pool, tx)
 	emailChanges := command.NewEmailChangeRequestHandlers(personChangeGuard, tx, authorityLock, memberships, roles, persons, logins, families, emailChangeRequests, now,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, func() person.ID { return person.ID(ids.NewV7().String()) })
 	// One mark-as-left handler decides a hand-over and answers its preview, by the same rules (ADR 0077).
@@ -300,14 +303,13 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				PlatformResetPassword: command.NewPlatformResetPasswordHandler(personChangeGuard, memberships, persons, logins, families, tenants, tokenAttempts.adminPasswordReset, now).
 					WithArgonGate(argonGate).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
-				ChangeUserEmail:                  command.NewChangeUserEmailHandler(personChangeGuard, memberships, persons, logins, families, emailChangeRequests, tokenAttempts.emailChange, now, newPersonID),
-				ChangePersonEmail:                command.NewChangePersonEmailHandler(personChangeGuard, memberships, persons, logins, families, emailChangeRequests, tokenAttempts.emailChange, now),
-				CreateEmailChangeRequest:         emailChanges.NewCreate(tokenAttempts.emailChange),
-				CancelEmailChangeRequest:         emailChanges.Cancel,
-				DecideEmailChangeRequest:         emailChanges.Decide,
-				StaffDecideEmailChangeRequest:    emailChanges.DecideAsStaff,
-				ListDecidableEmailChangeRequests: emailChanges.ListDecidable,
-				AuthorizeEmailChangeRequestView:  emailChanges.Authorize,
+				ChangeUserEmail:                 command.NewChangeUserEmailHandler(personChangeGuard, memberships, persons, logins, families, emailChangeRequests, tokenAttempts.emailChange, now, newPersonID),
+				ChangePersonEmail:               command.NewChangePersonEmailHandler(personChangeGuard, memberships, persons, logins, families, emailChangeRequests, tokenAttempts.emailChange, now),
+				CreateEmailChangeRequest:        emailChanges.NewCreate(tokenAttempts.emailChange),
+				CancelEmailChangeRequest:        emailChanges.Cancel,
+				DecideEmailChangeRequest:        emailChanges.Decide,
+				StaffDecideEmailChangeRequest:   emailChanges.DecideAsStaff,
+				AuthorizeEmailChangeRequestView: emailChanges.Authorize,
 			},
 			Queries: app.Queries{
 				ListSessions:   query.NewListSessionsHandler(families),
@@ -361,6 +363,21 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				GetEmailChangeRequest:        query.NewGetEmailChangeRequestHandler(emailChangeRequests),
 				ListMyEmailChangeRequests:    query.NewListMyEmailChangeRequestsHandler(emailChangeRequests),
 				ListStaffEmailChangeRequests: query.NewListStaffEmailChangeRequestsHandler(emailChangeRequests),
+
+				OldestDecidablePermissionRequests: query.NewOldestDecidablePermissionRequestsHandler(tx, permissionRequests, authorityReads, now),
+				DecidableEmailChangeRequests:      query.NewDecidableEmailChangeRequestsHandler(tx, emailChangeRequests, authorityReads, now),
+
+				CompanyGST:                  query.NewCompanyGSTHandler(tenants),
+				CompanyName:                 query.NewCompanyNameHandler(tenants),
+				CompanyGaps:                 query.NewCompanyGapsHandler(tenants),
+				IsCurrentMember:             query.NewIsCurrentMemberHandler(reportingTree),
+				Ancestors:                   query.NewAncestorsHandler(reportingTree),
+				RankedHolders:               query.NewRankedHoldersHandler(permissionHolders),
+				ActiveHoldersOf:             query.NewActiveHoldersOfHandler(permissionHolders),
+				MayWork:                     query.NewMayWorkHandler(adapters.NewWorkMembers(memberships, permResolver)),
+				TargetPeople:                query.NewTargetPeopleHandler(adapters.NewMemberRolesPG(pool, tx)),
+				EmailChangeApprovers:        query.NewEmailChangeApproversHandler(adapters.NewEmailChangeApproverFacts(permissionHolders, tenants)),
+				SignedInElsewhereRecipients: query.NewSignedInElsewhereRecipientsHandler(adapters.NewSignedInElsewhereFacts(permissionHolders, memberships, persons)),
 			},
 		},
 	}, nil

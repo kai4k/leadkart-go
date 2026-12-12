@@ -416,3 +416,24 @@ func TestLogin_RevertFailedLogin_LiftsOnlyItsOwnLock(t *testing.T) {
 		t.Fatalf("%d events, want none", len(evs))
 	}
 }
+
+func TestLockoutPolicy_StandardIsThePersonConstants(t *testing.T) {
+	t.Parallel()
+	want := login.LockoutPolicy{MaxFailures: person.MaxFailedLogins, Window: person.LockoutWindow, LockFor: person.LockoutDuration}
+	if got := login.StandardLockoutPolicy(); got != want {
+		t.Fatalf("StandardLockoutPolicy = %+v, want %+v", got, want)
+	}
+}
+
+func TestLogin_RegisterFailedLoginUnder_UsesTheGivenPolicy(t *testing.T) {
+	t.Parallel()
+	p := fresh(t)
+	policy := login.LockoutPolicy{MaxFailures: 3, Window: time.Minute, LockFor: 5 * time.Minute}
+	base := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
+	for i := range 3 {
+		p.RegisterFailedLoginUnder(policy, base.Add(time.Duration(i)*time.Second))
+	}
+	if want := base.Add(2*time.Second + 5*time.Minute); !p.LockedUntil().Equal(want) {
+		t.Fatalf("LockedUntil = %v, want %v (three failures lock for five minutes)", p.LockedUntil(), want)
+	}
+}

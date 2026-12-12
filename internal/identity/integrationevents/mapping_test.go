@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
@@ -107,30 +109,57 @@ func TestFromDomainEvent_InitialPasswordIssued(t *testing.T) {
 	}
 }
 
-func TestFromDomainEvent_MembershipCreated_TenantScoped(t *testing.T) {
+func TestMembersRegistered_ReportsToActiveIsAFactAtRegistration(t *testing.T) {
 	t.Parallel()
-	mid := membership.ID(ids.NewV7().String())
-	pid := person.ID(ids.NewV7().String())
 	tid := tenant.ID(ids.NewV7().String())
-	got, err := integrationevents.FromDomainEvent(membership.CreatedEvent{
-		MembershipID: mid,
-		PersonID:     pid,
-		TenantID:     tid,
-		At:           fixedTime(),
-	})
-	if err != nil {
-		t.Fatalf("map: %v", err)
+	boss := membership.ID(ids.NewV7().String())
+	importID := ids.NewV7().String()
+	at := fixedTime()
+	reg := func(source membership.Source, reportsTo membership.ID, active bool, imp string) membership.Registered {
+		return membership.Registered{
+			MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+			ReportsTo: reportsTo, ReportsToActive: active, Source: source, ImportID: imp, At: at,
+		}
 	}
-	v1, ok := got.(integrationevents.MembershipCreatedV1)
-	if !ok {
-		t.Fatalf("type: got %T", got)
+	rs := []membership.Registered{
+		reg(membership.SourceImport, boss, true, importID),
+		reg(membership.SourceImport, boss, false, importID),
+		reg(membership.SourceImport, "", false, importID),
 	}
-	if v1.TenantID().String() != tid.String() {
-		t.Fatalf("tenant_id: %s want %s", v1.TenantID(), tid)
+	got, err := integrationevents.MembersRegistered(rs)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("MembersRegistered = %+v, %v; want one batched event", got, err)
 	}
-	// Compile-time guarantees TenantScoped; confirm at runtime too.
-	if _, isTS := any(v1).(integrationevents.TenantScoped); !isTS {
-		t.Fatal("MembershipCreatedV1 must satisfy TenantScoped marker")
+	ev := got[0]
+	if ev.Topic() != "identity.members_registered.v1" || ev.TenantID().String() != tid.String() || ev.Source != "import" || ev.ImportID.String() != importID || len(ev.Items) != 3 {
+		t.Fatalf("event = %+v", ev)
+	}
+	for i, want := range []struct {
+		reportsTo string
+		active    bool
+	}{{boss.String(), true}, {boss.String(), false}, {"00000000-0000-0000-0000-000000000000", false}} {
+		it := ev.Items[i]
+		if it.ReportsTo.String() != want.reportsTo || it.ReportsToActive != want.active || it.MembershipID.String() != rs[i].MembershipID.String() {
+			t.Errorf("item %d = %+v, want reports_to %s active %v", i, it, want.reportsTo, want.active)
+		}
+	}
+	// A manual add is the same event with one item and no import.
+	manual, err := integrationevents.MembersRegistered([]membership.Registered{reg(membership.SourceManual, "", false, "")})
+	if err != nil || len(manual) != 1 || manual[0].Source != "manual" || manual[0].ImportID != uuid.Nil || len(manual[0].Items) != 1 {
+		t.Fatalf("manual = %+v, %v", manual, err)
+	}
+	// Sources never merge.
+	mixed, err := integrationevents.MembersRegistered([]membership.Registered{reg(membership.SourceManual, "", false, ""), reg(membership.SourceImport, "", false, importID)})
+	if err != nil || len(mixed) != 2 {
+		t.Fatalf("mixed = %+v, %v; want one event per source", mixed, err)
+	}
+	if _, err := integrationevents.MembersRegistered(nil); err == nil {
+		t.Fatal("nothing registered must be an error")
+	}
+	// The single-event mapping is the same fact.
+	one, err := integrationevents.FromDomainEvent(rs[0])
+	if v, ok := one.(integrationevents.MembersRegisteredV1); err != nil || !ok || len(v.Items) != 1 {
+		t.Fatalf("FromDomainEvent = %+v, %v", one, err)
 	}
 }
 

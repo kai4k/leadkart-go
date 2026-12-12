@@ -9,6 +9,7 @@ package command_test
 import (
 	"context"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"slices"
 	"sync"
 	"testing"
@@ -55,7 +56,7 @@ func (f *fakePhantomLockout) LockedUntil(_ context.Context, e email.Address, now
 	return time.Time{}, nil
 }
 
-func (f *fakePhantomLockout) RegisterFailure(_ context.Context, e email.Address, now time.Time) (person.LockoutOutcome, error) {
+func (f *fakePhantomLockout) RegisterFailure(_ context.Context, e email.Address, _ login.LockoutPolicy, now time.Time) (person.LockoutOutcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++

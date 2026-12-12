@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -35,11 +34,11 @@ type GetPersonQuery struct {
 
 // GetPersonHandler runs the read.
 type GetPersonHandler struct {
-	persons person.Repository
+	persons PersonReader
 }
 
 // NewGetPersonHandler wires the handler.
-func NewGetPersonHandler(p person.Repository) GetPersonHandler {
+func NewGetPersonHandler(p PersonReader) GetPersonHandler {
 	if p == nil {
 		panic("query: NewGetPersonHandler persons repository required")
 	}
@@ -69,11 +68,11 @@ type GetPersonByEmailQuery struct {
 
 // GetPersonByEmailHandler runs the read.
 type GetPersonByEmailHandler struct {
-	persons person.Repository
+	persons PersonByEmailReader
 }
 
 // NewGetPersonByEmailHandler wires the handler.
-func NewGetPersonByEmailHandler(p person.Repository) GetPersonByEmailHandler {
+func NewGetPersonByEmailHandler(p PersonByEmailReader) GetPersonByEmailHandler {
 	if p == nil {
 		panic("query: NewGetPersonByEmailHandler persons repository required")
 	}
@@ -115,13 +114,13 @@ type ListPersonMembershipsQuery struct {
 
 // ListPersonMembershipsHandler runs the cross-tenant lookup.
 type ListPersonMembershipsHandler struct {
-	memberships membership.Repository
-	persons     person.Repository
+	memberships PersonMembershipsReader
+	persons     PersonReader
 	companies   CompanyNamer // nil: rows carry the company id only
 }
 
 // NewListPersonMembershipsHandler wires the handler. [WithCompanies] makes each row name its company.
-func NewListPersonMembershipsHandler(m membership.Repository, p person.Repository, opts ...AuditOption) ListPersonMembershipsHandler {
+func NewListPersonMembershipsHandler(m PersonMembershipsReader, p PersonReader, opts ...AuditOption) ListPersonMembershipsHandler {
 	if m == nil {
 		panic("query: NewListPersonMembershipsHandler memberships repository required")
 	}
