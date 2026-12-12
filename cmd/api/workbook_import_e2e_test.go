@@ -65,7 +65,7 @@ import (
 // completeness and the receivables.
 func newWorkbookWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	t.Helper()
-	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		apps := wireImporting(depsOf(pool, time.Now))
 		return wireCrm(depsOf(pool, time.Now)), apps.Orders, []serverOption{
 			withPurchase(apps.Purchase), withImports(apps.Imports), withHome(wireHome(depsOf(pool, time.Now))),
@@ -462,7 +462,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	var wantOpen []string
 	for _, p := range workbooktest.ProblemRows() {
 		if p.State == string(bulkimport.StateToFix) {
-			wantOpen = append(wantOpen, im.sheet(t, p.Sheet).Sheet.Kind+" "+p.SourceKey)
+			wantOpen = append(wantOpen, inboxKindOf(im.sheet(t, p.Sheet).Sheet.Kind)+" "+p.SourceKey)
 		}
 	}
 	gotOpen := make([]string, 0, len(inbox))
@@ -588,4 +588,14 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		t.Errorf("the receivables list %d opening bills with %d paise of credit applied, want the %d the customers owe and %d",
 			len(listed), applied, owed, credit)
 	}
+}
+
+// inboxKindOf is the kind the inbox holds a sheet's row under. The Open bills sheet still posts to the
+// opening-bills route (until O3 and CLI1 land it as two kinds), which holds its customer bills under
+// opening_receivables (Task 0.3: opening_bills is no import kind).
+func inboxKindOf(sheetKind string) string {
+	if sheetKind == "opening_bills" {
+		return string(bulkimport.KindOpeningReceivables)
+	}
+	return sheetKind
 }

@@ -55,7 +55,7 @@ type openingBillsWorld struct {
 func newOpeningBillsWorld(t *testing.T, prefix string) *openingBillsWorld {
 	t.Helper()
 	var orders ordersapp.Application
-	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		imports := wireImports(depsOf(pool, time.Now))
 		deps := importDeps{Ledger: importLedger(imports)}
 		orders = wireOrders(depsOf(pool, nil), deps)

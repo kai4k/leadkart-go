@@ -36,7 +36,7 @@ import (
 // every kind's handler over the one ledger, as main builds them (wireImporting).
 func newInboxWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	t.Helper()
-	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		apps := wireImporting(depsOf(pool, time.Now))
 		return crmapp.Application{}, apps.Orders, []serverOption{withPurchase(apps.Purchase), withImports(apps.Imports)}
 	})

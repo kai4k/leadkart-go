@@ -62,7 +62,7 @@ type customersWorld struct {
 func newCustomersWorld(t *testing.T, prefix string) *customersWorld {
 	t.Helper()
 	var orders ordersapp.Application
-	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		crm := wireCrm(depsOf(pool, time.Now))
 		imports := wireImports(depsOf(pool, time.Now))
 		orders = wireOrders(depsOf(pool, nil), importDeps{Ledger: importLedger(imports)})
