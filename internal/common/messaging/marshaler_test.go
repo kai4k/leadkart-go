@@ -77,3 +77,25 @@ func TestWireAliasMarshaler_MarshalRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip: got %+v", back)
 	}
 }
+
+// P-IM-1: HTML escaping inflates < > & to six bytes each; the payload must carry them as one byte
+// and stay a bare JSON document (no trailing newline from the encoder).
+func TestWireAliasMarshaler_DoesNotEscapeHTML(t *testing.T) {
+	t.Parallel()
+	m := NewWireAliasMarshaler()
+	in := fakeMarshalEvent{ID: "a<b>&c", Name: "&&"}
+	msg, err := m.Marshal(in)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	if want := `{"id":"a<b>&c","name":"&&"}`; string(msg.Payload) != want {
+		t.Fatalf("payload = %q, want %q", msg.Payload, want)
+	}
+	var back fakeMarshalEvent
+	if err := m.Unmarshal(msg, &back); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if back != in {
+		t.Fatalf("round-trip: got %+v", back)
+	}
+}

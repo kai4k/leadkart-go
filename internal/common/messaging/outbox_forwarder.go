@@ -15,6 +15,13 @@ import (
 // subscriber redelivers an unacknowledged message.
 const ackDeadlineMargin = 30 * time.Second
 
+// forwarderBatchSize is how many outbox rows the subscriber reads, and buffers,
+// per poll. The library default is 100; an import chunk event can reach about
+// 8.3 MiB stored (ADR 0084, P-IM-1), so 100 rows could hold about 830 MiB in the
+// worker. Delivery is serial per topic, so a small batch costs no throughput:
+// 10 rows bound the worst case near 83 MiB.
+const forwarderBatchSize = 10
+
 // outboxSubscriberConfig is the watermill-sql subscriber configuration of the outbox
 // forwarder. A message is redelivered when it is not acknowledged within AckDeadline,
 // which must exceed the longest a handler may legitimately hold the message (every
@@ -22,8 +29,10 @@ const ackDeadlineMargin = 30 * time.Second
 // while its first delivery is still being retried.
 func outboxSubscriberConfig() wmsql.SubscriberConfig {
 	ackDeadline := RetryBudget(DefaultRetry, defaultHandlerTimeout) + ackDeadlineMargin
+	schema := OutboxQueueSchema()
+	schema.SubscribeBatchSize = forwarderBatchSize
 	return wmsql.SubscriberConfig{
-		SchemaAdapter:  OutboxQueueSchema(),
+		SchemaAdapter:  schema,
 		OffsetsAdapter: OutboxOffsetsAdapter(),
 		AckDeadline:    &ackDeadline,
 		// Schema is owned by goose (migration 20260604000002); the

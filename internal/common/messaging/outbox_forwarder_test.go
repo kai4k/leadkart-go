@@ -3,6 +3,8 @@ package messaging
 import (
 	"testing"
 	"time"
+
+	wmsql "github.com/ThreeDotsLabs/watermill-sql/v4/pkg/sql"
 )
 
 // Review L2: the outbox subscriber redelivers a message that is not acknowledged within its
@@ -29,5 +31,22 @@ func TestOutboxSubscriberConfig_AckDeadlineExceedsTheRetryBudget(t *testing.T) {
 	}
 	if cfg.InitializeSchema {
 		t.Fatal("goose owns the schema: the library must not create the outbox table")
+	}
+}
+
+// P-IM-1: the subscriber reads and buffers a whole batch before handling it, and a import chunk
+// event can be about 8.3 MiB stored; the batch must stay small.
+func TestOutboxSubscriberConfig_BatchSizeIsPinned(t *testing.T) {
+	t.Parallel()
+
+	schema, ok := outboxSubscriberConfig().SchemaAdapter.(wmsql.PostgreSQLQueueSchema)
+	if !ok {
+		t.Fatalf("SchemaAdapter is %T, want PostgreSQLQueueSchema", outboxSubscriberConfig().SchemaAdapter)
+	}
+	if schema.SubscribeBatchSize != forwarderBatchSize {
+		t.Fatalf("SubscribeBatchSize = %d, want %d", schema.SubscribeBatchSize, forwarderBatchSize)
+	}
+	if forwarderBatchSize > 10 {
+		t.Fatalf("forwarderBatchSize = %d: worst case buffered memory grows past ~83 MiB", forwarderBatchSize)
 	}
 }
