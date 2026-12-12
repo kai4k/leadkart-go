@@ -17,7 +17,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
@@ -116,14 +116,9 @@ func registeredBulkPaths(t *testing.T, internalDir string) []string {
 	return out
 }
 
-// lazyHostDeps are the host dependencies over a pool that never connects (it dials on first use):
-// enough to build the wiring, whose adapters refuse a nil pool, without a database.
+// lazyHostDeps are the host dependencies over a pool that never connects ([pgtest.LazyPool]): enough to
+// build the wiring, whose adapters refuse a nil pool, without a database.
 func lazyHostDeps(t *testing.T) hostDeps {
 	t.Helper()
-	pool, err := pg.NewPool(t.Context(), "postgres://lazy:lazy@127.0.0.1:1/lazy", pg.PoolConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return newHostDeps(pool, nil, nil, time.Now)
+	return newHostDeps(pgtest.LazyPool(t), nil, nil, time.Now)
 }

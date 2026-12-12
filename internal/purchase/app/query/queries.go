@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -689,9 +690,10 @@ type JobWorkReader interface {
 // ErrTooManyRows — an export does not fit its bound; ask for a shorter period (422 period_too_large).
 var ErrTooManyRows = errors.New("purchase query: the period has more rows than one export holds")
 
-// CompanyStateReader answers the company's own GST state code (the ITC-04 rates of tax by head).
+// CompanyStateReader answers the company's own GST facts as Identity records them; the ITC-04 rates of
+// tax by head follow from its state ([company.GST.State] applies the rule, a missing GSTIN included).
 type CompanyStateReader interface {
-	StateCode(ctx context.Context, tenantID tenant.ID) (string, error)
+	CompanyGST(ctx context.Context, tenantID tenant.ID) (company.GST, error)
 }
 
 // ListChallansQuery is the input of GET /purchase/job-work.
@@ -800,7 +802,11 @@ func (h Itc04Handler) Handle(ctx context.Context, q Itc04Query) (Itc04, error) {
 	if q.From.IsZero() || q.To.IsZero() || q.To.Before(q.From) || q.To.Sub(q.From) > MaxItc04Days*24*time.Hour {
 		return Itc04{}, fmt.Errorf("%w: period", ErrInvalidFilter)
 	}
-	companyState, err := h.company.StateCode(ctx, q.TenantID)
+	gst, err := h.company.CompanyGST(ctx, q.TenantID)
+	if err != nil {
+		return Itc04{}, err
+	}
+	companyState, err := gst.State()
 	if err != nil {
 		return Itc04{}, err
 	}

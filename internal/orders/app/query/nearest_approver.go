@@ -19,9 +19,10 @@ type RankedHolder struct {
 }
 
 // HolderReader reads the active members holding any of the permissions (tenant.admin implies the
-// approving permission in the holder's own company), with their rank. Identity's gate already keeps an
-// approving permission to the tiers that may hold it, so no rank filter is needed here. The composition
-// root binds it to Identity's query.
+// approving permission in the holder's own company), with their rank. No rank filter is needed here: the
+// tier bound is Orders' own rule ([approval.NearestApprover] only picks a holder above the requester and
+// within the kind's limits) and the decision is re-checked by MayDecide when it is taken; the answer only
+// picks who is notified. The composition root binds it to Identity's query.
 type HolderReader interface {
 	ActiveHoldersWithRank(ctx context.Context, tenantID tenant.ID, permissions []string) ([]RankedHolder, error)
 }

@@ -1,10 +1,8 @@
 // wire_orders_imports.go — Orders' workbook kinds (customer_accounts and opening_receivables, ADR 0081):
 // the handlers over Orders' own repositories, with the two readers they need from other modules.
 //
-// The readers are not bound here yet: the customers' key reader is CRM's query and the held-row reader the
-// Import inbox's, both bound by the composition root (conformance Task X1). Until then they are the
-// bridges' unbound readers, which answer bridges.ErrImportReaderUnbound, so a request that reaches one is
-// a 500, never a wrong answer.
+// The two readers are bound by the composition root to the owner modules' queries: the customers' key
+// reader is CRM's (bridges.CustomerKeys) and the held-row reader the Import inbox's (bridges.HeldRows).
 
 package main
 

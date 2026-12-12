@@ -1,8 +1,11 @@
 package subscribers_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,13 +48,14 @@ type releaseRig struct {
 	leads  *crmleadtest.FakeRepository
 	chunks *chunkLog
 	tid    uuid.UUID
+	logs   *bytes.Buffer
 }
 
 func newReleaseRig() *releaseRig {
-	r := &releaseRig{held: heldRows{}, leads: crmleadtest.NewFakeRepository(), chunks: &chunkLog{}, tid: uuid.New()}
+	r := &releaseRig{held: heldRows{}, leads: crmleadtest.NewFakeRepository(), chunks: &chunkLog{}, tid: uuid.New(), logs: &bytes.Buffer{}}
 	h := command.NewImportCustomersHandler(crmleadtest.InlineTenantUoW{}, r.leads, r.leads, r.held, r.chunks,
 		func() time.Time { return releaseAt }, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, uuid.New)
-	r.sub = subscribers.NewHeldRowsReleasedSubscriber(h, silentLog())
+	r.sub = subscribers.NewHeldRowsReleasedSubscriber(h, slog.New(slog.NewJSONHandler(r.logs, nil)))
 	return r
 }
 
@@ -134,10 +138,15 @@ func TestHeldRowsReleased_AStaleRowDoesNotBlockTheRest(t *testing.T) {
 	ev := r.chunks.events[0].(integrationevents.CustomersImportedV1)
 	require.Len(t, ev.Retried, 1, "only the row that was retried is reported")
 	require.Equal(t, fresh.Rows[0].RowID, ev.Retried[0].RowID)
+	warns := warnLines(r.logs)
+	require.Len(t, warns, 1, "one Warn per skipped row")
+	require.Contains(t, warns[0], "a released row was left in the inbox")
+	require.Contains(t, warns[0], stale.Rows[0].RowID.String())
 
 	only := *stale
 	require.NoError(t, r.handle(t, &only))
 	require.Len(t, r.chunks.events, 1, "all stale: no chunk recorded")
+	require.Len(t, warnLines(r.logs), 2, "the all-stale release warns once more, for its one row")
 
 	mismatch := r.sub.Handle(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), fresh)
 	require.Error(t, mismatch)
@@ -162,4 +171,15 @@ func TestHeldRowsReleased_AnAbsentRowOrAKindOutsideTheCascadeIsAnError(t *testin
 	require.ErrorIs(t, err, bulkimport.ErrReleaseOutsideCascade)
 	require.True(t, messaging.IsNonRetryable(err))
 	require.Empty(t, r.chunks.events)
+}
+
+// warnLines are the Warn-level records a JSON log holds, one per line.
+func warnLines(b *bytes.Buffer) []string {
+	var out []string
+	for _, l := range strings.Split(strings.TrimSpace(b.String()), "\n") {
+		if strings.Contains(l, `"level":"WARN"`) {
+			out = append(out, l)
+		}
+	}
+	return out
 }

@@ -9,6 +9,7 @@ import (
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 )
 
 // PurchaseProducts binds Purchase's question (what does the catalogue say of this product) to
@@ -55,7 +56,8 @@ func (b PurchaseLowStock) ProductsBelowReorder(ctx context.Context, tenantID ten
 }
 
 // PurchaseCompany binds Purchase's question (which state is this company in) to Identity's
-// CompanyGSTHandler: the first two digits of the company's GSTIN.
+// CompanyGSTHandler: the facts only (the first two digits of the company's GSTIN); the rule for a missing
+// GSTIN is Purchase's ([company.GST.State]).
 type PurchaseCompany struct {
 	Query identityquery.CompanyGSTHandler
 }
@@ -66,20 +68,10 @@ var (
 )
 
 // CompanyGST answers the company as recorded: StateCode "" when it has no GSTIN (Purchase refuses).
-func (b PurchaseCompany) CompanyGST(ctx context.Context, tenantID tenant.ID) (purchasecommand.CompanyGST, error) {
+func (b PurchaseCompany) CompanyGST(ctx context.Context, tenantID tenant.ID) (company.GST, error) {
 	v, err := b.Query.Handle(ctx, identityquery.CompanyGSTQuery{TenantID: tenantID})
 	if err != nil {
-		return purchasecommand.CompanyGST{}, err
+		return company.GST{}, err
 	}
-	return purchasecommand.CompanyGST{ID: tenantID.String(), Name: v.Name, StateCode: v.StateCode}, nil
-}
-
-// StateCode answers the ITC-04 report's question with Purchase's own rule ([purchasecommand.CompanyGST.State]):
-// a company without a GSTIN answers the missing_field problem.
-func (b PurchaseCompany) StateCode(ctx context.Context, tenantID tenant.ID) (string, error) {
-	c, err := b.CompanyGST(ctx, tenantID)
-	if err != nil {
-		return "", err
-	}
-	return c.State()
+	return company.GST{ID: tenantID.String(), Name: v.Name, StateCode: v.StateCode}, nil
 }

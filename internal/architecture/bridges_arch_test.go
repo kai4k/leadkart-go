@@ -11,8 +11,11 @@ package architecture_test
 import (
 	"go/ast"
 	"go/token"
+	"io/fs"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -583,4 +586,43 @@ func declaredNames(t *testing.T, root, ext, dir string) map[string]string {
 		}
 	})
 	return out
+}
+
+// TestArch_TransactorPoolIsForTheCompositionRoot fails on a call of `.Pool()` in a production file
+// under internal/ outside the pg package (which defines it) and pgtest: pg.Transactor.Pool hands the
+// pool to a composition-root builder (cmd wiring, the bridge builders), never to a module.
+// arch-test:no-negative-fixture (RED proof: add `tx.Pool()` to any module file and this test fails on it)
+func TestArch_TransactorPoolIsForTheCompositionRoot(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
+		if strings.HasPrefix(rel, "internal/common/pg/") || strings.HasPrefix(rel, "internal/common/pgtest/") {
+			return nil
+		}
+		src, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return nil
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok && len(c.Args) == 0 {
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Pool" {
+					t.Errorf("%s calls .Pool(): the pool is for the composition root (cmd), not a module", rel)
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

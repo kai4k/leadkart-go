@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,7 +83,7 @@ func newReleaseWorld(t *testing.T) *releaseWorld {
 	// opening receivables are never reached by these releases: their handler is built over empty fakes
 	receivables := command.ImportOpeningReceivablesHandler{}
 	w.logs = &bytes.Buffer{}
-	w.sub = subscribers.NewHeldRowsReleasedSubscriber(&accounts, &receivables, slog.New(slog.NewTextHandler(w.logs, nil)))
+	w.sub = subscribers.NewHeldRowsReleasedSubscriber(&accounts, &receivables, slog.New(slog.NewJSONHandler(w.logs, nil)))
 	return w
 }
 
@@ -148,8 +149,12 @@ func TestHeldRowsReleased_RedeliveryLandsNothingTwice(t *testing.T) {
 	first, second := w.outbox.events[0].(integrationevents.CustomerAccountsImportedV1), w.outbox.events[1].(integrationevents.CustomerAccountsImportedV1)
 	require.Equal(t, first.ChunkID, second.ChunkID, "a redelivery is the same chunk")
 	require.Len(t, first.Retried, 1, "the row edited since the release is left in the inbox")
-	require.Contains(t, w.logs.String(), "a released row was left in the inbox", "one Warn per skipped row (K-M1)")
-	require.Contains(t, w.logs.String(), stale.String())
+	warns := warnLines(w.logs)
+	require.Len(t, warns, 2, "one Warn per skipped row per delivery (K-M1): the release was delivered twice")
+	for _, w := range warns {
+		require.Contains(t, w, "a released row was left in the inbox")
+		require.Contains(t, w, stale.String())
+	}
 	require.Equal(t, bulkimport.StateCreated, first.Retried[0].State)
 	require.Equal(t, bulkimport.StateAlreadyThere, second.Retried[0].State)
 
@@ -170,4 +175,15 @@ func TestHeldRowsReleased_AMissingRowFailsTheReleaseClosed(t *testing.T) {
 	require.ErrorIs(t, err, bulkimport.ErrReleasedRowAbsent)
 	require.False(t, messaging.IsNonRetryable(err))
 	require.Empty(t, w.outbox.events)
+}
+
+// warnLines are the Warn-level records a JSON log holds, one per line.
+func warnLines(b *bytes.Buffer) []string {
+	var out []string
+	for _, l := range strings.Split(strings.TrimSpace(b.String()), "\n") {
+		if strings.Contains(l, `"level":"WARN"`) {
+			out = append(out, l)
+		}
+	}
+	return out
 }

@@ -56,12 +56,12 @@ func (h *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	for i, r := range evt.Rows {
 		retry.Rows[i] = bulkimport.RowRef{RowID: r.RowID, Version: r.Version}
 	}
-	stale := func(row bulkimport.RowRef, cause error) {
-		h.log.WarnContext(ctx, "crm: released row skipped", "release_id", evt.ReleaseID.String(), "kind", evt.Kind,
-			"import_id", evt.ImportID.String(), "row_id", row.RowID.String(), "version", row.Version, "reason", cause.Error())
+	out, err := h.customers.Handle(ctx, command.ImportCustomersCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), Actor: evt.Actor, Retry: retry,
+		ChunkID: bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID), Released: true})
+	for _, sk := range out.Skipped {
+		h.log.WarnContext(ctx, "crm: a released row was left in the inbox", "release_id", evt.ReleaseID.String(), "kind", evt.Kind,
+			"import_id", evt.ImportID.String(), "row_id", sk.Ref.RowID.String(), "version", sk.Ref.Version, "reason", sk.Reason.Error())
 	}
-	_, err := h.customers.Handle(ctx, command.ImportCustomersCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), Actor: evt.Actor, Retry: retry,
-		ChunkID: bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID), Released: true, OnStale: stale})
 	switch {
 	case err == nil:
 		return nil

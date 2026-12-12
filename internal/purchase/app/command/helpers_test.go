@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote/debitnotetest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt/goodsreceipttest"
@@ -94,8 +95,8 @@ type fakeCompany struct {
 	err   error
 }
 
-func (c fakeCompany) CompanyGST(_ context.Context, tid tenant.ID) (command.CompanyGST, error) {
-	return command.CompanyGST{ID: tid.String(), Name: "Medisun Pharma", StateCode: c.state}, c.err
+func (c fakeCompany) CompanyGST(_ context.Context, tid tenant.ID) (company.GST, error) {
+	return company.GST{ID: tid.String(), Name: "Medisun Pharma", StateCode: c.state}, c.err
 }
 
 type fakeCash struct{ paid int64 }

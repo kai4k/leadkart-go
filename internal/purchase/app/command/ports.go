@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 )
 
 // Refusals of the cross-module steps and of the orchestration. Each maps to a wire code in ports.
@@ -52,10 +52,9 @@ type MakerError struct{ Field, Code string }
 
 func (e *MakerError) Error() string { return "purchase: the new batch's " + e.Field + ": " + e.Code }
 
-// The fields purchasing needs (completeness codes): a product line's GST rate, the company's GSTIN.
+// The field purchasing needs (completeness code): a product line's GST rate.
 const (
 	fieldGSTRate = "gst_rate"
-	fieldGSTIN   = "gstin"
 )
 
 // ItemFacts are the catalogue facts a document line stamps from the master.
@@ -121,28 +120,9 @@ type StockReturner interface {
 	ReturnStock(ctx context.Context, r ReturnStockRequest) error
 }
 
-// CompanyGST is the company as a purchase document's tax needs it, as Identity records it now.
-type CompanyGST struct {
-	ID, Name string
-	// StateCode is the GST state code of its GSTIN (the first two digits); "" when it has no GSTIN.
-	StateCode string
-}
-
-// State is the company's GST state code, the tax heads of a purchase document are chosen by. A
-// company without a GSTIN answers the [*completeness.MissingError] of purchasing (preflight M5): its
-// state is unknown and it may not take input tax.
-func (c CompanyGST) State() (string, error) {
-	if c.StateCode == "" {
-		return "", &completeness.MissingError{
-			Kind: completeness.KindCompany, RecordID: c.ID, RecordName: c.Name, Field: fieldGSTIN, Action: completeness.ActionPurchasing,
-		}
-	}
-	return c.StateCode, nil
-}
-
 // CompanyStateResolver answers the company's own GST facts (Identity's record).
 type CompanyStateResolver interface {
-	CompanyGST(ctx context.Context, tenantID tenant.ID) (CompanyGST, error)
+	CompanyGST(ctx context.Context, tenantID tenant.ID) (company.GST, error)
 }
 
 // CashLedger answers how much cash a supplier was already paid on a day (Income Tax s.40A(3) warning).
@@ -169,7 +149,7 @@ type TolerancesReader interface {
 	PurchaseTolerances(ctx context.Context, tenantID tenant.ID) (Tolerances, error)
 }
 
-// companyStateOf reads the company and answers its GST state ([CompanyGST.State]).
+// companyStateOf reads the company and answers its GST state ([company.GST.State]).
 func companyStateOf(ctx context.Context, r CompanyStateResolver, tenantID tenant.ID) (string, error) {
 	c, err := r.CompanyGST(ctx, tenantID)
 	if err != nil {

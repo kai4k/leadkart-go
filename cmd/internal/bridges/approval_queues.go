@@ -1,4 +1,4 @@
-// home_approvals.go — the three approver queues the Home composes (home/app/query's
+// approval_queues.go — the three approver queues the Home composes (home/app/query's
 // ApprovalQueueHandler): each bridge converts one module's queue handler to the Home's own port and
 // nothing more. The rules (what the caller may decide, the window, the sum and the oldest merge) live
 // in Identity's and Orders' handlers and in the Home's query.
