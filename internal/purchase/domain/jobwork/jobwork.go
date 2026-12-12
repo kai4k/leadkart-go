@@ -197,7 +197,7 @@ func New(in NewInput) (*Challan, error) {
 	c := &Challan{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, jobWorkerID: in.JobWorkerID,
 		challanDate: in.ChallanDate.UTC(), purpose: purpose, state: StateOpen, lines: lines, totalValue: total,
 		createdAt: now, updatedAt: now, createdBy: in.Actor}
-	c.recordEvent(ChangedEvent{ChallanID: c.id, TenantID: c.tenantID, JobWorkerID: c.jobWorkerID, Action: ActionSent, At: now})
+	c.recordEvent(Sent{ChallanID: c.id, TenantID: c.tenantID, JobWorkerID: c.jobWorkerID, At: now})
 	return c, nil
 }
 
@@ -299,7 +299,7 @@ func (c *Challan) ReceiveBack(in ReceiptInput, now time.Time) error {
 	}
 	c.version++
 	c.updatedAt = now.UTC()
-	c.recordEvent(ChangedEvent{ChallanID: c.id, TenantID: c.tenantID, JobWorkerID: c.jobWorkerID, Action: ActionReceived, At: c.updatedAt})
+	c.recordEvent(Received{ChallanID: c.id, TenantID: c.tenantID, JobWorkerID: c.jobWorkerID, At: c.updatedAt})
 	return nil
 }
 

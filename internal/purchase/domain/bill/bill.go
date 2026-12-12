@@ -363,7 +363,7 @@ func New(in NewInput) (*Bill, error) {
 		supplierState: in.Terms.SupplierState, companyState: in.Terms.CompanyState,
 		lines: lines, tax: tax, taxable: taxable, roundOff: roundOff, outstanding: in.InvoiceTotalPaise,
 		createdAt: now, updatedAt: now, createdBy: in.Actor}
-	b.recordEvent(ChangedEvent{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, Action: ActionPosted, At: now})
+	b.recordEvent(Posted{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: now})
 	return b, nil
 }
 
@@ -383,7 +383,7 @@ func (b *Bill) AcceptVariance(by membership.ID, now time.Time) error {
 	b.varianceAcceptedBy = by
 	b.touch(now)
 	b.varianceAcceptedAt = b.updatedAt
-	b.recordEvent(ChangedEvent{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, Action: ActionVarianceAccepted, At: b.updatedAt})
+	b.recordEvent(VarianceAccepted{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: b.updatedAt})
 	return nil
 }
 
@@ -397,7 +397,7 @@ func (b *Bill) ApplyPayment(amount int64, now time.Time) error {
 	}
 	b.paid += amount
 	b.touch(now)
-	b.recordEvent(ChangedEvent{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, Action: ActionPaid, At: b.updatedAt})
+	b.recordEvent(Paid{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: b.updatedAt})
 	return nil
 }
 
@@ -408,7 +408,7 @@ func (b *Bill) ApplyDebit(amount int64, now time.Time) error {
 	}
 	b.debited += amount
 	b.touch(now)
-	b.recordEvent(ChangedEvent{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, Action: ActionDebited, At: b.updatedAt})
+	b.recordEvent(Debited{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: b.updatedAt})
 	return nil
 }
 

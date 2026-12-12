@@ -179,7 +179,7 @@ func calendarDate(t time.Time) time.Time {
 // an advance (it owes nothing), is [ErrExceedsOutstanding]; a non-positive amount is [ErrInvalid].
 //
 // It records no domain event, as Orders' opening receivable records none (T9 review m5): the allocating
-// payment's own ChangedEvent (recorded, or advance_applied) is the event of this change, in the same
+// payment's own Recorded or AdvanceApplied event is the event of this change, in the same
 // transaction, and nothing consumes a per-payable settlement event.
 func (o *OpeningPayable) ApplyPayment(amount int64, now time.Time) error {
 	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {

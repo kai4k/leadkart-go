@@ -275,7 +275,7 @@ func TestPostBillHandler_ThreeWayMatchAndGSTSplit(t *testing.T) {
 	second.InvoiceNo = "INV/0043"
 	_, err = h.Handle(t.Context(), second)
 	require.NoError(t, err)
-	require.Equal(t, goodsreceipt.Billed, w.receipts.Receipts[grn].Billing())
+	require.Equal(t, goodsreceipt.FullyBilled, w.receipts.Receipts[grn].Billing())
 }
 
 func TestPostBillHandler_DuplicateInvoiceIsRefused(t *testing.T) {

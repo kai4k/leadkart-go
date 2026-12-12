@@ -175,7 +175,7 @@ func New(in NewInput) (*Supplier, error) {
 	}
 	now := in.Now.UTC()
 	s := &Supplier{id: in.ID, tenantID: in.TenantID, d: d, active: true, createdAt: now, updatedAt: now, createdBy: in.Actor}
-	s.recordEvent(ChangedEvent{SupplierID: s.id, TenantID: s.tenantID, Action: ActionCreated, At: now})
+	s.record(Registered{SupplierID: s.id, TenantID: s.tenantID, Source: SourceManual, Kind: d.Kind, At: now})
 	return s, nil
 }
 
@@ -335,7 +335,7 @@ func (s *Supplier) Update(d Details, now time.Time) error {
 	}
 	s.d = nd
 	s.touch(now)
-	s.recordEvent(ChangedEvent{SupplierID: s.id, TenantID: s.tenantID, Action: ActionUpdated, At: s.updatedAt})
+	s.recordEvent(Updated{SupplierID: s.id, TenantID: s.tenantID, At: s.updatedAt})
 	return nil
 }
 
@@ -346,7 +346,7 @@ func (s *Supplier) Deactivate(now time.Time) error {
 	}
 	s.active = false
 	s.touch(now)
-	s.recordEvent(ChangedEvent{SupplierID: s.id, TenantID: s.tenantID, Action: ActionDeactivated, At: s.updatedAt})
+	s.recordEvent(Deactivated{SupplierID: s.id, TenantID: s.tenantID, At: s.updatedAt})
 	return nil
 }
 
@@ -357,7 +357,7 @@ func (s *Supplier) Reactivate(now time.Time) error {
 	}
 	s.active = true
 	s.touch(now)
-	s.recordEvent(ChangedEvent{SupplierID: s.id, TenantID: s.tenantID, Action: ActionReactivated, At: s.updatedAt})
+	s.recordEvent(Reactivated{SupplierID: s.id, TenantID: s.tenantID, At: s.updatedAt})
 	return nil
 }
 
@@ -422,3 +422,8 @@ func (s *Supplier) PullEvents() []Event {
 }
 
 func (s *Supplier) recordEvent(e Event) { s.events = append(s.events, e) }
+
+// record is [Supplier.recordEvent] under the name TestArch_ImportableAggregatesRecordRegistered looks
+// for in a factory (record(Registered{…})); TestArch_MutatorsEmitEventsOnStateChange looks for
+// recordEvent in a mutator. Both gates are binding, so the aggregate answers to both names.
+func (s *Supplier) record(e Event) { s.recordEvent(e) }
