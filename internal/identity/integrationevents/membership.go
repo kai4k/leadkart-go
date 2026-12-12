@@ -8,27 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/handover"
 )
 
-// MembershipCreatedV1 — a Person joined a tenant (or rejoined after a
-// gap). Consumed by Tasks/CRM/etc. for default permission-set seeding
-// + future hierarchy initialisation.
-type MembershipCreatedV1 struct {
-	MembershipID  uuid.UUID `json:"membership_id"`
-	PersonID      uuid.UUID `json:"person_id"`
-	TenantIDClaim uuid.UUID `json:"tenant_id"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (MembershipCreatedV1) Topic() string { return "identity.membership_created.v1" }
-
-// OccurredAt returns the domain timestamp.
-func (e MembershipCreatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// TenantID satisfies [TenantScoped]. Method form (not direct field
-// read) keeps the marker interface consistent across types — some
-// future events may compute the tenant from a richer field set.
-func (e MembershipCreatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
-
 // MembershipLeftV1 — a member left the company: Active or Inactive → Left (ADR 0079; job change,
 // resignation). Consumed by CRM (hand over leads, reminder custody), Tasks (hand over open work
 // items) and identity (end that company's refresh families).
@@ -296,7 +275,6 @@ func (e MembershipManagerRemovedV1) TenantID() uuid.UUID { return e.TenantIDClai
 
 // Compile-time assertions + registration.
 var (
-	_ TenantScoped = MembershipCreatedV1{}
 	_ TenantScoped = MembershipLeftV1{}
 	_ TenantScoped = MembershipSwitchedOffV1{}
 	_ TenantScoped = MembershipActivatedV1{}
@@ -308,7 +286,6 @@ var (
 	_ TenantScoped = MembershipManagerAssignedV1{}
 	_ TenantScoped = MembershipManagerRemovedV1{}
 
-	_ = register(MembershipCreatedV1{})
 	_ = register(MembershipLeftV1{})
 	_ = register(MembershipSwitchedOffV1{})
 	_ = register(MembershipActivatedV1{})

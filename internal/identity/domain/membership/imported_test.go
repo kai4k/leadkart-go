@@ -24,8 +24,8 @@ func importedInput(t *testing.T) membership.ImportedMember {
 }
 
 // An imported member starts Inactive (activation is the admin's next step), with the roles and the
-// manager of their row and the import that created them; the import emits one event per chunk, so
-// the membership records none.
+// manager of their row and the import that created them, and record Registered (the drain batches
+// a chunk's into one event).
 func TestNewImported_StartsInactiveWithRolesManagerAndImport(t *testing.T) {
 	t.Parallel()
 	in := importedInput(t)
@@ -51,8 +51,8 @@ func TestNewImported_StartsInactiveWithRolesManagerAndImport(t *testing.T) {
 	if !m.JoinedAt().Equal(testNow) || !m.LeftAt().IsZero() {
 		t.Errorf("JoinedAt %v LeftAt %v, want now and zero", m.JoinedAt(), m.LeftAt())
 	}
-	if m.HasPendingEvents() {
-		t.Errorf("events = %v, want none", m.PullEvents())
+	if events := m.PullEvents(); len(events) != 1 {
+		t.Errorf("events = %v, want only Registered", events)
 	}
 
 	// No manager and no role are fine (the top of a tree, a member with no role yet), and so is no

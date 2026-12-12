@@ -380,6 +380,8 @@ func (h CreateUserHandler) placeUnderManager(ctx context.Context, cmd CreateUser
 	if err := m.AssignManager(mgrID, now); err != nil {
 		return membership.ReportingChange{}, false, err
 	}
+	// The registration carries whether the manager is Active now, the fact their notice is read from.
+	m.NoteManagerActive(mgrM.Status() == membership.StatusActive)
 	return reportingChange(actor, cmd.TenantID, m.ID(), "", mgrID, cmd.ManagerReason, "", now), true, nil
 }
 

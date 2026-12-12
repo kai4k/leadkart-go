@@ -17,7 +17,7 @@ import (
 // Carries TENANT-AGGREGATE fields only. Cross-module consumers that
 // need admin Person info (e.g. Notifications welcome-email) look up
 // via TenantID; sibling integration events (PersonCreatedV1 +
-// MembershipCreatedV1) carry the admin identities for direct routing.
+// MembersRegisteredV1) carry the admin identities for direct routing.
 type TenantRegisteredV1 struct {
 	platformMarker
 

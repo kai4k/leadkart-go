@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -257,6 +258,27 @@ func TestImportMembers_DryRunWritesNothing(t *testing.T) {
 	}
 }
 
+// The chunk event is the import-log and inbox fact and nothing else: no member ids, no manager counts.
+func TestImportMembers_ChunkEventCarriesFactsOnly(t *testing.T) {
+	t.Parallel()
+	w := newImportWorld(t)
+	m := w.withEmail(t, w.member(t, w.manager), "boss@import.test")
+	if _, err := w.run(t, w.adminActor(t), false, reportingTo(importRow("r1@import.test", w.exec), "boss@import.test")); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	_ = m
+	ev := w.eventsOf("identity.members_imported.v1")[0].event.(integrationevents.MembersImportedV1)
+	typ := reflect.TypeOf(ev)
+	for i := range typ.NumField() {
+		if name := typ.Field(i).Name; name != "ChunkFacts" && name != "TenantIDClaim" {
+			t.Errorf("MembersImportedV1 carries %s: the chunk event is facts only", name)
+		}
+	}
+	if ev.Created != 1 {
+		t.Errorf("Created = %d, want 1", ev.Created)
+	}
+}
+
 func TestImportMembers_CommitCreatesInactiveMembers(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
@@ -268,7 +290,6 @@ func TestImportMembers_CommitCreatesInactiveMembers(t *testing.T) {
 	}
 	requireAllOK(t, results, 3)
 	wantRoles := [][]role.ID{{w.exec.ID()}, {w.exec.ID(), w.teamLead.ID()}, {w.teamLead.ID()}}
-	ids := make([]uuid.UUID, 0, 3)
 	for i, r := range results {
 		m, err := w.members.GetByID(t.Context(), awTenant, membership.ID(r.ID))
 		if err != nil {
@@ -287,7 +308,6 @@ func TestImportMembers_CommitCreatesInactiveMembers(t *testing.T) {
 		if p.FirstName() != "Asha" {
 			t.Errorf("row %d: person name %q, want Asha", i, p.FirstName())
 		}
-		ids = append(ids, uuid.MustParse(r.ID))
 	}
 	// new persons are inserted in email order (the lock order of concurrent imports)
 	if len(w.added) != 1 || !slices.Equal(w.added[0], []string{"amy@import.test", "max@import.test", "zed@import.test"}) {
@@ -295,16 +315,16 @@ func TestImportMembers_CommitCreatesInactiveMembers(t *testing.T) {
 	}
 	got := w.eventsOf("identity.members_imported.v1")
 	if len(got) != 1 || len(w.events) != 1 {
-		t.Fatalf("events = %v, want one members_imported", w.events)
+		t.Fatalf("events = %v, want one members_imported (the members' own Registered facts drain with the repository)", w.events)
 	}
 	ev, ok := got[0].event.(integrationevents.MembersImportedV1)
 	if !ok {
 		t.Fatalf("event type %T", got[0].event)
 	}
-	if !slices.Equal(ev.MembershipIDs, ids) || ev.Created != 3 || ev.Failed != 0 || ev.Kind != bulkimport.KindUsers ||
+	if ev.Created != 3 || ev.Failed != 0 || ev.Kind != bulkimport.KindUsers ||
 		ev.FileName != "team.xlsx" || ev.ImportID != importID || ev.ChunkID != chunkID || !ev.LastChunk ||
 		ev.TenantIDClaim.String() != awTenant.String() || ev.ActorMembershipID.String() != admin.MembershipID().String() ||
-		!ev.At.Equal(testNow) || len(ev.ManagerReports) != 0 {
+		!ev.At.Equal(testNow) {
 		t.Errorf("event = %+v", ev)
 	}
 	if got[0].uow != 1 || w.uows != 1 {
@@ -813,7 +833,26 @@ func TestImportMembers_AuthorityBeforeAnyRead(t *testing.T) {
 	}
 }
 
-func TestImportMembers_ManagerReportsCountExistingManagersOnly(t *testing.T) {
+// registeredOf is the Registered fact a stored imported member carries.
+func (w *importWorld) registeredOf(t *testing.T, id string) membership.Registered {
+	t.Helper()
+	m, err := w.memberships.GetByID(t.Context(), awTenant, membership.ID(id))
+	if err != nil {
+		t.Fatalf("membership %s not stored: %v", id, err)
+	}
+	for _, e := range m.PullEvents() {
+		if r, ok := e.(membership.Registered); ok {
+			return r
+		}
+	}
+	t.Fatalf("membership %s recorded no Registered", id)
+	return membership.Registered{}
+}
+
+// The manager's Active-ness is a fact of each member's registration (the notice to the manager reads
+// it from members_registered): an existing Active manager is told, a manager created in the same
+// chunk (Inactive) is not, and the member at the top of the tree names none.
+func TestImportMembers_RegisteredCarriesTheManagerAndWhetherActive(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
 	m := w.withEmail(t, w.member(t, w.manager), "existing.manager@import.test")
@@ -826,20 +865,24 @@ func TestImportMembers_ManagerReportsCountExistingManagersOnly(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 	requireAllOK(t, results, 4)
-	ev := w.eventsOf("identity.members_imported.v1")[0].event.(integrationevents.MembersImportedV1)
-	want := []integrationevents.ManagerReportCount{{ManagerMembershipID: uuid.MustParse(m.ID().String()), Count: 2}}
-	if !slices.Equal(ev.ManagerReports, want) {
-		t.Errorf("manager reports = %+v, want %+v", ev.ManagerReports, want)
+	for i, want := range []struct {
+		reportsTo membership.ID
+		active    bool
+	}{{m.ID(), true}, {m.ID(), true}, {"", false}, {membership.ID(results[2].ID), false}} {
+		r := w.registeredOf(t, results[i].ID)
+		if r.ReportsTo != want.reportsTo || r.ReportsToActive != want.active || r.Source != membership.SourceImport {
+			t.Errorf("row %d: Registered = %+v, want reports to %q (active %v)", i, r, want.reportsTo, want.active)
+		}
 	}
 	if len(w.history.All()) != 3 {
 		t.Errorf("history rows = %d, want 3", len(w.history.All()))
 	}
 }
 
-// Only an Active manager is told (Task 6's summary): a switched-off manager, and a manager the
-// same import created Inactive in an earlier chunk, take their reports without a ManagerReports
-// entry; an Active manager in the same chunk still gets one.
-func TestImportMembers_ManagerReportsSkipInactiveManagers(t *testing.T) {
+// Only an Active manager is told: a switched-off manager, and a manager the same import created
+// Inactive in an earlier chunk, take their reports with ReportsToActive false; an Active manager
+// still carries true.
+func TestImportMembers_RegisteredSkipsInactiveManagers(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
 	active := w.withEmail(t, w.member(t, w.manager), "active.manager@import.test")
@@ -865,12 +908,12 @@ func TestImportMembers_ManagerReportsSkipInactiveManagers(t *testing.T) {
 		t.Fatalf("chunk 2: %v", err)
 	}
 	requireAllOK(t, results, 3)
-	events := w.eventsOf("identity.members_imported.v1")
-	ev := events[len(events)-1].event.(integrationevents.MembersImportedV1)
-	want := []integrationevents.ManagerReportCount{{ManagerMembershipID: uuid.MustParse(active.ID().String()), Count: 1}}
-	if !slices.Equal(ev.ManagerReports, want) {
-		t.Errorf("manager reports = %+v, want only the Active manager %+v", ev.ManagerReports, want)
+	for i, wantActive := range []bool{true, false, false} {
+		if r := w.registeredOf(t, results[i].ID); r.ReportsTo.IsZero() || r.ReportsToActive != wantActive {
+			t.Errorf("row %d: Registered = %+v, want reports_to_active %v", i, r, wantActive)
+		}
 	}
+	_ = active
 	if len(w.history.All()) != 3 {
 		t.Errorf("history rows = %d, want 3: every report still takes its manager", len(w.history.All()))
 	}
