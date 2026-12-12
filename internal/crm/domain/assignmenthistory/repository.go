@@ -20,6 +20,8 @@ var ErrNotFound = errs.New(errs.KindNotFound, "assignment_history", "assignment 
 // adapter binds the GUC from the parameter at tx-begin (NOT from ctx-
 // tenancy.WithID — that's a domain value in context, which Khorikov §11
 // + Cheney mark as a hidden input).
+//
+// arch-test:append-only table=crm.assignment_history — an entry is the audit of one assignment (ADR 0060).
 type Repository interface {
 	// Add persists a brand-new Entry. Slice 1 emits no integration
 	// event from this aggregate; the parent CrmLead's [crmlead.Assign]

@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
@@ -50,7 +51,7 @@ type AddBatchResult struct {
 // into a batch already past the company sellable cut-off but not past its
 // printed expiry: the units are on hand yet not for sale (they count in the
 // unsellable bucket until set apart).
-const WarningPastSellableCutoff = "past_sellable_cutoff"
+const WarningPastSellableCutoff = receiving.WarningPastSellableCutoff
 
 // AddBatchHandler resolves the parent Product, constructs the Batch, and
 // persists, all inside one UoW transaction.

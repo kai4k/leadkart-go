@@ -254,43 +254,8 @@ func New(id ID, productID product.ID, tenantID tenant.ID, actorID membership.ID,
 	if err := validateUUID("actor_id", actorID.String()); err != nil {
 		return nil, err
 	}
-	bn := strings.TrimSpace(spec.BatchNumber)
-	if bn == "" {
-		return nil, fmt.Errorf("%w: batch_number required", ErrInvalid)
-	}
-	// Limits are in CHARACTERS, the unit of the column CHECKs (length()); the
-	// same check refuses U+0000, which a text column cannot hold.
-	if err := textlimit.Chars("batch_number", bn, BatchNumberMaxLen); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	man := strings.TrimSpace(spec.ManufacturerName)
-	if man == "" {
-		return nil, fmt.Errorf("%w: manufacturer_name required", ErrInvalid)
-	}
-	if err := textlimit.Chars("manufacturer_name", man, ManufacturerNameMaxLen); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	ml := strings.TrimSpace(spec.ManufacturingLicenceNumber)
-	if ml == "" {
-		return nil, fmt.Errorf("%w: manufacturing_licence_number required", ErrInvalid)
-	}
-	if err := textlimit.Chars("manufacturing_licence_number", ml, ManufacturingLicenceMax); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	if spec.MRPPaise < 0 {
-		return nil, fmt.Errorf("%w: mrp_paise must be >= 0 (got %d)", ErrInvalid, spec.MRPPaise)
-	}
-	if spec.PurchasePricePaise < 0 {
-		return nil, fmt.Errorf("%w: purchase_price_paise must be >= 0 (got %d)", ErrInvalid, spec.PurchasePricePaise)
-	}
-	if spec.ExpiryDate.IsZero() {
-		return nil, fmt.Errorf("%w: expiry_date required", ErrInvalid)
-	}
-	if !expiry.IsMonthEnd(spec.ExpiryDate) {
-		return nil, fmt.Errorf("%w: expiry_date must be the last day of the printed month", ErrInvalid)
-	}
-	// Manufacture date is optional on every batch (owner, 2026-12-07); when given, the expiry follows it.
-	if err := checkDates(spec.ManufactureDate, spec.ExpiryDate); err != nil {
+	bn, man, ml, err := validateSpec(spec)
+	if err != nil {
 		return nil, err
 	}
 	now = now.UTC()
@@ -315,6 +280,57 @@ func New(id ID, productID product.ID, tenantID tenant.ID, actorID membership.ID,
 	}
 	b.record(Registered{BatchID: id, ProductID: productID, TenantID: tenantID, ActorID: actorID, Source: SourceManual, At: now})
 	return b, nil
+}
+
+// CheckSpec is the rule a new batch's printed facts must meet, the one [New] applies after its ids: it
+// builds nothing, so a caller can judge a spec it will build later.
+func CheckSpec(spec Spec) error {
+	_, _, _, err := validateSpec(spec)
+	return err
+}
+
+// validateSpec checks the printed facts and answers the batch number, manufacturer and licence, trimmed.
+func validateSpec(spec Spec) (bn, man, ml string, err error) {
+	bn = strings.TrimSpace(spec.BatchNumber)
+	if bn == "" {
+		return "", "", "", fmt.Errorf("%w: batch_number required", ErrInvalid)
+	}
+	// Limits are in CHARACTERS, the unit of the column CHECKs (length()); the
+	// same check refuses U+0000, which a text column cannot hold.
+	if err := textlimit.Chars("batch_number", bn, BatchNumberMaxLen); err != nil {
+		return "", "", "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	man = strings.TrimSpace(spec.ManufacturerName)
+	if man == "" {
+		return "", "", "", fmt.Errorf("%w: manufacturer_name required", ErrInvalid)
+	}
+	if err := textlimit.Chars("manufacturer_name", man, ManufacturerNameMaxLen); err != nil {
+		return "", "", "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	ml = strings.TrimSpace(spec.ManufacturingLicenceNumber)
+	if ml == "" {
+		return "", "", "", fmt.Errorf("%w: manufacturing_licence_number required", ErrInvalid)
+	}
+	if err := textlimit.Chars("manufacturing_licence_number", ml, ManufacturingLicenceMax); err != nil {
+		return "", "", "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if spec.MRPPaise < 0 {
+		return "", "", "", fmt.Errorf("%w: mrp_paise must be >= 0 (got %d)", ErrInvalid, spec.MRPPaise)
+	}
+	if spec.PurchasePricePaise < 0 {
+		return "", "", "", fmt.Errorf("%w: purchase_price_paise must be >= 0 (got %d)", ErrInvalid, spec.PurchasePricePaise)
+	}
+	if spec.ExpiryDate.IsZero() {
+		return "", "", "", fmt.Errorf("%w: expiry_date required", ErrInvalid)
+	}
+	if !expiry.IsMonthEnd(spec.ExpiryDate) {
+		return "", "", "", fmt.Errorf("%w: expiry_date must be the last day of the printed month", ErrInvalid)
+	}
+	// Manufacture date is optional on every batch (owner, 2026-12-07); when given, the expiry follows it.
+	if err := checkDates(spec.ManufactureDate, spec.ExpiryDate); err != nil {
+		return "", "", "", err
+	}
+	return bn, man, ml, nil
 }
 
 // ----- Getters --------------------------------------------------------------

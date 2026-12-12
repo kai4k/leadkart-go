@@ -750,6 +750,19 @@ type InventoryStockMovement struct {
 	OperatorPersonID pgtype.UUID
 }
 
+// Inventory decision ledger of the saga requests (design X4E): one row per request id, decided once with its effect and reply; answered again from here. Append-only, tenant-scoped, FORCE RLS.
+type InventoryStockRequest struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	Kind                  string
+	SourceID              string
+	Outcome               string
+	Reason                string
+	Answer                []byte
+	CreatedByMembershipID pgtype.UUID
+	DecidedAt             pgtype.Timestamptz
+}
+
 // Notification aggregate. Tenant-scoped, FORCE RLS. Recipient-scoped at query time. unread → read/dismissed lifecycle. Kept, never purged; the default inbox reads the live rows off idx_notifications_recipient_live_keyset.
 type NotificationsNotification struct {
 	ID                    pgtype.UUID

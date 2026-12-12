@@ -22,6 +22,9 @@ package architecture_test
 
 import (
 	"go/ast"
+	"go/types"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -36,29 +39,22 @@ import (
 // id, fn)` so command handlers mutate state inside a transaction
 // scope without leaking the active tx into the application layer.
 //
-// EXCEPTIONS (canon-aligned, append-only ledger aggregates).
+// An APPEND-ONLY aggregate has no UpdateByID. Its Repository interface says so with
+//
+//	// arch-test:append-only table=<schema.table> — <reason>
+//
+// and the gate PROVES the claim instead of trusting it: (a) every method of the interface is an
+// Add*, Get*, List*, Find*, Count* or Exists* (no Update*, Delete*, Remove*, Save*); (b) nothing under
+// the module's adapters/ (a .sql file or a Go file) holds an UPDATE of, or a DELETE FROM, the table;
+// (c) the table is created by a migration (a typo in the marker cannot hide a table). A Repository with
+// neither UpdateByID nor the marker fails. There is no list of exceptions.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 	t.Parallel()
 
-	// arch-relaxation: TestArch_RepositoriesHaveUpdateByIDFn | Append-only aggregates have no UpdateByID: ADR 0059 § Optimistic concurrency, ADR 0060, ADR 0063 §3, ADR 0081 (Vernon IDDD ch. 10 on event-stream-ish aggregates). Each is documented in its repository.go.
-	exceptions := map[string]string{
-		"stockmovement":     "append-only ledger (per repository.go godoc)",
-		"verificationcall":  "append-only call log (per repository.go godoc)",
-		"calllog":           "append-only CRM call log (ADR 0060 — no state-mutation methods after New)",
-		"assignmenthistory": "append-only CRM assignment audit (ADR 0060 — append-only Entry, no UpdateByID)",
-		"invoice":           "append-only tax invoice (ADR 0063 §3 — cancellation produces CreditNote, never mutates Invoice)",
-		"creditnote":        "append-only reversal document (ADR 0063 §3 — once issued, immutable)",
-		"payment":           "append-only payment receipt (ADR 0063 §3 — each receipt is a new row; refunds are new rows, not mutations)",
-		"writeoff":          "append-only settlement voucher (ADR 0063 §3, as creditnote — once posted, immutable)",
-		"openingreceivable": "append-only opening balance (ADR 0063 §3 as payment; posted once by a workbook import, ADR 0081 — UPDATE and DELETE revoked, migration 20261210040003)",
-	}
-
-	type violation struct {
-		pkgDir string
-		reason string
-	}
-	var violations []violation
+	migrations := readAllMigrations(t)
+	var violations []string
+	marked := 0
 
 	for _, mod := range modulesUnderInternal(t) {
 		domainDir := filepath.Join(internalDir(t), mod, "domain")
@@ -66,60 +62,232 @@ func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 		if err != nil {
 			continue
 		}
+		adapters := readAdapterSources(t, filepath.Join(internalDir(t), mod, "adapters"))
 		for _, e := range entries {
 			if !e.IsDir() {
 				continue
 			}
-			aggName := e.Name()
-			pkgDir := filepath.Join(domainDir, aggName)
-			isAgg := false
-			hasUpdateByID := false
-
+			pkgDir := filepath.Join(domainDir, e.Name())
 			walkGoFiles(t, pkgDir, false, func(path string, src []byte) {
 				_, f := parseFile(t, path, src)
-				ast.Inspect(f, func(n ast.Node) bool {
-					ts, ok := n.(*ast.TypeSpec)
-					if !ok || ts.Name.Name != "Repository" {
-						return true
+				for _, repo := range repositoryInterfaces(f) {
+					if appendOnlyMarker.MatchString(repo.doc) {
+						marked++
 					}
-					iface, ok := ts.Type.(*ast.InterfaceType)
-					if !ok {
-						return true
+					for _, finding := range appendOnlyFindings(repo, adapters, migrations) {
+						violations = append(violations, path+" — "+finding)
 					}
-					isAgg = true
-					for _, m := range iface.Methods.List {
-						for _, name := range m.Names {
-							if name.Name == "UpdateByID" {
-								hasUpdateByID = true
-							}
-						}
-					}
-					return true
-				})
-			})
-			if !isAgg {
-				continue
-			}
-			if hasUpdateByID {
-				continue
-			}
-			if _, ok := exceptions[aggName]; ok {
-				continue
-			}
-			violations = append(violations, violation{
-				pkgDir: pkgDir,
-				reason: "Repository missing UpdateByID(ctx, id, fn) per TDL canon",
+				}
 			})
 		}
+	}
+
+	// A floor: a walk that finds nothing must not pass. Ten repositories carry the marker today; the floor
+	// only rises when more do.
+	const markedFloor = 10
+	if marked < markedFloor {
+		t.Errorf("the append-only walk found %d marked repositories, want at least %d: the gate is not reading them", marked, markedFloor)
 	}
 
 	if len(violations) > 0 {
 		t.Logf("REPOSITORY UpdateByID VIOLATIONS — %d", len(violations))
 		t.Logf("Per ADR 0004 (TDL Sep 2024 canon): command handlers MUST mutate")
-		t.Logf("state via Repository.UpdateByID(ctx, id, func(*Agg) (bool, error)).")
+		t.Logf("state via Repository.UpdateByID(ctx, id, func(*Agg) (bool, error)),")
+		t.Logf("or the Repository is marked `// arch-test:append-only table=<schema.table> — <reason>` and proven so.")
 		for _, v := range violations {
-			t.Errorf("%s — %s", v.pkgDir, v.reason)
+			t.Error(v)
 		}
+	}
+}
+
+// repoInterface is a Repository interface as the gate reads it.
+type repoInterface struct {
+	methods []string
+	// embedded names the interfaces the Repository embeds: their methods are not read here, so an
+	// append-only Repository may embed none.
+	embedded []string
+	doc      string
+}
+
+// repositoryInterfaces lists the `Repository` interfaces of a file with their method names and doc.
+func repositoryInterfaces(f *ast.File) []repoInterface {
+	var out []repoInterface
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			ts, ok := sp.(*ast.TypeSpec)
+			if !ok || ts.Name.Name != "Repository" {
+				continue
+			}
+			iface, ok := ts.Type.(*ast.InterfaceType)
+			if !ok {
+				continue
+			}
+			r := repoInterface{}
+			if gd.Doc != nil {
+				r.doc = gd.Doc.Text()
+			}
+			if ts.Doc != nil {
+				r.doc += ts.Doc.Text()
+			}
+			for _, m := range iface.Methods.List {
+				if len(m.Names) == 0 {
+					r.embedded = append(r.embedded, types.ExprString(m.Type))
+				}
+				for _, name := range m.Names {
+					r.methods = append(r.methods, name.Name)
+				}
+			}
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+var (
+	appendOnlyMarker = regexp.MustCompile(`arch-test:append-only\s+table=([a-z_]+\.[a-z_]+)\s+—\s+\S`)
+	// appendOnlyMethods is an exact verb: Add, Get, List, Find, Count or Exists, then an uppercase letter,
+	// a digit, an underscore or the end (so Getter and Addendum are not reads).
+	appendOnlyMethods = regexp.MustCompile(`^(Add|Get|List|Find|Count|Exists)([A-Z0-9_]|$)`)
+	// appendOnlyForbidden is a mutating word anywhere in a method name (AddOrUpdate, ListAndDelete).
+	appendOnlyForbidden = regexp.MustCompile(`(Update|Upsert|Set|Delete|Remove|Save|Put|Patch|Mark)([A-Z0-9_]|$)`)
+)
+
+// appendOnlyFindings judges one Repository. adapters is the module's adapters sources, migrations the
+// text of every migration.
+func appendOnlyFindings(r repoInterface, adapters []string, migrations string) []string {
+	for _, m := range r.methods {
+		if m == "UpdateByID" {
+			return nil
+		}
+	}
+	marker := appendOnlyMarker.FindStringSubmatch(r.doc)
+	if marker == nil {
+		return []string{"Repository missing UpdateByID(ctx, id, fn) per TDL canon (or `// arch-test:append-only table=<schema.table> — <reason>`)"}
+	}
+	table := marker[1]
+	var out []string
+	for _, m := range r.methods {
+		if !appendOnlyMethods.MatchString(m) || appendOnlyForbidden.MatchString(m) {
+			out = append(out, "append-only Repository has the mutating method "+m)
+		}
+	}
+	for _, e := range r.embedded {
+		out = append(out, "append-only Repository embeds "+e+" whose methods the gate does not read; list them in the interface")
+	}
+	// Case-insensitive, any whitespace: UPDATE [ONLY], DELETE FROM [ONLY], TRUNCATE [TABLE] [ONLY], and an
+	// INSERT of the table that ends in ON CONFLICT ... DO UPDATE (an upsert is an update).
+	tbl := regexp.QuoteMeta(table)
+	mutates := regexp.MustCompile(`(?is)\bupdate\s+(only\s+)?` + tbl + `\b|\bdelete\s+from\s+(only\s+)?` + tbl + `\b|\btruncate\s+(table\s+)?(only\s+)?` + tbl + `\b|\binsert\s+into\s+` + tbl + `\b[^;]*?\bon\s+conflict\b[^;]*?\bdo\s+update\b`)
+	for _, src := range adapters {
+		if loc := mutates.FindString(src); loc != "" {
+			out = append(out, "append-only table "+table+" is changed by the adapters: `"+strings.Join(strings.Fields(loc), " ")+"`")
+		}
+	}
+	if !regexp.MustCompile(`(?i)CREATE\s+TABLE\s+(IF NOT EXISTS\s+)?` + regexp.QuoteMeta(table) + `\b`).MatchString(migrations) {
+		out = append(out, "append-only table "+table+" is created by no migration")
+	}
+	return out
+}
+
+// readAdapterSources is the text of every .sql and non-test .go file under an adapters dir.
+func readAdapterSources(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		if strings.HasSuffix(path, ".sql") || strings.HasSuffix(path, ".go") {
+			b, rerr := os.ReadFile(path)
+			if rerr != nil {
+				t.Fatalf("read %s: %v", path, rerr)
+			}
+			out = append(out, string(b))
+		}
+		return nil
+	})
+	return out
+}
+
+// readAllMigrations is the text of every migration, joined.
+func readAllMigrations(t *testing.T) string {
+	t.Helper()
+	entries, err := os.ReadDir(migrationsDir(t))
+	if err != nil {
+		t.Fatalf("read migrations: %v", err)
+	}
+	var sb strings.Builder
+	for _, e := range entries {
+		b, rerr := os.ReadFile(filepath.Join(migrationsDir(t), e.Name()))
+		if rerr != nil {
+			t.Fatalf("read %s: %v", e.Name(), rerr)
+		}
+		sb.Write(b)
+	}
+	return sb.String()
+}
+
+// TestAppendOnlyGate_CatchesItsPlants is the negative fixture of TestArch_RepositoriesHaveUpdateByIDFn: a
+// marked repository that mutates fails, in each of the ways the gate proves.
+func TestAppendOnlyGate_CatchesItsPlants(t *testing.T) {
+	t.Parallel()
+	const marker = "arch-test:append-only table=orders.payments — settled once\n"
+	migrations := "CREATE TABLE orders.payments (id uuid);"
+	clean := repoInterface{doc: marker, methods: []string{"Add", "GetByID", "ListByOrder", "CountByOrder"}}
+	for name, c := range map[string]struct {
+		repo     repoInterface
+		adapters []string
+		mig      string
+		want     string // a substring of the finding; empty: none
+	}{
+		"a proven append-only repository":    {repo: clean, adapters: []string{"INSERT INTO orders.payments VALUES (1)"}, mig: migrations},
+		"with UpdateByID it needs no marker": {repo: repoInterface{methods: []string{"Add", "UpdateByID"}}, mig: migrations},
+		"no UpdateByID and no marker":        {repo: repoInterface{methods: []string{"Add"}}, mig: migrations, want: "missing UpdateByID"},
+		"a marked repository with an Update method": {mig: migrations, want: "mutating method UpdateStatus",
+			repo: repoInterface{doc: marker, methods: []string{"Add", "UpdateStatus"}}},
+		"a marked repository with a Delete method": {mig: migrations, want: "mutating method DeleteByID",
+			repo: repoInterface{doc: marker, methods: []string{"Add", "DeleteByID"}}},
+		"a marked repository whose SQL has an UPDATE": {repo: clean, mig: migrations, want: "is changed by the adapters",
+			adapters: []string{"-- name: Touch :exec\nUPDATE orders.payments SET amount = 1"}},
+		"a marked repository whose SQL has a DELETE": {repo: clean, mig: migrations, want: "is changed by the adapters",
+			adapters: []string{"delete from orders.payments where id = $1"}},
+		"a marked repository whose SQL upserts": {repo: clean, mig: migrations, want: "is changed by the adapters",
+			adapters: []string{"INSERT INTO orders.payments (id, amount)\nVALUES ($1, $2)\nON CONFLICT (id) DO UPDATE SET amount = EXCLUDED.amount"}},
+		"a marked repository whose SQL has UPDATE ONLY": {repo: clean, mig: migrations, want: "is changed by the adapters",
+			adapters: []string{"Update  ONLY orders.payments SET amount = 1"}},
+		"a marked repository whose SQL truncates": {repo: clean, mig: migrations, want: "is changed by the adapters",
+			adapters: []string{"TRUNCATE TABLE orders.payments"}},
+		"a marked repository whose SQL truncates without TABLE": {repo: clean, mig: migrations, want: "is changed by the adapters",
+			adapters: []string{"truncate orders.payments"}},
+		"a marked repository with AddOrUpdate": {mig: migrations, want: "mutating method AddOrUpdate",
+			repo: repoInterface{doc: marker, methods: []string{"Add", "AddOrUpdate"}}},
+		"a marked repository with a verb prefix only": {mig: migrations, want: "mutating method Getter",
+			repo: repoInterface{doc: marker, methods: []string{"Add", "Getter"}}},
+		"a marked repository with ListAndDelete": {mig: migrations, want: "mutating method ListAndDelete",
+			repo: repoInterface{doc: marker, methods: []string{"Add", "ListAndDelete"}}},
+		"a marked repository embedding an interface": {mig: migrations, want: "embeds Mutator",
+			repo: repoInterface{doc: marker, methods: []string{"Add"}, embedded: []string{"Mutator"}}},
+		"a read named like a settled thing is fine": {mig: migrations,
+			repo: repoInterface{doc: marker, methods: []string{"Add", "ListSettled", "GetByID", "ExistsOffset"}}},
+		"a marker naming a table no migration creates": {repo: clean, mig: "CREATE TABLE orders.other (id uuid);", want: "created by no migration"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := appendOnlyFindings(c.repo, c.adapters, c.mig)
+			if c.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("want no finding, got %v", got)
+				}
+				return
+			}
+			if len(got) == 0 || !strings.Contains(strings.Join(got, "|"), c.want) {
+				t.Fatalf("want a finding with %q, got %v", c.want, got)
+			}
+		})
 	}
 }
 
