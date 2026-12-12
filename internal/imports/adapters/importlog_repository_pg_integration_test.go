@@ -97,7 +97,7 @@ func TestImportLogRepository_RoundTripAndRLS(t *testing.T) {
 	member := importlog.Actor{MembershipID: membership.ID(uuid.NewString())}
 	staff := importlog.Actor{OperatorPersonID: importlog.PersonID(uuid.NewString())}
 
-	// three users imports a minute apart, one leads import, all of A; one users import of B
+	// three users imports a minute apart, one customers import, all of A; one users import of B
 	var users []*importlog.Entry
 	for i := range 3 {
 		e := newEntry(t, a, "users", t0.Add(time.Duration(i)*time.Minute), member)
@@ -107,7 +107,7 @@ func TestImportLogRepository_RoundTripAndRLS(t *testing.T) {
 		require.NoError(t, repo.Add(t.Context(), e))
 		users = append(users, e)
 	}
-	require.NoError(t, repo.Add(t.Context(), newEntry(t, a, "leads", t0.Add(time.Hour), member)))
+	require.NoError(t, repo.Add(t.Context(), newEntry(t, a, "customers", t0.Add(time.Hour), member)))
 	other := newEntry(t, b, "users", t0.Add(time.Hour), member)
 	require.NoError(t, repo.Add(t.Context(), other))
 
@@ -146,7 +146,7 @@ func TestImportLogRepository_RoundTripAndRLS(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 	require.Equal(t, users[0].ID(), page2[0].ID())
-	leads, err := repo.ListByKind(t.Context(), a, "leads", pagination.Cursor{}, 10)
+	leads, err := repo.ListByKind(t.Context(), a, "customers", pagination.Cursor{}, 10)
 	require.NoError(t, err)
 	require.Len(t, leads, 1)
 }

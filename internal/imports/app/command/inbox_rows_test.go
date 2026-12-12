@@ -135,7 +135,7 @@ func (r *inboxRig) hold(t *testing.T, id inbox.ID, kind, key, payload string, re
 		Payload: []byte(payload), Fingerprint: sum[:], Reasons: reasons, WaitingFor: waitingFor,
 		Actor: importlog.Actor{MembershipID: membership.ID(actor.String())}, Now: at})
 	require.NoError(t, err)
-	_, err = r.rows.AddOrRefreshTwins(t.Context(), row)
+	_, err = r.rows.AddMany(t.Context(), row)
 	require.NoError(t, err)
 }
 

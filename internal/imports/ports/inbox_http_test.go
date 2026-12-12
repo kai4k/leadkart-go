@@ -59,7 +59,7 @@ func holdInbox(t *testing.T, rows *inboxtest.FakeRepository, id inbox.ID, kind, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rows.AddOrRefreshTwins(t.Context(), r); err != nil {
+	if _, err := rows.AddMany(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -24,7 +24,7 @@ var privilegeRevokingMigrations = []string{
 	"20261126100013_history_tables_append_only.sql", "20261130070002_backlog_history_tables_append_only.sql",
 	"20261203010005_purchase_bill_receipts_write_once.sql", "20261203020005_identity_email_change_requests_kept.sql",
 	"20261210030002_imports_inbox_grants.sql", "20261210040003_opening_balances_kept.sql",
-	"20261211000003_identity_membership_logins_kept.sql",
+	"20261211000003_identity_membership_logins_kept.sql", "20261212060002_imports_claimed_keys_grants.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -85,6 +85,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		// deleted (ADR 0081).
 		"imports.source_keys": {"SELECT", "INSERT"},
 		"imports.inbox_rows":  {"SELECT", "INSERT", "UPDATE"},
+		// The claimed keys read model of the inbox's projection: added once, never changed or deleted.
+		"imports.claimed_keys": {"SELECT", "INSERT"},
 		// The opening balances of the workbook importer are never deleted; an opening receivable is posted
 		// once and never rewritten, an opening payable's settlement moves (ADR 0071, Task 9 H8).
 		"orders.opening_receivables": {"SELECT", "INSERT"},

@@ -31,7 +31,8 @@ type ChunkOutcome struct {
 // RecordChunkHandler records a chunk on its import's line. The ledger row and the line are one
 // tenant unit of work: the first chunk creates the line, a chunk already in the ledger is a no-op
 // (events arrive at least once; a retried refusal carries the same chunk id), every other chunk is
-// added by [importlog.Entry.Record].
+// added by [importlog.Entry.Record]. It joins the tenant transaction on ctx (the subscriber's, which
+// also applies the chunk to the inbox: one transaction, one chunk ledger), else opens its own.
 type RecordChunkHandler struct {
 	uow     pg.TenantUnitOfWork
 	ledger  importlog.ChunkLedger
@@ -62,7 +63,7 @@ func (h RecordChunkHandler) Handle(ctx context.Context, o ChunkOutcome) error {
 	if err := chunk.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrMalformedChunk, err)
 	}
-	return h.uow.WithinTenantTx(ctx, o.TenantID.String(), func(ctx context.Context) error {
+	return joinTenantTx(ctx, h.uow, o.TenantID, func(ctx context.Context) error {
 		added, err := h.ledger.Add(ctx, o.TenantID, id, chunk)
 		if err != nil || !added {
 			return err
@@ -93,4 +94,13 @@ func logActor(membershipID, operatorPersonID uuid.UUID) importlog.Actor {
 		a.OperatorPersonID = importlog.PersonID(operatorPersonID.String())
 	}
 	return a
+}
+
+// joinTenantTx runs fn in the tenant transaction on ctx (the caller's, which a unit of work opened for
+// the company: the adapters refuse any other), else in a new one.
+func joinTenantTx(ctx context.Context, uow pg.TenantUnitOfWork, tenantID tenant.ID, fn func(ctx context.Context) error) error {
+	if _, ok := pg.TxFromContext(ctx); ok {
+		return fn(ctx)
+	}
+	return uow.WithinTenantTx(ctx, tenantID.String(), fn)
 }

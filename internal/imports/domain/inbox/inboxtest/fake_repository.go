@@ -35,28 +35,31 @@ func NewFakeRepository() *FakeRepository {
 // Len returns how many rows the fake holds, every company and status.
 func (f *FakeRepository) Len() int { return len(f.rows) }
 
-// AddOrRefreshTwins satisfies [inbox.Repository]: a row with an open twin refreshes it, every other
-// row is added. The refresh is the adapter's upsert, column for column (inbox.sql UpsertInboxRows, the
-// one spec): the later hold's reasons, parent and import; updated_at the later of the two; version + 1.
-func (f *FakeRepository) AddOrRefreshTwins(_ context.Context, rows ...*inbox.Row) (int, error) {
+// AddMany satisfies [inbox.Repository]: a row with an open twin is not written (the adapter's ON
+// CONFLICT DO NOTHING on the open-twin index; the one spec is inbox.sql InsertInboxRows), every other
+// row is added, stored as its snapshot (a new row's version 0).
+func (f *FakeRepository) AddMany(_ context.Context, rows ...*inbox.Row) (int, error) {
 	added := 0
 	for _, r := range rows {
 		s := r.Snapshot()
-		k, ok := f.openTwin(s)
-		if !ok {
-			f.rows[key{s.TenantID, s.ID}] = s
-			added++
-			continue
+		if s.Status == inbox.StatusOpen {
+			if _, ok := f.openTwin(s); ok {
+				continue
+			}
 		}
-		twin := f.rows[k]
-		twin.Reasons, twin.WaitingFor, twin.LastImportID = s.Reasons, s.WaitingFor, s.ImportID
-		if s.CreatedAt.After(twin.UpdatedAt) {
-			twin.UpdatedAt = s.CreatedAt
-		}
-		twin.Version++
-		f.rows[k] = twin
+		f.rows[key{s.TenantID, s.ID}] = s
+		added++
 	}
 	return added, nil
+}
+
+// ListOpenTwins satisfies [inbox.Repository].
+func (f *FakeRepository) ListOpenTwins(_ context.Context, tenantID tenant.ID, rows []*inbox.Row) ([]*inbox.Row, error) {
+	return f.match(tenantID, func(s inbox.RowSnapshot) bool {
+		return s.Status == inbox.StatusOpen && slices.ContainsFunc(rows, func(r *inbox.Row) bool {
+			return r.Kind() == s.Kind && r.SourceKey() == s.SourceKey && bytes.Equal(r.Fingerprint(), s.Fingerprint)
+		})
+	}), nil
 }
 
 // openTwin answers the key of s's open twin (same company, kind, key and fingerprint), if any.
