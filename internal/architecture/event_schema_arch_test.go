@@ -190,7 +190,6 @@ type schemaFixtureEvent struct {
 	Nested                map[string]schemaFixtureItem `json:"nested"`
 	Matrix                [][]int                      `json:"matrix"`
 	Self                  *schemaFixtureEvent          `json:"self,omitzero"`
-	Untagged              int                          `json:"-,"`
 }
 
 type schemaFixtureEmbedded struct {
