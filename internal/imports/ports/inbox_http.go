@@ -44,10 +44,10 @@ const (
 )
 
 // mayImport reports, for the caller on ctx, whether they may import a per-row kind: the kind's import
-// permission (kindPermission).
+// permission (authn.ImportPermission: design D5, the permission that runs the kind).
 func mayImport(ctx context.Context) func(bulkimport.Kind) bool {
 	return func(k bulkimport.Kind) bool {
-		perm, ok := kindPermission[k]
+		perm, ok := authn.ImportPermission(k)
 		return ok && k.LandsPerRow() && authn.Satisfies(ctx, perm)
 	}
 }
