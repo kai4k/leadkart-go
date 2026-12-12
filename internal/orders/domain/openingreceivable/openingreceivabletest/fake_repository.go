@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
@@ -13,7 +14,8 @@ import (
 // FakeRepository is an in-memory [openingreceivable.Repository]. Like the table's unique indexes, it
 // refuses a second entry of one natural key ([openingreceivable.ErrDuplicate]).
 type FakeRepository struct {
-	Store map[openingreceivable.ID]*openingreceivable.OpeningReceivable
+	Store  map[openingreceivable.ID]*openingreceivable.OpeningReceivable
+	events []openingreceivable.Registered
 }
 
 var _ openingreceivable.Repository = (*FakeRepository)(nil)
@@ -27,6 +29,7 @@ func NewFakeRepository() *FakeRepository {
 func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, rs []*openingreceivable.OpeningReceivable) error {
 	seen := map[openingreceivable.ID]bool{}
 	keys := f.keys(tenantID)
+	sources := f.sourceKeys(tenantID)
 	for _, r := range rs {
 		if r.TenantID() != tenantID {
 			return fmt.Errorf("openingreceivabletest: entry %s belongs to another company", r.ID())
@@ -37,10 +40,17 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, rs []*op
 		if keys[r.Key()] {
 			return fmt.Errorf("openingreceivabletest: entry %s: %w", r.ID(), openingreceivable.ErrDuplicate)
 		}
+		if k := r.Origin().SourceKey; k != "" {
+			if sources[k] {
+				return fmt.Errorf("openingreceivabletest: entry %s: %w", r.ID(), openingreceivable.ErrSourceKeyTaken)
+			}
+			sources[k] = true
+		}
 		seen[r.ID()], keys[r.Key()] = true, true
 	}
 	for _, r := range rs {
 		f.Store[r.ID()] = r
+		f.events = append(f.events, r.PullEvents()...)
 	}
 	return nil
 }
@@ -78,4 +88,35 @@ func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenant.ID, key
 		}
 	}
 	return out, nil
+}
+
+// sourceKeys is the set of source keys tenantID's entries hold.
+func (f *FakeRepository) sourceKeys(tenantID tenant.ID) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range f.Store {
+		if r.TenantID() == tenantID && r.Origin().SourceKey != "" {
+			out[r.Origin().SourceKey] = true
+		}
+	}
+	return out
+}
+
+// ListIDsBySourceKeys satisfies [openingreceivable.Repository].
+func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+	asked := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		asked[k] = true
+	}
+	out := map[string]bulkimport.Known{}
+	for id, r := range f.Store {
+		if k := r.Origin().SourceKey; r.TenantID() == tenantID && asked[k] {
+			out[k] = bulkimport.Known{RecordID: id.String(), ImportID: r.Origin().ImportID}
+		}
+	}
+	return out, nil
+}
+
+// Registered is the Registered facts of every entry stored, in order.
+func (f *FakeRepository) Registered() []openingreceivable.Registered {
+	return append([]openingreceivable.Registered(nil), f.events...)
 }

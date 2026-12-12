@@ -12,9 +12,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -23,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 // CustomerAccountRepository is the pgx/sqlc-backed [customeraccount.Repository] and
@@ -132,12 +135,16 @@ func (r *CustomerAccountRepository) UpdateByID(ctx context.Context, tenantID ten
 		if err != nil || !persist {
 			return err
 		}
-		for _, ch := range a.PullChanges() {
+		changes := a.PullChanges()
+		for _, ch := range changes {
 			if err := r.store(ctx, q, tid, lid, ch); err != nil {
 				return err
 			}
 		}
-		return nil
+		if len(changes) == 0 {
+			return nil // nothing was stored, so nothing was registered
+		}
+		return registerAccounts(ctx, tx, a.PullEvents(), a.UpdatedAt())
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
@@ -174,54 +181,118 @@ func (r *CustomerAccountRepository) store(ctx context.Context, q *db.Queries, ti
 
 // AddMany stores a workbook import chunk's accounts ([customeraccount.NewImported]) and their history
 // rows: one multi-row INSERT ... SELECT FROM unnest per table (ADR 0080), joining the chunk's
-// transaction when ctx carries one, else its own tenant-scoped one. A customer that already has an
-// account is a primary-key violation: an import only creates accounts for the leads it creates.
+// transaction when ctx carries one, else its own tenant-scoped one, then the one batched
+// customer_accounts_registered event of the chunk's accounts, in the same transaction. A key (or a
+// customer) that already has an account, met on the write, is [customeraccount.ErrSourceKeyTaken] or
+// [customeraccount.ErrAccountExists] by the constraint that refused it: an import only creates accounts
+// for customers that have none.
 func (r *CustomerAccountRepository) AddMany(ctx context.Context, tenantID tenant.ID, accounts []*customeraccount.Account) error {
 	if len(accounts) == 0 {
 		return nil
 	}
-	rows, history, err := importedAccountParams(tenantID, accounts)
+	rows, history, at, registered, err := importedAccountParams(tenantID, accounts)
 	if err != nil {
 		return err
 	}
 	return r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		if err := q.InsertImportedCustomerAccounts(ctx, rows); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == pg.SQLStateUniqueViolation {
+				if pgErr.ConstraintName == sourceKeyIndex {
+					return fmt.Errorf("customer accounts: insert imported: %w: %w", customeraccount.ErrSourceKeyTaken, err)
+				}
+				return fmt.Errorf("customer accounts: insert imported: %w: %w", customeraccount.ErrAccountExists, err)
+			}
 			return fmt.Errorf("customer accounts: insert imported: %w", err)
 		}
 		if err := q.InsertImportedCustomerAccountHistory(ctx, history); err != nil {
 			return fmt.Errorf("customer accounts: insert imported history: %w", err)
 		}
+		return registerAccounts(ctx, tx, registered, at)
+	})
+}
+
+// sourceKeyIndex is the unique index on (tenant, source_key); a unique violation of any other
+// constraint of the table is the primary key, a customer that has an account.
+const sourceKeyIndex = "uq_orders_customer_accounts_source_key"
+
+// ListLeadIDsWithAccount satisfies [customeraccount.Repository].
+func (r *CustomerAccountRepository) ListLeadIDsWithAccount(ctx context.Context, tenantID tenant.ID, leadIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(leadIDs))
+	if len(leadIDs) == 0 {
+		return out, nil
+	}
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	leads, err := pgconv.ParseUUIDs("customer lead id", leadIDs)
+	if err != nil {
+		return nil, err
+	}
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListCustomerAccountLeadIDs(ctx, db.ListCustomerAccountLeadIDsParams{TenantID: tid, CustomerLeadIds: leads})
+		if qerr != nil {
+			return fmt.Errorf("customer accounts: list leads with an account: %w", qerr)
+		}
+		for _, id := range rows {
+			out[pgconv.UUIDFromPg(id).String()] = true
+		}
 		return nil
 	})
+	return out, err
+}
+
+// registerAccounts writes the one batched event of the accounts' Registered facts in tx; none, none.
+func registerAccounts(ctx context.Context, tx pgx.Tx, rs []customeraccount.Registered, at time.Time) error {
+	if len(rs) == 0 {
+		return nil
+	}
+	evt, err := integrationevents.CustomerAccountsRegistered(rs, at)
+	if err != nil {
+		return fmt.Errorf("customer accounts: registered event: %w", err)
+	}
+	tid, err := uuid.Parse(evt.TenantID)
+	if err != nil {
+		return fmt.Errorf("customer accounts: registered event tenant: %w", err)
+	}
+	return writeOutboxEvents(ctx, tx, tid, []integrationevents.Event{evt})
 }
 
 // noValue is how a missing term or limit travels in the import arrays (the statement stores NULL).
 const noValue = -1
 
 // importedAccountParams is the column arrays of [CustomerAccountRepository.AddMany], one element per
-// account, from each account's one history change (the import's).
-func importedAccountParams(tenantID tenant.ID, accounts []*customeraccount.Account) (db.InsertImportedCustomerAccountsParams, db.InsertImportedCustomerAccountHistoryParams, error) {
+// account, from each account's one history change (the import's), and the accounts' Registered facts.
+func importedAccountParams(tenantID tenant.ID, accounts []*customeraccount.Account) (db.InsertImportedCustomerAccountsParams, db.InsertImportedCustomerAccountHistoryParams, time.Time, []customeraccount.Registered, error) {
+	var none db.InsertImportedCustomerAccountsParams
+	var noneHistory db.InsertImportedCustomerAccountHistoryParams
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
-		return db.InsertImportedCustomerAccountsParams{}, db.InsertImportedCustomerAccountHistoryParams{}, err
+		return none, noneHistory, time.Time{}, nil, err
 	}
 	n := len(accounts)
 	rows := db.InsertImportedCustomerAccountsParams{TenantID: tid, CustomerLeadIds: make([]pgtype.UUID, n), TermsDays: make([]int32, n),
-		LimitPaise: make([]int64, n), CreatedBy: make([]pgtype.UUID, n), OperatorPersonIds: make([]pgtype.UUID, n), UpdatedAts: make([]pgtype.Timestamptz, n)}
+		LimitPaise: make([]int64, n), CreatedBy: make([]pgtype.UUID, n), OperatorPersonIds: make([]pgtype.UUID, n), UpdatedAts: make([]pgtype.Timestamptz, n),
+		ImportIds: make([]pgtype.UUID, n), SourceKeys: make([]string, n)}
 	history := db.InsertImportedCustomerAccountHistoryParams{TenantID: tid, Reason: customeraccount.ImportedReason, Ids: make([]pgtype.UUID, n)}
+	var (
+		registered []customeraccount.Registered
+		at         time.Time
+	)
 	for i, a := range accounts {
 		changes := a.PullChanges()
-		if a.TenantID() != tenantID || len(changes) != 1 || changes[0].Reason != customeraccount.ImportedReason {
-			return db.InsertImportedCustomerAccountsParams{}, db.InsertImportedCustomerAccountHistoryParams{},
+		if a.TenantID() != tenantID || len(changes) != 1 || changes[0].Reason != customeraccount.ImportedReason || a.Origin().SourceKey == "" {
+			return none, noneHistory, time.Time{}, nil,
 				fmt.Errorf("customer accounts: insert imported: account of lead %s is not a new import of %s", a.LeadID(), tenantID)
 		}
 		ch := changes[0]
 		if rows.CustomerLeadIds[i], err = pgconv.ParseUUID("customer lead id", a.LeadID()); err != nil {
-			return db.InsertImportedCustomerAccountsParams{}, db.InsertImportedCustomerAccountHistoryParams{}, err
+			return none, noneHistory, time.Time{}, nil, err
 		}
 		if rows.CreatedBy[i], err = optionalUUID("created by", ch.By.String()); err != nil {
-			return db.InsertImportedCustomerAccountsParams{}, db.InsertImportedCustomerAccountHistoryParams{}, err
+			return none, noneHistory, time.Time{}, nil, err
 		}
 		rows.TermsDays[i], rows.LimitPaise[i] = noValue, noValue
 		if ch.TermsDays != nil {
@@ -232,11 +303,42 @@ func importedAccountParams(tenantID tenant.ID, accounts []*customeraccount.Accou
 		}
 		rows.OperatorPersonIds[i] = pgconv.PgUUIDOrNull(ch.Operator)
 		rows.UpdatedAts[i] = pgconv.PgRequiredTimestamp(ch.At)
+		rows.ImportIds[i], rows.SourceKeys[i] = pgconv.PgUUID(a.Origin().ImportID), a.Origin().SourceKey
 		history.Ids[i] = pgconv.PgUUID(uuid.New())
+		registered = append(registered, a.PullEvents()...)
+		at = ch.At
 	}
 	history.CustomerLeadIds, history.TermsDays, history.LimitPaise = rows.CustomerLeadIds, rows.TermsDays, rows.LimitPaise
 	history.CreatedBy, history.OperatorPersonIds, history.ChangedAts = rows.CreatedBy, rows.OperatorPersonIds, rows.UpdatedAts
-	return rows, history, nil
+	return rows, history, at, registered, nil
+}
+
+// ListIDsBySourceKeys answers, among keys, the accounts that carry one as their source key: the
+// customer lead (the account's id) and the import that landed it. One statement, joining the
+// transaction on ctx when there is one.
+func (r *CustomerAccountRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+	out := make(map[string]bulkimport.Known, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListCustomerAccountsBySourceKeys(ctx, db.ListCustomerAccountsBySourceKeysParams{TenantID: tid, SourceKeys: keys})
+		if qerr != nil {
+			return fmt.Errorf("customer accounts: list by source keys: %w", qerr)
+		}
+		for _, row := range rows {
+			out[row.SourceKey] = bulkimport.Known{RecordID: pgconv.UUIDFromPg(row.CustomerLeadID).String(), ImportID: pgconv.UUIDFromPg(row.ImportID)}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func lockCustomerCredit(ctx context.Context, q *db.Queries, tid, lid uuid.UUID) error {

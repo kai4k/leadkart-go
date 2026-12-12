@@ -117,3 +117,11 @@ AND    (sqlc.narg('placed_to')::timestamptz IS NULL OR created_at < sqlc.narg('p
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: OrderLeadByID :many
+-- The customer lead of one order, for the lead scope another module applies to the order's documents.
+SELECT customer_lead_id
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id        = sqlc.arg('id')
+LIMIT  1;

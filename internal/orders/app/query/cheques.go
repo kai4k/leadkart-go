@@ -248,7 +248,7 @@ type GetChequeQuery struct {
 
 // GetChequeHandler reads one cheque.
 type GetChequeHandler struct {
-	cheques   cheque.Repository
+	cheques   ChequeLoader
 	refs      ChequeReader
 	leads     LeadSource
 	customers customerNames
@@ -257,7 +257,7 @@ type GetChequeHandler struct {
 }
 
 // NewGetChequeHandler wires the handler (WithPolicy required). refs names the orders it pays.
-func NewGetChequeHandler(cheques cheque.Repository, refs ChequeReader, leads LeadSource, opts ...Option) GetChequeHandler {
+func NewGetChequeHandler(cheques ChequeLoader, refs ChequeReader, leads LeadSource, opts ...Option) GetChequeHandler {
 	if cheques == nil || refs == nil || leads == nil {
 		panic("query: NewGetChequeHandler repository, order names and leads required")
 	}

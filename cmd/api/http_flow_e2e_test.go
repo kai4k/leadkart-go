@@ -67,8 +67,11 @@ func newTestHybridCache(t *testing.T) *cache.HybridCache {
 }
 
 // depsOf is the host dependencies a fixture wires one module with: the pool and the clock, no cache
-// and no logger (nil now where the module under test never reads it).
+// and no logger. A nil clock is the real one: the Orders constructors refuse a nil one.
 func depsOf(pool *pgxpool.Pool, now func() time.Time) hostDeps {
+	if now == nil {
+		now = time.Now
+	}
 	return newHostDeps(pool, nil, nil, now)
 }
 

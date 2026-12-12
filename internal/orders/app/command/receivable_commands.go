@@ -70,7 +70,7 @@ type ChangeDueDateHandler struct {
 // NewChangeDueDateHandler wires the handler.
 func NewChangeDueDateHandler(uow pg.UnitOfWork, ledger ReceivableLedger, terms InvoiceTermsReader, now func() time.Time, newID func() string) ChangeDueDateHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewChangeDueDateHandler requires a clock")
 	}
 	return ChangeDueDateHandler{uow: uow, ledger: ledger, terms: terms, now: now, newID: newID}
 }
@@ -126,7 +126,7 @@ type LogReminderHandler struct {
 // NewLogReminderHandler wires the handler.
 func NewLogReminderHandler(uow pg.UnitOfWork, ledger ReceivableLedger, now func() time.Time, newID func() string) LogReminderHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewLogReminderHandler requires a clock")
 	}
 	return LogReminderHandler{uow: uow, ledger: ledger, now: now, newID: newID}
 }

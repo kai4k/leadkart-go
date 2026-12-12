@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -99,12 +100,42 @@ type OpeningReceivable struct {
 	createdAt       time.Time
 	createdBy       membership.ID
 	operatorPerson  string
+	origin          bulkimport.Origin
+	events          []Registered
 }
 
-// New posts an opening receivable. A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero;
+// New posts an opening receivable by hand and records it [Registered] (source manual). A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero;
 // a bill needs a Number, a difference may have none. Dates are calendar dates: the wall-clock date
 // of the time given, kept at midnight UTC.
 func New(in NewInput) (*OpeningReceivable, error) {
+	o, err := build(in)
+	if err != nil {
+		return nil, err
+	}
+	o.record(Registered{TenantID: o.tenantID, ReceivableID: o.id, LeadID: o.customerLeadID, OpenPaise: o.openPaise, Source: SourceManual})
+	return o, nil
+}
+
+// NewImported posts an opening receivable a workbook import landed, carrying the row's
+// [bulkimport.Origin] (the import and the row's source key) and recording it [Registered] (source
+// import). The origin's import replaces in.ImportID. Stored with [Repository.AddMany].
+func NewImported(in NewInput, origin bulkimport.Origin) (*OpeningReceivable, error) {
+	if origin.ImportID == uuid.Nil || origin.SourceKey == "" {
+		return nil, fmt.Errorf("%w: an imported entry carries its import and source key", ErrInvalid)
+	}
+	in.ImportID = origin.ImportID.String()
+	o, err := build(in)
+	if err != nil {
+		return nil, err
+	}
+	o.origin = origin
+	o.record(Registered{TenantID: o.tenantID, ReceivableID: o.id, LeadID: o.customerLeadID, OpenPaise: o.openPaise,
+		Source: SourceImport, Origin: origin})
+	return o, nil
+}
+
+// build checks the entry's rules and makes it, recording nothing.
+func build(in NewInput) (*OpeningReceivable, error) {
 	for _, f := range [...]struct{ name, v string }{
 		{"id", in.ID.String()}, {"tenant_id", in.TenantID.String()}, {"customer_lead_id", in.CustomerLeadID},
 		{"import_id", in.ImportID},
@@ -192,6 +223,7 @@ type Snapshot struct {
 	CreatedAt       time.Time
 	CreatedBy       membership.ID
 	OperatorPerson  string
+	Origin          bulkimport.Origin
 }
 
 // UnmarshalFromDB rehydrates without validating.
@@ -200,7 +232,7 @@ func UnmarshalFromDB(s Snapshot) *OpeningReceivable {
 		id: s.ID, tenantID: s.TenantID, customerLeadID: s.CustomerLeadID, kind: s.Kind, number: s.Number,
 		billDate: s.BillDate, dueOn: s.DueOn, termsDays: s.TermsDays, billAmountPaise: s.BillAmountPaise,
 		openPaise: s.OpenPaise, importID: s.ImportID, createdAt: s.CreatedAt, createdBy: s.CreatedBy,
-		operatorPerson: s.OperatorPerson,
+		operatorPerson: s.OperatorPerson, origin: s.Origin,
 	}
 }
 
@@ -254,3 +286,6 @@ func (o *OpeningReceivable) CreatedBy() membership.ID { return o.createdBy }
 
 // OperatorPersonID returns the LeadKart operator's person who posted it ("" when a member did).
 func (o *OpeningReceivable) OperatorPersonID() string { return o.operatorPerson }
+
+// Origin returns the import and source key it landed under; zero for an entry posted by hand.
+func (o *OpeningReceivable) Origin() bulkimport.Origin { return o.origin }

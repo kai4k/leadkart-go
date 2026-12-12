@@ -9,7 +9,6 @@ cmd/api/targets_bridge.go:github.com/jackc/pgx/v5/pgtype
 cmd/api/targets_bridge.go:github.com/jackc/pgx/v5/pgxpool
 cmd/api/targets_bridge.go:sql
 cmd/api/wire_imports.go:github.com/jackc/pgx/v5/pgxpool
-cmd/api/wire_orders.go:github.com/jackc/pgx/v5/pgxpool
 cmd/internal/bridges/handover_wiring.go:github.com/jackc/pgx/v5/pgxpool
 cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5
 cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5/pgtype

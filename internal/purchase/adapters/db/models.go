@@ -889,6 +889,10 @@ type OrdersCustomerAccount struct {
 	UpdatedAt             pgtype.Timestamptz
 	// The LeadKart staff person who imported the account inside operator scope (ADR 0080); NULL otherwise.
 	OperatorPersonID pgtype.UUID
+	// The import that landed the account; NULL for an account made by hand.
+	ImportID pgtype.UUID
+	// The workbook row key the account landed from (an import); NULL for an account made by hand. One per company.
+	SourceKey *string
 }
 
 type OrdersCustomerAccountHistory struct {
@@ -1001,6 +1005,8 @@ type OrdersOpeningReceivable struct {
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	OperatorPersonID      pgtype.UUID
+	// The workbook row key the entry landed from (an import); NULL for an entry posted by hand. One per company.
+	SourceKey *string
 }
 
 // Order aggregate per BRD §6.4 + ADR 0063 fulfillment saga. Strict state machine quotation_approved → … → complete | cancelled. Confirmed items + totals snapshotted at creation.

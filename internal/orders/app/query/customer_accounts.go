@@ -160,7 +160,7 @@ type GetCustomerAccountQuery struct {
 
 // GetCustomerAccountHandler reads an account with its exposure.
 type GetCustomerAccountHandler struct {
-	accounts  customeraccount.Repository
+	accounts  CustomerAccountLoader
 	exposure  customeraccount.ExposureReader
 	leads     LeadSource
 	customers customerNames
@@ -169,7 +169,7 @@ type GetCustomerAccountHandler struct {
 }
 
 // NewGetCustomerAccountHandler wires the handler (WithPolicy required).
-func NewGetCustomerAccountHandler(accounts customeraccount.Repository, exposure customeraccount.ExposureReader, leads LeadSource, opts ...Option) GetCustomerAccountHandler {
+func NewGetCustomerAccountHandler(accounts CustomerAccountLoader, exposure customeraccount.ExposureReader, leads LeadSource, opts ...Option) GetCustomerAccountHandler {
 	if accounts == nil || exposure == nil || leads == nil {
 		panic("query: NewGetCustomerAccountHandler accounts, exposure and leads required")
 	}

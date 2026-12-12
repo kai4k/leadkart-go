@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
@@ -35,15 +34,11 @@ const HandlerAutoInvoice = "orders.subscribers.AutoInvoice"
 // dispatched. The manual InvoiceOrder HTTP route is the alternative.
 type AutoInvoiceSubscriber struct {
 	invoiceOrder command.InvoiceOrderHandler
-	log          *slog.Logger
 }
 
-// NewAutoInvoiceSubscriber wires the subscriber. log is required.
-func NewAutoInvoiceSubscriber(invoiceOrder command.InvoiceOrderHandler, log *slog.Logger) *AutoInvoiceSubscriber {
-	if log == nil {
-		panic("subscribers: NewAutoInvoiceSubscriber log required")
-	}
-	return &AutoInvoiceSubscriber{invoiceOrder: invoiceOrder, log: log}
+// NewAutoInvoiceSubscriber wires the subscriber.
+func NewAutoInvoiceSubscriber(invoiceOrder command.InvoiceOrderHandler) *AutoInvoiceSubscriber {
+	return &AutoInvoiceSubscriber{invoiceOrder: invoiceOrder}
 }
 
 // Handle is the typed cqrs handler for `orders.order_packed.v1`.
@@ -58,7 +53,6 @@ func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationeven
 		return nil
 	case errors.Is(err, invoice.ErrAlreadyExistsForOrder):
 		// Already invoiced (replay or manual invoice) — idempotent success.
-		h.log.InfoContext(ctx, "orders: auto-invoice idempotent hit", "order_id", evt.OrderID)
 		return nil
 	case errors.Is(err, order.ErrStockExpired):
 		// The held stock passed its printed expiry: retrying cannot change that. The

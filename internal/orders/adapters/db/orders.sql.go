@@ -438,6 +438,40 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 	return items, nil
 }
 
+const orderLeadByID = `-- name: OrderLeadByID :many
+SELECT customer_lead_id
+FROM   orders.orders
+WHERE  tenant_id = $1
+AND    id        = $2
+LIMIT  1
+`
+
+type OrderLeadByIDParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+// The customer lead of one order, for the lead scope another module applies to the order's documents.
+func (q *Queries) OrderLeadByID(ctx context.Context, arg OrderLeadByIDParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, orderLeadByID, arg.TenantID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var customer_lead_id pgtype.UUID
+		if err := rows.Scan(&customer_lead_id); err != nil {
+			return nil, err
+		}
+		items = append(items, customer_lead_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateOrder = `-- name: UpdateOrder :exec
 UPDATE orders.orders SET
     state               = $2,

@@ -46,7 +46,7 @@ func NewRecordTokenPaymentHandler(
 	now func() time.Time, newPaymentID func() payment.ID,
 ) RecordTokenPaymentHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewRecordTokenPaymentHandler requires a clock")
 	}
 	return RecordTokenPaymentHandler{uow: uow, orders: orders, payments: payments, now: now, newPaymentID: newPaymentID}
 }
@@ -142,7 +142,7 @@ func NewConfirmOrderHandler(
 		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the customer accounts, the exposure reader and the credit rules")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewConfirmOrderHandler requires a clock")
 	}
 	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
 }
@@ -325,7 +325,7 @@ func NewPackOrderHandler(uow pg.UnitOfWork, orders order.Repository, enqueuer Ou
 		panic("command: NewPackOrderHandler stock guard required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewPackOrderHandler requires a clock")
 	}
 	return PackOrderHandler{uow: uow, orders: orders, enqueuer: enqueuer, stock: stock, now: now}
 }
@@ -459,7 +459,7 @@ type DispatchOrderHandler struct {
 // NewDispatchOrderHandler wires the handler.
 func NewDispatchOrderHandler(orders order.Repository, now func() time.Time) DispatchOrderHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewDispatchOrderHandler requires a clock")
 	}
 	return DispatchOrderHandler{orders: orders, now: now}
 }
@@ -534,7 +534,7 @@ type MarkOrderDeliveredHandler struct {
 // NewMarkOrderDeliveredHandler wires the handler.
 func NewMarkOrderDeliveredHandler(orders order.Repository, now func() time.Time) MarkOrderDeliveredHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewMarkOrderDeliveredHandler requires a clock")
 	}
 	return MarkOrderDeliveredHandler{orders: orders, now: now}
 }
@@ -566,7 +566,7 @@ type CompleteOrderHandler struct {
 // NewCompleteOrderHandler wires the handler.
 func NewCompleteOrderHandler(orders order.Repository, now func() time.Time) CompleteOrderHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewCompleteOrderHandler requires a clock")
 	}
 	return CompleteOrderHandler{orders: orders, now: now}
 }
@@ -600,7 +600,7 @@ type CancelOrderHandler struct {
 // NewCancelOrderHandler wires the handler.
 func NewCancelOrderHandler(orders order.Repository, now func() time.Time) CancelOrderHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewCancelOrderHandler requires a clock")
 	}
 	return CancelOrderHandler{orders: orders, now: now}
 }

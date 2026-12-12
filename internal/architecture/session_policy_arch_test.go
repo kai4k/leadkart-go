@@ -109,17 +109,17 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	mux := http.NewServeMux()
 	identityports.AddRoutes(mux, log, identityapp.Application{}, verifier, validator)
 	platformports.AddRoutes(mux, log, platformapp.Application{}, verifier, validator)
-	// Inventory serves its workbook imports only when wired (cmd/api, importDeps): mounted wired, as in production
+	// Inventory serves its workbook imports only when wired (cmd/api): mounted wired, as in production
 	inventory := inventoryapp.Application{Commands: inventoryapp.Commands{
 		ImportProducts: &inventorycommand.ImportProductsHandler{}, ImportBatches: &inventorycommand.ImportBatchesHandler{}}}
 	inventoryports.AddRoutes(mux, log, inventory, verifier, validator)
 	crmports.AddRoutes(mux, log, crmapp.Application{}, verifier, validator)
 	tasksports.AddRoutes(mux, log, tasksapp.Application{}, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchapp.Application{}, verifier, validator)
-	// Orders serves its workbook imports only when wired (cmd/api, importDeps): mounted wired, as in production
+	// Orders serves its workbook imports only when wired (cmd/api): mounted wired, as in production
 	orders := ordersapp.Application{Commands: ordersapp.Commands{
-		ImportCustomerAccounts: &orderscommand.ImportCustomerAccountsHandler{},
-		ImportOpeningBills:     &orderscommand.ImportOpeningBillsHandler{}}}
+		ImportCustomerAccounts:   &orderscommand.ImportCustomerAccountsHandler{},
+		ImportOpeningReceivables: &orderscommand.ImportOpeningReceivablesHandler{}}}
 	ordersports.AddRoutes(mux, log, orders, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)

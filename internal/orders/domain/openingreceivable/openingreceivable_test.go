@@ -5,7 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
@@ -143,4 +146,42 @@ func TestNew_AStaffImportNamesTheOperator(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, r.CreatedBy())
 	require.Equal(t, "0193a1b2-0000-7000-8000-0000000000ee", r.OperatorPersonID())
+}
+
+func importOrigin(t *testing.T) bulkimport.Origin {
+	t.Helper()
+	o, err := bulkimport.NewOrigin(uuid.MustParse("0193a1b2-0000-7000-8000-0000000000cc"), "B1")
+	require.NoError(t, err)
+	return o
+}
+
+// Both factories record the entry registered, the import's carrying its origin; the import's entry is
+// stamped with its import, whatever the input said.
+func TestFactories_RecordRegistered(t *testing.T) {
+	t.Parallel()
+	by := openingreceivable.New
+	manual, err := by(input(open(250000)))
+	require.NoError(t, err)
+	got := manual.PullEvents()
+	require.Len(t, got, 1)
+	require.Equal(t, openingreceivable.SourceManual, got[0].Source)
+	require.Equal(t, int64(250000), got[0].OpenPaise)
+	require.Empty(t, manual.PullEvents(), "pulled once")
+
+	origin := importOrigin(t)
+	in := input(open(-500))
+	in.ImportID = "0193a1b2-0000-7000-8000-0000000000ee"
+	imported, err := openingreceivable.NewImported(in, origin)
+	require.NoError(t, err)
+	require.Equal(t, origin, imported.Origin())
+	require.Equal(t, origin.ImportID.String(), imported.ImportID())
+	ev := imported.PullEvents()
+	require.Equal(t, []openingreceivable.Registered{{TenantID: imported.TenantID(), ReceivableID: imported.ID(), LeadID: imported.CustomerLeadID(),
+		OpenPaise: -500, Source: openingreceivable.SourceImport, Origin: origin}}, ev)
+}
+
+func TestNewImported_RefusesAMissingOrigin(t *testing.T) {
+	t.Parallel()
+	_, err := openingreceivable.NewImported(input(), bulkimport.Origin{})
+	require.ErrorIs(t, err, openingreceivable.ErrInvalid)
 }

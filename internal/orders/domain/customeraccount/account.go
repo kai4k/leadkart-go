@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -54,6 +55,8 @@ type Account struct {
 	updatedBy  membership.ID
 	updatedAt  time.Time
 	changes    []Change
+	events     []Registered
+	origin     bulkimport.Origin
 }
 
 // Change is one applied change, for the append-only history.
@@ -78,42 +81,43 @@ var ErrNotFound = errors.New("customer account: not found")
 // ImportedReason is the history reason of an account a workbook import created ([NewImported]).
 const ImportedReason = "Imported"
 
-// NewImported is the account a workbook import created for a new customer lead: the terms and limit
-// the file gave (at least one), hold auto, version 1, with one history change ([ImportedReason]). Its
-// author is exactly one of createdBy and operator, the LeadKart staff person importing inside operator
-// scope ([completeness.CheckAuthor], preflight H1). Terms are 0 to 365 days and the limit is not
-// negative, as for [Account.Change]. Stored with [Repository.AddMany].
-func NewImported(tenantID tenant.ID, leadID string, termsDays *int, limitPaise *int64, createdBy membership.ID, operator uuid.UUID, now time.Time) (*Account, error) {
-	switch {
-	case tenantID == "" || leadID == "":
-		return nil, fmt.Errorf("%w: tenant and customer lead id required", ErrInvalid)
-	case termsDays == nil && limitPaise == nil:
-		return nil, fmt.Errorf("%w: an imported account sets the terms or the limit", ErrInvalid)
-	case termsDays != nil && (*termsDays < 0 || *termsDays > 365):
-		return nil, fmt.Errorf("%w: terms are 0 to 365 days", ErrInvalid)
-	case limitPaise != nil && *limitPaise < 0:
-		return nil, fmt.Errorf("%w: the limit may not be negative", ErrInvalid)
-	case now.IsZero():
+// NewImported is the account a workbook import created for a new customer lead: [NewAccount] plus
+// one [Account.Change] ([ImportedReason]) setting the terms and limit the file gave (either may be nil: the row still puts its key on a record),
+// hold auto, version 1, carrying the row's [bulkimport.Origin]. Its author is exactly one of createdBy
+// and operator, the LeadKart staff person importing inside operator scope ([completeness.CheckAuthor],
+// preflight H1). No rule is restated here: the terms and the limit are checked by [Account.Change].
+// Stored with [Repository.AddMany].
+func NewImported(tenantID tenant.ID, leadID string, termsDays *int, limitPaise *int64, origin bulkimport.Origin, createdBy membership.ID, operator uuid.UUID, now time.Time) (*Account, error) {
+	if now.IsZero() {
 		return nil, fmt.Errorf("%w: now required", ErrInvalid)
 	}
 	if err := completeness.CheckAuthor(createdBy.String(), operator); err != nil {
 		return nil, fmt.Errorf("customer account: %w", err)
 	}
-	return &Account{
-		tenantID: tenantID, leadID: leadID, termsDays: termsDays, limitPaise: limitPaise, hold: HoldAuto,
-		version: 1, updatedBy: createdBy, updatedAt: now,
-		changes: []Change{{Version: 1, TermsDays: termsDays, LimitPaise: limitPaise, Hold: HoldAuto,
-			Reason: ImportedReason, By: createdBy, Operator: operator, At: now}},
-	}, nil
+	a, err := NewAccount(tenantID, leadID)
+	if err != nil {
+		return nil, err
+	}
+	a.origin = origin
+	a.events = nil
+	a.record(Registered{TenantID: tenantID, LeadID: leadID, Source: SourceImport, Origin: origin})
+	if err := a.Change(ChangeInput{TermsDays: termsDays, LimitPaise: limitPaise, Hold: HoldAuto,
+		Reason: ImportedReason, By: createdBy, Operator: operator, Now: now}); err != nil {
+		return nil, err
+	}
+	return a, nil
 }
 
 // NewAccount is the account of a customer nobody set anything for: all defaults, version 0. It is
-// not stored until [Account.Change] is persisted.
+// not stored until [Account.Change] is persisted, and it then records the account as registered by
+// hand ([Registered]).
 func NewAccount(tenantID tenant.ID, leadID string) (*Account, error) {
 	if tenantID == "" || leadID == "" {
 		return nil, fmt.Errorf("%w: tenant and customer lead id required", ErrInvalid)
 	}
-	return &Account{tenantID: tenantID, leadID: leadID, hold: HoldAuto}, nil
+	a := &Account{tenantID: tenantID, leadID: leadID, hold: HoldAuto}
+	a.record(Registered{TenantID: tenantID, LeadID: leadID, Source: SourceManual})
+	return a, nil
 }
 
 // Snapshot is the stored shape of an account, for [UnmarshalFromDB].
@@ -127,13 +131,15 @@ type Snapshot struct {
 	Version    int64
 	UpdatedBy  membership.ID
 	UpdatedAt  time.Time
+	// Origin is the import and source key the account landed from; zero for one made by hand.
+	Origin bulkimport.Origin
 }
 
 // UnmarshalFromDB rehydrates a stored account; it does not validate or emit.
 func UnmarshalFromDB(s Snapshot) *Account {
 	return &Account{
 		tenantID: s.TenantID, leadID: s.LeadID, termsDays: s.TermsDays, limitPaise: s.LimitPaise, hold: s.Hold,
-		holdReason: s.HoldReason, version: s.Version, updatedBy: s.UpdatedBy, updatedAt: s.UpdatedAt,
+		holdReason: s.HoldReason, version: s.Version, updatedBy: s.UpdatedBy, updatedAt: s.UpdatedAt, origin: s.Origin,
 	}
 }
 
@@ -161,6 +167,9 @@ func (a *Account) Version() int64 { return a.version }
 // UpdatedAt is when the account last changed (zero for an account never stored).
 func (a *Account) UpdatedAt() time.Time { return a.updatedAt }
 
+// Origin is the import and source key the account landed from (zero for one made by hand).
+func (a *Account) Origin() bulkimport.Origin { return a.origin }
+
 // UpdatedBy is who last changed it.
 func (a *Account) UpdatedBy() membership.ID { return a.updatedBy }
 
@@ -172,7 +181,10 @@ type ChangeInput struct {
 	HoldReason string
 	Reason     string
 	By         membership.ID
-	Now        time.Time
+	// Operator is the LeadKart staff person making the change inside operator scope (an import), instead
+	// of By.
+	Operator uuid.UUID
+	Now      time.Time
 }
 
 // Change replaces the account's terms, limit and hold, bumping its version and recording the
@@ -187,8 +199,8 @@ func (a *Account) Change(in ChangeInput) error {
 		return fmt.Errorf("%w: reasons are at most %d characters", ErrInvalid, MaxReasonChars)
 	case !in.Hold.IsValid():
 		return fmt.Errorf("%w: hold %q is not known", ErrInvalid, in.Hold)
-	case in.TermsDays != nil && (*in.TermsDays < 0 || *in.TermsDays > 365):
-		return fmt.Errorf("%w: terms are 0 to 365 days", ErrInvalid)
+	case in.TermsDays != nil && !termsInRange(*in.TermsDays):
+		return fmt.Errorf("%w: terms are 0 to %d days", ErrInvalid, MaxTermsDays)
 	case in.LimitPaise != nil && *in.LimitPaise < 0:
 		return fmt.Errorf("%w: the limit may not be negative", ErrInvalid)
 	}
@@ -197,7 +209,7 @@ func (a *Account) Change(in ChangeInput) error {
 	a.updatedBy, a.updatedAt = in.By, in.Now
 	a.changes = append(a.changes, Change{
 		Version: a.version, TermsDays: in.TermsDays, LimitPaise: in.LimitPaise, Hold: in.Hold,
-		HoldReason: holdReason, Reason: reason, By: in.By, At: in.Now,
+		HoldReason: holdReason, Reason: reason, By: in.By, Operator: in.Operator, At: in.Now,
 	})
 	return nil
 }
@@ -207,24 +219,6 @@ func (a *Account) PullChanges() []Change {
 	out := a.changes
 	a.changes = nil
 	return out
-}
-
-// Repository persists accounts. It owns the transaction unless the caller's unit of work is open on ctx.
-type Repository interface {
-	// GetByID returns the stored account, or a [NewAccount] when none is stored.
-	GetByID(ctx context.Context, tenantID tenant.ID, leadID string) (*Account, error)
-	// UpdateByID loads the account under a lock (a [NewAccount] when none is stored), runs fn and
-	// persists with its history when fn answers (true, nil). expectedVersion must be the stored version
-	// ([ErrVersionConflict] otherwise); a negative value skips the check.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, leadID string, expectedVersion int64, fn func(*Account) (bool, error)) error
-	// AddMany stores the accounts a workbook import chunk created ([NewImported], every one of tenantID,
-	// each for a new customer lead), with their history change, in one statement per table, joining the
-	// transaction on ctx (the chunk's).
-	AddMany(ctx context.Context, tenantID tenant.ID, accounts []*Account) error
-	// ListTermsDays answers, among leadIDs, the customers whose account sets its own credit terms, with
-	// those terms (a customer missing from the answer is on the company default). One statement, joining
-	// the transaction on ctx.
-	ListTermsDays(ctx context.Context, tenantID tenant.ID, leadIDs []string) (map[string]int, error)
 }
 
 // Exposure is what one customer owes or will owe: open receivables, the unpaid part of orders
