@@ -113,6 +113,8 @@ func build(id ID, tenantID tenant.ID, kind Kind, sourceID string, outcome Outcom
 		return nil, fmt.Errorf("%w: unknown kind %q", ErrInvalid, kind)
 	case sourceID == "":
 		return nil, fmt.Errorf("%w: source id required", ErrInvalid)
+	case actor == "":
+		return nil, fmt.Errorf("%w: the member it ran for is required", ErrInvalid)
 	case len(answer) == 0:
 		return nil, fmt.Errorf("%w: the answer is required", ErrInvalid)
 	}

@@ -66,6 +66,14 @@ func (w SaleWindow) ManufactureDateInFuture(mfg time.Time) bool {
 	return !mfg.IsZero() && expiry.BusinessDay(mfg, w.OffsetMinutes).After(w.Today)
 }
 
+// CheckInbound refuses stock coming into a batch whose printed expiry month is over: [ErrExpired].
+func (w SaleWindow) CheckInbound(expiryDate time.Time) error {
+	if w.IsPastPrintedExpiry(expiryDate) {
+		return fmt.Errorf("%w: printed expiry %s", ErrExpired, expiry.PrintedMonth(expiryDate))
+	}
+	return nil
+}
+
 // CheckManufactureDate refuses a manufacture date after the company business day:
 // [ErrManufactureDateInFuture]. A batch cannot have been made tomorrow.
 func (w SaleWindow) CheckManufactureDate(mfg time.Time) error {

@@ -65,6 +65,13 @@ func (h requestHost) run(ctx context.Context, req requestOf, decide func(ctx con
 	if req.tenantID.IsZero() {
 		return fmt.Errorf("%w: tenant id required", batch.ErrInvalid)
 	}
+	if req.id == uuid.Nil {
+		// Every nil id would share one ledger row: the second request would be answered with the first's reply.
+		return fmt.Errorf("%w: request id required", batch.ErrInvalid)
+	}
+	if req.actor == "" {
+		return fmt.Errorf("%w: actor required", batch.ErrInvalid)
+	}
 	return h.uow.WithinTenantTx(ctx, req.tenantID.String(), func(ctx context.Context) error {
 		id := stockrequest.ID(req.id.String())
 		prior, err := h.requests.GetByID(ctx, req.tenantID, id)
@@ -170,7 +177,11 @@ type ShipOrderForDispatchCommand struct {
 
 // ShipOrderForDispatchHandler ships an order's hold for a dispatch attempt and answers Orders by event:
 // [integrationevents.OrderStockShippedV1], or [integrationevents.OrderStockShipRefusedV1] with
-// order_stock_not_held, order_stock_mismatch or order_stock_expired (nothing moved).
+// order_stock_not_held, order_stock_mismatch or order_stock_expired (nothing moved). These three are the closed
+// list Orders accepts (orders dispatchrequest.Reason); a test pins the strings.
+//
+// One domain condition is not answered: a held batch with no printed expiry cannot be judged against the
+// expiry rule, so it is returned as a fault and the delivery retries, then dead-letters for an operator.
 //
 // arch-test:idempotency-via-dedup-ledger — the request id is the dispatch attempt id, kept in
 // inventory.stock_requests in the same transaction as the shipment and its reply.
@@ -281,6 +292,9 @@ type judgedLine struct {
 	cmd    ReceivePurchasedStockCommand
 	p      *product.Product
 	w      batch.SaleWindow
+	// sawBatch is whether the judge found the line's batch: one that exists, or one an earlier line of
+	// the receipt makes.
+	sawBatch bool
 }
 
 // Handle decides the request. A refusal is answered, never returned.
@@ -320,6 +334,7 @@ func (h ReceiveGoodsReceiptHandler) judge(ctx context.Context, cmd ReceiveGoodsR
 		lines = make([]receiving.ReceiptLine, 0, len(cmd.Lines))
 		facts = make([]receiving.LineFacts, 0, len(cmd.Lines))
 		out   = make([]judgedLine, 0, len(cmd.Lines))
+		made  = map[string]bool{} // the batch numbers an earlier line of this receipt makes
 	)
 	for _, l := range cmd.Lines {
 		line := ReceivePurchasedStockCommand{TenantID: cmd.TenantID, ProductID: l.ProductID, ActorMembershipID: cmd.Actor,
@@ -333,7 +348,9 @@ func (h ReceiveGoodsReceiptHandler) judge(ctx context.Context, cmd ReceiveGoodsR
 		rl := lineOf(line)
 		rl.LineNo = l.LineNo
 		lines, facts = append(lines, rl), append(facts, f)
-		out = append(out, judgedLine{lineNo: l.LineNo, cmd: line, p: p, w: w})
+		key := string(l.ProductID) + "\x00" + l.BatchNumber
+		out = append(out, judgedLine{lineNo: l.LineNo, cmd: line, p: p, w: w, sawBatch: f.Batch != nil || made[key]})
+		made[key] = true
 	}
 	warnings := []string{}
 	for _, v := range receiving.JudgeLines(facts, lines, w) {
@@ -375,7 +392,7 @@ func (h ReceiveGoodsReceiptHandler) write(ctx context.Context, judged []judgedLi
 	})
 	byLine := make(map[int]integrationevents.ReceivedLine, len(order))
 	for _, j := range order {
-		res, err := h.step.apply(ctx, j.p, j.cmd, j.w)
+		res, err := h.step.apply(ctx, j.p, j.cmd, j.w, j.sawBatch)
 		if err != nil {
 			return nil, err
 		}

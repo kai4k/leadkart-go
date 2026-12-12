@@ -69,7 +69,8 @@ func (r *StockRequestRepository) Add(ctx context.Context, req *stockrequest.Requ
 	return nil
 }
 
-// addOnTx runs the insert on the transaction the unit of work opened.
+// addOnTx runs the insert on the transaction the unit of work opened (the helper every adapter's Add joins its
+// parent through; the persistence gates look for it).
 func (r *StockRequestRepository) addOnTx(ctx context.Context, tx pgx.Tx, insert func(context.Context, pgx.Tx) error) error {
 	return insert(ctx, tx)
 }

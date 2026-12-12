@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
@@ -174,4 +176,20 @@ func TestJudgeLines_AnswersEveryLineAndFollowsABatchAnEarlierLineMakes(t *testin
 	for i, v := range got {
 		require.Equal(t, i+1, v.LineNo)
 	}
+}
+
+func TestFactsOf_IsWhatTheLineIsJudgedAgainst(t *testing.T) {
+	t.Parallel()
+	tid, actor := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	p, err := product.New(product.ID(ids.NewV7().String()), tid, actor, product.Spec{SKU: "FO-1", Name: "Drug", DosageForm: "Tablet",
+		PackSize: "10", HSNCode: "3004", GSTRateBps: 500, Manufacturer: "Cipla Ltd"}, now)
+	require.NoError(t, err)
+	b, err := batch.New(batch.ID(ids.NewV7().String()), p.ID(), tid, actor, batch.Spec{BatchNumber: "LOT-1", ExpiryDate: day(2028, 1, 31),
+		ManufacturerName: "Cipla", ManufacturingLicenceNumber: "ML-1", MRPPaise: 9900, PurchasePricePaise: 5000}, now)
+	require.NoError(t, err)
+
+	require.Equal(t, receiving.LineFacts{}, receiving.FactsOf(nil, nil), "no product: nothing is found")
+	require.Equal(t, receiving.LineFacts{ProductFound: true, ProductActive: true, ProductManufacturer: "Cipla Ltd"}, receiving.FactsOf(p, nil))
+	require.Equal(t, receiving.LineFacts{ProductFound: true, ProductActive: true, ProductManufacturer: "Cipla Ltd",
+		Batch: &receiving.ExistingBatch{ExpiryDate: day(2028, 1, 31), MRPPaise: 9900, HasMRP: true}}, receiving.FactsOf(p, b))
 }

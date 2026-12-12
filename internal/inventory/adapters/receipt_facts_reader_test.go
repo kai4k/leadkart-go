@@ -1,6 +1,7 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -31,7 +32,8 @@ func TestReceiptFactsReader_AnswersTheFactsOfEveryLineInOrder(t *testing.T) {
 		ExpiryDate: expiry, ManufacturerName: "Cipla", ManufacturingLicenceNumber: "ML-1", MRPPaise: 9900, PurchasePricePaise: 5000}, now)
 	require.NoError(t, err)
 	require.NoError(t, batches.Add(t.Context(), b))
-	reader := adapters.NewReceiptFactsReader(products, batches)
+	uow := &tenantTxCounter{}
+	reader := adapters.NewReceiptFactsReader(uow, products, batches)
 
 	got, err := reader.ReceiptFacts(t.Context(), tid, []receiving.ReceiptLine{
 		{LineNo: 1, ProductID: p.ID(), BatchNumber: "LOT-1"},
@@ -45,4 +47,13 @@ func TestReceiptFactsReader_AnswersTheFactsOfEveryLineInOrder(t *testing.T) {
 		{ProductFound: true, ProductActive: true, ProductManufacturer: "Cipla Ltd"},
 		{},
 	}, got)
+	require.Equal(t, 1, uow.opened, "one read transaction for the whole receipt")
+}
+
+// tenantTxCounter runs the closure inline and counts the transactions it would open.
+type tenantTxCounter struct{ opened int }
+
+func (u *tenantTxCounter) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+	u.opened++
+	return fn(ctx)
 }

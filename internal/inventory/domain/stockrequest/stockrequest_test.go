@@ -99,3 +99,24 @@ func TestUnmarshalFromDB_DoesNotValidate(t *testing.T) {
 	require.Equal(t, stockrequest.Reason("gone"), r.Reason())
 	require.Equal(t, stockrequest.ID("x"), r.ID())
 }
+
+func TestNewDone_NeedsWhoItRanFor(t *testing.T) {
+	t.Parallel()
+	id, tid, _ := newIDs()
+	_, err := stockrequest.NewDone(id, tid, stockrequest.KindMakerReturn, "n", []byte(`{}`), "", at)
+	require.ErrorIs(t, err, stockrequest.ErrInvalid)
+}
+
+// Orders accepts exactly these reasons for a refused shipment (its dispatchrequest.Reason closed list).
+// The strings are the wire contract: changing one breaks the dispatch saga.
+func TestShipmentReasons_AreOrdersClosedList(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "order_stock_not_held", string(stockrequest.ReasonOrderStockNotHeld))
+	require.Equal(t, "order_stock_mismatch", string(stockrequest.ReasonOrderStockMismatch))
+	require.Equal(t, "order_stock_expired", string(stockrequest.ReasonOrderStockExpired))
+	id, tid, who := newIDs()
+	for _, r := range []stockrequest.Reason{stockrequest.ReasonOrderStockNotHeld, stockrequest.ReasonOrderStockMismatch, stockrequest.ReasonOrderStockExpired} {
+		_, err := stockrequest.NewRefused(id, tid, stockrequest.KindOrderShipment, "n", r, []byte(`{}`), who, at)
+		require.NoError(t, err, r)
+	}
+}

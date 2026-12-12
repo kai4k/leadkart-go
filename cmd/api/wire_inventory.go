@@ -71,7 +71,7 @@ func wireInventory(deps hostDeps) inventoryapp.Application {
 			ScheduleUsage:            inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx)),
 			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
 			// JudgeReceipt answers, before a goods receipt is posted, which lines Inventory would refuse (X4E).
-			JudgeReceipt: inventoryquery.NewJudgeReceiptHandler(inventoryadapters.NewReceiptFactsReader(products, batches), policyReplica, time.Now),
+			JudgeReceipt: inventoryquery.NewJudgeReceiptHandler(inventoryadapters.NewReceiptFactsReader(tx, products, batches), policyReplica, time.Now),
 		},
 	}
 	// A batch's maker and a product's contract manufacturer resolve to Purchase's suppliers

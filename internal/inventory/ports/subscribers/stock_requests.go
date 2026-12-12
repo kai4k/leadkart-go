@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
@@ -24,6 +27,20 @@ const (
 	HandlerGoodsReceiptRecorded = "inventory.subscribers.GoodsReceiptRecorded"
 	HandlerDebitNoteRecorded    = "inventory.subscribers.DebitNoteRecorded"
 )
+
+// wellFormed refuses what no retry can mend: a request without its id, its company or the member it ran for
+// would share one ledger row with every other such request. It is dead-lettered at once.
+func wellFormed(what string, requestID, tenantID, actor uuid.UUID) error {
+	switch {
+	case requestID == uuid.Nil:
+		return messaging.NonRetryable(fmt.Errorf("%s: request id required", what))
+	case tenantID == uuid.Nil:
+		return messaging.NonRetryable(fmt.Errorf("%s: tenant id required", what))
+	case actor == uuid.Nil:
+		return messaging.NonRetryable(fmt.Errorf("%s: actor required", what))
+	}
+	return nil
+}
 
 // shipper is the handler of the order shipment request.
 type shipper interface {
@@ -57,6 +74,9 @@ func NewOrderDispatchStartedSubscriber(ship shipper) *OrderDispatchStartedSubscr
 
 // Handle is the typed cqrs handler for orders.order_dispatch_started.v1.
 func (s *OrderDispatchStartedSubscriber) Handle(ctx context.Context, evt *ordersevents.OrderDispatchStartedV1) error {
+	if err := wellFormed("inventory ship-order-for-dispatch", evt.AttemptID, evt.TenantIDClaim, evt.RequestedByMembership); err != nil {
+		return err
+	}
 	expected := make([]command.ProductQuantity, 0, len(evt.Items))
 	for _, it := range evt.Items {
 		expected = append(expected, command.ProductQuantity{ProductID: it.ProductID.String(), Quantity: it.Quantity})
@@ -87,6 +107,9 @@ func NewGoodsReceiptRecordedSubscriber(receive receiptReceiver) *GoodsReceiptRec
 
 // Handle is the typed cqrs handler for purchase.goods_receipt_recorded.v1.
 func (s *GoodsReceiptRecordedSubscriber) Handle(ctx context.Context, evt *purchaseevents.GoodsReceiptRecordedV1) error {
+	if err := wellFormed("inventory receive-goods-receipt", evt.ReceiptID, evt.TenantIDClaim, evt.RecordedByMembership); err != nil {
+		return err
+	}
 	lines := make([]command.ReceiptStockLine, 0, len(evt.Lines))
 	for _, l := range evt.Lines {
 		lines = append(lines, command.ReceiptStockLine{
@@ -121,6 +144,9 @@ func NewDebitNoteRecordedSubscriber(send noteReturner) *DebitNoteRecordedSubscri
 
 // Handle is the typed cqrs handler for purchase.debit_note_recorded.v1.
 func (s *DebitNoteRecordedSubscriber) Handle(ctx context.Context, evt *purchaseevents.DebitNoteRecordedV1) error {
+	if err := wellFormed("inventory return-debit-note-goods", evt.NoteID, evt.TenantIDClaim, evt.RecordedByMembership); err != nil {
+		return err
+	}
 	returns := make([]command.BatchQuantity, 0, len(evt.Returns))
 	for _, r := range evt.Returns {
 		returns = append(returns, command.BatchQuantity{BatchID: batch.ID(r.BatchID.String()), Quantity: r.Quantity})

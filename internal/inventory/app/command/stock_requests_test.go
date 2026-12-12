@@ -292,6 +292,10 @@ func TestReceiveGoodsReceipt_RefusalsNameTheirCode(t *testing.T) {
 			require.Equal(t, string(c.want), refused.Reason)
 			require.Equal(t, 1, refused.LineNo)
 			require.Empty(t, r.batches.Batches)
+			require.Zero(t, r.movements.AddCalls, "no movement was written")
+			row := r.decided(t, cmd.RequestID)
+			require.Equal(t, stockrequest.OutcomeRefused, row.Outcome())
+			require.Equal(t, c.want, row.Reason())
 		})
 	}
 }
@@ -340,8 +344,10 @@ func TestReceiveGoodsReceipt_ARequestAlreadyDecidedIsAnsweredAgain(t *testing.T)
 	require.NoError(t, h.Handle(t.Context(), cmd))
 
 	require.Len(t, r.outbox.events, 2)
-	first, _ := json.Marshal(r.outbox.events[0])
-	second, _ := json.Marshal(r.outbox.events[1])
+	first, err := json.Marshal(r.outbox.events[0])
+	require.NoError(t, err)
+	second, err := json.Marshal(r.outbox.events[1])
+	require.NoError(t, err)
 	require.JSONEq(t, string(first), string(second))
 	require.Equal(t, moved, r.movements.AddCalls)
 }
@@ -427,9 +433,112 @@ func TestReturnDebitNoteGoods_ARequestAlreadyDecidedIsAnsweredAgain(t *testing.T
 	require.NoError(t, h.Handle(t.Context(), cmd))
 
 	require.Len(t, r.outbox.events, 2)
-	first, _ := json.Marshal(r.outbox.events[0])
-	second, _ := json.Marshal(r.outbox.events[1])
+	first, err := json.Marshal(r.outbox.events[0])
+	require.NoError(t, err)
+	second, err := json.Marshal(r.outbox.events[1])
+	require.NoError(t, err)
 	require.JSONEq(t, string(first), string(second))
 	require.Equal(t, moved, r.movements.AddCalls)
 	require.EqualValues(t, 30, a.QuantityQuarantined())
+}
+
+func TestStockRequests_AMalformedRequestDecidesNothing(t *testing.T) {
+	t.Parallel()
+	r := newRequestRig(t)
+	_, cmd := r.shipped(t)
+	nilID := cmd
+	nilID.RequestID = uuid.Nil
+	noActor := cmd
+	noActor.Actor = ""
+
+	require.ErrorIs(t, r.ship().Handle(t.Context(), nilID), batch.ErrInvalid, "every nil id would share one ledger row")
+	require.ErrorIs(t, r.ship().Handle(t.Context(), noActor), batch.ErrInvalid)
+	require.Empty(t, r.requests.Requests)
+	require.Empty(t, r.outbox.events)
+	require.Zero(t, r.movements.AddCalls)
+}
+
+// §1's motivating case: a refused request redelivered once it would pass is still refused. The ledger decided.
+func TestShipOrderForDispatch_ARefusedRequestStaysRefused(t *testing.T) {
+	t.Parallel()
+	r := newRequestRig(t)
+	b, cmd := r.shipped(t)
+	held := r.ledger.outstanding
+	r.ledger.outstanding = nil // not held: refused
+	h := r.ship()
+	require.NoError(t, h.Handle(t.Context(), cmd))
+
+	r.ledger.outstanding = held // the hold is there now: a fresh request would ship
+	require.NoError(t, h.Handle(t.Context(), cmd))
+
+	require.Len(t, r.outbox.events, 2)
+	for _, ev := range r.outbox.events {
+		refused, ok := ev.(integrationevents.OrderStockShipRefusedV1)
+		require.True(t, ok, "enqueued %T", ev)
+		require.Equal(t, string(stockrequest.ReasonOrderStockNotHeld), refused.Reason)
+	}
+	require.EqualValues(t, 40, b.QuantityOnHand())
+	require.Zero(t, r.movements.AddCalls)
+}
+
+func TestReturnDebitNoteGoods_ARefusedRequestStaysRefused(t *testing.T) {
+	t.Parallel()
+	r := newRequestRig(t)
+	a := r.quarantined(t, "RT-F", 0)
+	cmd := returnCmd(r, command.BatchQuantity{BatchID: a.ID(), Quantity: 10})
+	h := r.returns()
+	require.NoError(t, h.Handle(t.Context(), cmd))
+
+	require.NoError(t, r.batches.UpdateByID(t.Context(), r.tid, a.ID(), func(x *batch.Batch) (bool, error) {
+		return true, x.ApplyMovement(batch.MovementQuarantine, 40, fixedNow, fixedNow)
+	}))
+	require.NoError(t, h.Handle(t.Context(), cmd))
+
+	require.Len(t, r.outbox.events, 2)
+	for _, ev := range r.outbox.events {
+		refused, ok := ev.(integrationevents.StockReturnRefusedV1)
+		require.True(t, ok, "enqueued %T", ev)
+		require.Equal(t, string(stockrequest.ReasonNotQuarantined), refused.Reason)
+	}
+	require.EqualValues(t, 40, a.QuantityQuarantined())
+	require.Zero(t, r.movements.AddCalls)
+}
+
+// duelRequests is the ledger two deliveries of one request race on: the first read does not see the row
+// the other delivery is committing, and the insert then conflicts.
+type duelRequests struct {
+	stockrequest.Repository
+	hideOnce bool
+}
+
+func (d *duelRequests) GetByID(ctx context.Context, tid tenant.ID, id stockrequest.ID) (*stockrequest.Request, error) {
+	if d.hideOnce {
+		d.hideOnce = false
+		return nil, stockrequest.ErrNotFound
+	}
+	return d.Repository.GetByID(ctx, tid, id)
+}
+
+func TestShipOrderForDispatch_ADuelConflictsThenTheRetryAnswersAgain(t *testing.T) {
+	t.Parallel()
+	r := newRequestRig(t)
+	b, cmd := r.shipped(t)
+	h := r.ship()
+	require.NoError(t, h.Handle(t.Context(), cmd)) // the delivery that won
+	loser := command.NewShipOrderForDispatchHandler(r.uow, &duelRequests{Repository: r.requests, hideOnce: true}, r.batches, r.movements, r.ledger,
+		policytest.Default(), r.outbox, fixedClock, testNewMovementID)
+	r.ledger.outstanding = []stockmovement.OutstandingReservation{{BatchID: b.ID(), ProductID: product.ID(cmd.Expected[0].ProductID), Quantity: 10}}
+	require.NoError(t, b.ApplyMovement(batch.MovementReservation, 10, fixedNow, fixedNow)) // the loser would ship again
+
+	err := loser.Handle(t.Context(), cmd)
+	require.ErrorIs(t, err, stockrequest.ErrAlreadyDecided, "the insert conflicts: returned, so the delivery retries")
+	require.Len(t, r.outbox.events, 1, "the loser answered nothing")
+
+	require.NoError(t, loser.Handle(t.Context(), cmd), "the retry finds the row")
+	require.Len(t, r.outbox.events, 2)
+	first, err := json.Marshal(r.outbox.events[0])
+	require.NoError(t, err)
+	again, err := json.Marshal(r.outbox.events[1])
+	require.NoError(t, err)
+	require.JSONEq(t, string(first), string(again))
 }

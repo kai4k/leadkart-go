@@ -8,8 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
@@ -99,40 +97,49 @@ func judgeExisting(b ExistingBatch, line ReceiptLine, w batch.SaleWindow) ([]str
 	if !b.ExpiryDate.Equal(line.ExpiryDate.UTC()) || !b.HasMRP || b.MRPPaise != line.MRPPaise {
 		return nil, fmt.Errorf("%w: batch %s", ErrBatchMismatch, line.BatchNumber)
 	}
-	if w.IsPastPrintedExpiry(b.ExpiryDate) {
-		return nil, fmt.Errorf("%w: batch %s", batch.ErrExpired, line.BatchNumber)
+	if err := w.CheckInbound(b.ExpiryDate); err != nil {
+		return nil, fmt.Errorf("batch %s: %w", line.BatchNumber, err)
 	}
 	return sellableWarnings(w, b.ExpiryDate), nil
 }
 
-// The ids of the batch [judgeNew] builds and throws away: it is never stored, so the ids name nothing.
-const (
-	judgedBatchID    batch.ID      = "00000000-0000-0000-0000-00000000a001"
-	judgedMovementID string        = "00000000-0000-0000-0000-00000000a002"
-	judgedTenantID   tenant.ID     = "00000000-0000-0000-0000-00000000a003"
-	judgedActorID    membership.ID = "00000000-0000-0000-0000-00000000a004"
-)
-
-// judgeNew runs [Receive] strict on the spec, with ids that are never stored: the batch it builds is
-// thrown away.
+// judgeNew judges a batch the line would make, with the primitives [Receive] builds it from and writes
+// nothing: no batch is built, so no id is needed. A manufacture date after the business day, a spec
+// [batch.CheckSpec] refuses, a printed expiry that is over.
 func judgeNew(facts LineFacts, line ReceiptLine, w batch.SaleWindow) ([]string, error) {
 	maker, licence, err := PrintedMaker(facts.ProductManufacturer, line.ManufacturerName, line.ManufacturingLicenceNumber)
 	if err != nil {
 		return nil, err
 	}
-	spec := batch.Spec{
+	if err := w.CheckManufactureDate(line.ManufactureDate); err != nil {
+		return nil, err
+	}
+	if err := batch.CheckSpec(batch.Spec{
 		BatchNumber: line.BatchNumber, ManufactureDate: line.ManufactureDate, ExpiryDate: line.ExpiryDate,
 		ManufacturerName: maker, ManufacturingLicenceNumber: licence,
 		MRPPaise: line.MRPPaise, PurchasePricePaise: line.LandedRatePaise,
+	}); err != nil {
+		return nil, fmt.Errorf("construct batch: %w", err)
 	}
-	_, _, _, err = Receive(batch.ReceiptSpec{
-		BatchID: judgedBatchID, MovementID: judgedMovementID, ProductID: line.ProductID,
-		TenantID: judgedTenantID, Actor: judgedActorID, Printed: batch.PrintedOf(spec), Reason: "judged, not stored", At: w.Today,
-	}, line.Quantity, w, product.Strict)
-	if err != nil {
+	if err := w.CheckInbound(line.ExpiryDate); err != nil {
 		return nil, err
 	}
 	return sellableWarnings(w, line.ExpiryDate), nil
+}
+
+// FactsOf is what a line is judged against, read off the product and the batch its number names: the
+// ONE place the facts are built, for the receipt step and the receipt judge alike. A nil product is a
+// product that is not the company's; a nil batch, a batch number new to the product.
+func FactsOf(p *product.Product, b *batch.Batch) LineFacts {
+	if p == nil {
+		return LineFacts{}
+	}
+	facts := LineFacts{ProductFound: true, ProductActive: p.IsActive(), ProductManufacturer: p.Manufacturer()}
+	if b != nil {
+		mrp, hasMRP := b.MRPPaise()
+		facts.Batch = &ExistingBatch{ExpiryDate: b.ExpiryDate(), MRPPaise: mrp, HasMRP: hasMRP}
+	}
+	return facts
 }
 
 func sellableWarnings(w batch.SaleWindow, expiryDate time.Time) []string {

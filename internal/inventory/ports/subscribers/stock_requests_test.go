@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -107,6 +108,35 @@ func TestStockRequestSubscribers_AFaultIsReturnedForRetry(t *testing.T) {
 	t.Parallel()
 	boom := context.DeadlineExceeded
 	rec := &recorder[command.ShipOrderForDispatchCommand]{err: boom}
-	err := subscribers.NewOrderDispatchStartedSubscriber(rec).Handle(t.Context(), &ordersevents.OrderDispatchStartedV1{})
+	err := subscribers.NewOrderDispatchStartedSubscriber(rec).Handle(t.Context(), &ordersevents.OrderDispatchStartedV1{
+		AttemptID: uuid.New(), TenantIDClaim: uuid.New(), RequestedByMembership: uuid.New(),
+	})
 	require.ErrorIs(t, err, boom)
+	require.False(t, messaging.IsNonRetryable(err))
+}
+
+func TestStockRequestSubscribers_AMalformedRequestIsNotRetried(t *testing.T) {
+	t.Parallel()
+	tid, who := uuid.New(), uuid.New()
+	ship := &recorder[command.ShipOrderForDispatchCommand]{}
+	recv := &recorder[command.ReceiveGoodsReceiptCommand]{}
+	ret := &recorder[command.ReturnDebitNoteGoodsCommand]{}
+	for name, err := range map[string]error{
+		"dispatch without an attempt id": subscribers.NewOrderDispatchStartedSubscriber(ship).Handle(t.Context(),
+			&ordersevents.OrderDispatchStartedV1{OrderID: uuid.New(), RequestedByMembership: who, TenantIDClaim: tid}),
+		"dispatch without a member": subscribers.NewOrderDispatchStartedSubscriber(ship).Handle(t.Context(),
+			&ordersevents.OrderDispatchStartedV1{OrderID: uuid.New(), AttemptID: uuid.New(), TenantIDClaim: tid}),
+		"receipt without an id": subscribers.NewGoodsReceiptRecordedSubscriber(recv).Handle(t.Context(),
+			&purchaseevents.GoodsReceiptRecordedV1{RecordedByMembership: who, TenantIDClaim: tid}),
+		"note without a member": subscribers.NewDebitNoteRecordedSubscriber(ret).Handle(t.Context(),
+			&purchaseevents.DebitNoteRecordedV1{NoteID: uuid.New(), TenantIDClaim: tid}),
+		"note without a company": subscribers.NewDebitNoteRecordedSubscriber(ret).Handle(t.Context(),
+			&purchaseevents.DebitNoteRecordedV1{NoteID: uuid.New(), RecordedByMembership: who}),
+	} {
+		require.Error(t, err, name)
+		require.True(t, messaging.IsNonRetryable(err), "%s: retrying cannot make it well-formed", name)
+	}
+	require.Empty(t, ship.got)
+	require.Empty(t, recv.got)
+	require.Empty(t, ret.got)
 }
