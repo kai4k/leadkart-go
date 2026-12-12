@@ -29,8 +29,10 @@ type ChunkFacts struct {
 	Incomplete int `json:"incomplete,omitzero"`
 	// AlreadyThere is how many rows were already there (a per-row kind).
 	AlreadyThere int `json:"already_there,omitzero"`
-	// Failed is how many rows failed: a refused chunk's rows (created is 0), or a per-row kind's
-	// to-fix rows new to the inbox (a twin refreshed there is not counted again).
+	// Failed is how many rows failed: a refused chunk's rows (created is 0), or every to-fix row a
+	// per-row kind's chunk holds ([ChunkFactsOf]: len(holds), a row whose twin the inbox holds
+	// already included, since the module cannot see the inbox); 0 on a retry. The legacy [Commit]
+	// (deleted by Task X3) still counts only the rows new to the inbox, as [Ledger.Land] answers.
 	Failed int `json:"failed"`
 	// Retry marks a retry from the Import inbox: its Created and AlreadyThere rows left the inbox,
 	// so the import log moves them out of failed; it carries Failed 0 and never moves the status.
