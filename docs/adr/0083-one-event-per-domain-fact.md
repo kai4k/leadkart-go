@@ -34,7 +34,7 @@ Purchase published seven `*_changed.v1` topics that carried an `Action string`: 
 
 **Tasks deliberately ignores `crm.leads_registered.v1`.** Registration creates no follow-up task; the follow-up stays on `lead_assigned`. This is recorded here so a reader who looks for the subscriber knows it was a decision, not an omission.
 
-**What is built, and what is still to do (state of `conf/main` at this ADR).** Purchase (`supplier`, `openingpayable`, the per-fact events) and Orders (`customeraccount`, `openingreceivable`) record `Registered` on both factories. CRM, Identity and Inventory still carry their ratchet lines (`testdata/ratchet/TestArch_ImportableAggregatesRecordRegistered/{crm,identity,inventory}.txt`), owned by lanes C, ID and V; each deletes its own lines. The Notifications subscriber follows the Identity event (lane N, N1, after IDb2).
+**What is built, and what is still to do.** The aggregates that do not yet record `Registered` are the lines of `internal/architecture/testdata/ratchet/TestArch_ImportableAggregatesRecordRegistered/`; a stale line fails the gate, each lane deletes its own, and X5 leaves the directory empty. The Notifications subscriber follows the Identity event (Lane N, N1, after IDb2).
 
 ## Fitness function
 

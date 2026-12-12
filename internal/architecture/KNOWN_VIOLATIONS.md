@@ -170,5 +170,6 @@ Uber goleak README, Khorikov *Unit Testing* §8.
 | Test | Owner | Reason | Removed by |
 |---|---|---|---|
 | `cmd/api` `TestE2E_WorkbookImport_FreshCompany` | X3 | The workbook chain needs the CRM `customers` kind (C1), the CLI routing of the Customers and Open bills sheets to the narrowed Orders rows (CLI1), the bound `CustomerKeyReader` / `HeldRowReader` readers (X1) and the retired Imports ledger (X3). Until then the Orders account route refuses the old row shape (400) or answers 500 from its unbound reader. | X3 (F1 must see it green) |
+| `internal/architecture` `TestArch_ReleasedEventSchemasAreStable`, `TestArch_EveryEventTopicIsPinned` | X6 | The golden file `testdata/released_events.txt` holds no baseline and carries the `LK_EVENTS_BASELINE_PENDING` header, so both gates compare nothing (ADR 0082). Task F1 checks the marker is gone: `grep -L LK_EVENTS_BASELINE_PENDING internal/architecture/testdata/released_events.txt` must list the file. | X6 records the baseline (`LK_RECORD_EVENTS=1`) and the marker goes with it. |
 
 See also: the parent process discipline in `doc.go` ("Process discipline").

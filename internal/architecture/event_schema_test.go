@@ -98,8 +98,19 @@ func addStructFields(out eventSchema, path string, t reflect.Type, inProgress ma
 		if path != schemaRoot {
 			child = path + "." + name
 		}
-		addSchema(out, child, f.Type, hasOption(opts, "omitzero") || hasOption(opts, "omitempty"), inProgress)
+		addSchema(out, child, f.Type, hasOption(opts, "omitzero") || (hasOption(opts, "omitempty") && omitemptyHonoured(f.Type)), inProgress)
 	}
+}
+
+// omitemptyHonoured reports whether encoding/json leaves a field of this type out under omitempty:
+// it does for bool, numbers, string, slice, map, pointer and interface, and never for an array or
+// a struct (a uuid.UUID or a time.Time with omitempty is always written).
+func omitemptyHonoured(t reflect.Type) bool {
+	switch t.Kind() { //nolint:exhaustive // the kinds that cannot be empty are the default
+	case reflect.Array, reflect.Struct:
+		return false
+	}
+	return true
 }
 
 func hasOption(opts, want string) bool {
@@ -212,9 +223,14 @@ func schemaDiff(pinned, current map[string]eventSchema) (breaking, additions []s
 			if _, ok := was[path]; ok {
 				continue
 			}
-			if nf.optional {
+			_, parentPinned := was[parentPath(path)]
+			switch {
+			case nf.optional:
 				additions = append(additions, fmt.Sprintf("%s: new optional field %s", topic, path))
-			} else {
+			case !parentPinned:
+				// a required member of a subtree that is itself new belongs to that optional field
+				additions = append(additions, fmt.Sprintf("%s: new member %s of a new optional field", topic, path))
+			default:
 				breaking = append(breaking, fmt.Sprintf("%s: new required field %s", topic, path))
 			}
 		}
@@ -227,6 +243,20 @@ func schemaDiff(pinned, current map[string]eventSchema) (breaking, additions []s
 	slices.Sort(breaking)
 	slices.Sort(additions)
 	return breaking, additions
+}
+
+// parentPath is the path a field hangs under: $ for a top-level field.
+func parentPath(path string) string {
+	if p, ok := strings.CutSuffix(path, "[]"); ok {
+		return p
+	}
+	if p, ok := strings.CutSuffix(path, "{}"); ok {
+		return p
+	}
+	if i := strings.LastIndex(path, "."); i >= 0 {
+		return path[:i]
+	}
+	return schemaRoot
 }
 
 func reqWord(optional bool) string {

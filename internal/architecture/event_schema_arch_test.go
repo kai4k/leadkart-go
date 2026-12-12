@@ -5,8 +5,12 @@
 package architecture_test
 
 import (
+	"fmt"
+	"go/ast"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,22 +47,35 @@ func eventsOf[E topicer](events []E) []topicer {
 // currentEventSchemas reflects over every module's registered events, by topic.
 func currentEventSchemas(t *testing.T) map[string]eventSchema {
 	t.Helper()
-	var all []topicer
-	all = append(all, eventsOf(companysettingsevents.Catalogue())...)
-	all = append(all, eventsOf(crmevents.Catalogue())...)
-	all = append(all, eventsOf(dispatchevents.Catalogue())...)
-	all = append(all, eventsOf(identityevents.Catalogue())...)
-	all = append(all, eventsOf(importsevents.Catalogue())...)
-	all = append(all, eventsOf(inventoryevents.Catalogue())...)
-	all = append(all, eventsOf(ordersevents.Catalogue())...)
-	all = append(all, eventsOf(platformevents.Catalogue())...)
-	all = append(all, eventsOf(purchaseevents.Catalogue())...)
-	all = append(all, eventsOf(tasksevents.Catalogue())...)
+	catalogues := map[string][]topicer{
+		"companysettings": eventsOf(companysettingsevents.Catalogue()),
+		"crm":             eventsOf(crmevents.Catalogue()),
+		"dispatch":        eventsOf(dispatchevents.Catalogue()),
+		"identity":        eventsOf(identityevents.Catalogue()),
+		"imports":         eventsOf(importsevents.Catalogue()),
+		"inventory":       eventsOf(inventoryevents.Catalogue()),
+		"orders":          eventsOf(ordersevents.Catalogue()),
+		"platform":        eventsOf(platformevents.Catalogue()),
+		"purchase":        eventsOf(purchaseevents.Catalogue()),
+		"tasks":           eventsOf(tasksevents.Catalogue()),
+	}
+	// A module with an integrationevents package that is not listed here would have its topics
+	// unpinned for ever: the list must equal the modules that have one.
+	var withEvents []string
+	for _, mod := range modulesUnderInternal(t) {
+		if _, err := os.Stat(filepath.Join(internalDir(t), mod, "integrationevents")); err == nil {
+			withEvents = append(withEvents, mod)
+		}
+	}
+	listed := slices.Sorted(maps.Keys(catalogues))
+	require.Equal(t, slices.Sorted(slices.Values(withEvents)), listed, "add the new module's Catalogue() to currentEventSchemas so its topics are pinned")
 	out := map[string]eventSchema{}
-	for _, e := range all {
-		topic := e.Topic()
-		require.NotContains(t, out, topic, "two registered events share the topic %s", topic)
-		out[topic] = schemaOf(e)
+	for _, all := range catalogues {
+		for _, e := range all {
+			topic := e.Topic()
+			require.NotContains(t, out, topic, "two registered events share the topic %s", topic)
+			out[topic] = schemaOf(e)
+		}
 	}
 	require.NotEmpty(t, out, "no integration events registered: registry init order broken?")
 	return out
@@ -127,11 +144,12 @@ func TestArch_ReleasedEventSchemasAreStable(t *testing.T) {
 		return
 	}
 
-	if len(pinned) == 0 {
-		require.True(t, pending, "the golden file holds no schema and no %s header: record the baseline with LK_RECORD_EVENTS=1", eventBaselinePending)
+	proceed, err := goldenState(pinned, pending)
+	require.NoError(t, err)
+	if !proceed {
+		t.Log("event-schema baseline pending (Task X6): the gate compares nothing yet")
 		return
 	}
-	require.False(t, pending, "the golden file holds a baseline: remove the %s header line", eventBaselinePending)
 	breaking, additions := schemaDiff(pinned, current)
 	require.Empty(t, breaking, "released events changed in a breaking way; a breaking change needs a new topic version (ADR 0082)")
 	require.Empty(t, additions, "unrecorded additions: run with LK_RECORD_EVENTS=1 to append them")
@@ -153,11 +171,26 @@ func TestArch_EveryEventTopicIsPinned(t *testing.T) {
 	golden, pending := readGolden(t, goldenPath(t))
 	pinned, err := parseSchemaLines(golden)
 	require.NoError(t, err)
-	if len(pinned) == 0 {
-		require.True(t, pending, "the golden file holds no schema and no %s header", eventBaselinePending)
+	proceed, err := goldenState(pinned, pending)
+	require.NoError(t, err)
+	if !proceed {
 		return
 	}
 	require.Empty(t, unpinnedTopics(pinned, currentEventSchemas(t)), "topics missing from testdata/released_events.txt: record them with LK_RECORD_EVENTS=1")
+}
+
+// goldenState says whether the golden file can be compared against: an empty file is acceptable only
+// while it carries the pending marker, and a baseline must not carry it.
+func goldenState(pinned map[string]eventSchema, pending bool) (proceed bool, err error) {
+	switch {
+	case len(pinned) == 0 && pending:
+		return false, nil
+	case len(pinned) == 0:
+		return false, fmt.Errorf("the golden file holds no schema and no %s header: record the baseline with LK_RECORD_EVENTS=1", eventBaselinePending)
+	case pending:
+		return false, fmt.Errorf("the golden file holds a baseline: remove the %s header line", eventBaselinePending)
+	}
+	return true, nil
 }
 
 func unpinnedTopics(pinned, current map[string]eventSchema) []string {
@@ -271,4 +304,99 @@ func TestEventSchema_AddingAnOptionalFieldIsNotBreaking(t *testing.T) {
 	round, err := parseSchemaLines(schemaLines(current))
 	require.NoError(t, err)
 	require.Equal(t, current, round, "the golden lines round-trip")
+
+	t.Run("optional composites", func(t *testing.T) {
+		t.Parallel()
+		type event struct {
+			X    string               `json:"x"`
+			List []struct{ A string } `json:"list,omitzero"`
+			Meta *struct{ B string }  `json:"meta,omitzero"`
+			By   map[string][]string  `json:"by,omitzero"`
+		}
+		type old struct {
+			X string `json:"x"`
+		}
+		breaking, additions := schemaDiff(map[string]eventSchema{"t.a.v1": schemaOf(old{})}, map[string]eventSchema{"t.a.v1": schemaOf(event{})})
+		require.Empty(t, breaking)
+		require.NotEmpty(t, additions)
+	})
+
+	t.Run("a required member under a pinned parent stays breaking", func(t *testing.T) {
+		t.Parallel()
+		type oldItem struct{ A string }
+		type newItem struct{ A, B string }
+		type old struct {
+			Items []oldItem `json:"items"`
+		}
+		type next struct {
+			Items []newItem `json:"items"`
+		}
+		breaking, _ := schemaDiff(map[string]eventSchema{"t.a.v1": schemaOf(old{})}, map[string]eventSchema{"t.a.v1": schemaOf(next{})})
+		require.Len(t, breaking, 1)
+	})
+
+	t.Run("omitempty on a struct or array is not optional", func(t *testing.T) {
+		t.Parallel()
+		type event struct {
+			ID   uuid.UUID `json:"id,omitempty"`
+			When time.Time `json:"when,omitempty"`
+			Name string    `json:"name,omitempty"`
+		}
+		s := schemaOf(event{})
+		require.False(t, s["id"].optional)
+		require.False(t, s["when"].optional)
+		require.True(t, s["name"].optional)
+	})
+}
+
+// TestArch_CatalogueIsForTheSchemaGateOnly fails on production code that calls an
+// integrationevents Catalogue(): the registries are exported for the event-schema gate (ADR 0082)
+// and for nothing else.
+func TestArch_CatalogueIsForTheSchemaGateOnly(t *testing.T) {
+	t.Parallel()
+	runRatchetedGate(t, "TestArch_CatalogueIsForTheSchemaGateOnly", checkCatalogueIsForTheSchemaGateOnly)
+}
+
+func checkCatalogueIsForTheSchemaGateOnly(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	for _, top := range []string{"internal", "cmd"} {
+		walkSources(t, root, top, ext, false, func(rel string, src []byte) {
+			f := parseSource(t, rel, src)
+			if f == nil {
+				return
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Catalogue" {
+					out = append(out, finding{key: rel, msg: "the event catalogue is for the schema gate in internal/architecture only"})
+				}
+				return true
+			})
+		})
+	}
+	return out
+}
+
+func TestGoldenState_ThePendingMarkerAndTheBaselineExcludeEachOther(t *testing.T) {
+	t.Parallel()
+	one := map[string]eventSchema{"t.a.v1": {schemaRoot: {typ: "object"}}}
+	for name, c := range map[string]struct {
+		pinned  map[string]eventSchema
+		pending bool
+		proceed bool
+		fails   bool
+	}{
+		"empty and pending":    {nil, true, false, false},
+		"empty, no marker":     {nil, false, false, true},
+		"baseline and pending": {one, true, false, true},
+		"baseline, no marker":  {one, false, true, false},
+	} {
+		proceed, err := goldenState(c.pinned, c.pending)
+		require.Equal(t, c.proceed, proceed, name)
+		require.Equal(t, c.fails, err != nil, name)
+	}
 }

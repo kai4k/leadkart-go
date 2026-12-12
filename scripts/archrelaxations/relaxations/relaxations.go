@@ -12,6 +12,7 @@
 package relaxations
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -198,10 +199,10 @@ func markerSpan(doc string) (begin, end int, err error) {
 	}
 	begin, end = strings.Index(doc, Begin), strings.Index(doc, End)
 	if (begin != 0 && doc[begin-1] != '\n') || (end != 0 && doc[end-1] != '\n') {
-		return 0, 0, fmt.Errorf("a marker is not at the start of a line")
+		return 0, 0, errors.New("a marker is not at the start of a line")
 	}
 	if end < begin {
-		return 0, 0, fmt.Errorf("the end marker comes before the begin marker")
+		return 0, 0, errors.New("the end marker comes before the begin marker")
 	}
 	return begin, end, nil
 }
