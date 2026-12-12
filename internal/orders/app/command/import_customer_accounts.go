@@ -85,15 +85,16 @@ func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCus
 	c := accountChunk{tenant: cmd.TenantID, actor: cmd.Actor, importID: cmd.Request.ImportID, rows: cmd.Request.Rows,
 		assume: cmd.Request.AssumeKeys, dryRun: cmd.Request.DryRun, fileName: cmd.Request.FileName,
 		lastChunk: cmd.Request.LastChunk, retry: cmd.Retry, chunkID: cmd.ChunkID}
+	var skipped []bulkimport.SkippedRow // the released rows left in the inbox
 	if cmd.Retry != nil {
 		held, err := readHeld[ImportCustomerAccountRow](ctx, h.held, cmd.TenantID, bulkimport.KindCustomerAccounts, cmd.Retry, cmd.Released)
 		if err != nil {
 			return bulkimport.LandingResult{}, err
 		}
 		if len(held.Rows) == 0 {
-			return bulkimport.LandingResult{ImportID: held.ImportID}, nil // every released row was stale
+			return bulkimport.LandingResult{ImportID: held.ImportID, Skipped: held.Skipped}, nil // every released row was stale
 		}
-		c.importID, c.rows, c.refs, c.dryRun = held.ImportID, held.Rows, held.Refs, false
+		c.importID, c.rows, c.refs, c.dryRun, skipped = held.ImportID, held.Rows, held.Refs, false, held.Skipped
 	}
 	if err := bulkimport.CheckStart(bulkimport.Start{Actor: cmd.Actor, ImportID: c.importID, DryRun: c.dryRun,
 		Retry: cmd.Retry != nil, CommandID: cmd.CommandID}); err != nil {
@@ -111,6 +112,7 @@ func (h ImportCustomerAccountsHandler) Handle(ctx context.Context, cmd ImportCus
 	if err != nil {
 		return bulkimport.LandingResult{}, err
 	}
+	res.Skipped = skipped
 	return res, nil
 }
 

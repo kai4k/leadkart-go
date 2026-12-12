@@ -14,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
@@ -50,7 +49,7 @@ func wireOrdersApprovalReads(deps hostDeps) ordersquery.ApprovalReads {
 	pool, tx := deps.Pool, deps.Tx
 	team, policy := newProductionHierarchyReader(tx), ordersadapters.NewPolicyReplicaRepository(pool, tx)
 	return ordersquery.NewApprovalReads(ordersadapters.NewApprovalRepository(pool, tx), team, policy,
-		bridges.MemberNames{Identity: adapters.NewHomeFacts(pool, tx)},
+		bridges.NewMemberNames(tx),
 		ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx)))
 }
 
@@ -96,7 +95,7 @@ func wireOrders(deps hostDeps, _ importDeps) ordersapp.Application {
 
 	// Which orders a caller sees follows the lead's assignee and the reporting hierarchy
 	// (leadscope, ADR 0075); both live in other modules, so the composition root answers them.
-	leadAssignments := newCrmLeadAssignments(pool, tx)
+	leadAssignments := bridges.NewLeadAssignments(tx)
 	team := newProductionHierarchyReader(tx)
 
 	// Price integrity: every price on a quotation line comes from Inventory's product master.
@@ -112,7 +111,7 @@ func wireOrders(deps hostDeps, _ importDeps) ordersapp.Application {
 	// Sales targets: the tree's people are Identity's and the product names Inventory's, so the
 	// composition root binds them; the business day (which month is past) is the company's policy.
 	targetReader := ordersadapters.NewTargetReader(pool, tx)
-	people, products := newTargetPeople(pool, tx), targetProducts{tx: tx}
+	people, products := bridges.NewTargetPeople(tx), bridges.NewTargetProducts(tx)
 	businessOffset := func(ctx context.Context, tenantID tenant.ID) (int, error) {
 		v, err := policyReplica.ReadPolicy(ctx, tenantID)
 		if err != nil {
@@ -123,7 +122,7 @@ func wireOrders(deps hostDeps, _ importDeps) ordersapp.Application {
 
 	// a quotation is taxed between the company's state (Identity: its GSTIN) and the customer lead's
 	// (CRM: the state on the lead), read when each revision is made (PUR-I26)
-	supplyStates := bridges.SupplyStates{Tenants: adapters.NewTenantRepository(pool, tx), Tx: tx}
+	supplyStates := bridges.NewSupplyStates(tx)
 	// an invoice is issued only on held batches with an MRP, by a company with its GSTIN and state, to a
 	// customer with a state, as each is recorded when it is issued (an imported record may lack one)
 	invoiceGuards := orderscommand.InvoiceOrderDeps{
@@ -131,7 +130,7 @@ func wireOrders(deps hostDeps, _ importDeps) ordersapp.Application {
 		Parties: supplyStates, Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
 	}
 	// an order confirmed past a credit hold names its overrider (Identity's member directory, RCV-M27)
-	overriders := ordersquery.WithMemberNames(bridges.MemberNames{Identity: adapters.NewHomeFacts(pool, tx)})
+	overriders := ordersquery.WithMemberNames(bridges.NewMemberNames(tx))
 
 	ordersApp := ordersapp.Application{
 		LeadTeam: team,

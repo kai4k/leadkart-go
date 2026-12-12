@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
@@ -27,14 +28,15 @@ const HandlerHeldRowsReleased = "orders.subscribers.HeldRowsReleased"
 type HeldRowsReleasedSubscriber struct {
 	accounts    *command.ImportCustomerAccountsHandler
 	receivables *command.ImportOpeningReceivablesHandler
+	log         *slog.Logger
 }
 
 // NewHeldRowsReleasedSubscriber wires the subscriber; every argument is required.
-func NewHeldRowsReleasedSubscriber(accounts *command.ImportCustomerAccountsHandler, receivables *command.ImportOpeningReceivablesHandler) *HeldRowsReleasedSubscriber {
-	if accounts == nil || receivables == nil {
+func NewHeldRowsReleasedSubscriber(accounts *command.ImportCustomerAccountsHandler, receivables *command.ImportOpeningReceivablesHandler, log *slog.Logger) *HeldRowsReleasedSubscriber {
+	if accounts == nil || receivables == nil || log == nil {
 		panic("subscribers: NewHeldRowsReleasedSubscriber requires every dependency")
 	}
-	return &HeldRowsReleasedSubscriber{accounts: accounts, receivables: receivables}
+	return &HeldRowsReleasedSubscriber{accounts: accounts, receivables: receivables, log: log}
 }
 
 // Handle is the typed cqrs handler for `imports.held_rows_released.v1`. The tenant is the message
@@ -54,12 +56,19 @@ func (s *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	}
 	retry.CascadeKinds = bulkimport.ParseKinds(evt.CascadeKinds)
 	tid, chunk := tenant.ID(evt.TenantIDClaim.String()), bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID)
-	var err error
+	var (
+		out bulkimport.LandingResult
+		err error
+	)
 	switch kind {
 	case bulkimport.KindCustomerAccounts:
-		_, err = s.accounts.Handle(ctx, command.ImportCustomerAccountsCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunk, Released: true})
+		out, err = s.accounts.Handle(ctx, command.ImportCustomerAccountsCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunk, Released: true})
 	default:
-		_, err = s.receivables.Handle(ctx, command.ImportOpeningReceivablesCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunk, Released: true})
+		out, err = s.receivables.Handle(ctx, command.ImportOpeningReceivablesCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunk, Released: true})
+	}
+	for _, sk := range out.Skipped {
+		s.log.WarnContext(ctx, "orders: a released row was left in the inbox", "release_id", evt.ReleaseID.String(), "kind", evt.Kind,
+			"row_id", sk.Ref.RowID, "version", sk.Ref.Version, "reason", sk.Reason.Error())
 	}
 	if err != nil {
 		return releasedRetryError(err)

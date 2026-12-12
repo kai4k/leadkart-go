@@ -110,15 +110,14 @@ func TestRunChunk_RetryStrictAndReleased(t *testing.T) {
 	_, err = bulkimport.RunChunk(t.Context(), r.steps, missing)
 	require.ErrorIs(t, err, bulkimport.ErrHeldRowNotFound)
 
-	var told []bulkimport.RowRef
 	rel := in
 	rel.Released = true
-	rel.OnStale = func(row bulkimport.RowRef, _ error) { told = append(told, row) }
 	rel.Retry = &bulkimport.RetryOf{CascadeKinds: []bulkimport.Kind{bulkimport.KindCustomers},
 		Rows: []bulkimport.RowRef{{RowID: stale, Version: 2}, {RowID: good, Version: 2}}}
-	_, err = bulkimport.RunChunk(t.Context(), r.steps, rel)
+	res, err = bulkimport.RunChunk(t.Context(), r.steps, rel)
 	require.NoError(t, err)
-	require.Equal(t, []bulkimport.RowRef{{RowID: stale, Version: 2}}, told)
+	require.Len(t, res.Skipped, 1, "the stale row is reported once, on the result")
+	require.Equal(t, bulkimport.RowRef{RowID: stale, Version: 2}, res.Skipped[0].Ref)
 	require.Equal(t, 2, r.landed, "the open row landed again, the stale one did not")
 }
 

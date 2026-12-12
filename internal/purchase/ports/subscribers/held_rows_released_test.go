@@ -1,8 +1,11 @@
 package subscribers_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,17 +50,18 @@ type releaseRig struct {
 	payables  *openingpayabletest.FakeRepository
 	chunks    *chunkLog
 	tid       uuid.UUID
+	logs      *bytes.Buffer
 }
 
 func newReleaseRig() *releaseRig {
 	r := &releaseRig{held: heldRows{}, suppliers: suppliertest.NewFakeRepository(), payables: openingpayabletest.NewFakeRepository(),
-		chunks: &chunkLog{}, tid: uuid.New()}
+		chunks: &chunkLog{}, tid: uuid.New(), logs: &bytes.Buffer{}}
 	now := func() time.Time { return at }
 	sup := command.NewImportSuppliersHandler(tenantUoW{}, r.suppliers, r.held, r.chunks, now,
 		func() supplier.ID { return supplier.ID(ids.NewV7().String()) }, uuid.New)
 	pay := command.NewImportOpeningPayableRowsHandler(tenantUoW{}, r.payables, r.suppliers, r.held, r.chunks, now,
 		func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }, uuid.New)
-	r.sub = subscribers.NewHeldRowsReleasedSubscriber(sup, pay, silentLog())
+	r.sub = subscribers.NewHeldRowsReleasedSubscriber(sup, pay, slog.New(slog.NewJSONHandler(r.logs, nil)))
 	return r
 }
 
@@ -160,11 +164,16 @@ func TestHeldRowsReleased_AStaleRowDoesNotBlockTheRest(t *testing.T) {
 	ev := r.chunks.events[0].(integrationevents.SuppliersImportedV1)
 	require.Len(t, ev.Retried, 1, "only the row that was retried is reported")
 	require.Equal(t, fresh.Rows[0].RowID, ev.Retried[0].RowID)
+	warns := warnLines(r.logs)
+	require.Len(t, warns, 1, "one Warn per skipped row")
+	require.Contains(t, warns[0], "a released row was left in the inbox")
+	require.Contains(t, warns[0], stale.Rows[0].RowID.String())
 
 	only := *stale
 	require.NoError(t, r.handle(t, &only))
 	require.Len(t, r.suppliers.Suppliers, 1)
 	require.Len(t, r.chunks.events, 1, "all stale: no chunk recorded")
+	require.Len(t, warnLines(r.logs), 2, "the all-stale release warns once more, for its one row")
 }
 
 // A row that is not the release's to land (the inbox holds none) fails the release: it is returned to be
@@ -188,4 +197,15 @@ func TestHeldRowsReleased_AnAbsentRowOrAKindOutsideTheCascadeIsAnError(t *testin
 	require.True(t, messaging.IsNonRetryable(err))
 	require.Empty(t, r.suppliers.Suppliers)
 	require.Empty(t, r.chunks.events, "no chunk recorded")
+}
+
+// warnLines are the Warn-level records a JSON log holds, one per line.
+func warnLines(b *bytes.Buffer) []string {
+	var out []string
+	for _, l := range strings.Split(strings.TrimSpace(b.String()), "\n") {
+		if strings.Contains(l, `"level":"WARN"`) {
+			out = append(out, l)
+		}
+	}
+	return out
 }

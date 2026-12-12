@@ -74,9 +74,8 @@ type ImportSuppliersCommand struct {
 	Request   bulkimport.LandingRequest[ImportSupplierRow]
 	CommandID uuid.UUID
 	Retry     *bulkimport.RetryOf
-	// Released and OnStale are the released-rows subscriber's: see [bulkimport.ChunkIn].
+	// Released is the released-rows subscriber's: see [bulkimport.ChunkIn]; the rows it skipped are on the result.
 	Released bool
-	OnStale  func(row bulkimport.RowRef, cause error)
 	ChunkID  uuid.UUID
 }
 
@@ -134,7 +133,7 @@ func (h ImportSuppliersHandler) Handle(ctx context.Context, cmd ImportSuppliersC
 			return h.land(ctx, cmd, req, retry, h.now())
 		}},
 		bulkimport.ChunkIn[ImportSupplierRow]{TenantID: cmd.TenantID.String(), Actor: cmd.Actor, Request: cmd.Request, CommandID: cmd.CommandID, Retry: cmd.Retry,
-			Released: cmd.Released, OnStale: cmd.OnStale})
+			Released: cmd.Released})
 }
 
 // land writes what decide judged, in the transaction on ctx: the new suppliers (their Registered event

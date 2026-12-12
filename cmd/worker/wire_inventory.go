@@ -84,10 +84,10 @@ func wireInventoryImports(deps hostDeps, policy *inventoryadapters.PolicyReplica
 	newProductID := func() product.ID { return product.ID(ids.NewV7().String()) }
 	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
 	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
-	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policy, suppliers, bridges.UnboundHeldRows{},
+	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policy, suppliers, deps.HeldRows,
 		inventoryadapters.NewOutboxEnqueuer(), deps.Now, newProductID, ids.NewV7)
 	importBatches := inventorycommand.NewImportBatchesHandler(tx, inventoryadapters.NewBatchRepository(pool, tx), products,
-		inventoryadapters.NewStockMovementRepository(pool, tx), policy, suppliers, bridges.UnboundHeldRows{},
+		inventoryadapters.NewStockMovementRepository(pool, tx), policy, suppliers, deps.HeldRows,
 		inventoryadapters.NewOutboxEnqueuer(), deps.Now, newBatchID, newMovementID, ids.NewV7)
 	return inventorysubscribers.NewHeldRowsReleasedSubscriber(importProducts, importBatches, deps.Log)
 }

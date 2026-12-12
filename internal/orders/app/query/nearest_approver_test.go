@@ -62,3 +62,11 @@ func TestNearestApprover_SkipsHoldersAboveTheirRank(t *testing.T) {
 	q := query.NearestApproverQuery{TenantID: "t-1", Kind: approval.KindDiscount, Value: 800, Requester: membership.ID("lead"), RequesterRank: 30}
 	require.Equal(t, "manager", nearest(t, holders, fakeAncestors{"peer", "junior", "manager"}, q))
 }
+
+// A kind that is neither a discount nor a write-off is refused, never routed as a discount.
+func TestNearestApprover_RefusesAnUnknownKind(t *testing.T) {
+	t.Parallel()
+	q := query.NearestApproverQuery{TenantID: "t-1", Kind: approval.Kind("refund"), Value: 1, Requester: membership.ID("rep"), RequesterRank: 50}
+	_, err := query.NewNearestApproverHandler(fakeHolders{}, fakeAncestors{}, defaultPolicy{}).Handle(t.Context(), q)
+	require.ErrorIs(t, err, approval.ErrInvalid)
+}

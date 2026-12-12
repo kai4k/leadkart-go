@@ -6,7 +6,6 @@ package main
 import (
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -69,8 +68,8 @@ func wirePurchase(deps hostDeps, imports importDeps) purchaseapp.Application {
 		Receive: inventorycommand.NewReceivePurchasedStockHandler(products, batches, movements, policy, now, newBatchID, newMovementID),
 		Return:  inventorycommand.NewReturnStockToMakerHandler(batches, movements, policy, now, newMovementID),
 	}
-	catalogue := bridges.PurchaseProducts{Products: products}
-	company := bridges.PurchaseCompany{Tenants: identityadapters.NewTenantRepository(pool, tx)}
+	catalogue := bridges.NewPurchaseProducts(tx)
+	company := bridges.NewPurchaseCompany(tx)
 
 	newSupplierID := func() supplier.ID { return supplier.ID(ids.NewV7().String()) }
 	newMaterialID := func() material.ID { return material.ID(ids.NewV7().String()) }
@@ -127,15 +126,15 @@ func wirePurchase(deps hostDeps, imports importDeps) purchaseapp.Application {
 			JobWorkBalances:       purchasequery.NewJobWorkBalancesHandler(jobWorkReader),
 			Itc04:                 purchasequery.NewItc04Handler(jobWorkReader, company),
 			Summary:               purchasequery.NewSummaryHandler(purchaseadapters.NewSummaryReader(base)),
-			ReorderSuggestions: purchasequery.NewReorderSuggestionsHandler(bridges.PurchaseLowStock{Inventory: inventoryadapters.NewHomeFacts(pool, tx)},
+			ReorderSuggestions: purchasequery.NewReorderSuggestionsHandler(bridges.NewPurchaseLowStock(tx),
 				purchaseadapters.ReorderReader{Reader: base}),
 		},
 	}
 	if imports.Ledger != nil { // else unwired: Purchase serves no import route (the ledger itself goes with Task X3)
-		importSuppliers := purchasecommand.NewImportSuppliersHandler(tx, suppliers, bridges.UnboundHeldRows{},
+		importSuppliers := purchasecommand.NewImportSuppliersHandler(tx, suppliers, deps.HeldRows,
 			purchaseadapters.NewOutboxEnqueuer(), now, newSupplierID, ids.NewV7)
 		app.Commands.ImportSuppliers = &importSuppliers
-		importPayables := purchasecommand.NewImportOpeningPayableRowsHandler(tx, openingPayables, suppliers, bridges.UnboundHeldRows{},
+		importPayables := purchasecommand.NewImportOpeningPayableRowsHandler(tx, openingPayables, suppliers, deps.HeldRows,
 			purchaseadapters.NewOutboxEnqueuer(), now, func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }, ids.NewV7)
 		app.Commands.ImportOpeningPayables = &importPayables
 	}

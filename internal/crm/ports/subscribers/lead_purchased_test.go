@@ -2,8 +2,6 @@ package subscribers_test
 
 import (
 	"encoding/json"
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -16,12 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
-
-// silentLog returns a no-output *slog.Logger for tests — required by
-// subscriber constructors per Mat Ryer canon (no nil-fallback).
-func silentLog() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
-}
 
 // Subscriber tests use the canonical co-located crmleadtest.FakeRepository
 // (per-aggregate fake mandate) rather than a hand-rolled local fake — the

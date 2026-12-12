@@ -47,6 +47,12 @@ func NewTransactor(pool *pgxpool.Pool) *Transactor {
 	return &Transactor{pool: pool}
 }
 
+// Pool is the pool the transactor wraps, for a composition-root builder that constructs repositories
+// from the same pool and transactor without naming the driver type. COMPOSITION ROOT ONLY: cmd wiring
+// and the bridge builders call it; a module's app, domain and ports never do (arch gate
+// TestArch_TransactorPoolIsForTheCompositionRoot).
+func (t *Transactor) Pool() *pgxpool.Pool { return t.pool }
+
 // WithinTxPgx opens a transaction, binds tenant context per scope,
 // runs fn, and commits if fn returns nil (rolls back otherwise). If
 // fn returns a non-nil error, the rollback error is intentionally

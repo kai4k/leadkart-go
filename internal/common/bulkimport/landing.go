@@ -147,8 +147,11 @@ type LandingRequest[R any] struct { // arch-test:bare-any-generic — R is the k
 	Rows []R `json:"rows"`
 }
 
-// LandingResult is a chunk's answer: the import and every row's outcome, in row order.
+// LandingResult is a chunk's answer: the import and every row's outcome, in row order. Skipped is the
+// released rows a cascade retry left in the inbox (closed, edited or no longer a row since the release):
+// never on the wire, it is for the subscriber that owns the log, one Warn per row.
 type LandingResult struct {
 	ImportID uuid.UUID
 	Rows     []Landed
+	Skipped  []SkippedRow
 }

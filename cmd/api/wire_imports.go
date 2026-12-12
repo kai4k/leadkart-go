@@ -7,8 +7,6 @@ package main
 import (
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -67,8 +65,8 @@ type importDeps struct {
 // built: each kind's rows land again through that handler in its retry mode (bridges.ImportLanders),
 // inside the retry's tenant transaction. main calls it after Purchase, Inventory and Orders, before the
 // imports module is served; a fixture that serves the module without it never mounts the retry route.
-func withInboxRetry(pool *pgxpool.Pool, now func() time.Time, a importsapp.Application, h bridges.ImportHandlers) importsapp.Application {
-	tx := pg.NewTransactor(pool)
+func withInboxRetry(tx *pg.Transactor, now func() time.Time, a importsapp.Application, h bridges.ImportHandlers) importsapp.Application {
+	pool := tx.Pool()
 	retry := importscommand.NewRetryRowHandler(tx, importsadapters.NewInboxRepository(pool, tx),
 		importsadapters.NewImportLogRepository(pool, tx), bridges.ImportLanders(h), now)
 	a.Commands.RetryRow = &retry
@@ -96,7 +94,7 @@ func wireImporting(deps hostDeps) importingApps {
 		Orders:    wireOrders(deps, kinds),
 		Purchase:  wirePurchase(deps, kinds),
 	}
-	apps.Imports = withInboxRetry(deps.Pool, deps.Now, imports, apps.handlers())
+	apps.Imports = withInboxRetry(deps.Tx, deps.Now, imports, apps.handlers())
 	return apps
 }
 

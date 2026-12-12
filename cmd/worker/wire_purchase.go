@@ -8,7 +8,6 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
@@ -26,12 +25,12 @@ func wirePurchase(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	purchasePolicyChangedSub := purchasesubscribers.NewPolicyChangedSubscriber(
 		purchasecommand.NewApplyPolicyHandler(tx, purchaseadapters.NewPolicyReplicaRepository(pool, tx)), logger)
 	// imports.held_rows_released.v1 -> the held rows of Purchase's kinds, retried (the cascade, design 2026-12-12
-	// section 4.2.3). The inbox's held rows are read through the imports query once Task X1 binds it.
+	// section 4.2.3). The inbox's held rows are read through the imports query.
 	suppliers, payables := purchaseadapters.NewSupplierRepository(pool, tx), purchaseadapters.NewOpeningPayableRepository(pool, tx)
 	now := func() time.Time { return time.Now().UTC() }
-	supplierImport := purchasecommand.NewImportSuppliersHandler(tx, suppliers, bridges.UnboundHeldRows{}, purchaseadapters.NewOutboxEnqueuer(), now,
+	supplierImport := purchasecommand.NewImportSuppliersHandler(tx, suppliers, deps.HeldRows, purchaseadapters.NewOutboxEnqueuer(), now,
 		func() supplier.ID { return supplier.ID(ids.NewV7().String()) }, ids.NewV7)
-	payableImport := purchasecommand.NewImportOpeningPayableRowsHandler(tx, payables, suppliers, bridges.UnboundHeldRows{}, purchaseadapters.NewOutboxEnqueuer(), now,
+	payableImport := purchasecommand.NewImportOpeningPayableRowsHandler(tx, payables, suppliers, deps.HeldRows, purchaseadapters.NewOutboxEnqueuer(), now,
 		func() openingpayable.ID { return openingpayable.ID(ids.NewV7().String()) }, ids.NewV7)
 	heldRowsReleasedSub := purchasesubscribers.NewHeldRowsReleasedSubscriber(supplierImport, payableImport, logger)
 	// Purchase daily scan: orders past their expected date, bills coming due (one alert a day each).

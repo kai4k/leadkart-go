@@ -4,8 +4,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
@@ -14,6 +12,7 @@ import (
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	identitysubscribers "github.com/leadkart/leadkart-go/internal/identity/ports/subscribers"
 	tasksadapters "github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	taskscommand "github.com/leadkart/leadkart-go/internal/tasks/app/command"
@@ -30,13 +29,13 @@ type HandoverSubscribers struct {
 	Results *identitysubscribers.HandoverResults
 }
 
-// NewHandoverSubscribers wires them on one pool and transactor; tree is the shared reporting-tree reader.
-func NewHandoverSubscribers(pool *pgxpool.Pool, tx *pg.Transactor, tree *identityadapters.ReportingTreePG, log *slog.Logger) HandoverSubscribers {
+// NewHandoverSubscribers wires them on one transactor (and the pool it wraps); tree is the shared
+// reporting-tree reader.
+func NewHandoverSubscribers(tx *pg.Transactor, tree *identityadapters.ReportingTreePG, log *slog.Logger) HandoverSubscribers {
+	pool := tx.Pool()
 	memberships := identityadapters.NewMembershipRepository(pool, tx)
-	perms := WorkPermissions{
-		Memberships: memberships,
-		Resolver:    permissions.NewResolver(memberships, identityadapters.NewRoleRepository(pool, tx), time.Now),
-	}
+	perms := WorkPermissions{Query: identityquery.NewMayWorkHandler(
+		identityadapters.NewWorkMembers(memberships, permissions.NewResolver(memberships, identityadapters.NewRoleRepository(pool, tx), time.Now)))}
 	newBatch := func() string { return ids.NewV7().String() }
 
 	crmLeads := crmadapters.NewCrmLeadRepository(pool, tx)
@@ -52,7 +51,7 @@ func NewHandoverSubscribers(pool *pgxpool.Pool, tx *pg.Transactor, tree *identit
 	tasksRepo := tasksadapters.NewWorkItemRepository(pool, tx)
 	tasks := taskssubscribers.NewMemberHandoverSubscriber(taskscommand.NewMemberHandoverHandler(taskscommand.MemberHandoverDeps{
 		Bulk: taskscommand.NewBulkReassignWorkItemsHandler(
-			taskscommand.NewReassignWorkItemHandler(tasksRepo, TaskMembers{Directory: tree}, time.Now), tasksRepo, newBatch),
+			taskscommand.NewReassignWorkItemHandler(tasksRepo, TaskMembers{Query: identityquery.NewIsCurrentMemberHandler(tree)}, time.Now), tasksRepo, newBatch),
 		Repo: tasksRepo, Reads: tasksadapters.NewHandoverReadsPG(pool, tx), Perms: perms, Team: tree,
 		UoW: tx, Enqueuer: tasksadapters.NewOutboxEnqueuer(), Now: time.Now,
 	}))

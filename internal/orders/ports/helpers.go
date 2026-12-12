@@ -126,8 +126,8 @@ func decodeQuotationBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 
 // CallerOf is the acting member as the verified token states it, for the approval rule: its
 // membership, rank, impersonation, and the kinds it may approve (authn.Satisfies, the token's
-// effective permissions). The one reading of the token for Orders' decide rule: the approvals routes
-// use it, and so does the composition root's Home bridge.
+// effective permissions). The one reading of the token for Orders' decide rule behind the approvals
+// routes; the Home builds its own caller from the same token (home/ports) and its bridge converts it.
 func CallerOf(r *http.Request) approval.Caller {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok || c == nil {
@@ -140,10 +140,13 @@ func CallerOf(r *http.Request) approval.Caller {
 		Rank:          c.Rank,
 		Impersonating: c.IsImpersonation(),
 		MayApprove: func(k approval.Kind) bool {
-			if k == approval.KindDiscount {
+			switch k {
+			case approval.KindDiscount:
 				return authn.Satisfies(ctx, p.Discounts.Approve)
+			case approval.KindWriteOff:
+				return authn.Satisfies(ctx, p.WriteOffs.Approve)
 			}
-			return authn.Satisfies(ctx, p.WriteOffs.Approve)
+			return false // a kind not named here is approved by nobody
 		},
 	}
 }

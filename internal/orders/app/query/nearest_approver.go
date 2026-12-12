@@ -19,8 +19,10 @@ type RankedHolder struct {
 }
 
 // HolderReader reads the active members holding any of the permissions (tenant.admin implies the
-// approving permission in the holder's own company), who may hold it at their rank, with that rank.
-// The composition root binds it to Identity's query.
+// approving permission in the holder's own company), with their rank. No rank filter is needed here: the
+// tier bound is Orders' own rule ([approval.NearestApprover] only picks a holder above the requester and
+// within the kind's limits) and the decision is re-checked by MayDecide when it is taken; the answer only
+// picks who is notified. The composition root binds it to Identity's query.
 type HolderReader interface {
 	ActiveHoldersWithRank(ctx context.Context, tenantID tenant.ID, permissions []string) ([]RankedHolder, error)
 }
@@ -63,9 +65,14 @@ func NewNearestApproverHandler(holders HolderReader, ancestors AncestorReader, p
 // Handle returns the id of the member to tell, or "" when nobody may decide the request.
 func (h NearestApproverHandler) Handle(ctx context.Context, q NearestApproverQuery) (string, error) {
 	p := permission.IdentityPermissions.Orders
-	perm := p.Discounts.Approve
-	if q.Kind == approval.KindWriteOff {
+	var perm string
+	switch q.Kind {
+	case approval.KindDiscount:
+		perm = p.Discounts.Approve
+	case approval.KindWriteOff:
 		perm = p.WriteOffs.Approve
+	default:
+		return "", fmt.Errorf("orders nearest_approver: kind %q: %w", q.Kind, approval.ErrInvalid)
 	}
 	holders, err := h.holders.ActiveHoldersWithRank(ctx, q.TenantID, []string{perm, permission.IdentityPermissions.Meta.TenantAdmin})
 	if err != nil {

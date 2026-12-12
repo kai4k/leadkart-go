@@ -60,17 +60,20 @@ func (h *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	tid := tenant.ID(evt.TenantIDClaim.String())
 	// The chunk is the release's: a redelivery is the same chunk to the import log.
 	chunkID := bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID)
-	// A row gone stale since the release (dismissed, edited, landed, no longer a row) is skipped and told here;
-	// the rest of the group lands. Nothing left lands nothing, and records no chunk.
-	stale := func(row bulkimport.RowRef, cause error) {
-		h.log.WarnContext(ctx, "purchase: released row skipped", "release_id", evt.ReleaseID.String(), "kind", evt.Kind,
-			"import_id", evt.ImportID.String(), "row_id", row.RowID.String(), "version", row.Version, "reason", cause.Error())
-	}
-	var err error
+	// A row gone stale since the release (dismissed, edited, landed, no longer a row) is skipped and told
+	// here; the rest of the group lands. Nothing left lands nothing, and records no chunk.
+	var (
+		out bulkimport.LandingResult
+		err error
+	)
 	if kind == bulkimport.KindSuppliers {
-		_, err = h.suppliers.Handle(ctx, command.ImportSuppliersCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunkID, Released: true, OnStale: stale})
+		out, err = h.suppliers.Handle(ctx, command.ImportSuppliersCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunkID, Released: true})
 	} else {
-		_, err = h.payables.Handle(ctx, command.ImportOpeningPayableRowsCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunkID, Released: true, OnStale: stale})
+		out, err = h.payables.Handle(ctx, command.ImportOpeningPayableRowsCommand{TenantID: tid, Actor: evt.Actor, Retry: retry, ChunkID: chunkID, Released: true})
+	}
+	for _, sk := range out.Skipped {
+		h.log.WarnContext(ctx, "purchase: a released row was left in the inbox", "release_id", evt.ReleaseID.String(), "kind", evt.Kind,
+			"import_id", evt.ImportID.String(), "row_id", sk.Ref.RowID.String(), "version", sk.Ref.Version, "reason", sk.Reason.Error())
 	}
 	switch {
 	case err == nil:

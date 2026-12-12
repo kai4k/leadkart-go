@@ -28,6 +28,8 @@ type hostDeps struct {
 	Log   *slog.Logger
 	Cache *cache.HybridCache
 	Tree  *identityadapters.ReportingTreePG
+	// HeldRows is every per-row import kind's HeldRowReader, bound to the imports module's inbox.
+	HeldRows bridges.HeldRows
 }
 
 // newHostDeps builds the host dependencies over one pool: its transactor is the one every module's
@@ -36,7 +38,8 @@ func newHostDeps(pool *pgxpool.Pool, hybridCache *cache.HybridCache, log *slog.L
 	tx := pg.NewTransactor(pool)
 	return hostDeps{
 		Pool: pool, Tx: tx, Now: now, Log: log, Cache: hybridCache,
-		Tree: identityadapters.NewReportingTreePG(tx, log, otel.Meter(identityadapters.ReportingTreeMeterName)),
+		Tree:     identityadapters.NewReportingTreePG(tx, log, otel.Meter(identityadapters.ReportingTreeMeterName)),
+		HeldRows: bridges.NewHeldRows(tx),
 	}
 }
 
@@ -53,7 +56,7 @@ type moduleWiring struct {
 func wireModules(deps hostDeps, workers *river.Workers, signingKey string) ([]moduleWiring, *riverRescanEnqueuer, error) {
 	// ADR 0077: a deactivation's handover plan moves the leaver's leads and open tasks, and identity stores
 	// each module's result; the one wiring the wired e2e proves (cmd/internal/bridges, LVR-I12).
-	handover := bridges.NewHandoverSubscribers(deps.Pool, deps.Tx, deps.Tree, deps.Log)
+	handover := bridges.NewHandoverSubscribers(deps.Tx, deps.Tree, deps.Log)
 	identity, err := wireIdentity(deps, workers, signingKey, handover.Results)
 	if err != nil {
 		return nil, nil, err

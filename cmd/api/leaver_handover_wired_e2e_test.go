@@ -78,7 +78,7 @@ func startHandoverStack(t *testing.T, pool *pgxpool.Pool, running bool) *handove
 	ps := policyStack{pool: pool, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log)), tx: tx}
 	t.Cleanup(func() { _ = ps.pubsub.Close() })
 
-	hs := bridges.NewHandoverSubscribers(pool, tx, newProductionHierarchyReader(tx), log)
+	hs := bridges.NewHandoverSubscribers(tx, newProductionHierarchyReader(tx), log)
 	tasksRepo := tasksadapters.NewWorkItemRepository(pool, tx)
 	followLead := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, tasksadapters.NewLeadOwnershipPG(pool, tx), time.Now), log)
 	create := notificationscommand.NewCreateNotificationHandler(notificationsadapters.NewNotificationRepository(pool, tx), time.Now,

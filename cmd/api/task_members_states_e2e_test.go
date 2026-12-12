@@ -37,7 +37,7 @@ func TestCreateWorkItem_InactiveAssigneeAccepted(t *testing.T) {
 		t.Fatalf("tenant id: %v", err)
 	}
 	tree := identityadapters.NewReportingTreePG(pg.NewTransactor(f.Pool), slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"))
-	members := bridges.TaskMembers{Directory: tree}
+	members := bridges.NewTaskMembers(tree)
 	active := f.createMember(t, owner, "act").membershipID
 	inactive := f.createMember(t, owner, "ina").membershipID
 	left := f.createMember(t, owner, "lef").membershipID

@@ -10,7 +10,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
@@ -46,7 +45,7 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	// batches (an MRP): an imported record may miss a field (completeness).
 	ordersInvoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, ordersOrderRepo, ordersInvoiceRepo, ordersAllocator, orderscommand.InvoiceOrderDeps{
 		Stock: ordersStockGuard, MRP: bridges.HeldStockMRP{Held: inventoryquery.NewOrderHoldMRPHandler(inventoryadapters.NewStockMovementRepository(pool, tx))},
-		Parties: bridges.SupplyStates{Tenants: adapters.NewTenantRepository(pool, tx), Tx: tx}, Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
+		Parties: bridges.NewSupplyStates(tx), Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
 	}, time.Now, newOrdersInvoiceID)
 	ordersAttach := orderscommand.NewAttachConsignmentHandler(ordersOrderRepo)
 	ordersDeliver := orderscommand.NewMarkOrderDeliveredHandler(ordersOrderRepo, time.Now)
@@ -63,14 +62,14 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		orderscommand.NewApplyPolicyHandler(tx, ordersPolicyReplica))
 
 	// imports.held_rows_released.v1 -> the held rows of Orders' import kinds, retried (the cascade). The
-	// readers it needs from CRM and the Import inbox are bound by the composition root (Task X1).
+	// readers it needs from CRM and the Import inbox are bound by the composition root.
 	ordersAccounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
-	ordersImportAccounts := orderscommand.NewImportCustomerAccountsHandler(tx, bridges.UnboundCustomerKeys{}, ordersAccounts,
-		bridges.UnboundHeldRows{}, ordersadapters.NewOutboxEnqueuer(), time.Now, ids.NewV7)
+	ordersImportAccounts := orderscommand.NewImportCustomerAccountsHandler(tx, bridges.NewCustomerKeys(tx), ordersAccounts,
+		deps.HeldRows, ordersadapters.NewOutboxEnqueuer(), time.Now, ids.NewV7)
 	ordersImportReceivables := orderscommand.NewImportOpeningReceivablesHandler(tx, ordersadapters.NewOpeningReceivableRepository(pool, tx),
-		ordersAccounts, ordersPolicyReplica, bridges.UnboundHeldRows{}, ordersadapters.NewOutboxEnqueuer(), time.Now,
+		ordersAccounts, ordersPolicyReplica, deps.HeldRows, ordersadapters.NewOutboxEnqueuer(), time.Now,
 		func() string { return ids.NewV7().String() }, ids.NewV7)
-	ordersHeldRowsReleasedSub := orderssubscribers.NewHeldRowsReleasedSubscriber(&ordersImportAccounts, &ordersImportReceivables)
+	ordersHeldRowsReleasedSub := orderssubscribers.NewHeldRowsReleasedSubscriber(&ordersImportAccounts, &ordersImportReceivables, logger)
 
 	// Orders: the receivable scan raises the due-soon and overdue alerts (design invoice-due-dates).
 	if err := river.AddWorkerSafely(workers, ordersjobs.NewReceivableScanWorker(ordersadapters.NewReceivableScanRepository(pool, tx), ordersPolicyReplica, logger, time.Now)); err != nil {

@@ -19,13 +19,13 @@ import (
 // wireTasks wires the Tasks module per BRD §6.8 (Phase C.2). Shares
 // the pool + transactor with Identity / Platform / CRM. MembershipReader
 // binds to the identity-side composition-root adapter declared in
-// tasks_hierarchy_bridge.go; the work-item scope reads the shared reporting-tree reader.
+// wire_host.go; the work-item scope reads the shared reporting-tree reader.
 func wireTasks(deps hostDeps) tasksapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 
 	repo := tasksadapters.NewWorkItemRepository(pool, tx)
 	tree := newProductionHierarchyReader(tx)
-	members := bridges.TaskMembers{Directory: tree}
+	members := bridges.NewTaskMembers(tree)
 	newWorkItemID := func() workitem.ID { return workitem.ID(ids.NewV7().String()) }
 	reassign := taskscommand.NewReassignWorkItemHandler(repo, members, now)
 

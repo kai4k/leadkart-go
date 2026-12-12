@@ -20,9 +20,9 @@ type ChunkIn[R any] struct { // arch-test:bare-any-generic — R is a kind's row
 	CommandID uuid.UUID
 	Retry     *RetryOf
 	// Released marks a retry the inbox released (a parent landed): a row that went stale meanwhile is skipped,
-	// told to OnStale, and the rest lands; without it one stale row refuses the whole retry (the route's rule).
+	// reported on [LandingResult.Skipped], and the rest lands; without it one stale row refuses the whole
+	// retry (the route's rule).
 	Released bool
-	OnStale  func(row RowRef, cause error)
 }
 
 // ChunkSteps is what a per-row kind brings to [RunChunk]: its transaction and held-row reader, a dry run
@@ -82,7 +82,7 @@ func retryChunk[R any](ctx context.Context, s ChunkSteps[R], in ChunkIn[R]) (Lan
 		return LandingResult{}, fmt.Errorf("import %s: retry: %w", s.Kind, err)
 	}
 	if len(held.Rows) == 0 { // every released row went stale: nothing to land, no chunk to record
-		return LandingResult{}, nil
+		return LandingResult{Skipped: held.Skipped}, nil
 	}
 	req := LandingRequest[R]{ImportID: held.ImportID, Rows: held.Rows}
 	retry := *in.Retry
@@ -96,7 +96,7 @@ func retryChunk[R any](ctx context.Context, s ChunkSteps[R], in ChunkIn[R]) (Lan
 	if err = asConflict(s, err); err != nil {
 		return LandingResult{}, err
 	}
-	return LandingResult{ImportID: req.ImportID, Rows: out}, nil
+	return LandingResult{ImportID: req.ImportID, Rows: out, Skipped: held.Skipped}, nil
 }
 
 // asConflict maps what two commits racing for one record or key raise to the bulk contract's conflict.
@@ -117,7 +117,7 @@ func AuthorOf(a Actor) string {
 
 // readRetryRows reads the held rows of a retry through [ReadHeldRows]: all or nothing, the route's rule. A
 // released retry (in.Released) reads them with [ReadReleasedRows] instead, within the release's own
-// cascade: a row gone stale since (closed, edited, no longer a row) is skipped and told to in.OnStale, and
+// cascade: a row gone stale since (closed, edited, no longer a row) is skipped (the caller reads it on [LandingResult.Skipped]), and
 // the rest lands; a row that is not the release's to land fails the release.
 func readRetryRows[R any](ctx context.Context, s ChunkSteps[R], in ChunkIn[R]) (HeldRows[R], error) { // arch-test:bare-any-generic — R is a kind's row DTO; it is only decoded into.
 	read := func(ctx context.Context, id uuid.UUID) (HeldRowView, error) {
@@ -126,16 +126,7 @@ func readRetryRows[R any](ctx context.Context, s ChunkSteps[R], in ChunkIn[R]) (
 	if !in.Released {
 		return ReadHeldRows[R](ctx, read, s.Kind, in.Retry.Rows)
 	}
-	rows, err := ReadReleasedRows[R](ctx, read, s.Kind, in.Retry.CascadeKinds, in.Retry.Rows)
-	if err != nil {
-		return rows, err
-	}
-	for _, sk := range rows.Skipped {
-		if in.OnStale != nil {
-			in.OnStale(sk.Ref, sk.Reason)
-		}
-	}
-	return rows, nil
+	return ReadReleasedRows[R](ctx, read, s.Kind, in.Retry.CascadeKinds, in.Retry.Rows)
 }
 
 // StorableKeys is keys without the ones no record can hold (blank, over-long, holding U+0000): such a key
