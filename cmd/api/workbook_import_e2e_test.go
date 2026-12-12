@@ -61,7 +61,7 @@ import (
 // it left to do and fixes a row in the Import inbox.
 
 // newWorkbookWorld is a fresh company (name, slug and admin only) on the API as cmd/api serves it to an
-// import: every per-row kind over the one ledger, the Import inbox with its retry, Home's data
+// import: every per-row kind with its own keys and retry, the Import inbox, Home's data
 // completeness and the receivables.
 func newWorkbookWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	t.Helper()

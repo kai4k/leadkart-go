@@ -122,6 +122,9 @@ func (h ApplyChunkHandler) claim(ctx context.Context, cmd ApplyChunk, now time.T
 		return fmt.Errorf("apply chunk: add claimed keys: %w", err)
 	}
 	err := h.rows.UpdateOpenByKeys(ctx, cmd.TenantID, string(cmd.Kind), slices.Sorted(maps.Keys(byKey)), func(r *inbox.Row) (bool, error) {
+		if isDuplicateInWorkbook(r) {
+			return false, nil // never the row whose record landed, whichever of it and its key came first
+		}
 		c := byKey[r.SourceKey()]
 		state := inbox.LandedCreated
 		if c.Incomplete {
@@ -159,14 +162,10 @@ func (h ApplyChunkHandler) hold(ctx context.Context, cmd ApplyChunk, now time.Ti
 	if err != nil {
 		return 0, fmt.Errorf("apply chunk: list claimed keys: %w", err)
 	}
-	own := make(map[string]bool, len(cmd.Facts.Claims)) // the chunk's own claims: a hold of such a key is a duplicate in the workbook
-	for _, c := range cmd.Facts.Claims {
-		own[c.SourceKey] = true
-	}
 	var open, resolved []*inbox.Row
 	for _, r := range rows {
 		record, ok := claimed[r.SourceKey()]
-		if !ok || r.SourceKey() == "" || own[r.SourceKey()] || isDuplicateInWorkbook(r) {
+		if !ok || r.SourceKey() == "" || isDuplicateInWorkbook(r) {
 			open = append(open, r)
 			continue
 		}

@@ -20,6 +20,7 @@ import (
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/config"
@@ -33,6 +34,7 @@ import (
 	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
 	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
+	importsinbox "github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	importssubscribers "github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
 )
 
@@ -393,12 +395,28 @@ func TestE2E_UsersBulk_OversizedChunkIs413WithOrWithoutCommandID(t *testing.T) {
 // router (one forwarder drains the outbox, so a test that needs others passes them here).
 func runImportLog(t *testing.T, f e2eFixture, also ...cqrs.EventHandler) *importsadapters.ImportLogRepository {
 	t.Helper()
+	return runImportLogOver(t, f, nil, nil, also...)
+}
+
+// runImportLogOver is runImportLog with the inbox the log's apply writes wrapped by wrapInbox (nil: as it
+// is), so a test can fail the apply where a crash would; and the log's own writes (the apply, the chunk
+// ledger, the log) on applyPool (nil: f.Pool) while the router and the forwarder keep f.Pool.
+func runImportLogOver(t *testing.T, f e2eFixture, wrapInbox func(importsinbox.Repository) importsinbox.Repository, applyPool *pgxpool.Pool, also ...cqrs.EventHandler) *importsadapters.ImportLogRepository {
+	t.Helper()
 	tx := pg.NewTransactor(f.Pool)
+	ap, atx := f.Pool, tx
+	if applyPool != nil {
+		ap, atx = applyPool, pg.NewTransactor(applyPool)
+	}
 	log := silentLogger()
-	repo := importsadapters.NewImportLogRepository(f.Pool, tx)
-	apply := importscommand.NewApplyChunkHandler(repo.Chunks(), importsadapters.NewClaimedKeys(f.Pool, tx), importsadapters.NewInboxRepository(f.Pool, tx),
+	repo := importsadapters.NewImportLogRepository(ap, atx)
+	var rows importsinbox.Repository = importsadapters.NewInboxRepository(ap, atx)
+	if wrapInbox != nil {
+		rows = wrapInbox(rows)
+	}
+	apply := importscommand.NewApplyChunkHandler(repo.Chunks(), importsadapters.NewClaimedKeys(ap, atx), rows,
 		importsadapters.NewOutboxEnqueuer(), time.Now, log)
-	ingest := importssubscribers.NewChunkIngest(tx, apply, importscommand.NewRecordChunkHandler(repo.Chunks(), repo))
+	ingest := importssubscribers.NewChunkIngest(atx, apply, importscommand.NewRecordChunkHandler(repo.Chunks(), repo))
 	sub := importssubscribers.NewIdentityChunksSubscriber(ingest)
 	suppliers := importssubscribers.NewPurchaseChunksSubscriber(ingest)
 	catalog := importssubscribers.NewInventoryChunksSubscriber(ingest)

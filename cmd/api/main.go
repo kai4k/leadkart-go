@@ -241,8 +241,8 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 		return fmt.Errorf("build identity app: %w", err)
 	}
 
-	// the imports module (the import log; the per-row kinds' ledger; the Import inbox and its retry) with
-	// the modules whose workbook kinds land through it: Inventory (ADR 0061), Orders (ADR 0063) and
+	// the imports module (the import log and the Import inbox, a projection of the per-row kinds' chunk events) with
+	// the modules whose workbook kinds own their keys and their retry: Inventory (ADR 0061), Orders (ADR 0063) and
 	// Purchase, composed once (wireImporting)
 	importing := wireImporting(deps)
 

@@ -10,11 +10,15 @@ import (
 	"time"
 )
 
-// Every per-row kind is wired: Orders', Inventory's and Purchase's import handlers (each record carries
+// Every per-row kind is wired: CRM's, Orders', Inventory's and Purchase's import handlers (each record carries
 // its own key; no ledger is shared).
 func TestImportingApps_WireEveryKind(t *testing.T) {
 	t.Parallel()
-	apps := wireImporting(lazyHostDeps(t))
+	deps := lazyHostDeps(t)
+	apps := wireImporting(deps)
+	if wireCrm(deps).Commands.ImportCustomers == nil {
+		t.Fatal("CRM's customers import is not wired")
+	}
 	if apps.Orders.Commands.ImportCustomerAccounts == nil || apps.Orders.Commands.ImportOpeningReceivables == nil {
 		t.Fatalf("Orders imports = %v, %v; want both wired",
 			apps.Orders.Commands.ImportCustomerAccounts != nil, apps.Orders.Commands.ImportOpeningReceivables != nil)

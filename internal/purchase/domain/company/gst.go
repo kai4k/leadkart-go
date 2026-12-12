@@ -2,15 +2,20 @@
 // purchase document or the ITC-04 return needs it.
 package company
 
-import "github.com/leadkart/leadkart-go/internal/common/completeness"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+)
 
 // fieldGSTIN is the company field a purchase needs and the missing_field problem names.
 const fieldGSTIN = "gstin"
 
-// ErrMissingGSTIN is matched (errors.Is) by the problem [GST.State] answers for a company without a GSTIN;
-// the problem itself is a [*completeness.MissingError] naming the company. A domain package exports an Err
-// sentinel (TestArch_PackageExportsErrSentinels), and callers match this one, not the kernel's.
-var ErrMissingGSTIN = completeness.ErrMissingField
+// ErrMissingGSTIN is Purchase's sentinel for a company without a GSTIN: [GST.State] wraps it around the
+// [*completeness.MissingError] naming the company, so errors.Is matches this and the kernel's
+// [completeness.ErrMissingField], errors.As finds the problem, and no other record's missing field matches.
+var ErrMissingGSTIN = errors.New("the company has no GSTIN")
 
 // GST is the company as a purchase document's tax needs it, as Identity records it now.
 type GST struct {
@@ -24,9 +29,9 @@ type GST struct {
 // unknown and it may not take input tax.
 func (c GST) State() (string, error) {
 	if c.StateCode == "" {
-		return "", &completeness.MissingError{
+		return "", fmt.Errorf("%w: %w", ErrMissingGSTIN, &completeness.MissingError{
 			Kind: completeness.KindCompany, RecordID: c.ID, RecordName: c.Name, Field: fieldGSTIN, Action: completeness.ActionPurchasing,
-		}
+		})
 	}
 	return c.StateCode, nil
 }

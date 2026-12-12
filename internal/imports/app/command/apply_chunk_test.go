@@ -451,21 +451,49 @@ func TestApplyChunk_AnswersTheHeldRowsNewToTheInbox(t *testing.T) {
 	require.Equal(t, 1, handle(uuid.New(), row("S1"), row("S3")), "S1's open twin is refreshed, not new")
 }
 
-// A to-fix row whose key the same chunk claims is a duplicate in the workbook, not a row whose record
-// landed: it stays open (the claim never resolves it with another row's record), as the held row of an
-// earlier chunk's claimed key resolves already_there.
-func TestApplyChunk_AHoldOfTheChunksOwnClaimedKeyStaysOpen(t *testing.T) {
+// A duplicate of a workbook's key stays open whatever order its key and it arrive in (the row is never the
+// one whose record landed): the key landing in the same chunk, before it, or after it (a retry or the
+// cascade), and the chunk delivered twice.
+func TestApplyChunk_ADuplicateInWorkbookStaysOpenInEveryOrder(t *testing.T) {
 	t.Parallel()
-	r := newApplyRig(t)
 	dup := bulkimport.Held{SourceKey: "S1", Payload: json.RawMessage(`{"source_key":"S1","name":"Acme again"}`),
 		Reasons: []bulkimport.Reason{{Code: bulkimport.CodeDuplicateInWorkbook, Field: bulkimport.FieldSourceKey}}}
 	record := "0190e000-0000-7000-8000-0000000000a1"
-	require.NoError(t, r.apply(t, bulkimport.KindSuppliers, bulkimport.ChunkFacts{
-		Created: 1, Failed: 1, Claims: []bulkimport.Claim{{SourceKey: "S1", RecordID: record}}, Holds: []bulkimport.Held{dup}}))
+	lands := bulkimport.ChunkFacts{Created: 1, Claims: []bulkimport.Claim{{SourceKey: "S1", RecordID: record}}}
+	held := bulkimport.ChunkFacts{Failed: 1, Holds: []bulkimport.Held{dup}}
+	both := bulkimport.ChunkFacts{Created: 1, Failed: 1, Claims: lands.Claims, Holds: held.Holds}
+	for _, tc := range []struct {
+		name   string
+		chunks []bulkimport.ChunkFacts
+	}{
+		{"same chunk", []bulkimport.ChunkFacts{both}},
+		{"key lands first", []bulkimport.ChunkFacts{lands, held}},
+		{"dup held first", []bulkimport.ChunkFacts{held, lands}},
+		{"redelivered", []bulkimport.ChunkFacts{both, both}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newApplyRig(t)
+			for _, f := range tc.chunks {
+				require.NoError(t, r.apply(t, bulkimport.KindSuppliers, f))
+			}
+			row := r.rowOf(t, "suppliers", "S1")
+			require.Equal(t, inbox.StatusOpen, row.Status())
+			require.Equal(t, bulkimport.CodeDuplicateInWorkbook, row.Reasons()[0].Code)
+		})
+	}
+}
 
-	row := r.rowOf(t, "suppliers", "S1")
-	require.Equal(t, inbox.StatusOpen, row.Status())
-	require.Equal(t, bulkimport.CodeDuplicateInWorkbook, row.Reasons()[0].Code)
+// A held row that is not a duplicate resolves when its key lands, in the chunk that claims it or a later one.
+func TestApplyChunk_AHeldRowOfAKeyThatLandsResolves(t *testing.T) {
+	t.Parallel()
+	r := newApplyRig(t)
+	held := bulkimport.Held{SourceKey: "S1", Payload: json.RawMessage(`{"source_key":"S1"}`),
+		Reasons: []bulkimport.Reason{{Code: bulkimport.CodeRequired, Field: "name"}}}
+	record := "0190e000-0000-7000-8000-0000000000a1"
+	require.NoError(t, r.apply(t, bulkimport.KindSuppliers, bulkimport.ChunkFacts{Failed: 1, Holds: []bulkimport.Held{held}}))
+	require.NoError(t, r.apply(t, bulkimport.KindSuppliers, bulkimport.ChunkFacts{Created: 1, Claims: []bulkimport.Claim{{SourceKey: "S1", RecordID: record}}}))
+	require.Equal(t, inbox.StatusResolved, r.rowOf(t, "suppliers", "S1").Status())
 }
 
 // The duplicate of a workbook's key held again by a re-run (the key is claimed by then) refreshes its open

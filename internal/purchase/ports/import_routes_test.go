@@ -24,7 +24,7 @@ func (stubStampValidator) IsFresh(context.Context, string, string, string) (bool
 	return true, true, nil
 }
 
-// The supplier import is served only once the composition root wires it (its ledger): a
+// The supplier import is served only once the composition root wires it (its command): a
 // Purchase app without it has no such route, so the request is a 404, never a nil handler's 500 (the
 // rule every per-row kind follows).
 func TestRoutes_TheSupplierImportIsServedOnlyWhenWired(t *testing.T) {

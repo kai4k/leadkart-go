@@ -37,11 +37,6 @@ func (inlineUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.C
 	return fn(ctx)
 }
 
-// WithinSavepoint runs fn: the fakes keep no transaction to roll back.
-func (inlineUoW) WithinSavepoint(ctx context.Context, fn func(context.Context) error) error {
-	return fn(ctx)
-}
-
 // holdInbox holds one row of the tenant in rows: to fix (its SKU clashes), or waiting for waitingFor.
 func holdInbox(t *testing.T, rows *inboxtest.FakeRepository, id inbox.ID, kind, key, payload string, waitingFor *inbox.Ref) {
 	t.Helper()
