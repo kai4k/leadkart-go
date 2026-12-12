@@ -396,14 +396,18 @@ func runImportLog(t *testing.T, f e2eFixture, also ...cqrs.EventHandler) *import
 	tx := pg.NewTransactor(f.Pool)
 	log := silentLogger()
 	repo := importsadapters.NewImportLogRepository(f.Pool, tx)
-	sub := importssubscribers.NewIdentityChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
-	suppliers := importssubscribers.NewPurchaseChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
-	catalog := importssubscribers.NewInventoryChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
-	customers := importssubscribers.NewOrdersChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
+	apply := importscommand.NewApplyChunkHandler(repo.Chunks(), importsadapters.NewClaimedKeys(f.Pool, tx), importsadapters.NewInboxRepository(f.Pool, tx),
+		importsadapters.NewOutboxEnqueuer(), time.Now, log)
+	ingest := importssubscribers.NewChunkIngest(tx, apply, importscommand.NewRecordChunkHandler(repo.Chunks(), repo))
+	sub := importssubscribers.NewIdentityChunksSubscriber(ingest)
+	suppliers := importssubscribers.NewPurchaseChunksSubscriber(ingest)
+	catalog := importssubscribers.NewInventoryChunksSubscriber(ingest)
+	customers := importssubscribers.NewOrdersChunksSubscriber(ingest)
+	crm := importssubscribers.NewCRMChunksSubscriber(ingest)
 	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
 	t.Cleanup(func() { _ = stack.pubsub.Close() })
 	stack.runRouter(t, slices.Concat(importssubscribers.Handlers(sub), importssubscribers.PurchaseHandlers(suppliers),
-		importssubscribers.InventoryHandlers(catalog), importssubscribers.OrdersHandlers(customers), also))
+		importssubscribers.InventoryHandlers(catalog), importssubscribers.OrdersHandlers(customers), importssubscribers.CRMHandlers(crm), also))
 	forwarder, err := messaging.NewOutboxForwarder(f.Pool, stack.pubsub, watermill.NewSlogLogger(log))
 	if err != nil {
 		t.Fatal(err)

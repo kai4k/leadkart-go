@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const existsImportChunk = `-- name: ExistsImportChunk :one
+SELECT EXISTS (SELECT 1 FROM imports.import_chunks WHERE tenant_id = $1 AND chunk_id = $2)
+`
+
+type ExistsImportChunkParams struct {
+	TenantID pgtype.UUID
+	ChunkID  pgtype.UUID
+}
+
+// Whether the chunk is in the ledger (its apply to the inbox is then done; primary key lookup).
+func (q *Queries) ExistsImportChunk(ctx context.Context, arg ExistsImportChunkParams) (bool, error) {
+	row := q.db.QueryRow(ctx, existsImportChunk, arg.TenantID, arg.ChunkID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getImportLog = `-- name: GetImportLog :one
 SELECT id, tenant_id, kind, file_name, actor_membership_id, operator_person_id, started_at, updated_at,
        created_count, failed_count, status

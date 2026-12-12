@@ -2,9 +2,7 @@ package subscribers
 
 import (
 	"context"
-	"log/slog"
 
-	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
 
@@ -14,7 +12,7 @@ const HandlerProductsImported = "imports.subscribers.ProductsImported"
 // HandlerBatchesImported is the CI-stable handler name. DO NOT rename.
 const HandlerBatchesImported = "imports.subscribers.BatchesImported"
 
-// arch-test:idempotency-via-natural-key-precheck — dedup happens one call-frame down: command.RecordChunkHandler.Handle inserts the chunk id into imports.import_chunks (primary key, ON CONFLICT DO NOTHING) in the same tenant transaction as the line, and records nothing when the id is already there.
+// arch-test:idempotency-via-dedup-ledger — apply and record share one tenant transaction and the chunk ledger (imports.import_chunks): ChunkIngest does nothing for a chunk already in it (command.ApplyChunkHandler.Handle, command.RecordChunkHandler.Handle); a refused chunk retried under the same X-Command-Id carries the same chunk id (bulkimport.RefusalChunkID).
 
 // InventoryChunksSubscriber records Inventory's catalogue-import chunks on the import log:
 // inventory.products_imported.v1 and inventory.batches_imported.v1 (each a committed chunk, landed
@@ -23,12 +21,9 @@ type InventoryChunksSubscriber struct {
 	chunkRecorder
 }
 
-// NewInventoryChunksSubscriber wires the subscriber. log is required.
-func NewInventoryChunksSubscriber(record command.RecordChunkHandler, log *slog.Logger) *InventoryChunksSubscriber {
-	if log == nil {
-		panic("imports subscribers: NewInventoryChunksSubscriber log required")
-	}
-	return &InventoryChunksSubscriber{chunkRecorder{record: record, log: log}}
+// NewInventoryChunksSubscriber wires the subscriber.
+func NewInventoryChunksSubscriber(ingest ChunkIngest) *InventoryChunksSubscriber {
+	return &InventoryChunksSubscriber{chunkRecorder{ingest: ingest}}
 }
 
 // HandleProductsImported is the typed cqrs handler for `inventory.products_imported.v1`.
