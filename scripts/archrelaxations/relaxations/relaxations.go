@@ -180,10 +180,43 @@ func Render(rows []Row) string {
 
 // Splice replaces what lies between Begin and End in doc with table; both markers must be there.
 func Splice(doc, table string) (string, error) {
-	i := strings.Index(doc, Begin)
-	j := strings.Index(doc, End)
-	if i < 0 || j < i {
-		return "", fmt.Errorf("the document lacks the %q ... %q markers", Begin, End)
+	i, j, err := markerSpan(doc)
+	if err != nil {
+		return "", err
 	}
 	return doc[:i+len(Begin)] + "\n\n" + table + "\n" + doc[j:], nil
+}
+
+// markerSpan returns the offsets of the one Begin and the one End marker. Each must stand at the
+// start of a line and occur once, in that order: a marker in the middle of a line or a second
+// copy is how a corrupt document would otherwise go unseen.
+func markerSpan(doc string) (begin, end int, err error) {
+	for name, m := range map[string]string{"begin": Begin, "end": End} {
+		if n := strings.Count(doc, m); n != 1 {
+			return 0, 0, fmt.Errorf("the document holds %d %s markers, want exactly one", n, name)
+		}
+	}
+	begin, end = strings.Index(doc, Begin), strings.Index(doc, End)
+	if (begin != 0 && doc[begin-1] != '\n') || (end != 0 && doc[end-1] != '\n') {
+		return 0, 0, fmt.Errorf("a marker is not at the start of a line")
+	}
+	if end < begin {
+		return 0, 0, fmt.Errorf("the end marker comes before the begin marker")
+	}
+	return begin, end, nil
+}
+
+// InOwnSection reports whether the generated block sits directly under a second-level heading
+// that starts with heading and ends before the next second-level heading, so it cannot be spliced
+// into a table of another section.
+func InOwnSection(doc, heading string) error {
+	b, _, err := markerSpan(doc)
+	if err != nil {
+		return err
+	}
+	head := strings.LastIndex(doc[:b], "\n## ")
+	if head < 0 || !strings.HasPrefix(doc[head+1:], "## "+heading) {
+		return fmt.Errorf("the generated block is not under the %q heading", heading)
+	}
+	return nil
 }

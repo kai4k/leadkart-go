@@ -39,6 +39,7 @@ func TestArch_KnownViolationsMatchesTheCode(t *testing.T) {
 	path := filepath.Join(archDir, "KNOWN_VIOLATIONS.md")
 	doc, err := os.ReadFile(path) //nolint:gosec // the suite's own document
 	require.NoError(t, err)
+	require.NoError(t, relaxations.InOwnSection(string(doc), "Relaxations"), "the generated table must sit in its own section")
 	want, err := relaxations.Splice(string(doc), relaxations.Render(rows))
 	require.NoError(t, err)
 	require.Equal(t, want, string(doc), "KNOWN_VIOLATIONS.md is stale: run `go run ./scripts/archrelaxations -w`")

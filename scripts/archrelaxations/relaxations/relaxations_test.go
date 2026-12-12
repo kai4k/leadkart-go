@@ -64,3 +64,25 @@ func TestSplice_ReplacesOnlyBetweenTheMarkers(t *testing.T) {
 	_, err = Splice("no markers", "x")
 	require.Error(t, err)
 }
+
+func TestSplice_RefusesAMalformedDocument(t *testing.T) {
+	t.Parallel()
+	for name, doc := range map[string]string{
+		"marker mid-line": "| row " + Begin + "\nx\n" + End + "\n",
+		"two begins":      Begin + "\n" + Begin + "\n" + End + "\n",
+		"two ends":        Begin + "\n" + End + "\n" + End + "\n",
+		"end first":       End + "\n" + Begin + "\n",
+		"no end":          Begin + "\n",
+	} {
+		_, err := Splice(doc, "x")
+		require.Error(t, err, name)
+	}
+}
+
+func TestInOwnSection_NeedsTheBlockUnderItsHeading(t *testing.T) {
+	t.Parallel()
+	block := Begin + "\n" + End + "\n"
+	require.NoError(t, InOwnSection("# T\n\n## Relaxations (x)\n\ntext\n\n"+block+"\n## Next\n", "Relaxations"))
+	require.Error(t, InOwnSection("# T\n\n## Closures\n\n| a |\n"+block, "Relaxations"))
+	require.Error(t, InOwnSection(block, "Relaxations"))
+}
