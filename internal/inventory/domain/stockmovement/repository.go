@@ -24,6 +24,8 @@ var ErrNotFound = errs.New(errs.KindNotFound, "stock_movement", "stock movement 
 // adapter binds the GUC from the parameter at tx-begin (NOT from ctx-
 // tenancy.WithID — that's a domain value in context, which Khorikov §11
 // + Cheney mark as a hidden input). RLS remains the security backstop.
+//
+// arch-test:append-only table=inventory.stock_movements — the ledger is written once per movement (ADR 0073).
 type Repository interface {
 	// Add appends a new ledger row. The aggregate already carries its
 	// TenantID — no separate param needed. Drains the aggregate's

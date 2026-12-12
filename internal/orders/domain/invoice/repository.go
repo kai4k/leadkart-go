@@ -20,6 +20,8 @@ var ErrAlreadyExistsForOrder = errors.New("invoice: already exists for order")
 //
 // GetByOrderID is used by the cancellation flow to decide CreditNote vs
 // CancellationNote (ADR 0063 §4).
+//
+// arch-test:append-only table=orders.invoices — cancellation produces a credit note, never a change (ADR 0063 §3).
 type Repository interface {
 	// Add inserts a new Invoice. Returns [ErrAlreadyExistsForOrder] on
 	// order_id partial-unique-index conflict.

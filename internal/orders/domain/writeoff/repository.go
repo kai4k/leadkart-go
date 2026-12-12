@@ -10,6 +10,8 @@ import (
 // Repository persists [WriteOff] vouchers. APPEND-ONLY — no UpdateByID: a write-off is posted once
 // and never changed (ADR 0063 §3, as the credit note); a mistaken one is answered by a new document,
 // never an edit.
+//
+// arch-test:append-only table=orders.write_offs — posted once, a mistake is a new document (ADR 0063 §3).
 type Repository interface {
 	// Add persists a new write-off, refreshes the order's receivable in the same transaction and
 	// drains its event to the outbox. It joins the transaction on ctx when there is one.

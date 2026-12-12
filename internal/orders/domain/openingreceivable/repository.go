@@ -46,6 +46,8 @@ func (o *OpeningReceivable) Key() Key { return KeyOf(o.customerLeadID, o.kind, o
 
 // Repository persists [OpeningReceivable] entries. APPEND-ONLY: an entry is posted once and never
 // changed or deleted (no UpdateByID); a mistake is answered by a new document.
+//
+// arch-test:append-only table=orders.opening_receivables — posted once by a workbook import (ADR 0063 §3, ADR 0081).
 type Repository interface {
 	// AddMany posts the entries in one multi-row insert (ADR 0080: unnest, never COPY) and writes each
 	// one's receivable in the same transaction. Every entry belongs to tenantID. It joins the

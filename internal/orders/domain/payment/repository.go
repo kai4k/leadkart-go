@@ -18,6 +18,8 @@ var ErrNotFound = errors.New("payment: not found")
 var ErrAlreadyExistsForExternalReference = errors.New("payment: already exists for external reference")
 
 // Repository persists [Payment] aggregates. Append-only — no UpdateByID.
+//
+// arch-test:append-only table=orders.payments — each receipt is a new row, a refund is a new row (ADR 0063 §3).
 type Repository interface {
 	// Add persists a new payment and refreshes the receivable of the order or opening receivable it
 	// pays, in one transaction, returning

@@ -19,6 +19,8 @@ var ErrCancellationAlreadyExists = errors.New("creditnote: cancellation note alr
 
 // Repository persists [CreditNote] aggregates. APPEND-ONLY — no
 // UpdateByID.
+//
+// arch-test:append-only table=orders.credit_notes — issued once, immutable (ADR 0063 §3).
 type Repository interface {
 	// Add persists a brand-new CreditNote. Returns
 	// [ErrCancellationAlreadyExists] when the partial unique index
