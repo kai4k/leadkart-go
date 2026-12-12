@@ -96,7 +96,7 @@ func NewCreateImpersonationSessionHandler(store impersonation.Store, tenants ten
 		panic("command: NewCreateImpersonationSessionHandler issuer required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCreateImpersonationSessionHandler now required")
 	}
 	return CreateImpersonationSessionHandler{store: store, tenants: tenants, issuer: issuer, now: now}
 }

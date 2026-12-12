@@ -119,7 +119,7 @@ type ImportMembersHandler struct {
 }
 
 // NewImportMembersHandler wires the handler against interfaces only; every dependency is
-// required (a nil now is time.Now).
+// required (`now` is required).
 func NewImportMembersHandler(uow pg.UnitOfWork, persons person.Repository, memberships membership.Repository, roles role.Repository,
 	history membership.ReportingHistory, lock AuthorityLocker, events ImportEventEnqueuer,
 	now func() time.Time, newPersonID func() person.ID, newMembershipID func() membership.ID, newChunkID func() uuid.UUID,
@@ -131,7 +131,7 @@ func NewImportMembersHandler(uow pg.UnitOfWork, persons person.Repository, membe
 		panic("command: NewImportMembersHandler id factories required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewImportMembersHandler now required")
 	}
 	return ImportMembersHandler{uow: uow, persons: persons, memberships: memberships, roles: roles, history: history, lock: lock,
 		events: events, now: now, newPersonID: newPersonID, newMembershipID: newMembershipID, newChunkID: newChunkID}

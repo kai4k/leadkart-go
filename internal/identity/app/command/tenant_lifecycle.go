@@ -62,7 +62,7 @@ type SuspendTenantHandler struct {
 // NewSuspendTenantHandler wires the handler. memberships is used to
 // run the platform-tenant guard before transitioning.
 // `now` is the explicit time source per the clock-injection refactor.
-// Nil → time.Now.
+// `now` is required.
 func NewSuspendTenantHandler(tenants tenant.Repository, memberships membership.Repository, now func() time.Time) SuspendTenantHandler {
 	if tenants == nil {
 		panic("command: NewSuspendTenantHandler tenants repository required")
@@ -71,7 +71,7 @@ func NewSuspendTenantHandler(tenants tenant.Repository, memberships membership.R
 		panic("command: NewSuspendTenantHandler memberships repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewSuspendTenantHandler now required")
 	}
 	return SuspendTenantHandler{tenants: tenants, memberships: memberships, now: now}
 }
@@ -117,13 +117,13 @@ type ActivateTenantHandler struct {
 }
 
 // NewActivateTenantHandler wires the handler. `now` is the explicit
-// time source per the clock-injection refactor. Nil → time.Now.
+// time source per the clock-injection refactor. `now` is required.
 func NewActivateTenantHandler(tenants tenant.Repository, now func() time.Time) ActivateTenantHandler {
 	if tenants == nil {
 		panic("command: NewActivateTenantHandler tenants repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewActivateTenantHandler now required")
 	}
 	return ActivateTenantHandler{tenants: tenants, now: now}
 }

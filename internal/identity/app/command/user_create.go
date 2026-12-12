@@ -147,7 +147,7 @@ func NewCreateUserHandler(
 		panic("command: NewCreateUserHandler newMembershipID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCreateUserHandler now required")
 	}
 	return CreateUserHandler{
 		uow:             uow,

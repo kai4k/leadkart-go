@@ -424,7 +424,7 @@ func newAuthorityWriter(ctor string, uow pg.UnitOfWork, lock AuthorityLocker, m 
 		panic("command: " + ctor + " uow, lock, memberships, roles and persons required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: newAuthorityWriter now required")
 	}
 	return authorityWriter{uow: uow, lock: lock, facts: authorityFacts{memberships: m, roles: r, persons: p}, now: now}
 }
@@ -449,7 +449,7 @@ func newTenantLockWriter(ctor string, uow pg.UnitOfWork, lock AuthorityLocker, n
 		panic("command: " + ctor + " uow and lock required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: newTenantLockWriter now required")
 	}
 	return authorityWriter{uow: uow, lock: lock, now: now}
 }

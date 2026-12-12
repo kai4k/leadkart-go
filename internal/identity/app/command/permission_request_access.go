@@ -58,7 +58,7 @@ func NewAuthorizePermissionRequestViewHandler(uow pg.UnitOfWork, requests permis
 		panic("command: NewAuthorizePermissionRequestViewHandler uow, requests, memberships, roles and persons required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAuthorizePermissionRequestViewHandler now required")
 	}
 	return AuthorizePermissionRequestViewHandler{uow: uow, requests: requests, facts: authorityFacts{memberships: m, roles: r, persons: p}, now: now}
 }
@@ -147,7 +147,7 @@ func NewListDecidablePermissionRequestsHandler(uow pg.UnitOfWork, requests permi
 		panic("command: NewListDecidablePermissionRequestsHandler uow, requests, memberships, roles and persons required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewListDecidablePermissionRequestsHandler now required")
 	}
 	return ListDecidablePermissionRequestsHandler{uow: uow, requests: requests, facts: authorityFacts{memberships: m, roles: r, persons: p}, now: now}
 }

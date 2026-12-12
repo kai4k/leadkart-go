@@ -163,7 +163,8 @@ func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []sig
 			}
 			continue
 		}
-		cleared, err := h.logins.UpdateByIDOnSuccessfulLogin(ctx, id, h.now(), v.ownLock(id))
+		at := h.now()
+		cleared, err := h.logins.UpdateByIDOnSuccessfulLogin(ctx, id, at, v.ownLock(id))
 		switch {
 		case errors.Is(err, login.ErrNotFound):
 			return v.refused
@@ -171,7 +172,7 @@ func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []sig
 			return fmt.Errorf("login: clear attempt: %w", err)
 		case !cleared.Cleared:
 			// A concurrent failure locked this login while this attempt verified.
-			return newLockedError(cleared.LockedUntil)
+			return newLockedError(cleared.LockedUntil, at)
 		}
 	}
 	return nil

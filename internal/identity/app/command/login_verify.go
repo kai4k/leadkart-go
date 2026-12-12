@@ -329,7 +329,7 @@ func (h LoginHandler) failWithoutAccount(ctx context.Context, cmd LoginCommand, 
 		return ErrAccountSuspended
 	}
 	if locked {
-		return newLockedError(out.LockedUntil)
+		return newLockedError(out.LockedUntil, now)
 	}
 	return newInvalidCredentials(out.FailedCount)
 }

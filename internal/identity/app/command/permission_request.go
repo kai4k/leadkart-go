@@ -106,7 +106,7 @@ func NewRequestPermissionElevationHandler(
 		panic("command: NewRequestPermissionElevationHandler newRequestID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewRequestPermissionElevationHandler now required")
 	}
 	return RequestPermissionElevationHandler{
 		requests: requests, memberships: memberships, now: now, newRequestID: newRequestID,

@@ -72,10 +72,10 @@ type GetEmailChangeRequestQuery struct {
 }
 
 // GetEmailChangeRequestHandler runs the read.
-type GetEmailChangeRequestHandler struct{ requests emailchange.Repository }
+type GetEmailChangeRequestHandler struct{ requests EmailChangeRequestReader }
 
 // NewGetEmailChangeRequestHandler wires the handler.
-func NewGetEmailChangeRequestHandler(r emailchange.Repository) GetEmailChangeRequestHandler {
+func NewGetEmailChangeRequestHandler(r EmailChangeRequestReader) GetEmailChangeRequestHandler {
 	if r == nil {
 		panic("query: NewGetEmailChangeRequestHandler requests repository required")
 	}
@@ -102,10 +102,10 @@ type ListMyEmailChangeRequestsQuery struct {
 }
 
 // ListMyEmailChangeRequestsHandler lists the caller's own requests, newest first, every state.
-type ListMyEmailChangeRequestsHandler struct{ requests emailchange.Repository }
+type ListMyEmailChangeRequestsHandler struct{ requests EmailChangeHistoryReader }
 
 // NewListMyEmailChangeRequestsHandler wires the handler.
-func NewListMyEmailChangeRequestsHandler(r emailchange.Repository) ListMyEmailChangeRequestsHandler {
+func NewListMyEmailChangeRequestsHandler(r EmailChangeHistoryReader) ListMyEmailChangeRequestsHandler {
 	if r == nil {
 		panic("query: NewListMyEmailChangeRequestsHandler requests repository required")
 	}
@@ -137,10 +137,10 @@ type ListStaffEmailChangeRequestsQuery struct {
 }
 
 // ListStaffEmailChangeRequestsHandler lists the staff queue, oldest first.
-type ListStaffEmailChangeRequestsHandler struct{ requests emailchange.Repository }
+type ListStaffEmailChangeRequestsHandler struct{ requests PendingEmailChangeReader }
 
 // NewListStaffEmailChangeRequestsHandler wires the handler.
-func NewListStaffEmailChangeRequestsHandler(r emailchange.Repository) ListStaffEmailChangeRequestsHandler {
+func NewListStaffEmailChangeRequestsHandler(r PendingEmailChangeReader) ListStaffEmailChangeRequestsHandler {
 	if r == nil {
 		panic("query: NewListStaffEmailChangeRequestsHandler requests repository required")
 	}

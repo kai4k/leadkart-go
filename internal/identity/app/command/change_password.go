@@ -114,7 +114,7 @@ type ChangePasswordHandler struct {
 // attempts is the per-person budget of current-password checks (ADR 0068 D12) and is
 // required too: without it the route is an unlimited password oracle.
 // `now` is the explicit time source per the clock-injection refactor.
-// Nil → time.Now.
+// `now` is required.
 func NewChangePasswordHandler(persons person.Repository, logins login.Repository, families refreshtoken.Repository, tenants tenant.Repository, uow pg.UnitOfWork, breachChecker passwordpolicy.Checker, attempts AttemptLimiter, now func() time.Time) ChangePasswordHandler {
 	if attempts == nil {
 		panic("command: NewChangePasswordHandler attempt budget required")
@@ -135,7 +135,7 @@ func NewChangePasswordHandler(persons person.Repository, logins login.Repository
 		panic("command: NewChangePasswordHandler breach checker required (use passwordpolicy.Noop only in tests)")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewChangePasswordHandler now required")
 	}
 	return ChangePasswordHandler{
 		persons:       persons,

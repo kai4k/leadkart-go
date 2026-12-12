@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -89,7 +90,7 @@ func TestTenantScope_PathTenantRoutesNeedTheReasonAndLeaveARow(t *testing.T) {
 		var got accessLog
 		gate := authn.RequireTenantPermission(&fakeVerifier{claims: withFreshness(claims)}, alwaysFresh{}, "tenantId", "platform.tenants.view")(
 			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-		h := authn.TenantScope(fakeTenants{tenantB: true}.Lookup, log, authn.WithScopeAccessRecorder(got.record))(gate)
+		h := authn.TenantScope(fakeTenants{tenantB: true}.Lookup, log, authn.WithScopeAccessRecorder(got.record, time.Now))(gate)
 		r := newRequest(t, "Bearer tok")
 		r.Method = method
 		r.Pattern = method + " /api/v1/tenants/{tenantId}/audit/events"
@@ -167,7 +168,7 @@ func TestTenantScope_RecordsEveryForeignRequestOnce(t *testing.T) {
 	run := func(claims *jwt.Claims, tenant, reason string, status int) *accessLog {
 		var got accessLog
 		v := &fakeVerifier{claims: withFreshness(claims)}
-		h := authn.TenantScope(fakeTenants{tenantB: true}.Lookup, log, authn.WithScopeAccessRecorder(got.record))(
+		h := authn.TenantScope(fakeTenants{tenantB: true}.Lookup, log, authn.WithScopeAccessRecorder(got.record, time.Now))(
 			authn.RequireFreshStamp(v, alwaysFresh{})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(status)
 			})))

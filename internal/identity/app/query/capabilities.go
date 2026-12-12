@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -46,13 +45,13 @@ type GetCapabilitiesQuery struct {
 // (Person.GetByID + RoleRepo.GetByIDs). Wrap with
 // CachedGetCapabilitiesHandler at the composition root.
 type GetCapabilitiesHandler struct {
-	persons     person.Repository
-	memberships membership.Repository
-	roles       role.Repository
+	persons     PersonReader
+	memberships MemberReader
+	roles       RolesByIDsReader
 }
 
 // NewGetCapabilitiesHandler wires the un-cached handler.
-func NewGetCapabilitiesHandler(p person.Repository, m membership.Repository, r role.Repository) GetCapabilitiesHandler {
+func NewGetCapabilitiesHandler(p PersonReader, m MemberReader, r RolesByIDsReader) GetCapabilitiesHandler {
 	if p == nil {
 		panic("query: NewGetCapabilitiesHandler persons repository required")
 	}
@@ -133,7 +132,7 @@ type capabilitiesCacheKey struct {
 // factory reads the membership first (1 DB hit) to resolve PersonID,
 // then delegates to the inner handler — same cost as un-cached.
 // Cache hit ratio is high per ADR 0042 (same user hits this on every page load).
-func NewCachedGetCapabilitiesHandler(inner GetCapabilitiesHandler, hc *cache.HybridCache, m membership.Repository) CachedGetCapabilitiesHandler {
+func NewCachedGetCapabilitiesHandler(inner GetCapabilitiesHandler, hc *cache.HybridCache, m MemberReader) CachedGetCapabilitiesHandler {
 	if hc == nil {
 		panic("query: NewCachedGetCapabilitiesHandler hybrid cache required")
 	}

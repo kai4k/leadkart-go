@@ -1,6 +1,0 @@
-# TestArch_EveryHandlerHasTestFile, identity: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
-# Owner IDb3 (M6): a test file per query handler, with the module's M3 move.
-internal/identity/app/query/email_change_request.go
-internal/identity/app/query/handover.go
-internal/identity/app/query/password_policy.go
-internal/identity/app/query/role_holders.go

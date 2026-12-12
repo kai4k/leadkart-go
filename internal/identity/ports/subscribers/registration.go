@@ -74,7 +74,7 @@ func Handlers(
 	now func() time.Time,
 ) []cqrs.EventHandler {
 	if now == nil {
-		now = time.Now
+		panic("subscribers: Handlers now required")
 	}
 	invalidate := NewInvalidateSecurityStampCache(stampCache, log)
 	revoke := NewRevokeFamiliesOnSecurityChange(families, log, now)

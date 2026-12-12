@@ -173,7 +173,7 @@ func NewRefreshHandler(
 		panic("command: NewRefreshHandler requires the logins")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewRefreshHandler now required")
 	}
 	bindingKey, err := refreshmint.DeriveClientBindingKey(successorKey)
 	if err != nil {

@@ -40,13 +40,13 @@ type GlobalSuspendPersonHandler struct {
 }
 
 // NewGlobalSuspendPersonHandler wires the handler. `now` is the explicit
-// time source per the clock-injection refactor. Nil → time.Now.
+// time source per the clock-injection refactor. `now` is required.
 func NewGlobalSuspendPersonHandler(guard PersonChangeGuard, p person.Repository, now func() time.Time) GlobalSuspendPersonHandler {
 	if p == nil {
 		panic("command: NewGlobalSuspendPersonHandler persons repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewGlobalSuspendPersonHandler now required")
 	}
 	return GlobalSuspendPersonHandler{guard: guard, persons: p, now: now}
 }
@@ -90,13 +90,13 @@ type LiftPersonGlobalSuspensionHandler struct {
 }
 
 // NewLiftPersonGlobalSuspensionHandler wires the handler. `now` is the
-// explicit time source per the clock-injection refactor. Nil → time.Now.
+// explicit time source per the clock-injection refactor. `now` is required.
 func NewLiftPersonGlobalSuspensionHandler(p person.Repository, now func() time.Time) LiftPersonGlobalSuspensionHandler {
 	if p == nil {
 		panic("command: NewLiftPersonGlobalSuspensionHandler persons repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewLiftPersonGlobalSuspensionHandler now required")
 	}
 	return LiftPersonGlobalSuspensionHandler{persons: p, now: now}
 }
@@ -140,13 +140,13 @@ type UpdatePersonProfileHandler struct {
 }
 
 // NewUpdatePersonProfileHandler wires the handler. `now` is the explicit
-// time source per the clock-injection refactor. Nil → time.Now.
+// time source per the clock-injection refactor. `now` is required.
 func NewUpdatePersonProfileHandler(p person.Repository, now func() time.Time) UpdatePersonProfileHandler {
 	if p == nil {
 		panic("command: NewUpdatePersonProfileHandler persons repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewUpdatePersonProfileHandler now required")
 	}
 	return UpdatePersonProfileHandler{persons: p, now: now}
 }

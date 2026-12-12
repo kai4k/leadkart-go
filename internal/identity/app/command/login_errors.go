@@ -112,13 +112,26 @@ func LockedUntilFromError(err error) time.Time {
 // Person. Internal — callers branch via errors.Is(err, ErrAccountLocked).
 type lockedError struct {
 	lockedUntil time.Time
+	// asOf is the instant the handler decided the lock at: Retry-After counts from it, so the HTTP
+	// layer reads no clock of its own.
+	asOf time.Time
 }
 
 func (e *lockedError) Error() string        { return ErrAccountLocked.Error() }
 func (e *lockedError) Unwrap() error        { return ErrAccountLocked }
 func (e *lockedError) Is(target error) bool { return target == ErrAccountLocked }
-func newLockedError(lockedUntil time.Time) *lockedError {
-	return &lockedError{lockedUntil: lockedUntil}
+func newLockedError(lockedUntil, asOf time.Time) *lockedError {
+	return &lockedError{lockedUntil: lockedUntil, asOf: asOf}
+}
+
+// LockedAsOfFromError is the instant the lockout was decided at (the handler's clock), the origin of
+// the Retry-After countdown. Zero when err is not a lockout.
+func LockedAsOfFromError(err error) time.Time {
+	var le *lockedError
+	if errors.As(err, &le) {
+		return le.asOf
+	}
+	return time.Time{}
 }
 
 // attemptRefusal is the answer of a registered attempt that opens no session: [login.RefusalOf]
@@ -127,7 +140,7 @@ func newLockedError(lockedUntil time.Time) *lockedError {
 func attemptRefusal(outs map[membership.ID]person.LockoutOutcome, now time.Time) error {
 	r := login.RefusalOf(outs, now)
 	if r.Locked() {
-		return newLockedError(r.LockedUntil)
+		return newLockedError(r.LockedUntil, now)
 	}
 	return newInvalidCredentials(r.Failed)
 }

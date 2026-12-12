@@ -32,11 +32,11 @@ type TenantsPageView struct {
 
 // ListTenantsPageHandler runs the operator's companies list.
 type ListTenantsPageHandler struct {
-	tenants tenant.Repository
+	tenants CompanyPageReadModel
 }
 
 // NewListTenantsPageHandler wires the handler.
-func NewListTenantsPageHandler(t tenant.Repository) ListTenantsPageHandler {
+func NewListTenantsPageHandler(t CompanyPageReadModel) ListTenantsPageHandler {
 	if t == nil {
 		panic("query: NewListTenantsPageHandler tenants repository required")
 	}
