@@ -9,26 +9,28 @@ import (
 )
 
 // SupplierFacts binds the catalogue import's question (who is this maker: a landed manufacturer key
-// or an exact name) to Purchase, which owns the suppliers. It reads through the chunk's transaction
-// (the Purchase reader joins the one on ctx, ADR 0072), so a chunk sees the company as it commits.
+// or an exact name) to Purchase, which owns the suppliers and the source keys they landed under
+// (design 2026-12-12 §4.2.2). It is a read only, on its own connection (a parent committed before the
+// chunk began is visible; one that commits meanwhile makes the row wait).
 type SupplierFacts struct {
 	Suppliers purchasequery.SupplierFactsHandler
 }
 
 var _ inventorycommand.SupplierFactsReader = SupplierFacts{}
 
-// Facts answers the suppliers among ids and the ones exactly one supplier's name matches among names.
-func (b SupplierFacts) Facts(ctx context.Context, tenantID tenant.ID, ids, names []string) (inventorycommand.SupplierFactSet, error) {
-	got, err := b.Suppliers.Handle(ctx, purchasequery.SupplierFactsQuery{TenantID: tenantID, IDs: ids, Names: names})
+// Facts answers the suppliers landed under ask.Keys and the ones exactly one supplier's name matches
+// among ask.Names.
+func (b SupplierFacts) Facts(ctx context.Context, tenantID tenant.ID, ask inventorycommand.SupplierFactsAsk) (inventorycommand.SupplierFactSet, error) {
+	got, err := b.Suppliers.Handle(ctx, purchasequery.SupplierFactsQuery{TenantID: tenantID, Keys: ask.Keys, Names: ask.Names})
 	if err != nil {
 		return inventorycommand.SupplierFactSet{}, err
 	}
 	out := inventorycommand.SupplierFactSet{
-		ByID:   make(map[string]inventorycommand.SupplierFact, len(got.ByID)),
+		ByKey:  make(map[string]inventorycommand.SupplierFact, len(got.ByKey)),
 		ByName: make(map[string]inventorycommand.SupplierFact, len(got.ByName)),
 	}
-	for id, f := range got.ByID {
-		out.ByID[id] = inventorycommand.SupplierFact(f)
+	for key, f := range got.ByKey {
+		out.ByKey[key] = inventorycommand.SupplierFact(f)
 	}
 	for name, f := range got.ByName {
 		out.ByName[name] = inventorycommand.SupplierFact(f)

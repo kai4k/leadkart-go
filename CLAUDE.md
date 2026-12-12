@@ -10,12 +10,12 @@ Go rebuild of LeadKart (.NET 10 modular monolith). Multi-tenant SaaS, Indian PCD
 - Tenants (pharma cos) manage leads via CRM, orders, inventory, dispatch.
 - **lead** = potential buyer (medical store, chemist, distributor), NOT a franchise partner.
 
-11 bounded contexts: Identity, Platform, CRM, Orders, Inventory, Dispatch, Tasks, Notifications, Company settings (versioned commerce policy; Orders, Inventory and Purchase each read their own event-fed replica, ADR 0070), Purchase (suppliers, POs, goods in, bills, payments, job work), Imports (the import log: one line per bulk import, fed only by each kind's chunk events, ADR 0080).
+11 bounded contexts: Identity, Platform, CRM, Orders, Inventory, Dispatch, Tasks, Notifications, Company settings (versioned commerce policy; Orders, Inventory and Purchase each read their own event-fed replica, ADR 0070), Purchase (suppliers, POs, goods in, bills, payments, job work), Imports (the import log and the Import inbox: fed only by each kind's chunk events, ADR 0080; every module owns its source keys and a retry is the owning module's command, ADR 0084).
 .NET reference at `d:\Development\LeadKart\` (spec, not 1:1 — Go canon drives shape).
 
 ## Architecture — three unbreakable rules
 
-1. Modules NEVER import each other's `domain/app/ports/adapters` — only via Watermill integration events on the bus.
+1. Modules never import each other's `domain/app/ports/adapters`. They change each other only through integration events, and read each other only through query handlers bound in `cmd/internal/bridges` (ADR 0085). The two ADR 0072 seams are the only cross-module transactions.
 2. Each module owns its Postgres schema. No cross-schema joins.
 3. `cmd/api/main.go` = thin host (Mat Ryer 2024 NewServer). Zero business logic.
 

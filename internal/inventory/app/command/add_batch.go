@@ -9,7 +9,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -70,16 +69,16 @@ type AddBatchHandler struct {
 	products      product.Repository
 	batches       batch.Repository
 	movements     stockmovement.Repository
-	window        sellability.Resolver
+	policy        PolicyReader
 	now           func() time.Time
 	newBatchID    func() batch.ID
 	newMovementID func() stockmovement.ID
 }
 
-// NewAddBatchHandler wires the handler. now is the injected clock (nil →
-// time.Now). newBatchID and newMovementID are the aggregate-ID factories
+// NewAddBatchHandler wires the handler. now is the injected clock
+// (required). newBatchID and newMovementID are the aggregate-ID factories
 // required by TestArch_HandlersInjectIDFactory; tests inject deterministic ones.
-func NewAddBatchHandler(uow pg.UnitOfWork, products product.Repository, batches batch.Repository, movements stockmovement.Repository, window sellability.Resolver, now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID) AddBatchHandler {
+func NewAddBatchHandler(uow pg.UnitOfWork, products product.Repository, batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID) AddBatchHandler {
 	if newBatchID == nil {
 		panic("command: NewAddBatchHandler newBatchID required")
 	}
@@ -87,10 +86,10 @@ func NewAddBatchHandler(uow pg.UnitOfWork, products product.Repository, batches 
 		panic("command: NewAddBatchHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAddBatchHandler now required")
 	}
 	return AddBatchHandler{
-		uow: uow, products: products, batches: batches, movements: movements, window: window,
+		uow: uow, products: products, batches: batches, movements: movements, policy: policy,
 		now: now, newBatchID: newBatchID, newMovementID: newMovementID,
 	}
 }
@@ -110,13 +109,9 @@ func (h AddBatchHandler) Handle(ctx context.Context, cmd AddBatchCommand) (AddBa
 	}
 	// The company expiry rule (business day, cut-off) is read BEFORE the
 	// transaction opens; ReadPolicy joins a caller transaction when there is one.
-	w, err := h.window.Resolve(ctx, cmd.TenantID)
+	w, err := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
 	if err != nil {
 		return AddBatchResult{}, fmt.Errorf("add batch: %w", err)
-	}
-	// A date, judged on the company business day (the one rule of a new batch, inboundStep).
-	if err := checkManufactureDate(cmd.ManufactureDate, w); err != nil {
-		return AddBatchResult{}, err
 	}
 	now := h.now()
 	var result AddBatchResult

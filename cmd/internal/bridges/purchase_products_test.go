@@ -17,7 +17,7 @@ func TestPurchaseProducts_AProductWithoutAGSTRateIsAnsweredUnset(t *testing.T) {
 	t.Parallel()
 	repo := producttest.NewFakeRepository()
 	tid := tenant.ID(uuid.NewString())
-	p, err := product.NewImported(product.ID(uuid.NewString()), tid, "", uuid.New(), product.ImportSpec{SKU: "IMP-1", Name: "Imported"}, time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC))
+	p, err := product.NewImported(product.ID(uuid.NewString()), tid, "", uuid.New(), testOrigin(), product.ImportSpec{SKU: "IMP-1", Name: "Imported"}, time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}

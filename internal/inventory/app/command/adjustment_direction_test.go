@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
 
@@ -37,7 +37,7 @@ func TestLogStockMovement_AdjustmentDirection(t *testing.T) {
 			b := seedBatch(t, batches, p, actor, "LOT-ADJ")
 			require.NoError(t, b.ApplyMovement(batch.MovementInbound, 100, fixedNow, fixedNow))
 			_ = b.PullEvents()
-			h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, sellabilitytest.Resolver(fixedNow), func() time.Time { return fixedNow }, testNewMovementID)
+			h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
 
 			out, err := h.Handle(t.Context(), command.LogStockMovementCommand{
 				TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementAdjustment,
@@ -67,7 +67,7 @@ func TestLogStockMovement_AdjustmentDownBelowTheHeldUnitsIsInsufficientStock(t *
 	b := seedBatch(t, batches, p, actor, "LOT-ADJ2")
 	require.NoError(t, b.ApplyMovement(batch.MovementInbound, 10, fixedNow, fixedNow))
 	_ = b.PullEvents()
-	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, sellabilitytest.Resolver(fixedNow), func() time.Time { return fixedNow }, testNewMovementID)
+	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, movements, policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
 	_, err := h.Handle(t.Context(), command.LogStockMovementCommand{
 		TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementAdjustment,
 		Quantity: 11, Direction: batch.DirectionDown, Reason: "recount",
@@ -81,7 +81,7 @@ func TestLogStockMovement_OtherTypesRefuseADirection(t *testing.T) {
 	tid, actor := newTenantID(t), newMembershipID(t)
 	p := seedProduct(t, newFakeProductRepo(), tid, actor, "ADJ3")
 	b := seedBatch(t, batches, p, actor, "LOT-ADJ3")
-	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, newFakeMovementRepo(), sellabilitytest.Resolver(fixedNow), func() time.Time { return fixedNow }, testNewMovementID)
+	h := command.NewLogStockMovementHandler(&fakeUoW{}, batches, newFakeMovementRepo(), policytest.Default(), func() time.Time { return fixedNow }, testNewMovementID)
 	_, err := h.Handle(t.Context(), command.LogStockMovementCommand{
 		TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Type: batch.MovementInbound,
 		Quantity: 5, Direction: batch.DirectionUp, Reason: "x",

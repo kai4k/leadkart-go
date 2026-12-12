@@ -12,8 +12,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
@@ -46,14 +47,16 @@ func (r ImportProductRow) Label() string { return r.Name }
 
 // ImportProductsCommand is one chunk of a products import into TenantID by Actor (a member of the
 // company, or LeadKart staff inside the operator scope). CommandID is the request's X-Command-Id
-// (a commit requires one). Retry marks a retry of held rows from the Import inbox: it runs in the
-// caller's transaction and holds nothing.
+// (a commit requires one). Retry marks a retry of held rows from the Import inbox: the request's rows
+// are those rows, in order, and nothing is held again. ChunkID fixes the chunk's id (the cascade's
+// deterministic one); zero is a fresh id.
 type ImportProductsCommand struct {
 	TenantID  tenant.ID
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportProductRow]
 	CommandID uuid.UUID
-	Retry     bool
+	Retry     *bulkimport.RetryOf
+	ChunkID   uuid.UUID
 }
 
 // The product row fields the import judges, as the answer names them.
@@ -72,19 +75,20 @@ const (
 type ImportProductsHandler struct {
 	d            importDeps
 	products     product.Repository
-	policy       sellability.PolicyReader
+	policy       PolicyReader
 	newProductID func() product.ID
 }
 
-// NewImportProductsHandler wires the handler; every dependency is required (a nil now is time.Now).
-func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, policy sellability.PolicyReader, suppliers SupplierFactsReader,
-	ledger bulkimport.Ledger, events OutboxEnqueuer,
+// NewImportProductsHandler wires the handler; every dependency is required (a nil one
+// panics).
+func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, policy PolicyReader, suppliers SupplierFactsReader,
+	held HeldRowReader, events OutboxEnqueuer,
 	now func() time.Time, newProductID func() product.ID, newChunkID func() uuid.UUID,
 ) ImportProductsHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewImportProductsHandler now required")
 	}
-	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, now: now, newChunkID: newChunkID}
+	d := importDeps{uow: uow, suppliers: suppliers, held: held, events: events, now: now, newChunkID: newChunkID}
 	d.check("NewImportProductsHandler")
 	if products == nil || policy == nil || newProductID == nil {
 		panic("command: NewImportProductsHandler all dependencies required")
@@ -94,18 +98,20 @@ func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, po
 
 // Handle lands the chunk and answers every row's state, in row order (with the record ids on a
 // commit). Errors: completeness.ErrAuthor, bulkimport.ErrCommandIDRequired,
-// bulkimport.ErrConflict (the company changed under the commit),
-// pg.ErrNoActiveTx (a retry without its caller's transaction), and a product the domain refuses
+// bulkimport.ErrConflict (the company changed under the commit), and a product the domain refuses
 // once its values are normalised (a defect, never the row's fault); nothing is written then.
 func (h ImportProductsHandler) Handle(ctx context.Context, cmd ImportProductsCommand) (bulkimport.LandingResult, error) {
 	req := cmd.Request
-	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry)
+	if err := checkRetryRows(cmd.Retry, len(req.Rows)); err != nil {
+		return bulkimport.LandingResult{}, fmt.Errorf("import products: %w", err)
+	}
+	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry, cmd.ChunkID)
 	return runChunk(ctx, h.d, "import products", c, req.Rows,
 		func(ctx context.Context) ([]bulkimport.Landed, []productDraft, error) { return h.judge(ctx, c, req) },
 		func(ctx context.Context, res []bulkimport.Landed, drafts []productDraft, holds []bulkimport.Held) error {
 			return h.write(ctx, c, res, drafts, holds)
 		},
-		product.ErrSKUTaken, product.ErrSKUTakenByInactive)
+		product.ErrSKUTaken, product.ErrSKUTakenByInactive, product.ErrSourceKeyTaken)
 }
 
 // productDraft is a row being judged: its SKU, the product it builds once it is built, and the
@@ -119,13 +125,46 @@ type productDraft struct {
 func (d productDraft) clashIndex() int { return d.clashesWith }
 func (d productDraft) built() bool     { return d.p != nil }
 
+// known is what earlier imports landed under keys: the products that carry them (rule 3).
+func (h ImportProductsHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+	got, err := h.products.ListIDsBySourceKeys(ctx, tid, keys)
+	if err != nil {
+		return nil, fmt.Errorf("read the landed products keys: %w", err)
+	}
+	out := make(map[string]bulkimport.Known, len(got))
+	for k, v := range got {
+		out[k] = bulkimport.Known{RecordID: v.ID.String(), ImportID: v.ImportID}
+	}
+	return out, nil
+}
+
+// Retry lands the held rows of retry again, each at the version the caller read, under the import that
+// held them and in this module's own transaction (design 2026-12-12 §4.2.3). It is the kind's
+// [bulkimporthttp.RetryFunc]. Errors: [bulkimport.ErrHeldRowNotFound], [bulkimport.ErrHeldRowClosed],
+// [bulkimport.ErrHeldRowMoved], [bulkimport.ErrHeldPayloadInvalid] and those of Handle.
+func (h ImportProductsHandler) Retry(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
+	return retryHeld(ctx, h.d.held, tenant.ID(tid), bulkimport.KindProducts, retry,
+		func(ctx context.Context, req bulkimport.LandingRequest[ImportProductRow], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, ImportProductsCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID, Retry: retry, ChunkID: chunkID})
+		})
+}
+
+// RetryReleased lands the rows a release names as one retry chunk under cmd.ChunkID, reading each again
+// from the inbox ([retryReleased]).
+func (h ImportProductsHandler) RetryReleased(ctx context.Context, cmd RetryReleasedCommand) (RetryReleasedResult, error) {
+	return retryReleased(ctx, h.d.held, bulkimport.KindProducts, cmd,
+		func(ctx context.Context, req bulkimport.LandingRequest[ImportProductRow], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, ImportProductsCommand{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: req, Retry: retry, ChunkID: chunkID})
+		})
+}
+
 // judge decides every row: the shared triage, then the product rules.
 func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulkimport.LandingRequest[ImportProductRow]) ([]bulkimport.Landed, []productDraft, error) {
 	keys := make([]string, len(req.Rows))
 	for i, r := range req.Rows {
 		keys[i] = r.Key
 	}
-	known, err := h.d.known(ctx, c.tenantID, bulkimport.KindProducts, keys)
+	known, err := h.known(ctx, c.tenantID, keys)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -176,11 +215,15 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 			continue
 		}
 		spec, notes := productSpec(versioned.Policy, r, drafts[i].sku)
-		if f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)}); link == makerLanded {
+		if f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)}); link == batch.MakerLanded {
 			spec.Manufacturer = f.Name
 		}
 		spec, dropped := product.NormaliseImport(spec)
-		p, err := product.NewImported(h.newProductID(), c.tenantID, m, op, spec, now)
+		origin, err := bulkimport.NewOrigin(c.importID, r.Key)
+		if err != nil {
+			return nil, nil, fmt.Errorf("row %d: %w", i, err)
+		}
+		p, err := product.NewImported(h.newProductID(), c.tenantID, m, op, origin, spec, now)
 		if err != nil {
 			return nil, nil, fmt.Errorf("row %d: %w", i, err)
 		}
@@ -230,32 +273,30 @@ func (h ImportProductsHandler) clashes(ctx context.Context, tid tenant.ID, rows 
 }
 
 // productSpec reads a row's values into the import spec, noting each value it cannot take: a GST %
-// that is not a number or not an active rate of the company, a drug schedule not in its list, a
-// yes/no, status or rate that does not read.
+// that is not a number or not an active rate of the company and a drug schedule not in its list (the
+// one catalogue rule, [product.ResolveCatalogue] lenient), a yes/no, status or rate that does not read.
 func productSpec(p commercepolicy.Policy, r ImportProductRow, sku string) (product.ImportSpec, []completeness.Note) {
 	var notes []completeness.Note
 	spec := product.ImportSpec{
 		SKU: sku, Name: trimmed(r.Name), DosageForm: r.DosageForm, PackSize: r.PackSize, HSNCode: r.HSNCode,
 		ProductCategory: r.Category, Manufacturer: r.Manufacturer, Composition: r.Composition, Active: true,
 	}
+	choice := product.CatalogueChoice{Create: true}
 	if v := trimmed(r.GSTPercent); v != "" {
 		bps, ok := bulkimport.ParseRupees(v) // a percent to two places is basis points, as rupees are paise
-		switch rate, found := activeRate(p, bps); {
-		case !ok || bps < 0:
+		if !ok || bps < 0 {
 			notes = append(notes, note(product.FieldGSTRate, completeness.NoteInvalid, v))
-		case !found:
-			notes = append(notes, note(product.FieldGSTRate, NoteGSTRateNotActive, v))
-		default:
-			spec.GSTRateID, spec.GSTRateBps = rate.ID, rate.RateBps
+		} else {
+			percent := int(bps)
+			choice.GSTPercent, choice.GSTText = &percent, v
 		}
 	}
 	if v := trimmed(r.DrugSchedule); v != "" {
-		id, code := scheduleByLabel(p.DrugSchedule, v)
-		if code != "" {
-			notes = append(notes, note(product.FieldDrugSchedule, code, v))
-		}
-		spec.DrugScheduleClassID = id
+		choice.Schedule, choice.ScheduleGiven, choice.ScheduleByLabel = v, true, true
 	}
+	cat, catNotes, _ := product.ResolveCatalogue(p, choice, product.Lenient)
+	notes = append(notes, catNotes...)
+	spec.GSTRateID, spec.GSTRateBps, spec.DrugScheduleClassID = cat.GSTRateID, cat.GSTRateBps, cat.ScheduleClassID
 	v := trimmed(r.OwnBrand)
 	if own, ok := bulkimport.ParseYesNo(v); ok {
 		spec.OwnBrand = own
@@ -278,33 +319,6 @@ func productSpec(p commercepolicy.Policy, r ImportProductRow, sku string) (produ
 		}
 	}
 	return spec, notes
-}
-
-// activeRate is the company's active GST rate of bps.
-func activeRate(p commercepolicy.Policy, bps int64) (commercepolicy.GSTRate, bool) {
-	for _, r := range p.Tax.GSTRates {
-		if r.Active && int64(r.RateBps) == bps {
-			return r, true
-		}
-	}
-	return commercepolicy.GSTRate{}, false
-}
-
-// scheduleByLabel is the company's drug schedule class named label (case and outer spaces ignored),
-// or the note code of why there is none: the schedule is off, the class is inactive, or not in the list.
-func scheduleByLabel(s commercepolicy.DrugSchedule, label string) (id, code string) {
-	if s.Mode == commercepolicy.DrugScheduleOff {
-		return "", CodeScheduleIsOff
-	}
-	for _, c := range s.Classes {
-		if strings.EqualFold(trimmed(c.Label), label) {
-			if !c.Active {
-				return "", CodeInactive
-			}
-			return c.ID, ""
-		}
-	}
-	return "", CodeNotInList
 }
 
 // write adds the chunk's new products in one statement, then lands the chunk.

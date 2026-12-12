@@ -21,6 +21,7 @@ import (
 // exactly: an unlisted route without a gate fails, a listed one that is not
 // registered (or has a gate) fails. health/alive/ready are registered by
 // internal/common/obs, outside the scanned surface.
+// arch-relaxation: TestArch_EveryAuthenticatedRouteHasMiddleware | Public routes without an auth gate: sign-in, refresh, logout-adjacent, docs and the root redirect. Asserted exactly: a listed route that gains a gate fails too.
 var publicRoutesAllowList = map[string]bool{
 	"GET /{$}":                  true, // root redirect to docs
 	"GET /favicon.ico":          true,
@@ -284,6 +285,7 @@ func TestArch_PasswordFieldsTyped(t *testing.T) {
 	t.Parallel()
 
 	inputSuffixes := []string{"Command", "Request", "Input", "Cmd", "Body", "Payload"}
+	// arch-relaxation: TestArch_PasswordFieldsTyped | Domain value objects, config structs and the one-time temporary-password responses that legitimately carry a string password (ADR 0078, ADR 0079: no-store, never logged).
 	allowedExactTypes := map[string]bool{
 		"PasswordSettings":     true, // domain VO — string is part of the type definition
 		"PasswordRequirements": true,

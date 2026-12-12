@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,10 +11,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/receiving"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
@@ -49,7 +49,8 @@ type ImportBatchesCommand struct {
 	Actor     bulkimport.Actor
 	Request   bulkimport.LandingRequest[ImportBatchRow]
 	CommandID uuid.UUID
-	Retry     bool
+	Retry     *bulkimport.RetryOf
+	ChunkID   uuid.UUID
 }
 
 // The batch row fields the import judges, as the answer names them.
@@ -67,39 +68,44 @@ const (
 type ImportBatchesHandler struct {
 	d             importDeps
 	batches       batch.Repository
+	products      product.Repository
 	movements     stockmovement.Repository
-	policy        sellability.PolicyReader
+	policy        PolicyReader
 	newBatchID    func() batch.ID
 	newMovementID func() stockmovement.ID
 }
 
-// NewImportBatchesHandler wires the handler; every dependency is required (a nil now is time.Now).
-func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, policy sellability.PolicyReader,
-	suppliers SupplierFactsReader, ledger bulkimport.Ledger, events OutboxEnqueuer,
+// NewImportBatchesHandler wires the handler; every dependency is required (a nil one
+// panics). products is read only: a row's product is found by the source key it landed under.
+func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, products product.Repository, movements stockmovement.Repository, policy PolicyReader,
+	suppliers SupplierFactsReader, held HeldRowReader, events OutboxEnqueuer,
 	now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID, newChunkID func() uuid.UUID,
 ) ImportBatchesHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewImportBatchesHandler now required")
 	}
-	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, now: now, newChunkID: newChunkID}
+	d := importDeps{uow: uow, suppliers: suppliers, held: held, events: events, now: now, newChunkID: newChunkID}
 	d.check("NewImportBatchesHandler")
-	if batches == nil || movements == nil || policy == nil || newBatchID == nil || newMovementID == nil {
+	if batches == nil || products == nil || movements == nil || policy == nil || newBatchID == nil || newMovementID == nil {
 		panic("command: NewImportBatchesHandler all dependencies required")
 	}
-	return ImportBatchesHandler{d: d, batches: batches, movements: movements, policy: policy, newBatchID: newBatchID, newMovementID: newMovementID}
+	return ImportBatchesHandler{d: d, batches: batches, products: products, movements: movements, policy: policy, newBatchID: newBatchID, newMovementID: newMovementID}
 }
 
 // Handle lands the chunk and answers every row's state, in row order (with the record ids on a
 // commit). Errors as [ImportProductsHandler.Handle]; nothing is written then.
 func (h ImportBatchesHandler) Handle(ctx context.Context, cmd ImportBatchesCommand) (bulkimport.LandingResult, error) {
 	req := cmd.Request
-	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry)
+	if err := checkRetryRows(cmd.Retry, len(req.Rows)); err != nil {
+		return bulkimport.LandingResult{}, fmt.Errorf("import batches: %w", err)
+	}
+	c := metaOf(cmd.TenantID, cmd.Actor, req, cmd.CommandID, cmd.Retry, cmd.ChunkID)
 	return runChunk(ctx, h.d, "import batches", c, req.Rows,
 		func(ctx context.Context) ([]bulkimport.Landed, []batchDraft, error) { return h.judge(ctx, c, req) },
 		func(ctx context.Context, res []bulkimport.Landed, drafts []batchDraft, holds []bulkimport.Held) error {
 			return h.write(ctx, c, res, drafts, holds)
 		},
-		batch.ErrBatchNumberTaken)
+		batch.ErrBatchNumberTaken, batch.ErrSourceKeyTaken)
 }
 
 // batchDraft is a row being judged: its product (the record, or on a dry run the assumed key's
@@ -133,7 +139,7 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 			productKeys = append(productKeys, k)
 		}
 	}
-	known, err := h.d.known(ctx, c.tenantID, bulkimport.KindBatches, keys)
+	known, err := h.known(ctx, c.tenantID, keys)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -174,7 +180,7 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 	if err != nil {
 		return nil, nil, err
 	}
-	w := sellability.FromPolicy(versioned.Policy, h.d.now())
+	w := batch.SaleWindowFrom(versioned.Policy, h.d.now())
 	for i, r := range req.Rows {
 		if res[i].State != "" {
 			continue
@@ -187,6 +193,39 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 		res[i].State, res[i].ID, res[i].MissingFields, res[i].Notes = landedState(gaps), drafts[i].b.ID().String(), gaps, notes
 	}
 	return res, drafts, nil
+}
+
+// known is what earlier imports landed under keys: the batches that carry them (rule 3).
+func (h ImportBatchesHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+	got, err := h.batches.ListIDsBySourceKeys(ctx, tid, keys)
+	if err != nil {
+		return nil, fmt.Errorf("read the landed batches keys: %w", err)
+	}
+	out := make(map[string]bulkimport.Known, len(got))
+	for k, v := range got {
+		out[k] = bulkimport.Known{RecordID: v.ID.String(), ImportID: v.ImportID}
+	}
+	return out, nil
+}
+
+// Retry lands the held rows of retry again, each at the version the caller read, under the import that
+// held them and in this module's own transaction (design 2026-12-12 §4.2.3). It is the kind's
+// [bulkimporthttp.RetryFunc]. Errors: [bulkimport.ErrHeldRowNotFound], [bulkimport.ErrHeldRowClosed],
+// [bulkimport.ErrHeldRowMoved], [bulkimport.ErrHeldPayloadInvalid] and those of Handle.
+func (h ImportBatchesHandler) Retry(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
+	return retryHeld(ctx, h.d.held, tenant.ID(tid), bulkimport.KindBatches, retry,
+		func(ctx context.Context, req bulkimport.LandingRequest[ImportBatchRow], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, ImportBatchesCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID, Retry: retry, ChunkID: chunkID})
+		})
+}
+
+// RetryReleased lands the rows a release names as one retry chunk under cmd.ChunkID, reading each again
+// from the inbox ([retryReleased]).
+func (h ImportBatchesHandler) RetryReleased(ctx context.Context, cmd RetryReleasedCommand) (RetryReleasedResult, error) {
+	return retryReleased(ctx, h.d.held, bulkimport.KindBatches, cmd,
+		func(ctx context.Context, req bulkimport.LandingRequest[ImportBatchRow], retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, ImportBatchesCommand{TenantID: cmd.TenantID, Actor: cmd.Actor, Request: req, Retry: retry, ChunkID: chunkID})
+		})
 }
 
 // withoutFields is gaps without the ones of fields.
@@ -206,13 +245,16 @@ func withoutFields(gaps []completeness.Gap, fields []string) []completeness.Gap 
 // parents is how the chunk's product keys link: the products earlier imports landed, and on a dry
 // run the keys the importer assumes an earlier chunk lands.
 func (h ImportBatchesHandler) parents(ctx context.Context, c chunkMeta, req bulkimport.LandingRequest[ImportBatchRow], keys []string) (bulkimport.Parents, error) {
-	known, err := h.d.known(ctx, c.tenantID, bulkimport.KindProducts, keys)
-	if err != nil {
-		return bulkimport.Parents{}, err
+	known := map[string]product.Keyed{}
+	if len(keys) > 0 {
+		var err error
+		if known, err = h.products.ListIDsBySourceKeys(ctx, c.tenantID, keys); err != nil {
+			return bulkimport.Parents{}, fmt.Errorf("read the landed products keys: %w", err)
+		}
 	}
 	p := bulkimport.Parents{Resolved: make(map[string]string, len(known)), Assumed: map[string]bool{}}
 	for k, v := range known {
-		p.Resolved[k] = v.RecordID
+		p.Resolved[k] = v.ID.String()
 	}
 	if c.dryRun {
 		for _, k := range req.AssumeKeys[bulkimport.KindProducts] {
@@ -297,73 +339,34 @@ func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenant.ID, rows [
 }
 
 // build reads the row's printed values, links its maker and builds the batch with its opening
-// stock into d, answering the notes of every value it dropped or changed.
-func (h ImportBatchesHandler) build(c chunkMeta, w sellability.Window, r ImportBatchRow, maker func(makerRef) (SupplierFact, makerLink), d *batchDraft) ([]completeness.Note, error) {
-	spec, notes := batchSpec(w, r)
+// stock into d through the domain's one inbound rule ([receiving.Receive], lenient), answering the
+// notes of every value it dropped or changed.
+func (h ImportBatchesHandler) build(c chunkMeta, w batch.SaleWindow, r ImportBatchRow, maker func(makerRef) (SupplierFact, batch.MakerLink), d *batchDraft) ([]completeness.Note, error) {
+	printed, notes := batchSpec(r)
 	f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.ManufacturerName)})
-	linkMaker(&spec, f, link, d)
-	spec, dropped := batch.NormaliseImport(spec)
+	spec, dropped := printed.Normalise(batch.MakerFacts{Link: link, SupplierID: f.ID, Name: f.Name, MfgLicence: f.MfgLicence})
 	notes = append(notes, dropped...)
+	d.makerFills = spec.MakerFills
 	m, op := c.author()
-	now := h.d.now()
-	b, err := batch.NewImported(h.newBatchID(), d.productID, c.tenantID, m, op, spec, now)
+	ref := c.sourceReference()
+	origin, err := bulkimport.NewOrigin(c.importID, r.Key)
 	if err != nil {
 		return nil, err
 	}
-	d.b = b
-	stock, original := d.stock, trimmed(r.OpeningStock)
-	switch {
-	case stock < 0:
-		notes = append(notes, note(importFieldOpeningStock, NoteNegativeStockZeroed, original))
-		return notes, nil
-	case stock == 0:
-		return notes, nil
-	case b.IsPastPrintedExpiry(w.Today):
-		notes = append(notes, note(importFieldOpeningStock, NoteExpiredNoStock, original))
-		return notes, nil
-	}
-	if err := b.ApplyMovement(batch.MovementInbound, stock, now, w.Today); err != nil {
-		return nil, fmt.Errorf("opening stock: %w", err)
-	}
-	ref := c.sourceReference()
-	d.opening, err = stockmovement.NewImported(h.newMovementID(), stockmovement.Spec{
-		BatchID: b.ID(), ProductID: b.ProductID(), TenantID: b.TenantID(), Type: batch.MovementInbound,
-		Quantity: stock, QuantityOnHandAfter: b.QuantityOnHand(), Reason: OpeningStockReason, ActorMembershipID: m,
-		SourceReference: &ref,
-	}, op, now)
+	spec.BatchID, spec.MovementID, spec.ProductID, spec.TenantID, spec.Origin = h.newBatchID(), h.newMovementID().String(), d.productID, c.tenantID, origin
+	spec.Actor, spec.Operator, spec.Reason, spec.SourceReference, spec.At = m, op, OpeningStockReason, &ref, h.d.now()
+	b, opening, stockNotes, err := receiving.Receive(spec, d.stock, w, product.Lenient)
 	if err != nil {
-		return nil, fmt.Errorf("opening stock movement: %w", err)
+		return nil, err
 	}
-	return notes, nil
-}
-
-// linkMaker links the batch's maker into spec. A supplier of the company is the batch's supplier;
-// an empty printed name takes its name, and an empty licence takes its manufacturing licence only
-// beside its own name (the printed one empty or the same, case ignored): a licence never lands
-// beside another maker's name. On a dry run, a supplier the importer assumes lands fills on commit
-// what it would fill now, as far as can be known: with no printed name, the name and the licence.
-func linkMaker(spec *batch.ImportSpec, f SupplierFact, link makerLink, d *batchDraft) {
-	switch link {
-	case makerLanded:
-		spec.SupplierID = f.ID
-		sameMaker := spec.ManufacturerName == "" || strings.EqualFold(spec.ManufacturerName, f.Name)
-		if spec.ManufacturerName == "" {
-			spec.ManufacturerName = f.Name
-		}
-		if sameMaker && spec.ManufacturingLicenceNumber == "" {
-			spec.ManufacturingLicenceNumber = f.MfgLicence
-		}
-	case makerAssumed:
-		if spec.ManufacturerName == "" {
-			d.makerFills = []string{batch.FieldManufacturerName, batch.FieldManufacturingLicenceNumber}
-		}
-	}
+	d.b, d.opening = b, opening
+	return append(notes, stockNotes...), nil
 }
 
 // batchSpec reads a row's printed values into the import spec, noting each it cannot take: an
 // expiry that is not YYYY-MM, a manufacture date that is not a date or is after the business day,
 // an amount that is not rupees.
-func batchSpec(w sellability.Window, r ImportBatchRow) (batch.ImportSpec, []completeness.Note) {
+func batchSpec(r ImportBatchRow) (batch.ImportSpec, []completeness.Note) {
 	var notes []completeness.Note
 	spec := batch.ImportSpec{
 		BatchNumber: trimmed(r.BatchNumber), ManufacturerName: trimmed(r.ManufacturerName),
@@ -377,13 +380,10 @@ func batchSpec(w sellability.Window, r ImportBatchRow) (batch.ImportSpec, []comp
 		}
 	}
 	if v := trimmed(r.ManufactureDate); v != "" {
-		switch m, ok := bulkimport.ParseDate(v); {
-		case !ok:
-			notes = append(notes, note(batch.FieldManufactureDate, completeness.NoteInvalid, v))
-		case checkManufactureDate(m, w) != nil:
-			notes = append(notes, note(batch.FieldManufactureDate, NoteInFuture, v))
-		default:
+		if m, ok := bulkimport.ParseDate(v); ok {
 			spec.ManufactureDate = m
+		} else {
+			notes = append(notes, note(batch.FieldManufactureDate, completeness.NoteInvalid, v))
 		}
 	}
 	for _, a := range []struct {

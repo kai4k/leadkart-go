@@ -435,6 +435,7 @@ func TestArch_MutatorsEmitEventsOnStateChange(t *testing.T) {
 	// Method-name allow-list: state-bearing methods that don't emit
 	// events by design (e.g. boolean is-getters that perform a small
 	// check).
+	// arch-relaxation: TestArch_MutatorsEmitEventsOnStateChange | Methods that carry state but emit no event by design (the drain, validators, is-getters).
 	allowMethods := map[string]bool{
 		"PullEvents": true, // canonical event-drain method
 		"Validate":   true,
@@ -449,6 +450,7 @@ func TestArch_MutatorsEmitEventsOnStateChange(t *testing.T) {
 	// because the change is structural and tracked via the row's
 	// version column.
 	type recv struct{ typ, method string }
+	// arch-relaxation: TestArch_MutatorsEmitEventsOnStateChange | Aggregate methods whose event is recorded by a paired ledger aggregate or by the state-machine advance (ADR 0058, ADR 0063 §4).
 	allowMethodsPerType := map[recv]bool{
 		{"Batch", "ApplyMovement"}:           true, // paired StockMovement emits the inventory.* event
 		{"Batch", "applyOutbound"}:           true, // paired StockMovement ledger row is the event

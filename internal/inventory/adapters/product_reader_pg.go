@@ -20,7 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -83,7 +83,7 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, i
 }
 
 // GetProduct satisfies [query.ProductReader].
-func (r *ProductReader) GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w sellability.Window) (query.ProductView, error) {
+func (r *ProductReader) GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w batch.SaleWindow) (query.ProductView, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return query.ProductView{}, fmt.Errorf("product reader: parse id %q: %w", id, err)
@@ -112,7 +112,7 @@ func (r *ProductReader) GetProduct(ctx context.Context, tenantID tenant.ID, id p
 
 // ListProducts satisfies [query.ProductReader]. An empty cursor maps to the
 // sentinel MAX values so the keyset predicate matches every row.
-func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, filter query.ProductListFilter, w sellability.Window, cursor pagination.Cursor, limit int) ([]query.ProductView, error) {
+func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, filter query.ProductListFilter, w batch.SaleWindow, cursor pagination.Cursor, limit int) ([]query.ProductView, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("product reader: parse tenant id: %w", err)

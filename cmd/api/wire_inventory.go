@@ -13,7 +13,6 @@ import (
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
-	inventorysellability "github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -44,7 +43,6 @@ func wireInventory(deps hostDeps, imports importDeps) inventoryapp.Application {
 	// The company expiry rule (business day, cut-off, the one SQL bound) is read
 	// from the Inventory replica of the policy; it joins the caller transaction.
 	policyReplica := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
-	window := inventorysellability.NewResolver(policyReplica, time.Now)
 
 	// Inventory aggregate-ID factories (Pure Domain refactor).
 	newProductID := func() product.ID { return product.ID(ids.NewV7().String()) }
@@ -57,19 +55,19 @@ func wireInventory(deps hostDeps, imports importDeps) inventoryapp.Application {
 			UpdateProduct:     inventorycommand.NewUpdateProductHandler(products, policyReplica, time.Now),
 			DeactivateProduct: inventorycommand.NewDeactivateProductHandler(products, time.Now),
 			ReactivateProduct: inventorycommand.NewReactivateProductHandler(products, time.Now),
-			AddBatch:          inventorycommand.NewAddBatchHandler(tx, products, batches, movements, window, time.Now, newBatchID, newMovementID),
-			LogStockMovement:  inventorycommand.NewLogStockMovementHandler(tx, batches, movements, window, time.Now, newMovementID),
-			FillBatch:         inventorycommand.NewFillBatchHandler(batches, window, time.Now),
+			AddBatch:          inventorycommand.NewAddBatchHandler(tx, products, batches, movements, policyReplica, time.Now, newBatchID, newMovementID),
+			LogStockMovement:  inventorycommand.NewLogStockMovementHandler(tx, batches, movements, policyReplica, time.Now, newMovementID),
+			FillBatch:         inventorycommand.NewFillBatchHandler(batches, policyReplica, time.Now),
 		},
 		Queries: inventoryapp.Queries{
-			GetProduct:               inventoryquery.NewGetProductHandler(productReader, window),
-			ListProductsPage:         inventoryquery.NewListProductsPageHandler(productReader, window),
+			GetProduct:               inventoryquery.NewGetProductHandler(productReader, policyReplica, time.Now),
+			ListProductsPage:         inventoryquery.NewListProductsPageHandler(productReader, policyReplica, time.Now),
 			CountProductsByStatus:    inventoryquery.NewCountProductsByStatusHandler(productReader),
-			GetBatch:                 inventoryquery.NewGetBatchHandler(batches, window),
-			ListBatchesByProduct:     inventoryquery.NewListBatchesByProductHandler(batches, window),
+			GetBatch:                 inventoryquery.NewGetBatchHandler(batches, policyReplica, time.Now),
+			ListBatchesByProduct:     inventoryquery.NewListBatchesByProductHandler(batches, policyReplica, time.Now),
 			ListBatchMovementsPage:   inventoryquery.NewListBatchMovementsPageHandler(movements),
 			ListProductMovementsPage: inventoryquery.NewListProductMovementsPageHandler(inventoryadapters.NewProductMovementReader(pool, tx)),
-			FefoBatches:              inventoryquery.NewFefoBatchesHandler(batches, window),
+			FefoBatches:              inventoryquery.NewFefoBatchesHandler(batches, policyReplica, time.Now),
 			ListProductCategories:    inventoryquery.NewListProductCategoriesHandler(inventoryadapters.NewProductCategoryReader(pool)),
 			ScheduleUsage:            inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(pool, tx)),
 			GetPolicy:                inventoryquery.NewGetPolicyHandler(policyReplica),
@@ -82,9 +80,9 @@ func wireInventory(deps hostDeps, imports importDeps) inventoryapp.Application {
 	// through the chunk's transaction (ADR 0072).
 	supplierFacts := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx))}
 	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policyReplica, supplierFacts,
-		imports.Ledger, inventoryadapters.NewOutboxEnqueuer(), time.Now, newProductID, ids.NewV7)
-	importBatches := inventorycommand.NewImportBatchesHandler(tx, batches, movements, policyReplica, supplierFacts,
-		imports.Ledger, inventoryadapters.NewOutboxEnqueuer(), time.Now, newBatchID, newMovementID, ids.NewV7)
+		bridges.UnboundHeldRows{}, inventoryadapters.NewOutboxEnqueuer(), time.Now, newProductID, ids.NewV7)
+	importBatches := inventorycommand.NewImportBatchesHandler(tx, batches, products, movements, policyReplica, supplierFacts,
+		bridges.UnboundHeldRows{}, inventoryadapters.NewOutboxEnqueuer(), time.Now, newBatchID, newMovementID, ids.NewV7)
 	inventory.Commands.ImportProducts, inventory.Commands.ImportBatches = &importProducts, &importBatches
 	return inventory
 }

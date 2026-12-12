@@ -185,6 +185,7 @@ func TestArch_EveryNamedQueryHasGoCaller(t *testing.T) {
 
 	// Allow-list: queries kept in the catalog ahead of their consumer
 	// landing. Each entry must be removed once the consumer ships.
+	// arch-relaxation: TestArch_EveryNamedQueryHasGoCaller | Queries kept in the catalogue ahead of their consumer; each entry is removed when the consumer ships.
 	allow := map[string]struct{}{
 		// Outbox: backs the planned admin "raw audit-log" inspector
 		// endpoint (currently AuditReader serves the JSON-projected

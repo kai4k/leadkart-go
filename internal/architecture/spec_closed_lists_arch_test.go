@@ -155,6 +155,7 @@ func TestArch_SpecImportKindListsAreComponents(t *testing.T) {
 	}
 	// opening_bills, the kind the conformance redesign deleted, counts too: a stale copy still holds it.
 	kinds["opening_bills"] = true
+	// arch-relaxation: TestArch_SpecImportKindListsAreComponents | The two import kind lists the spec holds as components; any other inline copy fails.
 	allowed := map[string]bool{
 		"components/schemas/ImportKind":    true,
 		"components/schemas/ImportRowKind": true,

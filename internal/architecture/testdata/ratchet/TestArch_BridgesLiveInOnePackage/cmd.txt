@@ -10,4 +10,3 @@ cmd/api/targets_bridge.go:var _ homequery.TargetCounter
 cmd/api/targets_bridge.go:var _ targetplan.MemberLister
 cmd/api/targets_bridge.go:var _ targetplan.Products
 cmd/api/wire_companysettings.go:scheduleUsageBridge
-cmd/worker/wire_inventory.go:riverRescanEnqueuer

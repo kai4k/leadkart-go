@@ -46,13 +46,13 @@ type ReleaseOrderStockHandler struct {
 }
 
 // NewReleaseOrderStockHandler wires the handler. newMovementID required;
-// now nil → time.Now.
+// .
 func NewReleaseOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, now func() time.Time, newMovementID func() stockmovement.ID) ReleaseOrderStockHandler {
 	if newMovementID == nil {
 		panic("command: NewReleaseOrderStockHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewReleaseOrderStockHandler now required")
 	}
 	return ReleaseOrderStockHandler{
 		uow: uow, batches: batches, movements: movements, ledger: ledger,

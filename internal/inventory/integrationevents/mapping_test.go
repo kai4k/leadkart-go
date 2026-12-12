@@ -4,8 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -27,4 +29,45 @@ func TestFromDomainEvent_BatchFilled(t *testing.T) {
 		FilledAt: at.UTC(), FilledByMembershipID: actor, OccurredAtUTC: at.UTC(),
 	}, got)
 	require.Equal(t, "inventory.batch_filled.v1", got.Topic())
+}
+
+func TestFromDomainEvent_RegisteredIsOneItem(t *testing.T) {
+	t.Parallel()
+	pid, bid, tid, imp := ids.NewV7(), ids.NewV7(), ids.NewV7(), ids.NewV7()
+	at := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	gotP, err := FromDomainEvent(product.Registered{
+		ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()), Source: product.SourceImport,
+		Origin: bulkimport.Origin{ImportID: imp, SourceKey: "k1"}, At: at,
+	})
+	require.NoError(t, err)
+	require.Equal(t, ProductsRegisteredV1{
+		Source: "import", ImportID: imp, TenantIDClaim: tid, Items: []ProductRegisteredItem{{ProductID: pid}}, OccurredAtUTC: at,
+	}, gotP)
+	require.Equal(t, "inventory.products_registered.v1", gotP.Topic())
+
+	gotB, err := FromDomainEvent(batch.Registered{
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
+		Source: batch.SourceManual, OpeningQty: 12, At: at,
+	})
+	require.NoError(t, err)
+	require.Equal(t, BatchesRegisteredV1{
+		Source: "manual", TenantIDClaim: tid, Items: []BatchRegisteredItem{{BatchID: bid, ProductID: pid, OpeningQty: 12}}, OccurredAtUTC: at,
+	}, gotB)
+	require.Equal(t, "inventory.batches_registered.v1", gotB.Topic())
+}
+
+func TestCoalesceRegistered_OneEventPerSourceAndImport(t *testing.T) {
+	t.Parallel()
+	tid, imp := ids.NewV7(), ids.NewV7()
+	a, b, c := ids.NewV7(), ids.NewV7(), ids.NewV7()
+	at := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	reg := func(id uuid.UUID, source string, importID uuid.UUID) Event {
+		return ProductsRegisteredV1{Source: source, ImportID: importID, TenantIDClaim: tid, Items: []ProductRegisteredItem{{ProductID: id}}, OccurredAtUTC: at}
+	}
+	updated := ProductUpdatedV1{ProductID: a, TenantIDClaim: tid}
+	got := CoalesceRegistered([]Event{reg(a, "import", imp), updated, reg(b, "import", imp), reg(c, "manual", uuid.Nil)})
+	require.Len(t, got, 3)
+	require.Equal(t, []ProductRegisteredItem{{ProductID: a}, {ProductID: b}}, got[0].(ProductsRegisteredV1).Items)
+	require.Equal(t, updated, got[1])
+	require.Equal(t, "manual", got[2].(ProductsRegisteredV1).Source)
 }

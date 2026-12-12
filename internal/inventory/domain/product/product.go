@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -169,9 +170,11 @@ type Product struct {
 	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
 	createdBy        membership.ID
 	operatorPersonID uuid.UUID
-	createdAt        time.Time
-	updatedAt        time.Time
-	events           []Event
+	// origin is the import and source key the product landed from; zero for one made by hand.
+	origin    bulkimport.Origin
+	createdAt time.Time
+	updatedAt time.Time
+	events    []Event
 }
 
 // checkGSTRate is the one rate rule: a GST 2.0 slab (0, 5, 18 or 40%). Pre-launch no product carries a
@@ -196,9 +199,9 @@ func validateUUID(name, val string) error {
 	return nil
 }
 
-// New constructs a Product, validates all invariants, and emits [CreatedEvent].
+// New constructs a Product, validates all invariants, and records [Registered] (source manual).
 // Returns ErrInvalid (wrapped) on violation.
-// actorID populates CreatedEvent.ActorID for the integration mapper.
+// actorID populates Registered.ActorID for the integration mapper.
 // now is the explicit clock instant; the aggregate has no temporal dependency.
 func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.Time) (*Product, error) {
 	if err := validateUUID("id", id.String()); err != nil {
@@ -278,24 +281,17 @@ func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.T
 		createdAt:                now,
 		updatedAt:                now,
 	}
-	p.recordEvent(CreatedEvent{
-		ProductID:    id,
-		TenantID:     tenantID,
-		ActorID:      actorID,
-		SKU:          sku,
-		Name:         name,
-		DosageForm:   dosage,
-		PackSize:     packSize,
-		HSNCode:      hsn,
-		GSTRateBps:   spec.GSTRateBps,
-		Manufacturer: manufacturer,
-		At:           now,
-	})
+	p.record(Registered{ProductID: id, TenantID: tenantID, ActorID: actorID, Source: SourceManual, At: now})
 	return p, nil
 }
 
 // ID returns the Product's primary key.
 func (p *Product) ID() ID { return p.id }
+
+// Origin is the import and source key the product landed from; ok is false for a product made by hand.
+func (p *Product) Origin() (o bulkimport.Origin, ok bool) {
+	return p.origin, p.origin != bulkimport.Origin{}
+}
 
 // GSTRateID returns the id of the company GST rate list entry the product uses
 // (empty for a product that predates the list).
@@ -646,8 +642,10 @@ type Snapshot struct {
 	// CreatedBy and OperatorPersonID are the author of an imported product; both zero otherwise.
 	CreatedBy        membership.ID
 	OperatorPersonID uuid.UUID
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// Origin is the import and source key the product landed from; zero for one made by hand.
+	Origin    bulkimport.Origin
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // UnmarshalFromDB re-hydrates a Product from persistence.
@@ -668,6 +666,7 @@ func UnmarshalFromDB(s Snapshot) *Product {
 		ownBrand:                 s.OwnBrand,
 		createdBy:                s.CreatedBy,
 		operatorPersonID:         s.OperatorPersonID,
+		origin:                   s.Origin,
 		manufacturer:             s.Manufacturer,
 		isActive:                 s.IsActive,
 		reorderLevel:             s.ReorderLevel,
@@ -744,3 +743,7 @@ func validateBoundedTrim(raw, field string, min, max int) (string, error) {
 	}
 	return t, nil
 }
+
+// record records the fact that the aggregate was registered: the one thing a factory records, whatever
+// path made it (design 2026-12-12 section 4.8).
+func (p *Product) record(e Registered) { p.recordEvent(e) }
