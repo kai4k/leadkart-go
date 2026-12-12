@@ -647,18 +647,6 @@ type ImportsInboxRow struct {
 	Version                     int32
 }
 
-// Source-key ledger: (company, kind, source key) → the record an imported row became; claimed once, never changed or deleted (ADR 0081).
-type ImportsSourceKey struct {
-	TenantID              pgtype.UUID
-	Kind                  string
-	SourceKey             string
-	RecordID              pgtype.UUID
-	ImportID              pgtype.UUID
-	CreatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
-	OperatorPersonID      pgtype.UUID
-}
-
 // Dedup ledger for the expiry and reorder scans. PK (tenant, kind, subject, emission_key): one expiry alert per warning tier, one reorder alert per business day, one expired-on-hand alert per batch.
 type InventoryAlertEmission struct {
 	TenantID    pgtype.UUID
