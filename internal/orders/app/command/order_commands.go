@@ -494,15 +494,8 @@ func (h DispatchOrderHandler) Dispatch(ctx context.Context, cmd DispatchOrderCom
 		if err := o.AttachConsignment(cmd.ConsignmentNoteID); err != nil {
 			return false, fmt.Errorf("orders dispatch_order: %w", err)
 		}
-		byProduct := map[string]int64{}
-		for _, it := range o.ConfirmedItems() {
-			if _, seen := byProduct[it.ProductID]; !seen {
-				confirmed = append(confirmed, ConfirmedQuantity{ProductID: it.ProductID})
-			}
-			byProduct[it.ProductID] += int64(it.Quantity)
-		}
-		for i := range confirmed {
-			confirmed[i].Quantity = byProduct[confirmed[i].ProductID]
+		for _, p := range o.ConfirmedPerProduct() {
+			confirmed = append(confirmed, ConfirmedQuantity{ProductID: p.ProductID, Quantity: p.Quantity})
 		}
 		return true, nil
 	})

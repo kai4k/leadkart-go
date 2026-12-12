@@ -418,6 +418,8 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeTokenAlreadyPaid, "the token payment for this order was already recorded")
 	case errors.Is(err, order.ErrStockExpired):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of packing it")
+	case errors.Is(err, order.ErrDispatchInProgress):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderDispatchInProgress, "the order is being dispatched; it can be cancelled once the dispatch has settled")
 	case errors.Is(err, order.ErrInvalidTransition):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 	case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):

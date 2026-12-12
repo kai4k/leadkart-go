@@ -37,10 +37,13 @@ func (e ConsignmentNoteCreatedV1) TenantID() uuid.UUID { return e.TenantIDClaim 
 //
 // Wire alias: `dispatch.consignment_note_dispatched.v1`.
 type ConsignmentNoteDispatchedV1 struct {
-	ConsignmentNoteID        uuid.UUID `json:"consignment_note_id"`
-	TenantIDClaim            uuid.UUID `json:"tenant_id"`
-	OrderID                  uuid.UUID `json:"order_id"`
-	DocketNumber             string    `json:"docket_number"`
+	ConsignmentNoteID uuid.UUID `json:"consignment_note_id"`
+	TenantIDClaim     uuid.UUID `json:"tenant_id"`
+	OrderID           uuid.UUID `json:"order_id"`
+	DocketNumber      string    `json:"docket_number"`
+	// AttemptID is the dispatch attempt that ended in this fact (design X4E §2): a late event of an older
+	// attempt is told apart by it.
+	AttemptID                uuid.UUID `json:"attempt_id"`
 	TransitionedByMembership uuid.UUID `json:"transitioned_by_membership"`
 	OccurredAtUTC            time.Time `json:"occurred_at_utc"`
 }

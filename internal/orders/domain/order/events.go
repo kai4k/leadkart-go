@@ -25,7 +25,8 @@ type CreatedEvent struct {
 
 func (CreatedEvent) isOrderEvent() {}
 
-// AdvancedEvent fires on every forward transition. PriorState + NewState carry
+// AdvancedEvent fires on every state transition: the forward edges, and the dispatch saga's compensation
+// (dispatching → invoiced). PriorState + NewState carry
 // the diff so subscribers can route on either side.
 //
 // Per ADR 0063 subscribers route on NewState — Inventory stock-reservation

@@ -10,14 +10,15 @@ import (
 )
 
 const (
-	periodLayout        = "2006-01"
-	orderStateCancelled = "cancelled"
-	orderStateComplete  = "complete"
-	orderStateConfirmed = "confirmed"
-	orderStatePacked    = "packed"
-	orderStateInvoiced  = "invoiced"
-	vanRows             = 8
-	peekRows            = 3
+	periodLayout          = "2006-01"
+	orderStateCancelled   = "cancelled"
+	orderStateComplete    = "complete"
+	orderStateConfirmed   = "confirmed"
+	orderStatePacked      = "packed"
+	orderStateInvoiced    = "invoiced"
+	orderStateDispatching = "dispatching"
+	vanRows               = 8
+	peekRows              = 3
 
 	topProductRows = 5
 	teamRows       = 5
@@ -41,7 +42,7 @@ func head[T any](s []T, n int) []T {
 // orderStateRank is the order's lifecycle, the order its states are listed in.
 var orderStateRank = map[string]int{
 	"quotation_draft": 0, "quotation_approved": 1, "token_paid": 2, orderStateConfirmed: 3,
-	orderStatePacked: 4, "invoiced": 5, "dispatched": 6, "delivered": 7, orderStateComplete: 8,
+	orderStatePacked: 4, "invoiced": 5, orderStateDispatching: 6, "dispatched": 7, "delivered": 8, orderStateComplete: 9,
 }
 
 // wanted is which widgets the kind shows AND the caller may see.

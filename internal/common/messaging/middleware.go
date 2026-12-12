@@ -25,7 +25,8 @@ import (
 // RFC 8693 actor claim across the outbox → subscriber boundary per
 // ADR 0056. Stamped by the OutboxForwarder when the row carries an
 // act_* column; consumed by [AuditMiddleware] to populate
-// audit_log_entry.act_*. Empty on the non-impersonation hot path.
+// audit_log_entry.act_* and by [ActorFromMetadata], which restores the claim (and HeaderActorID) onto the
+// handler's context so the work a handler does continues under it. Empty on the non-impersonation hot path.
 const (
 	HeaderTenantID      = "tenant_id"
 	HeaderEventType     = "event_type"

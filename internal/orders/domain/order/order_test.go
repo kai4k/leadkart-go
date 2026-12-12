@@ -402,3 +402,136 @@ func TestOrder_Cancel_ReasonTooLong(t *testing.T) {
 		t.Fatalf("1000 characters must be accepted: %v", err)
 	}
 }
+
+// invoicedOrder walks a new order to invoiced, drains its events.
+func invoicedOrder(t *testing.T) (*order.Order, membership.ID) {
+	t.Helper()
+	o, err := order.New(sampleNewInput(t))
+	require.NoError(t, err)
+	actor := membership.ID(ids.NewV7().String())
+	now := fixedNow()
+	require.NoError(t, o.RecordTokenPayment(actor, now))
+	require.NoError(t, o.Confirm(actor, now))
+	require.NoError(t, o.MarkPacked(actor, now))
+	require.NoError(t, o.AttachInvoice("inv-1", actor, now))
+	o.PullEvents()
+	return o, actor
+}
+
+// X4E-3: the dispatch saga's three edges, each with its event, and refusal from every other state.
+func TestOrder_StartConfirmReverseDispatch(t *testing.T) {
+	t.Parallel()
+	later := fixedNow().Add(time.Hour)
+
+	t.Run("start locks an invoiced order", func(t *testing.T) {
+		t.Parallel()
+		o, actor := invoicedOrder(t)
+		require.NoError(t, o.StartDispatch(actor, later))
+		require.Equal(t, order.StateDispatching, o.State())
+		evs := o.PullEvents()
+		require.Len(t, evs, 1)
+		adv, ok := evs[0].(order.AdvancedEvent)
+		require.True(t, ok)
+		require.Equal(t, order.StateInvoiced, adv.PriorState)
+		require.Equal(t, order.StateDispatching, adv.NewState)
+	})
+
+	t.Run("confirm dispatches, stamps and attaches the note", func(t *testing.T) {
+		t.Parallel()
+		o, actor := invoicedOrder(t)
+		require.NoError(t, o.StartDispatch(actor, later))
+		o.PullEvents()
+		require.NoError(t, o.ConfirmDispatch("cn-1", actor, later.Add(time.Minute)))
+		require.Equal(t, order.StateDispatched, o.State())
+		require.NotNil(t, o.DispatchedAt())
+		require.True(t, o.DispatchedAt().Equal(later.Add(time.Minute)))
+		require.Equal(t, "cn-1", o.ConsignmentNoteID())
+		evs := o.PullEvents()
+		require.Len(t, evs, 1)
+		adv, ok := evs[0].(order.AdvancedEvent)
+		require.True(t, ok)
+		require.Equal(t, order.StateDispatching, adv.PriorState)
+		require.Equal(t, order.StateDispatched, adv.NewState)
+	})
+
+	t.Run("reverse puts the order back to invoiced", func(t *testing.T) {
+		t.Parallel()
+		o, actor := invoicedOrder(t)
+		require.NoError(t, o.StartDispatch(actor, later))
+		o.PullEvents()
+		require.NoError(t, o.ReverseDispatch(actor, later.Add(time.Minute)))
+		require.Equal(t, order.StateInvoiced, o.State())
+		require.Nil(t, o.DispatchedAt())
+		evs := o.PullEvents()
+		require.Len(t, evs, 1)
+		adv, ok := evs[0].(order.AdvancedEvent)
+		require.True(t, ok)
+		require.Equal(t, order.StateDispatching, adv.PriorState)
+		require.Equal(t, order.StateInvoiced, adv.NewState)
+		// and it can be started again
+		require.NoError(t, o.StartDispatch(actor, later.Add(2*time.Minute)))
+	})
+
+	t.Run("every other state refuses each edge", func(t *testing.T) {
+		t.Parallel()
+		actor := membership.ID(ids.NewV7().String())
+		for _, st := range []order.State{
+			order.StateQuotationApproved, order.StateTokenPaid, order.StateConfirmed, order.StatePacked,
+			order.StateDispatched, order.StateDelivered, order.StateComplete, order.StateCancelled,
+		} {
+			base, _ := order.New(sampleNewInput(t))
+			snap := order.Snapshot{
+				ID: base.ID(), TenantID: base.TenantID(), ApprovedQuotationID: base.ApprovedQuotationID(),
+				CustomerLeadID: base.CustomerLeadID(), State: st, ConfirmedItems: base.ConfirmedItems(),
+				TaxBasis: base.TaxBasis(), Totals: base.Totals(), CreatedAt: base.CreatedAt(),
+			}
+			require.ErrorIs(t, order.UnmarshalFromDB(snap).StartDispatch(actor, later), order.ErrInvalidTransition, "start from %s", st)
+			require.ErrorIs(t, order.UnmarshalFromDB(snap).ConfirmDispatch("cn", actor, later), order.ErrInvalidTransition, "confirm from %s", st)
+			require.ErrorIs(t, order.UnmarshalFromDB(snap).ReverseDispatch(actor, later), order.ErrInvalidTransition, "reverse from %s", st)
+		}
+		// an invoiced order cannot be confirmed or reversed either: only a dispatching one can
+		o, a := invoicedOrder(t)
+		require.ErrorIs(t, o.ConfirmDispatch("cn", a, later), order.ErrInvalidTransition)
+		require.ErrorIs(t, o.ReverseDispatch(a, later), order.ErrInvalidTransition)
+		// nor can a dispatching order be started again
+		require.NoError(t, o.StartDispatch(a, later))
+		require.ErrorIs(t, o.StartDispatch(a, later), order.ErrInvalidTransition)
+	})
+
+	t.Run("inputs are checked", func(t *testing.T) {
+		t.Parallel()
+		o, actor := invoicedOrder(t)
+		require.ErrorIs(t, o.StartDispatch("", later), order.ErrInvalid)
+		require.ErrorIs(t, o.StartDispatch(actor, time.Time{}), order.ErrInvalid)
+		require.NoError(t, o.StartDispatch(actor, later))
+		require.ErrorIs(t, o.ConfirmDispatch(" ", actor, later), order.ErrInvalid)
+	})
+}
+
+func TestOrder_CancelWhileDispatchingIsRefused(t *testing.T) {
+	t.Parallel()
+	o, actor := invoicedOrder(t)
+	require.NoError(t, o.StartDispatch(actor, fixedNow().Add(time.Hour)))
+	o.PullEvents()
+	err := o.Cancel("changed my mind", actor, fixedNow().Add(2*time.Hour))
+	require.ErrorIs(t, err, order.ErrDispatchInProgress)
+	require.Equal(t, order.StateDispatching, o.State())
+	require.Empty(t, o.PullEvents())
+}
+
+// The confirmed items summed per product, in first-seen order: what a dispatch hands to Inventory.
+func TestOrder_ConfirmedPerProduct_SumsLinesOfAProduct(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	a, b := ids.NewV7().String(), ids.NewV7().String()
+	mk := func(p string, q int32) quotation.LineItem {
+		li := sampleItems()[0]
+		li.ProductID, li.Quantity = p, q
+		return li
+	}
+	in.ConfirmedItems = []quotation.LineItem{mk(a, 4), mk(b, 7), mk(a, 6)}
+	o, err := order.New(in)
+	require.NoError(t, err)
+
+	require.Equal(t, []order.ProductQuantity{{ProductID: a, Quantity: 10}, {ProductID: b, Quantity: 7}}, o.ConfirmedPerProduct())
+}

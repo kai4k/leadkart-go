@@ -27,6 +27,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/actclaim"
+	"github.com/leadkart/leadkart-go/internal/common/actor"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -587,5 +589,50 @@ func TestRouter_NonRetryableError_DeadLettersImmediately(t *testing.T) {
 	// NonRetryable ⇒ ShouldRetry=false ⇒ called exactly once (no retry).
 	if got := calls.Load(); got != 1 {
 		t.Errorf("handler calls: got %d want 1 (NonRetryable skips retry)", got)
+	}
+}
+
+// TestRouter_RestoresTheActorOfTheProducer proves the router restores the producer's person and act claim
+// from the message metadata onto the handler's context (design X4E §7), for every handler, so a saga step
+// writes as the person who started it.
+func TestRouter_RestoresTheActorOfTheProducer(t *testing.T) {
+	pool := inboxFixture(t)
+	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
+	t.Cleanup(func() { _ = pubsub.Close() })
+	r := newDLQRouter(t, pool, pubsub)
+
+	type seen struct {
+		person string
+		claim  actclaim.Claim
+	}
+	got := make(chan seen, 1)
+	r.AddSubscriber("test.actor.restore", "test.actor.restore.topic",
+		func(ctx context.Context, _ string, _ *message.Message) error {
+			person, _ := actor.PersonFromContext(ctx)
+			claim, _ := actclaim.FromContext(ctx)
+			got <- seen{person: person, claim: claim}
+			return nil
+		})
+	stop := runRouter(t, r)
+	defer stop()
+
+	person, operator, session := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	msg := message.NewMessage(uuid.NewString(), []byte(`{}`))
+	msg.Metadata.Set(messaging.HeaderEventType, "test.actor.v1")
+	msg.Metadata.Set(messaging.HeaderActorID, person)
+	msg.Metadata.Set(messaging.HeaderActOperatorID, operator)
+	msg.Metadata.Set(messaging.HeaderActSessionID, session)
+	msg.Metadata.Set(messaging.HeaderActReason, "ticket 42")
+	if err := pubsub.Publish("test.actor.restore.topic", msg); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+
+	select {
+	case s := <-got:
+		if s.person != person || s.claim != (actclaim.Claim{OperatorID: operator, SessionID: session, Reason: "ticket 42"}) {
+			t.Fatalf("handler saw person %q, claim %+v; want %q and the producer's claim", s.person, s.claim, person)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler was not called")
 	}
 }

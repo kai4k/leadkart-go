@@ -10,11 +10,13 @@ const (
 	errCodeOrderNotFound      = "order_not_found"
 	errCodeInvoiceNotFound    = "invoice_not_found"
 	errCodeInvalidTransition  = "invalid_state_transition"
-	errCodeInvoiceConflict    = "invoice_already_exists"
-	errCodePaymentConflict    = "payment_duplicate_reference"
-	errCodeReasonRequired     = "reason_required"
-	errCodeValidation         = "validation_failed"
-	errCodeCreditNoteInvalid  = "credit_note_invalid"
+	// errCodeOrderDispatchInProgress: the order is being dispatched (a dispatch attempt holds it), so it cannot be cancelled (409).
+	errCodeOrderDispatchInProgress = "order_dispatch_in_progress"
+	errCodeInvoiceConflict         = "invoice_already_exists"
+	errCodePaymentConflict         = "payment_duplicate_reference"
+	errCodeReasonRequired          = "reason_required"
+	errCodeValidation              = "validation_failed"
+	errCodeCreditNoteInvalid       = "credit_note_invalid"
 	// errCodeTokenAlreadyPaid: the order's token payment was already recorded (409).
 	errCodeTokenAlreadyPaid = "token_payment_already_recorded"
 	// errCodeTokenRoute: POST /payments cannot take kind=token; use /token-payment (422).
