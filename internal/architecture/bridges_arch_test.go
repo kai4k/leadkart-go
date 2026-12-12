@@ -28,7 +28,7 @@ const bridgesDir = "cmd/internal/bridges"
 
 // writeSeamFiles is the closed list of bridge files that may call another module's
 // app/command handler (ADR 0072 and its amendment). Final at Task X4.
-// arch-relaxation: TestArch_CrossModuleWriteSeamsAreClosed | The bridge files that may call another module's command handler: the goods-receipt seam (D1) until X4E-5 and X4E-6 close it, nothing else (the dispatch seams closed at X4E-4: the dispatch is a saga).
+// arch-relaxation: TestArch_CrossModuleWriteSeamsAreClosed | The bridge files that may call another module's command handler: none is left (dispatch closed at X4E-4, goods receipt at X4E-5; both are sagas). The stale purchase_stock.go entry goes when X4E-6 makes the gate strict.
 var writeSeamFiles = map[string]string{
 	"purchase_stock.go": "PurchaseStock.ReceiveStock, ReturnStock (ADR 0072 amendment)",
 }
@@ -271,18 +271,12 @@ func TestArch_CrossModuleWriteSeamsAreClosed(t *testing.T) {
 	runRatchetedGate(t, "TestArch_CrossModuleWriteSeamsAreClosed", checkCrossModuleWriteSeamsAreClosed)
 }
 
-// d1ClosedSeams are the findings of the cross-module write the owner kept in one transaction
-// (design D1, keep; ADR 0072 amendment): a goods receipt receives or returns the stock with the purchase
-// document. The dispatch pair left with X4E-4, where the dispatch became a saga.
-// They are not debt to delete but seams to finish, so they are named here, not ratcheted. Owner X4:
-// it moves the purchase pair into the seam file purchase_stock.go and starts every seam method with
-// pg.RequireTx, deleting each entry as its finding goes. An entry that no longer names a finding
-// fails TestArch_D1ClosedSeamsAreLive.
-// arch-relaxation: TestArch_CrossModuleWriteSeamsAreClosed | The goods-receipt cross-module transaction the owner kept (decision D1): ReceiveStock, ReturnStock, ADR 0072 as amended; it goes with the purchase saga (X4E-5, X4E-6). The dispatch seams are gone (X4E-4).
-var d1ClosedSeams = map[string]string{
-	"cmd/internal/bridges/purchase.go:inventorycommand.ReceivePurchasedStockHandler": "ADR 0072 amendment, D1: a goods receipt takes its stock in; X4 moves it to purchase_stock.go",
-	"cmd/internal/bridges/purchase.go:inventorycommand.ReturnStockToMakerHandler":    "ADR 0072 amendment, D1: a return to the maker sends its stock out; X4 moves it to purchase_stock.go",
-}
+// d1ClosedSeams named the cross-module writes the owner once kept in one transaction (design D1,
+// ADR 0072 amendment). Both left: the dispatch pair at X4E-4 and the goods-receipt pair at X4E-5, where
+// each became a saga. X4E-6 deletes this list and TestArch_D1ClosedSeamsAreLive with it. An entry that no
+// longer names a finding fails TestArch_D1ClosedSeamsAreLive.
+// arch-relaxation: TestArch_CrossModuleWriteSeamsAreClosed | Empty: the dispatch seams left at X4E-4 and the goods-receipt seams at X4E-5 (both are sagas); X4E-6 deletes this list with the gate made strict.
+var d1ClosedSeams = map[string]string{}
 
 // arch-test:no-negative-fixture (a liveness check of a named list against the repo)
 // TestArch_D1ClosedSeamsAreLive fails on a d1ClosedSeams entry the write-seam gate no longer reports.

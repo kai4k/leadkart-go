@@ -4,6 +4,8 @@
 package bridges
 
 import (
+	"time"
+
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
@@ -133,6 +135,20 @@ func NewPurchaseProducts(tx *pg.Transactor) PurchaseProducts {
 // NewPurchaseLowStock binds Purchase's reorder suggestions to Inventory's low-stock read.
 func NewPurchaseLowStock(tx *pg.Transactor) PurchaseLowStock {
 	return PurchaseLowStock{Query: inventoryquery.NewProductsBelowReorderHandler(inventoryadapters.NewHomeFacts(tx.Pool(), tx))}
+}
+
+// NewPurchaseReceiptJudge binds Purchase's receipt judgement to Inventory's rule over its product and batch facts and the
+// company's policy replica.
+func NewPurchaseReceiptJudge(tx *pg.Transactor, now func() time.Time) PurchaseReceiptJudge {
+	pool := tx.Pool()
+	facts := inventoryadapters.NewReceiptFactsReader(tx, inventoryadapters.NewProductRepository(pool, tx), inventoryadapters.NewBatchRepository(pool, tx))
+	return PurchaseReceiptJudge{Query: inventoryquery.NewJudgeReceiptHandler(facts, inventoryadapters.NewPolicyReplicaRepository(pool, tx), now)}
+}
+
+// NewPurchaseQuarantine binds Purchase's quarantine question to Inventory's batch read.
+func NewPurchaseQuarantine(tx *pg.Transactor, now func() time.Time) PurchaseQuarantine {
+	pool := tx.Pool()
+	return PurchaseQuarantine{Query: inventoryquery.NewGetBatchHandler(inventoryadapters.NewBatchRepository(pool, tx), inventoryadapters.NewPolicyReplicaRepository(pool, tx), now)}
 }
 
 // NewPurchaseCompany binds Purchase's company GST question to Identity's company record.

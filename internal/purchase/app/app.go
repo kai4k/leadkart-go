@@ -39,9 +39,11 @@ type Commands struct {
 	RecordPayment         command.RecordPaymentHandler
 	ApplyAdvance          command.ApplyAdvanceHandler
 	IssueDebitNote        command.IssueDebitNoteHandler
-	RecordCreditNote      command.RecordCreditNoteHandler
-	SendJobWork           command.SendJobWorkHandler
-	ReceiveJobWork        command.ReceiveJobWorkHandler
+	// ResendStockRequest sends a pending receipt's or debit note's request to Inventory again ("Try again").
+	ResendStockRequest command.ResendStockRequestHandler
+	RecordCreditNote   command.RecordCreditNoteHandler
+	SendJobWork        command.SendJobWorkHandler
+	ReceiveJobWork     command.ReceiveJobWorkHandler
 }
 
 // Queries aggregates all Purchase query handlers.

@@ -75,7 +75,7 @@ func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts
 }
 
 // Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, a company without a GSTIN (*completeness.MissingError),
-// goodsreceipt.ErrNotFound, ErrWrongSupplier, goodsreceipt.ErrOverBilled, bill.ErrInvalid, bill.ErrDuplicate.
+// goodsreceipt.ErrNotFound, ErrWrongSupplier, ErrReceiptNotReceived, goodsreceipt.ErrOverBilled, bill.ErrInvalid, bill.ErrDuplicate.
 func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostBillResult, error) {
 	if err := requireTenant("post bill", cmd.TenantID); err != nil {
 		return PostBillResult{}, err
@@ -177,6 +177,9 @@ func (h PostBillHandler) takeFromReceipt(ctx context.Context, cmd PostBillComman
 	err := h.receipts.UpdateByID(ctx, cmd.TenantID, goodsreceipt.ID(grnID), func(g *goodsreceipt.GoodsReceipt) (bool, error) {
 		if g.SupplierID() != cmd.SupplierID {
 			return false, ErrWrongSupplier
+		}
+		if g.Status() != goodsreceipt.StatusReceived {
+			return false, fmt.Errorf("%w: receipt is %s", ErrReceiptNotReceived, g.Status())
 		}
 		qs := make([]goodsreceipt.BillQty, 0, len(want))
 		gl := g.Lines()

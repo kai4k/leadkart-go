@@ -13,6 +13,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
 // ----- purchase orders ---------------------------------------------------------------
@@ -74,7 +76,7 @@ func (r OrderReader) ReceiptsOf(ctx context.Context, tenantID tenant.ID, orderID
 	err = r.read(ctx, tenantID, func(q *db.Queries) error {
 		rows, qerr := q.ListGoodsReceiptsOfOrder(ctx, db.ListGoodsReceiptsOfOrderParams{TenantID: tid, PurchaseOrderID: oid, RowLimit: 50})
 		for _, x := range rows {
-			out = append(out, query.LinkedDoc{Kind: "goods_receipt", ID: idStr(x.ID), Number: x.NumberSeq, Label: x.SupplierRef})
+			out = append(out, query.LinkedDoc{Kind: "goods_receipt", ID: idStr(x.ID), Number: x.NumberSeq, Label: x.SupplierRef, Status: x.Status})
 		}
 		return qerr
 	})
@@ -120,7 +122,9 @@ func (r ReceiptReader) ListPage(ctx context.Context, tenantID tenant.ID, f query
 				po = idStr(x.PurchaseOrderID)
 			}
 			out = append(out, query.ReceiptRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
-				PurchaseOrderID: po, SupplierRef: x.SupplierRef, ReceivedOn: pgconv.TimeFromPgDate(x.ReceivedOn), Billing: x.Billing, CreatedAt: pgconv.TimeFromPg(x.CreatedAt)})
+				PurchaseOrderID: po, SupplierRef: x.SupplierRef, ReceivedOn: pgconv.TimeFromPgDate(x.ReceivedOn), Billing: x.Billing, CreatedAt: pgconv.TimeFromPg(x.CreatedAt),
+				Status: x.Status, FailedAt: pgconv.TimeFromPg(x.FailedAt), RequestedAt: pgconv.TimeFromPg(x.RequestedAt),
+				Failure: goodsreceipt.Failure{Code: goodsreceipt.FailureCode(x.FailureCode), LineNo: int(x.FailureLineNo), Field: x.FailureField, FieldCode: x.FailureFieldCode}})
 		}
 		return out, qerr
 	}, func(x query.ReceiptRow) pagination.Cursor { return pagination.Cursor{SortValue: x.CreatedAt, ID: x.ID} })
@@ -316,7 +320,9 @@ func (r DebitNoteReader) ListPage(ctx context.Context, tenantID tenant.ID, suppl
 				bill = idStr(x.BillID)
 			}
 			out = append(out, query.DebitNoteRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
-				BillID: bill, Reason: x.Reason, SupplierCreditRef: x.SupplierCreditRef, AmountPaise: x.AmountPaise, CreatedAt: pgconv.TimeFromPg(x.CreatedAt)})
+				BillID: bill, Reason: x.Reason, SupplierCreditRef: x.SupplierCreditRef, AmountPaise: x.AmountPaise, CreatedAt: pgconv.TimeFromPg(x.CreatedAt),
+				Status: x.Status, FailedAt: pgconv.TimeFromPg(x.FailedAt), RequestedAt: pgconv.TimeFromPg(x.RequestedAt),
+				Failure: debitnote.Failure{Code: debitnote.FailureCode(x.FailureCode), BatchID: x.FailureBatchID}})
 		}
 		return out, qerr
 	}, func(x query.DebitNoteRow) pagination.Cursor {

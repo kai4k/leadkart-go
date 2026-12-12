@@ -13,7 +13,8 @@ import (
 
 const getGoodsReceiptByID = `-- name: GetGoodsReceiptByID :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-       version, created_at, created_by_membership_id
+       version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
+       failure_field_code, failed_at, requested_at
 FROM   purchase.goods_receipts
 WHERE  id = $1
 `
@@ -35,13 +36,21 @@ func (q *Queries) GetGoodsReceiptByID(ctx context.Context, id pgtype.UUID) (Purc
 		&i.Version,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.Status,
+		&i.FailureCode,
+		&i.FailureLineNo,
+		&i.FailureField,
+		&i.FailureFieldCode,
+		&i.FailedAt,
+		&i.RequestedAt,
 	)
 	return i, err
 }
 
 const getGoodsReceiptByIDForUpdate = `-- name: GetGoodsReceiptByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-       version, created_at, created_by_membership_id
+       version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
+       failure_field_code, failed_at, requested_at
 FROM   purchase.goods_receipts
 WHERE  id = $1
 FOR UPDATE
@@ -64,6 +73,13 @@ func (q *Queries) GetGoodsReceiptByIDForUpdate(ctx context.Context, id pgtype.UU
 		&i.Version,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.Status,
+		&i.FailureCode,
+		&i.FailureLineNo,
+		&i.FailureField,
+		&i.FailureFieldCode,
+		&i.FailedAt,
+		&i.RequestedAt,
 	)
 	return i, err
 }
@@ -74,6 +90,7 @@ FROM   purchase.goods_receipt_keys
 WHERE  tenant_id = $1
 AND    supplier_id = $2
 AND    ref_key = $3
+AND    released_at IS NULL
 AND    line_key = ANY ($4::text[])
 `
 
@@ -84,7 +101,8 @@ type GoodsReceiptKeyBookedByParams struct {
 	LineKeys   []string
 }
 
-// The receipt that already booked one of the delivered lines of the supplier's challan (primary key range).
+// Only a live key books a delivery: a failed receipt released its keys (released_at).
+// The receipt that already booked one of the delivered lines of the supplier's challan (the live-key index range).
 func (q *Queries) GoodsReceiptKeyBookedBy(ctx context.Context, arg GoodsReceiptKeyBookedByParams) (int64, error) {
 	row := q.db.QueryRow(ctx, goodsReceiptKeyBookedBy,
 		arg.TenantID,
@@ -101,8 +119,9 @@ const insertGoodsReceipt = `-- name: InsertGoodsReceipt :exec
 
 INSERT INTO purchase.goods_receipts (
     id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-    version, created_at, created_by_membership_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+    version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
+    failure_field_code, failed_at, requested_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 `
 
 type InsertGoodsReceiptParams struct {
@@ -119,6 +138,13 @@ type InsertGoodsReceiptParams struct {
 	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	Status                string
+	FailureCode           string
+	FailureLineNo         int32
+	FailureField          string
+	FailureFieldCode      string
+	FailedAt              pgtype.Timestamptz
+	RequestedAt           pgtype.Timestamptz
 }
 
 // Purchase module — goods receipt (GRN) queries.
@@ -137,6 +163,13 @@ func (q *Queries) InsertGoodsReceipt(ctx context.Context, arg InsertGoodsReceipt
 		arg.Version,
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
+		arg.Status,
+		arg.FailureCode,
+		arg.FailureLineNo,
+		arg.FailureField,
+		arg.FailureFieldCode,
+		arg.FailedAt,
+		arg.RequestedAt,
 	)
 	return err
 }
@@ -156,7 +189,7 @@ type InsertGoodsReceiptKeyParams struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
-// One delivered line of a receipt; the primary key (tenant, supplier, challan, line) is the duplicate guard.
+// One delivered line of a receipt; the partial unique index uq_purchase_grn_keys_live (tenant, supplier, challan, line, live keys only) is the duplicate guard.
 func (q *Queries) InsertGoodsReceiptKey(ctx context.Context, arg InsertGoodsReceiptKeyParams) error {
 	_, err := q.db.Exec(ctx, insertGoodsReceiptKey,
 		arg.TenantID,
@@ -172,9 +205,11 @@ func (q *Queries) InsertGoodsReceiptKey(ctx context.Context, arg InsertGoodsRece
 
 const latestGoodsReceiptWithBatch = `-- name: LatestGoodsReceiptWithBatch :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
-       version, created_at, created_by_membership_id
+       version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
+       failure_field_code, failed_at, requested_at
 FROM   purchase.goods_receipts
 WHERE  tenant_id = $1
+AND    status = 'received'
 AND    supplier_id = $2
 AND    lines @> jsonb_build_array(jsonb_build_object('batch_id', $3::text))
 ORDER  BY created_at DESC, id DESC
@@ -206,12 +241,19 @@ func (q *Queries) LatestGoodsReceiptWithBatch(ctx context.Context, arg LatestGoo
 		&i.Version,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.Status,
+		&i.FailureCode,
+		&i.FailureLineNo,
+		&i.FailureField,
+		&i.FailureFieldCode,
+		&i.FailedAt,
+		&i.RequestedAt,
 	)
 	return i, err
 }
 
 const listGoodsReceiptsOfOrder = `-- name: ListGoodsReceiptsOfOrder :many
-SELECT id, number_seq, supplier_ref, received_on, billing, created_at
+SELECT id, number_seq, supplier_ref, received_on, billing, created_at, status, failure_code, failed_at, requested_at
 FROM   purchase.goods_receipts
 WHERE  tenant_id = $1
 AND    purchase_order_id = $2
@@ -232,6 +274,10 @@ type ListGoodsReceiptsOfOrderRow struct {
 	ReceivedOn  pgtype.Date
 	Billing     string
 	CreatedAt   pgtype.Timestamptz
+	Status      string
+	FailureCode string
+	FailedAt    pgtype.Timestamptz
+	RequestedAt pgtype.Timestamptz
 }
 
 func (q *Queries) ListGoodsReceiptsOfOrder(ctx context.Context, arg ListGoodsReceiptsOfOrderParams) ([]ListGoodsReceiptsOfOrderRow, error) {
@@ -250,6 +296,10 @@ func (q *Queries) ListGoodsReceiptsOfOrder(ctx context.Context, arg ListGoodsRec
 			&i.ReceivedOn,
 			&i.Billing,
 			&i.CreatedAt,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailedAt,
+			&i.RequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -263,7 +313,8 @@ func (q *Queries) ListGoodsReceiptsOfOrder(ctx context.Context, arg ListGoodsRec
 
 const listGoodsReceiptsPage = `-- name: ListGoodsReceiptsPage :many
 SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
-       g.billing, g.created_at
+       g.billing, g.created_at, g.status, g.failure_code, g.failure_line_no, g.failure_field, g.failure_field_code,
+       g.failed_at, g.requested_at
 FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = $1
@@ -287,15 +338,22 @@ type ListGoodsReceiptsPageParams struct {
 }
 
 type ListGoodsReceiptsPageRow struct {
-	ID              pgtype.UUID
-	NumberSeq       int64
-	SupplierID      pgtype.UUID
-	SupplierName    string
-	PurchaseOrderID pgtype.UUID
-	SupplierRef     string
-	ReceivedOn      pgtype.Date
-	Billing         string
-	CreatedAt       pgtype.Timestamptz
+	ID               pgtype.UUID
+	NumberSeq        int64
+	SupplierID       pgtype.UUID
+	SupplierName     string
+	PurchaseOrderID  pgtype.UUID
+	SupplierRef      string
+	ReceivedOn       pgtype.Date
+	Billing          string
+	CreatedAt        pgtype.Timestamptz
+	Status           string
+	FailureCode      string
+	FailureLineNo    int32
+	FailureField     string
+	FailureFieldCode string
+	FailedAt         pgtype.Timestamptz
+	RequestedAt      pgtype.Timestamptz
 }
 
 // The receipt list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
@@ -327,6 +385,13 @@ func (q *Queries) ListGoodsReceiptsPage(ctx context.Context, arg ListGoodsReceip
 			&i.ReceivedOn,
 			&i.Billing,
 			&i.CreatedAt,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailureLineNo,
+			&i.FailureField,
+			&i.FailureFieldCode,
+			&i.FailedAt,
+			&i.RequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -340,11 +405,13 @@ func (q *Queries) ListGoodsReceiptsPage(ctx context.Context, arg ListGoodsReceip
 
 const listGoodsReceiptsToBillPage = `-- name: ListGoodsReceiptsToBillPage :many
 SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
-       g.billing, g.created_at
+       g.billing, g.created_at, g.status, g.failure_code, g.failure_line_no, g.failure_field, g.failure_field_code,
+       g.failed_at, g.requested_at
 FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = $1
-AND    g.billing IN ('unbilled', 'part_billed')
+AND    g.status = 'received'
+    AND    g.billing IN ('unbilled', 'part_billed')
 AND    ($2::uuid IS NULL OR g.supplier_id = $2::uuid)
 AND    (NOT $3::boolean OR g.supplier_id = ANY($4::uuid[]))
 AND    ($5::bigint IS NULL OR g.number_seq = $5::bigint)
@@ -365,15 +432,22 @@ type ListGoodsReceiptsToBillPageParams struct {
 }
 
 type ListGoodsReceiptsToBillPageRow struct {
-	ID              pgtype.UUID
-	NumberSeq       int64
-	SupplierID      pgtype.UUID
-	SupplierName    string
-	PurchaseOrderID pgtype.UUID
-	SupplierRef     string
-	ReceivedOn      pgtype.Date
-	Billing         string
-	CreatedAt       pgtype.Timestamptz
+	ID               pgtype.UUID
+	NumberSeq        int64
+	SupplierID       pgtype.UUID
+	SupplierName     string
+	PurchaseOrderID  pgtype.UUID
+	SupplierRef      string
+	ReceivedOn       pgtype.Date
+	Billing          string
+	CreatedAt        pgtype.Timestamptz
+	Status           string
+	FailureCode      string
+	FailureLineNo    int32
+	FailureField     string
+	FailureFieldCode string
+	FailedAt         pgtype.Timestamptz
+	RequestedAt      pgtype.Timestamptz
 }
 
 // The receipts a bill has not fully taken ("receipts pending for bill"), newest first, keyset on
@@ -407,6 +481,13 @@ func (q *Queries) ListGoodsReceiptsToBillPage(ctx context.Context, arg ListGoods
 			&i.ReceivedOn,
 			&i.Billing,
 			&i.CreatedAt,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailureLineNo,
+			&i.FailureField,
+			&i.FailureFieldCode,
+			&i.FailedAt,
+			&i.RequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -418,25 +499,58 @@ func (q *Queries) ListGoodsReceiptsToBillPage(ctx context.Context, arg ListGoods
 	return items, nil
 }
 
-const updateGoodsReceiptBilling = `-- name: UpdateGoodsReceiptBilling :exec
-UPDATE purchase.goods_receipts SET billing = $2, lines = $3, version = $4
+const releaseGoodsReceiptKeys = `-- name: ReleaseGoodsReceiptKeys :exec
+UPDATE purchase.goods_receipt_keys SET released_at = $3
+WHERE tenant_id = $1 AND goods_receipt_id = $2 AND released_at IS NULL
+`
+
+type ReleaseGoodsReceiptKeysParams struct {
+	TenantID       pgtype.UUID
+	GoodsReceiptID pgtype.UUID
+	ReleasedAt     pgtype.Timestamptz
+}
+
+// A failed receipt releases the delivery it booked, so it can be posted again; the guard rows are kept.
+func (q *Queries) ReleaseGoodsReceiptKeys(ctx context.Context, arg ReleaseGoodsReceiptKeysParams) error {
+	_, err := q.db.Exec(ctx, releaseGoodsReceiptKeys, arg.TenantID, arg.GoodsReceiptID, arg.ReleasedAt)
+	return err
+}
+
+const updateGoodsReceipt = `-- name: UpdateGoodsReceipt :exec
+UPDATE purchase.goods_receipts SET billing = $2, lines = $3, version = $4, status = $5, failure_code = $6,
+       failure_line_no = $7, failure_field = $8, failure_field_code = $9, failed_at = $10, requested_at = $11
 WHERE id = $1
 `
 
-type UpdateGoodsReceiptBillingParams struct {
-	ID      pgtype.UUID
-	Billing string
-	Lines   []byte
-	Version int64
+type UpdateGoodsReceiptParams struct {
+	ID               pgtype.UUID
+	Billing          string
+	Lines            []byte
+	Version          int64
+	Status           string
+	FailureCode      string
+	FailureLineNo    int32
+	FailureField     string
+	FailureFieldCode string
+	FailedAt         pgtype.Timestamptz
+	RequestedAt      pgtype.Timestamptz
 }
 
-// Only the billing progress moves; the received facts of a receipt are never rewritten.
-func (q *Queries) UpdateGoodsReceiptBilling(ctx context.Context, arg UpdateGoodsReceiptBillingParams) error {
-	_, err := q.db.Exec(ctx, updateGoodsReceiptBilling,
+// What moves after a receipt is posted: the billing progress, and the saga (status, failure, the request time) with
+// the batches Inventory attached to the lines. The received facts of a receipt are never rewritten.
+func (q *Queries) UpdateGoodsReceipt(ctx context.Context, arg UpdateGoodsReceiptParams) error {
+	_, err := q.db.Exec(ctx, updateGoodsReceipt,
 		arg.ID,
 		arg.Billing,
 		arg.Lines,
 		arg.Version,
+		arg.Status,
+		arg.FailureCode,
+		arg.FailureLineNo,
+		arg.FailureField,
+		arg.FailureFieldCode,
+		arg.FailedAt,
+		arg.RequestedAt,
 	)
 	return err
 }

@@ -9,8 +9,8 @@
 // arch-test:raw-sql-justified — the proofs read the stock ledger and the document counters directly: no
 // API lists the movements of a batch by reference, and none shows a counter.
 
-// The Purchase module end to end on a real Postgres: a goods receipt moves the order and Inventory's
-// stock in ONE transaction, a bill splits the GST, a payment settles named bills, a debit note sends
+// The Purchase module end to end on a real Postgres: a goods receipt moves the order at once and Inventory's
+// stock in by event (the saga), a bill splits the GST, a payment settles named bills, a debit note sends
 // quarantined stock back, and each attack (over-receipt, a bill entered twice, an over-allocation) writes
 // nothing.
 
@@ -29,10 +29,13 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
@@ -53,6 +56,7 @@ func newPurchaseRig(t *testing.T) purchaseRig {
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "purchase")
 	r := purchaseRig{f: f, tok: reg.AccessToken, reg: reg}
+	startPurchaseSagaStack(t, f.Pool) // Inventory answers the receipts and returns on the production outbox and router
 	if x := f.authedJSON(t, http.MethodPatch, "/api/v1/tenants/"+reg.TenantID+"/statutory", r.tok,
 		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}); x.status != http.StatusOK {
 		t.Fatalf("company statutory: %d %s", x.status, x.body)
@@ -137,7 +141,8 @@ func (r purchaseRig) receipt(poID string, qty, free, rejected int64) purchasepor
 
 func (r purchaseRig) batchOf(t *testing.T, grnID string) (id string, onHand, quarantined int64) {
 	t.Helper()
-	lines, _ := r.get(t, "/goods-receipts/"+grnID)["lines"].([]any)
+	// the stock comes in when Inventory has answered the receipt
+	lines, _ := r.waitStatus(t, "/goods-receipts/"+grnID, "received")["lines"].([]any)
 	id, _ = lines[0].(map[string]any)["batch_id"].(string)
 	b := r.f.authedJSON(t, http.MethodGet, "/api/v1/inventory/batches/"+id, r.tok, nil)
 	var dto invports.BatchDto
@@ -277,6 +282,8 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	if st, out = r.post(t, "/debit-notes", note); st != http.StatusCreated || out["number"] != "DN-0001" {
 		t.Fatalf("debit note: %d %v", st, out)
 	}
+	noteID, _ := out["id"].(string)
+	r.waitStatus(t, "/debit-notes/"+noteID, "issued")
 	if _, onHand, q := r.batchOf(t, grn); onHand != 56 || q != 0 {
 		t.Fatalf("after the return: on hand %d quarantined %d, want 56 and 0", onHand, q)
 	}
@@ -441,8 +448,9 @@ func TestE2E_Purchase_ListSearch(t *testing.T) {
 	}
 }
 
-func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *testing.T) {
+func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *testing.T) {
 	r := newPurchaseRig(t)
+	stack := startPurchaseSagaStack(t, r.f.Pool)
 	cfg := r.f.Pool.Config().Copy()
 	cfg.MaxConns = 1
 	one, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -462,9 +470,51 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *t
 	if err != nil {
 		t.Fatalf("goods receipt on a one-connection pool: %v", err)
 	}
+	if got.Status != goodsreceipt.StatusPending {
+		t.Fatalf("status %s, want pending", got.Status)
+	}
+	// the answer settles it on the same one-connection pool: a refusal fails the receipt, and the order lock and the
+	// receipt row are taken in one transaction on the one connection
+	stack.pause()
+	failed, err := app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
+		SupplierID: r.supplierID, SupplierRef: "INV-2C", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{
+			Kind: goodsreceipt.LineProduct, ItemID: r.productID, BatchNumber: "LOT-2C", MfgDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), ExpiryDate: exp,
+			MRPPaise: 9000, RatePaise: 4000, ReceivedQty: 5}}})
+	if err != nil {
+		t.Fatalf("second receipt on a one-connection pool: %v", err)
+	}
+	oneTx := pg.NewTransactor(one)
+	fail := purchasecommand.NewFailReceiptHandler(oneTx, purchaseadapters.NewGoodsReceiptRepository(one, oneTx), purchaseadapters.NewPurchaseOrderRepository(one, oneTx), time.Now)
+	if err := fail.Handle(ctx, purchasecommand.FailReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), ReceiptID: failed.ReceiptID,
+		Failure: goodsreceipt.Failure{Code: goodsreceipt.FailureBatchExpired, LineNo: 1}}); err != nil {
+		t.Fatalf("fail a receipt on a one-connection pool: %v", err)
+	}
+	if got := r.get(t, "/goods-receipts/"+failed.ReceiptID.String())["status"]; got != "failed" {
+		t.Fatalf("status %v, want failed", got)
+	}
+	stack.resume()
 	if _, onHand, _ := r.batchOf(t, got.ReceiptID.String()); onHand != 20 {
 		t.Fatalf("on hand %d, want 20", onHand)
 	}
+	// a goods return on the one connection: the quarantine read runs before the transaction, never inside it
+	batchID, _, _ := r.batchOf(t, got.ReceiptID.String())
+	total := int64(84000) // 20 x 40.00 + 5% IGST
+	st, out := r.post(t, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/1C", BillDate: time.Now().UTC().Format(time.DateOnly),
+		InvoiceTotalPaise: &total, Lines: []purchaseports.BillLineRequest{{GRNID: got.ReceiptID.String(), GRNLineNo: 1, Qty: 20}}})
+	if st != http.StatusCreated {
+		t.Fatalf("post bill: %d %v", st, out)
+	}
+	billID, _ := out["id"].(string)
+	if mv := r.f.authedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", r.tok,
+		invports.LogMovementRequest{Type: "quarantine", Quantity: 5, Reason: "damaged"}); mv.status != http.StatusCreated {
+		t.Fatalf("quarantine: %d %s", mv.status, mv.body)
+	}
+	note, err := app.Commands.IssueDebitNote.Handle(ctx, purchasecommand.IssueDebitNoteCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
+		SupplierID: r.supplierID, BillID: billID, Reason: debitnote.ReasonDamaged, Lines: []purchasecommand.DebitNoteLine{{ProductID: r.productID, BatchID: batchID, Qty: 5}}})
+	if err != nil || note.Status != debitnote.StatusPending {
+		t.Fatalf("debit note on a one-connection pool: %+v %v", note, err)
+	}
+	r.waitStatus(t, "/debit-notes/"+note.NoteID.String(), "issued")
 	// a refusal gives the connection back too
 	_, err = app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
 		SupplierID: ids.NewV7().String(), SupplierRef: "X", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{Kind: goodsreceipt.LineProduct, ItemID: r.productID, ReceivedQty: 1}}})

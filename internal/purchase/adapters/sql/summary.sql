@@ -26,6 +26,7 @@ LIMIT  sqlc.arg('row_limit');
 SELECT (count(*))::bigint AS to_bill
 FROM   purchase.goods_receipts
 WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    status = 'received'
 AND    billing IN ('unbilled', 'part_billed');
 
 -- name: BillsHeldCount :one

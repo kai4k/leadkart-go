@@ -24,7 +24,7 @@ var (
 )
 
 func (w *world) grnHandler() command.PostGoodsReceiptHandler {
-	return command.NewPostGoodsReceiptHandler(w.uow, w.receipts, w.orders, w.suppliers, w.materials, w.products, w.stock, w.nums, w.limits, clock,
+	return command.NewPostGoodsReceiptHandler(w.uow, w.receipts, w.orders, w.suppliers, w.materials, w.products, w.judge, w.nums, w.limits, clock,
 		func() goodsreceipt.ID { return goodsreceipt.ID(newID()) }, newID)
 }
 
@@ -48,7 +48,44 @@ func (w *world) medicineLine(poLine int, qty, free, rejected int64) command.Rece
 		ExpiryDate: expiryDate, MRPPaise: 12000, ReceivedQty: qty, FreeQty: free, RejectedQty: rejected}
 }
 
-func TestPostGoodsReceiptHandler_AgainstAnOrderMovesStockAndTheOrder(t *testing.T) {
+func TestPostGoodsReceiptHandler_AgainstAnOrderAsksInventoryAndLocksTheOrder(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	carton := w.carton(0)
+	po := w.placedOrder(sup, carton)
+	w.judge.warnings = []string{"past_sellable_cutoff"}
+
+	out, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
+		PurchaseOrderID: po.String(), SupplierRef: "CH-991", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
+			w.medicineLine(1, 60, 6, 3),
+			{Kind: goodsreceipt.LineMaterial, ItemID: carton.String(), POLineNo: 2, ReceivedQty: 500},
+		}})
+	require.NoError(t, err)
+	require.Equal(t, "GRN-0001", out.Number)
+	require.Equal(t, goodsreceipt.StatusPending, out.Status)
+	require.Equal(t, []string{"past_sellable_cutoff"}, out.Warnings, "the judge's warnings answer the post")
+
+	// the judge was asked about the medicine only, as accepted + free units (never the rejected), at the landed rate
+	require.Len(t, w.judge.asked, 1)
+	require.Len(t, w.judge.asked[0], 1)
+	got := w.judge.asked[0][0]
+	require.Equal(t, 1, got.LineNo)
+	require.EqualValues(t, 66, got.Quantity)
+	require.EqualValues(t, 4545, got.LandedRatePaise, "5000 x 60 / 66, rounded half up")
+	require.Equal(t, "Sun Remedies", got.ManufacturerName)
+	require.Equal(t, "MFG/KA/123", got.ManufacturingLicenceNumber)
+
+	// the receipt is saved Pending: no batch yet, and the rejected units are on it
+	grn := w.receipts.Receipts[out.ReceiptID]
+	require.Equal(t, goodsreceipt.StatusPending, grn.Status())
+	require.Empty(t, grn.Lines()[0].BatchID)
+	require.EqualValues(t, 3, grn.Lines()[0].RejectedQty)
+}
+
+// The order is the semantic lock of a pending receipt: its quantities are applied at post, the packing material waits
+// for Inventory's yes (design X4E §3).
+func TestPostGoodsReceipt_PendingAppliesTheOrderNotTheMaterials(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	sup := w.manufacturer(gstinKA)
@@ -61,29 +98,14 @@ func TestPostGoodsReceiptHandler_AgainstAnOrderMovesStockAndTheOrder(t *testing.
 			{Kind: goodsreceipt.LineMaterial, ItemID: carton.String(), POLineNo: 2, ReceivedQty: 500},
 		}})
 	require.NoError(t, err)
-	require.Equal(t, "GRN-0001", out.Number)
+	require.Equal(t, goodsreceipt.StatusPending, out.Status)
 
-	// the medicine went into stock as accepted + free units, never the rejected ones, costed at the landed rate
-	require.Len(t, w.stock.received, 1)
-	got := w.stock.received[0]
-	require.EqualValues(t, 66, got.Quantity)
-	require.Equal(t, "GRN-0001", got.Reference)
-	require.EqualValues(t, 4545, got.LandedRatePaise, "5000 x 60 / 66, rounded half up")
-	require.Equal(t, "Sun Remedies", got.ManufacturerName)
-	require.Equal(t, "MFG/KA/123", got.ManufacturingLicenceNumber)
-	grn := w.receipts.Receipts[out.ReceiptID]
-	require.NotEmpty(t, grn.Lines()[0].BatchID, "the receipt keeps the batch it filled")
-	require.EqualValues(t, 3, grn.Lines()[0].RejectedQty)
-
-	// the packing material went into the material ledger
-	require.EqualValues(t, 500, w.materials.Materials[carton].OnHand())
-	require.Equal(t, "GRN-0001", w.materials.Ledger[carton][0].Reference)
-
-	// the order moved: line 1 part received, line 2 full => part_received
-	require.Equal(t, purchaseorder.StatePartReceived, w.orders.Orders[po].State())
+	require.Equal(t, purchaseorder.StatePartReceived, w.orders.Orders[po].State(), "line 1 part received, line 2 full")
 	l1, _ := w.orders.Orders[po].Line(1)
 	require.EqualValues(t, 60, l1.ReceivedQty)
 	require.EqualValues(t, 6, l1.ReceivedFreeQty)
+	require.Zero(t, w.materials.Materials[carton].OnHand(), "the cartons come in with Inventory's confirmation, not before")
+	require.Empty(t, w.materials.Ledger[carton])
 }
 
 func TestPostGoodsReceiptHandler_OverReceiptWritesNothing(t *testing.T) {
@@ -95,7 +117,8 @@ func TestPostGoodsReceiptHandler_OverReceiptWritesNothing(t *testing.T) {
 	_, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
 		PurchaseOrderID: po.String(), SupplierRef: "CH-1", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 101, 10, 0)}})
 	require.ErrorIs(t, err, purchaseorder.ErrOverReceipt)
-	require.Empty(t, w.stock.received, "no stock moved")
+	l1, _ := w.orders.Orders[po].Line(1)
+	require.Zero(t, l1.ReceivedQty, "the order's quantities are untouched")
 	require.Empty(t, w.receipts.Receipts)
 }
 
@@ -105,7 +128,7 @@ func TestPostGoodsReceiptHandler_Refusals(t *testing.T) {
 	sup := w.manufacturer(gstinKA)
 	carton := w.carton(0)
 	po := w.placedOrder(sup, carton)
-	other := w.packingMaker("27")
+	other := w.manufacturer("27AAAPL1234C1Z5") // delivers medicine, so only the order refuses it
 	h := w.grnHandler()
 	base := command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), PurchaseOrderID: po.String(),
 		SupplierRef: "CH-1", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 10, 0, 0)}}
@@ -125,10 +148,17 @@ func TestPostGoodsReceiptHandler_Refusals(t *testing.T) {
 	_, err = h.Handle(t.Context(), noOrderLine)
 	require.ErrorIs(t, err, command.ErrItemMismatch)
 
-	w.stock.recvErr = command.ErrBatchMismatch
+	w.judge.refuse = map[int]command.LineVerdict{1: {Code: string(goodsreceipt.FailureBatchMismatch)}}
 	_, err = h.Handle(t.Context(), base)
 	require.ErrorIs(t, err, command.ErrBatchMismatch, "Inventory's refusal surfaces")
-	w.stock.recvErr = nil
+
+	// a code outside the closed list is a contract bug between the modules: an internal error, never a refusal
+	w.judge.refuse = map[int]command.LineVerdict{1: {Code: "from_the_future"}}
+	_, err = h.Handle(t.Context(), base)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, command.ErrBatchInvalid)
+	require.Contains(t, err.Error(), "unknown code")
+	w.judge.refuse = nil
 
 	// a packing supplier delivers no medicine: the line is refused on its item (controller ruling 3,
 	// fix round 2), not as a missing licence
@@ -172,16 +202,17 @@ func TestPostGoodsReceiptHandler_WithoutAnOrderTakesStockFromTheMasters(t *testi
 	l := w.receipts.Receipts[out.ReceiptID].Lines()[0]
 	require.Equal(t, "Paracetamol 500", l.Description)
 	require.Equal(t, 500, l.GSTRateBps)
-	require.Len(t, w.stock.received, 1)
+	require.Len(t, w.judge.asked, 1)
+	require.Equal(t, goodsreceipt.StatusPending, w.receipts.Receipts[out.ReceiptID].Status())
 
-	// everything rejected: it is recorded, and nothing enters stock
-	w.stock.received = nil
+	// everything rejected: it is recorded and received at once; nothing enters stock, so Inventory is not asked
+	w.judge.asked = nil
 	_, err = w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
 		SupplierRef: "INV-8", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
 			{Kind: goodsreceipt.LineProduct, ItemID: w.productID, BatchNumber: "LOT-10", MfgDate: mfgDate, ExpiryDate: expiryDate, RatePaise: 4000, RejectedQty: 5},
 		}})
 	require.NoError(t, err)
-	require.Empty(t, w.stock.received)
+	require.Empty(t, w.judge.asked)
 }
 
 // PUR-I7: the same delivery (supplier, challan, line) is booked once, whichever team books it; the refusal
@@ -216,6 +247,19 @@ func (w *world) billHandler(companyState string) command.PostBillHandler {
 		func() bill.ID { return bill.ID(newID()) })
 }
 
+// confirm plays Inventory's yes for a pending receipt: every line taking units went into a batch of its own.
+func (w *world) confirm(id goodsreceipt.ID) {
+	w.t.Helper()
+	var batches []goodsreceipt.BatchOfLine
+	for _, l := range w.receipts.Receipts[id].Lines() {
+		if l.Kind == goodsreceipt.LineProduct && l.ReceivedQty+l.FreeQty > 0 {
+			batches = append(batches, goodsreceipt.BatchOfLine{LineNo: l.LineNo, BatchID: newID()})
+		}
+	}
+	require.NoError(w.t, command.NewConfirmReceiptHandler(w.uow, w.receipts, w.materials, clock, newID).Handle(w.t.Context(),
+		command.ConfirmReceiptCommand{TenantID: w.tenantID, ReceiptID: id, Batches: batches}))
+}
+
 // received books a receipt of 60 medicines against a fresh order and returns the supplier and the receipt.
 func (w *world) received() (supplier.ID, goodsreceipt.ID) {
 	w.t.Helper()
@@ -224,6 +268,7 @@ func (w *world) received() (supplier.ID, goodsreceipt.ID) {
 	out, err := w.grnHandler().Handle(w.t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(),
 		PurchaseOrderID: po.String(), SupplierRef: "CH-1", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{w.medicineLine(1, 60, 0, 0)}})
 	require.NoError(w.t, err)
+	w.confirm(out.ReceiptID)
 	return sup, out.ReceiptID
 }
 
@@ -433,6 +478,7 @@ func TestPostBillHandler_POlessReceiptComparedWithItsRate(t *testing.T) {
 		SupplierRef: "INV-7", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
 			{Kind: goodsreceipt.LineProduct, ItemID: w.productID, BatchNumber: "LOT-9", MfgDate: mfgDate, ExpiryDate: expiryDate, MRPPaise: 9000, RatePaise: 4000, ReceivedQty: 20}}})
 	require.NoError(t, err)
+	w.confirm(grn.ReceiptID)
 	cmd := w.billCmd(sup, grn.ReceiptID, 5, 4400) // 10% over the receipt's 4000
 	out, err := w.billHandler("29").Handle(t.Context(), cmd)
 	require.NoError(t, err)
@@ -476,7 +522,8 @@ func TestPostGoodsReceiptHandler_StampsTheBatchMaker(t *testing.T) {
 		_, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: tc.sup.String(),
 			SupplierRef: fmt.Sprintf("INV-%d", i), ReceivedOn: fixedNow, Lines: []command.ReceiptLine{tc.line}})
 		require.NoError(t, err, tc.name)
-		got := w.stock.received[len(w.stock.received)-1]
+		asked := w.judge.asked[len(w.judge.asked)-1]
+		got := asked[len(asked)-1]
 		require.Equal(t, tc.stampName, got.ManufacturerName, tc.name)
 		require.Equal(t, tc.stampLicence, got.ManufacturingLicenceNumber, tc.name)
 	}
@@ -486,7 +533,7 @@ func TestPostGoodsReceiptHandler_StampsTheBatchMaker(t *testing.T) {
 // names it: lines[i].<field> with Inventory's code.
 func TestPostGoodsReceiptHandler_ANewBatchWithoutItsMakerIsRefusedOnItsLine(t *testing.T) {
 	t.Parallel()
-	for _, refusal := range []command.MakerError{
+	for _, refusal := range []struct{ Field, Code string }{
 		{Field: "manufacturing_licence_number", Code: "required"},
 		{Field: "manufacturer_name", Code: "too_long"},
 	} {
@@ -494,7 +541,7 @@ func TestPostGoodsReceiptHandler_ANewBatchWithoutItsMakerIsRefusedOnItsLine(t *t
 		carton := w.carton(0)
 		med := w.medicineLine(0, 10, 0, 0)
 		med.RatePaise = 4000
-		w.stock.recvErr = &refusal
+		w.judge.refuse = map[int]command.LineVerdict{2: {Code: string(goodsreceipt.FailureInvalidBatch), Field: refusal.Field, FieldCode: refusal.Code}}
 		_, err := w.grnHandler().Handle(t.Context(), command.PostGoodsReceiptCommand{TenantID: w.tenantID, Actor: w.actor,
 			SupplierID: w.importedTrader("MH-W-20B-54321").String(), SupplierRef: "INV-1", ReceivedOn: fixedNow, Lines: []command.ReceiptLine{
 				{Kind: goodsreceipt.LineMaterial, ItemID: carton.String(), ReceivedQty: 5, RatePaise: 200},

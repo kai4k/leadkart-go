@@ -6,10 +6,6 @@ package main
 import (
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
-	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
-	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
@@ -25,10 +21,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
-// wirePurchase wires the Purchase module. A goods receipt and a debit note are each ONE tenant
-// transaction that also moves Inventory's stock (ADR 0072 shape): the two stock steps are Inventory's own
-// commands, bound here, and every repository they call joins the transaction the handler opens. The
-// supplier import lands on the suppliers' own keys (its route spends the bulk budget at the port).
+// wirePurchase wires the Purchase module. A goods receipt and a debit note that returns goods are sagas (design
+// X4E): each is saved Pending and Inventory answers by event (the worker applies the answer); this side asks
+// Inventory only to judge a receipt's lines and to read a batch's quarantine, through bridges.
+// The supplier import lands on the suppliers' own keys (its route spends the bulk budget at the port).
 func wirePurchase(deps hostDeps) purchaseapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	suppliers := purchaseadapters.NewSupplierRepository(pool, tx)
@@ -53,20 +49,13 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 	jobWorkReader := purchaseadapters.JobWorkReader{Reader: base}
 	statementReader := purchaseadapters.StatementReader{Reader: base}
 
-	// Inventory's two steps, bound to Purchase's ports.
-	products := inventoryadapters.NewProductRepository(pool, tx)
-	batches := inventoryadapters.NewBatchRepository(pool, tx)
-	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
-	policy := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
+	// what Purchase asks Inventory, bound to Purchase's ports: the catalogue, the judgement of a receipt's lines before it
+	// is posted, and the units a batch holds in quarantine. The stock itself moves by event (design X4E).
 	// the receipt and bill tolerances are the company's commerce policy (PUR-M4), read from Purchase's
 	// own replica of it (ADR 0070 D6, addendum G4)
 	limits := purchaseadapters.NewPolicyReplicaRepository(pool, tx)
-	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
-	newMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
-	stock := bridges.PurchaseStock{
-		Receive: inventorycommand.NewReceivePurchasedStockHandler(products, batches, movements, policy, now, newBatchID, newMovementID),
-		Return:  inventorycommand.NewReturnStockToMakerHandler(batches, movements, policy, now, newMovementID),
-	}
+	judge := bridges.NewPurchaseReceiptJudge(tx, now)
+	quarantine := bridges.NewPurchaseQuarantine(tx, now)
 	catalogue := bridges.NewPurchaseProducts(tx)
 	company := bridges.NewPurchaseCompany(tx)
 
@@ -89,13 +78,14 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			ChangeMaterial:      purchasecommand.NewChangeMaterialHandler(materials, now, newLedgerID),
 			CreatePurchaseOrder: purchasecommand.NewCreatePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, numbers, now, newOrderID),
 			ChangePurchaseOrder: purchasecommand.NewChangePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, now),
-			PostGoodsReceipt:    purchasecommand.NewPostGoodsReceiptHandler(tx, receipts, orders, suppliers, materials, catalogue, stock, numbers, limits, now, newReceiptID, newLedgerID),
+			PostGoodsReceipt:    purchasecommand.NewPostGoodsReceiptHandler(tx, receipts, orders, suppliers, materials, catalogue, judge, numbers, limits, now, newReceiptID, newLedgerID),
 			PostBill:            purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
 			AcceptBillVariance:  purchasecommand.NewAcceptBillVarianceHandler(bills, now),
 			RecordPayment:       purchasecommand.NewRecordPaymentHandler(tx, payments, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID),
 			ApplyAdvance:        purchasecommand.NewApplyAdvanceHandler(tx, payments, bills, openingPayables, now),
-			IssueDebitNote:      purchasecommand.NewIssueDebitNoteHandler(tx, notes, bills, receipts, suppliers, company, stock, numbers, now, newNoteID),
+			IssueDebitNote:      purchasecommand.NewIssueDebitNoteHandler(tx, notes, bills, receipts, suppliers, company, quarantine, numbers, now, newNoteID),
 			RecordCreditNote:    purchasecommand.NewRecordCreditNoteHandler(notes, now),
+			ResendStockRequest:  purchasecommand.NewResendStockRequestHandler(receipts, notes, now),
 			SendJobWork:         purchasecommand.NewSendJobWorkHandler(tx, challans, materials, suppliers, numbers, now, newChallanID, newLedgerID),
 			ReceiveJobWork:      purchasecommand.NewReceiveJobWorkHandler(tx, challans, materials, receipts, now, newLedgerID),
 		},

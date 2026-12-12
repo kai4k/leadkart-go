@@ -92,6 +92,8 @@ type LinkedDoc struct {
 	Number int64
 	// Label is a short state or reference to show beside the number.
 	Label string
+	// Status is the saga state of a goods receipt (pending, received, failed, ...); empty for a bill.
+	Status string
 }
 
 // OrderRow is one line of the purchase-order list.
@@ -124,6 +126,11 @@ type ReceiptRow struct {
 	ReceivedOn      time.Time
 	Billing         string
 	CreatedAt       time.Time
+	// the saga: Status is pending | received | failed; RequestedAt is when Inventory was last asked, FailedAt when it refused
+	Status      string
+	Failure     goodsreceipt.Failure
+	FailedAt    time.Time
+	RequestedAt time.Time
 }
 
 // ReceiptView is a receipt with its supplier's name and the bills that cover it.
@@ -225,6 +232,11 @@ type DebitNoteRow struct {
 	SupplierCreditRef string
 	AmountPaise       int64
 	CreatedAt         time.Time
+	// the saga: Status is pending | issued | failed; RequestedAt is when Inventory was last asked, FailedAt when it refused
+	Status      string
+	Failure     debitnote.Failure
+	FailedAt    time.Time
+	RequestedAt time.Time
 }
 
 // DebitNoteView is a debit note with its supplier's name.

@@ -49,10 +49,11 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id goods
 	return g, nil
 }
 
-// GetBooking answers the stored receipt of the supplier whose challan key and a line key match.
+// GetBooking answers the stored, not failed, receipt of the supplier whose challan key and a line key match.
 func (r *FakeRepository) GetBooking(_ context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
+	// a failed receipt has released its keys (released_at in purchase.goods_receipt_keys)
 	for _, g := range r.Receipts {
-		if g.TenantID() != tenantID || g.SupplierID() != supplierID || goodsreceipt.RefKey(g.SupplierRef()) != refKey {
+		if g.TenantID() != tenantID || g.SupplierID() != supplierID || goodsreceipt.RefKey(g.SupplierRef()) != refKey || g.Status() == goodsreceipt.StatusFailed {
 			continue
 		}
 		for _, k := range g.LineKeys() {

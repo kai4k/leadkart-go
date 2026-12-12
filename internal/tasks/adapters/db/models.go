@@ -1399,6 +1399,12 @@ type PurchaseDebitNote struct {
 	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	// pending (Inventory has not answered) | issued | failed; saga of design X4E §4.
+	Status         string
+	FailureCode    string
+	FailureBatchID string
+	FailedAt       pgtype.Timestamptz
+	RequestedAt    pgtype.Timestamptz
 }
 
 type PurchaseDocumentCounter struct {
@@ -1422,6 +1428,14 @@ type PurchaseGoodsReceipt struct {
 	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	// pending (Inventory has not answered) | received | failed; saga of design X4E §3.
+	Status           string
+	FailureCode      string
+	FailureLineNo    int32
+	FailureField     string
+	FailureFieldCode string
+	FailedAt         pgtype.Timestamptz
+	RequestedAt      pgtype.Timestamptz
 }
 
 type PurchaseGoodsReceiptKey struct {
@@ -1432,6 +1446,7 @@ type PurchaseGoodsReceiptKey struct {
 	GoodsReceiptID        pgtype.UUID
 	NumberSeq             int64
 	CreatedByMembershipID pgtype.UUID
+	ReleasedAt            pgtype.Timestamptz
 }
 
 type PurchaseItemLastPurchase struct {
