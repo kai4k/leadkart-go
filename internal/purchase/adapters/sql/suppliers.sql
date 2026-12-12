@@ -5,24 +5,28 @@
 INSERT INTO purchase.suppliers (
     id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
     payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id
+    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id,
+    import_id, source_key
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
-    $16, $17, $18, $19, $20, $21
+    $16, $17, $18, $19, $20, $21,
+    $22, $23
 );
 
 -- name: GetSupplierByID :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id,
+       import_id, source_key
 FROM   purchase.suppliers
 WHERE  id = $1;
 
 -- name: GetSupplierByIDForUpdate :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id,
+       import_id, source_key
 FROM   purchase.suppliers
 WHERE  id = $1
 FOR UPDATE;
@@ -92,11 +96,13 @@ WHERE  id = ANY(sqlc.arg('ids')::uuid[]);
 INSERT INTO purchase.suppliers (
     id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
     payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id
+    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id,
+    import_id, source_key
 )
 SELECT u.id, sqlc.arg(tenant_id)::uuid, u.name, u.kind, NULLIF(u.gstin, ''), NULLIF(u.pan, ''), u.state_code,
        u.address, u.phone, u.email, u.payment_terms_days, '', '', u.drug_licence, u.mfg_licence,
-       u.is_active, 0, u.created_at, u.created_at, u.created_by_membership_id, u.operator_person_id
+       u.is_active, 0, u.created_at, u.created_at, u.created_by_membership_id, u.operator_person_id,
+       u.import_id, u.source_key
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(names)::text[]) AS name,
                unnest(sqlc.arg(kinds)::text[]) AS kind,
@@ -112,7 +118,9 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(actives)::boolean[]) AS is_active,
                unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at,
                unnest(sqlc.arg(created_by_membership_ids)::uuid[]) AS created_by_membership_id,
-               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id) AS u;
+               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
+               unnest(sqlc.arg(source_keys)::text[]) AS source_key) AS u;
 
 -- name: ListLiveSupplierGSTINs :many
 -- The live (active) suppliers of the company holding one of the GSTINs: an import's clash check (rule
@@ -149,3 +157,12 @@ AND    id = ANY(sqlc.arg('ids')::uuid[]);
 SELECT n.asked::text AS asked, s.id, s.name, s.mfg_licence
 FROM   unnest(sqlc.arg('names')::text[]) AS n(asked)
 JOIN   purchase.suppliers s ON s.tenant_id = sqlc.arg('tenant_id') AND s.name_key = lower(btrim(n.asked));
+
+-- name: ListSupplierIDsBySourceKeys :many
+-- The suppliers of the company that carry one of the keys as the key an import landed them under (rule 3,
+-- already_there; design 2026-12-12 §4.2.1). Served by uq_purchase_suppliers_source_key; bounded by the keys
+-- asked (one chunk's).
+SELECT source_key::text AS source_key, id
+FROM   purchase.suppliers
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    source_key = ANY(sqlc.arg('keys')::text[]);

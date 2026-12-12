@@ -59,10 +59,34 @@ func (h CreateSupplierHandler) Handle(ctx context.Context, cmd CreateSupplierCom
 	if err != nil {
 		return CreateSupplierResult{}, err
 	}
+	if err := refuseTakenGSTIN(ctx, h.suppliers, s); err != nil {
+		return CreateSupplierResult{}, err
+	}
 	if err := h.suppliers.Add(ctx, s); err != nil {
 		return CreateSupplierResult{}, err
 	}
 	return CreateSupplierResult{SupplierID: s.ID()}, nil
+}
+
+// refuseTakenGSTIN is the rule "one live supplier per GSTIN" ([supplier.GSTINClashes], the rule an import
+// judges its rows by) for a supplier about to be live: [supplier.ErrGSTINTaken] when another live supplier
+// of the company holds its GSTIN. The unique index stays the backstop for two writes racing.
+func refuseTakenGSTIN(ctx context.Context, suppliers supplier.Repository, s *supplier.Supplier) error {
+	g := s.Details().GSTIN
+	if g == "" || !s.IsActive() {
+		return nil
+	}
+	live, err := suppliers.ListLiveGSTINs(ctx, s.TenantID(), []string{g})
+	if err != nil {
+		return fmt.Errorf("supplier live gstins: %w", err)
+	}
+	if id, ok := live[g]; ok && id == s.ID() { // the supplier itself is not its own clash
+		delete(live, g)
+	}
+	if _, clash := supplier.GSTINClashes([]supplier.Draft{{GSTIN: g, Active: true}}, live)[0]; clash {
+		return supplier.ErrGSTINTaken
+	}
+	return nil
 }
 
 // ----- update / status --------------------------------------------------------
@@ -120,6 +144,9 @@ func (h ChangeSupplierHandler) Handle(ctx context.Context, cmd ChangeSupplierCom
 			merr = s.Reactivate(now)
 		default:
 			merr = errors.New("change supplier: unknown change")
+		}
+		if merr == nil && cmd.Change != SupplierDeactivate {
+			merr = refuseTakenGSTIN(ctx, h.suppliers, s)
 		}
 		return merr == nil, merr
 	})

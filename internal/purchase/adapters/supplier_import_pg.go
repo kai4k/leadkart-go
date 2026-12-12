@@ -14,8 +14,9 @@ import (
 
 // AddMany satisfies [supplier.Repository]: the suppliers of one workbook import chunk, all of tenantID,
 // in ONE multi-row INSERT ... SELECT FROM unnest (InsertSuppliers; ADR 0080: never COPY), joining the
-// chunk's transaction when ctx carries one, else its own tenant transaction. A second live supplier of a
-// GSTIN is [supplier.ErrGSTINTaken].
+// chunk's transaction when ctx carries one, else its own tenant transaction. Their Registered events drain
+// as one batched integration event, in the same transaction. A second live supplier of a GSTIN is
+// [supplier.ErrGSTINTaken], a key already on a supplier [supplier.ErrSourceKeyTaken].
 func (r *SupplierRepository) AddMany(ctx context.Context, tenantID tenant.ID, ss []*supplier.Supplier) error {
 	if len(ss) == 0 {
 		return nil
@@ -29,14 +30,21 @@ func (r *SupplierRepository) AddMany(ctx context.Context, tenantID tenant.ID, ss
 			if isUnique(err, uqLiveGSTIN) {
 				return supplier.ErrGSTINTaken
 			}
+			if isUnique(err, uqSourceKey) {
+				return supplier.ErrSourceKeyTaken
+			}
 			return fmt.Errorf("supplier repo: insert many: %w", err)
 		}
-		return nil
+		var events []any
+		for _, s := range ss {
+			events = append(events, toAny(s.PullEvents())...)
+		}
+		return drainEvents(ctx, tx, tenantID, events)
 	})
 }
 
 // insertSuppliersParams is the column arrays of [SupplierRepository.AddMany], one element per supplier.
-// A supplier of another tenant, or one with events (the statement would lose them), is refused.
+// A supplier of another tenant, or one no import landed (it has no origin), is refused.
 func insertSuppliersParams(tenantID tenant.ID, ss []*supplier.Supplier) (db.InsertSuppliersParams, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
@@ -50,9 +58,8 @@ func insertSuppliersParams(tenantID tenant.ID, ss []*supplier.Supplier) (db.Inse
 		switch {
 		case s.TenantID() != tenantID:
 			return db.InsertSuppliersParams{}, fmt.Errorf("supplier repo: insert many: a supplier of %s in the chunk of %s", s.TenantID(), tenantID)
-		// draining is safe: a supplier with events fails the whole chunk, and one without has nothing to lose
-		case len(s.PullEvents()) > 0:
-			return db.InsertSuppliersParams{}, fmt.Errorf("supplier repo: insert many: supplier %s has events this path would lose", s.ID())
+		case s.Origin() == nil:
+			return db.InsertSuppliersParams{}, fmt.Errorf("supplier repo: insert many: supplier %s was not landed by an import", s.ID())
 		}
 		id, err := pgconv.ParseUUID("supplier id", s.ID().String())
 		if err != nil {
@@ -79,6 +86,8 @@ func insertSuppliersParams(tenantID tenant.ID, ss []*supplier.Supplier) (db.Inse
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(s.CreatedAt()))
 		rows.CreatedByMembershipIds = append(rows.CreatedByMembershipIds, by)
 		rows.OperatorPersonIds = append(rows.OperatorPersonIds, pgconv.PgUUIDOrNull(s.OperatorPersonID()))
+		rows.ImportIds = append(rows.ImportIds, pgconv.PgUUID(s.Origin().ImportID))
+		rows.SourceKeys = append(rows.SourceKeys, s.Origin().SourceKey)
 	}
 	return rows, nil
 }
@@ -101,6 +110,30 @@ func (r *SupplierRepository) ListLiveGSTINs(ctx context.Context, tenantID tenant
 		}
 		for _, row := range rows {
 			out[row.Gstin] = supplier.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	})
+	return out, err
+}
+
+// ListIDsBySourceKeys satisfies [supplier.Repository]: the keys among keys that a supplier of tenantID
+// carries, with its id; it joins the transaction on ctx.
+func (r *SupplierRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]supplier.ID, error) {
+	out := map[string]supplier.ID{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("supplier repo: %w", err)
+	}
+	err = runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListSupplierIDsBySourceKeys(ctx, db.ListSupplierIDsBySourceKeysParams{TenantID: tid, Keys: keys})
+		if err != nil {
+			return fmt.Errorf("supplier repo: ids by source keys: %w", err)
+		}
+		for _, row := range rows {
+			out[row.SourceKey] = supplier.ID(pgconv.UUIDFromPg(row.ID).String())
 		}
 		return nil
 	})

@@ -48,14 +48,17 @@ func (r *FakeRepository) Add(_ context.Context, s *supplier.Supplier) error {
 }
 
 // AddMany stores the chunk's suppliers, all or none, as the one statement does: a supplier of another
-// tenant or with events is refused, and supplier.ErrGSTINTaken when one would be a second live
-// supplier of its GSTIN (the store's, or an earlier one of the chunk).
+// tenant is refused, supplier.ErrGSTINTaken when one would be a second live supplier of its GSTIN
+// (the store's, or an earlier one of the chunk) and supplier.ErrSourceKeyTaken when a key is taken.
 func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ss []*supplier.Supplier) error {
 	if r.AddErr != nil {
 		return r.AddErr
 	}
-	live := map[string]bool{}
+	live, keys := map[string]bool{}, map[string]bool{}
 	for _, o := range r.Suppliers {
+		if o.TenantID() == tenantID && o.Origin() != nil {
+			keys[o.Origin().SourceKey] = true
+		}
 		if o.TenantID() == tenantID && o.IsActive() && o.Details().GSTIN != "" {
 			live[o.Details().GSTIN] = true
 		}
@@ -64,21 +67,36 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ss []*su
 		if s.TenantID() != tenantID {
 			return fmt.Errorf("suppliertest: AddMany: a supplier of %s in the chunk of %s", s.TenantID(), tenantID)
 		}
-		if len(s.PullEvents()) > 0 {
-			return fmt.Errorf("suppliertest: AddMany: supplier %s has events this path would lose", s.ID())
-		}
 		if g := s.Details().GSTIN; g != "" && s.IsActive() {
 			if live[g] {
 				return supplier.ErrGSTINTaken
 			}
 			live[g] = true
 		}
+		if o := s.Origin(); o != nil {
+			if keys[o.SourceKey] {
+				return supplier.ErrSourceKeyTaken
+			}
+			keys[o.SourceKey] = true
+		}
 	}
 	for _, s := range ss {
+		_ = s.PullEvents()
 		r.Suppliers[s.ID()] = s
 	}
 	r.AddManyCalls++
 	return nil
+}
+
+// ListIDsBySourceKeys answers the keys among keys that a supplier of the tenant carries, with its id.
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]supplier.ID, error) {
+	out := map[string]supplier.ID{}
+	for _, o := range r.Suppliers {
+		if og := o.Origin(); og != nil && o.TenantID() == tenantID && slices.Contains(keys, og.SourceKey) {
+			out[og.SourceKey] = o.ID()
+		}
+	}
+	return out, nil
 }
 
 // ListLiveGSTINs answers the GSTINs among gstins a live supplier of the tenant holds, with its id.

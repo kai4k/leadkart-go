@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier/suppliertest"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
@@ -417,4 +418,65 @@ func TestImportSuppliers_ARetryNamesItsImport(t *testing.T) {
 		Request: bulkimport.LandingRequest[command.ImportSupplierRow]{Rows: theSixRows()}, Retry: true})
 	require.ErrorIs(t, err, bulkimport.ErrRetryWithoutImport)
 	require.Zero(t, r.ledger.reads)
+}
+
+// addSpy counts the suppliers that reached the store: a clash the handler refuses by the domain rule never does.
+type addSpy struct {
+	*suppliertest.FakeRepository
+	adds int
+}
+
+func (s *addSpy) Add(ctx context.Context, sup *supplier.Supplier) error {
+	s.adds++
+	return s.FakeRepository.Add(ctx, sup)
+}
+
+// The live-GSTIN rule is the domain's (supplier.GSTINClashes), asked before the insert: the index is only
+// the backstop for a race.
+func TestCreateSupplier_ClashIsTheDomainRule(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.manufacturer(takenGSTIN)
+	spy := &addSpy{FakeRepository: w.suppliers}
+	h := command.NewCreateSupplierHandler(spy, clock, func() supplier.ID { return supplier.ID(newID()) })
+	_, err := h.Handle(t.Context(), command.CreateSupplierCommand{TenantID: w.tenantID, Actor: w.actor,
+		Details: supplier.Details{Name: "Twin", Kind: supplier.KindPacking, GSTIN: takenGSTIN}})
+	require.ErrorIs(t, err, supplier.ErrGSTINTaken)
+	require.Zero(t, spy.adds, "refused before the insert")
+
+	_, err = h.Handle(t.Context(), command.CreateSupplierCommand{TenantID: w.tenantID, Actor: w.actor,
+		Details: supplier.Details{Name: "Fresh", Kind: supplier.KindPacking, GSTIN: validGSTIN27}})
+	require.NoError(t, err)
+	require.Equal(t, 1, spy.adds)
+}
+
+// Reactivating a supplier whose GSTIN another live supplier took meanwhile is the same rule.
+func TestChangeSupplier_ReactivateIsRefusedOnATakenGSTIN(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	old := w.manufacturer(takenGSTIN)
+	h := command.NewChangeSupplierHandler(w.suppliers, clock)
+	_, err := h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: old, Change: command.SupplierDeactivate})
+	require.NoError(t, err)
+	w.manufacturer(takenGSTIN)
+	_, err = h.Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID, SupplierID: old, Change: command.SupplierReactivate})
+	require.ErrorIs(t, err, supplier.ErrGSTINTaken)
+}
+
+// The import judges its rows by the domain's rule: its to-fix reasons are the rule's clashes.
+func TestImportSuppliers_ClashesWithComeFromTheDomain(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	res := commit(t, r, rows(
+		supplierRow("G1", "Live clash", gstin(takenGSTIN), licences(drugLicence, "")),
+		supplierRow("G2", "First", gstin(validGSTIN27), licences(drugLicence, "")),
+		supplierRow("G3", "Second", gstin(validGSTIN27), licences(drugLicence, ""))))
+	want := supplier.GSTINClashes([]supplier.Draft{
+		{Key: "G1", GSTIN: takenGSTIN, Active: true}, {Key: "G2", GSTIN: validGSTIN27, Active: true}, {Key: "G3", GSTIN: validGSTIN27, Active: true},
+	}, map[string]supplier.ID{takenGSTIN: r.existingID})
+	require.Len(t, want, 2)
+	require.Equal(t, bulkimport.Reason{Code: "clashes_with", Field: "gstin", RecordID: want[0].Live.String()}, res.Rows[0].Reasons[0])
+	require.Equal(t, bulkimport.Reason{Code: "clashes_with", Field: "gstin",
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: want[2].FirstKey}}, res.Rows[2].Reasons[0])
+	require.Equal(t, bulkimport.State("created"), res.Rows[1].State)
 }

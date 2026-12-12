@@ -14,7 +14,8 @@ import (
 const getSupplierByID = `-- name: GetSupplierByID :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id,
+       import_id, source_key
 FROM   purchase.suppliers
 WHERE  id = $1
 `
@@ -45,6 +46,8 @@ func (q *Queries) GetSupplierByID(ctx context.Context, id pgtype.UUID) (Purchase
 		&i.CreatedByMembershipID,
 		&i.NameKey,
 		&i.OperatorPersonID,
+		&i.ImportID,
+		&i.SourceKey,
 	)
 	return i, err
 }
@@ -52,7 +55,8 @@ func (q *Queries) GetSupplierByID(ctx context.Context, id pgtype.UUID) (Purchase
 const getSupplierByIDForUpdate = `-- name: GetSupplierByIDForUpdate :one
 SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id
+       is_active, version, created_at, updated_at, created_by_membership_id, name_key, operator_person_id,
+       import_id, source_key
 FROM   purchase.suppliers
 WHERE  id = $1
 FOR UPDATE
@@ -84,6 +88,8 @@ func (q *Queries) GetSupplierByIDForUpdate(ctx context.Context, id pgtype.UUID) 
 		&i.CreatedByMembershipID,
 		&i.NameKey,
 		&i.OperatorPersonID,
+		&i.ImportID,
+		&i.SourceKey,
 	)
 	return i, err
 }
@@ -93,11 +99,13 @@ const insertSupplier = `-- name: InsertSupplier :exec
 INSERT INTO purchase.suppliers (
     id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
     payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id
+    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id,
+    import_id, source_key
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
-    $16, $17, $18, $19, $20, $21
+    $16, $17, $18, $19, $20, $21,
+    $22, $23
 )
 `
 
@@ -123,6 +131,8 @@ type InsertSupplierParams struct {
 	UpdatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	OperatorPersonID      pgtype.UUID
+	ImportID              pgtype.UUID
+	SourceKey             *string
 }
 
 // Purchase module — supplier queries. Tenant scoping is enforced by RLS (the adapter binds
@@ -150,6 +160,8 @@ func (q *Queries) InsertSupplier(ctx context.Context, arg InsertSupplierParams) 
 		arg.UpdatedAt,
 		arg.CreatedByMembershipID,
 		arg.OperatorPersonID,
+		arg.ImportID,
+		arg.SourceKey,
 	)
 	return err
 }
@@ -158,11 +170,13 @@ const insertSuppliers = `-- name: InsertSuppliers :exec
 INSERT INTO purchase.suppliers (
     id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
     payment_terms_days, msme_udyam, msme_category, drug_licence, mfg_licence,
-    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id
+    is_active, version, created_at, updated_at, created_by_membership_id, operator_person_id,
+    import_id, source_key
 )
 SELECT u.id, $1::uuid, u.name, u.kind, NULLIF(u.gstin, ''), NULLIF(u.pan, ''), u.state_code,
        u.address, u.phone, u.email, u.payment_terms_days, '', '', u.drug_licence, u.mfg_licence,
-       u.is_active, 0, u.created_at, u.created_at, u.created_by_membership_id, u.operator_person_id
+       u.is_active, 0, u.created_at, u.created_at, u.created_by_membership_id, u.operator_person_id,
+       u.import_id, u.source_key
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::text[]) AS name,
                unnest($4::text[]) AS kind,
@@ -178,7 +192,9 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($14::boolean[]) AS is_active,
                unnest($15::timestamptz[]) AS created_at,
                unnest($16::uuid[]) AS created_by_membership_id,
-               unnest($17::uuid[]) AS operator_person_id) AS u
+               unnest($17::uuid[]) AS operator_person_id,
+               unnest($18::uuid[]) AS import_id,
+               unnest($19::text[]) AS source_key) AS u
 `
 
 type InsertSuppliersParams struct {
@@ -199,6 +215,8 @@ type InsertSuppliersParams struct {
 	CreatedAts             []pgtype.Timestamptz
 	CreatedByMembershipIds []pgtype.UUID
 	OperatorPersonIds      []pgtype.UUID
+	ImportIds              []pgtype.UUID
+	SourceKeys             []string
 }
 
 // The workbook importer's suppliers (supplier.NewImported) through SupplierRepository.AddMany: one
@@ -225,6 +243,8 @@ func (q *Queries) InsertSuppliers(ctx context.Context, arg InsertSuppliersParams
 		arg.CreatedAts,
 		arg.CreatedByMembershipIds,
 		arg.OperatorPersonIds,
+		arg.ImportIds,
+		arg.SourceKeys,
 	)
 	return err
 }
@@ -348,6 +368,46 @@ func (q *Queries) ListSupplierFactsByNames(ctx context.Context, arg ListSupplier
 			&i.Name,
 			&i.MfgLicence,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSupplierIDsBySourceKeys = `-- name: ListSupplierIDsBySourceKeys :many
+SELECT source_key::text AS source_key, id
+FROM   purchase.suppliers
+WHERE  tenant_id = $1
+AND    source_key = ANY($2::text[])
+`
+
+type ListSupplierIDsBySourceKeysParams struct {
+	TenantID pgtype.UUID
+	Keys     []string
+}
+
+type ListSupplierIDsBySourceKeysRow struct {
+	SourceKey string
+	ID        pgtype.UUID
+}
+
+// The suppliers of the company that carry one of the keys as the key an import landed them under (rule 3,
+// already_there; design 2026-12-12 §4.2.1). Served by uq_purchase_suppliers_source_key; bounded by the keys
+// asked (one chunk's).
+func (q *Queries) ListSupplierIDsBySourceKeys(ctx context.Context, arg ListSupplierIDsBySourceKeysParams) ([]ListSupplierIDsBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierIDsBySourceKeys, arg.TenantID, arg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierIDsBySourceKeysRow
+	for rows.Next() {
+		var i ListSupplierIDsBySourceKeysRow
+		if err := rows.Scan(&i.SourceKey, &i.ID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

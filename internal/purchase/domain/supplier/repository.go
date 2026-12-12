@@ -13,15 +13,24 @@ var ErrNotFound = errors.New("supplier: not found")
 // ErrGSTINTaken — the company already has a live supplier with this GSTIN (409).
 var ErrGSTINTaken = errors.New("supplier: a live supplier already has this GSTIN")
 
+// ErrSourceKeyTaken — another supplier of the company already carries the source key an import row came
+// under (a second commit of the key raced this one; the import answers it as its 409 conflict).
+var ErrSourceKeyTaken = errors.New("supplier: a supplier already carries this source key")
+
 // Repository persists [Supplier] aggregates.
 type Repository interface {
 	// Add persists a new supplier and drains its events. [ErrGSTINTaken] on the live-GSTIN unique index.
 	Add(ctx context.Context, s *Supplier) error
 
-	// AddMany persists the suppliers of one workbook import chunk (all of tenantID, from [NewImported]:
-	// no events) in ONE multi-row statement, joining the ambient transaction (the chunk's) when ctx
-	// carries one. [ErrGSTINTaken] when one would be a second live supplier of its GSTIN.
+	// AddMany persists the suppliers of one workbook import chunk (all of tenantID, from [NewImported]):
+	// in ONE multi-row statement, draining their Registered events as one batched integration event, joining
+	// the ambient transaction (the chunk's) when ctx carries one. [ErrGSTINTaken] when one would be a second
+	// live supplier of its GSTIN, [ErrSourceKeyTaken] when a key is already on a supplier.
 	AddMany(ctx context.Context, tenantID tenant.ID, ss []*Supplier) error
+
+	// ListIDsBySourceKeys answers, among keys, the suppliers of tenantID that carry one as the key an import
+	// landed them under (design 2026-12-12 §4.2.1: the record is its own claim), each with its id.
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]ID, error)
 
 	// ListLiveGSTINs answers, among gstins, those a live (active) supplier of tenantID holds, each with
 	// that supplier's id.

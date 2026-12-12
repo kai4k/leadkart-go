@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
@@ -151,7 +152,9 @@ type Supplier struct {
 	// operatorPersonID is the LeadKart staff person who imported the supplier inside operator scope;
 	// uuid.Nil otherwise (then createdBy is set).
 	operatorPersonID uuid.UUID
-	events           []Event
+	// origin is the import and the row key a workbook import landed the supplier under; nil for one made by hand.
+	origin *bulkimport.Origin
+	events []Event
 }
 
 // New constructs an active supplier a member entered by hand: it holds every licence its kind needs
@@ -187,14 +190,14 @@ func validateIDs(in NewInput) error {
 	return validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String())
 }
 
-// NewImported constructs a supplier a workbook import created, active unless in.Inactive (the row's
-// Status). It keeps every rule of [New]
-// (a GSTIN or a known state code is required: Ruling 12) but one: it may come without the licences
-// its kind needs, and [Supplier.MissingFields] names them. It records no domain event: the import emits one
-// integration event per committed chunk, never one per supplier. Its author is exactly one of
+// NewImported constructs a supplier a workbook import created from the row keyed origin.SourceKey, active
+// unless in.Inactive (the row's Status). It keeps every rule of [New] (a GSTIN or a known state code is
+// required: Ruling 12) but one: it may come without the licences its kind needs, and
+// [Supplier.MissingFields] names them. It records [Registered] from the import, as [New] records it from
+// a member; the adapter batches a chunk's into one integration event. Its author is exactly one of
 // in.Actor and in.Operator ([completeness.CheckAuthor], preflight H1). Returns [ErrInvalid] (wrapped)
 // on violation.
-func NewImported(in NewInput) (*Supplier, error) {
+func NewImported(in NewInput, origin bulkimport.Origin) (*Supplier, error) {
 	if err := validateIDs(in); err != nil {
 		return nil, err
 	}
@@ -205,9 +208,14 @@ func NewImported(in NewInput) (*Supplier, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := bulkimport.NewOrigin(origin.ImportID, origin.SourceKey); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	now := in.Now.UTC()
-	return &Supplier{id: in.ID, tenantID: in.TenantID, d: d, active: !in.Inactive, createdAt: now, updatedAt: now,
-		createdBy: in.Actor, operatorPersonID: in.Operator}, nil
+	s := &Supplier{id: in.ID, tenantID: in.TenantID, d: d, active: !in.Inactive, createdAt: now, updatedAt: now,
+		createdBy: in.Actor, operatorPersonID: in.Operator, origin: &origin}
+	s.record(Registered{SupplierID: s.id, TenantID: s.tenantID, Source: SourceImport, Origin: &origin, Kind: d.Kind, At: now})
+	return s, nil
 }
 
 // licencesMayMiss names the licences a kind holds that may stay a gap: none on [New], every one on
@@ -378,12 +386,14 @@ type Snapshot struct {
 	CreatedBy membership.ID
 	// OperatorPersonID is the LeadKart staff person who imported the supplier; uuid.Nil otherwise.
 	OperatorPersonID uuid.UUID
+	// Origin is the import and key the supplier landed under; nil for one made by hand.
+	Origin *bulkimport.Origin
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(sn Snapshot) *Supplier {
 	return &Supplier{id: sn.ID, tenantID: sn.TenantID, d: sn.Details, active: sn.Active, version: sn.Version,
-		createdAt: sn.CreatedAt, updatedAt: sn.UpdatedAt, createdBy: sn.CreatedBy, operatorPersonID: sn.OperatorPersonID}
+		createdAt: sn.CreatedAt, updatedAt: sn.UpdatedAt, createdBy: sn.CreatedBy, operatorPersonID: sn.OperatorPersonID, origin: sn.Origin}
 }
 
 // ID returns the primary key.
@@ -413,6 +423,9 @@ func (s *Supplier) CreatedBy() membership.ID { return s.createdBy }
 // OperatorPersonID returns the LeadKart staff person who imported the supplier inside operator scope;
 // uuid.Nil when a member created it.
 func (s *Supplier) OperatorPersonID() uuid.UUID { return s.operatorPersonID }
+
+// Origin returns the import and the row key the supplier landed under; nil for one made by hand.
+func (s *Supplier) Origin() *bulkimport.Origin { return s.origin }
 
 // PullEvents drains the recorded domain events.
 func (s *Supplier) PullEvents() []Event {

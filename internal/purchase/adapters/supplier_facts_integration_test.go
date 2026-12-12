@@ -33,7 +33,7 @@ func TestSupplierFacts_ByIDAndByExactName(t *testing.T) {
 	add := func(tid tenant.ID, name, licence string) *supplier.Supplier {
 		t.Helper()
 		s, err := supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: operator,
-			Details: supplier.Details{Name: name, Kind: supplier.KindManufacturer, StateCode: "27", MfgLicence: licence}, Now: supplierImportedAt})
+			Details: supplier.Details{Name: name, Kind: supplier.KindManufacturer, StateCode: "27", MfgLicence: licence}, Now: supplierImportedAt}, anOrigin())
 		require.NoError(t, err)
 		require.NoError(t, repo.Add(ctx, s))
 		return s
@@ -68,7 +68,7 @@ func TestSupplierTerms_ByID(t *testing.T) {
 			d.MSMECategory, d.MSMEUdyam = msme, "UDYAM-MH-00-0000001"
 		}
 		s, err := supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: uuid.New(),
-			Details: d, Now: supplierImportedAt})
+			Details: d, Now: supplierImportedAt}, anOrigin())
 		require.NoError(t, err)
 		require.NoError(t, repo.Add(ctx, s))
 		return s

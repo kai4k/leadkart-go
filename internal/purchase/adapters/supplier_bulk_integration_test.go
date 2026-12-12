@@ -29,7 +29,7 @@ import (
 func importedSupplier(t *testing.T, tid tenant.ID, name, gstin string, inactive bool) *supplier.Supplier {
 	t.Helper()
 	s, err := supplier.NewImported(supplier.NewInput{ID: supplier.ID(ids.NewV7().String()), TenantID: tid, Operator: uuid.New(),
-		Details: supplier.Details{Name: name, Kind: supplier.KindPacking, GSTIN: gstin, StateCode: "27"}, Now: supplierImportedAt, Inactive: inactive})
+		Details: supplier.Details{Name: name, Kind: supplier.KindPacking, GSTIN: gstin, StateCode: "27"}, Now: supplierImportedAt, Inactive: inactive}, anOrigin())
 	require.NoError(t, err)
 	return s
 }

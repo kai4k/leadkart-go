@@ -1523,6 +1523,10 @@ type PurchaseSupplier struct {
 	NameKey               *string
 	// The LeadKart staff person who imported the supplier inside operator scope (ADR 0080); NULL otherwise.
 	OperatorPersonID pgtype.UUID
+	// The workbook import that landed the supplier; NULL for one entered by hand.
+	ImportID pgtype.UUID
+	// The key of the workbook row the supplier was landed from; NULL for one entered by hand. Unique per company.
+	SourceKey *string
 }
 
 type PurchaseSupplierPayment struct {

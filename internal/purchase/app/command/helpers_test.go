@@ -194,7 +194,7 @@ func (w *world) importedTrader(drugLicence string) supplier.ID {
 	w.t.Helper()
 	id := supplier.ID(newID())
 	s, err := supplier.NewImported(supplier.NewInput{ID: id, TenantID: w.tenantID, Actor: w.actor, Now: fixedNow,
-		Details: supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27", PaymentTermsDays: 30, DrugLicence: drugLicence}})
+		Details: supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27", PaymentTermsDays: 30, DrugLicence: drugLicence}}, anOrigin())
 	require.NoError(w.t, err)
 	require.NoError(w.t, w.suppliers.Add(w.t.Context(), s))
 	return id

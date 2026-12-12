@@ -214,11 +214,14 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 	// there, not a repeat in the workbook.
 	out := bulkimport.Triage(bulkimport.KindSuppliers, bulkimport.TriageImport(cmd.Request.ImportID, cmd.Retry), rows, known, cmd.Request.AssumeKeys[bulkimport.KindSuppliers])
 	drafts := make([]supplierDraft, len(rows))
+	gstinDrafts := make([]supplier.Draft, len(rows)) // the rows still to decide, for the one GSTIN rule
 	var gstins []string
 	for i, r := range rows {
 		if out[i].State == "" {
 			drafts[i] = readSupplierRow(r)
-			if g := drafts[i].details.GSTIN; g != "" {
+			g := drafts[i].details.GSTIN
+			gstinDrafts[i] = supplier.Draft{Key: r.Key, GSTIN: g, Active: !drafts[i].inactive, Refused: len(drafts[i].problems) > 0}
+			if g != "" {
 				gstins = append(gstins, g)
 			}
 		}
@@ -227,7 +230,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("import suppliers: live gstins: %w", err)
 	}
-	firstOf := map[string]string{} // a GSTIN → the key of the chunk's active row that landed it
+	clash := supplier.GSTINClashes(gstinDrafts, live)
 	var made []*supplier.Supplier
 	for i := range rows {
 		if out[i].State != "" {
@@ -235,21 +238,22 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 		}
 		d := drafts[i]
 		var reasons []bulkimport.Reason
-		if !d.inactive {
-			reasons = clashes(d.details.GSTIN, live, firstOf)
+		if c, ok := clash[i]; ok {
+			reasons = append(reasons, clashReason(c))
 		}
 		reasons = append(reasons, d.problems...)
 		if len(reasons) > 0 {
 			out[i].State, out[i].Reasons, out[i].Notes = bulkimport.StateToFix, reasons, d.notes
 			continue
 		}
-		s, err := supplier.NewImported(supplier.NewInput{ID: h.newID(), TenantID: cmd.TenantID,
-			Actor: membershipOf(cmd.Actor), Operator: cmd.Actor.OperatorPersonID, Details: d.details, Now: now, Inactive: d.inactive})
+		origin, err := bulkimport.NewOrigin(cmd.Request.ImportID, rows[i].Key)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("import suppliers: row %d: %w", i, err)
 		}
-		if g := d.details.GSTIN; g != "" && !d.inactive {
-			firstOf[g] = rows[i].Key
+		s, err := supplier.NewImported(supplier.NewInput{ID: h.newID(), TenantID: cmd.TenantID,
+			Actor: membershipOf(cmd.Actor), Operator: cmd.Actor.OperatorPersonID, Details: d.details, Now: now, Inactive: d.inactive}, origin)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("import suppliers: row %d: %w", i, err)
 		}
 		made = append(made, s)
 		out[i].ID, out[i].Notes, out[i].MissingFields = s.ID().String(), d.notes, s.MissingFields()
@@ -265,21 +269,15 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, cmd ImportSuppliersC
 	return out, made, holds, nil
 }
 
-// clashes is rule 4 for an active row's GSTIN: a live supplier of the company holds it (that record),
-// or an earlier active row of the chunk landed it (that row). An inactive row never clashes, and never
-// blocks a later row: the live-GSTIN index is WHERE is_active (owner ruling, Task 6 review m4).
-func clashes(gstin string, live map[string]supplier.ID, firstOf map[string]string) []bulkimport.Reason {
-	if gstin == "" {
-		return nil
+// clashReason is rule 4 as a to-fix reason: the live supplier of the company that holds the GSTIN (that
+// record), or the earlier active row of the chunk that lands it (that row). The rule is
+// [supplier.GSTINClashes], the one create and update keep.
+func clashReason(c supplier.Clash) bulkimport.Reason {
+	if !c.Live.IsZero() {
+		return bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: supplier.FieldGSTIN, RecordID: c.Live.String()}
 	}
-	if id, ok := live[gstin]; ok {
-		return []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: supplier.FieldGSTIN, RecordID: id.String()}}
-	}
-	if key, ok := firstOf[gstin]; ok {
-		return []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: supplier.FieldGSTIN,
-			Ref: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: key}}}
-	}
-	return nil
+	return bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: supplier.FieldGSTIN,
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: c.FirstKey}}
 }
 
 // membershipOf is the importing member as the supplier records its creator; empty for an operator.
