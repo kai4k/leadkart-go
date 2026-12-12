@@ -22,7 +22,7 @@ type InboxRows interface {
 	GetByID(ctx context.Context, tenantID tenant.ID, id inbox.ID) (*inbox.Row, error)
 	ListWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string, limit int) ([]*inbox.Row, error)
 	CountWaitingOn(ctx context.Context, tenantID tenant.ID, parent inbox.Ref, kinds []string) (int, error)
-	List(ctx context.Context, tenantID tenant.ID, f inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error)
+	ListByFilter(ctx context.Context, tenantID tenant.ID, f inbox.Filter, after pagination.Cursor, limit int) ([]*inbox.Row, error)
 }
 
 // InboxRowView is one row of the Import inbox as a reader sees it: the row as it was held or last

@@ -97,7 +97,6 @@ func TestImportsHTTP_KindGate(t *testing.T) {
 	}{
 		{"no kind", "/api/v1/imports", true, http.StatusBadRequest, ErrCodeInvalidFilter},
 		{"not a kind", "/api/v1/imports?kind=staff", true, http.StatusBadRequest, ErrCodeInvalidFilter},
-		{"a kind not built yet", "/api/v1/imports?kind=leads", true, http.StatusBadRequest, ErrCodeImportKindUnavailable},
 		{"a kind the caller may not import", "/api/v1/imports?kind=users", false, http.StatusForbidden, ErrCodeForbidden},
 		{"a bad cursor", "/api/v1/imports?kind=users&cursor=nope", true, http.StatusBadRequest, ErrCodeInvalidCursor},
 		{"a bad page size", "/api/v1/imports?kind=users&page_size=0", true, http.StatusBadRequest, "invalid_page_size"},
@@ -247,7 +246,7 @@ func TestImportsHTTP_WorkbookKindsReadByTheirImportPermission(t *testing.T) {
 	p := permission.IdentityPermissions
 	for kind, perm := range map[string]string{
 		"suppliers": p.Purchase.Suppliers.Import, "products": p.Inventory.Catalog.Import, "batches": p.Inventory.Catalog.Import,
-		"customer_accounts": p.Orders.Customers.Import, "opening_bills": p.Orders.Customers.Import,
+		"customer_accounts": p.Orders.Customers.Import, "opening_receivables": p.Orders.Customers.Import,
 	} {
 		if rec := serve(t, h, holder(perm), "/api/v1/imports?kind="+kind, ""); rec.Code != http.StatusOK {
 			t.Fatalf("%s with %s: %d %s", kind, perm, rec.Code, rec.Body.String())

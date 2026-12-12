@@ -1,5 +1,5 @@
 // home_reminders_pg.go — the CRM side of the Home's follow-ups and next visit (web contract
-// A-1): the caller's own pending reminders, as [homefacts.ReminderReader]. Three bounded
+// A-1): the caller's own pending reminders, as the Home's ReminderReader port. Three bounded
 // statements over the assignee's open reminders (idx_crm_reminders_pending_assignee_due), in
 // one tenant transaction (RLS binds as well as the tenant_id predicate).
 
@@ -19,9 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 )
 
-var _ homefacts.ReminderReader = (*HomeFacts)(nil)
-
-// Agenda satisfies [homefacts.ReminderReader].
+// Agenda satisfies the Home's ReminderReader port.
 func (h *HomeFacts) Agenda(ctx context.Context, tenantID tenancy.ID, membershipID string, now, dayEnd, cutoff time.Time, rows int) (homefacts.Agenda, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {

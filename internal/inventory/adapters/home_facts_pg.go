@@ -1,5 +1,5 @@
 // home_facts_pg.go — the Inventory side of the Home summary (web contract A-1): what this
-// module states about its own stock, as [homefacts.InventoryFacts]. Every read is bounded
+// module states about its own stock, as the Home's InventoryFacts port. Every read is bounded
 // by the live stock (partial indexes) or the catalogue, in one tenant transaction (RLS
 // binds as well as the tenant_id predicate).
 
@@ -28,14 +28,12 @@ import (
 // a product whose alert threshold is longer is alerted from this far out.
 const expiryHorizonDays = 366
 
-// HomeFacts is the pgx/sqlc-backed [homefacts.InventoryFacts].
+// HomeFacts is the pgx/sqlc-backed answer to the Home's InventoryFacts port.
 type HomeFacts struct {
 	tx       *pg.Transactor
 	q        *db.Queries
 	policies *PolicyReplicaRepository
 }
-
-var _ homefacts.InventoryFacts = (*HomeFacts)(nil)
 
 // NewHomeFacts wires the reader.
 func NewHomeFacts(pool *pgxpool.Pool, tx *pg.Transactor) *HomeFacts {
@@ -44,7 +42,7 @@ func NewHomeFacts(pool *pgxpool.Pool, tx *pg.Transactor) *HomeFacts {
 
 func pgID(u pgtype.UUID) string { return uuid.UUID(u.Bytes).String() }
 
-// StockAlerts satisfies [homefacts.InventoryFacts].
+// StockAlerts satisfies the Home's InventoryFacts port.
 func (h *HomeFacts) StockAlerts(ctx context.Context, tenantID tenancy.ID, today time.Time, perKind int) (homefacts.StockAlerts, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
@@ -135,7 +133,7 @@ func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID
 	return out, err
 }
 
-// ProductNames satisfies [homefacts.InventoryFacts].
+// ProductNames satisfies the Home's InventoryFacts port.
 func (h *HomeFacts) ProductNames(ctx context.Context, tenantID tenancy.ID, productIDs []string) (map[string]string, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {

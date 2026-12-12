@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -32,11 +33,11 @@ import (
 // POST /api/v1/imports/inbox/{rowId}/retry, wired as cmd/api wires them (withInboxRetry).
 
 // newInboxWorld is a chain fixture serving the per-row kinds and the imports module with its retry,
-// every kind's handler over the one ledger, as main builds them (buildImportingApps).
+// every kind's handler over the one ledger, as main builds them (wireImporting).
 func newInboxWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	t.Helper()
-	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
-		apps := buildImportingApps(pool, nil, w.BulkImport)
+	fx, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+		apps := wireImporting(depsOf(pool, time.Now))
 		return crmapp.Application{}, apps.Orders, []serverOption{withPurchase(apps.Purchase), withImports(apps.Imports)}
 	})
 	return fx, fx.registerAndLogin(t, "inbox")
@@ -125,7 +126,7 @@ func TestE2E_Inbox_ARetryOfAKeyItsImportClaimedIsAlreadyThere(t *testing.T) {
 	f, owner := newInboxWorld(t)
 	tid := tenant.ID(owner.TenantID)
 	actor := bulkimport.Actor{MembershipID: uuid.MustParse(owner.MembershipID)}
-	landers := bridges.ImportLanders(buildImportingApps(f.Pool, nil, allowEveryChunk{}).handlers())
+	landers := bridges.ImportLanders(wireImporting(depsOf(f.Pool, time.Now)).handlers())
 	tx := pg.NewTransactor(f.Pool)
 	for _, c := range []struct {
 		kind bulkimport.Kind
@@ -135,7 +136,7 @@ func TestE2E_Inbox_ARetryOfAKeyItsImportClaimedIsAlreadyThere(t *testing.T) {
 		{bulkimport.KindProducts, `{"source_key":"P1","name":"NEMOCIN 250"}`},
 		{bulkimport.KindBatches, `{"source_key":"B1","product_key":"P1","batch_number":"NB1","expiry":"2099-03"}`},
 		{bulkimport.KindCustomerAccounts, `{"source_key":"C1","name":"Sharma Medicals"}`},
-		{bulkimport.KindOpeningBills, `{"source_key":"C1|INV-88","party_kind":"Customer","party_key":"C1","bill_number":"INV-88","bill_date":"2026-04-10","bill_amount":"3000","open_amount":"2500"}`},
+		{bulkimport.KindOpeningReceivables, `{"source_key":"C1|INV-88","party_kind":"Customer","party_key":"C1","bill_number":"INV-88","bill_date":"2026-04-10","bill_amount":"3000","open_amount":"2500"}`},
 	} {
 		// arch-test:serial — the kinds land in order on one company: a batch needs its product landed, a bill its customer.
 		t.Run(string(c.kind), func(t *testing.T) {

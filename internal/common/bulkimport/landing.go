@@ -1,7 +1,6 @@
 package bulkimport
 
 import (
-	"net/http"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -9,7 +8,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 )
 
@@ -38,11 +36,11 @@ func SourceKeyCode(key string) string {
 // (product, manufacturer) and repeating a key of its own sheet on every row.
 const MaxAssumeKeys = 3 * MaxRows
 
-// LandsPerRow reports whether k lands row by row (ADR 0081): the workbook kinds. users and leads
-// keep the all-or-nothing contract.
+// LandsPerRow reports whether k lands row by row (ADR 0081): the workbook kinds. users keeps the
+// all-or-nothing contract.
 func (k Kind) LandsPerRow() bool {
 	switch k {
-	case KindSuppliers, KindProducts, KindBatches, KindCustomerAccounts, KindOpeningBills:
+	case KindSuppliers, KindProducts, KindBatches, KindCustomers, KindCustomerAccounts, KindOpeningReceivables, KindOpeningPayables:
 		return true
 	}
 	return false
@@ -125,11 +123,11 @@ func (l Landed) Names(field string) bool {
 // impersonation session (ADR 0076; the operator has no membership in the company, so the person id
 // is recorded instead, ADR 0080 precedent). Exactly one is set.
 type Actor struct {
-	MembershipID     uuid.UUID
-	OperatorPersonID uuid.UUID
+	MembershipID     uuid.UUID `json:"membership_id,omitzero"`
+	OperatorPersonID uuid.UUID `json:"operator_person_id,omitzero"`
 }
 
-// LandingRequest is one chunk of a per-row kind. R is the kind's row struct; [DecodeLanding] reads
+// LandingRequest is one chunk of a per-row kind. R is the kind's row struct; bulkimporthttp.DecodeLanding reads
 // it strictly (an unknown member anywhere is a 400).
 type LandingRequest[R any] struct { // arch-test:bare-any-generic — R is the kind's row DTO; it is only decoded.
 	// DryRun asks for each row's state only: nothing is written.
@@ -153,62 +151,4 @@ type LandingRequest[R any] struct { // arch-test:bare-any-generic — R is the k
 type LandingResult struct {
 	ImportID uuid.UUID
 	Rows     []Landed
-}
-
-// DecodeLanding reads one chunk of a per-row kind with [Decode]'s answers and bounds, except that a
-// dry run may leave import_id out: newImportID then mints it. A commit without one is 400
-// [ErrCodeInvalidRequest] errors{import_id:["required"]}. assume_keys is refused (errors{assume_keys:
-// ["invalid"]}) on a commit or for a kind outside [Kinds], and over [MaxAssumeKeys] keys in all is
-// errors{assume_keys:["too_many"]}.
-func DecodeLanding[R any](w http.ResponseWriter, r *http.Request, newImportID func() uuid.UUID) (LandingRequest[R], bool) { // arch-test:bare-any-generic — see LandingRequest.
-	var req LandingRequest[R]
-	if !readChunk(w, r, &req) {
-		return LandingRequest[R]{}, false
-	}
-	req.FileName = strings.TrimSpace(req.FileName)
-	if req.DryRun && req.ImportID == uuid.Nil {
-		req.ImportID = newImportID()
-	}
-	errs := boundsErrors(req.ImportID, req.FileName, len(req.Rows))
-	if code := assumeKeysError(req.DryRun, req.AssumeKeys); code != "" {
-		errs["assume_keys"] = []string{code}
-	}
-	if len(errs) > 0 {
-		httpanswer.WriteFieldErrors(w, http.StatusBadRequest, ErrCodeInvalidRequest, errs)
-		return LandingRequest[R]{}, false
-	}
-	return req, true
-}
-
-// assumeKeysError is the code of an assume_keys the request may not carry; "" when it is fine.
-func assumeKeysError(dryRun bool, keys map[Kind][]string) string {
-	if len(keys) == 0 {
-		return ""
-	}
-	n := 0
-	for k, ks := range keys {
-		if _, ok := ParseKind(string(k)); !ok || !dryRun {
-			return CodeInvalid
-		}
-		n += len(ks)
-	}
-	if n > MaxAssumeKeys {
-		return CodeTooMany
-	}
-	return ""
-}
-
-// landedAnswer is the 200 body of a per-row chunk.
-type landedAnswer struct {
-	ImportID uuid.UUID `json:"import_id"`
-	Results  []Landed  `json:"results"`
-}
-
-// WriteLanded answers 200 {"import_id", "results": [Landed...]}: a dry run, or a committed chunk.
-func WriteLanded(w http.ResponseWriter, res LandingResult) {
-	rows := res.Rows
-	if rows == nil {
-		rows = []Landed{}
-	}
-	httpanswer.WriteJSON(w, http.StatusOK, landedAnswer{ImportID: res.ImportID, Results: rows})
 }

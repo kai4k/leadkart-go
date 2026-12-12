@@ -126,7 +126,7 @@ func newBillsImport(t *testing.T) *billsImport {
 	require.NoError(t, b.accounts.AddMany(t.Context(), custTenant, []*customeraccount.Account{acc}))
 	n := 0
 	b.h = command.NewImportOpeningBillsHandler(&fakeTenantUoW{}, b.receivables, b.accounts,
-		fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms}}, b.payables, b.ledger, b.events, allowAll{},
+		fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms}}, b.payables, b.ledger, b.events,
 		func() time.Time { return custAt },
 		func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-0e0e%08d", n) },
 		uuid.New)
@@ -388,7 +388,7 @@ func TestImportOpeningBills_ACommitHoldsToFixRowsAndEmitsOneEvent(t *testing.T) 
 	evt, ok := b.events.events[0].(integrationevents.OpeningBillsImportedV1)
 	require.True(t, ok)
 	require.Equal(t, integrationevents.TopicOpeningBillsImportedV1, evt.Topic())
-	require.Equal(t, bulkimport.KindOpeningBills, evt.Kind)
+	require.Equal(t, bulkimport.KindOpeningReceivables, evt.Kind)
 	require.Equal(t, custTenant.String(), evt.TenantID)
 	require.Equal(t, 2, evt.Created)
 	require.Equal(t, 3, evt.Failed)
@@ -483,11 +483,11 @@ func TestImportOpeningBills_ASecondKeyForOneBillInTheChunkClashes(t *testing.T) 
 		difference("D1"), difference("D1#2"), aBill("B1-next-year", number("INV-B1"), billDate("2027-04-10"))))
 	require.Equal(t, []bulkimport.State{"created", "to_fix", "created", "to_fix", "created", "to_fix", "to_fix"}, states(res))
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[0].ID,
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: "B1"}}}, res.Rows[1].Reasons)
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: "B1"}}}, res.Rows[1].Reasons)
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[2].ID,
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: "P1"}}}, res.Rows[3].Reasons)
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: "P1"}}}, res.Rows[3].Reasons)
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "entry", RecordID: res.Rows[4].ID,
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: "D1"}}}, res.Rows[5].Reasons)
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: "D1"}}}, res.Rows[5].Reasons)
 	require.Equal(t, []bulkimport.Reason{{Code: "invalid", Field: "bill_date"}}, res.Rows[6].Reasons,
 		"a bill dated after the company's business day is not from the old books (M10)")
 	require.Len(t, b.receivables.Store, 2, "the bill and the difference post once")
@@ -549,7 +549,7 @@ func TestImportOpeningBills_ANaturalKeyTakenMeanwhileIsAConflict(t *testing.T) {
 	raced := racedReceivables{b.receivables}
 	n := 100
 	h := command.NewImportOpeningBillsHandler(&fakeTenantUoW{}, raced, b.accounts,
-		fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms}}, b.payables, b.ledger, b.events, allowAll{},
+		fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms}}, b.payables, b.ledger, b.events,
 		func() time.Time { return custAt }, func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-0e0e%08d", n) }, uuid.New)
 	_, err := h.Handle(t.Context(), command.ImportOpeningBillsCommand{TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor},
 		CommandID: custCommand, Request: bulkimport.LandingRequest[command.ImportOpeningBillRow]{ImportID: uuid.New(), Rows: rows(aBill("B1-v2", number("INV-B1")))}})
@@ -578,7 +578,7 @@ func TestImportOpeningBills_ABillDateAfterTheBusinessDayIsInvalid(t *testing.T) 
 			n := 0
 			b.h = command.NewImportOpeningBillsHandler(&fakeTenantUoW{}, b.receivables, b.accounts,
 				fakeRules{rules: command.CreditRules{DefaultTermsDays: companyTerms, OffsetMinutes: tc.offset}}, b.payables, b.ledger, b.events,
-				allowAll{}, func() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) },
+				func() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) },
 				func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-0e0e%08d", n) }, uuid.New)
 			res := commit(t, b, rows(aBill("B1", billDate(tc.date))))
 			require.Equal(t, tc.want, res.Rows[0].State)

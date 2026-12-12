@@ -214,7 +214,7 @@ func TestClient_LandsOnlyTheWorkbookKinds(t *testing.T) {
 	for _, s := range workbook.V1() {
 		_, err := c.Land(t.Context(), s.Kind, chunk)
 		require.NoError(t, err, s.Kind)
-		path, _ := bulkimport.PathOf(bulkimport.Kind(s.Kind))
+		path, _ := client.PathOf(s.Kind)
 		require.Len(t, api.callsTo(path), 1, s.Kind)
 	}
 	_, err := c.Land(t.Context(), "users", chunk)

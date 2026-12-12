@@ -49,7 +49,7 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 	actor := membership.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 
-	a, err := repo.Get(ctx, tid, lead)
+	a, err := repo.GetByID(ctx, tid, lead)
 	require.NoError(t, err)
 	require.Zero(t, a.Version())
 	require.Nil(t, a.TermsDays())
@@ -65,7 +65,7 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 	require.ErrorIs(t, change(0, customeraccount.ChangeInput{Hold: customeraccount.HoldAuto}), customeraccount.ErrVersionConflict)
 	require.NoError(t, change(1, customeraccount.ChangeInput{Hold: customeraccount.HoldAuto}))
 
-	a, err = repo.Get(ctx, tid, lead)
+	a, err = repo.GetByID(ctx, tid, lead)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, a.Version())
 	require.Nil(t, a.TermsDays(), "null restores the company default")
@@ -73,7 +73,7 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 
 	// the other company's lead of the same id reads as defaults (RLS + the tenant predicate)
 	other := tenant.ID(uuid.NewString())
-	b, err := repo.Get(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, lead)
+	b, err := repo.GetByID(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, lead)
 	require.NoError(t, err)
 	require.Zero(t, b.Version())
 
@@ -425,13 +425,13 @@ func TestCustomerAccount_AddManyImported(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, repo.AddMany(ctx, tid, []*customeraccount.Account{a, b}))
 
-	got, err := repo.Get(ctx, tid, byMember)
+	got, err := repo.GetByID(ctx, tid, byMember)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, got.Version())
 	require.Equal(t, 30, *got.TermsDays())
 	require.Equal(t, limit, *got.LimitPaise())
 	require.Equal(t, member, got.UpdatedBy())
-	got, err = repo.Get(ctx, tid, byOperator)
+	got, err = repo.GetByID(ctx, tid, byOperator)
 	require.NoError(t, err)
 	require.Equal(t, 0, *got.TermsDays())
 	require.Nil(t, got.LimitPaise(), "no limit given: the company default")
@@ -453,7 +453,7 @@ func TestCustomerAccount_AddManyImported(t *testing.T) {
 		return boom
 	})
 	require.ErrorIs(t, err, boom)
-	got, err = repo.Get(ctx, tid, rolledBack)
+	got, err = repo.GetByID(ctx, tid, rolledBack)
 	require.NoError(t, err)
 	require.Zero(t, got.Version(), "the rolled-back account is not stored")
 

@@ -74,9 +74,9 @@ func newPlatformE2E(t *testing.T) platformE2E {
 	}
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 	hybrid := newTestHybridCache(t)
-	wiring, err := buildIdentityApp(pool, hybrid, cfg, now)
+	wiring, err := wireIdentity(newHostDeps(pool, hybrid, nil, now), cfg)
 	if err != nil {
-		t.Fatalf("buildIdentityApp: %v", err)
+		t.Fatalf("wireIdentity: %v", err)
 	}
 
 	// Platform wiring against the SAME pool.
@@ -105,7 +105,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 		},
 	}
 
-	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformApp, inventoryapp.Application{}, crmapp.Application{}, tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator))
+	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformApp, inventoryapp.Application{}, crmapp.Application{}, tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
 	t.Cleanup(srv.Close)
 
 	return platformE2E{

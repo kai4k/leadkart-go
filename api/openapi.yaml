@@ -6350,8 +6350,7 @@ paths:
         most `records` first, then the kind's order above, then the gap table's field order.
 
         `to_fix`: the rows an import could not place that wait OPEN in the import inbox, per import kind
-        (`suppliers`, `products`, `batches`, `customer_accounts`, `opening_bills`), most first; a kind
-        with none is absent.
+        (`ImportRowKind`), most first; a kind with none is absent.
 
         `company.missing`: the company profile's own gaps (its `missing_fields`), blocking first:
         `gstin` blocks quoting, invoicing and purchasing; `state` (the admin address's state) blocks
@@ -10096,10 +10095,10 @@ paths:
         the Import inbox moves the rows it landed from `failed_count` (floored at 0) and never changes `status`. A `running` import no chunk has reached for 30 minutes reads `stopped` (the tab
         that drove it is gone). Lines are never deleted.
 
-        `kind` is required (400 `invalid_filter` without it or for a value outside `ImportKind`); a kind whose import is
-        not built yet is 400 `import_kind_unavailable` (today `leads`); reading a kind needs that kind's import permission
-        (`users`: `identity.users.import`; `suppliers`: `purchase.suppliers.import`; `products`, `batches`:
-        `inventory.catalog.import`; `customer_accounts`, `opening_bills`: `orders.customers.import`), else 403
+        `kind` is required (400 `invalid_filter` without it or for a value outside `ImportKind`); reading a kind
+        needs that kind's import permission (`users`: `identity.users.import`; `suppliers`, `opening_payables`:
+        `purchase.suppliers.import`; `products`, `batches`: `inventory.catalog.import`; `customers`:
+        `crm.customers.import`; `customer_accounts`, `opening_receivables`: `orders.customers.import`), else 403
         `forbidden`. The route admits a caller holding the import permission of any kind. LeadKart staff read a
         company's `users` log inside its operator scope (`X-Tenant-Id`) through the platform equivalents
         (`platform.users.create`, `platform.users.manage`); the workbook kinds have none: staff import and read them
@@ -10107,7 +10106,7 @@ paths:
 
         An import LeadKart staff ran reads `by_support: true` with no `actor_membership_id`; `operator_person_id` (the
         staff person) is answered to a platform operator only, never to the company (ADR 0076).
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import, platform.users.create, platform.users.manage]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import, platform.users.create, platform.users.manage]
       parameters:
         - name: kind
           in: query
@@ -10122,7 +10121,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListImportsResponse' }
-        '400': { description: "`invalid_filter` (`kind` missing or not an import kind), `import_kind_unavailable` (that kind's import is not built yet), `invalid_cursor`, `invalid_page_size` (not a positive integer)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_filter` (`kind` missing or not an import kind), `import_kind_unavailable` (a kind with no read permission; every kind has one today), `invalid_cursor`, `invalid_page_size` (not a positive integer)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "`forbidden`: the caller may not read imports of that kind", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -10135,7 +10134,7 @@ paths:
       description: |
         One line of the import log (see `GET /imports`). Another company's import, and an import of a kind the caller
         may not read, are both 404 `import_not_found`: neither is the caller's to see.
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import, platform.users.create, platform.users.manage]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import, platform.users.create, platform.users.manage]
       parameters:
         - name: importId
           in: path
@@ -10162,20 +10161,21 @@ paths:
       description: |
         The Import inbox (ADR 0081): the rows a workbook import held to fix (`to_fix`), newest first, keyset-paginated
         (`cursor`, `page_size`) on the time each was held. `kind` (repeatable) keeps the rows of those workbook kinds; each
-        needs that kind's import permission (`suppliers`: `purchase.suppliers.import`; `products`, `batches`:
-        `inventory.catalog.import`; `customer_accounts`, `opening_bills`: `orders.customers.import`), else 403
+        needs that kind's import permission (`suppliers`, `opening_payables`: `purchase.suppliers.import`; `products`,
+        `batches`: `inventory.catalog.import`; `customers`: `crm.customers.import`; `customer_accounts`,
+        `opening_receivables`: `orders.customers.import`), else 403
         `forbidden`. Without `kind` the list holds every kind the caller may import. `import_id` keeps one import's
         rows; `status` keeps `open` (the default), `resolved` or `dismissed` rows. The route admits a caller holding the
         import permission of any kind (the import log's gate, `GET /imports`), so a caller who may import only `users`
         reads an empty page; LeadKart staff read the inbox inside an impersonation session.
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
       parameters:
         - name: kind
           in: query
           required: false
           style: form
           explode: true
-          schema: { type: array, items: { type: string, enum: [suppliers, products, batches, customer_accounts, opening_bills] } }
+          schema: { type: array, items: { $ref: '#/components/schemas/ImportRowKind' } }
         - name: import_id
           in: query
           required: false
@@ -10208,7 +10208,7 @@ paths:
         `waiting_for` names this row's kind and source key, of a kind the caller may import (a child of another kind is
         left out), the oldest 100 at most, with `waiting_children_total` counting them all. Another company's row,
         and a row of a kind the caller may not import, are both 404 `inbox_row_not_found`.
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XTenantId'
@@ -10254,7 +10254,7 @@ paths:
         (`twin_row_id` names that row); 409 `import_conflict` when another transaction took the row's own key or record
         meanwhile (nothing written: retry again). 200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074),
         with `children_left_open`.
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XCommandId'
@@ -10289,7 +10289,7 @@ paths:
         waiting for it, of any kind, stays open with the reason `parent_dismissed` (in chunks of at most 500 rows). 409
         `version_conflict` when `version` is not the row's; 409 `inbox_row_closed` when it is resolved or dismissed
         already. 200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074).
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XCommandId'
@@ -11027,8 +11027,13 @@ components:
 
     ImportKind:
       type: string
-      enum: [suppliers, products, batches, users, leads, customer_accounts, opening_bills]
-      description: What an import creates (the closed list of bulk import kinds).
+      enum: [suppliers, products, batches, users, customers, customer_accounts, opening_receivables, opening_payables]
+      description: "What an import creates: the closed list of bulk import kinds (`bulkimport.Kinds()`). One (sheet, kind) is one import: a Customers sheet makes a `customers` and a `customer_accounts` import, an Open bills sheet up to an `opening_receivables` and an `opening_payables` one."
+
+    ImportRowKind:
+      type: string
+      enum: [suppliers, products, batches, customers, customer_accounts, opening_receivables, opening_payables]
+      description: "The import kinds that land row by row (`bulkimport` `Kind.LandsPerRow`): every `ImportKind` but `users`. A row of one of them that cannot land waits in the Import inbox; the inbox rows, their children, the inbox `kind` filter and data completeness `to_fix` name these."
 
     ImportStatus:
       type: string
@@ -11071,7 +11076,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         import_id: { type: string, format: uuid, description: "The import that held the row (its log line, `GET /imports/{importId}`)." }
-        kind: { type: string, enum: [suppliers, products, batches, customer_accounts, opening_bills] }
+        kind: { $ref: '#/components/schemas/ImportRowKind' }
         source_key: { type: string, description: "The row's key in its source; empty for a row held without one." }
         status: { $ref: '#/components/schemas/InboxRowStatus' }
         payload: { type: object, additionalProperties: true, description: "The row as it was held or last edited: the kind's row as its bulk endpoint takes it." }
@@ -11113,7 +11118,7 @@ components:
       required: [id, kind, source_key, status]
       properties:
         id: { type: string, format: uuid }
-        kind: { type: string, enum: [suppliers, products, batches, customer_accounts, opening_bills] }
+        kind: { $ref: '#/components/schemas/ImportRowKind' }
         source_key: { type: string }
         status: { $ref: '#/components/schemas/InboxRowStatus' }
 
@@ -11996,6 +12001,115 @@ components:
         due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; when empty it is worked out from the terms." }
         bill_amount: { type: string, description: "The bill's full amount in rupees (information only)." }
         open_amount: { type: string, description: "What was still open at the cut-over, in rupees, at most 2 decimals, not zero; negative is an advance. Required." }
+
+    CustomerImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One customer as the Customers sheet has it, for the `customers` kind (CRM, `POST /crm/customers/bulk`, permission
+        `crm.customers.import`): the lead profile, every value a string, parsed by Go. The same sheet row also lands as a
+        `customer_accounts` row (`CustomerAccountImportRow`) under the same `source_key` (conformance design §4.3).
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the customer (at most 200 characters); required." }
+        name: { type: string, description: "The customer's name (at most 200 characters); required." }
+        contact_person: { type: string }
+        address_line1: { type: string }
+        address_line2: { type: string }
+        city: { type: string }
+        district: { type: string }
+        pincode: { type: string, description: "Six digits, not starting with 0." }
+        state: { type: string, description: "A state name, former name, alpha or GST code; the GSTIN's state wins, and a cell naming another state is noted." }
+        gstin: { type: string }
+        pan: { type: string }
+        drug_licence_numbers: { type: string }
+        phone: { type: string, description: "An Indian mobile, as people write it." }
+        email: { type: string }
+        business_type: { type: string, description: "PCD or Third party." }
+        medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
+
+    CustomerAccountImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One customer's credit terms as the Customers sheet has them, for the `customer_accounts` kind (Orders,
+        `POST /orders/customer-accounts/bulk`, permission `orders.customers.import`). The parent is the `customers` row of
+        the same `source_key`: a customer not landed yet leaves the row `to_fix` `waiting_for` it (conformance design §4.3).
+      properties:
+        source_key: { type: string, description: "The customer's key (at most 200 characters); required." }
+        credit_limit: { type: string, description: "Rupees, at most 2 decimals, not negative." }
+        terms_days: { type: string, description: "Whole days, 0 to 365." }
+
+    OpeningReceivableImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One customer's open bill or opening difference as the Open bills sheet has it (a row whose Party kind is
+        `Customer`), for the `opening_receivables` kind (Orders, `POST /orders/opening-receivables/bulk`, permission
+        `orders.customers.import`); every value a string, parsed by Go. The parent is the `customer_accounts` row
+        `party_key` names.
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the entry (at most 200 characters); required." }
+        party_key: { type: string, description: "The `source_key` of the customer (Customers sheet); required." }
+        entry: { type: string, description: "`Bill` (default when empty) or `Opening difference`." }
+        bill_number: { type: string, description: "The old system's bill number (at most 100 characters); required for a bill only." }
+        bill_date: { type: string, description: "YYYY-MM-DD; required." }
+        due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; when empty it is worked out from the terms." }
+        bill_amount: { type: string, description: "The bill's full amount in rupees (information only)." }
+        open_amount: { type: string, description: "What was still open at the cut-over, in rupees, at most 2 decimals, not zero; negative is an advance received. Required." }
+
+    OpeningPayableImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One supplier's open bill or opening difference as the Open bills sheet has it (a row whose Party kind is
+        `Supplier`), for the `opening_payables` kind (Purchase, `POST /purchase/opening-payables/bulk`, permission
+        `purchase.suppliers.import`); every value a string, parsed by Go. The parent is the `suppliers` row `party_key`
+        names.
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the entry (at most 200 characters); required." }
+        party_key: { type: string, description: "The `source_key` of the supplier (Suppliers sheet); required." }
+        entry: { type: string, description: "`Bill` (default when empty) or `Opening difference`." }
+        bill_number: { type: string, description: "The supplier's bill number (at most 100 characters); required for a bill only." }
+        bill_date: { type: string, description: "YYYY-MM-DD; required." }
+        due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; when empty it is the bill date plus the supplier's payment terms." }
+        bill_amount: { type: string, description: "The bill's full amount in rupees (information only)." }
+        open_amount: { type: string, description: "What was still open at the cut-over, in rupees, at most 2 decimals, not zero; negative is an advance paid. Required." }
+
+    BulkRetryRequest:
+      type: object
+      required: [row_id, version]
+      additionalProperties: false
+      description: |
+        The body of a kind's `POST …/bulk/retry` (conformance design §4.2.3): the Import inbox row to land again, at the
+        version the caller read. The owning module reads the held row and lands its payload under the row's import;
+        `X-Command-Id` is required. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed`,
+        `version_conflict` or `import_conflict`; 422 `inbox_payload_invalid`.
+      properties:
+        row_id: { type: string, format: uuid }
+        version: { type: integer, format: int64, minimum: 0 }
+
+    BulkRetryAnswer:
+      type: object
+      required: [import_id, row_id, result]
+      description: |
+        The answer of a kind's retry: the row's outcome as a chunk answers it. The inbox row itself changes
+        asynchronously, typically within 2 s; a read right after the retry may still show it `open`.
+      properties:
+        import_id: { type: string, format: uuid, description: "The import that held the row." }
+        row_id: { type: string, format: uuid }
+        result: { $ref: '#/components/schemas/BulkLandedRow' }
+
+    InboxRowEditRequest:
+      type: object
+      required: [version, payload]
+      additionalProperties: false
+      description: |
+        The body of `PATCH /imports/inbox/{rowId}`: the edited row, at the version the caller read. The payload is the
+        kind's row, an object of strings; a keyed row keeps its `source_key` (422 `inbox_payload_invalid` otherwise). An
+        edit that repeats an open row of the same kind and key is 409 `inbox_row_duplicate` with `twin_row_id`.
+      properties:
+        version: { type: integer, format: int64, minimum: 0 }
+        payload: { type: object, additionalProperties: { type: string }, description: "The kind's row as its bulk endpoint takes it." }
 
     BulkLandingAnswer:
       type: object
@@ -13983,7 +14097,7 @@ components:
             type: object
             required: [kind, rows]
             properties:
-              kind: { type: string, enum: [suppliers, products, batches, customer_accounts, opening_bills] }
+              kind: { $ref: '#/components/schemas/ImportRowKind' }
               rows: { type: integer, format: int64, minimum: 1 }
         company:
           type: object

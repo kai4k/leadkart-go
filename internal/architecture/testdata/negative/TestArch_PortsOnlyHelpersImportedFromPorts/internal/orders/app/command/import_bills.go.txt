@@ -1,0 +1,6 @@
+// Fixture: an app handler that spends the HTTP rate budget itself.
+package command
+
+import "github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
+
+var _ bulkimporthttp.Limiter

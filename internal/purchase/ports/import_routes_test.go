@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/purchase/app"
@@ -23,7 +24,7 @@ func (stubStampValidator) IsFresh(context.Context, string, string, string) (bool
 	return true, true, nil
 }
 
-// The supplier import is served only once the composition root wires it (its ledger and budget): a
+// The supplier import is served only once the composition root wires it (its ledger): a
 // Purchase app without it has no such route, so the request is a 404, never a nil handler's 500 (the
 // rule every per-row kind follows).
 func TestRoutes_TheSupplierImportIsServedOnlyWhenWired(t *testing.T) {
@@ -39,10 +40,15 @@ func TestRoutes_TheSupplierImportIsServedOnlyWhenWired(t *testing.T) {
 		{"wired", app.Application{Commands: app.Commands{ImportSuppliers: &command.ImportSuppliersHandler{}}}, "POST " + route},
 	} {
 		mux := http.NewServeMux()
-		ports.AddRoutes(mux, log, mode.a, stubVerifier{}, stubStampValidator{})
+		ports.AddBulkRoutes(mux, log, mode.a, openBudget{}, stubVerifier{}, stubStampValidator{})
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, route, nil)
 		if _, pattern := mux.Handler(req); pattern != mode.want {
 			t.Errorf("%s: POST %s matches %q, want %q", mode.name, route, pattern, mode.want)
 		}
 	}
 }
+
+// openBudget is the company bulk budget of a test that is not about budgets: every chunk allowed.
+type openBudget struct{}
+
+func (openBudget) Allow(string) (bool, time.Duration) { return true, 0 }

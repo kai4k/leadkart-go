@@ -16,10 +16,8 @@ type keyed struct{ key, name string }
 func (r keyed) SourceKey() string { return r.key }
 func (r keyed) Label() string     { return r.name }
 
-// batchRow names its name cell's member, as a kind whose name column is not "name" does.
+// batchRow is a batches row: its name cell is the batch number ([bulkimport.LabelFieldOf]).
 type batchRow struct{ keyed }
-
-func (batchRow) LabelField() string { return "batch_number" }
 
 func TestTriage_DecidesInTheSpecOrder(t *testing.T) {
 	t.Parallel()
@@ -147,4 +145,21 @@ func TestLandingOf_ClaimsTheLandedRows(t *testing.T) {
 
 	none := bulkimport.LandingOf([]bulkimport.Landed{{SourceKey: "S1", State: bulkimport.StateCreated, ID: "r1"}}, nil)
 	require.Nil(t, none.Incomplete)
+}
+
+// The name cell's member is the kind's: batches name theirs batch_number, every other kind name. It
+// is a fact of the published language, not a method a row implements (conformance L0 fix round 1:
+// a kernel leaf declares no interface beyond its type-parameter constraints).
+func TestLabelFieldOf_BatchesNameTheBatchNumber(t *testing.T) {
+	t.Parallel()
+	for k, want := range map[bulkimport.Kind]string{
+		bulkimport.KindBatches:   "batch_number",
+		bulkimport.KindSuppliers: "name",
+		bulkimport.KindProducts:  "name",
+		bulkimport.KindCustomers: "name",
+	} {
+		if got := bulkimport.LabelFieldOf(k); got != want {
+			t.Errorf("LabelFieldOf(%s) = %q, want %q", k, got, want)
+		}
+	}
 }

@@ -324,7 +324,7 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	if err := store.Put(t.Context(), sess); err != nil {
+	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	live := func(id, op string, tid tenant.ID) bool {
@@ -358,10 +358,10 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 		t.Error("an expired session must not be live")
 	}
 	clock = clock.Add(-31 * time.Minute)
-	if err := store.Put(t.Context(), sess); err != nil {
+	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if err := store.Delete(t.Context(), sess.ID()); err != nil {
+	if err := store.Remove(t.Context(), sess.ID()); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if live(sess.ID(), "op-1", tenant.ID("tenant-1")) {
@@ -399,7 +399,7 @@ func BenchmarkSecurityStampValidator_IsFresh_Warm(b *testing.B) {
 // failingSessionStore answers every Get with a store failure.
 type failingSessionStore struct{ impersonation.Store }
 
-func (failingSessionStore) Get(context.Context, string) (impersonation.Session, error) {
+func (failingSessionStore) GetByID(context.Context, string) (impersonation.Session, error) {
 	return impersonation.Session{}, errors.New("store unavailable")
 }
 

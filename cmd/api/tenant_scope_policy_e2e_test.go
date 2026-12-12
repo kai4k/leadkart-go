@@ -105,7 +105,7 @@ func TestE2E_TenantScope_NotificationsIgnoreHeader(t *testing.T) {
 // notifications command, the same path the subscribers use.
 func (f e2eFixture) seedNotification(t *testing.T, tenantID, membershipID, title string) {
 	t.Helper()
-	notif := buildNotificationsApp(f.Pool, time.Now)
+	notif := wireNotifications(depsOf(f.Pool, time.Now))
 	if _, err := notif.Commands.CreateNotification.Handle(t.Context(), notificationscommand.CreateNotificationCommand{
 		TenantID:              tenant.ID(tenantID),
 		RecipientMembershipID: membership.ID(membershipID),

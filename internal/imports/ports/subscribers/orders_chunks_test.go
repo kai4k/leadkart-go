@@ -19,7 +19,7 @@ import (
 
 func newOrdersSub() (*subscribers.OrdersChunksSubscriber, *importlogtest.FakeRepository) {
 	repo := importlogtest.NewFakeRepository()
-	return subscribers.NewOrdersChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo, repo), silentLog()), repo
+	return subscribers.NewOrdersChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo.Chunks(), repo), silentLog()), repo
 }
 
 func customersChunk(importID uuid.UUID, created, incomplete, failed int, last bool, when time.Time) bulkimport.ChunkFacts {
@@ -85,7 +85,7 @@ func TestOrdersChunks_RecordOpeningBillsChunks(t *testing.T) {
 	tid, importID := uuid.New(), uuid.New()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	facts := customersChunk(importID, 5, 0, 1, true, at)
-	facts.Kind, facts.FileName = bulkimport.KindOpeningBills, "open-bills.xlsx"
+	facts.Kind, facts.FileName = bulkimport.KindOpeningReceivables, "open-bills.xlsx"
 	evt := &ordersevents.OpeningBillsImportedV1{ChunkFacts: facts, TenantID: tid.String(),
 		ReceivableIDs: []uuid.UUID{uuid.New()}, PayableIDs: []uuid.UUID{uuid.New()}}
 	for range 2 {
@@ -97,7 +97,7 @@ func TestOrdersChunks_RecordOpeningBillsChunks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
-	if e.Created() != 5 || e.Failed() != 1 || e.Kind() != string(bulkimport.KindOpeningBills) {
+	if e.Created() != 5 || e.Failed() != 1 || e.Kind() != string(bulkimport.KindOpeningReceivables) {
 		t.Fatalf("entry = created %d failed %d kind %s; want 5, 1, opening_bills", e.Created(), e.Failed(), e.Kind())
 	}
 	other := tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString()))

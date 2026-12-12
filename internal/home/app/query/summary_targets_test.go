@@ -50,8 +50,7 @@ func TestOwnerHome_SalesTarget_NoGoalWhileNoTargetIsSet(t *testing.T) {
 func TestRepHome_Target_IsTheCallersOwn_AndAbsentWithoutOne(t *testing.T) {
 	t.Parallel()
 	rep := "22222222-2222-2222-2222-222222222222"
-	own, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: rep})
-	require.NoError(t, err)
+	own := leadscope.Resolve(leadscope.Input{MembershipID: rep}, nil)
 	run := func(o *fakeOrders) query.Summary {
 		s, err := handler(o, &fakeLeads{}, &fakeAssigned{}).Handle(t.Context(), query.Query{
 			TenantID: tenantID, MembershipID: rep, Kind: query.KindRep, Has: has("orders.orders.read"), Scope: own, Tier: "own",
@@ -75,8 +74,9 @@ func TestRepHome_ATeamCaller_SeesTheirTeamAgainstTargets(t *testing.T) {
 		goals:       map[string]int64{a: 900, mgr: 100},
 	}
 	names := &fakeIdentity{names: map[string]homefacts.MemberName{a: {PersonID: "p-a", Name: "Asha"}, mgr: {PersonID: "p-m", Name: "Manoj"}}}
-	scope, err := leadscope.Resolve(t.Context(), fakeTeam{a}, tenantID, leadscope.Input{MembershipID: mgr, Team: true})
+	nodes, err := fakeTeam{a}.Subtree(t.Context(), tenantID, mgr)
 	require.NoError(t, err)
+	scope := leadscope.Resolve(leadscope.Input{MembershipID: mgr, Team: true}, nodes)
 	s, err := handlerFull(deps{o: o, id: names}).Handle(t.Context(), query.Query{
 		TenantID: tenantID, MembershipID: mgr, Kind: query.KindRep, Has: has("orders.orders.read", "identity.users.view"), Scope: scope, Tier: "team",
 	})
@@ -139,10 +139,10 @@ func TestOwnerHome_EverySalesFactReadsThePolicysBasis(t *testing.T) {
 func TestRepHome_TargetsToSet_FromDay25_IsOrdersCountForTheCallersReach(t *testing.T) {
 	t.Parallel()
 	mgr, a := "22222222-2222-2222-2222-222222222222", "33333333-3333-3333-3333-333333333333"
-	scope, err := leadscope.Resolve(t.Context(), fakeTeam{a}, tenantID, leadscope.Input{MembershipID: mgr, Team: true})
+	nodes, err := fakeTeam{a}.Subtree(t.Context(), tenantID, mgr)
 	require.NoError(t, err)
-	reach, err := leadscope.ResolveReach(t.Context(), fakeTeam{a}, tenantID, leadscope.ReachInput{MembershipID: mgr, Team: true})
-	require.NoError(t, err)
+	scope := leadscope.Resolve(leadscope.Input{MembershipID: mgr, Team: true}, nodes)
+	reach := leadscope.ResolveReach(leadscope.ReachInput{MembershipID: mgr, Team: true}, nodes)
 	ask := func(day int, bound bool) (query.Summary, *fakeTargets) {
 		targets := &fakeTargets{toSet: 1}
 		h := query.NewSummaryHandler(query.Deps{

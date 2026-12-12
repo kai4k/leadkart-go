@@ -46,7 +46,7 @@ type rig struct {
 func newRig() *rig { return &rig{entries: importlogtest.NewFakeRepository()} }
 
 func (r *rig) handler() command.RecordChunkHandler {
-	return command.NewRecordChunkHandler(tenantUoW{tenants: &r.tenants}, r.entries, r.entries)
+	return command.NewRecordChunkHandler(tenantUoW{tenants: &r.tenants}, r.entries.Chunks(), r.entries)
 }
 
 func facts(chunk uuid.UUID, created, failed int, last bool, when time.Time) bulkimport.ChunkFacts {

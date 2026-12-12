@@ -130,7 +130,7 @@ type HandoverDeps struct {
 	Store    HandoverStore
 	// Team is the reporting tree a team-scoped caller's write scope is resolved over (ADR 0076 W5);
 	// a caller whose scope is the company never reads it.
-	Team  leadscope.TeamReader
+	Team  TeamReader
 	NewID func() string
 }
 
@@ -151,9 +151,16 @@ type handoverScopes struct{ leads, tasks leadscope.Scope }
 
 func (h MarkMemberLeftHandler) scopesOf(ctx context.Context, tenantID tenant.ID, actor authority.Actor, leads, tasks membership.HandoverReach) (handoverScopes, error) {
 	resolve := func(r membership.HandoverReach) (leadscope.Scope, error) {
-		return leadscope.Resolve(ctx, h.handover.Team, tenancy.ID(tenantID.String()), leadscope.Input{
-			MembershipID: actor.MembershipID().String(), All: r.All, Team: r.Team,
-		})
+		in := leadscope.Input{MembershipID: actor.MembershipID().String(), All: r.All, Team: r.Team}
+		var subtree []hierarchy.Node
+		if root := in.TeamRoot(); root != "" {
+			nodes, err := h.handover.Team.Subtree(ctx, tenancy.ID(tenantID.String()), root)
+			if err != nil {
+				return leadscope.Scope{}, err
+			}
+			subtree = nodes
+		}
+		return leadscope.Resolve(in, subtree), nil
 	}
 	ls, err := resolve(leads)
 	if err != nil {

@@ -95,8 +95,8 @@ func (r *CustomerAccountRepository) loadOrDefault(ctx context.Context, q *db.Que
 	return a, err
 }
 
-// Get returns the stored account or the all-defaults one.
-func (r *CustomerAccountRepository) Get(ctx context.Context, tenantID tenant.ID, leadID string) (*customeraccount.Account, error) {
+// GetByID returns the stored account or the all-defaults one.
+func (r *CustomerAccountRepository) GetByID(ctx context.Context, tenantID tenant.ID, leadID string) (*customeraccount.Account, error) {
 	tid, lid, err := parseAccountKey(tenantID, leadID)
 	if err != nil {
 		return nil, err

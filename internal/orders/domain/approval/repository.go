@@ -18,13 +18,13 @@ type Repository interface {
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*Request) (bool, error)) error
 	// ListOpenByQuotation returns the ids of the quotation's pending and approved discount requests.
 	ListOpenByQuotation(ctx context.Context, tenantID tenant.ID, quotationID string) ([]ID, error)
-	// HasApprovedForRevision reports whether the quotation revision has an approved discount request.
-	HasApprovedForRevision(ctx context.Context, tenantID tenant.ID, quotationID string, revision int64) (bool, error)
+	// ExistsApprovedForRevision reports whether the quotation revision has an approved discount request.
+	ExistsApprovedForRevision(ctx context.Context, tenantID tenant.ID, quotationID string, revision int64) (bool, error)
 	// GetLatestForRevision returns the newest discount request on the quotation revision, any state,
 	// or nil when there is none.
 	GetLatestForRevision(ctx context.Context, tenantID tenant.ID, quotationID string, revision int64) (*Request, error)
-	// List returns one keyset page of requests, newest first.
-	List(ctx context.Context, tenantID tenant.ID, f ListFilter) ([]*Request, error)
+	// ListByFilter returns one keyset page of requests, newest first.
+	ListByFilter(ctx context.Context, tenantID tenant.ID, f ListFilter) ([]*Request, error)
 }
 
 // ListFilter selects a page. Mine lists the requester's own requests (any state). Otherwise it is

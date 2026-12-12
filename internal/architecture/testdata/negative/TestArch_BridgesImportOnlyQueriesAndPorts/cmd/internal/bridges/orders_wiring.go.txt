@@ -1,0 +1,6 @@
+// Fixture: wiring may construct adapters; the gate must not report this file.
+package bridges
+
+import ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+
+var _ = ordersadapters.NewOrderRepository

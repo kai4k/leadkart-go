@@ -138,7 +138,7 @@ func (v *SecurityStampValidator) IsSessionLive(ctx context.Context, sessionID, o
 	if v.sessions == nil || sessionID == "" {
 		return false, nil
 	}
-	sess, err := v.sessions.Get(ctx, sessionID)
+	sess, err := v.sessions.GetByID(ctx, sessionID)
 	if errors.Is(err, impersonation.ErrSessionNotFound) {
 		return false, nil
 	}

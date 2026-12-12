@@ -87,7 +87,7 @@ type Query struct {
 	// Approvals is the caller's own approver queue, bound by the port; nil decides nothing.
 	// The approvals widget and the permission-requests row of "today" follow it exactly
 	// (review RG1-I2), never a permission alone.
-	Approvals homefacts.ApprovalQueue
+	Approvals ApprovalQueue
 	// TargetReach resolves whom the caller sets sales targets for (authn.ResolveReach over
 	// orders.targets.manage), bound by the port and read only when the "targets to set" row is
 	// asked (from day 25); nil reaches nobody.
@@ -108,32 +108,32 @@ type Summary struct {
 
 // Deps are the facts the Home composes: each module states its own, nobody imports anyone.
 type Deps struct {
-	Orders homefacts.OrdersFacts
+	Orders OrdersFacts
 	// Leads names the customer leads of the rows: CRM's one batched contact read (RG2-M8).
-	Leads     leadcontact.ContactReader
-	Companies homefacts.CompanyNamer
+	Leads     ContactReader
+	Companies CompanyNamer
 	// Assigned answers which leads the scope's members hold (the source the module lists use).
-	Assigned  leadscope.LeadSource
-	Dispatch  homefacts.DispatchReader
-	Inventory homefacts.InventoryFacts
-	Reminders homefacts.ReminderReader
-	Identity  homefacts.IdentityReader
+	Assigned  LeadSource
+	Dispatch  DispatchReader
+	Inventory InventoryFacts
+	Reminders ReminderReader
+	Identity  IdentityReader
 	// Targets counts the members still without next month's target (the "targets to set" row).
-	Targets homefacts.TargetCounter
+	Targets TargetCounter
 	Now     func() time.Time
 }
 
 // SummaryHandler composes the Home.
 type SummaryHandler struct {
-	targets   homefacts.TargetCounter
-	orders    homefacts.OrdersFacts
-	leads     leadcontact.ContactReader
-	companies homefacts.CompanyNamer
-	assigned  leadscope.LeadSource
-	dispatch  homefacts.DispatchReader
-	inventory homefacts.InventoryFacts
-	reminders homefacts.ReminderReader
-	identity  homefacts.IdentityReader
+	targets   TargetCounter
+	orders    OrdersFacts
+	leads     ContactReader
+	companies CompanyNamer
+	assigned  LeadSource
+	dispatch  DispatchReader
+	inventory InventoryFacts
+	reminders ReminderReader
+	identity  IdentityReader
 	now       func() time.Time
 }
 
@@ -207,11 +207,15 @@ func (h SummaryHandler) Handle(ctx context.Context, q Query) (Summary, error) {
 	// restriction reaches nothing (fail closed), never the whole company.
 	r := homefacts.LeadRestriction{Restricted: true}
 	if n.leadScoped() {
-		leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.assigned, q.TenantID)
-		if err != nil {
-			return Summary{}, fmt.Errorf("home summary: scope: %w", err)
+		members, restricted := q.Scope.LeadFilter()
+		r = homefacts.LeadRestriction{Restricted: restricted}
+		if restricted && len(members) > 0 {
+			leadIDs, err := h.assigned.LeadIDsAssignedTo(ctx, q.TenantID, members)
+			if err != nil {
+				return Summary{}, fmt.Errorf("home summary: scope: %w", err)
+			}
+			r.LeadIDs = leadIDs
 		}
-		r = homefacts.LeadRestriction{Restricted: restricted, LeadIDs: leadIDs}
 	}
 
 	g, name, err := h.gather(ctx, q, r, clk, n)

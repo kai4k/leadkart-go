@@ -17,7 +17,7 @@ import (
 )
 
 // membershipsWithSuperAdmin overrides the shared fake's
-// HasActiveSuperAdmin (which always conservatively returns false) so
+// ExistsActiveSuperAdmin (which always conservatively returns false) so
 // tenant-lifecycle tests can exercise the platform-tenant-deletion
 // guard from [tenant_lifecycle.go ensureNotPlatformTenant]. `hasErr`
 // triggers the generic-error wrap path; `hasFlag` triggers the
@@ -28,7 +28,7 @@ type membershipsWithSuperAdmin struct {
 	hasErr  error
 }
 
-func (m *membershipsWithSuperAdmin) HasActiveSuperAdmin(_ context.Context, _ tenant.ID) (bool, error) {
+func (m *membershipsWithSuperAdmin) ExistsActiveSuperAdmin(_ context.Context, _ tenant.ID) (bool, error) {
 	if m.hasErr != nil {
 		return false, m.hasErr
 	}
@@ -36,7 +36,7 @@ func (m *membershipsWithSuperAdmin) HasActiveSuperAdmin(_ context.Context, _ ten
 }
 
 // platformTenantMembers returns a membership repo that reports
-// HasActiveSuperAdmin=true — i.e. the supplied tenant holds a
+// ExistsActiveSuperAdmin=true — i.e. the supplied tenant holds a
 // SuperAdmin role-holder + is therefore the platform tenant.
 func platformTenantMembers() *membershipsWithSuperAdmin {
 	return &membershipsWithSuperAdmin{
@@ -46,7 +46,7 @@ func platformTenantMembers() *membershipsWithSuperAdmin {
 }
 
 // boomingPlatformGuard returns a membership repo whose
-// HasActiveSuperAdmin call fails. Exercises the wrapped
+// ExistsActiveSuperAdmin call fails. Exercises the wrapped
 // `"platform-tenant guard: %w"` branch.
 func boomingPlatformGuard(err error) *membershipsWithSuperAdmin {
 	return &membershipsWithSuperAdmin{
@@ -289,7 +289,7 @@ func TestSuspendTenant_PlatformTenant_RejectsBeforeTransition(t *testing.T) {
 }
 
 // TestSuspendTenant_GuardErrorWrapped exercises the wrapped-error path:
-// a generic HasActiveSuperAdmin failure surfaces as
+// a generic ExistsActiveSuperAdmin failure surfaces as
 // `"platform-tenant guard: %w"` — operators MUST see the underlying
 // driver error, not a silently-swallowed guard.
 func TestSuspendTenant_GuardErrorWrapped(t *testing.T) {

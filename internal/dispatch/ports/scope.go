@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -34,7 +35,11 @@ func orderInScope(ctx context.Context, a app.Application, tid tenant.ID, orderID
 	if err != nil || !found {
 		return false, err
 	}
-	return scope.CanSeeLead(ctx, a.LeadAssignments, tenancy.ID(tid), lead)
+	assignee, found, err := a.LeadAssignments.AssigneeOf(ctx, tenancy.ID(tid), lead)
+	if err != nil {
+		return false, fmt.Errorf("order lead assignee: %w", err)
+	}
+	return scope.SeesLead(assignee, found), nil
 }
 
 // requireNoteInScope is the first step of every write on a note (ADR 0076 W11): the

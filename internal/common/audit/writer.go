@@ -67,13 +67,13 @@ type Writer struct {
 
 // NewWriter wires the writer. `now` is the explicit time source per
 // the clock-injection refactor — composition root wires `time.Now`.
-// Nil → time.Now.
+// A nil clock panics (a wiring bug).
 func NewWriter(pool *pgxpool.Pool, log *slog.Logger, now func() time.Time) *Writer {
 	if log == nil {
 		panic("audit: NewWriter log required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("audit: NewWriter clock required")
 	}
 	return &Writer{pool: pool, log: log, now: now}
 }

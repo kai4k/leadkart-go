@@ -303,7 +303,7 @@ func TestSetCustomerAccount(t *testing.T) {
 		return h.Handle(t.Context(), cmd)
 	}
 	require.NoError(t, set(0, nil))
-	a, err := accounts.Get(t.Context(), tid, lead)
+	a, err := accounts.GetByID(t.Context(), tid, lead)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, a.Version())
 	require.Equal(t, 45, *a.TermsDays())
@@ -311,7 +311,7 @@ func TestSetCustomerAccount(t *testing.T) {
 	require.ErrorIs(t, set(0, nil), customeraccount.ErrVersionConflict, "a stale version is refused")
 	require.ErrorIs(t, set(1, func(c *command.SetCustomerAccountCommand) { c.Reason = "" }), customeraccount.ErrInvalid)
 	require.NoError(t, set(1, func(c *command.SetCustomerAccountCommand) { c.TermsDays, c.LimitPaise = nil, nil }))
-	a, _ = accounts.Get(t.Context(), tid, lead)
+	a, _ = accounts.GetByID(t.Context(), tid, lead)
 	require.Nil(t, a.TermsDays(), "null restores the company default")
 	require.EqualValues(t, 2, a.Version())
 }

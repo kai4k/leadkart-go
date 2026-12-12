@@ -34,17 +34,17 @@ func NewImpersonationInMemoryStore(now func() time.Time) *ImpersonationInMemoryS
 
 var _ impersonation.Store = (*ImpersonationInMemoryStore)(nil)
 
-// Put satisfies [impersonation.Store].
-func (s *ImpersonationInMemoryStore) Put(_ context.Context, sess impersonation.Session) error {
+// Add satisfies [impersonation.Store].
+func (s *ImpersonationInMemoryStore) Add(_ context.Context, sess impersonation.Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sessions[sess.ID()] = sess
 	return nil
 }
 
-// Get satisfies [impersonation.Store]. Evicts and returns
+// GetByID satisfies [impersonation.Store]. Evicts and returns
 // [impersonation.ErrSessionNotFound] for expired sessions.
-func (s *ImpersonationInMemoryStore) Get(_ context.Context, id string) (impersonation.Session, error) {
+func (s *ImpersonationInMemoryStore) GetByID(_ context.Context, id string) (impersonation.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[id]
@@ -58,8 +58,8 @@ func (s *ImpersonationInMemoryStore) Get(_ context.Context, id string) (imperson
 	return sess, nil
 }
 
-// Delete satisfies [impersonation.Store]. Idempotent.
-func (s *ImpersonationInMemoryStore) Delete(_ context.Context, id string) error {
+// Remove satisfies [impersonation.Store]. Idempotent.
+func (s *ImpersonationInMemoryStore) Remove(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.sessions, id)

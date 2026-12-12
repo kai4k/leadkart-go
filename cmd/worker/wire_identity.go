@@ -1,0 +1,73 @@
+// wire_identity.go — the worker side of the Identity module: the subscribers that keep sessions and
+// security stamps honest, the hand-over results, and the phantom failed-login purge.
+package main
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/riverqueue/river"
+
+	"github.com/leadkart/leadkart-go/internal/common/cache"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	identityjobs "github.com/leadkart/leadkart-go/internal/identity/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/subscribers"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// wireIdentity wires Identity's subscribers and its purge job. signingKey is the server secret the
+// phantom lockout repository is built with (the purge never touches a key; it deletes by age);
+// results is the hand-over results subscriber the hand-over wiring built.
+func wireIdentity(deps hostDeps, workers *river.Workers, signingKey string, results *subscribers.HandoverResults) (moduleWiring, error) {
+	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
+	subWiring := buildSubscriberWiring(pool, deps.Cache)
+	handlers := subscribers.Handlers(subWiring.Families, subWiring.StampCache, logger, time.Now)
+	handlers = append(handlers, subscribers.HandoverResultHandlers(results)...)
+
+	// Identity: purge dead rows of the phantom failed-login counter (ADR 0068 D12).
+	// The repository is built with the same server secret the API uses, but the
+	// purge never touches a key; it deletes by age.
+	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, []byte(signingKey))
+	if err := river.AddWorkerSafely(workers, identityjobs.NewLoginPhantomPurgeWorker(phantomLockout, logger, time.Now)); err != nil {
+		return moduleWiring{}, fmt.Errorf("register login phantom purge worker: %w", err)
+	}
+	return moduleWiring{
+		handlers: handlers,
+		periodics: []*river.PeriodicJob{
+			river.NewPeriodicJob(
+				river.PeriodicInterval(identityjobs.LoginPhantomPurgeInterval),
+				func() (river.JobArgs, *river.InsertOpts) {
+					return identityjobs.LoginPhantomPurgeJob{}, nil
+				},
+				&river.PeriodicJobOpts{RunOnStart: false},
+			),
+		},
+	}, nil
+}
+
+// subscriberWiring groups the repos + cache facade the cmd/worker
+// subscribers need. Constructed inside the worker process — distinct
+// from cmd/api's identityWiring which carries Issuer + StampValidator
+// (request-path concerns the worker doesn't have).
+type subscriberWiring struct {
+	Persons    *adapters.PersonRepository
+	Families   *adapters.RefreshTokenFamilyRepository
+	StampCache *adapters.SecurityStampCache
+}
+
+// buildSubscriberWiring constructs the minimal wiring set the
+// subscriber-side of Identity needs. Tests can call this directly with
+// a testcontainers pool + miniredis-backed HybridCache.
+func buildSubscriberWiring(pool *pgxpool.Pool, hybridCache *cache.HybridCache) subscriberWiring {
+	tx := pg.NewTransactor(pool)
+	persons := adapters.NewPersonRepository(pool, tx)
+	families := adapters.NewRefreshTokenFamilyRepository(pool, tx)
+	stampCache := adapters.NewSecurityStampCache(hybridCache, adapters.NewLoginRepository(pool, tx))
+	return subscriberWiring{
+		Persons:    persons,
+		Families:   families,
+		StampCache: stampCache,
+	}
+}

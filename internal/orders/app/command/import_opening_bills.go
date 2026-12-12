@@ -74,7 +74,6 @@ type ImportOpeningBillsHandler struct {
 	payables    OpeningPayables
 	ledger      bulkimport.Ledger
 	events      OutboxEnqueuer
-	budget      bulkimport.Limiter
 	now         func() time.Time
 	newID       func() string
 	newChunkID  func() uuid.UUID
@@ -82,15 +81,15 @@ type ImportOpeningBillsHandler struct {
 
 // NewImportOpeningBillsHandler wires the handler; every dependency is required.
 func NewImportOpeningBillsHandler(uow pg.TenantUnitOfWork, receivables openingreceivable.Repository, accounts customeraccount.Repository,
-	rules CreditRulesReader, payables OpeningPayables, ledger bulkimport.Ledger, events OutboxEnqueuer, budget bulkimport.Limiter,
+	rules CreditRulesReader, payables OpeningPayables, ledger bulkimport.Ledger, events OutboxEnqueuer,
 	now func() time.Time, newID func() string, newChunkID func() uuid.UUID,
 ) ImportOpeningBillsHandler {
 	if uow == nil || receivables == nil || accounts == nil || rules == nil || payables == nil || ledger == nil || events == nil ||
-		budget == nil || now == nil || newID == nil || newChunkID == nil {
+		now == nil || newID == nil || newChunkID == nil {
 		panic("command: NewImportOpeningBillsHandler requires every dependency")
 	}
 	return ImportOpeningBillsHandler{uow: uow, receivables: receivables, accounts: accounts, rules: rules, payables: payables,
-		ledger: ledger, events: events, budget: budget, now: now, newID: newID, newChunkID: newChunkID}
+		ledger: ledger, events: events, now: now, newID: newID, newChunkID: newChunkID}
 }
 
 // Handle runs a dry run (reads only: every row's state), a commit (one tenant transaction: triage, the
@@ -99,7 +98,7 @@ func NewImportOpeningBillsHandler(uow pg.TenantUnitOfWork, receivables openingre
 // without a command id is [bulkimport.ErrCommandIDRequired]; a key another commit claimed meanwhile is
 // the ledger's [bulkimport.ErrConflict]; any failure of either side fails the chunk whole.
 func (h ImportOpeningBillsHandler) Handle(ctx context.Context, cmd ImportOpeningBillsCommand) (bulkimport.LandingResult, error) {
-	if err := bulkimport.Begin(h.budget, bulkimport.Start{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
+	if err := bulkimport.CheckStart(bulkimport.Start{Actor: cmd.Actor,
 		ImportID: cmd.Request.ImportID, DryRun: cmd.Request.DryRun, Retry: cmd.Retry, CommandID: cmd.CommandID}); err != nil {
 		return bulkimport.LandingResult{}, err
 	}
@@ -127,7 +126,7 @@ func (h ImportOpeningBillsHandler) Handle(ctx context.Context, cmd ImportOpening
 // land decides every row and, unless it is a dry run, writes the chunk.
 func (h ImportOpeningBillsHandler) land(ctx context.Context, cmd ImportOpeningBillsCommand) (bulkimport.LandingResult, error) {
 	req := cmd.Request
-	kind := bulkimport.KindOpeningBills
+	kind := bulkimport.KindOpeningReceivables
 	tid := tenancy.ID(cmd.TenantID.String())
 	keys := make([]string, len(req.Rows))
 	for i, r := range req.Rows {
@@ -262,7 +261,7 @@ func (h ImportOpeningBillsHandler) clashes(ctx context.Context, tid tenant.ID, r
 		case recordID != "":
 			reason.RecordID = recordID
 		case earlier:
-			reason.Ref = &bulkimport.Ref{Kind: bulkimport.KindOpeningBills, SourceKey: rs[j].Key}
+			reason.Ref = &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: rs[j].Key}
 			inChunk[i] = j
 		default:
 			first[b.natural()] = i
@@ -382,7 +381,7 @@ func (h ImportOpeningBillsHandler) write(ctx context.Context, cmd ImportOpeningB
 		return err
 	}
 	facts, err := bulkimport.Commit(ctx, h.ledger, bulkimport.Chunk{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor,
-		ImportID: importID, Kind: bulkimport.KindOpeningBills, FileName: cmd.Request.FileName, Retry: cmd.Retry,
+		ImportID: importID, Kind: bulkimport.KindOpeningReceivables, FileName: cmd.Request.FileName, Retry: cmd.Retry,
 		LastChunk: cmd.Request.LastChunk}, rows, holds, h.newChunkID(), at)
 	if err != nil {
 		return fmt.Errorf("opening bills import: %w", err)

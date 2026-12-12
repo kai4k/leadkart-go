@@ -158,7 +158,7 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 	if err != nil {
 		return CreateImpersonationSessionResult{}, fmt.Errorf("%w: %w", ErrImpersonationInvalid, err)
 	}
-	if err := h.store.Put(ctx, sess); err != nil {
+	if err := h.store.Add(ctx, sess); err != nil {
 		return CreateImpersonationSessionResult{}, fmt.Errorf("create_impersonation_session: persist: %w", err)
 	}
 
@@ -273,7 +273,7 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 	if cmd.SessionID == "" {
 		return errors.New("end_impersonation_session: session id required")
 	}
-	sess, err := h.store.Get(ctx, cmd.SessionID)
+	sess, err := h.store.GetByID(ctx, cmd.SessionID)
 	if errors.Is(err, impersonation.ErrSessionNotFound) {
 		return nil // idempotent
 	}
@@ -283,7 +283,7 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 	if sess.OperatorID() != cmd.OperatorID {
 		return nil // collapse cross-operator delete into idempotent no-op
 	}
-	if err := h.store.Delete(ctx, cmd.SessionID); err != nil {
+	if err := h.store.Remove(ctx, cmd.SessionID); err != nil {
 		return fmt.Errorf("end_impersonation_session: delete: %w", err)
 	}
 	return nil

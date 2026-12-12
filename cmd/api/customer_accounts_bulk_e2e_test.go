@@ -27,6 +27,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
@@ -61,10 +62,10 @@ type customersWorld struct {
 func newCustomersWorld(t *testing.T, prefix string) *customersWorld {
 	t.Helper()
 	var orders ordersapp.Application
-	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
-		crm := buildCrmApp(pool, time.Now).App
-		imports := buildImportsApp(pool, time.Now)
-		orders = buildOrdersApp(pool, nil, importDeps{Ledger: importLedger(imports), Budget: w.BulkImport})
+	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+		crm := wireCrm(depsOf(pool, time.Now))
+		imports := wireImports(depsOf(pool, time.Now))
+		orders = wireOrders(depsOf(pool, nil), importDeps{Ledger: importLedger(imports)})
 		return crm, orders, []serverOption{withImports(imports)}
 	})
 	return &customersWorld{f: f, owner: f.registerAndLogin(t, prefix), orders: orders,
@@ -373,8 +374,8 @@ func TestImportCustomerAccounts_ARetryThatLosesItsPhoneIsAConflict(t *testing.T)
 	leads := crmadapters.NewCrmLeadRepository(w.f.Pool, tx)
 	h := orderscommand.NewImportCustomerAccountsHandler(tx,
 		blindToPhones{bridges.CustomerLeads{Phones: crmquery.NewLeadsByPhoneHandler(leads), Import: crmcommand.NewImportCustomerLeadsHandler(leads, time.Now)}},
-		ordersadapters.NewCustomerAccountRepository(w.f.Pool, tx), importLedger(buildImportsApp(w.f.Pool, time.Now)),
-		ordersadapters.NewOutboxEnqueuer(), openBudget{}, time.Now, func() string { return ids.NewV7().String() }, ids.NewV7)
+		ordersadapters.NewCustomerAccountRepository(w.f.Pool, tx), importLedger(wireImports(depsOf(w.f.Pool, time.Now))),
+		ordersadapters.NewOutboxEnqueuer(), time.Now, func() string { return ids.NewV7().String() }, ids.NewV7)
 	err := tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
 		_, err := h.Handle(ctx, retryOf(w, tid, orderscommand.ImportCustomerRow{Key: "R1", Name: "Sharma Medicals Branch", Phone: "9829012345"}))
 		return err
@@ -383,7 +384,7 @@ func TestImportCustomerAccounts_ARetryThatLosesItsPhoneIsAConflict(t *testing.T)
 		t.Fatalf("retry = %v, want bulkimport.ErrConflict", err)
 	}
 	rec := httptest.NewRecorder()
-	if !bulkimport.WriteError(rec, err) || rec.Code != http.StatusConflict {
+	if !bulkimporthttp.WriteError(rec, err) || rec.Code != http.StatusConflict {
 		t.Fatalf("answered %d, want 409", rec.Code)
 	}
 }

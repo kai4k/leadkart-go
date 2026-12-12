@@ -1,0 +1,19 @@
+// Fixture: repository methods outside the closed grammar, in a file not named repository.go.
+package inbox
+
+import "context"
+
+type Repository interface {
+	Add(ctx context.Context, r Row) error
+	GetByID(ctx context.Context, id string) (Row, error)
+	AddOrRefreshTwins(ctx context.Context, rows []Row) error
+	GetOrCreate(ctx context.Context, id string) (Row, error)
+	ListOrders(ctx context.Context) ([]Row, error)
+}
+
+type TargetStore interface {
+	UpdateMonth(ctx context.Context, fn func(Row) error) error
+	Save(ctx context.Context, r Row) error
+}
+
+type Row struct{}

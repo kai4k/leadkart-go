@@ -73,6 +73,7 @@ func azServeApp(t *testing.T, a app.Application, c *jwt.Claims, method, path, bo
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, logger, a, tokenVerifier{"tok": c}, stubStampValidator{})
+	ports.AddBulkRoutes(mux, logger, a, everyAttempt{}, tokenVerifier{"tok": c}, stubStampValidator{})
 	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")

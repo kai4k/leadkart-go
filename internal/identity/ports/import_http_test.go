@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 )
 
@@ -32,7 +33,7 @@ func TestImportUsersHTTP_MapsAnswers(t *testing.T) {
 		{"refused chunk", fmt.Errorf("wrapped: %w", refused), http.StatusUnprocessableEntity, bulkimport.ErrCodeChunkRefused, "", 2},
 		{"company changed", fmt.Errorf("import: %w", bulkimport.ErrConflict), http.StatusConflict, bulkimport.ErrCodeConflict, "", 0},
 		{"commit without X-Command-Id", fmt.Errorf("import: %w", bulkimport.ErrCommandIDRequired), http.StatusBadRequest, bulkimport.ErrCodeCommandIDRequired, "", 0},
-		{"budget spent", &bulkimport.RateLimitedError{RetryAfter: 1500 * time.Millisecond}, http.StatusTooManyRequests, bulkimport.ErrCodeRateLimited, "2", 0},
+		{"budget spent", &bulkimporthttp.RateLimitedError{RetryAfter: 1500 * time.Millisecond}, http.StatusTooManyRequests, bulkimport.ErrCodeRateLimited, "2", 0},
 		{"below admin tier", authority.ErrAdminTierOnly, http.StatusForbidden, ErrCodeAdminTierRequired, "", 0},
 		{"no authority", authority.ErrNoAuthority, http.StatusForbidden, ErrCodeForbidden, "", 0},
 		{"unknown", errors.New("boom"), http.StatusInternalServerError, ErrCodeInternalError, "", 0},

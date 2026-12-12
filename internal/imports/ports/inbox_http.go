@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
@@ -289,7 +290,7 @@ func mapInboxError(w http.ResponseWriter, r *http.Request, log *slog.Logger, wha
 		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeInboxPayloadInvalid, map[string][]string{payload.Field: {payload.Code}})
 	case errors.Is(err, inbox.ErrInvalid) && errors.As(err, &text):
 		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeInboxDismissInvalid, map[string][]string{text.Field: {text.WireCode()}})
-	case bulkimport.WriteError(w, err): // a key or a record another transaction took meanwhile: 409 import_conflict
+	case bulkimporthttp.WriteError(w, err): // a key or a record another transaction took meanwhile: 409 import_conflict
 	default:
 		log.ErrorContext(r.Context(), what+" failed", "err", err)
 		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")

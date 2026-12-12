@@ -32,7 +32,7 @@ func silentLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, 
 
 func newSub() (*subscribers.IdentityChunksSubscriber, *importlogtest.FakeRepository) {
 	repo := importlogtest.NewFakeRepository()
-	return subscribers.NewIdentityChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo, repo), silentLog()), repo
+	return subscribers.NewIdentityChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo.Chunks(), repo), silentLog()), repo
 }
 
 func chunk(importID uuid.UUID, created, failed int, last bool, when time.Time) bulkimport.ChunkFacts {

@@ -17,12 +17,13 @@ import (
 // The set is users.create and users.import (bulk import adds members too: the same
 // rule, plan 2026-12-07) plus the two company commerce settings permissions (owner
 // ruling 2026-11-23, ADR 0070: only the company's Owner / Admin tier changes them) and the
-// workbook importer's three import permissions (ADR 0081: an import is the Owner and Admin's).
+// workbook importer's import permissions (ADR 0081: an import is the Owner and Admin's; crm.customers.import
+// joined them with the customers kind, conformance design §4.3).
 func TestAdminTierOnly_TheSetIsExactlyAddingUsersAndTheCompanySettingsWrites(t *testing.T) {
 	t.Parallel()
 	p := permission.IdentityPermissions
 	want := []string{p.Users.Create, p.Users.Import, p.CompanySettings.Manage, p.CompanySettings.TaxManage,
-		p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Orders.Customers.Import}
+		p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Orders.Customers.Import, p.Crm.Customers.Import}
 	if got := authority.AdminTierOnlyPermissions(); !slices.Equal(got, want) {
 		t.Fatalf("admin-tier-only set = %v, want exactly %v", got, want)
 	}

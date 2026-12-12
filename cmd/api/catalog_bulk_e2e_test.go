@@ -196,12 +196,12 @@ func TestE2E_CatalogBulk_ByAnOperator(t *testing.T) {
 // A retry from the Import inbox runs inside its caller's transaction (P27): without one it is
 // refused and nothing lands; inside one, the held row lands with the transaction.
 func TestE2E_CatalogBulk_ARetryLandsInTheCallersTransaction(t *testing.T) {
-	fx, w := newE2EChainFixture(t, nil)
+	fx, _ := newE2EChainFixture(t, nil)
 	c := catalogClient{f: fx, owner: fx.registerAndLogin(t, "catalogretry")}
 	importID := uuid.New()
 	wantCatalogStates(t, "products", c.products(t, importID, inventorycommand.ImportProductRow{Key: "P9", Name: "LATE PRODUCT"}), bulkimport.StateIncomplete)
 
-	inv := buildInventoryApp(fx.Pool, nil, importDeps{Ledger: importLedger(buildImportsApp(fx.Pool, time.Now)), Budget: w.BulkImport})
+	inv := wireInventory(depsOf(fx.Pool, nil), importDeps{Ledger: importLedger(wireImports(depsOf(fx.Pool, time.Now)))})
 	tid := tenant.ID(c.owner.TenantID)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(c.owner.TenantID))
 	cmd := inventorycommand.ImportBatchesCommand{TenantID: tid, Retry: true,

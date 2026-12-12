@@ -78,13 +78,13 @@ type ImportProductsHandler struct {
 
 // NewImportProductsHandler wires the handler; every dependency is required (a nil now is time.Now).
 func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, policy sellability.PolicyReader, suppliers SupplierFactsReader,
-	ledger bulkimport.Ledger, events OutboxEnqueuer, budget bulkimport.Limiter,
+	ledger bulkimport.Ledger, events OutboxEnqueuer,
 	now func() time.Time, newProductID func() product.ID, newChunkID func() uuid.UUID,
 ) ImportProductsHandler {
 	if now == nil {
 		now = time.Now
 	}
-	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, budget: budget, now: now, newChunkID: newChunkID}
+	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, now: now, newChunkID: newChunkID}
 	d.check("NewImportProductsHandler")
 	if products == nil || policy == nil || newProductID == nil {
 		panic("command: NewImportProductsHandler all dependencies required")
@@ -94,7 +94,7 @@ func NewImportProductsHandler(uow pg.UnitOfWork, products product.Repository, po
 
 // Handle lands the chunk and answers every row's state, in row order (with the record ids on a
 // commit). Errors: completeness.ErrAuthor, bulkimport.ErrCommandIDRequired,
-// *bulkimport.RateLimitedError, bulkimport.ErrConflict (the company changed under the commit),
+// bulkimport.ErrConflict (the company changed under the commit),
 // pg.ErrNoActiveTx (a retry without its caller's transaction), and a product the domain refuses
 // once its values are normalised (a defect, never the row's fault); nothing is written then.
 func (h ImportProductsHandler) Handle(ctx context.Context, cmd ImportProductsCommand) (bulkimport.LandingResult, error) {

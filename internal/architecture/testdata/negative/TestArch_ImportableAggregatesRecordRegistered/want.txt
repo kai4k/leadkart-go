@@ -1,0 +1,2 @@
+internal/purchase/domain/supplier:New
+internal/orders/domain/customeraccount:NewImported

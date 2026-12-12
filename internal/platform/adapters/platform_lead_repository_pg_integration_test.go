@@ -5,7 +5,7 @@
 //   execution.
 //
 // SQL-contract coverage (ADR 0062, TDL Test Pyramid):
-//   - MarketplaceBrowse SELECT column-set (H12): must omit PII columns
+//   - ListForMarketplace SELECT column-set (H12): must omit PII columns
 //     (email / gst_number / pan_number / mobile_e164 / street). Asserted at
 //     the SQL layer because a SELECT * drift would bypass the DTO mapper.
 //
@@ -83,7 +83,7 @@ func TestPlatformLeadRepository_MarketplaceBrowse_OmitsPII(t *testing.T) {
 	leadID := seedPlatformLead(t, repo, contactRepo, tx)
 
 	// Any authenticated tenant can browse (SELECT policy admits unsold rows).
-	got, err := repo.MarketplaceBrowse(t.Context(), platformlead.MarketplaceFilter{},
+	got, err := repo.ListForMarketplace(t.Context(), platformlead.MarketplaceFilter{},
 		pagination.Cursor{}, 50)
 	if err != nil {
 		t.Fatalf("browse: %v", err)

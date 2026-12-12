@@ -157,17 +157,17 @@ func (s Session) IsExpired(now time.Time) bool {
 // `internal/identity/adapters/impersonation_inmemory_store.go` for
 // single-process deployments + tests.
 type Store interface {
-	// Put persists a fresh session.
-	Put(ctx context.Context, s Session) error
+	// Add persists a fresh session.
+	Add(ctx context.Context, s Session) error
 
-	// Get retrieves a session by ID, or [ErrSessionNotFound] if
+	// GetByID retrieves a session by ID, or [ErrSessionNotFound] if
 	// missing or expired. Implementations MUST treat expired sessions
 	// as absent (no separate "expired" branch).
-	Get(ctx context.Context, id string) (Session, error)
+	GetByID(ctx context.Context, id string) (Session, error)
 
-	// Delete removes a session. Idempotent — deleting a non-existent
-	// session returns nil.
-	Delete(ctx context.Context, id string) error
+	// Remove ends a session at once instead of at its TTL. Idempotent:
+	// removing a session that is not there returns nil.
+	Remove(ctx context.Context, id string) error
 
 	// ListByOperator returns every active (non-expired) session for
 	// the supplied operator. Used by GET .../impersonation/sessions —

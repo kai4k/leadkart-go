@@ -38,7 +38,7 @@ func accountChain(t *testing.T, global, person httpmw.LimiterConfig) http.Handle
 	}
 	chain := httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
-		IdempotencyStore:    idempotency.NewInMemoryStore(nil),
+		IdempotencyStore:    idempotency.NewInMemoryStore(time.Now),
 		Now:                 time.Now,
 		IPRateLimit:         global,
 		TrustedProxies:      trusted,
@@ -236,7 +236,7 @@ func TestPublicChain_RefusesAnInconsistentPersonLimit(t *testing.T) {
 	base := func() httpmw.PublicChainConfig {
 		return httpmw.PublicChainConfig{
 			Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
-			IdempotencyStore: idempotency.NewInMemoryStore(nil),
+			IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
 			Now:              time.Now,
 			IPRateLimit:      slowLimit(10),
 		}

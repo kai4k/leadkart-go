@@ -1,0 +1,20 @@
+package bridges
+
+import (
+	"errors"
+
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+)
+
+// OrderStates converts types only: a conversion, a published constant, a composite and a sentinel.
+type OrderStates struct{}
+
+func (OrderStates) Convert(id string, err error) (order.ID, order.Status, orderscommand.ShipOrder, bool) {
+	return order.ID(id), order.StatusShipped, orderscommand.ShipOrder{ID: id}, errors.Is(err, order.ErrNotFound)
+}
+
+// Rank calls domain and command rules: findings.
+func (OrderStates) Rank(s string) (int, bool) {
+	return order.RankOf(order.Status(s)), orderscommand.Decide(orderscommand.ShipOrder{})
+}

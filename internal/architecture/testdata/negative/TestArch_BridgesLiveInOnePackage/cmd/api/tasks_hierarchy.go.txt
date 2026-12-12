@@ -1,0 +1,14 @@
+// Fixture: a port implementation declared in the composition root.
+package main
+
+import (
+	"context"
+
+	taskscommand "github.com/leadkart/leadkart-go/internal/tasks/app/command"
+)
+
+var _ taskscommand.TeamReader = teamReader{}
+
+type teamReader struct{}
+
+func (teamReader) Subtree(ctx context.Context) error { return nil }

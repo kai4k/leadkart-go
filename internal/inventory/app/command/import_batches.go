@@ -43,9 +43,6 @@ func (r ImportBatchRow) SourceKey() string { return r.Key }
 // Label is the row's batch number ([bulkimport.Keyed]).
 func (r ImportBatchRow) Label() string { return r.BatchNumber }
 
-// LabelField names the batch number as the row's label ([bulkimport.LabelFielder]).
-func (r ImportBatchRow) LabelField() string { return importFieldBatchNumber }
-
 // ImportBatchesCommand is one chunk of a batches import, as [ImportProductsCommand].
 type ImportBatchesCommand struct {
 	TenantID  tenant.ID
@@ -78,13 +75,13 @@ type ImportBatchesHandler struct {
 
 // NewImportBatchesHandler wires the handler; every dependency is required (a nil now is time.Now).
 func NewImportBatchesHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, policy sellability.PolicyReader,
-	suppliers SupplierFactsReader, ledger bulkimport.Ledger, events OutboxEnqueuer, budget bulkimport.Limiter,
+	suppliers SupplierFactsReader, ledger bulkimport.Ledger, events OutboxEnqueuer,
 	now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID, newChunkID func() uuid.UUID,
 ) ImportBatchesHandler {
 	if now == nil {
 		now = time.Now
 	}
-	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, budget: budget, now: now, newChunkID: newChunkID}
+	d := importDeps{uow: uow, ledger: ledger, suppliers: suppliers, events: events, now: now, newChunkID: newChunkID}
 	d.check("NewImportBatchesHandler")
 	if batches == nil || movements == nil || policy == nil || newBatchID == nil || newMovementID == nil {
 		panic("command: NewImportBatchesHandler all dependencies required")

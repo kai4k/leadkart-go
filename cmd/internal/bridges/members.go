@@ -14,7 +14,7 @@ import (
 
 // CurrentMemberDirectory is the one "is this member still with the company" probe (Active or
 // Inactive, not Left, ADR 0079) (the shared
-// reporting-tree reader, common/hierarchy/hierarchypg, answers it on the member's own row).
+// reporting-tree reader, identity/adapters ReportingTreePG, answers it on the member's own row).
 type CurrentMemberDirectory interface {
 	IsCurrentMember(ctx context.Context, tenantID tenancy.ID, memberID string) (bool, error)
 }

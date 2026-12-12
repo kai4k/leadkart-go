@@ -1,0 +1,7 @@
+# TestArch_ImportableAggregatesRecordRegistered, purchase: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner P4 (I8, design 4.3, 4.8): the opening_payables kind; both factories record Registered.
+internal/purchase/domain/openingpayable:New
+internal/purchase/domain/openingpayable:NewImported
+# Owner P2 (I8, design 4.8): both supplier factories record Registered.
+internal/purchase/domain/supplier:New
+internal/purchase/domain/supplier:NewImported

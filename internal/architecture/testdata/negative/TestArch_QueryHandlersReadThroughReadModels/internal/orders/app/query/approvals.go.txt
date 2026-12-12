@@ -1,0 +1,6 @@
+// Fixture: a query handler that reads through the write model's repository.
+package query
+
+import "github.com/leadkart/leadkart-go/internal/orders/domain/approval"
+
+type ApprovalsHandler struct{ repo approval.Repository }

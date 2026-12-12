@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -70,19 +69,11 @@ func (e *fakeEnqueuer) EnqueueInTx(_ context.Context, evs ...integrationevents.E
 	return nil
 }
 
-type allowAll struct{ spent int }
-
-func (a *allowAll) Allow(string) (bool, time.Duration) {
-	a.spent++
-	return true, 0
-}
-
 type importRig struct {
 	w          *world
 	h          command.ImportSuppliersHandler
 	ledger     *fakeLedger
 	events     *fakeEnqueuer
-	budget     *allowAll
 	existingID supplier.ID
 }
 
@@ -91,9 +82,9 @@ func newImportRig(t *testing.T) *importRig {
 	w := newWorld(t)
 	r := &importRig{w: w, ledger: &fakeLedger{known: map[string]bulkimport.Known{
 		"S0": {RecordID: newID(), ImportID: uuid.New()},
-	}}, events: &fakeEnqueuer{}, budget: &allowAll{}}
+	}}, events: &fakeEnqueuer{}}
 	r.existingID = w.manufacturer(takenGSTIN)
-	r.h = command.NewImportSuppliersHandler(w.uow, w.suppliers, r.ledger, r.events, r.budget, clock,
+	r.h = command.NewImportSuppliersHandler(w.uow, w.suppliers, r.ledger, r.events, clock,
 		func() supplier.ID { return supplier.ID(newID()) }, uuid.New)
 	return r
 }
@@ -223,7 +214,6 @@ func TestImportSuppliers_ACommitWithoutACommandIDIsRefused(t *testing.T) {
 		Request: bulkimport.LandingRequest[command.ImportSupplierRow]{ImportID: uuid.New(), Rows: theSixRows()}})
 	require.ErrorIs(t, err, bulkimport.ErrCommandIDRequired)
 	require.Zero(t, r.ledger.reads, "nothing read")
-	require.Zero(t, r.budget.spent, "no budget spent")
 }
 
 // A retry from the Import inbox is one step of the inbox's own transaction: without one it fails

@@ -1,0 +1,19 @@
+// Fixture: a bridge that reads another module's adapter and the driver directly.
+package bridges
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+
+	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+)
+
+type LeadOwner struct {
+	q  crmquery.LeadOwnerHandler
+	a  ordersadapters.OrderRepository
+	tx pgx.Tx
+}
+
+func (b LeadOwner) Owner(ctx context.Context) {}

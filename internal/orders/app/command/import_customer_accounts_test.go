@@ -127,10 +127,6 @@ func (l *fakeImportLedger) Land(_ context.Context, _ tenancy.ID, importID uuid.U
 	return len(land.Holds), nil
 }
 
-type allowAll struct{}
-
-func (allowAll) Allow(string) (bool, time.Duration) { return true, 0 }
-
 type customerImport struct {
 	h        command.ImportCustomerAccountsHandler
 	leads    *fakeCustomerLeads
@@ -148,7 +144,7 @@ func newCustomerImport(t *testing.T) *customerImport {
 		events:   &fakeEnqueuer{},
 	}
 	n := 0
-	ci.h = command.NewImportCustomerAccountsHandler(&fakeTenantUoW{}, ci.leads, ci.accounts, ci.ledger, ci.events, allowAll{},
+	ci.h = command.NewImportCustomerAccountsHandler(&fakeTenantUoW{}, ci.leads, ci.accounts, ci.ledger, ci.events,
 		func() time.Time { return custAt },
 		func() string { n++; return fmt.Sprintf("01923400-0000-7000-8000-%012d", n) },
 		uuid.New)
@@ -322,7 +318,7 @@ func TestImportCustomerAccounts_InvalidValuesAreDroppedWithANote(t *testing.T) {
 		{Field: "terms_days", Code: "invalid", Original: "400"},
 	}, res.Rows[0].Notes)
 	// neither credit value survived: no account is written
-	a, err := ci.accounts.Get(t.Context(), custTenant, res.Rows[0].ID)
+	a, err := ci.accounts.GetByID(t.Context(), custTenant, res.Rows[0].ID)
 	require.NoError(t, err)
 	require.Zero(t, a.Version())
 }
@@ -357,16 +353,16 @@ func TestImportCustomerAccounts_AnAccountOnlyWhenTermsOrLimitAreGiven(t *testing
 		customerRow("C1", "Sharma Medicals", credit("50000.50", "30")),
 		customerRow("C2", "Gupta Pharma", credit("", "45")),
 		customerRow("C3", "Mehta Drugs"))
-	a, err := ci.accounts.Get(t.Context(), custTenant, res.Rows[0].ID)
+	a, err := ci.accounts.GetByID(t.Context(), custTenant, res.Rows[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), a.Version())
 	require.Equal(t, int64(5000050), *a.LimitPaise())
 	require.Equal(t, 30, *a.TermsDays())
-	b, err := ci.accounts.Get(t.Context(), custTenant, res.Rows[1].ID)
+	b, err := ci.accounts.GetByID(t.Context(), custTenant, res.Rows[1].ID)
 	require.NoError(t, err)
 	require.Nil(t, b.LimitPaise())
 	require.Equal(t, 45, *b.TermsDays())
-	c, err := ci.accounts.Get(t.Context(), custTenant, res.Rows[2].ID)
+	c, err := ci.accounts.GetByID(t.Context(), custTenant, res.Rows[2].ID)
 	require.NoError(t, err)
 	require.Zero(t, c.Version())
 }
@@ -517,7 +513,7 @@ func TestImportCustomerAccounts_ANULIsInvalidCharactersNeverQuoted(t *testing.T)
 	require.Len(t, res.Rows[1].Notes, 7)
 }
 
-// A chunk has exactly one author (bulkimport.Begin, as every kind): none, or both, is refused before
+// A chunk has exactly one author (bulkimporthttp.Begin, as every kind): none, or both, is refused before
 // anything is read.
 func TestImportCustomerAccounts_ExactlyOneAuthor(t *testing.T) {
 	t.Parallel()

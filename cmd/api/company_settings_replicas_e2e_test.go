@@ -243,7 +243,7 @@ func TestE2E_CompanySettings_AChangeReachesBothReplicasAndReplayIsHarmless(t *te
 	// 2. Anti-entropy: Orders starts listening and the daily job re-announces the
 	//    current version; the replica that missed everything converges.
 	stack.runRouter(t, stack.ordersHandlers())
-	companySettings := buildCompanySettingsApp(f.Pool, nil)
+	companySettings := wireCompanySettings(depsOf(f.Pool, nil))
 	republish := func() {
 		t.Helper()
 		if err := companySettings.Commands.Republish.Handle(t.Context(), companysettingscommand.RepublishCommand{TenantID: tid}); err != nil {

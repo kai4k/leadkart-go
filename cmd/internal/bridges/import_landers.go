@@ -2,6 +2,7 @@ package bridges
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
@@ -53,14 +54,16 @@ type ImportHandlers struct {
 }
 
 // ImportLanders is the Import inbox's lander of every per-row kind, each over that kind's own handler
-// with Retry set.
+// with Retry set; customers and opening_payables, retried by their own modules, refuse.
 func ImportLanders(h ImportHandlers) map[bulkimport.Kind]importscommand.RowLander {
 	return map[bulkimport.Kind]importscommand.RowLander{
-		bulkimport.KindSuppliers:        RowLanderOf(h.suppliers),
-		bulkimport.KindProducts:         RowLanderOf(h.products),
-		bulkimport.KindBatches:          RowLanderOf(h.batches),
-		bulkimport.KindCustomerAccounts: RowLanderOf(h.customerAccounts),
-		bulkimport.KindOpeningBills:     RowLanderOf(h.openingBills),
+		bulkimport.KindSuppliers:          RowLanderOf(h.suppliers),
+		bulkimport.KindProducts:           RowLanderOf(h.products),
+		bulkimport.KindBatches:            RowLanderOf(h.batches),
+		bulkimport.KindCustomerAccounts:   RowLanderOf(h.customerAccounts),
+		bulkimport.KindOpeningReceivables: RowLanderOf(h.openingBills),
+		bulkimport.KindCustomers:          retriedByItsModule{kind: bulkimport.KindCustomers},
+		bulkimport.KindOpeningPayables:    retriedByItsModule{kind: bulkimport.KindOpeningPayables},
 	}
 }
 
@@ -82,4 +85,17 @@ func (h ImportHandlers) customerAccounts(ctx context.Context, tid tenant.ID, a b
 
 func (h ImportHandlers) openingBills(ctx context.Context, tid tenant.ID, a bulkimport.Actor, req bulkimport.LandingRequest[orderscommand.ImportOpeningBillRow]) (bulkimport.LandingResult, error) {
 	return h.OpeningBills.Handle(ctx, orderscommand.ImportOpeningBillsCommand{TenantID: tid, Actor: a, Request: req, Retry: true})
+}
+
+// errRetriedByItsModule is a retry from the Import inbox of a kind whose rows its own module retries
+// (design 2026-12-12 §4.2.3: POST /<kind route>/bulk/retry). No route lands rows of these kinds yet,
+// so the inbox holds none; the old inbox retry, deleted by Task X3, never lands them.
+var errRetriedByItsModule = errors.New("bridges: rows of this kind are retried by their own module")
+
+// retriedByItsModule is the Import inbox's lander of such a kind: it refuses.
+type retriedByItsModule struct{ kind bulkimport.Kind }
+
+// Land refuses: see [errRetriedByItsModule].
+func (l retriedByItsModule) Land(context.Context, importscommand.LandRows) ([]bulkimport.Landed, error) {
+	return nil, fmt.Errorf("retry %s: %w", l.kind, errRetriedByItsModule)
 }

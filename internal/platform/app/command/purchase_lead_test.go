@@ -62,8 +62,8 @@ func seedCreditedTenant(t *testing.T, credits *platformtest.FakeLeadCreditReposi
 			t.Fatalf("seed topup: %v", err)
 		}
 	}
-	if err := credits.UpsertWithVersion(t.Context(), c); err != nil {
-		t.Fatalf("seed upsert: %v", err)
+	if err := credits.Add(t.Context(), c); err != nil {
+		t.Fatalf("seed add: %v", err)
 	}
 }
 

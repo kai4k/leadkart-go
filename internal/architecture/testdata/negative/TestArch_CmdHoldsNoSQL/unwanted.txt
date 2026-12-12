@@ -1,0 +1,2 @@
+cmd/migrate/main.go:github.com/jackc/pgx/v5/pgxpool
+cmd/migrate/main.go:github.com/jackc/pgx/v5/stdlib

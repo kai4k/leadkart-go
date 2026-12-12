@@ -1,0 +1,2 @@
+internal/purchase/integrationevents/events.go:SupplierChangedV1
+internal/purchase/domain/supplier/events.go:Changed

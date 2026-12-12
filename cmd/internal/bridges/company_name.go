@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -15,7 +15,7 @@ type CompanyName struct {
 	Tenants tenant.Repository
 }
 
-var _ homefacts.CompanyNamer = CompanyName{}
+var _ homequery.CompanyNamer = CompanyName{}
 
 // Name answers the company's display name.
 func (b CompanyName) Name(ctx context.Context, tenantID tenancy.ID) (string, error) {

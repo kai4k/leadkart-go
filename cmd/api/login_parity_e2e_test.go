@@ -46,7 +46,7 @@ import (
 func newE2EChainFixture(t *testing.T, mutate func(*config.AppConfig)) (e2eFixture, identityWiring) {
 	t.Helper()
 	return newE2EChainFixtureOf(t, mutate, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
-		return crmapp.Application{}, buildOrdersApp(pool, nil, importDeps{}), nil
+		return crmapp.Application{}, wireOrders(depsOf(pool, nil), importDeps{}), nil
 	})
 }
 
@@ -64,9 +64,9 @@ func newE2EChainFixtureOf(t *testing.T, mutate func(*config.AppConfig),
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	wiring, err := buildIdentityApp(pool, newTestHybridCache(t), cfg, time.Now)
+	wiring, err := wireIdentity(newHostDeps(pool, newTestHybridCache(t), nil, time.Now), cfg)
 	if err != nil {
-		t.Fatalf("buildIdentityApp: %v", err)
+		t.Fatalf("wireIdentity: %v", err)
 	}
 	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now)
 	if err != nil {
@@ -74,8 +74,8 @@ func newE2EChainFixtureOf(t *testing.T, mutate func(*config.AppConfig),
 	}
 	crm, orders, opts := compose(pool, wiring)
 	// Inventory's catalogue kinds wired, as cmd/api wires them, so the catalogue e2e reaches its handlers.
-	inventory := buildInventoryApp(pool, nil, importDeps{Ledger: importLedger(buildImportsApp(pool, time.Now)), Budget: wiring.BulkImport})
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, inventory, crm, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), orders, buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator, opts...)))
+	inventory := wireInventory(depsOf(pool, nil), importDeps{Ledger: importLedger(wireImports(depsOf(pool, time.Now)))})
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), inventory, crm, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), orders, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, append(opts, withBulkImports(wiring.BulkImport))...)))
 	t.Cleanup(srv.Close)
 	return e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}, wiring
 }

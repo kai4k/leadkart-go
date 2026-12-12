@@ -123,8 +123,14 @@ type crmLeadsPermissions struct{ Read, Assign, Manage, ReadTeam, ReadAll, ReadUn
 // aggregates are gated through these four (no per-aggregate permission
 // proliferation per ADR 0036 closed-set discipline).
 type crmPermissions struct {
-	Leads crmLeadsPermissions
+	Leads     crmLeadsPermissions
+	Customers crmCustomersPermissions
 }
+
+// crmCustomersPermissions: Import lands the company's customers through the workbook importer's
+// customers kind (conformance design §4.3; owner decision D5). Admin tier only, like the other
+// import permissions (ADR 0081); it also reads the customers kind's import log and inbox rows.
+type crmCustomersPermissions struct{ Import string }
 
 // platformUnverifiedContactsPermissions, platformMarketplacePermissions,
 // and platformLeadCreditsPermissions cover the Platform bounded context
@@ -430,6 +436,7 @@ var IdentityPermissions = struct {
 
 			ReadUnassigned: "crm.leads.read_unassigned",
 		},
+		Customers: crmCustomersPermissions{Import: "crm.customers.import"},
 	},
 
 	PlatformUnverifiedContacts: platformUnverifiedContactsPermissions{
@@ -578,6 +585,7 @@ func allNames() []string {
 
 		// CRM bounded context (ADR 0060).
 		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadAll, p.Crm.Leads.ReadUnassigned,
+		p.Crm.Customers.Import,
 
 		// Platform bounded context (ADR 0059).
 		p.PlatformUnverifiedContacts.Manage,

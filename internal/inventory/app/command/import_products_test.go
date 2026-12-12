@@ -53,7 +53,7 @@ func newProductWorld(t *testing.T, mode string, suppliers ...command.SupplierFac
 	pol, five, classH := catalogPolicy(mode)
 	w := productWorld{products: newFakeProductRepo(), ledger: newFakeLedger(), events: &fakeEvents{}, tid: newTenantID(t),
 		actor: bulkimport.Actor{MembershipID: uuid.MustParse(newMembershipID(t).String())}, fiveRate: five, scheduleH: classH}
-	w.h = command.NewImportProductsHandler(&fakeUoW{}, w.products, pol, fakeSuppliers{list: suppliers}, w.ledger, w.events, openBudget{},
+	w.h = command.NewImportProductsHandler(&fakeUoW{}, w.products, pol, fakeSuppliers{list: suppliers}, w.ledger, w.events,
 		func() time.Time { return fixedNow }, testNewProductID, uuid.New)
 	return w
 }
@@ -259,24 +259,13 @@ func TestImportProducts_ACommitWithoutACommandIDIsRefused(t *testing.T) {
 	require.Empty(t, w.products.Products)
 }
 
-func TestImportProducts_TheBudgetIsSpentFirst(t *testing.T) {
-	t.Parallel()
-	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
-	h := command.NewImportProductsHandler(&fakeUoW{}, newFakeProductRepo(), pol, fakeSuppliers{}, newFakeLedger(), &fakeEvents{}, spentBudget{},
-		func() time.Time { return fixedNow }, testNewProductID, uuid.New)
-	_, err := h.Handle(t.Context(), command.ImportProductsCommand{TenantID: newTenantID(t), Actor: bulkimport.Actor{MembershipID: uuid.New()},
-		Request: bulkimport.LandingRequest[command.ImportProductRow]{DryRun: true, ImportID: uuid.New(), Rows: []command.ImportProductRow{productRow("1", "X")}}})
-	var limited *bulkimport.RateLimitedError
-	require.ErrorAs(t, err, &limited)
-}
-
 // A product the domain refuses after the import normalised its values is a defect: the chunk fails
 // whole and nothing is written, rather than a to-fix reason naming no field (review m4).
 func TestImportProducts_ARecordTheDomainRefusesFailsTheChunk(t *testing.T) {
 	t.Parallel()
 	pol, _, _ := catalogPolicy(commercepolicy.DrugScheduleOptional)
 	products, ledger, events := newFakeProductRepo(), newFakeLedger(), &fakeEvents{}
-	h := command.NewImportProductsHandler(&fakeUoW{}, products, pol, fakeSuppliers{}, ledger, events, openBudget{},
+	h := command.NewImportProductsHandler(&fakeUoW{}, products, pol, fakeSuppliers{}, ledger, events,
 		func() time.Time { return fixedNow }, func() product.ID { return "not-a-uuid" }, uuid.New)
 	_, err := h.Handle(t.Context(), command.ImportProductsCommand{TenantID: newTenantID(t), Actor: bulkimport.Actor{MembershipID: uuid.New()}, CommandID: uuid.New(),
 		Request: bulkimport.LandingRequest[command.ImportProductRow]{ImportID: uuid.New(), Rows: []command.ImportProductRow{productRow("1", "X")}}})

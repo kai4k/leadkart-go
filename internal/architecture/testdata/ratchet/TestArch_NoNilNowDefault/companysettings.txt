@@ -1,0 +1,8 @@
+# TestArch_NoNilNowDefault, companysettings: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner N4 (M2): constructors panic on a nil now.
+internal/companysettings/app/command/bank_accounts.go
+internal/companysettings/app/command/change_settings.go
+internal/companysettings/app/command/gst_rates.go
+internal/companysettings/app/command/republish.go
+internal/companysettings/app/command/schedule_classes.go
+internal/companysettings/app/command/seed_settings.go

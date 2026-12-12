@@ -29,7 +29,7 @@ func ImportActor(ctx context.Context) (bulkimport.Actor, bool) {
 	return bulkimport.Actor{OperatorPersonID: p}, true
 }
 
-// ImportCaller is the company a bulk import chunk lands in and its author (bulkimport.Caller): the
+// ImportCaller is the company a bulk import chunk lands in and its author (bulkimporthttp.Caller): the
 // effective company ([EffectiveTenantID]) and [ImportActor]. False when the request carries either
 // not: the route answers 401.
 func ImportCaller(ctx context.Context) (tenancy.ID, bulkimport.Actor, bool) {

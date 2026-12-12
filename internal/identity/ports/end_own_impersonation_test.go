@@ -33,7 +33,7 @@ func TestEndImpersonationSession_OwnSessionNeedsNoPermission(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.Put(t.Context(), sess); err != nil {
+		if err := store.Add(t.Context(), sess); err != nil {
 			t.Fatal(err)
 		}
 		var a app.Application
@@ -42,7 +42,7 @@ func TestEndImpersonationSession_OwnSessionNeedsNoPermission(t *testing.T) {
 	}
 	exists := func(t *testing.T, store *adapters.ImpersonationInMemoryStore, id string) bool {
 		t.Helper()
-		_, err := store.Get(t.Context(), id)
+		_, err := store.GetByID(t.Context(), id)
 		return err == nil
 	}
 

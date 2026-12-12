@@ -128,8 +128,8 @@ func (r *GoodsReceiptRepository) addKeys(ctx context.Context, tx pgx.Tx, g *good
 	return nil
 }
 
-// FindBooking answers the receipt that already booked a delivered line of the supplier's challan.
-func (r *GoodsReceiptRepository) FindBooking(ctx context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
+// GetBooking answers the receipt that already booked a delivered line of the supplier's challan.
+func (r *GoodsReceiptRepository) GetBooking(ctx context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
 	var seq int64
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := parseID("tenant id", tenantID.String())
@@ -150,8 +150,8 @@ func (r *GoodsReceiptRepository) FindBooking(ctx context.Context, tenantID tenan
 	return seq, seq > 0, nil
 }
 
-// FindLatestWithBatch returns the supplier's latest receipt that took stock into the batch.
-func (r *GoodsReceiptRepository) FindLatestWithBatch(ctx context.Context, tenantID tenant.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
+// GetLatestWithBatch returns the supplier's latest receipt that took stock into the batch.
+func (r *GoodsReceiptRepository) GetLatestWithBatch(ctx context.Context, tenantID tenant.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
 	var out *goodsreceipt.GoodsReceipt
 	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		tid, err := parseID("tenant id", tenantID.String())

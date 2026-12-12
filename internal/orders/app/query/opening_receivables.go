@@ -70,7 +70,7 @@ type GetOpeningReceivableHandler struct {
 	openings  openingreceivable.Repository
 	figures   OpeningFiguresReader
 	payments  payment.Repository
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
 	now       func() time.Time
@@ -79,7 +79,7 @@ type GetOpeningReceivableHandler struct {
 // NewGetOpeningReceivableHandler wires the handler (WithPolicy required: the due status is derived on
 // the company's business date).
 func NewGetOpeningReceivableHandler(openings openingreceivable.Repository, figures OpeningFiguresReader, payments payment.Repository,
-	leads leadscope.LeadSource, opts ...Option,
+	leads LeadSource, opts ...Option,
 ) GetOpeningReceivableHandler {
 	if openings == nil || figures == nil || payments == nil || leads == nil {
 		panic("query: NewGetOpeningReceivableHandler openings, figures, payments and leads required")
@@ -155,7 +155,7 @@ func (h GetOpeningReceivableHandler) visible(ctx context.Context, q GetOpeningRe
 	if err != nil {
 		return nil, err
 	}
-	ok, err := q.Scope.CanSeeLead(ctx, h.leads, tenancy.ID(q.TenantID), o.CustomerLeadID())
+	ok, err := LeadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), o.CustomerLeadID())
 	if err != nil {
 		return nil, fmt.Errorf("orders get_opening_receivable: scope: %w", err)
 	}

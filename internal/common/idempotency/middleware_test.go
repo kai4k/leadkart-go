@@ -80,8 +80,8 @@ func TestMiddleware_NoCommandIDHeader_PassesThrough(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
 	d := &downstream{calls: calls, status: 200, body: `{"ok":true}`}
-	store := idempotency.NewInMemoryStore(nil)
-	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(d.handler())
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
 
 	rec := httptest.NewRecorder()
 	mw.ServeHTTP(rec, newPOST(t, `{"x":1}`, ""))
@@ -101,8 +101,8 @@ func TestMiddleware_FirstCall_CachesAndReturns2xx(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
 	d := &downstream{calls: calls, status: 201, body: `{"id":"abc"}`}
-	store := idempotency.NewInMemoryStore(nil)
-	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(d.handler())
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
 
 	cmdID := uuid.NewString()
 	rec := httptest.NewRecorder()
@@ -129,8 +129,8 @@ func TestMiddleware_ReplaySameKeyAndBody_ReturnsCached(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
 	d := &downstream{calls: calls, status: 201, body: `{"id":"abc"}`}
-	store := idempotency.NewInMemoryStore(nil)
-	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(d.handler())
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
 
 	cmdID := uuid.NewString()
 	body := `{"x":1}`
@@ -164,8 +164,8 @@ func TestMiddleware_ReplayDifferentBody_Returns422(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
 	d := &downstream{calls: calls, status: 201, body: `{"id":"abc"}`}
-	store := idempotency.NewInMemoryStore(nil)
-	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(d.handler())
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
 
 	cmdID := uuid.NewString()
 	rec1 := httptest.NewRecorder()
@@ -189,8 +189,8 @@ func TestMiddleware_MalformedCommandID_Returns400(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
 	d := &downstream{calls: calls, status: 200}
-	store := idempotency.NewInMemoryStore(nil)
-	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(d.handler())
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
 
 	rec := httptest.NewRecorder()
 	mw.ServeHTTP(rec, newPOST(t, `{}`, "not-a-uuid"))
@@ -212,8 +212,8 @@ func TestMiddleware_NonSuccess_NotCached(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
 	d := &downstream{calls: calls, status: 500, body: `{"error":"internal"}`}
-	store := idempotency.NewInMemoryStore(nil)
-	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(d.handler())
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
 
 	cmdID := uuid.NewString()
 	rec1 := httptest.NewRecorder()
@@ -241,7 +241,7 @@ func TestMiddleware_PerCallerScoping_DoesNotLeakAcrossCallers(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
 	d := &downstream{calls: calls, status: 201, body: `{"id":"abc"}`}
-	store := idempotency.NewInMemoryStore(nil)
+	store := idempotency.NewInMemoryStore(time.Now)
 
 	// Inject a deterministic test keyer that flips between two callers
 	// based on a header; this isolates the scoping semantics from any
@@ -249,7 +249,7 @@ func TestMiddleware_PerCallerScoping_DoesNotLeakAcrossCallers(t *testing.T) {
 	keyer := func(r *http.Request) string {
 		return "test:" + r.Header.Get("X-Test-Caller")
 	}
-	mw := idempotency.Middleware(store, nil, 0, keyer, quietLog())(d.handler())
+	mw := idempotency.Middleware(store, time.Now, 0, keyer, quietLog())(d.handler())
 
 	cmdID := uuid.NewString()
 	body := `{"x":1}`
@@ -283,8 +283,8 @@ func TestMiddleware_OverSizedBody_Returns413(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
 	d := &downstream{calls: calls, status: 200, body: `ok`}
-	store := idempotency.NewInMemoryStore(nil)
-	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(d.handler())
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
 
 	// 2 MiB > MaxBodyBytes (1 MiB)
 	huge := strings.Repeat("a", 2<<20)
@@ -321,8 +321,8 @@ func TestMiddleware_OverSizedBody_TheOversizeHookNamesTheAnswer(t *testing.T) {
 	} {
 		calls := &atomic.Int32{}
 		d := &downstream{calls: calls, status: 200, body: `ok`}
-		store := idempotency.NewInMemoryStore(nil)
-		mw := idempotency.MiddlewareWithOversize(store, nil, 0, defaultTestKeyer, quietLog(), hook)(d.handler())
+		store := idempotency.NewInMemoryStore(time.Now)
+		mw := idempotency.MiddlewareWithOversize(store, time.Now, 0, defaultTestKeyer, quietLog(), hook)(d.handler())
 		key := uuid.NewString()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, strings.NewReader(huge))
 		req.Header.Set(idempotency.CommandIDHeader, key)
@@ -375,8 +375,8 @@ func TestMiddleware_SafeMethodsIgnoreTheHeaderAndStoreNothing(t *testing.T) {
 			t.Parallel()
 			calls := &atomic.Int32{}
 			d := &downstream{calls: calls, status: 200, body: `{"ok":true}`}
-			store := idempotency.NewInMemoryStore(nil)
-			mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(d.handler())
+			store := idempotency.NewInMemoryStore(time.Now)
+			mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
 			key := uuid.NewString()
 			for i := range 2 {
 				req := httptest.NewRequestWithContext(t.Context(), method, "/api/v1/things", nil)
@@ -409,8 +409,8 @@ func TestMiddleware_IneligibleRequestsPassThroughAndStoreNothing(t *testing.T) {
 	t.Parallel()
 	calls := &atomic.Int32{}
 	d := &downstream{calls: calls, status: 200, body: `{"refresh_token":"secret"}`}
-	store := idempotency.NewInMemoryStore(nil)
-	mw := idempotency.Middleware(store, nil, 0, func(*http.Request) string { return idempotency.Ineligible }, quietLog())(d.handler())
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.Middleware(store, time.Now, 0, func(*http.Request) string { return idempotency.Ineligible }, quietLog())(d.handler())
 	key := uuid.NewString()
 	for range 2 {
 		rec := httptest.NewRecorder()
@@ -439,7 +439,7 @@ func TestMiddleware_RefusesToBuildWithoutAKeyer(t *testing.T) {
 			t.Fatal("want a panic: there is no default scope")
 		}
 	}()
-	idempotency.Middleware(idempotency.NewInMemoryStore(nil), nil, 0, nil, quietLog())
+	idempotency.Middleware(idempotency.NewInMemoryStore(time.Now), time.Now, 0, nil, quietLog())
 }
 
 // notNullBodyStore behaves like the Postgres store, whose response_body column is
@@ -463,8 +463,8 @@ func TestMiddleware_NoContentAnswerIsStoredAndReplayed(t *testing.T) {
 		calls.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	store := notNullBodyStore{idempotency.NewInMemoryStore(nil)}
-	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(next)
+	store := notNullBodyStore{idempotency.NewInMemoryStore(time.Now)}
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(next)
 
 	cmdID := uuid.NewString()
 	first := httptest.NewRecorder()
@@ -501,7 +501,7 @@ func TestMiddleware_AFailedStoreWriteIsLoggedNotSwallowed(t *testing.T) {
 	var logged bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	d := &downstream{calls: &atomic.Int32{}, status: 201, body: `{"id":"abc"}`}
-	mw := idempotency.Middleware(failingStore{idempotency.NewInMemoryStore(nil)}, nil, 0, defaultTestKeyer, log)(d.handler())
+	mw := idempotency.Middleware(failingStore{idempotency.NewInMemoryStore(time.Now)}, time.Now, 0, defaultTestKeyer, log)(d.handler())
 
 	cmdID := uuid.NewString()
 	rec := httptest.NewRecorder()
@@ -522,7 +522,7 @@ func TestMiddleware_RefusesToBuildWithoutALogger(t *testing.T) {
 			t.Fatal("Middleware built without a logger: a failed store write would be silent")
 		}
 	}()
-	idempotency.Middleware(idempotency.NewInMemoryStore(nil), nil, 0, defaultTestKeyer, nil)
+	idempotency.Middleware(idempotency.NewInMemoryStore(time.Now), time.Now, 0, defaultTestKeyer, nil)
 }
 
 // ctxCheckStore behaves like a database driver: a write on a cancelled context
@@ -555,8 +555,8 @@ func TestMiddleware_AStoredAnswerSurvivesAClientThatHasGone(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"abc"}`))
 		cancel() // the caller hangs up right after the commit
 	})
-	store := &ctxCheckStore{InMemoryStore: idempotency.NewInMemoryStore(nil)}
-	mw := idempotency.Middleware(store, nil, 0, defaultTestKeyer, quietLog())(next)
+	store := &ctxCheckStore{InMemoryStore: idempotency.NewInMemoryStore(time.Now)}
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(next)
 
 	cmdID := uuid.NewString()
 	first := newPOST(t, `{"x":1}`, cmdID).WithContext(ctx)
@@ -573,4 +573,15 @@ func TestMiddleware_AStoredAnswerSurvivesAClientThatHasGone(t *testing.T) {
 	if calls.Load() != 1 || again.Code != http.StatusCreated || again.Header().Get(idempotency.ReplayHeader) != "true" {
 		t.Errorf("retry: ran %d times, status %d replay=%q; want one run and a replayed 201", calls.Load(), again.Code, again.Header().Get(idempotency.ReplayHeader))
 	}
+}
+
+// The clock is injected; a nil one is refused at construction (conformance design §4.11 M2).
+func TestMiddleware_PanicsOnNilNow(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Middleware accepted a nil clock")
+		}
+	}()
+	idempotency.Middleware(idempotency.NewInMemoryStore(time.Now), nil, 0, defaultTestKeyer, quietLog())
 }

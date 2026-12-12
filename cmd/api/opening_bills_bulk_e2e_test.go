@@ -55,11 +55,11 @@ type openingBillsWorld struct {
 func newOpeningBillsWorld(t *testing.T, prefix string) *openingBillsWorld {
 	t.Helper()
 	var orders ordersapp.Application
-	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, w identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
-		imports := buildImportsApp(pool, time.Now)
-		deps := importDeps{Ledger: importLedger(imports), Budget: w.BulkImport}
-		orders = buildOrdersApp(pool, nil, deps)
-		return buildCrmApp(pool, time.Now).App, orders, []serverOption{withImports(imports), withPurchase(buildPurchaseApp(pool, time.Now, deps))}
+	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+		imports := wireImports(depsOf(pool, time.Now))
+		deps := importDeps{Ledger: importLedger(imports)}
+		orders = wireOrders(depsOf(pool, nil), deps)
+		return wireCrm(depsOf(pool, time.Now)), orders, []serverOption{withImports(imports), withPurchase(wirePurchase(depsOf(pool, time.Now), deps))}
 	})
 	cw := &customersWorld{f: f, owner: f.registerAndLogin(t, prefix), orders: orders,
 		headers: map[string]string{"X-Forwarded-For": "198.51.100.18"}}

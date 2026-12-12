@@ -22,7 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
-// GET /data-completeness counts the rows that wait OPEN in the import inbox, per kind (opening bills
+// GET /data-completeness counts the rows that wait OPEN in the import inbox, per kind (customer accounts
 // included): a dismissed row and a row its key's claim resolved are not counted, and the count of a
 // kind is the inbox list's open rows of that kind. Another company's rows are never counted.
 //
@@ -32,7 +32,7 @@ func TestCompletenessCounts_Imports_OpenInboxRowsPerKind(t *testing.T) {
 	r := newLedgerRig(t)
 	imp := uuid.NewString()
 	r.holdRows(t, imp, bulkimport.KindProducts, held("P1", `{"source_key":"P1"}`), held("P2", `{"source_key":"P2"}`), held("P3", `{"source_key":"P3"}`))
-	r.holdRows(t, imp, bulkimport.KindOpeningBills, held("OB1", `{"source_key":"OB1"}`))
+	r.holdRows(t, imp, bulkimport.KindCustomerAccounts, held("OB1", `{"source_key":"OB1"}`))
 	r.holdRows(t, imp, bulkimport.KindSuppliers, held("S1", `{"source_key":"S1"}`))
 	dismissed := r.open(t, bulkimport.KindProducts, "P2")[0]
 	require.NoError(t, r.rows.UpdateByID(t.Context(), r.tid, dismissed.ID(), func(row *inbox.Row) (bool, error) {
@@ -45,10 +45,10 @@ func TestCompletenessCounts_Imports_OpenInboxRowsPerKind(t *testing.T) {
 	counter := adapters.NewToFixCounts(importsPool(t), r.tx)
 	got, err := counter.ToFix(t.Context(), tenancy.ID(r.tid.String()))
 	require.NoError(t, err)
-	require.Equal(t, map[string]int64{"products": 2, "opening_bills": 1}, got)
+	require.Equal(t, map[string]int64{"products": 2, "customer_accounts": 1}, got)
 
 	for kind, n := range got {
-		open, err := r.rows.List(t.Context(), r.tid, inbox.Filter{Kinds: []string{kind}, Status: inbox.StatusOpen}, pagination.Cursor{}, 50)
+		open, err := r.rows.ListByFilter(t.Context(), r.tid, inbox.Filter{Kinds: []string{kind}, Status: inbox.StatusOpen}, pagination.Cursor{}, 50)
 		require.NoError(t, err)
 		require.Len(t, open, int(n), kind)
 	}

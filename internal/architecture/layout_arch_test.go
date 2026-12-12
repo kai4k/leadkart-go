@@ -7,7 +7,9 @@
 package architecture_test
 
 import (
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -195,66 +197,142 @@ func TestArch_IntegrationTestSuffix(t *testing.T) {
 	}
 }
 
-// TestArch_EveryHandlerHasTestFile asserts every *Handler struct in
-// app/command/ has a sibling *_test.go or is referenced from one.
+// TestArch_EveryHandlerHasTestFile asserts every *Handler struct in app/command/ and
+// app/query/ has a sibling *_test.go or is referenced from a test file in its package.
+// Ratcheted (Task 0.4): app/query joined the gate with its gaps listed.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_EveryHandlerHasTestFile(t *testing.T) {
 	t.Parallel()
+	runRatchetedGate(t, "TestArch_EveryHandlerHasTestFile", checkEveryHandlerHasTestFile)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "app", "command")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			body := stripGoComments(string(src))
-			if !strings.Contains(body, "Handler struct") {
-				return
+func checkEveryHandlerHasTestFile(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	type file struct {
+		rel string
+		src string
+	}
+	byDir := map[string][]file{}
+	walkSources(t, root, "internal", ext, true, func(rel string, src []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || mod == "architecture" {
+			return
+		}
+		if !under(rest, "app/command") && !under(rest, "app/query") {
+			return
+		}
+		dir := filepath.ToSlash(filepath.Dir(rel))
+		byDir[dir] = append(byDir[dir], file{rel: rel, src: string(src)})
+	})
+	var out []finding
+	for _, files := range byDir {
+		tests := map[string]string{}
+		for _, f := range files {
+			if strings.HasSuffix(f.rel, "_test.go") {
+				tests[f.rel] = f.src
 			}
-			testPath := strings.TrimSuffix(path, ".go") + "_test.go"
-			if _, err := readFileBytes(testPath); err == nil {
-				return
+		}
+		for _, f := range files {
+			if strings.HasSuffix(f.rel, "_test.go") {
+				continue
 			}
-			handlerName := ""
-			for _, ln := range strings.Split(body, "\n") {
-				if i := strings.Index(ln, "Handler struct"); i > 0 {
-					before := strings.TrimSpace(ln[:i])
-					if j := strings.LastIndex(before, " "); j >= 0 {
-						handlerName = before[j+1:] + "Handler"
-					} else {
-						handlerName = before + "Handler"
-					}
-					break
-				}
+			name := firstHandlerName(stripGoComments(f.src))
+			if name == "" {
+				continue
 			}
-			if handlerName == "" {
-				return
+			if _, ok := tests[strings.TrimSuffix(f.rel, ".go")+"_test.go"]; ok {
+				continue
 			}
 			covered := false
-			entries, _ := readDirSafe(dir)
-			for _, e := range entries {
-				if !strings.HasSuffix(e.Name(), "_test.go") {
-					continue
-				}
-				src, err := readFileBytes(filepath.Join(dir, e.Name()))
-				if err != nil {
-					continue
-				}
-				if strings.Contains(string(src), handlerName) {
+			for _, src := range tests {
+				if strings.Contains(src, name) {
 					covered = true
 					break
 				}
 			}
 			if !covered {
-				bad = append(bad, pathToSlash(path)+" → no test refs "+handlerName)
+				out = append(out, finding{key: f.rel, msg: "no test file references " + name})
 			}
-		})
+		}
 	}
+	return out
+}
 
-	if len(bad) > 0 {
-		t.Fatalf("command handler has no test coverage (no _test.go file references it):\n  %s",
-			strings.Join(bad, "\n  "))
+// firstHandlerName returns the name of the first `…Handler struct` declared in body, or "".
+func firstHandlerName(body string) string {
+	for _, ln := range strings.Split(body, "\n") {
+		i := strings.Index(ln, "Handler struct")
+		if i <= 0 {
+			continue
+		}
+		before := strings.TrimSpace(ln[:i])
+		if j := strings.LastIndex(before, " "); j >= 0 {
+			return before[j+1:] + "Handler"
+		}
+		return before + "Handler"
 	}
+	return ""
+}
+
+// TestArch_EveryDomainPackageHasTests fails on a package under internal/*/domain with
+// production code and no test file (design §4.11 M6). A test-helper package (its base name ends in
+// "test": the fakes of a domain package, such as suppliertest) is the tests' own code and is not
+// held to it, as the kernel lists hold pg/rlstest and the other helpers.
+func TestArch_EveryDomainPackageHasTests(t *testing.T) {
+	t.Parallel()
+	runRatchetedGate(t, "TestArch_EveryDomainPackageHasTests", checkEveryDomainPackageHasTests)
+}
+
+func checkEveryDomainPackageHasTests(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	code, tested := map[string]bool{}, map[string]bool{}
+	walkSources(t, root, "internal", ext, true, func(rel string, _ []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || !under(rest, "domain") {
+			return
+		}
+		dir := filepath.ToSlash(filepath.Dir(rel))
+		if strings.HasSuffix(path.Base(dir), "test") {
+			return
+		}
+		if strings.HasSuffix(rel, "_test.go") {
+			tested[dir] = true
+		} else {
+			code[dir] = true
+		}
+	})
+	var out []finding
+	for dir := range code {
+		if !tested[dir] {
+			out = append(out, finding{key: dir, msg: "a domain package is tested"})
+		}
+	}
+	return out
+}
+
+// appFileLineBudget is the most lines a scoped app file may hold.
+const appFileLineBudget = 400
+
+// TestArch_AppFilesUnder400Lines fails on a production file over 400 lines among
+// internal/identity/app/command/login*.go (design §4.5): the lockout rule moved into the
+// domain, and the handler that is left is orchestration.
+func TestArch_AppFilesUnder400Lines(t *testing.T) {
+	t.Parallel()
+	runRatchetedGate(t, "TestArch_AppFilesUnder400Lines", checkAppFilesUnder400Lines)
+}
+
+func checkAppFilesUnder400Lines(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal/identity/app/command", ext, false, func(rel string, src []byte) {
+		if filepath.ToSlash(filepath.Dir(rel)) != "internal/identity/app/command" || !strings.HasPrefix(filepath.Base(rel), "login") {
+			return
+		}
+		if n := strings.Count(string(src), "\n"); n > appFileLineBudget {
+			out = append(out, finding{key: rel, msg: "over " + strconv.Itoa(appFileLineBudget) + " lines (" + strconv.Itoa(n) + ")"})
+		}
+	})
+	return out
 }
 
 // TestArch_TestFakesInTestPackage asserts Fake*/Stub*/Mock* types live in

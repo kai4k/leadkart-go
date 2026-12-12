@@ -57,13 +57,12 @@ type importDeps struct {
 	ledger     bulkimport.Ledger
 	suppliers  SupplierFactsReader
 	events     OutboxEnqueuer
-	budget     bulkimport.Limiter
 	now        func() time.Time
 	newChunkID func() uuid.UUID
 }
 
 func (d importDeps) check(name string) {
-	if d.uow == nil || d.ledger == nil || d.suppliers == nil || d.events == nil || d.budget == nil || d.newChunkID == nil {
+	if d.uow == nil || d.ledger == nil || d.suppliers == nil || d.events == nil || d.newChunkID == nil {
 		panic("command: " + name + " all dependencies required")
 	}
 }
@@ -149,10 +148,11 @@ func runChunk[D draft, R any](ctx context.Context, d importDeps, name string, c 
 	return bulkimport.LandingResult{ImportID: c.importID, Rows: res}, nil
 }
 
-// begin checks what a chunk needs before anything is read: exactly one author, a commit's command
-// id, and the company's budget (a retry from the inbox runs inside another command and spends none).
+// begin checks what a chunk needs before anything is read (bulkimport.CheckStart): exactly one author,
+// a retry's import, a commit's command id. The port spent the company's budget; a retry from the inbox
+// runs inside another command and spends none.
 func (d importDeps) begin(c chunkMeta) error {
-	return bulkimport.Begin(d.budget, bulkimport.Start{Tenant: tenancy.ID(c.tenantID.String()), Actor: c.actor, ImportID: c.importID,
+	return bulkimport.CheckStart(bulkimport.Start{Actor: c.actor, ImportID: c.importID,
 		DryRun: c.dryRun, Retry: c.retry, CommandID: c.commandID})
 }
 

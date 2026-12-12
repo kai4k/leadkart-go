@@ -42,7 +42,7 @@ func TestWiring_TheDeadLetterReplayJobIsRegisteredAndScheduled(t *testing.T) {
 // registered once: without them no products or batches chunk reaches the import log.
 func TestWiring_TheCatalogueChunkHandlersAreRegistered(t *testing.T) {
 	t.Parallel()
-	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	f, err := parser.ParseFile(token.NewFileSet(), "wire_imports.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

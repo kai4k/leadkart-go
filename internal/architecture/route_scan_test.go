@@ -1171,10 +1171,32 @@ func scanRepoFiles(files map[string][]byte, realRepo bool) ([]routeReg, []routeO
 	return routes, offences
 }
 
-// scanAllRoutes scans the whole repository once per call.
+// routeScan is one scan of the repository: its registrations, its offences, or the walk error.
+type routeScan struct {
+	routes   []routeReg
+	offences []routeOffence
+	err      error
+}
+
+// routeScans memoises the repository scan per root: a dozen route gates read it in parallel, the
+// walk and the type-check take seconds, and nothing changes the tree while the suite runs.
+var routeScans sync.Map // repo root → func() routeScan
+
+// scanAllRoutes scans the whole repository once per test binary and hands each gate its own
+// copy of the lists.
 func scanAllRoutes(t *testing.T) ([]routeReg, []routeOffence) {
 	t.Helper()
 	root := repoRoot(t)
+	once, _ := routeScans.LoadOrStore(root, sync.OnceValue(func() routeScan { return scanRepoAt(root) }))
+	s := once.(func() routeScan)()
+	if s.err != nil {
+		t.Fatalf("scan routes: %v", s.err)
+	}
+	return slices.Clone(s.routes), slices.Clone(s.offences)
+}
+
+// scanRepoAt walks every production Go file under root and scans it for registrations.
+func scanRepoAt(root string) routeScan {
 	files := map[string][]byte{}
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -1202,9 +1224,10 @@ func scanAllRoutes(t *testing.T) ([]routeReg, []routeOffence) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("scan routes: %v", err)
+		return routeScan{err: err}
 	}
-	return scanRepoFiles(files, true)
+	routes, offences := scanRepoFiles(files, true)
+	return routeScan{routes: routes, offences: offences}
 }
 
 // failOnOffences reports every unreadable registration; the gates call it so

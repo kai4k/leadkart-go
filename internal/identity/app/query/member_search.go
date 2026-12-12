@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -77,12 +78,12 @@ type SearchMembersQuery struct {
 // SearchMembersHandler runs the picker search.
 type SearchMembersHandler struct {
 	index MemberSearcher
-	team  leadscope.TeamReader
+	team  TeamReader
 }
 
 // NewSearchMembersHandler wires the handler. team is the reporting-tree reader behind the team
 // tier of the reach (bound in the composition root); nil is fine only where no caller has a team tier.
-func NewSearchMembersHandler(index MemberSearcher, team leadscope.TeamReader) SearchMembersHandler {
+func NewSearchMembersHandler(index MemberSearcher, team TeamReader) SearchMembersHandler {
 	if index == nil {
 		panic("query: NewSearchMembersHandler member search index required")
 	}
@@ -108,10 +109,15 @@ func (h SearchMembersHandler) Handle(ctx context.Context, q SearchMembersQuery) 
 		limit = memberSearchDefaultLimit
 	}
 	limit = min(limit, memberSearchMaxLimit)
-	scope, err := leadscope.Resolve(ctx, h.team, tenancy.ID(q.TenantID.String()), q.Reach)
-	if err != nil {
-		return nil, fmt.Errorf("search_members: %w", err)
+	var subtree []hierarchy.Node
+	if root := q.Reach.TeamRoot(); root != "" {
+		nodes, err := h.team.Subtree(ctx, tenancy.ID(q.TenantID.String()), root)
+		if err != nil {
+			return nil, fmt.Errorf("search_members: list team: %w", err)
+		}
+		subtree = nodes
 	}
+	scope := leadscope.Resolve(q.Reach, subtree)
 	within := Only(scope.Members())
 	if scope.Unrestricted() {
 		within = Anyone()

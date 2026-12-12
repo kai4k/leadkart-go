@@ -1,0 +1,13 @@
+# TestArch_NoNilNowDefault, crm: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner C4 (M2): constructors panic on a nil now.
+internal/crm/app/command/assign_lead.go
+internal/crm/app/command/cancel_reminder.go
+internal/crm/app/command/create_reminder.go
+internal/crm/app/command/import_customer_leads.go
+internal/crm/app/command/ingest_purchased_lead.go
+internal/crm/app/command/lead_transitions.go
+internal/crm/app/command/log_call.go
+internal/crm/app/command/manual_lead.go
+internal/crm/app/command/mark_reminder_sent.go
+internal/crm/app/command/member_handover.go
+internal/crm/app/jobs/mature_lead_scan.go

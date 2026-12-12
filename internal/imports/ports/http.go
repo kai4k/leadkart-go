@@ -36,16 +36,18 @@ const (
 	ErrCodeInternalError = "internal_error"
 )
 
-// kindPermission is the permission that reads each kind's imports: the one that runs them. A kind
-// whose import is not built yet has no entry (400 import_kind_unavailable); later plans add theirs.
-// The workbook kinds (ADR 0081) read by their module's import permission.
+// kindPermission is the permission that reads each kind's imports: the one that runs them (design D5).
+// Every kind has one; a kind with no entry would answer 400 import_kind_unavailable. The workbook kinds
+// (ADR 0081) read by their module's import permission.
 var kindPermission = map[bulkimport.Kind]string{
-	bulkimport.KindUsers:            permission.IdentityPermissions.Users.Import,
-	bulkimport.KindSuppliers:        permission.IdentityPermissions.Purchase.Suppliers.Import,
-	bulkimport.KindProducts:         permission.IdentityPermissions.Inventory.Catalog.Import,
-	bulkimport.KindBatches:          permission.IdentityPermissions.Inventory.Catalog.Import,
-	bulkimport.KindCustomerAccounts: permission.IdentityPermissions.Orders.Customers.Import,
-	bulkimport.KindOpeningBills:     permission.IdentityPermissions.Orders.Customers.Import,
+	bulkimport.KindUsers:              permission.IdentityPermissions.Users.Import,
+	bulkimport.KindSuppliers:          permission.IdentityPermissions.Purchase.Suppliers.Import,
+	bulkimport.KindProducts:           permission.IdentityPermissions.Inventory.Catalog.Import,
+	bulkimport.KindBatches:            permission.IdentityPermissions.Inventory.Catalog.Import,
+	bulkimport.KindCustomers:          permission.IdentityPermissions.Crm.Customers.Import,
+	bulkimport.KindCustomerAccounts:   permission.IdentityPermissions.Orders.Customers.Import,
+	bulkimport.KindOpeningReceivables: permission.IdentityPermissions.Orders.Customers.Import,
+	bulkimport.KindOpeningPayables:    permission.IdentityPermissions.Purchase.Suppliers.Import,
 }
 
 // AddRoutes registers the import log's HTTP reads and the import inbox (ADR 0081). When verifier or
@@ -53,7 +55,7 @@ var kindPermission = map[bulkimport.Kind]string{
 // surface pass nil).
 //
 // Gate: the route admits a caller holding the import permission of ANY kind (identity.users.import,
-// purchase.suppliers.import, inventory.catalog.import, orders.customers.import); the handler then
+// purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import); the handler then
 // requires the permission of the kind asked for. Operators read a company's log inside its scope
 // (X-Tenant-Id, the default: reads honoured) through the platform equivalents of those permissions
 // (identity.users.import only; the workbook kinds are imported and read inside an impersonation
@@ -66,7 +68,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	}
 	p := permission.IdentityPermissions
 	importsRead := authn.RequireAnyPermission(verifier, stampValidator,
-		p.Users.Import, p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Orders.Customers.Import)
+		p.Users.Import, p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Crm.Customers.Import, p.Orders.Customers.Import)
 
 	mux.Handle("GET /api/v1/imports", importsRead(handleListImports(log, a)))
 	mux.Handle("GET /api/v1/imports/{importId}", importsRead(handleGetImport(log, a)))

@@ -35,7 +35,7 @@ import (
 // (before the command runs); the target of a reassignment must be an active member inside the
 // actor's scope, or any active member for an all-scope actor (422 assignee_not_eligible).
 
-// team answers leadscope.TeamReader: known members with their status, and who sits under whom.
+// team answers the TeamReader port: known members with their status, and who sits under whom.
 type team struct {
 	active map[string]bool
 	under  map[string][]string

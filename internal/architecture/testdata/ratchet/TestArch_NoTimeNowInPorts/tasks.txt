@@ -1,0 +1,4 @@
+# TestArch_NoTimeNowInPorts, tasks: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner N3 (M2): ports take now from their constructor.
+internal/tasks/ports/http.go
+internal/tasks/ports/subscribers/lead_converted.go

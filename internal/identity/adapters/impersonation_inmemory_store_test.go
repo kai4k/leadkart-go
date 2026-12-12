@@ -20,10 +20,10 @@ func TestImpersonationInMemoryStore_PutGet_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	if err := store.Put(t.Context(), sess); err != nil {
+	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	got, err := store.Get(t.Context(), sess.ID())
+	got, err := store.GetByID(t.Context(), sess.ID())
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
@@ -43,12 +43,12 @@ func TestImpersonationInMemoryStore_Get_ExpiredSession_TreatedAsAbsent(t *testin
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	_ = store.Put(t.Context(), sess) // arch-test:ignore-err - test fixture setup
+	_ = store.Add(t.Context(), sess) // arch-test:ignore-err - test fixture setup
 
 	// Advance past expiry.
 	clock = now.Add(2 * time.Minute)
 
-	_, err = store.Get(t.Context(), sess.ID())
+	_, err = store.GetByID(t.Context(), sess.ID())
 	if !errors.Is(err, impersonation.ErrSessionNotFound) {
 		t.Fatalf("err = %v, want ErrSessionNotFound", err)
 	}
@@ -57,7 +57,7 @@ func TestImpersonationInMemoryStore_Get_ExpiredSession_TreatedAsAbsent(t *testin
 func TestImpersonationInMemoryStore_Delete_Idempotent(t *testing.T) {
 	t.Parallel()
 	store := adapters.NewImpersonationInMemoryStore(time.Now)
-	if err := store.Delete(t.Context(), "non-existent"); err != nil {
+	if err := store.Remove(t.Context(), "non-existent"); err != nil {
 		t.Errorf("Delete on absent: %v", err)
 	}
 }
@@ -70,8 +70,8 @@ func TestImpersonationInMemoryStore_ListByOperator_FiltersByOwner(t *testing.T) 
 		"audit: investigating ticket TICKET-1", 30*time.Minute, now)
 	other, _ := impersonation.NewSession("op-2", "tenant-1",
 		"audit: investigating ticket TICKET-2", 30*time.Minute, now)
-	_ = store.Put(t.Context(), mine)  // arch-test:ignore-err - test fixture setup
-	_ = store.Put(t.Context(), other) // arch-test:ignore-err - test fixture setup
+	_ = store.Add(t.Context(), mine)  // arch-test:ignore-err - test fixture setup
+	_ = store.Add(t.Context(), other) // arch-test:ignore-err - test fixture setup
 
 	got, err := store.ListByOperator(t.Context(), "op-1")
 	if err != nil {

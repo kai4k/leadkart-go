@@ -1,0 +1,71 @@
+// wire_crm.go — the composition root of the CRM module (ADR 0060).
+
+package main
+
+import (
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+
+	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
+	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
+)
+
+// ----- CRM wiring ------------------------------------------------------------
+
+// wireCrm wires the CRM module per ADR 0060. Reuses the same
+// pgxpool + transactor as Identity / Platform — single DB,
+// schema-per-module per ADR 0001.
+func wireCrm(deps hostDeps) crmapp.Application {
+	pool, tx, now := deps.Pool, deps.Tx, deps.Now
+
+	leads := crmadapters.NewCrmLeadRepository(pool, tx)
+	calls := crmadapters.NewCallLogRepository(pool, tx)
+	history := crmadapters.NewAssignmentHistoryRepository(pool, tx)
+	reminders := crmadapters.NewReminderRepository(pool, tx)
+
+	newCrmLeadID := func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }
+	newCallLogID := func() calllog.ID { return calllog.ID(ids.NewV7().String()) }
+	newHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
+	newReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
+
+	tree := newProductionHierarchyReader(tx)
+	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, tree, now, newHistoryID)
+	return crmapp.Application{
+		// the team tier of the lead scope walks the reporting tree (ADR 0075, 0076); the same
+		// reader names who has left and who stands in for them
+		LeadTeam:  tree,
+		Directory: tree,
+		Holdings:  crmadapters.NewHoldingsReader(pool, tx),
+		Commands: crmapp.Commands{
+			IngestPurchasedLead:   crmcommand.NewIngestPurchasedLeadHandler(leads, now, newCrmLeadID),
+			CreateLead:            crmcommand.NewCreateLeadHandler(leads, leads, history, tx, tree, now, newCrmLeadID, newHistoryID),
+			UpdateLeadProfile:     crmcommand.NewUpdateLeadProfileHandler(leads, leads, tx, now),
+			AssignLead:            assignLead,
+			BulkAssignLeads:       crmcommand.NewBulkAssignLeadsHandler(assignLead, leads, tx, func() string { return ids.NewV7().String() }),
+			ChangeLeadStage:       crmcommand.NewChangeLeadStageHandler(leads, now),
+			ChangeLeadTemperature: crmcommand.NewChangeLeadTemperatureHandler(leads, now),
+			LogCall:               crmcommand.NewLogCallHandler(leads, calls, tx, now, newCallLogID),
+			ConvertLead:           crmcommand.NewConvertLeadHandler(leads, now),
+			LoseLead:              crmcommand.NewLoseLeadHandler(leads, now),
+			CreateReminder:        crmcommand.NewCreateReminderHandler(leads, reminders, tx, now, newReminderID),
+			MarkReminderSent:      crmcommand.NewMarkReminderSentHandler(reminders, leads, now),
+			CancelReminder:        crmcommand.NewCancelReminderHandler(reminders, leads, now),
+		},
+		Queries: crmapp.Queries{
+			GetLead:              crmquery.NewGetLeadHandler(leads),
+			ListLeads:            crmquery.NewListLeadsHandler(leads),
+			ListPendingReminders: crmquery.NewListPendingRemindersHandler(reminders),
+
+			ListAssignmentHistory: crmquery.NewListAssignmentHistoryHandler(history),
+			ListCallLogs:          crmquery.NewListCallLogsHandler(calls),
+
+			ListReminderAssignments: crmquery.NewListReminderAssignmentsHandler(crmadapters.NewReminderAssignmentHistoryPG(pool, tx)),
+			ListClosedLeadReminders: crmquery.NewListClosedLeadRemindersHandler(reminders),
+		},
+	}
+}

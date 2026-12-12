@@ -1,0 +1,6 @@
+# TestArch_ImportableAggregatesRecordRegistered, inventory: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner V3 (I8, design 4.8): both factories record Registered.
+internal/inventory/domain/batch:New
+internal/inventory/domain/batch:NewImported
+internal/inventory/domain/product:New
+internal/inventory/domain/product:NewImported

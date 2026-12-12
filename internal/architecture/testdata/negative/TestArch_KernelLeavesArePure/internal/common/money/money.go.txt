@@ -1,0 +1,10 @@
+// Fixture: a kernel leaf that does I/O through the stdlib.
+package money
+
+import (
+	"net/http"
+	"os"
+)
+
+var _ = http.MethodGet
+var _ = os.Getenv

@@ -172,11 +172,24 @@ func TestV1_ReadMeLabels(t *testing.T) {
 	require.Equal(t, []string{workbook.VersionLabel, workbook.SourceLabel, workbook.YearLabel, workbook.CutOverLabel}, labels)
 }
 
-// Every v1 sheet is imported as one bulk-import kind (internal/ never imports cmd/, so the tie lives here).
+// Every v1 sheet lands as one or more bulk-import kinds (design 2026-12-12 §4.3: the Open bills sheet
+// as the customer and the supplier bills); internal/ never imports cmd/, so the tie lives here.
 func TestV1Kinds_AreImportKinds(t *testing.T) {
 	t.Parallel()
+	lands := map[string][]bulkimport.Kind{
+		"suppliers":         {bulkimport.KindSuppliers},
+		"products":          {bulkimport.KindProducts},
+		"batches":           {bulkimport.KindBatches},
+		"customer_accounts": {bulkimport.KindCustomerAccounts},
+		"opening_bills":     {bulkimport.KindOpeningReceivables, bulkimport.KindOpeningPayables},
+	}
+	require.Len(t, workbook.V1(), len(lands))
 	for _, s := range workbook.V1() {
-		_, ok := bulkimport.ParseKind(s.Kind)
+		kinds, ok := lands[s.Kind]
 		require.True(t, ok, s.Kind)
+		for _, k := range kinds {
+			_, ok := bulkimport.ParseKind(string(k))
+			require.True(t, ok, "%s lands as %s", s.Kind, k)
+		}
 	}
 }

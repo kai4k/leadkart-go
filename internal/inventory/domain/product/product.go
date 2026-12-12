@@ -21,7 +21,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
-	"github.com/leadkart/leadkart-go/internal/common/hsncode"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -37,7 +36,7 @@ const (
 	DosageFormMaxLength = 50
 	PackSizeMinLength   = 1
 	PackSizeMaxLength   = 100
-	HSNCodeMinLength    = 4 // shortest HSN code; the full rule lives in common/hsncode
+	HSNCodeMinLength    = 4 // shortest HSN code; the full rule lives in hsn.go
 	HSNCodeMaxLength    = 8 // longest HSN code (the DB CHECK still allows up to 10: rows stored before the rule)
 	ManufacturerMaxLen  = 200
 	// ReorderLevelMin floors the reorder_level field. 0 disables the
@@ -135,7 +134,7 @@ type UpdateSpec struct {
 //   - SKU trimmed + upper-cased, 1..SKUMaxLength
 //   - Name trimmed, 1..NameMaxLength
 //   - DosageForm + PackSize trimmed, length-bounded
-//   - HSNCode trimmed, 4, 6 or 8 digits, leading zero allowed (common/hsncode)
+//   - HSNCode trimmed, 4, 6 or 8 digits, leading zero allowed (hsn.go)
 //   - GSTRateBps a GST 2.0 slab: 0, 500, 1800 or 4000 (basis points; 1800 = 18%)
 //   - Manufacturer trimmed, <=ManufacturerMaxLen
 //
@@ -227,7 +226,7 @@ func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.T
 	if err != nil {
 		return nil, err
 	}
-	hsnCode, err := hsncode.New(spec.HSNCode) // the one HSN rule: trimmed, 4/6/8 digits, leading zero allowed
+	hsnCode, err := NewHSN(spec.HSNCode) // the one HSN rule: trimmed, 4/6/8 digits, leading zero allowed
 	if err != nil {
 		return nil, fmt.Errorf("%w: hsn_code: %w", ErrInvalid, err)
 	}

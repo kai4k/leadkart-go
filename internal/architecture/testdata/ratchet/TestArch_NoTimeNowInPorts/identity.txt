@@ -1,0 +1,6 @@
+# TestArch_NoTimeNowInPorts, identity: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner IDb3 (M2): ports take now from their constructor.
+internal/identity/ports/authn/tenant_scope.go
+internal/identity/ports/http.go
+internal/identity/ports/subscribers/registration.go
+internal/identity/ports/subscribers/revoke_families.go

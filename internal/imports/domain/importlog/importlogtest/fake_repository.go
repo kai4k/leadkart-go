@@ -13,7 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 )
 
-// FakeRepository is an in-memory [importlog.Repository] and [importlog.ChunkLedger]. Entries are
+// FakeRepository is an in-memory [importlog.Repository]; Chunks is its [importlog.ChunkLedger]. Entries are
 // keyed by (tenant, id): another company's entry is not found, as under row-level security. Each
 // test owns its fake (no shared state, no locks).
 type FakeRepository struct {
@@ -28,7 +28,18 @@ type key struct {
 
 var _ importlog.Repository = (*FakeRepository)(nil)
 
-var _ importlog.ChunkLedger = (*FakeRepository)(nil)
+var _ importlog.ChunkLedger = (*FakeChunkLedger)(nil)
+
+// FakeChunkLedger is the in-memory [importlog.ChunkLedger] beside a [FakeRepository]; it shares the
+// repository's chunk set, so ChunkCount sees what it records.
+type FakeChunkLedger struct {
+	chunks map[string]bool
+}
+
+// Chunks returns the chunk ledger beside this fake.
+func (f *FakeRepository) Chunks() *FakeChunkLedger {
+	return &FakeChunkLedger{chunks: f.chunks}
+}
 
 // NewFakeRepository returns an empty fake.
 func NewFakeRepository() *FakeRepository {
@@ -106,8 +117,8 @@ func before(at time.Time, id string, cur pagination.Cursor) bool {
 	return id < cur.ID
 }
 
-// AddChunk satisfies [importlog.ChunkLedger].
-func (f *FakeRepository) AddChunk(_ context.Context, _ tenant.ID, _ importlog.ID, c importlog.Chunk) (bool, error) {
+// Add satisfies [importlog.ChunkLedger].
+func (f *FakeChunkLedger) Add(_ context.Context, _ tenant.ID, _ importlog.ID, c importlog.Chunk) (bool, error) {
 	if f.chunks[c.ID] {
 		return false, nil
 	}

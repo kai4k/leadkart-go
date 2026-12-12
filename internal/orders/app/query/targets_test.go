@@ -139,10 +139,11 @@ func (tree) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Nod
 
 func reach(t *testing.T, in leadscope.ReachInput) leadscope.Reach {
 	t.Helper()
-	r, err := leadscope.ResolveReach(t.Context(), tree{}, "t", in)
+	nodes, err := tree{}.Subtree(t.Context(), "t", in.TeamRoot())
 	if err != nil {
 		t.Fatal(err)
 	}
+	r := leadscope.ResolveReach(in, nodes)
 	return r
 }
 
@@ -222,10 +223,7 @@ func TestGetTargets_RepSeesOnlyTheirScope_AndNoRangeIsThisMonth(t *testing.T) {
 	t.Parallel()
 	board := &fakeBoard{data: query.BoardData{Achieved: map[string]int64{}}}
 	h := query.NewGetTargetsHandler(board, company(), names{}, policyOf("booked"), func() time.Time { return time.Date(2026, 11, 30, 19, 0, 0, 0, time.UTC) })
-	scope, err := leadscope.Resolve(t.Context(), nil, "t", leadscope.Input{MembershipID: qRepA})
-	if err != nil {
-		t.Fatal(err)
-	}
+	scope := leadscope.Resolve(leadscope.Input{MembershipID: qRepA}, nil)
 	view, err := h.Handle(t.Context(), query.GetTargetsQuery{TenantID: qTenant, CallerID: qRepA, Scope: scope})
 	if err != nil {
 		t.Fatal(err)

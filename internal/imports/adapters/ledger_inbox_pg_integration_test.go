@@ -212,7 +212,7 @@ func TestInbox_ListByKindsAndStatus(t *testing.T) {
 	}))
 
 	list := func(f inbox.Filter) []string {
-		got, err := r.rows.List(t.Context(), r.tid, f, pagination.Cursor{}, 50)
+		got, err := r.rows.ListByFilter(t.Context(), r.tid, f, pagination.Cursor{}, 50)
 		require.NoError(t, err)
 		keys := make([]string, 0, len(got))
 		for _, row := range got {
@@ -231,17 +231,17 @@ func TestInbox_ListByKindsAndStatus(t *testing.T) {
 	require.Equal(t, "Duplicate of NEMOCIN 500", got.DismissReason())
 
 	// newest first, keyset paged
-	page1, err := r.rows.List(t.Context(), r.tid, inbox.Filter{}, pagination.Cursor{}, 3)
+	page1, err := r.rows.ListByFilter(t.Context(), r.tid, inbox.Filter{}, pagination.Cursor{}, 3)
 	require.NoError(t, err)
 	require.Len(t, page1, 3)
 	last := page1[2]
-	page2, err := r.rows.List(t.Context(), r.tid, inbox.Filter{}, pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()}, 3)
+	page2, err := r.rows.ListByFilter(t.Context(), r.tid, inbox.Filter{}, pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()}, 3)
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 
 	// another company reads none of them
 	other := newLedgerRig(t)
-	none, err := other.rows.List(t.Context(), other.tid, inbox.Filter{}, pagination.Cursor{}, 50)
+	none, err := other.rows.ListByFilter(t.Context(), other.tid, inbox.Filter{}, pagination.Cursor{}, 50)
 	require.NoError(t, err)
 	require.Empty(t, none)
 	_, err = other.rows.GetByID(t.Context(), other.tid, dismissed.ID())
@@ -259,7 +259,7 @@ func TestInbox_OpenWaitingOn(t *testing.T) {
 		return h
 	}
 	r.holdRows(t, imp, bulkimport.KindBatches, wait("B1", "P9"), wait("B2", "P9"), wait("B3", "P8"))
-	r.holdRows(t, imp, bulkimport.KindOpeningBills, held("X1", `{"source_key":"X1"}`))
+	r.holdRows(t, imp, bulkimport.KindCustomerAccounts, held("X1", `{"source_key":"X1"}`))
 
 	got, err := r.rows.ListOpenWaitingOn(t.Context(), r.tid, "products", []string{"P9"})
 	require.NoError(t, err)
@@ -388,7 +388,7 @@ func TestImportLogRepository_PerRowChunkAndRetry(t *testing.T) {
 	t.Parallel()
 	repo, tx := newRepo(t)
 	tid := tenant.ID(uuid.NewString())
-	h := command.NewRecordChunkHandler(tx, repo, repo)
+	h := command.NewRecordChunkHandler(tx, repo.Chunks(), repo)
 	imp := uuid.New()
 	base := bulkimport.ChunkFacts{ImportID: imp, Kind: bulkimport.KindBatches, FileName: "import.xlsx", OperatorPersonID: uuid.New()}
 	commit, retry := base, base

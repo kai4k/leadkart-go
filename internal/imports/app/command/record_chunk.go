@@ -63,7 +63,7 @@ func (h RecordChunkHandler) Handle(ctx context.Context, o ChunkOutcome) error {
 		return fmt.Errorf("%w: %w", ErrMalformedChunk, err)
 	}
 	return h.uow.WithinTenantTx(ctx, o.TenantID.String(), func(ctx context.Context) error {
-		added, err := h.ledger.AddChunk(ctx, o.TenantID, id, chunk)
+		added, err := h.ledger.Add(ctx, o.TenantID, id, chunk)
 		if err != nil || !added {
 			return err
 		}

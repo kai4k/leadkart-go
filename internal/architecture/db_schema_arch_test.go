@@ -149,6 +149,9 @@ func TestArch_NoCrossSchemaJoins(t *testing.T) {
 		"pg_catalog":         true,
 		"information_schema": true,
 		"public":             true,
+		// shared.* is platform reference data (BRD §8.5): no tenant, no RLS, written only by
+		// migrations, read-only to every module. It is no module's private schema.
+		"shared": true,
 	}
 
 	type violation struct {

@@ -82,7 +82,7 @@ type Repository interface {
 	// CountWaitingOn counts the rows of kinds, whatever their status, that wait or waited for parent.
 	CountWaitingOn(ctx context.Context, tenantID tenant.ID, parent Ref, kinds []string) (int, error)
 
-	// List returns up to limit rows that match f, newest first by (created_at, id), strictly after
+	// ListByFilter returns up to limit rows that match f, newest first by (created_at, id), strictly after
 	// the cursor (the zero cursor is the first page).
-	List(ctx context.Context, tenantID tenant.ID, f Filter, after pagination.Cursor, limit int) ([]*Row, error)
+	ListByFilter(ctx context.Context, tenantID tenant.ID, f Filter, after pagination.Cursor, limit int) ([]*Row, error)
 }

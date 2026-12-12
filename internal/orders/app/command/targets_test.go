@@ -137,10 +137,11 @@ func (fakeTree) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy
 
 func reachOf(t *testing.T, in leadscope.ReachInput) leadscope.Reach {
 	t.Helper()
-	r, err := leadscope.ResolveReach(t.Context(), fakeTree{}, tenancy.ID(tTenant.String()), in)
+	nodes, err := fakeTree{}.Subtree(t.Context(), tenancy.ID(tTenant.String()), in.TeamRoot())
 	if err != nil {
 		t.Fatal(err)
 	}
+	r := leadscope.ResolveReach(in, nodes)
 	return r
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -99,16 +98,6 @@ func (e *fakeEvents) EnqueueInTx(_ context.Context, events ...integrationevents.
 	e.got = append(e.got, events...)
 	return nil
 }
-
-// openBudget never runs out.
-type openBudget struct{}
-
-func (openBudget) Allow(string) (bool, time.Duration) { return true, 0 }
-
-// spentBudget is always out.
-type spentBudget struct{}
-
-func (spentBudget) Allow(string) (bool, time.Duration) { return false, time.Second }
 
 func states(res bulkimport.LandingResult) []bulkimport.State {
 	out := make([]bulkimport.State, 0, len(res.Rows))

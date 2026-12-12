@@ -10,6 +10,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/inventory/app"
@@ -72,7 +73,7 @@ func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
 			{"wired", app.Application{Commands: tc.wired}, "POST " + tc.route},
 		} {
 			mux := http.NewServeMux()
-			ports.AddRoutes(mux, nil, mode.a, stubVerifier{}, stubStampValidator{})
+			ports.AddBulkRoutes(mux, nil, mode.a, openBudget{}, stubVerifier{}, stubStampValidator{})
 			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, tc.route, nil)
 			if _, pattern := mux.Handler(req); pattern != mode.want {
 				t.Errorf("%s %s: POST %s matches %q, want %q", tc.name, mode.name, tc.route, pattern, mode.want)
@@ -80,3 +81,8 @@ func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
 		}
 	}
 }
+
+// openBudget is the company bulk budget of a test that is not about budgets: every chunk allowed.
+type openBudget struct{}
+
+func (openBudget) Allow(string) (bool, time.Duration) { return true, 0 }

@@ -1,0 +1,3 @@
+cmd/api/wire_orders.go:q.Handle
+cmd/api/wire_orders.go:orderscommand.NewShipOrderHandler
+cmd/internal/bridges/orders_wiring.go:orderscommand.NewShipOrderHandler

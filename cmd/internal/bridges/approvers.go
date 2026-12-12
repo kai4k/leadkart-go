@@ -21,13 +21,19 @@ type RankedHolders interface {
 	ActiveHoldersWithRank(ctx context.Context, tenantID tenant.ID, permissions []string) ([]identityadapters.RankedHolder, error)
 }
 
+// AncestorReader walks the reporting tree up from a member (Identity's ReportingTreePG).
+type AncestorReader interface {
+	// Ancestors returns the managers above a member, nearest first, inactive and left ones included.
+	Ancestors(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
+}
+
 // Approvers binds the Notifications port of the nearest approver to three reads: the requester's
 // ancestors in the reporting tree (one walk up), the active holders of the kind's approving
 // permission with their ranks (one Identity read), and the company's limits (Orders' replica of
 // the commerce policy). The choice itself is Orders' decide rule (decide.NearestApprover). Three
 // reads per request, whatever the tree's depth.
 type Approvers struct {
-	Tree    hierarchy.Reader
+	Tree    AncestorReader
 	Holders RankedHolders
 	Policy  decide.PolicyReader
 }

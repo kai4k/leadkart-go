@@ -1,0 +1,4 @@
+// Fixture: a package under internal/common on no kernel list.
+package orderref
+
+type Number string

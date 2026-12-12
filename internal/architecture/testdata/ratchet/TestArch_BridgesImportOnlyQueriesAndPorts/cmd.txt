@@ -1,0 +1,21 @@
+# TestArch_BridgesImportOnlyQueriesAndPorts, cmd: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner X1 and X3, as below.
+cmd/internal/bridges/alert_recipients.go:github.com/leadkart/leadkart-go/internal/identity/adapters
+cmd/internal/bridges/approvers.go:github.com/leadkart/leadkart-go/internal/identity/adapters
+cmd/internal/bridges/approvers.go:github.com/leadkart/leadkart-go/internal/orders/app/decide
+cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/home/ports
+cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/orders/app/decide
+cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/orders/ports
+cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5
+cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5/pgtype
+cmd/internal/bridges/members.go:github.com/leadkart/leadkart-go/internal/identity/app/permissions
+cmd/internal/bridges/purchase.go:github.com/leadkart/leadkart-go/internal/inventory/adapters
+cmd/internal/bridges/supply_states.go:github.com/jackc/pgx/v5
+cmd/internal/bridges/supply_states.go:github.com/jackc/pgx/v5/pgtype
+# A bridge calling a domain or command rule (L0 fix round 1, review l0 bridge gate). Owners:
+# X1 rewrites approvers.go over Identity and Orders queries; X3 removes the import seam
+# (import_landers.go) and deletes opening_payables.go.
+cmd/internal/bridges/approvers.go:approval.ParseKind
+cmd/internal/bridges/approvers.go:authority.MayHoldAt
+cmd/internal/bridges/import_landers.go:importscommand.DecodePayloads
+cmd/internal/bridges/opening_payables.go:openingpayable.KeyOf

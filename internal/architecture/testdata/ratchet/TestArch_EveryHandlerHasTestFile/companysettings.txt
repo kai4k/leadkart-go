@@ -1,0 +1,3 @@
+# TestArch_EveryHandlerHasTestFile, companysettings: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner N4 (M6): a test file per query handler, with the module's M3 move.
+internal/companysettings/app/query/bank_accounts.go

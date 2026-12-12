@@ -153,7 +153,7 @@ func TestAll_NoDuplicates(t *testing.T) {
 	}
 }
 
-// The workbook importer's three import permissions (ADR 0081): one per owning module, in the
+// The workbook importer's import permissions (ADR 0081; crm.customers.import, conformance design §4.3): one per owning module, in the
 // closed catalogue, implied by tenant.admin (Company Owner, Administrator, Office Administrator).
 func TestImportPermissions_Catalogue(t *testing.T) {
 	t.Parallel()
@@ -162,6 +162,7 @@ func TestImportPermissions_Catalogue(t *testing.T) {
 		p.Purchase.Suppliers.Import: "purchase.suppliers.import",
 		p.Inventory.Catalog.Import:  "inventory.catalog.import",
 		p.Orders.Customers.Import:   "orders.customers.import",
+		p.Crm.Customers.Import:      "crm.customers.import",
 	} {
 		if got != want {
 			t.Fatalf("permission %q, want %q", got, want)

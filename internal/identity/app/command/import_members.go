@@ -16,7 +16,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -114,7 +113,6 @@ type ImportMembersHandler struct {
 	history         membership.ReportingHistory
 	lock            AuthorityLocker
 	events          ImportEventEnqueuer
-	budget          bulkimport.Limiter
 	now             func() time.Time
 	newPersonID     func() person.ID
 	newMembershipID func() membership.ID
@@ -124,10 +122,10 @@ type ImportMembersHandler struct {
 // NewImportMembersHandler wires the handler against interfaces only; every dependency is
 // required (a nil now is time.Now).
 func NewImportMembersHandler(uow pg.UnitOfWork, persons person.Repository, memberships membership.Repository, roles role.Repository,
-	history membership.ReportingHistory, lock AuthorityLocker, events ImportEventEnqueuer, budget bulkimport.Limiter,
+	history membership.ReportingHistory, lock AuthorityLocker, events ImportEventEnqueuer,
 	now func() time.Time, newPersonID func() person.ID, newMembershipID func() membership.ID, newChunkID func() uuid.UUID,
 ) ImportMembersHandler {
-	if uow == nil || persons == nil || memberships == nil || roles == nil || history == nil || lock == nil || events == nil || budget == nil {
+	if uow == nil || persons == nil || memberships == nil || roles == nil || history == nil || lock == nil || events == nil {
 		panic("command: NewImportMembersHandler all dependencies required")
 	}
 	if newPersonID == nil || newMembershipID == nil || newChunkID == nil {
@@ -137,14 +135,14 @@ func NewImportMembersHandler(uow pg.UnitOfWork, persons person.Repository, membe
 		now = time.Now
 	}
 	return ImportMembersHandler{uow: uow, persons: persons, memberships: memberships, roles: roles, history: history, lock: lock,
-		events: events, budget: budget, now: now, newPersonID: newPersonID, newMembershipID: newMembershipID, newChunkID: newChunkID}
+		events: events, now: now, newPersonID: newPersonID, newMembershipID: newMembershipID, newChunkID: newChunkID}
 }
 
 // Handle judges the chunk and, on a commit whose every row passes, writes it. The token's actor
-// is asked first, then a commit's command id, and the company's budget is spent before anything is
-// read. A dry run answers the results. A commit answers the results with the new membership ids,
+// is asked first, then a commit's command id, before anything is read (the port spent the company's
+// bulk budget). A dry run answers the results. A commit answers the results with the new membership ids,
 // or bulkimport.ErrCommandIDRequired, a *bulkimport.RefusedError (some row failed),
-// bulkimport.ErrConflict (the company changed under the commit), *bulkimport.RateLimitedError, or
+// bulkimport.ErrConflict (the company changed under the commit), or
 // an authority error; nothing is written then.
 func (h ImportMembersHandler) Handle(ctx context.Context, cmd ImportMembersCommand) (ImportMembersResult, error) {
 	if err := cmd.Actor.MayImportMembers(cmd.TenantID); err != nil {
@@ -152,9 +150,6 @@ func (h ImportMembersHandler) Handle(ctx context.Context, cmd ImportMembersComma
 	}
 	if !cmd.Request.DryRun && cmd.CommandID == uuid.Nil {
 		return ImportMembersResult{}, fmt.Errorf("import members: %w", bulkimport.ErrCommandIDRequired)
-	}
-	if err := bulkimport.Spend(h.budget, tenancy.ID(cmd.TenantID.String())); err != nil {
-		return ImportMembersResult{}, err
 	}
 	now := h.now()
 	chunk := h.newChunkID()

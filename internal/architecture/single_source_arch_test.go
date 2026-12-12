@@ -45,7 +45,7 @@ import (
 // ============================================================================
 //
 // Walk every internal/*/domain/*/<aggregate>test/*.go (production, not
-// _test.go). For each method named UpdateByID or UpsertWithVersion whose
+// _test.go). For each method named UpdateByID whose
 // signature takes an updateFn parameter returning (bool, error), bind the
 // NAME of that bool result's caller variable — i.e. the LHS of the
 // `<commit>, <err> := updateFn(...)` (or `:= fn(...)`) assignment — and
@@ -96,7 +96,7 @@ func TestArch_FakeHonorsCommitFlag(t *testing.T) {
 				if !ok || fd.Recv == nil || fd.Body == nil {
 					continue
 				}
-				if fd.Name.Name != "UpdateByID" && fd.Name.Name != "UpsertWithVersion" {
+				if fd.Name.Name != "UpdateByID" {
 					continue
 				}
 				// Require an updateFn param returning (bool, error). If the

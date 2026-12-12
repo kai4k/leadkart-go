@@ -1,5 +1,5 @@
 // completeness_counts_pg.go — the Inventory side of GET /data-completeness (workbook importer Task 12):
-// how many of the company's products and batches miss each field, as [completeness.Counter]. The
+// how many of the company's products and batches miss each field, as the Home's CompletenessCounter port. The
 // company's schedule policy and two aggregate statements in one tenant transaction (one connection;
 // RLS binds as well as the tenant_id predicate).
 
@@ -23,20 +23,18 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
-// CompletenessCounts is the pgx/sqlc-backed [completeness.Counter] of products and batches.
+// CompletenessCounts is the pgx/sqlc-backed answer to the Home's CompletenessCounter port of products and batches.
 type CompletenessCounts struct {
 	tx *pg.Transactor
 	q  *db.Queries
 }
-
-var _ completeness.Counter = (*CompletenessCounts)(nil)
 
 // NewCompletenessCounts wires the counter.
 func NewCompletenessCounts(pool *pgxpool.Pool, tx *pg.Transactor) *CompletenessCounts {
 	return &CompletenessCounts{tx: tx, q: db.New(pool)}
 }
 
-// Counts satisfies [completeness.Counter]: the company's active products and the batches of them, in
+// Counts satisfies the Home's CompletenessCounter port: the company's active products and the batches of them, in
 // the order of their gap fields (product.GapFields, batch.GapFields). A missing drug schedule counts
 // only while the company requires one (its commerce policy, as the product's own gaps).
 func (c *CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([]completeness.Total, []completeness.Count, error) {

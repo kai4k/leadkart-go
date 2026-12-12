@@ -1,0 +1,3 @@
+# TestArch_NoInfoLogOnHandlerSuccessPath, dispatch: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner N5 (M4): drop the success-path Info logs.
+internal/dispatch/ports/subscribers/order_packed.go

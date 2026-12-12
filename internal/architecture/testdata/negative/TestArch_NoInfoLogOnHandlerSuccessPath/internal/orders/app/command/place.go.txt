@@ -1,0 +1,14 @@
+// Fixture: a command handler that narrates its success path.
+package command
+
+import (
+	"context"
+	"log/slog"
+)
+
+type PlaceOrderHandler struct{}
+
+func (h PlaceOrderHandler) Handle(ctx context.Context) error {
+	slog.Info("order placed")
+	return nil
+}

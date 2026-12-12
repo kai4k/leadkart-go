@@ -1,0 +1,4 @@
+package main
+
+// a recursive CTE is SQL.
+const tree = `WITH RECURSIVE under(id) AS (SELECT id FROM identity.memberships) SELECT id FROM under`

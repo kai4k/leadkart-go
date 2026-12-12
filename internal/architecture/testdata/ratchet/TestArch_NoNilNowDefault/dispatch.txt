@@ -1,0 +1,4 @@
+# TestArch_NoNilNowDefault, dispatch: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner N5 (M2): constructors panic on a nil now.
+internal/dispatch/app/command/create_consignment_note.go
+internal/dispatch/app/command/status_transitions.go

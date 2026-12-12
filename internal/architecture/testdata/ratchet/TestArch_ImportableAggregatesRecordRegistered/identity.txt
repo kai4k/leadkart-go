@@ -1,0 +1,4 @@
+# TestArch_ImportableAggregatesRecordRegistered, identity: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner IDb2 (I8, design 4.8): both factories record Registered.
+internal/identity/domain/membership:New
+internal/identity/domain/membership:NewImported

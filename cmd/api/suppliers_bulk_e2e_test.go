@@ -50,20 +50,20 @@ func newSuppliersWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	cfg.JWT = config.JWTConfig{KeyID: "test-k1", SigningKey: "0123456789abcdef0123456789abcdef"}
 	cfg.HTTP.TrustedProxies = "127.0.0.0/8"
 	cfg.RateLimit.Login = config.RouteLimit{PerMinute: 60000, Burst: 1000}
-	wiring, err := buildIdentityApp(pool, newTestHybridCache(t), cfg, time.Now)
+	wiring, err := wireIdentity(newHostDeps(pool, newTestHybridCache(t), nil, time.Now), cfg)
 	if err != nil {
-		t.Fatalf("buildIdentityApp: %v", err)
+		t.Fatalf("wireIdentity: %v", err)
 	}
 	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now)
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
-	imports := buildImportsApp(pool, time.Now)
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, time.Now).App, buildInventoryApp(pool, nil, importDeps{}), crmapp.Application{},
-		buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil, importDeps{}), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil),
+	imports := wireImports(depsOf(pool, time.Now))
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), wireInventory(depsOf(pool, nil), importDeps{}), crmapp.Application{},
+		wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil), importDeps{}), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)),
 		wiring.Issuer, wiring.StampValidator,
-		withPurchase(buildPurchaseApp(pool, time.Now, importDeps{Ledger: importLedger(imports), Budget: wiring.BulkImport})),
-		withImports(imports))))
+		withPurchase(wirePurchase(depsOf(pool, time.Now), importDeps{Ledger: importLedger(imports)})),
+		withImports(imports), withBulkImports(wiring.BulkImport))))
 	t.Cleanup(srv.Close)
 	f := e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}
 	return f, f.registerAndLogin(t, "supbulk")
@@ -283,7 +283,7 @@ func TestE2E_SuppliersBulk_RowsHoldingNULAreHeld(t *testing.T) {
 		t.Fatalf("row 1 reasons = %+v, want invalid_characters on name", r)
 	}
 	held, err := importsadapters.NewInboxRepository(f.Pool, pg.NewTransactor(f.Pool)).
-		List(t.Context(), tenant.ID(owner.TenantID), importsinbox.Filter{ImportID: importID.String(), Status: importsinbox.StatusOpen}, pagination.Cursor{}, 10)
+		ListByFilter(t.Context(), tenant.ID(owner.TenantID), importsinbox.Filter{ImportID: importID.String(), Status: importsinbox.StatusOpen}, pagination.Cursor{}, 10)
 	if err != nil {
 		t.Fatalf("held rows: %v", err)
 	}

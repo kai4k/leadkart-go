@@ -1,0 +1,14 @@
+package bridges
+
+import (
+	"context"
+
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+)
+
+// A bridges wiring file constructs (allowed) but may not run a command.
+func NewShipping() orderscommand.ShipOrderHandler { return orderscommand.NewShipOrderHandler(nil) }
+
+func shipNow(ctx context.Context, h orderscommand.ShipOrderHandler) error {
+	return h.Handle(ctx, orderscommand.ShipOrder{})
+}

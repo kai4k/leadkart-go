@@ -16,7 +16,7 @@
 //     unique index uq_memberships_person_tenant), joined_at
 //     ordering on ListForTenant, status='active' + tuple-comparison
 //     keyset on ListForTenantPage, active-only filter on
-//     HasActiveSuperAdmin (the fake answers conservatively false since
+//     ExistsActiveSuperAdmin (the fake answers conservatively false since
 //     it has no role-flag knowledge — see method doc).
 //   - Single-test-owner pattern: each test creates its OWN
 //     FakeRepository via [NewFakeRepository] — no shared mutable state
@@ -59,7 +59,7 @@ type FakeRepository struct {
 	// (Active / Inactive). Lookups by ID succeed for every row
 	// regardless of status — the contract method that filters is
 	// the `_active_only` variants (ListForTenantPage, ListActiveForPerson,
-	// HasActiveSuperAdmin).
+	// ExistsActiveSuperAdmin).
 	rows map[membership.ID]*membership.Membership
 
 	// emails is the person → email the SQL adapter joins for ListByEmails; a test records it
@@ -474,7 +474,7 @@ func (f *FakeRepository) ListCurrentRefsForPersonInTx(_ context.Context, personI
 	return out, nil
 }
 
-// HasActiveSuperAdmin always returns false in the fake — the
+// ExistsActiveSuperAdmin always returns false in the fake — the
 // Membership aggregate doesn't expose the role's is_super_admin flag
 // (that joins through identity.role_assignments + identity.roles in
 // the SQL adapter). Tests that depend on a true return value should
@@ -491,7 +491,7 @@ func (f *FakeRepository) ListCurrentRefsForPersonInTx(_ context.Context, personI
 // production — i.e. a tenant with no SuperAdmin role assignments. It
 // does NOT bypass the platform-tenant guard; the suspend
 // command consults this method via the SQL adapter at runtime.
-func (f *FakeRepository) HasActiveSuperAdmin(_ context.Context, _ tenant.ID) (bool, error) {
+func (f *FakeRepository) ExistsActiveSuperAdmin(_ context.Context, _ tenant.ID) (bool, error) {
 
 	return false, nil
 }

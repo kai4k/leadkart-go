@@ -2,7 +2,6 @@ package bulkimport
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/google/uuid"
 
@@ -10,23 +9,18 @@ import (
 )
 
 // Known is a source key an import has claimed: the record it landed and the import that claimed it.
+//
+// Deleted by Task X3 (the event-fed inbox, design 2026-12-12 §4.2.3); new code does not use it.
 type Known struct {
 	RecordID string
 	ImportID uuid.UUID
 }
 
-// Held is a to-fix row as the inbox keeps it: a copy of the row's payload (its JSON as sent), its
-// reasons and the parent it waits for, if any.
-type Held struct {
-	SourceKey  string
-	Payload    json.RawMessage
-	Reasons    []Reason
-	WaitingFor *Ref
-}
-
 // Landing is one chunk's ledger steps: the source keys its landed rows claim (key → record id: the
 // created, incomplete rows), which of those keys landed incomplete (the inbox rows a claim resolves
 // read how their record landed), and its to-fix rows to hold in the Import inbox. [LandingOf] builds it.
+//
+// Deleted by Task X3; new code does not use it.
 type Landing struct {
 	Claims     map[string]string
 	Incomplete map[string]bool
@@ -35,6 +29,8 @@ type Landing struct {
 
 // LandingOf is the landing of a chunk's judged rows: every created or incomplete row claims its key
 // with its record, and holds are the chunk's to-fix rows as the kind built them (none on a retry).
+//
+// Deleted by Task X3; new code does not use it.
 func LandingOf(rows []Landed, holds []Held) Landing {
 	l := Landing{Claims: map[string]string{}, Holds: holds}
 	for _, r := range rows {
@@ -56,6 +52,8 @@ func LandingOf(rows []Landed, holds []Held) Landing {
 // sees it, bound in cmd/internal/bridges (one instance, built in cmd/api). Every method joins the
 // transaction on ctx, the chunk's (ADR 0072): a commit's records, its claims and its held rows
 // commit or roll back together. Land refuses to run without one.
+//
+// Deleted by Task X3; new code does not use it.
 type Ledger interface {
 	// Known answers the keys of kind an import has claimed, among keys.
 	Known(ctx context.Context, tenantID tenancy.ID, kind Kind, keys []string) (map[string]Known, error)
