@@ -233,11 +233,21 @@ type CrmLead struct {
 // [TemperatureWarm]. Used by the (slice 2+) manual-import path; the
 // subscriber path uses [NewFromPurchaseSnapshot] instead.
 //
-// On success, the lead has emitted a [CreatedEvent] which the repository
+// On success, the lead has recorded a [Registered] event which the repository
 // drains via [PullEvents] when persisting.
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func New(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
+	l, err := build(id, tenantID, p, createdByMembershipID, now)
+	if err != nil {
+		return nil, err
+	}
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredManual, Stage: l.stage, At: now})
+	return l, nil
+}
+
+// build is the construction [New] and [NewManual] share: the validated lead, before it records that it was registered.
+func build(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
 	}
@@ -266,13 +276,6 @@ func New(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now
 		createdAt:             now,
 		createdByMembershipID: createdByMembershipID,
 	}
-	l.recordEvent(CreatedEvent{
-		LeadID:                id,
-		TenantID:              tenantID,
-		SourcePurchaseID:      "",
-		CreatedByMembershipID: createdByMembershipID,
-		At:                    now,
-	})
 	return l, nil
 }
 
@@ -396,13 +399,7 @@ func NewFromPurchaseSnapshot(id ID, tenantID tenant.ID, s PurchaseSnapshot, now 
 		createdAt:             now,
 		createdByMembershipID: s.PurchasedByMembershipID,
 	}
-	l.recordEvent(CreatedEvent{
-		LeadID:                id,
-		TenantID:              tenantID,
-		SourcePurchaseID:      s.PurchaseID,
-		CreatedByMembershipID: s.PurchasedByMembershipID,
-		At:                    now,
-	})
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredPurchased, Stage: l.stage, At: now})
 	return l, nil
 }
 
@@ -779,6 +776,10 @@ func (l *CrmLead) PullEvents() []Event {
 func (l *CrmLead) recordEvent(e Event) {
 	l.events = append(l.events, e)
 }
+
+// record is [CrmLead.recordEvent] under the name TestArch_ImportableAggregatesRecordRegistered looks for in
+// a factory; the mutators' gate looks for recordEvent. Both gates bind, so the aggregate answers to both names.
+func (l *CrmLead) record(e Event) { l.recordEvent(e) }
 
 // ----- Validation helpers ---------------------------------------------------
 

@@ -23,6 +23,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
@@ -342,4 +343,27 @@ func TestCrmLeadRepository_SourceKeyIsUnique(t *testing.T) {
 	got, err := repo.ListIDsBySourceKeys(ctx, tid, []string{"C1", "C2"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]crmlead.Keyed{"C1": {ID: first.ID(), ImportID: imp}}, got)
+}
+
+// A chunk's customers are registered by ONE integration event, however many the chunk lands (design §4.8):
+// the Registered events of AddMany reach the outbox in the chunk's transaction as one batch.
+//
+// arch-test:no-parallel — outbox-observing test; uses TruncateAll.
+func TestCrmLeadRepository_AddMany_OneRegisteredEventPerChunk(t *testing.T) {
+	sharedPG.TruncateAll(t)
+	pool := crmRepoFixture(t)
+	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
+	tid := tenant.ID(ids.NewV7().String())
+	imp := uuid.New()
+	var ls []*crmlead.CrmLead
+	for i := range 3 {
+		l, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: fmt.Sprintf("Customer %d", i)},
+			bulkimport.Origin{ImportID: imp, SourceKey: fmt.Sprintf("C%d", i)}, uuid.NewString(), uuid.Nil, importedAt)
+		require.NoError(t, err)
+		ls = append(ls, l)
+	}
+	require.NoError(t, repo.AddMany(t.Context(), tid, ls))
+
+	rows := messagingtest.DrainOutbox(t.Context(), t, pool)
+	require.Equal(t, []string{"crm.leads_registered.v1"}, messagingtest.EventTypes(rows))
 }

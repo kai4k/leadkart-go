@@ -557,17 +557,24 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 }
 
 func drainLeadEvents(ctx context.Context, tx pgx.Tx, l *crmlead.CrmLead) error {
-	evs := l.PullEvents()
-	if len(evs) == 0 {
+	return drainLeadsEvents(ctx, tx, l.TenantID(), []*crmlead.CrmLead{l})
+}
+
+// drainLeadsEvents writes the events the leads recorded to the outbox as one write: the Registered events of
+// one source and import are one integration event, whatever the number of leads.
+func drainLeadsEvents(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
+	var asAny []any
+	for _, l := range ls {
+		for _, e := range l.PullEvents() {
+			asAny = append(asAny, e)
+		}
+	}
+	if len(asAny) == 0 {
 		return nil
 	}
-	tid, err := uuid.Parse(l.TenantID().String())
+	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
-		return fmt.Errorf("crm lead repo: parse tenant id %q: %w", l.TenantID(), err)
-	}
-	asAny := make([]any, len(evs))
-	for i, e := range evs {
-		asAny[i] = e
+		return fmt.Errorf("crm lead repo: parse tenant id %q: %w", tenantID, err)
 	}
 	mapped, err := mapDomainEvents(asAny)
 	if err != nil {

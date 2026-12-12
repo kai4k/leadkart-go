@@ -41,8 +41,8 @@ func GapFields() []string { return []string{FieldPhone, FieldPincode, FieldAddre
 // name is required; the phone is optional and checked only when present, and one phone per company
 // still holds when it is (the partial unique index). Every other profile rule of [New] holds. Its
 // author is exactly one of createdByMembershipID and operator, the LeadKart staff person importing
-// inside operator scope ([completeness.CheckAuthor], preflight H1). It records no domain event: the
-// import emits one integration event per committed chunk, never one per customer. Returns
+// inside operator scope ([completeness.CheckAuthor], preflight H1). It records [Registered]: the
+// adapter that stores a chunk batches its customers' events into one integration event. Returns
 // [ErrInvalid] (wrapped) on violation.
 func NewImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
 	if err := validateUUIDString("id", id.String()); err != nil {
@@ -64,7 +64,7 @@ func NewImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin,
 	if now.IsZero() {
 		return nil, fmt.Errorf("%w: now required", ErrInvalid)
 	}
-	return &CrmLead{
+	l := &CrmLead{
 		id:                      id,
 		tenantID:                tenantID,
 		profile:                 p,
@@ -76,7 +76,9 @@ func NewImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin,
 		createdAt:               now,
 		createdByMembershipID:   createdByMembershipID,
 		operatorPersonID:        operator,
-	}, nil
+	}
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, At: now})
+	return l, nil
 }
 
 // ImportID returns the workbook import that created the lead; "" for a lead not imported.

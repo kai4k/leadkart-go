@@ -19,6 +19,7 @@ import (
 // in ONE multi-row INSERT ... SELECT FROM unnest (InsertCrmLeads; ADR 0080: never COPY), joining the
 // chunk's transaction when ctx carries one, else its own under [pg.TxScopeTenant] (the GUC bound from
 // the explicit tenantID, ADR 0062). A present phone the company already holds is [crmlead.ErrPhoneTaken].
+// The leads' Registered events reach the outbox in the same transaction, as one batched event.
 func (r *CrmLeadRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
 	if len(ls) == 0 {
 		return nil
@@ -37,7 +38,7 @@ func (r *CrmLeadRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls 
 			}
 			return fmt.Errorf("crm lead repo: insert many: %w", err)
 		}
-		return nil
+		return drainLeadsEvents(ctx, tx, tenantID, ls)
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)
@@ -108,15 +109,12 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 }
 
 // importableLead refuses a lead the chunk statement would not store whole: of another tenant, with
-// events, an assignee, a purchase, product ranges or dosage forms.
+// an assignee, a purchase, product ranges or dosage forms.
 func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
 	p := l.Profile()
 	switch {
 	case l.TenantID() != tenantID:
 		return fmt.Errorf("crm lead repo: insert many: a lead of %s in the chunk of %s", l.TenantID(), tenantID)
-	// draining is safe: a lead with events fails the whole chunk, and one without has nothing to lose
-	case len(l.PullEvents()) > 0:
-		return fmt.Errorf("crm lead repo: insert many: lead %s has events this path would lose", l.ID())
 	case l.AssigneeMembershipID() != "" || l.SourcePurchaseID() != "" || len(p.ProductRanges) > 0 ||
 		len(p.DosageForms) > 0:
 		return fmt.Errorf("crm lead repo: insert many: lead %s carries what this path does not store", l.ID())

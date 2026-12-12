@@ -38,36 +38,8 @@ func FromDomainEvent(d any) (Event, error) {
 
 	// ----- crmlead aggregate -----------------------------------------
 
-	case crmlead.CreatedEvent:
-		leadID, err := parseUUID("lead_id", e.LeadID.String())
-		if err != nil {
-			return nil, err
-		}
-		tenantID, err := parseUUID("tenant_id", e.TenantID.String())
-		if err != nil {
-			return nil, err
-		}
-		var purchase uuid.UUID
-		if e.SourcePurchaseID != "" {
-			purchase, err = parseUUID("source_purchase_id", e.SourcePurchaseID)
-			if err != nil {
-				return nil, err
-			}
-		}
-		var createdBy uuid.UUID
-		if e.CreatedByMembershipID != "" {
-			createdBy, err = parseUUID("created_by_membership_id", e.CreatedByMembershipID)
-			if err != nil {
-				return nil, err
-			}
-		}
-		return CrmLeadCreatedV1{
-			LeadID:                leadID,
-			TenantIDClaim:         tenantID,
-			SourcePurchaseID:      purchase,
-			CreatedByMembershipID: createdBy,
-			OccurredAtUTC:         e.At.UTC(),
-		}, nil
+	case crmlead.Registered:
+		return leadsRegistered(e)
 
 	case crmlead.AssignedEvent:
 		leadID, err := parseUUID("lead_id", e.LeadID.String())
@@ -407,3 +379,68 @@ var ErrInvalidUUID = invalidUUIDErr("crm integrationevents: invalid uuid")
 type invalidUUIDErr string
 
 func (u invalidUUIDErr) Error() string { return string(u) }
+
+// leadsRegistered is a lead's Registered as a batch of one.
+func leadsRegistered(e crmlead.Registered) (Event, error) {
+	leadID, err := parseUUID("lead_id", e.LeadID.String())
+	if err != nil {
+		return nil, err
+	}
+	tenantID, err := parseUUID("tenant_id", e.TenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	item := RegisteredLead{LeadID: leadID, Stage: e.Stage.String()}
+	if e.Assignee != "" {
+		if item.Assignee, err = parseUUID("assignee", e.Assignee); err != nil {
+			return nil, err
+		}
+	}
+	out := LeadsRegisteredV1{TenantIDClaim: tenantID, Source: string(e.Source), OccurredAtUTC: e.At.UTC(), Items: []RegisteredLead{item}}
+	if e.Origin != nil {
+		out.ImportID = e.Origin.ImportID
+	}
+	return out, nil
+}
+
+// FromDomainEvents maps the events of one write and batches what the design batches (design 2026-12-12
+// §4.8): the Registered events of leads that share a company, a source and an import become one
+// [LeadsRegisteredV1] (AddMany drains N items; Add drains one), placed where the first of them stood. Every
+// other fact stays its own event, in order.
+func FromDomainEvents(ds []any) ([]Event, error) {
+	type slot struct {
+		ev    Event
+		batch int // an index into batches, or -1
+	}
+	slots := make([]slot, 0, len(ds))
+	var batches []batchable
+	at := map[batchKey]int{} // the batch's index in batches
+	for _, d := range ds {
+		ev, err := FromDomainEvent(d)
+		if err != nil {
+			return nil, err
+		}
+		batch, ok := ev.(batchable)
+		if !ok {
+			slots = append(slots, slot{ev: ev, batch: -1})
+			continue
+		}
+		k := batch.batchKey()
+		if i, seen := at[k]; seen {
+			batches[i] = batches[i].merge(batch)
+			continue
+		}
+		at[k] = len(batches)
+		slots = append(slots, slot{batch: len(batches)})
+		batches = append(batches, batch)
+	}
+	out := make([]Event, len(slots))
+	for i, s := range slots {
+		if s.batch >= 0 {
+			out[i] = batches[s.batch]
+		} else {
+			out[i] = s.ev
+		}
+	}
+	return out, nil
+}

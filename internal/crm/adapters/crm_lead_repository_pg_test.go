@@ -99,8 +99,8 @@ func TestCrmLeadRepository_Add_PersistsAndEmitsOutbox(t *testing.T) {
 	// reads + unwraps it (the forwarder hop is library code).
 	rows := messagingtest.DrainOutbox(t.Context(), t, pool)
 	got := messagingtest.EventTypes(rows)
-	if len(got) != 1 || got[0] != "crm.lead_created.v1" {
-		t.Fatalf("event_types: got %v want [crm.lead_created.v1]", got)
+	if len(got) != 1 || got[0] != "crm.leads_registered.v1" {
+		t.Fatalf("event_types: got %v want [crm.leads_registered.v1]", got)
 	}
 	if rows[0].DestinationTopic != crmevents.Topic {
 		t.Fatalf("destination topic: got %q want %q", rows[0].DestinationTopic, crmevents.Topic)

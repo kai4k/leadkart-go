@@ -37,7 +37,7 @@ func TestNewImported_CustomerWithoutPhone(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, crmlead.SourceImported, l.Source())
 	require.Equal(t, crmlead.StageConverted, l.Stage())
-	require.Empty(t, l.PullEvents(), "an import records no event: one integration event per chunk")
+	require.Len(t, l.PullEvents(), 1, "an import records Registered, which the adapter batches into one integration event per chunk")
 	require.Equal(t, []string{"phone", "pincode", "address", "state_code"}, completeness.Fields(l.MissingFields()))
 	require.Equal(t, origin.ImportID.String(), l.ImportID())
 	require.Equal(t, origin, *l.Origin())

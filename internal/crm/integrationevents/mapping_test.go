@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
@@ -20,31 +21,64 @@ var (
 	tenantID   = uuid.MustParse("01923400-0000-7000-8000-000000000002")
 	memberA    = uuid.MustParse("01923400-0000-7000-8000-000000000003")
 	memberB    = uuid.MustParse("01923400-0000-7000-8000-000000000004")
-	purchaseID = uuid.MustParse("01923400-0000-7000-8000-000000000005")
 	callID     = uuid.MustParse("01923400-0000-7000-8000-000000000006")
 	at         = time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
 )
 
-func TestFromDomainEvent_CreatedV1(t *testing.T) {
+func registered(lead uuid.UUID, source crmlead.RegisteredSource, origin *bulkimport.Origin) crmlead.Registered {
+	return crmlead.Registered{LeadID: crmlead.ID(lead.String()), TenantID: tenant.ID(tenantID.String()),
+		Source: source, Origin: origin, Stage: crmlead.StageNew, At: at}
+}
+
+func TestFromDomainEvent_RegisteredV1(t *testing.T) {
 	t.Parallel()
-	in := crmlead.CreatedEvent{
-		LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
-		SourcePurchaseID: purchaseID.String(), CreatedByMembershipID: memberA.String(), At: at,
-	}
-	got, err := integrationevents.FromDomainEvent(in)
+	got, err := integrationevents.FromDomainEvent(registered(leadID, crmlead.RegisteredManual, nil))
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	v1, ok := got.(integrationevents.CrmLeadCreatedV1)
+	v1, ok := got.(integrationevents.LeadsRegisteredV1)
 	if !ok {
 		t.Fatalf("type: %T", got)
 	}
-	if v1.LeadID != leadID || v1.TenantIDClaim != tenantID ||
-		v1.SourcePurchaseID != purchaseID || v1.CreatedByMembershipID != memberA {
+	if v1.TenantIDClaim != tenantID || v1.Source != "manual" || v1.ImportID != uuid.Nil ||
+		len(v1.Items) != 1 || v1.Items[0].LeadID != leadID || v1.Items[0].Stage != "new" {
 		t.Fatalf("fields: %+v", v1)
 	}
-	if v1.Topic() != "crm.lead_created.v1" {
+	if v1.Topic() != "crm.leads_registered.v1" {
 		t.Fatalf("topic: %q", v1.Topic())
+	}
+}
+
+// One write's Registered events of one source and import are one integration event, placed where the first
+// stood; another source, another import and every other fact stay apart, in order.
+func TestFromDomainEvents_BatchesRegisteredLeadsOfOneWrite(t *testing.T) {
+	t.Parallel()
+	imp, other := uuid.New(), uuid.New()
+	second, third := uuid.New(), uuid.New()
+	assigned := crmlead.AssignedEvent{LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		AssigneeMembershipID: memberA.String(), AssignedByMembershipID: memberB.String(), At: at}
+	got, err := integrationevents.FromDomainEvents([]any{
+		registered(leadID, crmlead.RegisteredImport, &bulkimport.Origin{ImportID: imp, SourceKey: "C1"}),
+		assigned,
+		registered(second, crmlead.RegisteredImport, &bulkimport.Origin{ImportID: imp, SourceKey: "C2"}),
+		registered(third, crmlead.RegisteredImport, &bulkimport.Origin{ImportID: other, SourceKey: "C3"}),
+	})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("events = %d (%v), want 3: the import's batch, the assignment, the other import", len(got), got)
+	}
+	batch, ok := got[0].(integrationevents.LeadsRegisteredV1)
+	if !ok || batch.Source != "import" || batch.ImportID != imp || len(batch.Items) != 2 ||
+		batch.Items[0].LeadID != leadID || batch.Items[1].LeadID != second {
+		t.Fatalf("first = %+v, want the import's two leads", got[0])
+	}
+	if _, ok := got[1].(integrationevents.CrmLeadAssignedV1); !ok {
+		t.Fatalf("second = %T, want the assignment", got[1])
+	}
+	if o, ok := got[2].(integrationevents.LeadsRegisteredV1); !ok || o.ImportID != other || len(o.Items) != 1 {
+		t.Fatalf("third = %+v, want the other import's lead", got[2])
 	}
 }
 
@@ -194,12 +228,7 @@ func TestFromDomainEvent_UnknownPanics(t *testing.T) {
 // validate at construction time; this is defense-in-depth.
 func TestFromDomainEvent_MalformedUUIDReturnsErr(t *testing.T) {
 	t.Parallel()
-	in := crmlead.CreatedEvent{
-		LeadID:                crmlead.ID(leadID.String()),
-		TenantID:              tenant.ID("not-a-uuid"),
-		CreatedByMembershipID: memberA.String(),
-		At:                    at,
-	}
+	in := crmlead.Registered{LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID("not-a-uuid"), Source: crmlead.RegisteredManual, At: at}
 	_, err := integrationevents.FromDomainEvent(in)
 	if err == nil {
 		t.Fatal("want error, got nil")

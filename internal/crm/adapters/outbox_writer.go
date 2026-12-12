@@ -39,13 +39,5 @@ func mapDomainEvents(domainEvents []any) ([]integrationevents.Event, error) {
 	if len(domainEvents) == 0 {
 		return nil, nil
 	}
-	out := make([]integrationevents.Event, 0, len(domainEvents))
-	for _, d := range domainEvents {
-		ie, err := integrationevents.FromDomainEvent(d)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, ie)
-	}
-	return out, nil
+	return integrationevents.FromDomainEvents(domainEvents)
 }
