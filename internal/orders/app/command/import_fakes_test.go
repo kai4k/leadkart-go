@@ -14,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -37,7 +36,7 @@ type fakeHeldRows map[uuid.UUID]bulkimport.HeldRowView
 func (f fakeHeldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimport.HeldRowView, error) {
 	v, ok := f[id]
 	if !ok {
-		return bulkimport.HeldRowView{}, command.ErrHeldRowNotFound
+		return bulkimport.HeldRowView{}, bulkimport.ErrHeldRowNotFound
 	}
 	return v, nil
 }

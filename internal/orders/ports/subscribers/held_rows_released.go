@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-
-	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
@@ -47,9 +44,6 @@ func (s *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	if kind != bulkimport.KindCustomerAccounts && kind != bulkimport.KindOpeningReceivables {
 		return nil // another module's kind
 	}
-	if !slices.Contains(evt.CascadeKinds, evt.Kind) {
-		return nil // the release's authority does not cover the kind: nothing is retried under it
-	}
 	envelope, ok := tenancy.FromContext(ctx)
 	if !ok || envelope.String() != evt.TenantIDClaim.String() {
 		return messaging.NonRetryable(fmt.Errorf("orders held rows released: envelope tenant %q does not match payload tenant %s", envelope, evt.TenantIDClaim))
@@ -58,12 +52,8 @@ func (s *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	for i, r := range evt.Rows {
 		retry.Rows[i] = bulkimport.RowRef{RowID: r.RowID, Version: r.Version}
 	}
-	for _, k := range evt.CascadeKinds {
-		if cascade, known := bulkimport.ParseKind(k); known {
-			retry.CascadeKinds = append(retry.CascadeKinds, cascade)
-		}
-	}
-	tid, chunk := tenant.ID(evt.TenantIDClaim.String()), releasedChunkID(evt.ReleaseID, kind, evt.ImportID)
+	retry.CascadeKinds = bulkimport.ParseKinds(evt.CascadeKinds)
+	tid, chunk := tenant.ID(evt.TenantIDClaim.String()), bulkimport.ReleasedChunkID(evt.ReleaseID, kind, evt.ImportID)
 	var err error
 	switch kind {
 	case bulkimport.KindCustomerAccounts:
@@ -77,17 +67,11 @@ func (s *HeldRowsReleasedSubscriber) Handle(ctx context.Context, evt *importseve
 	return nil
 }
 
-// releasedChunkID is the chunk a release lands as: derived from the release and what it landed, so a
-// redelivery is the same chunk.
-func releasedChunkID(release uuid.UUID, kind bulkimport.Kind, importID uuid.UUID) uuid.UUID {
-	return uuid.NewSHA1(release, []byte(string(kind)+importID.String()))
-}
-
 // releasedRetryError is a failed release as the router retries it: a payload or a record that cannot
 // land never will (dead-lettered), a company that changed under the chunk is tried again.
 func releasedRetryError(err error) error {
 	switch {
-	case errors.Is(err, bulkimport.ErrCommandIDRequired), errors.Is(err, bulkimport.ErrRetryWithoutImport):
+	case errors.Is(err, bulkimport.ErrCommandIDRequired), errors.Is(err, bulkimport.ErrReleaseOutsideCascade), errors.Is(err, bulkimport.ErrRetryWithoutImport):
 		return messaging.NonRetryable(fmt.Errorf("orders held rows released: %w", err))
 	default:
 		return fmt.Errorf("orders held rows released: %w", err)
