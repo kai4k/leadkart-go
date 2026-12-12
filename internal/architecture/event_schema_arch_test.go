@@ -9,6 +9,7 @@ import (
 	"go/ast"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -399,4 +400,39 @@ func TestGoldenState_ThePendingMarkerAndTheBaselineExcludeEachOther(t *testing.T
 		require.Equal(t, c.proceed, proceed, name)
 		require.Equal(t, c.fails, err != nil, name)
 	}
+}
+
+// TestArch_EventTypesLiveInIntegrationEvents fails on a method `Topic() string` outside
+// internal/<module>/integrationevents: an event type published from anywhere else is never
+// reflected by the schema gate, so it would stay unpinned (ADR 0082).
+func TestArch_EventTypesLiveInIntegrationEvents(t *testing.T) {
+	t.Parallel()
+	runRatchetedGate(t, "TestArch_EventTypesLiveInIntegrationEvents", checkEventTypesLiveInIntegrationEvents)
+}
+
+func checkEventTypesLiveInIntegrationEvents(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	for _, top := range []string{"internal", "cmd"} {
+		walkSources(t, root, top, ext, false, func(rel string, src []byte) {
+			f := parseSource(t, rel, src)
+			if f == nil {
+				return
+			}
+			dir := path.Dir(rel)
+			if mod, rest, ok := internalModuleOf(goModule + rel); ok && mod != "" && path.Dir(rest) == "integrationevents" {
+				return
+			}
+			for _, d := range f.Decls {
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok || fd.Recv == nil || fd.Name.Name != "Topic" || fd.Type.Params.NumFields() != 0 || fd.Type.Results.NumFields() != 1 {
+					continue
+				}
+				if id, ok := fd.Type.Results.List[0].Type.(*ast.Ident); ok && id.Name == "string" {
+					out = append(out, finding{key: rel + ":" + dir, msg: "an event type with Topic() lives in internal/<module>/integrationevents, where the schema gate reflects it"})
+				}
+			}
+		})
+	}
+	return out
 }

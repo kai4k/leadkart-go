@@ -60,6 +60,7 @@ func ratchetedGates() map[string]gateCheck {
 		"TestArch_NoActionDiscriminatorInEvents":        checkNoActionDiscriminatorInEvents,
 		"TestArch_ImportableAggregatesRecordRegistered": checkImportableAggregatesRecordRegistered,
 		"TestArch_CatalogueIsForTheSchemaGateOnly":      checkCatalogueIsForTheSchemaGateOnly,
+		"TestArch_EventTypesLiveInIntegrationEvents":    checkEventTypesLiveInIntegrationEvents,
 		"TestArch_QueryHandlersReadThroughReadModels":   checkQueryHandlersReadThroughReadModels,
 		"TestArch_NoTimeNowInPorts":                     checkNoTimeNowInPorts,
 		"TestArch_NoNilNowDefault":                      checkNoNilNowDefault,

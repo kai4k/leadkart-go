@@ -208,7 +208,7 @@ func markerSpan(doc string) (begin, end int, err error) {
 }
 
 // InOwnSection reports whether the generated block sits directly under a second-level heading
-// that starts with heading and ends before the next second-level heading, so it cannot be spliced
+// that starts with heading, so it cannot be spliced
 // into a table of another section.
 func InOwnSection(doc, heading string) error {
 	b, _, err := markerSpan(doc)
