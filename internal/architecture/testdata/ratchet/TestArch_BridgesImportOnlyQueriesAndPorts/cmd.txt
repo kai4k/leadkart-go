@@ -2,8 +2,6 @@
 # Owner X1 and X3, as below.
 cmd/internal/bridges/alert_recipients.go:github.com/leadkart/leadkart-go/internal/identity/adapters
 cmd/internal/bridges/approvers.go:github.com/leadkart/leadkart-go/internal/identity/adapters
-cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/home/ports
-cmd/internal/bridges/home_approvals.go:github.com/leadkart/leadkart-go/internal/orders/ports
 cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5
 cmd/internal/bridges/lead_owner.go:github.com/jackc/pgx/v5/pgtype
 cmd/internal/bridges/members.go:github.com/leadkart/leadkart-go/internal/identity/app/permissions

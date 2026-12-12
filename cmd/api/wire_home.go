@@ -13,7 +13,6 @@ import (
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
-	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
@@ -30,7 +29,7 @@ import (
 type homeWiring struct {
 	handler   homequery.SummaryHandler
 	team      homequery.TeamReader
-	approvals homeports.ApprovalsFor
+	approvals *homequery.ApprovalQueueHandler
 	// completeness answers GET /data-completeness (workbook importer Task 12): each module counts its own
 	// records' gaps; Identity's tenant states the company's.
 	completeness *homequery.CompletenessHandler
@@ -62,13 +61,12 @@ func wireHome(deps hostDeps) homeWiring {
 		ToFix:   importsadapters.NewToFixCounts(pool, tx),
 		Company: bridges.CompanyGaps{Tenants: identityadapters.NewTenantRepository(pool, tx)},
 	})
+	approvals := homequery.NewApprovalQueueHandler(
+		bridges.HomePermissionRequests{Queue: approverQueue},
+		bridges.HomeOrderApprovals{Queue: ordersquery.NewOldestDecidableApprovalsHandler(wireOrdersApprovalReads(deps))},
+		bridges.HomeEmailChanges{List: emailChanges.ListDecidable}, identityFacts)
 	return homeWiring{
-		approvals: bridges.HomeApprovals{
-			Queue:        approverQueue,
-			Orders:       ordersquery.NewOldestDecidableApprovalsHandler(wireOrdersApprovalReads(deps)),
-			EmailChanges: emailChanges.ListDecidable,
-			Names:        identityFacts,
-		}.For,
+		approvals: &approvals,
 		handler: homequery.NewSummaryHandler(homequery.Deps{
 			Orders:    ordersadapters.NewHomeFacts(pool, tx),
 			Leads:     crmadapters.NewLeadDirectory(pool, tx),
