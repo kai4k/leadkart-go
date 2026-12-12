@@ -28,7 +28,7 @@ func buildHandler(t *testing.T) (*subscribers.TenantRegisteredIngestor, *platfor
 	cmd := command.NewInitialiseLeadCreditsHandler(uow, credits, func() time.Time {
 		return time.Date(2026, 5, 26, 12, 0, 0, 0, time.UTC)
 	})
-	return subscribers.NewTenantRegisteredIngestor(cmd, silentLog()), credits
+	return subscribers.NewTenantRegisteredIngestor(cmd), credits
 }
 
 // Post-cqrs (ADR 0067): the handler receives the already-decoded typed event;

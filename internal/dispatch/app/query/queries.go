@@ -76,12 +76,12 @@ type GetConsignmentNoteQuery struct {
 
 // GetConsignmentNoteHandler runs the by-id read.
 type GetConsignmentNoteHandler struct {
-	notes consignmentnote.Repository
+	notes ConsignmentNoteLoader
 	names noteNames
 }
 
 // NewGetConsignmentNoteHandler wires the handler; [WithNames] names the note's order and customer.
-func NewGetConsignmentNoteHandler(notes consignmentnote.Repository, opts ...Option) GetConsignmentNoteHandler {
+func NewGetConsignmentNoteHandler(notes ConsignmentNoteLoader, opts ...Option) GetConsignmentNoteHandler {
 	if notes == nil {
 		panic("query: NewGetConsignmentNoteHandler notes required")
 	}
@@ -121,12 +121,12 @@ type GetConsignmentNoteByOrderQuery struct {
 
 // GetConsignmentNoteByOrderHandler runs the by-order read.
 type GetConsignmentNoteByOrderHandler struct {
-	notes consignmentnote.Repository
+	notes OrderConsignmentNoteLoader
 	names noteNames
 }
 
 // NewGetConsignmentNoteByOrderHandler wires the handler; [WithNames] names the note's order and customer.
-func NewGetConsignmentNoteByOrderHandler(notes consignmentnote.Repository, opts ...Option) GetConsignmentNoteByOrderHandler {
+func NewGetConsignmentNoteByOrderHandler(notes OrderConsignmentNoteLoader, opts ...Option) GetConsignmentNoteByOrderHandler {
 	if notes == nil {
 		panic("query: NewGetConsignmentNoteByOrderHandler notes required")
 	}

@@ -19,7 +19,7 @@ func wireDispatch(deps hostDeps) moduleWiring {
 	dispatchRepo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
 	newConsignmentNoteID := func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }
 	dispatchCreate := dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, time.Now, newConsignmentNoteID)
-	dispatchOrderPacked := dispatchsubscribers.NewOrderPackedIngestor(dispatchCreate, logger)
+	dispatchOrderPacked := dispatchsubscribers.NewOrderPackedIngestor(dispatchCreate)
 	dispatchOrderCancelled := dispatchsubscribers.NewOrderCancelledSubscriber(
 		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo),
 		dispatchcommand.NewMarkFailedHandler(dispatchRepo, time.Now),
