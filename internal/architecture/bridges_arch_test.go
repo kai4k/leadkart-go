@@ -25,6 +25,7 @@ const bridgesDir = "cmd/internal/bridges"
 
 // writeSeamFiles is the closed list of bridge files that may call another module's
 // app/command handler (ADR 0072 and its amendment). Final at Task X4.
+// arch-relaxation: TestArch_CrossModuleWriteSeamsAreClosed | The bridge files that may call another module's command handler: the two ADR 0072 seams (D1), nothing else.
 var writeSeamFiles = map[string]string{
 	"dispatch_shipment.go": "OrderShipper, StockShipper (ADR 0072)",
 	"purchase_stock.go":    "PurchaseStock.ReceiveStock, ReturnStock (ADR 0072 amendment)",
@@ -124,6 +125,7 @@ var sqlLiteralRE = regexp.MustCompile(`(?is)^\s*(SELECT\s.*\sFROM\s|INSERT\s+INT
 
 // poolFiles build the pool and carry it in hostDeps (Task 0.1 moved the pool out of the
 // mains into wire_host.go); they may name *pgxpool.Pool and nothing else of the driver.
+// arch-relaxation: TestArch_CmdHoldsNoSQL | The files that build the pool may import pgxpool and nothing else of the driver (ADR 0085); cmd/bootstrap and cmd/migrate are exempt wholesale.
 var poolFiles = map[string]bool{
 	"cmd/api/wire_host.go":    true,
 	"cmd/worker/main.go":      true,
@@ -274,6 +276,7 @@ func TestArch_CrossModuleWriteSeamsAreClosed(t *testing.T) {
 // it moves the purchase pair into the seam file purchase_stock.go and starts every seam method with
 // pg.RequireTx, deleting each entry as its finding goes. An entry that no longer names a finding
 // fails TestArch_D1ClosedSeamsAreLive.
+// arch-relaxation: TestArch_CrossModuleWriteSeamsAreClosed | The two cross-module transactions the owner kept (decision D1): dispatch (OrderShipper, StockShipper, CustomerAddress read) and goods receipt (ReceiveStock, ReturnStock), ADR 0072 as amended.
 var d1ClosedSeams = map[string]string{
 	"cmd/internal/bridges/dispatch_shipment.go:OrderShipper.MarkOrderDispatched:TxFromContext": "ADR 0072, D1: the order leaves with its consignment note; X4 starts it with pg.RequireTx",
 	"cmd/internal/bridges/dispatch_shipment.go:StockShipper.ShipOrderStock:TxFromContext":      "ADR 0072, D1: the stock leaves with its consignment note; X4 starts it with pg.RequireTx",

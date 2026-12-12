@@ -1,6 +1,6 @@
 # ADR 0081 — Workbook importer: per-row landing, one source-key ledger and the Import inbox
 
-**Status:** Accepted (owner, 2026-12-09)
+**Status:** Accepted (owner, 2026-12-09); superseded in part by [ADR 0084](0084-imports-modules-own-their-keys.md) (2026-12-12): *One source-key ledger*, *The bridge*, *Claims, then holds: one `Land` per chunk*, the addendum's *A child chunk is a savepoint* with `children_left_open`, and the consequence "A re-run racing an inbox retry can leave an orphan open row"; its "one sheet is one import" becomes "one (sheet, kind) is one import". The rest stands: the per-row states, the inbox, `assume_keys`, the natural keys of the opening balances, M8 (cascade on retry only).
 **Date:** 2026-12-09
 
 Builds on ADR 0080 (the bulk import contract and the import log), ADR 0072 (one transaction across modules through a composition-root bridge), ADR 0076 (operators act inside a company through impersonation, never named to it) and ADR 0006 (row-level security). Design: `2026-12-09-workbook-importer-design.md`; plan `2026-12-09-workbook-importer-plan`.

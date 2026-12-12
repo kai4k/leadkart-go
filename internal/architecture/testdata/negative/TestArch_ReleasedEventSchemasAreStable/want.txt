@@ -1,0 +1,7 @@
+crm.lead_created.v1: field assignee removed or renamed
+crm.lead_created.v1: field gone removed or renamed
+crm.lead_created.v1: field stage changed type string -> string?
+crm.lead_created.v1: field qty changed required -> optional
+crm.lead_created.v1: field reason changed optional -> required
+crm.lead_created.v1: new required field assignee_membership_id
+crm.lead_removed.v1: topic removed

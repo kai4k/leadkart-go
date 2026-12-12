@@ -143,6 +143,7 @@ func TestArch_NoCrossSchemaJoins(t *testing.T) {
 	fromRE := regexp.MustCompile(`(?i)\bFROM\s+([a-zA-Z_][a-zA-Z0-9_]*)\.[a-zA-Z_][a-zA-Z0-9_]*`)
 	joinRE := regexp.MustCompile(`(?i)\bJOIN\s+([a-zA-Z_][a-zA-Z0-9_]*)\.[a-zA-Z_][a-zA-Z0-9_]*`)
 
+	// arch-relaxation: TestArch_NoCrossSchemaJoins | Schemas that are no module's private schema: common, app, catalog schemas and shared reference data (BRD §8.5).
 	allowedNonModule := map[string]bool{
 		"common":             true,
 		"app":                true,
@@ -581,6 +582,7 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 	// Tables that carry a tenant_id column but are exempt from the
 	// `created_by_membership_id` requirement for documented reasons.
 	// Keep grep-able + cited.
+	// arch-relaxation: TestArch_AuditChainColumnsOnTenantTables | Tables with tenant_id that carry no created_by_membership_id: global and infra tables, audit sinks, permission-family tables with their own audit columns, and imports.claimed_keys, the event-fed read model of source keys with no human author (ADR 0084).
 	allowList := map[string]string{
 		// Global / session / infra:
 		"identity.tenants":                 "global aggregate (each row IS a tenant)",
@@ -831,6 +833,7 @@ func TestArch_NoTextWhereVarcharSufficient(t *testing.T) {
 	// Columns where the bounded length isn't tightly knowable + `text`
 	// is preferred (Postgres docs note `varchar(N)` vs `text` has zero
 	// perf difference; the bound is purely for invariant enforcement).
+	// arch-relaxation: TestArch_NoTextWhereVarcharSufficient | Columns whose bounded length is not tightly knowable; Postgres documents text and varchar(n) as equal in performance.
 	allowedColumns := map[string]bool{
 		"hsn_code":                 true, // Indian HSN codes: 4/6/8 digits but format is flexible
 		"outcome_code":             true, // free-form call outcome label (e.g. "called_no_answer")
