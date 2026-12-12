@@ -1158,6 +1158,19 @@ The workbook layout (v1) is unchanged; how its sheets land changes. Rows 1 and 9
 10. **The import log shows one line per (sheet, kind)**: a Customers sheet makes two imports (`customers`, `customer_accounts`), an Open bills sheet up to two (`opening_receivables`, `opening_payables`). (W1.)
 11. **`docs/import/workbook-v1.md`**: the layout is unchanged; it gains "How sheets land" (sheet → kinds and routes). (CLI1.)
 
+## 5u. Dispatch, goods receipt and debit-note return as sagas (design X4E, branch `conf/lane-x4e-*`; owner decision 2026-12-13: no cross-module transactions)
+
+A later step that can refuse runs as a saga: the initiating record is saved Pending, the other modules answer by event, and the record ends Confirmed or Failed with the reason. The sections below are written per module as each lands.
+
+### Orders (X4E-3)
+
+- **Order state `dispatching`.** `OrderState` gains `dispatching` (`orders.orders.state`, `?status=` on the list, the DTO). An invoiced order is `dispatching` while a dispatch attempt holds it; it becomes `dispatched` when the stock shipped, or goes back to `invoiced` when Inventory refused. Stock does not move while it is `dispatching`; the units stay reserved.
+- **Cancel is refused while `dispatching`:** `POST /orders/orders/{orderId}/cancel` answers 409 `order_dispatch_in_progress` (a new code). Cancel again once the attempt has settled.
+- **The dispatch decision moves to Orders.** Orders answers Dispatch's request (`dispatch.consignment_dispatch_requested.v1`) by event, `orders.order_dispatch_started.v1` (the confirmed items summed per product, to Inventory), `orders.order_dispatched.v1` or `orders.order_dispatch_refused.v1`. Its refusal codes are the existing wire strings, now carried as the note's failure code and no longer an HTTP answer of `POST .../dispatch`: `order_not_invoiced` (the order is unknown, or has no invoice), `order_not_dispatchable` (any other state, `cancelled` and `dispatching` included), `order_stock_mismatch` (no confirmed items). Inventory's own codes pass through.
+- **Ledger.** `orders.dispatch_requests` (one row per attempt, `started`, `dispatched` or `refused`, never deleted) is written in the same transaction as the order's change and the answer; a request delivered again is answered from it, so a stale request is never accepted late.
+- **Home.** The orders station and the open-orders queues count `dispatching` with the invoiced orders.
+- **No new HTTP route.** The attempt is started by Dispatch (X4E-4); this task changes no request or response shape except the `dispatching` state value and the new 409.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

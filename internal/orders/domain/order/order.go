@@ -49,6 +49,10 @@ var ErrTokenAlreadyRecorded = errors.New("order: token payment already recorded"
 // illegal (cur, target) edge. Map to HTTP 409.
 var ErrInvalidTransition = errors.New("order: invalid state transition")
 
+// ErrDispatchInProgress is returned by [Order.Cancel] while a dispatch attempt holds the order
+// (dispatching): the goods are being shipped. Map to HTTP 409 order_dispatch_in_progress.
+var ErrDispatchInProgress = errors.New("order: a dispatch is in progress")
+
 // ID is a UUIDv7.
 type ID string
 
@@ -491,6 +495,62 @@ func (o *Order) MarkDispatched(actor membership.ID, now time.Time) error {
 	return nil
 }
 
+// StartDispatch locks an invoiced order for a dispatch attempt: invoiced → dispatching. While
+// dispatching, cancel is refused ([ErrDispatchInProgress]). Not idempotent: any other state is
+// [ErrInvalidTransition] (the dispatch-request ledger answers a repeated request, not the order).
+func (o *Order) StartDispatch(actor membership.ID, now time.Time) error {
+	if o.state != StateInvoiced {
+		return fmt.Errorf("%w: %s → %s not permitted", ErrInvalidTransition, o.state, StateDispatching)
+	}
+	return o.advance(StateDispatching, actor, now)
+}
+
+// ConfirmDispatch completes the attempt once the stock shipped: dispatching → dispatched, stamping
+// dispatchedAt and attaching the consignment note. Any other state is [ErrInvalidTransition].
+func (o *Order) ConfirmDispatch(consignmentNoteID string, actor membership.ID, now time.Time) error {
+	if o.state != StateDispatching {
+		return fmt.Errorf("%w: %s → %s not permitted", ErrInvalidTransition, o.state, StateDispatched)
+	}
+	if actor == "" {
+		return fmt.Errorf("%w: actor required", ErrInvalid)
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	if err := o.AttachConsignment(consignmentNoteID); err != nil {
+		return err
+	}
+	o.state = StateDispatched
+	if o.dispatchedAt == nil {
+		o.dispatchedAt = &now
+	}
+	o.recordEvent(AdvancedEvent{
+		OrderID: o.id, TenantID: o.tenantID, PriorState: StateDispatching, NewState: StateDispatched,
+		TransitionedAt: now, TransitionedByMembership: actor,
+	})
+	return nil
+}
+
+// ReverseDispatch is the saga's compensation: Inventory refused, so dispatching → invoiced and the
+// order can be dispatched again. Any other state is [ErrInvalidTransition].
+func (o *Order) ReverseDispatch(actor membership.ID, now time.Time) error {
+	if o.state != StateDispatching {
+		return fmt.Errorf("%w: %s → %s not permitted", ErrInvalidTransition, o.state, StateInvoiced)
+	}
+	if actor == "" {
+		return fmt.Errorf("%w: actor required", ErrInvalid)
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	o.state = StateInvoiced
+	o.recordEvent(AdvancedEvent{
+		OrderID: o.id, TenantID: o.tenantID, PriorState: StateDispatching, NewState: StateInvoiced,
+		TransitionedAt: now, TransitionedByMembership: actor,
+	})
+	return nil
+}
+
 // MarkDelivered transitions dispatched → delivered. Driven by the Dispatch
 // subscriber on carrier delivery confirmation.
 //
@@ -526,6 +586,9 @@ func (o *Order) MarkComplete(actor membership.ID, now time.Time) error {
 func (o *Order) Cancel(reason string, actor membership.ID, now time.Time) error {
 	if o.state == StateCancelled {
 		return nil
+	}
+	if o.state == StateDispatching {
+		return ErrDispatchInProgress
 	}
 	if o.state == StateComplete {
 		return fmt.Errorf("%w: cannot cancel completed order", ErrInvalidTransition)

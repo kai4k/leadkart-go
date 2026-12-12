@@ -215,7 +215,7 @@ func (w wanted) campusNeeds(n *needs) {
 		n.remind(0)
 	}
 	if w.has(permOrdersRead) {
-		n.queues(1, orderStateConfirmed, orderStatePacked, orderStateInvoiced)
+		n.queues(1, orderStateConfirmed, orderStatePacked, orderStateInvoiced, orderStateDispatching)
 		n.stateCountsToday = true
 	}
 	if w.has(permStockRead) {

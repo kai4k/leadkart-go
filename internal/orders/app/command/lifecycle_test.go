@@ -331,3 +331,8 @@ func hasEvent(evs []integrationevents.Event, topic string) bool {
 	}
 	return false
 }
+
+// WithinTenantTx runs the closure directly: the fake repositories need no real tx.
+func (fakeUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
+}

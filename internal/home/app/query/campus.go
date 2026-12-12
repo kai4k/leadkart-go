@@ -31,7 +31,7 @@ func campus(w wanted, clk clock, g gathered, nm resolved) *Campus {
 	}
 	if w.has(permOrdersRead) {
 		var total, over int64
-		for _, state := range []string{orderStateConfirmed, orderStatePacked, orderStateInvoiced} {
+		for _, state := range []string{orderStateConfirmed, orderStatePacked, orderStateInvoiced, orderStateDispatching} {
 			total += g.queues[state].Total
 			over += g.queues[state].OverCutoff
 		}

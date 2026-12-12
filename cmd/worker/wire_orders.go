@@ -28,6 +28,9 @@ import (
 //	dispatch.consignment_delivered    → attach + deliver (the order is already dispatched)
 //	orders.order_cancelled.v1         → cancellation-note compensation
 //	imports.held_rows_released.v1     → the released rows of Orders' import kinds, retried
+//	dispatch.consignment_dispatch_requested.v1 → the dispatch decision (locks the order, asks Inventory)
+//	inventory.order_stock_shipped.v1  → the order dispatched
+//	inventory.order_stock_ship_refused.v1 → the order back to invoiced
 func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	ordersOrderRepo := ordersadapters.NewOrderRepository(pool, tx)
@@ -51,6 +54,14 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	ordersDeliver := orderscommand.NewMarkOrderDeliveredHandler(ordersOrderRepo, time.Now)
 	ordersMint := orderscommand.NewMintCreditNoteHandler(tx, ordersCreditNoteRepo, ordersInvoiceRepo, ordersOrderRepo, ordersAllocator, time.Now, newOrdersCreditNoteID)
 	ordersCompensate := orderscommand.NewCompensateOrderCancellationHandler(ordersInvoiceRepo, ordersCreditNoteRepo, ordersMint)
+	// The dispatch saga (design X4E §2): Dispatch asks, Orders decides against its ledger and hands the
+	// confirmed items to Inventory, and Inventory's answer settles the order.
+	ordersDispatchRequests := ordersadapters.NewDispatchRequestRepository(pool, tx)
+	ordersDispatchOutbox := ordersadapters.NewOutboxEnqueuer()
+	ordersDispatchSagaSub := orderssubscribers.NewDispatchSagaSubscriber(
+		orderscommand.NewStartDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, time.Now),
+		orderscommand.NewConfirmDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, time.Now),
+		orderscommand.NewReverseDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, time.Now))
 	ordersAutoInvoiceSub := orderssubscribers.NewAutoInvoiceSubscriber(ordersInvoiceOrder)
 	ordersConsignmentCreatedSub := orderssubscribers.NewConsignmentCreatedSubscriber(ordersAttach, logger)
 	ordersConsignmentDeliveredSub := orderssubscribers.NewConsignmentDeliveredSubscriber(ordersAttach, ordersDeliver, logger)
@@ -76,7 +87,7 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		return moduleWiring{}, fmt.Errorf("register orders receivable scan worker: %w", err)
 	}
 	return moduleWiring{
-		handlers:  orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub),
+		handlers:  append(orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub), orderssubscribers.DispatchSagaHandlers(ordersDispatchSagaSub)...),
 		periodics: []*river.PeriodicJob{ordersjobs.ReceivableScanPeriodicJob()},
 	}, nil
 }

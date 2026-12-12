@@ -34,6 +34,7 @@ FROM (
                     WHEN 'confirmed'  THEN COALESCE(confirmed_at, created_at)
                     WHEN 'packed'     THEN COALESCE(packed_at, created_at)
                     WHEN 'invoiced'   THEN COALESCE(invoiced_at, created_at)
+                    WHEN 'dispatching' THEN COALESCE(invoiced_at, created_at)
                     WHEN 'dispatched' THEN COALESCE(dispatched_at, created_at)
                     ELSE created_at
                 END)::timestamptz AS at
