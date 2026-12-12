@@ -23,6 +23,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -33,6 +34,7 @@ import (
 	importsadapters "github.com/leadkart/leadkart-go/internal/imports/adapters"
 	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
+	importsinbox "github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 	importssubscribers "github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
 )
 
@@ -396,14 +398,18 @@ func runImportLog(t *testing.T, f e2eFixture, also ...cqrs.EventHandler) *import
 	tx := pg.NewTransactor(f.Pool)
 	log := silentLogger()
 	repo := importsadapters.NewImportLogRepository(f.Pool, tx)
-	sub := importssubscribers.NewIdentityChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
-	suppliers := importssubscribers.NewPurchaseChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
-	catalog := importssubscribers.NewInventoryChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
-	customers := importssubscribers.NewOrdersChunksSubscriber(importscommand.NewRecordChunkHandler(tx, repo.Chunks(), repo), log)
+	apply := importscommand.NewApplyChunkHandler(repo.Chunks(), importsadapters.NewClaimedKeys(f.Pool, tx), importsadapters.NewInboxRepository(f.Pool, tx),
+		importsadapters.NewOutboxEnqueuer(), time.Now, func() importsinbox.ID { return importsinbox.ID(ids.NewV7().String()) }, log)
+	ingest := importssubscribers.NewChunkIngest(tx, apply, importscommand.NewRecordChunkHandler(repo.Chunks(), repo))
+	sub := importssubscribers.NewIdentityChunksSubscriber(ingest)
+	suppliers := importssubscribers.NewPurchaseChunksSubscriber(ingest)
+	catalog := importssubscribers.NewInventoryChunksSubscriber(ingest)
+	customers := importssubscribers.NewOrdersChunksSubscriber(ingest)
+	crm := importssubscribers.NewCRMChunksSubscriber(ingest)
 	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
 	t.Cleanup(func() { _ = stack.pubsub.Close() })
 	stack.runRouter(t, slices.Concat(importssubscribers.Handlers(sub), importssubscribers.PurchaseHandlers(suppliers),
-		importssubscribers.InventoryHandlers(catalog), importssubscribers.OrdersHandlers(customers), also))
+		importssubscribers.InventoryHandlers(catalog), importssubscribers.OrdersHandlers(customers), importssubscribers.CRMHandlers(crm), also))
 	forwarder, err := messaging.NewOutboxForwarder(f.Pool, stack.pubsub, watermill.NewSlogLogger(log))
 	if err != nil {
 		t.Fatal(err)

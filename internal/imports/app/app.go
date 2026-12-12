@@ -1,5 +1,5 @@
-// Package app holds the imports module Application facade (TDL Wild Workouts layout): the subscriber
-// calls RecordChunk, the HTTP ports call Queries, and the bulkimport.Ledger bridge (cmd/internal/
+// Package app holds the imports module Application facade (TDL Wild Workouts layout): the chunk
+// subscribers (cmd/worker) call ApplyChunk and RecordChunk, the HTTP ports call Queries, and the bulkimport.Ledger bridge (cmd/internal/
 // bridges) calls LandRows and KnownKeys inside each per-row chunk's transaction.
 package app
 
@@ -16,8 +16,7 @@ type Application struct {
 
 // Commands aggregates the imports command handlers.
 type Commands struct {
-	RecordChunk command.RecordChunkHandler
-	LandRows    command.LandRowsHandler
+	LandRows command.LandRowsHandler
 	// DismissRow dismisses an Import inbox row (ADR 0081).
 	DismissRow command.DismissRowHandler
 	// RetryRow retries an Import inbox row through its kind's handler: wired (cmd/api) once every per-row

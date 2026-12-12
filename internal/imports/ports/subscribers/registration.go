@@ -34,6 +34,7 @@ func PurchaseHandlers(purchase *PurchaseChunksSubscriber) []cqrs.EventHandler {
 	// Replay-safe for the reasons of Handlers: the chunk ledger records a chunk once.
 	return []cqrs.EventHandler{
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerSuppliersImported, purchase.HandleSuppliersImported)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOpeningPayablesImported, purchase.HandleOpeningPayablesImported)),
 	}
 }
 
@@ -59,6 +60,18 @@ func OrdersHandlers(orders *OrdersChunksSubscriber) []cqrs.EventHandler {
 	// Replay-safe for the reasons of Handlers: the chunk ledger records a chunk once.
 	return []cqrs.EventHandler{
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerCustomerAccountsImported, orders.HandleCustomerAccountsImported)),
-		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOpeningBillsImported, orders.HandleOpeningBillsImported)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOpeningReceivablesImported, orders.HandleOpeningReceivablesImported)),
+	}
+}
+
+// CRMHandlers returns the imports cqrs handlers of CRM's workbook kind (crm.customers_imported.v1 →
+// crm.events). A nil subscriber (a test fixture that opts out) is skipped. Replay-safe for the reasons
+// of Handlers: the chunk ledger takes a chunk once.
+func CRMHandlers(crm *CRMChunksSubscriber) []cqrs.EventHandler {
+	if crm == nil {
+		return nil
+	}
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerCustomersImported, crm.HandleCustomersImported)),
 	}
 }

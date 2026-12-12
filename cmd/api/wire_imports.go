@@ -33,7 +33,6 @@ func wireImports(deps hostDeps) importsapp.Application {
 	rows := importsadapters.NewInboxRepository(pool, tx)
 	return importsapp.Application{
 		Commands: importsapp.Commands{
-			RecordChunk: importscommand.NewRecordChunkHandler(tx, log.Chunks(), log),
 			LandRows: importscommand.NewLandRowsHandler(keys, rows, now,
 				func() importsinbox.ID { return importsinbox.ID(ids.NewV7().String()) }),
 			DismissRow: importscommand.NewDismissRowHandler(tx, rows, now),

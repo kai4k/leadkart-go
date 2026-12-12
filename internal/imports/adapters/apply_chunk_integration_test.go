@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
@@ -32,6 +33,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/imports/adapters"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
+	"github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
 )
 
 // projectionRig is the inbox projection over the shared pool, for one fresh company: the shipped
@@ -55,10 +57,27 @@ func newProjectionRig(t *testing.T) *projectionRig {
 	claimed := adapters.NewClaimedKeys(p, tx)
 	return &projectionRig{
 		tid: tenant.ID(uuid.NewString()), tx: tx, rows: rows, claimed: claimed, actor: uuid.New(),
-		apply: command.NewApplyChunkHandler(log.Chunks(), claimed, rows, adapters.NewOutboxEnqueuer(), func() time.Time { return t0 },
-			func() inbox.ID { return inbox.ID(uuid.NewString()) }, slog.New(slog.NewTextHandler(io.Discard, nil))),
-		record: command.NewRecordChunkHandler(tx, log.Chunks(), log),
+		apply: newApplyHandler(p, tx, log), record: command.NewRecordChunkHandler(log.Chunks(), log),
 	}
+}
+
+// newApplyHandler is the shipped inbox apply over the pool, as cmd/worker wires it.
+func newApplyHandler(p *pgxpool.Pool, tx *pg.Transactor, log *adapters.ImportLogRepository) command.ApplyChunkHandler {
+	return command.NewApplyChunkHandler(log.Chunks(), adapters.NewClaimedKeys(p, tx), adapters.NewInboxRepository(p, tx),
+		adapters.NewOutboxEnqueuer(), func() time.Time { return t0 }, func() inbox.ID { return inbox.ID(uuid.NewString()) },
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// newIngest is the shipped ingest the subscribers share, as cmd/worker wires it.
+func newIngest(t *testing.T, tx *pg.Transactor, log *adapters.ImportLogRepository) subscribers.ChunkIngest {
+	t.Helper()
+	return subscribers.NewChunkIngest(tx, newApplyHandler(importsPool(t), tx, log), command.NewRecordChunkHandler(log.Chunks(), log))
+}
+
+// recordIn runs the record handler as the subscriber does: in a tenant transaction of its own opening.
+func recordIn(t *testing.T, tx *pg.Transactor, h command.RecordChunkHandler, o command.ChunkOutcome) error {
+	t.Helper()
+	return tx.WithinTenantTx(t.Context(), o.TenantID.String(), func(ctx context.Context) error { return h.Handle(ctx, o) })
 }
 
 // deliver applies one chunk event the way the subscriber does: apply and record in one transaction.

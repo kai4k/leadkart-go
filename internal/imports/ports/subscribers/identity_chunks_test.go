@@ -11,12 +11,16 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
+	"github.com/leadkart/leadkart-go/internal/imports/app/command/commandtest"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
+	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
+	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox/inboxtest"
 	"github.com/leadkart/leadkart-go/internal/imports/ports/subscribers"
 )
 
@@ -30,9 +34,21 @@ var at = time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 
 func silentLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
+// newIngest is the subscribers' ingest over the in-memory fakes: the inbox's apply and the import log's
+// record share the log's chunk ledger, the inline unit of work stands for the one tenant transaction.
+func newIngest(repo *importlogtest.FakeRepository) subscribers.ChunkIngest {
+	return newIngestOver(inlineUoW{}, repo, inboxtest.NewFakeRepository(), repo.Chunks())
+}
+
+func newIngestOver(uow pg.TenantUnitOfWork, repo *importlogtest.FakeRepository, rows inbox.Repository, ledger importlog.ChunkLedger) subscribers.ChunkIngest {
+	apply := command.NewApplyChunkHandler(ledger, commandtest.NewFakeClaimedKeys(), rows, &commandtest.FakeOutbox{},
+		func() time.Time { return at }, func() inbox.ID { return inbox.ID(uuid.NewString()) }, silentLog())
+	return subscribers.NewChunkIngest(uow, apply, command.NewRecordChunkHandler(ledger, repo))
+}
+
 func newSub() (*subscribers.IdentityChunksSubscriber, *importlogtest.FakeRepository) {
 	repo := importlogtest.NewFakeRepository()
-	return subscribers.NewIdentityChunksSubscriber(command.NewRecordChunkHandler(inlineUoW{}, repo.Chunks(), repo), silentLog()), repo
+	return subscribers.NewIdentityChunksSubscriber(newIngest(repo)), repo
 }
 
 func chunk(importID uuid.UUID, created, failed int, last bool, when time.Time) bulkimport.ChunkFacts {

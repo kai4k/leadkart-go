@@ -1,7 +1,6 @@
 package command_test
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -16,8 +15,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
+	"github.com/leadkart/leadkart-go/internal/imports/app/command/commandtest"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog/importlogtest"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
@@ -29,46 +28,18 @@ import (
 // order of delivery. The real statements, in a real transaction, are pinned by
 // internal/imports/adapters' projection integration tests.
 
-type fakeClaimedKeys struct{ keys map[string]string }
-
-func (f *fakeClaimedKeys) AddMissing(_ context.Context, _ tenant.ID, kind bulkimport.Kind, claims []bulkimport.Claim) error {
-	for _, c := range claims {
-		if _, ok := f.keys[string(kind)+"/"+c.SourceKey]; !ok {
-			f.keys[string(kind)+"/"+c.SourceKey] = c.RecordID
-		}
-	}
-	return nil
-}
-
-func (f *fakeClaimedKeys) ListByKeys(_ context.Context, _ tenant.ID, kind bulkimport.Kind, keys []string) (map[string]string, error) {
-	out := map[string]string{}
-	for _, k := range keys {
-		if rec, ok := f.keys[string(kind)+"/"+k]; ok {
-			out[k] = rec
-		}
-	}
-	return out, nil
-}
-
-type fakeOutbox struct{ events []integrationevents.Event }
-
-func (f *fakeOutbox) EnqueueInTx(_ context.Context, events ...integrationevents.Event) error {
-	f.events = append(f.events, events...)
-	return nil
-}
-
 type applyRig struct {
 	rows    *inboxtest.FakeRepository
 	chunks  *importlogtest.FakeChunkLedger
-	claimed *fakeClaimedKeys
-	outbox  *fakeOutbox
+	claimed *commandtest.FakeClaimedKeys
+	outbox  *commandtest.FakeOutbox
 	handler command.ApplyChunkHandler
 	nextID  int
 }
 
 func newApplyRig(t *testing.T) *applyRig {
 	t.Helper()
-	r := &applyRig{rows: inboxtest.NewFakeRepository(), claimed: &fakeClaimedKeys{keys: map[string]string{}}, outbox: &fakeOutbox{}}
+	r := &applyRig{rows: inboxtest.NewFakeRepository(), claimed: commandtest.NewFakeClaimedKeys(), outbox: &commandtest.FakeOutbox{}}
 	r.chunks = importlogtest.NewFakeRepository().Chunks()
 	r.handler = command.NewApplyChunkHandler(r.chunks, r.claimed, r.rows, r.outbox, func() time.Time { return at },
 		func() inbox.ID { r.nextID++; return inbox.ID(fmt.Sprintf("0190d000-0000-7000-8000-%012d", r.nextID)) },
@@ -146,7 +117,7 @@ func TestApplyChunk_ClaimResolvesOpenRows(t *testing.T) {
 	p1 := r.rowOf(t, "products", "P1")
 	require.Equal(t, inbox.LandedIncomplete, p1.ResolvedState())
 	require.Equal(t, b1Rec, p1.RecordID())
-	require.Len(t, r.claimed.keys, 3, "every claimed key joined the read model")
+	require.Len(t, r.claimed.Keys, 3, "every claimed key joined the read model")
 }
 
 func TestApplyChunk_HoldAfterClaimResolves(t *testing.T) {
@@ -239,7 +210,7 @@ func TestApplyChunk_RedeliveryIsANoOp(t *testing.T) {
 	facts.Holds = append(facts.Holds, held("P7", `{"source_key":"P7","sku":"Z"}`))
 	require.NoError(t, r.apply(t, bulkimport.KindProducts, facts))
 	require.Equal(t, 1, r.rows.Len())
-	require.Empty(t, r.outbox.events)
+	require.Empty(t, r.outbox.Events)
 }
 
 func TestApplyChunk_RetryReleasesChildrenOfCascadeKindsInGroupsOf500(t *testing.T) {
@@ -257,9 +228,9 @@ func TestApplyChunk_RetryReleasesChildrenOfCascadeKindsInGroupsOf500(t *testing.
 		Claims: []bulkimport.Claim{{SourceKey: "P9", RecordID: p9Rec}}}
 	require.NoError(t, r.apply(t, bulkimport.KindProducts, facts))
 
-	require.Len(t, r.outbox.events, 3)
+	require.Len(t, r.outbox.Events, 3)
 	sizes, releases := []int{}, map[uuid.UUID]bool{}
-	for _, e := range r.outbox.events {
+	for _, e := range r.outbox.Events {
 		ev, ok := e.(integrationevents.HeldRowsReleasedV1)
 		require.True(t, ok)
 		require.Equal(t, "batches", ev.Kind, "customer_accounts is not a cascade kind")
@@ -287,7 +258,7 @@ func TestApplyChunk_FreshCommitReleasesNothing(t *testing.T) {
 	// D3: waiting rows cascade only on retry; a commit that lands their parent resolves nothing else
 	require.NoError(t, r.apply(t, bulkimport.KindProducts, bulkimport.ChunkFacts{Created: 1,
 		CascadeKinds: []bulkimport.Kind{bulkimport.KindBatches}, Claims: []bulkimport.Claim{{SourceKey: "P9", RecordID: p9Rec}}}))
-	require.Empty(t, r.outbox.events)
+	require.Empty(t, r.outbox.Events)
 	require.Equal(t, inbox.StatusOpen, r.rowOf(t, "batches", "B1").Status())
 }
 
