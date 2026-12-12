@@ -175,7 +175,7 @@ func (h SetTargetsHandler) saveMonth(
 	for _, in := range plans {
 		members = append(members, membership.ID(in.MembershipID))
 	}
-	err := h.plans.UpdateMonth(ctx, tenantID, period, members, func(stored map[membership.ID]*targetplan.Plan) (bool, error) {
+	err := h.plans.UpdateByPeriod(ctx, tenantID, period, members, func(stored map[membership.ID]*targetplan.Plan) (bool, error) {
 		changed := false
 		for _, in := range plans {
 			did, err := applyPlan(stored[membership.ID(in.MembershipID)], in, known[in.MembershipID].Active, change, now)

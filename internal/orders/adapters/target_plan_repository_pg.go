@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -35,9 +36,9 @@ func NewTargetPlanRepository(pool *pgxpool.Pool, tx *pg.Transactor) *TargetPlanR
 	return &TargetPlanRepository{pool: pool, tx: tx, q: db.New(pool)}
 }
 
-// UpdateMonth satisfies [targetplan.Repository]. It joins the surrounding transaction or opens
+// UpdateByPeriod satisfies [targetplan.Repository]. It joins the surrounding transaction or opens
 // a tenant-scoped one (WithinTxPgxTenant binds the GUC: pg.TxScopeTenant).
-func (r *TargetPlanRepository) UpdateMonth(
+func (r *TargetPlanRepository) UpdateByPeriod(
 	ctx context.Context, tenantID tenant.ID, period targetplan.Period, members []membership.ID,
 	fn func(map[membership.ID]*targetplan.Plan) (bool, error),
 ) error {
@@ -156,7 +157,9 @@ func (r *TargetPlanRepository) updateOnTx(
 	if err != nil || !persist {
 		return err
 	}
-	for _, m := range members {
+	// Written in member order, the order the rows were locked in, so two grids that name the same
+	// members in opposite order queue on one another's first insert instead of deadlocking.
+	for _, m := range slices.Sorted(slices.Values(members)) {
 		p := plans[m]
 		change := p.TakeChange()
 		if change == nil {
