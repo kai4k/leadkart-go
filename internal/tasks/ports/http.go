@@ -435,7 +435,7 @@ func handleDashboard(log *slog.Logger, a app.Application) http.Handler {
 			members = scopeMembers(scope) // nil = the whole company
 		}
 		counts, err := a.Queries.Dashboard.Handle(r.Context(), query.DashboardQuery{
-			TenantID: tid, Members: members, AssignedBy: me, AsOf: time.Now().UTC(),
+			TenantID: tid, Members: members, AssignedBy: me,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "tasks: dashboard", "err", err)

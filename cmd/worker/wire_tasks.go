@@ -27,13 +27,13 @@ func wireTasks(deps hostDeps, workers *river.Workers, handover *taskssubscribers
 	tasksAutoCreateFollowUp := taskscommand.NewAutoCreateFollowUpHandler(tasksRepo, time.Now, newWorkItemID)
 	tasksAutoComplete := taskscommand.NewAutoCompleteBySourceHandler(tasksRepo, time.Now)
 	tasksMarkOverdue := taskscommand.NewMarkOverdueHandler(tasksRepo, time.Now)
-	tasksCallLoggedSub := taskssubscribers.NewCallLoggedSubscriber(tasksAutoCreateFromCallLog, tasksAutoComplete, logger)
-	tasksLeadConvertedSub := taskssubscribers.NewLeadConvertedSubscriber(tasksAutoCreateFollowUp, logger, time.Now)
+	tasksCallLoggedSub := taskssubscribers.NewCallLoggedSubscriber(tasksAutoCreateFromCallLog, tasksAutoComplete)
+	tasksLeadConvertedSub := taskssubscribers.NewLeadConvertedSubscriber(tasksAutoCreateFollowUp, time.Now)
 	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
 	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, tasksadapters.NewLeadOwnershipPG(pool, tx), time.Now), logger)
 	// A Section 138 bounce asks the member who recorded it for the demand notice; a served notice
 	// opens the payment window (orders.cheque_bounced.v1, orders.cheque_notice_sent.v1).
-	tasksChequeSub := taskssubscribers.NewChequeSubscriber(taskscommand.NewAutoCreateChequeFollowUpHandler(tasksRepo, time.Now, newWorkItemID), tasksAutoComplete, logger)
+	tasksChequeSub := taskssubscribers.NewChequeSubscriber(taskscommand.NewAutoCreateChequeFollowUpHandler(tasksRepo, time.Now, newWorkItemID), tasksAutoComplete)
 
 	// Tasks module river job (Phase C.2 — BRD §6.8): the overdue scan. Finished work items are kept.
 	if err := river.AddWorkerSafely(workers, tasksjobs.NewOverdueScanWorker(tasksRepo, tasksMarkOverdue, logger, time.Now)); err != nil {

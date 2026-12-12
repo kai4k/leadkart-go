@@ -92,11 +92,11 @@ type GetWorkItemQuery struct {
 
 // GetWorkItemHandler runs the single-work-item read.
 type GetWorkItemHandler struct {
-	repo workitem.Repository
+	repo WorkItemLoader
 }
 
 // NewGetWorkItemHandler wires the handler.
-func NewGetWorkItemHandler(repo workitem.Repository) GetWorkItemHandler {
+func NewGetWorkItemHandler(repo WorkItemLoader) GetWorkItemHandler {
 	if repo == nil {
 		panic("query: NewGetWorkItemHandler repo required")
 	}
@@ -138,11 +138,11 @@ type ListWorkItemsQuery struct {
 
 // ListWorkItemsHandler runs the paginated list read.
 type ListWorkItemsHandler struct {
-	repo workitem.Repository
+	repo WorkItemLister
 }
 
 // NewListWorkItemsHandler wires the handler.
-func NewListWorkItemsHandler(repo workitem.Repository) ListWorkItemsHandler {
+func NewListWorkItemsHandler(repo WorkItemLister) ListWorkItemsHandler {
 	if repo == nil {
 		panic("query: NewListWorkItemsHandler repo required")
 	}
@@ -182,23 +182,22 @@ type DashboardQuery struct {
 	Members []string
 	// AssignedBy adds "assigned by me": the work items this member assigned stay counted.
 	AssignedBy string
-	AsOf       time.Time
 }
 
 // DashboardHandler runs the dashboard counts query.
 type DashboardHandler struct {
-	repo workitem.Repository
+	repo DashboardCounter
 	now  func() time.Time
 }
 
 // NewDashboardHandler wires the handler. `now` is the injected
-// wall-clock (Pure Domain canon — ADR 0047); nil → time.Now.
-func NewDashboardHandler(repo workitem.Repository, now func() time.Time) DashboardHandler {
+// clock (Pure Domain canon — ADR 0047); a nil clock panics.
+func NewDashboardHandler(repo DashboardCounter, now func() time.Time) DashboardHandler {
 	if repo == nil {
 		panic("query: NewDashboardHandler repo required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("query: NewDashboardHandler now required")
 	}
 	return DashboardHandler{repo: repo, now: now}
 }
@@ -208,10 +207,7 @@ func (h DashboardHandler) Handle(ctx context.Context, q DashboardQuery) (Dashboa
 	if q.TenantID.IsZero() {
 		return DashboardView{}, errors.New("tasks dashboard: tenant id required")
 	}
-	asOf := q.AsOf
-	if asOf.IsZero() {
-		asOf = h.now().UTC()
-	}
+	asOf := h.now().UTC()
 	counts, err := h.repo.CountDashboard(ctx, q.TenantID, q.Members, q.AssignedBy, asOf)
 	if err != nil {
 		return DashboardView{}, fmt.Errorf("tasks dashboard: counts: %w", err)
