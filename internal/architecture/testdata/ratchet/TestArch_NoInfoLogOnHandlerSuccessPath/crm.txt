@@ -1,4 +1,5 @@
 # TestArch_NoInfoLogOnHandlerSuccessPath, crm: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner C4 (M4): drop the success-path Info logs.
 internal/crm/ports/subscribers/call_logged.go
 internal/crm/ports/subscribers/lead_purchased.go
 internal/crm/ports/subscribers/member_handover.go

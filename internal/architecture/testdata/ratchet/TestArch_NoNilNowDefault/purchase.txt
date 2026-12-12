@@ -1,4 +1,5 @@
 # TestArch_NoNilNowDefault, purchase: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner P6 (M2): constructors panic on a nil now.
 internal/purchase/app/command/apply_advance.go
 internal/purchase/app/command/debit_note_commands.go
 internal/purchase/app/command/import_suppliers.go

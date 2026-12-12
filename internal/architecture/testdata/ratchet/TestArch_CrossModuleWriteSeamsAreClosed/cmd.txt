@@ -1,4 +1,5 @@
 # TestArch_CrossModuleWriteSeamsAreClosed, cmd: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner X4 (design 4.1, ADR 0072 amendment): the closed write seams.
 cmd/internal/bridges/customer_leads.go:crmcommand.ImportCustomerLeadsHandler
 cmd/internal/bridges/dispatch_shipment.go:OrderShipper.MarkOrderDispatched:TxFromContext
 cmd/internal/bridges/dispatch_shipment.go:StockShipper.ShipOrderStock:TxFromContext

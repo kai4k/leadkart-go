@@ -1,4 +1,5 @@
 # TestArch_NoInfoLogOnHandlerSuccessPath, inventory: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner V6 (M4): drop the success-path Info logs.
 internal/inventory/ports/subscribers/policy_changed.go
 internal/inventory/ports/subscribers/release_stock.go
 internal/inventory/ports/subscribers/reserve_stock.go

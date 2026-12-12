@@ -1,2 +1,3 @@
 # TestArch_NoTimeNowInPorts, purchase: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner P6 (M2): ports take now from their constructor.
 internal/purchase/ports/http.go

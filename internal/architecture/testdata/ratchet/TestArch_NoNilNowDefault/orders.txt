@@ -1,4 +1,5 @@
 # TestArch_NoNilNowDefault, orders: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner O6 (M2): constructors panic on a nil now.
 internal/orders/app/command/approval_commands.go
 internal/orders/app/command/cheque_commands.go
 internal/orders/app/command/credit.go

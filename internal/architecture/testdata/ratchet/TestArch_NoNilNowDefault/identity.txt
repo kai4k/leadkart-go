@@ -1,4 +1,5 @@
 # TestArch_NoNilNowDefault, identity: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner IDb3 (M2): constructors panic on a nil now.
 internal/identity/adapters/impersonation_inmemory_store.go
 internal/identity/app/command/admin_email_change.go
 internal/identity/app/command/admin_password_reset.go

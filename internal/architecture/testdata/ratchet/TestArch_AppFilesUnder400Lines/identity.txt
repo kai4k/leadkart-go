@@ -1,2 +1,3 @@
 # TestArch_AppFilesUnder400Lines, identity: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner IDa1 (design 4.5): signin moves to the domain and login.go splits.
 internal/identity/app/command/login.go

@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -95,7 +96,19 @@ func runRatchetedGate(t *testing.T, gate string, check gateCheck) {
 			}
 		}
 	})
-	enforceRatchet(t, gate, check(t, repoRoot(t), ".go"))
+	enforceRatchet(t, gate, repoFindings(t, gate, check))
+}
+
+// repoFindingsByGate memoises each gate's findings on the repo: the gate and
+// TestArch_RatchetEntriesAreLive both need them, and nothing changes the tree while the suite runs.
+var repoFindingsByGate sync.Map // gate → func() []finding
+
+// repoFindings runs check on the repo once per gate; the first caller reports its errors.
+func repoFindings(t *testing.T, gate string, check gateCheck) []finding {
+	t.Helper()
+	root := repoRoot(t)
+	once, _ := repoFindingsByGate.LoadOrStore(gate, sync.OnceValue(func() []finding { return check(t, root, ".go") }))
+	return once.(func() []finding)()
 }
 
 // fixtureRoot returns testdata/negative/<gate>.
@@ -186,8 +199,8 @@ func ratchetLines(t *testing.T, path string) []string {
 }
 
 // staleRatchetEntries returns every problem with the ratchet tree at root: a directory that
-// names no ratcheted gate, a file whose lines belong to another module, an empty file, and a
-// line that no longer names a finding.
+// names no ratcheted gate, a file whose lines belong to another module, an empty file, a file
+// that names no owner, and a line that no longer names a finding.
 func staleRatchetEntries(t *testing.T, root string, current func(gate string) ([]finding, bool)) []string {
 	t.Helper()
 	var bad []string
@@ -216,6 +229,9 @@ func staleRatchetEntries(t *testing.T, root string, current func(gate string) ([
 			if len(keys) == 0 {
 				bad = append(bad, g.Name()+"/"+f.Name()+": empty; delete the file")
 			}
+			if !hasOwnerLine(t, filepath.Join(root, g.Name(), f.Name())) {
+				bad = append(bad, g.Name()+"/"+f.Name()+": no \"# Owner\" line naming the task that empties it")
+			}
 			for _, k := range keys {
 				switch {
 				case moduleOf(k) != mod:
@@ -231,7 +247,7 @@ func staleRatchetEntries(t *testing.T, root string, current func(gate string) ([
 }
 
 // TestArch_RatchetEntriesAreLive fails on a ratchet line that no longer names a violation, on
-// a ratchet file that holds another module's keys, and on a directory that names no gate.
+// a ratchet file that holds another module's keys, on a ratchet file with no owner, and on a directory that names no gate.
 func TestArch_RatchetEntriesAreLive(t *testing.T) {
 	t.Parallel()
 	gates := ratchetedGates()
@@ -242,18 +258,29 @@ func TestArch_RatchetEntriesAreLive(t *testing.T) {
 			_, ok := gates[gate]
 			return nil, ok
 		})
-		if len(bad) == 0 {
-			t.Error("a stale fixture ratchet line went unreported")
+		for _, want := range []string{
+			"TestArch_NoSuchGate: names no ratcheted gate",
+			"TestArch_NoTimeNowInPorts/orders.txt: internal/orders/ports/gone.go no longer violates; delete the line",
+			"TestArch_NoTimeNowInPorts/orders.txt: internal/tasks/ports/http.go belongs in tasks.txt",
+			"TestArch_NoTimeNowInPorts/orders.txt: no \"# Owner\" line naming the task that empties it",
+		} {
+			if !slices.Contains(bad, want) {
+				t.Errorf("the fixture ratchet does not report %q; got %q", want, bad)
+			}
+		}
+		for _, b := range bad {
+			if strings.HasPrefix(b, "TestArch_NoTimeNowInPorts/tasks.txt: no ") {
+				t.Errorf("a file with an owner line is reported as ownerless: %q", b)
+			}
 		}
 	})
 
-	repo := repoRoot(t)
 	bad := staleRatchetEntries(t, ratchetRoot(t), func(gate string) ([]finding, bool) {
 		check, ok := gates[gate]
 		if !ok {
 			return nil, false
 		}
-		return check(t, repo, ".go"), true
+		return repoFindings(t, gate, check), true
 	})
 	for _, b := range bad {
 		t.Errorf("testdata/ratchet/%s", b)
@@ -263,13 +290,56 @@ func TestArch_RatchetEntriesAreLive(t *testing.T) {
 // walkSources calls fn for every source under root/sub whose name ends in ext, with rel the
 // slash path from root and ext replaced by ".go". Test files are included when includeTests;
 // generated files and integration-tagged production files are skipped; directories named
-// testdata, vendor or starting with '.' are not entered.
+// testdata, vendor or starting with '.' are not entered. The tree is read once per (root,
+// top directory, ext) and shared by every gate (sourceTree).
 func walkSources(t *testing.T, root, sub, ext string, includeTests bool, fn func(rel string, src []byte)) {
 	t.Helper()
-	start := filepath.Join(root, filepath.FromSlash(sub))
-	if _, err := os.Stat(start); err != nil {
-		return
+	top, _, _ := strings.Cut(sub, "/")
+	files, err := sourceTree(root, top, ext)
+	if err != nil {
+		t.Fatalf("walk %s: %v", filepath.Join(root, top), err)
 	}
+	prefix := sub + "/"
+	for _, f := range files {
+		if !strings.HasPrefix(f.rel, prefix) {
+			continue
+		}
+		if !includeTests && strings.HasSuffix(f.rel, "_test.go") {
+			continue
+		}
+		fn(f.rel, f.src)
+	}
+}
+
+// sourceFile is one source of a walked tree.
+type sourceFile struct {
+	rel string
+	src []byte
+}
+
+// treeKey names one walked tree.
+type treeKey struct{ root, top, ext string }
+
+// sourceTrees memoises each walked tree: the suite reads the same tree from dozens of gates in
+// parallel, and nothing changes it while the suite runs.
+var sourceTrees sync.Map // treeKey → func() ([]sourceFile, error)
+
+// sourceTree returns every source under root/top whose name ends in ext, in lexical order,
+// without generated files and integration-tagged production files; directories named testdata,
+// vendor or starting with '.' below root/top are not entered. A missing root/top is empty.
+func sourceTree(root, top, ext string) ([]sourceFile, error) {
+	walk, _ := sourceTrees.LoadOrStore(treeKey{root, top, ext}, sync.OnceValues(func() ([]sourceFile, error) {
+		return readSourceTree(root, top, ext)
+	}))
+	return walk.(func() ([]sourceFile, error))()
+}
+
+func readSourceTree(root, top, ext string) ([]sourceFile, error) {
+	start := filepath.Join(root, filepath.FromSlash(top))
+	if _, err := os.Stat(start); err != nil {
+		return nil, nil
+	}
+	var out []sourceFile
 	err := filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -289,13 +359,9 @@ func walkSources(t *testing.T, root, sub, ext string, includeTests bool, fn func
 			return rerr
 		}
 		rel := strings.TrimSuffix(filepath.ToSlash(relPath), ext) + ".go"
-		if !includeTests && strings.HasSuffix(rel, "_test.go") {
-			return nil
-		}
 		src, rerr := os.ReadFile(path)
 		if rerr != nil {
-			t.Errorf("read %s: %v", path, rerr)
-			return nil
+			return rerr
 		}
 		head := string(src[:min(len(src), 4096)])
 		if strings.Contains(head, "Code generated") && strings.Contains(head, "DO NOT EDIT") {
@@ -304,23 +370,41 @@ func walkSources(t *testing.T, root, sub, ext string, includeTests bool, fn func
 		if !strings.HasSuffix(rel, "_test.go") && strings.Contains(head, "//go:build integration") {
 			return nil
 		}
-		fn(rel, src)
+		out = append(out, sourceFile{rel: rel, src: src})
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("walk %s: %v", start, err)
-	}
+	return out, err
 }
+
+// parsedSource is one parse, shared by every gate that reads the same source.
+type parsedSource struct {
+	f   *ast.File
+	err error
+}
+
+// parsedSources memoises parseSource by the source's backing array (sourceTree hands every gate
+// the same bytes). The gates only read the trees.
+var parsedSources sync.Map // *byte → func() parsedSource
 
 // parseSource parses one source for a gate; a parse error is reported and yields nil.
 func parseSource(t *testing.T, rel string, src []byte) *ast.File {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.SkipObjectResolution)
-	if err != nil {
-		t.Errorf("parse %s: %v", rel, err)
+	parse := func() parsedSource {
+		f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.SkipObjectResolution)
+		return parsedSource{f, err}
+	}
+	p := parsedSource{}
+	if len(src) == 0 {
+		p = parse()
+	} else {
+		once, _ := parsedSources.LoadOrStore(&src[0], sync.OnceValue(parse))
+		p = once.(func() parsedSource)()
+	}
+	if p.err != nil {
+		t.Errorf("parse %s: %v", rel, p.err)
 		return nil
 	}
-	return f
+	return p.f
 }
 
 // importsByName maps each import's local name to its path (the last path element when the
@@ -368,4 +452,20 @@ func internalModuleOf(p string) (mod, rest string, ok bool) {
 	}
 	mod, rest, _ = strings.Cut(tail, "/")
 	return mod, rest, true
+}
+
+// hasOwnerLine reports whether a ratchet file names the plan task that empties it, on a
+// comment line starting "# Owner".
+func hasOwnerLine(t *testing.T, path string) bool {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	for ln := range strings.Lines(string(raw)) {
+		if strings.HasPrefix(strings.TrimSpace(ln), "# Owner") {
+			return true
+		}
+	}
+	return false
 }

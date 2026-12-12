@@ -1,4 +1,5 @@
 # TestArch_ImportableAggregatesRecordRegistered, orders: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner O2 (I8, design 4.8): both factories record Registered.
 internal/orders/domain/customeraccount:NewAccount
 internal/orders/domain/customeraccount:NewImported
 internal/orders/domain/openingreceivable:New

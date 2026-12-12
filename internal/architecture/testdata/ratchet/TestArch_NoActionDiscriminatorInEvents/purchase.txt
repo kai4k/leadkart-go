@@ -1,4 +1,5 @@
 # TestArch_NoActionDiscriminatorInEvents, purchase: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner P1 (I5, design 4.6): one event per fact.
 internal/purchase/domain/bill/events.go:ChangedEvent
 internal/purchase/domain/debitnote/events.go:ChangedEvent
 internal/purchase/domain/goodsreceipt/events.go:ChangedEvent

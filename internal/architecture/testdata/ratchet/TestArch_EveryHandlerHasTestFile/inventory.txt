@@ -1,3 +1,4 @@
 # TestArch_EveryHandlerHasTestFile, inventory: violations recorded when the gate landed (conformance plan Task 0.4). Fix one, delete its line.
+# Owner V6 (M6): a test file per query handler, with the module's M3 move.
 internal/inventory/app/query/policy.go
 internal/inventory/app/query/schedule_usage.go
