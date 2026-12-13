@@ -64,11 +64,11 @@ func (h *MembersRegisteredSubscriber) Handle(ctx context.Context, evt *identitye
 		if _, err := h.create.Handle(ctx, command.CreateNotificationCommand{
 			TenantID:              tenant.ID(evt.TenantIDClaim.String()),
 			RecipientMembershipID: membership.ID(manager.String()),
-			Category:              notification.CategoryMembersImported,
+			Category:              notification.CategoryMembersAdded,
 			Title:                 "New people in your team",
 			Body:                  membersRegisteredBody(evt.Source, r.count),
 			SourceModule:          "identity",
-			SourceEntityType:      SourceMembersImported,
+			SourceEntityType:      SourceMembersAdded,
 			SourceEntityID:        r.first.String(),
 			DeepLink:              membersRegisteredDeepLink,
 		}); err != nil {

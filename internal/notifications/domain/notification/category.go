@@ -94,11 +94,11 @@ const (
 	// is sent, the inbox is how the member learns it).
 	CategoryEmailChange Category = "email_change"
 
-	// CategoryMembersImported — people were added to report to the recipient (a manager who was Active
+	// CategoryMembersAdded — people were added to report to the recipient (a manager who was Active
 	// at registration), one summary per event, on both the manual and the import path
-	// (identity.members_registered.v1, owner decision D4). The name is the wire value of the first path built;
+	// (identity.members_registered.v1, owner decision D4). Named for what it covers (it was members_imported while only the import path existed);
 	// the notice carries no author because the event names no actor (staff imports have none, ADR 0076).
-	CategoryMembersImported Category = "members_imported"
+	CategoryMembersAdded Category = "members_added"
 
 	// CategoryMemberSignedInElsewhere — a member of the recipient's company signed in on another device,
 	// ending their login's earlier session (one device per login, ADR 0079 amendment fix round 1;
@@ -118,7 +118,7 @@ func (c Category) IsValid() bool {
 		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover,
 		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
 		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
-		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange, CategoryMembersImported,
+		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange, CategoryMembersAdded,
 		CategoryMemberSignedInElsewhere:
 		return true
 	}
