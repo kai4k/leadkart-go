@@ -14,12 +14,20 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // claimsVerifier verifies any bearer token as c.
 type claimsVerifier struct{ c *jwt.Claims }
 
 func (v claimsVerifier) Verify(string) (*jwt.Claims, error) { return v.c, nil }
+
+// freshStamps vouches for every caller's stamp and session.
+type freshStamps struct{}
+
+func (freshStamps) IsFresh(context.Context, string, string, string) (bool, bool, error) {
+	return true, true, nil
+}
 
 // anonymousRefusalCounts reads leadkart.api.write_refused_before_routing_anonymous by status.
 func anonymousRefusalCounts(t *testing.T, r *metric.ManualReader) map[int64]int64 {
@@ -66,7 +74,8 @@ func TestRefusalAudit_RowsAVerifiedRefusalAndCountsAnAnonymousOne(t *testing.T) 
 	rows := &syncWriterFake{}
 	member := &jwt.Claims{TenantID: "0190a000-0000-7000-8000-00000000000a", MembershipID: "0190a000-0000-7000-8000-0000000000d1"}
 	member.Subject = "0190a000-0000-7000-8000-0000000000f2"
-	newRefusalAudit(rows, silentLogger(), mp.Meter("test"), claimsVerifier{member}, routes, time.Now)(limited).ServeHTTP(httptest.NewRecorder(), refused())
+	member.SecurityStamp, member.FamilyID = "0190a000-0000-7000-8000-0000000000f3", "0190a000-0000-7000-8000-0000000000f4"
+	newRefusalAudit(rows, silentLogger(), mp.Meter("test"), claimsVerifier{member}, freshStamps{}, routes, time.Now)(limited).ServeHTTP(httptest.NewRecorder(), refused())
 	got := rows.take()
 	if len(got) != 1 || got[0].Action != audit.ActionAPIWrite {
 		t.Fatalf("a verified member's refused write left %+v, want one api.write row", got)
@@ -76,11 +85,77 @@ func TestRefusalAudit_RowsAVerifiedRefusalAndCountsAnAnonymousOne(t *testing.T) 
 		t.Errorf("payload = %v, want the before-routing 429 of POST /api/v1/leads", p)
 	}
 
-	newRefusalAudit(rows, silentLogger(), mp.Meter("test"), noVerifier{}, routes, time.Now)(limited).ServeHTTP(httptest.NewRecorder(), refused())
+	newRefusalAudit(rows, silentLogger(), mp.Meter("test"), noVerifier{}, freshStamps{}, routes, time.Now)(limited).ServeHTTP(httptest.NewRecorder(), refused())
+	// review AUD N-1: a verified token whose stamp is no longer current (revoked, suspended) is anonymous
+	newRefusalAudit(rows, silentLogger(), mp.Meter("test"), claimsVerifier{member}, noStamp{}, routes, time.Now)(limited).ServeHTTP(httptest.NewRecorder(), refused())
 	if got := rows.take(); len(got) != 0 {
-		t.Fatalf("an anonymous refused write left %+v, want no row (ADR 0087 decision 5)", got)
+		t.Fatalf("an anonymous or stale refused write left %+v, want no row (ADR 0087 decision 5)", got)
 	}
-	if n := anonymousRefusalCounts(t, reader); n[http.StatusTooManyRequests] != 1 || len(n) != 1 {
-		t.Fatalf("anonymous refusals counted %v, want one 429", n)
+	if n := anonymousRefusalCounts(t, reader); n[http.StatusTooManyRequests] != 2 || len(n) != 1 {
+		t.Fatalf("anonymous refusals counted %v, want two 429s (no token, a stale token)", n)
+	}
+}
+
+// suppressedRefusalCounts reads leadkart.api.write_refused_before_routing_suppressed by reason.
+func suppressedRefusalCounts(t *testing.T, r *metric.ManualReader) map[string]int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := r.Collect(t.Context(), &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	out := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			if !ok || m.Name != "leadkart.api.write_refused_before_routing_suppressed" {
+				continue
+			}
+			for _, dp := range sum.DataPoints {
+				reason, _ := dp.Attributes.Value(attribute.Key("reason"))
+				out[reason.AsString()] += dp.Value
+			}
+		}
+	}
+	return out
+}
+
+// Review AUD N-1: past the per-person budget a verified caller's refusals are counted as suppressed
+// (reason budget), and the window's summary row carries how many in its payload.
+func TestRefusalAudit_CountsWhatTheBudgetSuppressesAndSummarisesIt(t *testing.T) {
+	t.Parallel()
+	reader := metric.NewManualReader()
+	mp := metric.NewMeterProvider(metric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) }) // arch-test:context-background — cleanup runs after the test context is canceled
+	routes := &routeIndex{}
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/v1/leads", http.NotFoundHandler())
+	routes.index(mux)
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	member := &jwt.Claims{TenantID: "0190a000-0000-7000-8000-00000000000a", MembershipID: "0190a000-0000-7000-8000-0000000000d1"}
+	member.Subject = "0190a000-0000-7000-8000-0000000000f2"
+	member.SecurityStamp, member.FamilyID = "0190a000-0000-7000-8000-0000000000f3", "0190a000-0000-7000-8000-0000000000f4"
+	rows := &syncWriterFake{}
+	h := newRefusalAudit(rows, silentLogger(), mp.Meter("test"), claimsVerifier{member}, freshStamps{}, routes, func() time.Time { return at })(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }))
+	send := func() {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/leads", strings.NewReader("{}"))
+		r.Header.Set("Authorization", "Bearer tok")
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	const extra = 7
+	for range authn.RefusalRowsPerMinute + extra {
+		send()
+	}
+	if got := len(rows.take()); got != authn.RefusalRowsPerMinute {
+		t.Fatalf("%d rows in the window, want the budget %d", got, authn.RefusalRowsPerMinute)
+	}
+	if n := suppressedRefusalCounts(t, reader); n[authn.RefusalSuppressedBudget] != extra {
+		t.Fatalf("suppressed counted %v, want %d for the budget", n, extra)
+	}
+	at = at.Add(time.Minute)
+	send()
+	got := rows.take()
+	if len(got) != 2 || writePayloadOf(t, got[0])["suppressed"] != float64(extra) {
+		t.Fatalf("after the window: %d rows (first %s), want the summary naming %d suppressed, then the new row", len(got), got[0].Payload, extra)
 	}
 }

@@ -84,7 +84,7 @@ func newE2EChainFixtureWith(t *testing.T, mutate func(*config.AppConfig),
 	// as main: the writes the chain refuses before routing are audited over the live route table
 	routes := &routeIndex{}
 	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now,
-		newRefusalAudit(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, routes, time.Now))
+		newRefusalAudit(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, wiring.StampValidator, routes, time.Now))
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
 	}

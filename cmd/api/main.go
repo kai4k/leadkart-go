@@ -277,7 +277,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// are audited too (decision 5), over the same writer.
 	auditWriter, routes := audit.NewWriter(pool, logger, time.Now), &routeIndex{}
 	mwChain, err := buildPublicChain(cfg, logger, idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now,
-		newRefusalAudit(auditWriter, logger, otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, routes, time.Now))
+		newRefusalAudit(auditWriter, logger, otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, wiring.StampValidator, routes, time.Now))
 	if err != nil {
 		return err
 	}

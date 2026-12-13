@@ -74,6 +74,9 @@ type WriteRecord struct {
 	// verified caller's 429, a misused idempotency key; [AuditRefusalsBeforeRouting]): it has no
 	// path ids and no scope.
 	BeforeRouting bool
+	// Suppressed, on a before-routing summary row, is how many more of this caller's refused writes the
+	// window left without a row ([RefusalRowsPerMinute]); the row is the last of them.
+	Suppressed int
 }
 
 // WriteRecorder persists one [WriteRecord] once the handler returned, under a deadline of

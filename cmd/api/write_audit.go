@@ -70,6 +70,9 @@ type writePayload struct {
 	ClientSupplied []string `json:"client_supplied,omitzero"`
 	// Stage is "before_routing" for a write the public chain refused before the mux (review AUD I-2).
 	Stage string `json:"stage,omitzero"`
+	// Suppressed, on a before-routing summary row, is how many more refused writes of the caller its
+	// window left without a row (review AUD N-1).
+	Suppressed int `json:"suppressed,omitzero"`
 }
 
 func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error) {
@@ -77,7 +80,7 @@ func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error)
 		Method: rec.Method, Route: rec.Route, PathIDs: rec.PathIDs, Status: rec.Status, Code: rec.Code, CommandID: rec.CommandID,
 		MembershipID: rec.MembershipID, OperatorMembershipID: rec.OperatorMembershipID, IsSuperUser: rec.IsSuperUser,
 		IsPlatform: rec.IsPlatform, Reason: rec.ScopeReason, Targets: rec.Targets, ClientSupplied: clientSupplied(ctx, rec),
-		Stage: stageOf(rec),
+		Stage: stageOf(rec), Suppressed: rec.Suppressed,
 	})
 	if err != nil {
 		return audit.Entry{}, err
@@ -139,11 +142,16 @@ func stageOf(rec authn.WriteRecord) string {
 }
 
 // newRefusalAudit returns the public chain's audit of the writes it refuses before the mux (review AUD
-// I-2, ADR 0087 decision 5): a verified caller's refused write is one api.write row (stage
-// before_routing) through the same recorder as every other write; an anonymous one leaves no row and
-// increments leadkart.api.write_refused_before_routing_anonymous by status, so a flood of anonymous
-// 429s never becomes a flood of rows. routes is the live mux's route table.
-func newRefusalAudit(w strictAuditWriter, log *slog.Logger, meter metric.Meter, verifier authn.Verifier, routes *routeIndex, now func() time.Time) httpmw.Middleware {
+// I-2 and N-1, ADR 0087 decision 5): a verified, current caller's refused write is one api.write row
+// (stage before_routing) through the same recorder as every other write, within a per-person budget
+// and a cap on concurrent inserts; past either it increments
+// leadkart.api.write_refused_before_routing_suppressed by reason (budget, busy). A refusal with no
+// current caller (no token, or a revoked, suspended or signed-out one, judged by stamps) leaves no row
+// and increments leadkart.api.write_refused_before_routing_anonymous by status, so a flood never
+// becomes a flood of rows. routes is the live mux's route table.
+func newRefusalAudit(w strictAuditWriter, log *slog.Logger, meter metric.Meter, verifier authn.Verifier, stamps authn.StampValidator,
+	routes *routeIndex, now func() time.Time,
+) httpmw.Middleware {
 	anonymous, err := meter.Int64Counter("leadkart.api.write_refused_before_routing_anonymous",
 		metric.WithDescription("Writes refused before routing with no verifiable caller: counted, never audited (ADR 0087 decision 5)"))
 	if err != nil {
@@ -154,5 +162,18 @@ func newRefusalAudit(w strictAuditWriter, log *slog.Logger, meter metric.Meter, 
 			anonymous.Add(ctx, 1, metric.WithAttributes(attribute.Int("http.response.status_code", status)))
 		}
 	}
-	return authn.AuditRefusalsBeforeRouting(verifier, routes.route, newWriteRecorder(w, log, meter), count, now)
+	suppressed, err := meter.Int64Counter("leadkart.api.write_refused_before_routing_suppressed",
+		metric.WithDescription("Verified callers' writes refused before routing left without a row: over the per-person budget, or no free insert slot (ADR 0087 decision 5)"))
+	if err != nil {
+		log.Error("write audit: cannot create the suppressed refusal counter", "err", err)
+	}
+	suppress := func(ctx context.Context, reason string) {
+		if suppressed != nil {
+			suppressed.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
+		}
+	}
+	return authn.AuditRefusalsBeforeRouting(authn.RefusalAuditConfig{
+		Verifier: verifier, Stamps: stamps, RouteOf: routes.route, Record: newWriteRecorder(w, log, meter),
+		Anonymous: count, Suppressed: suppress, Now: now,
+	})
 }
