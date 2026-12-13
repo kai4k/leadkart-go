@@ -595,6 +595,7 @@ identity.members_registered.v1 import_id string optional
 identity.members_registered.v1 items array required
 identity.members_registered.v1 items[] object required
 identity.members_registered.v1 items[].membership_id string required
+identity.members_registered.v1 items[].mobile string optional
 identity.members_registered.v1 items[].person_id string required
 identity.members_registered.v1 items[].reports_to string optional
 identity.members_registered.v1 items[].reports_to_active boolean required
@@ -653,6 +654,7 @@ identity.membership_profile_updated.v1 $ object required
 identity.membership_profile_updated.v1 department string required
 identity.membership_profile_updated.v1 designation string required
 identity.membership_profile_updated.v1 membership_id string required
+identity.membership_profile_updated.v1 mobile string optional
 identity.membership_profile_updated.v1 occurred_at_utc string required
 identity.membership_profile_updated.v1 person_id string required
 identity.membership_profile_updated.v1 status_message string required

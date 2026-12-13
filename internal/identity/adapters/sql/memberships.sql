@@ -12,10 +12,11 @@
 -- user. NULL for self-bootstrapped paths (RegisterTenant first
 -- admin, SuperAdmin via cmd/bootstrap). Composite FK to
 -- (id, tenant_id) prevents cross-tenant audit-chain spoofing per
--- migration 20260507000008.
+-- migration 20260507000008. mobile is the member's optional mobile (NULL for none);
+-- uq_memberships_tenant_mobile refuses one a current member of the tenant holds.
 INSERT INTO identity.tenant_memberships (
-    id, person_id, tenant_id, status, joined_at, created_by_membership_id, import_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7);
+    id, person_id, tenant_id, status, joined_at, created_by_membership_id, import_id, mobile
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: InsertMemberships :exec
 -- The bulk import's memberships (plan 2026-12-07): one multi-row statement for a chunk of ONE
@@ -24,25 +25,27 @@ INSERT INTO identity.tenant_memberships (
 -- created_by_membership_id are NULL where the array holds NULL; the composite foreign keys
 -- check each against the same tenant. A manager created in the same chunk is a row of this
 -- statement: foreign keys are checked at the end of the statement, so the order of the rows
--- does not matter. uq_memberships_person_tenant refuses a person already in the tenant.
+-- does not matter. uq_memberships_person_tenant refuses a person already in the tenant, and
+-- uq_memberships_tenant_mobile a mobile a current member holds; '' in mobiles is no mobile (NULL).
 INSERT INTO identity.tenant_memberships (
     id, person_id, tenant_id, status, joined_at, created_by_membership_id, import_id,
-    reports_to
+    reports_to, mobile
 )
 SELECT u.id, u.person_id, sqlc.arg(tenant_id)::uuid, u.status, u.joined_at, u.created_by, u.import_id,
-       u.reports_to
+       u.reports_to, NULLIF(u.mobile, '')
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(person_ids)::uuid[]) AS person_id,
                unnest(sqlc.arg(statuses)::text[]) AS status,
                unnest(sqlc.arg(joined_ats)::timestamptz[]) AS joined_at,
                unnest(sqlc.arg(created_bys)::uuid[]) AS created_by,
                unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
-               unnest(sqlc.arg(reports_tos)::uuid[]) AS reports_to) AS u;
+               unnest(sqlc.arg(reports_tos)::uuid[]) AS reports_to,
+               unnest(sqlc.arg(mobiles)::text[]) AS mobile) AS u;
 
 -- name: GetMembershipByID :one
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile
 FROM   identity.tenant_memberships
 WHERE  id = $1;
 
@@ -63,7 +66,7 @@ WHERE  m.id = $1;
 -- projects each distinct requester once.
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile
 FROM   identity.tenant_memberships
 WHERE  id = ANY($1::uuid[])
 ORDER  BY joined_at, id;
@@ -77,7 +80,7 @@ ORDER  BY joined_at, id;
 -- unrelated inserts referencing the row are never blocked and cannot deadlock.
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile
 FROM   identity.tenant_memberships
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -85,7 +88,7 @@ FOR NO KEY UPDATE;
 -- name: GetActiveMembershipByPersonAndTenant :one
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
   AND  tenant_id = $2
@@ -97,7 +100,7 @@ WHERE  person_id = $1
 -- under platform context (global-suspend cascade flows).
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
 ORDER  BY joined_at;
@@ -107,7 +110,7 @@ ORDER  BY joined_at;
 -- 0079: a person may be Active in several). Platform scope.
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
   AND  status    = 'active'
@@ -151,7 +154,7 @@ ORDER  BY tenant_id;
 -- "manage users" UIs.
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile
 FROM   identity.tenant_memberships
 ORDER  BY joined_at;
 
@@ -180,7 +183,7 @@ ORDER  BY joined_at;
 -- when frontend asks.
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile
 FROM   identity.tenant_memberships
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  status = 'active'
@@ -196,7 +199,7 @@ LIMIT  sqlc.arg('limit');
 -- the manager side is a primary-key lookup per listed member.
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id, m.import_id
+       m.created_by_membership_id, m.import_id, m.mobile
 FROM   identity.tenant_memberships m
 WHERE  NOT (m.id = ANY($1::uuid[]))
   AND  (m.reports_to = ANY($1::uuid[])
@@ -209,7 +212,7 @@ ORDER  BY m.joined_at, m.id;
 -- tenant). Powers the leaver's reports transfer (ADR 0076 L8). idx_memberships_reports_to.
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id, m.import_id
+       m.created_by_membership_id, m.import_id, m.mobile
 FROM   identity.tenant_memberships m
 WHERE  m.reports_to = $1::uuid
 ORDER  BY m.joined_at, m.id;
@@ -258,7 +261,7 @@ GROUP  BY start_id;
 -- the junction PK prefix, so this is an index range scan.
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id, m.import_id
+       m.created_by_membership_id, m.import_id, m.mobile
 FROM   identity.tenant_memberships m
 JOIN   identity.role_assignments   ra ON ra.membership_id = m.id
 WHERE  ra.role_id = $1
@@ -273,7 +276,7 @@ ORDER  BY m.joined_at, m.id;
 -- idx_roles_super_admin.
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at,
        m.left_at, m.designation, m.department, m.status_message,
-       m.reports_to, m.created_by_membership_id, m.import_id
+       m.reports_to, m.created_by_membership_id, m.import_id, m.mobile
 FROM   identity.tenant_memberships m
 JOIN   identity.role_assignments  ra ON ra.membership_id = m.id
 JOIN   identity.roles             r  ON r.id = ra.role_id
@@ -299,11 +302,14 @@ WHERE  id = $1;
 -- Per-tenant profile fields. designation/department/status_message default
 -- to '' (NOT NULL DEFAULT ''); reports_to is NULLable (top-of-tree). Caller
 -- (UpdateByID) writes the aggregate's current state — no per-field diff.
+-- mobile is NULL for none; uq_memberships_tenant_mobile refuses one another
+-- current member of the tenant holds.
 UPDATE identity.tenant_memberships
 SET    designation    = $2,
        department     = $3,
        status_message = $4,
-       reports_to     = $5
+       reports_to     = $5,
+       mobile         = $6
 WHERE  id = $1;
 
 -- name: InsertRoleAssignment :exec
@@ -426,7 +432,7 @@ WHERE  m.tenant_id = sqlc.arg(tenant_id)::uuid
 -- or departed set is small, so it reads the (tenant_id) range of idx_memberships_tenant and sorts that.
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile
 FROM   identity.tenant_memberships
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
   AND  status = sqlc.arg(status)::text
@@ -438,7 +444,7 @@ LIMIT  sqlc.arg('limit');
 -- Keyset-paginated listing of every status (?status=all), same cursor contract.
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile
 FROM   identity.tenant_memberships
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
   AND  (joined_at, id) < (sqlc.arg(before_joined_at)::timestamptz, sqlc.arg(before_id)::uuid)
@@ -454,7 +460,7 @@ LIMIT  sqlc.arg('limit');
 -- idx_memberships_reports_to.
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id, m.import_id
+       m.created_by_membership_id, m.import_id, m.mobile
 FROM   identity.tenant_memberships m
 JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = sqlc.arg('tenant_id')::uuid
@@ -493,7 +499,7 @@ LIMIT  sqlc.arg('limit');
 SELECT p.email,
        m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id, m.import_id
+       m.created_by_membership_id, m.import_id, m.mobile
 FROM   identity.persons p
 JOIN   identity.tenant_memberships m ON m.person_id = p.id AND m.tenant_id = sqlc.arg(tenant_id)::uuid
 WHERE  p.email = ANY(sqlc.arg(emails)::text[]);
@@ -515,3 +521,16 @@ SELECT status, count(*)::bigint AS total
 FROM   identity.tenant_memberships
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
 GROUP  BY status;
+
+-- name: ListCurrentMembershipsByMobiles :many
+-- The members of ONE tenant who have not left and hold one of the mobiles (lane OW): the owner an
+-- imported customer names by its Owner mobile, and the team import's clash check. At most one per
+-- mobile (uq_memberships_tenant_mobile, whose partial predicate this statement repeats so the planner
+-- probes it). tenant_id is bound explicitly on top of RLS: the team import's unit of work runs under
+-- the platform scope. Nothing but the id and the mobile is selected.
+SELECT id, mobile::text AS mobile
+FROM   identity.tenant_memberships
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+  AND  mobile = ANY(sqlc.arg(mobiles)::text[])
+  AND  mobile IS NOT NULL
+  AND  status <> 'left';

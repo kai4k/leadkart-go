@@ -29,6 +29,8 @@ type ImportedMember struct {
 	// ReportsToActive is whether the manager is an Active member now (an existing one; a manager
 	// created in the same chunk starts Inactive): the fact the registered event carries.
 	ReportsToActive bool
+	// Mobile is the row's mobile as typed ([ParseMobile]); blank for none.
+	Mobile string
 }
 
 // NewImported constructs a membership added by a bulk import: [StatusInactive] (the admin
@@ -55,6 +57,10 @@ func NewImported(in ImportedMember, now time.Time) (*Membership, error) {
 		return nil, err
 	}
 	reportsTo, err := optionalID(in.ReportsTo)
+	if err != nil {
+		return nil, err
+	}
+	mobile, err := ParseMobile(in.Mobile)
 	if err != nil {
 		return nil, err
 	}
@@ -85,10 +91,11 @@ func NewImported(in ImportedMember, now time.Time) (*Membership, error) {
 		reportsTo:       reportsTo,
 		createdBy:       createdBy,
 		importID:        importID,
+		mobile:          mobile,
 	}
 	m.record(Registered{
 		MembershipID: id, PersonID: in.PersonID, TenantID: in.TenantID, ReportsTo: reportsTo,
-		ReportsToActive: !reportsTo.IsZero() && in.ReportsToActive, Source: SourceImport, CreatedBy: createdBy, ImportID: importID, At: m.joinedAt,
+		ReportsToActive: !reportsTo.IsZero() && in.ReportsToActive, Source: SourceImport, CreatedBy: createdBy, ImportID: importID, Mobile: mobile, At: m.joinedAt,
 	})
 	return m, nil
 }

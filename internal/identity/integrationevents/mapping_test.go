@@ -360,3 +360,36 @@ func TestMembersRegistered_NamesWhoCreatedTheMembers(t *testing.T) {
 		t.Errorf("a system path must omit created_by_membership_id: %s", raw)
 	}
 }
+
+// Lane OW: a member's mobile rides the events that set it, so CRM can match imported customers'
+// owner mobiles without reading identity's tables; a member without one carries none.
+func TestMemberMobile_RidesRegisteredAndProfileUpdated(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(ids.NewV7().String())
+	at := fixedTime()
+	reg := func(mobile string) membership.Registered {
+		return membership.Registered{
+			MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+			Source: membership.SourceManual, Mobile: mobile, At: at,
+		}
+	}
+	got, err := integrationevents.MembersRegistered([]membership.Registered{reg("+919876543210"), reg("")})
+	if err != nil || len(got) != 1 || len(got[0].Items) != 2 {
+		t.Fatalf("MembersRegistered = %+v, %v", got, err)
+	}
+	if got[0].Items[0].Mobile != "+919876543210" || got[0].Items[1].Mobile != "" {
+		t.Fatalf("items = %+v, want the first with its mobile and the second with none", got[0].Items)
+	}
+	wire, err := json.Marshal(got[0].Items[1])
+	if err != nil || strings.Contains(string(wire), "mobile") {
+		t.Fatalf("an item without a mobile carries no key: %s %v", wire, err)
+	}
+	mapped, err := integrationevents.FromDomainEvent(membership.ProfileUpdatedEvent{
+		MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+		Designation: "Rep", Mobile: "+919876543210", At: at,
+	})
+	v, ok := mapped.(integrationevents.MembershipProfileUpdatedV1)
+	if err != nil || !ok || v.Mobile != "+919876543210" || v.Designation != "Rep" {
+		t.Fatalf("profile updated = %+v, %v", mapped, err)
+	}
+}

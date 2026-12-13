@@ -590,6 +590,7 @@ type IdentityTenantMembership struct {
 	CreatedByMembershipID pgtype.UUID
 	// The bulk import that created this membership; NULL for a member added any other way.
 	ImportID pgtype.UUID
+	Mobile   *string
 }
 
 // Read model of the source keys the records carry: (company, kind, source key) → record; fed by the chunk events, insert-if-absent, never changed or deleted (conformance design 2026-12-12 §4.2.3).

@@ -52,7 +52,9 @@ type Registered struct {
 	CreatedBy ID
 	// ImportID is the import that created the member, canonical; empty for a manual add.
 	ImportID string
-	At       time.Time
+	// Mobile is the member's mobile (E.164) when they joined with one; empty otherwise.
+	Mobile string
+	At     time.Time
 }
 
 func (Registered) isMembershipEvent() {}
@@ -152,7 +154,9 @@ type ProfileUpdatedEvent struct {
 	Designation   string
 	Department    string
 	StatusMessage string
-	At            time.Time
+	// Mobile is the member's mobile after the change (E.164); empty for none.
+	Mobile string
+	At     time.Time
 }
 
 func (ProfileUpdatedEvent) isMembershipEvent() {}

@@ -158,6 +158,9 @@ type Membership struct {
 	// member added any other way. Set once at construction ([NewImported]); immutable.
 	importID string
 
+	// mobile is the member's optional mobile, E.164 (+91 and ten digits); "" for none. See [Membership.SetMobile].
+	mobile string
+
 	events []Event
 }
 
@@ -221,6 +224,7 @@ type Snapshot struct {
 	ReportsTo          ID
 	CreatedBy          ID     // audit chain (zero = system-bootstrapped)
 	ImportID           string // the bulk import that created it; empty otherwise
+	Mobile             string // E.164; empty for none
 }
 
 // UnmarshalFromDB re-hydrates a Membership from persistence.
@@ -242,6 +246,7 @@ func UnmarshalFromDB(s Snapshot) *Membership {
 		reportsTo:          s.ReportsTo,
 		createdBy:          s.CreatedBy,
 		importID:           s.ImportID,
+		mobile:             s.Mobile,
 	}
 }
 
@@ -739,15 +744,7 @@ func (m *Membership) UpdateProfile(designation, department, statusMessage string
 	m.designation = d
 	m.department = dep
 	m.statusMessage = sm
-	m.recordEvent(ProfileUpdatedEvent{
-		MembershipID:  m.id,
-		PersonID:      m.personID,
-		TenantID:      m.tenantID,
-		Designation:   d,
-		Department:    dep,
-		StatusMessage: sm,
-		At:            now.UTC(),
-	})
+	m.recordEvent(m.profileUpdated(now))
 	return nil
 }
 

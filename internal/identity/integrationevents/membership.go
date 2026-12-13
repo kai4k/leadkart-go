@@ -207,7 +207,7 @@ func (e MembershipPermissionsUpdatedV1) OccurredAt() time.Time { return e.Occurr
 // TenantID satisfies [TenantScoped].
 func (e MembershipPermissionsUpdatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-// MembershipProfileUpdatedV1 — Designation / Department /
+// MembershipProfileUpdatedV1 — Designation / Department / Mobile /
 // StatusMessage changed. Bundle update so wire payload reads coherently
 // without per-field deltas.
 type MembershipProfileUpdatedV1 struct {
@@ -217,6 +217,7 @@ type MembershipProfileUpdatedV1 struct {
 	Designation   string    `json:"designation"`
 	Department    string    `json:"department"`
 	StatusMessage string    `json:"status_message"`
+	Mobile        string    `json:"mobile,omitzero"` // E.164, the full state: empty when the member has none
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 

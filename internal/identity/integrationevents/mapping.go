@@ -351,6 +351,7 @@ func FromDomainEvent(d any) (Event, error) {
 			Designation:   e.Designation,
 			Department:    e.Department,
 			StatusMessage: e.StatusMessage,
+			Mobile:        e.Mobile,
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
