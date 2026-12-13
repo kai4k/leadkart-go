@@ -170,7 +170,7 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 		if !ok {
 			continue
 		}
-		if len(d.reasons) == 0 {
+		if len(d.reasons) == 0 && d.unique() {
 			d.reasons = clashes(d, i, first, posted, taken, out, rows)
 		}
 		out[i].Notes = d.notes
@@ -179,7 +179,12 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 			continue
 		}
 		out[i].State = bulkimport.StateCreated
-		out[i].Takes = []string{d.key().taken(d.clashField())}
+		if gaps := openingpayable.MissingFieldsOf(d.kind, d.number); len(gaps) > 0 {
+			out[i].State, out[i].MissingFields = bulkimport.StateIncomplete, gaps // a bill without its number
+		}
+		if d.unique() {
+			out[i].Takes = []string{d.key().taken(d.clashField())}
+		}
 		if d.supplierID == "" { // a dry run assumes the supplier: nothing to post
 			continue
 		}
@@ -254,7 +259,9 @@ func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenant
 		if len(d.reasons) > 0 || d.supplierID == "" {
 			continue
 		}
-		keys = append(keys, openingpayable.KeyOf(d.supplierID, d.kind, d.number, d.billDate))
+		if d.unique() {
+			keys = append(keys, openingpayable.KeyOf(d.supplierID, d.kind, d.number, d.billDate))
+		}
 		if !seen[d.supplierID] {
 			seen[d.supplierID] = true
 			suppliers = append(suppliers, supplier.ID(d.supplierID))
@@ -325,6 +332,9 @@ func (h ImportOpeningPayablesHandler) entry(cmd ImportOpeningPayableRowsCommand,
 	operator := ""
 	if cmd.Actor.OperatorPersonID != uuid.Nil {
 		operator = cmd.Actor.OperatorPersonID.String()
+	}
+	if d.kind == openingpayable.KindOnAccount {
+		termsDays = 0 // an on-account payment is never due
 	}
 	return openingpayable.NewImported(openingpayable.NewInput{ID: h.newID(), TenantID: cmd.TenantID, SupplierID: d.supplierID,
 		Kind: d.kind, Number: d.number, BillDate: d.billDate, DueOn: d.dueOn, TermsDays: termsDays, BillAmountPaise: d.billAmountPaise,

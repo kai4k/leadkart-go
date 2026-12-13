@@ -14,6 +14,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material/materialtest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable/openingpayabletest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier/suppliertest"
 )
@@ -111,4 +113,59 @@ func TestGetMaterial_ReadsThroughTheReadModel(t *testing.T) {
 	require.Len(t, page.Items, 1)
 	_, err = ledger.Handle(t.Context(), query.ListMaterialMovementsQuery{TenantID: tenant.ID(ids.NewV7().String()), MaterialID: m.ID()})
 	require.ErrorIs(t, err, material.ErrNotFound, "another company's material has no ledger here")
+}
+
+// payables records the filter a payables read was asked with.
+type payables struct {
+	query.BillReader
+	got *query.PayablesFilter
+}
+
+func (p payables) Payables(_ context.Context, _ tenant.ID, f query.PayablesFilter, _ query.Page) (pagination.Page[query.PayableRow], error) {
+	*p.got = f
+	return pagination.Page[query.PayableRow]{}, nil
+}
+
+// Lane OA round 1: ?missing=bill_number opens the opening bills imported without a number (the rows the
+// data-completeness count of opening_payable counts); any other gap names nothing the list holds.
+func TestListPayables_MissingNamesOnlyTheBillNumber(t *testing.T) {
+	t.Parallel()
+	var got query.PayablesFilter
+	h := query.NewListPayablesHandler(payables{got: &got})
+	tid := tenant.ID(ids.NewV7().String())
+
+	_, err := h.Handle(t.Context(), query.ListPayablesQuery{TenantID: tid, Filter: query.PayablesFilter{Missing: "bill_number"}})
+	require.NoError(t, err)
+	require.Equal(t, "bill_number", got.Missing)
+	_, err = h.Handle(t.Context(), query.ListPayablesQuery{TenantID: tid, Filter: query.PayablesFilter{Missing: "drug_licence"}})
+	require.ErrorIs(t, err, query.ErrInvalidMissingFilter)
+}
+
+// namer answers one supplier's name.
+type namer struct{ id, name string }
+
+func (n namer) SupplierNames(context.Context, tenant.ID, []string) (map[string]string, error) {
+	return map[string]string{n.id: n.name}, nil
+}
+
+// Lane OA round 1: one opening payable is read as its own GET (the answer of the fill of its number), with
+// its supplier's name; another company's or an unknown one is not found.
+func TestGetOpeningPayable_ReadsTheEntryAndItsSupplier(t *testing.T) {
+	t.Parallel()
+	repo, tid, sup := openingpayabletest.NewFakeRepository(), tenant.ID(ids.NewV7().String()), ids.NewV7().String()
+	o, err := openingpayable.New(openingpayable.NewInput{
+		ID: openingpayable.ID(ids.NewV7().String()), TenantID: tid, SupplierID: sup, Kind: openingpayable.KindBill,
+		BillDate: queriesNow.AddDate(0, -2, 0), TermsDays: 30, OpenPaise: 50_000, ImportID: ids.NewV7().String(),
+		Actor: membership.ID(ids.NewV7().String()), Now: queriesNow,
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.AddMany(t.Context(), tid, []*openingpayable.OpeningPayable{o}))
+	h := query.NewGetOpeningPayableHandler(repo, namer{id: sup, name: "Carton Co"})
+
+	v, err := h.Handle(t.Context(), query.GetOpeningPayableQuery{TenantID: tid, OpeningPayableID: o.ID()})
+	require.NoError(t, err)
+	require.Equal(t, o.ID(), v.OpeningPayable.ID())
+	require.Equal(t, "Carton Co", v.SupplierName)
+	_, err = h.Handle(t.Context(), query.GetOpeningPayableQuery{TenantID: tenant.ID(ids.NewV7().String()), OpeningPayableID: o.ID()})
+	require.ErrorIs(t, err, openingpayable.ErrNotFound)
 }

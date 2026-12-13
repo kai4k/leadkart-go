@@ -25,6 +25,8 @@ const (
 	errCodeInvalidBucketFilter  = "invalid_bucket_filter"
 	errCodeInvalidDueOn         = "invalid_due_on"
 	errCodeReceivableValidation = "receivable_invalid"
+	// errCodeInvalidMissingFilter is a ?missing= value that names no gap (the code every module answers).
+	errCodeInvalidMissingFilter = "invalid_missing_filter"
 )
 
 func parseInvoiceID(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -79,7 +81,12 @@ func handleListReceivables(log *slog.Logger, a app.Application) http.Handler {
 		page, err := a.Queries.ListReceivables.Handle(r.Context(), query.ListReceivablesPageQuery{
 			TenantID: tid, Cursor: p.cursor, PageSize: p.pageSize, Scope: scope,
 			Status: receivable.Status(p.state), Bucket: bucket, CustomerLeadID: p.customerLeadID, Customer: p.customer,
+			Missing: strings.TrimSpace(r.URL.Query().Get("missing")),
 		})
+		if errors.Is(err, query.ErrInvalidMissingFilter) {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMissingFilter, "missing must be bill_number")
+			return
+		}
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
 			return

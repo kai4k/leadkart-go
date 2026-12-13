@@ -99,6 +99,7 @@ CROSS  JOIN LATERAL (
 WHERE  r.tenant_id = $1
 AND    r.id = ANY($2::uuid[])
 ON CONFLICT (tenant_id, document_kind, document_id) DO UPDATE SET
+    invoice_number    = EXCLUDED.invoice_number,
     received_paise    = EXCLUDED.received_paise,
     outstanding_paise = EXCLUDED.outstanding_paise,
     updated_at        = EXCLUDED.updated_at
@@ -115,7 +116,8 @@ type RefreshOpeningReceivableParams struct {
 // (refunds negative). An opening takes no credit note, write-off, bounce charge or cheque, so those stay
 // 0 and the row adds up (orders_receivables_adds_up_check); a negative open amount (a credit) stays
 // negative until refunded. The bill date is the row's issue instant: midnight UTC of it, whatever the
-// session's time zone.
+// session's time zone. The number is the opening's: a bill's number filled later (lane OA round 1) is
+// the receivable's from the fill's own refresh.
 func (q *Queries) RefreshOpeningReceivable(ctx context.Context, arg RefreshOpeningReceivableParams) error {
 	_, err := q.db.Exec(ctx, refreshOpeningReceivable, arg.TenantID, arg.Ids)
 	return err

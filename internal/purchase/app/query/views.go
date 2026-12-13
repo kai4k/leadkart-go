@@ -277,6 +277,10 @@ type BalanceRow struct {
 	OldestChallanDate *time.Time
 }
 
+// LedgerOpeningOnAccount is the statement kind of an on-account payment of the old books (an opening payable
+// of kind on_account: a debit, money paid the supplier that was never set against a bill; lane OA).
+const LedgerOpeningOnAccount = "opening_on_account"
+
 // LedgerRow is one entry of a supplier's statement: a bill (credit), a payment or a debit note (debit), or an
 // opening payable (`opening_bill`: owed is a credit, an advance paid a debit; DocNumber its old number).
 type LedgerRow struct {

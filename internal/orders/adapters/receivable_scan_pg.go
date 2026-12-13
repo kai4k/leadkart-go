@@ -77,7 +77,10 @@ func (r *ReceivableScanRepository) ListCandidates(ctx context.Context, tenantID 
 			c := jobs.AlertCandidate{
 				CustomerLeadID: pgconv.UUIDFromPg(row.CustomerLeadID).String(), InvoiceNumber: row.InvoiceNumber,
 				DueOn: pgconv.TimeFromPgDate(row.DueOn), OutstandingPaise: row.OutstandingPaise, InChequesPaise: row.InChequesPaise,
-				AlertedOn: dateOut(row.AlertOn),
+				AlertedOn: dateOut(row.AlertOn), OpeningKind: row.OpeningKind,
+			}
+			if row.OpeningKind != "" { // an opening's issued_at is its bill date at midnight UTC
+				c.BillDate = pgconv.TimeFromPg(row.IssuedAt).UTC()
 			}
 			if docID := pgconv.UUIDFromPg(row.DocumentID).String(); row.DocumentKind == query.DocumentOpening {
 				c.OpeningReceivableID = docID

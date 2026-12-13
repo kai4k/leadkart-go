@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -200,7 +201,7 @@ func TestImportOpeningPayables_RowRules(t *testing.T) {
 		}
 	}
 	require.Equal(t, []string{
-		"to_fix:required:bill_number", "to_fix:invalid:entry", "to_fix:invalid:due_date", "to_fix:required:open_amount",
+		"incomplete", "to_fix:invalid:entry", "to_fix:invalid:due_date", "to_fix:required:open_amount",
 		"to_fix:invalid:open_amount", "to_fix:required:party_key", "created", "created"}, got)
 	require.Len(t, res.Rows[6].Notes, 1, "a bill amount that is no money is dropped with a note")
 }
@@ -285,4 +286,153 @@ func TestImportOpeningPayables_AKeyAnEarlierChunkOfTheImportLandedIsADuplicate(t
 	require.Equal(t, []bulkimport.State{"to_fix"}, states(second))
 	require.Equal(t, bulkimport.CodeDuplicateInWorkbook, second.Rows[0].Reasons[0].Code)
 	require.Len(t, r.w.openings.Store, 1)
+}
+
+func openAmount(a string) payableOption {
+	return func(r *command.ImportOpeningPayableRow) { r.OpenAmount = a }
+}
+func billAmountOf(a string) payableOption {
+	return func(r *command.ImportOpeningPayableRow) { r.BillAmount = a }
+}
+
+// anOnAccount is an on-account payment to supplier S30: money the company paid that the old books never
+// set against a bill (MARG's `*` bill, invoice type O; owner 2026-12-14).
+func anOnAccount(key string, opts ...payableOption) command.ImportOpeningPayableRow {
+	return payable(key, "S30", append([]payableOption{entry("On-account payment"), billNumber("PMT-" + key), openAmount("-1500.00")}, opts...)...)
+}
+
+// An on-account payment lands as a credit on the supplier's account, never a bill: due on its own date, no
+// terms. Its voucher number is optional; one without takes no unique value.
+func TestImportOpeningPayables_AnOnAccountPaymentLandsAsACredit(t *testing.T) {
+	t.Parallel()
+	r := newPayablesRig(t)
+	res := r.land(t, uuid.New(), false, anOnAccount("A1"), anOnAccount("A2", billNumber("")), anOnAccount("A3", billNumber(""), entry("on account payment")))
+	require.Equal(t, []bulkimport.State{"created", "created", "created"}, states(res), "%+v", res.Rows)
+	p := r.stored(t, res.Rows[0].ID)
+	require.Equal(t, openingpayable.KindOnAccount, p.Kind())
+	require.Equal(t, "PMT-A1", p.Number())
+	require.Equal(t, int64(-150000), p.OpenPaise())
+	require.Equal(t, p.BillDate(), p.DueOn())
+	require.Zero(t, p.TermsDays())
+	require.Len(t, res.Rows[0].Takes, 1)
+	require.Empty(t, res.Rows[1].Takes, "without a number only its source key protects it")
+	require.Empty(t, r.stored(t, res.Rows[2].ID).Number())
+}
+
+func TestImportOpeningPayables_OnAccountRowRules(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		row  command.ImportOpeningPayableRow
+		want []bulkimport.Reason
+	}{
+		"a customer's entry on a supplier's row": {anOnAccount("R", entry("On-account receipt")), []bulkimport.Reason{{Code: "invalid", Field: "entry"}}},
+		"a zero amount":                          {anOnAccount("R", openAmount("0")), []bulkimport.Reason{{Code: "invalid", Field: "open_amount"}}},
+		"a positive amount":                      {anOnAccount("R", openAmount("100")), []bulkimport.Reason{{Code: "invalid", Field: "open_amount"}}},
+		"no amount":                              {anOnAccount("R", openAmount("")), []bulkimport.Reason{{Code: "required", Field: "open_amount"}}},
+		"no date":                                {anOnAccount("R", billDateOf("")), []bulkimport.Reason{{Code: "required", Field: "bill_date"}}},
+		"a date after the business day":          {anOnAccount("R", billDateOf("2026-12-01")), []bulkimport.Reason{{Code: "invalid", Field: "bill_date"}}},
+		"a number over 100":                      {anOnAccount("R", billNumber(fmt.Sprintf("%0101d", 9))), []bulkimport.Reason{{Code: "too_long", Field: "bill_number"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPayablesRig(t)
+			res := r.land(t, uuid.New(), false, tc.row)
+			require.Equal(t, bulkimport.StateToFix, res.Rows[0].State)
+			require.Equal(t, tc.want, res.Rows[0].Reasons)
+			require.Empty(t, r.w.openings.Store)
+		})
+	}
+}
+
+// An on-account payment has no due date and no bill amount: a value given is dropped with a note, and the
+// row still lands.
+func TestImportOpeningPayables_AnOnAccountPaymentDropsItsDueDateAndBillAmount(t *testing.T) {
+	t.Parallel()
+	r := newPayablesRig(t)
+	res := r.land(t, uuid.New(), false, anOnAccount("A1", dueDateOf("2026-11-01"), billAmountOf("500")),
+		anOnAccount("A2", dueDateOf("soon"), billAmountOf("lots")))
+	require.Equal(t, []bulkimport.State{"created", "created"}, states(res), "%+v", res.Rows)
+	require.Equal(t, []completeness.Note{{Field: "due_date", Code: "not_applicable", Original: "2026-11-01"},
+		{Field: "bill_amount", Code: "not_applicable", Original: "500"}}, res.Rows[0].Notes)
+	require.Equal(t, []completeness.Note{{Field: "due_date", Code: "not_applicable", Original: "soon"},
+		{Field: "bill_amount", Code: "not_applicable", Original: "lots"}}, res.Rows[1].Notes)
+	p := r.stored(t, res.Rows[0].ID)
+	require.Equal(t, p.BillDate(), p.DueOn())
+	require.Nil(t, p.BillAmountPaise())
+}
+
+// An on-account payment with a number is posted once per (supplier, number, date), as a bill is; one
+// without a number never clashes, and a bill of the same number and date is another entry.
+func TestImportOpeningPayables_AnOnAccountPaymentIsPostedOnce(t *testing.T) {
+	t.Parallel()
+	r := newPayablesRig(t)
+	imp := uuid.New()
+	ref := &bulkimport.Ref{Kind: bulkimport.KindOpeningPayables, SourceKey: "A1"}
+
+	// A repeat across chunks in the dry run: the later chunk names the earlier chunk's row through
+	// assume_taken, as it does for a bill (lane OA review M-4), and nothing is posted.
+	first := r.land(t, imp, true, anOnAccount("A1"))
+	require.Len(t, first.Rows[0].Takes, 1)
+	dry, err := r.h.Handle(t.Context(), r.cmd(bulkimport.LandingRequest[command.ImportOpeningPayableRow]{DryRun: true, ImportID: imp,
+		Rows: []command.ImportOpeningPayableRow{anOnAccount("A1#2", billNumber("PMT-A1"))}, AssumeTaken: map[string]string{first.Rows[0].Takes[0]: "A1"}}))
+	require.NoError(t, err)
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", Ref: ref}}, dry.Rows[0].Reasons)
+	require.Empty(t, r.w.openings.Store)
+
+	res := r.land(t, imp, false, anOnAccount("A1"), anOnAccount("A1#2", billNumber("PMT-A1")), anOnAccount("N1", billNumber("")),
+		anOnAccount("N2", billNumber("")), payable("B1", "S30", billNumber("PMT-A1")))
+	require.Equal(t, []bulkimport.State{"created", "to_fix", "created", "created", "created"}, states(res), "%+v", res.Rows)
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[0].ID,
+		Ref: ref}}, res.Rows[1].Reasons)
+
+	again := r.land(t, uuid.New(), false, anOnAccount("A1-v2", billNumber("PMT-A1")), anOnAccount("N3", billNumber("")))
+	require.Equal(t, []bulkimport.State{"to_fix", "created"}, states(again))
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[0].ID}}, again.Rows[0].Reasons)
+	require.Len(t, r.w.openings.Store, 5)
+
+	// A repeat across chunks of this import: the commit names the record this import posted, and its row.
+	later, err := r.h.Handle(t.Context(), r.cmd(bulkimport.LandingRequest[command.ImportOpeningPayableRow]{ImportID: imp,
+		Rows: []command.ImportOpeningPayableRow{anOnAccount("A1#3", billNumber("PMT-A1"))}, AssumeTaken: map[string]string{res.Rows[0].Takes[0]: "A1"}}))
+	require.NoError(t, err)
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[0].ID,
+		Ref: ref}}, later.Rows[0].Reasons)
+}
+
+// A bill without its number lands, incomplete (owner 2026-12-14: MARG bills of invoice type I have none):
+// bill_number is its gap, nothing is made up, and only its source key protects it, so two of one supplier
+// on one date both land. The dry run foretells the commit.
+func TestImportOpeningPayables_ABillWithoutANumberLandsIncomplete(t *testing.T) {
+	t.Parallel()
+	r := newPayablesRig(t)
+	imp := uuid.New()
+	in := []command.ImportOpeningPayableRow{payable("N1", "S30", billNumber("")), payable("N2", "S30", billNumber("  ")), payable("B1", "S30")}
+	dry := r.land(t, imp, true, in...)
+	res := r.land(t, imp, false, in...)
+	gap := completeness.GapsOf(completeness.KindOpeningPayable, []string{"bill_number"})
+	for _, got := range []bulkimport.LandingResult{dry, res} {
+		require.Equal(t, []bulkimport.State{"incomplete", "incomplete", "created"}, states(got), "%+v", got.Rows)
+		require.Equal(t, gap, got.Rows[0].MissingFields)
+		require.Equal(t, gap, got.Rows[1].MissingFields)
+		require.Empty(t, got.Rows[2].MissingFields)
+		require.Empty(t, got.Rows[0].Takes, "without a number only its source key protects it")
+		require.Empty(t, got.Rows[0].Reasons)
+	}
+	require.Len(t, r.w.openings.Store, 3)
+	require.Empty(t, r.stored(t, res.Rows[0].ID).Number())
+	require.Empty(t, r.stored(t, res.Rows[1].ID).Number())
+	require.Equal(t, int64(150000), r.stored(t, res.Rows[1].ID).OpenPaise())
+
+	again := r.land(t, uuid.New(), false, payable("N1-v2", "S30", billNumber("")))
+	require.Equal(t, []bulkimport.State{"incomplete"}, states(again), "a numberless bill never clashes")
+}
+
+// The row's Triage name is its number, else what it is (lane OA review M-3).
+func TestImportOpeningPayableRow_Label(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "INV-1", payable("1", "S").Label())
+	require.Equal(t, "opening bill", payable("1", "S", billNumber(" ")).Label())
+	require.Equal(t, "opening difference", payable("1", "S", billNumber(""), entry("Opening difference")).Label())
+	require.Equal(t, "on-account payment", payable("1", "S", billNumber(""), entry("On account payment")).Label())
+	require.Equal(t, "PMT-1", payable("1", "S", billNumber("PMT-1"), entry("On account payment")).Label())
+	require.Equal(t, "opening bill", payable("1", "S", billNumber(""), entry("Advance")).Label(), "an Entry naming no choice")
 }

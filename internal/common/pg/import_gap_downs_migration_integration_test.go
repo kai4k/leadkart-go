@@ -17,7 +17,7 @@ import (
 )
 
 // beforeImportGaps is the last migration before lane LN's three (a row that only lacks data lands).
-const beforeImportGaps = 20261214200003
+const beforeImportGaps = 20261214210004
 
 // Review M-4: lane LN's Downs never invent a value nor drop one an admin has yet to fill. Newest first,
 // each refuses while a row still has its gap (a batch waiting for its opening stock, a supplier without

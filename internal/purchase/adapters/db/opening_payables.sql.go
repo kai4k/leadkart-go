@@ -179,6 +179,7 @@ JOIN   purchase.opening_payables o
  AND   o.supplier_id = k.supplier_id
  AND   o.kind        = k.kind
  AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date))
+ AND   (k.kind = 'difference' OR k.number <> '')
 `
 
 type ListOpeningPayableIDsByKeysParams struct {
@@ -197,9 +198,11 @@ type ListOpeningPayableIDsByKeysRow struct {
 	BillDate   pgtype.Date
 }
 
-// The company's openings holding one of the natural keys (final review I1): a bill by its supplier, number
-// and bill date, a difference by its supplier alone (the arrays are parallel; a difference's number and
-// date elements are ignored). Served by uq_purchase_opening_payables_bill and _difference.
+// The company's openings holding one of the natural keys (final review I1): a numbered bill or on-account
+// payment by its supplier, kind, number and date, a difference by its supplier alone (the arrays are
+// parallel; a difference's number and date elements are ignored). A bill or an on-account payment without a
+// number has no natural key and is never answered. Served by uq_purchase_opening_payables_bill, _difference and
+// _on_account.
 func (q *Queries) ListOpeningPayableIDsByKeys(ctx context.Context, arg ListOpeningPayableIDsByKeysParams) ([]ListOpeningPayableIDsByKeysRow, error) {
 	rows, err := q.db.Query(ctx, listOpeningPayableIDsByKeys,
 		arg.SupplierIds,
@@ -272,28 +275,31 @@ func (q *Queries) ListOpeningPayableIDsBySourceKeys(ctx context.Context, arg Lis
 	return items, nil
 }
 
-const updateOpeningPayableSettlement = `-- name: UpdateOpeningPayableSettlement :exec
+const updateOpeningPayable = `-- name: UpdateOpeningPayable :exec
 UPDATE purchase.opening_payables
 SET    paid_paise = $1, outstanding_paise = $2,
-       version = $3, updated_at = $4
-WHERE  tenant_id = $5
-AND    id        = $6
+       number = $3, version = $4, updated_at = $5
+WHERE  tenant_id = $6
+AND    id        = $7
 `
 
-type UpdateOpeningPayableSettlementParams struct {
+type UpdateOpeningPayableParams struct {
 	PaidPaise        int64
 	OutstandingPaise int64
+	Number           string
 	Version          int64
 	UpdatedAt        pgtype.Timestamptz
 	TenantID         pgtype.UUID
 	ID               pgtype.UUID
 }
 
-// Only the settlement moves.
-func (q *Queries) UpdateOpeningPayableSettlement(ctx context.Context, arg UpdateOpeningPayableSettlementParams) error {
-	_, err := q.db.Exec(ctx, updateOpeningPayableSettlement,
+// Only the settlement moves, and a bill's missing number is filled once (lane OA round 1; the trigger of
+// migration 20261214210002 refuses any other change).
+func (q *Queries) UpdateOpeningPayable(ctx context.Context, arg UpdateOpeningPayableParams) error {
+	_, err := q.db.Exec(ctx, updateOpeningPayable,
 		arg.PaidPaise,
 		arg.OutstandingPaise,
+		arg.Number,
 		arg.Version,
 		arg.UpdatedAt,
 		arg.TenantID,

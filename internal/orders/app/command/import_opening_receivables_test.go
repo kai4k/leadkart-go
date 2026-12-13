@@ -220,8 +220,7 @@ func TestImportOpeningReceivables_TheRowRules(t *testing.T) {
 		"a party key over 200":        {aBill("R", customer(strings.Repeat("c", 201))), []bulkimport.Reason{{Code: "too_long", Field: "party_key"}}},
 		"an unknown entry":            {aBill("R", entry("Credit note")), []bulkimport.Reason{{Code: "invalid", Field: "entry"}}},
 		"an entry typo, no number":    {aBill("R", entry("Opening diff"), number("")), []bulkimport.Reason{{Code: "invalid", Field: "entry"}}},
-		"no number and no date":       {aBill("R", number(""), billDate("")), []bulkimport.Reason{{Code: "required", Field: "bill_number"}, {Code: "required", Field: "bill_date"}}},
-		"a bill without its number":   {aBill("R", number("")), []bulkimport.Reason{{Code: "required", Field: "bill_number"}}},
+		"no number and no date":       {aBill("R", number(""), billDate("")), []bulkimport.Reason{{Code: "required", Field: "bill_date"}}},
 		"a bill number over 100":      {aBill("R", number(strings.Repeat("9", 101))), []bulkimport.Reason{{Code: "too_long", Field: "bill_number"}}},
 		"a bill number holding NUL":   {aBill("R", number("INV"+nul)), []bulkimport.Reason{{Code: "invalid_characters", Field: "bill_number"}}},
 		"no bill date":                {aBill("R", billDate("")), []bulkimport.Reason{{Code: "required", Field: "bill_date"}}},
@@ -350,8 +349,12 @@ func TestImportOpeningReceivableRow_Label(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "INV-1", billRow("B", number(" INV-1 ")).Label())
 	// never empty: Bill number is required only on a bill, which normaliseBill judges with the row's other faults
-	require.NotEmpty(t, billRow("B").Label())
-	require.NotEmpty(t, billRow("B", entry("Opening diff")).Label())
+	require.Equal(t, "opening bill", billRow("B").Label())
+	require.Equal(t, "opening difference", billRow("B", entry("Opening difference")).Label())
+	// an on-account receipt without a number is named as what it is (lane OA review M-3)
+	require.Equal(t, "on-account receipt", billRow("B", entry("On account receipt")).Label())
+	require.Equal(t, "RCT-1", billRow("B", entry("On account receipt"), number("RCT-1")).Label())
+	require.Equal(t, "opening bill", billRow("B", entry("Opening diff")).Label(), "an Entry naming no choice")
 }
 
 // clashOf is the clashes_with reason naming field and the record.
@@ -494,4 +497,144 @@ func TestImportOpeningReceivables_RetryLandsUnderTheHeldImport(t *testing.T) {
 	_, err = b.h.Handle(t.Context(), command.ImportOpeningReceivablesCommand{TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor},
 		Retry: &bulkimport.RetryOf{Rows: []bulkimport.RowRef{{RowID: ready.RowID, Version: 1}}}})
 	require.ErrorIs(t, err, bulkimport.ErrHeldRowMoved)
+}
+
+// anOnAccount is an on-account receipt of customer C1: money it paid that the old books never set against a
+// bill (MARG's `*` bill, invoice type O; owner 2026-12-14).
+func anOnAccount(key string, opts ...billOpt) command.ImportOpeningReceivableRow {
+	return billRow(key, append([]billOpt{customer("C1"), entry("On-account receipt"), number("RCPT-" + key), billDate("2026-04-10"),
+		open("-100")}, opts...)...)
+}
+
+// An on-account receipt lands as a credit on the customer's account, never a bill: due on its own date,
+// no terms. Its voucher number is optional; one without takes no unique value.
+func TestImportOpeningReceivables_AnOnAccountReceiptLandsAsACredit(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	res := commit(t, b, rows(anOnAccount("A1"), anOnAccount("A2", number("")), anOnAccount("A3", number(""), entry("on account receipt"))))
+	require.Equal(t, []bulkimport.State{"created", "created", "created"}, states(res), "%+v", res.Rows)
+	r := b.receivable(t, res.Rows[0].ID)
+	require.Equal(t, openingreceivable.KindOnAccount, r.Kind())
+	require.Equal(t, "RCPT-A1", r.Number())
+	require.Equal(t, int64(-10000), r.OpenPaise())
+	require.Equal(t, date("2026-04-10"), r.DueOn())
+	require.Zero(t, r.TermsDays())
+	require.Len(t, res.Rows[0].Takes, 1)
+	require.Empty(t, res.Rows[1].Takes, "without a number only its source key protects it")
+	require.Empty(t, b.receivable(t, res.Rows[2].ID).Number())
+}
+
+func TestImportOpeningReceivables_OnAccountRowRules(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		row  command.ImportOpeningReceivableRow
+		want []bulkimport.Reason
+	}{
+		"a supplier's entry on a customer's row": {anOnAccount("R", entry("On-account payment")), []bulkimport.Reason{{Code: "invalid", Field: "entry"}}},
+		"a zero amount":                          {anOnAccount("R", open("0")), []bulkimport.Reason{{Code: "invalid", Field: "open_amount"}}},
+		"a positive amount":                      {anOnAccount("R", open("100")), []bulkimport.Reason{{Code: "invalid", Field: "open_amount"}}},
+		"no amount":                              {anOnAccount("R", open("")), []bulkimport.Reason{{Code: "required", Field: "open_amount"}}},
+		"no date":                                {anOnAccount("R", billDate("")), []bulkimport.Reason{{Code: "required", Field: "bill_date"}}},
+		"a date after the business day":          {anOnAccount("R", billDate("2026-12-11")), []bulkimport.Reason{{Code: "invalid", Field: "bill_date"}}},
+		"a number over 100":                      {anOnAccount("R", number(strings.Repeat("9", 101))), []bulkimport.Reason{{Code: "too_long", Field: "bill_number"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newBillsImport(t)
+			res := commit(t, b, rows(tc.row))
+			require.Equal(t, bulkimport.StateToFix, res.Rows[0].State)
+			require.Equal(t, tc.want, res.Rows[0].Reasons)
+			require.Empty(t, b.receivables.Store)
+		})
+	}
+}
+
+// An on-account receipt has no due date and no bill amount: a value given is dropped with a note, and the
+// row still lands.
+func TestImportOpeningReceivables_AnOnAccountReceiptDropsItsDueDateAndBillAmount(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	res := commit(t, b, rows(anOnAccount("A1", dueDate("2026-05-01"), billAmount("500")), anOnAccount("A2", dueDate("soon"), billAmount("lots"))))
+	require.Equal(t, []bulkimport.State{"created", "created"}, states(res), "%+v", res.Rows)
+	require.Equal(t, []completeness.Note{{Field: "due_date", Code: "not_applicable", Original: "2026-05-01"},
+		{Field: "bill_amount", Code: "not_applicable", Original: "500"}}, res.Rows[0].Notes)
+	require.Equal(t, []completeness.Note{{Field: "due_date", Code: "not_applicable", Original: "soon"},
+		{Field: "bill_amount", Code: "not_applicable", Original: "lots"}}, res.Rows[1].Notes)
+	r := b.receivable(t, res.Rows[0].ID)
+	require.Equal(t, date("2026-04-10"), r.DueOn())
+	require.Nil(t, r.BillAmountPaise())
+}
+
+// An on-account receipt with a number is posted once per (customer, number, date), as a bill is: a repeat
+// in the chunk, or of one already posted, clashes; one without a number never does, and a bill of the same
+// number and date is another entry.
+func TestImportOpeningReceivables_AnOnAccountReceiptIsPostedOnce(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	res := commit(t, b, rows(anOnAccount("A1"), anOnAccount("A1#2", number("RCPT-A1")), anOnAccount("N1", number("")),
+		anOnAccount("N2", number("")), aBill("B1", number("RCPT-A1"))))
+	require.Equal(t, []bulkimport.State{"created", "to_fix", "created", "created", "created"}, states(res), "%+v", res.Rows)
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[0].ID,
+		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: "A1"}}}, res.Rows[1].Reasons)
+
+	b.importID = uuid.New()
+	again := commit(t, b, rows(anOnAccount("A1-v2", number("RCPT-A1")), anOnAccount("N3", number(""))))
+	require.Equal(t, []bulkimport.State{"to_fix", "created"}, states(again))
+	require.Equal(t, []bulkimport.Reason{clashOf("bill_number", res.Rows[0].ID)}, again.Rows[0].Reasons)
+	require.Len(t, b.receivables.Store, 5)
+}
+
+// A repeat across chunks: the dry run of the later chunk names the earlier chunk's row through assume_taken,
+// as it does for a bill; a commit names the record this import posted, and the row.
+func TestImportOpeningReceivables_AnOnAccountRepeatAcrossChunks(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	first := b.run(t, true, rows(anOnAccount("A1")))
+	require.Len(t, first.Rows[0].Takes, 1)
+	taken := map[string]string{first.Rows[0].Takes[0]: "A1"}
+	ref := &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: "A1"}
+	later := func(dry bool) bulkimport.LandingResult {
+		res, err := b.h.Handle(t.Context(), command.ImportOpeningReceivablesCommand{
+			TenantID: custTenant, Actor: bulkimport.Actor{MembershipID: custActor}, CommandID: custCommand,
+			Request: bulkimport.LandingRequest[command.ImportOpeningReceivableRow]{DryRun: dry, ImportID: b.importID,
+				Rows: rows(anOnAccount("A1#2", number("RCPT-A1"))), AssumeTaken: taken},
+		})
+		require.NoError(t, err)
+		return res
+	}
+	dry := later(true)
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", Ref: ref}}, dry.Rows[0].Reasons)
+
+	posted := commit(t, b, rows(anOnAccount("A1")))
+	got := later(false)
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: posted.Rows[0].ID, Ref: ref}},
+		got.Rows[0].Reasons)
+}
+
+// A bill without its number lands, incomplete (owner 2026-12-14: MARG bills of invoice type I have none):
+// bill_number is its gap, nothing is made up, and only its source key protects it, so two of one customer
+// on one date both land. The dry run foretells the commit.
+func TestImportOpeningReceivables_ABillWithoutANumberLandsIncomplete(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	in := rows(aBill("N1", number("")), aBill("N2", number("  ")), aBill("B1"))
+	dry := b.run(t, true, in)
+	res := commit(t, b, in)
+	gap := completeness.GapsOf(completeness.KindOpeningReceivable, []string{"bill_number"})
+	for _, got := range []bulkimport.LandingResult{dry, res} {
+		require.Equal(t, []bulkimport.State{"incomplete", "incomplete", "created"}, states(got), "%+v", got.Rows)
+		require.Equal(t, gap, got.Rows[0].MissingFields)
+		require.Equal(t, gap, got.Rows[1].MissingFields)
+		require.Empty(t, got.Rows[2].MissingFields)
+		require.Empty(t, got.Rows[0].Takes, "without a number only its source key protects it")
+		require.Empty(t, got.Rows[0].Reasons)
+	}
+	require.Len(t, b.receivables.Store, 3)
+	require.Empty(t, b.receivable(t, res.Rows[0].ID).Number())
+	require.Empty(t, b.receivable(t, res.Rows[1].ID).Number())
+	require.Equal(t, int64(10000), b.receivable(t, res.Rows[1].ID).OpenPaise())
+
+	b.importID = uuid.New()
+	again := commit(t, b, rows(aBill("N1-v2", number(""))))
+	require.Equal(t, []bulkimport.State{"incomplete"}, states(again), "a numberless bill never clashes")
 }

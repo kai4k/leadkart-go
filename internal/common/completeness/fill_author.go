@@ -15,6 +15,8 @@ const (
 	NoteInvalid           = "invalid"
 	NoteTooLong           = "too_long"
 	NoteInvalidCharacters = "invalid_characters"
+	// NoteNotApplicable: the row's kind has no such value (an on-account entry's due date or bill amount).
+	NoteNotApplicable = "not_applicable"
 )
 
 // ErrAlreadySet is a fill of a field the record already has: a fill sets a missing field, it

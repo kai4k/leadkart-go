@@ -1,12 +1,16 @@
 // Package openingreceivable owns the [OpeningReceivable]: what a customer owed the company on the day
 // it moved to LeadKart, imported from its old books (workbook importer, spec "Opening balances"). One
 // row per open customer bill, plus one "difference" entry where the customer's ledger total differs
-// from the sum of its open bills.
+// from the sum of its open bills. An on-account receipt (money the customer paid that the old books
+// never set against a bill) is a third kind: a credit on its account, never a bill, never paid.
 //
 // It counts like an invoice in receivables, ageing, the customer's balance and the credit exposure,
 // and it takes receipts (payments, never cheque allocations: ruling 17). A negative open amount is an
-// opening credit, an advance the customer paid: it nets the balance and the exposure, is never aged
-// and is never allocated to bills (ruling 16).
+// opening credit, an advance the customer paid: it nets the balance and the exposure and is never aged.
+// No receipt is ever allocated from it to a bill (ruling 16), but on the read side it covers the
+// customer's open opening bills, oldest due first, in the ageing, overdue and due-alert reads (preflight
+// m16), and an on-account receipt covers them the same way. The supplier side differs on purpose: an
+// opening payable's credit stays on account (package openingpayable).
 //
 // Immutable after [New]: a released bill keeps its imported values. What is still owed is the
 // receivables projection's (open less net payments), never a field of this aggregate.
@@ -21,6 +25,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -49,15 +54,24 @@ type Kind string
 
 // The closed set of kinds (the CHECK of orders.opening_receivables.kind).
 const (
-	// KindBill is one open bill of the old books; it carries the bill's number.
+	// KindBill is one open bill of the old books; it carries the bill's number, or misses it
+	// ([OpeningReceivable.MissingFields]).
 	KindBill Kind = "bill"
 	// KindDifference is the gap between the customer's ledger total and its open bills; it has no
 	// number.
 	KindDifference Kind = "difference"
+	// KindOnAccount is an on-account receipt: money the customer paid that the old books never set against
+	// a bill (MARG's `*` bill of invoice type O; owner 2026-12-14). It is a credit on the customer's
+	// account, never a bill: never due, never aged, never paid. Its number is the voucher's, optional.
+	KindOnAccount Kind = "on_account"
 )
 
 // IsValid reports whether k is in the closed set.
-func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference }
+func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference || k == KindOnAccount }
+
+// ErrOnAccount is a payment allocated to an on-account entry (409): it is a credit on the customer's
+// account, and applying it to a bill after the cut-over is a later feature.
+var ErrOnAccount = errors.New("openingreceivable: an on-account entry takes no payment")
 
 // NewInput is the constructor input.
 type NewInput struct {
@@ -104,9 +118,10 @@ type OpeningReceivable struct {
 	events          []Registered
 }
 
-// New posts an opening receivable by hand and records it [Registered] (source manual). A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero;
-// a bill needs a Number, a difference may have none. Dates are calendar dates: the wall-clock date
-// of the time given, kept at midnight UTC.
+// New posts an opening receivable by hand and records it [Registered] (source manual). A zero DueOn is
+// BillDate plus TermsDays; OpenPaise is never zero; any entry may have no Number (a bill without one is
+// incomplete: [OpeningReceivable.MissingFields]). Dates are calendar dates: the wall-clock date of the time given, kept at
+// midnight UTC.
 func New(in NewInput) (*OpeningReceivable, error) {
 	o, err := build(in)
 	if err != nil {
@@ -148,14 +163,14 @@ func build(in NewInput) (*OpeningReceivable, error) {
 		return nil, err
 	}
 	if !in.Kind.IsValid() {
-		return nil, fmt.Errorf("%w: kind %q is not bill or difference", ErrInvalid, in.Kind)
+		return nil, fmt.Errorf("%w: kind %q is not bill, difference or on_account", ErrInvalid, in.Kind)
+	}
+	if err := checkOnAccount(in); err != nil {
+		return nil, err
 	}
 	number := strings.TrimSpace(in.Number)
 	if err := textlimit.Chars("number", number, MaxNumberChars); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	if in.Kind == KindBill && number == "" {
-		return nil, fmt.Errorf("%w: a bill needs its number", ErrInvalid)
 	}
 	if in.OpenPaise == 0 {
 		return nil, fmt.Errorf("%w: open_paise must not be zero", ErrInvalid)
@@ -184,6 +199,29 @@ func build(in NewInput) (*OpeningReceivable, error) {
 		billDate: billDate, dueOn: dueOn, termsDays: in.TermsDays, billAmountPaise: amount, openPaise: in.OpenPaise,
 		importID: in.ImportID, createdAt: in.Now, createdBy: in.Actor, operatorPerson: in.OperatorPersonID,
 	}, nil
+}
+
+// checkOnAccount holds the rules of an on-account receipt: a credit (open below zero) with no due date,
+// no terms and no bill amount; it is never due, so its due date is its own date.
+func checkOnAccount(in NewInput) error {
+	switch {
+	case in.Kind != KindOnAccount:
+		return nil
+	case in.OpenPaise >= 0:
+		return fmt.Errorf("%w: an on-account receipt is a credit: open_paise must be below zero", ErrInvalid)
+	case !in.DueOn.IsZero() || in.TermsDays != 0 || in.BillAmountPaise != nil:
+		return fmt.Errorf("%w: an on-account receipt has no due date, terms or bill amount", ErrInvalid)
+	}
+	return nil
+}
+
+// CanTakePayment reports whether a payment may be allocated to the entry: never to an on-account
+// receipt ([ErrOnAccount]); a bill, a difference and an opening credit take one (ruling 17).
+func (o *OpeningReceivable) CanTakePayment() error {
+	if o.kind == KindOnAccount {
+		return fmt.Errorf("%w: %s", ErrOnAccount, o.id)
+	}
+	return nil
 }
 
 // checkAuthor holds the ADR 0080 creator rule: exactly one of the member and the operator's person, a uuid.
@@ -248,10 +286,10 @@ func (o *OpeningReceivable) TenantID() tenant.ID { return o.tenantID }
 // CustomerLeadID returns the customer (a CRM lead) who owes it.
 func (o *OpeningReceivable) CustomerLeadID() string { return o.customerLeadID }
 
-// Kind returns bill or difference.
+// Kind returns bill, difference or on_account.
 func (o *OpeningReceivable) Kind() Kind { return o.kind }
 
-// Number returns the old system's bill number ("" for a difference).
+// Number returns the old system's bill or voucher number ("" for a difference, maybe for a bill or an on-account receipt).
 func (o *OpeningReceivable) Number() string { return o.number }
 
 // BillDate returns the bill's date.
@@ -289,3 +327,52 @@ func (o *OpeningReceivable) OperatorPersonID() string { return o.operatorPerson 
 
 // Origin returns the import and source key it landed under; zero for an entry posted by hand.
 func (o *OpeningReceivable) Origin() bulkimport.Origin { return o.origin }
+
+// FieldBillNumber is the gap of a bill imported without its number (a MARG bill has none; owner 2026-12-14).
+const FieldBillNumber = "bill_number"
+
+// MissingFields is the entry's gaps (computed, never stored): a bill without its number misses it (the
+// company fills it in later; nothing is made up). A difference has no number and an on-account entry's
+// is optional, so neither misses it. Never nil; blocks nothing.
+func (o *OpeningReceivable) MissingFields() []completeness.Gap {
+	return MissingFieldsOf(o.kind, o.number)
+}
+
+// MissingFieldsOf is the gaps of an entry of kind with number (trimmed), as [OpeningReceivable.MissingFields]
+// answers them once it is posted: what an import foretells of a row it has not built.
+func MissingFieldsOf(kind Kind, number string) []completeness.Gap {
+	if kind == KindBill && number == "" {
+		return completeness.GapsOf(completeness.KindOpeningReceivable, []string{FieldBillNumber})
+	}
+	return []completeness.Gap{}
+}
+
+// ErrNotABill is a fill of the number of an entry that is not a bill.
+var ErrNotABill = errors.New("openingreceivable: only a bill's number is filled")
+
+// FillNumber fills the number of a bill imported without one (owner 2026-12-14: an admin completes the
+// imported gap). The number is trimmed and held to the import's rules ([ErrInvalid]: empty, over
+// [MaxNumberChars] or holding U+0000). It is fill-only: a bill that has a number keeps it (the old books'
+// history), so another number is a [*completeness.AlreadySetError] and the same one again changes nothing
+// (changed false). An entry that is not a bill is [ErrNotABill]. Whether the bill's (customer, number,
+// date) is free is the repository's to answer ([ErrDuplicate]).
+func (o *OpeningReceivable) FillNumber(number string) (changed bool, err error) {
+	if o.kind != KindBill {
+		return false, fmt.Errorf("%w: %s is a %s", ErrNotABill, o.id, o.kind)
+	}
+	number = strings.TrimSpace(number)
+	if number == "" {
+		return false, fmt.Errorf("%w: number required", ErrInvalid)
+	}
+	if err := textlimit.Chars("number", number, MaxNumberChars); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	switch o.number {
+	case number:
+		return false, nil
+	case "":
+		o.number = number
+		return true, nil
+	}
+	return false, &completeness.AlreadySetError{Kind: completeness.KindOpeningReceivable, Fields: []string{FieldBillNumber}}
+}

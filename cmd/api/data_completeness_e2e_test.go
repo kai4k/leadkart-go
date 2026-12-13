@@ -37,7 +37,8 @@ func TestE2E_DataCompleteness_GateAndWiring(t *testing.T) {
 		kinds = append(kinds, k.Kind)
 		require.Zero(t, k.Total, "a new company holds no %s", k.Kind)
 	}
-	require.Equal(t, []completeness.Kind{completeness.KindProduct, completeness.KindBatch, completeness.KindSupplier, completeness.KindCustomer}, kinds)
+	require.Equal(t, []completeness.Kind{completeness.KindProduct, completeness.KindBatch, completeness.KindSupplier, completeness.KindCustomer,
+		completeness.KindOpeningReceivable, completeness.KindOpeningPayable}, kinds)
 	require.Equal(t, []homequery.FieldCompleteness{}, got.Fields)
 	require.Equal(t, []homequery.ToFixCompleteness{}, got.ToFix)
 	require.NotEmpty(t, got.Company.Missing, "a company registered with its name only misses its statutory fields")

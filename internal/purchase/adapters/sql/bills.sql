@@ -70,7 +70,8 @@ LIMIT  sqlc.arg('row_limit');
 -- LeadKart number (0) and carries the old books' bill number as its invoice_no; an advance paid (outstanding
 -- below zero) is never listed. min_days_past_due / max_days_past_due bound an ageing bucket by days past
 -- due at today (negative = not yet due); a bucket of NULL bounds is open on that side. supplier_id NULL =
--- every supplier.
+-- every supplier. missing_bill_number narrows to the opening bills imported without a number (?missing=
+-- bill_number, lane OA round 1): no LeadKart bill misses its number, so the bills arm reads nothing.
 SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.bill_date, p.due_on, p.review,
        p.total_paise, p.outstanding_paise,
        (sqlc.arg('today')::date - p.due_on)::integer AS days_past_due
@@ -80,6 +81,7 @@ FROM (
     FROM   purchase.bills b
     WHERE  b.tenant_id = sqlc.arg('tenant_id')
     AND    b.outstanding_paise > 0
+    AND    NOT sqlc.arg('missing_bill_number')::boolean
     AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
     AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - b.due_on) >= sqlc.narg('min_days_past_due')::integer)
     AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - b.due_on) <= sqlc.narg('max_days_past_due')::integer)
@@ -92,6 +94,7 @@ FROM (
     FROM   purchase.opening_payables o
     WHERE  o.tenant_id = sqlc.arg('tenant_id')
     AND    o.outstanding_paise > 0
+    AND    (NOT sqlc.arg('missing_bill_number')::boolean OR (o.kind = 'bill' AND o.number = ''))
     AND    (sqlc.narg('supplier_id')::uuid IS NULL OR o.supplier_id = sqlc.narg('supplier_id')::uuid)
     AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - o.due_on) >= sqlc.narg('min_days_past_due')::integer)
     AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - o.due_on) <= sqlc.narg('max_days_past_due')::integer)
@@ -147,7 +150,8 @@ LIMIT  sqlc.arg('row_limit');
 -- name: SupplierStatement :many
 -- One supplier's ledger: bills (credit), payments and debit notes (debit), and the opening payables of the
 -- cut-over (`opening_bill`, migration 20261210040002: what was owed is a credit, an advance paid a debit;
--- doc_number is the old books' bill number, empty for the other documents), newest first. A UNION of the
+-- `opening_on_account`, an on-account payment of the old books, migration 20261214210001: a debit;
+-- doc_number is the old books' bill or voucher number, empty for the other documents), newest first. A UNION of the
 -- four documents, each served by its (tenant, supplier, created_at) index.
 SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM (
     SELECT 'bill'::text AS kind, b.id AS doc_id, b.number_seq, ''::text AS doc_number, b.bill_date AS doc_date,
@@ -165,7 +169,7 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id')
     AND    (d.status = 'issued' OR (d.status = 'pending' AND d.bill_id IS NOT NULL))
     UNION ALL
-    SELECT 'opening_bill'::text, o.id, 0::bigint, o.number, o.bill_date,
+    SELECT CASE WHEN o.kind = 'on_account' THEN 'opening_on_account' ELSE 'opening_bill' END::text, o.id, 0::bigint, o.number, o.bill_date,
            GREATEST(-o.open_paise, 0)::bigint, GREATEST(o.open_paise, 0)::bigint, o.created_at
     FROM   purchase.opening_payables o
     WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id')
@@ -178,14 +182,10 @@ LIMIT  sqlc.arg('row_limit');
 -- What the company owes one supplier: the outstanding amount of its bills and of its open opening payables
 -- (migration 20261210040002), and what stands to the company's credit: the advances paid on account, the
 -- opening advances (an opening payable below zero) and the debit notes that lowered no bill (the statement
--- lists them all, so the two always agree).
+-- lists them all, so the two always agree). The credit is purchase.supplier_on_account_paise (migration
+-- 20261214210004), the one definition the due-bill alert reads too.
 SELECT (coalesce((SELECT sum(b.outstanding_paise) FROM purchase.bills b
                   WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.supplier_id = sqlc.arg('supplier_id')), 0)
         + coalesce((SELECT sum(o.outstanding_paise) FROM purchase.opening_payables o
                   WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id') AND o.outstanding_paise > 0), 0))::bigint AS outstanding_paise,
-       (coalesce((SELECT sum(p.on_account_paise) FROM purchase.supplier_payments p
-                  WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id')), 0)
-        + coalesce((SELECT -sum(o.outstanding_paise) FROM purchase.opening_payables o
-                  WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id') AND o.outstanding_paise < 0), 0)
-        + coalesce((SELECT sum(d.amount_paise) FROM purchase.debit_notes d
-                  WHERE d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id') AND d.bill_id IS NULL AND d.status = 'issued'), 0))::bigint AS on_account_paise;
+       purchase.supplier_on_account_paise(sqlc.arg('tenant_id'), sqlc.arg('supplier_id'))::bigint AS on_account_paise;

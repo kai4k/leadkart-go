@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -49,6 +50,9 @@ type OpeningReceivableView struct {
 	OutstandingPaise   int64
 	ImportID           string
 	CreatedAt          time.Time
+	// MissingFields is the entry's gaps (completeness field codes): bill_number for a bill imported
+	// without its number. Never nil.
+	MissingFields []string
 
 	Status      receivable.Status
 	DaysPastDue int
@@ -117,8 +121,11 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 		ID: o.ID().String(), CustomerLeadID: o.CustomerLeadID(), Kind: string(o.Kind()), Number: o.Number(),
 		BillDate: o.BillDate(), DueOn: o.DueOn(), TermsDays: o.TermsDays(), BillAmountPaise: o.BillAmountPaise(),
 		OpenPaise: o.OpenPaise(), ReceivedPaise: f.ReceivedPaise, CreditAppliedPaise: f.CreditAppliedPaise,
-		OutstandingPaise: owed, ImportID: o.ImportID(), CreatedAt: o.CreatedAt(),
+		OutstandingPaise: owed, ImportID: o.ImportID(), CreatedAt: o.CreatedAt(), MissingFields: completeness.Fields(o.MissingFields()),
 		Status: receivable.StatusOf(o.DueOn(), owed, today, soon), Payments: make([]PaymentView, 0, len(ps)),
+	}
+	if o.Kind() == openingreceivable.KindOnAccount { // a credit on the account, never a paid bill (review M-2)
+		v.Status = receivable.StatusOnAccount
 	}
 	if !o.IsCredit() { // a credit is never aged (ruling 16)
 		v.DaysPastDue = receivable.DaysPastDue(o.DueOn(), today)

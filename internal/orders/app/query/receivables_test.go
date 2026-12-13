@@ -135,3 +135,19 @@ func TestGetReceivable_OutsideTheScopeIsNotFound(t *testing.T) {
 	_, err = h.Handle(t.Context(), query.GetReceivableQuery{TenantID: recTenant, InvoiceID: "zzz", Scope: leadscope.All()})
 	require.ErrorIs(t, err, query.ErrReceivableNotFound)
 }
+
+// Lane OA round 1: ?missing=bill_number opens the opening bills imported without a number (the rows the
+// data-completeness count of opening_receivable counts); any other gap names nothing the list holds.
+func TestListReceivables_MissingBillNumberNarrowsToTheGaps(t *testing.T) {
+	t.Parallel()
+	rows := &fakeReceivables{}
+	now := time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
+	h := query.NewListReceivablesPageHandler(rows, &leadsFake{}, query.WithPolicy(fixedPolicy{soon: 3}), query.WithClock(func() time.Time { return now }))
+
+	_, err := h.Handle(t.Context(), query.ListReceivablesPageQuery{TenantID: recTenant, Scope: leadscope.All(), Missing: "bill_number"})
+	require.NoError(t, err)
+	require.True(t, rows.gotFilter.MissingBillNumber)
+
+	_, err = h.Handle(t.Context(), query.ListReceivablesPageQuery{TenantID: recTenant, Scope: leadscope.All(), Missing: "phone"})
+	require.ErrorIs(t, err, query.ErrInvalidMissingFilter)
+}

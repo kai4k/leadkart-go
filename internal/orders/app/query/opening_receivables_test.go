@@ -78,3 +78,39 @@ func TestGetOpeningReceivable_FiguresStatusAndPayments(t *testing.T) {
 	}
 	require.NoError(t, h.InScope(t.Context(), query.GetOpeningReceivableQuery{TenantID: recTenant, ID: o.ID(), Scope: leadscope.All()}))
 }
+
+// Lane OA round 1: a bill imported without a number names its gap (missing_fields, filled in the product),
+// and an on-account receipt reads as one (status on_account, review M-2), never as a paid bill.
+func TestGetOpeningReceivable_NamesTheGapAndAnOnAccountReceipt(t *testing.T) {
+	t.Parallel()
+	openings, payments := openingreceivabletest.NewFakeRepository(), paymenttest.NewFakeRepository()
+	now := time.Date(2026, 6, 20, 6, 0, 0, 0, time.UTC)
+	post := func(kind openingreceivable.Kind, number string, open int64) *openingreceivable.OpeningReceivable {
+		o, err := openingreceivable.New(openingreceivable.NewInput{
+			ID: openingreceivable.ID(uuid.NewString()), TenantID: recTenant, CustomerLeadID: uuid.NewString(),
+			Kind: kind, Number: number, BillDate: d("2026-04-10"), OpenPaise: open, ImportID: uuid.NewString(),
+			Actor: membership.ID(uuid.NewString()), Now: now,
+		})
+		require.NoError(t, err)
+		require.NoError(t, openings.AddMany(t.Context(), recTenant, []*openingreceivable.OpeningReceivable{o}))
+		return o
+	}
+	gap, numbered, onAccount := post(openingreceivable.KindBill, "", 80000), post(openingreceivable.KindBill, "OLD-8", 80000),
+		post(openingreceivable.KindOnAccount, "", -20000)
+	figures := fakeOpeningFigures{
+		gap.ID(): {OutstandingPaise: 80000}, numbered.ID(): {OutstandingPaise: 80000}, onAccount.ID(): {OutstandingPaise: -20000},
+	}
+	h := query.NewGetOpeningReceivableHandler(openings, figures, payments, &leadsFake{},
+		query.WithPolicy(fixedPolicy{soon: 3}), query.WithClock(func() time.Time { return now }))
+	get := func(o *openingreceivable.OpeningReceivable) query.OpeningReceivableView {
+		v, err := h.Handle(t.Context(), query.GetOpeningReceivableQuery{TenantID: recTenant, ID: o.ID(), Scope: leadscope.All()})
+		require.NoError(t, err)
+		return v
+	}
+
+	require.Equal(t, []string{openingreceivable.FieldBillNumber}, get(gap).MissingFields)
+	require.Equal(t, []string{}, get(numbered).MissingFields, "never nil")
+	v := get(onAccount)
+	require.Equal(t, receivable.StatusOnAccount, v.Status)
+	require.Equal(t, []string{}, v.MissingFields, "an on-account receipt's number is optional, never a gap")
+}
