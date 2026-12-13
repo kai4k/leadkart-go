@@ -111,7 +111,7 @@ func (s *MakerRelinkSubscriber) HandleProductsRegistered(ctx context.Context, ev
 	for i, it := range evt.Items {
 		ids[i] = product.ID(it.ProductID.String())
 	}
-	out, err := s.link.LinkWaiting(ctx, command.LinkWaitingCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), ProductIDs: ids})
+	out, err := s.link.LinkWaiting(ctx, command.LinkWaitingCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), Actor: bulkimport.Actor{MembershipID: evt.CreatedByMembershipID}, ProductIDs: ids})
 	return s.finish(ctx, HandlerMakerRelinkProducts, evt.TenantIDClaim, evt.ImportID, out, err)
 }
 
@@ -127,7 +127,7 @@ func (s *MakerRelinkSubscriber) HandleBatchesRegistered(ctx context.Context, evt
 	for i, it := range evt.Items {
 		ids[i] = batch.ID(it.BatchID.String())
 	}
-	out, err := s.link.LinkWaiting(ctx, command.LinkWaitingCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), BatchIDs: ids})
+	out, err := s.link.LinkWaiting(ctx, command.LinkWaitingCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), Actor: bulkimport.Actor{MembershipID: evt.CreatedByMembershipID}, BatchIDs: ids})
 	return s.finish(ctx, HandlerMakerRelinkBatches, evt.TenantIDClaim, evt.ImportID, out, err)
 }
 

@@ -93,3 +93,37 @@ func TestFromDomainEvent_BatchFilledByStaffCarriesNoMember(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uuid.Nil, got.(BatchFilledV1).FilledByMembershipID)
 }
+
+// A registered event names the member who made the records (the importer), none for LeadKart staff: the
+// maker relink of an import's own chunk is recorded under that member.
+func TestFromDomainEvent_RegisteredNamesItsMember(t *testing.T) {
+	t.Parallel()
+	pid, bid, tid, by := ids.NewV7(), ids.NewV7(), ids.NewV7(), ids.NewV7()
+	at := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	gotP, err := FromDomainEvent(product.Registered{
+		ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()), ActorID: membership.ID(by.String()), Source: product.SourceImport, At: at,
+	})
+	require.NoError(t, err)
+	require.Equal(t, by, gotP.(ProductsRegisteredV1).CreatedByMembershipID)
+	gotB, err := FromDomainEvent(batch.Registered{
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
+		ActorID: membership.ID(by.String()), Source: batch.SourceImport, At: at,
+	})
+	require.NoError(t, err)
+	require.Equal(t, by, gotB.(BatchesRegisteredV1).CreatedByMembershipID)
+
+	staffP, err := FromDomainEvent(product.Registered{ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()), Source: product.SourceImport, At: at})
+	require.NoError(t, err)
+	require.Equal(t, uuid.Nil, staffP.(ProductsRegisteredV1).CreatedByMembershipID, "LeadKart staff have no membership")
+}
+
+func TestCoalesceRegistered_KeepsTheMemberOfTheChunk(t *testing.T) {
+	t.Parallel()
+	tid, imp, by := ids.NewV7(), ids.NewV7(), ids.NewV7()
+	reg := func(id uuid.UUID) Event {
+		return ProductsRegisteredV1{Source: "import", ImportID: imp, TenantIDClaim: tid, CreatedByMembershipID: by, Items: []ProductRegisteredItem{{ProductID: id}}}
+	}
+	got := CoalesceRegistered([]Event{reg(ids.NewV7()), reg(ids.NewV7())})
+	require.Len(t, got, 1)
+	require.Equal(t, by, got[0].(ProductsRegisteredV1).CreatedByMembershipID)
+}

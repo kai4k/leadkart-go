@@ -164,3 +164,22 @@ func TestMakerRelink_AnImportChunkOfOurOwnLinksItsWaitingRecords(t *testing.T) {
 		Source: "manual", TenantIDClaim: tid, Items: []inventoryevents.ProductRegisteredItem{{ProductID: p1}}}))
 	require.Empty(t, linker.waiting, "a product made by hand names no supplier key")
 }
+
+// The records of an import's own chunk are linked as the member the chunk's event names, so the link's own
+// events and rows say who made them; an event of LeadKart staff names none.
+func TestMakerRelink_OwnChunkLinksAsTheMemberTheEventNames(t *testing.T) {
+	t.Parallel()
+	linker := &recordingLinker{}
+	tid, by := uuid.New(), uuid.New()
+	sub := relinkSub(linker)
+	require.NoError(t, sub.HandleProductsRegistered(envelope(t, tid), &inventoryevents.ProductsRegisteredV1{
+		Source: "import", TenantIDClaim: tid, CreatedByMembershipID: by, Items: []inventoryevents.ProductRegisteredItem{{ProductID: uuid.New()}}}))
+	require.NoError(t, sub.HandleBatchesRegistered(envelope(t, tid), &inventoryevents.BatchesRegisteredV1{
+		Source: "import", TenantIDClaim: tid, CreatedByMembershipID: by, Items: []inventoryevents.BatchRegisteredItem{{BatchID: uuid.New()}}}))
+	require.NoError(t, sub.HandleProductsRegistered(envelope(t, tid), &inventoryevents.ProductsRegisteredV1{
+		Source: "import", TenantIDClaim: tid, Items: []inventoryevents.ProductRegisteredItem{{ProductID: uuid.New()}}}))
+	require.Len(t, linker.waiting, 3)
+	require.Equal(t, bulkimport.Actor{MembershipID: by}, linker.waiting[0].Actor)
+	require.Equal(t, bulkimport.Actor{MembershipID: by}, linker.waiting[1].Actor)
+	require.Equal(t, bulkimport.Actor{}, linker.waiting[2].Actor)
+}

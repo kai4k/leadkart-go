@@ -11,11 +11,13 @@ import (
 // product. ImportID is the import that landed them (zero for a product made by hand). Consumers: audit,
 // search index, the Imports inbox. Wire alias: `inventory.products_registered.v1`. Tenant-scoped.
 type ProductsRegisteredV1 struct {
-	Source        string                  `json:"source"`
-	ImportID      uuid.UUID               `json:"import_id,omitzero"`
-	TenantIDClaim uuid.UUID               `json:"tenant_id"`
-	Items         []ProductRegisteredItem `json:"items"`
-	OccurredAtUTC time.Time               `json:"occurred_at_utc"`
+	Source string `json:"source"`
+	// CreatedByMembershipID is the member who registered the records; absent for LeadKart staff. Optional (additive).
+	CreatedByMembershipID uuid.UUID               `json:"created_by_membership_id,omitzero"`
+	ImportID              uuid.UUID               `json:"import_id,omitzero"`
+	TenantIDClaim         uuid.UUID               `json:"tenant_id"`
+	Items                 []ProductRegisteredItem `json:"items"`
+	OccurredAtUTC         time.Time               `json:"occurred_at_utc"`
 }
 
 // ProductRegisteredItem is one product of a [ProductsRegisteredV1].
@@ -36,11 +38,13 @@ func (e ProductsRegisteredV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 // one write registered. Each item carries the opening stock the batch was saved with. Wire alias:
 // `inventory.batches_registered.v1`. Tenant-scoped.
 type BatchesRegisteredV1 struct {
-	Source        string                `json:"source"`
-	ImportID      uuid.UUID             `json:"import_id,omitzero"`
-	TenantIDClaim uuid.UUID             `json:"tenant_id"`
-	Items         []BatchRegisteredItem `json:"items"`
-	OccurredAtUTC time.Time             `json:"occurred_at_utc"`
+	Source string `json:"source"`
+	// CreatedByMembershipID is the member who registered the records; absent for LeadKart staff. Optional (additive).
+	CreatedByMembershipID uuid.UUID             `json:"created_by_membership_id,omitzero"`
+	ImportID              uuid.UUID             `json:"import_id,omitzero"`
+	TenantIDClaim         uuid.UUID             `json:"tenant_id"`
+	Items                 []BatchRegisteredItem `json:"items"`
+	OccurredAtUTC         time.Time             `json:"occurred_at_utc"`
 }
 
 // BatchRegisteredItem is one batch of a [BatchesRegisteredV1].

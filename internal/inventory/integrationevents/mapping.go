@@ -24,11 +24,12 @@ func FromDomainEvent(d any) (Event, error) {
 	switch e := d.(type) {
 	case product.Registered:
 		return ProductsRegisteredV1{
-			Source:        e.Source,
-			ImportID:      e.Origin.ImportID,
-			TenantIDClaim: mustParseUUID(e.TenantID.String()),
-			Items:         []ProductRegisteredItem{{ProductID: mustParseUUID(e.ProductID.String())}},
-			OccurredAtUTC: e.At.UTC(),
+			Source:                e.Source,
+			CreatedByMembershipID: optionalMember(e.ActorID),
+			ImportID:              e.Origin.ImportID,
+			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
+			Items:                 []ProductRegisteredItem{{ProductID: mustParseUUID(e.ProductID.String())}},
+			OccurredAtUTC:         e.At.UTC(),
 		}, nil
 
 	case product.UpdatedEvent:
@@ -61,9 +62,10 @@ func FromDomainEvent(d any) (Event, error) {
 
 	case batch.Registered:
 		return BatchesRegisteredV1{
-			Source:        e.Source,
-			ImportID:      e.Origin.ImportID,
-			TenantIDClaim: mustParseUUID(e.TenantID.String()),
+			Source:                e.Source,
+			CreatedByMembershipID: optionalMember(e.ActorID),
+			ImportID:              e.Origin.ImportID,
+			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
 			Items: []BatchRegisteredItem{{
 				BatchID: mustParseUUID(e.BatchID.String()), ProductID: mustParseUUID(e.ProductID.String()), OpeningQty: e.OpeningQty,
 			}},
