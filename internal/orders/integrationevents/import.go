@@ -14,8 +14,8 @@ import (
 // `orders.customer_accounts_imported.v1`. Tenant-scoped.
 type CustomerAccountsImportedV1 struct {
 	bulkimport.ChunkFacts
-	TenantID string      `json:"tenant_id"`
-	LeadIDs  []uuid.UUID `json:"lead_ids"`
+	TenantIDClaim uuid.UUID   `json:"tenant_id"`
+	LeadIDs       []uuid.UUID `json:"lead_ids"`
 }
 
 // TopicCustomerAccountsImportedV1 is the canonical wire alias.
@@ -27,8 +27,8 @@ func (CustomerAccountsImportedV1) Topic() string { return TopicCustomerAccountsI
 // OccurredAt returns when the chunk landed.
 func (e CustomerAccountsImportedV1) OccurredAt() time.Time { return e.At }
 
-// TenantIDString satisfies [TenantScoped].
-func (e CustomerAccountsImportedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e CustomerAccountsImportedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = CustomerAccountsImportedV1{}
@@ -42,7 +42,7 @@ var (
 // `orders.opening_receivables_imported.v1`. Tenant-scoped.
 type OpeningReceivablesImportedV1 struct {
 	bulkimport.ChunkFacts
-	TenantID      string      `json:"tenant_id"`
+	TenantIDClaim uuid.UUID   `json:"tenant_id"`
 	ReceivableIDs []uuid.UUID `json:"receivable_ids"`
 }
 
@@ -55,8 +55,8 @@ func (OpeningReceivablesImportedV1) Topic() string { return TopicOpeningReceivab
 // OccurredAt returns when the chunk landed.
 func (e OpeningReceivablesImportedV1) OccurredAt() time.Time { return e.At }
 
-// TenantIDString satisfies [TenantScoped].
-func (e OpeningReceivablesImportedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e OpeningReceivablesImportedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = OpeningReceivablesImportedV1{}

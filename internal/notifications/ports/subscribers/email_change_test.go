@@ -161,7 +161,7 @@ func TestEmailChange_ACompanysChangeSaysThisCompanyOnly(t *testing.T) {
 	sub, repo := newEmailChangeSub(t)
 	tid, member := uuid.New(), uuid.New()
 	require.NoError(t, sub.HandleEmailChanged(t.Context(), &identityevents.PersonEmailChangedV1{
-		PersonID: uuid.New(), MovedToPersonID: uuid.New(), TenantID: tid.String(), OldEmail: "old@e.test", NewEmail: "new@e.test",
+		PersonID: uuid.New(), MovedToPersonID: uuid.New(), TenantID: tid, OldEmail: "old@e.test", NewEmail: "new@e.test",
 		ChangedBy: uuid.New(), NotifyTenantID: tid.String(), NotifyMembershipID: member.String(), OccurredAtUTC: emailChangeAt,
 	}))
 	got := inbox(t, repo, tid, membership.ID(member.String()))

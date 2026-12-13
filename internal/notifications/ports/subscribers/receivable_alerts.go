@@ -115,7 +115,7 @@ func (h *ReceivableAlertSubscriber) HandleDueSoon(ctx context.Context, evt *orde
 	if evt.DaysToDue == 0 {
 		title = rec.label + " is due today"
 	}
-	return h.notify(ctx, tenant.ID(evt.TenantID), evt.CustomerLeadID, true, command.CreateNotificationCommand{
+	return h.notify(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.CustomerLeadID, true, command.CreateNotificationCommand{
 		Category: notification.CategoryInvoiceDueSoon, Title: title,
 		Body:         fmt.Sprintf("%s is outstanding, due %s.", rupees(evt.OutstandingPaise), evt.DueOn.UTC().Format(alertDateLayout)),
 		SourceModule: "orders", SourceEntityType: rec.dueSoon,
@@ -127,7 +127,7 @@ func (h *ReceivableAlertSubscriber) HandleDueSoon(ctx context.Context, evt *orde
 // HandleOverdue is the typed cqrs handler for orders.invoice_overdue.v1.
 func (h *ReceivableAlertSubscriber) HandleOverdue(ctx context.Context, evt *ordersevents.InvoiceOverdueV1) error {
 	rec := dueRecordOf(evt.InvoiceID, evt.OpeningReceivableID, evt.InvoiceNumber)
-	return h.notify(ctx, tenant.ID(evt.TenantID), evt.CustomerLeadID, true, command.CreateNotificationCommand{
+	return h.notify(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.CustomerLeadID, true, command.CreateNotificationCommand{
 		Category:     notification.CategoryInvoiceOverdue,
 		Title:        fmt.Sprintf("%s is %d days overdue", rec.label, evt.DaysPastDue),
 		Body:         fmt.Sprintf("%s is outstanding, was due %s.", rupees(evt.OutstandingPaise), evt.DueOn.UTC().Format(alertDateLayout)),
@@ -139,7 +139,7 @@ func (h *ReceivableAlertSubscriber) HandleOverdue(ctx context.Context, evt *orde
 
 // HandleChequeBounced is the typed cqrs handler for orders.cheque_bounced.v1: the rep who owns the customer.
 func (h *ReceivableAlertSubscriber) HandleChequeBounced(ctx context.Context, evt *ordersevents.ChequeBouncedV1) error {
-	return h.notify(ctx, tenant.ID(evt.TenantID), evt.CustomerLeadID, false, command.CreateNotificationCommand{
+	return h.notify(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.CustomerLeadID, false, command.CreateNotificationCommand{
 		Category:     notification.CategoryChequeBounced,
 		Title:        fmt.Sprintf("A cheque of %s bounced", rupees(evt.AmountPaise)),
 		Body:         "The bank returned a customer's cheque (" + evt.Reason + "). Follow up with the customer.",

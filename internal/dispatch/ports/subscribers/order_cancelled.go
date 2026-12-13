@@ -60,7 +60,7 @@ func (h *OrderCancelledSubscriber) Handle(ctx context.Context, evt *ordersevents
 	if !priorStatesWithConsignment[evt.PriorState] {
 		return nil // cancelled before packing — no consignment will ever exist
 	}
-	tid := tenant.ID(evt.TenantID)
+	tid := tenant.ID(evt.TenantIDClaim.String())
 	note, err := h.byOrder.Handle(ctx, query.GetConsignmentNoteByOrderQuery{
 		TenantID: tid,
 		OrderID:  consignmentnote.OrderID(evt.OrderID),

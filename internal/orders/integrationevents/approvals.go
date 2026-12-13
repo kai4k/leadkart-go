@@ -1,6 +1,10 @@
 package integrationevents
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // ApprovalRequestedV1 signals a discount or write-off approval request was raised. The outbox row is
 // the audit (ADR 0027); Notifications tells the nearest eligible approver. RequesterRank is the
@@ -8,7 +12,7 @@ import "time"
 // subject's human number (QT-0935 for a discount, SO-1042 for a write-off).
 type ApprovalRequestedV1 struct {
 	RequestID      string    `json:"request_id"`
-	TenantID       string    `json:"tenant_id"`
+	TenantIDClaim  uuid.UUID `json:"tenant_id"`
 	Kind           string    `json:"kind"` // discount | write_off
 	QuotationID    string    `json:"quotation_id,omitempty"`
 	RevisionNumber int64     `json:"revision_number,omitempty"`
@@ -31,15 +35,15 @@ func (ApprovalRequestedV1) Topic() string { return TopicApprovalRequestedV1 }
 // OccurredAt returns the domain timestamp.
 func (e ApprovalRequestedV1) OccurredAt() time.Time { return e.RequestedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e ApprovalRequestedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e ApprovalRequestedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // ApprovalDecidedV1 signals a request left pending or approved: approved, rejected, withdrawn or
 // superseded. Notifications tells the requester of an approval or a rejection. Ref is the subject's
 // human number.
 type ApprovalDecidedV1 struct {
 	RequestID      string    `json:"request_id"`
-	TenantID       string    `json:"tenant_id"`
+	TenantIDClaim  uuid.UUID `json:"tenant_id"`
 	Kind           string    `json:"kind"`
 	State          string    `json:"state"`
 	QuotationID    string    `json:"quotation_id,omitempty"`
@@ -62,13 +66,13 @@ func (ApprovalDecidedV1) Topic() string { return TopicApprovalDecidedV1 }
 // OccurredAt returns the domain timestamp.
 func (e ApprovalDecidedV1) OccurredAt() time.Time { return e.DecidedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e ApprovalDecidedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e ApprovalDecidedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // WriteOffPostedV1 signals a write-off voucher posted against an invoice's unpaid balance.
 type WriteOffPostedV1 struct {
 	WriteOffID        string    `json:"write_off_id"`
-	TenantID          string    `json:"tenant_id"`
+	TenantIDClaim     uuid.UUID `json:"tenant_id"`
 	OrderID           string    `json:"order_id"`
 	InvoiceID         string    `json:"invoice_id"`
 	NumberSeq         int64     `json:"number_seq"`
@@ -87,8 +91,8 @@ func (WriteOffPostedV1) Topic() string { return TopicWriteOffPostedV1 }
 // OccurredAt returns the domain timestamp.
 func (e WriteOffPostedV1) OccurredAt() time.Time { return e.IssuedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e WriteOffPostedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e WriteOffPostedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = ApprovalRequestedV1{}

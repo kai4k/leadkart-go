@@ -100,7 +100,7 @@ var pageKinds = map[string]string{
 	"member_handover_approver":       TargetPermissionRequests,
 	"email_changed":                  TargetAccount,
 	"email_change_denied":            TargetAccount,
-	"members_imported":               TargetTeam,
+	"members_added":                  TargetTeam,
 	"purchase_opening_payable_due":   TargetPurchasePayables,
 }
 

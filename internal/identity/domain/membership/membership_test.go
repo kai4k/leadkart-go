@@ -521,3 +521,36 @@ func TestMembership_CanonicalIDs(t *testing.T) {
 		t.Fatalf("events = %d, want 1 (spelling must not defeat dedup)", n)
 	}
 }
+
+// The registered fact names who made the member (the audit chain the aggregate already holds): the
+// notifications subscriber must not tell a manager of a report they added themselves.
+func TestRegistered_CarriesWhoCreatedTheMember(t *testing.T) {
+	t.Parallel()
+
+	by := newMembershipID(t)
+	m, err := membership.New(newMembershipID(t), newPersonID(t), newTenantID(t), by, testNow)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if reg := m.PullEvents()[0].(membership.Registered); reg.CreatedBy != by {
+		t.Errorf("New: Registered.CreatedBy = %q, want %q", reg.CreatedBy, by)
+	}
+
+	in := importedInput(t)
+	in.CreatedBy = by
+	imp, err := membership.NewImported(in, testNow)
+	if err != nil {
+		t.Fatalf("NewImported: %v", err)
+	}
+	if reg := imp.PullEvents()[0].(membership.Registered); reg.CreatedBy != by {
+		t.Errorf("NewImported: Registered.CreatedBy = %q, want %q", reg.CreatedBy, by)
+	}
+
+	sys, err := membership.New(newMembershipID(t), newPersonID(t), newTenantID(t), membership.ID(""), testNow)
+	if err != nil {
+		t.Fatalf("New (system): %v", err)
+	}
+	if reg := sys.PullEvents()[0].(membership.Registered); !reg.CreatedBy.IsZero() {
+		t.Errorf("system path: Registered.CreatedBy = %q, want zero", reg.CreatedBy)
+	}
+}

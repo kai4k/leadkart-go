@@ -53,10 +53,10 @@ func TestMembersRegistered_OneNoticePerActiveManager(t *testing.T) {
 	require.Equal(t, "New people in your team", two[0].Title())
 	require.Equal(t, "2 people were imported to report to you. They can sign in once an admin activates them.", two[0].Body())
 	require.Equal(t, "1 person was imported to report to you. They can sign in once an admin activates them.", one[0].Body())
-	require.Equal(t, notification.CategoryMembersImported, two[0].Category())
-	require.Equal(t, subscribers.SourceMembersImported, two[0].SourceEntityType())
+	require.Equal(t, notification.CategoryMembersAdded, two[0].Category())
+	require.Equal(t, subscribers.SourceMembersAdded, two[0].SourceEntityType())
 	require.Equal(t, "/settings/users", two[0].DeepLink())
-	require.Empty(t, two[0].CreatedByMembershipID(), "the event names no actor, so the notice claims no author")
+	require.Empty(t, two[0].CreatedByMembershipID(), "the notice claims no author")
 	require.Empty(t, noticesFor(t, repo, tid, inactive), "a manager who was not Active at registration is not told")
 }
 
@@ -131,6 +131,32 @@ func TestMembersRegistered_BodyFollowsTheSource(t *testing.T) {
 			got := noticesFor(t, repo, tid, manager)
 			require.Len(t, got, 1)
 			require.Equal(t, tc.want, got[0].Body())
+		})
+	}
+}
+
+// M-2: a manager who added their own report is not told of it, on either path (owner decision D4); the
+// other managers of the same event still are, and so is a manager when someone else added the report.
+func TestMembersRegistered_ASelfAddingManagerIsNotTold(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"manual", "import"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			repo := notificationtest.NewFakeRepository()
+			sub := newRegisteredSub(repo)
+			tid, self, other := uuid.New(), uuid.New(), uuid.New()
+			require.NoError(t, sub.Handle(t.Context(), &identityevents.MembersRegisteredV1{
+				TenantIDClaim: tid, Source: source, CreatedByMembershipID: self,
+				Items: []identityevents.MemberRegisteredItem{item(self, true), item(other, true)},
+			}))
+			require.Empty(t, noticesFor(t, repo, tid, self), "the actor is the manager: nothing to tell")
+			require.Len(t, noticesFor(t, repo, tid, other), 1, "another manager of the event is told")
+
+			require.NoError(t, sub.Handle(t.Context(), &identityevents.MembersRegisteredV1{
+				TenantIDClaim: tid, Source: source, CreatedByMembershipID: other,
+				Items: []identityevents.MemberRegisteredItem{item(self, true)},
+			}))
+			require.Len(t, noticesFor(t, repo, tid, self), 1, "someone else added the report: the manager is told")
 		})
 	}
 }

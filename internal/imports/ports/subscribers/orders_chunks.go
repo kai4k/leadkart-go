@@ -29,10 +29,10 @@ func NewOrdersChunksSubscriber(ingest ChunkIngest) *OrdersChunksSubscriber {
 
 // HandleCustomerAccountsImported is the typed cqrs handler for `orders.customer_accounts_imported.v1`.
 func (s *OrdersChunksSubscriber) HandleCustomerAccountsImported(ctx context.Context, evt *ordersevents.CustomerAccountsImportedV1) error {
-	return s.chunk(ctx, evt.ChunkFacts, evt.TenantID, true)
+	return s.chunk(ctx, evt.ChunkFacts, evt.TenantIDClaim.String(), true)
 }
 
 // HandleOpeningReceivablesImported is the typed cqrs handler for `orders.opening_receivables_imported.v1`.
 func (s *OrdersChunksSubscriber) HandleOpeningReceivablesImported(ctx context.Context, evt *ordersevents.OpeningReceivablesImportedV1) error {
-	return s.chunk(ctx, evt.ChunkFacts, evt.TenantID, true)
+	return s.chunk(ctx, evt.ChunkFacts, evt.TenantIDClaim.String(), true)
 }

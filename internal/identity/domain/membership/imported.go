@@ -88,7 +88,7 @@ func NewImported(in ImportedMember, now time.Time) (*Membership, error) {
 	}
 	m.record(Registered{
 		MembershipID: id, PersonID: in.PersonID, TenantID: in.TenantID, ReportsTo: reportsTo,
-		ReportsToActive: !reportsTo.IsZero() && in.ReportsToActive, Source: SourceImport, ImportID: importID, At: m.joinedAt,
+		ReportsToActive: !reportsTo.IsZero() && in.ReportsToActive, Source: SourceImport, CreatedBy: createdBy, ImportID: importID, At: m.joinedAt,
 	})
 	return m, nil
 }

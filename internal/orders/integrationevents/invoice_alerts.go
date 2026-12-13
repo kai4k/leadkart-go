@@ -1,6 +1,10 @@
 package integrationevents
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // The receivable scan's events (design invoice-due-dates-design.md). Both TenantScoped. The scan
 // raises one per receivable per tier crossed (due soon, due today, overdue, then every 7 days while
@@ -15,7 +19,7 @@ type InvoiceDueSoonV1 struct {
 	InvoiceID           string    `json:"invoice_id,omitzero"`
 	OrderID             string    `json:"order_id,omitzero"`
 	OpeningReceivableID string    `json:"opening_receivable_id,omitzero"`
-	TenantID            string    `json:"tenant_id"`
+	TenantIDClaim       uuid.UUID `json:"tenant_id"`
 	CustomerLeadID      string    `json:"customer_lead_id"`
 	InvoiceNumber       string    `json:"invoice_number"`
 	DueOn               time.Time `json:"due_on"`
@@ -33,8 +37,8 @@ func (InvoiceDueSoonV1) Topic() string { return TopicInvoiceDueSoonV1 }
 // OccurredAt returns the domain timestamp.
 func (e InvoiceDueSoonV1) OccurredAt() time.Time { return e.ScannedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e InvoiceDueSoonV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e InvoiceDueSoonV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // InvoiceOverdueV1 signals an open invoice is past its due date; it repeats every 7 days.
 type InvoiceOverdueV1 struct {
@@ -42,7 +46,7 @@ type InvoiceOverdueV1 struct {
 	InvoiceID           string    `json:"invoice_id,omitzero"`
 	OrderID             string    `json:"order_id,omitzero"`
 	OpeningReceivableID string    `json:"opening_receivable_id,omitzero"`
-	TenantID            string    `json:"tenant_id"`
+	TenantIDClaim       uuid.UUID `json:"tenant_id"`
 	CustomerLeadID      string    `json:"customer_lead_id"`
 	InvoiceNumber       string    `json:"invoice_number"`
 	DueOn               time.Time `json:"due_on"`
@@ -60,8 +64,8 @@ func (InvoiceOverdueV1) Topic() string { return TopicInvoiceOverdueV1 }
 // OccurredAt returns the domain timestamp.
 func (e InvoiceOverdueV1) OccurredAt() time.Time { return e.ScannedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e InvoiceOverdueV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e InvoiceOverdueV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = InvoiceDueSoonV1{}

@@ -3,6 +3,7 @@ package subscribers_test
 import (
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -48,7 +49,7 @@ func seedPendingNote(t *testing.T, repo *consignmentnotetest.FakeRepository, ten
 func cancelledEvent(tenantID, orderID, priorState string) *ordersevents.OrderCancelledV1 {
 	return &ordersevents.OrderCancelledV1{
 		OrderID:               orderID,
-		TenantID:              tenantID,
+		TenantIDClaim:         uuid.MustParse(tenantID),
 		PriorState:            priorState,
 		Reason:                "customer withdrew",
 		CancelledAtUTC:        fixedNow(),

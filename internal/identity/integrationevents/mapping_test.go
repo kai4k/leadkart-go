@@ -1,7 +1,9 @@
 package integrationevents_test
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,7 +99,7 @@ func TestFromDomainEvent_InitialPasswordIssued(t *testing.T) {
 	if !ok {
 		t.Fatalf("type: got %T", got)
 	}
-	if v1.PersonID.String() != pid || v1.TenantID != tid || v1.MembershipID != mid || v1.IssuedBy != by || !v1.OccurredAtUTC.Equal(fixedTime()) {
+	if v1.PersonID.String() != pid || v1.TenantID.String() != tid || v1.MembershipID != mid || v1.IssuedBy != by || !v1.OccurredAtUTC.Equal(fixedTime()) {
 		t.Fatalf("mapped %+v", v1)
 	}
 	if v1.Topic() != "identity.person_initial_password_issued.v1" {
@@ -323,5 +325,38 @@ func TestMapping_SessionStarted_NamesTheCompany(t *testing.T) {
 	}
 	if v1.PersonID.String() != pid || v1.SessionID.String() != sid || v1.SessionTenantID.String() != tid || v1.SessionMembershipID.String() != mid {
 		t.Fatalf("got %+v", v1)
+	}
+}
+
+// The event names who made the members, once per event: an actor never merges with another, and a
+// system path (no membership) leaves the field absent from the wire.
+func TestMembersRegistered_NamesWhoCreatedTheMembers(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(ids.NewV7().String())
+	alice, bob := membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	reg := func(by membership.ID) membership.Registered {
+		return membership.Registered{
+			MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+			Source: membership.SourceManual, CreatedBy: by, At: fixedTime(),
+		}
+	}
+	got, err := integrationevents.MembersRegistered([]membership.Registered{reg(alice), reg(alice), reg(bob), reg("")})
+	if err != nil || len(got) != 3 {
+		t.Fatalf("MembersRegistered = %+v, %v; want one event per actor", got, err)
+	}
+	for i, want := range []struct {
+		by    string
+		items int
+	}{{alice.String(), 2}, {bob.String(), 1}, {uuid.Nil.String(), 1}} {
+		if got[i].CreatedByMembershipID.String() != want.by || len(got[i].Items) != want.items {
+			t.Errorf("event %d: created_by %s with %d items, want %s with %d", i, got[i].CreatedByMembershipID, len(got[i].Items), want.by, want.items)
+		}
+	}
+	raw, err := json.Marshal(got[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "created_by_membership_id") {
+		t.Errorf("a system path must omit created_by_membership_id: %s", raw)
 	}
 }

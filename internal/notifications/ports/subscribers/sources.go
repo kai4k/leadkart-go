@@ -41,8 +41,8 @@ const (
 	// SourceStaffEmailChangeRequested one LeadKart staff decide, told to staff.
 	SourceEmailChangeRequested      = "email_change_request"
 	SourceStaffEmailChangeRequested = "staff_email_change_request"
-	// SourceMembersImported is a registration event (a manual add or an import chunk), told to the managers it adds reports to.
-	SourceMembersImported = "members_imported"
+	// SourceMembersAdded is a registration event (a manual add or an import chunk), told to the managers it adds reports to.
+	SourceMembersAdded = "members_added"
 	// SourceMemberSignedInElsewhere is a member's login signing in on another device and ending its earlier
 	// session, told to that company (one device per login); the source id opens with the membership.
 	SourceMemberSignedInElsewhere = "member_signed_in_elsewhere"
@@ -56,7 +56,7 @@ func SourceTypes() []string {
 		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourceHandoverAdmin, SourceHandoverLead,
 		SourceHandoverApprover, SourceHandoverReport, SourceHandoverReceiverLeads, SourceHandoverReceiverTasks,
 		SourceEmailChanged, SourceEmailChangeDenied, SourceEmailChangeRequested, SourceStaffEmailChangeRequested,
-		SourceMembersImported, SourceMemberSignedInElsewhere, SourceOpeningReceivableDueSoon, SourceOpeningReceivableOverdue,
+		SourceMembersAdded, SourceMemberSignedInElsewhere, SourceOpeningReceivableDueSoon, SourceOpeningReceivableOverdue,
 		SourcePurchaseOpeningPayableDue,
 	}
 }

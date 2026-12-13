@@ -147,12 +147,12 @@ func (s *Scanner) alert(ctx context.Context, tid uuid.UUID, c AlertCandidate, to
 	var ev integrationevents.Event
 	if tier == receivable.TierOverdue {
 		ev = integrationevents.InvoiceOverdueV1{
-			DocumentKind: kind, InvoiceID: c.InvoiceID, OrderID: c.OrderID, OpeningReceivableID: c.OpeningReceivableID, TenantID: tid.String(), CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
+			DocumentKind: kind, InvoiceID: c.InvoiceID, OrderID: c.OrderID, OpeningReceivableID: c.OpeningReceivableID, TenantIDClaim: tid, CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
 			DueOn: c.DueOn, DaysPastDue: receivable.DaysPastDue(c.DueOn, today), OutstandingPaise: c.OutstandingPaise, ScannedAtUTC: at,
 		}
 	} else {
 		ev = integrationevents.InvoiceDueSoonV1{
-			DocumentKind: kind, InvoiceID: c.InvoiceID, OrderID: c.OrderID, OpeningReceivableID: c.OpeningReceivableID, TenantID: tid.String(), CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
+			DocumentKind: kind, InvoiceID: c.InvoiceID, OrderID: c.OrderID, OpeningReceivableID: c.OpeningReceivableID, TenantIDClaim: tid, CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
 			DueOn: c.DueOn, DaysToDue: int(c.DueOn.Sub(today).Hours() / 24), OutstandingPaise: c.OutstandingPaise, ScannedAtUTC: at,
 		}
 	}

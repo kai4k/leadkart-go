@@ -67,12 +67,12 @@ func TestE2E_Notifications_AManualAddTellsTheManager(t *testing.T) {
 	if resp.status != http.StatusCreated {
 		t.Fatalf("create report: %d %s", resp.status, resp.body)
 	}
-	waitFor(t, "the manager is told", func() bool { return len(noticesOf(t, f, managerTok, "members_imported")) == 1 })
-	got := noticesOf(t, f, managerTok, "members_imported")[0]
+	waitFor(t, "the manager is told", func() bool { return len(noticesOf(t, f, managerTok, "members_added")) == 1 })
+	got := noticesOf(t, f, managerTok, "members_added")[0]
 	if got.Body != "1 person was added to report to you." || got.DeepLink != "/settings/users" {
 		t.Fatalf("the manager's notice %+v", got)
 	}
-	if n := noticesOf(t, f, owner.AccessToken, "members_imported"); len(n) != 0 {
+	if n := noticesOf(t, f, owner.AccessToken, "members_added"); len(n) != 0 {
 		t.Fatalf("someone else was told: %+v", n)
 	}
 }

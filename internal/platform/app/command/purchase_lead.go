@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -249,12 +251,16 @@ func (h PurchaseLeadHandler) runOnce(
 			return fmt.Errorf("reload lead: %w", err)
 		}
 
+		tid, err := uuid.Parse(cmd.PurchasingTenantID.String())
+		if err != nil {
+			return fmt.Errorf("lead-purchased: tenant id: %w", err)
+		}
 		// Emit LeadPurchasedV1 (TenantScoped to the purchaser) with a full
 		// snapshot for CRM autonomy. Per-purchase event (ADR 0065). UUIDs ride
 		// as strings (ADR 0059).
 		purchasedEv := integrationevents.LeadPurchasedV1{
 			PurchaseID:              purchaseID,
-			TenantID:                cmd.PurchasingTenantID.String(),
+			TenantIDClaim:           tid,
 			PlatformLeadID:          cmd.PlatformLeadID.String(),
 			PurchasedAt:             now.UTC(),
 			PurchasedByMembershipID: cmd.PurchasingMembershipID.String(),

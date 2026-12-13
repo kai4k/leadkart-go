@@ -33,8 +33,8 @@ func TestOrdersChunks_RecordEachChunkOnce(t *testing.T) {
 	sub, repo := newOrdersSub()
 	tid, importID := uuid.New(), uuid.New()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
-	c1 := &ordersevents.CustomerAccountsImportedV1{ChunkFacts: customersChunk(importID, 3, 1, 2, false, at), TenantID: tid.String()}
-	c2 := &ordersevents.CustomerAccountsImportedV1{ChunkFacts: customersChunk(importID, 4, 0, 0, true, at.Add(time.Minute)), TenantID: tid.String()}
+	c1 := &ordersevents.CustomerAccountsImportedV1{ChunkFacts: customersChunk(importID, 3, 1, 2, false, at), TenantIDClaim: tid}
+	c2 := &ordersevents.CustomerAccountsImportedV1{ChunkFacts: customersChunk(importID, 4, 0, 0, true, at.Add(time.Minute)), TenantIDClaim: tid}
 	for _, evt := range []*ordersevents.CustomerAccountsImportedV1{c1, c2, c2} {
 		if err := sub.HandleCustomerAccountsImported(ctx, evt); err != nil {
 			t.Fatalf("handle: %v", err)
@@ -55,7 +55,7 @@ func TestOrdersChunks_RefuseAnotherTenant(t *testing.T) {
 	sub, repo := newOrdersSub()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString()))
 	err := sub.HandleCustomerAccountsImported(ctx, &ordersevents.CustomerAccountsImportedV1{
-		ChunkFacts: customersChunk(uuid.New(), 1, 0, 0, false, at), TenantID: uuid.NewString()})
+		ChunkFacts: customersChunk(uuid.New(), 1, 0, 0, false, at), TenantIDClaim: uuid.New()})
 	if err == nil || !messaging.IsNonRetryable(err) || repo.ChunkCount() != 0 {
 		t.Fatalf("err = %v, chunks %d; want a non-retryable refusal, nothing recorded", err, repo.ChunkCount())
 	}
@@ -85,7 +85,7 @@ func TestOrdersChunks_RecordOpeningReceivablesChunks(t *testing.T) {
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	facts := customersChunk(importID, 5, 0, 1, true, at)
 	facts.Kind, facts.FileName = bulkimport.KindOpeningReceivables, "open-bills.xlsx"
-	evt := &ordersevents.OpeningReceivablesImportedV1{ChunkFacts: facts, TenantID: tid.String(),
+	evt := &ordersevents.OpeningReceivablesImportedV1{ChunkFacts: facts, TenantIDClaim: tid,
 		ReceivableIDs: []uuid.UUID{uuid.New()}}
 	for range 2 {
 		if err := sub.HandleOpeningReceivablesImported(ctx, evt); err != nil {

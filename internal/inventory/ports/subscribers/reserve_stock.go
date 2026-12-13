@@ -56,7 +56,7 @@ func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.O
 		return nil // nothing to reserve
 	}
 	res, err := h.reserve.Handle(ctx, command.ReserveOrderStockCommand{
-		TenantID:          tenant.ID(evt.TenantID),
+		TenantID:          tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:           evt.OrderID,
 		ActorMembershipID: membership.ID(evt.ConfirmedByMembershipID),
 		Lines:             lines,

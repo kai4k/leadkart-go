@@ -55,7 +55,7 @@ func TestReceivableAlerts_OverdueReachesAccountsAndTheLeadOwnerOnce(t *testing.T
 	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct, owner}, owner: owner, hasOwner: true})
 
 	err := sub.HandleOverdue(t.Context(), &ordersevents.InvoiceOverdueV1{
-		InvoiceID: uuid.NewString(), TenantID: tid.String(), CustomerLeadID: uuid.NewString(), InvoiceNumber: "INV/2026-27/00007",
+		InvoiceID: uuid.NewString(), TenantIDClaim: tid, CustomerLeadID: uuid.NewString(), InvoiceNumber: "INV/2026-27/00007",
 		DueOn: time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC), DaysPastDue: 14, OutstandingPaise: 123456, ScannedAtUTC: alertNow,
 	})
 	require.NoError(t, err)
@@ -76,7 +76,7 @@ func TestReceivableAlerts_DueTodayAndDueSoonTitles(t *testing.T) {
 	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}})
 	for _, days := range []int{0, 3} {
 		require.NoError(t, sub.HandleDueSoon(t.Context(), &ordersevents.InvoiceDueSoonV1{
-			InvoiceID: uuid.NewString(), TenantID: tid.String(), CustomerLeadID: uuid.NewString(), InvoiceNumber: "INV/9",
+			InvoiceID: uuid.NewString(), TenantIDClaim: tid, CustomerLeadID: uuid.NewString(), InvoiceNumber: "INV/9",
 			DueOn: alertNow, DaysToDue: days, OutstandingPaise: 100, ScannedAtUTC: alertNow,
 		}))
 	}
@@ -95,7 +95,7 @@ func TestReceivableAlerts_ABouncedChequeGoesToTheOwnerOnly(t *testing.T) {
 	acct, owner := membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
 	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}, owner: owner, hasOwner: true})
 	require.NoError(t, sub.HandleChequeBounced(t.Context(), &ordersevents.ChequeBouncedV1{
-		ChequeID: uuid.NewString(), TenantID: tid.String(), CustomerLeadID: uuid.NewString(), Reason: "insufficient_funds", AmountPaise: 500000, BouncedAtUTC: alertNow,
+		ChequeID: uuid.NewString(), TenantIDClaim: tid, CustomerLeadID: uuid.NewString(), Reason: "insufficient_funds", AmountPaise: 500000, BouncedAtUTC: alertNow,
 	}))
 	require.Len(t, inbox(t, repo, tid, owner), 1)
 	require.Empty(t, inbox(t, repo, tid, acct), "the rep who owns the customer is told; accounts see it in the register")
@@ -106,7 +106,7 @@ func TestReceivableAlerts_NobodyToTellIsAcknowledged(t *testing.T) {
 	repo := notificationtest.NewFakeRepository()
 	sub := newReceivableSub(repo, fixedReceivableRecipients{})
 	require.NoError(t, sub.HandleChequeBounced(t.Context(), &ordersevents.ChequeBouncedV1{
-		ChequeID: uuid.NewString(), TenantID: uuid.NewString(), CustomerLeadID: uuid.NewString(), Reason: "technical", AmountPaise: 1, BouncedAtUTC: alertNow,
+		ChequeID: uuid.NewString(), TenantIDClaim: uuid.New(), CustomerLeadID: uuid.NewString(), Reason: "technical", AmountPaise: 1, BouncedAtUTC: alertNow,
 	}))
 }
 
@@ -120,11 +120,11 @@ func TestReceivableAlerts_AnOpeningReceivableOpensAsItself(t *testing.T) {
 	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}})
 	opening := uuid.NewString()
 	require.NoError(t, sub.HandleOverdue(t.Context(), &ordersevents.InvoiceOverdueV1{
-		DocumentKind: "opening", OpeningReceivableID: opening, TenantID: tid.String(), CustomerLeadID: uuid.NewString(),
+		DocumentKind: "opening", OpeningReceivableID: opening, TenantIDClaim: tid, CustomerLeadID: uuid.NewString(),
 		InvoiceNumber: "OLD-7", DueOn: alertNow, DaysPastDue: 40, OutstandingPaise: 40000, ScannedAtUTC: alertNow,
 	}))
 	require.NoError(t, sub.HandleDueSoon(t.Context(), &ordersevents.InvoiceDueSoonV1{
-		DocumentKind: "opening", OpeningReceivableID: uuid.NewString(), TenantID: tid.String(), CustomerLeadID: uuid.NewString(),
+		DocumentKind: "opening", OpeningReceivableID: uuid.NewString(), TenantIDClaim: tid, CustomerLeadID: uuid.NewString(),
 		DueOn: alertNow, DaysToDue: 0, OutstandingPaise: 100, ScannedAtUTC: alertNow,
 	}))
 	byTitle := map[string]*notification.Notification{}

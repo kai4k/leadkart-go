@@ -110,7 +110,7 @@ func TestScanTenant_RaisesOneAlertPerTierCrossed(t *testing.T) {
 		case integrationevents.InvoiceOverdueV1:
 			byInvoice[e.InvoiceID] = e
 			require.Equal(t, 10, e.DaysPastDue)
-			require.Equal(t, tid.String(), e.TenantID)
+			require.Equal(t, tid.String(), e.TenantID().String())
 		case integrationevents.InvoiceDueSoonV1:
 			byInvoice[e.InvoiceID] = e
 		}

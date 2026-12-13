@@ -40,7 +40,7 @@ func (h *CancelCompensationSubscriber) Handle(ctx context.Context, evt *integrat
 		return nil
 	}
 	_, err := h.compensate.Handle(ctx, command.CompensateOrderCancellationCommand{
-		TenantID:           tenant.ID(evt.TenantID),
+		TenantID:           tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:            order.ID(evt.OrderID),
 		PriorState:         prior,
 		Reason:             evt.Reason,

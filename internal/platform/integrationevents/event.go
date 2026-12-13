@@ -11,6 +11,8 @@ package integrationevents
 
 import (
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Topic is the canonical Watermill destination for all Platform integration
@@ -34,7 +36,7 @@ type Event interface {
 // Each record file asserts: var _ TenantScoped = LeadPurchasedV1{}
 type TenantScoped interface {
 	Event
-	TenantIDString() string
+	TenantID() uuid.UUID
 }
 
 // Platform tags events with no tenant scope:

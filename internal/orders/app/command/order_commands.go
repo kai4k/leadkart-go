@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -165,7 +167,10 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 			if err := o.Confirm(cmd.ConfirmedByMembership, now); err != nil {
 				return false, fmt.Errorf("confirm: %w", err)
 			}
-			ev = buildOrderConfirmed(o, cmd.ConfirmedByMembership, now)
+			var err error
+			if ev, err = buildOrderConfirmed(o, cmd.ConfirmedByMembership, now); err != nil {
+				return false, err
+			}
 			return true, nil
 		}); err != nil {
 			return err
@@ -271,7 +276,11 @@ func (h ConfirmOrderHandler) quotedTerms(ctx context.Context, tid tenant.ID, o *
 	return 0, false, nil
 }
 
-func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) integrationevents.OrderConfirmedV1 {
+func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) (integrationevents.OrderConfirmedV1, error) {
+	tid, err := uuid.Parse(o.TenantID().String())
+	if err != nil {
+		return integrationevents.OrderConfirmedV1{}, fmt.Errorf("confirm: tenant id: %w", err)
+	}
 	items := o.ConfirmedItems()
 	wire := make([]integrationevents.OrderLineItem, len(items))
 	for i, li := range items {
@@ -282,13 +291,13 @@ func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) int
 	}
 	return integrationevents.OrderConfirmedV1{
 		OrderID:                 o.ID().String(),
-		TenantID:                o.TenantID().String(),
+		TenantIDClaim:           tid,
 		CustomerLeadID:          o.CustomerLeadID().String(),
 		Items:                   wire,
 		GrandTotalPaise:         o.GrandTotalPaise(),
 		ConfirmedAtUTC:          now,
 		ConfirmedByMembershipID: actor.String(),
-	}
+	}, nil
 }
 
 // ----- PackOrder (→ packed, emits OrderPackedV1) ----------------------------
@@ -373,9 +382,13 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 			t := cmd.ExpectedDeliveryAt.UTC()
 			eta = &t
 		}
+		tid, err := uuid.Parse(cmd.TenantID.String())
+		if err != nil {
+			return fmt.Errorf("pack: tenant id: %w", err)
+		}
 		return h.enqueuer.EnqueueInTx(ctx, integrationevents.OrderPackedV1{
 			OrderID:               cmd.OrderID.String(),
-			TenantID:              cmd.TenantID.String(),
+			TenantIDClaim:         tid,
 			CustomerLeadID:        customerLead,
 			BoxCount:              cmd.BoxCount,
 			WeightGrams:           cmd.WeightGrams,

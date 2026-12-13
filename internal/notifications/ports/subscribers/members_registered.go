@@ -28,8 +28,9 @@ const membersRegisteredDeepLink = "/settings/users"
 // MembersRegisteredSubscriber tells each manager how many people were added to report to them: one
 // summary per manager and event, never one per person, on both paths (a manual add and a team import
 // chunk, owner decision D4). Only a manager who was Active at registration is told (the event's
-// ReportsToActive fact, never the manager's status now). The event names no actor, so the notice has
-// no author: the importer, or the operator of a staff import (ADR 0076), is never shown as its source.
+// ReportsToActive fact, never the manager's status now). A manager who added their own report
+// is not told of it (the event names who made the members). The notice still has no author: the importer,
+// or the operator of a staff import (ADR 0076), is never shown as its source.
 type MembersRegisteredSubscriber struct {
 	create command.CreateNotificationHandler
 }
@@ -48,7 +49,8 @@ func (h *MembersRegisteredSubscriber) Handle(ctx context.Context, evt *identitye
 	byManager := map[uuid.UUID]*reports{}
 	var order []uuid.UUID // the first-seen order, so the notices are written deterministically
 	for _, it := range evt.Items {
-		if it.ReportsTo == uuid.Nil || !it.ReportsToActive {
+		// A manager who added their own report knows (M-2); the actor is zero on a system path, so nobody matches.
+		if it.ReportsTo == uuid.Nil || !it.ReportsToActive || it.ReportsTo == evt.CreatedByMembershipID {
 			continue
 		}
 		r, ok := byManager[it.ReportsTo]
@@ -64,11 +66,11 @@ func (h *MembersRegisteredSubscriber) Handle(ctx context.Context, evt *identitye
 		if _, err := h.create.Handle(ctx, command.CreateNotificationCommand{
 			TenantID:              tenant.ID(evt.TenantIDClaim.String()),
 			RecipientMembershipID: membership.ID(manager.String()),
-			Category:              notification.CategoryMembersImported,
+			Category:              notification.CategoryMembersAdded,
 			Title:                 "New people in your team",
 			Body:                  membersRegisteredBody(evt.Source, r.count),
 			SourceModule:          "identity",
-			SourceEntityType:      SourceMembersImported,
+			SourceEntityType:      SourceMembersAdded,
 			SourceEntityID:        r.first.String(),
 			DeepLink:              membersRegisteredDeepLink,
 		}); err != nil {

@@ -37,7 +37,7 @@ type PersonPasswordChangedV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
-	TenantID      string    `json:"tenant_id"`
+	TenantID      uuid.UUID `json:"tenant_id"`
 	MembershipID  string    `json:"membership_id"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
@@ -126,7 +126,7 @@ type PersonEmailChangedV1 struct {
 
 	PersonID           uuid.UUID `json:"person_id"`
 	MovedToPersonID    uuid.UUID `json:"moved_to_person_id,omitzero"`
-	TenantID           string    `json:"tenant_id,omitempty"`
+	TenantID           uuid.UUID `json:"tenant_id,omitzero"`
 	OldEmail           string    `json:"old_email"`
 	NewEmail           string    `json:"new_email"`
 	ChangedBy          uuid.UUID `json:"changed_by"`
@@ -151,7 +151,7 @@ type PersonPasswordResetByAdminV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
-	TenantID      string    `json:"tenant_id"`
+	TenantID      uuid.UUID `json:"tenant_id"`
 	MembershipID  string    `json:"membership_id"`
 	ResetBy       uuid.UUID `json:"reset_by"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
@@ -174,7 +174,7 @@ type PersonInitialPasswordIssuedV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
-	TenantID      string    `json:"tenant_id"`
+	TenantID      uuid.UUID `json:"tenant_id"`
 	MembershipID  string    `json:"membership_id"`
 	IssuedBy      string    `json:"issued_by,omitempty"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
@@ -202,7 +202,7 @@ type PersonAccountLockedV1 struct {
 	platformMarker
 
 	PersonID       uuid.UUID `json:"person_id"`
-	TenantID       string    `json:"tenant_id"`
+	TenantID       uuid.UUID `json:"tenant_id"`
 	MembershipID   string    `json:"membership_id"`
 	LockedUntilUTC time.Time `json:"locked_until_utc"`
 	FailedCount    int       `json:"failed_count"`
@@ -222,7 +222,7 @@ type PersonAccountUnlockedV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
-	TenantID      string    `json:"tenant_id"`
+	TenantID      uuid.UUID `json:"tenant_id"`
 	MembershipID  string    `json:"membership_id"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
@@ -269,7 +269,7 @@ type PersonSecurityStampRotatedV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
-	TenantID      string    `json:"tenant_id"`
+	TenantID      uuid.UUID `json:"tenant_id"`
 	MembershipID  string    `json:"membership_id"`
 	Reason        string    `json:"reason"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`

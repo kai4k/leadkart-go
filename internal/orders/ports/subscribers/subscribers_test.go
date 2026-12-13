@@ -175,7 +175,7 @@ func (f *fixture) invoiceAndDispatch(t *testing.T) {
 func (f *fixture) invoiceAndDispatchNote(t *testing.T, noteID string) {
 	t.Helper()
 	require.NoError(t, f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
-		OrderID: f.orderID.String(), TenantID: f.tenantID.String(),
+		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()),
 		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	}))
@@ -211,7 +211,7 @@ func TestConsignmentCreated_AfterAutoInvoiceKeepsTheOrderInvoiced(t *testing.T) 
 	t.Parallel()
 	f := newFixture(t)
 	require.NoError(t, f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
-		OrderID: f.orderID.String(), TenantID: f.tenantID.String(),
+		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()),
 		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	}))
@@ -277,7 +277,7 @@ func TestConsignmentDelivered_ReplayAcks(t *testing.T) {
 func (f *fixture) cancelledEvent(priorState order.State, reason string) *integrationevents.OrderCancelledV1 {
 	return &integrationevents.OrderCancelledV1{
 		OrderID:               f.orderID.String(),
-		TenantID:              f.tenantID.String(),
+		TenantIDClaim:         uuid.MustParse(f.tenantID.String()),
 		PriorState:            priorState.String(),
 		Reason:                reason,
 		CancelledAtUTC:        now(),
@@ -330,7 +330,7 @@ func TestAutoInvoice_ReplayAcks(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	evt := &integrationevents.OrderPackedV1{
-		OrderID: f.orderID.String(), TenantID: f.tenantID.String(),
+		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()),
 		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	}
@@ -347,7 +347,7 @@ func TestAutoInvoice_MissingFieldIsNonRetryable(t *testing.T) {
 	f := newFixture(t)
 	f.stock.noMRP = &command.HeldBatch{ID: uuid.NewString(), Number: "NB24"}
 	err := f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
-		OrderID: f.orderID.String(), TenantID: f.tenantID.String(),
+		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()),
 		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	})

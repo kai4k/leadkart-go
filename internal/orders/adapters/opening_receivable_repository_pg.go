@@ -92,11 +92,7 @@ func postOpeningReceivables(ctx context.Context, tx pgx.Tx, rs []*openingreceiva
 	if err != nil {
 		return fmt.Errorf("orders repo: opening receivables posted event: %w", err)
 	}
-	tid, err := uuid.Parse(evt.TenantID)
-	if err != nil {
-		return fmt.Errorf("orders repo: opening receivables posted event tenant: %w", err)
-	}
-	return writeOutboxEvents(ctx, tx, tid, []integrationevents.Event{evt})
+	return writeOutboxEvents(ctx, tx, evt.TenantID(), []integrationevents.Event{evt})
 }
 
 func insertOpeningReceivablesParams(tenantID tenant.ID, rs []*openingreceivable.OpeningReceivable) (db.InsertOpeningReceivablesParams, error) {

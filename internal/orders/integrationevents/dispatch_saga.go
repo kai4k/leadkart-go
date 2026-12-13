@@ -31,8 +31,8 @@ func (OrderDispatchStartedV1) Topic() string { return "orders.order_dispatch_sta
 // OccurredAt returns the domain timestamp.
 func (e OrderDispatchStartedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e OrderDispatchStartedV1) TenantIDString() string { return e.TenantIDClaim.String() }
+// TenantID satisfies [TenantScoped].
+func (e OrderDispatchStartedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = OrderDispatchStartedV1{}
@@ -55,8 +55,8 @@ func (OrderDispatchedV1) Topic() string { return "orders.order_dispatched.v1" }
 // OccurredAt returns the domain timestamp.
 func (e OrderDispatchedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e OrderDispatchedV1) TenantIDString() string { return e.TenantIDClaim.String() }
+// TenantID satisfies [TenantScoped].
+func (e OrderDispatchedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = OrderDispatchedV1{}
@@ -79,8 +79,8 @@ func (OrderDispatchRefusedV1) Topic() string { return "orders.order_dispatch_ref
 // OccurredAt returns the domain timestamp.
 func (e OrderDispatchRefusedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e OrderDispatchRefusedV1) TenantIDString() string { return e.TenantIDClaim.String() }
+// TenantID satisfies [TenantScoped].
+func (e OrderDispatchRefusedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = OrderDispatchRefusedV1{}

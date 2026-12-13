@@ -2,6 +2,8 @@ package integrationevents
 
 import (
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // LeadVerifiedV1 signals an UnverifiedContact graduated to a marketplace
@@ -37,7 +39,7 @@ var (
 // integer minor units, never float for money (coding-standards.md).
 type LeadPurchasedV1 struct {
 	PurchaseID              string       `json:"purchase_id"`
-	TenantID                string       `json:"tenant_id"`
+	TenantIDClaim           uuid.UUID    `json:"tenant_id"`
 	PlatformLeadID          string       `json:"platform_lead_id"`
 	PurchasedAt             time.Time    `json:"purchased_at"`
 	PurchasedByMembershipID string       `json:"purchased_by_membership_id"`
@@ -57,9 +59,9 @@ func (LeadPurchasedV1) Topic() string { return TopicLeadPurchasedV1 }
 // OccurredAt returns the domain timestamp.
 func (e LeadPurchasedV1) OccurredAt() time.Time { return e.PurchasedAt }
 
-// TenantIDString satisfies [TenantScoped] — surfaces tenant_id for
+// TenantID satisfies [TenantScoped] — surfaces tenant_id for
 // envelope-level routing (messaging.md "Tenant channel").
-func (e LeadPurchasedV1) TenantIDString() string { return e.TenantID }
+func (e LeadPurchasedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = LeadPurchasedV1{}

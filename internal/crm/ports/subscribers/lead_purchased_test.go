@@ -23,7 +23,7 @@ import (
 func validEvent(tenantID string, purchase string) platformevents.LeadPurchasedV1 {
 	return platformevents.LeadPurchasedV1{
 		PurchaseID:              purchase,
-		TenantID:                tenantID,
+		TenantIDClaim:           uuid.MustParse(tenantID),
 		PlatformLeadID:          uuid.NewString(),
 		PurchasedAt:             time.Now().UTC(), // arch-test:wall-clock -- wire-envelope fixture; subscriber doesn't pin timestamps.
 		PurchasedByMembershipID: uuid.NewString(),
@@ -143,8 +143,8 @@ func TestLeadPurchasedV1_FrozenWireContract(t *testing.T) {
 		t.Fatalf("decode canonical: %v", err)
 	}
 
-	if got.TenantID != "7f7b0e6a-3c52-4f25-9c1d-7e8f44b1c001" {
-		t.Fatalf("TenantID drift: got %q", got.TenantID)
+	if got.TenantIDClaim.String() != "7f7b0e6a-3c52-4f25-9c1d-7e8f44b1c001" {
+		t.Fatalf("TenantID drift: got %q", got.TenantIDClaim)
 	}
 	if got.PurchaseID != "01HN8ZN3X4Y5MN0PQR7VWXY8Z3" {
 		t.Fatalf("PurchaseID drift: got %q", got.PurchaseID)

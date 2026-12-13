@@ -177,7 +177,7 @@ func TestRevokeFamilies_PasswordChanged_SparesASessionOpenedAfterTheChange(t *te
 		t.Fatal(err)
 	}
 	h := subscribers.NewRevokeFamiliesOnSecurityChange(repo, slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return changedAt.Add(time.Minute) })
-	evt := &integrationevents.PersonPasswordChangedV1{PersonID: uuid.MustParse(pid.String()), TenantID: tid.String(), OccurredAtUTC: changedAt}
+	evt := &integrationevents.PersonPasswordChangedV1{PersonID: uuid.MustParse(pid.String()), TenantID: uuid.MustParse(tid.String()), OccurredAtUTC: changedAt}
 	if err := h.HandlePasswordChanged(t.Context(), evt); err != nil {
 		t.Fatal(err)
 	}
