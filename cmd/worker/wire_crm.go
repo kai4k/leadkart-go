@@ -36,9 +36,10 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	ownerDirectory := bridges.NewOwnerDirectory(tx)
 	crmImportCustomers := crmcommand.NewImportCustomersHandler(tx, crmLeads, crmLeads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), time.Now, newCrmLeadID, ids.NewV7).
 		WithOwners(ownerDirectory, crmHistory, newCrmHistoryID)
-	// Lane OW: an imported customer waiting on its owner is given to that member once the member is in the company.
+	// Lane OW: an imported customer waiting on its owner is given to that member once the member is in the company
+	// (or re-addressed: a staff email change fans out over the person's companies).
 	crmOwnerRelink := crmsubscribers.NewOwnerRelinkSubscriber(
-		crmcommand.NewClaimOwnersHandler(tx, crmLeads, ownerDirectory, crmHistory, time.Now, newCrmHistoryID, ids.NewV7))
+		crmcommand.NewClaimOwnersHandler(tx, crmLeads, ownerDirectory, crmHistory, time.Now, newCrmHistoryID, ids.NewV7).WithPersons(ownerDirectory))
 	crmHeldRowsReleased := crmsubscribers.NewHeldRowsReleasedSubscriber(crmImportCustomers, logger)
 	crmCallback := crmsubscribers.NewCallbackReminderCreator(crmCreateReminder)
 	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes

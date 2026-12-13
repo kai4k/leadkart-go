@@ -128,8 +128,9 @@ func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (d
 	rows := db.InsertMembershipsParams{
 		TenantID: tid, Ids: make([]pgtype.UUID, 0, n), PersonIds: make([]pgtype.UUID, 0, n), Statuses: make([]string, 0, n),
 		JoinedAts: make([]pgtype.Timestamptz, 0, n), CreatedBys: make([]pgtype.UUID, 0, n), ImportIds: make([]pgtype.UUID, 0, n),
-		ReportsTos: make([]pgtype.UUID, 0, n),
-		Mobiles:    make([]string, 0, n),
+		ReportsTos:        make([]pgtype.UUID, 0, n),
+		Mobiles:           make([]string, 0, n),
+		MobileSetByAdmins: make([]bool, 0, n),
 	}
 	roles := db.InsertRoleAssignmentsParams{TenantID: tid, AssignedAt: pgconv.PgRequiredTimestamp(time.Now().UTC())}
 	for _, m := range ms {
@@ -166,6 +167,7 @@ func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (d
 		rows.ImportIds = append(rows.ImportIds, optional[1])
 		rows.ReportsTos = append(rows.ReportsTos, optional[2])
 		rows.Mobiles = append(rows.Mobiles, m.Mobile())
+		rows.MobileSetByAdmins = append(rows.MobileSetByAdmins, m.MobileSetByAdmin())
 		for _, rid := range m.RoleAssignments() {
 			ru, err := pgconv.ParseUUID("role id", rid.String())
 			if err != nil {
@@ -205,7 +207,7 @@ func (r *MembershipRepository) ListByEmails(ctx context.Context, tenantID tenant
 			rows = append(rows, db.IdentityTenantMembership{
 				ID: f.ID, PersonID: f.PersonID, TenantID: f.TenantID, Status: f.Status, JoinedAt: f.JoinedAt, LeftAt: f.LeftAt,
 				Designation: f.Designation, Department: f.Department, StatusMessage: f.StatusMessage, ReportsTo: f.ReportsTo,
-				CreatedByMembershipID: f.CreatedByMembershipID, ImportID: f.ImportID, Mobile: f.Mobile,
+				CreatedByMembershipID: f.CreatedByMembershipID, ImportID: f.ImportID, Mobile: f.Mobile, MobileSetByAdmin: f.MobileSetByAdmin,
 			})
 		}
 		hydrated, err := hydrateMemberships(ctx, q, rows)
@@ -1001,6 +1003,7 @@ func insertMembershipRow(ctx context.Context, q *db.Queries, m *membership.Membe
 		CreatedByMembershipID: createdBy,
 		ImportID:              importID,
 		Mobile:                pgconv.ZeroToNil(m.Mobile()),
+		MobileSetByAdmin:      m.MobileSetByAdmin(),
 	})
 	if err != nil {
 		if isUniqueViolationOf(err, constraintMembershipsPersonTenant) {
@@ -1121,6 +1124,7 @@ func rowToMembership(
 		CreatedBy:          createdBy,
 		ImportID:           importID,
 		Mobile:             derefStr(row.Mobile),
+		MobileSetByAdmin:   row.MobileSetByAdmin,
 	}), nil
 }
 
@@ -1140,12 +1144,13 @@ func persistMembershipProfile(ctx context.Context, q *db.Queries, m *membership.
 		reportsTo = parsed
 	}
 	err = q.UpdateMembershipProfile(ctx, db.UpdateMembershipProfileParams{
-		ID:            pgconv.PgUUID(mid),
-		Designation:   m.Designation(),
-		Department:    m.Department(),
-		StatusMessage: m.StatusMessage(),
-		ReportsTo:     pgconv.PgUUIDOrNull(reportsTo),
-		Mobile:        pgconv.ZeroToNil(m.Mobile()),
+		ID:               pgconv.PgUUID(mid),
+		Designation:      m.Designation(),
+		Department:       m.Department(),
+		StatusMessage:    m.StatusMessage(),
+		ReportsTo:        pgconv.PgUUIDOrNull(reportsTo),
+		Mobile:           pgconv.ZeroToNil(m.Mobile()),
+		MobileSetByAdmin: m.MobileSetByAdmin(),
 	})
 	if isUniqueViolationOf(err, constraintMembershipsTenantMobile) {
 		return membership.ErrMobileTaken
@@ -1462,8 +1467,8 @@ func persistMembershipPerson(ctx context.Context, q *db.Queries, m *membership.M
 // ListCurrentByMobiles satisfies [membership.Repository]: one statement over the partial unique index,
 // the tenant an explicit predicate (the team import's unit of work is platform-scoped), joining the
 // ambient unit of work or a tenant-scoped transaction of its own.
-func (r *MembershipRepository) ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]membership.ID, error) {
-	out := map[string]membership.ID{}
+func (r *MembershipRepository) ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]membership.MobileHolder, error) {
+	out := map[string]membership.MobileHolder{}
 	asked := make([]string, 0, len(mobiles))
 	for _, m := range mobiles {
 		if m != "" {
@@ -1483,7 +1488,7 @@ func (r *MembershipRepository) ListCurrentByMobiles(ctx context.Context, tenantI
 			return fmt.Errorf("membership repo: current by mobiles: %w", err)
 		}
 		for _, row := range rows {
-			out[row.Mobile] = membership.ID(pgconv.UUIDFromPg(row.ID).String())
+			out[row.Mobile] = membership.MobileHolder{ID: membership.ID(pgconv.UUIDFromPg(row.ID).String()), SetByAdmin: row.MobileSetByAdmin}
 		}
 		return nil
 	})

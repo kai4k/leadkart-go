@@ -207,7 +207,7 @@ func (e MembershipPermissionsUpdatedV1) OccurredAt() time.Time { return e.Occurr
 // TenantID satisfies [TenantScoped].
 func (e MembershipPermissionsUpdatedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
-// MembershipProfileUpdatedV1 — Designation / Department / Mobile /
+// MembershipProfileUpdatedV1 — Designation / Department / mobile /
 // StatusMessage changed. Bundle update so wire payload reads coherently
 // without per-field deltas.
 type MembershipProfileUpdatedV1 struct {
@@ -217,8 +217,14 @@ type MembershipProfileUpdatedV1 struct {
 	Designation   string    `json:"designation"`
 	Department    string    `json:"department"`
 	StatusMessage string    `json:"status_message"`
-	Mobile        string    `json:"mobile,omitzero"` // E.164, the full state: empty when the member has none
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+	// MobileChanged: this update set, cleared or endorsed the member's mobile. MobileSetByAdmin: the number
+	// the member holds now was set, or endorsed, by an admin (the Administrator tier, a super user or staff in
+	// the company, the team import, the member's creator). CRM then re-reads the number (a bridge) and gives
+	// the member the imported customers waiting on it; a member's own number moves nothing. The number itself
+	// rides no event (lane OW round 1, review I-1).
+	MobileChanged    bool      `json:"mobile_changed,omitzero"`
+	MobileSetByAdmin bool      `json:"mobile_set_by_admin,omitzero"`
+	OccurredAtUTC    time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

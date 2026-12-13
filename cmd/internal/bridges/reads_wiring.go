@@ -176,7 +176,8 @@ func NewOwnerDirectory(tx *pg.Transactor) OwnerDirectory {
 	pool := tx.Pool()
 	members := identityadapters.NewMembershipRepository(pool, tx)
 	return OwnerDirectory{
-		ByKeys: identityquery.NewCurrentMembersByOwnerKeysHandler(members),
-		KeysOf: identityquery.NewOwnerKeysOfMembersHandler(members, identityadapters.NewPersonRepository(pool, tx)),
+		ByKeys:  identityquery.NewCurrentMembersByOwnerKeysHandler(members),
+		KeysOf:  identityquery.NewOwnerKeysOfMembersHandler(members, identityadapters.NewPersonRepository(pool, tx)),
+		Persons: identityquery.NewCurrentMembershipsOfPersonHandler(members),
 	}
 }

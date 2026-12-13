@@ -5,23 +5,27 @@
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:raw-sql-justified — writes rows the domain would refuse (a pending owner on an owned customer,
 // a malformed key) to prove the CHECKs, and reads the partial indexes' definitions (their predicates are
-// the contract under test).
+// the contract under test), and reads pg_stat_activity (the race test waits for the
+// database's own report that a statement waits on a row lock, never a sleep).
 
 package adapters_test
 
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -206,4 +210,165 @@ func TestOwnerWaits_TheSchemaHoldsTheRules(t *testing.T) {
 		require.Contains(t, def, "tenant_id")
 		require.Contains(t, def, "IS NOT NULL")
 	}
+}
+
+// oneOwner is the company's directory as the claim reads it: member holds key mobile. hold, when set, is
+// closed once the claim has locked its customers and asks the directory, which then waits for release.
+type oneOwner struct {
+	mobile, member string
+	hold, release  chan struct{}
+}
+
+func (o oneOwner) MembersByOwnerKeys(context.Context, tenant.ID, crmlead.OwnerKeySet) (command.OwnerMatches, error) {
+	if o.hold != nil {
+		close(o.hold)
+		<-o.release
+	}
+	return command.OwnerMatches{ByMobile: map[string]string{o.mobile: o.member}, ByEmail: map[string]string{}}, nil
+}
+
+func (o oneOwner) OwnerKeysOf(context.Context, tenant.ID, []string) (map[string]crmlead.OwnerKeys, error) {
+	return map[string]crmlead.OwnerKeys{o.member: {Mobile: o.mobile}}, nil
+}
+
+// waitForLockWait waits until a statement named statement (its sqlc name) waits on a row lock, as the
+// database itself reports it, never a sleep.
+func waitForLockWait(t *testing.T, pool *pgxpool.Pool, statement string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for { // arch-test:wait-justified polling the server's own wait state, bounded by the deadline
+		var waiting int
+		require.NoError(t, pool.QueryRow(t.Context(),
+			`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%' AND pid <> pg_backend_pid()`,
+			"name: "+statement).Scan(&waiting))
+		if waiting > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never waited on the lock", statement)
+		}
+		time.Sleep(10 * time.Millisecond) // arch-test:wait-justified polling the server's own wait state, bounded by the deadline above
+	}
+}
+
+// The hand assignment and the owner claim of one customer, in two transactions, in both orders (lane OW
+// round 1, review M-7): whichever locks the customer first decides, the other waits for it and then acts on
+// what it committed. A hand assignment first ends the wait, so the claim that waited writes nothing and
+// records no history (through the handler, and through UpdateByIDs alone); a claim first gives the customer
+// to its owner with its history, and the hand assignment that waited reassigns it from there.
+//
+// SQL-contract: ListPendingOwnersOfCrmLeads and ListCrmLeadsForUpdate (FOR UPDATE, re-checked after the
+// wait) against GetCrmLeadByIDForUpdate.
+func TestOwnerWaits_AHandAssignmentAndAClaimRace(t *testing.T) {
+	pool := crmRepoFixture(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCrmLeadRepository(pool, tx)
+	history := adapters.NewAssignmentHistoryRepository(pool, tx)
+	ctx := t.Context()
+	tid := tenant.ID(ids.NewV7().String())
+	importer, member, byHand := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	const key = "+919829000131"
+	newClaim := func(dir command.OwnerDirectory) command.ClaimOwnersHandler {
+		return command.NewClaimOwnersHandler(tx, repo, dir, history, func() time.Time { return importedAt },
+			func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }, uuid.New)
+	}
+	historyOf := func(id crmlead.ID) []*assignmenthistory.Entry {
+		t.Helper()
+		page, err := history.ListPageByLead(ctx, tid, id, pagination.Cursor{}, 10)
+		require.NoError(t, err)
+		return page.Items
+	}
+	waiting := func(phone string) *crmlead.CrmLead {
+		t.Helper()
+		l := waitingCustomer(t, tid, "Raced "+phone, phone, importer, crmlead.OwnerKeys{Mobile: key})
+		require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{l}))
+		return l
+	}
+	// byHandHolding assigns l by hand in its own transaction, holding the locked row until release.
+	byHandHolding := func(l *crmlead.CrmLead) (holding, release chan struct{}, done chan error) {
+		holding, release, done = make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		go func() {
+			done <- repo.UpdateByID(ctx, tid, l.ID(), func(l *crmlead.CrmLead) (bool, error) {
+				close(holding)
+				<-release
+				return true, l.Assign(byHand, importer, "manual", importedAt)
+			})
+		}()
+		return holding, release, done
+	}
+
+	for name, claim := range map[string]func(l *crmlead.CrmLead) (int, error){
+		"the handler": func(l *crmlead.CrmLead) (int, error) {
+			out, err := newClaim(oneOwner{mobile: key, member: member}).ClaimWaiting(ctx, command.ClaimWaitingCommand{TenantID: tid, LeadIDs: []crmlead.ID{l.ID()}})
+			return len(out.Claimed), err
+		},
+		"UpdateByIDs alone": func(l *crmlead.CrmLead) (int, error) {
+			n := 0
+			err := tx.WithinTenantTx(ctx, tid.String(), func(ctx context.Context) error {
+				return repo.UpdateByIDs(ctx, tid, []crmlead.ID{l.ID()}, func(l *crmlead.CrmLead) (bool, error) {
+					ok, err := l.ClaimOwner(l.PendingOwner(), member, ids.NewV7().String(), importedAt)
+					if ok {
+						n++
+					}
+					return ok, err
+				})
+			})
+			return n, err
+		},
+	} {
+		// arch-test:serial — the cases share the fixture's tenant; each has its own customer
+		t.Run("a hand assignment first, then "+name, func(t *testing.T) {
+			l := waiting(map[string]string{"the handler": "+919876500131", "UpdateByIDs alone": "+919876500132"}[name])
+			holding, release, done := byHandHolding(l)
+			<-holding
+			claimed := make(chan error, 1)
+			var n int
+			go func() {
+				var err error
+				n, err = claim(l)
+				claimed <- err
+			}()
+			waitForLockWait(t, pool, map[string]string{"the handler": "ListPendingOwnersOfCrmLeads", "UpdateByIDs alone": "ListCrmLeadsForUpdate"}[name])
+			close(release)
+			require.NoError(t, <-done)
+			require.NoError(t, <-claimed)
+			require.Zero(t, n, "the claim that waited gave nothing")
+			got, err := repo.GetByID(ctx, tid, l.ID())
+			require.NoError(t, err)
+			require.Equal(t, byHand, got.AssigneeMembershipID())
+			require.EqualValues(t, 1, got.AssignmentVersion(), "the claim wrote nothing")
+			require.True(t, got.PendingOwner().IsZero())
+			require.Empty(t, historyOf(l.ID()), "the claim recorded no history")
+		})
+	}
+
+	// arch-test:serial — its own customer on the shared fixture
+	t.Run("a claim first, then a hand assignment", func(t *testing.T) {
+		l := waiting("+919876500133")
+		hold, release := make(chan struct{}), make(chan struct{})
+		claimed := make(chan error, 1)
+		go func() {
+			_, err := newClaim(oneOwner{mobile: key, member: member, hold: hold, release: release}).
+				ClaimWaiting(ctx, command.ClaimWaitingCommand{TenantID: tid, LeadIDs: []crmlead.ID{l.ID()}})
+			claimed <- err
+		}()
+		<-hold // the claim holds the customer locked
+		assigned := make(chan error, 1)
+		go func() {
+			assigned <- repo.UpdateByID(ctx, tid, l.ID(), func(l *crmlead.CrmLead) (bool, error) {
+				return true, l.Assign(byHand, importer, "manual", importedAt)
+			})
+		}()
+		waitForLockWait(t, pool, "GetCrmLeadByIDForUpdate")
+		close(release)
+		require.NoError(t, <-claimed)
+		require.NoError(t, <-assigned)
+		got, err := repo.GetByID(ctx, tid, l.ID())
+		require.NoError(t, err)
+		require.Equal(t, byHand, got.AssigneeMembershipID(), "the hand assignment reassigns from the claim")
+		require.EqualValues(t, 2, got.AssignmentVersion(), "the claim, then the hand")
+		entries := historyOf(l.ID())
+		require.Len(t, entries, 1, "the claim's history")
+		require.Equal(t, crmlead.ReasonImportOwner, entries[0].Reason())
+	})
 }

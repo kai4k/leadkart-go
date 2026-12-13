@@ -161,6 +161,9 @@ type Membership struct {
 	// mobile is the member's optional mobile, E.164 (+91 and ten digits); "" for none. See [Membership.ChangeMobile].
 	mobile string
 
+	// mobileSetByAdmin: the mobile was set, or last endorsed, by an admin. See [Membership.MobileSetByAdmin].
+	mobileSetByAdmin bool
+
 	events []Event
 }
 
@@ -225,6 +228,7 @@ type Snapshot struct {
 	CreatedBy          ID     // audit chain (zero = system-bootstrapped)
 	ImportID           string // the bulk import that created it; empty otherwise
 	Mobile             string // E.164; empty for none
+	MobileSetByAdmin   bool   // the mobile is admin-set
 }
 
 // UnmarshalFromDB re-hydrates a Membership from persistence.
@@ -247,6 +251,7 @@ func UnmarshalFromDB(s Snapshot) *Membership {
 		createdBy:          s.CreatedBy,
 		importID:           s.ImportID,
 		mobile:             s.Mobile,
+		mobileSetByAdmin:   s.Mobile != "" && s.MobileSetByAdmin,
 	}
 }
 

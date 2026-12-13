@@ -591,8 +591,9 @@ type IdentityTenantMembership struct {
 	// Audit chain — Membership of the user who created this row. NULL = system-bootstrapped (SuperAdmin, first-admin during tenant onboarding). Composite FK to (id, tenant_id) prevents cross-tenant spoofing.
 	CreatedByMembershipID pgtype.UUID
 	// The bulk import that created this membership; NULL for a member added any other way.
-	ImportID pgtype.UUID
-	Mobile   *string
+	ImportID         pgtype.UUID
+	Mobile           *string
+	MobileSetByAdmin bool
 }
 
 // Read model of the source keys the records carry: (company, kind, source key) → record; fed by the chunk events, insert-if-absent, never changed or deleted (conformance design 2026-12-12 §4.2.3).

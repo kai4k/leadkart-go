@@ -247,7 +247,9 @@ type Repository interface {
 	// uq_memberships_tenant_mobile). A mobile no current member holds is absent; "" is ignored. One read
 	// whatever len(mobiles) is, joining the ambient unit of work. Powers the team import's clash check
 	// and the owner an imported customer names by its Owner mobile (lane OW).
-	ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]ID, error)
+	// Each holder says whether the number is admin-set ([Membership.MobileSetByAdmin]): the clash check
+	// counts every holder; only an admin-set number names an owner (lane OW round 1).
+	ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]MobileHolder, error)
 }
 
 // StatusFilter selects which Memberships a tenant listing returns: the membership's own vocabulary,

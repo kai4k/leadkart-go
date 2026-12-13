@@ -36,9 +36,10 @@ import (
 // newOwnerRelink is CRM's owner relink over pool, built as the worker builds it (lane OW).
 func newOwnerRelink(pool *pgxpool.Pool) *crmsubscribers.OwnerRelinkSubscriber {
 	tx := pg.NewTransactor(pool)
+	dir := bridges.NewOwnerDirectory(tx)
 	return crmsubscribers.NewOwnerRelinkSubscriber(crmcommand.NewClaimOwnersHandler(tx, crmadapters.NewCrmLeadRepository(pool, tx),
-		bridges.NewOwnerDirectory(tx), crmadapters.NewAssignmentHistoryRepository(pool, tx), time.Now,
-		func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }, ids.NewV7))
+		dir, crmadapters.NewAssignmentHistoryRepository(pool, tx), time.Now,
+		func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }, ids.NewV7).WithPersons(dir))
 }
 
 // ownedCustomer is a complete customer row naming its owner by mobile and email ("" for none).
@@ -229,6 +230,42 @@ func TestE2E_OwnerImport_ALeaverMatchesNothing(t *testing.T) {
 
 	successor := r.mustAddMember(t, "successor", "9829055555")
 	r.waitOwner(t, res[0].ID, successor)
+}
+
+// Lane OW round 1 (ruling 1, review I-1/I-2): only an admin-set number names an owner. A member who sets
+// their own mobile keeps it and is given nothing; the admin re-saving that same number endorses it, and the
+// member gets the customer waiting on it. A sentinel customer, given to a member the admin creates with its
+// number after the member's own edit, shows the cascade ran past that edit.
+func TestE2E_OwnerImport_AMembersOwnMobileClaimsNothingUntilAnAdminSavesIt(t *testing.T) {
+	r := newConformanceRig(t, conformanceOpts{})
+	_, res := r.importCustomers(t, ownedCustomer("C1", "9876566666", "9829066666", ""), ownedCustomer("C2", "9876566667", "9829066667", ""))
+	m := r.f.createMember(t, r.owner, "selfset")
+	own := r.f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+m.membershipID+"/profile", r.f.loginToken(t, m.email, m.password),
+		map[string]any{"designation": "", "department": "", "status_message": "", "mobile": "9829066666"})
+	r.f.wantStatus(t, "the member sets their own mobile", own, http.StatusOK)
+	if got := decodeInto[ports.UserDto](t, own.body).Mobile; got != "+919829066666" {
+		t.Fatalf("the member's own number: %q, want kept", got)
+	}
+	sentinel := r.mustAddMember(t, "sentinel", "9829066667")
+	r.waitOwner(t, res[1].ID, sentinel)
+	if l := r.lead(t, res[0].ID); l.AssigneeMembershipID != "" {
+		t.Fatalf("the member's own number was given the customer: %+v", l)
+	}
+	r.f.wantStatus(t, "the admin re-saves the number", r.setMobile(t, m.membershipID, "9829066666"), http.StatusOK)
+	r.waitOwner(t, res[0].ID, m.membershipID)
+}
+
+// Lane OW round 1 (ruling 3): an admin changing a member's sign-in email gives them the customers waiting on
+// the new address, as a member arriving with it would be.
+func TestE2E_OwnerImport_AnAdminsEmailChangeClaims(t *testing.T) {
+	r := newConformanceRig(t, conformanceOpts{})
+	addr := "readdressed-" + ids.NewV7().String()[28:] + "@owner.test"
+	_, res := r.importCustomers(t, ownedCustomer("C1", "9876577777", "", addr))
+	wantNote(t, "commit", res[0], "owner_email", crmcommand.NoteNoMember, "r***@owner.test")
+	m := r.f.createMember(t, r.owner, "readdressed")
+	r.f.wantStatus(t, "the admin changes the member's email", r.f.authedJSON(t, http.MethodPut, "/api/v1/users/"+m.membershipID+"/email",
+		r.owner.AccessToken, ports.ChangeUserEmailRequest{Email: addr}), http.StatusOK)
+	r.waitOwner(t, res[0].ID, m.membershipID)
 }
 
 // Brief test 5: a mobile is one current member's: a second member is refused 409 mobile_taken, whether

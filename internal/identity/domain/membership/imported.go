@@ -82,20 +82,21 @@ func NewImported(in ImportedMember, now time.Time) (*Membership, error) {
 		roles = append(roles, r)
 	}
 	m := &Membership{
-		id:              id,
-		personID:        in.PersonID,
-		tenantID:        in.TenantID,
-		status:          StatusInactive,
-		joinedAt:        now.UTC(),
-		roleAssignments: roles,
-		reportsTo:       reportsTo,
-		createdBy:       createdBy,
-		importID:        importID,
-		mobile:          mobile,
+		id:               id,
+		personID:         in.PersonID,
+		tenantID:         in.TenantID,
+		status:           StatusInactive,
+		joinedAt:         now.UTC(),
+		roleAssignments:  roles,
+		reportsTo:        reportsTo,
+		createdBy:        createdBy,
+		importID:         importID,
+		mobile:           mobile,
+		mobileSetByAdmin: mobile != "", // the team import is an admin's
 	}
 	m.record(Registered{
 		MembershipID: id, PersonID: in.PersonID, TenantID: in.TenantID, ReportsTo: reportsTo,
-		ReportsToActive: !reportsTo.IsZero() && in.ReportsToActive, Source: SourceImport, CreatedBy: createdBy, ImportID: importID, Mobile: mobile, At: m.joinedAt,
+		ReportsToActive: !reportsTo.IsZero() && in.ReportsToActive, Source: SourceImport, CreatedBy: createdBy, ImportID: importID, At: m.joinedAt,
 	})
 	return m, nil
 }

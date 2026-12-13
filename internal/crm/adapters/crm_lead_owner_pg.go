@@ -51,7 +51,7 @@ func (r *CrmLeadRepository) ListIDsByPendingOwners(ctx context.Context, tenantID
 	return out, err
 }
 
-// ListPendingOwners satisfies [crmlead.OwnerWaits].
+// ListPendingOwners satisfies [crmlead.OwnerWaits]: the customers locked in id order (ListPendingOwnersOfCrmLeads).
 func (r *CrmLeadRepository) ListPendingOwners(ctx context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.OwnerKeys, error) {
 	out := map[crmlead.ID]crmlead.OwnerKeys{}
 	if len(ids) == 0 {
@@ -61,8 +61,12 @@ func (r *CrmLeadRepository) ListPendingOwners(ctx context.Context, tenantID tena
 	if err != nil {
 		return nil, err
 	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("crm lead repo: %w", err)
+	}
 	err = r.inTenantTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := r.q.WithTx(tx).ListPendingOwnersOfCrmLeads(ctx, pids)
+		rows, err := r.q.WithTx(tx).ListPendingOwnersOfCrmLeads(ctx, db.ListPendingOwnersOfCrmLeadsParams{TenantID: tid, Ids: pids})
 		if err != nil {
 			return fmt.Errorf("crm lead repo: pending owners: %w", err)
 		}
@@ -96,7 +100,11 @@ func (r *CrmLeadRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID,
 
 func (r *CrmLeadRepository) updateOwnersOnTx(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, pids []pgtype.UUID, updateFn func(*crmlead.CrmLead) (bool, error)) error {
 	q := r.q.WithTx(tx)
-	rows, err := q.ListCrmLeadsForUpdate(ctx, pids)
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return fmt.Errorf("crm lead repo: %w", err)
+	}
+	rows, err := q.ListCrmLeadsForUpdate(ctx, db.ListCrmLeadsForUpdateParams{TenantID: tid, Ids: pids})
 	if err != nil {
 		return fmt.Errorf("crm lead repo: lock many: %w", err)
 	}

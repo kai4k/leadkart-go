@@ -89,6 +89,9 @@ const (
 	ImportCodeManagerRowInvalid  = "manager_row_invalid"
 	// ImportCodeMobileTaken: another current member of the company holds the mobile (lane OW).
 	ImportCodeMobileTaken = "mobile_taken"
+	// ImportWarnMobileInvalid: the row's mobile is no Indian mobile number; the member lands without
+	// one (a warning, not a failure: lane OW round 1).
+	ImportWarnMobileInvalid = "mobile_invalid"
 	// ImportCodeStaffEmail: the address is LeadKart staff's (a current member of the platform
 	// tenant); a company never attaches it (owner decision 2026-12-08, [ErrStaffEmail]).
 	ImportCodeStaffEmail = "staff_email"
@@ -316,11 +319,13 @@ func planEmail(i int, raw string, seen map[string]struct{}, v *bulkimport.Verdic
 	return addr
 }
 
-// planMobile reads the row's mobile: a bad one, or one an earlier row of the chunk gave, fails the row.
+// planMobile reads the row's mobile: one an earlier row of the chunk gave fails the row. One that is no
+// Indian mobile is optional data lost, not a failed row (lane OW round 1, review M-5): the member lands
+// without it and the row warns [ImportWarnMobileInvalid].
 func planMobile(i int, raw string, seen map[string]struct{}, v *bulkimport.Verdicts) string {
 	mobile, err := membership.ParseMobile(raw)
 	if err != nil {
-		v.Fail(i, importFieldMobile, bulkimport.CodeInvalid)
+		v.Warn(i, ImportWarnMobileInvalid)
 		return ""
 	}
 	if mobile == "" {
@@ -361,7 +366,7 @@ type importKnown struct {
 	// current: the current memberships of the existing persons the rows would add.
 	current map[person.ID][]membership.Ref
 	// mobiles: the current members of the company holding a mobile a row gives.
-	mobiles map[string]membership.ID
+	mobiles map[string]membership.MobileHolder
 }
 
 // load reads, in this order, the persons the chunk names (FOR KEY SHARE), this company's members

@@ -14,7 +14,7 @@ import (
 // OwnerMemberReader is what the owner directory reads of a company's members: who holds a mobile (current
 // members only, on the partial unique index), who signs in with an email, and members by id.
 type OwnerMemberReader interface {
-	ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]membership.ID, error)
+	ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]membership.MobileHolder, error)
 	ListByEmails(ctx context.Context, tenantID tenant.ID, es []email.Address) ([]membership.MemberByEmail, error)
 	GetByIDs(ctx context.Context, tenantID tenant.ID, ids []membership.ID) ([]*membership.Membership, error)
 }
@@ -42,6 +42,9 @@ type CurrentMembersByOwnerKeysQuery struct {
 
 // CurrentMembersByOwnerKeysHandler serves CRM the owner match of imported customers (lane OW): which current
 // member (not Left) holds an owner mobile or signs in with an owner email. Another company never answers.
+// Only an admin-set mobile names an owner (lane OW round 1, review I-2): a number the member set themself
+// is no key. Every sign-in email is set or approved by someone other than the member (an admin edit refuses
+// the member themself; a change request is decided by another), so every address is one.
 type CurrentMembersByOwnerKeysHandler struct{ members OwnerMemberReader }
 
 // NewCurrentMembersByOwnerKeysHandler wires the handler.
@@ -70,7 +73,11 @@ func (h CurrentMembersByOwnerKeysHandler) Handle(ctx context.Context, q CurrentM
 		if err != nil {
 			return out, fmt.Errorf("current_members_by_owner_keys: mobiles: %w", err)
 		}
-		out.ByMobile = byMobile
+		for mobile, holder := range byMobile {
+			if holder.SetByAdmin {
+				out.ByMobile[mobile] = holder.ID
+			}
+		}
 	}
 	addrs := make([]email.Address, 0, len(q.Emails))
 	for _, e := range q.Emails {
@@ -100,7 +107,8 @@ type OwnerKeysOfMembersQuery struct {
 }
 
 // OwnerKeysOfMembersHandler serves CRM the keys of members who just joined or changed their profile (lane
-// OW), read now (never from the event that named them): a member who left holds none.
+// OW), read now (never from the event that named them): a member who left holds none, and a mobile is a
+// key only when admin-set.
 type OwnerKeysOfMembersHandler struct {
 	members OwnerMemberReader
 	persons PersonBatchReader
@@ -144,11 +152,56 @@ func (h OwnerKeysOfMembersHandler) Handle(ctx context.Context, q OwnerKeysOfMemb
 		return out, fmt.Errorf("owner_keys_of_members: persons: %w", err)
 	}
 	for _, m := range current {
-		k := OwnerKeys{Mobile: m.Mobile()}
+		k := OwnerKeys{}
+		if m.MobileSetByAdmin() {
+			k.Mobile = m.Mobile()
+		}
 		if p, ok := ps[m.PersonID()]; ok {
 			k.Email = p.Email().String()
 		}
 		out[m.ID()] = k
+	}
+	return out, nil
+}
+
+// PersonMembershipReader is what the person's memberships are read from: every company, any status (the
+// platform-scoped read).
+type PersonMembershipReader interface {
+	ListAllForPerson(ctx context.Context, personID person.ID) ([]*membership.Membership, error)
+}
+
+// CurrentMembershipsOfPersonQuery asks which companies PersonID is a current member of.
+type CurrentMembershipsOfPersonQuery struct {
+	PersonID person.ID
+}
+
+// CurrentMembershipsOfPersonHandler serves CRM the companies a person is a current member (not Left) of, by
+// membership (lane OW round 1): LeadKart staff changing a person's sign-in email re-addresses them in every
+// company, and each company's waiting customers are claimed by that membership.
+type CurrentMembershipsOfPersonHandler struct{ members PersonMembershipReader }
+
+// NewCurrentMembershipsOfPersonHandler wires the handler.
+func NewCurrentMembershipsOfPersonHandler(m PersonMembershipReader) CurrentMembershipsOfPersonHandler {
+	if m == nil {
+		panic("query: NewCurrentMembershipsOfPersonHandler members required")
+	}
+	return CurrentMembershipsOfPersonHandler{members: m}
+}
+
+// Handle answers the person's current memberships by company; a person in no company answers none.
+func (h CurrentMembershipsOfPersonHandler) Handle(ctx context.Context, q CurrentMembershipsOfPersonQuery) (map[tenant.ID][]membership.ID, error) {
+	if q.PersonID.IsZero() {
+		return nil, errors.New("current_memberships_of_person: person id required")
+	}
+	ms, err := h.members.ListAllForPerson(ctx, q.PersonID)
+	if err != nil {
+		return nil, fmt.Errorf("current_memberships_of_person: %w", err)
+	}
+	out := map[tenant.ID][]membership.ID{}
+	for _, m := range ms {
+		if m.PersonID() == q.PersonID && m.Status() != membership.StatusLeft {
+			out[m.TenantID()] = append(out[m.TenantID()], m.ID())
+		}
 	}
 	return out, nil
 }

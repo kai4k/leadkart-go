@@ -93,7 +93,7 @@ func (f *fakeMembershipRepo) GetDepths(context.Context, tenant.ID, []membership.
 	return nil, errors.New("fake: GetDepths unused")
 }
 
-func (f *fakeMembershipRepo) ListCurrentByMobiles(context.Context, tenant.ID, []string) (map[string]membership.ID, error) {
+func (f *fakeMembershipRepo) ListCurrentByMobiles(context.Context, tenant.ID, []string) (map[string]membership.MobileHolder, error) {
 	return nil, errors.New("fake: ListCurrentByMobiles unused")
 }
 

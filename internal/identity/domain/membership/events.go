@@ -52,9 +52,7 @@ type Registered struct {
 	CreatedBy ID
 	// ImportID is the import that created the member, canonical; empty for a manual add.
 	ImportID string
-	// Mobile is the member's mobile (E.164) when they joined with one; empty otherwise.
-	Mobile string
-	At     time.Time
+	At       time.Time
 }
 
 func (Registered) isMembershipEvent() {}
@@ -154,9 +152,12 @@ type ProfileUpdatedEvent struct {
 	Designation   string
 	Department    string
 	StatusMessage string
-	// Mobile is the member's mobile after the change (E.164); empty for none.
-	Mobile string
-	At     time.Time
+	// MobileChanged: this update set, cleared or endorsed the member's mobile; MobileSetByAdmin: the number
+	// it holds now is admin-set ([Membership.MobileSetByAdmin]). Never the number itself (lane OW round 1,
+	// review I-1): a consumer re-reads it.
+	MobileChanged    bool
+	MobileSetByAdmin bool
+	At               time.Time
 }
 
 func (ProfileUpdatedEvent) isMembershipEvent() {}

@@ -46,28 +46,99 @@ func storedMember(t *testing.T) *membership.Membership {
 	})
 }
 
-// Setting a mobile on a stored member records ONE profile update carrying it (with the rest of the
-// profile), so a listener reads "this member now has this mobile" from one event.
-func TestChangeMobile_RecordsTheProfileUpdateWithTheMobile(t *testing.T) {
+func profileUpdate(t *testing.T, m *membership.Membership) membership.ProfileUpdatedEvent {
+	t.Helper()
+	evs := m.PullEvents()
+	if len(evs) != 1 {
+		t.Fatalf("events = %#v, want one profile update", evs)
+	}
+	ev, ok := evs[0].(membership.ProfileUpdatedEvent)
+	if !ok {
+		t.Fatalf("event = %#v, want a profile update", evs[0])
+	}
+	return ev
+}
+
+// An admin-set number (ChangeMobile: the Administrator tier, a super user, an operator in the company) is
+// stored as admin-set and the profile update says the mobile changed and an admin set it: only such a number
+// may give the member the imported customers waiting on it (lane OW round 1, review I-2).
+func TestChangeMobile_AnAdminSetNumberSaysSo(t *testing.T) {
 	t.Parallel()
 	m := storedMember(t)
 	if err := m.ChangeMobile("98290 12345", testNow); err != nil {
 		t.Fatalf("ChangeMobile: %v", err)
 	}
-	if m.Mobile() != "+919829012345" {
-		t.Fatalf("Mobile() = %q", m.Mobile())
+	if m.Mobile() != "+919829012345" || !m.MobileSetByAdmin() {
+		t.Fatalf("Mobile() = %q, MobileSetByAdmin() = %v", m.Mobile(), m.MobileSetByAdmin())
 	}
-	evs := m.PullEvents()
-	if len(evs) != 1 {
-		t.Fatalf("events = %d, want 1", len(evs))
-	}
-	ev, ok := evs[0].(membership.ProfileUpdatedEvent)
-	if !ok || ev.Mobile != "+919829012345" || ev.Designation != "Rep" || ev.MembershipID != m.ID() {
-		t.Fatalf("event = %#v", evs[0])
+	ev := profileUpdate(t, m)
+	if !ev.MobileChanged || !ev.MobileSetByAdmin || ev.Designation != "Rep" || ev.MembershipID != m.ID() {
+		t.Fatalf("event = %#v", ev)
 	}
 }
 
-func TestChangeMobile_SameNumberIsNoChange(t *testing.T) {
+// A member setting their own number (ChangeOwnMobile, below the Administrator tier) keeps it, but it is no
+// admin-set number: the update says the mobile changed and nobody vetted it, so it moves nothing.
+func TestChangeOwnMobile_IsNoAdminSetNumber(t *testing.T) {
+	t.Parallel()
+	m := storedMember(t)
+	if err := m.ChangeOwnMobile("9829012345", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if m.Mobile() != "+919829012345" || m.MobileSetByAdmin() {
+		t.Fatalf("Mobile() = %q, MobileSetByAdmin() = %v; want the number kept, not admin-set", m.Mobile(), m.MobileSetByAdmin())
+	}
+	if ev := profileUpdate(t, m); !ev.MobileChanged || ev.MobileSetByAdmin {
+		t.Fatalf("event = %#v, want changed, not admin-set", ev)
+	}
+}
+
+// An admin re-saving the number the member set themself endorses it: the value is the same, the provenance
+// flips to admin-set, and the update says so (review I-2).
+func TestChangeMobile_AnAdminResavingTheMembersOwnNumberEndorsesIt(t *testing.T) {
+	t.Parallel()
+	m := storedMember(t)
+	if err := m.ChangeOwnMobile("9829012345", testNow); err != nil {
+		t.Fatal(err)
+	}
+	m.PullEvents()
+	if err := m.ChangeMobile("+91 98290 12345", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if !m.MobileSetByAdmin() {
+		t.Fatal("the admin's re-save did not endorse the number")
+	}
+	if ev := profileUpdate(t, m); !ev.MobileSetByAdmin {
+		t.Fatalf("event = %#v, want admin-set", ev)
+	}
+}
+
+// The member re-saving an admin-set number keeps the endorsement; a NEW number of their own drops it.
+func TestChangeOwnMobile_TheSameNumberKeepsTheEndorsement_ANewOneDropsIt(t *testing.T) {
+	t.Parallel()
+	m := storedMember(t)
+	if err := m.ChangeMobile("9829012345", testNow); err != nil {
+		t.Fatal(err)
+	}
+	m.PullEvents()
+	if err := m.ChangeOwnMobile("98290-12345", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if !m.MobileSetByAdmin() || m.HasPendingEvents() {
+		t.Fatal("the member re-saving the admin's number changed it")
+	}
+	if err := m.ChangeOwnMobile("9829012346", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if m.MobileSetByAdmin() {
+		t.Fatal("the member's own new number kept the endorsement")
+	}
+	if ev := profileUpdate(t, m); ev.MobileSetByAdmin {
+		t.Fatalf("event = %#v, want not admin-set", ev)
+	}
+}
+
+func TestChangeMobile_SameAdminSetNumberIsNoChange(t *testing.T) {
 	t.Parallel()
 	m := storedMember(t)
 	if err := m.ChangeMobile("9829012345", testNow); err != nil {
@@ -92,27 +163,32 @@ func TestChangeMobile_ClearsWithEmpty(t *testing.T) {
 	if err := m.ChangeMobile("", testNow); err != nil {
 		t.Fatal(err)
 	}
-	if m.Mobile() != "" {
-		t.Fatalf("Mobile() = %q, want cleared", m.Mobile())
+	if m.Mobile() != "" || m.MobileSetByAdmin() {
+		t.Fatalf("Mobile() = %q, MobileSetByAdmin() = %v; want cleared", m.Mobile(), m.MobileSetByAdmin())
 	}
-	evs := m.PullEvents()
-	if ev, ok := evs[0].(membership.ProfileUpdatedEvent); !ok || ev.Mobile != "" {
-		t.Fatalf("event = %#v, want a profile update without a mobile", evs[0])
+	if ev := profileUpdate(t, m); !ev.MobileChanged || ev.MobileSetByAdmin {
+		t.Fatalf("event = %#v, want changed, no admin-set number", ev)
 	}
 }
 
 func TestChangeMobile_InvalidChangesNothing(t *testing.T) {
 	t.Parallel()
-	m := storedMember(t)
-	if err := m.ChangeMobile("12345", testNow); !errors.Is(err, membership.ErrMobileInvalid) {
-		t.Fatalf("ChangeMobile = %v, want ErrMobileInvalid", err)
-	}
-	if m.Mobile() != "" || m.HasPendingEvents() {
-		t.Fatal("an invalid mobile changed the member")
+	for name, change := range map[string]func(*membership.Membership) error{
+		"admin": func(m *membership.Membership) error { return m.ChangeMobile("12345", testNow) },
+		"own":   func(m *membership.Membership) error { return m.ChangeOwnMobile("12345", testNow) },
+	} {
+		m := storedMember(t)
+		if err := change(m); !errors.Is(err, membership.ErrMobileInvalid) {
+			t.Fatalf("%s: = %v, want ErrMobileInvalid", name, err)
+		}
+		if m.Mobile() != "" || m.HasPendingEvents() {
+			t.Fatalf("%s: an invalid mobile changed the member", name)
+		}
 	}
 }
 
-// A profile edit and a mobile in one command are one profile update.
+// A profile edit and a mobile in one command are one profile update; a designation-only edit says the
+// mobile did not change.
 func TestChangeMobile_FoldsIntoThePendingProfileUpdate(t *testing.T) {
 	t.Parallel()
 	m := storedMember(t)
@@ -122,32 +198,14 @@ func TestChangeMobile_FoldsIntoThePendingProfileUpdate(t *testing.T) {
 	if err := m.ChangeMobile("9829012345", testNow); err != nil {
 		t.Fatal(err)
 	}
-	evs := m.PullEvents()
-	if len(evs) != 1 {
-		t.Fatalf("events = %d, want one profile update", len(evs))
-	}
-	ev := evs[0].(membership.ProfileUpdatedEvent)
-	if ev.Designation != "Area Manager" || ev.Mobile != "+919829012345" {
+	ev := profileUpdate(t, m)
+	if ev.Designation != "Area Manager" || !ev.MobileChanged || !ev.MobileSetByAdmin {
 		t.Fatalf("event = %#v", ev)
 	}
 }
 
-// A profile edit of a member with a mobile carries it: every profile update states the whole profile.
-func TestUpdateProfile_CarriesTheMobile(t *testing.T) {
-	t.Parallel()
-	s := membership.Snapshot{ID: newMembershipID(t), PersonID: newPersonID(t), TenantID: newTenantID(t),
-		Status: membership.StatusActive, JoinedAt: testNow, Mobile: "+919829012345"}
-	m := membership.UnmarshalFromDB(s)
-	if err := m.UpdateProfile("Rep", "", "", testNow); err != nil {
-		t.Fatal(err)
-	}
-	if ev := m.PullEvents()[0].(membership.ProfileUpdatedEvent); ev.Mobile != "+919829012345" {
-		t.Fatalf("event mobile = %q", ev.Mobile)
-	}
-}
-
 // A new member's mobile rides their registration (the one event the batch insert drains), never a
-// second event.
+// second event; a member created with a number holds an admin-set one.
 func TestChangeMobile_OnANewMemberRidesTheRegistration(t *testing.T) {
 	t.Parallel()
 	m, err := membership.New(newMembershipID(t), newPersonID(t), newTenantID(t), "", testNow)
@@ -157,15 +215,13 @@ func TestChangeMobile_OnANewMemberRidesTheRegistration(t *testing.T) {
 	if err := m.ChangeMobile("9829012345", testNow); err != nil {
 		t.Fatal(err)
 	}
-	if !m.OnlyRegisteredPending() {
-		t.Fatal("the mobile of a new member recorded more than its registration")
-	}
-	if r := m.PullEvents()[0].(membership.Registered); r.Mobile != "+919829012345" {
-		t.Fatalf("registered mobile = %q", r.Mobile)
+	if !m.OnlyRegisteredPending() || !m.MobileSetByAdmin() {
+		t.Fatal("the mobile of a new member recorded more than its registration, or is not admin-set")
 	}
 }
 
-func TestNewImported_CarriesTheRowsMobile(t *testing.T) {
+// The team import is an admin's: the row's mobile is admin-set.
+func TestNewImported_CarriesTheRowsMobile_AdminSet(t *testing.T) {
 	t.Parallel()
 	in := membership.ImportedMember{ID: newMembershipID(t), PersonID: newPersonID(t), TenantID: newTenantID(t),
 		ImportID: ids.NewV7().String(), Mobile: "98290 12345"}
@@ -173,11 +229,12 @@ func TestNewImported_CarriesTheRowsMobile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Mobile() != "+919829012345" {
-		t.Fatalf("Mobile() = %q", m.Mobile())
+	if m.Mobile() != "+919829012345" || !m.MobileSetByAdmin() {
+		t.Fatalf("Mobile() = %q, MobileSetByAdmin() = %v", m.Mobile(), m.MobileSetByAdmin())
 	}
-	if r := m.PullEvents()[0].(membership.Registered); r.Mobile != "+919829012345" {
-		t.Fatalf("registered mobile = %q", r.Mobile)
+	in.ID, in.Mobile = newMembershipID(t), ""
+	if m, err = membership.NewImported(in, testNow); err != nil || m.MobileSetByAdmin() {
+		t.Fatalf("a row without a mobile: %v, MobileSetByAdmin() = %v", err, m.MobileSetByAdmin())
 	}
 	in.ID, in.Mobile = newMembershipID(t), "12345"
 	if _, err := membership.NewImported(in, testNow); !errors.Is(err, membership.ErrMobileInvalid) {
@@ -197,5 +254,29 @@ func TestMarkLeft_KeepsTheMobile(t *testing.T) {
 	}
 	if m.Mobile() != "+919829012345" {
 		t.Fatalf("Mobile() after leaving = %q, want kept", m.Mobile())
+	}
+}
+
+func TestUnmarshalFromDB_KeepsWhoSetTheMobile(t *testing.T) {
+	t.Parallel()
+	m := membership.UnmarshalFromDB(membership.Snapshot{ID: newMembershipID(t), Mobile: "+919829012345", MobileSetByAdmin: true})
+	if !m.MobileSetByAdmin() {
+		t.Fatal("the stored provenance was lost")
+	}
+}
+
+// A designation-only edit says the mobile did not change: it moves no customers (review I-1).
+func TestUpdateProfile_SaysTheMobileDidNotChange(t *testing.T) {
+	t.Parallel()
+	m := storedMember(t)
+	if err := m.ChangeMobile("9829012345", testNow); err != nil {
+		t.Fatal(err)
+	}
+	m.PullEvents()
+	if err := m.UpdateProfile("Area Manager", "", "", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if ev := profileUpdate(t, m); ev.MobileChanged || ev.MobileSetByAdmin {
+		t.Fatalf("a designation-only edit = %#v, want no mobile change", ev)
 	}
 }

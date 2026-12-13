@@ -217,6 +217,8 @@ func FromDomainEvent(d any) (Event, error) {
 			RequestID:          e.RequestID,
 			NotifyTenantID:     e.TenantID.String(),
 			NotifyMembershipID: e.MembershipID.String(),
+			MembershipID:       mustParseUUID(e.MembershipID.String()),
+			ChangedByAnother:   e.By != e.FromPersonID,
 			OccurredAtUTC:      e.At.UTC(),
 		}, nil
 
@@ -229,6 +231,7 @@ func FromDomainEvent(d any) (Event, error) {
 			RequestID:          e.RequestID,
 			NotifyTenantID:     e.NotifyTenantID,
 			NotifyMembershipID: e.NotifyMembershipID,
+			ChangedByAnother:   e.By != e.PersonID,
 			OccurredAtUTC:      e.At.UTC(),
 		}, nil
 
@@ -351,7 +354,7 @@ func FromDomainEvent(d any) (Event, error) {
 			Designation:   e.Designation,
 			Department:    e.Department,
 			StatusMessage: e.StatusMessage,
-			Mobile:        e.Mobile,
+			MobileChanged: e.MobileChanged, MobileSetByAdmin: e.MobileSetByAdmin,
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 

@@ -61,5 +61,6 @@ func OwnerRelinkHandlers(sub *OwnerRelinkSubscriber) []cqrs.EventHandler {
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkProfile, sub.HandleProfileUpdated)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkReactivated, sub.HandleReactivated)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkCustomers, sub.HandleCustomersImported)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkEmailChanged, sub.HandleEmailChanged)),
 	}
 }

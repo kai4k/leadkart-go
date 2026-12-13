@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -73,21 +74,22 @@ type rowOwner struct {
 	notes []completeness.Note
 }
 
-// readOwner normalises a row's Owner mobile and Owner email; a value that is none is a note, never a hold.
+// readOwner normalises a row's Owner mobile and Owner email; a value that is none is a note, never a hold,
+// quoting it masked as every owner note does (review M+-2: a typo'd number is still a person's number).
 func readOwner(r ImportCustomerRow) rowOwner {
 	var o rowOwner
 	if s := strings.TrimSpace(r.OwnerMobile); s != "" {
 		if n, ok := phone.ParseIndianMobile(s); ok {
 			o.keys.Mobile = n.String()
 		} else {
-			o.notes = append(o.notes, completeness.DroppedNote(fieldOwnerMobile, completeness.NoteInvalid, s))
+			o.notes = append(o.notes, completeness.DroppedNote(fieldOwnerMobile, completeness.NoteInvalid, maskMobile(s)))
 		}
 	}
 	if s := strings.TrimSpace(r.OwnerEmail); s != "" {
 		if a, err := email.New(s); err == nil {
 			o.keys.Email = a.String()
 		} else {
-			o.notes = append(o.notes, completeness.DroppedNote(fieldOwnerEmail, completeness.NoteInvalid, s))
+			o.notes = append(o.notes, completeness.DroppedNote(fieldOwnerEmail, completeness.NoteInvalid, maskEmail(s)))
 		}
 	}
 	return o
@@ -180,7 +182,13 @@ func ownerNotes(o rowOwner, m OwnerMatches) []completeness.Note {
 }
 
 // maskMobile is a member's mobile as a note quotes it: the last four digits.
-func maskMobile(m string) string { return "****" + m[len(m)-4:] }
+func maskMobile(m string) string {
+	r := []rune(m)
+	if len(r) <= 4 {
+		return "****"
+	}
+	return "****" + string(r[len(r)-4:])
+}
 
 // maskEmail is a member's email as a note quotes it: the first character and the domain.
 func maskEmail(e string) string {
@@ -188,7 +196,8 @@ func maskEmail(e string) string {
 	if at < 1 {
 		return "***"
 	}
-	return e[:1] + "***" + e[at:]
+	first, _ := utf8.DecodeRuneInString(e)
+	return string(first) + "***" + e[at:]
 }
 
 // recordOwners writes the assignment history of the customers the chunk gave to their owner, in the

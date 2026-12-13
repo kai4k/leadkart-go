@@ -392,7 +392,10 @@ type UpdateUserProfileRequest struct {
 	Department    string `json:"department"`
 	StatusMessage string `json:"status_message"`
 	// Mobile is optional: absent or null leaves the stored one, "" clears it. Changing another
-	// member's is the Administrator tier's (403 admin_tier_only below it).
+	// member's is the Administrator tier's (403 admin_tier_required below it). Who sets it is stored
+	// with it: the Administrator tier and staff set an admin-set number (an owner of imported
+	// customers); a member below the tier sets only their own, which names nothing until an admin
+	// re-saves it (lane OW round 1).
 	Mobile *string `json:"mobile" optional:"true"`
 }
 

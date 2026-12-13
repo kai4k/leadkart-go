@@ -8,15 +8,20 @@ import "fmt"
 // staff: a super user, an operator in the company, an impersonation session, which is Admin-equivalent)
 // who may act on t ([Actor.MayActOn]: rank, same company). Anyone else who may edit t's profile (a
 // manager over a report) is refused with [ErrAdminTierOnly].
-func (a Actor) MaySetMobile(t Member) error {
+//
+// byAdmin says whether the number the actor sets is admin-set (lane OW round 1, review I-2): it comes
+// from the actor's tier, never from self versus other, so an administrator's own number is admin-set and
+// a member below the tier sets only an unvetted number of their own. It is false whenever err is not nil.
+func (a Actor) MaySetMobile(t Member) (byAdmin bool, err error) {
+	admin := a.superUser || a.exemptOperatorIn(t.tenantID) || a.atAdminTier()
 	if a.valid && t.valid && t.id == a.membershipID {
-		return nil
+		return admin, nil
 	}
 	if err := a.MayActOn(t); err != nil {
-		return err
+		return false, err
 	}
-	if a.superUser || a.exemptOperatorIn(t.tenantID) || a.atAdminTier() {
-		return nil
+	if !admin {
+		return false, fmt.Errorf("%w: rank %d may not set another member's mobile", ErrAdminTierOnly, a.Rank())
 	}
-	return fmt.Errorf("%w: rank %d may not set another member's mobile", ErrAdminTierOnly, a.Rank())
+	return true, nil
 }

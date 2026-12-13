@@ -225,6 +225,7 @@ func cloneMembership(m *membership.Membership) *membership.Membership {
 		CreatedBy:          m.CreatedBy(),
 		ImportID:           m.ImportID(),
 		Mobile:             m.Mobile(),
+		MobileSetByAdmin:   m.MobileSetByAdmin(),
 	})
 }
 
@@ -631,11 +632,11 @@ func (f *FakeRepository) mobileTaken(m *membership.Membership, also []*membershi
 }
 
 // ListCurrentByMobiles answers, per mobile asked, the member of the tenant who has not left and holds it.
-func (f *FakeRepository) ListCurrentByMobiles(_ context.Context, tenantID tenant.ID, mobiles []string) (map[string]membership.ID, error) {
-	out := map[string]membership.ID{}
+func (f *FakeRepository) ListCurrentByMobiles(_ context.Context, tenantID tenant.ID, mobiles []string) (map[string]membership.MobileHolder, error) {
+	out := map[string]membership.MobileHolder{}
 	for _, m := range f.rows {
 		if m.TenantID() == tenantID && m.Mobile() != "" && m.Status() != membership.StatusLeft && slices.Contains(mobiles, m.Mobile()) {
-			out[m.Mobile()] = m.ID()
+			out[m.Mobile()] = membership.MobileHolder{ID: m.ID(), SetByAdmin: m.MobileSetByAdmin()}
 		}
 	}
 	return out, nil

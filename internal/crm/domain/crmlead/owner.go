@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/phone"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -79,9 +80,11 @@ func (l *CrmLead) ClaimOwner(keys OwnerKeys, member, batchID string, now time.Ti
 	return true, nil
 }
 
-// isOwnerMobile is the member mobile rule: +91, then 6 to 9, then nine digits.
+// isOwnerMobile is the member mobile rule, the one rule of an Indian mobile (phone.ParseIndianMobile) in its
+// stored E.164 form.
 func isOwnerMobile(s string) bool {
-	return isValidIndianMobile(s) && s[3] >= '6' && s[3] <= '9'
+	n, ok := phone.ParseIndianMobile(s)
+	return ok && n.String() == s
 }
 
 // OwnerKeySet is a set of member keys to look the waiting customers up by: mobiles (E.164) and emails
@@ -100,8 +103,8 @@ type OwnerWaits interface {
 	// ListIDsByPendingOwners answers the customers of tenantID waiting on one of keys, oldest first, at
 	// most limit of them.
 	ListIDsByPendingOwners(ctx context.Context, tenantID tenant.ID, keys OwnerKeySet, limit int) ([]ID, error)
-	// ListPendingOwners answers the keys each of ids still waits on; a customer that waits on nobody is
-	// absent.
+	// ListPendingOwners locks the customers of tenantID among ids that still wait on an owner (in id order)
+	// and answers the keys each waits on; a customer that waits on nobody is absent.
 	ListPendingOwners(ctx context.Context, tenantID tenant.ID, ids []ID) (map[ID]OwnerKeys, error)
 	// UpdateByIDs locks the leads of tenantID among ids (in id order), calls updateFn on each, and
 	// persists the ones that answer (true, nil) in one statement, draining their events together. Only

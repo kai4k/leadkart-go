@@ -607,15 +607,20 @@ ORDER  BY created_at, id
 LIMIT  sqlc.arg(row_limit)::int;
 
 -- name: ListPendingOwnersOfCrmLeads :many
--- The keys the given customers still wait on (the relink of CRM's own customers_imported: a member who
--- arrived while the chunk committed). A customer that waits on nobody is absent.
+-- The keys the given customers of the tenant still wait on, locked in id order (the relink resolves the
+-- owner of exactly the keys it then settles; one lock order with ListCrmLeadsForUpdate, which follows in
+-- the same transaction). A customer that waits on nobody is absent. tenant_id is bound on top of RLS.
 SELECT id, COALESCE(pending_owner_mobile, '')::text AS pending_owner_mobile, COALESCE(pending_owner_email, '')::text AS pending_owner_email
 FROM   crm.crm_leads
-WHERE  id = ANY(sqlc.arg(ids)::uuid[])
-  AND  (pending_owner_mobile IS NOT NULL OR pending_owner_email IS NOT NULL);
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+  AND  id = ANY(sqlc.arg(ids)::uuid[])
+  AND  (pending_owner_mobile IS NOT NULL OR pending_owner_email IS NOT NULL)
+ORDER  BY id
+FOR UPDATE;
 
 -- name: ListCrmLeadsForUpdate :many
--- CrmLeadRepository.UpdateByIDs: the leads, locked in id order (one lock order for every batch writer).
+-- CrmLeadRepository.UpdateByIDs: the leads, locked in id order (one lock order for every batch writer). tenant_id
+-- is bound on top of RLS.
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
        contact_name, phone_e164, city, district, pincode,
@@ -630,7 +635,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email
 FROM   crm.crm_leads
-WHERE  id = ANY(sqlc.arg(ids)::uuid[])
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+  AND  id = ANY(sqlc.arg(ids)::uuid[])
 ORDER  BY id
 FOR UPDATE;
 

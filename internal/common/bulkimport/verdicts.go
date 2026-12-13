@@ -12,7 +12,7 @@ type RowResult struct {
 	ID string `json:"id,omitzero"`
 	// Errors maps a row field to its codes, in the order they were found.
 	Errors map[string][]string `json:"errors,omitzero"`
-	// Warnings are codes that do not stop the row (none today).
+	// Warnings are codes that do not stop the row (the team import's mobile_invalid).
 	Warnings []string `json:"warnings,omitzero"`
 }
 

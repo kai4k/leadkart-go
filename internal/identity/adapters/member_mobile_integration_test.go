@@ -4,7 +4,8 @@
 // arch-test:no-timeout-needed — a handful of statements per test on t.Context().
 //
 // SQL-CONTRACT COVERAGE (lane OW): a member's mobile round-trips through every write path (one member,
-// a team import chunk, a profile write); uq_memberships_tenant_mobile refuses a number another current
+// a team import chunk, a profile write); who set it (admin-set or the member's own; round 1,
+// review I-2) round-trips beside it and the column refuses the flag without a number; uq_memberships_tenant_mobile refuses a number another current
 // member of the company holds (ErrMobileTaken) and frees it when they leave; reactivating a leaver whose
 // number is taken meanwhile is refused; the lookup by mobile answers current members of ONE company only.
 
@@ -55,7 +56,7 @@ func TestMemberMobile_RoundTripsAndIsFoundByMobile(t *testing.T) {
 
 	found, err := r.members.ListCurrentByMobiles(ctxOf(t, r.tn), r.tn, []string{mobileA, mobileB, ""})
 	require.NoError(t, err)
-	require.Equal(t, map[string]membership.ID{mobileA: m.ID()}, found)
+	require.Equal(t, map[string]membership.MobileHolder{mobileA: {ID: m.ID(), SetByAdmin: true}}, found, "the team import's number is admin-set")
 
 	// another company holds no member with this mobile, whatever this one does
 	other := newImportRig(t, r.pool)
@@ -120,7 +121,7 @@ func TestMemberMobile_ALeaverFreesTheNumber(t *testing.T) {
 	require.NoError(t, err, "the number is free once its holder left")
 	found, err = r.members.ListCurrentByMobiles(ctxOf(t, r.tn), r.tn, []string{mobileA})
 	require.NoError(t, err)
-	require.Equal(t, map[string]membership.ID{mobileA: successor.ID()}, found)
+	require.Equal(t, map[string]membership.MobileHolder{mobileA: {ID: successor.ID(), SetByAdmin: true}}, found)
 
 	err = r.members.UpdateByID(ctxOf(t, r.tn), r.tn, leaver.ID(), func(m *membership.Membership) (bool, error) {
 		return true, m.Reactivate(testNow)
@@ -140,4 +141,60 @@ func TestMemberMobile_TheColumnHoldsOnlyAnIndianMobile(t *testing.T) {
 		return err
 	})
 	require.ErrorContains(t, err, "chk_memberships_mobile_e164")
+}
+
+// Lane OW round 1 (review I-2): who set the number round-trips through every write path and the lookup by
+// mobile answers it (the clash check counts every holder; the owner directory only admin-set ones).
+func TestMemberMobile_WhoSetItRoundTrips(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t, repoFixture(t))
+	m, err := r.mobileMember(t, "")
+	require.NoError(t, err)
+	holder := func() membership.MobileHolder {
+		t.Helper()
+		got, err := r.members.GetByID(ctxOf(t, r.tn), r.tn, m.ID())
+		require.NoError(t, err)
+		found, err := r.members.ListCurrentByMobiles(ctxOf(t, r.tn), r.tn, []string{got.Mobile()})
+		require.NoError(t, err)
+		require.Equal(t, got.MobileSetByAdmin(), found[got.Mobile()].SetByAdmin, "the aggregate and the lookup agree")
+		return found[got.Mobile()]
+	}
+	change := func(f func(*membership.Membership) error) {
+		t.Helper()
+		require.NoError(t, r.members.UpdateByID(ctxOf(t, r.tn), r.tn, m.ID(), func(m *membership.Membership) (bool, error) {
+			return true, f(m)
+		}))
+	}
+
+	change(func(m *membership.Membership) error { return m.ChangeOwnMobile(mobileA, testNow) })
+	require.Equal(t, membership.MobileHolder{ID: m.ID()}, holder(), "the member's own number is held, not admin-set")
+	change(func(m *membership.Membership) error { return m.ChangeMobile(mobileA, testNow) })
+	require.Equal(t, membership.MobileHolder{ID: m.ID(), SetByAdmin: true}, holder(), "an admin's re-save endorses it")
+	change(func(m *membership.Membership) error { return m.ChangeMobile("", testNow) })
+	got, err := r.members.GetByID(ctxOf(t, r.tn), r.tn, m.ID())
+	require.NoError(t, err)
+	require.False(t, got.MobileSetByAdmin(), "no number, nothing admin-set")
+
+	// the batch insert and Add store it too (TestMemberMobile_RoundTripsAndIsFoundByMobile reads the batch's)
+	ps := awaiting(t, 1)
+	added, err := membership.New(membership.ID(ids.NewV7().String()), ps[0].ID(), r.tn, "", testNow)
+	require.NoError(t, err)
+	require.NoError(t, added.ChangeMobile(mobileB, testNow))
+	require.NoError(t, r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+		if err := r.persons.AddMany(ctx, ps); err != nil {
+			return err
+		}
+		return r.members.Add(ctx, added)
+	}))
+	found, err := r.members.ListCurrentByMobiles(ctxOf(t, r.tn), r.tn, []string{mobileB})
+	require.NoError(t, err)
+	require.Equal(t, map[string]membership.MobileHolder{mobileB: {ID: added.ID(), SetByAdmin: true}}, found)
+
+	// the database refuses an admin-set flag without a number
+	err = r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+		tx, _ := pg.TxFromContext(ctx)
+		_, err := tx.Exec(ctx, `UPDATE identity.tenant_memberships SET mobile_set_by_admin = true WHERE id = $1`, m.ID().String())
+		return err
+	})
+	require.ErrorContains(t, err, "chk_memberships_mobile_set_by_admin")
 }

@@ -524,8 +524,11 @@ func mayReturn(actor authority.Actor, m *membership.Membership, target authority
 	return nil
 }
 
-// setMobile applies a profile write's mobile: nil or the number the member already holds changes
-// nothing and asks no authority, so a form that resends the whole profile stays the editor's to send.
+// setMobile applies a profile write's mobile: nil changes nothing and asks no authority. Who sets the
+// number decides whether it is admin-set (lane OW round 1, review I-2: [authority.Actor.MaySetMobile]
+// answers it from the actor's tier). The number the member already holds asks the authority only to see
+// whether an admin re-saving it endorses it; a refusal there is a resend that changes nothing, so a form
+// that resends the whole profile stays the editor's to send.
 func setMobile(actor authority.Actor, m *membership.Membership, target authority.Member, raw *string, now time.Time) error {
 	if raw == nil {
 		return nil
@@ -534,11 +537,18 @@ func setMobile(actor authority.Actor, m *membership.Membership, target authority
 	if err != nil {
 		return err
 	}
+	byAdmin, err := actor.MaySetMobile(target)
 	if mobile == m.Mobile() {
-		return nil
+		if err != nil || !byAdmin {
+			return nil
+		}
+		return m.ChangeMobile(mobile, now)
 	}
-	if err := actor.MaySetMobile(target); err != nil {
+	if err != nil {
 		return err
 	}
-	return m.ChangeMobile(mobile, now)
+	if byAdmin {
+		return m.ChangeMobile(mobile, now)
+	}
+	return m.ChangeOwnMobile(mobile, now)
 }

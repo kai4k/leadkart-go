@@ -287,6 +287,7 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 	if err != nil {
 		return CreateUserResult{}, err
 	}
+	// Whoever may create members is admin-equivalent (MayCreateMembers): the number is admin-set.
 	if err := m.ChangeMobile(cmd.Mobile, now); err != nil {
 		return CreateUserResult{}, err
 	}

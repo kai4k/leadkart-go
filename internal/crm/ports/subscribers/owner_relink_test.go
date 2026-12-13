@@ -23,6 +23,7 @@ import (
 
 type recordingClaimer struct {
 	members []command.ClaimOwnersCommand
+	persons []command.ClaimForPersonCommand
 	waiting []command.ClaimWaitingCommand
 	out     command.ClaimOwnersResult
 	err     error
@@ -35,6 +36,11 @@ func (r *recordingClaimer) Handle(_ context.Context, cmd command.ClaimOwnersComm
 
 func (r *recordingClaimer) ClaimWaiting(_ context.Context, cmd command.ClaimWaitingCommand) (command.ClaimOwnersResult, error) {
 	r.waiting = append(r.waiting, cmd)
+	return r.out, r.err
+}
+
+func (r *recordingClaimer) ClaimForPerson(_ context.Context, cmd command.ClaimForPersonCommand) (command.ClaimOwnersResult, error) {
+	r.persons = append(r.persons, cmd)
 	return r.out, r.err
 }
 
@@ -62,17 +68,51 @@ func TestOwnerRelink_MembersWhoJoinedClaimTheirCustomers(t *testing.T) {
 	require.Contains(t, string(raw), "lead-1", "the audit row names what was claimed")
 }
 
-func TestOwnerRelink_AProfileUpdateClaimsOnlyWhenTheMemberHasAMobile(t *testing.T) {
+// Lane OW round 1 (review I-1, I-2): a profile update claims only when it says an admin set (or endorsed) the
+// member's mobile; the number rides no event, so CRM re-reads it. A designation-only edit, a member's own
+// number and a cleared number claim nothing.
+func TestOwnerRelink_AProfileUpdateClaimsOnlyForAnAdminSetMobile(t *testing.T) {
 	t.Parallel()
 	tid, m := uuid.New(), uuid.New()
 	c := &recordingClaimer{}
 	sub := subscribers.NewOwnerRelinkSubscriber(c)
 
-	require.NoError(t, sub.HandleProfileUpdated(ownerCtx(t, tid), &identityevents.MembershipProfileUpdatedV1{TenantIDClaim: tid, MembershipID: m}))
-	require.Empty(t, c.members, "a profile without a mobile claims nothing new")
+	for name, evt := range map[string]*identityevents.MembershipProfileUpdatedV1{
+		"a designation-only edit": {TenantIDClaim: tid, MembershipID: m, Designation: "Area Manager"},
+		"the member's own number": {TenantIDClaim: tid, MembershipID: m, MobileChanged: true},
+	} {
+		require.NoError(t, sub.HandleProfileUpdated(ownerCtx(t, tid), evt), name)
+		require.Empty(t, c.members, name)
+	}
 
-	require.NoError(t, sub.HandleProfileUpdated(ownerCtx(t, tid), &identityevents.MembershipProfileUpdatedV1{TenantIDClaim: tid, MembershipID: m, Mobile: "+919876543210"}))
-	require.Equal(t, []string{m.String()}, c.members[0].Members)
+	require.NoError(t, sub.HandleProfileUpdated(ownerCtx(t, tid), &identityevents.MembershipProfileUpdatedV1{TenantIDClaim: tid, MembershipID: m,
+		MobileChanged: true, MobileSetByAdmin: true}))
+	require.Equal(t, []command.ClaimOwnersCommand{{TenantID: tenantOf(tid), Members: []string{m.String()}}}, c.members)
+}
+
+// Lane OW round 1 (ruling 3, review M-4): a sign-in email changed by someone other than the member claims the
+// customers waiting on the new address, like a reactivation. The event is a platform event (no tenant
+// envelope): a company's change names the membership it re-addressed; a staff change re-addresses the
+// person in every company, so it is claimed for each of their current memberships. A member's own change
+// claims nothing.
+func TestOwnerRelink_AnEmailChangedByAnotherClaims(t *testing.T) {
+	t.Parallel()
+	tid, m, p := uuid.New(), uuid.New(), uuid.New()
+	c := &recordingClaimer{}
+	sub := subscribers.NewOwnerRelinkSubscriber(c)
+
+	require.NoError(t, sub.HandleEmailChanged(t.Context(), &identityevents.PersonEmailChangedV1{PersonID: p, TenantID: tid, MembershipID: m}))
+	require.Empty(t, c.members, "the member's own change claims nothing")
+	require.Empty(t, c.persons)
+
+	require.NoError(t, sub.HandleEmailChanged(t.Context(), &identityevents.PersonEmailChangedV1{PersonID: p, TenantID: tid, MembershipID: m, ChangedByAnother: true}))
+	require.Equal(t, []command.ClaimOwnersCommand{{TenantID: tenantOf(tid), Members: []string{m.String()}}}, c.members, "no envelope needed")
+
+	require.NoError(t, sub.HandleEmailChanged(t.Context(), &identityevents.PersonEmailChangedV1{PersonID: p, ChangedByAnother: true}))
+	require.Equal(t, []command.ClaimForPersonCommand{{PersonID: p.String()}}, c.persons, "a staff change fans out over the person")
+
+	c.err = errors.New("db down")
+	require.Error(t, sub.HandleEmailChanged(t.Context(), &identityevents.PersonEmailChangedV1{PersonID: p, ChangedByAnother: true}))
 }
 
 func TestOwnerRelink_AReturningMemberClaims(t *testing.T) {
@@ -115,14 +155,14 @@ func TestOwnerRelink_RefusesAForeignEnvelopeAndRetriesAFailure(t *testing.T) {
 	require.False(t, messaging.IsNonRetryable(err))
 }
 
-func TestOwnerRelinkHandlers_AreFourAndReplaySafe(t *testing.T) {
+func TestOwnerRelinkHandlers_AreFiveAndReplaySafe(t *testing.T) {
 	t.Parallel()
 	require.Empty(t, subscribers.OwnerRelinkHandlers(nil))
 	hs := subscribers.OwnerRelinkHandlers(subscribers.NewOwnerRelinkSubscriber(&recordingClaimer{}))
-	require.Len(t, hs, 4)
+	require.Len(t, hs, 5)
 	names := messaging.ReplaySafeHandlerNames(hs)
 	for _, want := range []string{subscribers.HandlerOwnerRelinkMembers, subscribers.HandlerOwnerRelinkProfile,
-		subscribers.HandlerOwnerRelinkReactivated, subscribers.HandlerOwnerRelinkCustomers} {
+		subscribers.HandlerOwnerRelinkReactivated, subscribers.HandlerOwnerRelinkCustomers, subscribers.HandlerOwnerRelinkEmailChanged} {
 		require.True(t, slices.Contains(names, want), "%s is replay-safe", want)
 	}
 }

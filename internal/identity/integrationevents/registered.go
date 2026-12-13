@@ -33,7 +33,6 @@ type MemberRegisteredItem struct {
 	PersonID        uuid.UUID `json:"person_id"`
 	ReportsTo       uuid.UUID `json:"reports_to,omitzero"`
 	ReportsToActive bool      `json:"reports_to_active"`
-	Mobile          string    `json:"mobile,omitzero"` // E.164; set when the member has one (lane OW: CRM matches imported owners)
 }
 
 // Topic returns the canonical wire alias.
@@ -78,7 +77,7 @@ func MembersRegistered(rs []membership.Registered) ([]MembersRegisteredV1, error
 			}
 			out = append(out, e)
 		}
-		item := MemberRegisteredItem{MembershipID: mustParseUUID(r.MembershipID.String()), PersonID: mustParseUUID(r.PersonID.String()), ReportsToActive: r.ReportsToActive, Mobile: r.Mobile}
+		item := MemberRegisteredItem{MembershipID: mustParseUUID(r.MembershipID.String()), PersonID: mustParseUUID(r.PersonID.String()), ReportsToActive: r.ReportsToActive}
 		if !r.ReportsTo.IsZero() {
 			item.ReportsTo = mustParseUUID(r.ReportsTo.String())
 		}

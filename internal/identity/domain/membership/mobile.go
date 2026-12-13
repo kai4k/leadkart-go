@@ -39,12 +39,37 @@ func ParseMobile(raw string) (string, error) {
 // on record, though it names them no longer (the unique index and every lookup skip leavers).
 func (m *Membership) Mobile() string { return m.mobile }
 
-// ChangeMobile sets the member's mobile (raw as [ParseMobile] reads it; blank clears it). The same number
-// again changes nothing. The change is part of the profile: it records ONE [ProfileUpdatedEvent] that
-// states the whole profile, folded into the one a profile edit of the same command already recorded; on
-// a member not stored yet it rides their [Registered] event instead (the batch insert drains nothing
-// else). A number another current member holds is refused when it is stored ([ErrMobileTaken]).
+// MobileSetByAdmin reports whether the member's mobile was set, or last endorsed, by an admin: someone at
+// the Administrator tier, a super user or LeadKart staff in the company, the team import, or whoever
+// created the member with it. Only such a number names the member as the owner of imported customers
+// (lane OW round 1, review I-2); a number the member set themself is kept, but moves nothing. False
+// without a mobile.
+func (m *Membership) MobileSetByAdmin() bool { return m.mobileSetByAdmin }
+
+// ChangeMobile sets the member's mobile as an admin (raw as [ParseMobile] reads it; blank clears it); the
+// caller has decided the actor is admin-equivalent (authority.Actor.MaySetMobile). The number is then
+// admin-set ([Membership.MobileSetByAdmin]). The same number again changes nothing, unless the member set
+// it themself: an admin re-saving it endorses it. A number another current member holds is refused when it
+// is stored ([ErrMobileTaken]).
 func (m *Membership) ChangeMobile(raw string, now time.Time) error {
+	mobile, err := ParseMobile(raw)
+	if err != nil {
+		return err
+	}
+	byAdmin := mobile != ""
+	if mobile == m.mobile && byAdmin == m.mobileSetByAdmin {
+		return nil
+	}
+	if !m.foldMobile(mobile, byAdmin) {
+		m.recordEvent(m.mobileUpdated(byAdmin, now))
+	}
+	return nil
+}
+
+// ChangeOwnMobile sets the member's mobile as the member themself, below the Administrator tier: the number
+// is kept but not admin-set, so it names them the owner of nothing. The same number again changes nothing
+// and keeps an admin's endorsement.
+func (m *Membership) ChangeOwnMobile(raw string, now time.Time) error {
 	mobile, err := ParseMobile(raw)
 	if err != nil {
 		return err
@@ -52,21 +77,37 @@ func (m *Membership) ChangeMobile(raw string, now time.Time) error {
 	if mobile == m.mobile {
 		return nil
 	}
-	m.mobile = mobile
+	if !m.foldMobile(mobile, false) {
+		m.recordEvent(m.mobileUpdated(false, now))
+	}
+	return nil
+}
+
+// foldMobile stores the number and who set it. The change is part of the profile: it is ONE
+// [ProfileUpdatedEvent] saying the mobile changed and whether an admin set it (never the number). It folds
+// into the one a profile edit of the same command already recorded, and on a member not stored yet it rides
+// their [Registered] event (the batch insert drains nothing else): foldMobile answers whether it did, and
+// the caller records [Membership.mobileUpdated] otherwise.
+func (m *Membership) foldMobile(mobile string, byAdmin bool) bool {
+	m.mobile, m.mobileSetByAdmin = mobile, byAdmin
 	for i, e := range m.events {
 		switch ev := e.(type) {
 		case Registered:
-			ev.Mobile = mobile
-			m.events[i] = ev
-			return nil
+			return true
 		case ProfileUpdatedEvent:
-			ev.Mobile = mobile
+			ev.MobileChanged, ev.MobileSetByAdmin = true, byAdmin
 			m.events[i] = ev
-			return nil
+			return true
 		}
 	}
-	m.recordEvent(m.profileUpdated(now))
-	return nil
+	return false
+}
+
+// mobileUpdated is the [ProfileUpdatedEvent] of a mobile change alone.
+func (m *Membership) mobileUpdated(byAdmin bool, now time.Time) ProfileUpdatedEvent {
+	ev := m.profileUpdated(now)
+	ev.MobileChanged, ev.MobileSetByAdmin = true, byAdmin
+	return ev
 }
 
 // profileUpdated is the [ProfileUpdatedEvent] of the member's profile as it is now.
@@ -78,7 +119,13 @@ func (m *Membership) profileUpdated(now time.Time) ProfileUpdatedEvent {
 		Designation:   m.designation,
 		Department:    m.department,
 		StatusMessage: m.statusMessage,
-		Mobile:        m.mobile,
 		At:            now.UTC(),
 	}
+}
+
+// MobileHolder is the current member who holds a mobile ([Repository.ListCurrentByMobiles]) and whether the
+// number is admin-set.
+type MobileHolder struct {
+	ID         ID
+	SetByAdmin bool
 }

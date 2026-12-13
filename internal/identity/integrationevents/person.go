@@ -133,7 +133,13 @@ type PersonEmailChangedV1 struct {
 	RequestID          string    `json:"request_id,omitempty"`
 	NotifyTenantID     string    `json:"notify_tenant_id,omitempty"`
 	NotifyMembershipID string    `json:"notify_membership_id,omitempty"`
-	OccurredAtUTC      time.Time `json:"occurred_at_utc"`
+	// MembershipID is the membership a company's change re-addressed (absent on a staff change, which re-addresses
+	// the person in every company). ChangedByAnother: someone other than the member made the change (an admin,
+	// an approver, LeadKart staff), so the new address may give the member the imported customers waiting on it
+	// (lane OW round 1); a member's own change moves nothing.
+	MembershipID     uuid.UUID `json:"membership_id,omitzero"`
+	ChangedByAnother bool      `json:"changed_by_another,omitzero"`
+	OccurredAtUTC    time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

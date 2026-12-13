@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -108,8 +109,8 @@ func TestImportCustomers_OwnerFromTheWorkbook(t *testing.T) {
 		}
 		require.Equal(t, []string{a, "", "", b, "", ""}, assignees)
 		require.Equal(t, []completeness.Note{{Field: "owner_mobile", Code: command.NoteNoMember, Original: "****4321"}}, got.Rows[1].Notes)
-		require.Equal(t, []completeness.Note{{Field: "owner_mobile", Code: completeness.NoteInvalid, Original: "12345"},
-			{Field: "owner_email", Code: completeness.NoteInvalid, Original: "not-an-address"}}, got.Rows[2].Notes)
+		require.Equal(t, []completeness.Note{{Field: "owner_mobile", Code: completeness.NoteInvalid, Original: "****2345"},
+			{Field: "owner_email", Code: completeness.NoteInvalid, Original: "***"}}, got.Rows[2].Notes, "an invalid key is quoted masked too (review M+-2)")
 		require.Equal(t, []completeness.Note{{Field: "owner_mobile", Code: command.NoteOwnerConflict, Original: "****2345"}}, got.Rows[3].Notes)
 		require.Equal(t, []completeness.Note{{Field: "owner_email", Code: command.NoteNoMember, Original: "n***@owner.test"}}, got.Rows[4].Notes)
 		require.Equal(t, []string{crmlead.FieldOwner}, completeness.Fields(got.Rows[5].MissingFields))
@@ -172,4 +173,105 @@ func TestClaimOwners(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string][]crmlead.ID{a: {waitingID}}, out.Claimed)
 	require.Equal(t, a, r.leads.ByID[waitingID].AssigneeMembershipID())
+}
+
+// leftMeanwhile is a directory whose member left after the claim read their keys: they still hold them
+// (OwnerKeysOf ran first), but the company's current members, read once the customers are locked, no
+// longer include them.
+type leftMeanwhile struct{ owners }
+
+func (leftMeanwhile) MembersByOwnerKeys(context.Context, tenant.ID, crmlead.OwnerKeySet) (command.OwnerMatches, error) {
+	return command.OwnerMatches{ByMobile: map[string]string{}, ByEmail: map[string]string{}}, nil
+}
+
+// failingCommit runs the claim's transaction and then fails to commit it: everything the closure did is
+// rolled back.
+type failingCommit struct{}
+
+func (failingCommit) WithinTenantTx(ctx context.Context, _ string, fn func(ctx context.Context) error) error {
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	return errors.New("commit failed")
+}
+
+// Lane OW round 1 (review M+-3, M-3): the owner of a waiting customer is the directory's answer for the keys
+// the customer waits on, read once it is locked, whichever member's event asked: the email's holder wins
+// over the mobile's even when the mobile's holder triggered the claim, and a member who left after their
+// keys were read is given nothing (the customer keeps waiting).
+func TestClaimOwners_TheDirectoryDecidesOnceTheCustomersAreLocked(t *testing.T) {
+	t.Parallel()
+	a, b, c := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	dir := owners{}
+	r := newOwnerRig(dir)
+	res := r.commit(t, uuid.New(), withOwner(fullCustomer("C1"), "9829012345", ownEmail), withOwner(fullCustomer("C2"), "9829012399", ""))
+	both, leaverOnly := crmlead.ID(res.Rows[0].ID), crmlead.ID(res.Rows[1].ID)
+	dir[a], dir[b] = crmlead.OwnerKeys{Mobile: ownMobile}, crmlead.OwnerKeys{Email: ownEmail}
+	claim := command.NewClaimOwnersHandler(crmleadtest.InlineTenantUoW{}, r.leads, dir, r.history, func() time.Time { return importAt }, newTestHistoryID, uuid.New)
+
+	out, err := claim.Handle(t.Context(), command.ClaimOwnersCommand{TenantID: importTenant, Members: []string{a}})
+	require.NoError(t, err)
+	require.Equal(t, map[string][]crmlead.ID{b: {both}}, out.Claimed, "the email wins, whoever's event asked")
+	require.Equal(t, b, r.leads.ByID[both].AssigneeMembershipID())
+
+	gone := leftMeanwhile{owners{c: {Mobile: "+919829012399"}}}
+	claim = command.NewClaimOwnersHandler(crmleadtest.InlineTenantUoW{}, r.leads, gone, r.history, func() time.Time { return importAt }, newTestHistoryID, uuid.New)
+	out, err = claim.Handle(t.Context(), command.ClaimOwnersCommand{TenantID: importTenant, Members: []string{c}})
+	require.NoError(t, err)
+	require.Empty(t, out.Claimed, "a leaver is given nothing")
+	require.Empty(t, r.leads.ByID[leaverOnly].AssigneeMembershipID())
+	require.Equal(t, crmlead.OwnerKeys{Mobile: "+919829012399"}, r.leads.ByID[leaverOnly].PendingOwner(), "the customer keeps waiting")
+}
+
+// Lane OW round 1 (review M+-1): a round whose transaction does not commit names nobody as given anything.
+func TestClaimOwners_AFailedRoundClaimsNothing(t *testing.T) {
+	t.Parallel()
+	for name, run := range map[string]func(command.ClaimOwnersHandler, string, crmlead.ID) (command.ClaimOwnersResult, error){
+		"a member's keys": func(h command.ClaimOwnersHandler, member string, _ crmlead.ID) (command.ClaimOwnersResult, error) {
+			return h.Handle(t.Context(), command.ClaimOwnersCommand{TenantID: importTenant, Members: []string{member}})
+		},
+		"a chunk's customers": func(h command.ClaimOwnersHandler, _ string, id crmlead.ID) (command.ClaimOwnersResult, error) {
+			return h.ClaimWaiting(t.Context(), command.ClaimWaitingCommand{TenantID: importTenant, LeadIDs: []crmlead.ID{id}})
+		},
+	} {
+		a := uuid.NewString()
+		dir := owners{}
+		r := newOwnerRig(dir)
+		res := r.commit(t, uuid.New(), withOwner(fullCustomer("C1"), "9829012345", ""))
+		dir[a] = crmlead.OwnerKeys{Mobile: ownMobile}
+		claim := command.NewClaimOwnersHandler(failingCommit{}, r.leads, dir, r.history, func() time.Time { return importAt }, newTestHistoryID, uuid.New)
+		out, err := run(claim, a, crmlead.ID(res.Rows[0].ID))
+		require.Error(t, err, name)
+		require.Empty(t, out.Claimed, name)
+	}
+}
+
+// personMemberships is Identity's answer to a person's current memberships, by company.
+type personMemberships map[string]map[tenant.ID][]string
+
+func (p personMemberships) CurrentMembershipsOf(_ context.Context, personID string) (map[tenant.ID][]string, error) {
+	return p[personID], nil
+}
+
+// Lane OW round 1 (ruling 3, review M-4): LeadKart staff changing a person's sign-in email re-addresses them in
+// every company, so the customers waiting on the new address are claimed in each company the person is a
+// current member of, by that membership.
+func TestClaimOwners_ForAPersonInEveryCompany(t *testing.T) {
+	t.Parallel()
+	a, person := uuid.NewString(), uuid.NewString()
+	dir := owners{}
+	r := newOwnerRig(dir)
+	res := r.commit(t, uuid.New(), withOwner(fullCustomer("C1"), "", ownEmail))
+	dir[a] = crmlead.OwnerKeys{Email: ownEmail}
+	persons := personMemberships{person: {importTenant: {a}}}
+	claim := command.NewClaimOwnersHandler(crmleadtest.InlineTenantUoW{}, r.leads, dir, r.history, func() time.Time { return importAt }, newTestHistoryID, uuid.New).
+		WithPersons(persons)
+
+	out, err := claim.ClaimForPerson(t.Context(), command.ClaimForPersonCommand{PersonID: person})
+	require.NoError(t, err)
+	require.Equal(t, map[string][]crmlead.ID{a: {crmlead.ID(res.Rows[0].ID)}}, out.Claimed)
+
+	out, err = claim.ClaimForPerson(t.Context(), command.ClaimForPersonCommand{PersonID: uuid.NewString()})
+	require.NoError(t, err)
+	require.Empty(t, out.Claimed, "a person in no company claims nothing")
 }
