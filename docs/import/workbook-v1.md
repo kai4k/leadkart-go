@@ -10,7 +10,7 @@ This is the contract between whatever builds an import workbook (a MARG exporter
 - Unknown sheets and unknown columns are ignored with a warning. Missing optional columns are fine.
 - A known column that appears twice in a sheet's header refuses that sheet, naming the column. An unknown column that appears twice is ignored with a warning.
 - Merged cells read only in their top-left cell. The importer warns once per merged range, naming it.
-- A missing `Source key` column or a missing name column refuses that sheet only, not the workbook. Open bills is the exception: its name column, `Bill number`, is required only on a bill, so a sheet without it is read (an opening difference needs none; Go sends each bill back to be fixed).
+- A missing `Source key` column or a missing name column refuses that sheet only, not the workbook. Open bills has no name column: `Bill number` is optional, so a sheet without it is read (an opening difference has none, an on-account entry's is optional, and a bill without one lands incomplete).
 - Importer columns hold values, never formulas. A formula cell with no stored value reads as empty, and the importer names the sheet and cell in a warning. It never sends formula text.
 - `Notes` and `Filled from` are information columns. They are never sent to the server. The importer writes its own notes and the server's notes into the result workbook.
 
@@ -63,7 +63,7 @@ The `Read me` sheet holds one label per row: the label in column A, its value in
 
 Every sheet starts with `Source key`: required, opaque, at most 200 characters, unique within its sheet and stable across exports, so that running a workbook again is safe. The exporter keeps it stable. For MARG it is the MARG code, and a batch's key is `<item>|<batch>|<expiry>|<mrp>`. Keys are unique per kind only: product `1001` and supplier `1001` can both exist, and so can a customer's bill and a supplier's bill of one Open bills sheet. A link column (`Product key`, `Manufacturer key`, `Contract manufacturer key`, `Party key`) names a source key on its parent sheet.
 
-Only `Source key` and each sheet's name column are required. On Open bills, `Bill number` is required only when `Entry` is `Bill`.
+Only `Source key` and each sheet's name column are required. Open bills has no name column: only its `Source key` is required.
 
 ## Dry run of the whole workbook
 
@@ -76,7 +76,7 @@ The bound is per link column: a chunk of 500 rows references at most 500 parents
 
 ### Unique values across chunks: `assume_taken`
 
-A sheet goes in chunks of at most 500 rows, and a unique value can repeat across them: a customer's phone, a supplier's GSTIN (an active row), a product's SKU, a batch number under its product, an opening bill's natural key (party, bill number, bill date) or a party's one opening difference. A commit sees the earlier chunk's record; a dry run lands nothing, so without help it would call the repeat created. Go judges the values, the importer only carries them (owner, 2026-12-14):
+A sheet goes in chunks of at most 500 rows, and a unique value can repeat across them: a customer's phone, a supplier's GSTIN (an active row), a product's SKU, a batch number under its product, an opening bill's natural key (party, bill number, bill date), a numbered on-account entry's (the same) or a party's one opening difference. A commit sees the earlier chunk's record; a dry run lands nothing, so without help it would call the repeat created. Go judges the values, the importer only carries them (owner, 2026-12-14):
 
 - every created or incomplete row's answer names the values it takes, `takes`: opaque strings the importer never reads;
 - a chunk carries `assume_taken`, `{value: source_key}`: the values its rows take that an earlier chunk of the same import took, each with the row that took it first. Go answers such a row `to_fix` `clashes_with` with `ref` naming that row, as it answers a repeat inside one chunk (a customer's phone instead lands blanked, below). On a dry run the earlier row stands for the record it would land; on a commit the record decides and the reason names it too (`record_id`), and Go names the earlier row only when that record is the one this import landed under its key (a claim against another import's or a hand-made record names the record alone);
@@ -201,8 +201,8 @@ The customer `Name` is the lead's title. `Contact name` is the person to speak t
 | `Source key` | `source_key` | text | Yes |
 | `Party kind` | `party_kind` | choice: Customer, Supplier |  |
 | `Party key` | `party_key` | text |  |
-| `Entry` | `entry` | choice: Bill, Opening difference |  |
-| `Bill number` | `bill_number` | text | When Entry is Bill |
+| `Entry` | `entry` | choice: Bill, Opening difference, On-account receipt, On-account payment |  |
+| `Bill number` | `bill_number` | text |  |
 | `Bill date` | `bill_date` | date |  |
 | `Due date` | `due_date` | date |  |
 | `Bill amount (₹)` | `bill_amount` | money |  |
@@ -210,6 +210,21 @@ The customer `Name` is the lead's title. `Contact name` is the person to speak t
 | `Notes` |  | text |  |
 | `Filled from` |  | text |  |
 
-Defaults: `Entry` is Bill when empty. `Party kind` says whether `Party key` names a customer or a supplier. `Open amount (₹)` is positive when the party is owed to us or we owe them, and negative for an advance. There is one `Opening difference` entry per party whose ledger total differs from the sum of its open bills.
+Defaults: `Entry` is Bill when empty. `Party kind` says whether `Party key` names a customer or a supplier. `Open amount (₹)` is positive when the party is owed to us or we owe them, and negative for an advance. There is one `Opening difference` entry per party whose ledger total differs from the sum of its open bills and on-account entries.
 
-Each opening is posted once (final review I1): a bill once per party, `Bill number` and `Bill date` (bill numbers repeat across financial years; the date tells them apart), an `Opening difference` once per party. A row naming one already posted under another `Source key` (a repeated key suffixed `#2`, or a re-export whose key changed) goes to the Import inbox as clashing with that opening, never posted twice. A dry run compares each row with the openings already posted, with the rows of its own chunk and, through `assume_taken`, with the rows of earlier chunks, so it answers a repeat as the commit does. A `Bill date` after the company's business day is invalid.
+**A bill without a number** (owner, 2026-12-14). MARG keeps some bills without a number (invoice type I). Such a row lands, incomplete: `bill_number` is in its `missing_fields` (it blocks nothing), so the company can fill it in later, and no number is made up. It is posted once by its `Source key` only: two bills of one party without a number both land, on one date too.
+
+**On-account entries** (owner, 2026-12-14). A receipt or payment the old books never set against a bill (MARG writes it as bill `*`, invoice type O) is not a bill: it is an `On-account receipt` on a Customer row (money the customer paid us) or an `On-account payment` on a Supplier row (money we paid the supplier). It lands as a credit on the party's account: it counts in the party's balance, is never due, aged or reminded of, and no payment is ever set against it (applying it to a bill after the cut-over is a later feature). Each fault goes to the Import inbox, with a reason on its member, unless the table says otherwise:
+
+| Member | Rule for an on-account entry |
+|---|---|
+| `entry` | Matches the party kind: `On-account receipt` on a Supplier row, or `On-account payment` on a Customer row, is invalid. |
+| `bill_number` | The voucher reference. Optional; at most 100 characters. |
+| `bill_date` | The voucher date. Required; not after the company's business day, as for a bill. |
+| `due_date` | Does not apply: a value is left out with a note (`not_applicable`) and the row still lands. |
+| `bill_amount` | Does not apply: a value is left out with a note (`not_applicable`) and the row still lands. |
+| `open_amount` | Required and below zero: an on-account entry is a credit. Zero or above is invalid. |
+
+The exporter keeps each party's control total: its open bills, its on-account entries and its `Opening difference` add up to its ledger balance.
+
+Each opening is posted once (final review I1): a bill with a `Bill number` once per party, number and `Bill date` (bill numbers repeat across financial years; the date tells them apart), an on-account entry with a `Bill number` once per party, number and date too, an `Opening difference` once per party. A bill or an on-account entry without a `Bill number` has no such key: only its `Source key` protects it. A row naming one already posted under another `Source key` (a repeated key suffixed `#2`, or a re-export whose key changed) goes to the Import inbox as clashing with that opening, never posted twice. A dry run compares each row with the openings already posted, with the rows of its own chunk and, through `assume_taken`, with the rows of earlier chunks, so it answers a repeat as the commit does. A `Bill date` after the company's business day is invalid.

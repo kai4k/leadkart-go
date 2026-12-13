@@ -55,11 +55,8 @@ func sheetsAsRows(sheets []workbook.Sheet) []string {
 				typ += ": " + strings.Join(c.Choices, ", ")
 			}
 			req := ""
-			switch {
-			case c.Required:
+			if c.Required {
 				req = "Yes"
-			case c.RequiredWhen != "":
-				req = "When " + c.RequiredWhen
 			}
 			out = append(out, strings.Join([]string{"`" + c.Name + "`", member(c.Member), typ, req}, "|"))
 		}
@@ -97,21 +94,21 @@ func TestV1_OnlySourceKeyAndTheNameColumnAreRequired(t *testing.T) {
 		require.Equal(t, "Source key", s.Columns[0].Name)
 		for _, c := range s.Columns {
 			named := c.Name == "Source key" || c.Name == s.NameColumn
-			require.Equal(t, named, c.Required || c.RequiredWhen != "", s.Name+"/"+c.Name)
-			require.False(t, c.Required && c.RequiredWhen != "", s.Name+"/"+c.Name)
+			require.Equal(t, named, c.Required, s.Name+"/"+c.Name)
 		}
 	}
 }
 
-// An opening difference has no bill number: the column is required only on a bill (the carry from
-// Task 1), so a sheet without it is read and the importer never refuses a row for it; Go judges.
-func TestV1_BillNumberIsRequiredOnlyOnABill(t *testing.T) {
+// Bill number is never required (owner 2026-12-14): a difference has none, an on-account entry's is
+// optional, and a bill without one lands incomplete (MARG bills of invoice type I have none). Open bills
+// has no name column: a sheet without Bill number is read, and Go judges each row.
+func TestV1_BillNumberIsNeverRequired(t *testing.T) {
 	t.Parallel()
 	bills := workbook.V1()[4]
+	require.Empty(t, bills.NameColumn)
 	c, ok := bills.Column("Bill number")
 	require.True(t, ok)
 	require.False(t, c.Required)
-	require.Equal(t, "Entry is Bill", c.RequiredWhen)
 }
 
 func TestV1_InformationColumnsComeLastAndCarryNoMember(t *testing.T) {

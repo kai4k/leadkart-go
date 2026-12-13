@@ -6495,7 +6495,9 @@ paths:
         Kinds `full` (a receipt) and `refund` only, never by cheque (ruling 17: an opening receivable
         takes payments, not cheque allocations). The receivable's outstanding moves in the same
         transaction. Unknown, or its customer outside the caller's lead scope: 404
-        `opening_receivable_not_found`, nothing written. Gate `orders.payments.record`.
+        `opening_receivable_not_found`, nothing written. An on-account receipt is a credit on the customer's
+        account, never paid: 409 `on_account_not_payable`, nothing written (applying it to a bill is a later
+        feature). Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
         - { $ref: '#/components/parameters/OpeningReceivableId' }
@@ -6517,7 +6519,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { description: "`opening_receivable_not_found`; nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`payment_duplicate_reference`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`payment_duplicate_reference`; `on_account_not_payable` (an on-account receipt takes no payment)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`validation_failed` (a token or cheque payment, or another validation); `external_reference_too_long`, `notes_too_long` and the invalid-character codes as for an order's payment", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -6977,27 +6979,34 @@ paths:
       summary: Post customers' open bills as opening receivables, row by row (workbook importer)
       description: |
         Workbook importer (ADR 0081), the Open bills sheet's customer rows, chunked and answered as the Customers
-        sheet is (dry run, then commit; `created`, `already_there` or `to_fix`, never `incomplete`: an entry has no
-        gaps). `party_key` names the customer by the `source_key` its `customer_accounts` row landed under; a row
+        sheet is (dry run, then commit; `created`, `incomplete`, `already_there` or `to_fix`: a bill without its
+        `bill_number` is `incomplete`, see below). `party_key` names the customer by the `source_key` its `customer_accounts` row landed under; a row
         naming one not landed yet is `to_fix` `waiting_for` it, and the Import inbox retries the row when it lands.
         A row is `OpeningReceivableImportRow`; a supplier's rows are Purchase's `opening_payables` kind, and a
         `party_kind` member is refused (400, `errors` names `rows`). A landed row is an Orders opening receivable
         (`GET /orders/opening-receivables/{id}`) carrying the row's `source_key`: a rerun of the workbook answers
-        `already_there` and posts nothing twice. Each is also posted once per natural key: a bill once per
-        (customer, `bill_number`, `bill_date`), an opening difference once per customer; a row naming one already
-        posted under another `source_key` is `to_fix` `clashes_with`.
+        `already_there` and posts nothing twice. Each is also posted once per natural key: a bill or an on-account
+        receipt with a number, once per (customer, `bill_number`, `bill_date`), an opening difference once per
+        customer (a bill or an on-account receipt without a number has none: only its `source_key` protects it); a row naming
+        one already posted under another `source_key` is `to_fix` `clashes_with`.
 
-        `entry` is `Bill` (the default) or `Opening difference` (the customer's ledger total less its open bills; no
-        bill number). `bill_number` is required only for a bill. `bill_date` (YYYY-MM-DD) and a non-zero `open_amount`
+        `entry` is `Bill` (the default), `Opening difference` (the customer's ledger total less its open bills and
+        on-account receipts; no bill number) or `On-account receipt` (money the customer paid that the old books never
+        set against a bill: a credit on its account, kind `on_account`, never due, aged or paid; `bill_number` is the
+        voucher's, optional; `open_amount` below zero; a `due_date` or `bill_amount` is left out with a `notes` entry
+        `not_applicable`, and the row still lands). `On-account payment` is a supplier's: `invalid` here.
+        `bill_number` is optional: a bill without one (MARG keeps some, invoice type I) lands `incomplete`, its
+        `missing_fields` `[{field: bill_number, blocks: []}]`, and no number is made up. `bill_date` (YYYY-MM-DD) and a non-zero `open_amount`
         (rupees, at most 2 decimals; negative is an advance received) are required. `due_date` is kept when given
         (never before the bill date); else it is the bill date plus the customer account's terms, else the company
         default (`credit.default_terms_days`). `bill_amount` is information only: a value that is not money is left
         out with a `notes` entry.
 
-        `to_fix` reasons: `required` (`source_key`, `party_key`, `bill_number` of a bill, `bill_date`, `open_amount`),
+        `to_fix` reasons: `required` (`source_key`, `party_key`, `bill_date`, `open_amount`),
         `invalid` (`entry`, `bill_date`, one after the company's business day included, `due_date`, `open_amount`, zero
-        included), `too_long` (`source_key`, `party_key`, `bill_number` over 100 characters), `invalid_characters`
-        (U+0000 in any cell), `duplicate_in_workbook`, `clashes_with` (`field` `bill_number` for a bill, `entry` for an
+        included, and zero or above on an on-account receipt), `too_long` (`source_key`, `party_key`, `bill_number` over
+        100 characters), `invalid_characters` (U+0000 in any cell), `duplicate_in_workbook`, `clashes_with` (`field`
+        `bill_number` for a bill or an on-account receipt, `entry` for an
         opening difference; `record_id` the opening already posted with that natural key; a repeat of an earlier row
         of the chunk names it in `ref` and, on a commit, its new opening in `record_id`), `waiting_for` (`field`
         `party_key`, `ref` the customer account not landed yet).
@@ -9312,21 +9321,29 @@ paths:
 
         Every row ends in one state:
         - `created`: an opening payable (`id`; none on a dry run). A bill is owed (a positive `open_amount`); a
-          negative one is an advance the company paid, which stands on the supplier's account.
+          negative one is an advance the company paid, which stands on the supplier's account. An `On-account
+          payment` (money the company paid that the old books never set against a bill) is kind `on_account`: a
+          credit on the supplier's account, never due, aged or paid; its `open_amount` is below zero, its
+          `bill_number` (the voucher's) optional, and a `due_date` or `bill_amount` is left out with a `notes` entry
+          `not_applicable` (the row still lands).
+        - `incomplete`: a bill without its `bill_number` (MARG keeps some, invoice type I), posted as `created` is,
+          with `missing_fields` `[{field: bill_number, blocks: []}]`; no number is made up.
         - `already_there`: its source key was imported before; skipped, `id` names that opening payable.
         - `to_fix`: `reasons` say why, and its `notes` too; a commit holds the row in the Import inbox.
           `required` / `too_long` / `invalid_characters` on `source_key`; `duplicate_in_workbook` (the key on an
-          earlier row of the import; `ref` names it); `required` on `party_key`, `bill_number` (a bill), `bill_date`
-          or `open_amount`; `invalid` on `entry` (neither Bill nor Opening difference), `bill_date` (not a
+          earlier row of the import; `ref` names it); `required` on `party_key`, `bill_date`
+          or `open_amount`; `invalid` on `entry` (none of Bill, Opening difference and On-account payment: an
+          `On-account receipt` is a customer's), `bill_date` (not a
           YYYY-MM-DD date, or after the company's business day), `due_date` (not a date, or before the bill date) or
-          `open_amount` (not money, or zero); `waiting_for` on `party_key` (`ref` names the supplier row the bill
+          `open_amount` (not money, or zero; zero or above on an on-account payment); `waiting_for` on `party_key` (`ref` names the supplier row the bill
           waits for: no supplier carries that source key yet, or its row is still to fix; the retry lands it once
-          the supplier is there); `clashes_with` on `bill_number` (a bill) or `entry` (a difference), the entry
+          the supplier is there); `clashes_with` on `bill_number` (a bill or an on-account payment) or `entry` (a difference), the entry
           already posted for that natural key (`record_id`), or an earlier row of the chunk (`ref`, and the
-          `record_id` it posted). A bill's natural key is its supplier, number and bill date; a supplier has one
+          `record_id` it posted). A numbered bill's natural key is its supplier, number and bill date, and so is a numbered
+          on-account payment's (a bill or an on-account payment without a number has none: only its source key protects it); a supplier has one
           difference.
 
-        Values: `entry` Bill or Opening difference in any case (empty: Bill); `due_date` empty is the bill date plus
+        Values: `entry` Bill, Opening difference or On-account payment in any case (empty: Bill); `due_date` empty is the bill date plus
         the supplier's payment terms (45 days at most for a micro or small supplier); `bill_amount`, information
         only, is dropped with a note when it is not money.
 
@@ -10014,7 +10031,8 @@ paths:
         and a bill held for a rate variance takes none (409 `bill_needs_review`). An allocation may name an
         opening payable (`opening_payable_id`: what was owed at the cut-over to LeadKart) instead of a bill:
         it is settled the same way under its lock (404 `opening_payable_not_found`; an advance paid takes
-        nothing, 409 `exceeds_outstanding`). Cash above 10,000 rupees
+        nothing, 409 `exceeds_outstanding`; an on-account payment of the old books takes nothing, 409
+        `on_account_not_payable`). Cash above 10,000 rupees
         to one supplier in a day answers a `cash_over_limit` warning, never a refusal (Income Tax Act
         s.40A(3)). A supplier switched off can still be paid. Gate `purchase.payments.record`.
       parameters:
@@ -10031,7 +10049,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`exceeds_outstanding`, `bill_needs_review`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`exceeds_outstanding`, `bill_needs_review`, `on_account_not_payable`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`invalid_payment`, `supplier_mismatch`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -10079,7 +10097,8 @@ paths:
         Account). One transaction: the payment is locked first (the sum is at most `on_account_paise`,
         else 409 `exceeds_on_account`), then each bill in id order (at most what it owes, else 409
         `exceeds_outstanding`; a held bill takes none, 409 `bill_needs_review`); an allocation may name an
-        opening payable (`opening_payable_id`) instead, settled after the bills, in id order. Gate
+        opening payable (`opening_payable_id`) instead, settled after the bills, in id order. An on-account payment
+        of the old books takes none (409 `on_account_not_payable`). Gate
         `purchase.payments.record`; answers the payment to a holder of `purchase.payments.read` (ADR 0074).
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
@@ -10101,7 +10120,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`exceeds_on_account`, `exceeds_outstanding`, `bill_needs_review`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`exceeds_on_account`, `exceeds_outstanding`, `bill_needs_review`, `on_account_not_payable`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`invalid_payment`, `supplier_mismatch`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -12414,8 +12433,8 @@ components:
       properties:
         source_key: { type: string, description: "The exporter's stable key of the entry (at most 200 characters); required." }
         party_key: { type: string, description: "The `source_key` of the customer (Customers sheet); required." }
-        entry: { type: string, description: "`Bill` (default when empty) or `Opening difference`." }
-        bill_number: { type: string, description: "The old system's bill number (at most 100 characters); required for a bill only." }
+        entry: { type: string, description: "`Bill` (default when empty), `Opening difference` or `On-account receipt` (a credit: `open_amount` below zero, no due date or bill amount, `bill_number` optional). `On-account payment` is a supplier's: `invalid` here." }
+        bill_number: { type: string, description: "The old system's bill or voucher number (at most 100 characters); optional: a bill without one lands incomplete." }
         bill_date: { type: string, description: "YYYY-MM-DD; required." }
         due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; when empty it is worked out from the terms." }
         bill_amount: { type: string, description: "The bill's full amount in rupees (information only)." }
@@ -12432,8 +12451,8 @@ components:
       properties:
         source_key: { type: string, description: "The exporter's stable key of the entry (at most 200 characters); required." }
         party_key: { type: string, description: "The `source_key` of the supplier (Suppliers sheet); required." }
-        entry: { type: string, description: "`Bill` (default when empty) or `Opening difference`." }
-        bill_number: { type: string, description: "The supplier's bill number (at most 100 characters); required for a bill only." }
+        entry: { type: string, description: "`Bill` (default when empty), `Opening difference` or `On-account payment` (a credit: `open_amount` below zero, no due date or bill amount, `bill_number` optional). `On-account receipt` is a customer's: `invalid` here." }
+        bill_number: { type: string, description: "The supplier's bill or voucher number (at most 100 characters); optional: a bill without one lands incomplete." }
         bill_date: { type: string, description: "YYYY-MM-DD; required." }
         due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; when empty it is the bill date plus the supplier's payment terms." }
         bill_amount: { type: string, description: "The bill's full amount in rupees (information only)." }
@@ -12536,10 +12555,10 @@ components:
     ImportNote:
       type: object
       required: [field, code]
-      description: "A value an import left empty, and why. `phone_shared_blanked` (customers): another customer kept the phone (one phone is one customer); the row landed without it, and `ref` or `record_id` names who kept it."
+      description: "A value an import left empty, and why. `phone_shared_blanked` (customers): another customer kept the phone (one phone is one customer); the row landed without it, and `ref` or `record_id` names who kept it. `not_applicable` (opening_receivables, opening_payables): an on-account entry has no due date or bill amount; the value was left out and the row landed."
       properties:
         field: { type: string }
-        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, phone_shared_blanked] }
+        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, phone_shared_blanked, not_applicable] }
         original: { type: string, description: "The value as the file had it (absent for a value with invalid characters)." }
         ref:
           type: object
@@ -13764,8 +13783,8 @@ components:
       properties:
         source_key: { type: string, description: "Opaque, at most 200 characters, stable across exports." }
         party_key: { type: string, description: "The source key of the supplier the bill is owed to (a Suppliers sheet row)." }
-        entry: { type: string, description: "Bill or Opening difference (any case); empty is Bill." }
-        bill_number: { type: string, description: "The supplier's bill number, at most 100 characters; required on a bill, none on a difference." }
+        entry: { type: string, description: "Bill, Opening difference or On-account payment (any case); empty is Bill. On-account receipt is a customer's: invalid here." }
+        bill_number: { type: string, description: "The supplier's bill or voucher number, at most 100 characters; optional (a bill without one lands incomplete), none on a difference." }
         bill_date: { type: string, description: "YYYY-MM-DD, not after the company's business day." }
         due_date: { type: string, description: "YYYY-MM-DD, not before the bill date; empty is the bill date plus the supplier's payment terms." }
         bill_amount: { type: string, description: "The bill's full amount in rupees, information only." }
@@ -15261,8 +15280,8 @@ components:
         customer_lead_id:     { type: string, format: uuid }
         customer_name:        { type: string }
         customer_phone_e164:  { type: string, description: 'Absent for a customer imported without a phone (workbook importer).' }
-        kind:                 { type: string, enum: [bill, difference] }
-        number:               { type: string, description: 'The old books'' bill number; empty for a difference.' }
+        kind:                 { type: string, enum: [bill, difference, on_account], description: '`on_account` is an on-account receipt of the old books (label it On-account receipt): a credit on the customer''s account, never due, aged or paid.' }
+        number:               { type: string, description: 'The old books'' bill or voucher number; empty for a difference, maybe for a bill (then incomplete) or an on-account receipt.' }
         bill_date:            { type: string, format: date }
         due_on:               { type: string, format: date }
         terms_days:           { type: integer, minimum: 0, maximum: 365 }
@@ -15930,7 +15949,7 @@ components:
             type: object
             required: [kind, document_id, number, date, debit_paise, credit_paise, created_at]
             properties:
-              kind: { type: string, enum: [bill, payment, debit_note, opening_bill], description: '`opening_bill` is an opening payable: owed at the cut-over (credit) or an advance paid (debit); its `number` is the old books'' number.' }
+              kind: { type: string, enum: [bill, payment, debit_note, opening_bill, opening_on_account], description: '`opening_bill` is an opening payable: owed at the cut-over (credit) or an advance paid (debit); its `number` is the old books'' number, empty for a bill imported without one. `opening_on_account` is an on-account payment of the old books (label it On-account payment): money paid the supplier that was never set against a bill (debit); its `number` is the voucher''s, maybe empty.' }
               document_id: { type: string, format: uuid }
               number: { type: string }
               date: { type: string, format: date }
@@ -16317,7 +16336,7 @@ components:
 
     PurchasePayableRow:
       type: object
-      description: 'An open bill (`kind: bill`) or an open opening payable (`kind: opening_bill`, what was owed at the cut-over: `number` empty, the old books'' number in `invoice_no`, `review` ok). An advance paid is never listed.'
+      description: 'An open bill (`kind: bill`) or an open opening payable (`kind: opening_bill`, what was owed at the cut-over: `number` empty, the old books'' number in `invoice_no`, empty for a bill imported without one, `review` ok). An advance paid is never listed.'
       required: [kind, id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, total_paise, outstanding_paise, days_past_due]
       properties:
         kind: { type: string, enum: [bill, opening_bill] }

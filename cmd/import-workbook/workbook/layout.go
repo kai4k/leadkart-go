@@ -46,11 +46,7 @@ type Column struct {
 	Member   string // JSON member of the kind's row; "" for an information column
 	Type     Type
 	Required bool // only Source key and the sheet's name column
-	// RequiredWhen is the condition, in words, on which a column is required on some rows only
-	// ("Entry is Bill": an opening difference has no bill number). Required is then false: the sheet
-	// is read without the column and Go judges each row.
-	RequiredWhen string
-	Choices      []string
+	Choices  []string
 }
 
 // Info is true for an information column (Notes, Filled from): read for the person, never sent to Go.
@@ -78,7 +74,8 @@ type Sheet struct {
 	Kinds []KindRoute
 	// RoutedBy is the member whose value picks the kind of a row (party_kind); "" when every row
 	// lands as every kind.
-	RoutedBy   string
+	RoutedBy string
+	// NameColumn is the column besides Source key that every row needs (required); "" for none (Open bills).
 	NameColumn string
 	Columns    []Column
 }
@@ -103,11 +100,6 @@ func choice(name, member string, choices ...string) Column {
 
 func required(c Column) Column {
 	c.Required = true
-	return c
-}
-
-func requiredWhen(c Column, condition string) Column {
-	c.RequiredWhen = condition
 	return c
 }
 
@@ -227,13 +219,14 @@ func customersSheet() Sheet {
 
 // openBillsSheet lands a row by its Party kind: a Customer's as an Orders opening receivable, a
 // Supplier's as a Purchase opening payable; the row drops party_kind. A row with another Party kind
-// lands as neither, and the run answers it to fix.
+// lands as neither, and the run answers it to fix. It has no name column: Bill number is optional (a
+// difference has none, an on-account entry's is optional, a bill without one lands incomplete).
 func openBillsSheet() Sheet {
-	s := sheet("Open bills", "opening_bills", "Bill number", nil,
+	s := sheet("Open bills", "opening_bills", "", nil,
 		choice("Party kind", partyKindMember, "Customer", "Supplier"),
 		text("Party key", "party_key"),
-		choice("Entry", "entry", "Bill", "Opening difference"),
-		requiredWhen(text("Bill number", "bill_number"), "Entry is Bill"),
+		choice("Entry", "entry", "Bill", "Opening difference", "On-account receipt", "On-account payment"),
+		text("Bill number", "bill_number"),
 		date("Bill date", "bill_date"),
 		date("Due date", "due_date"),
 		money("Bill amount (₹)", "bill_amount"),
