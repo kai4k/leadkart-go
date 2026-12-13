@@ -366,17 +366,17 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 
 // ImpersonationEndRecorder writes identity.impersonation_ended.v1 for a session the process ended
 // itself: it expired, the operator's stamp rotated, or the operator signed in elsewhere (review AUD
-// N-2). The session is already gone from the store when it runs, so a failure cannot keep it open: the
-// caller logs it. A session lost to a restart has no end event; its start event's expires_at bounds it
-// (ADR 0087).
+// N-2). The janitor alone calls it (review AUD N2-4). The session is already gone from the store when
+// it runs, so a failure cannot keep it open: the caller logs it. A session lost to a restart has no end
+// event; its start event's expires_at bounds it (ADR 0087).
 type ImpersonationEndRecorder struct {
 	uow    pg.UnitOfWork
 	events ImpersonationEventEnqueuer
 	now    func() time.Time
 }
 
-// implicitEndTimeout bounds the end event's write: it runs on the request path of whoever noticed the
-// end, detached from that request's cancellation.
+// implicitEndTimeout bounds the end event's write: it runs on the janitor (review AUD N2-4), detached from
+// its context's cancellation so a write under way finishes at shutdown.
 const implicitEndTimeout = 2 * time.Second
 
 // NewImpersonationEndRecorder wires the recorder.

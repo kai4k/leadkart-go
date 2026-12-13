@@ -36,8 +36,8 @@ import (
 // Session captures one operator's impersonation grant against one
 // tenant. Immutable post-construction.
 //
-// Lifetime: bounded by ExpiresAt. The store automatically evicts
-// expired sessions on lookup; explicit cleanup is unnecessary.
+// Lifetime: bounded by ExpiresAt. A lookup treats an expired session
+// as gone; the janitor takes it out and writes its end event (review AUD N2-4).
 type Session struct {
 	id             string
 	operatorID     string
@@ -56,7 +56,7 @@ type EndReason string
 const (
 	// EndedByOperator means the operator ended it (DELETE /platform/impersonation/sessions/{id}).
 	EndedByOperator EndReason = "ended_by_operator"
-	// EndExpired means it outlived its expiry, noticed when it is next looked up (the store evicts lazily).
+	// EndExpired means it outlived its expiry; the janitor takes it out and writes the event.
 	EndExpired EndReason = "expired"
 	// EndStampRotated means the operator's security stamp rotated (password change, global suspend, ...),
 	// noticed when the session token is next used.
@@ -193,14 +193,19 @@ type Store interface {
 	// as absent (no separate "expired" branch).
 	GetByID(ctx context.Context, id string) (Session, error)
 
-	// Remove ends a session at once instead of at its TTL: it takes a live session out and returns
-	// it, atomically. Of two concurrent Removes of one session one gets it and the other
-	// [ErrSessionNotFound] (also for a missing or expired session), so a session is ended, and its
-	// end event written, once (review AUD N-2).
+	// Remove ends a session at once: it takes the session out (live or expired) and returns it,
+	// atomically. Of two concurrent Removes of one session one gets it and the other
+	// [ErrSessionNotFound] (also for a missing session), so a session is ended, and its end event
+	// written, once (review AUD N-2, N2-4).
 	Remove(ctx context.Context, id string) (Session, error)
 
 	// ListByOperator returns every active (non-expired) session for
 	// the supplied operator. Used by GET .../impersonation/sessions —
-	// operators see their OWN sessions only.
+	// operators see their OWN sessions only. A lookup changes nothing: an expired session is
+	// skipped, not removed (review AUD N2-4).
 	ListByOperator(ctx context.Context, operatorID string) ([]Session, error)
+
+	// ListExpired returns every expired session still in the store, for the janitor that takes each
+	// out (Remove) and writes its end event, reason expired (review AUD N2-4).
+	ListExpired(ctx context.Context) ([]Session, error)
 }

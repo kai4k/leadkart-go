@@ -306,6 +306,13 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// cmd/worker.
 	g, gctx := errgroup.WithContext(ctx)
 
+	// The impersonation janitor writes the end events the process notices itself (review AUD N2-4); it
+	// runs while the server does and stops with gctx.
+	g.Go(func() error {
+		wiring.Janitor.serve(gctx)
+		return nil
+	})
+
 	g.Go(func() error {
 		logger.Info("admin listening", "addr", cfg.Listen.Admin)
 		if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

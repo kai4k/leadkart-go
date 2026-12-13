@@ -1,7 +1,6 @@
 package adapters_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -83,18 +82,16 @@ func TestImpersonationInMemoryStore_ListByOperator_FiltersByOwner(t *testing.T) 
 	}
 }
 
-// Review AUD N-2: the store notices an expired session lazily, on use; it then reports it ended,
-// exactly once, to the hook the composition root gives it (the end event, reason expired).
-func TestImpersonationInMemoryStore_AnExpiredSessionIsReportedEndedOnce(t *testing.T) {
+// Review AUD N2-4: a lookup treats an expired session as gone and changes nothing (no read writes);
+// the expired session stays listed for the janitor (ListExpired), whose Remove takes it out once.
+func TestImpersonationInMemoryStore_ALookupLeavesAnExpiredSessionForTheJanitor(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
 	clock := now
 	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return clock })
-	var ended []string
-	store.OnExpired(func(_ context.Context, s impersonation.Session) { ended = append(ended, s.ID()) })
 	var ids []string
-	for range 2 {
-		sess, err := impersonation.NewSession("op-1", "tenant-1", "diagnostic: legitimate audit reason here", time.Minute, now)
+	for _, d := range []time.Duration{time.Minute, time.Minute, time.Hour} {
+		sess, err := impersonation.NewSession("op-1", "tenant-1", "diagnostic: legitimate audit reason here", d, now)
 		if err != nil {
 			t.Fatalf("NewSession: %v", err)
 		}
@@ -107,15 +104,24 @@ func TestImpersonationInMemoryStore_AnExpiredSessionIsReportedEndedOnce(t *testi
 		if _, err := store.GetByID(t.Context(), ids[0]); !errors.Is(err, impersonation.ErrSessionNotFound) {
 			t.Fatalf("GetByID of an expired session: %v", err)
 		}
+		if left, _ := store.ListByOperator(t.Context(), "op-1"); len(left) != 1 || left[0].ID() != ids[2] {
+			t.Fatalf("ListByOperator = %d sessions, want only the live one", len(left))
+		}
 	}
-	if left, _ := store.ListByOperator(t.Context(), "op-1"); len(left) != 0 {
-		t.Fatalf("ListByOperator = %d sessions, want none", len(left))
+	expired, err := store.ListExpired(t.Context())
+	if err != nil || len(expired) != 2 {
+		t.Fatalf("ListExpired = %d, %v; want both expired sessions still there after the lookups", len(expired), err)
 	}
-	if _, err := store.Remove(t.Context(), ids[1]); !errors.Is(err, impersonation.ErrSessionNotFound) {
-		t.Fatalf("Remove of an expired session: %v", err)
+	for _, s := range expired {
+		if got, err := store.Remove(t.Context(), s.ID()); err != nil || got.ID() != s.ID() {
+			t.Fatalf("Remove of an expired session = %v, %v; want it taken", got.ID(), err)
+		}
+		if _, err := store.Remove(t.Context(), s.ID()); !errors.Is(err, impersonation.ErrSessionNotFound) {
+			t.Fatalf("second Remove: %v, want ErrSessionNotFound", err)
+		}
 	}
-	if len(ended) != 2 || ended[0] != ids[0] || ended[1] != ids[1] {
-		t.Fatalf("reported ended = %v, want each expired session once: %v", ended, ids)
+	if left, _ := store.ListExpired(t.Context()); len(left) != 0 {
+		t.Fatalf("ListExpired after the takes = %d, want none", len(left))
 	}
 }
 

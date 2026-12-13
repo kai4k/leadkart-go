@@ -12,15 +12,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 )
 
-// ImpersonationInMemoryStore is a map-backed [impersonation.Store].
-// Expired sessions are lazily evicted in GetByID, Remove and ListByOperator, and each eviction is
-// reported once to the [ImpersonationInMemoryStore.OnExpired] hook (review AUD N-2: the session's end
-// event, reason expired).
+// ImpersonationInMemoryStore is a map-backed [impersonation.Store]. A lookup (GetByID, ListByOperator)
+// treats an expired session as gone and changes nothing; the expired session stays until the janitor
+// takes it out (ListExpired, then Remove) and writes its end event (review AUD N2-4).
 type ImpersonationInMemoryStore struct {
-	mu        sync.Mutex
-	sessions  map[string]impersonation.Session
-	now       func() time.Time
-	onExpired func(context.Context, impersonation.Session)
+	mu       sync.Mutex
+	sessions map[string]impersonation.Session
+	now      func() time.Time
 }
 
 // NewImpersonationInMemoryStore constructs an empty store. Pass time.Now
@@ -37,24 +35,6 @@ func NewImpersonationInMemoryStore(now func() time.Time) *ImpersonationInMemoryS
 
 var _ impersonation.Store = (*ImpersonationInMemoryStore)(nil)
 
-// OnExpired sets the hook told of every session the store evicts as expired, once each, after the
-// store's lock is released. Set it at composition, before the store serves.
-func (s *ImpersonationInMemoryStore) OnExpired(hook func(context.Context, impersonation.Session)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.onExpired = hook
-}
-
-// expired reports the evicted sessions to the hook, outside the lock.
-func (s *ImpersonationInMemoryStore) expired(ctx context.Context, hook func(context.Context, impersonation.Session), gone []impersonation.Session) {
-	if hook == nil {
-		return
-	}
-	for _, sess := range gone {
-		hook(ctx, sess)
-	}
-}
-
 // Add satisfies [impersonation.Store].
 func (s *ImpersonationInMemoryStore) Add(_ context.Context, sess impersonation.Session) error {
 	s.mu.Lock()
@@ -63,69 +43,56 @@ func (s *ImpersonationInMemoryStore) Add(_ context.Context, sess impersonation.S
 	return nil
 }
 
-// lookup returns the live session id names, evicting it when expired (the eviction is returned for
-// the hook). The caller holds the lock.
-func (s *ImpersonationInMemoryStore) lookup(id string) (sess impersonation.Session, live bool, gone []impersonation.Session) {
+// GetByID satisfies [impersonation.Store]: [impersonation.ErrSessionNotFound] for a missing or
+// expired session.
+func (s *ImpersonationInMemoryStore) GetByID(_ context.Context, id string) (impersonation.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[id]
+	if !ok || sess.IsExpired(s.now()) {
+		return impersonation.Session{}, impersonation.ErrSessionNotFound
+	}
+	return sess, nil
+}
+
+// Remove satisfies [impersonation.Store]: takes the session out (live or expired) and returns it,
+// once.
+func (s *ImpersonationInMemoryStore) Remove(_ context.Context, id string) (impersonation.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	sess, ok := s.sessions[id]
 	if !ok {
-		return impersonation.Session{}, false, nil
-	}
-	if sess.IsExpired(s.now()) {
-		delete(s.sessions, id)
-		return impersonation.Session{}, false, []impersonation.Session{sess}
-	}
-	return sess, true, nil
-}
-
-// GetByID satisfies [impersonation.Store]. Evicts and returns
-// [impersonation.ErrSessionNotFound] for expired sessions.
-func (s *ImpersonationInMemoryStore) GetByID(ctx context.Context, id string) (impersonation.Session, error) {
-	s.mu.Lock()
-	sess, live, gone := s.lookup(id)
-	hook := s.onExpired
-	s.mu.Unlock()
-	s.expired(ctx, hook, gone)
-	if !live {
 		return impersonation.Session{}, impersonation.ErrSessionNotFound
 	}
+	delete(s.sessions, id)
 	return sess, nil
 }
 
-// Remove satisfies [impersonation.Store]: takes a live session out and returns it, once.
-func (s *ImpersonationInMemoryStore) Remove(ctx context.Context, id string) (impersonation.Session, error) {
+// ListByOperator satisfies [impersonation.Store]: the operator's live sessions; expired ones are
+// skipped, not removed.
+func (s *ImpersonationInMemoryStore) ListByOperator(_ context.Context, operatorID string) ([]impersonation.Session, error) {
 	s.mu.Lock()
-	sess, live, gone := s.lookup(id)
-	if live {
-		delete(s.sessions, id)
-	}
-	hook := s.onExpired
-	s.mu.Unlock()
-	s.expired(ctx, hook, gone)
-	if !live {
-		return impersonation.Session{}, impersonation.ErrSessionNotFound
-	}
-	return sess, nil
-}
-
-// ListByOperator satisfies [impersonation.Store]. Skips and evicts
-// expired sessions encountered during iteration.
-func (s *ImpersonationInMemoryStore) ListByOperator(ctx context.Context, operatorID string) ([]impersonation.Session, error) {
-	s.mu.Lock()
+	defer s.mu.Unlock()
 	now := s.now()
 	out := make([]impersonation.Session, 0, len(s.sessions))
-	var gone []impersonation.Session
-	for id, sess := range s.sessions {
-		if sess.IsExpired(now) {
-			delete(s.sessions, id)
-			gone = append(gone, sess)
-			continue
-		}
-		if sess.OperatorID() == operatorID {
+	for _, sess := range s.sessions {
+		if !sess.IsExpired(now) && sess.OperatorID() == operatorID {
 			out = append(out, sess)
 		}
 	}
-	hook := s.onExpired
-	s.mu.Unlock()
-	s.expired(ctx, hook, gone)
+	return out, nil
+}
+
+// ListExpired satisfies [impersonation.Store]: every expired session still in the store.
+func (s *ImpersonationInMemoryStore) ListExpired(context.Context) ([]impersonation.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	var out []impersonation.Session
+	for _, sess := range s.sessions {
+		if sess.IsExpired(now) {
+			out = append(out, sess)
+		}
+	}
 	return out, nil
 }

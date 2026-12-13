@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -351,7 +353,8 @@ func TestE2E_WriteAudit_AnImpersonationSessionLeavesItsEventsAndTargets(t *testi
 	}
 }
 
-// impersonationEndEvents reads the end events of one session from the outbox, oldest first.
+// impersonationEndEvents reads the end events of one session from the outbox, oldest first (read-only:
+// every call sees them all).
 func impersonationEndEvents(t *testing.T, pool *pgxpool.Pool, sessionID string) []map[string]any { // arch-test:bare-any-generic — a free-form event payload in a test
 	t.Helper()
 	var out []map[string]any // arch-test:bare-any-generic — a free-form event payload in a test
@@ -370,9 +373,10 @@ func impersonationEndEvents(t *testing.T, pool *pgxpool.Pool, sessionID string) 
 	return out
 }
 
-// Review AUD N-2: a session the process ends itself leaves its end event with the reason. The
-// operator changes their password (the stamp rotates); the session's token is refused at its next
-// use, and that refusal ends the session: one identity.impersonation_ended.v1, end_reason
+// Review AUD N-2, N2-4: a session the process ends itself leaves its end event with the reason, written
+// by the janitor, never by the request. The operator changes their password (the stamp rotates); the
+// session's token is refused at its next use, and that refusal takes the session out and queues its
+// end: no event yet. The janitor's tick writes one identity.impersonation_ended.v1, end_reason
 // stamp_rotated, with the operator's Super Admin flag the session kept. Using the token again ends
 // nothing more.
 func TestE2E_Impersonation_AStampRotationEndsTheSessionWithItsReason(t *testing.T) {
@@ -391,6 +395,10 @@ func TestE2E_Impersonation_AStampRotationEndsTheSessionWithItsReason(t *testing.
 	for range 2 {
 		f.wantStatus(t, "the session's token after the rotation", f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads", session.AccessToken, nil), http.StatusUnauthorized)
 	}
+	if early := impersonationEndEvents(t, f.Pool, session.SessionID); len(early) != 0 {
+		t.Fatalf("the refused request wrote %+v, want the end queued for the janitor", early)
+	}
+	f.janitor.tick(t.Context())
 	ended := impersonationEndEvents(t, f.Pool, session.SessionID)
 	if len(ended) != 1 || ended[0]["end_reason"] != string(impersonation.EndStampRotated) || ended[0]["operator_is_super_user"] != true ||
 		ended[0]["target_tenant_id"] != company.TenantID {
@@ -457,5 +465,70 @@ func TestE2E_WriteAudit_ARefusedImpersonationStartNamesTheCompanyItTried(t *test
 		if r.UserID == operatorID && r.Payload.Status == http.StatusBadRequest && len(r.Payload.Targets) != 0 {
 			t.Errorf("a target that is not a UUID was named: %+v", r.Payload.Targets)
 		}
+	}
+}
+
+// e2eClock is a wall clock a test moves forward.
+type e2eClock struct {
+	mu     sync.Mutex
+	offset time.Duration
+}
+
+func (c *e2eClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Add(c.offset) // arch-test:wall-clock — the e2e server runs on wall time, moved forward
+}
+
+func (c *e2eClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.offset += d
+}
+
+// Review AUD N2-4: an expired session is gone to every lookup, and a lookup writes nothing: the
+// operator's session list after the expiry is empty and leaves the outbox unchanged. The janitor's
+// tick writes its one end event, reason expired; a second tick writes nothing more.
+func TestE2E_Impersonation_AnExpiredSessionEndsAtTheJanitorOnly(t *testing.T) {
+	clock := &e2eClock{}
+	f := newE2EFixtureAt(t, clock.now)
+	company := f.registerAndLogin(t, "auditexpiredend")
+	const operatorID = "0190a000-0000-7000-8000-0000000000e9"
+	op := mintOperatorJWTExact(t, f, operatorID, []string{permission.IdentityPermissions.Platform.ImpersonationManage,
+		permission.IdentityPermissions.Platform.TenantsView}, true)
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", op,
+		ports.CreateImpersonationSessionRequest{TargetTenantID: company.TenantID, Reason: "expiry ticket 9005", DurationMinutes: 30})
+	f.wantStatus(t, "open the session", r, http.StatusCreated)
+	session := decodeInto[ports.CreateImpersonationSessionResponse](t, r.body)
+	claims, err := f.Issuer.Verify(op)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	clock.advance(31 * time.Minute)
+	op, err = f.Issuer.Issue(jwt.IssueArgs{ // the operator's own token, minted again on the moved clock
+		PersonID: claims.Subject, TenantID: claims.TenantID, TenantSlug: claims.TenantSlug, MembershipID: claims.MembershipID,
+		SecurityStamp: claims.SecurityStamp, FamilyID: claims.FamilyID, IsPlatform: claims.IsPlatform, IsSuperUser: claims.IsSuperUser,
+		Permissions: claims.Permissions,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := f.authedJSON(t, http.MethodGet, "/api/v1/platform/impersonation/sessions", op, nil)
+	f.wantStatus(t, "list the operator's sessions after the expiry", list, http.StatusOK)
+	if listed := decodeInto[ports.ListImpersonationSessionsResponse](t, list.body); len(listed.Sessions) != 0 {
+		t.Fatalf("listed %+v, want the expired session gone", listed.Sessions)
+	}
+	if ended := impersonationEndEvents(t, f.Pool, session.SessionID); len(ended) != 0 {
+		t.Fatalf("the list read wrote %+v, want the outbox unchanged", ended)
+	}
+	f.janitor.tick(t.Context())
+	ended := impersonationEndEvents(t, f.Pool, session.SessionID)
+	if len(ended) != 1 || ended[0]["end_reason"] != string(impersonation.EndExpired) || ended[0]["operator_is_super_user"] != true {
+		t.Fatalf("end events = %+v, want one, expired, flagged", ended)
+	}
+	f.janitor.tick(t.Context())
+	if again := impersonationEndEvents(t, f.Pool, session.SessionID); len(again) != 1 {
+		t.Fatalf("after a second tick: %+v, want still the one end event", again)
 	}
 }

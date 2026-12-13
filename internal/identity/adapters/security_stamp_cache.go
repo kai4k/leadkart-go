@@ -150,7 +150,8 @@ func (v *SecurityStampValidator) IsSessionLive(ctx context.Context, sessionID, o
 }
 
 // WithImplicitEnds gives the validator the hook told of every impersonation session it ends itself
-// ([SecurityStampValidator.EndSession]): the session's end event (review AUD N-2).
+// ([SecurityStampValidator.EndSession]). It must not wait: the session is already out of the store, and
+// the hook only queues its end event for the janitor (review AUD N-2, N2-4).
 func (v *SecurityStampValidator) WithImplicitEnds(ended func(context.Context, impersonation.Session, impersonation.EndReason)) *SecurityStampValidator {
 	v.ended = ended
 	return v
