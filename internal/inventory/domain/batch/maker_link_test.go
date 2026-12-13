@@ -121,3 +121,20 @@ func TestNormaliseImport_ABatchKeepsTheKeyItWaitsOn(t *testing.T) {
 	require.Empty(t, spec.PendingMakerKey)
 	require.Empty(t, notes)
 }
+
+// A licence filled by hand does not name the maker: the wait stays, and when the supplier lands the batch
+// gets the supplier and the name, and keeps the licence the person typed.
+func TestLinkMaker_ALicenceFilledByHandKeepsTheWaitAndTheLicence(t *testing.T) {
+	t.Parallel()
+	b := waitingBatch(t, batch.ImportSpec{})
+	_, _, _, by := freshIDs(t)
+	require.NoError(t, b.Fill(by, batch.Fill{ManufacturingLicenceNumber: ptr("ML-HAND")}, fixedNow))
+	require.Equal(t, "SUP-1", b.PendingMakerKey(), "only a name ends the wait")
+	changed, err := b.LinkMaker("SUP-1", acme, "", fixedNow)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, supplierUUID, b.SupplierID())
+	require.Equal(t, "Acme Labs", b.ManufacturerName())
+	require.Equal(t, "ML-HAND", b.ManufacturingLicenceNumber(), "the licence a person typed stands")
+	require.Empty(t, b.PendingMakerKey())
+}

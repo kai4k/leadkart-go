@@ -270,7 +270,12 @@ func (b *Batch) Fill(actorID membership.ID, f Fill, now time.Time) error {
 		if err := textlimit.Chars(t.field, v, t.maxChars); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
-		note(t.field, t.cur != "", t.cur == v, func() { *t.dst = v; next.pendingMakerKey = "" /* a person named the maker */ })
+		note(t.field, t.cur != "", t.cur == v, func() {
+			*t.dst = v
+			if t.field == FieldManufacturerName {
+				next.pendingMakerKey = "" // a person named the maker; a licence alone does not
+			}
+		})
 	}
 	for _, m := range []struct {
 		field string
@@ -319,7 +324,7 @@ func (b *Batch) PendingMakerKey() string { return b.pendingMakerKey }
 // supplier id (when none is set), the maker's name when the batch has none, and the manufacturing licence
 // only beside the same maker (no name, or the supplier's, case ignored), so a printed name or licence
 // stands. The wait ends. It is a no-op, never an error, for any other key and for a batch no key waits on
-// (made by hand, already linked, or whose maker a person named: [Batch.Fill] ends the wait), so a
+// (made by hand, already linked, or whose maker name a person filled: [Batch.Fill] of the name ends the wait, of the licence alone does not), so a
 // redelivered event changes nothing and a hand edit always wins. A change bumps the version and records a
 // [FilledEvent] naming what was set, by actorID (empty for LeadKart staff). Reports whether the batch changed.
 func (b *Batch) LinkMaker(supplierKey string, maker MakerFacts, actorID membership.ID, now time.Time) (bool, error) {
