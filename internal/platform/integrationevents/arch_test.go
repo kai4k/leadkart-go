@@ -138,7 +138,7 @@ func TestArch_NoFrameworkImports(t *testing.T) {
 }
 
 // TestArch_TenantScopedRecordsExposeTenantID smoke-checks that TenantScoped
-// records honour the interface contract. the tenant id is a uuid.UUID, a string on the wire (ADR 0059).
+// records honour the interface contract. The tenant id is a uuid.UUID, a string on the wire (ADR 0059).
 func TestArch_TenantScopedRecordsExposeTenantID(t *testing.T) {
 	t.Parallel()
 	seen := 0
