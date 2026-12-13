@@ -14,19 +14,27 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	purchaseevents "github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
 type recordingLinker struct {
-	got []command.LinkMakersCommand
-	out command.LinkMakersResult
-	err error
+	got     []command.LinkMakersCommand
+	waiting []command.LinkWaitingCommand
+	out     command.LinkMakersResult
+	err     error
 }
 
 func (r *recordingLinker) Handle(_ context.Context, cmd command.LinkMakersCommand) (command.LinkMakersResult, error) {
 	r.got = append(r.got, cmd)
+	return r.out, r.err
+}
+
+func (r *recordingLinker) LinkWaiting(_ context.Context, cmd command.LinkWaitingCommand) (command.LinkMakersResult, error) {
+	r.waiting = append(r.waiting, cmd)
 	return r.out, r.err
 }
 
@@ -40,15 +48,22 @@ func suppliersImported(tenantID uuid.UUID, keys ...string) *purchaseevents.Suppl
 	return evt
 }
 
+func relinkSub(l *recordingLinker) *subscribers.MakerRelinkSubscriber {
+	return subscribers.NewMakerRelinkSubscriber(l, slog.New(slog.DiscardHandler))
+}
+
+func envelope(t *testing.T, tid uuid.UUID) context.Context {
+	t.Helper()
+	return tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+}
+
 func TestMakerRelink_LinksTheKeysAChunkLanded(t *testing.T) {
 	t.Parallel()
 	linker := &recordingLinker{}
-	sub := subscribers.NewMakerRelinkSubscriber(linker, slog.New(slog.DiscardHandler))
 	tid := uuid.New()
-	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	evt := suppliersImported(tid, "S1", "S2")
 
-	require.NoError(t, sub.Handle(ctx, evt))
+	require.NoError(t, relinkSub(linker).Handle(envelope(t, tid), evt))
 	require.Len(t, linker.got, 1)
 	require.Equal(t, tid.String(), linker.got[0].TenantID.String())
 	require.Equal(t, []string{"S1", "S2"}, linker.got[0].SupplierKeys)
@@ -58,42 +73,94 @@ func TestMakerRelink_LinksTheKeysAChunkLanded(t *testing.T) {
 func TestMakerRelink_AChunkThatLandedNothingIsNothing(t *testing.T) {
 	t.Parallel()
 	linker := &recordingLinker{}
-	sub := subscribers.NewMakerRelinkSubscriber(linker, slog.New(slog.DiscardHandler))
 	tid := uuid.New()
-	require.NoError(t, sub.Handle(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), suppliersImported(tid)))
+	require.NoError(t, relinkSub(linker).Handle(envelope(t, tid), suppliersImported(tid)))
 	require.Empty(t, linker.got)
 }
 
 func TestMakerRelink_RefusesAnotherTenantsEnvelope(t *testing.T) {
 	t.Parallel()
 	linker := &recordingLinker{}
-	sub := subscribers.NewMakerRelinkSubscriber(linker, slog.New(slog.DiscardHandler))
-	err := sub.Handle(tenancy.WithID(t.Context(), tenancy.ID(uuid.NewString())), suppliersImported(uuid.New(), "S1"))
+	sub := relinkSub(linker)
+	err := sub.Handle(envelope(t, uuid.New()), suppliersImported(uuid.New(), "S1"))
 	require.Error(t, err)
 	require.True(t, messaging.IsNonRetryable(err))
 	require.Empty(t, linker.got)
+	err = sub.HandleProductsRegistered(envelope(t, uuid.New()), &inventoryevents.ProductsRegisteredV1{
+		Source: "import", TenantIDClaim: uuid.New(), Items: []inventoryevents.ProductRegisteredItem{{ProductID: uuid.New()}}})
+	require.True(t, messaging.IsNonRetryable(err))
+	err = sub.HandleBatchesRegistered(envelope(t, uuid.New()), &inventoryevents.BatchesRegisteredV1{
+		Source: "import", TenantIDClaim: uuid.New(), Items: []inventoryevents.BatchRegisteredItem{{BatchID: uuid.New()}}})
+	require.True(t, messaging.IsNonRetryable(err))
+	require.Empty(t, linker.waiting)
 }
 
 func TestMakerRelink_AFailedReadIsRetried(t *testing.T) {
 	t.Parallel()
 	linker := &recordingLinker{err: errors.New("db down")}
-	sub := subscribers.NewMakerRelinkSubscriber(linker, slog.New(slog.DiscardHandler))
 	tid := uuid.New()
-	err := sub.Handle(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), suppliersImported(tid, "S1"))
+	err := relinkSub(linker).Handle(envelope(t, tid), suppliersImported(tid, "S1"))
 	require.Error(t, err)
 	require.False(t, messaging.IsNonRetryable(err), "the router tries it again")
 }
 
-// A supplier name the domain would not take as a maker is told in the log (a retry would never mend it), with
-// the products, and the chunk is not retried for ever.
-func TestMakerRelink_TellsTheProductsWhoseMakerWasRejected(t *testing.T) {
+// The audit row of the message says which handler ran and what it changed: the products and batches linked
+// per supplier key, and the ones whose supplier name the domain refused. Its payload tells it from the
+// imports module's row for the same message.
+func TestMakerRelink_AnnotatesTheAuditRowWithWhatItChanged(t *testing.T) {
 	t.Parallel()
-	refused := product.ID(uuid.NewString())
-	linker := &recordingLinker{out: command.LinkMakersResult{Refused: []product.ID{refused}}}
+	pid, bid, refused := product.ID(uuid.NewString()), batch.ID(uuid.NewString()), uuid.NewString()
+	linker := &recordingLinker{out: command.LinkMakersResult{
+		Linked:  []command.LinkedMaker{{SupplierKey: "S1", ProductIDs: []product.ID{pid}, BatchIDs: []batch.ID{bid}}},
+		Refused: []string{refused},
+	}}
+	tid := uuid.New()
+	ctx, annotated := messaging.CaptureAudit(envelope(t, tid))
+	require.NoError(t, relinkSub(linker).Handle(ctx, suppliersImported(tid, "S1")))
+	got := string(annotated())
+	for _, want := range []string{subscribers.HandlerMakerRelink, `"supplier_key":"S1"`, pid.String(), bid.String(), refused} {
+		require.Contains(t, got, want)
+	}
+}
+
+func TestMakerRelink_ANoOpLeavesTheAuditRowPlain(t *testing.T) {
+	t.Parallel()
+	tid := uuid.New()
+	ctx, annotated := messaging.CaptureAudit(envelope(t, tid))
+	require.NoError(t, relinkSub(&recordingLinker{}).Handle(ctx, suppliersImported(tid, "S1")))
+	require.Contains(t, string(annotated()), subscribers.HandlerMakerRelink, "the row still names the handler")
+}
+
+func TestMakerRelink_AWarnTellsTheRefusedRecords(t *testing.T) {
+	t.Parallel()
+	refused := uuid.NewString()
 	var buf bytes.Buffer
+	linker := &recordingLinker{out: command.LinkMakersResult{Refused: []string{refused}}}
 	sub := subscribers.NewMakerRelinkSubscriber(linker, slog.New(slog.NewJSONHandler(&buf, nil)))
 	tid := uuid.New()
-	require.NoError(t, sub.Handle(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), suppliersImported(tid, "S1")))
-	require.Contains(t, buf.String(), refused.String())
-	require.Contains(t, buf.String(), tid.String())
+	require.NoError(t, sub.Handle(envelope(t, tid), suppliersImported(tid, "S1")))
+	require.Contains(t, buf.String(), refused)
+}
+
+// Inventory's own import chunks, once committed, link the records that name a supplier that landed
+// meanwhile (the other half of the race with the supplier's landing event).
+func TestMakerRelink_AnImportChunkOfOurOwnLinksItsWaitingRecords(t *testing.T) {
+	t.Parallel()
+	linker := &recordingLinker{}
+	sub := relinkSub(linker)
+	tid, p1, b1 := uuid.New(), uuid.New(), uuid.New()
+	ctx := envelope(t, tid)
+
+	require.NoError(t, sub.HandleProductsRegistered(ctx, &inventoryevents.ProductsRegisteredV1{
+		Source: "import", TenantIDClaim: tid, Items: []inventoryevents.ProductRegisteredItem{{ProductID: p1}}}))
+	require.NoError(t, sub.HandleBatchesRegistered(ctx, &inventoryevents.BatchesRegisteredV1{
+		Source: "import", TenantIDClaim: tid, Items: []inventoryevents.BatchRegisteredItem{{BatchID: b1}}}))
+	require.Len(t, linker.waiting, 2)
+	require.Equal(t, []product.ID{product.ID(p1.String())}, linker.waiting[0].ProductIDs)
+	require.Equal(t, []batch.ID{batch.ID(b1.String())}, linker.waiting[1].BatchIDs)
+
+	linker.waiting = nil
+	require.NoError(t, sub.HandleProductsRegistered(ctx, &inventoryevents.ProductsRegisteredV1{
+		Source: "manual", TenantIDClaim: tid, Items: []inventoryevents.ProductRegisteredItem{{ProductID: p1}}}))
+	require.Empty(t, linker.waiting, "a product made by hand names no supplier key")
 }

@@ -73,7 +73,7 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 	// purchase.suppliers_imported.v1 -> the products that named a landed supplier as their maker are
 	// linked to it (Inventory changes its own products; Purchase never calls Inventory).
 	inventoryMakerRelinkSub := inventorysubscribers.NewMakerRelinkSubscriber(
-		inventorycommand.NewLinkMakersHandler(inventoryadapters.NewProductRepository(pool, tx),
+		inventorycommand.NewLinkMakersHandler(inventoryadapters.NewProductRepository(pool, tx), inventoryadapters.NewBatchRepository(pool, tx),
 			bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx))}, deps.Now), logger)
 
 	// Inventory expiry + reorder daily scans (BRD §6.5) — emit alert events

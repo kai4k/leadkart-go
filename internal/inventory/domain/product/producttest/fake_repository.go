@@ -268,3 +268,42 @@ func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID t
 	}
 	return out, nil
 }
+
+// ListPendingMakerKeys answers the distinct keys the products ids still wait on.
+func (r *FakeRepository) ListPendingMakerKeys(_ context.Context, tenantID tenant.ID, ids []product.ID) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range ids {
+		if p, ok := r.Products[id]; ok && p.TenantID() == tenantID && p.PendingMakerKey() != "" && !seen[p.PendingMakerKey()] {
+			seen[p.PendingMakerKey()] = true
+			out = append(out, p.PendingMakerKey())
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// UpdateByIDs runs updateFn on each of the tenant's products in ids (id order), as the SQL adapter does
+// in one transaction; an error stops at once (the SQL adapter rolls all back, the fake keeps what ran).
+func (r *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenant.ID, ids []product.ID, fn func(*product.Product) (bool, error)) error {
+	r.UpdateCalls++
+	if r.UpdateErr != nil {
+		return r.UpdateErr
+	}
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	for _, id := range sorted {
+		p, ok := r.Products[id]
+		if !ok || p.TenantID() != tenantID {
+			continue
+		}
+		commit, err := fn(p)
+		if err != nil {
+			return err
+		}
+		if commit {
+			_ = p.PullEvents()
+		}
+	}
+	return nil
+}

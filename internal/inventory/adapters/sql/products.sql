@@ -395,3 +395,74 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
 FROM   inventory.products
 WHERE  id = $1
 FOR UPDATE;
+
+-- name: ListProductsForUpdate :many
+-- The products asked, locked in id order (one fixed order, so two writers of overlapping sets cannot
+-- deadlock): the load of UpdateByIDs. Column order MUST match GetProductByID.
+SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
+       gst_rate_bps, manufacturer, is_active,
+       created_at, updated_at,
+       created_by_membership_id, reorder_level, expiry_alert_threshold_days,
+       product_category,
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id,
+       import_id, source_key, pending_maker_key
+FROM   inventory.products
+WHERE  id = ANY(sqlc.arg(ids)::uuid[])
+ORDER  BY id
+FOR UPDATE;
+
+-- name: UpdateProductsMany :exec
+-- UpdateProduct for many products in one statement (the whole state of each, as UpdateProduct writes it):
+-- UPDATE ... FROM unnest, the pattern of InsertProducts. A missing optional value travels as the array's
+-- neutral element and is stored NULL: '' for dosage form, pack size, HSN and the pending maker key, -1 for
+-- the rate; the uuid array carries NULLs. The rows are locked FOR UPDATE by ListProductsForUpdate in the
+-- same transaction.
+UPDATE inventory.products p
+SET    name                        = u.name,
+       gst_rate_bps                = NULLIF(u.gst_rate_bps, -1),
+       manufacturer                = u.manufacturer,
+       is_active                   = u.is_active,
+       updated_at                  = u.updated_at,
+       reorder_level               = u.reorder_level,
+       expiry_alert_threshold_days = u.expiry_alert_threshold_days,
+       product_category            = u.product_category,
+       gst_rate_id                 = u.gst_rate_id,
+       default_sale_rate_paise     = u.default_sale_rate_paise,
+       generic_name                = u.generic_name,
+       composition                 = u.composition,
+       storage_condition           = u.storage_condition,
+       drug_schedule_class_id      = u.drug_schedule_class_id,
+       dosage_form                 = NULLIF(u.dosage_form, ''),
+       pack_size                   = NULLIF(u.pack_size, ''),
+       hsn_code                    = NULLIF(u.hsn_code, ''),
+       pending_maker_key           = NULLIF(u.pending_maker_key, '')
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(names)::text[]) AS name,
+               unnest(sqlc.arg(gst_rate_bps)::int[]) AS gst_rate_bps,
+               unnest(sqlc.arg(manufacturers)::text[]) AS manufacturer,
+               unnest(sqlc.arg(is_active)::boolean[]) AS is_active,
+               unnest(sqlc.arg(updated_ats)::timestamptz[]) AS updated_at,
+               unnest(sqlc.arg(reorder_levels)::int[]) AS reorder_level,
+               unnest(sqlc.arg(expiry_alert_threshold_days)::int[]) AS expiry_alert_threshold_days,
+               unnest(sqlc.arg(product_categories)::text[]) AS product_category,
+               unnest(sqlc.arg(gst_rate_ids)::uuid[]) AS gst_rate_id,
+               unnest(sqlc.arg(default_sale_rate_paise)::bigint[]) AS default_sale_rate_paise,
+               unnest(sqlc.arg(generic_names)::text[]) AS generic_name,
+               unnest(sqlc.arg(compositions)::text[]) AS composition,
+               unnest(sqlc.arg(storage_conditions)::text[]) AS storage_condition,
+               unnest(sqlc.arg(drug_schedule_class_ids)::uuid[]) AS drug_schedule_class_id,
+               unnest(sqlc.arg(dosage_forms)::text[]) AS dosage_form,
+               unnest(sqlc.arg(pack_sizes)::text[]) AS pack_size,
+               unnest(sqlc.arg(hsn_codes)::text[]) AS hsn_code,
+               unnest(sqlc.arg(pending_maker_keys)::text[]) AS pending_maker_key) AS u
+WHERE  p.id = u.id;
+
+-- name: ListPendingMakerKeysOfProducts :many
+-- The distinct keys the products asked still wait on (a chunk's own commit asks whether its products
+-- name a supplier that has landed meanwhile).
+SELECT DISTINCT pending_maker_key
+FROM   inventory.products
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+AND    id = ANY(sqlc.arg(ids)::uuid[])
+AND    pending_maker_key IS NOT NULL;

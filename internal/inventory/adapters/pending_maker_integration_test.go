@@ -2,18 +2,29 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; each case is a handful of short
 // tenant-scoped statements on a fresh tenant.
+//
+// arch-test:no-synctest — the concurrency test parks a transaction on a channel against a real Postgres row lock; synctest cannot virtualise the wire.
 
 package adapters_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -141,4 +152,140 @@ func waitForProduct(t *testing.T, rig *stockRig, id product.ID, ok func(*product
 		}
 		time.Sleep(25 * time.Millisecond) // arch-test:wait-justified — poll inside a 10s deadline for the queued edit
 	}
+}
+
+const makerSupplierUUID = "00000000-0000-0000-0000-0000000000b2"
+
+// A batch an import landed without its maker keeps the key it waits on; the key read finds the company's
+// waiting batches; the link persists the supplier, the maker and the cleared wait in one set-based
+// transaction, bumps the version and writes the batch's own filled event; a person naming the maker ends
+// the wait.
+func TestBatchRepository_PendingMakerKey_RoundTripsAndRelinks(t *testing.T) {
+	// arch-test:no-parallel — drains the shared outbox
+	rig := newStockRig(t)
+	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	waiting := rig.importedBatch(t, pid, batch.ImportSpec{PendingMakerKey: "SUP-B"}, 0)
+	other := rig.importedBatch(t, pid, batch.ImportSpec{PendingMakerKey: "SUP-C"}, 0)
+	none := rig.importedBatch(t, pid, batch.ImportSpec{}, 0)
+
+	got, err := rig.batches.GetByID(rig.ctx, rig.tid, waiting.ID())
+	require.NoError(t, err)
+	require.Equal(t, "SUP-B", got.PendingMakerKey())
+	byKey, err := rig.batches.ListIDsByPendingMakerKeys(rig.ctx, rig.tid, []string{"SUP-B", "NOBODY"})
+	require.NoError(t, err)
+	require.Equal(t, map[string][]batch.ID{"SUP-B": {waiting.ID()}}, byKey)
+	keys, err := rig.batches.ListPendingMakerKeys(rig.ctx, rig.tid, []batch.ID{waiting.ID(), other.ID(), none.ID()})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"SUP-B", "SUP-C"}, keys)
+
+	maker := batch.MakerFacts{Link: batch.MakerLanded, SupplierID: makerSupplierUUID, Name: "Acme Labs", MfgLicence: "ML-9"}
+	require.NoError(t, rig.batches.UpdateByIDs(rig.ctx, rig.tid, []batch.ID{waiting.ID(), other.ID(), none.ID()}, func(b *batch.Batch) (bool, error) {
+		return b.LinkMaker("SUP-B", maker, rig.actor, fixedNow)
+	}))
+	got, err = rig.batches.GetByID(rig.ctx, rig.tid, waiting.ID())
+	require.NoError(t, err)
+	require.Equal(t, makerSupplierUUID, got.SupplierID())
+	require.Equal(t, "Acme Labs", got.ManufacturerName())
+	require.Equal(t, "ML-9", got.ManufacturingLicenceNumber())
+	require.Empty(t, got.PendingMakerKey())
+	require.Equal(t, waiting.Version()+1, got.Version())
+	still, err := rig.batches.GetByID(rig.ctx, rig.tid, other.ID())
+	require.NoError(t, err)
+	require.Equal(t, "SUP-C", still.PendingMakerKey(), "a batch waiting on another key is left alone")
+	require.Equal(t, other.Version(), still.Version())
+
+	var filled int
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, repoFixture(t)) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != "inventory.batch_filled.v1" {
+			continue
+		}
+		var payload struct {
+			BatchID string `json:"batch_id"`
+		}
+		require.NoError(t, json.Unmarshal(row.Message.Payload, &payload))
+		if payload.BatchID == waiting.ID().String() {
+			filled++
+		}
+	}
+	require.Equal(t, 1, filled, "the link writes the batch's own filled event")
+
+	name := "By Hand Pharma"
+	require.NoError(t, rig.batches.UpdateByID(rig.ctx, rig.tid, other.ID(), func(b *batch.Batch) (bool, error) {
+		return true, b.Fill(rig.actor, batch.Fill{ManufacturerName: &name}, fixedNow)
+	}))
+	byKey, err = rig.batches.ListIDsByPendingMakerKeys(rig.ctx, rig.tid, []string{"SUP-C"})
+	require.NoError(t, err)
+	require.Empty(t, byKey, "a hand-named maker no longer waits")
+}
+
+// UpdateByIDs is all or nothing: one failing aggregate rolls every other link of the call back.
+func TestProductRepository_UpdateByIDs_RollsBackAsAWhole(t *testing.T) {
+	rig := newStockRig(t)
+	a := rig.importedProduct(t, product.ImportSpec{Active: true, PendingMakerKey: "SUP-ROLL"})
+	b := rig.importedProduct(t, product.ImportSpec{Active: true, PendingMakerKey: "SUP-ROLL"})
+	require.NoError(t, rig.products.AddMany(rig.ctx, rig.tid, []*product.Product{a, b}))
+	boom := errors.New("boom")
+	calls := 0
+	err := rig.products.UpdateByIDs(rig.ctx, rig.tid, []product.ID{a.ID(), b.ID()}, func(p *product.Product) (bool, error) {
+		calls++
+		if calls == 2 {
+			return false, boom
+		}
+		return p.LinkMaker("SUP-ROLL", "Acme", rig.actor, fixedNow)
+	})
+	require.ErrorIs(t, err, boom)
+	byKey, err := rig.products.ListIDsByPendingMakerKeys(rig.ctx, rig.tid, []string{"SUP-ROLL"})
+	require.NoError(t, err)
+	require.Len(t, byKey["SUP-ROLL"], 2, "nothing linked")
+	keys, err := rig.products.ListPendingMakerKeys(rig.ctx, rig.tid, []product.ID{a.ID(), b.ID()})
+	require.NoError(t, err)
+	require.Equal(t, []string{"SUP-ROLL"}, keys)
+}
+
+type factsByKey map[string]command.SupplierFact
+
+func (f factsByKey) Facts(_ context.Context, _ tenant.ID, ask command.SupplierFactsAsk) (command.SupplierFactSet, error) {
+	out := command.SupplierFactSet{ByKey: map[string]command.SupplierFact{}, ByName: map[string]command.SupplierFact{}}
+	for _, k := range ask.Keys {
+		if s, ok := f[k]; ok {
+			out.ByKey[k] = s
+		}
+	}
+	return out, nil
+}
+
+// A maker named by 2000 products and 2000 batches is linked inside one handler attempt (the router's
+// defaultHandlerTimeout is 5s): in set-based chunks of one transaction each, not one transaction per record.
+func TestLinkMakers_TwoThousandProductsAndBatchesFitOneHandlerAttempt(t *testing.T) {
+	rig := newStockRig(t)
+	const n = 2000
+	products := make([]*product.Product, 0, n)
+	for range n {
+		products = append(products, rig.importedProduct(t, product.ImportSpec{Active: true, PendingMakerKey: "SUP-MANY"}))
+	}
+	require.NoError(t, rig.products.AddMany(rig.ctx, rig.tid, products))
+	pid := products[0].ID()
+	batches := make([]*batch.Batch, 0, n)
+	for i := range n {
+		b, err := batch.NewImported(batch.ID(ids.NewV7().String()), pid, rig.tid, rig.actor, uuid.Nil, testOrigin(),
+			batch.ImportSpec{BatchNumber: fmt.Sprintf("NB-%d", i), PendingMakerKey: "SUP-MANY"}, fixedNow)
+		require.NoError(t, err)
+		batches = append(batches, b)
+	}
+	require.NoError(t, rig.batches.AddMany(rig.ctx, rig.tid, batches))
+
+	h := command.NewLinkMakersHandler(rig.products, rig.batches,
+		factsByKey{"SUP-MANY": {ID: makerSupplierUUID, Name: "Acme Labs", MfgLicence: "ML-9"}}, func() time.Time { return fixedNow })
+	ctx, cancel := context.WithTimeout(rig.ctx, 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	out, err := h.Handle(ctx, command.LinkMakersCommand{TenantID: rig.tid, Actor: bulkimport.Actor{MembershipID: uuid.MustParse(rig.actor.String())}, SupplierKeys: []string{"SUP-MANY"}})
+	require.NoError(t, err)
+	require.Less(t, time.Since(start), 5*time.Second)
+	require.Len(t, out.Linked, 1)
+	require.Len(t, out.Linked[0].ProductIDs, n)
+	require.Len(t, out.Linked[0].BatchIDs, n)
+	left, err := rig.products.ListIDsByPendingMakerKeys(rig.ctx, rig.tid, []string{"SUP-MANY"})
+	require.NoError(t, err)
+	require.Empty(t, left)
 }

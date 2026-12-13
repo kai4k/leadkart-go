@@ -108,6 +108,21 @@ type Repository interface {
 	// key, uq_batches_source_key), keyed by the source key. Joins the ambient unit of work.
 	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
 
+	// ListIDsByPendingMakerKeys answers the batches of the tenant still waiting on one of keys as the supplier
+	// source key their import named as the maker ([Batch.PendingMakerKey]), grouped by key, oldest first.
+	// Joins the ambient unit of work.
+	ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string][]ID, error)
+
+	// ListPendingMakerKeys answers the distinct keys the batches ids still wait on (none for a batch that
+	// waits on nothing). Joins the ambient unit of work.
+	ListPendingMakerKeys(ctx context.Context, tenantID tenant.ID, ids []ID) ([]string, error)
+
+	// UpdateByIDs is [Repository.UpdateByID] for many batches of the tenant in ONE transaction: it
+	// locks them (in id order), calls updateFn on each, persists the ones that answer (true, nil) in one
+	// round trip and drains their events together. (_, err) rolls back all. An id that is not the tenant's
+	// is skipped.
+	UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []ID, updateFn func(*Batch) (bool, error)) error
+
 	// ListIDsByNumber answers the batches of the tenant that hold one of keys (a batch number
 	// under a product: uq_batches_product_number). An import reads it to name the record a row's
 	// batch number clashes with. Joins the ambient unit of work.

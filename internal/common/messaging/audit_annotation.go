@@ -40,7 +40,7 @@ func AnnotateAudit(ctx context.Context, handler string, details any) {
 	}
 	b, err := json.Marshal(struct {
 		Handler string `json:"handler"`
-		Details any    `json:"details,omitempty"`
+		Details any    `json:"details,omitzero"`
 	}{Handler: handler, Details: details})
 	if err != nil {
 		return
@@ -48,4 +48,11 @@ func AnnotateAudit(ctx context.Context, handler string, details any) {
 	s.mu.Lock()
 	s.payload = b
 	s.mu.Unlock()
+}
+
+// CaptureAudit returns ctx with an audit slot and a func that reads what the handler annotated: the way a
+// handler's unit test sees what its audit row would carry, without the router.
+func CaptureAudit(ctx context.Context) (context.Context, func() []byte) {
+	ctx, s := withAuditSlot(ctx)
+	return ctx, s.read
 }

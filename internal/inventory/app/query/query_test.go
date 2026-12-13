@@ -539,3 +539,13 @@ func TestOrderHoldMRP_NamesTheHeldBatchWithoutAnMRP(t *testing.T) {
 		}
 	}
 }
+
+func (r *fakeBatchRepo) ListIDsByPendingMakerKeys(context.Context, tenant.ID, []string) (map[string][]batch.ID, error) {
+	return map[string][]batch.ID{}, nil
+}
+func (r *fakeBatchRepo) ListPendingMakerKeys(context.Context, tenant.ID, []batch.ID) ([]string, error) {
+	return nil, nil
+}
+func (r *fakeBatchRepo) UpdateByIDs(context.Context, tenant.ID, []batch.ID, func(*batch.Batch) (bool, error)) error {
+	return nil
+}

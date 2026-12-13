@@ -479,6 +479,41 @@ func (q *Queries) InsertProducts(ctx context.Context, arg InsertProductsParams) 
 	return err
 }
 
+const listPendingMakerKeysOfProducts = `-- name: ListPendingMakerKeysOfProducts :many
+SELECT DISTINCT pending_maker_key
+FROM   inventory.products
+WHERE  tenant_id = $1::uuid
+AND    id = ANY($2::uuid[])
+AND    pending_maker_key IS NOT NULL
+`
+
+type ListPendingMakerKeysOfProductsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+// The distinct keys the products asked still wait on (a chunk's own commit asks whether its products
+// name a supplier that has landed meanwhile).
+func (q *Queries) ListPendingMakerKeysOfProducts(ctx context.Context, arg ListPendingMakerKeysOfProductsParams) ([]*string, error) {
+	rows, err := q.db.Query(ctx, listPendingMakerKeysOfProducts, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*string
+	for rows.Next() {
+		var pending_maker_key *string
+		if err := rows.Scan(&pending_maker_key); err != nil {
+			return nil, err
+		}
+		items = append(items, pending_maker_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProductCategoryGstDefaults = `-- name: ListProductCategoryGstDefaults :many
 SELECT category, default_gst_rate_bps
 FROM   shared.product_category_gst_defaults
@@ -1088,6 +1123,71 @@ func (q *Queries) ListProductsByTenantPage(ctx context.Context, arg ListProducts
 	return items, nil
 }
 
+const listProductsForUpdate = `-- name: ListProductsForUpdate :many
+SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
+       gst_rate_bps, manufacturer, is_active,
+       created_at, updated_at,
+       created_by_membership_id, reorder_level, expiry_alert_threshold_days,
+       product_category,
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id,
+       import_id, source_key, pending_maker_key
+FROM   inventory.products
+WHERE  id = ANY($1::uuid[])
+ORDER  BY id
+FOR UPDATE
+`
+
+// The products asked, locked in id order (one fixed order, so two writers of overlapping sets cannot
+// deadlock): the load of UpdateByIDs. Column order MUST match GetProductByID.
+func (q *Queries) ListProductsForUpdate(ctx context.Context, ids []pgtype.UUID) ([]InventoryProduct, error) {
+	rows, err := q.db.Query(ctx, listProductsForUpdate, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []InventoryProduct
+	for rows.Next() {
+		var i InventoryProduct
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Sku,
+			&i.Name,
+			&i.DosageForm,
+			&i.PackSize,
+			&i.HsnCode,
+			&i.GstRateBps,
+			&i.Manufacturer,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CreatedByMembershipID,
+			&i.ReorderLevel,
+			&i.ExpiryAlertThresholdDays,
+			&i.ProductCategory,
+			&i.GstRateID,
+			&i.DefaultSaleRatePaise,
+			&i.GenericName,
+			&i.Composition,
+			&i.StorageCondition,
+			&i.DrugScheduleClassID,
+			&i.OwnBrand,
+			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
+			&i.PendingMakerKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateProduct = `-- name: UpdateProduct :exec
 UPDATE inventory.products
 SET    name                        = $2,
@@ -1159,6 +1259,100 @@ func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) er
 		arg.PackSize,
 		arg.HsnCode,
 		arg.PendingMakerKey,
+	)
+	return err
+}
+
+const updateProductsMany = `-- name: UpdateProductsMany :exec
+UPDATE inventory.products p
+SET    name                        = u.name,
+       gst_rate_bps                = NULLIF(u.gst_rate_bps, -1),
+       manufacturer                = u.manufacturer,
+       is_active                   = u.is_active,
+       updated_at                  = u.updated_at,
+       reorder_level               = u.reorder_level,
+       expiry_alert_threshold_days = u.expiry_alert_threshold_days,
+       product_category            = u.product_category,
+       gst_rate_id                 = u.gst_rate_id,
+       default_sale_rate_paise     = u.default_sale_rate_paise,
+       generic_name                = u.generic_name,
+       composition                 = u.composition,
+       storage_condition           = u.storage_condition,
+       drug_schedule_class_id      = u.drug_schedule_class_id,
+       dosage_form                 = NULLIF(u.dosage_form, ''),
+       pack_size                   = NULLIF(u.pack_size, ''),
+       hsn_code                    = NULLIF(u.hsn_code, ''),
+       pending_maker_key           = NULLIF(u.pending_maker_key, '')
+FROM   (SELECT unnest($1::uuid[]) AS id,
+               unnest($2::text[]) AS name,
+               unnest($3::int[]) AS gst_rate_bps,
+               unnest($4::text[]) AS manufacturer,
+               unnest($5::boolean[]) AS is_active,
+               unnest($6::timestamptz[]) AS updated_at,
+               unnest($7::int[]) AS reorder_level,
+               unnest($8::int[]) AS expiry_alert_threshold_days,
+               unnest($9::text[]) AS product_category,
+               unnest($10::uuid[]) AS gst_rate_id,
+               unnest($11::bigint[]) AS default_sale_rate_paise,
+               unnest($12::text[]) AS generic_name,
+               unnest($13::text[]) AS composition,
+               unnest($14::text[]) AS storage_condition,
+               unnest($15::uuid[]) AS drug_schedule_class_id,
+               unnest($16::text[]) AS dosage_form,
+               unnest($17::text[]) AS pack_size,
+               unnest($18::text[]) AS hsn_code,
+               unnest($19::text[]) AS pending_maker_key) AS u
+WHERE  p.id = u.id
+`
+
+type UpdateProductsManyParams struct {
+	Ids                      []pgtype.UUID
+	Names                    []string
+	GstRateBps               []int32
+	Manufacturers            []string
+	IsActive                 []bool
+	UpdatedAts               []pgtype.Timestamptz
+	ReorderLevels            []int32
+	ExpiryAlertThresholdDays []int32
+	ProductCategories        []string
+	GstRateIds               []pgtype.UUID
+	DefaultSaleRatePaise     []int64
+	GenericNames             []string
+	Compositions             []string
+	StorageConditions        []string
+	DrugScheduleClassIds     []pgtype.UUID
+	DosageForms              []string
+	PackSizes                []string
+	HsnCodes                 []string
+	PendingMakerKeys         []string
+}
+
+// UpdateProduct for many products in one statement (the whole state of each, as UpdateProduct writes it):
+// UPDATE ... FROM unnest, the pattern of InsertProducts. A missing optional value travels as the array's
+// neutral element and is stored NULL: ” for dosage form, pack size, HSN and the pending maker key, -1 for
+// the rate; the uuid array carries NULLs. The rows are locked FOR UPDATE by ListProductsForUpdate in the
+// same transaction.
+func (q *Queries) UpdateProductsMany(ctx context.Context, arg UpdateProductsManyParams) error {
+	_, err := q.db.Exec(ctx, updateProductsMany,
+		arg.Ids,
+		arg.Names,
+		arg.GstRateBps,
+		arg.Manufacturers,
+		arg.IsActive,
+		arg.UpdatedAts,
+		arg.ReorderLevels,
+		arg.ExpiryAlertThresholdDays,
+		arg.ProductCategories,
+		arg.GstRateIds,
+		arg.DefaultSaleRatePaise,
+		arg.GenericNames,
+		arg.Compositions,
+		arg.StorageConditions,
+		arg.DrugScheduleClassIds,
+		arg.DosageForms,
+		arg.PackSizes,
+		arg.HsnCodes,
+		arg.PendingMakerKeys,
 	)
 	return err
 }

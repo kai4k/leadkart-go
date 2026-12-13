@@ -77,7 +77,7 @@ func FromDomainEvent(d any) (Event, error) {
 			TenantIDClaim:        mustParseUUID(e.TenantID.String()),
 			FilledFields:         append([]string(nil), e.Fields...),
 			FilledAt:             e.At.UTC(),
-			FilledByMembershipID: mustParseUUID(e.ActorID.String()),
+			FilledByMembershipID: optionalMember(e.ActorID),
 			OccurredAtUTC:        e.At.UTC(),
 		}, nil
 

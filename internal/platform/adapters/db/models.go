@@ -692,6 +692,7 @@ type InventoryBatch struct {
 	OperatorPersonID pgtype.UUID
 	ImportID         pgtype.UUID
 	SourceKey        *string
+	PendingMakerKey  *string
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.

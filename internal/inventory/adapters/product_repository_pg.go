@@ -266,11 +266,27 @@ func insertProductRow(ctx context.Context, q *db.Queries, p *product.Product) er
 }
 
 func persistProductState(ctx context.Context, q *db.Queries, p *product.Product) error {
+	arg, err := productUpdateParams(p)
+	if err != nil {
+		return err
+	}
+	err = q.UpdateProduct(ctx, arg)
+	if err != nil {
+		if isSKUUniqueViolation(err) {
+			return product.ErrSKUTaken
+		}
+		return fmt.Errorf("product repo: update: %w", err)
+	}
+	return nil
+}
+
+// productUpdateParams is the whole state of p as the UPDATE writes it.
+func productUpdateParams(p *product.Product) (db.UpdateProductParams, error) {
 	pid, err := uuid.Parse(p.ID().String())
 	if err != nil {
-		return fmt.Errorf("product repo: parse id: %w", err)
+		return db.UpdateProductParams{}, fmt.Errorf("product repo: parse id: %w", err)
 	}
-	err = q.UpdateProduct(ctx, db.UpdateProductParams{
+	return db.UpdateProductParams{
 		ID:           pgconv.PgUUID(pid),
 		Name:         p.Name(),
 		GstRateBps:   gstRateColumn(p),
@@ -292,14 +308,7 @@ func persistProductState(ctx context.Context, q *db.Queries, p *product.Product)
 		StorageCondition:         p.StorageCondition(),
 		DrugScheduleClassID:      optionalUUID(p.DrugScheduleClassID()),
 		PendingMakerKey:          pgconv.ZeroToNil(p.PendingMakerKey()),
-	})
-	if err != nil {
-		if isSKUUniqueViolation(err) {
-			return product.ErrSKUTaken
-		}
-		return fmt.Errorf("product repo: update: %w", err)
-	}
-	return nil
+	}, nil
 }
 
 func rowToProduct(row db.InventoryProduct) (*product.Product, error) {

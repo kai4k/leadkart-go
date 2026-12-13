@@ -82,3 +82,14 @@ func TestFromDomainEvent_ProductUpdatedByStaffCarriesNoMember(t *testing.T) {
 	require.NoError(t, err, "a change LeadKart staff made (the maker link of their import) has no member to name")
 	require.Equal(t, uuid.Nil, got.(ProductUpdatedV1).UpdatedByMembershipID)
 }
+
+func TestFromDomainEvent_BatchFilledByStaffCarriesNoMember(t *testing.T) {
+	t.Parallel()
+	bid, pid, tid := ids.NewV7(), ids.NewV7(), ids.NewV7()
+	got, err := FromDomainEvent(batch.FilledEvent{
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
+		Fields: []string{"supplier_id"}, At: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.Equal(t, uuid.Nil, got.(BatchFilledV1).FilledByMembershipID)
+}
