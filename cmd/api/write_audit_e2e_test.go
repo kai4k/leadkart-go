@@ -435,3 +435,27 @@ func TestE2E_WriteAudit_AVerifiedRefusalBeforeRoutingLeavesOneRow(t *testing.T) 
 		t.Errorf("before-routing row = %+v, want the owner's 422 idempotency.key_reuse", row)
 	}
 }
+
+// Review AUD N-3: a refused impersonation start names the company it tried, vetted (a canonical
+// UUID); a target that is not one names nothing.
+func TestE2E_WriteAudit_ARefusedImpersonationStartNamesTheCompanyItTried(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	const operatorID = "0190a000-0000-7000-8000-0000000000e6"
+	op := mintOperatorJWTExact(t, f, operatorID, []string{permission.IdentityPermissions.Platform.ImpersonationManage,
+		permission.IdentityPermissions.Platform.TenantsView}, false)
+	const route = "POST /api/v1/platform/impersonation/sessions"
+	missing := uuid.Must(uuid.NewV7()).String()
+	f.wantStatus(t, "open a session into a company that does not exist", f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", op,
+		ports.CreateImpersonationSessionRequest{TargetTenantID: missing, Reason: "refused start ticket 9003", DurationMinutes: 30}), http.StatusNotFound)
+	if rows := writeAuditRowsByTarget(t, f.Pool, route, "target_tenant_id", missing); len(rows) != 1 || rows[0].Payload.Status != http.StatusNotFound ||
+		rows[0].UserID != operatorID || rows[0].Payload.Targets["session_id"] != "" {
+		t.Errorf("refused start rows = %+v, want one 404 row naming the company tried and no session", rows)
+	}
+	f.wantStatus(t, "open a session into a target that is not a UUID", f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", op,
+		ports.CreateImpersonationSessionRequest{TargetTenantID: "not-a-company", Reason: "refused start ticket 9004", DurationMinutes: 30}), http.StatusBadRequest)
+	for _, r := range writeAuditRows(t, f.Pool, route, "", "") {
+		if r.UserID == operatorID && r.Payload.Status == http.StatusBadRequest && len(r.Payload.Targets) != 0 {
+			t.Errorf("a target that is not a UUID was named: %+v", r.Payload.Targets)
+		}
+	}
+}

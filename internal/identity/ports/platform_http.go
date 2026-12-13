@@ -349,6 +349,9 @@ func handleCreateImpersonationSession(log *slog.Logger, a app.Application) http.
 				"target_tenant_id must be a UUID")
 			return
 		}
+		// named before the command runs, so a refused start (404, 409, 422) names the company it tried; a
+		// target that is not a UUID was refused above and names nothing (review AUD N-3)
+		authn.NoteWriteTarget(r.Context(), authn.WriteTargetTenant, targetTenantID)
 		var dur time.Duration
 		if req.DurationMinutes > 0 {
 			dur = time.Duration(req.DurationMinutes) * time.Minute
@@ -380,9 +383,8 @@ func handleCreateImpersonationSession(log *slog.Logger, a app.Application) http.
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		// the write's audit row names the session it opened and its company (ADR 0087)
+		// the write's audit row names the session it opened (ADR 0087); the company is named above
 		authn.NoteWriteTarget(r.Context(), authn.WriteTargetSession, out.SessionID)
-		authn.NoteWriteTarget(r.Context(), authn.WriteTargetTenant, targetTenantID)
 		httpanswer.WriteJSON(w, http.StatusCreated, CreateImpersonationSessionResponse{
 			SessionID:               out.SessionID,
 			TenantDisplayName:       out.TenantDisplayName,
