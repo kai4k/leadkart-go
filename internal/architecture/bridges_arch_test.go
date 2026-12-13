@@ -251,9 +251,10 @@ func recvTypeName(recv *ast.FieldList) string {
 
 // TestArch_BridgesCallNoCommand is the strict gate that no module's command runs from another
 // module (ADR 0086; cross-module work is a saga). It fails when a bridge names any module's
-// app/command *Handler, when a bridge imports internal/common/pg (a bridge joins no
-// transaction), and when wiring (cmd/api, cmd/worker and bridges/*_wiring.go) runs a command
-// (a .Handle call on a command handler: constructing one with its New*Handler is wiring's job).
+// app/command handler or command type, when a bridge holds an event handler (a subscriber runs its
+// module's command), when a bridge imports internal/common/pg (a bridge joins no transaction), and
+// when wiring (cmd/api, cmd/worker and bridges/*_wiring.go) runs a command or hands one, however
+// wrapped, to a bridge (constructing one with its New*Handler is wiring's job).
 // It has no list, no ratchet and no relaxation: the negative fixture proves it can fail, and the
 // repo holds no finding.
 func TestArch_BridgesCallNoCommand(t *testing.T) {
@@ -326,6 +327,83 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 			}
 			return true
 		})
+		out = append(out, bridgeEventHandlerFindings(rel, f, names)...)
+	})
+	return out
+}
+
+// watermillCQRS is the package of watermill's event and command handler types.
+const watermillCQRS = "github.com/ThreeDotsLabs/watermill/components/cqrs"
+
+// bridgeEventHandlerFindings flags, in a bridge file, every event handler the bridge could hold and call: a
+// watermill cqrs handler type, or an interface with a subscriber's Handle(context.Context, E) error, where E is
+// any (interface{}) or a module's integration event. A subscriber runs its own module's command, so a bridge
+// that calls one runs that command; a bridge binds queries and ports, never subscribers (ADR 0086).
+func bridgeEventHandlerFindings(rel string, f *ast.File, names map[string]string) []finding {
+	const msg = "a bridge never holds an event handler: a subscriber runs its module's command, and a bridge binds queries and ports only (ADR 0086)"
+	pkgOf := func(e ast.Expr) string {
+		if sel, ok := e.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok {
+				return names[id.Name]
+			}
+		}
+		return ""
+	}
+	// eventType renders the event a Handle takes ("" when it is no event: a query, say).
+	eventType := func(e ast.Expr) string {
+		if it, ok := e.(*ast.InterfaceType); ok && len(it.Methods.List) == 0 {
+			return "any"
+		}
+		if id, ok := e.(*ast.Ident); ok && id.Name == "any" {
+			return "any"
+		}
+		x := e
+		if s, ok := x.(*ast.StarExpr); ok {
+			x = s.X
+		}
+		if _, rest, ok := internalModuleOf(pkgOf(x)); ok && under(rest, "integrationevents") {
+			return exprString(e)
+		}
+		return ""
+	}
+	var out []finding
+	seen := map[string]bool{}
+	add := func(key string) {
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, finding{key: key, msg: msg})
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.SelectorExpr:
+			if pkgOf(v) == watermillCQRS && strings.Contains(v.Sel.Name, "Handler") {
+				add(rel + ":" + exprString(v))
+			}
+		case *ast.InterfaceType:
+			for _, m := range v.Methods.List {
+				ft, ok := m.Type.(*ast.FuncType)
+				if !ok || len(m.Names) != 1 || m.Names[0].Name != "Handle" || ft.Results == nil || len(ft.Results.List) != 1 {
+					continue
+				}
+				if res, ok := ft.Results.List[0].Type.(*ast.Ident); !ok || res.Name != "error" || len(ft.Results.List[0].Names) > 1 {
+					continue
+				}
+				var params []ast.Expr
+				for _, p := range ft.Params.List {
+					for range max(1, len(p.Names)) {
+						params = append(params, p.Type)
+					}
+				}
+				if len(params) != 2 || pkgOf(params[0]) != "context" || params[0].(*ast.SelectorExpr).Sel.Name != "Context" {
+					continue
+				}
+				if ev := eventType(params[1]); ev != "" {
+					add(rel + ":event-handler:Handle(" + ev + ")")
+				}
+			}
+		}
+		return true
 	})
 	return out
 }
@@ -366,21 +444,27 @@ func handleArgTypes(t *testing.T, root, ext, dir string, cache map[string]map[st
 	return out
 }
 
-// wiringScope is what a function (with the package level) holds: the names bound to a command handler, and the
-// names bound to a bridge value.
-type wiringScope struct{ held, bridge, fields map[string]bool }
+// wiringScope is what a function (with the package level) holds: the names and fields bound to a command
+// handler, the names bound to a bridge value, and the names and fields bound to a value built around a command
+// handler (carried).
+type wiringScope struct{ held, bridge, fields, carries, carriedFields map[string]bool }
+
+func newWiringScope() wiringScope {
+	return wiringScope{held: map[string]bool{}, bridge: map[string]bool{}, fields: map[string]bool{}, carries: map[string]bool{}, carriedFields: map[string]bool{}}
+}
 
 func (s wiringScope) clone() wiringScope {
-	return wiringScope{held: maps.Clone(s.held), bridge: maps.Clone(s.bridge), fields: maps.Clone(s.fields)}
+	return wiringScope{held: maps.Clone(s.held), bridge: maps.Clone(s.bridge), fields: maps.Clone(s.fields), carries: maps.Clone(s.carries), carriedFields: maps.Clone(s.carriedFields)}
 }
 
 // wiringRunsCommandFindings flags, in a wiring file, a command handler that runs or leaves wiring's hands:
 //   - a .Handle call, or a .Handle method value, on an app/command handler: a receiver reached through an
 //     Application's Commands, or a name bound to one in the same function (a parameter or variable of a command
-//     package's *Handler type, or a value built by its New*Handler, a *Handler literal, or taken from Commands),
-//     or a struct field of such a type;
-//   - a command handler (or an Application's Commands) passed, at any depth of the arguments, to a bridge's
-//     constructor or literal, or assigned to a field of a bridge value.
+//     package's *Handler type, or a value built by its New*Handler, a *Handler literal, taken from Commands or
+//     copied from a held name), or a struct field of such a type;
+//   - a command handler (or an Application's Commands) passed, at any depth of the arguments and whatever wraps
+//     it (its own module's subscriber or helper included), to a bridge's constructor or literal, or assigned to a
+//     field of a bridge value; so too a name or field bound to such a wrapped value, or its Handle method value.
 //
 // A bridge is a name of the bridges package; inside it, only a type or New* function the package declares.
 // Constructing a handler is wiring; running one is a write, and a cross-module write is a saga (ADR 0086).
@@ -467,6 +551,62 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 		}
 		return true
 	})
+	// holds reports a command handler (or an Application's Commands) in e: built or taken from Commands, a held
+	// name, a held struct field, or a member reached through a held name.
+	holds := func(e ast.Expr, sc wiringScope) bool {
+		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+			e = u.X
+		}
+		if handlerValue(e) || sc.held[rootName(e)] {
+			return true
+		}
+		sel, ok := e.(*ast.SelectorExpr)
+		return ok && (fieldHeld[sel.Sel.Name] || sc.fields[sel.Sel.Name])
+	}
+	// carried reports a value built around a command handler (a subscriber, a wrapper, an Application built with
+	// one), or its Handle method value: whoever holds it runs the command. A member reached through it (an
+	// Application's query handler, say) is not carried.
+	var carried func(e ast.Expr, sc wiringScope) bool
+	carried = func(e ast.Expr, sc wiringScope) bool {
+		switch v := e.(type) {
+		case *ast.UnaryExpr:
+			return v.Op == token.AND && carried(v.X, sc)
+		case *ast.Ident:
+			return sc.carries[v.Name]
+		case *ast.SelectorExpr:
+			return sc.carriedFields[v.Sel.Name] || (v.Sel.Name == "Handle" && carried(v.X, sc))
+		}
+		return false
+	}
+	// holdsDeep reports a command handler anywhere in e, whatever wraps it (a call into the handler's own module
+	// included: its subscriber or helper runs the command for whoever holds the result), or a carried value. A
+	// selector chain is judged whole, so a query reached through a carried Application is no command.
+	holdsDeep := func(e ast.Expr, sc wiringScope) bool {
+		found := false
+		ast.Inspect(e, func(n ast.Node) bool {
+			x, ok := n.(ast.Expr)
+			if !ok || found {
+				return !found
+			}
+			if rootName(x) == "" {
+				found = holds(x, sc) || carried(x, sc)
+				return !found
+			}
+			for p := x; p != nil; {
+				if holds(p, sc) {
+					found = true
+				}
+				sel, ok := p.(*ast.SelectorExpr)
+				if !ok {
+					break
+				}
+				p = sel.X
+			}
+			found = found || carried(x, sc)
+			return false
+		})
+		return found
+	}
 	collect := func(root ast.Node, sc wiringScope) {
 		ast.Inspect(root, func(n ast.Node) bool {
 			switch v := n.(type) {
@@ -488,8 +628,11 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 				}
 			case *ast.ValueSpec:
 				for i, nm := range v.Names {
-					if (v.Type != nil && handlerType(v.Type)) || (i < len(v.Values) && handlerValue(v.Values[i])) {
+					switch {
+					case (v.Type != nil && handlerType(v.Type)) || (i < len(v.Values) && holds(v.Values[i], sc)):
 						sc.held[nm.Name] = true
+					case i < len(v.Values) && holdsDeep(v.Values[i], sc):
+						sc.carries[nm.Name] = true
 					}
 					if (v.Type != nil && toBridges(v.Type)) || (i < len(v.Values) && bridgeValue(v.Values[i])) {
 						sc.bridge[nm.Name] = true
@@ -500,12 +643,16 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 					if i >= len(v.Lhs) {
 						continue
 					}
-					if handlerValue(rhs) {
-						if sel, ok := v.Lhs[i].(*ast.SelectorExpr); ok {
-							sc.fields[sel.Sel.Name] = true // a handler stored in a field: held under the field's name in this function
-						} else {
-							sc.held[lastName(v.Lhs[i])] = true
-						}
+					sel, toField := v.Lhs[i].(*ast.SelectorExpr)
+					switch {
+					case holds(rhs, sc) && toField:
+						sc.fields[sel.Sel.Name] = true // a handler stored in a field: held under the field's name in this function
+					case holds(rhs, sc):
+						sc.held[lastName(v.Lhs[i])] = true
+					case holdsDeep(rhs, sc) && toField:
+						sc.carriedFields[sel.Sel.Name] = true
+					case holdsDeep(rhs, sc):
+						sc.carries[lastName(v.Lhs[i])] = true
 					}
 					if bridgeValue(rhs) {
 						sc.bridge[lastName(v.Lhs[i])] = true
@@ -517,43 +664,8 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 		delete(sc.held, "") // an assignment target with no name (an index, a call) holds nothing
 		delete(sc.bridge, "")
 		delete(sc.fields, "")
-	}
-	// holds reports a command handler (or an Application's Commands) in e: built or taken from Commands, a held
-	// name, a held struct field, or a member reached through a held name.
-	holds := func(e ast.Expr, sc wiringScope) bool {
-		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
-			e = u.X
-		}
-		if handlerValue(e) || sc.held[rootName(e)] {
-			return true
-		}
-		sel, ok := e.(*ast.SelectorExpr)
-		return ok && (fieldHeld[sel.Sel.Name] || sc.fields[sel.Sel.Name])
-	}
-	// holdsDeep is holds for e or any expression nested in it.
-	holdsDeep := func(e ast.Expr, sc wiringScope) bool {
-		found := false
-		ast.Inspect(e, func(n ast.Node) bool {
-			x, ok := n.(ast.Expr)
-			if !ok || found {
-				return !found
-			}
-			if holds(x, sc) {
-				found = true
-				return false
-			}
-			// A call into another package (a module's own subscriber, say) ends the hand-over: what it builds around the
-			// handler is that package's business, not a bridge.
-			if call, ok := x.(*ast.CallExpr); ok {
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-					if id, ok := sel.X.(*ast.Ident); ok && names[id.Name] != "" && names[id.Name] != goModule+bridgesDir {
-						return false
-					}
-				}
-			}
-			return true
-		})
-		return found
+		delete(sc.carries, "")
+		delete(sc.carriedFields, "")
 	}
 	var out []finding
 	seen := map[string]bool{}
@@ -574,7 +686,7 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 		}
 		return true
 	})
-	pkg := wiringScope{held: map[string]bool{}, bridge: map[string]bool{}, fields: map[string]bool{}}
+	pkg := newWiringScope()
 	for _, decl := range f.Decls {
 		if g, ok := decl.(*ast.GenDecl); ok {
 			collect(g, pkg)

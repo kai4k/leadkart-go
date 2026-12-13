@@ -1,0 +1,14 @@
+// Fixture: a bridge that holds a typed subscriber, an interface whose Handle takes an integration event.
+package bridges
+
+import (
+	"context"
+
+	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
+)
+
+type callLogged interface {
+	Handle(context.Context, *crmevents.CrmCallLoggedV1) error
+}
+
+type TypedRelay struct{ h callLogged }

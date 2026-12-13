@@ -19,3 +19,10 @@ cmd/api/wire_leaks.go:bridges.NewWrapped(command)
 cmd/api/wire_leaks.go:g.ship.Handle
 cmd/api/wire_leaks.go:g.run.Handle
 cmd/api/wire_leaks.go:p.S=command
+cmd/api/wire_leaks.go:bridges.NewRelay(command)
+cmd/api/wire_leaks.go:bridges.NewRunner(command)
+cmd/api/wire_leaks.go:bridges.NewBound(command)
+cmd/api/wire_leaks.go:bridges.NewBoundFn(command)
+cmd/internal/bridges/relay.go:event-handler:Handle(any)
+cmd/internal/bridges/typed_relay.go:event-handler:Handle(*crmevents.CrmCallLoggedV1)
+cmd/internal/bridges/cqrs_relay.go:cqrs.EventHandler

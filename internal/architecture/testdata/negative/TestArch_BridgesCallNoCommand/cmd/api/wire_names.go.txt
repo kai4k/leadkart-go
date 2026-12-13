@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
+	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
 	invcommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
@@ -28,8 +29,14 @@ func readsQuery(ctx context.Context, q struct{ h ordersapp.Application }) error 
 	return q.h.Queries.List.Handle(ctx, nil)
 }
 
-// A command handed to its own module's subscriber, which a bridge then holds: the call into another package
-// is where the hand-over ends.
-func viaOwnSubscriber() {
-	_ = bridges.NewNames(crmsubscribers.NewImporter(crmcommand.NewImportCustomersHandler(nil)))
+// An Application built around its own module's command handler: its query handler is still only a query.
+func queryOfABuiltApp() {
+	crm := crmapp.New(crmcommand.NewImportCustomersHandler(nil))
+	_ = bridges.NewNames(crm.Queries.List)
+}
+
+// A subscriber built around its own module's command is registered on the router: wiring's job, no bridge.
+func subscriberOnTheRouter(r interface{ Add(func(context.Context, any) error) }) {
+	sub := crmsubscribers.NewImporter(crmcommand.NewImportCustomersHandler(nil))
+	r.Add(sub.Handle)
 }
