@@ -107,13 +107,6 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("GET /api/v1/tenants",
 			tenantLookup(handleListTenantsByFilter(log, a)))
 
-		// Slug lookup (deprecated — superseded by GET /tenants?slug=).
-		// Kept for v0.2 frontend-contract compatibility per ADR 0049
-		// grandfather rule. Remove in v0.4+ once frontend migrates.
-		// Enumeration-safe 404 inline authz per ADR 0044.
-		mux.Handle("GET /api/v1/tenants/by-slug/{slug}",
-			tenantLookup(handleGetTenantBySlug(log, a)))
-
 		// Permission-gated per ADR 0036/0068: the permission must be
 		// satisfied IN THE PATH TENANT (tenant.admin only in its own).
 		tenantView := authn.RequireTenantPermission(verifier, stampValidator, "tenantId", p.Tenants.View)
@@ -379,13 +372,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// (authn.RequireTenantPermission, tenants.view in the path tenant).
 		mux.Handle("GET /api/v1/auth/me/activity",
 			auth(handleListMyAuditEvents(log, a)))
-		// Sub-resource path (`/audit/events`) deliberately ≠ the by-slug
-		// lookup's shape (`/by-slug/{slug}`) — both 2-segment tails would
-		// trigger a Go 1.22 ServeMux pattern conflict (literal+wildcard
-		// vs wildcard+literal in the same positions = ambiguous). Splitting
-		// into `/audit/events` adds the literal "audit" segment at position
-		// 5, making this route 6 segments deep — structurally distinct
-		// from /by-slug/{slug}.
+		// Sub-resource path: the literal "audit" segment keeps this route
+		// structurally distinct from the other /tenants/{tenantId}/... routes.
 		mux.Handle("GET /api/v1/tenants/{tenantId}/audit/events",
 			tenantView(handleListTenantAuditEvents(log, a)))
 	}
