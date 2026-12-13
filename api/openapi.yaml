@@ -3015,7 +3015,7 @@ paths:
       summary: The platform-access trail (what LeadKart staff did inside companies)
       description: |
         ADR 0076 P4/P5. One row per request a platform operator ran in a company that is not theirs
-        through the `X-Tenant-Id` operator scope, written after the response: who (`operator_person_id`),
+        through the `X-Tenant-Id` operator scope, written before the response is flushed (bounded, ADR 0087): who (`operator_person_id`),
         which company, `kind` (`read` for GET/HEAD, `write` otherwise), the matched route pattern (never the
         raw path), the ids in the path, the answer, and the `reason` the operator gave at entry
         (`X-Tenant-Scope-Reason`). Newest first, keyset-paginated. A company's own activity feed
@@ -11463,8 +11463,12 @@ components:
 
     InboxRowSummary:
       type: object
-      required: [id, import_id, kind, source_key, status, payload, reasons, created_at, updated_at, version]
-      description: One row of the Import inbox (ADR 0081), as the list answers it.
+      required: [id, import_id, kind, source_key, status, payload, reasons, edited_by_support, created_at, updated_at, version]
+      description: >-
+        One row of the Import inbox (ADR 0081), as the list answers it. A row once edited names its last editor
+        with `edited_at` (ADR 0087): a member by `edited_by_membership_id`; LeadKart staff by `edited_by_support: true`
+        and no member, and by `edited_by_operator_person_id` to a platform operator only, never to the company
+        (ADR 0076). A row never edited has no `edited_at` and `edited_by_support: false`.
       properties:
         id: { type: string, format: uuid }
         import_id: { type: string, format: uuid, description: "The import that held the row (its log line, `GET /imports/{importId}`)." }
@@ -11483,6 +11487,10 @@ components:
         record_id: { type: string, format: uuid, description: "A resolved row's record." }
         resolved_state: { type: string, enum: [created, incomplete, already_there], description: "How a resolved row landed." }
         dismiss_reason: { type: string, description: "A dismissed row's reason." }
+        edited_at: { type: string, format: date-time, description: "When the row was last edited; absent on a row never edited." }
+        edited_by_membership_id: { type: string, format: uuid, description: "The member who last edited the row; absent when LeadKart staff did, or when never edited." }
+        edited_by_support: { type: boolean, description: "True when LeadKart staff last edited the row inside an impersonation session." }
+        edited_by_operator_person_id: { type: string, format: uuid, description: "The staff person who last edited the row; answered to a platform operator only." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         version: { type: integer, format: int64, minimum: 0, description: "Named by an edit or a dismissal (409 `version_conflict` when stale)." }

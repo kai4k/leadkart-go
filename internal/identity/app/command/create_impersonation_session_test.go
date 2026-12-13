@@ -43,19 +43,19 @@ func TestNewCreateImpersonationSessionHandler_PanicsOnNilDeps(t *testing.T) {
 		{
 			name: "nil store",
 			fn: func() {
-				_ = command.NewCreateImpersonationSessionHandler(nil, tenants, issuer, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateImpersonationSessionHandler(nil, fakeUoW{}, &sentEvents{}, tenants, issuer, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
 			},
 		},
 		{
 			name: "nil tenants",
 			fn: func() {
-				_ = command.NewCreateImpersonationSessionHandler(store, nil, issuer, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, nil, issuer, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
 			},
 		},
 		{
 			name: "nil issuer",
 			fn: func() {
-				_ = command.NewCreateImpersonationSessionHandler(store, tenants, nil, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
+				_ = command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, nil, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
 			},
 		},
 	}
@@ -79,7 +79,7 @@ func TestCreateImpersonationSession_RejectsMissingInputs(t *testing.T) {
 	tenants := newFakeTenantRepo()
 	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
 	issuer := newImpersonationIssuer(t)
-	h := command.NewCreateImpersonationSessionHandler(store, tenants, issuer, func() time.Time { return testNow })
+	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, issuer, func() time.Time { return testNow })
 
 	cases := []struct {
 		name string
@@ -131,7 +131,7 @@ func TestCreateImpersonationSession_TargetTenantNotFound_ReturnsErrImpersonation
 	tenants := newFakeTenantRepo() // empty — no tenant seeded
 	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
 	issuer := newImpersonationIssuer(t)
-	h := command.NewCreateImpersonationSessionHandler(store, tenants, issuer, func() time.Time { return testNow })
+	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, issuer, func() time.Time { return testNow })
 
 	_, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 		OperatorID:            "op-1",
@@ -165,7 +165,7 @@ func TestCreateImpersonationSession_RefusesACompanyThatIsNotActive(t *testing.T)
 			}
 			_ = tenants.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
 			store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
-			h := command.NewCreateImpersonationSessionHandler(store, tenants, newImpersonationIssuer(t), func() time.Time { return testNow })
+			h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, newImpersonationIssuer(t), func() time.Time { return testNow })
 
 			res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 				OperatorID:            "11111111-1111-1111-1111-111111111111",
@@ -199,7 +199,7 @@ func TestCreateImpersonationSession_HappyPath_MintsScopedToken(t *testing.T) {
 
 	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
 	issuer := newImpersonationIssuer(t)
-	h := command.NewCreateImpersonationSessionHandler(store, tenants, issuer, func() time.Time { return testNow })
+	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, issuer, func() time.Time { return testNow })
 
 	res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 		OperatorID:            "11111111-1111-1111-1111-111111111111",
@@ -255,7 +255,7 @@ const operatorSession = "0190a000-0000-7000-8000-0000000000f1"
 func TestCreateImpersonationSession_RequiresTheOperatorsSession(t *testing.T) {
 	t.Parallel()
 	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
-	h := command.NewCreateImpersonationSessionHandler(store, newFakeTenantRepo(), newImpersonationIssuer(t), func() time.Time { return testNow })
+	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, newFakeTenantRepo(), newImpersonationIssuer(t), func() time.Time { return testNow })
 	_, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 		OperatorID:            "11111111-1111-1111-1111-111111111111",
 		OperatorSecurityStamp: "stamp-current",
@@ -278,7 +278,7 @@ func TestCreateImpersonationSession_ResultNamesTheTenant(t *testing.T) {
 	}
 	_ = tenants.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
 	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
-	h := command.NewCreateImpersonationSessionHandler(store, tenants, newImpersonationIssuer(t), func() time.Time { return testNow })
+	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, newImpersonationIssuer(t), func() time.Time { return testNow })
 
 	res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 		OperatorID:            "11111111-1111-1111-1111-111111111111",

@@ -81,7 +81,7 @@ func TestFakeRepository_KeepsOneOpenTwinAndListsEveryChild(t *testing.T) {
 	require.NoError(t, err)
 
 	err = f.UpdateByID(ctx, newer.TenantID(), newer.ID(), func(r *inbox.Row) (bool, error) {
-		return true, r.Edit(older.Payload(), older.Fingerprint(), "B1", t0.Add(time.Hour))
+		return true, r.Edit(older.Payload(), older.Fingerprint(), "B1", importlog.Actor{OperatorPersonID: importlog.PersonID("0190a000-0000-7000-8000-0000000000ff")}, t0.Add(time.Hour))
 	})
 	require.ErrorIs(t, err, inbox.ErrOpenTwin)
 

@@ -409,7 +409,6 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		"internal/identity/adapters/auth_router_pg.go",
 		"internal/identity/adapters/preference_repository_pg.go", // per-person table (identity.person_preferences, no tenant, no RLS) — platform scope keyed on the token subject
 		"internal/identity/adapters/audit_reader_pg.go",
-		"internal/identity/adapters/impersonation_audit_pg.go",
 		"internal/identity/adapters/impersonation_inmemory_store.go",
 		"internal/identity/adapters/outbox_forwarder.go",
 		"internal/identity/adapters/platform_stats_pg.go",

@@ -40,6 +40,7 @@ import (
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	identityapp "github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -529,3 +530,5 @@ func TestArch_NoProductionCodeImportsATestHelperPackage(t *testing.T) {
 func isTestHelperDir(p string) bool {
 	return strings.HasSuffix(path.Base(p), "test")
 }
+
+func (liveValidator) EndSession(context.Context, string, impersonation.EndReason) {}

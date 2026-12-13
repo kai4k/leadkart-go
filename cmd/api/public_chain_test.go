@@ -76,7 +76,7 @@ func newChain(t *testing.T, trusted string, v chainVerifier) builtChain {
 
 func newChainFrom(t *testing.T, cfg config.AppConfig, v chainVerifier) builtChain {
 	t.Helper()
-	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(time.Now), v, time.Now)
+	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(time.Now), v, time.Now, nil)
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestBuildPublicChain_RefusesToKeyAccountsWithoutAServerSecret(t *testing.T)
 	t.Parallel()
 	cfg := config.Defaults()
 	cfg.HTTP.TrustedProxies = "none"
-	if _, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(time.Now), chainVerifier{}, time.Now); err == nil {
+	if _, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(time.Now), chainVerifier{}, time.Now, nil); err == nil {
 		t.Fatal("want an error")
 	}
 }
@@ -337,7 +337,7 @@ func TestBuildPublicChain_RefusesAnUnparseableTrustedProxyList(t *testing.T) {
 	t.Parallel()
 	cfg := config.Defaults()
 	cfg.HTTP.TrustedProxies = "not-an-ip"
-	if _, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(time.Now), chainVerifier{}, time.Now); err == nil {
+	if _, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(time.Now), chainVerifier{}, time.Now, nil); err == nil {
 		t.Fatal("want an error")
 	}
 }

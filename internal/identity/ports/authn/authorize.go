@@ -414,5 +414,6 @@ func bindTenant(r *http.Request, c *jwt.Claims, canonicalTenant string) *http.Re
 			ctx = actclaim.WithContext(ctx, actclaim.Claim{OperatorID: c.Subject, Reason: ScopeActReasonPath})
 		}
 	}
+	noteActor(ctx)
 	return r.WithContext(ctx)
 }

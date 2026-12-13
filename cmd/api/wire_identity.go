@@ -52,6 +52,9 @@ type identityWiring struct {
 	// BulkImport is the per-company bulk import budget every bulk route spends at the port (one instance,
 	// shared by every kind; newServer hands it to each module's AddBulkRoutes).
 	BulkImport bulkimporthttp.Limiter
+	// Janitor writes the impersonation ends the process notices itself (review AUD N2-4); main runs it
+	// with the server.
+	Janitor *impersonationJanitor
 	// ArgonGate bounds concurrent Argon2id work for every command that hashes or
 	// verifies a password (exposed so a wiring test can saturate it).
 	ArgonGate *argon2.Gate
@@ -128,7 +131,13 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	// multi-replica drops in a Redis-backed implementation behind the same
 	// [impersonation.Store] interface - composition root change only.
 	impersonationStore := adapters.NewImpersonationInMemoryStore(now)
-	stampValidator := adapters.NewSecurityStampValidator(stampCache).WithImpersonationSessions(impersonationStore)
+	// A session the process ends itself (it expired; the operator's stamp rotated; the operator signed
+	// in elsewhere) leaves identity.impersonation_ended.v1 with that reason, written by the janitor
+	// alone (review AUD N-2, N2-4): the gate takes the session out at once and queues its end; no
+	// request path writes the event. main runs the janitor with the server.
+	janitor := newImpersonationJanitor(impersonationStore, command.NewImpersonationEndRecorder(tx, adapters.NewOutboxEnqueuer(), now),
+		slog.Default(), otel.Meter("leadkart/identity"))
+	stampValidator := adapters.NewSecurityStampValidator(stampCache).WithImpersonationSessions(impersonationStore).WithImplicitEnds(janitor.enqueue)
 
 	previous := make([]jwt.SigningKey, len(cfg.JWT.PreviousKeys))
 	for i, p := range cfg.JWT.PreviousKeys {
@@ -219,6 +228,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 		Issuer:         issuer,
 		StampCache:     stampCache,
 		StampValidator: stampValidator,
+		Janitor:        janitor,
 		Families:       families,
 		Persons:        persons,
 		App: app.Application{
@@ -282,8 +292,8 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				LiftPersonGlobalSuspension: command.NewLiftPersonGlobalSuspensionHandler(persons, now),
 				UpdatePersonProfile:        command.NewUpdatePersonProfileHandler(persons, now),
 
-				CreateImpersonationSession: command.NewCreateImpersonationSessionHandler(impersonationStore, tenants, issuer, now),
-				EndImpersonationSession:    command.NewEndImpersonationSessionHandler(impersonationStore),
+				CreateImpersonationSession: command.NewCreateImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), tenants, issuer, now),
+				EndImpersonationSession:    command.NewEndImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), now),
 
 				// Permission-elevation approval workflow (ADR 0055).
 				RequestPermissionElevation: command.NewRequestPermissionElevationHandler(permissionRequests, memberships, now, newPermissionRequestID),

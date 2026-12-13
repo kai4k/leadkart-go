@@ -27,6 +27,9 @@ type Claim struct {
 	OperatorID string // RFC 8693 act.sub — operator's PersonID
 	SessionID  string // impersonation session ID
 	Reason     string // operator-supplied reason (denormalised from the session)
+	// SuperUser is the operator's own is_super_user flag, carried by an impersonation session (whose
+	// token is downgraded) so the audit still flags the Super Admin (ADR 0087).
+	SuperUser bool
 }
 
 // IsZero reports whether the Claim carries no impersonation context. True

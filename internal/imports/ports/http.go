@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -96,7 +97,7 @@ func handleListImports(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		out := ListImportsResponse{Imports: make([]ImportLogEntryDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
-		staff := callerIsStaff(r)
+		staff := callerIsStaff(r.Context())
 		for _, v := range page.Items {
 			out.Imports = append(out.Imports, entryDto(v, staff))
 		}
@@ -151,7 +152,7 @@ func handleGetImport(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeImportNotFound, "")
 			return
 		}
-		httpanswer.WriteJSON(w, http.StatusOK, entryDto(v, callerIsStaff(r)))
+		httpanswer.WriteJSON(w, http.StatusOK, entryDto(v, callerIsStaff(r.Context())))
 	})
 }
 
@@ -167,8 +168,8 @@ func parseImportID(w http.ResponseWriter, r *http.Request) (importlog.ID, bool) 
 
 // callerIsStaff reports whether the caller is a platform operator (LeadKart staff, not an
 // impersonation session): only they are told which staff person ran an import.
-func callerIsStaff(r *http.Request) bool {
-	c, ok := authn.ClaimsFromContext(r.Context())
+func callerIsStaff(ctx context.Context) bool {
+	c, ok := authn.ClaimsFromContext(ctx)
 	return ok && authn.IsPlatformOperator(c)
 }
 

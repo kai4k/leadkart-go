@@ -342,7 +342,7 @@ func TestApplyChunk_AHoldWhoseTwinWasEditedMeanwhileIsAddedAlone(t *testing.T) {
 		edited := `{"sku":"NEM501","source_key":"P9"}`
 		sum := sha256.Sum256([]byte(edited))
 		require.NoError(t, r.rows.UpdateByID(t.Context(), tenantA, p9Row, func(row *inbox.Row) (bool, error) {
-			return true, row.Edit([]byte(edited), sum[:], "P9", at)
+			return true, row.Edit([]byte(edited), sum[:], "P9", importlog.Actor{MembershipID: membership.ID(actor.String())}, at)
 		}))
 	})
 

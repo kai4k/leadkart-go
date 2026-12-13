@@ -78,6 +78,9 @@ type e2eFixture struct {
 	// person's stamp and then log the person in again evict it (evictStamp), as the
 	// production stamp-rotation subscriber does.
 	stamps *adapters.SecurityStampCache
+	// janitor writes the impersonation ends the process notices itself; a test runs a tick of it (review
+	// AUD N2-4: no request path writes them).
+	janitor *impersonationJanitor
 	// abort, when set, cancels every request of the fixture once closed, and each request carries a
 	// timeout: a rig that bounds its steps (import_conformance_e2e_test.go) sets it.
 	abort <-chan struct{}
@@ -185,7 +188,7 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 		t.Fatalf("trusted proxies: %v", err)
 	}
 	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, now)), wireInventory(depsOf(pool, nil)), wireCrm(depsOf(pool, now)), wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, appsNow)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator,
-		withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.Meter("leadkart/e2e")), time.Now),
+		withAudit(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.GetMeterProvider(), time.Now),
 		withHome(wireHome(depsOf(pool, homeNow))),
 		withPurchase(wirePurchase(depsOf(pool, time.Now))))))
 	t.Cleanup(srv.Close)
@@ -196,6 +199,7 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 		app:     wiring.App,
 		persons: wiring.Persons,
 		stamps:  wiring.StampCache,
+		janitor: wiring.Janitor,
 	}
 }
 

@@ -651,6 +651,9 @@ type ImportsInboxRow struct {
 	CreatedAt                   pgtype.Timestamptz
 	UpdatedAt                   pgtype.Timestamptz
 	Version                     int32
+	EditedByMembershipID        pgtype.UUID
+	EditedByOperatorPersonID    pgtype.UUID
+	EditedAt                    pgtype.Timestamptz
 }
 
 // Dedup ledger for the expiry and reorder scans. PK (tenant, kind, subject, emission_key): one expiry alert per warning tier, one reorder alert per business day, one expired-on-hand alert per batch.

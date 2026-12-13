@@ -268,15 +268,18 @@ Tasks are owned by assignee and not by lead because a task is a general work req
 
 **P4. A durable trail of reads.** Every request a platform user runs in a foreign company writes one audit row. A read writes action `platform.scope.read` with the operator's person id, the company, the method, the route pattern, the ids in the path, the status and the reason. Writes already carry the operator on their audit and outbox rows. The row is written the way audit rows are today (a failed audit write is logged and counted, and does not fail the request); the counter is alerted on.
 
+*Amended by [ADR 0087](0087-every-write-is-audited-at-the-edge.md) (2026-12-13): a foreign-company write leaves ONE row, the edge write audit's, written as `platform.scope.write` with the company entered, the operator and the reason; `authn.TenantScope` records reads only. Every other write leaves one `api.write` row.*
+
 **P5. Who reads the trail.** A Super Admin, through a platform route gated by a new platform-reserved permission `platform.audit.view`. The rows are left out of the company's own audit feed until open question 1 is answered.
 
 ### 2.7 Audit trail
 
 **A1. What is recorded,** all of it append-only and kept without an age limit (ADR 0071):
 - every command: who (person and membership), which company, what, when, outcome, and the platform operator when there is one (as built);
+- every write request at the API edge, success or refusal, anonymous included: one row with the route, the answer and the Super Admin and platform flags; a verified caller's write refused before routing too, an anonymous one only counted ([ADR 0087](0087-every-write-is-audited-at-the-edge.md));
 - people: member created, role assigned and revoked, permission overrides changed, manager set and cleared and transferred (L12), deactivated and reactivated with the reason;
 - ownership: every lead assignment (previous, new, by whom, reason, batch) and every task reassignment;
-- platform access (P4) and impersonation sessions;
+- platform access (P4) and impersonation sessions: their start and end as outbox events (`identity.impersonation_started.v1`, `identity.impersonation_ended.v1`: operator, session, company, reason, the operator's super flag) and edge rows naming the session and company (ADR 0087);
 - the actor stamps on each record (V7).
 
 **A2. A record's history is read with the record.** Whoever can read a lead can read its assignment history and its call logs; whoever can read an order can read its payments, invoice and credit notes. Two reads are missing today and are added: the calls and the assignments of a lead. The G4 fix wave adds two more, so that every reassignment is readable: the reassignment history of a task (`GET /tasks/work-items/{id}/assignments`) and the moves of a lead's reminders (`GET /crm/leads/{id}/reminder-assignments`), each following the scope of its record.
@@ -720,7 +723,7 @@ Two decisions taken while building. A consignment note for an order that does no
 | M-3, W5 | A task reassignment's target rule is the resolved scope's `MayAssignTo`, as in CRM; the second tree walk is gone, so an own-scope actor reaches only themselves. |
 | M-4, H8 | The reporting-line trigger takes the tenant authority advisory lock (`identity.authority:<tenant>`, migration `20261126100003`): concurrent writes that bypass the command are serialised. |
 | M-6, N-7 | A second per-address bucket (10 times the general rate) counts signed-in requests only, next to the member bucket. N-7(a): production refuses a trusted-proxy range wider than one host unless the list carries `allow-wide-range`. |
-| M-7, P4 | Reads under an impersonation token leave no per-request row; the impersonation session row (opened with a reason, listed in the platform trail) is the trail for that door, and its writes carry the operator on their audit rows. |
+| M-7, P4 | Reads under an impersonation token leave no per-request row; the session's start and end (outbox events naming the operator, company and reason, and edge rows naming the session and company; ADR 0087, not listed in the platform-access trail) are the trail for that door, and its writes carry the operator on their audit rows. |
 | M-10 | Index `idx_tasks_work_items_tenant_assigned_by` (migration `20261126100004`), checked with EXPLAIN on the shipped predicate. |
 | M-11, W2 | CRM reminder cancel answers 404 before 422 `reason_required`. |
 | M-12 | A payment `external_reference` is unique per company, so a 409 on it confirms that the reference exists on some order of the company. Accepted: the answer carries no detail and the value is a bank reference the caller already holds. |

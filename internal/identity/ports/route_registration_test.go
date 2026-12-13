@@ -34,6 +34,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
@@ -105,3 +106,5 @@ func TestRoutes_TenantBySlugPathIsAbsent(t *testing.T) {
 		}
 	}
 }
+
+func (stubStampValidator) EndSession(context.Context, string, impersonation.EndReason) {}

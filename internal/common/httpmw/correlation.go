@@ -18,6 +18,17 @@ const CorrelationIDHeader = "X-Correlation-ID"
 // correlationCtxKey is the unexported tag for [WithCorrelationID].
 type correlationCtxKey struct{}
 
+// correlationClientKey marks a correlation id the client supplied (not minted here).
+type correlationClientKey struct{}
+
+// CorrelationIDFromClient reports whether the request's correlation id came from the client's
+// [CorrelationIDHeader] rather than being minted here: a client-chosen value is a hint for joining
+// logs, never attribution (the audit marks it so, ADR 0087).
+func CorrelationIDFromClient(ctx context.Context) bool {
+	v, _ := ctx.Value(correlationClientKey{}).(bool)
+	return v
+}
+
 // WithCorrelationID binds the correlation ID onto ctx. Used by the
 // [Correlation] middleware and by tests that need to inject a
 // synthetic value.
@@ -51,21 +62,26 @@ func Correlation() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			id := strings.TrimSpace(r.Header.Get(CorrelationIDHeader))
-			if !validCorrelationID(id) {
+			ctx := r.Context()
+			if validCorrelationID(id) {
+				id = strings.ToLower(id)
+				ctx = context.WithValue(ctx, correlationClientKey{}, true)
+			} else {
 				id = uuid.NewString()
 			}
 			w.Header().Set(CorrelationIDHeader, id)
-			next.ServeHTTP(w, r.WithContext(WithCorrelationID(r.Context(), id)))
+			next.ServeHTTP(w, r.WithContext(WithCorrelationID(ctx, id)))
 		})
 	}
 }
 
-// validCorrelationID accepts a UUID (v4 or v7). Anything else is
+// validCorrelationID accepts a UUID (v4 or v7) in its canonical 36-character
+// form (review AUD M-9: bounded and one spelling). Anything else is
 // dropped — defense against malformed/giant inbound headers being
 // echoed back into logs + response headers. UUID parse is cheap +
 // catches the obvious abuse cases without a heavier sanitiser.
 func validCorrelationID(s string) bool {
-	if s == "" {
+	if len(s) != 36 {
 		return false
 	}
 	_, err := uuid.Parse(s)

@@ -36,8 +36,8 @@ import (
 // Session captures one operator's impersonation grant against one
 // tenant. Immutable post-construction.
 //
-// Lifetime: bounded by ExpiresAt. The store automatically evicts
-// expired sessions on lookup; explicit cleanup is unnecessary.
+// Lifetime: bounded by ExpiresAt. A lookup treats an expired session
+// as gone; the janitor takes it out and writes its end event (review AUD N2-4).
 type Session struct {
 	id             string
 	operatorID     string
@@ -45,7 +45,26 @@ type Session struct {
 	reason         string
 	createdAt      time.Time
 	expiresAt      time.Time
+	// operatorSuperUser is the operator's Super Admin flag at the session's start (the session token is
+	// downgraded), kept for the end event of a session the process ends itself.
+	operatorSuperUser bool
 }
+
+// EndReason says why a session ended (identity.impersonation_ended.v1 end_reason, review AUD N-2).
+type EndReason string
+
+const (
+	// EndedByOperator means the operator ended it (DELETE /platform/impersonation/sessions/{id}).
+	EndedByOperator EndReason = "ended_by_operator"
+	// EndExpired means it outlived its expiry; the janitor takes it out and writes the event.
+	EndExpired EndReason = "expired"
+	// EndStampRotated means the operator's security stamp rotated (password change, global suspend, ...),
+	// noticed when the session token is next used.
+	EndStampRotated EndReason = "stamp_rotated"
+	// EndSignedInElsewhere means the operator signed in on another device, noticed when the session token is
+	// next used.
+	EndSignedInElsewhere EndReason = "signed_in_elsewhere"
+)
 
 // ----- Sentinels ------------------------------------------------------------
 
@@ -126,6 +145,15 @@ func UnmarshalSession(id, operatorID, targetTenantID, reason string, createdAt, 
 	}
 }
 
+// WithOperatorSuperUser is s, remembering the operator's Super Admin flag at the start.
+func (s Session) WithOperatorSuperUser(superUser bool) Session {
+	s.operatorSuperUser = superUser
+	return s
+}
+
+// OperatorIsSuperUser is the operator's Super Admin flag at the session's start.
+func (s Session) OperatorIsSuperUser() bool { return s.operatorSuperUser }
+
 // ID returns the session UUIDv7.
 func (s Session) ID() string { return s.id }
 
@@ -165,12 +193,19 @@ type Store interface {
 	// as absent (no separate "expired" branch).
 	GetByID(ctx context.Context, id string) (Session, error)
 
-	// Remove ends a session at once instead of at its TTL. Idempotent:
-	// removing a session that is not there returns nil.
-	Remove(ctx context.Context, id string) error
+	// Remove ends a session at once: it takes the session out (live or expired) and returns it,
+	// atomically. Of two concurrent Removes of one session one gets it and the other
+	// [ErrSessionNotFound] (also for a missing session), so a session is ended, and its end event
+	// written, once (review AUD N-2, N2-4).
+	Remove(ctx context.Context, id string) (Session, error)
 
 	// ListByOperator returns every active (non-expired) session for
 	// the supplied operator. Used by GET .../impersonation/sessions —
-	// operators see their OWN sessions only.
+	// operators see their OWN sessions only. A lookup changes nothing: an expired session is
+	// skipped, not removed (review AUD N2-4).
 	ListByOperator(ctx context.Context, operatorID string) ([]Session, error)
+
+	// ListExpired returns every expired session still in the store, for the janitor that takes each
+	// out (Remove) and writes its end event, reason expired (review AUD N2-4).
+	ListExpired(ctx context.Context) ([]Session, error)
 }

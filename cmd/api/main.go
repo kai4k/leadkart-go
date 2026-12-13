@@ -273,13 +273,17 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// PostgresStore is durable across restarts + safe across replicas.
 	// InMemoryStore (the previous default) loses every record on
 	// rollout, defeating the idempotency contract during deploys.
-	mwChain, err := buildPublicChain(cfg, logger, idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now)
+	// ADR 0087: the audit trail over the live route table; the writes the chain refuses before routing
+	// are audited too (decision 5), over the same writer.
+	auditWriter, routes := audit.NewWriter(pool, logger, time.Now), &routeIndex{}
+	mwChain, err := buildPublicChain(cfg, logger, idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now,
+		newRefusalAudit(auditWriter, logger, otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, wiring.StampValidator, routes, time.Now))
 	if err != nil {
 		return err
 	}
 	publicHandler := otelhttp.NewHandler(
 		mwChain(newServer(logger, wiring.App, wirePlatform(deps), importing.Inventory, wireCrm(deps), wireTasks(deps), wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), wiring.Issuer, wiring.StampValidator,
-			withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform")), time.Now),
+			withAudit(auditWriter, logger, otel.GetMeterProvider(), time.Now), withRouteIndex(routes),
 			withHome(wireHome(deps)),
 			withPurchase(importing.Purchase),
 			withImports(importing.Imports),
@@ -301,6 +305,13 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// coordination. Outbox forwarder + subscriber router live in
 	// cmd/worker.
 	g, gctx := errgroup.WithContext(ctx)
+
+	// The impersonation janitor writes the end events the process notices itself (review AUD N2-4); it
+	// runs while the server does and stops with gctx.
+	g.Go(func() error {
+		wiring.Janitor.serve(gctx)
+		return nil
+	})
 
 	g.Go(func() error {
 		logger.Info("admin listening", "addr", cfg.Listen.Admin)
@@ -338,7 +349,9 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 // exercises exactly what production runs: the trusted-proxy list, the global and
 // per-route limiters and the verified idempotency scope. now is the clock of the
 // idempotency records (and, unless a test overrides it, the limiters).
-func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempotency.Store, verifier authn.Verifier, now func() time.Time) (httpmw.Middleware, error) {
+// refusals, when set, audits the writes the chain refuses before routing (main passes newRefusalAudit;
+// review AUD I-2); nil = none (the wiring tests about limits).
+func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempotency.Store, verifier authn.Verifier, now func() time.Time, refusals httpmw.Middleware) (httpmw.Middleware, error) {
 	trustedProxies, err := httpmw.ParseTrustedProxies(cfg.HTTP.TrustedProxies)
 	if err != nil {
 		return nil, fmt.Errorf("trusted proxies: %w", err)
@@ -379,5 +392,6 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		IdempotencyKeyer:    authn.IdempotencyCallerKeyer(verifier),
 		IdempotencyOversize: bulkimporthttp.AnswerOversized(bulkimporthttp.Paths(bulkRoutes())),
 		MemberKey:           authn.MemberKey(verifier),
+		RefusalAudit:        refusals,
 	})), nil
 }

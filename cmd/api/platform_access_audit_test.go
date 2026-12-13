@@ -104,3 +104,21 @@ func TestScopeAccessRecorder_WritesOneRowPerRequestAndCountsFailures(t *testing.
 		t.Errorf("no ERROR log for the failed write: %q", logs.String())
 	}
 }
+
+// Review AUD N-4: a read row carries the door the operator came through, like a write row: the path
+// door's reads say tenant-via-path, the header door's tenant-via-header.
+func TestScopeAccessRecorder_ARowCarriesItsDoor(t *testing.T) {
+	t.Parallel()
+	op, tn := uuid.NewString(), uuid.NewString()
+	w := &strictWriterFake{}
+	mp := metric.NewMeterProvider()
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) }) // arch-test:context-background — cleanup runs after the test context is canceled
+	rec := newScopeAccessRecorder(w, slog.New(slog.DiscardHandler), mp.Meter("test"))
+	for _, door := range []string{authn.ScopeActReasonPath, authn.ScopeActReason} {
+		rec(t.Context(), authn.ScopeAccess{OperatorPersonID: op, TenantID: tn, Method: http.MethodGet,
+			Route: "GET /api/v1/tenants/{tenantId}", Status: http.StatusOK, Reason: "support ticket 4413", Door: door})
+	}
+	if len(w.rows) != 2 || w.rows[0].ActReason != authn.ScopeActReasonPath || w.rows[1].ActReason != authn.ScopeActReason {
+		t.Fatalf("rows = %+v, want the path door's read as %s and the header door's as %s", w.rows, authn.ScopeActReasonPath, authn.ScopeActReason)
+	}
+}

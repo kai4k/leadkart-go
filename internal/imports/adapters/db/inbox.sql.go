@@ -43,7 +43,8 @@ func (q *Queries) CountInboxRowsWaitingOn(ctx context.Context, arg CountInboxRow
 const getInboxRow = `-- name: GetInboxRow :one
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1 AND id = $2
 `
@@ -79,6 +80,9 @@ func (q *Queries) GetInboxRow(ctx context.Context, arg GetInboxRowParams) (Impor
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.EditedByMembershipID,
+		&i.EditedByOperatorPersonID,
+		&i.EditedAt,
 	)
 	return i, err
 }
@@ -86,7 +90,8 @@ func (q *Queries) GetInboxRow(ctx context.Context, arg GetInboxRowParams) (Impor
 const getInboxRowForUpdate = `-- name: GetInboxRowForUpdate :one
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1 AND id = $2
 FOR UPDATE
@@ -123,6 +128,9 @@ func (q *Queries) GetInboxRowForUpdate(ctx context.Context, arg GetInboxRowForUp
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.EditedByMembershipID,
+		&i.EditedByOperatorPersonID,
+		&i.EditedAt,
 	)
 	return i, err
 }
@@ -248,7 +256,8 @@ func (q *Queries) InsertInboxRows(ctx context.Context, arg InsertInboxRowsParams
 const listInboxRowsPage = `-- name: ListInboxRowsPage :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1
 AND    (cardinality($2::text[]) = 0 OR kind = ANY($2::text[]))
@@ -311,6 +320,9 @@ func (q *Queries) ListInboxRowsPage(ctx context.Context, arg ListInboxRowsPagePa
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Version,
+			&i.EditedByMembershipID,
+			&i.EditedByOperatorPersonID,
+			&i.EditedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -325,7 +337,8 @@ func (q *Queries) ListInboxRowsPage(ctx context.Context, arg ListInboxRowsPagePa
 const listInboxRowsWaitingOn = `-- name: ListInboxRowsWaitingOn :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1
 AND    waiting_for_kind = $2 AND waiting_for_key = $3
@@ -383,6 +396,9 @@ func (q *Queries) ListInboxRowsWaitingOn(ctx context.Context, arg ListInboxRowsW
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Version,
+			&i.EditedByMembershipID,
+			&i.EditedByOperatorPersonID,
+			&i.EditedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -397,7 +413,8 @@ func (q *Queries) ListInboxRowsWaitingOn(ctx context.Context, arg ListInboxRowsW
 const listOpenInboxRowsByKeys = `-- name: ListOpenInboxRowsByKeys :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1 AND kind = $2 AND status = 'open'
 AND    source_key = ANY($3::text[])
@@ -443,6 +460,9 @@ func (q *Queries) ListOpenInboxRowsByKeys(ctx context.Context, arg ListOpenInbox
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Version,
+			&i.EditedByMembershipID,
+			&i.EditedByOperatorPersonID,
+			&i.EditedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -457,7 +477,8 @@ func (q *Queries) ListOpenInboxRowsByKeys(ctx context.Context, arg ListOpenInbox
 const listOpenInboxRowsPage = `-- name: ListOpenInboxRowsPage :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1
 AND    status = 'open'
@@ -519,6 +540,9 @@ func (q *Queries) ListOpenInboxRowsPage(ctx context.Context, arg ListOpenInboxRo
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Version,
+			&i.EditedByMembershipID,
+			&i.EditedByOperatorPersonID,
+			&i.EditedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -533,7 +557,8 @@ func (q *Queries) ListOpenInboxRowsPage(ctx context.Context, arg ListOpenInboxRo
 const listOpenInboxRowsWaitingOn = `-- name: ListOpenInboxRowsWaitingOn :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1 AND status = 'open'
 AND    waiting_for_kind = $2::text AND waiting_for_key = ANY($3::text[])
@@ -580,6 +605,9 @@ func (q *Queries) ListOpenInboxRowsWaitingOn(ctx context.Context, arg ListOpenIn
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Version,
+			&i.EditedByMembershipID,
+			&i.EditedByOperatorPersonID,
+			&i.EditedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -594,7 +622,8 @@ func (q *Queries) ListOpenInboxRowsWaitingOn(ctx context.Context, arg ListOpenIn
 const listOpenInboxTwins = `-- name: ListOpenInboxTwins :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1 AND status = 'open'
 AND    (kind, source_key, fingerprint) IN (SELECT unnest($2::text[]),
@@ -649,6 +678,9 @@ func (q *Queries) ListOpenInboxTwins(ctx context.Context, arg ListOpenInboxTwins
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Version,
+			&i.EditedByMembershipID,
+			&i.EditedByOperatorPersonID,
+			&i.EditedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -663,7 +695,8 @@ func (q *Queries) ListOpenInboxTwins(ctx context.Context, arg ListOpenInboxTwins
 const lockInboxRowsByIDs = `-- name: LockInboxRowsByIDs :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1 AND id = ANY($2::uuid[])
 ORDER  BY id
@@ -709,6 +742,9 @@ func (q *Queries) LockInboxRowsByIDs(ctx context.Context, arg LockInboxRowsByIDs
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Version,
+			&i.EditedByMembershipID,
+			&i.EditedByOperatorPersonID,
+			&i.EditedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -723,7 +759,8 @@ func (q *Queries) LockInboxRowsByIDs(ctx context.Context, arg LockInboxRowsByIDs
 const lockOpenInboxRowsByKeys = `-- name: LockOpenInboxRowsByKeys :many
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = $1 AND kind = $2 AND status = 'open'
 AND    source_key = ANY($3::text[])
@@ -770,6 +807,9 @@ func (q *Queries) LockOpenInboxRowsByKeys(ctx context.Context, arg LockOpenInbox
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Version,
+			&i.EditedByMembershipID,
+			&i.EditedByOperatorPersonID,
+			&i.EditedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -788,8 +828,9 @@ SET    last_import_id = u.last_import_id, source_key = u.source_key, fingerprint
        waiting_for_kind = NULLIF(u.waiting_for_kind, ''), waiting_for_key = NULLIF(u.waiting_for_key, ''),
        status = u.status, record_id = u.record_id, resolved_state = NULLIF(u.resolved_state, ''),
        dismiss_reason = NULLIF(u.dismiss_reason, ''), dismissed_by_membership_id = u.dismissed_by_membership_id,
-       dismissed_by_operator_person_id = u.dismissed_by_operator_person_id, updated_at = u.updated_at,
-       version = r.version + 1
+       dismissed_by_operator_person_id = u.dismissed_by_operator_person_id,
+       edited_by_membership_id = u.edited_by_membership_id, edited_by_operator_person_id = u.edited_by_operator_person_id,
+       edited_at = u.edited_at, updated_at = u.updated_at, version = r.version + 1
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::uuid[]) AS last_import_id,
                unnest($4::text[]) AS source_key,
@@ -804,7 +845,10 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($13::text[]) AS dismiss_reason,
                unnest($14::uuid[]) AS dismissed_by_membership_id,
                unnest($15::uuid[]) AS dismissed_by_operator_person_id,
-               unnest($16::timestamptz[]) AS updated_at) AS u
+               unnest($16::uuid[]) AS edited_by_membership_id,
+               unnest($17::uuid[]) AS edited_by_operator_person_id,
+               unnest($18::timestamptz[]) AS edited_at,
+               unnest($19::timestamptz[]) AS updated_at) AS u
 WHERE  r.tenant_id = $1 AND r.id = u.id
 `
 
@@ -824,6 +868,9 @@ type UpdateInboxRowsParams struct {
 	DismissReasons               []string
 	DismissedByMembershipIds     []pgtype.UUID
 	DismissedByOperatorPersonIds []pgtype.UUID
+	EditedByMembershipIds        []pgtype.UUID
+	EditedByOperatorPersonIds    []pgtype.UUID
+	EditedAts                    []pgtype.Timestamptz
 	UpdatedAts                   []pgtype.Timestamptz
 }
 
@@ -845,6 +892,9 @@ func (q *Queries) UpdateInboxRows(ctx context.Context, arg UpdateInboxRowsParams
 		arg.DismissReasons,
 		arg.DismissedByMembershipIds,
 		arg.DismissedByOperatorPersonIds,
+		arg.EditedByMembershipIds,
+		arg.EditedByOperatorPersonIds,
+		arg.EditedAts,
 		arg.UpdatedAts,
 	)
 	if err != nil {

@@ -124,8 +124,11 @@ type RowSnapshot struct {
 	DismissReason string
 	DismissedBy   importlog.Actor
 	CreatedBy     importlog.Actor
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// EditedBy and EditedAt: who last edited the row's payload, and when; zero for a row never edited.
+	EditedBy  importlog.Actor
+	EditedAt  time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
 	// Version counts the stored changes (the adapter's).
 	Version int
 }
@@ -239,8 +242,9 @@ func (r *Row) open() error {
 
 // Edit replaces the open row's payload (a retry's edited row: its canonical JSON, fingerprint and
 // source_key member). Every member is editable but the source key: the payload keeps the row's key,
-// or, when the key was the problem, names a valid one, which becomes the row's.
-func (r *Row) Edit(payload, fingerprint []byte, key string, now time.Time) error {
+// or, when the key was the problem, names a valid one, which becomes the row's. by is who edits it
+// (exactly one of a member or an operator person); the row keeps its last editor and when.
+func (r *Row) Edit(payload, fingerprint []byte, key string, by importlog.Actor, now time.Time) error {
 	if err := r.open(); err != nil {
 		return err
 	}
@@ -252,7 +256,11 @@ func (r *Row) Edit(payload, fingerprint []byte, key string, now time.Time) error
 	case strings.TrimSpace(key) == "" || utf8.RuneCountInString(key) > bulkimport.MaxSourceKeyRunes:
 		return fmt.Errorf("%w: the source key is 1 to %d characters", ErrInvalid, bulkimport.MaxSourceKeyRunes)
 	}
+	if err := by.CheckAuthor(); err != nil {
+		return fmt.Errorf("%w: edited by: %w", ErrInvalid, err)
+	}
 	r.s.Payload, r.s.Fingerprint, r.s.SourceKey, r.s.UpdatedAt = slices.Clone(payload), slices.Clone(fingerprint), key, now.UTC()
+	r.s.EditedBy, r.s.EditedAt = by, now.UTC()
 	return nil
 }
 
@@ -384,6 +392,12 @@ func (r *Row) DismissedBy() importlog.Actor { return r.s.DismissedBy }
 
 // CreatedBy returns who held the row.
 func (r *Row) CreatedBy() importlog.Actor { return r.s.CreatedBy }
+
+// EditedBy returns who last edited the row's payload (zero when never edited).
+func (r *Row) EditedBy() importlog.Actor { return r.s.EditedBy }
+
+// EditedAt returns when the row's payload was last edited (zero when never edited).
+func (r *Row) EditedAt() time.Time { return r.s.EditedAt }
 
 // CreatedAt returns when the row was first held.
 func (r *Row) CreatedAt() time.Time { return r.s.CreatedAt }

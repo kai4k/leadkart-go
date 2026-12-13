@@ -139,18 +139,21 @@ func TenantScope(lookup TenantLookupFunc, log *slog.Logger, opts ...TenantScopeO
 			sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 			started := cfg.now()
 			next.ServeHTTP(sw, r.WithContext(ctx))
-			if sr.access != nil {
+			// A write's access is carried by its one write record ([AuditWrites], ADR 0087): one row
+			// per write. The scope trail records the reads.
+			if sr.access != nil && isReadMethod(sr.access.Method) {
 				sr.access.Status = sw.status
 				sr.access.Duration = cfg.now().Sub(started)
-				// the response is out; the record must not die with a canceled request
-				cfg.record(context.WithoutCancel(r.Context()), *sr.access)
+				access := *sr.access
+				record(r.Context(), func(ctx context.Context) { cfg.record(ctx, access) })
 			}
 		})
 	}
 }
 
 // ScopeAccess is the durable record of one request an operator ran in a foreign company
-// through the X-Tenant-Id header (ADR 0076 P4).
+// through the operator scope (the X-Tenant-Id header or the path door, ADR 0076 P4). A read is
+// recorded as such; a write's access rides on its one [WriteRecord] (ADR 0087).
 type ScopeAccess struct {
 	OperatorPersonID string
 	TenantID         string
@@ -162,9 +165,13 @@ type ScopeAccess struct {
 	Status   int
 	Reason   string
 	Duration time.Duration
+	// Door is the act reason of the door the operator came through: [ScopeActReason] (the
+	// X-Tenant-Id header) or [ScopeActReasonPath] (a company id in the path).
+	Door string
 }
 
-// ScopeAccessRecorder persists one [ScopeAccess] after the response was written. It must not
+// ScopeAccessRecorder persists one [ScopeAccess] once the handler returned, under a deadline of
+// [AuditWriteTimeout]. It must not
 // fail the request: a failed write is the recorder's to log and count.
 type ScopeAccessRecorder func(ctx context.Context, a ScopeAccess)
 
@@ -176,8 +183,8 @@ type tenantScopeConfig struct {
 	now    func() time.Time
 }
 
-// WithScopeAccessRecorder makes [TenantScope] hand every accepted foreign-company request to rec,
-// its duration measured on now (the composition root's clock).
+// WithScopeAccessRecorder makes [TenantScope] hand every accepted foreign-company READ to rec, its
+// duration measured on now (the composition root's clock). Writes are [AuditWrites]' (ADR 0087).
 func WithScopeAccessRecorder(rec ScopeAccessRecorder, now func() time.Time) TenantScopeOption {
 	if rec == nil || now == nil {
 		panic("authn: WithScopeAccessRecorder recorder and clock required")
@@ -213,12 +220,12 @@ func (w *statusWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter
 // pathNameRE finds the wildcard names of a ServeMux pattern.
 var pathNameRE = regexp.MustCompile(`\{([A-Za-z0-9_]+)(?:\.\.\.)?\}`)
 
-// pathIDsOf lists the path values the matched pattern names.
+// pathIDsOf lists the path values the matched pattern names, as the audit keeps them ([recordedPathValue]).
 func pathIDsOf(r *http.Request) map[string]string {
 	out := map[string]string{}
 	for _, m := range pathNameRE.FindAllStringSubmatch(r.Pattern, -1) {
 		if v := r.PathValue(m[1]); v != "" {
-			out[m[1]] = v
+			out[m[1]] = recordedPathValue(v)
 		}
 	}
 	return out
@@ -417,7 +424,7 @@ func applyScope(w http.ResponseWriter, r *http.Request, c *jwt.Claims) (*http.Re
 	sr.done, sr.effective = true, id
 	sr.access = &ScopeAccess{
 		OperatorPersonID: c.Subject, TenantID: id, Method: r.Method, Route: cmp.Or(r.Pattern, r.URL.Path),
-		PathIDs: pathIDsOf(r), Reason: reason,
+		PathIDs: pathIDsOf(r), Reason: reason, Door: ScopeActReason,
 	}
 	return withEffectiveScope(r, c, id), true
 }
@@ -458,7 +465,7 @@ func pathTenantAccess(
 		"method", r.Method, "path", r.URL.Path)
 	sr.access = &ScopeAccess{
 		OperatorPersonID: c.Subject, TenantID: pathID, Method: r.Method, Route: cmp.Or(r.Pattern, r.URL.Path),
-		PathIDs: pathIDsOf(r), Reason: reason,
+		PathIDs: pathIDsOf(r), Reason: reason, Door: ScopeActReasonPath,
 	}
 	return r, true
 }
@@ -507,6 +514,7 @@ func withEffectiveScope(r *http.Request, c *jwt.Claims, effective string) *http.
 	}
 	ctx := tenancy.WithID(r.Context(), tenancy.ID(effective))
 	ctx = actclaim.WithContext(ctx, actclaim.Claim{OperatorID: c.Subject, Reason: ScopeActReason})
+	noteActor(ctx)
 	return r.WithContext(ctx)
 }
 

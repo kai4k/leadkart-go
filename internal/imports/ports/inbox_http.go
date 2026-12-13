@@ -100,7 +100,7 @@ func handleListInbox(log *slog.Logger, a app.Application) http.Handler {
 		}
 		out := ListInboxResponse{Items: make([]InboxRowSummaryDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
 		for _, v := range page.Items {
-			out.Items = append(out.Items, inboxSummaryDto(v))
+			out.Items = append(out.Items, inboxSummaryDto(v, callerIsStaff(r.Context())))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
@@ -169,7 +169,7 @@ func readInboxRow(ctx context.Context, a app.Application, tid tenant.ID, id inbo
 	if err != nil {
 		return InboxRowDto{}, err
 	}
-	d := InboxRowDto{InboxRowSummaryDto: inboxSummaryDto(v), WaitingChildren: make([]InboxChildDto, 0, len(v.WaitingChildren)),
+	d := InboxRowDto{InboxRowSummaryDto: inboxSummaryDto(v, callerIsStaff(ctx)), WaitingChildren: make([]InboxChildDto, 0, len(v.WaitingChildren)),
 		WaitingChildrenTotal: v.WaitingChildrenTotal}
 	for _, c := range v.WaitingChildren {
 		d.WaitingChildren = append(d.WaitingChildren, InboxChildDto{ID: c.ID, Kind: c.Kind, SourceKey: c.SourceKey, Status: string(c.Status)})
@@ -177,10 +177,17 @@ func readInboxRow(ctx context.Context, a app.Application, tid tenant.ID, id inbo
 	return d, nil
 }
 
-func inboxSummaryDto(v query.InboxRowView) InboxRowSummaryDto {
-	return InboxRowSummaryDto{ID: v.ID, ImportID: v.ImportID, Kind: v.Kind, SourceKey: v.SourceKey, Status: string(v.Status),
+// inboxSummaryDto is the wire shape of one row. Staff who edited it read as edited_by_support; the staff
+// person is named to platform operators only (ADR 0076: never to the company).
+func inboxSummaryDto(v query.InboxRowView, staff bool) InboxRowSummaryDto {
+	d := InboxRowSummaryDto{ID: v.ID, ImportID: v.ImportID, Kind: v.Kind, SourceKey: v.SourceKey, Status: string(v.Status),
 		Payload: v.Payload, Reasons: v.Reasons, WaitingFor: v.WaitingFor, RecordID: v.RecordID, ResolvedState: v.ResolvedState,
-		DismissReason: v.DismissReason, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, Version: v.Version}
+		DismissReason: v.DismissReason, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, Version: v.Version,
+		EditedAt: v.EditedAt, EditedByMembershipID: v.EditedByMembershipID, EditedBySupport: v.EditedByOperatorPersonID != ""}
+	if staff {
+		d.EditedByOperatorPersonID = v.EditedByOperatorPersonID
+	}
+	return d
 }
 
 // handleEditInboxRow is PATCH /api/v1/imports/inbox/{rowId} with {version, payload}: the open row's payload

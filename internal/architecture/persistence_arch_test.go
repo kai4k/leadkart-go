@@ -467,7 +467,6 @@ func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 		"internal/identity/adapters/auth_router_pg.go",
 		"internal/identity/adapters/conversion.go",
 		"internal/identity/adapters/impersonation_inmemory_store.go",
-		"internal/identity/adapters/impersonation_audit_pg.go",
 		"internal/identity/adapters/keyset_explain_integration_test.go",
 		"internal/identity/adapters/outbox_forwarder.go",
 		"internal/identity/adapters/outbox_writer.go",
@@ -628,7 +627,6 @@ func TestArch_PortsAdaptersDontDefineInterfaces(t *testing.T) {
 	type key struct{ fileSuffix, ifaceName string }
 	// arch-relaxation: TestArch_PortsAdaptersDontDefineInterfaces | Consumer-side interfaces for middleware-local substitution points where the consumer and the implementation ship in one bundle (Go proverb: accept interfaces at the consumer).
 	allowed := map[key]bool{
-		{"identity/adapters/impersonation_audit_pg.go", "ImpersonationAuditWriter"}:    true,
 		{"identity/adapters/security_stamp_cache.go", "PersonStampReader"}:             true,
 		{"identity/ports/subscribers/invalidate_cache.go", "SecurityStampInvalidator"}: true,
 		{"identity/ports/authn/authn.go", "Verifier"}:                                  true,

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -37,8 +38,13 @@ type StampValidator interface {
 //     and targets tenantID.
 //   - (false, nil) - it does not (ended, expired, someone else's, other tenant).
 //   - (_, err)     - the store failed: 401 unauthenticated.
+//
+// EndSession ends a session the gate found dead because its operator's stamp rotated or the operator
+// signed in elsewhere, so the session is over in the store and in the trail (its end event with why,
+// review AUD N-2), not only for this token. It is fire and forget: the token is refused either way.
 type SessionValidator interface {
 	IsSessionLive(ctx context.Context, sessionID, operatorID string, tenantID tenant.ID) (bool, error)
+	EndSession(ctx context.Context, sessionID string, why impersonation.EndReason)
 }
 
 // errCodeStaleToken signals that the bearer's signature/expiry checks
@@ -123,52 +129,9 @@ func RequireFreshStamp(verifier Verifier, validator StampValidator) func(http.Ha
 					"missing claims")
 				return
 			}
-			personID := strings.TrimSpace(c.Subject)
-			claimStamp := strings.TrimSpace(c.SecurityStamp)
-			claimSession := strings.TrimSpace(c.FamilyID)
-			if personID == "" || claimStamp == "" || claimSession == "" {
-				// A token with empty sub, security_stamp or family_id is a
-				// JWT-issuance bug: login and refresh populate all three, and an
-				// impersonation token carries its operator's session. Treat
-				// as unauthenticated — defense-in-depth against an attacker
-				// who crafts/strips the stamp claim after compromising the
-				// signing key (RFC 8725 §3.1 alg-confusion mitigation lives
-				// in jwt.Verify; this is the second layer).
-				writeError(w, http.StatusUnauthorized, errCodeUnauthenticated,
-					"token missing sub, security_stamp or family_id claim")
-				return
-			}
-			fresh, current, err := validator.IsFresh(r.Context(), personID, claimStamp, claimSession)
-			if err != nil {
-				// Repository / cache-transport failure. Fail closed per
-				// `security.md` "fail closed on auth" — operators read the
-				// upstream platform-middleware log row to triage. The
-				// generic 401 shape matches RequireAuth's verify-failure
-				// path so an attacker can't probe "did the validator hit
-				// an internal error vs. a real stale token?" via response
-				// differentiation.
-				writeError(w, http.StatusUnauthorized, errCodeUnauthenticated,
-					"stamp validation failed")
-				return
-			}
-			// One device at a time: a sign-in elsewhere ended this session, whatever the
-			// stamp says. Checked before the stamp, so the answer names the reason the
-			// session is over rather than inviting a refresh that would be refused.
-			if !current {
-				writeError(w, http.StatusUnauthorized, errCodeSessionReplaced,
-					"signed in on another device")
-				return
-			}
-			if !fresh {
-				writeError(w, http.StatusUnauthorized, errCodeStaleToken,
-					"session has been revoked")
-				return
-			}
-			// An impersonation token is only as alive as its session (ADR 0069 D2):
-			// ended, expired, or not this operator's / this tenant's session means
-			// the token is dead on every route. Ordinary tokens carry no act claim
-			// and pay nothing here (one nil check, no I/O).
-			if c.Act != nil && !sessionLive(w, r, validator, c) {
+			if v := callerFreshness(r.Context(), validator, c); v != callerFresh {
+				endDeadSession(r.Context(), validator, c, v)
+				v.refuse(w)
 				return
 			}
 			// An impersonation token never reaches the platform plane or the pinned
@@ -203,28 +166,111 @@ func RequireFreshStamp(verifier Verifier, validator StampValidator) func(http.Ha
 	}
 }
 
-// sessionLive answers whether the impersonation session c names is alive and
-// writes the 401 itself when it is not. The act subject must be the token's own
-// subject (the operator whose stamp was just checked).
-func sessionLive(w http.ResponseWriter, r *http.Request, validator StampValidator, c *jwt.Claims) bool {
+// freshness is the verdict on whether a verified token's caller is still current: its session, its
+// security stamp and, for an impersonation token, its impersonation session. RequireFreshStamp refuses
+// every verdict but [callerFresh] with its own 401; the audit of refusals before routing treats a caller
+// who is not fresh as anonymous (ADR 0087 decision 5).
+type freshness int
+
+const (
+	callerFresh freshness = iota
+	// claimsMissing: empty sub, security_stamp or family_id. A JWT-issuance bug (login and refresh
+	// populate all three, and an impersonation token carries its operator's session): unauthenticated,
+	// defense-in-depth against an attacker who crafts or strips the stamp claim after compromising the
+	// signing key (RFC 8725 §3.1 alg-confusion mitigation lives in jwt.Verify; this is the second layer).
+	claimsMissing
+	// freshnessUnknown: the repository or cache transport failed. Fail closed per security.md "fail
+	// closed on auth"; the generic 401 shape matches RequireAuth's verify failure so an attacker cannot
+	// tell an internal error from a stale token.
+	freshnessUnknown
+	// sessionReplaced: one device at a time, a sign-in elsewhere ended this session whatever the stamp
+	// says. Judged before the stamp, so the answer names why the session is over rather than inviting
+	// a refresh that would be refused.
+	sessionReplaced
+	// stampStale: the stamp rotated (password change, global suspend, ...).
+	stampStale
+	// impersonationUnvalidatable: the validator cannot vouch for impersonation sessions (fail closed).
+	impersonationUnvalidatable
+	// impersonationEnded: an impersonation token is only as alive as its session (ADR 0069 D2): ended,
+	// expired, or not this operator's or this company's session.
+	impersonationEnded
+	// impersonationUnknown: the session store failed.
+	impersonationUnknown
+)
+
+// callerFreshness judges c against validator. Ordinary tokens pay one cached stamp read; an
+// impersonation token also one session-store read. The act subject must be the token's own subject
+// (the operator whose stamp was just checked).
+func callerFreshness(ctx context.Context, validator StampValidator, c *jwt.Claims) freshness {
+	personID := strings.TrimSpace(c.Subject)
+	claimStamp := strings.TrimSpace(c.SecurityStamp)
+	claimSession := strings.TrimSpace(c.FamilyID)
+	if personID == "" || claimStamp == "" || claimSession == "" {
+		return claimsMissing
+	}
+	fresh, current, err := validator.IsFresh(ctx, personID, claimStamp, claimSession)
+	switch {
+	case err != nil:
+		return freshnessUnknown
+	case !current:
+		return sessionReplaced
+	case !fresh:
+		return stampStale
+	case c.Act == nil:
+		return callerFresh
+	}
 	sv, ok := validator.(SessionValidator)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "impersonation sessions cannot be validated")
-		return false
+		return impersonationUnvalidatable
 	}
 	sessionID, operatorID := strings.TrimSpace(c.Act.SessionID), strings.TrimSpace(c.Act.Sub)
-	if sessionID == "" || operatorID == "" || operatorID != strings.TrimSpace(c.Subject) {
-		writeError(w, http.StatusUnauthorized, errCodeStaleToken, "impersonation session has ended")
-		return false
+	if sessionID == "" || operatorID == "" || operatorID != personID {
+		return impersonationEnded
 	}
-	live, err := sv.IsSessionLive(r.Context(), sessionID, operatorID, tenant.ID(strings.TrimSpace(c.TenantID)))
-	if err != nil {
+	live, err := sv.IsSessionLive(ctx, sessionID, operatorID, tenant.ID(strings.TrimSpace(c.TenantID)))
+	switch {
+	case err != nil:
+		return impersonationUnknown
+	case !live:
+		return impersonationEnded
+	}
+	return callerFresh
+}
+
+// endDeadSession ends the impersonation session of a token whose operator is no longer current (the
+// stamp rotated, or a sign-in elsewhere replaced the session), when the validator can.
+func endDeadSession(ctx context.Context, validator StampValidator, c *jwt.Claims, v freshness) {
+	ender, ok := validator.(SessionValidator)
+	if c.Act == nil || !ok {
+		return
+	}
+	switch v {
+	case stampStale:
+		ender.EndSession(ctx, strings.TrimSpace(c.Act.SessionID), impersonation.EndStampRotated)
+	case sessionReplaced:
+		ender.EndSession(ctx, strings.TrimSpace(c.Act.SessionID), impersonation.EndSignedInElsewhere)
+	default:
+	}
+}
+
+// refuse writes the 401 of a verdict other than [callerFresh].
+func (f freshness) refuse(w http.ResponseWriter) {
+	switch f {
+	case callerFresh:
+		return
+	case claimsMissing:
+		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "token missing sub, security_stamp or family_id claim")
+	case freshnessUnknown:
+		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "stamp validation failed")
+	case sessionReplaced:
+		writeError(w, http.StatusUnauthorized, errCodeSessionReplaced, "signed in on another device")
+	case stampStale:
+		writeError(w, http.StatusUnauthorized, errCodeStaleToken, "session has been revoked")
+	case impersonationUnvalidatable:
+		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "impersonation sessions cannot be validated")
+	case impersonationEnded:
+		writeError(w, http.StatusUnauthorized, errCodeStaleToken, "impersonation session has ended")
+	case impersonationUnknown:
 		writeError(w, http.StatusUnauthorized, errCodeUnauthenticated, "impersonation session validation failed")
-		return false
 	}
-	if !live {
-		writeError(w, http.StatusUnauthorized, errCodeStaleToken, "impersonation session has ended")
-		return false
-	}
-	return true
 }

@@ -105,15 +105,38 @@ func TestRow_EditKeepsTheSourceKey(t *testing.T) {
 	t.Parallel()
 	r := newRow(t)
 	edited := []byte(`{"batch_number":"NX01","product_key":"P1","source_key":"B1"}`)
-	require.NoError(t, r.Edit(edited, fp2, "B1", t0.Add(time.Minute)))
+	require.NoError(t, r.Edit(edited, fp2, "B1", member, t0.Add(time.Minute)))
 	require.Equal(t, edited, r.Payload())
 	require.Equal(t, fp2, r.Fingerprint())
 	require.Equal(t, t0.Add(time.Minute), r.UpdatedAt())
 
-	require.ErrorIs(t, r.Edit(edited, fp2, "B2", t0), inbox.ErrInvalid)
-	require.ErrorIs(t, r.Edit(edited, fp2, "", t0), inbox.ErrInvalid)
-	require.ErrorIs(t, r.Edit(nil, fp2, "B1", t0), inbox.ErrInvalid)
-	require.ErrorIs(t, r.Edit(edited, nil, "B1", t0), inbox.ErrInvalid)
+	require.ErrorIs(t, r.Edit(edited, fp2, "B2", member, t0), inbox.ErrInvalid)
+	require.ErrorIs(t, r.Edit(edited, fp2, "", member, t0), inbox.ErrInvalid)
+	require.ErrorIs(t, r.Edit(nil, fp2, "B1", member, t0), inbox.ErrInvalid)
+	require.ErrorIs(t, r.Edit(edited, nil, "B1", member, t0), inbox.ErrInvalid)
+}
+
+// The row records its last editor and when (owner decision 2026-12-13, ADR 0087): exactly one of a
+// member or an operator person, like the dismisser. A row never edited names none.
+func TestRow_EditRecordsTheLastEditor(t *testing.T) {
+	t.Parallel()
+	r := newRow(t)
+	require.Equal(t, importlog.Actor{}, r.EditedBy())
+	require.True(t, r.EditedAt().IsZero())
+
+	edited := []byte(`{"batch_number":"NX02","product_key":"P9","source_key":"B1"}`)
+	require.ErrorIs(t, r.Edit(edited, fp2, "B1", importlog.Actor{}, t0), inbox.ErrInvalid)
+	require.ErrorIs(t, r.Edit(edited, fp2, "B1", importlog.Actor{MembershipID: member.MembershipID, OperatorPersonID: staff.OperatorPersonID}, t0), inbox.ErrInvalid)
+	require.Equal(t, importlog.Actor{}, r.EditedBy(), "a refused edit names no editor")
+
+	require.NoError(t, r.Edit(edited, fp2, "B1", member, t0.Add(time.Minute)))
+	require.Equal(t, member, r.EditedBy())
+	require.Equal(t, t0.Add(time.Minute), r.EditedAt())
+	require.NoError(t, r.Edit(edited, fp2, "B1", staff, t0.Add(2*time.Minute)))
+	require.Equal(t, staff, r.EditedBy(), "the last editor wins")
+	require.Equal(t, t0.Add(2*time.Minute), r.EditedAt())
+	snap := r.Snapshot()
+	require.Equal(t, staff, inbox.UnmarshalFromDB(snap).EditedBy(), "the editor survives the store")
 }
 
 // A row held without a key (the key was the problem) takes the valid key its edit names.
@@ -123,10 +146,10 @@ func TestRow_EditOfAKeylessRowNamesItsKey(t *testing.T) {
 	in.SourceKey = ""
 	r, err := inbox.NewRow(in)
 	require.NoError(t, err)
-	require.ErrorIs(t, r.Edit([]byte(`{"source_key":" "}`), fp2, " ", t0), inbox.ErrInvalid)
+	require.ErrorIs(t, r.Edit([]byte(`{"source_key":" "}`), fp2, " ", member, t0), inbox.ErrInvalid)
 	long := strings.Repeat("k", bulkimport.MaxSourceKeyRunes+1)
-	require.ErrorIs(t, r.Edit([]byte(`{}`), fp2, long, t0), inbox.ErrInvalid)
-	require.NoError(t, r.Edit([]byte(`{"source_key":"B7"}`), fp2, "B7", t0))
+	require.ErrorIs(t, r.Edit([]byte(`{}`), fp2, long, member, t0), inbox.ErrInvalid)
+	require.NoError(t, r.Edit([]byte(`{"source_key":"B7"}`), fp2, "B7", member, t0))
 	require.Equal(t, "B7", r.SourceKey())
 }
 
@@ -140,7 +163,7 @@ func TestRow_Resolve(t *testing.T) {
 	require.Equal(t, "rec1", r.RecordID())
 	require.Equal(t, inbox.LandedIncomplete, r.ResolvedState())
 	require.ErrorIs(t, r.Resolve("rec2", inbox.LandedCreated, t0), inbox.ErrClosed)
-	require.ErrorIs(t, r.Edit(r.Payload(), fp2, "B1", t0), inbox.ErrClosed)
+	require.ErrorIs(t, r.Edit(r.Payload(), fp2, "B1", member, t0), inbox.ErrClosed)
 }
 
 func TestRow_DismissKeepsTheRowWithItsReason(t *testing.T) {
@@ -156,7 +179,7 @@ func TestRow_DismissKeepsTheRowWithItsReason(t *testing.T) {
 	require.Equal(t, "Duplicate of NEMOCIN 500", r.DismissReason())
 	require.Equal(t, member, r.DismissedBy())
 	require.Equal(t, waiting, r.Reasons())
-	require.ErrorIs(t, r.Edit([]byte(`{"source_key":"B1"}`), fp2, "B1", t0), inbox.ErrClosed)
+	require.ErrorIs(t, r.Edit([]byte(`{"source_key":"B1"}`), fp2, "B1", member, t0), inbox.ErrClosed)
 	require.ErrorIs(t, r.Dismiss("again", member, t0), inbox.ErrClosed)
 	require.ErrorIs(t, r.ParentDismissed(t0), inbox.ErrClosed)
 }

@@ -86,11 +86,14 @@ func ptr(s string) *string { return &s }
 func TestTenantScope_PathTenantRoutesNeedTheReasonAndLeaveARow(t *testing.T) {
 	t.Parallel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var writes writeLog
 	run := func(claims *jwt.Claims, pathTenant string, headers map[string]string, method string) (*httptest.ResponseRecorder, *accessLog) {
 		var got accessLog
+		writes = writeLog{}
 		gate := authn.RequireTenantPermission(&fakeVerifier{claims: withFreshness(claims)}, alwaysFresh{}, "tenantId", "platform.tenants.view")(
 			http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
-		h := authn.TenantScope(fakeTenants{tenantB: true}.Lookup, log, authn.WithScopeAccessRecorder(got.record, time.Now))(gate)
+		h := authn.TenantScope(fakeTenants{tenantB: true}.Lookup, log, authn.WithScopeAccessRecorder(got.record, time.Now))(
+			authn.AuditWrites(writes.record, time.Now)(gate))
 		r := newRequest(t, "Bearer tok")
 		r.Method = method
 		r.Pattern = method + " /api/v1/tenants/{tenantId}/audit/events"
@@ -117,8 +120,13 @@ func TestTenantScope_PathTenantRoutesNeedTheReasonAndLeaveARow(t *testing.T) {
 		row.Route != "GET /api/v1/tenants/{tenantId}/audit/events" || row.Status != 200 || row.Reason != "support ticket 4412" || row.PathIDs["tenantId"] != tenantB {
 		t.Errorf("row = %+v", row)
 	}
-	if _, got = run(reasonOperator(), tenantB, map[string]string{authn.TenantScopeHeader: tenantB, authn.TenantScopeReasonHeader: "x"}, http.MethodPatch); len(got.rows) != 1 {
-		t.Errorf("a path write with the matching header: %d rows, want exactly 1", len(got.rows))
+	// ADR 0087: a write's access is its one write record, carrying the company, the operator and the reason
+	_, got = run(reasonOperator(), tenantB, map[string]string{authn.TenantScopeHeader: tenantB, authn.TenantScopeReasonHeader: "x"}, http.MethodPatch)
+	if len(got.rows) != 0 || len(writes.rows) != 1 {
+		t.Fatalf("a path write with the matching header: %d scope rows and %d write records, want 0 and exactly 1", len(got.rows), len(writes.rows))
+	}
+	if w := writes.rows[0]; !w.Scoped || w.ScopeReason != "x" || w.TenantID != tenantB || w.ActOperatorID != reasonOperator().Subject {
+		t.Errorf("path write record = %+v, want the scoped company, the operator and the reason", w)
 	}
 	if rec, got = run(reasonOperator(), tenantA, nil, http.MethodGet); rec.Code != 200 || len(got.rows) != 0 {
 		t.Errorf("the operator's own company: %d rows=%d, want 200 and none", rec.Code, len(got.rows))

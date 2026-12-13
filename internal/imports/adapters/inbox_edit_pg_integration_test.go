@@ -66,3 +66,23 @@ func TestInbox_AnIncompleteClaimResolvesIncomplete(t *testing.T) {
 	require.Equal(t, record, got.RecordID())
 	require.Equal(t, inbox.LandedIncomplete, got.ResolvedState())
 }
+
+// An edit keeps its editor and time on the row (ADR 0087): the operator here, whose person id lands in
+// edited_by_operator_person_id; the row read back names them and never a membership. A row never
+// edited has no editor.
+func TestInbox_AnEditKeepsItsEditor(t *testing.T) {
+	t.Parallel()
+	r := newLedgerRig(t)
+	at := t0.Add(2 * time.Hour)
+	edit := command.NewEditRowHandler(r.rows, func() time.Time { return at })
+	r.holdRows(t, uuid.NewString(), bulkimport.KindSuppliers, held("S3", `{"source_key":"S3","name":"Acme"}`))
+	row := r.open(t, bulkimport.KindSuppliers, "S3")[0]
+	require.True(t, row.EditedAt().IsZero(), "a held row has no editor")
+	require.NoError(t, edit.Handle(t.Context(), command.EditRow{TenantID: r.tid, Actor: r.actor, May: everyKind,
+		RowID: row.ID(), Version: int64(row.Version()), Payload: json.RawMessage(`{"source_key":"S3","name":"Acme Labs"}`)}))
+	got, err := r.rows.GetByID(t.Context(), r.tid, row.ID())
+	require.NoError(t, err)
+	require.Equal(t, r.actor.OperatorPersonID.String(), string(got.EditedBy().OperatorPersonID))
+	require.True(t, got.EditedBy().MembershipID.IsZero())
+	require.True(t, at.Equal(got.EditedAt()), "edited at %v", got.EditedAt())
+}

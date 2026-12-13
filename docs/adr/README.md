@@ -74,6 +74,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0084 | Imports: each module owns its source keys, the Import inbox is fed by events, a retry is the owning module's command (supersedes 0081 in part; amends 0080) | Accepted |
 | 0085 | The composition root binds queries; no bridge runs a command (ADR 0086); the repository grammar and its named exceptions | Accepted |
 | 0086 | Cross-module work is a saga: dispatch, goods receipt and the debit-note return are saved Pending, then confirmed or failed by events; no cross-module transaction (supersedes 0072; reverses D1) | Accepted |
+| 0087 | Every write is audited at the edge: one row per mutating request (refusals and anonymous writes included), an operator's foreign-scope write is that one `platform.scope.write` row, post-response with an alerted failure counter; the Import inbox records its last editor (amends 0076 P4 and A1) | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 
