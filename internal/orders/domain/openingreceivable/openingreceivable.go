@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -50,7 +51,8 @@ type Kind string
 
 // The closed set of kinds (the CHECK of orders.opening_receivables.kind).
 const (
-	// KindBill is one open bill of the old books; it carries the bill's number.
+	// KindBill is one open bill of the old books; it carries the bill's number, or misses it
+	// ([OpeningReceivable.MissingFields]).
 	KindBill Kind = "bill"
 	// KindDifference is the gap between the customer's ledger total and its open bills; it has no
 	// number.
@@ -114,8 +116,8 @@ type OpeningReceivable struct {
 }
 
 // New posts an opening receivable by hand and records it [Registered] (source manual). A zero DueOn is
-// BillDate plus TermsDays; OpenPaise is never zero; a bill needs a Number, a difference or an on-account
-// receipt may have none. Dates are calendar dates: the wall-clock date of the time given, kept at
+// BillDate plus TermsDays; OpenPaise is never zero; any entry may have no Number (a bill without one is
+// incomplete: [OpeningReceivable.MissingFields]). Dates are calendar dates: the wall-clock date of the time given, kept at
 // midnight UTC.
 func New(in NewInput) (*OpeningReceivable, error) {
 	o, err := build(in)
@@ -166,9 +168,6 @@ func build(in NewInput) (*OpeningReceivable, error) {
 	number := strings.TrimSpace(in.Number)
 	if err := textlimit.Chars("number", number, MaxNumberChars); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	if in.Kind == KindBill && number == "" {
-		return nil, fmt.Errorf("%w: a bill needs its number", ErrInvalid)
 	}
 	if in.OpenPaise == 0 {
 		return nil, fmt.Errorf("%w: open_paise must not be zero", ErrInvalid)
@@ -287,7 +286,7 @@ func (o *OpeningReceivable) CustomerLeadID() string { return o.customerLeadID }
 // Kind returns bill, difference or on_account.
 func (o *OpeningReceivable) Kind() Kind { return o.kind }
 
-// Number returns the old system's bill or voucher number ("" for a difference, maybe for an on-account receipt).
+// Number returns the old system's bill or voucher number ("" for a difference, maybe for a bill or an on-account receipt).
 func (o *OpeningReceivable) Number() string { return o.number }
 
 // BillDate returns the bill's date.
@@ -325,3 +324,22 @@ func (o *OpeningReceivable) OperatorPersonID() string { return o.operatorPerson 
 
 // Origin returns the import and source key it landed under; zero for an entry posted by hand.
 func (o *OpeningReceivable) Origin() bulkimport.Origin { return o.origin }
+
+// FieldBillNumber is the gap of a bill imported without its number (a MARG bill has none; owner 2026-12-14).
+const FieldBillNumber = "bill_number"
+
+// MissingFields is the entry's gaps (computed, never stored): a bill without its number misses it (the
+// company fills it in later; nothing is made up). A difference has no number and an on-account entry's
+// is optional, so neither misses it. Never nil; blocks nothing.
+func (o *OpeningReceivable) MissingFields() []completeness.Gap {
+	return MissingFieldsOf(o.kind, o.number)
+}
+
+// MissingFieldsOf is the gaps of an entry of kind with number (trimmed), as [OpeningReceivable.MissingFields]
+// answers them once it is posted: what an import foretells of a row it has not built.
+func MissingFieldsOf(kind Kind, number string) []completeness.Gap {
+	if kind == KindBill && number == "" {
+		return completeness.GapsOf(completeness.KindOpeningBill, []string{FieldBillNumber})
+	}
+	return []completeness.Gap{}
+}

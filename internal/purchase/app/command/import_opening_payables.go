@@ -179,6 +179,9 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 			continue
 		}
 		out[i].State = bulkimport.StateCreated
+		if gaps := openingpayable.MissingFieldsOf(d.kind, d.number); len(gaps) > 0 {
+			out[i].State, out[i].MissingFields = bulkimport.StateIncomplete, gaps // a bill without its number
+		}
 		if d.unique() {
 			out[i].Takes = []string{d.key().taken(d.clashField())}
 		}

@@ -168,6 +168,9 @@ func (h ImportOpeningReceivablesHandler) land(ctx context.Context, c receivableC
 			continue
 		}
 		rows[i].State = bulkimport.StateCreated
+		if gaps := openingreceivable.MissingFieldsOf(b.kind, b.number); len(gaps) > 0 {
+			rows[i].State, rows[i].MissingFields = bulkimport.StateIncomplete, gaps // a bill without its number
+		}
 		if b.unique() {
 			rows[i].Takes = []string{b.taken()}
 		}
@@ -422,8 +425,8 @@ func (b billRow) taken() string {
 	return bulkimport.TakenValue(b.clashField(), k.partyKey, string(k.kind), k.number, k.billDate.Format(time.DateOnly))
 }
 
-// unique reports whether the row's entry has a natural key: an on-account receipt without a number has
-// none, so only its source key protects it (it takes no value and clashes with nothing).
+// unique reports whether the row's entry has a natural key: a bill or an on-account receipt without a
+// number has none, so only its source key protects it (it takes no value and clashes with nothing).
 func (b billRow) unique() bool {
 	return openingreceivable.KeyOf(b.partyID, b.kind, b.number, b.billDate).Unique()
 }

@@ -23,8 +23,8 @@ var ErrSourceKeyTaken = errors.New("openingreceivable: an entry with this source
 
 // Key is an entry's natural key, the way the old books name it (final review I1): a bill, or an on-account
 // receipt, is its customer, kind, number and date (numbers repeat across financial years); a customer has
-// one difference, so a difference's key is its customer alone ([Key.Unique]: an on-account receipt without
-// a number has none). Build it with [KeyOf].
+// one difference, so a difference's key is its customer alone ([Key.Unique]: a bill or an on-account
+// receipt without a number has none). Build it with [KeyOf].
 type Key struct {
 	CustomerLeadID string
 	Kind           Kind
@@ -42,9 +42,10 @@ func KeyOf(customerLeadID string, kind Kind, number string, billDate time.Time) 
 	return Key{CustomerLeadID: customerLeadID, Kind: kind, Number: strings.TrimSpace(number), BillDate: calendarDate(billDate)}
 }
 
-// Unique reports whether the key names one entry: an on-account receipt without a number has no natural
-// key (two such receipts of one customer and date may both stand), so only its source key protects it.
-func (k Key) Unique() bool { return k.Kind != KindOnAccount || k.Number != "" }
+// Unique reports whether the key names one entry: a bill or an on-account receipt without a number has no
+// natural key (two such entries of one customer on one date may both stand: MARG bills of invoice type I
+// have no number, owner 2026-12-14), so only its source key protects it.
+func (k Key) Unique() bool { return k.Kind == KindDifference || k.Number != "" }
 
 // Key is the entry's natural key.
 func (o *OpeningReceivable) Key() Key { return KeyOf(o.customerLeadID, o.kind, o.number, o.billDate) }

@@ -472,3 +472,33 @@ func TestOpeningPayables_AnOnAccountPaymentIsACreditOnTheSuppliersAccount(t *tes
 	require.NoError(t, err)
 	require.Equal(t, int64(-7_000), stored.OutstandingPaise(), "nothing written by a refusal")
 }
+
+// A bill without its number (MARG invoice type I; owner 2026-12-14) is posted, incomplete: it has no natural
+// key, so two of one supplier on one date both stand and ListIDsByKey answers neither; both are owed.
+func TestOpeningPayables_BillsWithoutANumberAllStand(t *testing.T) {
+	b := newOpeningBooks(t)
+	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
+	numberless := func() *openingpayable.OpeningPayable {
+		o, err := openingpayable.New(openingpayable.NewInput{
+			ID: openingpayable.ID(ids.NewV7().String()), TenantID: b.tid, SupplierID: b.supplier.String(), Kind: openingpayable.KindBill,
+			BillDate: billDate, TermsDays: 30, OpenPaise: 30_000, ImportID: ids.NewV7().String(), Actor: b.actor, Now: time.Now().UTC(),
+		})
+		require.NoError(t, err)
+		return o
+	}
+	first, second := numberless(), numberless()
+	require.NoError(t, b.openings.AddMany(t.Context(), b.tid, []*openingpayable.OpeningPayable{first}))
+	require.NoError(t, b.openings.AddMany(t.Context(), b.tid, []*openingpayable.OpeningPayable{second}), "only the source key protects it")
+
+	got, err := b.openings.ListIDsByKey(t.Context(), b.tid, []openingpayable.Key{first.Key()})
+	require.NoError(t, err)
+	require.Empty(t, got, "a bill without its number has no natural key")
+	stored, err := b.openings.GetByID(t.Context(), b.tid, second.ID())
+	require.NoError(t, err)
+	require.Empty(t, stored.Number())
+	require.Equal(t, first.MissingFields(), stored.MissingFields())
+
+	outstanding, _, err := adapters.SupplierReader{Reader: b.reader}.Balance(t.Context(), b.tid, b.supplier.String())
+	require.NoError(t, err)
+	require.Equal(t, int64(60_000), outstanding, "both are owed")
+}

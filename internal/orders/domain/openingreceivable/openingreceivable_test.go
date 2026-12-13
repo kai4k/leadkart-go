@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
@@ -76,12 +77,27 @@ func TestNew_NegativeOpenIsACredit(t *testing.T) {
 	require.False(t, owed.IsCredit())
 }
 
-func TestNew_ABillNeedsANumber(t *testing.T) {
+// A MARG bill may have no number (invoice type I; owner 2026-12-14): it lands incomplete, its number a
+// gap the company fills in later, never made up. Only its source key protects it from a second posting.
+func TestNew_ABillWithoutANumberIsIncomplete(t *testing.T) {
 	t.Parallel()
-	_, err := openingreceivable.New(input(kind("bill"), number("")))
-	require.ErrorIs(t, err, openingreceivable.ErrInvalid)
-	_, err = openingreceivable.New(input(kind("bill"), number("   ")))
-	require.ErrorIs(t, err, openingreceivable.ErrInvalid)
+	for _, blank := range []string{"", "   "} {
+		r, err := openingreceivable.New(input(kind("bill"), number(blank)))
+		require.NoError(t, err)
+		require.Empty(t, r.Number())
+		require.False(t, r.Key().Unique(), "without a number only its source key protects it")
+		require.Equal(t, completeness.GapsOf(completeness.KindOpeningBill, []string{"bill_number"}), r.MissingFields())
+	}
+	numbered, err := openingreceivable.New(input())
+	require.NoError(t, err)
+	require.Empty(t, numbered.MissingFields())
+	voucher, err := openingreceivable.New(onAccount(number("")))
+	require.NoError(t, err)
+	require.Empty(t, voucher.MissingFields(), "an on-account entry's number is optional, never a gap")
+	diff, err := openingreceivable.New(input(kind("difference"), number("")))
+	require.NoError(t, err)
+	require.Empty(t, diff.MissingFields())
+	require.True(t, diff.Key().Unique(), "a difference is one per party")
 }
 
 func TestNew_ADifferenceNeedsNone(t *testing.T) {

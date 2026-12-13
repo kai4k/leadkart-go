@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -55,7 +56,8 @@ type Kind string
 
 // The closed set of kinds (the CHECK of purchase.opening_payables.kind).
 const (
-	// KindBill is one open supplier bill of the old books; it carries the bill's number.
+	// KindBill is one open supplier bill of the old books; it carries the bill's number, or misses it
+	// ([OpeningPayable.MissingFields]).
 	KindBill Kind = "bill"
 	// KindDifference is the gap between the supplier's ledger total and its open bills; no number.
 	KindDifference Kind = "difference"
@@ -123,8 +125,8 @@ type OpeningPayable struct {
 // An opening payable is posted by an import: [NewImported] is the factory the importer calls, [New] the
 // same entry with no origin (tests and the Orders poster that [NewImported] replaces).
 //
-// A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero; a bill needs a Number, a difference
-// or an on-account payment may have none. Dates are calendar dates: the wall-clock date of the time
+// A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero; any entry may have no Number (a bill
+// without one is incomplete: [OpeningPayable.MissingFields]). Dates are calendar dates: the wall-clock date of the time
 // given, kept at midnight UTC. Nothing is paid yet: the outstanding amount is the open one.
 func build(in NewInput) (*OpeningPayable, error) {
 	for _, f := range [...]struct{ name, v string }{
@@ -144,7 +146,7 @@ func build(in NewInput) (*OpeningPayable, error) {
 	if err := checkOnAccount(in); err != nil {
 		return nil, err
 	}
-	number, err := validate.Text(ErrInvalid, "number", in.Number, MaxNumberChars, in.Kind != KindBill)
+	number, err := validate.Text(ErrInvalid, "number", in.Number, MaxNumberChars, true)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +286,7 @@ func (o *OpeningPayable) SupplierID() string { return o.supplierID }
 // Kind returns bill, difference or on_account.
 func (o *OpeningPayable) Kind() Kind { return o.kind }
 
-// Number returns the supplier's bill or the voucher number ("" for a difference, maybe for an on-account payment).
+// Number returns the supplier's bill or the voucher number ("" for a difference, maybe for a bill or an on-account payment).
 func (o *OpeningPayable) Number() string { return o.number }
 
 // BillDate returns the bill's date.
@@ -385,4 +387,21 @@ func (o *OpeningPayable) Origin() *bulkimport.Origin {
 	}
 	c := *o.origin
 	return &c
+}
+
+// FieldBillNumber is the gap of a bill imported without its number (a MARG bill has none; owner 2026-12-14).
+const FieldBillNumber = "bill_number"
+
+// MissingFields is the entry's gaps (computed, never stored): a bill without its number misses it (the
+// company fills it in later; nothing is made up). A difference has no number and an on-account entry's
+// is optional, so neither misses it. Never nil; blocks nothing.
+func (o *OpeningPayable) MissingFields() []completeness.Gap { return MissingFieldsOf(o.kind, o.number) }
+
+// MissingFieldsOf is the gaps of an entry of kind with number (trimmed), as [OpeningPayable.MissingFields]
+// answers them once it is posted: what an import foretells of a row it has not built.
+func MissingFieldsOf(kind Kind, number string) []completeness.Gap {
+	if kind == KindBill && number == "" {
+		return completeness.GapsOf(completeness.KindOpeningBill, []string{FieldBillNumber})
+	}
+	return []completeness.Gap{}
 }

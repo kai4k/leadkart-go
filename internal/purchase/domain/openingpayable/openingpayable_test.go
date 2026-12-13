@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
 
@@ -73,12 +75,27 @@ func TestNew_NegativeOpenIsACredit(t *testing.T) {
 	require.False(t, owed.IsCredit())
 }
 
-func TestNew_ABillNeedsANumber(t *testing.T) {
+// A MARG bill may have no number (invoice type I; owner 2026-12-14): it lands incomplete, its number a
+// gap the company fills in later, never made up. Only its source key protects it from a second posting.
+func TestNew_ABillWithoutANumberIsIncomplete(t *testing.T) {
 	t.Parallel()
-	_, err := openingpayable.New(input(kind("bill"), number("")))
-	require.ErrorIs(t, err, openingpayable.ErrInvalid)
-	_, err = openingpayable.New(input(kind("bill"), number("   ")))
-	require.ErrorIs(t, err, openingpayable.ErrInvalid)
+	for _, blank := range []string{"", "   "} {
+		r, err := openingpayable.New(input(kind("bill"), number(blank)))
+		require.NoError(t, err)
+		require.Empty(t, r.Number())
+		require.False(t, r.Key().Unique(), "without a number only its source key protects it")
+		require.Equal(t, completeness.GapsOf(completeness.KindOpeningBill, []string{"bill_number"}), r.MissingFields())
+	}
+	numbered, err := openingpayable.New(input())
+	require.NoError(t, err)
+	require.Empty(t, numbered.MissingFields())
+	voucher, err := openingpayable.New(onAccount(number("")))
+	require.NoError(t, err)
+	require.Empty(t, voucher.MissingFields(), "an on-account entry's number is optional, never a gap")
+	diff, err := openingpayable.New(input(kind("difference"), number("")))
+	require.NoError(t, err)
+	require.Empty(t, diff.MissingFields())
+	require.True(t, diff.Key().Unique(), "a difference is one per party")
 }
 
 func TestNew_ADifferenceNeedsNone(t *testing.T) {
@@ -244,7 +261,7 @@ func TestApplyPayment_RefusesAnOnAccountEntry(t *testing.T) {
 	t.Parallel()
 	p, err := openingpayable.New(onAccount())
 	require.NoError(t, err)
-	require.ErrorIs(t, p.ApplyPayment(100, time.Now()), openingpayable.ErrOnAccount)
+	require.ErrorIs(t, p.ApplyPayment(100, date("2026-04-01")), openingpayable.ErrOnAccount)
 	require.Zero(t, p.PaidPaise())
 	require.Equal(t, int64(-50000), p.OutstandingPaise())
 }

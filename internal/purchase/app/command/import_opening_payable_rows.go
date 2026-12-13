@@ -27,8 +27,8 @@ type ImportOpeningPayableRow struct {
 // SourceKey is the row's source key, as sent (bulkimport.Keyed).
 func (r ImportOpeningPayableRow) SourceKey() string { return r.Key }
 
-// Label is the row's name for Triage, never empty: the sheet has no name cell every row needs. The bill
-// number is required only on a bill, a rule [readPayableRow] judges with the row's other faults.
+// Label is the row's name for Triage, never empty: the sheet has no name cell every row needs, and the bill
+// number is optional (a bill without one lands incomplete; owner 2026-12-14).
 func (r ImportOpeningPayableRow) Label() string {
 	if n := strings.TrimSpace(r.BillNumber); n != "" {
 		return n
@@ -61,9 +61,10 @@ type payableRow struct {
 }
 
 // readPayableRow applies the row rules to a row Triage left undecided. Every fault of a value the entry
-// needs is a reason (party key, entry, bill number, bill date, due date, open amount: an entry is posted
-// once and never changed, so Go never guesses one); the bill amount, information only, is dropped with a
-// note. A cell holding U+0000 is invalid_characters, never quoted. A bill date after today (the company's
+// needs is a reason (party key, entry, bill date, due date, open amount: an entry is posted once and never
+// changed, so Go never guesses one); the bill amount, information only, is dropped with a note. A bill
+// without its number lands incomplete, its number a gap the company fills in later (MARG bills of invoice
+// type I have none; owner 2026-12-14), never a made-up one. A cell holding U+0000 is invalid_characters, never quoted. A bill date after today (the company's
 // business day) is invalid: the old books hold no bill from the future (final review M10). An on-account
 // payment is a credit (its open amount below zero), its number optional; it has no due date or bill
 // amount, so a value given is dropped with a note.
@@ -82,9 +83,7 @@ func readPayableRow(r ImportOpeningPayableRow, today time.Time) payableRow {
 	}
 	b.number = strings.TrimSpace(r.BillNumber)
 	if reason, bad := bulkimport.TextReason(payableFieldBillNumber, b.number, openingpayable.MaxNumberChars); bad {
-		b.reasons = append(b.reasons, reason)
-	} else if b.number == "" && b.kind == openingpayable.KindBill {
-		b.reason(bulkimport.CodeRequired, payableFieldBillNumber) // a difference has none; an unknown entry is its own fault
+		b.reasons = append(b.reasons, reason) // none: a bill without its number lands incomplete (owner 2026-12-14)
 	}
 	b.billDate = b.date(payableFieldBillDate, r.BillDate, true)
 	if b.billDate.After(today) {
@@ -201,8 +200,8 @@ func (b payableRow) key() payableKey {
 	return k
 }
 
-// unique reports whether the row's entry has a natural key: an on-account payment without a number has
-// none, so only its source key protects it (it takes no value and clashes with nothing).
+// unique reports whether the row's entry has a natural key: a bill or an on-account payment without a
+// number has none, so only its source key protects it (it takes no value and clashes with nothing).
 func (b payableRow) unique() bool {
 	return openingpayable.KeyOf(b.partyKey, b.kind, b.number, b.billDate).Unique()
 }

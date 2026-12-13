@@ -220,8 +220,7 @@ func TestImportOpeningReceivables_TheRowRules(t *testing.T) {
 		"a party key over 200":        {aBill("R", customer(strings.Repeat("c", 201))), []bulkimport.Reason{{Code: "too_long", Field: "party_key"}}},
 		"an unknown entry":            {aBill("R", entry("Credit note")), []bulkimport.Reason{{Code: "invalid", Field: "entry"}}},
 		"an entry typo, no number":    {aBill("R", entry("Opening diff"), number("")), []bulkimport.Reason{{Code: "invalid", Field: "entry"}}},
-		"no number and no date":       {aBill("R", number(""), billDate("")), []bulkimport.Reason{{Code: "required", Field: "bill_number"}, {Code: "required", Field: "bill_date"}}},
-		"a bill without its number":   {aBill("R", number("")), []bulkimport.Reason{{Code: "required", Field: "bill_number"}}},
+		"no number and no date":       {aBill("R", number(""), billDate("")), []bulkimport.Reason{{Code: "required", Field: "bill_date"}}},
 		"a bill number over 100":      {aBill("R", number(strings.Repeat("9", 101))), []bulkimport.Reason{{Code: "too_long", Field: "bill_number"}}},
 		"a bill number holding NUL":   {aBill("R", number("INV"+nul)), []bulkimport.Reason{{Code: "invalid_characters", Field: "bill_number"}}},
 		"no bill date":                {aBill("R", billDate("")), []bulkimport.Reason{{Code: "required", Field: "bill_date"}}},
@@ -606,4 +605,32 @@ func TestImportOpeningReceivables_AnOnAccountRepeatAcrossChunks(t *testing.T) {
 	got := later(false)
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: posted.Rows[0].ID, Ref: ref}},
 		got.Rows[0].Reasons)
+}
+
+// A bill without its number lands, incomplete (owner 2026-12-14: MARG bills of invoice type I have none):
+// bill_number is its gap, nothing is made up, and only its source key protects it, so two of one customer
+// on one date both land. The dry run foretells the commit.
+func TestImportOpeningReceivables_ABillWithoutANumberLandsIncomplete(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	in := rows(aBill("N1", number("")), aBill("N2", number("  ")), aBill("B1"))
+	dry := b.run(t, true, in)
+	res := commit(t, b, in)
+	gap := completeness.GapsOf(completeness.KindOpeningBill, []string{"bill_number"})
+	for _, got := range []bulkimport.LandingResult{dry, res} {
+		require.Equal(t, []bulkimport.State{"incomplete", "incomplete", "created"}, states(got), "%+v", got.Rows)
+		require.Equal(t, gap, got.Rows[0].MissingFields)
+		require.Equal(t, gap, got.Rows[1].MissingFields)
+		require.Empty(t, got.Rows[2].MissingFields)
+		require.Empty(t, got.Rows[0].Takes, "without a number only its source key protects it")
+		require.Empty(t, got.Rows[0].Reasons)
+	}
+	require.Len(t, b.receivables.Store, 3)
+	require.Empty(t, b.receivable(t, res.Rows[0].ID).Number())
+	require.Empty(t, b.receivable(t, res.Rows[1].ID).Number())
+	require.Equal(t, int64(10000), b.receivable(t, res.Rows[1].ID).OpenPaise())
+
+	b.importID = uuid.New()
+	again := commit(t, b, rows(aBill("N1-v2", number(""))))
+	require.Equal(t, []bulkimport.State{"incomplete"}, states(again), "a numberless bill never clashes")
 }

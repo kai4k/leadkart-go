@@ -201,7 +201,7 @@ func TestImportOpeningPayables_RowRules(t *testing.T) {
 		}
 	}
 	require.Equal(t, []string{
-		"to_fix:required:bill_number", "to_fix:invalid:entry", "to_fix:invalid:due_date", "to_fix:required:open_amount",
+		"incomplete", "to_fix:invalid:entry", "to_fix:invalid:due_date", "to_fix:required:open_amount",
 		"to_fix:invalid:open_amount", "to_fix:required:party_key", "created", "created"}, got)
 	require.Len(t, res.Rows[6].Notes, 1, "a bill amount that is no money is dropped with a note")
 }
@@ -384,4 +384,32 @@ func TestImportOpeningPayables_AnOnAccountPaymentIsPostedOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[0].ID,
 		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningPayables, SourceKey: "A1"}}}, later.Rows[0].Reasons)
+}
+
+// A bill without its number lands, incomplete (owner 2026-12-14: MARG bills of invoice type I have none):
+// bill_number is its gap, nothing is made up, and only its source key protects it, so two of one supplier
+// on one date both land. The dry run foretells the commit.
+func TestImportOpeningPayables_ABillWithoutANumberLandsIncomplete(t *testing.T) {
+	t.Parallel()
+	r := newPayablesRig(t)
+	imp := uuid.New()
+	in := []command.ImportOpeningPayableRow{payable("N1", "S30", billNumber("")), payable("N2", "S30", billNumber("  ")), payable("B1", "S30")}
+	dry := r.land(t, imp, true, in...)
+	res := r.land(t, imp, false, in...)
+	gap := completeness.GapsOf(completeness.KindOpeningBill, []string{"bill_number"})
+	for _, got := range []bulkimport.LandingResult{dry, res} {
+		require.Equal(t, []bulkimport.State{"incomplete", "incomplete", "created"}, states(got), "%+v", got.Rows)
+		require.Equal(t, gap, got.Rows[0].MissingFields)
+		require.Equal(t, gap, got.Rows[1].MissingFields)
+		require.Empty(t, got.Rows[2].MissingFields)
+		require.Empty(t, got.Rows[0].Takes, "without a number only its source key protects it")
+		require.Empty(t, got.Rows[0].Reasons)
+	}
+	require.Len(t, r.w.openings.Store, 3)
+	require.Empty(t, r.stored(t, res.Rows[0].ID).Number())
+	require.Empty(t, r.stored(t, res.Rows[1].ID).Number())
+	require.Equal(t, int64(150000), r.stored(t, res.Rows[1].ID).OpenPaise())
+
+	again := r.land(t, uuid.New(), false, payable("N1-v2", "S30", billNumber("")))
+	require.Equal(t, []bulkimport.State{"incomplete"}, states(again), "a numberless bill never clashes")
 }

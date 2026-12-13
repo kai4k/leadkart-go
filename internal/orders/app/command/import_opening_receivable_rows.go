@@ -29,8 +29,7 @@ type ImportOpeningReceivableRow struct {
 func (r ImportOpeningReceivableRow) SourceKey() string { return r.Key }
 
 // Label is the row's name for Triage, never empty: the Open bills sheet has no name cell every row
-// needs. Bill number is required only on a bill (ruling), a rule normaliseBill judges with the row's
-// other faults, so an entry typo or a missing date is answered with it (T10 review m1).
+// needs, and Bill number is optional (a bill without one lands incomplete; owner 2026-12-14).
 func (r ImportOpeningReceivableRow) Label() string {
 	if n := strings.TrimSpace(r.BillNumber); n != "" {
 		return n
@@ -80,9 +79,10 @@ type billRow struct {
 }
 
 // normaliseBill applies the kind's row rules to a row Triage left undecided. Every fault of a value
-// the entry needs is a reason (party key, entry, bill number, bill date, due date, open
-// amount: an entry is posted once and never changed, so Go never guesses one); the bill amount,
-// information only, is dropped with a note. A cell holding U+0000 is invalid_characters, never quoted.
+// the entry needs is a reason (party key, entry, bill date, due date, open amount: an entry is posted
+// once and never changed, so Go never guesses one); the bill amount, information only, is dropped with
+// a note. A bill without its number lands incomplete, its number a gap the company fills in later
+// (MARG bills of invoice type I have none; owner 2026-12-14), never a made-up one. A cell holding U+0000 is invalid_characters, never quoted.
 // A bill date after today (the company's business day) is invalid: the old books hold no bill from
 // the future (final review M10). An on-account receipt is a credit (its open amount below zero), its
 // number optional; it has no due date or bill amount, so a value given is dropped with a note.
@@ -101,9 +101,7 @@ func normaliseBill(r ImportOpeningReceivableRow, today time.Time) billRow {
 	}
 	b.number = strings.TrimSpace(r.BillNumber)
 	if reason, bad := bulkimport.TextReason(fieldBillNumber, b.number, openingreceivable.MaxNumberChars); bad {
-		b.reasons = append(b.reasons, reason)
-	} else if b.number == "" && b.kind == openingreceivable.KindBill {
-		b.reason(bulkimport.CodeRequired, fieldBillNumber) // a difference has none; an unknown entry is its own fault
+		b.reasons = append(b.reasons, reason) // none: a bill without its number lands incomplete (owner 2026-12-14)
 	}
 	b.billDate = b.date(fieldBillDate, r.BillDate, true)
 	if b.billDate.After(today) {

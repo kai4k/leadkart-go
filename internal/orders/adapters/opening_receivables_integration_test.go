@@ -580,3 +580,37 @@ func TestOpeningReceivables_AnOnAccountReceiptIsACreditOnTheCustomersAccount(t *
 	require.NoError(t, err)
 	require.Equal(t, query.OpeningFigures{OutstandingPaise: -7_000}, figures)
 }
+
+// A bill without its number (MARG invoice type I; owner 2026-12-14) is posted, incomplete: it has no natural
+// key, so two of one customer on one date both stand and ListIDsByKey answers neither; both are owed.
+func TestOpeningReceivables_BillsWithoutANumberAllStand(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	repo := adapters.NewOpeningReceivableRepository(pool, tx)
+	numberless := func() *openingreceivable.OpeningReceivable {
+		o, err := openingreceivable.New(openingreceivable.NewInput{
+			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindBill,
+			BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 30_000, ImportID: uuid.NewString(),
+			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+		})
+		require.NoError(t, err)
+		return o
+	}
+	first, second := numberless(), numberless()
+	require.NoError(t, repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{first}))
+	require.NoError(t, repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{second}), "only the source key protects it")
+
+	got, err := repo.ListIDsByKey(ctx, tid, []openingreceivable.Key{first.Key()})
+	require.NoError(t, err)
+	require.Empty(t, got, "a bill without its number has no natural key")
+	stored, err := repo.GetByID(ctx, tid, second.ID())
+	require.NoError(t, err)
+	require.Empty(t, stored.Number())
+	require.Equal(t, first.MissingFields(), stored.MissingFields())
+
+	ex, err := adapters.NewCustomerAccountRepository(pool, tx).Exposure(ctx, tid, lead, date(t, "2026-06-20"))
+	require.NoError(t, err)
+	require.Equal(t, int64(60_000), ex.ReceivablePaise, "both are owed")
+}

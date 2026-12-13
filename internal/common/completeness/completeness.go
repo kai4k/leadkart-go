@@ -27,6 +27,9 @@ const (
 	KindSupplier Kind = "supplier"
 	KindCustomer Kind = "customer"
 	KindCompany  Kind = "company"
+	// KindOpeningBill is an opening bill a company was owed or owed (orders.opening_receivables,
+	// purchase.opening_payables): its number may be missing (a MARG bill without one); it blocks nothing.
+	KindOpeningBill Kind = "opening_bill"
 )
 
 // Action is an action a missing field blocks.
