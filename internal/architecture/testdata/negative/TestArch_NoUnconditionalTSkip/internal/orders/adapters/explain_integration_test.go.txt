@@ -30,6 +30,25 @@ func TestIfTrue(t *testing.T) {
 	}
 }
 
+// A condition folded from literals alone guards nothing either.
+func TestIfNotFalse(t *testing.T) {
+	if !false {
+		t.Skip("always")
+	}
+}
+
+func TestIfOneEqualsOne(t *testing.T) {
+	if 1 == 1 {
+		t.Skip("always")
+	}
+}
+
+func TestIfTrueAndNotFalse(t *testing.T) {
+	if (true && !false) || "a" != "a" {
+		t.Skip("always")
+	}
+}
+
 // A switch or select whose only clause is default guards nothing.
 func TestSwitchDefault(t *testing.T) {
 	switch {

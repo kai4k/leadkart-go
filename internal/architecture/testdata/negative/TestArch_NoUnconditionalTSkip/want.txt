@@ -6,3 +6,6 @@ internal/orders/adapters/explain_integration_test.go:TestSwitchDefault
 internal/orders/adapters/explain_integration_test.go:TestTaggedSwitchDefault
 internal/orders/adapters/explain_integration_test.go:TestTypeSwitchDefault
 internal/orders/adapters/explain_integration_test.go:TestSelectDefault
+internal/orders/adapters/explain_integration_test.go:TestIfNotFalse
+internal/orders/adapters/explain_integration_test.go:TestIfOneEqualsOne
+internal/orders/adapters/explain_integration_test.go:TestIfTrueAndNotFalse

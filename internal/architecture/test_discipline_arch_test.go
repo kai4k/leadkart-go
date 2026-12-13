@@ -49,6 +49,8 @@ package architecture_test
 
 import (
 	"go/ast"
+	"go/constant"
+	"go/token"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -1020,14 +1022,13 @@ func unguardedSkips(n ast.Node, guarded bool, fn func(*ast.CallExpr)) {
 	})
 }
 
-// guards reports whether a branch statement can keep its body from running: an if whose condition
-// is the constant true, or a switch or select whose only clause is default, always runs it.
+// guards reports whether a branch statement can keep its body from running: an if whose condition is
+// constant (folded from literals alone), or a switch or select whose only clause is default, guards nothing.
 func guards(stmt ast.Node) bool {
 	var body *ast.BlockStmt
 	switch s := stmt.(type) {
 	case *ast.IfStmt:
-		cond, ok := ast.Unparen(s.Cond).(*ast.Ident)
-		return !ok || cond.Name != "true"
+		return foldConstant(s.Cond) == nil
 	case *ast.SwitchStmt:
 		body = s.Body
 	case *ast.TypeSwitchStmt:
@@ -1045,6 +1046,55 @@ func guards(stmt ast.Node) bool {
 		return cl.Comm != nil
 	}
 	return true
+}
+
+// foldConstant folds an expression built only from basic literals, the identifiers true and false,
+// parentheses, !, unary -, comparisons, && and ||; it returns nil for anything else (a name, a call,
+// a field), which makes the expression a real condition.
+func foldConstant(e ast.Expr) constant.Value {
+	switch v := e.(type) {
+	case *ast.ParenExpr:
+		return foldConstant(v.X)
+	case *ast.BasicLit:
+		if c := constant.MakeFromLiteral(v.Value, v.Kind, 0); c.Kind() != constant.Unknown {
+			return c
+		}
+	case *ast.Ident:
+		if v.Name == "true" || v.Name == "false" {
+			return constant.MakeBool(v.Name == "true")
+		}
+	case *ast.UnaryExpr:
+		x := foldConstant(v.X)
+		if x != nil && ((v.Op == token.NOT && x.Kind() == constant.Bool) || (v.Op == token.SUB && isNumeric(x))) {
+			return constant.UnaryOp(v.Op, x, 0)
+		}
+	case *ast.BinaryExpr:
+		x, y := foldConstant(v.X), foldConstant(v.Y)
+		if x == nil || y == nil {
+			return nil
+		}
+		sameKind := x.Kind() == y.Kind() || (isNumeric(x) && isNumeric(y))
+		switch v.Op {
+		case token.LAND, token.LOR:
+			if x.Kind() == constant.Bool && y.Kind() == constant.Bool {
+				return constant.BinaryOp(x, v.Op, y)
+			}
+		case token.EQL, token.NEQ:
+			if sameKind {
+				return constant.MakeBool(constant.Compare(x, v.Op, y))
+			}
+		case token.LSS, token.LEQ, token.GTR, token.GEQ:
+			if sameKind && x.Kind() != constant.Bool {
+				return constant.MakeBool(constant.Compare(x, v.Op, y))
+			}
+		}
+	}
+	return nil
+}
+
+// isNumeric reports whether a folded constant is an integer or a float.
+func isNumeric(c constant.Value) bool {
+	return c.Kind() == constant.Int || c.Kind() == constant.Float
 }
 
 // ----------------------------------------------------------------------------
