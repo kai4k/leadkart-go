@@ -218,7 +218,9 @@ type CrmCrmLead struct {
 	// The LeadKart staff person who imported the lead inside operator scope (ADR 0080); NULL otherwise.
 	OperatorPersonID pgtype.UUID
 	// The key of the workbook row the customer was landed from (an import); NULL for a lead entered by hand or bought. Unique per company.
-	SourceKey *string
+	SourceKey          *string
+	PendingOwnerMobile *string
+	PendingOwnerEmail  *string
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.

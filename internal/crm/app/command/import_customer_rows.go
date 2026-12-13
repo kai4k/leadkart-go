@@ -36,6 +36,10 @@ type ImportCustomerRow struct {
 	Email              string `json:"email,omitzero"`
 	BusinessType       string `json:"business_type,omitzero"`
 	MedicineSystem     string `json:"medicine_system,omitzero"`
+	// OwnerMobile and OwnerEmail name the team member who owns the customer (lane OW): their mobile and
+	// sign-in email, either or both. Never a hold: see import_customer_owners.go.
+	OwnerMobile string `json:"owner_mobile,omitzero"`
+	OwnerEmail  string `json:"owner_email,omitzero"`
 }
 
 // SourceKey is the row's source key, as sent (bulkimport.Keyed).

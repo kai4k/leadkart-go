@@ -46,3 +46,20 @@ func HeldRowsReleasedHandlers(sub *HeldRowsReleasedSubscriber) []cqrs.EventHandl
 	// Replay-safe: a landed row is a key its lead carries, so the retry of it again writes nothing.
 	return []cqrs.EventHandler{messaging.ReplaySafe(cqrs.NewEventHandler(HandlerHeldRowsReleased, sub.Handle))}
 }
+
+// OwnerRelinkHandlers returns the cqrs handlers that give imported customers to their owner once that
+// member is in the company (lane OW). A nil subscriber registers none.
+func OwnerRelinkHandlers(sub *OwnerRelinkSubscriber) []cqrs.EventHandler {
+	if sub == nil {
+		return nil
+	}
+	// Replay-safe: a claim clears the customer's wait with its owner, so a late delivery finds nothing
+	// waiting, or claims a customer that waited all along, and a lost one leaves a customer unowned (the
+	// "Complete your data" owner gap names it).
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkMembers, sub.HandleMembersRegistered)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkProfile, sub.HandleProfileUpdated)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkReactivated, sub.HandleReactivated)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkCustomers, sub.HandleCustomersImported)),
+	}
+}

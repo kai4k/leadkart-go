@@ -61,6 +61,7 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		Cities: texts(), Districts: texts(), StateCodes: texts(), Pincodes: texts(), BusinessTypes: texts(),
 		MedicineSystems: texts(), OrderValues: texts(), BuyTimelines: texts(), Gstins: texts(),
 		AddressLine1s: texts(), AddressLine2s: texts(), DrugLicenceNumbers: texts(), ContactPersons: texts(), ExtraProfiles: texts(),
+		PendingOwnerMobiles: texts(), PendingOwnerEmails: texts(),
 	}
 	for _, l := range ls {
 		if err := importableLead(tenantID, l); err != nil {
@@ -104,19 +105,24 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(l.CreatedAt()))
 		rows.CreatedByMembershipIds = append(rows.CreatedByMembershipIds, uuidParamOpt(l.CreatedByMembershipID()))
 		rows.OperatorPersonIds = append(rows.OperatorPersonIds, pgconv.PgUUIDOrNull(l.OperatorPersonID()))
+		rows.AssigneeMembershipIds = append(rows.AssigneeMembershipIds, uuidParamOpt(l.AssigneeMembershipID()))
+		rows.AssignedAts = append(rows.AssignedAts, pgconv.PgTimestamp(l.AssignedAt()))
+		rows.AssignmentVersions = append(rows.AssignmentVersions, l.AssignmentVersion())
+		rows.PendingOwnerMobiles = append(rows.PendingOwnerMobiles, l.PendingOwner().Mobile)
+		rows.PendingOwnerEmails = append(rows.PendingOwnerEmails, l.PendingOwner().Email)
 	}
 	return rows, nil
 }
 
-// importableLead refuses a lead the chunk statement would not store whole: of another tenant, with
-// an assignee, a purchase, product ranges or dosage forms.
+// importableLead refuses a lead the chunk statement would not store whole: of another tenant, with a
+// purchase, product ranges or dosage forms. A customer its import gave to its owner (lane OW) carries an
+// assignee, stored with it.
 func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
 	p := l.Profile()
 	switch {
 	case l.TenantID() != tenantID:
 		return fmt.Errorf("crm lead repo: insert many: a lead of %s in the chunk of %s", l.TenantID(), tenantID)
-	case l.AssigneeMembershipID() != "" || l.SourcePurchaseID() != "" || len(p.ProductRanges) > 0 ||
-		len(p.DosageForms) > 0:
+	case l.SourcePurchaseID() != "" || len(p.ProductRanges) > 0 || len(p.DosageForms) > 0:
 		return fmt.Errorf("crm lead repo: insert many: lead %s carries what this path does not store", l.ID())
 	}
 	return nil

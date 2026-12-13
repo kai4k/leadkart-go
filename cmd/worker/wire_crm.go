@@ -8,10 +8,12 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	crmjobs "github.com/leadkart/leadkart-go/internal/crm/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
@@ -29,7 +31,14 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	crmCreateReminder := crmcommand.NewCreateReminderHandler(crmLeads, crmReminders, tx, time.Now, newCrmReminderID)
 	crmIngest := crmsubscribers.NewPurchasedLeadIngestor(
 		crmcommand.NewIngestPurchasedLeadHandler(crmLeads, time.Now, newCrmLeadID))
-	crmImportCustomers := crmcommand.NewImportCustomersHandler(tx, crmLeads, crmLeads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), time.Now, newCrmLeadID, ids.NewV7)
+	crmHistory := crmadapters.NewAssignmentHistoryRepository(pool, tx)
+	newCrmHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
+	ownerDirectory := bridges.NewOwnerDirectory(tx)
+	crmImportCustomers := crmcommand.NewImportCustomersHandler(tx, crmLeads, crmLeads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), time.Now, newCrmLeadID, ids.NewV7).
+		WithOwners(ownerDirectory, crmHistory, newCrmHistoryID)
+	// Lane OW: an imported customer waiting on its owner is given to that member once the member is in the company.
+	crmOwnerRelink := crmsubscribers.NewOwnerRelinkSubscriber(
+		crmcommand.NewClaimOwnersHandler(tx, crmLeads, ownerDirectory, crmHistory, time.Now, newCrmHistoryID, ids.NewV7))
 	crmHeldRowsReleased := crmsubscribers.NewHeldRowsReleasedSubscriber(crmImportCustomers, logger)
 	crmCallback := crmsubscribers.NewCallbackReminderCreator(crmCreateReminder)
 	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes
@@ -51,7 +60,8 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 		return moduleWiring{}, fmt.Errorf("register crm reminder custody worker: %w", err)
 	}
 	return moduleWiring{
-		handlers: append(crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover), crmsubscribers.HeldRowsReleasedHandlers(crmHeldRowsReleased)...),
+		handlers: append(append(crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover), crmsubscribers.HeldRowsReleasedHandlers(crmHeldRowsReleased)...),
+			crmsubscribers.OwnerRelinkHandlers(crmOwnerRelink)...),
 		periodics: []*river.PeriodicJob{
 			river.NewPeriodicJob(
 				river.PeriodicInterval(crmjobs.MatureLeadScanInterval),

@@ -38,7 +38,7 @@ func TestNewImported_CustomerWithoutPhone(t *testing.T) {
 	require.Equal(t, crmlead.SourceImported, l.Source())
 	require.Equal(t, crmlead.StageConverted, l.Stage())
 	require.Len(t, l.PullEvents(), 1, "an import records Registered, which the adapter batches into one integration event per chunk")
-	require.Equal(t, []string{"phone", "pincode", "address", "state_code"}, completeness.Fields(l.MissingFields()))
+	require.Equal(t, []string{"phone", "pincode", "address", "state_code", "owner"}, completeness.Fields(l.MissingFields()))
 	require.Equal(t, origin.ImportID.String(), l.ImportID())
 	require.Equal(t, origin, *l.Origin())
 	require.Equal(t, importNow, l.ConvertedAt())
@@ -50,6 +50,8 @@ func TestNewImported_CompleteCustomerHasNoGaps(t *testing.T) {
 	t.Parallel()
 	l := imported(t, crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "+919876543210", Pincode: "411001",
 		StateCode: "27", AddressLine1: "Shop 4, MG Road"})
+	require.Equal(t, []string{"owner"}, completeness.Fields(l.MissingFields()), "nobody owns it yet")
+	require.NoError(t, l.Assign(ids.NewV7().String(), ids.NewV7().String(), "", importNow))
 	require.Empty(t, l.MissingFields())
 }
 
@@ -145,7 +147,7 @@ func TestUpdateProfile_AnImportedCustomerWithoutPhoneCanBeEdited(t *testing.T) {
 		AddressLine2: ptr("MG Road"), DrugLicenceNumbers: ptr("20B-1"), ContactPerson: ptr("Ravi")}, by, importNow)
 	require.NoError(t, err, "the phone is optional for an imported customer")
 	require.True(t, changed)
-	require.Equal(t, []string{"phone", "pincode", "state_code"}, completeness.Fields(l.MissingFields()))
+	require.Equal(t, []string{"phone", "pincode", "state_code", "owner"}, completeness.Fields(l.MissingFields()))
 	p := l.Profile()
 	require.Equal(t, []string{"Shop 4", "MG Road", "27ABCDE1234F1Z5", "20B-1", "Ravi"},
 		[]string{p.AddressLine1, p.AddressLine2, p.GSTIN, p.DrugLicenceNumbers, p.ContactPerson})

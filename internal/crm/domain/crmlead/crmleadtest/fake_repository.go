@@ -38,6 +38,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -356,4 +357,55 @@ func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.
 		}
 	}
 	return out, nil
+}
+
+// ListIDsByPendingOwners satisfies [crmlead.OwnerWaits]: oldest first (created, then id), at most limit.
+func (r *FakeRepository) ListIDsByPendingOwners(_ context.Context, tenantID tenant.ID, keys crmlead.OwnerKeySet, limit int) ([]crmlead.ID, error) {
+	var hits []*crmlead.CrmLead
+	for _, l := range r.ByID {
+		k := l.PendingOwner()
+		if l.TenantID() == tenantID && ((k.Mobile != "" && slices.Contains(keys.Mobiles, k.Mobile)) || (k.Email != "" && slices.Contains(keys.Emails, k.Email))) {
+			hits = append(hits, l)
+		}
+	}
+	slices.SortFunc(hits, func(a, b *crmlead.CrmLead) int {
+		if c := a.CreatedAt().Compare(b.CreatedAt()); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID().String(), b.ID().String())
+	})
+	out := make([]crmlead.ID, 0, len(hits))
+	for _, l := range hits {
+		if len(out) == limit {
+			break
+		}
+		out = append(out, l.ID())
+	}
+	return out, nil
+}
+
+// ListPendingOwners satisfies [crmlead.OwnerWaits].
+func (r *FakeRepository) ListPendingOwners(_ context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.OwnerKeys, error) {
+	out := map[crmlead.ID]crmlead.OwnerKeys{}
+	for _, id := range ids {
+		if l, ok := r.ByID[id]; ok && l.TenantID() == tenantID && !l.PendingOwner().IsZero() {
+			out[id] = l.PendingOwner()
+		}
+	}
+	return out, nil
+}
+
+// UpdateByIDs satisfies [crmlead.OwnerWaits]: each lead of the tenant in id order, like the adapter.
+func (r *FakeRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []crmlead.ID, fn func(*crmlead.CrmLead) (bool, error)) error {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	for _, id := range slices.Compact(sorted) {
+		if l, ok := r.ByID[id]; !ok || l.TenantID() != tenantID {
+			continue
+		}
+		if err := r.UpdateByID(ctx, tenantID, id, fn); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -94,3 +94,32 @@ func TestWiring_TheMakerRelinkIsRegistered(t *testing.T) {
 		}
 	}
 }
+
+// Lane OW: the worker hosts CRM's owner relink (the subscriber on Identity's member events and on CRM's own
+// import chunks), built once and registered once: without it a customer whose owner joined after the
+// import waits unowned for ever.
+func TestWiring_TheOwnerRelinkIsRegistered(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "wire_crm.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "crmsubscribers" || pkg.Name == "crmcommand") {
+				calls[sel.Sel.Name]++
+			}
+		}
+		return true
+	})
+	for _, want := range []string{"NewOwnerRelinkSubscriber", "OwnerRelinkHandlers", "NewClaimOwnersHandler"} {
+		if calls[want] != 1 {
+			t.Errorf("cmd/worker calls %s %d times, want once", want, calls[want])
+		}
+	}
+}

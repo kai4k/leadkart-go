@@ -73,6 +73,7 @@ func TestLeadDto_SourceImportedAndMissingFields(t *testing.T) {
 		map[string]any{"field": "phone", "blocks": []any{"calling"}},
 		map[string]any{"field": "pincode", "blocks": []any{"dispatch"}},
 		map[string]any{"field": "state_code", "blocks": []any{"quoting", "invoicing"}},
+		map[string]any{"field": "owner", "blocks": []any{}},
 	}, got["missing_fields"])
 }
 

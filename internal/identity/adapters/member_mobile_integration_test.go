@@ -40,7 +40,7 @@ func (r importRig) mobileMember(t *testing.T, mobile string) (*membership.Member
 func (r importRig) setMobile(t *testing.T, id membership.ID, mobile string) error {
 	t.Helper()
 	return r.members.UpdateByID(ctxOf(t, r.tn), r.tn, id, func(m *membership.Membership) (bool, error) {
-		return true, m.SetMobile(mobile, testNow)
+		return true, m.ChangeMobile(mobile, testNow)
 	})
 }
 
@@ -89,7 +89,7 @@ func TestMemberMobile_TheIndexRefusesASecondCurrentHolder(t *testing.T) {
 	ps := awaiting(t, 1)
 	m, err := membership.New(membership.ID(ids.NewV7().String()), ps[0].ID(), r.tn, "", testNow)
 	require.NoError(t, err)
-	require.NoError(t, m.SetMobile(mobileA, testNow))
+	require.NoError(t, m.ChangeMobile(mobileA, testNow))
 	err = r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
 		if err := r.persons.AddMany(ctx, ps); err != nil {
 			return err
