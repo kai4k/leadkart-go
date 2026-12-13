@@ -31,7 +31,7 @@ import (
 	tasksevents "github.com/leadkart/leadkart-go/internal/tasks/integrationevents"
 )
 
-// eventBaselinePending is the golden file's header marker until X6 records the baseline.
+// eventBaselinePending is the retired header marker of the pre-X6 golden file; the file must never carry it again.
 const eventBaselinePending = "LK_EVENTS_BASELINE_PENDING"
 
 // topicer is what every module's Event interface has in common.
@@ -107,9 +107,9 @@ const goldenHeader = `# Released integration-event schemas (ADR 0082, design §4
 # Record: LK_RECORD_EVENTS=1 go test -run '^TestArch_ReleasedEventSchemasAreStable$' ./internal/architecture
 `
 
-// TestArch_ReleasedEventSchemasAreStable pins every topic's wire shape. Until Task X6 records
-// the baseline the file is empty and carries LK_EVENTS_BASELINE_PENDING in its header; X6 removes
-// that header, and from then on only an optional field may appear without a new topic version.
+// TestArch_ReleasedEventSchemasAreStable pins every topic's wire shape against the recorded
+// baseline (X6): only an optional field may appear without a new topic version. An empty golden
+// file, or one that carries the retired LK_EVENTS_BASELINE_PENDING marker, fails.
 func TestArch_ReleasedEventSchemasAreStable(t *testing.T) {
 	t.Parallel()
 
@@ -145,19 +145,14 @@ func TestArch_ReleasedEventSchemasAreStable(t *testing.T) {
 		return
 	}
 
-	proceed, err := goldenState(pinned, pending)
-	require.NoError(t, err)
-	if !proceed {
-		t.Log("event-schema baseline pending (Task X6): the gate compares nothing yet")
-		return
-	}
+	require.NoError(t, goldenState(pinned, pending))
 	breaking, additions := schemaDiff(pinned, current)
 	require.Empty(t, breaking, "released events changed in a breaking way; a breaking change needs a new topic version (ADR 0082)")
 	require.Empty(t, additions, "unrecorded additions: run with LK_RECORD_EVENTS=1 to append them")
 }
 
 // TestArch_EveryEventTopicIsPinned fails on a registered topic the golden file does not hold.
-// Until X6 records the baseline the same pending-header rule as the stability gate applies.
+// The same golden-file rule as the stability gate applies (see goldenState).
 func TestArch_EveryEventTopicIsPinned(t *testing.T) {
 	t.Parallel()
 
@@ -172,26 +167,20 @@ func TestArch_EveryEventTopicIsPinned(t *testing.T) {
 	golden, pending := readGolden(t, goldenPath(t))
 	pinned, err := parseSchemaLines(golden)
 	require.NoError(t, err)
-	proceed, err := goldenState(pinned, pending)
-	require.NoError(t, err)
-	if !proceed {
-		return
-	}
+	require.NoError(t, goldenState(pinned, pending))
 	require.Empty(t, unpinnedTopics(pinned, currentEventSchemas(t)), "topics missing from testdata/released_events.txt: record them with LK_RECORD_EVENTS=1")
 }
 
-// goldenState says whether the golden file can be compared against: an empty file is acceptable only
-// while it carries the pending marker, and a baseline must not carry it.
-func goldenState(pinned map[string]eventSchema, pending bool) (proceed bool, err error) {
+// goldenState refuses a golden file that cannot be compared against: an empty one (somebody wiped
+// it) and one that carries the retired pending marker. There is no escape hatch.
+func goldenState(pinned map[string]eventSchema, hasMarker bool) error {
 	switch {
-	case len(pinned) == 0 && pending:
-		return false, nil
 	case len(pinned) == 0:
-		return false, fmt.Errorf("the golden file holds no schema and no %s header: record the baseline with LK_RECORD_EVENTS=1", eventBaselinePending)
-	case pending:
-		return false, fmt.Errorf("the golden file holds a baseline: remove the %s header line", eventBaselinePending)
+		return fmt.Errorf("the golden file holds no schema: record the baseline with LK_RECORD_EVENTS=1")
+	case hasMarker:
+		return fmt.Errorf("the golden file carries the retired %s marker: remove the header line", eventBaselinePending)
 	}
-	return true, nil
+	return nil
 }
 
 func unpinnedTopics(pinned, current map[string]eventSchema) []string {
@@ -382,23 +371,20 @@ func checkCatalogueIsForTheSchemaGateOnly(t *testing.T, root, ext string) []find
 	return out
 }
 
-func TestGoldenState_ThePendingMarkerAndTheBaselineExcludeEachOther(t *testing.T) {
+func TestGoldenState_AnEmptyFileAndTheRetiredMarkerAlwaysFail(t *testing.T) {
 	t.Parallel()
 	one := map[string]eventSchema{"t.a.v1": {schemaRoot: {typ: "object"}}}
 	for name, c := range map[string]struct {
-		pinned  map[string]eventSchema
-		pending bool
-		proceed bool
-		fails   bool
+		pinned map[string]eventSchema
+		marker bool
+		fails  bool
 	}{
-		"empty and pending":    {nil, true, false, false},
-		"empty, no marker":     {nil, false, false, true},
-		"baseline and pending": {one, true, false, true},
-		"baseline, no marker":  {one, false, true, false},
+		"empty and marker":    {nil, true, true},
+		"empty, no marker":    {nil, false, true},
+		"baseline and marker": {one, true, true},
+		"baseline, no marker": {one, false, false},
 	} {
-		proceed, err := goldenState(c.pinned, c.pending)
-		require.Equal(t, c.proceed, proceed, name)
-		require.Equal(t, c.fails, err != nil, name)
+		require.Equal(t, c.fails, goldenState(c.pinned, c.marker) != nil, name)
 	}
 }
 
