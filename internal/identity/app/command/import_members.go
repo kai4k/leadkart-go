@@ -36,6 +36,9 @@ type ImportMemberRow struct {
 	// accepts an unknown manager address on its word; a commit ignores it (the manager's chunk
 	// committed first, so the manager is a member by then, or the row fails).
 	ManagerInImport bool `json:"manager_in_import,omitzero"`
+	// Mobile is the member's optional mobile as typed (lane OW): stored in E.164, unique among the
+	// company's current members and the chunk's rows.
+	Mobile string `json:"mobile,omitzero"`
 }
 
 // ImportMembersCommand is one chunk of a team import into TenantID; Actor is built once by the
@@ -70,6 +73,7 @@ const (
 	importFieldEmail        = "email"
 	importFieldRoleIDs      = "role_ids"
 	importFieldManagerEmail = "manager_email"
+	importFieldMobile       = "mobile"
 )
 
 // The team import's own row codes (the shared ones are bulkimport's) and its one warning.
@@ -83,6 +87,8 @@ const (
 	ImportCodeManagerCycle       = "manager_cycle"
 	ImportCodeManagerNotEligible = "manager_not_eligible"
 	ImportCodeManagerRowInvalid  = "manager_row_invalid"
+	// ImportCodeMobileTaken: another current member of the company holds the mobile (lane OW).
+	ImportCodeMobileTaken = "mobile_taken"
 	// ImportCodeStaffEmail: the address is LeadKart staff's (a current member of the platform
 	// tenant); a company never attaches it (owner decision 2026-12-08, [ErrStaffEmail]).
 	ImportCodeStaffEmail = "staff_email"
@@ -173,7 +179,7 @@ func (h ImportMembersHandler) Handle(ctx context.Context, cmd ImportMembersComma
 		return d.write(ctx)
 	})
 	switch {
-	case errors.Is(err, person.ErrEmailTaken), errors.Is(err, membership.ErrAlreadyMember):
+	case errors.Is(err, person.ErrEmailTaken), errors.Is(err, membership.ErrAlreadyMember), errors.Is(err, membership.ErrMobileTaken):
 		if err := h.refuse(ctx, cmd, len(plans), now); err != nil {
 			return ImportMembersResult{}, err
 		}
@@ -249,12 +255,14 @@ type importRowPlan struct {
 	email       email.Address
 	roleIDs     []role.ID
 	manager     email.Address
+	mobile      string // E.164; empty for none, or when it failed
 }
 
 // planImportRows applies every row rule that needs no read.
 func planImportRows(rows []ImportMemberRow, v *bulkimport.Verdicts) []importRowPlan {
 	plans := make([]importRowPlan, len(rows))
 	seen := make(map[string]struct{}, len(rows))
+	mobiles := make(map[string]struct{}, len(rows))
 	for i, r := range rows {
 		p := importRowPlan{row: r, first: strings.TrimSpace(r.FirstName), last: strings.TrimSpace(r.LastName)}
 		if err := person.CheckName(importFieldFirstName, p.first); err != nil {
@@ -265,6 +273,7 @@ func planImportRows(rows []ImportMemberRow, v *bulkimport.Verdicts) []importRowP
 		}
 		p.email = planEmail(i, r.Email, seen, v)
 		p.roleIDs = planRoles(i, r.RoleIDs, v)
+		p.mobile = planMobile(i, r.Mobile, mobiles, v)
 		if raw := strings.TrimSpace(r.ManagerEmail); raw != "" {
 			m, err := email.New(raw)
 			switch {
@@ -307,6 +316,23 @@ func planEmail(i int, raw string, seen map[string]struct{}, v *bulkimport.Verdic
 	return addr
 }
 
+// planMobile reads the row's mobile: a bad one, or one an earlier row of the chunk gave, fails the row.
+func planMobile(i int, raw string, seen map[string]struct{}, v *bulkimport.Verdicts) string {
+	mobile, err := membership.ParseMobile(raw)
+	if err != nil {
+		v.Fail(i, importFieldMobile, bulkimport.CodeInvalid)
+		return ""
+	}
+	if mobile == "" {
+		return ""
+	}
+	if _, dup := seen[mobile]; dup {
+		v.Fail(i, importFieldMobile, bulkimport.CodeDuplicateInImport)
+	}
+	seen[mobile] = struct{}{}
+	return mobile
+}
+
 func planRoles(i int, raw []string, v *bulkimport.Verdicts) []role.ID {
 	if len(raw) == 0 {
 		v.Fail(i, importFieldRoleIDs, bulkimport.CodeRequired)
@@ -334,6 +360,8 @@ type importKnown struct {
 	depths map[membership.ID]int
 	// current: the current memberships of the existing persons the rows would add.
 	current map[person.ID][]membership.Ref
+	// mobiles: the current members of the company holding a mobile a row gives.
+	mobiles map[string]membership.ID
 }
 
 // load reads, in this order, the persons the chunk names (FOR KEY SHARE), this company's members
@@ -376,8 +404,24 @@ func (h ImportMembersHandler) load(ctx context.Context, cmd ImportMembersCommand
 	for _, r := range roles {
 		k.roles[r.ID()] = r
 	}
+	if k.mobiles, err = h.memberships.ListCurrentByMobiles(ctx, cmd.TenantID, mobilesOf(plans)); err != nil {
+		return importKnown{}, fmt.Errorf("import members: read members by mobile: %w", err)
+	}
 	k.current, err = h.currentElsewhere(ctx, plans, k)
 	return k, err
+}
+
+// mobilesOf is every mobile the rows give, once each.
+func mobilesOf(plans []importRowPlan) []string {
+	var out []string
+	seen := make(map[string]struct{}, len(plans))
+	for _, p := range plans {
+		if _, dup := seen[p.mobile]; p.mobile != "" && !dup {
+			seen[p.mobile] = struct{}{}
+			out = append(out, p.mobile)
+		}
+	}
+	return out
 }
 
 // managersAmong is every member of the company a row names as its manager, once each.
@@ -475,6 +519,9 @@ func (d *importDecision) row(i, managerRow int, cyclic bool) error {
 	if !p.email.IsZero() && d.known.members[p.email.String()] != nil {
 		d.v.Fail(i, importFieldEmail, ImportCodeAlreadyMember)
 	}
+	if _, held := d.known.mobiles[p.mobile]; p.mobile != "" && held {
+		d.v.Fail(i, importFieldMobile, ImportCodeMobileTaken)
+	}
 	roles := d.rowRoles(i, p)
 	existing := d.known.persons[p.email.String()]
 	if p.email.IsZero() {
@@ -495,7 +542,7 @@ func (d *importDecision) row(i, managerRow int, cyclic bool) error {
 		}
 	}
 	in := membership.ImportedMember{ID: d.h.newMembershipID(), PersonID: personID, TenantID: d.cmd.TenantID,
-		CreatedBy: d.creator, ImportID: d.cmd.Request.ImportID.String()}
+		CreatedBy: d.creator, ImportID: d.cmd.Request.ImportID.String(), Mobile: d.plans[i].mobile}
 	sub, err := d.authoriseRoles(i, in, roles, state)
 	if err != nil {
 		return err

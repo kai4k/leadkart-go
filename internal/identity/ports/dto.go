@@ -356,6 +356,9 @@ type UserDto struct {
 	LeftAt        time.Time `json:"left_at,omitzero"`
 	ReportsTo     string    `json:"reports_to,omitzero"`
 	RoleIDs       []string  `json:"role_ids"`
+	// Mobile is the member's mobile (E.164), present for the member themselves and for a caller who
+	// may manage the team (identity.users.update); absent for everyone else and when there is none.
+	Mobile string `json:"mobile,omitzero"`
 	// TenantDisplayName and TenantSlug name the company beside tenant_id; present on
 	// GET /platform/persons/{id}/memberships only (RW3-1), omitted when the company is unknown.
 	TenantDisplayName string `json:"tenant_display_name,omitzero"`
@@ -388,6 +391,9 @@ type UpdateUserProfileRequest struct {
 	Designation   string `json:"designation"`
 	Department    string `json:"department"`
 	StatusMessage string `json:"status_message"`
+	// Mobile is optional: absent or null leaves the stored one, "" clears it. Changing another
+	// member's is the Administrator tier's (403 admin_tier_only below it).
+	Mobile *string `json:"mobile" optional:"true"`
 }
 
 // SwitchOffUserRequest — POST /api/v1/users/{userId}/switch-offs (ADR 0079).
@@ -581,6 +587,8 @@ type CreateUserRequest struct {
 	ManagerID string `json:"manager_id,omitzero"`
 	// ManagerReason is the optional why (up to 500 characters), kept with the first history row.
 	ManagerReason string `json:"manager_reason,omitzero"`
+	// Mobile is the member's optional mobile (an Indian mobile number; stored in E.164).
+	Mobile string `json:"mobile,omitzero"`
 }
 
 // CreateUserResponse — POST /api/v1/users 201 body: the new user exactly as GET /users/{id}
