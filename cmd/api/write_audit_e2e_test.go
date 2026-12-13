@@ -1,0 +1,268 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
+// context.WithTimeout(90s) internally + testcontainers wait strategy bounds
+// container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
+//
+// arch-test:no-synctest — HTTP round trips, Postgres and the outbox on the real clock.
+
+// ADR 0087 end to end: every write a route answers leaves exactly one row in common.audit_log_entry
+// (a platform write, a module write, an Import inbox edit, a refusal), the Super Admin is flagged,
+// and an operator's write into a foreign company is that one row, as platform.scope.write, which
+// GET /platform/audit/access lists with its reason.
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+
+	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
+	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
+)
+
+// writeAuditRow is one audit row as the edge write audit leaves it.
+type writeAuditRow struct {
+	Action        string
+	UserID        string
+	TenantID      string
+	Succeeded     bool
+	FailureReason string
+	ActOperatorID string
+	ActReason     string
+	CorrelationID string
+	Payload       struct {
+		Method       string            `json:"method"`
+		Route        string            `json:"route"`
+		PathIDs      map[string]string `json:"path_ids"`
+		Status       int               `json:"status"`
+		Code         string            `json:"code"`
+		CommandID    string            `json:"command_id"`
+		MembershipID string            `json:"membership_id"`
+		IsSuperUser  bool              `json:"is_super_user"`
+		IsPlatform   bool              `json:"is_platform"`
+		Reason       string            `json:"reason"`
+	}
+}
+
+// writeAuditRows reads, oldest first, every audit row naming route whose path value name is value:
+// one request's rows, whatever their action.
+func writeAuditRows(t *testing.T, pool *pgxpool.Pool, route, name, value string) []writeAuditRow {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `
+SELECT action, coalesce(user_id::text, ''), coalesce(tenant_id::text, ''), succeeded, coalesce(failure_reason, ''),
+       coalesce(act_operator_id::text, ''), coalesce(act_reason, ''), coalesce(correlation_id::text, ''), payload
+FROM   common.audit_log_entry
+WHERE  payload->>'route' = $1 AND payload->'path_ids'->>$2 = $3
+ORDER  BY occurred_at_utc, id`, route, name, value)
+	if err != nil {
+		t.Fatalf("read audit rows: %v", err)
+	}
+	defer rows.Close()
+	var out []writeAuditRow
+	for rows.Next() {
+		var (
+			r       writeAuditRow
+			payload []byte
+		)
+		if err := rows.Scan(&r.Action, &r.UserID, &r.TenantID, &r.Succeeded, &r.FailureReason, &r.ActOperatorID, &r.ActReason,
+			&r.CorrelationID, &payload); err != nil {
+			t.Fatalf("scan audit row: %v", err)
+		}
+		if err := json.Unmarshal(payload, &r.Payload); err != nil {
+			t.Fatalf("audit payload %s: %v", payload, err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("audit rows: %v", err)
+	}
+	return out
+}
+
+// A Super Admin's platform write (global suspend) leaves exactly one row: the operator, the platform
+// route's act claim, the answer, and the Super Admin and platform flags.
+func TestE2E_WriteAudit_APlatformWriteLeavesOneFlaggedRow(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	company := f.registerAndLogin(t, "auditsuspend")
+	member := f.createMember(t, company, "suspended")
+	const operatorID = "0190a000-0000-7000-8000-0000000000e1"
+	superAdmin := mintOperatorJWT(t, f, operatorID, nil, true)
+
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/persons/"+member.personID+"/global-suspend", superAdmin,
+		ports.GlobalSuspendPersonRequest{Reason: "audit e2e"})
+	f.wantStatus(t, "global suspend", r, http.StatusOK)
+
+	rows := writeAuditRows(t, f.Pool, "POST /api/v1/platform/persons/{personId}/global-suspend", "personId", member.personID)
+	if len(rows) != 1 {
+		t.Fatalf("global suspend left %d rows, want exactly 1: %+v", len(rows), rows)
+	}
+	row := rows[0]
+	if row.Action != audit.ActionAPIWrite || !row.Succeeded || row.FailureReason != "" || row.UserID != operatorID ||
+		row.ActOperatorID != operatorID || row.ActReason != authn.ScopeActReasonPlatform ||
+		row.Payload.Method != http.MethodPost || row.Payload.Status != http.StatusOK || !row.Payload.IsSuperUser || !row.Payload.IsPlatform {
+		t.Errorf("global suspend row = %+v, want one flagged api.write by the operator", row)
+	}
+}
+
+// A module write (a CRM lead edit) leaves exactly one row naming the member, the company and the
+// answer; a refused edit of the same lead leaves its own one row with the refusal's code.
+func TestE2E_WriteAudit_ALeadEditLeavesOneRow(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "auditlead")
+	created := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", owner.AccessToken,
+		crmports.CreateLeadRequest{ContactName: "Audit Lead", PhoneE164: "+919876500001", City: "Indore", Pincode: "452001", BusinessType: "PCD"})
+	f.wantStatus(t, "create the lead", created, http.StatusCreated)
+	lead := decodeInto[crmports.CreateLeadResponse](t, created.body)
+	route := "PATCH /api/v1/crm/leads/{leadId}"
+
+	city := "Ujjain"
+	f.wantStatus(t, "edit the lead", f.authedJSON(t, http.MethodPatch, "/api/v1/crm/leads/"+lead.ID, owner.AccessToken,
+		crmports.UpdateLeadRequest{City: &city}), http.StatusOK)
+	rows := writeAuditRows(t, f.Pool, route, "leadId", lead.ID)
+	if len(rows) != 1 {
+		t.Fatalf("the lead edit left %d rows, want exactly 1: %+v", len(rows), rows)
+	}
+	if row := rows[0]; row.Action != audit.ActionAPIWrite || !row.Succeeded || row.UserID != owner.PersonID || row.TenantID != owner.TenantID ||
+		row.ActOperatorID != "" || row.Payload.MembershipID != owner.MembershipID || row.Payload.Status != http.StatusOK ||
+		row.Payload.IsSuperUser || row.Payload.IsPlatform {
+		t.Errorf("lead edit row = %+v, want one api.write by the owner in the company", row)
+	}
+
+	refused := f.authedJSON(t, http.MethodPatch, "/api/v1/crm/leads/"+lead.ID, owner.AccessToken, map[string]any{"colour": "red"})
+	if refused.status < http.StatusBadRequest {
+		t.Fatalf("an edit with an unknown field: %d %s, want a refusal", refused.status, refused.body)
+	}
+	rows = writeAuditRows(t, f.Pool, route, "leadId", lead.ID)
+	if len(rows) != 2 {
+		t.Fatalf("after a refusal the lead has %d rows, want 2: %+v", len(rows), rows)
+	}
+	if row := rows[1]; row.Succeeded || row.Payload.Status != refused.status || row.Payload.Code != errCodeOf(refused) ||
+		row.FailureReason != errCodeOf(refused) || row.UserID != owner.PersonID {
+		t.Errorf("refused edit row = %+v, want the refusal %d %s", row, refused.status, errCodeOf(refused))
+	}
+}
+
+// An operator's write into a foreign company leaves ONE row (ADR 0087 decision 3): platform.scope.write
+// with the company entered and the reason, and the platform-access trail lists it.
+func TestE2E_WriteAudit_AForeignScopeWriteLeavesOneRowInTheTrail(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	p := permission.IdentityPermissions.Platform
+	company := f.registerAndLogin(t, "auditforeign")
+	const (
+		operatorID = "0190a000-0000-7000-8000-0000000000e2"
+		auditorID  = "0190a000-0000-7000-8000-0000000000e3"
+	)
+	operator := mintOperatorJWTExact(t, f, operatorID, []string{p.TenantsView, p.TenantsManage}, false)
+	auditor := mintOperatorJWTExact(t, f, auditorID, []string{p.TenantsView, p.AuditView}, false)
+
+	r := f.doWithHeaders(t, http.MethodPatch, "/api/v1/tenants/"+company.TenantID+"/profile", operator,
+		ports.UpdateTenantProfileRequest{LegalName: "Audited Renamed Pvt Ltd", DisplayName: "Audited R"},
+		map[string]string{"X-Tenant-Scope-Reason": "support ticket 8701"})
+	f.wantStatus(t, "operator edits the profile with a reason", r, http.StatusOK)
+
+	rows := writeAuditRows(t, f.Pool, "PATCH /api/v1/tenants/{tenantId}/profile", "tenantId", company.TenantID)
+	if len(rows) != 1 {
+		t.Fatalf("the foreign-scope write left %d rows, want exactly 1: %+v", len(rows), rows)
+	}
+	if row := rows[0]; row.Action != audit.ActionPlatformScopeWrite || row.TenantID != company.TenantID || row.UserID != operatorID ||
+		row.ActOperatorID != operatorID || row.Payload.Reason != "support ticket 8701" || !row.Succeeded || row.Payload.IsSuperUser {
+		t.Errorf("foreign-scope row = %+v, want one platform.scope.write into the company with the reason", row)
+	}
+
+	trail := f.authedJSON(t, http.MethodGet, "/api/v1/platform/audit/access?operator="+operatorID, auditor, nil)
+	f.wantStatus(t, "read the trail", trail, http.StatusOK)
+	got := decodeInto[ports.ListPlatformAccessResponse](t, trail.body)
+	if len(got.Entries) != 1 {
+		t.Fatalf("trail = %+v, want the one write", got.Entries)
+	}
+	if e := got.Entries[0]; e.Kind != "write" || e.TenantID != company.TenantID || e.Method != http.MethodPatch ||
+		e.Route != "PATCH /api/v1/tenants/{tenantId}/profile" || e.Reason != "support ticket 8701" || e.Status != http.StatusOK {
+		t.Errorf("trail entry = %+v", e)
+	}
+}
+
+// An Import inbox edit through the public chain leaves exactly one row (with its X-Command-Id and the
+// request's correlation id), and the inbox row itself records its editor.
+func TestE2E_WriteAudit_AnInboxEditLeavesOneRowAndItsEditor(t *testing.T) {
+	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+		apps := wireImporting(depsOf(pool, time.Now))
+		return crmapp.Application{}, apps.Orders, []serverOption{withPurchase(apps.Purchase), withImports(apps.Imports),
+			withAudit(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.Meter("leadkart/e2e"), time.Now)}
+	})
+	owner := f.registerAndLogin(t, "auditinbox")
+	runImportLog(t, f)
+	imp := uuid.New()
+	wantCatalogStates(t, "products", catalogClient{f: f, owner: owner}.products(t, imp,
+		inventorycommand.ImportProductRow{Key: "P9", Name: ""}), bulkimport.StateToFix)
+	var held importsports.InboxRowSummaryDto
+	waitFor(t, "the held row", func() bool {
+		r := f.do(t, http.MethodGet, "/api/v1/imports/inbox?import_id="+imp.String(), owner.AccessToken, nil)
+		if r.status != http.StatusOK {
+			return false
+		}
+		page := decodeInto[importsports.ListInboxResponse](t, r.body)
+		if len(page.Items) != 1 {
+			return false
+		}
+		held = page.Items[0]
+		return true
+	})
+	if !held.EditedAt.IsZero() || held.EditedByMembershipID != "" {
+		t.Fatalf("held row = %+v, want no editor", held)
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(held.Payload, &payload); err != nil {
+		t.Fatalf("payload: %v", err)
+	}
+	payload["name"] = "NEMOCIN 500"
+	commandID := uuid.NewString()
+	r := f.doWithHeaders(t, http.MethodPatch, "/api/v1/imports/inbox/"+held.ID, owner.AccessToken,
+		map[string]any{"version": held.Version, "payload": payload}, map[string]string{"X-Command-Id": commandID})
+	f.wantStatus(t, "edit the held row", r, http.StatusOK)
+	if edited := decodeInto[importsports.InboxRowDto](t, r.body); edited.EditedByMembershipID != owner.MembershipID || edited.EditedAt.IsZero() ||
+		edited.EditedBySupport {
+		t.Errorf("edit answer = %+v, want the owner as its editor", edited.InboxRowSummaryDto)
+	}
+
+	rows := writeAuditRows(t, f.Pool, "PATCH /api/v1/imports/inbox/{rowId}", "rowId", held.ID)
+	if len(rows) != 1 {
+		t.Fatalf("the inbox edit left %d rows, want exactly 1: %+v", len(rows), rows)
+	}
+	if row := rows[0]; row.Action != audit.ActionAPIWrite || !row.Succeeded || row.UserID != owner.PersonID || row.TenantID != owner.TenantID ||
+		row.Payload.CommandID != commandID || row.CorrelationID == "" || row.Payload.MembershipID != owner.MembershipID {
+		t.Errorf("inbox edit row = %+v, want one api.write with the command and correlation ids", row)
+	}
+
+	var editor, operator *string
+	var editedAt *time.Time
+	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+SELECT edited_by_membership_id::text, edited_by_operator_person_id::text, edited_at
+FROM   imports.inbox_rows WHERE id = $1`, held.ID).Scan(&editor, &operator, &editedAt)
+	})
+	if err != nil {
+		t.Fatalf("read the inbox row: %v", err)
+	}
+	if editor == nil || *editor != owner.MembershipID || operator != nil || editedAt == nil {
+		t.Errorf("inbox row editor columns = %v %v %v, want the owner's membership and a time", editor, operator, editedAt)
+	}
+}

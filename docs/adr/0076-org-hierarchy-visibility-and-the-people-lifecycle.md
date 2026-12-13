@@ -268,12 +268,15 @@ Tasks are owned by assignee and not by lead because a task is a general work req
 
 **P4. A durable trail of reads.** Every request a platform user runs in a foreign company writes one audit row. A read writes action `platform.scope.read` with the operator's person id, the company, the method, the route pattern, the ids in the path, the status and the reason. Writes already carry the operator on their audit and outbox rows. The row is written the way audit rows are today (a failed audit write is logged and counted, and does not fail the request); the counter is alerted on.
 
+*Amended by [ADR 0087](0087-every-write-is-audited-at-the-edge.md) (2026-12-13): a foreign-company write leaves ONE row, the edge write audit's, written as `platform.scope.write` with the company entered, the operator and the reason; `authn.TenantScope` records reads only. Every other write leaves one `api.write` row.*
+
 **P5. Who reads the trail.** A Super Admin, through a platform route gated by a new platform-reserved permission `platform.audit.view`. The rows are left out of the company's own audit feed until open question 1 is answered.
 
 ### 2.7 Audit trail
 
 **A1. What is recorded,** all of it append-only and kept without an age limit (ADR 0071):
 - every command: who (person and membership), which company, what, when, outcome, and the platform operator when there is one (as built);
+- every write request at the API edge, success or refusal, anonymous included: one row with the route, the answer and the Super Admin and platform flags ([ADR 0087](0087-every-write-is-audited-at-the-edge.md));
 - people: member created, role assigned and revoked, permission overrides changed, manager set and cleared and transferred (L12), deactivated and reactivated with the reason;
 - ownership: every lead assignment (previous, new, by whom, reason, batch) and every task reassignment;
 - platform access (P4) and impersonation sessions;
