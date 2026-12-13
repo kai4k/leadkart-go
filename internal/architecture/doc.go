@@ -76,8 +76,12 @@
 //
 // Every gate fails on any finding: there is no ratchet, no known-findings
 // file, no ceiling and no skip register. A gate the tree fails is fixed in
-// the code. A gate proves it bites against its negative fixture
-// (testdata/negative/<Test>/, with want.txt and unwanted.txt); an
+// the code. A gate run through runGate proves it bites against its
+// negative fixture (testdata/negative/<Test>/, with want.txt and
+// unwanted.txt) on every run. The rest are the fixture backlog:
+// TestMeta_EveryFitnessFunctionHasNegativeFixture only checks that each
+// TestArch_* has a fixture directory (a PLACEHOLDER.md stub counts) or an
+// `arch-test:no-negative-fixture` marker; a stub proves nothing. An
 // allowlist is a categorical relaxation with its rationale, recorded in
 // KNOWN_VIOLATIONS.md and never grown to make a gate pass.
 // TestArch_NoUnconditionalTSkip refuses a test that always skips. The one
