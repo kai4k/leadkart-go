@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -131,29 +130,39 @@ func FromDomainEvent(d any) (Event, error) {
 // settlement, a filed complaint or a re-presentation closes the bounce's follow-ups); the allocation
 // and hand-back events are intra-module (nil, known).
 func fromChequeEvent(d any) (ev Event, known bool, err error) {
-	var tid uuid.UUID
-	if t, ok := d.(interface{ Tenant() tenant.ID }); ok {
-		if tid, err = parseUUID("tenant_id", t.Tenant().String()); err != nil {
-			return nil, true, err
-		}
-	}
 	switch e := d.(type) {
 	case cheque.RecordedEvent:
+		tid, err := parseUUID("tenant_id", e.Tenant().String())
+		if err != nil {
+			return nil, true, err
+		}
 		return ChequeRecordedV1{
 			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(),
 			AmountPaise: e.AmountPaise, PostDated: e.PostDated, RecordedAtUTC: e.OccurredAt().UTC(),
 		}, true, nil
 	case cheque.DepositedEvent:
+		tid, err := parseUUID("tenant_id", e.Tenant().String())
+		if err != nil {
+			return nil, true, err
+		}
 		return ChequeDepositedV1{
 			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(),
 			Presentation: e.Presentation, DepositedAtUTC: e.OccurredAt().UTC(),
 		}, true, nil
 	case cheque.ClearedEvent:
+		tid, err := parseUUID("tenant_id", e.Tenant().String())
+		if err != nil {
+			return nil, true, err
+		}
 		return ChequeClearedV1{
 			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(),
 			AmountPaise: e.AmountPaise, ClearedAtUTC: e.OccurredAt().UTC(),
 		}, true, nil
 	case cheque.BouncedEvent:
+		tid, err := parseUUID("tenant_id", e.Tenant().String())
+		if err != nil {
+			return nil, true, err
+		}
 		return ChequeBouncedV1{
 			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(),
 			Presentation: e.Presentation, Reason: string(e.Reason), S138Eligible: e.S138Eligible, AmountPaise: e.AmountPaise,
@@ -161,21 +170,37 @@ func fromChequeEvent(d any) (ev Event, known bool, err error) {
 			RecordedByMembershipID: e.By.String(), AfterClearance: e.AfterClearance,
 		}, true, nil
 	case cheque.NoticeSentEvent:
+		tid, err := parseUUID("tenant_id", e.Tenant().String())
+		if err != nil {
+			return nil, true, err
+		}
 		return ChequeNoticeSentV1{
 			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(),
 			Presentation: e.Presentation, SentOn: e.SentOn.UTC(), ServedOn: e.ServedOn, RecordedByMembershipID: e.By.String(),
 		}, true, nil
 	case cheque.SettledEvent:
+		tid, err := parseUUID("tenant_id", e.Tenant().String())
+		if err != nil {
+			return nil, true, err
+		}
 		return ChequeSettledV1{
 			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(),
 			Presentation: e.Presentation, SettledOn: e.SettledOn.UTC(), RecordedByMembershipID: e.By.String(),
 		}, true, nil
 	case cheque.ComplaintFiledEvent:
+		tid, err := parseUUID("tenant_id", e.Tenant().String())
+		if err != nil {
+			return nil, true, err
+		}
 		return ChequeComplaintFiledV1{
 			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(),
 			Presentation: e.Presentation, FiledOn: e.FiledOn.UTC(), RecordedByMembershipID: e.By.String(),
 		}, true, nil
 	case cheque.RepresentedEvent:
+		tid, err := parseUUID("tenant_id", e.Tenant().String())
+		if err != nil {
+			return nil, true, err
+		}
 		return ChequeRepresentedV1{
 			ChequeID: e.Cheque().String(), TenantIDClaim: tid, CustomerLeadID: e.Customer(),
 			Presentation: e.Presentation, BouncedPresentation: e.BouncedPresentation, RepresentedAtUTC: e.OccurredAt().UTC(),
