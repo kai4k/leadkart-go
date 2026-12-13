@@ -11,8 +11,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
@@ -65,6 +67,8 @@ type writePayload struct {
 	// ClientSupplied names the ids the client chose (command_id, correlation_id): correlation hints,
 	// never attribution (review AUD M-9).
 	ClientSupplied []string `json:"client_supplied,omitzero"`
+	// Stage is "before_routing" for a write the public chain refused before the mux (review AUD I-2).
+	Stage string `json:"stage,omitzero"`
 }
 
 func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error) {
@@ -72,6 +76,7 @@ func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error)
 		Method: rec.Method, Route: rec.Route, PathIDs: rec.PathIDs, Status: rec.Status, Code: rec.Code, CommandID: rec.CommandID,
 		MembershipID: rec.MembershipID, OperatorMembershipID: rec.OperatorMembershipID, IsSuperUser: rec.IsSuperUser,
 		IsPlatform: rec.IsPlatform, Reason: rec.ScopeReason, Targets: rec.Targets, ClientSupplied: clientSupplied(ctx, rec),
+		Stage: stageOf(rec),
 	})
 	if err != nil {
 		return audit.Entry{}, err
@@ -122,4 +127,31 @@ func clientSupplied(ctx context.Context, rec authn.WriteRecord) []string {
 		out = append(out, "correlation_id")
 	}
 	return out
+}
+
+// stageOf marks a row the public chain refused before routing.
+func stageOf(rec authn.WriteRecord) string {
+	if rec.BeforeRouting {
+		return "before_routing"
+	}
+	return ""
+}
+
+// newRefusalAudit returns the public chain's audit of the writes it refuses before the mux (review AUD
+// I-2, ADR 0087 decision 5): a verified caller's refused write is one api.write row (stage
+// before_routing) through the same recorder as every other write; an anonymous one leaves no row and
+// increments leadkart.api.write_refused_before_routing_anonymous by status, so a flood of anonymous
+// 429s never becomes a flood of rows. routes is the live mux's route table.
+func newRefusalAudit(w strictAuditWriter, log *slog.Logger, meter metric.Meter, verifier authn.Verifier, routes *routeIndex, now func() time.Time) httpmw.Middleware {
+	anonymous, err := meter.Int64Counter("leadkart.api.write_refused_before_routing_anonymous",
+		metric.WithDescription("Writes refused before routing with no verifiable caller: counted, never audited (ADR 0087 decision 5)"))
+	if err != nil {
+		log.Error("write audit: cannot create the anonymous refusal counter", "err", err)
+	}
+	count := func(ctx context.Context, status int) {
+		if anonymous != nil {
+			anonymous.Add(ctx, 1, metric.WithAttributes(attribute.Int("http.response.status_code", status)))
+		}
+	}
+	return authn.AuditRefusalsBeforeRouting(verifier, routes.route, newWriteRecorder(w, log, meter), count, now)
 }

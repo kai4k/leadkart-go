@@ -42,7 +42,7 @@ func newCustomersWorld(t *testing.T) (e2eFixture, registeredTenant) {
 	if err != nil {
 		t.Fatalf("wireIdentity: %v", err)
 	}
-	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now)
+	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now, nil)
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
 	}

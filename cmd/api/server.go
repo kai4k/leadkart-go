@@ -109,6 +109,9 @@ func newServer(
 		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, homeTargetReach, verifier, validator)
 		homeports.AddCompletenessRoutes(mux, log, cfg.home.completeness, verifier, validator)
 	}
+	if cfg.routes != nil {
+		cfg.routes.index(mux)
+	}
 	// ADR 0087: every write a route answers leaves one row, whatever registered the route: the write
 	// audit wraps the whole mux, inside the operator scope (which says whether a write entered a
 	// foreign company, and with what reason). Without [withAudit] (test trees) the records are dropped.
@@ -141,6 +144,7 @@ type serverConfig struct {
 	purchase    *purchaseapp.Application
 	imports     *importsapp.Application
 	bulkBudget  bulkimporthttp.Limiter
+	routes      *routeIndex
 }
 
 // serverOption configures newServer; tests that build the tree without a database pass none.
@@ -169,6 +173,34 @@ func withImports(a importsapp.Application) serverOption {
 // they are.
 func withBulkImports(budget bulkimporthttp.Limiter) serverOption {
 	return func(c *serverConfig) { c.bulkBudget = budget }
+}
+
+// routeIndex names the API route a request would be served by, from the live mux newServer builds (the
+// route table main serves): [authn.RouteOf] for the audit of the writes refused before routing (review
+// AUD I-2), and the gate that the spec's write routes are the live mux's (review AUD M-7). Empty until
+// newServer fills it; filled before the server serves.
+type routeIndex struct{ resolve func(*http.Request) string }
+
+// index makes x name the routes of mux (its own matching, http.ServeMux.Handler).
+func (x *routeIndex) index(mux *http.ServeMux) {
+	x.resolve = func(r *http.Request) string {
+		_, pattern := mux.Handler(r)
+		return pattern
+	}
+}
+
+// route is the pattern the live mux would serve r by ("" for none, or before newServer ran). It does not
+// serve r.
+func (x *routeIndex) route(r *http.Request) string {
+	if x.resolve == nil {
+		return ""
+	}
+	return x.resolve(r)
+}
+
+// withRouteIndex fills x with the mux newServer builds.
+func withRouteIndex(x *routeIndex) serverOption {
+	return func(c *serverConfig) { c.routes = x }
 }
 
 // withAudit installs the API's audit trail over w: the edge write audit (every write a route answers,

@@ -26,7 +26,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
 
+	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
@@ -79,7 +81,10 @@ func newE2EChainFixtureWith(t *testing.T, mutate func(*config.AppConfig),
 	if err != nil {
 		t.Fatalf("wireIdentity: %v", err)
 	}
-	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now)
+	// as main: the writes the chain refuses before routing are audited over the live route table
+	routes := &routeIndex{}
+	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now,
+		newRefusalAudit(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, routes, time.Now))
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
@@ -89,7 +94,7 @@ func newE2EChainFixtureWith(t *testing.T, mutate func(*config.AppConfig),
 	if inventoryOf != nil {
 		inventory = inventoryOf(pool)
 	}
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), inventory, crm, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), orders, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, append(opts, withBulkImports(wiring.BulkImport))...)))
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), inventory, crm, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), orders, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, append(opts, withBulkImports(wiring.BulkImport), withRouteIndex(routes))...)))
 	t.Cleanup(srv.Close)
 	return e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}, wiring
 }

@@ -248,3 +248,30 @@ func TestPublicChain_RefusesAnUnreadableQueryAndStillCountsIt(t *testing.T) {
 		t.Fatalf("a readable query: %d, want the handler's 401", rec.Code)
 	}
 }
+
+// Review AUD I-2: RefusalAudit sees every answer the chain gives before the handler (a limiter's 429,
+// an unreadable query's 400) as well as the handler's own: it wraps the limiters and idempotency.
+func TestPublicChain_RefusalAuditWrapsTheLimiters(t *testing.T) {
+	t.Parallel()
+	var seen []int
+	audit := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := httptest.NewRecorder()
+			next.ServeHTTP(rec, r)
+			seen = append(seen, rec.Code)
+			w.WriteHeader(rec.Code)
+		})
+	}
+	h := httpmw.PublicChain(httpmw.PublicChainConfig{
+		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
+		Now:              time.Now,
+		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 1},
+		RefusalAudit:     audit,
+	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) }))
+	do(t.Context(), h, "POST", "/x", "203.0.113.9:9", "")
+	do(t.Context(), h, "POST", "/x", "203.0.113.9:9", "")
+	if len(seen) != 2 || seen[0] != http.StatusCreated || seen[1] != http.StatusTooManyRequests {
+		t.Fatalf("refusal audit saw %v, want [201 429]", seen)
+	}
+}

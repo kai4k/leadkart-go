@@ -62,6 +62,7 @@ type writeAuditRow struct {
 		IsPlatform   bool              `json:"is_platform"`
 		Reason       string            `json:"reason"`
 		Targets      map[string]string `json:"targets"`
+		Stage        string            `json:"stage"`
 	}
 }
 
@@ -343,5 +344,43 @@ func TestE2E_WriteAudit_AnImpersonationSessionLeavesItsEventsAndTargets(t *testi
 			p["reason"] != "audit e2e ticket 9001" || p["operator_is_super_user"] != true {
 			t.Errorf("%s = %+v, want the operator, the company, the reason and the Super Admin flag", kind, p)
 		}
+	}
+}
+
+// Review AUD I-2, ADR 0087 decision 5: a write the public chain refuses before routing is still one
+// row when its caller is verified. A lead created under an X-Command-Id, then the same id sent with
+// another body, is refused by idempotency (422 idempotency.key_reuse) before the mux: that refusal is
+// one api.write row (stage before_routing) naming the owner, the company and the route; the first,
+// routed create is its own row.
+func TestE2E_WriteAudit_AVerifiedRefusalBeforeRoutingLeavesOneRow(t *testing.T) {
+	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+		return wireCrm(depsOf(pool, time.Now)), wireOrders(depsOf(pool, nil)), nil
+	})
+	owner := f.registerAndLogin(t, "auditprerouting")
+	command := map[string]string{"X-Command-Id": uuid.Must(uuid.NewV7()).String(), "X-Forwarded-For": "198.51.100.71"}
+	lead := func(name string) httpResp {
+		return f.doWithHeaders(t, http.MethodPost, "/api/v1/crm/leads", owner.AccessToken,
+			crmports.CreateLeadRequest{ContactName: name, PhoneE164: "+919876500071", City: "Indore", Pincode: "452001", BusinessType: "PCD"}, command)
+	}
+	f.wantStatus(t, "create the lead", lead("Before Routing"), http.StatusCreated)
+	reused := lead("Another Body")
+	f.wantStatus(t, "the same command id with another body", reused, http.StatusUnprocessableEntity)
+	if errCodeOf(reused) != "idempotency.key_reuse" {
+		t.Fatalf("the reused id answered %s, want idempotency.key_reuse", reused.body)
+	}
+
+	var before []writeAuditRow
+	for _, row := range writeAuditRows(t, f.Pool, "POST /api/v1/crm/leads", "", "") {
+		if row.UserID == owner.PersonID && row.Payload.Stage == "before_routing" {
+			before = append(before, row)
+		}
+	}
+	if len(before) != 1 {
+		t.Fatalf("the refused write left %d before-routing rows, want exactly 1: %+v", len(before), before)
+	}
+	if row := before[0]; row.Action != audit.ActionAPIWrite || row.Succeeded || row.TenantID != owner.TenantID ||
+		row.Payload.MembershipID != owner.MembershipID || row.Payload.Status != http.StatusUnprocessableEntity ||
+		row.Payload.Code != "idempotency.key_reuse" || row.FailureReason != "idempotency.key_reuse" || row.Payload.CommandID != command["X-Command-Id"] {
+		t.Errorf("before-routing row = %+v, want the owner's 422 idempotency.key_reuse", row)
 	}
 }

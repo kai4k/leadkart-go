@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/actclaim"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
@@ -70,6 +69,11 @@ type WriteRecord struct {
 
 	// Targets are the ids the handler vetted and named ([NoteWriteTarget]), by [WriteTarget] name.
 	Targets map[string]string
+
+	// BeforeRouting is true for a write the public chain refused before it reached the mux (a
+	// verified caller's 429, a misused idempotency key; [AuditRefusalsBeforeRouting]): it has no
+	// path ids and no scope.
+	BeforeRouting bool
 }
 
 // WriteRecorder persists one [WriteRecord] once the handler returned, under a deadline of
@@ -169,6 +173,7 @@ func AuditWrites(rec WriteRecorder, now func() time.Time) func(http.Handler) htt
 				next.ServeHTTP(w, r)
 				return
 			}
+			markRouted(r.Context())
 			wa := &writeAudit{}
 			routed := r.WithContext(context.WithValue(r.Context(), writeAuditKey{}, wa))
 			aw := &auditResponseWriter{ResponseWriter: w, status: http.StatusOK}
@@ -239,8 +244,12 @@ const canonicalUUIDLen = 36
 // "error" member first, so a larger refusal keeps its code from the head.
 const maxProblemBytes = 4 << 10
 
-// machineCodeRE is what a problem's machine code looks like; anything else is not kept.
-var machineCodeRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+// maxCodeBytes bounds a kept machine code.
+const maxCodeBytes = 64
+
+// machineCodeRE is what a problem's machine code looks like ("lead_not_found", "idempotency.key_reuse"),
+// at most maxCodeBytes long; anything else is not kept.
+var machineCodeRE = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
 
 // auditResponseWriter remembers the status a handler wrote and, for a refusal, the head of its body,
 // which is read for the problem's code and nothing else.
@@ -290,7 +299,7 @@ func (w *auditResponseWriter) code() string {
 		}
 		if key == "error" {
 			var code string
-			if dec.Decode(&code) != nil || !machineCodeRE.MatchString(code) {
+			if dec.Decode(&code) != nil || len(code) > maxCodeBytes || !machineCodeRE.MatchString(code) {
 				return ""
 			}
 			return code
@@ -321,11 +330,16 @@ func recordedPathValue(v string) string {
 		if n == maxInvalidPathRunes {
 			break
 		}
-		if r == utf8.RuneError || !(r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+		if !pathSafeRune(r) {
 			r = '_'
 		}
 		b.WriteRune(r)
 		n++
 	}
 	return b.String()
+}
+
+// pathSafeRune reports whether r is kept as itself in a recorded invalid path value: [A-Za-z0-9_-].
+func pathSafeRune(r rune) bool {
+	return r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
 }

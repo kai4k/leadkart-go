@@ -108,9 +108,10 @@ func TestWriteAudit_EveryWriteRouteIsAudited(t *testing.T) {
 	deps := lazyHostDeps(t)
 	importing := wireImporting(deps)
 	rows := &syncWriterFake{}
+	routes := &routeIndex{}
 	srv := newServer(silentLogger(), app.Application{}, wirePlatform(deps), importing.Inventory, wireCrm(deps), wireTasks(deps),
 		wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), noVerifier{}, noStamp{},
-		withAudit(rows, silentLogger(), noop.NewMeterProvider(), time.Now),
+		withAudit(rows, silentLogger(), noop.NewMeterProvider(), time.Now), withRouteIndex(routes),
 		withHome(wireHome(deps)), withPurchase(importing.Purchase), withImports(importing.Imports), withBulkImports(allowEveryChunk{}))
 	// the public routes run their handlers, over an identity module with nothing wired: a panic is
 	// still a write the audit records (500), and the recover layer of the public chain answers it
@@ -122,6 +123,12 @@ func TestWriteAudit_EveryWriteRouteIsAudited(t *testing.T) {
 	}
 	if bad := unauditedWrites(t, h, rows.take, writes); len(bad) > 0 {
 		t.Fatalf("%d of %d write routes are not audited exactly once (ADR 0087):\n  %s", len(bad), len(writes), strings.Join(bad, "\n  "))
+	}
+	// review AUD M-7: the routes probed are the live mux's own: each resolves, in the route table main
+	// serves, to exactly its pattern (the other way round, every registered write route is in the spec, is
+	// TestArch_RouteHasSpecOperation, whose scan refuses a registration it cannot read)
+	if bad := unservedWrites(t, routes.route, writes); len(bad) > 0 {
+		t.Fatalf("%d spec write routes are not the live mux's:\n  %s", len(bad), strings.Join(bad, "\n  "))
 	}
 }
 
@@ -186,4 +193,74 @@ func TestWriteAudit_MainInstallsTheAudit(t *testing.T) {
 	if mainInstallsTheAudit(t, "package main\nfunc run() { _ = newServer(nil, withHome(h)) }\n") {
 		t.Fatal("the scan found withAudit where there is none")
 	}
+}
+
+// unservedWrites answers the routes that routeOf (the live mux's matching) does not resolve to exactly
+// their own pattern. Each route's path parameters are a UUID.
+func unservedWrites(t *testing.T, routeOf func(*http.Request) string, routes []string) []string {
+	t.Helper()
+	var bad []string
+	for _, route := range routes {
+		method, pattern, _ := strings.Cut(route, " ")
+		path := pathParamRE.ReplaceAllString(pattern, "0190a000-0000-7000-8000-0000000000aa")
+		if got := routeOf(httptest.NewRequestWithContext(t.Context(), method, path, nil)); got != route {
+			bad = append(bad, route+": served as "+strconv.Quote(got))
+		}
+	}
+	return bad
+}
+
+// The negative fixture: a spec write the live mux does not serve, or serves under another pattern, is
+// named.
+func TestWriteAudit_GateNamesAWriteTheLiveMuxDoesNotServe(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/v1/things/{id}/{rest...}", http.NotFoundHandler())
+	routes := &routeIndex{}
+	routes.index(mux)
+	bad := unservedWrites(t, routes.route, []string{"POST /api/v1/things/{id}/archive", "DELETE /api/v1/gone/{id}"})
+	if len(bad) != 2 {
+		t.Fatalf("the gate named %v, want both routes", bad)
+	}
+}
+
+// Review AUD I-2: main audits the writes the public chain refuses before routing, over the live mux's
+// route table: run calls newRefusalAudit and passes withRouteIndex to newServer.
+func TestWriteAudit_MainAuditsRefusalsBeforeRouting(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !runCalls(t, string(src), "newRefusalAudit") || !runCalls(t, string(src), "withRouteIndex") {
+		t.Fatal("run does not audit the writes refused before routing (newRefusalAudit over withRouteIndex)")
+	}
+	if runCalls(t, "package main\nfunc run() { _ = newServer(nil, withAudit(w)) }\n", "newRefusalAudit") {
+		t.Fatal("the scan found newRefusalAudit where there is none")
+	}
+}
+
+// runCalls reports whether src's run function calls the function named name.
+func runCalls(t *testing.T, src, name string) bool {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "run" || fn.Body == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == name {
+					found = true
+				}
+			}
+			return true
+		})
+	}
+	return found
 }

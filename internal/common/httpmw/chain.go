@@ -123,6 +123,12 @@ type PublicChainConfig struct {
 	// by client address: they guard credential and anonymous routes. Nil keys everything by
 	// client address.
 	MemberKey func(r *http.Request) string
+
+	// RefusalAudit, when set, wraps the limiters, the query check and idempotency (inside the
+	// correlation, the request log, Recover, the body limit and the client address): it sees every
+	// answer the chain gives before the handler. cmd/api passes authn.AuditRefusalsBeforeRouting, which
+	// records a verified caller's refused write (review AUD I-2, ADR 0087 decision 5). Nil = none.
+	RefusalAudit Middleware
 }
 
 // SignedInAddressMultiplier is how many members' worth of the member rate one client address may
@@ -145,6 +151,7 @@ func (c PublicChainConfig) limiterClock() func() time.Time {
 //	RequestLog        — start/end structured log line
 //	Recover           — catch panics → 500
 //	BodyLimit         — 1 MiB request-body cap (OWASP API4)
+//	RefusalAudit      — audits a verified caller's write refused below (when configured)
 //	IPRateLimit       — per-client-IP token bucket (trusted-proxy aware); skips the
 //	                    person-limited routes
 //	RouteRateLimit    — tighter per-route, per-client buckets (when configured)
@@ -188,8 +195,11 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 		BodyLimit(DefaultMaxBodyBytes),
 		ClientAddress(cfg.Logger, cfg.TrustedProxies),
 		nameMember(cfg.MemberKey),
-		ipLimiter.Middleware(),
 	}
+	if cfg.RefusalAudit != nil {
+		mws = append(mws, cfg.RefusalAudit)
+	}
+	mws = append(mws, ipLimiter.Middleware())
 	if memberLimiter != nil {
 		mws = append(mws, memberLimiter.Middleware())
 	}
