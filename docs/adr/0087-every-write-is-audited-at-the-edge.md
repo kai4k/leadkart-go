@@ -49,7 +49,7 @@ The trade-off. In-transaction auditing would make the row as durable as the chan
 - Every write leaves a row, so the audit table grows by one row per write on top of one per consumed event. It has no age limit (ADR 0071); the indexes on `(action, occurred_at_utc)`, `(tenant_id, occurred_at_utc)` and `(user_id, occurred_at_utc)` serve the feeds.
 - Each write pays one INSERT after its handler, before the response is complete on the wire, bounded by `authn.AuditWriteTimeout` (2 s).
 - A test server built without `withAudit` drops the records (the write audit still wraps its mux); `main` installs it, which a gate pins.
-- The `platform.scope.write` row now carries the act reason of the door it entered by (`tenant-via-header` or `tenant-via-path`, `authn.ScopeAccess.Door`) and the operator in `act_operator_id`; before it always said `tenant-via-header`.
+- The `platform.scope.write` row now carries the act reason of the door it entered by (`tenant-via-header` or `tenant-via-path`, `authn.ScopeAccess.Door`) and the operator in `act_operator_id`; before it always said `tenant-via-header`. The `platform.scope.read` row carries its door the same way (review AUD N-4).
 
 ## Fitness function
 

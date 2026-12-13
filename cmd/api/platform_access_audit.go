@@ -75,6 +75,6 @@ func scopeAccessEntry(a authn.ScopeAccess) (audit.Entry, error) {
 	}
 	return audit.Entry{
 		Action: action, UserID: operator, TenantID: tenantID, Duration: a.Duration, Succeeded: a.Status < http.StatusBadRequest,
-		Payload: payload, ActOperatorID: operator, ActReason: authn.ScopeActReason,
+		Payload: payload, ActOperatorID: operator, ActReason: a.Door, // the door it entered by (review AUD N-4)
 	}, nil
 }
