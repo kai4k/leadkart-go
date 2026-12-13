@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -333,8 +334,9 @@ type supplierDraft struct {
 // joined by ", "; the state is the GSTIN's (a State column it contradicts is noted), else the State
 // column (a state name or a GST state code); an unknown Kind is a trading supplier, an unknown Status
 // active, payment terms a whole number, each noted; then [supplier.NormaliseImport] drops what the
-// supplier cannot keep. Every note quotes the cell as the file had it. A name over its bound, and
-// a row left with no state, are to fix.
+// supplier cannot keep. Every note quotes the cell as the file had it. A name over its bound, and a
+// State cell that names no state (when no GSTIN settles it), are to fix; a row with neither a GSTIN
+// nor a State lands incomplete, its state a gap (owner 2026-12-14).
 func readSupplierRow(r ImportSupplierRow) supplierDraft {
 	var dr supplierDraft
 	note := func(field, original string) {
@@ -381,8 +383,11 @@ func readSupplierRow(r ImportSupplierRow) supplierDraft {
 		}
 		dr.problems = append(dr.problems, bulkimport.Reason{Code: code, Field: importFieldName})
 	}
-	if d.StateCode == "" {
-		dr.problems = append(dr.problems, bulkimport.Reason{Code: bulkimport.CodeRequired, Field: supplier.FieldState})
+	if d.StateCode == "" && strings.TrimSpace(r.State) != "" {
+		// The State cell named no state and no GSTIN settled one: a wrong value, held (the reason names
+		// the cell, so no note repeats it). An empty cell is a gap the supplier lands with.
+		dr.problems = append(dr.problems, bulkimport.Reason{Code: bulkimport.CodeInvalid, Field: supplier.FieldState})
+		dr.notes = slices.DeleteFunc(dr.notes, func(n completeness.Note) bool { return n.Field == supplier.FieldState })
 	}
 	dr.details = d
 	return dr

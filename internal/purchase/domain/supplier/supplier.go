@@ -112,7 +112,7 @@ type Details struct {
 	Kind             Kind
 	GSTIN            string // optional; it fixes the state code
 	PAN              string // optional; read from the GSTIN when that is given
-	StateCode        string // required when there is no GSTIN
+	StateCode        string // required when there is no GSTIN; an imported supplier may miss it ([FieldState])
 	Address          string
 	Phone            string
 	Email            string
@@ -191,9 +191,9 @@ func validateIDs(in NewInput) error {
 }
 
 // NewImported constructs a supplier a workbook import created from the row keyed origin.SourceKey, active
-// unless in.Inactive (the row's Status). It keeps every rule of [New] (a GSTIN or a known state code is
-// required: Ruling 12) but one: it may come without the licences its kind needs, and
-// [Supplier.MissingFields] names them. It records [Registered] from the import, as [New] records it from
+// unless in.Inactive (the row's Status). It keeps every rule of [New] but one: it may come without its
+// state (neither a GSTIN nor a State, owner 2026-12-14) and without the licences its kind needs, and
+// [Supplier.MissingFields] names them. A state code that is not one is still refused. It records [Registered] from the import, as [New] records it from
 // a member; the adapter batches a chunk's into one integration event. Its author is exactly one of
 // in.Actor and in.Operator ([completeness.CheckAuthor], preflight H1). Returns [ErrInvalid] (wrapped)
 // on violation.
@@ -204,7 +204,7 @@ func NewImported(in NewInput, origin bulkimport.Origin) (*Supplier, error) {
 	if err := completeness.CheckAuthor(in.Actor.String(), in.Operator); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	d, err := normalise(in.Details, everyLicence())
+	d, err := normalise(in.Details, everyGap())
 	if err != nil {
 		return nil, err
 	}
@@ -219,12 +219,12 @@ func NewImported(in NewInput, origin bulkimport.Origin) (*Supplier, error) {
 	return s, nil
 }
 
-// licencesMayMiss names the licences a kind holds that may stay a gap: none on [New], every one on
-// [NewImported], today's gaps on [Supplier.Update].
-type licencesMayMiss map[string]bool
+// gapsMayMiss names the gap fields (the state, the licences a kind holds) that may stay missing: none
+// on [New], every one on [NewImported], today's gaps on [Supplier.Update].
+type gapsMayMiss map[string]bool
 
-func everyLicence() licencesMayMiss {
-	all := licencesMayMiss{}
+func everyGap() gapsMayMiss {
+	all := gapsMayMiss{}
 	for _, f := range GapFields() {
 		all[f] = true
 	}
@@ -232,8 +232,8 @@ func everyLicence() licencesMayMiss {
 }
 
 // normalise trims and checks the details and derives what the GSTIN states; mayMiss names the
-// licences the kind needs that may be missing.
-func normalise(d Details, mayMiss licencesMayMiss) (Details, error) {
+// gaps (the state, the licences the kind needs) that may be missing.
+func normalise(d Details, mayMiss gapsMayMiss) (Details, error) {
 	var err error
 	if d.Name, err = validate.Text(ErrInvalid, "name", d.Name, MaxNameChars, false); err != nil {
 		return d, err
@@ -256,7 +256,7 @@ func normalise(d Details, mayMiss licencesMayMiss) (Details, error) {
 			return d, err
 		}
 	}
-	if d, err = normaliseIdentity(d); err != nil {
+	if d, err = normaliseIdentity(d, mayMiss[FieldState]); err != nil {
 		return d, err
 	}
 	return normaliseLicences(d, mayMiss)
@@ -266,7 +266,8 @@ func normalise(d Details, mayMiss licencesMayMiss) (Details, error) {
 func NormaliseGSTIN(g string) string { return strings.ToUpper(strings.TrimSpace(g)) }
 
 // normaliseIdentity settles the GSTIN, PAN and state code: the GSTIN fixes the state and carries the PAN.
-func normaliseIdentity(d Details) (Details, error) {
+// Without a GSTIN the state code is required, unless stateMayMiss (it is then a gap when empty).
+func normaliseIdentity(d Details, stateMayMiss bool) (Details, error) {
 	d.GSTIN = NormaliseGSTIN(d.GSTIN)
 	d.PAN = strings.ToUpper(strings.TrimSpace(d.PAN))
 	d.StateCode = strings.TrimSpace(d.StateCode)
@@ -290,6 +291,9 @@ func normaliseIdentity(d Details) (Details, error) {
 			return d, fmt.Errorf("%w: pan: %w", ErrInvalid, err)
 		}
 	}
+	if d.StateCode == "" && stateMayMiss {
+		return d, nil
+	}
 	if !knownStateCode(d.StateCode) {
 		return d, fmt.Errorf("%w: a GSTIN or a known state_code is required", ErrInvalid)
 	}
@@ -308,7 +312,7 @@ func knownStateCode(code string) bool {
 
 // normaliseLicences checks the drug licences: a supplier holds the ones its kind needs, by the one
 // per-kind rule its gaps are judged on ([Presence.MissingFields]), but the ones mayMiss names.
-func normaliseLicences(d Details, mayMiss licencesMayMiss) (Details, error) {
+func normaliseLicences(d Details, mayMiss gapsMayMiss) (Details, error) {
 	d.DrugLicence = strings.ToUpper(strings.TrimSpace(d.DrugLicence))
 	d.MfgLicence = strings.TrimSpace(d.MfgLicence)
 	if d.DrugLicence != "" {
@@ -321,7 +325,7 @@ func normaliseLicences(d Details, mayMiss licencesMayMiss) (Details, error) {
 		return d, err
 	}
 	var refused []string
-	for _, g := range presenceOf(d).MissingFields() {
+	for _, g := range presenceOf(d).licenceGaps() {
 		if !mayMiss[g.Field] {
 			refused = append(refused, g.Field)
 		}
@@ -332,12 +336,12 @@ func normaliseLicences(d Details, mayMiss licencesMayMiss) (Details, error) {
 	return d, nil
 }
 
-// Update replaces the details with a validated whole. A licence that is a gap today (an imported
-// supplier's, [Supplier.MissingFields]) may stay missing, so a missing licence never blocks editing the
-// other details (Ruling 12); a licence the supplier holds is never cleared, and a supplier whose new
-// kind needs a licence it never needed brings it, as [New].
+// Update replaces the details with a validated whole. A state or a licence that is a gap today (an
+// imported supplier's, [Supplier.MissingFields]) may stay missing, so a gap never blocks editing the
+// other details (Ruling 12); a state or a licence the supplier holds is never cleared, and a supplier
+// whose new kind needs a licence it never needed brings it, as [New].
 func (s *Supplier) Update(d Details, now time.Time) error {
-	stillMissing := licencesMayMiss{}
+	stillMissing := gapsMayMiss{}
 	for _, g := range s.MissingFields() {
 		stillMissing[g.Field] = true
 	}

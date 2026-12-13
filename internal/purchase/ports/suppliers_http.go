@@ -16,7 +16,7 @@ import (
 // supplierRoutes registers the supplier master:
 //
 //	POST  /api/v1/purchase/suppliers                    create
-//	GET   /api/v1/purchase/suppliers                    list (keyset; ?active=active|inactive&kind=&missing=drug_licence|mfg_licence)
+//	GET   /api/v1/purchase/suppliers                    list (keyset; ?active=active|inactive&kind=&missing=state|drug_licence|mfg_licence)
 //	GET   /api/v1/purchase/suppliers/options            picker entries
 //	GET   /api/v1/purchase/suppliers/{supplierId}       read (what is owed only to a reader of bills or payments)
 //	PATCH /api/v1/purchase/suppliers/{supplierId}       update

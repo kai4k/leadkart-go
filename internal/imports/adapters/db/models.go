@@ -1564,12 +1564,13 @@ type PurchasePurchaseOrder struct {
 }
 
 type PurchaseSupplier struct {
-	ID               pgtype.UUID
-	TenantID         pgtype.UUID
-	Name             string
-	Kind             string
-	Gstin            *string
-	Pan              *string
+	ID       pgtype.UUID
+	TenantID pgtype.UUID
+	Name     string
+	Kind     string
+	Gstin    *string
+	Pan      *string
+	// The GST state code (the GSTIN's when there is one). Empty only on an imported supplier that had neither a GSTIN nor a State: no bill, debit note or job-work challan is made until it is set.
 	StateCode        string
 	Address          string
 	Phone            string

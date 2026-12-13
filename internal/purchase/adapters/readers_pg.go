@@ -244,7 +244,7 @@ func (r SupplierReader) ListPage(ctx context.Context, tenantID tenant.ID, f quer
 		for _, x := range rows {
 			out = append(out, query.SupplierRow{ID: idStr(x.ID), Name: x.Name, Kind: x.Kind, GSTIN: derefText(x.Gstin), StateCode: x.StateCode,
 				Phone: x.Phone, PaymentTermsDays: int(x.PaymentTermsDays), MSMECategory: x.MsmeCategory, Active: x.IsActive, CreatedAt: pgconv.TimeFromPg(x.CreatedAt),
-				MissingFields: completeness.Fields(supplier.Presence{Kind: supplier.Kind(x.Kind), DrugLicence: x.DrugLicence, MfgLicence: x.MfgLicence}.MissingFields())})
+				MissingFields: completeness.Fields(supplier.Presence{Kind: supplier.Kind(x.Kind), StateCode: x.StateCode, DrugLicence: x.DrugLicence, MfgLicence: x.MfgLicence}.MissingFields())})
 		}
 		return out, err
 	}, func(x query.SupplierRow) pagination.Cursor {

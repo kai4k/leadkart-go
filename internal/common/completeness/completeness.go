@@ -73,6 +73,8 @@ var gapTable = map[Kind]map[string][]Action{
 	KindSupplier: {
 		"drug_licence": {ActionReceivingGoods},
 		"mfg_licence":  {ActionReceivingGoods},
+		// A bill, a debit note and a job-work challan take the place of supply from it (owner 2026-12-14).
+		"state": {ActionPurchasing},
 	},
 	KindCustomer: {
 		"phone":      {ActionCalling},

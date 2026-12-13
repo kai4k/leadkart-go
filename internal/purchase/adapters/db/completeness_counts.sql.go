@@ -13,8 +13,10 @@ import (
 
 const completenessSupplierCounts = `-- name: CompletenessSupplierCounts :one
 SELECT count(*)::bigint AS records,
-       count(*) FILTER (WHERE (kind IN ('manufacturer', 'supplier') AND drug_licence = '')
+       count(*) FILTER (WHERE state_code = ''
+                           OR (kind IN ('manufacturer', 'supplier') AND drug_licence = '')
                            OR (kind = 'manufacturer' AND mfg_licence = ''))::bigint AS incomplete,
+       count(*) FILTER (WHERE state_code = '')::bigint AS state,
        count(*) FILTER (WHERE kind IN ('manufacturer', 'supplier') AND drug_licence = '')::bigint AS drug_licence,
        count(*) FILTER (WHERE kind = 'manufacturer' AND mfg_licence = '')::bigint AS mfg_licence
 FROM   purchase.suppliers
@@ -25,14 +27,16 @@ AND    is_active
 type CompletenessSupplierCountsRow struct {
 	Records     int64
 	Incomplete  int64
+	State       int64
 	DrugLicence int64
 	MfgLicence  int64
 }
 
 // GET /data-completeness (workbook importer Task 12): the company's active suppliers (goods are never
-// received from an inactive one), how many miss a licence their kind needs, and how many miss each one.
-// Every predicate is ListSuppliersPage's ?missing= filter and mirrors supplier.Presence.MissingFields
-// (licencesByKind: drug_licence for a manufacturer or a trading supplier, mfg_licence for a manufacturer;
+// received from an inactive one), how many miss their state or a licence their kind needs, and how many
+// miss each. Every predicate is ListSuppliersPage's ?missing= filter and mirrors
+// supplier.Presence.MissingFields (the state, state_code ”; licencesByKind: drug_licence for a
+// manufacturer or a trading supplier, mfg_licence for a manufacturer;
 // TestCompletenessCounts_Purchase_MatchTheDomain holds them equal). One pass over the supplier master.
 func (q *Queries) CompletenessSupplierCounts(ctx context.Context, tenantID pgtype.UUID) (CompletenessSupplierCountsRow, error) {
 	row := q.db.QueryRow(ctx, completenessSupplierCounts, tenantID)
@@ -40,6 +44,7 @@ func (q *Queries) CompletenessSupplierCounts(ctx context.Context, tenantID pgtyp
 	err := row.Scan(
 		&i.Records,
 		&i.Incomplete,
+		&i.State,
 		&i.DrugLicence,
 		&i.MfgLicence,
 	)

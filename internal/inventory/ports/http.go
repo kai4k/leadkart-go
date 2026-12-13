@@ -684,7 +684,8 @@ func handleFillBatch(log *slog.Logger, a app.Application) http.Handler {
 				switch {
 				case completenesshttp.WriteAlreadySet(w, err, batchFillMembers):
 				case errors.Is(err, batch.ErrBatchNumberTaken):
-					httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeAlreadyExists, "batch_number already exists for this product")
+					httpanswer.WriteFieldProblem(w, http.StatusConflict, ErrCodeAlreadyExists, "batch_number already exists for this product",
+						map[string][]string{"batch_number": {ErrCodeAlreadyExists}})
 				case errors.Is(err, batch.ErrManufactureDateInFuture):
 					httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
 						map[string][]string{"manufacture_date": {ruleInFuture}})

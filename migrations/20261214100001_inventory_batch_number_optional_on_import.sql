@@ -1,9 +1,10 @@
 -- A batch row of a workbook import may come without a batch number: MARG's "no batch" row holds real
--- stock (owner, 2026-12-14: "leave notes to fix for the things we can not find in MARG"). Such a batch
--- lands incomplete, its batch_number NULL and named in missing_fields; its stock counts, but nothing of it
--- is reserved, sold, invoiced or shipped until a person sets the number (batch.ErrBatchNumberMissing):
--- the number is printed on every pharma invoice. A batch made by hand or by a goods receipt still has one
--- (the domain requires it), and the length CHECK still holds a number that is present.
+-- stock (owner, 2026-12-14: "leave notes to fix for the things we can not find in MARG"; ADR 0081,
+-- amendment "a row that only lacks data lands"). Such a batch lands incomplete, its batch_number NULL
+-- and named in missing_fields; its stock counts, but nothing of it is reserved, sold, invoiced or
+-- shipped until a person sets the number (batch.ErrBatchNumberMissing): the number is printed on every
+-- pharma invoice. A batch made by hand or by a goods receipt still has one (the domain requires it), and
+-- the length CHECK still holds a number that is present.
 --
 -- uq_batches_product_number stays as it is: a unique index treats NULLs as distinct (NULLS DISTINCT, the
 -- default), so it holds a number that is present and lets two numberless batches of one product both land,

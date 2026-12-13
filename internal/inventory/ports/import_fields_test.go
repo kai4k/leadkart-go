@@ -179,9 +179,14 @@ func TestInventoryHTTP_PatchBatchSetsAMissingNumber(t *testing.T) {
 
 	rec := patch(`{"batch_number":"NB1"}`)
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
-	var p struct{ Error string }
+	var p struct {
+		Error  string
+		Errors map[string][]string
+	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
 	require.Equal(t, "already_exists", p.Error)
+	require.Equal(t, map[string][]string{"batch_number": {"already_exists"}}, p.Errors, "the clash names its field")
+	p.Errors = nil
 
 	rec = patch(`{"batch_number":" NB2 "}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

@@ -56,7 +56,7 @@ func supplierName(ctx context.Context, n SupplierNamer, tenantID tenant.ID, id s
 // ----- suppliers ---------------------------------------------------------------
 
 // SupplierFilter narrows the supplier list: Active is "", "active" or "inactive"; Kind is "" or a supplier kind;
-// Missing is "" or a supplier gap (supplier.GapFields: the manufacturers that miss that licence).
+// Missing is "" or a supplier gap (supplier.GapFields: the suppliers that miss their state or that licence).
 type SupplierFilter struct {
 	Active  string
 	Kind    string
