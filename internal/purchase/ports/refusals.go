@@ -76,6 +76,7 @@ var refusals = []refusal{
 	{bill.ErrOwnBill, http.StatusForbidden, "own_bill"},
 	{openingpayable.ErrNotFound, http.StatusNotFound, "opening_payable_not_found"},
 	{openingpayable.ErrExceedsOutstanding, http.StatusConflict, "exceeds_outstanding"},
+	{openingpayable.ErrOnAccount, http.StatusConflict, "on_account_not_payable"},
 	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
 	{payment.ErrExceedsOnAccount, http.StatusConflict, "exceeds_on_account"},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},

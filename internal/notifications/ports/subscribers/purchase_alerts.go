@@ -86,8 +86,12 @@ func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purcha
 	label := fmt.Sprintf("%s (%s, %s)", evt.Number, evt.SupplierName, evt.InvoiceNo)
 	source, entity, link := SourcePurchaseBillDue, evt.BillID, "/purchase/bills/"+evt.BillID.String()
 	if evt.OpeningPayableID != uuid.Nil {
-		label = fmt.Sprintf("Opening bill %s (%s)", evt.InvoiceNo, evt.SupplierName)
-		if evt.InvoiceNo == "" {
+		switch {
+		case evt.InvoiceNo != "":
+			label = fmt.Sprintf("Opening bill %s (%s)", evt.InvoiceNo, evt.SupplierName)
+		case evt.OpeningKind == "bill": // a bill imported without its number (lane OA round 1), never the balance
+			label = fmt.Sprintf("Opening bill of %s (no number, %s)", evt.BillDate.UTC().Format(alertDateLayout), evt.SupplierName)
+		default:
 			label = "The opening balance of " + evt.SupplierName
 		}
 		source, entity, link = SourcePurchaseOpeningPayableDue, evt.OpeningPayableID, "/purchase/payables"
@@ -96,9 +100,13 @@ func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purcha
 	if evt.DaysPastDue > 0 {
 		title = fmt.Sprintf("%s is %d days overdue", label, evt.DaysPastDue)
 	}
+	body := fmt.Sprintf("Rs %d.%02d is still owed.", evt.OutstandingPaise/100, evt.OutstandingPaise%100)
+	if a := evt.SupplierOnAccountPaise; a > 0 { // the supplier balance's on_account_paise: credit not yet applied (lane OA, N-1)
+		body += fmt.Sprintf(" Rs %d.%02d credit with this supplier (advances, on-account payments, debit notes) is not yet applied.", a/100, a%100)
+	}
 	return h.notify(ctx, tid, people, command.CreateNotificationCommand{
 		Category: notification.CategoryPurchaseBillDue, Title: title,
-		Body:         fmt.Sprintf("Rs %d.%02d is still owed.", evt.OutstandingPaise/100, evt.OutstandingPaise%100),
+		Body:         body,
 		SourceModule: "purchase", SourceEntityType: source,
 		SourceEntityID: fmt.Sprintf("%s:%s", entity, evt.OccurredAtUTC.UTC().Format(time.DateOnly)),
 		DeepLink:       link,

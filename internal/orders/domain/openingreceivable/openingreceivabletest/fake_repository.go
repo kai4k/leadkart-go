@@ -12,7 +12,8 @@ import (
 )
 
 // FakeRepository is an in-memory [openingreceivable.Repository]. Like the table's unique indexes, it
-// refuses a second entry of one natural key ([openingreceivable.ErrDuplicate]).
+// refuses a second entry of one natural key ([openingreceivable.ErrDuplicate]; an on-account entry without a
+// number has none).
 type FakeRepository struct {
 	Store  map[openingreceivable.ID]*openingreceivable.OpeningReceivable
 	events []openingreceivable.Registered
@@ -37,7 +38,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, rs []*op
 		if _, dup := f.Store[r.ID()]; dup || seen[r.ID()] {
 			return fmt.Errorf("openingreceivabletest: entry %s already posted", r.ID())
 		}
-		if keys[r.Key()] {
+		if r.Key().Unique() && keys[r.Key()] {
 			return fmt.Errorf("openingreceivabletest: entry %s: %w", r.ID(), openingreceivable.ErrDuplicate)
 		}
 		if k := r.Origin().SourceKey; k != "" {
@@ -59,7 +60,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, rs []*op
 func (f *FakeRepository) keys(tenantID tenant.ID) map[openingreceivable.Key]bool {
 	out := map[openingreceivable.Key]bool{}
 	for _, r := range f.Store {
-		if r.TenantID() == tenantID {
+		if r.TenantID() == tenantID && r.Key().Unique() {
 			out[r.Key()] = true
 		}
 	}
@@ -83,7 +84,7 @@ func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenant.ID, key
 	}
 	out := map[openingreceivable.Key]openingreceivable.ID{}
 	for id, r := range f.Store {
-		if r.TenantID() == tenantID && asked[r.Key()] {
+		if r.TenantID() == tenantID && r.Key().Unique() && asked[r.Key()] {
 			out[r.Key()] = id
 		}
 	}
@@ -119,4 +120,26 @@ func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.
 // Registered is the Registered facts of every entry stored, in order.
 func (f *FakeRepository) Registered() []openingreceivable.Registered {
 	return append([]openingreceivable.Registered(nil), f.events...)
+}
+
+// UpdateByID satisfies [openingreceivable.Repository]. The mutator runs on a copy, stored only when it asks
+// to persist, so a refusal leaves the stored entry as it was (a rollback); like the unique indexes, a key
+// another entry holds is [openingreceivable.ErrDuplicate].
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id openingreceivable.ID, mutator func(*openingreceivable.OpeningReceivable) (bool, error)) error {
+	r, ok := f.Store[id]
+	if !ok || r.TenantID() != tenantID {
+		return openingreceivable.ErrNotFound
+	}
+	cp := *r
+	persist, err := mutator(&cp)
+	if err != nil || !persist {
+		return err
+	}
+	for other, o := range f.Store {
+		if other != id && o.TenantID() == tenantID && cp.Key().Unique() && o.Key() == cp.Key() {
+			return fmt.Errorf("openingreceivabletest: entry %s: %w", id, openingreceivable.ErrDuplicate)
+		}
+	}
+	f.Store[id] = &cp
+	return nil
 }

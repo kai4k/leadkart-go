@@ -606,20 +606,28 @@ const (
 // BillDueV1 — the daily scan: a bill with money owed falls due within the window or is overdue (at most
 // once a day per bill). Wire alias `purchase.bill_due.v1`. Kind `bill` names a purchase bill (bill_id,
 // number); `opening_bill` an opening payable from the old books (opening_payable_id, no number, its old
-// number as invoice_no; preflight M4).
+// number as invoice_no; preflight M4). An opening without a number carries its kind (opening_kind: `bill`,
+// a bill imported without its number, or `difference`) and a bill its date (bill_date), so the alert names
+// it; supplier_on_account_paise is what stands to the company's credit with the supplier, not yet applied:
+// exactly the supplier balance's on_account_paise (unapplied payment advances, opening advances and
+// on-account payments, debit notes that lowered no bill; review N-1), which the alert names as credit
+// with the supplier not yet applied (lane OA round 1; all three additive, absent when zero).
 type BillDueV1 struct {
-	Kind             string    `json:"kind"`
-	BillID           uuid.UUID `json:"bill_id,omitzero"`
-	OpeningPayableID uuid.UUID `json:"opening_payable_id,omitzero"`
-	TenantIDClaim    uuid.UUID `json:"tenant_id"`
-	SupplierID       uuid.UUID `json:"supplier_id"`
-	SupplierName     string    `json:"supplier_name"`
-	Number           string    `json:"number,omitzero"`
-	InvoiceNo        string    `json:"invoice_no"`
-	DueOn            time.Time `json:"due_on"`
-	DaysPastDue      int       `json:"days_past_due"` // negative = due in that many days
-	OutstandingPaise int64     `json:"outstanding_paise"`
-	OccurredAtUTC    time.Time `json:"occurred_at"`
+	Kind                   string    `json:"kind"`
+	BillID                 uuid.UUID `json:"bill_id,omitzero"`
+	OpeningPayableID       uuid.UUID `json:"opening_payable_id,omitzero"`
+	TenantIDClaim          uuid.UUID `json:"tenant_id"`
+	SupplierID             uuid.UUID `json:"supplier_id"`
+	SupplierName           string    `json:"supplier_name"`
+	Number                 string    `json:"number,omitzero"`
+	InvoiceNo              string    `json:"invoice_no"`
+	DueOn                  time.Time `json:"due_on"`
+	DaysPastDue            int       `json:"days_past_due"` // negative = due in that many days
+	OutstandingPaise       int64     `json:"outstanding_paise"`
+	OccurredAtUTC          time.Time `json:"occurred_at"`
+	OpeningKind            string    `json:"opening_kind,omitzero"`
+	BillDate               time.Time `json:"bill_date,omitzero"`
+	SupplierOnAccountPaise int64     `json:"supplier_on_account_paise,omitzero"`
 }
 
 // Topic returns the wire topic.

@@ -38,7 +38,9 @@ type Commands struct {
 	AcceptBillVariance    command.AcceptBillVarianceHandler
 	RecordPayment         command.RecordPaymentHandler
 	ApplyAdvance          command.ApplyAdvanceHandler
-	IssueDebitNote        command.IssueDebitNoteHandler
+	// FillOpeningPayableNumber fills the number of an opening bill imported without one, once.
+	FillOpeningPayableNumber command.FillOpeningPayableNumberHandler
+	IssueDebitNote           command.IssueDebitNoteHandler
 	// ResendStockRequest sends a pending receipt's or debit note's request to Inventory again ("Try again").
 	ResendStockRequest command.ResendStockRequestHandler
 	RecordCreditNote   command.RecordCreditNoteHandler
@@ -66,12 +68,14 @@ type Queries struct {
 	PayablesAgeing        query.PayablesAgeingHandler
 	ListPayments          query.ListPaymentsHandler
 	GetPayment            query.GetPaymentHandler
-	ListDebitNotes        query.ListDebitNotesHandler
-	GetDebitNote          query.GetDebitNoteHandler
-	ListChallans          query.ListChallansHandler
-	GetChallan            query.GetChallanHandler
-	JobWorkBalances       query.JobWorkBalancesHandler
-	Itc04                 query.Itc04Handler
-	Summary               query.SummaryHandler
-	ReorderSuggestions    query.ReorderSuggestionsHandler
+	// GetOpeningPayable reads one opening payable (what the company owed a supplier at the cut-over).
+	GetOpeningPayable  query.GetOpeningPayableHandler
+	ListDebitNotes     query.ListDebitNotesHandler
+	GetDebitNote       query.GetDebitNoteHandler
+	ListChallans       query.ListChallansHandler
+	GetChallan         query.GetChallanHandler
+	JobWorkBalances    query.JobWorkBalancesHandler
+	Itc04              query.Itc04Handler
+	Summary            query.SummaryHandler
+	ReorderSuggestions query.ReorderSuggestionsHandler
 }

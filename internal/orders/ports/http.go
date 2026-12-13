@@ -68,6 +68,7 @@ import (
 //	GET  receivables                        what customers owe (payments.read)
 //	GET  receivables/{invoiceId}             one receivable + reminder log (payments.read)
 //	GET  opening-receivables/{openingReceivableId}           one opening receivable + payments (payments.read)
+//	PATCH opening-receivables/{openingReceivableId}          fill a bill's missing number once (customers.import)
 //	POST opening-receivables/{openingReceivableId}/payments  record a receipt against it (payments.record)
 //	POST invoices/{invoiceId}/due-date-changes  move a due date (credit.manage)
 //	POST invoices/{invoiceId}/reminders      log a reminder (payments.record)
@@ -149,6 +150,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
 	// opening receivables (workbook importer): what a customer owed at the cut-over, and its receipts
 	mux.Handle("GET /api/v1/orders/opening-receivables/{openingReceivableId}", paymentRead(handleGetOpeningReceivable(log, a)))
+	// a bill imported without its number is completed once, by who may import the customers' open bills
+	customersImport := authn.RequirePermission(verifier, stampValidator, p.Customers.Import)
+	mux.Handle("PATCH /api/v1/orders/opening-receivables/{openingReceivableId}", customersImport(handleFillOpeningReceivable(log, a)))
 	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/payments", paymentRecord(handleRecordOpeningPayment(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/due-date-changes", creditManage(handleChangeDueDate(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/reminders", paymentRecord(handleLogReminder(log, a)))

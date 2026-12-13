@@ -387,39 +387,42 @@ FROM (
     FROM   purchase.bills b
     WHERE  b.tenant_id = $2
     AND    b.outstanding_paise > 0
-    AND    ($3::uuid IS NULL OR b.supplier_id = $3::uuid)
-    AND    ($4::integer IS NULL OR ($1::date - b.due_on) >= $4::integer)
-    AND    ($5::integer IS NULL OR ($1::date - b.due_on) <= $5::integer)
-    AND    (b.due_on, b.id) > ($6::date, $7::uuid)
+    AND    NOT $3::boolean
+    AND    ($4::uuid IS NULL OR b.supplier_id = $4::uuid)
+    AND    ($5::integer IS NULL OR ($1::date - b.due_on) >= $5::integer)
+    AND    ($6::integer IS NULL OR ($1::date - b.due_on) <= $6::integer)
+    AND    (b.due_on, b.id) > ($7::date, $8::uuid)
     ORDER  BY b.due_on, b.id
-    LIMIT  $8)
+    LIMIT  $9)
     UNION ALL
     (SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.bill_date, o.due_on, 'ok'::text,
            COALESCE(o.bill_amount_paise, o.open_paise), o.outstanding_paise
     FROM   purchase.opening_payables o
     WHERE  o.tenant_id = $2
     AND    o.outstanding_paise > 0
-    AND    ($3::uuid IS NULL OR o.supplier_id = $3::uuid)
-    AND    ($4::integer IS NULL OR ($1::date - o.due_on) >= $4::integer)
-    AND    ($5::integer IS NULL OR ($1::date - o.due_on) <= $5::integer)
-    AND    (o.due_on, o.id) > ($6::date, $7::uuid)
+    AND    (NOT $3::boolean OR (o.kind = 'bill' AND o.number = ''))
+    AND    ($4::uuid IS NULL OR o.supplier_id = $4::uuid)
+    AND    ($5::integer IS NULL OR ($1::date - o.due_on) >= $5::integer)
+    AND    ($6::integer IS NULL OR ($1::date - o.due_on) <= $6::integer)
+    AND    (o.due_on, o.id) > ($7::date, $8::uuid)
     ORDER  BY o.due_on, o.id
-    LIMIT  $8)
+    LIMIT  $9)
 ) p
 JOIN   purchase.suppliers s ON s.id = p.supplier_id
 ORDER  BY p.due_on, p.id
-LIMIT  $8
+LIMIT  $9
 `
 
 type ListPayablesPageParams struct {
-	Today          pgtype.Date
-	TenantID       pgtype.UUID
-	SupplierID     pgtype.UUID
-	MinDaysPastDue *int32
-	MaxDaysPastDue *int32
-	CursorDueOn    pgtype.Date
-	CursorID       pgtype.UUID
-	RowLimit       int32
+	Today             pgtype.Date
+	TenantID          pgtype.UUID
+	MissingBillNumber bool
+	SupplierID        pgtype.UUID
+	MinDaysPastDue    *int32
+	MaxDaysPastDue    *int32
+	CursorDueOn       pgtype.Date
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
 type ListPayablesPageRow struct {
@@ -444,11 +447,13 @@ type ListPayablesPageRow struct {
 // LeadKart number (0) and carries the old books' bill number as its invoice_no; an advance paid (outstanding
 // below zero) is never listed. min_days_past_due / max_days_past_due bound an ageing bucket by days past
 // due at today (negative = not yet due); a bucket of NULL bounds is open on that side. supplier_id NULL =
-// every supplier.
+// every supplier. missing_bill_number narrows to the opening bills imported without a number (?missing=
+// bill_number, lane OA round 1): no LeadKart bill misses its number, so the bills arm reads nothing.
 func (q *Queries) ListPayablesPage(ctx context.Context, arg ListPayablesPageParams) ([]ListPayablesPageRow, error) {
 	rows, err := q.db.Query(ctx, listPayablesPage,
 		arg.Today,
 		arg.TenantID,
+		arg.MissingBillNumber,
 		arg.SupplierID,
 		arg.MinDaysPastDue,
 		arg.MaxDaysPastDue,
@@ -555,12 +560,7 @@ SELECT (coalesce((SELECT sum(b.outstanding_paise) FROM purchase.bills b
                   WHERE b.tenant_id = $1 AND b.supplier_id = $2), 0)
         + coalesce((SELECT sum(o.outstanding_paise) FROM purchase.opening_payables o
                   WHERE o.tenant_id = $1 AND o.supplier_id = $2 AND o.outstanding_paise > 0), 0))::bigint AS outstanding_paise,
-       (coalesce((SELECT sum(p.on_account_paise) FROM purchase.supplier_payments p
-                  WHERE p.tenant_id = $1 AND p.supplier_id = $2), 0)
-        + coalesce((SELECT -sum(o.outstanding_paise) FROM purchase.opening_payables o
-                  WHERE o.tenant_id = $1 AND o.supplier_id = $2 AND o.outstanding_paise < 0), 0)
-        + coalesce((SELECT sum(d.amount_paise) FROM purchase.debit_notes d
-                  WHERE d.tenant_id = $1 AND d.supplier_id = $2 AND d.bill_id IS NULL AND d.status = 'issued'), 0))::bigint AS on_account_paise
+       purchase.supplier_on_account_paise($1, $2)::bigint AS on_account_paise
 `
 
 type SupplierBalanceParams struct {
@@ -576,7 +576,8 @@ type SupplierBalanceRow struct {
 // What the company owes one supplier: the outstanding amount of its bills and of its open opening payables
 // (migration 20261210040002), and what stands to the company's credit: the advances paid on account, the
 // opening advances (an opening payable below zero) and the debit notes that lowered no bill (the statement
-// lists them all, so the two always agree).
+// lists them all, so the two always agree). The credit is purchase.supplier_on_account_paise (migration
+// 20261214210004), the one definition the due-bill alert reads too.
 func (q *Queries) SupplierBalance(ctx context.Context, arg SupplierBalanceParams) (SupplierBalanceRow, error) {
 	row := q.db.QueryRow(ctx, supplierBalance, arg.TenantID, arg.SupplierID)
 	var i SupplierBalanceRow
@@ -601,7 +602,7 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     WHERE  d.tenant_id = $1 AND d.supplier_id = $2
     AND    (d.status = 'issued' OR (d.status = 'pending' AND d.bill_id IS NOT NULL))
     UNION ALL
-    SELECT 'opening_bill'::text, o.id, 0::bigint, o.number, o.bill_date,
+    SELECT CASE WHEN o.kind = 'on_account' THEN 'opening_on_account' ELSE 'opening_bill' END::text, o.id, 0::bigint, o.number, o.bill_date,
            GREATEST(-o.open_paise, 0)::bigint, GREATEST(o.open_paise, 0)::bigint, o.created_at
     FROM   purchase.opening_payables o
     WHERE  o.tenant_id = $1 AND o.supplier_id = $2
@@ -632,7 +633,8 @@ type SupplierStatementRow struct {
 
 // One supplier's ledger: bills (credit), payments and debit notes (debit), and the opening payables of the
 // cut-over (`opening_bill`, migration 20261210040002: what was owed is a credit, an advance paid a debit;
-// doc_number is the old books' bill number, empty for the other documents), newest first. A UNION of the
+// `opening_on_account`, an on-account payment of the old books, migration 20261214210001: a debit;
+// doc_number is the old books' bill or voucher number, empty for the other documents), newest first. A UNION of the
 // four documents, each served by its (tenant, supplier, created_at) index.
 func (q *Queries) SupplierStatement(ctx context.Context, arg SupplierStatementParams) ([]SupplierStatementRow, error) {
 	rows, err := q.db.Query(ctx, supplierStatement,

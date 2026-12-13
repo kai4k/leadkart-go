@@ -10,7 +10,10 @@ import (
 // raises one per receivable per tier crossed (due soon, due today, overdue, then every 7 days while
 // overdue); Notifications tells accounts and the customer's lead owner. Dates are the business day
 // (midnight UTC). The receivable is an invoice (invoice_id and order_id) or an opening receivable from the
-// old books (opening_receivable_id; preflight M4); document_kind says which, `invoice` or `opening`.
+// old books (opening_receivable_id; preflight M4); document_kind says which, `invoice` or `opening`. An
+// opening without a number carries its kind (opening_kind: `bill`, a bill imported without its number, or
+// `difference`, the ledger difference) and a bill its date (bill_date), so the alert names it (lane OA round
+// 1); both are absent otherwise (additive).
 
 // InvoiceDueSoonV1 signals an open invoice is within the company's due-soon window, or falls due
 // today (DaysToDue 0).
@@ -19,6 +22,8 @@ type InvoiceDueSoonV1 struct {
 	InvoiceID           string    `json:"invoice_id,omitzero"`
 	OrderID             string    `json:"order_id,omitzero"`
 	OpeningReceivableID string    `json:"opening_receivable_id,omitzero"`
+	OpeningKind         string    `json:"opening_kind,omitzero"`
+	BillDate            time.Time `json:"bill_date,omitzero"`
 	TenantIDClaim       uuid.UUID `json:"tenant_id"`
 	CustomerLeadID      string    `json:"customer_lead_id"`
 	InvoiceNumber       string    `json:"invoice_number"`
@@ -46,6 +51,8 @@ type InvoiceOverdueV1 struct {
 	InvoiceID           string    `json:"invoice_id,omitzero"`
 	OrderID             string    `json:"order_id,omitzero"`
 	OpeningReceivableID string    `json:"opening_receivable_id,omitzero"`
+	OpeningKind         string    `json:"opening_kind,omitzero"`
+	BillDate            time.Time `json:"bill_date,omitzero"`
 	TenantIDClaim       uuid.UUID `json:"tenant_id"`
 	CustomerLeadID      string    `json:"customer_lead_id"`
 	InvoiceNumber       string    `json:"invoice_number"`

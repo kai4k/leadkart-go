@@ -51,6 +51,13 @@ type DueBill struct {
 	InvoiceNo        string
 	DueOn            time.Time
 	OutstandingPaise int64
+	// OpeningKind and BillDate name an opening without a number (lane OA round 1): its kind (bill or
+	// difference) and its bill date; empty otherwise.
+	OpeningKind string
+	BillDate    time.Time
+	// SupplierOnAccountPaise is what stands to the company's credit with the supplier, not yet applied:
+	// exactly the supplier balance's on_account_paise (lane OA round 1, review N-1): the alert names it as credit not yet applied.
+	SupplierOnAccountPaise int64
 }
 
 // DueScanRepo is the scan's read and emit port.
@@ -117,7 +124,8 @@ func (s *Scanner) Scan(ctx context.Context, tid uuid.UUID) (int, error) {
 		}
 		evt := integrationevents.BillDueV1{Kind: kind, BillID: b.BillID, OpeningPayableID: b.OpeningPayableID, TenantIDClaim: tid, SupplierID: b.SupplierID, SupplierName: b.SupplierName,
 			Number: b.Number, InvoiceNo: b.InvoiceNo, DueOn: b.DueOn, DaysPastDue: int(today.Sub(b.DueOn).Hours() / 24),
-			OutstandingPaise: b.OutstandingPaise, OccurredAtUTC: at}
+			OutstandingPaise: b.OutstandingPaise, OccurredAtUTC: at, OpeningKind: b.OpeningKind, BillDate: b.BillDate,
+			SupplierOnAccountPaise: b.SupplierOnAccountPaise}
 		ok, err := s.repo.EmitIfNew(ctx, tid, AlertKindBillDue, subject, key, evt)
 		if err != nil {
 			return emitted, fmt.Errorf("purchase due scan: emit %s %s: %w", kind, subject, err)

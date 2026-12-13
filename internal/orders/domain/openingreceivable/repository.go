@@ -21,9 +21,10 @@ var ErrDuplicate = errors.New("openingreceivable: an entry with this natural key
 // the write: another commit landed the row after the import judged it).
 var ErrSourceKeyTaken = errors.New("openingreceivable: an entry with this source key is already posted")
 
-// Key is an entry's natural key, the way the old books name it (final review I1): a bill is its
-// customer, number and bill date (bill numbers repeat across financial years); a customer has one
-// difference, so a difference's key is its customer alone. Build it with [KeyOf].
+// Key is an entry's natural key, the way the old books name it (final review I1): a bill, or an on-account
+// receipt, is its customer, kind, number and date (numbers repeat across financial years); a customer has
+// one difference, so a difference's key is its customer alone ([Key.Unique]: a bill or an on-account
+// receipt without a number has none). Build it with [KeyOf].
 type Key struct {
 	CustomerLeadID string
 	Kind           Kind
@@ -41,13 +42,18 @@ func KeyOf(customerLeadID string, kind Kind, number string, billDate time.Time) 
 	return Key{CustomerLeadID: customerLeadID, Kind: kind, Number: strings.TrimSpace(number), BillDate: calendarDate(billDate)}
 }
 
+// Unique reports whether the key names one entry: a bill or an on-account receipt without a number has no
+// natural key (two such entries of one customer on one date may both stand: MARG bills of invoice type I
+// have no number, owner 2026-12-14), so only its source key protects it.
+func (k Key) Unique() bool { return k.Kind == KindDifference || k.Number != "" }
+
 // Key is the entry's natural key.
 func (o *OpeningReceivable) Key() Key { return KeyOf(o.customerLeadID, o.kind, o.number, o.billDate) }
 
-// Repository persists [OpeningReceivable] entries. APPEND-ONLY: an entry is posted once and never
-// changed or deleted (no UpdateByID); a mistake is answered by a new document.
-//
-// arch-test:append-only table=orders.opening_receivables — posted once by a workbook import (ADR 0063 §3, ADR 0081).
+// Repository persists [OpeningReceivable] entries. An entry is posted once and never deleted; the one
+// change it takes is the fill of a bill's missing number ([OpeningReceivable.FillNumber], owner
+// 2026-12-14), which the database holds to that alone (migration 20261214210002); a mistake is answered by
+// a new document.
 type Repository interface {
 	// AddMany posts the entries in one multi-row insert (ADR 0080: unnest, never COPY) and writes each
 	// one's receivable in the same transaction. Every entry belongs to tenantID. It joins the
@@ -57,6 +63,11 @@ type Repository interface {
 
 	// GetByID returns the entry or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*OpeningReceivable, error)
+
+	// UpdateByID runs mutator on the entry, locked, and stores it (its number, the one thing that changes)
+	// when the mutator asks to, with its receivable, in one transaction (TDL UpdateFn). No entry is
+	// [ErrNotFound]; a filled number another entry of the key holds is [ErrDuplicate], and nothing changes.
+	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*OpeningReceivable) (bool, error)) error
 
 	// ListIDsByKey answers the tenant's entries holding one of keys, by key (a key no entry holds is
 	// absent). It joins the transaction on ctx when there is one.

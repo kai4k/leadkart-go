@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
@@ -497,4 +498,237 @@ func TestOpeningReceivableRepository_SourceKeyIsUnique(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, posted, "only the landing that committed left its event")
+}
+
+// onAccountReceipt is an on-account receipt of lead (lane OA): money the customer paid that the old books
+// never set against a bill, dated date, with the voucher number (optional).
+func onAccountReceipt(t *testing.T, tid tenant.ID, lead, number, date string, open int64) *openingreceivable.OpeningReceivable {
+	t.Helper()
+	d, err := time.Parse(time.DateOnly, date)
+	require.NoError(t, err)
+	o, err := openingreceivable.New(openingreceivable.NewInput{
+		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindOnAccount,
+		Number: number, BillDate: d, OpenPaise: open, ImportID: uuid.NewString(), Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+	})
+	require.NoError(t, err)
+	return o
+}
+
+// An on-account receipt is posted once per (customer, number, date) when it has a number; two without one
+// both stand, and a bill of the same number and date is another entry. It nets the customer's balance and
+// exposure as a credit, is never listed, aged, overdue or alerted, and takes no payment.
+func TestOpeningReceivables_AnOnAccountReceiptIsACreditOnTheCustomersAccount(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	repo := adapters.NewOpeningReceivableRepository(pool, tx)
+	bill := postOpenings(t, repo, tid, lead, openingAt{"2026-05-10", 80_000})[0]
+	numbered := onAccountReceipt(t, tid, lead, "RCPT-1", "2026-03-05", -7_000)
+	add := func(o *openingreceivable.OpeningReceivable) error {
+		return repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{o})
+	}
+	require.NoError(t, add(numbered))
+	require.ErrorIs(t, add(onAccountReceipt(t, tid, lead, "RCPT-1", "2026-03-05", -1_000)), openingreceivable.ErrDuplicate, "a voucher is posted once")
+	require.NoError(t, add(onAccountReceipt(t, tid, lead, "RCPT-1", "2026-03-06", -1_000)), "another date is another voucher")
+	require.NoError(t, add(onAccountReceipt(t, tid, lead, "", "2026-03-05", -2_000)))
+	require.NoError(t, add(onAccountReceipt(t, tid, lead, "", "2026-03-05", -2_000)), "without a number only the source key protects it")
+	require.NoError(t, add(onAccountReceipt(t, tid, lead, "OLD-A", "2026-04-10", -500)), "a bill of the same number and date is another entry")
+	credit := int64(7_000 + 1_000 + 2_000 + 2_000 + 500)
+
+	key := openingreceivable.KeyOf(lead, openingreceivable.KindOnAccount, "RCPT-1", date(t, "2026-03-05"))
+	unnumbered := openingreceivable.KeyOf(lead, openingreceivable.KindOnAccount, "", date(t, "2026-03-05"))
+	got, err := repo.ListIDsByKey(ctx, tid, []openingreceivable.Key{key, unnumbered})
+	require.NoError(t, err)
+	require.Equal(t, map[openingreceivable.Key]openingreceivable.ID{key: numbered.ID()}, got, "an unnumbered entry has no natural key")
+
+	today := date(t, "2026-06-20")
+	accounts := adapters.NewCustomerAccountRepository(pool, tx)
+	ex, err := accounts.Exposure(ctx, tid, lead, today)
+	require.NoError(t, err)
+	require.Equal(t, 80_000-credit, ex.ReceivablePaise, "the credit nets the exposure")
+	list, err := accounts.ListAccounts(ctx, tid, query.CustomerAccountFilter{OverdueBefore: today}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, 80_000-credit, list[0].OutstandingPaise, "the credit nets the balance")
+
+	// The credit covers the opening bill read-side (preflight m16), as any opening credit does; what is left
+	// is listed and aged, and only the bill is.
+	left := 80_000 - credit
+	home, err := adapters.NewHomeFacts(pool, tx).Receivables(ctx, tenancy.ID(tid.String()), homefacts.LeadRestriction{}, today, 5)
+	require.NoError(t, err)
+	require.Equal(t, homefacts.ReceivableBuckets{D31to60: left}, home.Buckets)
+	require.Len(t, home.Oldest, 1)
+	require.Equal(t, bill.String(), home.Oldest[0].OpeningReceivableID)
+	rows, err := adapters.NewReceivableStore(pool, tx).ListOpen(ctx, tid, query.ReceivableFilter{}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "an on-account receipt is never listed")
+	require.Equal(t, bill.String(), rows[0].OpeningReceivableID)
+	alerts, err := adapters.NewReceivableScanRepository(pool, tx).ListCandidates(t.Context(), uuid.MustParse(tid.String()), today, nil, 50)
+	require.NoError(t, err)
+	require.Len(t, alerts, 1, "an on-account receipt is never due")
+	require.Equal(t, bill.String(), alerts[0].OpeningReceivableID)
+
+	payments := adapters.NewPaymentRepository(pool, tx)
+	record := command.NewRecordPaymentHandler(adapters.NewOrderRepository(pool, tx), repo, payments, nowUTC, func() payment.ID { return payment.ID(uuid.NewString()) })
+	_, err = record.Handle(ctx, command.RecordPaymentCommand{TenantID: tid, OpeningReceivableID: numbered.ID(), Kind: "full", Method: "neft",
+		AmountPaise: 100, RecordedByMembership: membership.ID(uuid.NewString())})
+	require.ErrorIs(t, err, openingreceivable.ErrOnAccount)
+	ps, err := payments.ListByOpeningReceivable(ctx, tid, numbered.ID())
+	require.NoError(t, err)
+	require.Empty(t, ps, "nothing written by a refusal")
+	figures, err := adapters.NewReceivableStore(pool, tx).OpeningFigures(ctx, tid, numbered.ID())
+	require.NoError(t, err)
+	require.Equal(t, query.OpeningFigures{OutstandingPaise: -7_000}, figures)
+}
+
+// A bill without its number (MARG invoice type I; owner 2026-12-14) is posted, incomplete: it has no natural
+// key, so two of one customer on one date both stand and ListIDsByKey answers neither; both are owed.
+func TestOpeningReceivables_BillsWithoutANumberAllStand(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	repo := adapters.NewOpeningReceivableRepository(pool, tx)
+	numberless := func() *openingreceivable.OpeningReceivable {
+		o, err := openingreceivable.New(openingreceivable.NewInput{
+			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindBill,
+			BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 30_000, ImportID: uuid.NewString(),
+			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+		})
+		require.NoError(t, err)
+		return o
+	}
+	first, second := numberless(), numberless()
+	require.NoError(t, repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{first}))
+	require.NoError(t, repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{second}), "only the source key protects it")
+
+	got, err := repo.ListIDsByKey(ctx, tid, []openingreceivable.Key{first.Key()})
+	require.NoError(t, err)
+	require.Empty(t, got, "a bill without its number has no natural key")
+	stored, err := repo.GetByID(ctx, tid, second.ID())
+	require.NoError(t, err)
+	require.Empty(t, stored.Number())
+	require.Equal(t, first.MissingFields(), stored.MissingFields())
+
+	ex, err := adapters.NewCustomerAccountRepository(pool, tx).Exposure(ctx, tid, lead, date(t, "2026-06-20"))
+	require.NoError(t, err)
+	require.Equal(t, int64(60_000), ex.ReceivablePaise, "both are owed")
+}
+
+// A bill imported without its number is filled once (lane OA round 1, owner 2026-12-14): a number another
+// bill of the customer holds on that date is ErrDuplicate and changes nothing; a free one is stored, keys
+// the bill from then on, and is the receivable's number the reminders name.
+func TestOpeningReceivables_ABillWithoutANumberIsFilledOnce(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	repo := adapters.NewOpeningReceivableRepository(pool, tx)
+	bill := func(number string) *openingreceivable.OpeningReceivable {
+		o, err := openingreceivable.New(openingreceivable.NewInput{
+			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: openingreceivable.KindBill,
+			Number: number, BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 30_000, ImportID: uuid.NewString(),
+			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+		})
+		require.NoError(t, err)
+		return o
+	}
+	numberless, taken := bill(""), bill("INV-9")
+	require.NoError(t, repo.AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{numberless, taken}))
+	fill := func(number string) error {
+		return repo.UpdateByID(ctx, tid, numberless.ID(), func(o *openingreceivable.OpeningReceivable) (bool, error) {
+			return o.FillNumber(number)
+		})
+	}
+
+	require.ErrorIs(t, fill("INV-9"), openingreceivable.ErrDuplicate, "the customer's bill INV-9 of that date")
+	got, err := repo.GetByID(ctx, tid, numberless.ID())
+	require.NoError(t, err)
+	require.Empty(t, got.Number(), "the refused fill changed nothing")
+
+	require.NoError(t, fill("INV-10"))
+	got, err = repo.GetByID(ctx, tid, numberless.ID())
+	require.NoError(t, err)
+	require.Equal(t, "INV-10", got.Number())
+	require.Empty(t, got.MissingFields())
+	ids, err := repo.ListIDsByKey(ctx, tid, []openingreceivable.Key{got.Key()})
+	require.NoError(t, err)
+	require.Equal(t, map[openingreceivable.Key]openingreceivable.ID{got.Key(): numberless.ID()}, ids, "the number keys it now")
+	require.ErrorIs(t, fill("INV-11"), completeness.ErrAlreadySet)
+	require.ErrorIs(t, repo.UpdateByID(ctx, tid, openingreceivable.ID(uuid.NewString()),
+		func(*openingreceivable.OpeningReceivable) (bool, error) { return true, nil }), openingreceivable.ErrNotFound)
+
+	due, err := adapters.NewReceivableScanRepository(pool, tx).ListCandidates(t.Context(), uuid.MustParse(tid.String()), date(t, "2027-01-01"), nil, 10)
+	require.NoError(t, err)
+	numbers := map[string]string{}
+	for _, c := range due {
+		numbers[c.OpeningReceivableID] = c.InvoiceNumber
+	}
+	require.Equal(t, map[string]string{numberless.ID().String(): "INV-10", taken.ID().String(): "INV-9"}, numbers,
+		"the receivable carries the filled number")
+}
+
+// ?missing=bill_number (lane OA round 1) lists the open opening bills imported without a number: never a
+// numbered bill, never a difference (it has no number to miss), never an invoice.
+func TestReceivables_MissingBillNumberListsTheBillsWithoutANumber(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	post := func(kind openingreceivable.Kind, number string) openingreceivable.ID {
+		o, err := openingreceivable.New(openingreceivable.NewInput{
+			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: kind, Number: number,
+			BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 30_000, ImportID: uuid.NewString(),
+			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+		})
+		require.NoError(t, err)
+		require.NoError(t, adapters.NewOpeningReceivableRepository(pool, tx).AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{o}))
+		return o.ID()
+	}
+	gap := post(openingreceivable.KindBill, "")
+	post(openingreceivable.KindBill, "INV-1")
+	post(openingreceivable.KindDifference, "")
+
+	store := adapters.NewReceivableStore(pool, tx)
+	all, err := store.ListOpen(ctx, tid, query.ReceivableFilter{}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, all, 3)
+	gaps, err := store.ListOpen(ctx, tid, query.ReceivableFilter{MissingBillNumber: true}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, gaps, 1)
+	require.Equal(t, gap.String(), gaps[0].OpeningReceivableID)
+}
+
+// The receivable scan reads what names an opening without a number (lane OA round 1): a bill imported
+// without its number by its kind and bill date, the ledger difference by its kind; a numbered one by its
+// number alone.
+func TestReceivableScan_AnOpeningWithoutANumberCarriesItsKindAndDate(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	post := func(kind openingreceivable.Kind, number string) string {
+		o, err := openingreceivable.New(openingreceivable.NewInput{
+			ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead, Kind: kind, Number: number,
+			BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: 30_000, ImportID: uuid.NewString(),
+			Actor: membership.ID(uuid.NewString()), Now: nowUTC(),
+		})
+		require.NoError(t, err)
+		require.NoError(t, adapters.NewOpeningReceivableRepository(pool, tx).AddMany(ctx, tid, []*openingreceivable.OpeningReceivable{o}))
+		return o.ID().String()
+	}
+	gap, diff, numbered := post(openingreceivable.KindBill, ""), post(openingreceivable.KindDifference, ""), post(openingreceivable.KindBill, "INV-1")
+
+	due, err := adapters.NewReceivableScanRepository(pool, tx).ListCandidates(t.Context(), uuid.MustParse(tid.String()), date(t, "2027-01-01"), nil, 10)
+	require.NoError(t, err)
+	type named struct {
+		kind string
+		date time.Time
+	}
+	got := map[string]named{}
+	for _, c := range due {
+		got[c.OpeningReceivableID] = named{c.OpeningKind, c.BillDate}
+	}
+	require.Equal(t, map[string]named{gap: {"bill", date(t, "2026-04-10")}, diff: {"difference", date(t, "2026-04-10")}, numbered: {}}, got)
 }

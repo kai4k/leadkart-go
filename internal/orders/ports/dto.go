@@ -10,6 +10,7 @@ package ports
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 )
 
@@ -388,7 +389,9 @@ type ReceivableDto struct {
 // owed at the cut-over, from the old books, with what was received since and what is still owed after
 // the cover of the customer's opening credits (credit_applied_paise, preflight m16), the due status on the
 // business date and its payments. A credit (open_paise < 0) has no bucket: it is never aged.
-// customer_phone_e164 is absent for a customer imported without a phone (workbook importer).
+// customer_phone_e164 is absent for a customer imported without a phone (workbook importer). missing_fields
+// names a bill imported without its number (bill_number; PATCH fills it once). An on-account receipt's status
+// is on_account: a credit, never due and never paid.
 type OpeningReceivableDto struct {
 	ID                 string       `json:"id"`
 	CustomerLeadID     string       `json:"customer_lead_id"`
@@ -410,6 +413,14 @@ type OpeningReceivableDto struct {
 	ImportID           string       `json:"import_id"`
 	CreatedAt          time.Time    `json:"created_at"`
 	Payments           []PaymentDto `json:"payments"`
+	// MissingFields is the entry's gaps; never null.
+	MissingFields []completeness.Gap `json:"missing_fields"`
+}
+
+// FillOpeningReceivableRequest is PATCH /orders/opening-receivables/{id}: the number of a bill imported
+// without one, filled once.
+type FillOpeningReceivableRequest struct {
+	BillNumber *string `json:"bill_number"`
 }
 
 // PaymentReminderDto is one entry of an invoice's reminder log.

@@ -168,7 +168,12 @@ func (h ImportOpeningReceivablesHandler) land(ctx context.Context, c receivableC
 			continue
 		}
 		rows[i].State = bulkimport.StateCreated
-		rows[i].Takes = []string{b.taken()}
+		if gaps := openingreceivable.MissingFieldsOf(b.kind, b.number); len(gaps) > 0 {
+			rows[i].State, rows[i].MissingFields = bulkimport.StateIncomplete, gaps // a bill without its number
+		}
+		if b.unique() {
+			rows[i].Takes = []string{b.taken()}
+		}
 	}
 	if c.dryRun {
 		if _, err := bulkimport.HoldToFix(c.rows, rows, nil); err != nil { // the notes a commit's holds add
@@ -220,7 +225,8 @@ func (h ImportOpeningReceivablesHandler) link(ctx context.Context, c receivableC
 }
 
 // naturalKey is a bill's natural key as the chunk compares its rows (final review I1): the customer (by
-// its source key, which a dry run may only assume), the entry, and for a bill its number and date.
+// its source key, which a dry run may only assume), the entry, and for a bill or an on-account receipt
+// its number and date.
 type naturalKey struct {
 	partyKey, number string
 	kind             openingreceivable.Kind
@@ -230,13 +236,14 @@ type naturalKey struct {
 // natural is b's natural key in the chunk.
 func (b billRow) natural() naturalKey {
 	k := naturalKey{partyKey: b.partyKey, kind: b.kind}
-	if b.kind == openingreceivable.KindBill {
+	if b.kind != openingreceivable.KindDifference {
 		k.number, k.billDate = b.number, b.billDate
 	}
 	return k
 }
 
-// clashField is the row member a clash of b names: a bill's number, a difference's entry.
+// clashField is the row member a clash of b names: a bill's (or an on-account receipt's) number, a
+// difference's entry.
 func (b billRow) clashField() string {
 	if b.kind == openingreceivable.KindDifference {
 		return fieldEntry
@@ -244,8 +251,8 @@ func (b billRow) clashField() string {
 	return fieldBillNumber
 }
 
-// clashes marks to fix every bill whose natural key (a bill: its customer, number and bill date; a
-// difference: its customer) an opening already posted holds, under another source key (clashes_with
+// clashes marks to fix every bill whose natural key (a bill or a numbered on-account receipt: its customer,
+// number and date; a difference: its customer; an unnumbered on-account receipt has none) an opening already posted holds, under another source key (clashes_with
 // naming the record, and the row of an earlier chunk of the import that took it, c.taken), an earlier chunk
 // of the import took (a dry run: naming that row), or an earlier row of the chunk takes (clashes_with naming that row; the commit
 // adds its record). It answers the in-chunk clashes, row to the earlier row. A customer a dry run only
@@ -253,7 +260,7 @@ func (b billRow) clashField() string {
 func (h ImportOpeningReceivablesHandler) clashes(ctx context.Context, c receivableChunk, bills map[int]billRow) (map[int]int, error) {
 	var keys []openingreceivable.Key
 	for _, b := range bills {
-		if len(b.reasons) == 0 && b.partyID != "" {
+		if len(b.reasons) == 0 && b.partyID != "" && b.unique() {
 			keys = append(keys, openingreceivable.KeyOf(b.partyID, b.kind, b.number, b.billDate))
 		}
 	}
@@ -265,7 +272,7 @@ func (h ImportOpeningReceivablesHandler) clashes(ctx context.Context, c receivab
 	inChunk := map[int]int{}
 	for i := range c.rows {
 		b, ok := bills[i]
-		if !ok || len(b.reasons) > 0 {
+		if !ok || len(b.reasons) > 0 || !b.unique() {
 			continue
 		}
 		recordID := ""
@@ -327,7 +334,7 @@ func (h ImportOpeningReceivablesHandler) write(ctx context.Context, c receivable
 		}
 		r, err := openingreceivable.NewImported(openingreceivable.NewInput{
 			ID: openingreceivable.ID(rows[i].ID), TenantID: c.tenant, CustomerLeadID: b.partyID, Kind: b.kind, Number: b.number,
-			BillDate: b.billDate, DueOn: b.dueOn, TermsDays: terms(b.partyID), BillAmountPaise: b.billAmountPaise,
+			BillDate: b.billDate, DueOn: b.dueOn, TermsDays: b.terms(terms), BillAmountPaise: b.billAmountPaise,
 			OpenPaise: b.openPaise, Actor: by, OperatorPersonID: operator, Now: at,
 		}, origin)
 		if err != nil {
@@ -412,8 +419,23 @@ func (h ImportOpeningReceivablesHandler) terms(ctx context.Context, tid tenant.I
 // customer by its source key.
 func (b billRow) taken() string {
 	k := b.natural()
-	if k.kind != openingreceivable.KindBill {
+	if k.kind == openingreceivable.KindDifference {
 		return bulkimport.TakenValue(b.clashField(), k.partyKey, string(k.kind))
 	}
 	return bulkimport.TakenValue(b.clashField(), k.partyKey, string(k.kind), k.number, k.billDate.Format(time.DateOnly))
+}
+
+// unique reports whether the row's entry has a natural key: a bill or an on-account receipt without a
+// number has none, so only its source key protects it (it takes no value and clashes with nothing).
+func (b billRow) unique() bool {
+	return openingreceivable.KeyOf(b.partyID, b.kind, b.number, b.billDate).Unique()
+}
+
+// terms are the credit terms the entry is posted with: its customer's (of), none for an on-account
+// receipt, which is never due.
+func (b billRow) terms(of func(leadID string) int) int {
+	if b.kind == openingreceivable.KindOnAccount {
+		return 0
+	}
+	return of(b.partyID)
 }

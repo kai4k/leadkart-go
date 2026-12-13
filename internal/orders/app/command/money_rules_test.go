@@ -313,3 +313,27 @@ func TestRecordPayment_AgainstAnOpeningReceivable_Unit(t *testing.T) {
 	require.ErrorIs(t, err, payment.ErrInvalid, "a payment pays an order or an opening, never both")
 	require.Len(t, payments.Store, 1)
 }
+
+// An on-account receipt of the old books is a credit on the customer's account: no receipt or refund is
+// ever allocated to it (applying it to a bill after the cut-over is a later feature); nothing is written.
+func TestRecordPayment_RefusesAnOnAccountReceipt_Unit(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(uuid.NewString())
+	openings := openingreceivabletest.NewFakeRepository()
+	payments := paymenttest.NewFakeRepository()
+	o, err := openingreceivable.New(openingreceivable.NewInput{
+		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: uuid.NewString(), Kind: openingreceivable.KindOnAccount,
+		BillDate: now(), OpenPaise: -250000, ImportID: uuid.NewString(), Actor: membership.ID(uuid.NewString()), Now: now(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, openings.AddMany(t.Context(), tid, []*openingreceivable.OpeningReceivable{o}))
+	h := command.NewRecordPaymentHandler(ordertest.NewFakeRepository(), openings, payments, now, payID)
+	for _, kind := range []string{"full", "refund"} {
+		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
+			TenantID: tid, OpeningReceivableID: o.ID(), Kind: kind, Method: "neft", AmountPaise: 100,
+			RecordedByMembership: membership.ID(uuid.NewString()),
+		})
+		require.ErrorIs(t, err, openingreceivable.ErrOnAccount, kind)
+	}
+	require.Empty(t, payments.Store)
+}

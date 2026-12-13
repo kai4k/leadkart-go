@@ -11,6 +11,32 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const completenessOpeningPayableCounts = `-- name: CompletenessOpeningPayableCounts :one
+SELECT count(*)::bigint AS records,
+       count(*) FILTER (WHERE kind = 'bill' AND number = '')::bigint AS incomplete
+FROM   purchase.opening_payables
+WHERE  tenant_id = $1
+AND    outstanding_paise > 0
+`
+
+type CompletenessOpeningPayableCountsRow struct {
+	Records    int64
+	Incomplete int64
+}
+
+// GET /data-completeness (lane OA round 1): the company's open opening payables (what it still owes its
+// suppliers from the old books: the opening rows GET /purchase/payables lists) and the bills among them
+// imported without a number (the rows its ?missing=bill_number opens). Every predicate is ListPayablesPage's
+// opening arm and mirrors OpeningPayable.MissingFields (a bill, number ”);
+// TestCompletenessCounts_OpeningPayables_MatchTheDomain holds them equal. One pass over the company's open
+// openings (idx_purchase_opening_payables_payables).
+func (q *Queries) CompletenessOpeningPayableCounts(ctx context.Context, tenantID pgtype.UUID) (CompletenessOpeningPayableCountsRow, error) {
+	row := q.db.QueryRow(ctx, completenessOpeningPayableCounts, tenantID)
+	var i CompletenessOpeningPayableCountsRow
+	err := row.Scan(&i.Records, &i.Incomplete)
+	return i, err
+}
+
 const completenessSupplierCounts = `-- name: CompletenessSupplierCounts :one
 SELECT count(*)::bigint AS records,
        count(*) FILTER (WHERE (kind IN ('manufacturer', 'supplier') AND drug_licence = '')

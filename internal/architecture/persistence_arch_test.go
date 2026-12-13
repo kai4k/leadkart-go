@@ -82,9 +82,10 @@ func TestArch_RepositoriesHaveUpdateByIDFn(t *testing.T) {
 		}
 	}
 
-	// A floor: a walk that finds nothing must not pass. Ten repositories carry the marker today; the floor
-	// only rises when more do.
-	const markedFloor = 10
+	// A floor: a walk that finds nothing must not pass. Nine repositories carry the marker today; the floor
+	// only rises when more do, and falls only when a marked repository stops being append-only (lane OA:
+	// the opening receivables gained UpdateByID, a bill's missing number is filled once).
+	const markedFloor = 9
 	if marked < markedFloor {
 		t.Errorf("the append-only walk found %d marked repositories, want at least %d: the gate is not reading them", marked, markedFloor)
 	}

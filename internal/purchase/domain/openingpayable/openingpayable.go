@@ -1,12 +1,17 @@
 // Package openingpayable owns the [OpeningPayable]: what the company owed a supplier on the day it moved
 // to LeadKart, imported from its old books (workbook importer, spec "Opening balances"). One row per
 // open supplier bill, plus one "difference" entry where the supplier's ledger total differs from the
-// sum of its open bills. It is the mirror of Orders' opening receivable.
+// sum of its open bills. It is the mirror of Orders' opening receivable. An on-account payment
+// (money the company paid that the old books never set against a bill) is a third kind: a credit on the
+// supplier's account, never a bill, never paid.
 //
 // It counts like a purchase bill in the payables list, the ageing, the supplier's statement and its
 // balance, and supplier payments (and advances applied later) are allocated to it. A negative open
-// amount is an advance the company paid: it stands on account in the supplier's balance, is never aged
-// and is never allocated to bills (ruling 16).
+// amount is an advance the company paid: it stands on account in the supplier's balance and is never
+// aged, and an on-account payment does the same. Unlike Orders' opening credit (package
+// openingreceivable, preflight m16), it covers none of the supplier's opening bills on the read side:
+// they are listed, aged and due in full, and their due alert says what stands on account (lane OA round
+// 1). Nothing is allocated from it to a bill (ruling 16); applying it is a later feature.
 //
 // The imported values are written once and never change (a released bill keeps them); like a bill row,
 // only the settlement (paid, outstanding) moves, under the row's lock, as payments are allocated.
@@ -18,6 +23,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -29,6 +35,9 @@ var (
 	ErrInvalid = errors.New("openingpayable: invalid")
 	// ErrExceedsOutstanding — a payment larger than what is still owed; an advance owes nothing (409).
 	ErrExceedsOutstanding = errors.New("openingpayable: more than the outstanding amount")
+	// ErrOnAccount — a payment allocated to an on-account entry (409): it is a credit on the supplier's
+	// account, and applying it to a bill after the cut-over is a later feature.
+	ErrOnAccount = errors.New("openingpayable: an on-account entry takes no payment")
 )
 
 // Limits mirroring the CHECK constraints of purchase.opening_payables.
@@ -50,14 +59,20 @@ type Kind string
 
 // The closed set of kinds (the CHECK of purchase.opening_payables.kind).
 const (
-	// KindBill is one open supplier bill of the old books; it carries the bill's number.
+	// KindBill is one open supplier bill of the old books; it carries the bill's number, or misses it
+	// ([OpeningPayable.MissingFields]).
 	KindBill Kind = "bill"
 	// KindDifference is the gap between the supplier's ledger total and its open bills; no number.
 	KindDifference Kind = "difference"
+	// KindOnAccount is an on-account payment: money the company paid the supplier that the old books never
+	// set against a bill (MARG's `*` bill of invoice type O; owner 2026-12-14). It is a credit on the
+	// supplier's account, never a bill: never due, never aged, never paid. Its number is the voucher's,
+	// optional.
+	KindOnAccount Kind = "on_account"
 )
 
 // IsValid reports whether k is in the closed set.
-func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference }
+func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference || k == KindOnAccount }
 
 // NewInput is the constructor input.
 type NewInput struct {
@@ -113,9 +128,9 @@ type OpeningPayable struct {
 // An opening payable is posted by an import: [NewImported] is the factory the importer calls, [New] the
 // same entry with no origin (tests and the Orders poster that [NewImported] replaces).
 //
-// A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero; a
-// bill needs a Number, a difference may have none. Dates are calendar dates: the wall-clock date of
-// the time given, kept at midnight UTC. Nothing is paid yet: the outstanding amount is the open one.
+// A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero; any entry may have no Number (a bill
+// without one is incomplete: [OpeningPayable.MissingFields]). Dates are calendar dates: the wall-clock date of the time
+// given, kept at midnight UTC. Nothing is paid yet: the outstanding amount is the open one.
 func build(in NewInput) (*OpeningPayable, error) {
 	for _, f := range [...]struct{ name, v string }{
 		{"id", in.ID.String()}, {"tenant_id", in.TenantID.String()}, {"supplier_id", in.SupplierID},
@@ -129,9 +144,12 @@ func build(in NewInput) (*OpeningPayable, error) {
 		return nil, err
 	}
 	if !in.Kind.IsValid() {
-		return nil, fmt.Errorf("%w: kind %q is not bill or difference", ErrInvalid, in.Kind)
+		return nil, fmt.Errorf("%w: kind %q is not bill, difference or on_account", ErrInvalid, in.Kind)
 	}
-	number, err := validate.Text(ErrInvalid, "number", in.Number, MaxNumberChars, in.Kind == KindDifference)
+	if err := checkOnAccount(in); err != nil {
+		return nil, err
+	}
+	number, err := validate.Text(ErrInvalid, "number", in.Number, MaxNumberChars, true)
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +183,20 @@ func build(in NewInput) (*OpeningPayable, error) {
 	}, nil
 }
 
+// checkOnAccount holds the rules of an on-account payment: a credit (open below zero) with no due date,
+// no terms and no bill amount; it is never due, so its due date is its own date.
+func checkOnAccount(in NewInput) error {
+	switch {
+	case in.Kind != KindOnAccount:
+		return nil
+	case in.OpenPaise >= 0:
+		return fmt.Errorf("%w: an on-account payment is a credit: open_paise must be below zero", ErrInvalid)
+	case !in.DueOn.IsZero() || in.TermsDays != 0 || in.BillAmountPaise != nil:
+		return fmt.Errorf("%w: an on-account payment has no due date, terms or bill amount", ErrInvalid)
+	}
+	return nil
+}
+
 // checkAuthor holds the ADR 0080 creator rule: exactly one of the member and the operator's person, a uuid.
 func checkAuthor(actor membership.ID, operatorPersonID string) error {
 	author := actor.String()
@@ -184,12 +216,16 @@ func calendarDate(t time.Time) time.Time {
 }
 
 // ApplyPayment takes a payment allocation off what is still owed. More than is owed, or anything on
-// an advance (it owes nothing), is [ErrExceedsOutstanding]; a non-positive amount is [ErrInvalid].
+// an advance (it owes nothing), is [ErrExceedsOutstanding]; a non-positive amount is [ErrInvalid]; any
+// payment of an on-account entry is [ErrOnAccount].
 //
 // It records no domain event, as Orders' opening receivable records none (T9 review m5): the allocating
 // payment's own Recorded or AdvanceApplied event is the event of this change, in the same
 // transaction, and nothing consumes a per-payable settlement event.
 func (o *OpeningPayable) ApplyPayment(amount int64, now time.Time) error {
+	if o.kind == KindOnAccount {
+		return fmt.Errorf("%w: %s", ErrOnAccount, o.id)
+	}
 	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
 		return err
 	}
@@ -250,10 +286,10 @@ func (o *OpeningPayable) TenantID() tenant.ID { return o.tenantID }
 // SupplierID returns the supplier owed.
 func (o *OpeningPayable) SupplierID() string { return o.supplierID }
 
-// Kind returns bill or difference.
+// Kind returns bill, difference or on_account.
 func (o *OpeningPayable) Kind() Kind { return o.kind }
 
-// Number returns the supplier's bill number ("" for a difference).
+// Number returns the supplier's bill or the voucher number ("" for a difference, maybe for a bill or an on-account payment).
 func (o *OpeningPayable) Number() string { return o.number }
 
 // BillDate returns the bill's date.
@@ -354,4 +390,50 @@ func (o *OpeningPayable) Origin() *bulkimport.Origin {
 	}
 	c := *o.origin
 	return &c
+}
+
+// FieldBillNumber is the gap of a bill imported without its number (a MARG bill has none; owner 2026-12-14).
+const FieldBillNumber = "bill_number"
+
+// MissingFields is the entry's gaps (computed, never stored): a bill without its number misses it (the
+// company fills it in later; nothing is made up). A difference has no number and an on-account entry's
+// is optional, so neither misses it. Never nil; blocks nothing.
+func (o *OpeningPayable) MissingFields() []completeness.Gap { return MissingFieldsOf(o.kind, o.number) }
+
+// MissingFieldsOf is the gaps of an entry of kind with number (trimmed), as [OpeningPayable.MissingFields]
+// answers them once it is posted: what an import foretells of a row it has not built.
+func MissingFieldsOf(kind Kind, number string) []completeness.Gap {
+	if kind == KindBill && number == "" {
+		return completeness.GapsOf(completeness.KindOpeningPayable, []string{FieldBillNumber})
+	}
+	return []completeness.Gap{}
+}
+
+// ErrNotABill is a fill of the number of an entry that is not a bill.
+var ErrNotABill = errors.New("openingpayable: only a bill's number is filled")
+
+// FillNumber fills the number of a bill imported without one (owner 2026-12-14: an admin completes the
+// imported gap), moving the version and the update time. The number is trimmed and held to the import's
+// rules ([ErrInvalid]: empty, over [MaxNumberChars] or holding U+0000). It is fill-only: a bill that has a
+// number keeps it (the old books' history), so another number is a [*completeness.AlreadySetError] and the
+// same one again changes nothing (changed false). An entry that is not a bill is [ErrNotABill]. Whether
+// the bill's (supplier, number, date) is free is the repository's to answer ([ErrDuplicate]).
+func (o *OpeningPayable) FillNumber(number string, now time.Time) (changed bool, err error) {
+	if o.kind != KindBill {
+		return false, fmt.Errorf("%w: %s is a %s", ErrNotABill, o.id, o.kind)
+	}
+	number, err = validate.Text(ErrInvalid, "number", number, MaxNumberChars, false)
+	if err != nil {
+		return false, err
+	}
+	switch o.number {
+	case number:
+		return false, nil
+	case "":
+		o.number = number
+		o.version++
+		o.updatedAt = now.UTC()
+		return true, nil
+	}
+	return false, &completeness.AlreadySetError{Kind: completeness.KindOpeningPayable, Fields: []string{FieldBillNumber}}
 }

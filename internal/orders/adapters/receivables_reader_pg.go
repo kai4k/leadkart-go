@@ -88,7 +88,7 @@ func receivablesPageParams(tenantID tenant.ID, f query.ReceivableFilter, cursor 
 	}
 	params := db.ListReceivablesPageParams{
 		TenantID: tid, RestrictLeads: f.RestrictToLeads, LeadIds: leadIDs, CustomerLeadID: lead,
-		DueFrom: datePtr(f.DueFrom), DueTo: datePtr(f.DueTo),
+		DueFrom: datePtr(f.DueFrom), DueTo: datePtr(f.DueTo), MissingBillNumber: f.MissingBillNumber,
 		CursorDueOn: pgconv.PgDateBeforeAll(), CursorID: pgconv.PgUUID(uuid.Nil),
 		//nolint:gosec // limit is a clamped page size + 1 (at most 201)
 		RowLimit: int32(limit),

@@ -11,7 +11,8 @@ import (
 )
 
 // FakeRepository is an in-memory [openingpayable.Repository]. Like the table's unique indexes, it
-// refuses a second entry of one natural key ([openingpayable.ErrDuplicate]).
+// refuses a second entry of one natural key ([openingpayable.ErrDuplicate]; an on-account entry without a
+// number has none).
 type FakeRepository struct {
 	Store map[openingpayable.ID]*openingpayable.OpeningPayable
 }
@@ -38,7 +39,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*op
 		if _, dup := f.Store[p.ID()]; dup || seen[p.ID()] {
 			return fmt.Errorf("openingpayabletest: entry %s already posted", p.ID())
 		}
-		if keys[p.Key()] {
+		if p.Key().Unique() && keys[p.Key()] {
 			return fmt.Errorf("openingpayabletest: entry %s: %w", p.ID(), openingpayable.ErrDuplicate)
 		}
 		if o := p.Origin(); o != nil {
@@ -59,7 +60,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*op
 func (f *FakeRepository) keys(tenantID tenant.ID) map[openingpayable.Key]bool {
 	out := map[openingpayable.Key]bool{}
 	for _, p := range f.Store {
-		if p.TenantID() == tenantID {
+		if p.TenantID() == tenantID && p.Key().Unique() {
 			out[p.Key()] = true
 		}
 	}
@@ -83,7 +84,7 @@ func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenant.ID, key
 	}
 	out := map[openingpayable.Key]openingpayable.ID{}
 	for id, p := range f.Store {
-		if p.TenantID() == tenantID && asked[p.Key()] {
+		if p.TenantID() == tenantID && p.Key().Unique() && asked[p.Key()] {
 			out[p.Key()] = id
 		}
 	}
@@ -101,6 +102,11 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id op
 	persist, err := mutator(&cp)
 	if err != nil || !persist {
 		return err
+	}
+	for other, o := range f.Store {
+		if other != id && o.TenantID() == tenantID && cp.Key().Unique() && o.Key() == cp.Key() {
+			return fmt.Errorf("openingpayabletest: entry %s: %w", id, openingpayable.ErrDuplicate)
+		}
 	}
 	f.Store[id] = &cp
 	return nil

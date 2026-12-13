@@ -86,3 +86,21 @@ func TestScan_RaisesTheDueAlertOfAnOpeningPayable(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, n, "once a business day")
 }
+
+// Lane OA round 1: an opening without a number carries its kind and bill date, and every due alert carries
+// what the company paid the supplier on account in the old books and has not applied.
+func TestScan_CarriesTheOpeningKindDateAndTheSuppliersMoneyOnAccount(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 30, 3, 0, 0, 0, time.UTC)
+	billDate := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	repo := &fakeRepo{ledger: map[string]bool{},
+		due: []jobs.DueBill{{OpeningPayableID: uuid.New(), OpeningKind: "bill", BillDate: billDate, DueOn: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC),
+			OutstandingPaise: 8000, SupplierOnAccountPaise: 2500}}}
+	n, err := jobs.NewScanner(repo, func() time.Time { return now }).Scan(t.Context(), uuid.New())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	evt := repo.emitted[0].(integrationevents.BillDueV1)
+	require.Equal(t, "bill", evt.OpeningKind)
+	require.Equal(t, billDate, evt.BillDate)
+	require.Equal(t, int64(2500), evt.SupplierOnAccountPaise)
+}

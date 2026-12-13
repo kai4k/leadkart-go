@@ -198,21 +198,26 @@ AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
 AND    ($4::uuid IS NULL OR r.customer_lead_id = $4::uuid)
 AND    ($5::date IS NULL OR r.due_on >= $5::date)
 AND    ($6::date   IS NULL OR r.due_on <= $6::date)
-AND    (r.due_on, r.document_id) > ($7::date, $8::uuid)
+AND    (NOT $7::boolean
+        OR (r.document_kind = 'opening' AND r.invoice_number = ''
+            AND (SELECT o.kind FROM orders.opening_receivables o
+                 WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id) <> 'difference'))
+AND    (r.due_on, r.document_id) > ($8::date, $9::uuid)
 ORDER  BY r.due_on, r.document_id
-LIMIT  $9
+LIMIT  $10
 `
 
 type ListReceivablesPageParams struct {
-	TenantID       pgtype.UUID
-	RestrictLeads  bool
-	LeadIds        []pgtype.UUID
-	CustomerLeadID pgtype.UUID
-	DueFrom        pgtype.Date
-	DueTo          pgtype.Date
-	CursorDueOn    pgtype.Date
-	CursorID       pgtype.UUID
-	RowLimit       int32
+	TenantID          pgtype.UUID
+	RestrictLeads     bool
+	LeadIds           []pgtype.UUID
+	CustomerLeadID    pgtype.UUID
+	DueFrom           pgtype.Date
+	DueTo             pgtype.Date
+	MissingBillNumber bool
+	CursorDueOn       pgtype.Date
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
 type ListReceivablesPageRow struct {
@@ -249,9 +254,16 @@ type ListReceivablesPageRow struct {
 // document_kind test gates it (an invoice row reads nothing) instead of filtering the joined rows. Keyset on (due_on, document_id) through
 // idx_orders_receivables_tenant_open_due; the first page binds the low sentinel (-infinity, the nil uuid),
 // so the keyset is always a row comparison the walk starts from. The lead scope is bound as a uuid array
-// (restrict_leads false = the whole company). The filters are catch-all arms, so the reader plans it
-// custom (pg.Transactor.JoinTxPgxTenantCustomPlans; EXPLAIN-gated per filter shape, openings and credits
-// seeded).
+// (restrict_leads false = the whole company). missing_bill_number narrows to the opening bills imported
+// without a number (?missing=bill_number, lane OA round 1): an open opening row with no number whose entry is a
+// bill (a difference has none to miss), walked in order through idx_orders_receivables_opening_no_number
+// (review N-2: the cost is the numberless openings', never the whole book's) and read by the entry's primary
+// key for the rows the walk reaches (a scalar subquery, so it stays a per-row probe and never becomes a join
+// that costs the walk its order). It is written "not a difference": the only other kind with no number, an
+// on-account receipt, is a credit and never open (outstanding >= 1), and the inequality's estimate keeps the
+// planner on the ordered walk where an equality's 0.5% default would read every numberless row and sort. The
+// filters are catch-all arms, so the reader plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans;
+// EXPLAIN-gated per filter shape, openings and credits seeded).
 func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPageParams) ([]ListReceivablesPageRow, error) {
 	rows, err := q.db.Query(ctx, listReceivablesPage,
 		arg.TenantID,
@@ -260,6 +272,7 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 		arg.CustomerLeadID,
 		arg.DueFrom,
 		arg.DueTo,
+		arg.MissingBillNumber,
 		arg.CursorDueOn,
 		arg.CursorID,
 		arg.RowLimit,
@@ -303,7 +316,12 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 
 const listReceivablesToAlert = `-- name: ListReceivablesToAlert :many
 SELECT r.document_kind, r.document_id, r.order_id, r.customer_lead_id, r.invoice_number, r.due_on,
-       (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise, r.in_cheques_paise, r.alert_tier, r.alert_on
+       (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise, r.in_cheques_paise, r.alert_tier, r.alert_on,
+       r.issued_at,
+       (CASE WHEN r.document_kind = 'opening' AND r.invoice_number = ''
+             THEN COALESCE((SELECT o.kind FROM orders.opening_receivables o
+                            WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id), '')
+             ELSE '' END)::text AS opening_kind
 FROM   orders.receivables r
 LEFT   JOIN LATERAL (
          SELECT oc.applied_paise FROM orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise)
@@ -338,6 +356,8 @@ type ListReceivablesToAlertRow struct {
 	InChequesPaise   int64
 	AlertTier        *string
 	AlertOn          pgtype.Date
+	IssuedAt         pgtype.Timestamptz
+	OpeningKind      string
 }
 
 // Open receivables due on or before the bound (due soon, due today, overdue), invoices and opening
@@ -347,7 +367,9 @@ type ListReceivablesToAlertRow struct {
 // as in ListReceivablesPage); one they
 // clear comes back at 0 and the job skips it, as it skips an invoice that cheques in hand or at the bank
 // already cover (in_cheques_paise). Neither is a WHERE term: a column-to-column filter would turn the
-// index walk into a sort.
+// index walk into a sort. An opening without a number carries its entry's kind (lane OA round 1: a bill
+// imported without its number is named by its date, issued_at; the difference is the opening balance),
+// read by the entry's key for those rows only.
 func (q *Queries) ListReceivablesToAlert(ctx context.Context, arg ListReceivablesToAlertParams) ([]ListReceivablesToAlertRow, error) {
 	rows, err := q.db.Query(ctx, listReceivablesToAlert,
 		arg.TenantID,
@@ -375,6 +397,8 @@ func (q *Queries) ListReceivablesToAlert(ctx context.Context, arg ListReceivable
 			&i.InChequesPaise,
 			&i.AlertTier,
 			&i.AlertOn,
+			&i.IssuedAt,
+			&i.OpeningKind,
 		); err != nil {
 			return nil, err
 		}

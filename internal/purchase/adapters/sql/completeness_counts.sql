@@ -12,3 +12,16 @@ SELECT count(*)::bigint AS records,
 FROM   purchase.suppliers
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    is_active;
+
+-- name: CompletenessOpeningPayableCounts :one
+-- GET /data-completeness (lane OA round 1): the company's open opening payables (what it still owes its
+-- suppliers from the old books: the opening rows GET /purchase/payables lists) and the bills among them
+-- imported without a number (the rows its ?missing=bill_number opens). Every predicate is ListPayablesPage's
+-- opening arm and mirrors OpeningPayable.MissingFields (a bill, number '');
+-- TestCompletenessCounts_OpeningPayables_MatchTheDomain holds them equal. One pass over the company's open
+-- openings (idx_purchase_opening_payables_payables).
+SELECT count(*)::bigint AS records,
+       count(*) FILTER (WHERE kind = 'bill' AND number = '')::bigint AS incomplete
+FROM   purchase.opening_payables
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    outstanding_paise > 0;
