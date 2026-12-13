@@ -47,3 +47,12 @@ func TestGetConsignmentNote_StalledIsDerivedWithTheInjectedClock(t *testing.T) {
 	require.NotNil(t, fresh.DispatchRequestedAt)
 	require.True(t, read(asked.Add(after)).Stalled, "the bound counts in, as for every saga record")
 }
+
+// WithStall refuses a missing clock or rule at wiring time, as NewRequestDispatchHandler does: a nil
+// rule would leave every note silently unstalled.
+func TestWithStall_RefusesANilClockOrRule(t *testing.T) {
+	t.Parallel()
+	now := func() time.Time { return time.Time{} }
+	require.Panics(t, func() { query.WithStall(now, nil) })
+	require.Panics(t, func() { query.WithStall(nil, messaging.SagaStalled) })
+}

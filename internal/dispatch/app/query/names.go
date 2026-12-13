@@ -21,8 +21,12 @@ func WithNames(orders NumberReader, leads ContactReader) Option {
 }
 
 // WithStall wires the clock and the one stall rule (messaging.SagaStalled) that decide whether a dispatching
-// note is stalled: derived on every read with the injected now, never stored (design X4E §6).
+// note is stalled: derived on every read with the injected now, never stored (design X4E §6). It panics on a
+// nil clock or rule, as the command handlers do: a missing rule would leave every note silently unstalled.
 func WithStall(now func() time.Time, stalled consignmentnote.StallRule) Option {
+	if now == nil || stalled == nil {
+		panic("query: WithStall now and stalled required")
+	}
 	return func(n *noteNames) { n.now, n.stalled = now, stalled }
 }
 
