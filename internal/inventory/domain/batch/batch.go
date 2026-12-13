@@ -620,6 +620,11 @@ func (b *Batch) saleGap(movement MovementType) error {
 	if !sells(movement) {
 		return nil
 	}
+	return b.printedGap()
+}
+
+// printedGap is the first field a sale prints that the batch misses, as its error.
+func (b *Batch) printedGap() error {
 	if !b.HasBatchNumber() {
 		return fmt.Errorf("%w: batch %s", ErrBatchNumberMissing, b.id)
 	}
