@@ -95,7 +95,7 @@ ORDER  BY o.expected_on, o.id;
 -- kind (opening_kind: bill or difference; '' otherwise) and every row its bill date and what stands to the
 -- company's credit with the supplier, exactly the supplier balance's on_account_paise
 -- (purchase.supplier_on_account_paise; lane OA round 1, review N-1): the alert names a numberless bill by
--- its date and says what was paid on account and is not yet applied.
+-- its date and says how much credit with the supplier is not yet applied.
 SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.due_on, p.outstanding_paise,
        p.opening_kind, p.bill_date,
        purchase.supplier_on_account_paise(sqlc.arg('tenant_id'), p.supplier_id)::bigint AS supplier_on_account_paise

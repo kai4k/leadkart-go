@@ -610,8 +610,8 @@ const (
 // a bill imported without its number, or `difference`) and a bill its date (bill_date), so the alert names
 // it; supplier_on_account_paise is what stands to the company's credit with the supplier, not yet applied:
 // exactly the supplier balance's on_account_paise (unapplied payment advances, opening advances and
-// on-account payments, debit notes that lowered no bill; review N-1), said in the alert (lane OA round 1;
-// all three additive, absent when zero).
+// on-account payments, debit notes that lowered no bill; review N-1), which the alert names as credit
+// with the supplier not yet applied (lane OA round 1; all three additive, absent when zero).
 type BillDueV1 struct {
 	Kind                   string    `json:"kind"`
 	BillID                 uuid.UUID `json:"bill_id,omitzero"`

@@ -2,7 +2,8 @@
 -- its supplier payments not yet applied (on_account_paise), its opening payables below zero (an opening
 -- advance or an on-account payment of the old books) and its issued debit notes that lowered no bill. The
 -- supplier balance (SupplierBalance's on_account_paise, the statement's figure) and the daily due-bill alert
--- ("Rs X paid on account to this supplier is not yet applied") both read it, so the two never disagree.
+-- ("Rs X credit with this supplier (advances, on-account payments, debit notes) is not yet applied") both
+-- read it, so the two never disagree.
 --
 -- A plain SQL function (STABLE, PARALLEL SAFE, not STRICT, no SET clause, SECURITY INVOKER): the tables'
 -- row-level security applies to its reads. Each sum reads the supplier's rows through its (tenant_id,

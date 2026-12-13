@@ -86,7 +86,7 @@ func TestPurchaseAlerts_AnOpeningBillWithoutANumberAndMoneyPaidOnAccount(t *test
 		bodies[n.Title()] = n.Body()
 	}
 	require.Equal(t, map[string]string{
-		"Opening bill of 10 Apr 2026 (no number, Carton Co) is 40 days overdue": "Rs 80.00 is still owed. Rs 25.00 paid on account to this supplier is not yet applied.",
+		"Opening bill of 10 Apr 2026 (no number, Carton Co) is 40 days overdue": "Rs 80.00 is still owed. Rs 25.00 credit with this supplier (advances, on-account payments, debit notes) is not yet applied.",
 		"PB-0004 (Box Co, BC-1) is 2 days overdue":                              "Rs 50.00 is still owed.",
 	}, bodies)
 }

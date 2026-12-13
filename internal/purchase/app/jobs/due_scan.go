@@ -56,7 +56,7 @@ type DueBill struct {
 	OpeningKind string
 	BillDate    time.Time
 	// SupplierOnAccountPaise is what stands to the company's credit with the supplier, not yet applied:
-	// exactly the supplier balance's on_account_paise (lane OA round 1, review N-1): the alert says so.
+	// exactly the supplier balance's on_account_paise (lane OA round 1, review N-1): the alert names it as credit not yet applied.
 	SupplierOnAccountPaise int64
 }
 

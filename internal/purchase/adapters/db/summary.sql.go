@@ -123,7 +123,7 @@ type DueBillAlertRowsRow struct {
 // kind (opening_kind: bill or difference; ” otherwise) and every row its bill date and what stands to the
 // company's credit with the supplier, exactly the supplier balance's on_account_paise
 // (purchase.supplier_on_account_paise; lane OA round 1, review N-1): the alert names a numberless bill by
-// its date and says what was paid on account and is not yet applied.
+// its date and says how much credit with the supplier is not yet applied.
 func (q *Queries) DueBillAlertRows(ctx context.Context, arg DueBillAlertRowsParams) ([]DueBillAlertRowsRow, error) {
 	rows, err := q.db.Query(ctx, dueBillAlertRows, arg.TenantID, arg.Until)
 	if err != nil {
