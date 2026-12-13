@@ -34,6 +34,7 @@ package assignmenthistorytest
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -127,4 +128,17 @@ func (r *FakeRepository) ForLead(tenantID tenant.ID, leadID crmlead.ID) []*assig
 		}
 	}
 	return out
+}
+
+// AddMany satisfies [assignmenthistory.Repository]: every entry, each of tenantID.
+func (r *FakeRepository) AddMany(ctx context.Context, tenantID tenant.ID, es []*assignmenthistory.Entry) error {
+	for _, e := range es {
+		if e.TenantID() != tenantID {
+			return errors.New("fake: an entry of another tenant in the batch")
+		}
+		if err := r.Add(ctx, e); err != nil {
+			return err
+		}
+	}
+	return nil
 }

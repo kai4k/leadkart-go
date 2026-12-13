@@ -33,6 +33,9 @@ type UserView struct {
 	LeftAt        time.Time
 	ReportsTo     string
 	RoleIDs       []string
+	// Mobile is the member's mobile (E.164; "" for none). The port shows it only to the member and to a
+	// caller who may manage the team.
+	Mobile string
 	// TenantDisplayName and TenantSlug name the company; set only by the platform's memberships read (RW3-1).
 	TenantDisplayName string
 	TenantSlug        string
@@ -264,6 +267,7 @@ func composeUserView(m *membership.Membership, p *person.Person) UserView {
 		LeftAt:        m.LeftAt().UTC(),
 		ReportsTo:     m.ReportsTo().String(),
 		RoleIDs:       roles,
+		Mobile:        m.Mobile(),
 	}
 }
 

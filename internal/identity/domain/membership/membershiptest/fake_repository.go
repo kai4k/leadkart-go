@@ -87,6 +87,9 @@ var _ membership.Repository = (*FakeRepository)(nil)
 // (uq_memberships_person_tenant). A person may be Active in several
 // tenants (ADR 0079).
 func (f *FakeRepository) Add(_ context.Context, m *membership.Membership) error {
+	if f.mobileTaken(m, nil) {
+		return membership.ErrMobileTaken
+	}
 	for _, existing := range f.rows {
 		if existing.PersonID() == m.PersonID() && existing.TenantID() == m.TenantID() {
 			return membership.ErrAlreadyMember
@@ -117,6 +120,11 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ms []*me
 			if existing.PersonID() == m.PersonID() && existing.TenantID() == tenantID {
 				return membership.ErrAlreadyMember
 			}
+		}
+	}
+	for i, m := range ms {
+		if f.mobileTaken(m, ms[:i]) {
+			return membership.ErrMobileTaken
 		}
 	}
 	for _, m := range ms {
@@ -186,6 +194,10 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id me
 		*stored = *snapshot // roll back mutations — mirror the adapter's no-persist branch
 		return nil
 	}
+	if f.mobileTaken(stored, nil) {
+		*stored = *snapshot // uq_memberships_tenant_mobile refused the write
+		return membership.ErrMobileTaken
+	}
 	return nil
 }
 
@@ -212,6 +224,8 @@ func cloneMembership(m *membership.Membership) *membership.Membership {
 		ReportsTo:          m.ReportsTo(),
 		CreatedBy:          m.CreatedBy(),
 		ImportID:           m.ImportID(),
+		Mobile:             m.Mobile(),
+		MobileSetByAdmin:   m.MobileSetByAdmin(),
 	})
 }
 
@@ -595,6 +609,34 @@ func (f *FakeRepository) CountByStatus(_ context.Context, tenantID tenant.ID) (m
 			out.Inactive++
 		case membership.StatusLeft:
 			out.Left++
+		}
+	}
+	return out, nil
+}
+
+// mobileTaken mirrors uq_memberships_tenant_mobile: m holds a mobile and has not left, and another
+// stored member of its tenant who has not left (or one of also, the batch before it) holds the same.
+func (f *FakeRepository) mobileTaken(m *membership.Membership, also []*membership.Membership) bool {
+	if m.Mobile() == "" || m.Status() == membership.StatusLeft {
+		return false
+	}
+	holds := func(o *membership.Membership) bool {
+		return o.ID() != m.ID() && o.TenantID() == m.TenantID() && o.Mobile() == m.Mobile() && o.Status() != membership.StatusLeft
+	}
+	for _, o := range f.rows {
+		if holds(o) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(also, holds)
+}
+
+// ListCurrentByMobiles answers, per mobile asked, the member of the tenant who has not left and holds it.
+func (f *FakeRepository) ListCurrentByMobiles(_ context.Context, tenantID tenant.ID, mobiles []string) (map[string]membership.MobileHolder, error) {
+	out := map[string]membership.MobileHolder{}
+	for _, m := range f.rows {
+		if m.TenantID() == tenantID && m.Mobile() != "" && m.Status() != membership.StatusLeft && slices.Contains(mobiles, m.Mobile()) {
+			out[m.Mobile()] = membership.MobileHolder{ID: m.ID(), SetByAdmin: m.MobileSetByAdmin()}
 		}
 	}
 	return out, nil

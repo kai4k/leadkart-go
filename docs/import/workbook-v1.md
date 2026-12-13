@@ -189,10 +189,27 @@ A batch names its product by `Product key`. `Manufacturer` and `Manufacturer key
 | `Terms (days)` | `terms_days` | whole |  |
 | `Business type` | `business_type` | text |  |
 | `Medicine system` | `medicine_system` | text |  |
+| `Owner mobile` | `owner_mobile` | text |  |
+| `Owner email` | `owner_email` | text |  |
 | `Notes` |  | text |  |
 | `Filled from` |  | text |  |
 
 The customer `Name` is the lead's title. `Contact name` is the person to speak to. A customer without a mobile number is identified by its source key.
+
+The full header, in order: `Source key`, `Name`, `Contact name`, `Address 1`, `Address 2`, `City`, `District`, `PIN`, `State`, `GSTIN`, `PAN`, `Drug licence numbers`, `Mobile`, `Email`, `Credit limit (₹)`, `Terms (days)`, `Business type`, `Medicine system`, `Owner mobile`, `Owner email`, `Notes`, `Filled from`. `Owner mobile` and `Owner email` were added within version 1 and are optional: a workbook without either column is read as before (the version stays `1`).
+
+### The customer's owner
+
+`Owner mobile` and `Owner email` name the team member who owns the customer: by the mobile on the member's membership in this company (an Indian mobile, as people write it), and by the member's sign-in email (case ignored). Only a current member matches: one who left the company never does. A mobile matches only when an admin set it (an administrator, LeadKart staff, the team import, or whoever added the member with it); a number a member typed into their own profile names nobody until an admin saves it.
+
+- A member holds the value: the customer is assigned to them as it lands. Its assignment history records the import as the reason.
+- Both columns name members, and different ones: the email wins. The row gets the note `owner_conflict` on `owner_mobile`.
+- Nobody holds the value yet: the customer lands unowned and waits for that member. The row gets the note `no_member` on the column, quoting the value masked (`****NNNN` for a mobile, `r***@domain` for an email). When a member with that mobile or email joins the company (a team import or an added user), is given that mobile by an admin, returns, or has their sign-in email changed to it by an admin, an approver or LeadKart staff, the customer is assigned to them. A customer someone assigned by hand meanwhile keeps that owner.
+- A value that is no mobile or no email is noted `invalid` (quoted masked the same way) and left out. It never holds the row.
+
+The dry run answers the same as the commit: the same assignment, the same notes.
+
+A customer with no owner after the import misses `owner`: it is in the row's and the customer's `missing_fields` (it blocks nothing) and in the "Complete your data" counts (`GET /crm/leads?missing=owner` lists them). It drops out as soon as the customer has an owner, whatever assigned it. A row that lands a customer without an owner answers `incomplete`, with `owner` among its gaps.
 
 ## Open bills (`opening_bills`)
 

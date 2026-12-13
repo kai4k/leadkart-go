@@ -56,7 +56,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -74,7 +75,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -94,7 +96,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -135,7 +138,9 @@ SET    stage                      = $2,
        address_line1              = $31,
        address_line2              = $32,
        drug_licence_numbers       = $33,
-       contact_person             = $34
+       contact_person             = $34,
+       pending_owner_mobile       = $35,
+       pending_owner_email        = $36
 WHERE  id = $1;
 
 -- name: ListLeadContactsByIDs :many
@@ -257,7 +262,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
@@ -301,7 +307,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  stage = 'converted'
@@ -328,6 +335,7 @@ WHERE  tenant_id = $1
            WHEN 'pincode'    THEN pincode = ''
            WHEN 'address'    THEN address_line1 IS NULL
            WHEN 'state_code' THEN state_code IS NULL
+           WHEN 'owner'      THEN assignee_membership_id IS NULL
            ELSE false
        END
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
@@ -353,7 +361,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  source_purchase_id IS NULL
@@ -379,6 +388,7 @@ WHERE  tenant_id = $1
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
            WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
            WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
@@ -403,7 +413,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL
@@ -426,6 +437,7 @@ WHERE  tenant_id = $1
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
            WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
            WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
@@ -451,7 +463,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        lost_at, lost_by_membership_id, lost_reason,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email
 FROM   crm.crm_leads l
 WHERE  l.tenant_id = $1
   AND  l.id IN (SELECT h.lead_id FROM crm.assignment_history h
@@ -480,6 +493,7 @@ WHERE  l.tenant_id = $1
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
            WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
            WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
   AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
@@ -491,8 +505,10 @@ LIMIT  sqlc.arg('page_size')::int;
 -- The workbook importer's customers (crmlead.NewImported) through CrmLeadRepository.AddMany: one
 -- multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is
 -- refused on a table with row-level security, and crm_leads has FORCE RLS (ADR 0080). An imported lead
--- carries no events, no assignee, no product ranges or dosage forms (the repository refuses one
--- that does); its extra profile (PAN, email) travels as JSON text, "{}" for none. A missing optional
+-- carries no events but Registered and, for a customer its import gave to the member it named
+-- (lane OW), Assigned: then its assignee, assignment instant and version travel too (NULL for none); a
+-- customer still waiting on its owner carries the keys. No product ranges or dosage forms (the repository
+-- refuses one that does); its extra profile (PAN, email) travels as JSON text, "{}" for none. A missing optional
 -- value travels as the array's neutral element and is stored NULL: '' for the nullable texts (phone,
 -- state code, the customer-profile columns), NULL for the uuids and the conversion instant.
 -- uq_crm_leads_tenant_manual_phone refuses a phone the company already holds (a present one only).
@@ -503,7 +519,8 @@ INSERT INTO crm.crm_leads (
     has_drug_licence, has_gst, gst_verified,
     gstin, address_line1, address_line2, drug_licence_numbers, contact_person, extra_profile,
     import_id, source_key, converted_at, converted_by_membership_id,
-    created_at, created_by_membership_id, operator_person_id
+    created_at, created_by_membership_id, operator_person_id,
+    assignee_membership_id, assigned_at, assignment_version, pending_owner_mobile, pending_owner_email
 )
 SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
        u.contact_name, NULLIF(u.phone_e164, ''), u.city, u.district, NULLIF(u.state_code, ''), u.pincode,
@@ -512,7 +529,8 @@ SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
        NULLIF(u.gstin, ''), NULLIF(u.address_line1, ''), NULLIF(u.address_line2, ''),
        NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''), u.extra_profile::jsonb,
        u.import_id, NULLIF(u.source_key, ''), u.converted_at, u.converted_by_membership_id,
-       u.created_at, u.created_by_membership_id, u.operator_person_id
+       u.created_at, u.created_by_membership_id, u.operator_person_id,
+       u.assignee_membership_id, u.assigned_at, u.assignment_version, NULLIF(u.pending_owner_mobile, ''), NULLIF(u.pending_owner_email, '')
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(stages)::text[]) AS stage,
                unnest(sqlc.arg(temperatures)::text[]) AS temperature,
@@ -541,7 +559,12 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(converted_by_membership_ids)::uuid[]) AS converted_by_membership_id,
                unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at,
                unnest(sqlc.arg(created_by_membership_ids)::uuid[]) AS created_by_membership_id,
-               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id) AS u;
+               unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
+               unnest(sqlc.arg(assignee_membership_ids)::uuid[]) AS assignee_membership_id,
+               unnest(sqlc.arg(assigned_ats)::timestamptz[]) AS assigned_at,
+               unnest(sqlc.arg(assignment_versions)::bigint[]) AS assignment_version,
+               unnest(sqlc.arg(pending_owner_mobiles)::text[]) AS pending_owner_mobile,
+               unnest(sqlc.arg(pending_owner_emails)::text[]) AS pending_owner_email) AS u;
 
 -- name: ListCrmLeadIDsBySourceKeys :many
 -- The keys among `keys` some customer of the company carries as the key an import landed it under (the
@@ -572,3 +595,65 @@ SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  assignee_membership_id = ANY(sqlc.arg('member_ids')::uuid[]);
+
+-- name: ListCrmLeadIDsByPendingOwners :many
+-- The owner relink (lane OW): the company's customers waiting on one of the member keys, oldest first, at
+-- most row_limit of them (the relink works in bounded batches). Served by the two partial indexes.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+  AND  (pending_owner_mobile = ANY(sqlc.arg(mobiles)::text[]) OR pending_owner_email = ANY(sqlc.arg(emails)::text[]))
+ORDER  BY created_at, id
+LIMIT  sqlc.arg(row_limit)::int;
+
+-- name: ListPendingOwnersOfCrmLeads :many
+-- The keys the given customers of the tenant still wait on, locked in id order (the relink resolves the
+-- owner of exactly the keys it then settles; one lock order with ListCrmLeadsForUpdate, which follows in
+-- the same transaction). A customer that waits on nobody is absent. tenant_id is bound on top of RLS.
+SELECT id, COALESCE(pending_owner_mobile, '')::text AS pending_owner_mobile, COALESCE(pending_owner_email, '')::text AS pending_owner_email
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+  AND  id = ANY(sqlc.arg(ids)::uuid[])
+  AND  (pending_owner_mobile IS NOT NULL OR pending_owner_email IS NOT NULL)
+ORDER  BY id
+FOR UPDATE;
+
+-- name: ListCrmLeadsForUpdate :many
+-- CrmLeadRepository.UpdateByIDs: the leads, locked in id order (one lock order for every batch writer). tenant_id
+-- is bound on top of RLS.
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+  AND  id = ANY(sqlc.arg(ids)::uuid[])
+ORDER  BY id
+FOR UPDATE;
+
+-- name: UpdateCrmLeadOwners :exec
+-- CrmLeadRepository.UpdateByIDs: the owner columns of many leads in one statement (the relink changes
+-- nothing else: the assignee, when and which version, and the keys still waited on). The rows are locked by
+-- ListCrmLeadsForUpdate in the same transaction.
+UPDATE crm.crm_leads l
+SET    assignee_membership_id = u.assignee_membership_id,
+       assigned_at            = u.assigned_at,
+       assignment_version     = u.assignment_version,
+       pending_owner_mobile   = NULLIF(u.pending_owner_mobile, ''),
+       pending_owner_email    = NULLIF(u.pending_owner_email, '')
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(assignee_membership_ids)::uuid[]) AS assignee_membership_id,
+               unnest(sqlc.arg(assigned_ats)::timestamptz[]) AS assigned_at,
+               unnest(sqlc.arg(assignment_versions)::bigint[]) AS assignment_version,
+               unnest(sqlc.arg(pending_owner_mobiles)::text[]) AS pending_owner_mobile,
+               unnest(sqlc.arg(pending_owner_emails)::text[]) AS pending_owner_email) AS u
+WHERE  l.id = u.id;

@@ -209,6 +209,10 @@ func customersSheet() Sheet {
 		whole("Terms (days)", "terms_days"),
 		text("Business type", "business_type"),
 		text("Medicine system", "medicine_system"),
+		// Lane OW: the member who owns the customer, by mobile or sign-in email (both optional; an older v1
+		// workbook without them is read as before).
+		text("Owner mobile", "owner_mobile"),
+		text("Owner email", "owner_email"),
 	)
 	s.Kinds = []KindRoute{
 		{Kind: "customers", Path: "/api/v1/crm/customers/bulk", Members: membersOf(s.Columns, "credit_limit", "terms_days")},

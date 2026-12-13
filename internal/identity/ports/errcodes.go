@@ -379,6 +379,10 @@ const (
 	// 409 surface.
 	ErrCodeUserAlreadyActive = "user_already_active"
 
+	// ErrCodeMobileTaken — another current member of the company holds the mobile (lane OW): one
+	// number names one member. 409 surface, with errors{mobile:[mobile_taken]}.
+	ErrCodeMobileTaken = "mobile_taken"
+
 	// ErrCodeUserLeft — switching off a member who has left (ADR 0079): the way back is
 	// reactivation. 409 surface.
 	ErrCodeUserLeft = "user_left"

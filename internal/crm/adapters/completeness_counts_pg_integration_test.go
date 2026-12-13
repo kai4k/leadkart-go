@@ -59,10 +59,14 @@ func TestCompletenessCounts_Crm_MatchTheDomain(t *testing.T) {
 				p.AddressLine1 = ""
 			case crmlead.FieldStateCode:
 				p.StateCode = ""
+			case crmlead.FieldOwner:
 			default:
 				t.Fatalf("no case for customer field %q", field)
 			}
 			l := importedCustomer(t, tid, p, ids.NewV7().String(), "", uuid.New())
+			if field != crmlead.FieldOwner {
+				ownedBy(t, l, uuid.NewString())
+			}
 			require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{l}))
 
 			require.Equal(t, []string{field}, completeness.Fields(l.MissingFields()))
@@ -111,6 +115,7 @@ func TestCompletenessCounts_Crm_CountRecordsNotGaps(t *testing.T) {
 	tid := tenant.ID(ids.NewV7().String())
 	full := crmlead.Profile{ContactName: "Sharma Medicals", PhoneE164: "+919876500013", Pincode: "411001", AddressLine1: "Shop 4", StateCode: "27"}
 	complete := importedCustomer(t, tid, full, ids.NewV7().String(), "", uuid.New())
+	ownedBy(t, complete, uuid.NewString())
 	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{complete}))
 	require.Empty(t, complete.MissingFields())
 
@@ -122,6 +127,7 @@ func TestCompletenessCounts_Crm_CountRecordsNotGaps(t *testing.T) {
 	twoGaps := full
 	twoGaps.PhoneE164, twoGaps.Pincode, twoGaps.AddressLine1 = "+919876500014", "", ""
 	gappy := importedCustomer(t, tid, twoGaps, ids.NewV7().String(), "", uuid.New())
+	ownedBy(t, gappy, uuid.NewString())
 	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{gappy}))
 	require.ElementsMatch(t, []string{crmlead.FieldPincode, crmlead.FieldAddress}, completeness.Fields(gappy.MissingFields()))
 

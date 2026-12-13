@@ -5,11 +5,12 @@
 -- Every predicate is ListCustomerCrmLeadsPage's ?missing= filter and mirrors CrmLead.MissingFields
 -- (TestCompletenessCounts_Crm_MatchTheDomain holds them equal).
 SELECT count(*)::bigint AS records,
-       count(*) FILTER (WHERE phone_e164 IS NULL OR pincode = '' OR address_line1 IS NULL OR state_code IS NULL)::bigint AS incomplete,
+       count(*) FILTER (WHERE phone_e164 IS NULL OR pincode = '' OR address_line1 IS NULL OR state_code IS NULL OR assignee_membership_id IS NULL)::bigint AS incomplete,
        count(*) FILTER (WHERE phone_e164 IS NULL)::bigint AS phone,
        count(*) FILTER (WHERE pincode = '')::bigint AS pincode,
        count(*) FILTER (WHERE address_line1 IS NULL)::bigint AS address,
-       count(*) FILTER (WHERE state_code IS NULL)::bigint AS state_code
+       count(*) FILTER (WHERE state_code IS NULL)::bigint AS state_code,
+       count(*) FILTER (WHERE assignee_membership_id IS NULL)::bigint AS owner
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    stage = 'converted';

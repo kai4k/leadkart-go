@@ -553,6 +553,8 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 		AddressLine2:                 pgconv.ZeroToNil(p.AddressLine2),
 		DrugLicenceNumbers:           pgconv.ZeroToNil(p.DrugLicenceNumbers),
 		ContactPerson:                pgconv.ZeroToNil(p.ContactPerson),
+		PendingOwnerMobile:           pgconv.ZeroToNil(l.PendingOwner().Mobile),
+		PendingOwnerEmail:            pgconv.ZeroToNil(l.PendingOwner().Email),
 	})
 }
 
@@ -646,6 +648,7 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 		LostByMembershipID:      uuidStringOrEmpty(row.LostByMembershipID),
 		LostReason:              row.LostReason,
 		CreatedAt:               pgconv.TimeFromPg(row.CreatedAt),
+		PendingOwner:            crmlead.OwnerKeys{Mobile: deref(row.PendingOwnerMobile), Email: deref(row.PendingOwnerEmail)},
 		CreatedByMembershipID:   uuidStringOrEmpty(row.CreatedByMembershipID),
 		Origin:                  originOf(row),
 		OperatorPersonID:        pgconv.UUIDFromPg(row.OperatorPersonID),

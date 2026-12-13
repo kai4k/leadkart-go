@@ -208,6 +208,8 @@ type CrmLead struct {
 	// reassignment, under the lead's row lock, so consumers order assignments by it rather than by
 	// any server's clock (review G4 final M-6).
 	assignmentVersion int64
+	// pendingOwner is the owner an imported customer nobody owns waits for (lane OW); zero otherwise.
+	pendingOwner OwnerKeys
 
 	// Lifecycle metadata.
 	convertedAt             time.Time
@@ -426,6 +428,7 @@ type Snapshot struct {
 	CreatedByMembershipID   string
 	Origin                  *bulkimport.Origin
 	OperatorPersonID        uuid.UUID
+	PendingOwner            OwnerKeys
 
 	ProfileUpdatedAt             time.Time
 	ProfileUpdatedByMembershipID string
@@ -455,6 +458,7 @@ func UnmarshalFromDB(s Snapshot) *CrmLead {
 		createdByMembershipID:   s.CreatedByMembershipID,
 		origin:                  s.Origin,
 		operatorPersonID:        s.OperatorPersonID,
+		pendingOwner:            s.PendingOwner,
 
 		profileUpdatedAt:             s.ProfileUpdatedAt,
 		profileUpdatedByMembershipID: s.ProfileUpdatedByMembershipID,
@@ -592,6 +596,7 @@ func (l *CrmLead) assign(newAssignee, assignedBy, actOperatorID, reason, batchID
 	}
 	previous := l.assigneeMembershipID
 	l.assigneeMembershipID = newAssignee
+	l.pendingOwner = OwnerKeys{} // an owner by any path ends the wait (a hand assignment wins)
 	l.assignedAt = now
 	l.assignmentVersion++
 	l.recordEvent(AssignedEvent{

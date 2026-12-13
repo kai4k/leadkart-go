@@ -472,6 +472,8 @@ func writeCredentialError(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserAlreadyActive, "the member is already active")
 	case errors.Is(err, command.ErrMemberNotLeft):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserNotLeft, "this member is switched off; activate them")
+	case writeMobileRefusal(w, err):
+		// lane OW: reactivating a leaver whose mobile another current member took meanwhile.
 	case errors.Is(err, command.ErrEmailTaken):
 		httpanswer.WriteFieldProblem(w, http.StatusConflict, ErrCodeEmailTaken, "the email is already in use",
 			map[string][]string{"email": {ErrCodeEmailTaken}})

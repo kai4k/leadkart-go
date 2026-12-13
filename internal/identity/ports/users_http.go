@@ -58,6 +58,7 @@ func readUserDto(ctx context.Context, a app.Application, tid tenant.ID, id membe
 		return UserDto{}, err
 	}
 	dto := projectUserViewToDto(view)
+	dto.Mobile = mobileFor(ctx, view)
 	if dto.Status == membership.StatusLeft.String() {
 		// one index probe, for a member who left only. Kept in the request goroutine on purpose
 		// (LVR-M16): read side by side in goroutines, a panic in either would escape the HTTP recoverer.
@@ -189,7 +190,9 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			NextCursor: page.NextCursor,
 		}
 		for _, v := range page.Items {
-			out.Users = append(out.Users, projectUserViewToDto(v))
+			dto := projectUserViewToDto(v)
+			dto.Mobile = mobileFor(r.Context(), v)
+			out.Users = append(out.Users, dto)
 		}
 		if err := attachHandovers(r.Context(), a, tenant.ID(tid), out.Users); err != nil {
 			log.ErrorContext(r.Context(), "list users: handovers failed", "err", err)
@@ -294,6 +297,7 @@ func handleUpdateUserProfile(log *slog.Logger, a app.Application) http.Handler {
 			Designation:   req.Designation,
 			Department:    req.Department,
 			StatusMessage: req.StatusMessage,
+			Mobile:        req.Mobile,
 			Actor:         authn.AuthorityFrom(r.Context()),
 		})
 		writeUserResult(w, log, r, a, tenant.ID(tid), id, err)
@@ -738,6 +742,7 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 			Password:              req.Password,
 			FirstName:             req.FirstName,
 			LastName:              req.LastName,
+			Mobile:                req.Mobile,
 			CreatedByMembershipID: callerMembership,
 			Actor:                 authn.AuthorityFrom(r.Context()),
 		})
@@ -750,6 +755,8 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTextRefusal(w, err)
+			return
+		case writeMobileRefusal(w, err):
 			return
 		case errors.Is(err, command.ErrStaffEmail):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeStaffEmail,
@@ -815,6 +822,8 @@ func writeUserMutationError(w http.ResponseWriter, log *slog.Logger, r *http.Req
 	case errors.Is(err, membership.ErrNotFound),
 		errors.Is(err, command.ErrUserNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeUserNotFound, "")
+	case writeMobileRefusal(w, err):
+		// lane OW: a bad or taken mobile, under the field `mobile`.
 	case errors.Is(err, membership.ErrLeft):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserLeft, "this member has left; reactivate them")
 	case errors.Is(err, membership.ErrInvalid):
@@ -1010,4 +1019,30 @@ func handleSearchMembers(log *slog.Logger, a app.Application) http.Handler {
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// mobileFor is the member's mobile as this caller may read it: the member's own, or any member's
+// for a caller who may manage the team (identity.users.update); "" for anyone else (lane OW). The
+// member picker and every other company never carry it.
+func mobileFor(ctx context.Context, v query.UserView) string {
+	if authn.MaySelfOrSatisfy(ctx, v.MembershipID, permission.IdentityPermissions.Users.Update) {
+		return v.Mobile
+	}
+	return ""
+}
+
+// writeMobileRefusal answers a refused member mobile (lane OW) and reports whether it did: not an
+// Indian mobile number is 422 validation_failed, another current member's is 409 mobile_taken, both
+// under the field `mobile` and never echoing the number.
+func writeMobileRefusal(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, membership.ErrMobileInvalid):
+		writeFieldInvalid(w, "mobile", FieldCodeInvalidPhone)
+	case errors.Is(err, membership.ErrMobileTaken):
+		httpanswer.WriteFieldProblem(w, http.StatusConflict, ErrCodeMobileTaken,
+			"another member of this company has this mobile", map[string][]string{"mobile": {ErrCodeMobileTaken}})
+	default:
+		return false
+	}
+	return true
 }

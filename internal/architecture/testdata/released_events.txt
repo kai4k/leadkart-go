@@ -653,6 +653,8 @@ identity.membership_profile_updated.v1 $ object required
 identity.membership_profile_updated.v1 department string required
 identity.membership_profile_updated.v1 designation string required
 identity.membership_profile_updated.v1 membership_id string required
+identity.membership_profile_updated.v1 mobile_changed boolean optional
+identity.membership_profile_updated.v1 mobile_set_by_admin boolean optional
 identity.membership_profile_updated.v1 occurred_at_utc string required
 identity.membership_profile_updated.v1 person_id string required
 identity.membership_profile_updated.v1 status_message string required
@@ -727,6 +729,8 @@ identity.person_created.v1 occurred_at_utc string required
 identity.person_created.v1 person_id string required
 identity.person_email_changed.v1 $ object required
 identity.person_email_changed.v1 changed_by string required
+identity.person_email_changed.v1 changed_by_another boolean optional
+identity.person_email_changed.v1 membership_id string optional
 identity.person_email_changed.v1 moved_to_person_id string optional
 identity.person_email_changed.v1 new_email string required
 identity.person_email_changed.v1 notify_membership_id string optional

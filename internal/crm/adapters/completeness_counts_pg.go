@@ -52,5 +52,6 @@ func (c *CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([
 			{Kind: completeness.KindCustomer, Field: crmlead.FieldPincode, Records: row.Pincode},
 			{Kind: completeness.KindCustomer, Field: crmlead.FieldAddress, Records: row.Address},
 			{Kind: completeness.KindCustomer, Field: crmlead.FieldStateCode, Records: row.StateCode},
+			{Kind: completeness.KindCustomer, Field: crmlead.FieldOwner, Records: row.Owner},
 		}, nil
 }

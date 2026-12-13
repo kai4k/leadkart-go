@@ -78,7 +78,7 @@ func TestImportCustomers_LandsConvertedLeadsOfSourceImported(t *testing.T) {
 	res := r.commit(t, imp,
 		command.ImportCustomerRow{Key: "C1", Name: "Sharma Medicals", Phone: "9829012345", Pincode: "302001", AddressLine1: "Shop 4", State: "Rajasthan"},
 		command.ImportCustomerRow{Key: "C2", Name: "Gupta Pharma"})
-	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateIncomplete}, states(res))
+	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete, bulkimport.StateIncomplete}, states(res)) // lane OW: nobody owns them
 
 	l, err := r.leads.GetByID(t.Context(), importTenant, crmlead.ID(res.Rows[0].ID))
 	require.NoError(t, err)
@@ -86,7 +86,7 @@ func TestImportCustomers_LandsConvertedLeadsOfSourceImported(t *testing.T) {
 	require.Equal(t, crmlead.SourceImported, l.Source())
 	require.Equal(t, bulkimport.Origin{ImportID: imp, SourceKey: "C1"}, *l.Origin())
 	require.Equal(t, r.actor.MembershipID.String(), l.CreatedByMembershipID())
-	require.Equal(t, []string{"phone", "pincode", "address", "state_code"}, gapFields(res.Rows[1]))
+	require.Equal(t, []string{"phone", "pincode", "address", "state_code", "owner"}, gapFields(res.Rows[1]))
 
 	require.Len(t, r.events.events, 1)
 	ev, ok := r.events.events[0].(integrationevents.CustomersImportedV1)
@@ -94,7 +94,7 @@ func TestImportCustomers_LandsConvertedLeadsOfSourceImported(t *testing.T) {
 	require.Len(t, ev.LeadIDs, 2)
 	require.Equal(t, imp, ev.ImportID)
 	require.Equal(t, 2, ev.Created) // Created counts the incomplete row too
-	require.Equal(t, 1, ev.Incomplete)
+	require.Equal(t, 2, ev.Incomplete)
 }
 
 func gapFields(l bulkimport.Landed) []string {
