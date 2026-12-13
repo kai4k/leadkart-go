@@ -26,6 +26,13 @@ type Size struct {
 	// Problems adds one row of each problem class ([ProblemRows]) and one cell of each class the
 	// importer itself warns about (an HSN typed as a number, a formula with no stored value).
 	Problems bool
+	// OnAccount adds to Open bills (lane OA, owner 2026-12-14), after the first customer's bills: a numbered
+	// on-account receipt ([KeyOnAccountReceipt]), one without a number and two bills without a number; after
+	// the first supplier's: a numbered on-account payment carrying a due date and a bill amount (which do
+	// not apply), one without a number and a bill without a number; and, last, the numbered receipt again
+	// under another key ([KeyOnAccountRepeat]): with Customers = bulkimport.MaxRows it sits in the
+	// receivables' second chunk. It needs a customer and a supplier.
+	OnAccount bool
 }
 
 // Small is a workbook of a few rows per sheet.
@@ -64,6 +71,19 @@ const (
 	unknownCustomerKey  = "C-UNKNOWN"
 	retiredGSTPercent   = "12"
 	firstProductSKU     = "SKU-P0001"
+)
+
+// The rows [Size.OnAccount] adds: on-account receipts and payments, with a number and without, bills
+// without a number (they land incomplete), and the numbered receipt again under another key.
+const (
+	KeyOnAccountReceipt         = "OA-C0001-1"
+	KeyOnAccountReceiptNoNumber = "OA-C0001-N"
+	KeyOnAccountPayment         = "OA-S0001-1"
+	KeyOnAccountPaymentNoNumber = "OA-S0001-N"
+	KeyOnAccountRepeat          = "OA-C0001-1#2"
+	KeyBillNoNumber             = "OB-C0001-NONUM-1"
+	KeyBillNoNumberAgain        = "OB-C0001-NONUM-2"
+	KeySupplierBillNoNumber     = "OB-S0001-NONUM-1"
 )
 
 // ProblemRows are the rows [Size.Problems] adds, each with the state and code Go is meant to give
@@ -351,19 +371,30 @@ func (g *gen) bills(s workbook.Sheet, size Size) {
 		for n := 1; n <= size.BillsPerParty; n++ {
 			g.put(s, g.bill("Customer", party, n))
 		}
+		if i == 1 && size.OnAccount {
+			g.onAccount(s, "Customer")
+		}
 	}
 	for i := 1; i <= size.Suppliers; i++ {
 		party := fmt.Sprintf("S%04d", i)
 		for n := 1; n <= size.BillsPerParty; n++ {
 			g.put(s, g.bill("Supplier", party, n))
 		}
+		if i == 1 && size.OnAccount {
+			g.onAccount(s, "Supplier")
+		}
 	}
 	if size.Customers > 0 {
-		// One opening difference: no bill number, which only a bill needs.
+		// One opening difference: it has no bill number.
 		g.put(s, map[string]any{
 			"Source key": "OB-C0001-DIFF", "Party kind": "Customer", "Party key": "C0001", "Entry": "Opening difference",
 			"Bill date": CutOver, "Open amount (₹)": -250,
 		})
+	}
+	if size.OnAccount && size.Customers > 0 {
+		repeat := onAccountRow("Customer", KeyOnAccountRepeat)
+		repeat["Bill number"] = "RCPT/C0001/0001"
+		g.put(s, repeat)
 	}
 	if !size.Problems {
 		return
@@ -378,6 +409,44 @@ func (g *gen) bills(s workbook.Sheet, size Size) {
 		suffixed := g.bill("Customer", "C0001", 1)
 		suffixed["Source key"] = KeyBillSuffixed
 		g.put(s, suffixed)
+	}
+}
+
+// onAccount writes the first party's on-account entries and bills without a number ([Size.OnAccount]).
+func (g *gen) onAccount(s workbook.Sheet, partyKind string) {
+	if partyKind == "Customer" {
+		numbered := onAccountRow(partyKind, KeyOnAccountReceipt)
+		numbered["Bill number"] = "RCPT/C0001/0001"
+		g.put(s, numbered)
+		g.put(s, onAccountRow(partyKind, KeyOnAccountReceiptNoNumber))
+		for _, key := range []string{KeyBillNoNumber, KeyBillNoNumberAgain} {
+			bill := g.bill(partyKind, "C0001", 1)
+			bill["Source key"] = key
+			delete(bill, "Bill number")
+			g.put(s, bill)
+		}
+		return
+	}
+	numbered := onAccountRow(partyKind, KeyOnAccountPayment)
+	numbered["Bill number"], numbered["Due date"], numbered["Bill amount (₹)"] = "PMT/S0001/0001", "2026-04-14", 900
+	g.put(s, numbered)
+	g.put(s, onAccountRow(partyKind, KeyOnAccountPaymentNoNumber))
+	bill := g.bill(partyKind, "S0001", 1)
+	bill["Source key"] = KeySupplierBillNoNumber
+	delete(bill, "Bill number")
+	g.put(s, bill)
+}
+
+// onAccountRow is an on-account entry of the first party of partyKind without a number: a receipt of a
+// customer, a payment to a supplier, a credit of 500 rupees.
+func onAccountRow(partyKind, key string) map[string]any {
+	party, entry := "C0001", "On-account receipt"
+	if partyKind == "Supplier" {
+		party, entry = "S0001", "On-account payment"
+	}
+	return map[string]any{
+		"Source key": key, "Party kind": partyKind, "Party key": party, "Entry": entry,
+		"Bill date": "2026-03-15", "Open amount (₹)": -500,
 	}
 }
 

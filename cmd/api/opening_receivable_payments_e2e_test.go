@@ -38,6 +38,7 @@ type openingReceivableWorld struct {
 	owner        registeredTenant
 	headers      map[string]string
 	receivableID string
+	leadID       string
 }
 
 func newOpeningReceivableWorld(t *testing.T, prefix string) *openingReceivableWorld {
@@ -67,7 +68,7 @@ func newOpeningReceivableWorld(t *testing.T, prefix string) *openingReceivableWo
 	if err := repo.AddMany(t.Context(), tid, []*openingreceivable.OpeningReceivable{entry}); err != nil {
 		t.Fatalf("post the opening receivable: %v", err)
 	}
-	return &openingReceivableWorld{f: f, owner: owner, headers: map[string]string{"X-Forwarded-For": "198.51.100.18"}, receivableID: entry.ID().String()}
+	return &openingReceivableWorld{f: f, owner: owner, headers: map[string]string{"X-Forwarded-For": "198.51.100.18"}, receivableID: entry.ID().String(), leadID: lead.ID}
 }
 
 // POST /api/v1/orders/opening-receivables/{id}/payments through the real mux (final review I4): a
@@ -146,5 +147,37 @@ func TestE2E_OpeningReceivablePayments_RecordsAReceiptOnce(t *testing.T) {
 	}
 	if n := payments(); n != 1 {
 		t.Fatalf("%d payments, want only the one receipt", n)
+	}
+}
+
+// An on-account receipt (lane OA, owner 2026-12-14) is a credit on the customer's account, never a bill: a
+// receipt against it is 409 on_account_not_payable, and nothing is written.
+func TestE2E_OpeningReceivablePayments_RefusesAnOnAccountReceipt(t *testing.T) {
+	w := newOpeningReceivableWorld(t, "oapay")
+	tid := tenant.ID(w.owner.TenantID)
+	entry, err := openingreceivable.New(openingreceivable.NewInput{
+		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: w.leadID, Kind: openingreceivable.KindOnAccount,
+		Number: "RCPT-1", BillDate: time.Date(2026, 4, 12, 0, 0, 0, 0, time.UTC), OpenPaise: -50000, ImportID: uuid.NewString(),
+		Actor: membership.ID(w.owner.MembershipID), Now: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := ordersadapters.NewOpeningReceivableRepository(w.f.Pool, pg.NewTransactor(w.f.Pool))
+	if err := repo.AddMany(t.Context(), tid, []*openingreceivable.OpeningReceivable{entry}); err != nil {
+		t.Fatalf("post the on-account receipt: %v", err)
+	}
+	id := entry.ID().String()
+	h := map[string]string{"X-Command-Id": uuid.NewString()}
+	for k, v := range w.headers {
+		h[k] = v
+	}
+	r := w.f.doWithHeaders(t, http.MethodPost, "/api/v1/orders/opening-receivables/"+id+"/payments", w.owner.AccessToken,
+		ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100, ExternalReference: "UTR-OA"}, h)
+	if r.status != http.StatusConflict || errorCode(t, r.body) != "on_account_not_payable" {
+		t.Fatalf("a receipt against an on-account receipt = %d %s, want 409 on_account_not_payable", r.status, r.body)
+	}
+	if n := ownerCount(t, w.f.Pool, `SELECT count(*) FROM orders.payments WHERE opening_receivable_id = $1`, id); n != 0 {
+		t.Fatalf("the refused receipt recorded %d payments", n)
 	}
 }
