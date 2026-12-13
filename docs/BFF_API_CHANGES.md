@@ -1205,7 +1205,7 @@ A goods receipt and a debit note that returns goods are sagas. Purchase saves th
 ## 5v. Event-shape fixes before the baseline (branch `conf/lane-x6a`)
 
 - **Notification category renamed `members_imported` to `members_added`** (also the source type; `GET /notifications` filter and the `category` enum in `openapi.yaml`). It covers a manual add as well as an import chunk, so the old name was wrong. The inbox's category copy keys on the new value. The topic `identity.members_imported.v1` is unchanged (import-only, the import log's fact). Pre-launch: no alias for the old value.
-- **A manager who adds their own report is no longer told of it** (both the manual and the import path): `identity.members_registered.v1` now names who did it, and the notice is skipped when that member is the manager.
+- **A manager who adds their own report is no longer told of it** (both the manual and the import path): `identity.members_registered.v1` gains `created_by_membership_id` (absent on a system path), and the notice is skipped when that member is the manager. No HTTP shape changes.
 
 ## 5. Not decided yet (do not build around these)
 

@@ -196,7 +196,7 @@ func New(id ID, personID person.ID, tenantID tenant.ID, createdBy ID, now time.T
 		joinedAt:  now,
 		createdBy: createdBy,
 	}
-	m.record(Registered{MembershipID: id, PersonID: personID, TenantID: tenantID, Source: SourceManual, At: now})
+	m.record(Registered{MembershipID: id, PersonID: personID, TenantID: tenantID, Source: SourceManual, CreatedBy: createdBy, At: now})
 	return m, nil
 }
 

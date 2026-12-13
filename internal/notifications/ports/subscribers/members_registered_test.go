@@ -134,3 +134,29 @@ func TestMembersRegistered_BodyFollowsTheSource(t *testing.T) {
 		})
 	}
 }
+
+// M-2: a manager who added their own report is not told of it, on either path (owner decision D4); the
+// other managers of the same event still are, and so is a manager when someone else added the report.
+func TestMembersRegistered_ASelfAddingManagerIsNotTold(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"manual", "import"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			repo := notificationtest.NewFakeRepository()
+			sub := newRegisteredSub(repo)
+			tid, self, other := uuid.New(), uuid.New(), uuid.New()
+			require.NoError(t, sub.Handle(t.Context(), &identityevents.MembersRegisteredV1{
+				TenantIDClaim: tid, Source: source, CreatedByMembershipID: self,
+				Items: []identityevents.MemberRegisteredItem{item(self, true), item(other, true)},
+			}))
+			require.Empty(t, noticesFor(t, repo, tid, self), "the actor is the manager: nothing to tell")
+			require.Len(t, noticesFor(t, repo, tid, other), 1, "another manager of the event is told")
+
+			require.NoError(t, sub.Handle(t.Context(), &identityevents.MembersRegisteredV1{
+				TenantIDClaim: tid, Source: source, CreatedByMembershipID: other,
+				Items: []identityevents.MemberRegisteredItem{item(self, true)},
+			}))
+			require.Len(t, noticesFor(t, repo, tid, self), 1, "someone else added the report: the manager is told")
+		})
+	}
+}

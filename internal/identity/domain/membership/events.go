@@ -47,6 +47,9 @@ type Registered struct {
 	// ReportsToActive is whether ReportsTo was an Active member when the member joined.
 	ReportsToActive bool
 	Source          Source
+	// CreatedBy is the member who made this one; zero on a system path (a first admin, or platform staff
+	// importing inside the operator scope, who have no membership in the company).
+	CreatedBy ID
 	// ImportID is the import that created the member, canonical; empty for a manual add.
 	ImportID string
 	At       time.Time
