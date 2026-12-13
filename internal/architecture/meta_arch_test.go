@@ -11,9 +11,9 @@
 //  1. ACTIVE: the ADR contains a `## Fitness function` section, and every
 //     test that section names exists in the repository (any `func Test…`
 //     of a *_test.go file: TestArch_, TestMeta_, TestE2E_ and unit tests
-//     alike). A name ending in `*` is a pattern and must match at least
-//     one test. A name followed by ", removed" or "(removed" is history,
-//     not a reference.
+//     alike). A name holding `*` is a pattern and must match at least
+//     one test (`*` anywhere, as a glob). There is no escape: the
+//     history of a removed test lives outside the section.
 //
 //  2. CONVENTION-ONLY: the ADR contains the exact marker
 //     `**Fitness function:** convention-only — not mechanically
@@ -55,9 +55,8 @@ var (
 	adrConventionRE     = regexp.MustCompile(`\*\*Fitness function:\*\*\s*convention-only`)
 	adrFitnessHeadingRE = regexp.MustCompile(`(?m)^##\s+Fitness function\b.*$`)
 	adrNextHeadingRE    = regexp.MustCompile(`(?m)^##\s`)
-	// adrTestNameRE matches a test name, or a `*` pattern; adrRemovedRE reads what follows it.
-	adrTestNameRE = regexp.MustCompile(`\bTest[A-Z0-9_][A-Za-z0-9_]*\*?`)
-	adrRemovedRE  = regexp.MustCompile("^`?(,\\s*|\\s*\\()removed\\b")
+	// adrTestNameRE matches a test name, or a glob of test names (`*` anywhere, path.Match semantics).
+	adrTestNameRE = regexp.MustCompile(`\bTest[A-Z0-9_][A-Za-z0-9_*]*`)
 	testFuncRE    = regexp.MustCompile(`(?m)^func\s+(Test[A-Z0-9_]\w*)\s*\(`)
 )
 
@@ -94,9 +93,6 @@ func checkADRFitnessFunctionRefs(t *testing.T, root, ext string) []finding {
 		named := 0
 		for _, m := range adrTestNameRE.FindAllStringIndex(section, -1) {
 			ref := section[m[0]:m[1]]
-			if adrRemovedRE.MatchString(section[m[1]:]) {
-				continue // history: the ADR records a test that is gone
-			}
 			named++
 			if !testResolves(ref, tests) {
 				out = append(out, finding{key: key + ":" + ref, msg: "the Fitness function section names a test that does not exist (a `*` pattern must match one); restore the test or fix the reference"})
@@ -122,14 +118,14 @@ func fitnessSection(text string) (string, bool) {
 	return body, true
 }
 
-// testResolves reports whether ref names a test, or, ending in `*`, is the prefix of at least one.
+// testResolves reports whether ref names a test, or, holding a `*`, matches at least one as a glob
+// (path.Match: `*` anywhere, so `TestE2E_*Saga_*` needs a Saga test, not just any e2e test).
 func testResolves(ref string, tests map[string]bool) bool {
-	prefix, pattern := strings.CutSuffix(ref, "*")
-	if !pattern {
+	if !strings.Contains(ref, "*") {
 		return tests[ref]
 	}
 	for name := range tests {
-		if strings.HasPrefix(name, prefix) {
+		if ok, _ := path.Match(ref, name); ok {
 			return true
 		}
 	}

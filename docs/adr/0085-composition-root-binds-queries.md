@@ -36,7 +36,11 @@ Nothing else is allowed. Fixes in the same sweep: `targetplan.UpdateMonth` is `U
 
 ## Fitness function
 
-`TestArch_BridgesImportOnlyQueriesAndPorts` (the import rules of bridge files), `TestArch_CmdHoldsNoSQL` (no SQL or driver in `cmd/` outside the exemptions above), `TestArch_BridgesLiveInOnePackage` (no `var _ other.Iface = …` assertion and no type satisfying another module's port in `cmd/api` or `cmd/worker`), `TestArch_BridgesCallNoCommand` (strict: no bridge names a command handler or imports `internal/common/pg`, wiring runs no command; `TestArch_CrossModuleWriteSeamsAreClosed` (removed with ADR 0086) and `TestArch_D1ClosedSeamsAreLive` (removed with ADR 0086) are gone), `TestArch_NoCrossModuleImports` (it scans `internal/common` too, ADR 0051), `TestArch_TDL_RepositoryGrammar` (the grammar and its allowlist), `TestArch_QueryHandlersReadThroughReadModels`, `TestArch_NoTimeNowInPorts`, `TestArch_NoNilNowDefault`, `TestArch_NoInfoLogOnHandlerSuccessPath`, `TestArch_EveryDomainPackageHasTests`, `TestArch_EveryHandlerHasTestFile` and `TestArch_AppFilesUnder400Lines`. The allowlists the gates carry are recorded in `internal/architecture/KNOWN_VIOLATIONS.md`, generated from the code (`TestArch_KnownViolationsMatchesTheCode`).
+`TestArch_BridgesImportOnlyQueriesAndPorts` (the import rules of bridge files), `TestArch_CmdHoldsNoSQL` (no SQL or driver in `cmd/` outside the exemptions above), `TestArch_BridgesLiveInOnePackage` (no `var _ other.Iface = …` assertion and no type satisfying another module's port in `cmd/api` or `cmd/worker`), `TestArch_BridgesCallNoCommand` (strict: no bridge names a command handler or imports `internal/common/pg`, wiring runs no command), `TestArch_NoCrossModuleImports` (it scans `internal/common` too, ADR 0051), `TestArch_TDL_RepositoryGrammar` (the grammar and its allowlist), `TestArch_QueryHandlersReadThroughReadModels`, `TestArch_NoTimeNowInPorts`, `TestArch_NoNilNowDefault`, `TestArch_NoInfoLogOnHandlerSuccessPath`, `TestArch_EveryDomainPackageHasTests`, `TestArch_EveryHandlerHasTestFile` and `TestArch_AppFilesUnder400Lines`. The allowlists the gates carry are recorded in `internal/architecture/KNOWN_VIOLATIONS.md`, generated from the code (`TestArch_KnownViolationsMatchesTheCode`).
+
+## Fitness tests since removed
+
+`TestArch_CrossModuleWriteSeamsAreClosed` and `TestArch_D1ClosedSeamsAreLive` were removed with ADR 0086; `TestArch_BridgesCallNoCommand` replaced them.
 
 ## Consequences
 
