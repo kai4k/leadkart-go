@@ -48,14 +48,9 @@ CREATE POLICY stock_requests_insert ON inventory.stock_requests
 COMMENT ON TABLE inventory.stock_requests IS
     'Inventory decision ledger of the saga requests (design X4E): one row per request id, decided once with its effect and reply; answered again from here. Append-only, tenant-scoped, FORCE RLS.';
 
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'leadkart_app') THEN
-        GRANT SELECT, INSERT ON inventory.stock_requests TO leadkart_app;
-        REVOKE UPDATE, DELETE ON inventory.stock_requests FROM leadkart_app;
-    END IF;
-END
-$$;
+-- The application role's privileges (SELECT, INSERT only: the ledger is append-only) are in
+-- 20261212090006_inventory_stock_requests_grants.sql, which only grants and revokes, so the production
+-- repair can re-run its Up block.
 -- +goose StatementEnd
 
 -- +goose Down

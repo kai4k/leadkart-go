@@ -607,6 +607,8 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// the opening balances are never deleted; an opening receivable is never rewritten (Task 9 H8)
 		"orders.opening_receivables": {"SELECT", "INSERT"},
 		"purchase.opening_payables":  {"SELECT", "INSERT", "UPDATE"},
+		// Inventory's saga decision ledger: a request is decided once, never rewritten or deleted (design X4E §1)
+		"inventory.stock_requests": {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)
