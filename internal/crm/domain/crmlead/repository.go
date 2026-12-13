@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -15,6 +17,10 @@ import (
 // when no lead exists for the supplied identifier (or RLS silently
 // hides a cross-tenant row).
 var ErrNotFound = errs.New(errs.KindNotFound, "crm_lead", "crm lead not found")
+
+// ErrSourceKeyTaken — another customer of the company already carries the source key an import row came
+// under (a second commit of the key raced this one; the import answers it as its 409 conflict).
+var ErrSourceKeyTaken = errors.New("crm lead: a customer already carries this source key")
 
 // ----- Repository contract --------------------------------------------------
 
@@ -41,6 +47,17 @@ type Repository interface {
 	// GetBySourcePurchaseID FIRST for idempotency; a same-purchase-id
 	// double-Add will surface as a UNIQUE-violation wrapped error.
 	Add(ctx context.Context, l *CrmLead) error
+
+	// AddMany persists the customers of one workbook import chunk (all of tenantID, from [NewImported]; [ErrSourceKeyTaken] when a key is on a lead already)
+	// in ONE multi-row statement, joining the ambient transaction (the import's chunk transaction)
+	// when ctx carries one. A lead with events, an assignee, product ranges or dosage forms is refused
+	// (the statement would lose them). A phone the company already holds is
+	// [ErrPhoneTaken].
+	AddMany(ctx context.Context, tenantID tenant.ID, ls []*CrmLead) error
+
+	// ListIDsBySourceKeys answers, among keys, the customers of tenantID that carry one as the key an import
+	// landed them under (design 2026-12-12 §4.2.1: the record is its own claim), each with its id and import.
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
 
 	// UpdateByID loads the lead (scoped to tenantID), runs updateFn (which
 	// mutates state via aggregate methods), then persists + emits events —
@@ -71,6 +88,13 @@ type Repository interface {
 	ListPage(ctx context.Context, tenantID tenant.ID, filter ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*CrmLead], error)
 }
 
+// Keyed is a customer named by its source key: its id and the import that landed it (what ADR 0081 rule 2
+// tells a repeat inside one workbook from a key an earlier import landed by).
+type Keyed struct {
+	ID       ID
+	ImportID uuid.UUID
+}
+
 // PhoneHolder is the lead that already holds a phone: its id and who it is assigned to ("" when it
 // sits in the pool), which is what a caller's scope needs to decide whether the id may be shown.
 type PhoneHolder struct {
@@ -84,6 +108,10 @@ type PhoneFinder interface {
 	// FindByPhone returns the oldest lead of tenantID holding phone other than except (the lead being
 	// edited; "" when creating), or [ErrNotFound] when no lead holds it.
 	FindByPhone(ctx context.Context, tenantID tenant.ID, phone string, except ID) (PhoneHolder, error)
+	// ListByPhones answers, for each of phones a lead of tenantID holds, the oldest such lead: every lead,
+	// purchased ones included (a workbook import never lands a second lead on a phone). A phone nobody
+	// holds, and "", are absent from the map.
+	ListByPhones(ctx context.Context, tenantID tenant.ID, phones []string) (map[string]ID, error)
 }
 
 // ListFilter narrows the lead-list result set per BRD §6.3. All fields
@@ -106,8 +134,12 @@ type ListFilter struct {
 	// UnassignedOnly narrows to leads with no assignee (LB-1, the pool). The app layer applies it
 	// only inside a scope that sees the pool; the list never widens a scope.
 	UnassignedOnly bool
-	// Source narrows to purchased or hand-entered leads ("" = both, LB-2).
+	// Source narrows to purchased, hand-entered (LB-2) or imported leads ("" = all).
 	Source Source
+
+	// Missing narrows to the customers (converted leads, preflight M13) that miss this field, one of
+	// [GapFields]; "" = no narrowing.
+	Missing string
 
 	// BatchID narrows to the leads one handover or one bulk call moved: the batch id its assignment-
 	// history rows share ("the book X left", ADR 0077). It never combines with UnassignedOnly (the

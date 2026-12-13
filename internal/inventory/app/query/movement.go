@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -25,9 +27,11 @@ type MovementView struct {
 	Quantity            int64
 	QuantityOnHandAfter int64
 	Reason              string
-	ActorMembershipID   string
-	SourceReference     *string
-	OccurredAt          time.Time
+	// ActorMembershipID is the member who posted it; "" when LeadKart staff did (OperatorPersonID).
+	ActorMembershipID string
+	OperatorPersonID  string
+	SourceReference   *string
+	OccurredAt        time.Time
 }
 
 // NewMovementView maps the write aggregate to the flat read View — the single source of truth for
@@ -44,6 +48,7 @@ func NewMovementView(m *stockmovement.Movement) MovementView {
 		QuantityOnHandAfter: m.QuantityOnHandAfter(),
 		Reason:              m.Reason(),
 		ActorMembershipID:   m.ActorMembershipID().String(),
+		OperatorPersonID:    operatorOf(m),
 		// *string round-trip preserves absent-vs-empty distinction per
 		// ADR 0061 amendment 1 (M3) — domain stores *string.
 		SourceReference: m.SourceReference(),
@@ -66,13 +71,18 @@ type ListBatchMovementsPageQuery struct {
 	Type     batch.MovementType
 }
 
+// BatchMovementLister reads a batch's ledger a page at a time; the write model's repository satisfies it.
+type BatchMovementLister interface {
+	ListByBatchPage(ctx context.Context, tenantID tenant.ID, batchID batch.ID, req stockmovement.PageRequest) (pagination.Page[*stockmovement.Movement], error)
+}
+
 // ListBatchMovementsPageHandler returns a keyset-paginated page.
 type ListBatchMovementsPageHandler struct {
-	movements stockmovement.Repository
+	movements BatchMovementLister
 }
 
 // NewListBatchMovementsPageHandler wires the handler.
-func NewListBatchMovementsPageHandler(movements stockmovement.Repository) ListBatchMovementsPageHandler {
+func NewListBatchMovementsPageHandler(movements BatchMovementLister) ListBatchMovementsPageHandler {
 	return ListBatchMovementsPageHandler{movements: movements}
 }
 
@@ -99,4 +109,12 @@ func (h ListBatchMovementsPageHandler) Handle(ctx context.Context, q ListBatchMo
 		HasMore:    page.HasMore,
 		NextCursor: page.NextCursor,
 	}, nil
+}
+
+// operatorOf is the LeadKart staff person who posted m (an imported opening stock), "" for a member.
+func operatorOf(m *stockmovement.Movement) string {
+	if id := m.OperatorPersonID(); id != uuid.Nil {
+		return id.String()
+	}
+	return ""
 }

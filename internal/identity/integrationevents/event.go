@@ -23,7 +23,7 @@ type Event interface {
 // TenantScoped marks events that belong to exactly one tenant.
 // Per-file compile-time assertion:
 //
-//	var _ TenantScoped = MembershipCreatedV1{}
+//	var _ TenantScoped = MembersRegisteredV1{}
 type TenantScoped interface {
 	Event
 	TenantID() uuid.UUID

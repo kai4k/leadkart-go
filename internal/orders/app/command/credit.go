@@ -48,7 +48,7 @@ func (s standardTerms) StandardTerms(ctx context.Context, tid tenant.ID, lead st
 	if err != nil {
 		return 0, fmt.Errorf("read credit rules: %w", err)
 	}
-	acc, err := s.accounts.Get(ctx, tid, lead)
+	acc, err := s.accounts.GetByID(ctx, tid, lead)
 	if err != nil {
 		return 0, fmt.Errorf("read customer account: %w", err)
 	}
@@ -135,7 +135,7 @@ type SetCustomerAccountHandler struct {
 // NewSetCustomerAccountHandler wires the handler.
 func NewSetCustomerAccountHandler(uow pg.UnitOfWork, accounts customeraccount.Repository, now func() time.Time) SetCustomerAccountHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewSetCustomerAccountHandler requires a clock")
 	}
 	return SetCustomerAccountHandler{uow: uow, accounts: accounts, now: now}
 }

@@ -28,7 +28,7 @@ var ErrNoTx = errors.New("purchase adapters: no transaction in ctx (call from th
 
 // runInTx runs fn on the transaction in ctx (joining the caller's unit of work), or opens a tenant
 // transaction when there is none. A repository write never takes a second connection inside a
-// caller's transaction (ADR 0072).
+// caller's transaction (the trap ADR 0072 named, kept by ADR 0086, Decision 9).
 func runInTx(ctx context.Context, tx *pg.Transactor, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	return tx.JoinTxPgxTenant(ctx, tenantID.String(), fn)
 }
@@ -73,13 +73,9 @@ func drainEvents(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, domainEvent
 	if err != nil {
 		return err
 	}
-	mapped := make([]integrationevents.Event, 0, len(domainEvents))
-	for _, d := range domainEvents {
-		ie, merr := integrationevents.FromDomainEvent(d)
-		if merr != nil {
-			return fmt.Errorf("purchase adapters: map event: %w", merr)
-		}
-		mapped = append(mapped, ie)
+	mapped, err := integrationevents.FromDomainEvents(domainEvents)
+	if err != nil {
+		return fmt.Errorf("purchase adapters: map events: %w", err)
 	}
 	return messaging.PublishOutbox(ctx, tx, integrationevents.Topic, tid, mapped)
 }

@@ -143,6 +143,7 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"member_handover_results", // 20261130010001 (what each module did with it / ADR 0077)
 		"member_handover_retries", // 20261130010007 (each re-send of a stored plan / ADR 0077, LVR-I4)
 		"email_change_requests",   // 20261203020002 (a member's sign-in email change and its decision / ADR 0078)
+		"membership_logins",       // 20261209000001 (the login of one membership: a login is (company, email) / ADR 0079 amendment)
 	}
 	var count int
 	if err := db.QueryRow(`
@@ -306,9 +307,9 @@ func TestRLSIsolatesTenants(t *testing.T) {
 		email string
 	}{{personA, "alice@example.test"}, {personB, "bob@example.test"}} {
 		if _, err := seedTx.ExecContext(ctx, `
-			INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
-			VALUES ($1, $2, 'First', 'Last', 'argon2id$...', $3, now())
-		`, p.id, p.email, uuid.New()); err != nil {
+			INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
+			VALUES ($1, $2, 'First', 'Last', now())
+		`, p.id, p.email); err != nil {
 			t.Fatalf("insert person: %v", err)
 		}
 	}
@@ -429,9 +430,9 @@ func TestActiveInSeveralTenants(t *testing.T) {
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
-		VALUES ($1, 'p@x.test', 'P', 'X', 'h', $2, now())
-	`, person, uuid.New()); err != nil {
+		INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
+		VALUES ($1, 'p@x.test', 'P', 'X', now())
+	`, person); err != nil {
 		t.Fatalf("insert person: %v", err)
 	}
 
@@ -594,9 +595,20 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"purchase.bill_receipts":      {"SELECT", "INSERT"},
 		// an email-change request is decided and cancelled, never deleted (ADR 0078)
 		"identity.email_change_requests": {"SELECT", "INSERT", "UPDATE"},
+		// a per-company login is suspended or left, never deleted (ADR 0081 addendum, M7)
+		"identity.membership_logins": {"SELECT", "INSERT", "UPDATE"},
 		// the import log is updated, never deleted; its chunk ledger is append-only (ADR 0080)
 		"imports.import_log":    {"SELECT", "INSERT", "UPDATE"},
 		"imports.import_chunks": {"SELECT", "INSERT"},
+		// a claimed source key is never rewritten or deleted; an inbox row is never deleted (ADR 0081)
+		"imports.inbox_rows": {"SELECT", "INSERT", "UPDATE"},
+		// the inbox projection's claimed keys are added once, never rewritten or deleted
+		"imports.claimed_keys": {"SELECT", "INSERT"},
+		// the opening balances are never deleted; an opening receivable is never rewritten (Task 9 H8)
+		"orders.opening_receivables": {"SELECT", "INSERT"},
+		"purchase.opening_payables":  {"SELECT", "INSERT", "UPDATE"},
+		// Inventory's saga decision ledger: a request is decided once, never rewritten or deleted (design X4E §1)
+		"inventory.stock_requests": {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)
@@ -787,8 +799,8 @@ func seedTwoTenantsWithPermissionRequests(t *testing.T, db *sql.DB) (tenantA, te
 			t.Fatalf("insert tenant: %v", err)
 		}
 		if _, err := db.ExecContext(ctx, `
-			INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
-			VALUES ($1, $2, 'First', 'Last', 'argon2id$...', $3, now())`, person, person.String()+"@example.test", uuid.New()); err != nil {
+			INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
+			VALUES ($1, $2, 'First', 'Last', now())`, person, person.String()+"@example.test"); err != nil {
 			t.Fatalf("insert person: %v", err)
 		}
 		if _, err := db.ExecContext(ctx, `
@@ -974,12 +986,10 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 	// The base grants migration, then each later module grants migration (a module
 	// added after it carries its own: a migration may not name a later schema).
 	// The base grants hand the role DELETE on the append-only tables again, so the later migrations
-	// that take privileges away are part of the repair too (the checklist lists the same files).
-	for _, name := range []string{"20260606000001_application_role_grants.sql", "20261123000004_companysettings_grants.sql",
-		"20261130060002_purchase_grants.sql", "20261207020003_imports_grants.sql",
-		"20261125000003_audit_log_is_kept_forever.sql", "20261125000004_dead_letter_replay.sql",
-		"20261126100013_history_tables_append_only.sql", "20261130070002_backlog_history_tables_append_only.sql",
-		"20261203010005_purchase_bill_receipts_write_once.sql", "20261203020005_identity_email_change_requests_kept.sql"} {
+	// that take privileges away are part of the repair too: pg.PrivilegeRevokingMigrations, the list
+	// both start-up repair messages and the production checklist name.
+	for _, name := range append([]string{"20260606000001_application_role_grants.sql", "20261123000004_companysettings_grants.sql",
+		"20261130060002_purchase_grants.sql", "20261207020003_imports_grants.sql"}, pg.PrivilegeRevokingMigrations()...) {
 		raw, rerr := os.ReadFile(filepath.Join(migrationsDir(t), name))
 		if rerr != nil {
 			t.Fatalf("read %s: %v", name, rerr)

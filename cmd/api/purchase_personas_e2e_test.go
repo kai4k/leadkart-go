@@ -61,6 +61,7 @@ func (r purchaseRig) heldBill(t *testing.T, enteredBy string) (grn, bill string)
 		t.Fatalf("receipt: %d %v", st, out)
 	}
 	grn, _ = out["id"].(string)
+	r.waitStatus(t, "/goods-receipts/"+grn, "received") // a pending receipt is not billable
 	rate := int64(5400)
 	// 10 x 54.00 = 540.00, IGST 5% = 27.00 (supplier 27, company 29)
 	total := int64(54000 + 2700)

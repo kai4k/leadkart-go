@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -46,7 +48,7 @@ func NewRecordTokenPaymentHandler(
 	now func() time.Time, newPaymentID func() payment.ID,
 ) RecordTokenPaymentHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewRecordTokenPaymentHandler requires a clock")
 	}
 	return RecordTokenPaymentHandler{uow: uow, orders: orders, payments: payments, now: now, newPaymentID: newPaymentID}
 }
@@ -142,7 +144,7 @@ func NewConfirmOrderHandler(
 		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the customer accounts, the exposure reader and the credit rules")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewConfirmOrderHandler requires a clock")
 	}
 	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
 }
@@ -165,7 +167,10 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 			if err := o.Confirm(cmd.ConfirmedByMembership, now); err != nil {
 				return false, fmt.Errorf("confirm: %w", err)
 			}
-			ev = buildOrderConfirmed(o, cmd.ConfirmedByMembership, now)
+			var err error
+			if ev, err = buildOrderConfirmed(o, cmd.ConfirmedByMembership, now); err != nil {
+				return false, err
+			}
 			return true, nil
 		}); err != nil {
 			return err
@@ -186,7 +191,7 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	if err != nil {
 		return nil, fmt.Errorf("read credit rules: %w", err)
 	}
-	acc, err := h.accounts.Get(ctx, cmd.TenantID, lead)
+	acc, err := h.accounts.GetByID(ctx, cmd.TenantID, lead)
 	if err != nil {
 		return nil, fmt.Errorf("read customer account: %w", err)
 	}
@@ -271,7 +276,11 @@ func (h ConfirmOrderHandler) quotedTerms(ctx context.Context, tid tenant.ID, o *
 	return 0, false, nil
 }
 
-func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) integrationevents.OrderConfirmedV1 {
+func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) (integrationevents.OrderConfirmedV1, error) {
+	tid, err := uuid.Parse(o.TenantID().String())
+	if err != nil {
+		return integrationevents.OrderConfirmedV1{}, fmt.Errorf("confirm: tenant id: %w", err)
+	}
 	items := o.ConfirmedItems()
 	wire := make([]integrationevents.OrderLineItem, len(items))
 	for i, li := range items {
@@ -282,13 +291,13 @@ func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) int
 	}
 	return integrationevents.OrderConfirmedV1{
 		OrderID:                 o.ID().String(),
-		TenantID:                o.TenantID().String(),
+		TenantIDClaim:           tid,
 		CustomerLeadID:          o.CustomerLeadID().String(),
 		Items:                   wire,
 		GrandTotalPaise:         o.GrandTotalPaise(),
 		ConfirmedAtUTC:          now,
 		ConfirmedByMembershipID: actor.String(),
-	}
+	}, nil
 }
 
 // ----- PackOrder (→ packed, emits OrderPackedV1) ----------------------------
@@ -325,7 +334,7 @@ func NewPackOrderHandler(uow pg.UnitOfWork, orders order.Repository, enqueuer Ou
 		panic("command: NewPackOrderHandler stock guard required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewPackOrderHandler requires a clock")
 	}
 	return PackOrderHandler{uow: uow, orders: orders, enqueuer: enqueuer, stock: stock, now: now}
 }
@@ -373,9 +382,13 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 			t := cmd.ExpectedDeliveryAt.UTC()
 			eta = &t
 		}
+		tid, err := uuid.Parse(cmd.TenantID.String())
+		if err != nil {
+			return fmt.Errorf("pack: tenant id: %w", err)
+		}
 		return h.enqueuer.EnqueueInTx(ctx, integrationevents.OrderPackedV1{
 			OrderID:               cmd.OrderID.String(),
-			TenantID:              cmd.TenantID.String(),
+			TenantIDClaim:         tid,
 			CustomerLeadID:        customerLead,
 			BoxCount:              cmd.BoxCount,
 			WeightGrams:           cmd.WeightGrams,
@@ -391,7 +404,7 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 
 // AttachConsignmentCommand links the Dispatch consignment-note id to the order. Saga-driven:
 // the Dispatch consignment-note-created subscriber calls this once the slot exists (ADR 0063
-// §4). It changes no state; the order is dispatched by [DispatchOrderHandler] when the goods
+// §4). It changes no state; the dispatch saga dispatches the order (Order.ConfirmDispatch) when the goods
 // leave.
 type AttachConsignmentCommand struct {
 	TenantID          tenant.ID
@@ -420,101 +433,6 @@ func (h AttachConsignmentHandler) Handle(ctx context.Context, cmd AttachConsignm
 	})
 }
 
-// ----- DispatchOrder (invoiced → dispatched) --------------------------------
-
-// ErrDispatchNotInvoiced is returned when the order has no tax invoice, or there is no such
-// order for this company. Goods do not leave without one (review G2d B1).
-var ErrDispatchNotInvoiced = errors.New("orders dispatch_order: the order has no tax invoice")
-
-// ErrDispatchWrongState is returned when the order has an invoice but is in a state goods do
-// not leave from: a cancelled order keeps its invoice and is never shipped (review G2e E2),
-// and an order already dispatched or delivered is not dispatched again.
-var ErrDispatchWrongState = errors.New("orders dispatch_order: the order is not in a state goods can leave from")
-
-// DispatchOrderCommand moves an invoiced order to dispatched.
-type DispatchOrderCommand struct {
-	TenantID                 tenant.ID
-	OrderID                  order.ID
-	ConsignmentNoteID        string
-	TransitionedByMembership membership.ID
-}
-
-// ConfirmedQuantity is the quantity of one product an order confirmed (its lines of the product
-// summed).
-type ConfirmedQuantity struct {
-	ProductID string
-	Quantity  int64
-}
-
-// DispatchOrderHandler runs the invoiced → dispatched transition as ONE STEP of Dispatch's
-// dispatch transaction: it neither opens nor joins a transaction of its own, it uses the
-// repository, which joins the one in ctx. The caller (the composition-root bridge) refuses a
-// ctx that carries none, so the order cannot move without the stock and the note moving with
-// it.
-type DispatchOrderHandler struct {
-	orders order.Repository
-	now    func() time.Time
-}
-
-// NewDispatchOrderHandler wires the handler.
-func NewDispatchOrderHandler(orders order.Repository, now func() time.Time) DispatchOrderHandler {
-	if now == nil {
-		now = time.Now
-	}
-	return DispatchOrderHandler{orders: orders, now: now}
-}
-
-// Handle locks the order, requires it to be invoiced and advances it to dispatched, the
-// event riding the outbox of the same transaction. An order that is not found answers
-// [ErrDispatchNotInvoiced] (another company's order looks the same as none).
-func (h DispatchOrderHandler) Handle(ctx context.Context, cmd DispatchOrderCommand) error {
-	_, err := h.Dispatch(ctx, cmd)
-	return err
-}
-
-// Dispatch is [DispatchOrderHandler.Handle] and also returns what the order confirmed, per
-// product, read from the same locked aggregate: Dispatch's stock step ships only a hold that
-// equals it.
-func (h DispatchOrderHandler) Dispatch(ctx context.Context, cmd DispatchOrderCommand) ([]ConfirmedQuantity, error) {
-	var confirmed []ConfirmedQuantity
-	err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
-		switch {
-		case o.State() == order.StateInvoiced:
-		case o.State() == order.StateCancelled:
-			return false, ErrDispatchWrongState
-		case o.InvoiceID() == "":
-			return false, ErrDispatchNotInvoiced
-		default:
-			return false, ErrDispatchWrongState
-		}
-		if err := o.MarkDispatched(cmd.TransitionedByMembership, h.now().UTC()); err != nil {
-			return false, fmt.Errorf("orders dispatch_order: %w", err)
-		}
-		// The note is linked in the same step (a no-op when the async attach already did).
-		if err := o.AttachConsignment(cmd.ConsignmentNoteID); err != nil {
-			return false, fmt.Errorf("orders dispatch_order: %w", err)
-		}
-		byProduct := map[string]int64{}
-		for _, it := range o.ConfirmedItems() {
-			if _, seen := byProduct[it.ProductID]; !seen {
-				confirmed = append(confirmed, ConfirmedQuantity{ProductID: it.ProductID})
-			}
-			byProduct[it.ProductID] += int64(it.Quantity)
-		}
-		for i := range confirmed {
-			confirmed[i].Quantity = byProduct[confirmed[i].ProductID]
-		}
-		return true, nil
-	})
-	if errors.Is(err, order.ErrNotFound) {
-		return nil, ErrDispatchNotInvoiced
-	}
-	if err != nil {
-		return nil, err
-	}
-	return confirmed, nil
-}
-
 // ----- MarkDelivered / CompleteOrder / CancelOrder --------------------------
 
 // MarkOrderDeliveredCommand advances dispatched → delivered. Saga-driven (the
@@ -534,7 +452,7 @@ type MarkOrderDeliveredHandler struct {
 // NewMarkOrderDeliveredHandler wires the handler.
 func NewMarkOrderDeliveredHandler(orders order.Repository, now func() time.Time) MarkOrderDeliveredHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewMarkOrderDeliveredHandler requires a clock")
 	}
 	return MarkOrderDeliveredHandler{orders: orders, now: now}
 }
@@ -566,7 +484,7 @@ type CompleteOrderHandler struct {
 // NewCompleteOrderHandler wires the handler.
 func NewCompleteOrderHandler(orders order.Repository, now func() time.Time) CompleteOrderHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewCompleteOrderHandler requires a clock")
 	}
 	return CompleteOrderHandler{orders: orders, now: now}
 }
@@ -600,7 +518,7 @@ type CancelOrderHandler struct {
 // NewCancelOrderHandler wires the handler.
 func NewCancelOrderHandler(orders order.Repository, now func() time.Time) CancelOrderHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewCancelOrderHandler requires a clock")
 	}
 	return CancelOrderHandler{orders: orders, now: now}
 }

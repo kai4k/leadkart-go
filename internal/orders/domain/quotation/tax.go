@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 )
 
 // GST of the sales documents (PUR-I26). A quotation revision, the order made from it and the order's
@@ -26,19 +28,77 @@ type TaxRule interface {
 // ErrNoTaxRule is a document asked to work out its tax without the rule.
 var ErrNoTaxRule = errors.New("quotation: no tax rule")
 
-// ErrCompanyGSTINMissing is a sale by a company with no GSTIN: an unregistered person may not
-// collect GST (CGST Act s.32(1)), so nothing is quoted, ordered or invoiced with tax until the company
-// records its GSTIN, which also gives its state (GOR-I2). Purchase refuses the same company the same
-// way. Wraps [ErrInvalid]; ports answer 422 company_gstin_missing.
-var ErrCompanyGSTINMissing = fmt.Errorf("%w: the company has no GSTIN: record it before quoting with GST", ErrInvalid)
-
-// ErrCustomerStateMissing is a sale to a customer whose state is not recorded: the place of supply is
-// where the goods go (IGST Act s.10(1)(a)), so it is never guessed, never the company's own state by
-// default (GOR-I1). Wraps [ErrInvalid]; ports answer 422 customer_state_missing on customer_lead_id.
-var ErrCustomerStateMissing = fmt.Errorf("%w: the customer's state is not recorded: pick it on the lead", ErrInvalid)
-
 // stateCodeRE is a GST state code: the two digits that open a GSTIN.
 var stateCodeRE = regexp.MustCompile(`^[0-9]{2}$`)
+
+// The fields of the parties a sale needs (completeness codes).
+const (
+	// FieldCompanyGSTIN is the company's GSTIN: an unregistered person may not collect GST (CGST Act
+	// s.32(1)), and its first two digits are the company's state (GOR-I2).
+	FieldCompanyGSTIN = "gstin"
+	// FieldCompanyState is the state on the company's recorded address, printed on its invoices.
+	FieldCompanyState = "state"
+	// FieldCustomerState is the customer lead's state: the place of supply is where the goods go (IGST
+	// Act s.10(1)(a)), never guessed, never the company's own state by default (GOR-I1).
+	FieldCustomerState = "state_code"
+	// customerPath is the request member a quotation's customer is named by.
+	customerPath = "customer_lead_id"
+)
+
+// Seller is the company as a sale's GST needs it, as recorded now.
+type Seller struct {
+	ID, Name string
+	// GSTState is the GST state code of its GSTIN (the first two digits); "" when it has no GSTIN.
+	GSTState string
+	// HasState is whether its recorded address names its state.
+	HasState bool
+}
+
+// Buyer is the customer lead as a sale's GST needs it, as recorded now.
+type Buyer struct {
+	LeadID, Name string
+	// State is the GST state code recorded on the lead; "" when none is.
+	State string
+}
+
+func (s Seller) missing(field string, action completeness.Action) *completeness.MissingError {
+	return &completeness.MissingError{Kind: completeness.KindCompany, RecordID: s.ID, RecordName: s.Name, Field: field, Action: action}
+}
+
+func (b Buyer) missing(action completeness.Action, path string) *completeness.MissingError {
+	return &completeness.MissingError{
+		Kind: completeness.KindCustomer, RecordID: b.LeadID, RecordName: b.Name, Field: FieldCustomerState, Action: action, Path: path,
+	}
+}
+
+// QuoteBasis is the basis a quotation revision is taxed on: the company's state (from its GSTIN) and
+// the customer's. A company without a GSTIN, or a customer whose state is not recorded, answers the
+// [*completeness.MissingError] of quoting (the customer's on customer_lead_id): nothing is quoted with
+// tax on a guess.
+func QuoteBasis(s Seller, b Buyer, roundOff bool) (TaxBasis, error) {
+	switch {
+	case s.GSTState == "":
+		return TaxBasis{}, s.missing(FieldCompanyGSTIN, completeness.ActionQuoting)
+	case b.State == "":
+		return TaxBasis{}, b.missing(completeness.ActionQuoting, customerPath)
+	}
+	return NewTaxBasis(s.GSTState, b.State, roundOff)
+}
+
+// CheckInvoiceParties is what invoicing needs of the parties as they are recorded now, in this order:
+// the company's GSTIN and state, then the buyer's state. The first one missing answers its
+// [*completeness.MissingError] of invoicing.
+func CheckInvoiceParties(s Seller, b Buyer) error {
+	switch {
+	case s.GSTState == "":
+		return s.missing(FieldCompanyGSTIN, completeness.ActionInvoicing)
+	case !s.HasState:
+		return s.missing(FieldCompanyState, completeness.ActionInvoicing)
+	case b.State == "":
+		return b.missing(completeness.ActionInvoicing, "")
+	}
+	return nil
+}
 
 // TaxBasis is what a sale's GST depends on. Both states are always known: a basis without either is
 // refused ([NewTaxBasis], [TaxBasis.Validate]).
@@ -52,9 +112,8 @@ type TaxBasis struct {
 }
 
 // NewTaxBasis is the basis of a sale by a company in companyState to a customer in customerState
-// (both GST state codes, "" when not known). A company without a GSTIN is [ErrCompanyGSTINMissing];
-// a customer whose state is not recorded is [ErrCustomerStateMissing]: the place of supply is never
-// inferred.
+// (both GST state codes). Either one empty is [ErrInvalid]: the place of supply is never inferred
+// ([QuoteBasis] names the record that misses it).
 func NewTaxBasis(companyState, customerState string, roundOff bool) (TaxBasis, error) {
 	b := TaxBasis{CompanyState: companyState, PlaceOfSupply: customerState, RoundOff: roundOff}
 	return b, b.Validate()
@@ -62,13 +121,10 @@ func NewTaxBasis(companyState, customerState string, roundOff bool) (TaxBasis, e
 
 // Validate refuses a basis without both states, and a state code that is not two digits.
 func (b TaxBasis) Validate() error {
-	switch {
-	case b.CompanyState == "":
-		return ErrCompanyGSTINMissing
-	case b.PlaceOfSupply == "":
-		return ErrCustomerStateMissing
-	}
 	for name, code := range map[string]string{"company_state": b.CompanyState, "place_of_supply": b.PlaceOfSupply} {
+		if code == "" {
+			return fmt.Errorf("%w: %s required", ErrInvalid, name)
+		}
 		if !stateCodeRE.MatchString(code) {
 			return fmt.Errorf("%w: %s %q is not a GST state code", ErrInvalid, name, code)
 		}

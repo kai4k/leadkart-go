@@ -7,11 +7,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
 
 // ApplyAdvanceCommand is the input of POST /purchase/payments/{id}/allocations: money a payment holds on
-// account (an advance) set against later bills of the same supplier (Tally's Agst Ref from On Account).
+// account (an advance) set against later bills or opening payables of the same supplier (Tally's Agst Ref from On Account).
 type ApplyAdvanceCommand struct {
 	TenantID    tenant.ID
 	PaymentID   payment.ID
@@ -22,26 +23,27 @@ type ApplyAdvanceCommand struct {
 type ApplyAdvanceResult struct{}
 
 // ApplyAdvanceHandler applies an advance: ONE tenant transaction, the payment locked first (its
-// on-account amount is the guard), then each bill in id order (the lock order of every payment write),
-// each allocation at most what the bill still owes; a held bill takes none.
+// on-account amount is the guard), then each bill and opening payable in the settlement order (the lock
+// order of every payment write), each allocation at most what it still owes; a held bill takes none.
 type ApplyAdvanceHandler struct {
 	uow      pg.TenantUnitOfWork
 	payments payment.Repository
 	bills    bill.Repository
+	openings openingpayable.Repository
 	now      func() time.Time
 }
 
-// NewApplyAdvanceHandler wires the handler; now nil → time.Now.
-func NewApplyAdvanceHandler(uow pg.TenantUnitOfWork, payments payment.Repository, bills bill.Repository, now func() time.Time) ApplyAdvanceHandler {
+// NewApplyAdvanceHandler wires the handler; now is required.
+func NewApplyAdvanceHandler(uow pg.TenantUnitOfWork, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, now func() time.Time) ApplyAdvanceHandler {
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
-	return ApplyAdvanceHandler{uow: uow, payments: payments, bills: bills, now: now}
+	return ApplyAdvanceHandler{uow: uow, payments: payments, bills: bills, openings: openings, now: now}
 }
 
 // Handle applies the advance. Refusals: payment.ErrNotFound, payment.ErrInvalid,
-// payment.ErrExceedsOnAccount, bill.ErrNotFound, ErrBillNotOfSupplier, bill.ErrNeedsReview,
-// bill.ErrExceedsOutstanding. On any error nothing is written.
+// payment.ErrExceedsOnAccount, bill.ErrNotFound, openingpayable.ErrNotFound, ErrBillNotOfSupplier,
+// bill.ErrNeedsReview, bill.ErrExceedsOutstanding, openingpayable.ErrExceedsOutstanding. On any error nothing is written.
 func (h ApplyAdvanceHandler) Handle(ctx context.Context, cmd ApplyAdvanceCommand) (ApplyAdvanceResult, error) {
 	if err := requireTenant("apply advance", cmd.TenantID); err != nil {
 		return ApplyAdvanceResult{}, err
@@ -57,7 +59,7 @@ func (h ApplyAdvanceHandler) Handle(ctx context.Context, cmd ApplyAdvanceCommand
 		if err != nil {
 			return err
 		}
-		return settleBills(ctx, h.bills, cmd.TenantID, supplierID, cmd.Allocations, now)
+		return settlement{h.bills, h.openings}.settle(ctx, cmd.TenantID, supplierID, cmd.Allocations, now)
 	})
 	return ApplyAdvanceResult{}, err
 }

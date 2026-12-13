@@ -85,13 +85,28 @@ func TestListLeads_HandoverFilter(t *testing.T) {
 func TestListLeads_SourceFilter(t *testing.T) {
 	t.Parallel()
 	all := poolClaims(permission.IdentityPermissions.Crm.Leads.ReadAll)
-	for _, src := range []string{"purchased", "manual"} {
+	for _, src := range []string{"purchased", "manual", "imported"} {
 		rec, repo := listLeadsWith(t, all, "source="+src)
 		require.Equal(t, 200, rec.Code, rec.Body.String())
 		require.Equal(t, crmlead.Source(src), repo.last.Source)
 	}
-	rec, repo := listLeadsWith(t, all, "source=imported")
+	rec, repo := listLeadsWith(t, all, "source=bought")
 	require.Equal(t, 400, rec.Code)
 	require.Contains(t, rec.Body.String(), `"error":"invalid_source"`)
+	require.Zero(t, repo.calls)
+}
+
+// ?missing= names one customer gap (crmlead.GapFields): the converted leads that lack it.
+func TestListLeads_MissingParam(t *testing.T) {
+	t.Parallel()
+	all := poolClaims(permission.IdentityPermissions.Crm.Leads.ReadAll)
+	for _, field := range crmlead.GapFields() {
+		rec, repo := listLeadsWith(t, all, "missing="+field)
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		require.Equal(t, field, repo.last.Missing)
+	}
+	rec, repo := listLeadsWith(t, all, "missing=gstin")
+	require.Equal(t, 400, rec.Code)
+	require.Contains(t, rec.Body.String(), `"error":"invalid_missing_filter"`)
 	require.Zero(t, repo.calls)
 }

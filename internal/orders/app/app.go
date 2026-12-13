@@ -8,7 +8,6 @@
 package app
 
 import (
-	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -19,10 +18,10 @@ type Application struct {
 	Queries  Queries
 	// LeadTeam answers who reports to a member. The HTTP port needs it to resolve a
 	// caller's team scope (leadscope, ADR 0075) before it calls the scoped queries.
-	LeadTeam leadscope.TeamReader
+	LeadTeam query.TeamReader
 	// Leads answers which member a lead is assigned to. The HTTP port needs it to check
 	// that a new quotation's lead is in the caller's scope (ADR 0076 W3).
-	Leads leadscope.LeadSource
+	Leads query.LeadSource
 }
 
 // Commands aggregates all Orders command handlers (BRD §6.4 + ADR 0063 saga).
@@ -75,6 +74,14 @@ type Commands struct {
 	SetDepositSlipCheques command.SetDepositSlipChequesHandler
 	DepositSlip           command.DepositSlipHandler
 	ClearDepositSlip      command.ClearDepositSlipHandler
+	// ImportCustomerAccounts lands a customer_accounts workbook chunk row by row (ADR 0081): each row is
+	// its CRM customer's credit account, carrying the row's source key. Nil until the composition root
+	// wires it with its readers: Orders then serves no import route.
+	ImportCustomerAccounts *command.ImportCustomerAccountsHandler
+	// ImportOpeningReceivables lands an opening_receivables workbook chunk row by row (ADR 0081):
+	// customers' open bills and opening differences, each carrying the row's source key. Nil until the
+	// composition root wires it with its readers.
+	ImportOpeningReceivables *command.ImportOpeningReceivablesHandler
 }
 
 // Queries aggregates all Orders query handlers.
@@ -109,6 +116,8 @@ type Queries struct {
 	// row with its reminder log.
 	ListReceivables query.ListReceivablesPageHandler
 	GetReceivable   query.GetReceivableHandler
+	// GetOpeningReceivable is one opening receivable (what a customer owed at the cut-over) with its payments.
+	GetOpeningReceivable query.GetOpeningReceivableHandler
 	// GetCustomerAccount is a customer's credit account with the exposure the gate judges it by.
 	GetCustomerAccount query.GetCustomerAccountHandler
 	// ListCustomerAccounts is the Payments > Customers list: who owes something or has an account,

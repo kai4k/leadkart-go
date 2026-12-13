@@ -65,11 +65,11 @@ type GetPermissionRequestQuery struct {
 
 // GetPermissionRequestHandler runs the read.
 type GetPermissionRequestHandler struct {
-	requests permissionrequest.Repository
+	requests PermissionRequestReader
 }
 
 // NewGetPermissionRequestHandler wires the handler.
-func NewGetPermissionRequestHandler(r permissionrequest.Repository) GetPermissionRequestHandler {
+func NewGetPermissionRequestHandler(r PermissionRequestReader) GetPermissionRequestHandler {
 	if r == nil {
 		panic("query: NewGetPermissionRequestHandler requests repository required")
 	}
@@ -104,11 +104,11 @@ type ListMyPermissionRequestsQuery struct {
 
 // ListMyPermissionRequestsHandler runs the list.
 type ListMyPermissionRequestsHandler struct {
-	requests permissionrequest.Repository
+	requests PermissionRequestHistoryReader
 }
 
 // NewListMyPermissionRequestsHandler wires the handler.
-func NewListMyPermissionRequestsHandler(r permissionrequest.Repository) ListMyPermissionRequestsHandler {
+func NewListMyPermissionRequestsHandler(r PermissionRequestHistoryReader) ListMyPermissionRequestsHandler {
 	if r == nil {
 		panic("query: NewListMyPermissionRequestsHandler requests repository required")
 	}

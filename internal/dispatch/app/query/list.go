@@ -23,12 +23,16 @@ type LeadFilter struct {
 
 // notesLeadFilter resolves the caller's ORDERS scope into the [LeadFilter] of a note read. A restricted
 // filter with no id means the caller sees no note: the read can answer empty without running.
-func notesLeadFilter(ctx context.Context, scope leadscope.Scope, leads leadscope.LeadSource, tenantID tenant.ID) (LeadFilter, error) {
-	ids, restricted, err := scope.LeadFilter(ctx, leads, tenancy.ID(tenantID))
+func notesLeadFilter(ctx context.Context, scope leadscope.Scope, leads LeadSource, tenantID tenant.ID) (LeadFilter, error) {
+	members, restricted := scope.LeadFilter()
+	if !restricted || len(members) == 0 {
+		return LeadFilter{Restricted: restricted}, nil
+	}
+	ids, err := leads.LeadIDsAssignedTo(ctx, tenancy.ID(tenantID), members)
 	if err != nil {
 		return LeadFilter{}, fmt.Errorf("notes lead filter: %w", err)
 	}
-	return LeadFilter{Restricted: restricted, IDs: ids}, nil
+	return LeadFilter{Restricted: true, IDs: ids}, nil
 }
 
 // SeesNothing reports a restricted filter that holds no lead.
@@ -62,12 +66,12 @@ type ListConsignmentNotesPageQuery struct {
 // ListConsignmentNotesPageHandler returns a keyset-paginated page of notes (C-3).
 type ListConsignmentNotesPageHandler struct {
 	notes NoteReader
-	leads leadscope.LeadSource
+	leads LeadSource
 	names noteNames
 }
 
 // NewListConsignmentNotesPageHandler wires the handler; [WithNames] names each row's order and customer.
-func NewListConsignmentNotesPageHandler(notes NoteReader, leads leadscope.LeadSource, opts ...Option) ListConsignmentNotesPageHandler {
+func NewListConsignmentNotesPageHandler(notes NoteReader, leads LeadSource, opts ...Option) ListConsignmentNotesPageHandler {
 	if notes == nil || leads == nil {
 		panic("query: NewListConsignmentNotesPageHandler notes and leads required")
 	}

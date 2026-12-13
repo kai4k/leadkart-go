@@ -22,6 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -104,11 +105,11 @@ type departure struct {
 // newDeparture builds the shared half of a departure handler. The leavers are required (a
 // departure that skipped them would leave the person's email-change request pending, for staff to
 // apply under a company they no longer act in): a zero value panics.
-func newDeparture(name string, uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, leavers EmailChangeLeavers, now func() time.Time) departure {
+func newDeparture(name string, uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, leavers EmailChangeLeavers, now func() time.Time) departure {
 	if leavers.c.requests == nil {
 		panic("command: " + name + " the email-change leavers required")
 	}
-	return departure{w: newAuthorityWriter(name, uow, lock, m, r, p, now), emailChanges: leavers}
+	return departure{w: newAuthorityWriter(name, uow, lock, m, r, p, now).rotating(name, l), emailChanges: leavers}
 }
 
 // mayDeactivate is the departure policy: rank over the member, and the last-owner guard (the owner
@@ -129,41 +130,24 @@ func (d departure) mayDeactivate(ctx context.Context, tenantID tenant.ID, actor 
 // its transaction (ADR 0079, pre-flight F1 as amended). The person's pending email-change request
 // in this company always ends ([departure.cancelRequest]): it belongs to the company it was asked
 // in, whose admins can no longer decide it once the person may sign in elsewhere, and the
-// cancellation is tenant-scoped, so another company's request stays. The temporary password is
-// person-wide: it ends ([departure.expireTemporaryPassword]) only when the person is Active in no
-// other company (an Inactive membership elsewhere cannot sign in, and its activation issues a
-// fresh temporary password, so it has nothing to keep). The other company's Active membership is
-// read on this transaction ([lockReturning], person row first: the lock order of every return to
-// a company). The stamp rotates either way; this company's refresh families end with the
-// departure's event, the other company's do not.
+// cancellation is tenant-scoped, so another company's request stays. The membership's login (ADR
+// 0079 amendment: a login is (company, email)) ends its still-valid temporary password (ADR 0078,
+// review ACR-C2: whoever was told it cannot sign in with it) and rotates its stamp, in one write;
+// this company's refresh families end with the departure's event. The person's logins and
+// sessions in other companies are untouched.
 func (d departure) settle(ctx context.Context, tenantID tenant.ID, actor authority.Actor, m *membership.Membership, reason string, now time.Time) error {
 	if !m.HasPendingEvents() {
 		return nil
 	}
-	back, err := lockReturning(ctx, d.w.facts.persons, d.w.facts.memberships, m.PersonID(), email.Address{}, tenantID)
-	if err != nil {
-		return err
-	}
-	if !back.activeElsewhere {
-		if err := d.expireTemporaryPassword(ctx, m.PersonID(), now); err != nil {
-			return err
-		}
-	}
 	if err := d.cancelRequest(ctx, tenantID, actor, m.PersonID(), now); err != nil {
 		return err
 	}
-	return d.w.rotateStampIfChanged(ctx, m, reason, now)
-}
-
-// expireTemporaryPassword ends a still-valid temporary password an admin issued (ADR 0078,
-// review ACR-C2: whoever was told it cannot sign in as them at their next company), in the
-// departure's transaction.
-func (d departure) expireTemporaryPassword(ctx context.Context, personID person.ID, now time.Time) error {
-	err := d.w.facts.persons.UpdateByID(ctx, personID, func(p *person.Person) (bool, error) {
-		return p.ExpireTemporaryPassword(now), nil
+	err := d.w.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
+		l.ExpireTemporaryPassword(now)
+		return true, l.RotateSecurityStamp(reason, now)
 	})
 	if err != nil {
-		return fmt.Errorf("departure: end the temporary password: %w", err)
+		return fmt.Errorf("departure: settle the login: %w", err)
 	}
 	return nil
 }
@@ -197,8 +181,8 @@ type SwitchOffUserHandler struct{ departure }
 
 // NewSwitchOffUserHandler wires the handler. `now` nil → time.Now. The leavers are required, as
 // for [NewMarkMemberLeftHandler].
-func NewSwitchOffUserHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, leavers EmailChangeLeavers, now func() time.Time) SwitchOffUserHandler {
-	return SwitchOffUserHandler{newDeparture("NewSwitchOffUserHandler", uow, lock, m, r, p, leavers, now)}
+func NewSwitchOffUserHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, leavers EmailChangeLeavers, now func() time.Time) SwitchOffUserHandler {
+	return SwitchOffUserHandler{newDeparture("NewSwitchOffUserHandler", uow, lock, m, r, p, l, leavers, now)}
 }
 
 // Handle decides [authority.Actor.MayDeactivate] under the tenant lock (rank, the ownership gate,
@@ -259,8 +243,8 @@ type MarkMemberLeftHandler struct {
 // time source per the clock-injection refactor. Nil → time.Now. The leavers are required
 // (a departure that skipped them would leave the leaver's email-change request pending, for
 // staff to apply under a company they left): a zero value panics.
-func NewMarkMemberLeftHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, leavers EmailChangeLeavers, now func() time.Time) MarkMemberLeftHandler {
-	return MarkMemberLeftHandler{departure: newDeparture("NewMarkMemberLeftHandler", uow, lock, m, r, p, leavers, now)}
+func NewMarkMemberLeftHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository, l login.Repository, leavers EmailChangeLeavers, now func() time.Time) MarkMemberLeftHandler {
+	return MarkMemberLeftHandler{departure: newDeparture("NewMarkMemberLeftHandler", uow, lock, m, r, p, l, leavers, now)}
 }
 
 // decide is the policy and the state change of one departure, shared by the plain path and the
@@ -327,7 +311,7 @@ func (h MarkMemberLeftHandler) Handle(ctx context.Context, cmd MarkMemberLeftCom
 					return membership.HandoverPlan{}, err
 				}
 				// counted before the reports move: the requests of the leaver's reports are the ones waiting on them
-				asked, err := h.handover.Requests.ListOldestPending(ctx, cmd.TenantID, permissionrequest.PendingFilter{ReportsTo: cmd.MembershipID}, 0, 500)
+				asked, err := h.handover.Requests.ListOldestPending(ctx, cmd.TenantID, permissionrequest.PendingFilter{ReportsTo: cmd.MembershipID}, 0, permissionrequest.HandoverCountWindow)
 				if err != nil {
 					return membership.HandoverPlan{}, fmt.Errorf("count requests waiting: %w", err)
 				}
@@ -354,7 +338,7 @@ func (h MarkMemberLeftHandler) Handle(ctx context.Context, cmd MarkMemberLeftCom
 		}
 		// the requests still under the leaver are those of the reports that could not move (they wait on
 		// the team lead); the rest went with the moved reports to their new manager (LVR-I8)
-		kept, err := h.handover.Requests.ListOldestPending(ctx, cmd.TenantID, permissionrequest.PendingFilter{ReportsTo: cmd.MembershipID}, 0, 500)
+		kept, err := h.handover.Requests.ListOldestPending(ctx, cmd.TenantID, permissionrequest.PendingFilter{ReportsTo: cmd.MembershipID}, 0, permissionrequest.HandoverCountWindow)
 		if err != nil {
 			return fmt.Errorf("count requests kept: %w", err)
 		}
@@ -372,11 +356,10 @@ func (h MarkMemberLeftHandler) Handle(ctx context.Context, cmd MarkMemberLeftCom
 // ReactivateUserCommand brings a member who has left back: Left → Active (ADR 0079; a
 // switched-off member is activated instead, [ErrMemberNotLeft]).
 //
-// A reactivation issues a fresh temporary password to a person Active in no other company; one
-// Active in another company keeps the login they have there and is given none ([ReactivateUserResult]
-// PersonExisted, ADR 0079 pre-flight F7). The handler decides it under the person row lock
-// ([lockReturning]), which also orders two racing reactivations of one person (ADR 0079 dropped
-// the unique index that used to).
+// A reactivation issues the membership's login a fresh temporary password, whoever the person is
+// (ADR 0079 amendment: a login is (company, email); their login in another company is untouched).
+// The handler takes the person row lock ([lockReturning]), which orders two racing reactivations
+// of one person (ADR 0079 dropped the unique index that used to).
 type ReactivateUserCommand struct {
 	TenantID     tenant.ID
 	MembershipID membership.ID
@@ -384,12 +367,9 @@ type ReactivateUserCommand struct {
 	Actor authority.Actor
 }
 
-// ReactivateUserResult is what a reactivation answers: the temporary password, shown once, for a
-// person Active in no other company; PersonExisted (and no password) for one Active in another
-// company, who signs in with the login they already have (ADR 0079, pre-flight F7).
+// ReactivateUserResult is what a reactivation answers: the temporary password, shown once.
 type ReactivateUserResult struct {
 	TemporaryPassword string
-	PersonExisted     bool
 }
 
 // ErrMemberAlreadyActive means the member to reactivate is active already: nothing is
@@ -410,31 +390,31 @@ var ErrMemberNotLeft = fmt.Errorf("reactivate_user: the member is switched off, 
 // admin, then a password of the admin's choosing at the forced change), so it never signs in
 // again. The reactivating admin is handed a fresh temporary password, exactly as by a reset:
 // shown once, stored only as its Argon2id hash, must be changed, living the temporary-password
-// lifetime; the stamp rotates and every refresh family ends, in the reactivation's
-// transaction ([joiningCredentials], the one step of every return to a company). A person Active
-// in another company is the exception (ADR 0079, pre-flight F7): their login is theirs and in use
-// there, so it is kept and nothing is issued. It is decided like a reset
-// ([authority.Actor.MayReturnMember]) and spends the same per-acting-person budget.
+// lifetime; the login's stamp rotates and the company's refresh families end, in the
+// reactivation's transaction ([joiningCredentials], the one step of every return to a company).
+// It is decided like a reset ([authority.Actor.MayReturnMember]) and spends the same
+// per-acting-person budget.
 type ReactivateUserHandler struct {
-	w        authorityWriter
-	temp     temporaryPasswords
-	families refreshtoken.Repository
+	w       authorityWriter
+	temp    temporaryPasswords
+	joining joiningCredentials
 }
 
-// NewReactivateUserHandler wires the handler. families (ended with the old credential) and
+// NewReactivateUserHandler wires the handler. logins (the member's login), families (the
+// company's sessions the new password ends) and
 // tenants (the company's password policy) are required: without them no temporary password
 // could be issued, so the handler is never built. attempts is the per-acting-person budget, the
 // admin password reset's (config admin_password_reset, the same instance as the resets'), and is
 // required too (re-review 3 N5): an unbudgeted reactivation would mint temporary passwords and
-// probe who is Active elsewhere (person_existed) without limit. `now` nil → time.Now.
+// probe without limit. `now` nil → time.Now.
 func NewReactivateUserHandler(uow pg.UnitOfWork, lock AuthorityLocker, m membership.Repository, r role.Repository, p person.Repository,
-	families refreshtoken.Repository, tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
+	logins login.Repository, families refreshtoken.Repository, tenants tenant.Repository, attempts AttemptLimiter, now func() time.Time,
 ) ReactivateUserHandler {
-	if families == nil || tenants == nil || attempts == nil {
-		panic("command: NewReactivateUserHandler families, tenants and the attempt budget required")
+	if logins == nil || families == nil || tenants == nil || attempts == nil {
+		panic("command: NewReactivateUserHandler logins, families, tenants and the attempt budget required")
 	}
 	return ReactivateUserHandler{w: newAuthorityWriter("NewReactivateUserHandler", uow, lock, m, r, p, now),
-		temp: temporaryPasswords{tenants: tenants, attempts: attempts}, families: families}
+		temp: temporaryPasswords{tenants: tenants, attempts: attempts}, joining: joiningCredentials{logins: logins, families: families}}
 }
 
 // WithArgonGate hashes under g; a saturated gate refuses with [argon2.ErrBusy] (503).
@@ -453,8 +433,7 @@ func (h ReactivateUserHandler) WithTemporaryPasswordTTL(d time.Duration) Reactiv
 // Handle decides [authority.Actor.MayReturnMember] on the token's actor before an attempt is
 // spent or a password hashed (the target-free half before the member is even read), then, under
 // the tenant lock, on the fresh actor and the member as committed, and dispatches to
-// [Membership.Reactivate] and [joiningCredentials.issue]. Answers the temporary password, or
-// PersonExisted for a person Active in another company (no password is issued). An
+// [Membership.Reactivate] and [joiningCredentials.issue]. Answers the temporary password. An
 // active member is [ErrMemberAlreadyActive] and a switched-off one [ErrMemberNotLeft]: no password is issued.
 func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCommand) (ReactivateUserResult, error) {
 	if cmd.TenantID.IsZero() {
@@ -484,8 +463,8 @@ func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCom
 	if err != nil {
 		return ReactivateUserResult{}, err
 	}
-	joining := joiningCredentials{families: h.families, ttl: h.temp.ttl}
-	keepsLogin := false
+	joining := h.joining
+	joining.ttl = h.temp.ttl
 	err = h.w.updateMember(ctx, cmd.TenantID, cmd.MembershipID, cmd.Actor, now, func(ctx context.Context, actor authority.Actor, m *membership.Membership, target authority.Member) error {
 		if err := mayReturn(actor, m, target); err != nil {
 			return err
@@ -498,23 +477,14 @@ func (h ReactivateUserHandler) Handle(ctx context.Context, cmd ReactivateUserCom
 		// from its membership check to its write (PersonChangeGuard), and the one lock order
 		// of every return to a company (person row, then the membership; re-review 2 RR2-M4),
 		// so a reactivation neither commits inside a guarded change nor deadlocks with a join
-		// (TestE2E_PersonChangeGuard_ReactivationCannotCommit...). Under that lock, a person
-		// Active in another company keeps their login (ADR 0079: their credential is not replaced).
-		back, err := lockReturning(ctx, h.w.facts.persons, h.w.facts.memberships, m.PersonID(), email.Address{}, cmd.TenantID)
-		if err != nil {
+		// (TestE2E_PersonChangeGuard_ReactivationCannotCommit...).
+		if _, err := lockReturning(ctx, h.w.facts.persons, h.w.facts.memberships, m.PersonID(), email.Address{}); err != nil {
 			return err
 		}
-		if keepsLogin = back.activeElsewhere; keepsLogin {
-			return nil
-		}
-		issue := person.InitialPasswordIssue{TenantID: cmd.TenantID.String(), MembershipID: m.ID().String(), By: actor.OperatorPersonID()}
-		return joining.issue(ctx, h.w.facts.persons, m.PersonID(), hash, issue, now)
+		return joining.issue(ctx, m, hash, actor.OperatorPersonID(), now)
 	})
 	if err != nil {
 		return ReactivateUserResult{}, translateAuthorityWrite("reactivate_user", err)
-	}
-	if keepsLogin {
-		return ReactivateUserResult{PersonExisted: true}, nil
 	}
 	return ReactivateUserResult{TemporaryPassword: temp}, nil
 }

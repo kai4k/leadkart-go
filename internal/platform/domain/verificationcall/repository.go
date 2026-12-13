@@ -8,6 +8,8 @@ import (
 
 // Repository persists VerificationCall aggregates. Append-only: no
 // UpdateByID since calls are immutable post-insert.
+//
+// arch-test:append-only table=platform.verification_calls — calls are immutable after insert.
 type Repository interface {
 	// Add persists a call from [New], draining PullEvents to the outbox
 	// in the same tx.

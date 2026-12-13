@@ -71,14 +71,14 @@ type ListCreditNotesByOrderQuery struct {
 
 // ListCreditNotesByOrderHandler runs the credit-notes read of one order.
 type ListCreditNotesByOrderHandler struct {
-	orders   order.Repository
-	invoices invoice.Repository
-	notes    creditnote.Repository
-	leads    leadscope.LeadSource
+	orders   OrderLoader
+	invoices InvoiceLoader
+	notes    CreditNoteLoader
+	leads    LeadSource
 }
 
 // NewListCreditNotesByOrderHandler wires the handler.
-func NewListCreditNotesByOrderHandler(orders order.Repository, invoices invoice.Repository, notes creditnote.Repository, leads leadscope.LeadSource) ListCreditNotesByOrderHandler {
+func NewListCreditNotesByOrderHandler(orders OrderLoader, invoices InvoiceLoader, notes CreditNoteLoader, leads LeadSource) ListCreditNotesByOrderHandler {
 	if orders == nil || invoices == nil || notes == nil || leads == nil {
 		panic("query: NewListCreditNotesByOrderHandler orders, invoices, notes and leads required")
 	}

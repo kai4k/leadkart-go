@@ -15,9 +15,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
@@ -61,6 +59,14 @@ func concurrentWrongLogins(t *testing.T, h command.LoginHandler, addr email.Addr
 // registerRealAccount creates a tenant + admin and returns the admin's address.
 func registerRealAccount(t *testing.T, app wiredApp) email.Address {
 	t.Helper()
+	addr, _ := registerRealLogin(t, app)
+	return addr
+}
+
+// registerRealLogin registers a fresh company and answers its owner's address and the
+// registration (whose membership holds the owner's login in that company).
+func registerRealLogin(t *testing.T, app wiredApp) (email.Address, command.RegisterTenantResult) {
+	t.Helper()
 	full := ids.NewV7().String()
 	s, err := slug.New("conc-" + full[len(full)-8:])
 	if err != nil {
@@ -70,13 +76,14 @@ func registerRealAccount(t *testing.T, app wiredApp) email.Address {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := app.register.Handle(t.Context(), command.RegisterTenantCommand{
+	reg, err := app.register.Handle(t.Context(), command.RegisterTenantCommand{
 		Slug: s, LegalName: "Conc Pharma Pvt Ltd", DisplayName: "Conc", AdminEmail: addr,
 		AdminPassword: "Correct-Horse-Battery-9!", AdminFirstName: "A", AdminLastName: "B",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	return addr
+	return addr, reg
 }
 
 // ADR 0068 D12: ten simultaneous wrong logins are an existence oracle if the real
@@ -87,7 +94,7 @@ func registerRealAccount(t *testing.T, app wiredApp) email.Address {
 func TestLogin_ConcurrentWrongPasswords_RealAndUnknownAddressesAnswerIdentically(t *testing.T) {
 	t.Parallel()
 	app := newWiredApp(t)
-	realAddr := registerRealAccount(t, app)
+	realAddr, reg := registerRealLogin(t, app)
 	unknownAddr, _ := email.New("nobody-" + ids.NewV7().String()[24:] + "@flow.test")
 
 	want := map[outcome]int{outcomeInvalid: person.MaxFailedLogins - 1, outcomeLocked: 1}
@@ -100,13 +107,12 @@ func TestLogin_ConcurrentWrongPasswords_RealAndUnknownAddressesAnswerIdentically
 		t.Errorf("unknown address: %v, want %v", gotUnknown, want)
 	}
 
-	persons := adapters.NewPersonRepository(app.pool, pg.NewTransactor(app.pool))
-	p, err := persons.GetByEmail(t.Context(), realAddr)
+	l, err := app.logins.GetByID(t.Context(), reg.MembershipID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.FailedLoginCount() != person.MaxFailedLogins {
-		t.Fatalf("stored failed count = %d, want exactly %d (a lost update)", p.FailedLoginCount(), person.MaxFailedLogins)
+	if l.FailedLoginCount() != person.MaxFailedLogins {
+		t.Fatalf("stored failed count = %d, want exactly %d (a lost update)", l.FailedLoginCount(), person.MaxFailedLogins)
 	}
 
 	// A batch that arrives after the lock is refused whole, on both.

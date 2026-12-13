@@ -25,7 +25,8 @@ import (
 // RFC 8693 actor claim across the outbox → subscriber boundary per
 // ADR 0056. Stamped by the OutboxForwarder when the row carries an
 // act_* column; consumed by [AuditMiddleware] to populate
-// audit_log_entry.act_*. Empty on the non-impersonation hot path.
+// audit_log_entry.act_* and by [ActorFromMetadata], which restores the claim (and HeaderActorID) onto the
+// handler's context so the work a handler does continues under it. Empty on the non-impersonation hot path.
 const (
 	HeaderTenantID      = "tenant_id"
 	HeaderEventType     = "event_type"
@@ -130,6 +131,8 @@ func AuditMiddleware(writer *audit.Writer, log *slog.Logger) message.HandlerMidd
 	return func(h message.HandlerFunc) message.HandlerFunc {
 		return func(msg *message.Message) ([]*message.Message, error) {
 			start := time.Now()
+			ctx, slot := withAuditSlot(msg.Context())
+			msg.SetContext(ctx)
 			out, err := h(msg)
 			duration := time.Since(start)
 
@@ -141,6 +144,7 @@ func AuditMiddleware(writer *audit.Writer, log *slog.Logger) message.HandlerMidd
 				OccurredAtUTC: parseTimeHeader(msg.Metadata.Get(HeaderOccurredAt)),
 				Duration:      duration,
 				Succeeded:     err == nil,
+				Payload:       slot.read(),
 				// Per ADR 0056: propagate the RFC 8693 actor claim from
 				// Watermill metadata onto the audit row. Malformed
 				// UUIDs are dropped to uuid.Nil — audit-log outage MUST

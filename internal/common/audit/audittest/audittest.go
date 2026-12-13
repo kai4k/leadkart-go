@@ -63,6 +63,7 @@ type Row struct {
 	UserID        *uuid.UUID // nil when the row has no actor
 	Succeeded     bool
 	FailureReason *string // nil when the row records no failure
+	Payload       []byte  // the jsonb payload; nil when the row has none
 }
 
 // RowByAction returns the first audit row for action, and false when none is
@@ -71,7 +72,7 @@ func RowByAction(t testing.TB, pool *pgxpool.Pool, action string) (Row, bool) {
 	t.Helper()
 	var r Row
 	const q = `
-		SELECT user_id, succeeded, failure_reason FROM common.audit_log_entry
+		SELECT user_id, succeeded, failure_reason, payload FROM common.audit_log_entry
 		WHERE  action = $1
 		LIMIT  1
 	`
@@ -83,7 +84,7 @@ func RowByAction(t testing.TB, pool *pgxpool.Pool, action string) (Row, bool) {
 	if !rows.Next() {
 		return Row{}, false
 	}
-	if err := rows.Scan(&r.UserID, &r.Succeeded, &r.FailureReason); err != nil {
+	if err := rows.Scan(&r.UserID, &r.Succeeded, &r.FailureReason, &r.Payload); err != nil {
 		t.Fatalf("audittest.RowByAction(%q) scan: %v", action, err)
 	}
 	return r, true

@@ -5,14 +5,14 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 // PricingRulesQuery asks what the caller may do when they price a quotation line.
 type PricingRulesQuery struct {
 	TenantID tenant.ID
-	Caller   decide.Caller
+	Caller   approval.Caller
 	// MayOverrideRate is whether the caller holds orders.quotations.override_rate.
 	MayOverrideRate bool
 }
@@ -43,7 +43,7 @@ func NewPricingRulesHandler(reads ApprovalReads) PricingRulesHandler {
 
 // Handle answers the caller's rules from Orders' replica of the commerce policy.
 func (h PricingRulesHandler) Handle(ctx context.Context, q PricingRulesQuery) (PricingRulesView, error) {
-	p, err := h.reads.deciders.Policy(ctx, q.TenantID)
+	p, err := h.reads.policy(ctx, q.TenantID)
 	if err != nil {
 		return PricingRulesView{}, fmt.Errorf("orders pricing_rules: %w", err)
 	}

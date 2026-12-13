@@ -441,6 +441,32 @@ func TestVerify_RejectsCompanyChoiceAudience(t *testing.T) {
 	}
 }
 
+// Review M1: the test above is not enough alone (a choice token also lacks the tenant and
+// membership claims, so Verify could refuse it for another reason). Here the ONLY difference from
+// a token Verify accepts is the audience: the access token's every claim, minted with the choice
+// audience, is refused, and the same claims with the API audience verify.
+func TestVerify_RejectsAnAccessShapedTokenWithTheChoiceAudience(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	iss := issuerWithSecret(t, "k1", hex32a, now)
+	ok, err := iss.Issue(validArgs())
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	if _, err := iss.Verify(ok); err != nil {
+		t.Fatalf("Verify(access token) = %v, want ok (the control)", err)
+	}
+	args := validArgs()
+	args.Audience = jwt.CompanyChoiceAudienceClaim
+	choiceAud, err := iss.Issue(args)
+	if err != nil {
+		t.Fatalf("Issue with the choice audience: %v", err)
+	}
+	if _, err := iss.Verify(choiceAud); !errors.Is(err, jwt.ErrInvalidToken) {
+		t.Fatalf("Verify(access claims, choice audience) = %v, want ErrInvalidToken", err)
+	}
+}
+
 // Review Focus 4: an access token (or an impersonation token) is never a choice token.
 func TestVerifyCompanyChoice_RejectsAccessToken(t *testing.T) {
 	t.Parallel()

@@ -1,0 +1,16 @@
+package command
+
+const (
+	maxLines = 1000
+	pageSize = 250
+)
+
+const single = 365
+
+func ship(n int) bool {
+	if n > 500 { // one bare literal is enough to fail: there is no budget
+		return false
+	}
+	_ = "GET /api/v1/orders/404" // a literal in a string is no literal
+	return n != 0 // outside 0 to 365 days: a literal in a comment is no literal
+}

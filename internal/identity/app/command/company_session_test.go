@@ -1,6 +1,7 @@
-// company_session_test.go — ADR 0079: a person Active in several companies switches company while
-// signed in. The switch opens a session in the other company and ends every other one (one device
-// at a time); only an Active membership of the caller is a target.
+// company_session_test.go — ADR 0079 and its amendment: a person Active in several companies
+// switches company while signed in. The switch opens a session in the other company and ends every
+// other one (one device per login); only an Active membership of the caller whose login the
+// session's sign-in proved, its stamp unchanged since, is a target.
 
 package command_test
 
@@ -12,10 +13,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -75,7 +76,7 @@ func TestSwitchCompany_OpensTheOtherCompany(t *testing.T) {
 	if got := fams[0].DeviceLabel(); got != switchDevice {
 		t.Fatalf("the switched session's device %q, want the one switched from %q", got, switchDevice)
 	}
-	if got := w.got(t).CurrentSession(); got.String() != claims.FamilyID {
+	if got := onlySession(t, w.got(t)); got.String() != claims.FamilyID {
 		t.Fatalf("current session %q, want the new one %q", got, claims.FamilyID)
 	}
 	if len(before) != 1 {
@@ -96,7 +97,7 @@ func TestSwitchCompany_RefusesAMembershipThatIsNotYours(t *testing.T) {
 
 	someoneElse := newPersonWithEmail(t, "someone.else@example.test", "Someone", "Else")
 	theirs := activeMembership(t, someoneElse, w.b)
-	seedLoginCandidate(t, w.rig, someoneElse, theirs)
+	seedLoginCandidate(t, w.rig, someoneElse, theirs, choicePassword)
 
 	left := w.mB
 	if err := w.rig.memberships.UpdateByID(t.Context(), w.b.ID(), left.ID(), func(m *membership.Membership) (bool, error) {
@@ -137,11 +138,7 @@ func TestSwitchCompany_RefusesASessionThatIsNoLongerCurrent(t *testing.T) {
 	}
 
 	stale := w.switchCmd(t, w.signedInTo(t, w.mA), w.mB.ID())
-	if err := w.rig.persons.UpdateByID(t.Context(), w.person.ID(), func(p *person.Person) (bool, error) {
-		return true, p.ChangePassword(p.PasswordHash(), testNow)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	w.setPassword(t, w.mA, choicePassword) // the current company's login changed since
 	if _, err := w.switcher().Handle(t.Context(), stale); !errors.Is(err, command.ErrSessionNotCurrent) {
 		t.Fatalf("switch after a password change: %v, want ErrSessionNotCurrent", err)
 	}
@@ -239,5 +236,83 @@ func TestSwitchCompany_RefusesTheCurrentCompany(t *testing.T) {
 	fams := w.activeFamilies(t)
 	if len(fams) != 1 || len(before) != 1 || fams[0].ID() != before[0].ID() {
 		t.Fatalf("%d active sessions after the refusal, want the one it started from", len(fams))
+	}
+}
+
+// ADR 0079 amendment, goal 1: the switch lists and opens only what the sign-in proved. A target
+// whose login changed since the sign-in (an admin reset it, a new temporary password) is refused:
+// the person signs in again with that company's password.
+func TestSwitchCompany_RefusesATargetWhoseLoginChangedSinceTheSignIn(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	inA := w.signedInTo(t, w.mA)
+	w.setPassword(t, w.mB, "b-reset-since")
+
+	if _, err := w.switcher().Handle(t.Context(), w.switchCmd(t, inA, w.mB.ID())); !errors.Is(err, command.ErrCompanyNotYours) {
+		t.Fatalf("switch to a login changed since the sign-in: %v, want ErrCompanyNotYours", err)
+	}
+	fams := w.activeFamilies(t)
+	if len(fams) != 1 || fams[0].TenantID() != w.a.ID() {
+		t.Fatalf("%d active sessions, want A's alone", len(fams))
+	}
+}
+
+// The new session of a switch proves what the old one did: a switch back is allowed.
+func TestSwitchCompany_CarriesTheProvenSet(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	inA := w.signedInTo(t, w.mA)
+	inB, err := w.switcher().Handle(t.Context(), w.switchCmd(t, inA, w.mB.ID()))
+	if err != nil {
+		t.Fatalf("switch to B: %v", err)
+	}
+	back, err := w.switcher().Handle(t.Context(), w.switchCmd(t, inB, w.mA.ID()))
+	if err != nil || back.TenantID != w.a.ID() {
+		t.Fatalf("switch back to A: %v in %s, want A", err, back.TenantID)
+	}
+}
+
+// Review T15 M3: a role change in the company the session is in rotates that login's stamp after
+// the sign-in; the refreshed session proves it again, so a switch away and back still opens.
+func TestSwitchCompany_ARotatedStampOfTheCurrentCompanyStillSwitchesBack(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	inA := w.signedInTo(t, w.mA)
+	if err := w.rig.logins.UpdateByID(t.Context(), login.OwnerOf(w.mA), func(l *login.Login) (bool, error) {
+		return true, l.RotateSecurityStamp("role_changed", testNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	away := w.switchCmd(t, inA, w.mB.ID())
+	away.Stamp = loginOf(t, w.rig.logins, w.mA.ID()).SecurityStamp().String() // the refreshed token's
+	inB, err := w.switcher().Handle(t.Context(), away)
+	if err != nil {
+		t.Fatalf("switch to B: %v", err)
+	}
+	if back, err := w.switcher().Handle(t.Context(), w.switchCmd(t, inB, w.mA.ID())); err != nil || back.TenantID != w.a.ID() {
+		t.Fatalf("switch back to A after its stamp rotated: %v, want A", err)
+	}
+}
+
+// ADR 0079 amendment, goal 1: the switch opens only the companies the sign-in proved. The person
+// is Active in a third company whose login has another password: the sign-in that proved A and B
+// never offers it, and a switch to it is refused; B, proved, opens.
+func TestSwitchCompany_RefusesACompanyTheSignInDidNotProve(t *testing.T) {
+	t.Parallel()
+	w := newTwoCompanies(t)
+	_, inC := w.join(t, "gamma", "Gamma", "gamma-own-passw0rd")
+	choice := w.choice(t)
+	for _, c := range choice.Companies {
+		if c.MembershipID == inC.ID() {
+			t.Fatal("the choice offered a company whose password the sign-in did not prove")
+		}
+	}
+	inA := w.signedInTo(t, w.mA)
+
+	if _, err := w.switcher().Handle(t.Context(), w.switchCmd(t, inA, inC.ID())); !errors.Is(err, command.ErrCompanyNotYours) {
+		t.Fatalf("switch to a company not proved: %v, want ErrCompanyNotYours", err)
+	}
+	if res, err := w.switcher().Handle(t.Context(), w.switchCmd(t, inA, w.mB.ID())); err != nil || res.TenantID != w.b.ID() {
+		t.Fatalf("switch to B, proved: %v", err)
 	}
 }

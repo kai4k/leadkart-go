@@ -73,7 +73,7 @@ func NewLogCallHandler(leads crmlead.Repository, calls calllog.Repository, uow p
 		panic("command: NewLogCallHandler newCallID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewLogCallHandler now required")
 	}
 	return LogCallHandler{leads: leads, calls: calls, uow: uow, now: now, newCallID: newCallID}
 }
@@ -99,6 +99,11 @@ func (h LogCallHandler) Handle(ctx context.Context, cmd LogCallCommand) (LogCall
 		if err := h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
 			if !leadInScope(l, cmd.OnlyAssignedTo) {
 				return false, crmlead.ErrNotFound
+			}
+			// A call needs a phone: an imported customer may have none, and it names that gap (422
+			// missing_field) before the stage, since every imported customer is converted.
+			if err := l.RequirePhone(); err != nil {
+				return false, err
 			}
 			if l.Stage().IsTerminal() {
 				return false, crmlead.ErrTerminal

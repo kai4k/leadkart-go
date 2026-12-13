@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 )
 
 // Price integrity: every money figure on a quotation line comes from the company's product master,
@@ -19,22 +21,16 @@ var ErrProductInactive = errors.New("quotation: product inactive")
 // ErrProductUnpriced is a line whose product has neither a sale rate nor an MRP to price it from.
 var ErrProductUnpriced = errors.New("quotation: product has no rate to quote")
 
-// ErrProductHSNMissing is a line whose product has no HSN code: GSTR-1 needs one on every taxable sale,
-// so it cannot be priced. Map to 422 product_hsn_missing on the line's product_id ([HSNMissingError]).
-var ErrProductHSNMissing = errors.New("quotation: product has no HSN code")
-
-// HSNMissingError is [ErrProductHSNMissing] on line Line (0-based) of a priced revision.
-type HSNMissingError struct {
-	Line      int
-	ProductID string
-}
-
-func (e *HSNMissingError) Error() string {
-	return fmt.Sprintf("item[%d]: %v: %s", e.Line, ErrProductHSNMissing, e.ProductID)
-}
-
-// Unwrap makes errors.Is(err, ErrProductHSNMissing) hold.
-func (e *HSNMissingError) Unwrap() error { return ErrProductHSNMissing }
+// The fields of the product master a quotation line needs (completeness codes): a product imported
+// without one quotes nothing until the company adds it ([*completeness.MissingError], action quoting).
+const (
+	// FieldHSNCode is the product's HSN code: GSTR-1 needs one on every taxable sale.
+	FieldHSNCode = "hsn_code"
+	// FieldGSTRate is the product's GST rate: a line is never taxed at a silent 0%.
+	FieldGSTRate = "gst_rate"
+	// FieldMRP is the printed MRP of the product's sellable batches (DPCO: no pack sells above it).
+	FieldMRP = "mrp"
+)
 
 // ErrDiscountDisabled is a line below the list rate while the company has discounts off.
 var ErrDiscountDisabled = errors.New("quotation: discounts are off for this company")
@@ -64,9 +60,48 @@ type CatalogPrice struct {
 	MrpPaise int64
 	// DefaultSaleRatePaise is the product's list rate (PTR); 0 when the company has not set one.
 	DefaultSaleRatePaise int64
-	GstRateBps           int32
+	// GstRateBps is the product's GST rate; meaningful only when GSTRateSet.
+	GstRateBps int32
+	// GSTRateSet is false for a product imported without a rate (GstRateBps is then 0, not a 0%
+	// rate): the line is refused, never taxed at 0%.
+	GSTRateSet bool
+	// MRPMissing: sellable batches exist and none carries an MRP (Ruling 9). A product with no
+	// sellable batch quotes as before; one whose stock carries no MRP does not.
+	MRPMissing bool
+	// MRPMissingBatch is, when MRPMissing, a sellable batch to fill (the oldest, as Inventory reads it): the
+	// MRP is printed on the batch, so the refusal names the batch the user opens.
+	MRPMissingBatch BatchRef
 	// HSN is the product's HSN code: the line carries it to the invoice.
 	HSN string
+}
+
+// missing is the gap of field on this product that stops quoting it.
+func (p CatalogPrice) missing(field string) *completeness.MissingError {
+	return &completeness.MissingError{
+		Kind: completeness.KindProduct, RecordID: p.ProductID, RecordName: p.Name, Field: field, Action: completeness.ActionQuoting,
+	}
+}
+
+// BatchRef names a batch: its id and its printed batch number.
+type BatchRef struct {
+	ID, Number string
+}
+
+// requireComplete answers the first field a line needs that the records miss: the product's HSN, its
+// GST rate, then the MRP of its stock (named on the batch, where it is filled; the batch gap table row).
+func (p CatalogPrice) requireComplete() error {
+	switch {
+	case strings.TrimSpace(p.HSN) == "":
+		return p.missing(FieldHSNCode)
+	case !p.GSTRateSet:
+		return p.missing(FieldGSTRate)
+	case p.MRPMissing:
+		return &completeness.MissingError{
+			Kind: completeness.KindBatch, RecordID: p.MRPMissingBatch.ID, RecordName: p.MRPMissingBatch.Number,
+			Field: FieldMRP, Action: completeness.ActionQuoting,
+		}
+	}
+	return nil
 }
 
 // ListRatePaise is the rate a discount is measured against: the sale rate, else the MRP.
@@ -103,12 +138,14 @@ func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 	if !price.Active {
 		return LineItem{}, fmt.Errorf("%w: %s", ErrProductInactive, req.ProductID)
 	}
+	// A gap is answered before the price: an imported product without a sale rate names its missing
+	// field; product_unpriced is a complete product with no price at all (no sale rate, no stock).
+	if err := price.requireComplete(); err != nil {
+		return LineItem{}, err
+	}
 	list := price.ListRatePaise()
 	if list <= 0 {
 		return LineItem{}, fmt.Errorf("%w: %s", ErrProductUnpriced, req.ProductID)
-	}
-	if strings.TrimSpace(price.HSN) == "" {
-		return LineItem{}, fmt.Errorf("%w: %s", ErrProductHSNMissing, req.ProductID)
 	}
 	if req.DiscountBps < 0 || req.DiscountBps >= FullDiscountBps {
 		return LineItem{}, fmt.Errorf("%w: line.discount_bps must be 0..%d (got %d)", ErrInvalid, FullDiscountBps-1, req.DiscountBps)
@@ -150,7 +187,8 @@ func PriceLine(req LineRequest, price CatalogPrice) (LineItem, error) {
 }
 
 // PriceLines prices every line against prices (product id to its catalogue entry). A product missing
-// from prices is not in the company's catalogue.
+// from prices is not in the company's catalogue. A product missing a field a line needs answers the
+// [*completeness.MissingError] of [PriceLine], its Path naming the line ("items[i].product_id").
 func PriceLines(reqs []LineRequest, prices map[string]CatalogPrice) ([]LineItem, error) {
 	if len(reqs) > MaxLineItems {
 		return nil, fmt.Errorf("%w: at most %d lines (got %d)", ErrInvalid, MaxLineItems, len(reqs))
@@ -165,8 +203,10 @@ func PriceLines(reqs []LineRequest, prices map[string]CatalogPrice) ([]LineItem,
 			return nil, fmt.Errorf("%w: item[%d]: %s", ErrProductNotFound, i, req.ProductID)
 		}
 		li, err := PriceLine(req, price)
-		if errors.Is(err, ErrProductHSNMissing) {
-			return nil, &HSNMissingError{Line: i, ProductID: req.ProductID}
+		if m, ok := errors.AsType[*completeness.MissingError](err); ok {
+			onLine := *m
+			onLine.Path = fmt.Sprintf("items[%d].product_id", i)
+			return nil, &onLine
 		}
 		if err != nil {
 			return nil, fmt.Errorf("item[%d]: %w", i, err)

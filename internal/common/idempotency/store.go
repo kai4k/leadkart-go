@@ -115,11 +115,11 @@ type InMemoryStore struct {
 	now     func() time.Time
 }
 
-// NewInMemoryStore constructs an InMemoryStore. Pass nil for `now` to
-// use time.Now (tests can substitute a fake clock).
+// NewInMemoryStore constructs an InMemoryStore over the injected clock (tests
+// pass a fake one); a nil clock panics.
 func NewInMemoryStore(now func() time.Time) *InMemoryStore {
 	if now == nil {
-		now = time.Now
+		panic("idempotency: NewInMemoryStore clock required")
 	}
 	return &InMemoryStore{
 		records: make(map[composite]Record),

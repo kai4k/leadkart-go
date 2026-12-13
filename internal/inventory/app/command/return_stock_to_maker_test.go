@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
 
@@ -16,7 +16,7 @@ func TestReturnStockToMaker_TakesQuarantinedUnitsOnly(t *testing.T) {
 	tid, actor := newTenantID(t), newMembershipID(t)
 	p := seedProduct(t, products, tid, actor, "RT-1")
 	b := seedBatchExpiryStock(t, batches, p, actor, "LOT-R", time.Date(2028, 1, 31, 0, 0, 0, 0, time.UTC), 100)
-	h := command.NewReturnStockToMakerHandler(batches, movements, sellabilitytest.Resolver(fixedNow),
+	h := command.NewReturnStockToMakerHandler(batches, movements, policytest.Default(),
 		func() time.Time { return fixedNow }, testNewMovementID)
 	cmd := command.ReturnStockToMakerCommand{TenantID: tid, BatchID: b.ID(), ActorMembershipID: actor, Quantity: 30, SourceReference: "DN-0001"}
 

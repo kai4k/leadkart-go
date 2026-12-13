@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -30,7 +31,7 @@ import (
 //	POST /api/v1/dispatch/consignment-notes                    create slot (manual)
 //	GET  /api/v1/dispatch/consignment-notes?order_id={uuid}    by-order lookup
 //	GET  /api/v1/dispatch/consignment-notes/{consignmentNoteId} single read
-//	POST /api/v1/dispatch/consignment-notes/{id}/dispatch      pending → dispatched
+//	POST /api/v1/dispatch/consignment-notes/{id}/dispatch      pending | dispatch_failed → dispatching
 //	POST /api/v1/dispatch/consignment-notes/{id}/in-transit    dispatched → in_transit
 //	POST /api/v1/dispatch/consignment-notes/{id}/delivered     → delivered (terminal)
 //	POST /api/v1/dispatch/consignment-notes/{id}/failed        → failed (terminal)
@@ -49,7 +50,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/dispatch/consignment-notes", manage(handleCreate(log, a)))
 	mux.Handle("GET /api/v1/dispatch/consignment-notes", read(handleGetByOrder(log, a)))
 	mux.Handle("GET /api/v1/dispatch/consignment-notes/{consignmentNoteId}", read(handleGet(log, a)))
-	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/dispatch", manage(handleMarkDispatched(log, a)))
+	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/dispatch", manage(handleRequestDispatch(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/in-transit", manage(handleMarkInTransit(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/delivered", manage(handleMarkDelivered(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/failed", manage(handleMarkFailed(log, a)))
@@ -223,7 +224,7 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-func handleMarkDispatched(log *slog.Logger, a app.Application) http.Handler {
+func handleRequestDispatch(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, tid, id, ok := actorTenantID(w, r)
 		if !ok {
@@ -241,12 +242,12 @@ func handleMarkDispatched(log *slog.Logger, a app.Application) http.Handler {
 		if !requireNoteInScope(w, log, r, a, tid, id, "mark dispatched") {
 			return
 		}
-		err := a.Commands.MarkDispatched.Handle(r.Context(), command.MarkDispatchedCommand{
+		err := a.Commands.RequestDispatch.Handle(r.Context(), command.RequestDispatchCommand{
 			TenantID: tid, ConsignmentNoteID: id,
-			DocketNumber:             req.DocketNumber,
-			TransitionedByMembership: actor,
+			DocketNumber: req.DocketNumber,
+			RequestedBy:  actor,
 		})
-		writeNoteResult(w, log, r, a, tid, id, "mark dispatched", err)
+		writeNoteResult(w, log, r, a, tid, id, "request dispatch", err)
 	})
 }
 
@@ -383,20 +384,14 @@ func writeNoteResult(w http.ResponseWriter, log *slog.Logger, r *http.Request, a
 // mapMutationErr maps a failed consignment-note write (err is never nil); success is [writeNoteResult].
 func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	switch {
+	case completenesshttp.WriteProblem(w, err):
+		// the customer has no address or pincode (422 missing_field naming the lead)
 	case errors.Is(err, consignmentnote.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeConsignmentNoteNotFound, "")
 	case errors.Is(err, consignmentnote.ErrInvalidTransition):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidStatusTransition, err.Error())
-	case errors.Is(err, command.ErrOrderNotDispatchable):
-		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderNotDispatchable, "the order is not in a state goods can leave from (it is cancelled or already past dispatch)")
-	case errors.Is(err, command.ErrStockExpired):
-		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockExpired, "the goods of the order are past their printed expiry; expired stock is never sold, cancel the order instead")
-	case errors.Is(err, command.ErrStockMismatch):
-		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockMismatch, "the stock held for the order does not equal the quantity it confirmed (less or more); goods leave only for what was ordered")
-	case errors.Is(err, command.ErrStockNotHeld):
-		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockNotHeld, "the order holds no stock to ship; goods never leave without a deduction")
-	case errors.Is(err, command.ErrOrderNotInvoiced):
-		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderNotInvoiced, "the order has no tax invoice yet; goods are not dispatched without one")
+	case errors.Is(err, consignmentnote.ErrDispatchInProgress):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeDispatchInProgress, "the note is being dispatched: the order and the stock are still moving; wait for the result")
 	case errors.Is(err, consignmentnote.ErrInvalid):
 		writeInvalid(w, err)
 	default:
@@ -423,7 +418,18 @@ func consignmentNoteToDto(v query.ConsignmentNoteView) ConsignmentNoteDto {
 		DeliveredAt:           v.DeliveredAt,
 		FailedAt:              v.FailedAt,
 		FailureReason:         v.FailureReason,
+		DispatchRequestedAt:   v.DispatchRequestedAt,
+		Stalled:               v.Stalled,
+		DispatchFailure:       dispatchFailureOf(v),
 		CreatedAt:             v.CreatedAt,
 		CreatedByMembershipID: v.CreatedByMembershipID,
 	}
+}
+
+// dispatchFailureOf is the failure of the last attempt a note carries: only a dispatch_failed note shows one (a later failure by a person or a cancelled order has its own reason).
+func dispatchFailureOf(v query.ConsignmentNoteView) *DispatchFailureDto {
+	if v.Status != consignmentnote.StatusDispatchFailed.String() || v.DispatchFailureCode == "" || v.DispatchFailedAt == nil {
+		return nil
+	}
+	return &DispatchFailureDto{Code: v.DispatchFailureCode, FailedAt: *v.DispatchFailedAt}
 }

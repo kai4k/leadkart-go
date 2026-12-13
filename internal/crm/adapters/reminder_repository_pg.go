@@ -204,9 +204,9 @@ func (r *ReminderRepository) ListPagePending(
 	}, nil
 }
 
-// FindPendingMatureForLead satisfies [reminder.Repository]. Tenant-
+// GetPendingMatureForLead satisfies [reminder.Repository]. Tenant-
 // scoped hot-path probe for the mature-lead scheduler.
-func (r *ReminderRepository) FindPendingMatureForLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (*reminder.Reminder, error) {
+func (r *ReminderRepository) GetPendingMatureForLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (*reminder.Reminder, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("crm reminder repo: parse tenant id %q: %w", tenantID, err)

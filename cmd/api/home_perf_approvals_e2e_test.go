@@ -31,8 +31,8 @@ func seedPerfApprovals(t *testing.T, f e2eFixture, tenantID string) {
 		args []any
 	}{
 		{sql: `SET session_replication_role = replica`},
-		{`INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
-		    SELECT md5('perf-req-p' || g)::uuid, 'perf-req-' || g || '@perf.test', 'Req', 'Uester' || g, '$argon2id$v=19$m=65536,t=3,p=1$abcd$efgh', gen_random_uuid(), now()
+		{`INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
+		    SELECT md5('perf-req-p' || g)::uuid, 'perf-req-' || g || '@perf.test', 'Req', 'Uester' || g, now()
 		    FROM generate_series(1, $1::int) g`, []any{perfRequesters}},
 		{`INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)
 		    SELECT md5('perf-req-m' || g)::uuid, md5('perf-req-p' || g)::uuid, $1::uuid, 'active', now() - interval '400 days'

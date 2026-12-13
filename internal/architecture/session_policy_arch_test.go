@@ -5,9 +5,11 @@
 //
 // The route list comes from the shared scanner (route_scan_test.go); the
 // behaviour comes from serving each scanned route through the real route
-// registrations of every module (their AddRoutes, zero-value applications: a
-// request that passes its gate may fail inside the handler, which only means the
-// gate let it through).
+// registrations of every module (their AddRoutes over applications with no
+// dependencies, except that a route a module serves only once wired is mounted
+// wired: a request that passes its gate may fail inside the handler, which only
+// means the gate let it through). TestArch_EveryScannedRouteIsMounted proves the
+// mux serves every scanned route under its own pattern.
 package architecture_test
 
 import (
@@ -22,11 +24,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
 	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
@@ -34,20 +40,24 @@ import (
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	identityapp "github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
+	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	notificationsapp "github.com/leadkart/leadkart-go/internal/notifications/app"
 	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	platformapp "github.com/leadkart/leadkart-go/internal/platform/app"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 	purchaseapp "github.com/leadkart/leadkart-go/internal/purchase/app"
+	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 	tasksapp "github.com/leadkart/leadkart-go/internal/tasks/app"
 	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
@@ -87,25 +97,71 @@ func (liveValidator) IsSessionLive(context.Context, string, string, tenant.ID) (
 	return true, nil
 }
 
-// allRoutesMux registers every module's routes exactly as cmd/api newServer
-// does (same AddRoutes), against zero-value applications.
+// allRoutesMux is allRoutesServeMux behind the panic recovery cmd/api serves it with.
 func allRoutesMux(verifier authn.Verifier, validator authn.StampValidator) http.Handler {
+	return httpmw.Recover(slog.New(slog.NewTextHandler(io.Discard, nil)))(allRoutesServeMux(verifier, validator))
+}
+
+// allRoutesServeMux registers every module's routes exactly as cmd/api newServer
+// does (same AddRoutes), against applications with no dependencies; a route a
+// module serves only once wired is mounted wired.
+func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) *http.ServeMux {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
 	identityports.AddRoutes(mux, log, identityapp.Application{}, verifier, validator)
 	platformports.AddRoutes(mux, log, platformapp.Application{}, verifier, validator)
-	inventoryports.AddRoutes(mux, log, inventoryapp.Application{}, verifier, validator)
-	crmports.AddRoutes(mux, log, crmapp.Application{}, verifier, validator)
+	// Inventory serves its workbook imports only when wired (cmd/api): mounted wired, as in production
+	inventory := inventoryapp.Application{Commands: inventoryapp.Commands{
+		ImportProducts: &inventorycommand.ImportProductsHandler{}, ImportBatches: &inventorycommand.ImportBatchesHandler{}}}
+	inventoryports.AddRoutes(mux, log, inventory, verifier, validator)
+	// CRM serves its customers import only when wired (cmd/api): mounted wired, as in production
+	crm := crmapp.Application{Commands: crmapp.Commands{ImportCustomers: &crmcommand.ImportCustomersHandler{}}}
+	crmports.AddRoutes(mux, log, crm, verifier, validator)
 	tasksports.AddRoutes(mux, log, tasksapp.Application{}, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchapp.Application{}, verifier, validator)
-	ordersports.AddRoutes(mux, log, ordersapp.Application{}, verifier, validator)
+	// Orders serves its workbook imports only when wired (cmd/api): mounted wired, as in production
+	orders := ordersapp.Application{Commands: ordersapp.Commands{
+		ImportCustomerAccounts:   &orderscommand.ImportCustomerAccountsHandler{},
+		ImportOpeningReceivables: &orderscommand.ImportOpeningReceivablesHandler{}}}
+	ordersports.AddRoutes(mux, log, orders, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsapp.Application{}, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
-	purchaseports.AddRoutes(mux, log, purchaseapp.Application{}, verifier, validator)
+	// Purchase serves its workbook import only when wired (cmd/api): mounted wired, as in production
+	purchase := purchaseapp.Application{Now: time.Now, Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}, ImportOpeningPayables: &purchasecommand.ImportOpeningPayablesHandler{}}}
+	purchaseports.AddRoutes(mux, log, purchase, verifier, validator)
 	importsports.AddRoutes(mux, log, importsapp.Application{}, verifier, validator)
-	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, nil, nil, verifier, validator)
-	return httpmw.Recover(log)(mux)
+	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, homequery.ApprovalQueueHandler{}, nil, verifier, validator)
+	// The Home serves GET /data-completeness only when wired (cmd/api buildHomeApp): mounted wired, as in production
+	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []homequery.CompletenessCounter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})
+	homeports.AddCompletenessRoutes(mux, log, &dataCompleteness, verifier, validator)
+	// the bulk import routes, over the per-company budget (cmd/api newServer, withBulkImports): mounted wired
+	identityports.AddBulkRoutes(mux, log, identityapp.Application{}, openBulkBudget{}, verifier, validator)
+	inventoryports.AddBulkRoutes(mux, log, inventory, openBulkBudget{}, verifier, validator)
+	ordersports.AddBulkRoutes(mux, log, orders, openBulkBudget{}, verifier, validator)
+	purchaseports.AddBulkRoutes(mux, log, purchase, openBulkBudget{}, verifier, validator)
+	crmports.AddBulkRoutes(mux, log, crm, openBulkBudget{}, verifier, validator)
+	return mux
 }
+
+// openBulkBudget is the company bulk budget of the gates' mux: every chunk allowed.
+type openBulkBudget struct{}
+
+func (openBulkBudget) Allow(string) (bool, time.Duration) { return true, 0 }
+
+// noGaps is a company with no records and nothing to fix: the data completeness read's dependencies, so a
+// request that passes its gate is answered (its reads run concurrently, where a nil dependency could not
+// be recovered).
+type noGaps struct{}
+
+func (noGaps) Counts(context.Context, tenancy.ID) ([]completeness.Total, []completeness.Count, error) {
+	return nil, nil, nil
+}
+
+func (noGaps) ToFix(context.Context, tenancy.ID) (map[string]int64, error) {
+	return map[string]int64{}, nil
+}
+
+func (noGaps) CompanyGaps(context.Context, tenancy.ID) ([]completeness.Gap, error) { return nil, nil }
 
 // serveRoute sends one request for a scanned route (wildcards filled with a
 // UUID) with the bearer "tok" and returns the response.
@@ -206,6 +262,28 @@ func TestArch_MustChangePassword_BlocksEveryRouteButThePinnedAllowlist(t *testin
 		}
 		if slices.Contains(anonymousAPIRoutes, entry) {
 			t.Errorf("allowlist entry %q is anonymous: it needs no entry", entry)
+		}
+	}
+}
+
+// TestArch_EveryScannedRouteIsMounted: the session-policy gates above prove
+// their rules by serving each scanned route through allRoutesServeMux, so every
+// /api/v1 route the scanner finds must resolve on that mux to its own pattern.
+// Without this, a route a module registers only once wired (a conditional
+// AddRoutes branch) would pass unmounted wherever the gates expect no block (an
+// anonymous route, an allowlist entry): the mux's 404 or 405 is not a 403.
+//
+// Scope: production — every route registered by every module's ports and cmd/api.
+//
+// arch-test:no-negative-fixture (RED proof: drop the wired Orders app from allRoutesServeMux, so POST /api/v1/orders/customer-accounts/bulk is not registered → this test fails)
+func TestArch_EveryScannedRouteIsMounted(t *testing.T) {
+	t.Parallel()
+	mux := allRoutesServeMux(tokenFake{tenantClaims()}, liveValidator{})
+	for _, reg := range apiRoutes(t) {
+		path := scopeWildcardRE.ReplaceAllString(reg.Path, "0190a000-0000-7000-8000-000000000001")
+		req := httptest.NewRequestWithContext(t.Context(), reg.Method, path, nil)
+		if _, pattern := mux.Handler(req); pattern != reg.Pattern {
+			t.Errorf("%s:%d %s resolves to %q on the gates' mux: mount it (wired, when its module registers it only once wired) in allRoutesServeMux", reg.File, reg.Line, reg.Pattern, pattern)
 		}
 	}
 }
@@ -452,3 +530,5 @@ func TestArch_NoProductionCodeImportsATestHelperPackage(t *testing.T) {
 func isTestHelperDir(p string) bool {
 	return strings.HasSuffix(path.Base(p), "test")
 }
+
+func (liveValidator) EndSession(context.Context, string, impersonation.EndReason) {}

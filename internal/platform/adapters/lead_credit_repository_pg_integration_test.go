@@ -8,8 +8,9 @@
 //   RLS isolates rows by tenant, so parallel runs can't see each other.
 //
 // SQL-contract coverage (ADR 0062, TDL Test Pyramid):
-//   - Optimistic UPDATE ... WHERE version = $expected returning 0 rows →
-//     [leadcredit.ErrConflict]; backs the handler retry loop (ADR 0059).
+//   - Optimistic UPDATE ... WHERE version = $loaded returning 0 rows, and an Add of a
+//     tenant that has its row → [leadcredit.ErrConflict] without aborting the tx; back the
+//     handler retry loop (ADR 0059).
 //   - Outbox row (TenantScoped event) written in the aggregate's tx;
 //     confirms tenant_id stamping (ADR 0059, C3).
 //
@@ -33,22 +34,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
 )
 
-// TestLeadCreditRepository_UpsertWithVersion_ConflictOnStaleVersion proves a
-// competing write underneath a stale read yields ErrConflict (the version
-// WHERE clause returning 0 rows; ADR 0059).
-func TestLeadCreditRepository_UpsertWithVersion_ConflictOnStaleVersion(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	_ = ctx // arch-test:integration-timeout-anchor
-	pool := platformPool(t)
-	tx := pg.NewTransactor(pool)
-	repo := adapters.NewLeadCreditRepository(pool, tx)
-
-	tenantID := leadcredit.TenantID(uuid.New().String())
-	op := leadcredit.MembershipID(ids.NewV7().String())
-
-	// Seed Balance=100 / Version=1.
+// seedCredit stores a tenant's row with balance 100 (version 1).
+func seedCredit(t *testing.T, tx *pg.Transactor, repo *adapters.LeadCreditRepository, tenantID leadcredit.TenantID, op leadcredit.MembershipID) {
+	t.Helper()
 	err := tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
 		c, err := leadcredit.NewForTenant(tenantID, nowUTC())
 		if err != nil {
@@ -57,57 +45,140 @@ func TestLeadCreditRepository_UpsertWithVersion_ConflictOnStaleVersion(t *testin
 		if err := c.Topup(100, "seed", op, nowUTC()); err != nil {
 			return err
 		}
-		return repo.UpsertWithVersion(ctx, c)
+		return repo.Add(ctx, c)
 	})
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
+}
 
-	// Caller A reads Version=1.
-	var aSide *leadcredit.LeadCredit
-	err = tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-		got, err := repo.GetByTenant(ctx, tenantID)
+// balanceOf reads the tenant's stored balance.
+func balanceOf(t *testing.T, tx *pg.Transactor, repo *adapters.LeadCreditRepository, tenantID leadcredit.TenantID) int64 {
+	t.Helper()
+	var got int64
+	err := tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+		c, err := repo.GetByTenant(ctx, tenantID)
 		if err != nil {
 			return err
 		}
-		aSide = got
+		got = c.Balance()
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("caller A read: %v", err)
+		t.Fatalf("read balance: %v", err)
 	}
+	return got
+}
 
-	// Competing write — caller B reads Version=1 + commits Version=2.
-	err = tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-		got, err := repo.GetByTenant(ctx, tenantID)
-		if err != nil {
-			return err
-		}
-		if err := got.Topup(20, "competing", op, nowUTC()); err != nil {
-			return err
-		}
-		return repo.UpsertWithVersion(ctx, got)
-	})
-	if err != nil {
-		t.Fatalf("caller B write: %v", err)
-	}
+// TestLeadCreditRepository_UpdateByID_ConflictOnStaleVersion proves a competing write
+// committed between the load and the write yields ErrConflict (the version WHERE clause
+// matching 0 rows; ADR 0059) and writes nothing.
+func TestLeadCreditRepository_UpdateByID_ConflictOnStaleVersion(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	pool := platformPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewLeadCreditRepository(pool, tx)
+	tenantID := leadcredit.TenantID(uuid.New().String())
+	op := leadcredit.MembershipID(ids.NewV7().String())
+	seedCredit(t, tx, repo, tenantID, op)
 
-	// Caller A writes with a now-stale version stamp.
-	err = tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-		if err := aSide.Topup(50, "stale write", op, nowUTC()); err != nil {
-			return err
-		}
-		return repo.UpsertWithVersion(ctx, aSide)
+	err := tx.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		return repo.UpdateByID(ctx, tenantID, func(l *leadcredit.LeadCredit) (bool, error) {
+			// A competing writer commits in its own transaction after this load.
+			if err := tx.WithinTx(t.Context(), pg.TxScopePlatform, func(other context.Context) error {
+				return repo.UpdateByID(other, tenantID, func(c *leadcredit.LeadCredit) (bool, error) {
+					return true, c.Topup(20, "competing", op, nowUTC())
+				})
+			}); err != nil {
+				return false, err
+			}
+			return true, l.Topup(50, "stale write", op, nowUTC())
+		})
 	})
 	if !errors.Is(err, leadcredit.ErrConflict) {
-		t.Fatalf("expected ErrConflict, got %v", err)
+		t.Fatalf("stale write: got %v, want ErrConflict", err)
+	}
+	if got := balanceOf(t, tx, repo, tenantID); got != 120 {
+		t.Fatalf("balance = %d, want 120 (the competing write only)", got)
 	}
 }
 
-// TestLeadCreditRepository_UpsertWithVersion_DrainsAdjustedEventToOutbox
+// TestLeadCreditRepository_UpdateByID_CommitFlagAndNotFound: (false, nil) writes nothing,
+// (true, nil) writes, and a tenant with no row is ErrNotFound.
+func TestLeadCreditRepository_UpdateByID_CommitFlagAndNotFound(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	pool := platformPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewLeadCreditRepository(pool, tx)
+	tenantID := leadcredit.TenantID(uuid.New().String())
+	op := leadcredit.MembershipID(ids.NewV7().String())
+
+	err := tx.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		return repo.UpdateByID(ctx, tenantID, func(*leadcredit.LeadCredit) (bool, error) { return true, nil })
+	})
+	if !errors.Is(err, leadcredit.ErrNotFound) {
+		t.Fatalf("no row: got %v, want ErrNotFound", err)
+	}
+
+	seedCredit(t, tx, repo, tenantID, op)
+	for _, commit := range []bool{false, true} {
+		err := tx.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+			return repo.UpdateByID(ctx, tenantID, func(l *leadcredit.LeadCredit) (bool, error) {
+				return commit, l.Topup(5, "commit flag", op, nowUTC())
+			})
+		})
+		if err != nil {
+			t.Fatalf("update (commit=%v): %v", commit, err)
+		}
+	}
+	if got := balanceOf(t, tx, repo, tenantID); got != 105 {
+		t.Fatalf("balance = %d, want 105 (only the committed top-up)", got)
+	}
+}
+
+// TestLeadCreditRepository_Add_ConflictWhenTheRowExists: a second Add for the tenant is
+// ErrConflict, writes nothing, and leaves the transaction usable (the handler re-reads in it).
+func TestLeadCreditRepository_Add_ConflictWhenTheRowExists(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	pool := platformPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewLeadCreditRepository(pool, tx)
+	tenantID := leadcredit.TenantID(uuid.New().String())
+	op := leadcredit.MembershipID(ids.NewV7().String())
+	seedCredit(t, tx, repo, tenantID, op)
+
+	err := tx.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		c, err := leadcredit.NewForTenant(tenantID, nowUTC())
+		if err != nil {
+			return err
+		}
+		if err := c.Topup(7, "second add", op, nowUTC()); err != nil {
+			return err
+		}
+		if err := repo.Add(ctx, c); !errors.Is(err, leadcredit.ErrConflict) {
+			t.Errorf("second Add: got %v, want ErrConflict", err)
+		}
+		_, err = repo.GetByTenant(ctx, tenantID) // the tx still answers
+		return err
+	})
+	if err != nil {
+		t.Fatalf("tx after the conflict: %v", err)
+	}
+	if got := balanceOf(t, tx, repo, tenantID); got != 100 {
+		t.Fatalf("balance = %d, want 100 (the second Add wrote nothing)", got)
+	}
+}
+
+// TestLeadCreditRepository_Add_DrainsAdjustedEventToOutbox
 // confirms the AdjustedEvent maps to LeadCreditAdjustedV1 on the outbox with
 // tenant_id set (TenantScoped, real tenant FK; C3).
-func TestLeadCreditRepository_UpsertWithVersion_DrainsAdjustedEventToOutbox(t *testing.T) {
+func TestLeadCreditRepository_Add_DrainsAdjustedEventToOutbox(t *testing.T) {
 	// arch-test:no-parallel — cross-tenant scan; uses TruncateAll
 	sharedPG.TruncateAll(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -130,7 +201,7 @@ func TestLeadCreditRepository_UpsertWithVersion_DrainsAdjustedEventToOutbox(t *t
 		if err := c.Topup(100, "seed", op, nowUTC()); err != nil {
 			return err
 		}
-		return repo.UpsertWithVersion(ctx, c)
+		return repo.Add(ctx, c)
 	})
 	if err != nil {
 		t.Fatalf("seed: %v", err)

@@ -1,0 +1,8 @@
+internal/orders/domain/order/order.go:Order
+internal/orders/domain/order/order.go:Cancel
+internal/orders/domain/order/order.go:Ship
+internal/orders/domain/order/order.go:helperWithCapital
+internal/orders/domain/order/order.go:lineView
+internal/orders/domain/order/order_test.go:TestHelper
+internal/common/money/money.go:Paise
+internal/orders/ports/http.go:HTTPServer

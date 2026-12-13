@@ -58,12 +58,11 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 	if err := tenants.Add(ctx, tn); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
-	hash, _ := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=1$abcd$efgh")
 
 	const seedCount = 200
 	for i := 0; i < seedCount; i++ {
 		paddr, _ := email.New(personEmailFor(i))
-		p, _ := person.New(person.ID(ids.NewV7().String()), paddr, "User", string(rune('A'+i%26)), hash, testNow)
+		p, _ := person.New(person.ID(ids.NewV7().String()), paddr, "User", string(rune('A'+i%26)), testNow)
 		if err := persons.Add(ctx, p); err != nil {
 			t.Fatalf("seed person %d: %v", i, err)
 		}

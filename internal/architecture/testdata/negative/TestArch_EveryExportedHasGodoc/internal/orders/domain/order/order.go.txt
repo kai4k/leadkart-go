@@ -1,0 +1,18 @@
+// Package order is a fixture.
+package order
+
+// Order is documented.
+type Order struct{}
+
+type Line struct{}
+
+func New() *Order { return &Order{} }
+
+// Cancel is documented.
+func (o *Order) Cancel() {}
+
+func (o *Order) Ship() {}
+
+func helperWithCapital() {}
+
+type lineView struct{}

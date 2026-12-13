@@ -44,13 +44,16 @@ type QuotationLine struct {
 	RatePaise   int64
 }
 
-// SupplyStatesReader answers the two GST state codes a sale is taxed between (PUR-I26): the
-// company's (the first two digits of its GSTIN) and the customer lead's (its recorded state as a GST
-// state code); "" where it is not known. Orders owns the question; the composition root binds it to
-// Identity's company record and CRM's lead. Asked before a transaction opens: Identity answers on a
-// connection of its own.
+// SupplyStatesReader answers the two parties a sale is taxed between (PUR-I26), as recorded now: the
+// company (its GSTIN's state, whether its address names a state) and the customer lead (its recorded
+// state as a GST state code). Orders owns the question; the composition root binds it to Identity's
+// company record and CRM's lead.
 type SupplyStatesReader interface {
-	SupplyStates(ctx context.Context, tenantID tenant.ID, leadID string) (company, customer string, err error)
+	// Seller is asked before a transaction opens: Identity answers on a connection of its own.
+	Seller(ctx context.Context, tenantID tenant.ID) (quotation.Seller, error)
+	// Buyer joins the transaction in ctx when there is one. A lead the company does not have answers
+	// a buyer with no state.
+	Buyer(ctx context.Context, tenantID tenant.ID, leadID string) (quotation.Buyer, error)
 }
 
 // salesTax is the GST rule the sales documents are given: common/gsttax, the one rule of the buy and
@@ -73,11 +76,15 @@ func priceRevision(
 	if err != nil {
 		return pricedRevision{}, err
 	}
-	company, customer, err := states.SupplyStates(ctx, tenantID, leadID)
+	seller, err := states.Seller(ctx, tenantID)
 	if err != nil {
-		return pricedRevision{}, fmt.Errorf("read supply states: %w", err)
+		return pricedRevision{}, fmt.Errorf("read the company: %w", err)
 	}
-	basis, err := quotation.NewTaxBasis(company, customer, p.Policy.Invoice.RoundOff == commercepolicy.RoundOffNearestRupee)
+	buyer, err := states.Buyer(ctx, tenantID, leadID)
+	if err != nil {
+		return pricedRevision{}, fmt.Errorf("read the customer: %w", err)
+	}
+	basis, err := quotation.QuoteBasis(seller, buyer, p.Policy.Invoice.RoundOff == commercepolicy.RoundOffNearestRupee)
 	if err != nil {
 		return pricedRevision{}, err
 	}
@@ -174,7 +181,7 @@ func NewCreateQuotationHandler(
 		panic("command: NewCreateQuotationHandler uow, quotations, numbers, prices, policy, supply states, standard terms and newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewCreateQuotationHandler requires a clock")
 	}
 	return CreateQuotationHandler{
 		uow: uow, quotations: quotations, numbers: numbers, prices: prices, policy: policy, states: states, standard: standard,
@@ -271,7 +278,7 @@ func NewReviseQuotationHandler(
 		panic("command: NewReviseQuotationHandler uow, quotations, approvals, prices, policy, supply states and standard terms required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewReviseQuotationHandler requires a clock")
 	}
 	return ReviseQuotationHandler{uow: uow, quotations: quotations, approvals: approvals, prices: prices, policy: policy, states: states, standard: standard, now: now}
 }
@@ -373,7 +380,7 @@ func NewRejectQuotationHandler(uow pg.UnitOfWork, quotations quotation.Repositor
 		panic("command: NewRejectQuotationHandler uow, quotations and approvals required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewRejectQuotationHandler requires a clock")
 	}
 	return RejectQuotationHandler{uow: uow, quotations: quotations, approvals: approvals, now: now}
 }
@@ -427,7 +434,8 @@ type ApproveQuotationHandler struct {
 }
 
 // SellerResolver answers which member a customer lead is assigned to: the member who gets the
-// sales credit for the lead's orders (sales targets). leadscope.LeadSource satisfies it.
+// sales credit for the lead's orders (sales targets). The composition root binds the same CRM lead
+// assignments the query LeadSource reads.
 type SellerResolver interface {
 	AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (assignee string, found bool, err error)
 }
@@ -446,7 +454,7 @@ func NewApproveQuotationHandler(
 		panic("command: NewApproveQuotationHandler uow, quotations, orders, approvals, numbers, policy, sellers and newOrderID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("NewApproveQuotationHandler requires a clock")
 	}
 	return ApproveQuotationHandler{
 		uow: uow, quotations: quotations, orders: orders, approvals: approvals, numbers: numbers, policy: policy,
@@ -476,7 +484,7 @@ func (h ApproveQuotationHandler) mayConvert(ctx context.Context, cmd ApproveQuot
 	if int(most) <= p.Policy.DiscountLimitBps(cmd.ApproverRank) {
 		return nil
 	}
-	approved, err := h.approvals.HasApprovedForRevision(ctx, cmd.TenantID, q.ID().String(), tip.Number)
+	approved, err := h.approvals.ExistsApprovedForRevision(ctx, cmd.TenantID, q.ID().String(), tip.Number)
 	if err != nil {
 		return fmt.Errorf("read approval: %w", err)
 	}

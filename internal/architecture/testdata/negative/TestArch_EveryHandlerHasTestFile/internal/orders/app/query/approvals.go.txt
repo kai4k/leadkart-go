@@ -1,0 +1,4 @@
+// Fixture: a query handler no test references.
+package query
+
+type ApprovalsHandler struct{}

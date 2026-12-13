@@ -1,0 +1,13 @@
+package bridges
+
+import "context"
+
+// shipper is wiring's own type; an exported method on it implements a port outside the bridges' files.
+type shipper struct{}
+
+func (shipper) Ship(context.Context, string) error { return nil }
+
+// wired is wiring's helper: an unexported method is not a port implementation.
+type wired struct{}
+
+func (wired) build() {}

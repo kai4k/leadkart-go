@@ -5,8 +5,8 @@
 //	orders.order_confirmed.v1 → reserve FEFO stock (oversell guard)
 //	orders.order_cancelled.v1 → release the hold (if still held)
 //
-// The hold is shipped by Dispatch's own transaction when the goods leave
-// (ADR 0072), not by an event: orders.order_packed.v1 no longer touches stock.
+// The hold is shipped by the dispatch saga's Inventory step when the goods leave
+// (ADR 0086), not by this event: orders.order_packed.v1 no longer touches stock.
 //
 // Cross-module by integration event only — Inventory imports the Orders
 // integrationevents contract, never its domain/app (the sanctioned EDA seam).
@@ -53,11 +53,10 @@ func NewReserveStockSubscriber(reserve command.ReserveOrderStockHandler, log *sl
 func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.OrderConfirmedV1) error {
 	lines := aggregateLines(evt.Items)
 	if len(lines) == 0 {
-		h.log.InfoContext(ctx, "inventory: order confirmed with no line items — nothing to reserve", "order_id", evt.OrderID)
-		return nil
+		return nil // nothing to reserve
 	}
 	res, err := h.reserve.Handle(ctx, command.ReserveOrderStockCommand{
-		TenantID:          tenant.ID(evt.TenantID),
+		TenantID:          tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:           evt.OrderID,
 		ActorMembershipID: membership.ID(evt.ConfirmedByMembershipID),
 		Lines:             lines,
@@ -67,12 +66,19 @@ func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.O
 	}
 	switch {
 	case res.AlreadyReserved:
-		h.log.DebugContext(ctx, "inventory: order already reserved (idempotent no-op)", "order_id", evt.OrderID)
+		// a redelivery: the hold is already there
+	case res.Gap != nil:
+		// A batch waiting for its expiry or MRP could fill the order: the shortfall is emitted and
+		// nothing is reserved; the gap is named for whoever fills it.
+		h.log.WarnContext(ctx, "inventory: reservation shortfall — a batch misses a field, fill it to sell",
+			"order_id", evt.OrderID, "batch_id", res.Gap.RecordID, "batch_number", res.Gap.RecordName, "field", res.Gap.Field)
 	case len(res.Shortfalls) > 0:
 		h.log.WarnContext(ctx, "inventory: reservation shortfall — order accepted but stock insufficient, ops alert emitted",
 			"order_id", evt.OrderID, "shortfall_lines", len(res.Shortfalls))
-	case res.Reserved:
-		h.log.InfoContext(ctx, "inventory: stock reserved for order", "order_id", evt.OrderID, "lines", len(lines))
+		if res.GapUnknown != nil {
+			h.log.WarnContext(ctx, "inventory: reservation shortfall — could not look for a batch waiting for a field",
+				"order_id", evt.OrderID, "err", res.GapUnknown)
+		}
 	}
 	return nil
 }

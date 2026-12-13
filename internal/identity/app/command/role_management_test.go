@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -51,16 +52,16 @@ type roleHandlers struct {
 
 func (w *authzWorld) roleHandlersWith(edges rolehierarchy.Repository, uow pg.UnitOfWork) roleHandlers {
 	l := command.AuthorityLocker(w.lock)
-	p := anyPersons{rotations: &w.rotations}
+	p, lg := anyPersons{}, w.recordingLogins()
 	fe, _ := edges.(*rolehierarchytest.FakeRepository)
 	return roleHandlers{
 		create:  command.NewCreateRoleHandler(uow, l, w.members, w.roles, p, edges, awClock, newRoleID, newEdgeID),
-		update:  command.NewUpdateRoleHandler(uow, l, w.members, w.roles, p, awClock),
-		replace: command.NewReplaceRolePermissionsHandler(uow, l, w.members, w.roles, p, awClock),
-		grant:   command.NewGrantRolePermissionHandler(uow, l, w.members, w.roles, p, awClock),
-		revoke:  command.NewRevokeRolePermissionHandler(uow, l, w.members, w.roles, p, awClock),
-		del:     command.NewDeactivateRoleHandler(uow, l, w.members, w.roles, p, awClock),
-		react:   command.NewReactivateRoleHandler(uow, l, w.members, w.roles, p, awClock),
+		update:  command.NewUpdateRoleHandler(uow, l, w.members, w.roles, p, lg, awClock),
+		replace: command.NewReplaceRolePermissionsHandler(uow, l, w.members, w.roles, p, lg, awClock),
+		grant:   command.NewGrantRolePermissionHandler(uow, l, w.members, w.roles, p, lg, awClock),
+		revoke:  command.NewRevokeRolePermissionHandler(uow, l, w.members, w.roles, p, lg, awClock),
+		del:     command.NewDeactivateRoleHandler(uow, l, w.members, w.roles, p, lg, awClock),
+		react:   command.NewReactivateRoleHandler(uow, l, w.members, w.roles, p, lg, awClock),
 		parent:  command.NewSetRoleParentHandler(uow, l, w.members, w.roles, p, edges, awClock, newEdgeID),
 		edges:   fe,
 	}
@@ -450,9 +451,15 @@ func TestRoleHandlers_WiringIsRequired(t *testing.T) {
 		"set parent without edges": func() {
 			command.NewSetRoleParentHandler(fakeUoW{}, l, w.members, w.roles, anyPersons{}, nil, awClock, newEdgeID)
 		},
-		"update without the lock":        func() { command.NewUpdateRoleHandler(fakeUoW{}, nil, w.members, w.roles, anyPersons{}, awClock) },
-		"deactivate without memberships": func() { command.NewDeactivateRoleHandler(fakeUoW{}, l, nil, w.roles, anyPersons{}, awClock) },
-		"reactivate without memberships": func() { command.NewReactivateRoleHandler(fakeUoW{}, l, nil, w.roles, anyPersons{}, awClock) },
+		"update without the lock": func() {
+			command.NewUpdateRoleHandler(fakeUoW{}, nil, w.members, w.roles, anyPersons{}, logintest.NewFakeRepository(), awClock)
+		},
+		"deactivate without memberships": func() {
+			command.NewDeactivateRoleHandler(fakeUoW{}, l, nil, w.roles, anyPersons{}, logintest.NewFakeRepository(), awClock)
+		},
+		"reactivate without memberships": func() {
+			command.NewReactivateRoleHandler(fakeUoW{}, l, nil, w.roles, anyPersons{}, logintest.NewFakeRepository(), awClock)
+		},
 	} {
 		func() {
 			defer func() {

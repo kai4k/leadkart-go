@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -21,14 +22,13 @@ import (
 // wired the integration counterpart" failure.
 func FromDomainEvent(d any) (Event, error) {
 	switch e := d.(type) {
-	case product.CreatedEvent:
-		return ProductCreatedV1{
-			ProductID:             mustParseUUID(e.ProductID.String()),
+	case product.Registered:
+		return ProductsRegisteredV1{
+			Source:                e.Source,
+			CreatedByMembershipID: optionalMember(e.ActorID),
+			ImportID:              e.Origin.ImportID,
 			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
-			SKU:                   e.SKU,
-			Name:                  e.Name,
-			CreatedAt:             e.At.UTC(),
-			CreatedByMembershipID: mustParseUUID(e.ActorID.String()),
+			Items:                 []ProductRegisteredItem{{ProductID: mustParseUUID(e.ProductID.String())}},
 			OccurredAtUTC:         e.At.UTC(),
 		}, nil
 
@@ -38,7 +38,7 @@ func FromDomainEvent(d any) (Event, error) {
 			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
 			ChangedFields:         append([]string(nil), e.ChangedFields...),
 			UpdatedAt:             e.At.UTC(),
-			UpdatedByMembershipID: mustParseUUID(e.ActorID.String()),
+			UpdatedByMembershipID: optionalMember(e.ActorID),
 			OccurredAtUTC:         e.At.UTC(),
 		}, nil
 
@@ -60,17 +60,27 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC:             e.At.UTC(),
 		}, nil
 
-	case batch.AddedEvent:
-		return BatchAddedV1{
-			BatchID:             mustParseUUID(e.BatchID.String()),
-			ProductID:           mustParseUUID(e.ProductID.String()),
-			TenantIDClaim:       mustParseUUID(e.TenantID.String()),
-			BatchNumber:         e.BatchNumber,
-			ExpiryDate:          e.ExpiryDate.UTC(),
-			QuantityOnHand:      e.QuantityOnHand,
-			AddedAt:             e.At.UTC(),
-			AddedByMembershipID: mustParseUUID(e.ActorID.String()),
-			OccurredAtUTC:       e.At.UTC(),
+	case batch.Registered:
+		return BatchesRegisteredV1{
+			Source:                e.Source,
+			CreatedByMembershipID: optionalMember(e.ActorID),
+			ImportID:              e.Origin.ImportID,
+			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
+			Items: []BatchRegisteredItem{{
+				BatchID: mustParseUUID(e.BatchID.String()), ProductID: mustParseUUID(e.ProductID.String()), OpeningQty: e.OpeningQty,
+			}},
+			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case batch.FilledEvent:
+		return BatchFilledV1{
+			BatchID:              mustParseUUID(e.BatchID.String()),
+			ProductID:            mustParseUUID(e.ProductID.String()),
+			TenantIDClaim:        mustParseUUID(e.TenantID.String()),
+			FilledFields:         append([]string(nil), e.Fields...),
+			FilledAt:             e.At.UTC(),
+			FilledByMembershipID: optionalMember(e.ActorID),
+			OccurredAtUTC:        e.At.UTC(),
 		}, nil
 
 	case stockmovement.LoggedEvent:
@@ -106,4 +116,13 @@ func mustParseUUID(s string) uuid.UUID {
 		panic(fmt.Sprintf("inventory.integrationevents: malformed UUID %q: %v", s, err))
 	}
 	return u
+}
+
+// optionalMember is the member an event names, uuid.Nil for none: a change LeadKart staff made (the
+// maker link of a staff-run import) has no membership.
+func optionalMember(id membership.ID) uuid.UUID {
+	if id.IsZero() {
+		return uuid.Nil
+	}
+	return mustParseUUID(id.String())
 }

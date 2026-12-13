@@ -2,6 +2,7 @@ package membership
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -35,10 +36,21 @@ type MemberByEmail struct {
 	Membership *Membership
 }
 
-// ActiveRef names one active Membership of a Person: its id and its tenant.
-type ActiveRef struct {
+// Ref names one Membership of a Person: its id, its tenant and its status.
+type Ref struct {
 	ID       ID
 	TenantID tenant.ID
+	Status   Status
+}
+
+// RefOf is m's [Ref].
+func RefOf(m *Membership) Ref { return Ref{ID: m.ID(), TenantID: m.TenantID(), Status: m.Status()} }
+
+// CurrentIn reports whether refs hold a current membership (Active or Inactive) in t: the
+// person is still with that company. LeadKart staff are the current members of the platform
+// tenant, whose emails no company attaches (owner decision 2026-12-08).
+func CurrentIn(refs []Ref, t tenant.ID) bool {
+	return slices.ContainsFunc(refs, func(r Ref) bool { return r.TenantID == t && r.Status.IsCurrent() })
 }
 
 // Repository persists Membership aggregates.
@@ -74,11 +86,11 @@ type Repository interface {
 	// runs under the platform scope, where row-level security is bypassed.
 	ListByEmails(ctx context.Context, tenantID tenant.ID, es []email.Address) ([]MemberByEmail, error)
 
-	// ListActiveTenantsForPersons returns, for each person who is Active in some tenant, the
-	// tenants they are Active in (one statement over every person); a person Active nowhere is
-	// absent. Cross-tenant read under the platform scope. The bulk import warns person_existed
-	// only for these (pre-flight F7).
-	ListActiveTenantsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]tenant.ID, error)
+	// ListCurrentRefsForPersons returns, for each person who is a current (Active or Inactive)
+	// member of some tenant, those memberships (one statement over every person, ordered by
+	// tenant); a person current nowhere is absent. Cross-tenant read under the platform scope.
+	// The bulk import refuses a LeadKart staff row on it (owner decision 3, 2026-12-08).
+	ListCurrentRefsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]Ref, error)
 
 	// UpdateByID loads, mutates via updateFn, persists, drains events.
 	// Per ADR 0004 + TDL Sep 2024 UpdateFn pattern. Per ADR 0062 the
@@ -161,8 +173,9 @@ type Repository interface {
 	// (not ErrNotFound) when the Person has no Memberships.
 	ListAllForPerson(ctx context.Context, personID person.ID) ([]*Membership, error)
 
-	// ListActiveRefsForPersonInTx returns the id and tenant of every ACTIVE
-	// Membership the Person holds across ALL tenants, ordered by tenant, read ON
+	// ListCurrentRefsForPersonInTx returns the id, tenant and status of every
+	// CURRENT (Active or Inactive) Membership the Person holds across ALL
+	// tenants, ordered by tenant, read ON
 	// THE CALLER'S UNIT OF WORK: it never takes a connection of its own, and it
 	// refuses to run when ctx carries no transaction. Whatever scope that unit
 	// of work has (one tenant's, or the platform's), it has the same scope when
@@ -175,9 +188,9 @@ type Repository interface {
 	// tenant once the pool's other connections are held by requests waiting on
 	// those locks. A fitness test pins that nothing else calls it; every other
 	// cross-tenant read uses [Repository.ListAllForPerson].
-	ListActiveRefsForPersonInTx(ctx context.Context, personID person.ID) ([]ActiveRef, error)
+	ListCurrentRefsForPersonInTx(ctx context.Context, personID person.ID) ([]Ref, error)
 
-	// HasActiveSuperAdmin reports whether the supplied tenant has any
+	// ExistsActiveSuperAdmin reports whether the supplied tenant has any
 	// active Membership holding a role flagged is_super_admin=true.
 	//
 	// Backstop for the platform-tenant guard: tenants holding
@@ -188,7 +201,7 @@ type Repository interface {
 	// Cross-tenant query — runs under TxScopePlatform. Uses the partial
 	// index idx_roles_super_admin (O(1) where-clause) so the call is
 	// cheap enough to execute on every lifecycle command.
-	HasActiveSuperAdmin(ctx context.Context, tenantID tenant.ID) (bool, error)
+	ExistsActiveSuperAdmin(ctx context.Context, tenantID tenant.ID) (bool, error)
 
 	// GetByIDs returns the Memberships of the tenant with the given ids, any
 	// status, in no particular order; an id with no row in the tenant is absent

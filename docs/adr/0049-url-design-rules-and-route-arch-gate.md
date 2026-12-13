@@ -4,6 +4,8 @@
 **Date:** 2026-05-22
 **Hot-fix follow-up to:** Wave 7 platform→common merge (ADR 0048)
 
+> **Removed in X7 (2026-12-13):** the grandfathered `GET /v1/tenants/by-slug/{slug}` route is removed; no route and no arch-gate exemption remains. The text below is the record as written.
+
 ## Context
 
 Wave 7 surfaced two classes of bug that local `task ci` did NOT catch but remote CI did:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -132,11 +133,9 @@ func handleListEmailChangeRequests(log *slog.Logger, a app.Application) http.Han
 		var page pagination.Page[query.EmailChangeRequestView]
 		var err error
 		if role == "approver" {
-			var decidable command.ListDecidableEmailChangeRequestsResult
-			decidable, err = a.Commands.ListDecidableEmailChangeRequests.Handle(r.Context(), command.ListDecidableEmailChangeRequestsQuery{
+			page, err = a.Queries.DecidableEmailChangeRequests.Handle(r.Context(), query.DecidableEmailChangeRequestsQuery{
 				TenantID: tid, Actor: authn.AuthorityFrom(r.Context()), PageSize: pageSize, Cursor: cursor,
 			})
-			page = query.EmailChangeRequestPage(decidable.Page)
 		} else {
 			page, err = a.Queries.ListMyEmailChangeRequests.Handle(r.Context(), query.ListMyEmailChangeRequestsQuery{
 				TenantID: tid, RequesterMembershipID: mid, Cursor: cursor, PageSize: pageSize,
@@ -296,18 +295,44 @@ func handlePlatformChangePersonEmail(log *slog.Logger, a app.Application) http.H
 	})
 }
 
-// POST /api/v1/platform/persons/{personId}/password-resets — 201 {temporary_password}.
+// POST /api/v1/platform/persons/{personId}/password-resets — 201 {temporary_password}. The
+// optional body {membership_ids} names the companies whose login is reset (ADR 0079 amendment);
+// none, or no body, is every current one.
 func handlePlatformResetPersonPassword(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pid, ok := parsePersonIDPath(w, r)
 		if !ok {
 			return
 		}
+		ids, ok := decodeResetMemberships(w, r)
+		if !ok {
+			return
+		}
 		temp, err := a.Commands.PlatformResetPassword.Handle(r.Context(), command.PlatformResetPasswordCommand{
-			PersonID: pid, Actor: authn.AuthorityFrom(r.Context()),
+			PersonID: pid, MembershipIDs: ids, Actor: authn.AuthorityFrom(r.Context()),
 		})
 		writeTemporaryPassword(w, log, r, temp, err)
 	})
+}
+
+// decodeResetMemberships reads the optional {membership_ids} of a staff reset: no body is none;
+// an id that is not a uuid is 400 validation_failed on membership_ids.
+func decodeResetMemberships(w http.ResponseWriter, r *http.Request) ([]membership.ID, bool) {
+	var req PlatformResetPasswordRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+		return nil, false
+	}
+	out := make([]membership.ID, 0, len(req.MembershipIDs))
+	for _, raw := range req.MembershipIDs {
+		id, err := membership.ParseID(raw)
+		if err != nil {
+			writeBadField(w, ErrCodeValidationFailed, "membership_ids", err)
+			return nil, false
+		}
+		out = append(out, id)
+	}
+	return out, true
 }
 
 // ----- helpers ------------------------------------------------------------------------
@@ -435,9 +460,6 @@ func writeCredentialError(w http.ResponseWriter, log *slog.Logger, r *http.Reque
 	case errors.Is(err, authority.ErrCredentialsStaffOnly):
 		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeStaffAuthorityRequired,
 			"only LeadKart staff may change the sign-in of a company owner or a super-admin member")
-	case errors.Is(err, command.ErrNotAllowedCrossCompany):
-		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeNotAllowedCrossCompany,
-			"the person is also active in another company; only LeadKart staff may change their sign-in")
 	case errors.Is(err, emailchange.ErrSelfDecision):
 		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeSelfModificationForbidden, "nobody decides their own request")
 	case errors.Is(err, authority.ErrAdminTierOnly):

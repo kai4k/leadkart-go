@@ -142,6 +142,34 @@ func TestSeedSettingsHandler_SeedsOnceAndReplayIsHarmless(t *testing.T) {
 	}
 }
 
+// The seeded GST rates' ids derive from the company and the slab (owner, 2026-12-11): the same company
+// seeded on another store names the same rates, another company other ones.
+func TestSeedSettingsHandler_SeedsTheGSTSlabsUnderIdsOfTheCompany(t *testing.T) {
+	t.Parallel()
+	seeded := func(tid tenant.ID) []commercepolicy.GSTRate {
+		t.Helper()
+		repo := commercesettingstest.NewFakeRepository()
+		if _, err := command.NewSeedSettingsHandler(repo, now).Handle(t.Context(), command.SeedSettingsCommand{TenantID: tid}); err != nil {
+			t.Fatal(err)
+		}
+		s, err := repo.GetByID(t.Context(), tid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Policy().Tax.GSTRates
+	}
+	first, again, other := seeded(tenantID), seeded(tenantID), seeded(tenant.ID(uuid.NewString()))
+	if len(first) != 4 || first[0].RateBps != 0 || first[3].RateBps != 4000 {
+		t.Fatalf("seeded = %+v, want the four GST 2.0 slabs", first)
+	}
+	for i := range first {
+		if first[i].ID != again[i].ID || first[i].ID == other[i].ID {
+			t.Fatalf("rate %d: ids %s, %s (same company), %s (another): want the same company's equal, another's different",
+				first[i].RateBps, first[i].ID, again[i].ID, other[i].ID)
+		}
+	}
+}
+
 func TestRepublishHandler_ReannouncesTheCurrentVersionOnly(t *testing.T) {
 	t.Parallel()
 	repo := commercesettingstest.NewFakeRepository()

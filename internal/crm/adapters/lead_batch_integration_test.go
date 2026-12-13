@@ -111,7 +111,7 @@ func TestBatchLeadsRead_UsesTheBatchIndexUnderCustomAndGenericPlans(t *testing.T
 	company, batch := seedBatchBook(t, owner, "bt")
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListBatchCrmLeadsPage")
-	args := st.Args(t, []any{company}, map[string]any{"batch_id": batch, "page_size": 51, "self_unassigned": false, "purchased_only": false, "manual_only": false})
+	args := st.Args(t, []any{company}, map[string]any{"batch_id": batch, "page_size": 51, "self_unassigned": false, "purchased_only": false, "manual_only": false, "imported_only": false, "missing": ""})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

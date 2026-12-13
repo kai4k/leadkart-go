@@ -452,7 +452,7 @@ func companyRoleWrite(a attack, token string) bool {
 func (w *attackWorld) impersonationToken(t *testing.T) string {
 	t.Helper()
 	p := permission.IdentityPermissions
-	opTok := mintOperatorJWTExact(t, w.f.Issuer, w.f.persons, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
+	opTok := mintOperatorJWTExact(t, w.f, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
 	sess := w.f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", opTok,
 		ports.CreateImpersonationSessionRequest{TargetTenantID: w.owner.TenantID, Reason: "attack suite session", DurationMinutes: 30})
 	if sess.status != http.StatusCreated {

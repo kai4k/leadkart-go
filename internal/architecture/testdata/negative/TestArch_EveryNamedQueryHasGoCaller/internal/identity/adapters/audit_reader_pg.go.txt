@@ -1,0 +1,3 @@
+package adapters
+
+func read(q interface{ ListAuditEntries(int) }) { q.ListAuditEntries(0) }

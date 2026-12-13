@@ -61,8 +61,8 @@ func TestNew_HappyPath_SetsFieldsAndEmitsCreated(t *testing.T) {
 	if p.SKU() != "AMOX-500" || p.Name() != "Amoxicillin 500 mg" {
 		t.Fatalf("sku/name: %q %q", p.SKU(), p.Name())
 	}
-	if p.GSTRateBps() != 500 || p.HSNCode() != "30049099" {
-		t.Fatalf("hsn/gst: %q %d", p.HSNCode(), p.GSTRateBps())
+	if bps, ok := p.GSTRateBps(); !ok || bps != 500 || p.HSNCode() != "30049099" {
+		t.Fatalf("hsn/gst: %q %d %v", p.HSNCode(), bps, ok)
 	}
 	if !p.IsActive() {
 		t.Fatal("IsActive: want true on construction")
@@ -77,7 +77,7 @@ func TestNew_HappyPath_SetsFieldsAndEmitsCreated(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("events: got %d want 1", len(evs))
 	}
-	created, ok := evs[0].(product.CreatedEvent)
+	created, ok := evs[0].(product.Registered)
 	if !ok {
 		t.Fatalf("event type: got %T", evs[0])
 	}
@@ -175,8 +175,8 @@ func TestUpdate_PartialUpdate_EmitsUpdatedEventWithChangedFields(t *testing.T) {
 	if p.Name() != "Amoxicillin 500 mg Capsules" {
 		t.Fatalf("Name not updated: %q", p.Name())
 	}
-	if p.GSTRateBps() != 1800 {
-		t.Fatalf("GST not updated: %d", p.GSTRateBps())
+	if bps, _ := p.GSTRateBps(); bps != 1800 {
+		t.Fatalf("GST not updated: %d", bps)
 	}
 	if p.UpdatedAt().Before(createdAt) {
 		t.Fatalf("UpdatedAt regressed: %v vs %v", p.UpdatedAt(), createdAt)
@@ -243,8 +243,8 @@ func TestUpdate_RejectsInvalidField(t *testing.T) {
 			t.Fatalf("rate %d: want ErrInvalid, got %v", rate, err)
 		}
 	}
-	if p.GSTRateBps() != 500 {
-		t.Fatalf("a refused rate changed the product to %d", p.GSTRateBps())
+	if bps, _ := p.GSTRateBps(); bps != 500 {
+		t.Fatalf("a refused rate changed the product to %d", bps)
 	}
 }
 
@@ -361,7 +361,7 @@ func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
 func strPtr(s string) *string { return &s }
 func intPtr(i int) *int       { return &i }
 
-// I7: the Product domain uses the one HSN rule (common/hsncode): trimmed, ASCII
+// I7: the Product domain uses the one HSN rule (hsn.go): trimmed, ASCII
 // digits only, 4, 6 or 8 of them, leading zero allowed.
 func TestNew_HSNRule(t *testing.T) {
 	t.Parallel()

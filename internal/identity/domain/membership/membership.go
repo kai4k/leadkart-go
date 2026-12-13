@@ -169,7 +169,7 @@ type Membership struct {
 // the caller's MembershipID for invited / created users.
 //
 // Returns [ErrInvalid] (wrapped) on invariant violation. The aggregate
-// emits [CreatedEvent] which the repository drains via [PullEvents] when
+// records [Registered] which the repository drains via [PullEvents] when
 // persisting + appends to the outbox same-tx (per ADR 0004 + ADR 0008).
 func New(id ID, personID person.ID, tenantID tenant.ID, createdBy ID, now time.Time) (*Membership, error) {
 	if id.IsZero() {
@@ -196,12 +196,7 @@ func New(id ID, personID person.ID, tenantID tenant.ID, createdBy ID, now time.T
 		joinedAt:  now,
 		createdBy: createdBy,
 	}
-	m.recordEvent(CreatedEvent{
-		MembershipID: id,
-		PersonID:     personID,
-		TenantID:     tenantID,
-		At:           now,
-	})
+	m.record(Registered{MembershipID: id, PersonID: personID, TenantID: tenantID, Source: SourceManual, CreatedBy: createdBy, At: now})
 	return m, nil
 }
 
@@ -420,6 +415,48 @@ func (m *Membership) Reactivate(now time.Time) error {
 		PersonID:     m.personID,
 		TenantID:     m.tenantID,
 		At:           now,
+	})
+	return nil
+}
+
+// EmailMove is how a membership came to sign in with another email (ADR 0079 amendment, goal 5):
+// the address before and after, who applied it (an admin of the company, the approver of the
+// member's request, LeadKart staff deciding a request) and the approved request (empty for a
+// direct edit).
+type EmailMove struct {
+	OldEmail  string
+	NewEmail  string
+	By        person.ID
+	RequestID string
+}
+
+// MoveToPerson makes the membership the membership of person to: a company changed the email its
+// member signs in with (ADR 0079 amendment, goal 5). A login is (company, email), and a person is
+// one email, so the membership moves to the person who holds the new address (created by the
+// caller when there is none); the person it leaves keeps every other company. The login, keyed by
+// the membership, moves with it. Records [MovedToPersonEvent]. Refused with [ErrInvalid] for a
+// zero person, the person it already belongs to, or no author; a Left member is [ErrLeft].
+//
+// CALLER INVARIANT: the target person has no membership in this tenant (one membership per
+// person per tenant); the repository refuses one that races in ([ErrAlreadyMember]).
+func (m *Membership) MoveToPerson(to person.ID, how EmailMove, now time.Time) error {
+	switch {
+	case to.IsZero():
+		return fmt.Errorf("%w: the person to move to is required", ErrInvalid)
+	case to == m.personID:
+		return fmt.Errorf("%w: the membership already belongs to that person", ErrInvalid)
+	case how.By.IsZero():
+		return fmt.Errorf("%w: the person applying the change is required for audit", ErrInvalid)
+	case how.OldEmail == "" || how.NewEmail == "":
+		return fmt.Errorf("%w: both addresses are required for audit", ErrInvalid)
+	case m.status == StatusLeft:
+		return ErrLeft
+	}
+	from := m.personID
+	m.personID = to
+	m.recordEvent(MovedToPersonEvent{
+		MembershipID: m.id, TenantID: m.tenantID, FromPersonID: from, ToPersonID: to,
+		OldEmail: how.OldEmail, NewEmail: how.NewEmail, By: how.By, RequestID: how.RequestID, At: now.UTC(),
 	})
 	return nil
 }
@@ -799,6 +836,33 @@ func (m *Membership) PullEvents() []Event {
 	m.events = nil
 	return out
 }
+
+// OnlyRegisteredPending reports whether every pending event is [Registered]: the one case the batch
+// insert of a new member can drain (any other change would be lost by it).
+func (m *Membership) OnlyRegisteredPending() bool {
+	for _, e := range m.events {
+		if _, ok := e.(Registered); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// NoteManagerActive records, on the [Registered] event a new member has not stored yet, the manager
+// they were placed under ([Membership.AssignManager]) and whether that manager is an Active member:
+// the facts the registered event carries. Anything but a pending registration changes nothing.
+func (m *Membership) NoteManagerActive(active bool) {
+	for i, e := range m.events {
+		if r, ok := e.(Registered); ok {
+			r.ReportsTo, r.ReportsToActive = m.reportsTo, active && !m.reportsTo.IsZero()
+			m.events[i] = r
+			return
+		}
+	}
+}
+
+// record is how a factory records the [Registered] fact of the member it made.
+func (m *Membership) record(r Registered) { m.recordEvent(r) }
 
 func (m *Membership) recordEvent(e Event) {
 	m.events = append(m.events, e)

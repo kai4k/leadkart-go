@@ -54,7 +54,9 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        created_at, updated_at,
        created_by_membership_id, reorder_level, expiry_alert_threshold_days,
        product_category,
-       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id,
+       import_id, source_key, pending_maker_key
 FROM   inventory.products
 WHERE  id = $1
 `
@@ -87,6 +89,63 @@ func (q *Queries) GetProductByID(ctx context.Context, id pgtype.UUID) (Inventory
 		&i.Composition,
 		&i.StorageCondition,
 		&i.DrugScheduleClassID,
+		&i.OwnBrand,
+		&i.OperatorPersonID,
+		&i.ImportID,
+		&i.SourceKey,
+		&i.PendingMakerKey,
+	)
+	return i, err
+}
+
+const getProductByIDForUpdate = `-- name: GetProductByIDForUpdate :one
+SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
+       gst_rate_bps, manufacturer, is_active,
+       created_at, updated_at,
+       created_by_membership_id, reorder_level, expiry_alert_threshold_days,
+       product_category,
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id,
+       import_id, source_key, pending_maker_key
+FROM   inventory.products
+WHERE  id = $1
+FOR UPDATE
+`
+
+// Column order MUST match GetProductByID. The row lock of the UpdateByID path (TDL UpdateFn): a
+// concurrent read-modify-write of the product (a hand edit, the maker relink) waits here until the
+// holder commits, so neither writes its stale copy over the other.
+func (q *Queries) GetProductByIDForUpdate(ctx context.Context, id pgtype.UUID) (InventoryProduct, error) {
+	row := q.db.QueryRow(ctx, getProductByIDForUpdate, id)
+	var i InventoryProduct
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Sku,
+		&i.Name,
+		&i.DosageForm,
+		&i.PackSize,
+		&i.HsnCode,
+		&i.GstRateBps,
+		&i.Manufacturer,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CreatedByMembershipID,
+		&i.ReorderLevel,
+		&i.ExpiryAlertThresholdDays,
+		&i.ProductCategory,
+		&i.GstRateID,
+		&i.DefaultSaleRatePaise,
+		&i.GenericName,
+		&i.Composition,
+		&i.StorageCondition,
+		&i.DrugScheduleClassID,
+		&i.OwnBrand,
+		&i.OperatorPersonID,
+		&i.ImportID,
+		&i.SourceKey,
+		&i.PendingMakerKey,
 	)
 	return i, err
 }
@@ -131,6 +190,7 @@ SELECT p.id, p.tenant_id, p.sku, p.name, p.dosage_form, p.pack_size, p.hsn_code,
        p.gst_rate_bps, p.manufacturer, p.is_active, p.created_at, p.updated_at,
        p.reorder_level, p.expiry_alert_threshold_days, p.product_category,
        p.gst_rate_id, p.default_sale_rate_paise, p.generic_name, p.composition, p.storage_condition, p.drug_schedule_class_id,
+       p.own_brand,
        COALESCE(s.stock_on_hand, 0)::bigint     AS stock_on_hand,
        COALESCE(s.stock_reserved, 0)::bigint    AS stock_reserved,
        COALESCE(s.stock_quarantined, 0)::bigint AS stock_quarantined,
@@ -142,13 +202,14 @@ LEFT   JOIN LATERAL (
            SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
                   SUM(b.quantity_reserved)   AS stock_reserved,
                   SUM(b.quantity_quarantined) AS stock_quarantined,
-                  SUM(CASE WHEN b.expiry_date >= $1::date
+                  SUM(CASE WHEN b.expiry_date >= $1::date AND b.mrp_paise IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
-                  SUM(CASE WHEN b.expiry_date <  $1::date
-                           THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_unsellable,
-                  SUM(CASE WHEN b.expiry_date >= $1::date
+                  SUM(CASE WHEN b.expiry_date >= $1::date AND b.mrp_paise IS NOT NULL THEN 0
+                           ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
+                  SUM(CASE WHEN b.expiry_date >= $1::date AND b.mrp_paise IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= $1::date
+                                              AND  b.mrp_paise IS NOT NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id
@@ -167,10 +228,10 @@ type GetProductStockByIDRow struct {
 	TenantID                 pgtype.UUID
 	Sku                      string
 	Name                     string
-	DosageForm               string
-	PackSize                 string
-	HsnCode                  string
-	GstRateBps               int32
+	DosageForm               *string
+	PackSize                 *string
+	HsnCode                  *string
+	GstRateBps               *int32
 	Manufacturer             string
 	IsActive                 bool
 	CreatedAt                pgtype.Timestamptz
@@ -184,6 +245,7 @@ type GetProductStockByIDRow struct {
 	Composition              string
 	StorageCondition         string
 	DrugScheduleClassID      pgtype.UUID
+	OwnBrand                 *bool
 	StockOnHand              int64
 	StockReserved            int64
 	StockQuarantined         int64
@@ -195,7 +257,8 @@ type GetProductStockByIDRow struct {
 // Read model for the product detail: the product row plus its stock buckets,
 // in ONE statement (no per-product follow-up read). min_sellable is the ONE
 // expiry bound (common/expiry.MinSellableExpiry): a batch is sellable exactly
-// when expiry_date >= min_sellable. The buckets sum to on-hand:
+// when expiry_date >= min_sellable and it has an MRP; a batch without an expiry or an MRP (an
+// imported batch) is never sellable (FEFO leaves it out), so its free units are unsellable. The buckets sum to on-hand:
 // reserved + available + unsellable + quarantined. earliest_expiry is the
 // soonest expiry among SELLABLE batches that hold stock; NULL when none does.
 // RLS scopes both tables to the caller's tenant.
@@ -224,6 +287,7 @@ func (q *Queries) GetProductStockByID(ctx context.Context, arg GetProductStockBy
 		&i.Composition,
 		&i.StorageCondition,
 		&i.DrugScheduleClassID,
+		&i.OwnBrand,
 		&i.StockOnHand,
 		&i.StockReserved,
 		&i.StockQuarantined,
@@ -240,12 +304,14 @@ INSERT INTO inventory.products (
     id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
     gst_rate_bps, manufacturer, is_active, created_at, updated_at,
     reorder_level, expiry_alert_threshold_days, product_category,
-    gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id
+    gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+    own_brand, created_by_membership_id, operator_person_id, import_id, source_key
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12,
     $13, $14, $15,
-    $16, $17, $18, $19, $20, $21
+    $16, $17, $18, $19, $20, $21,
+    $22, $23, $24, $25, $26
 )
 `
 
@@ -254,10 +320,10 @@ type InsertProductParams struct {
 	TenantID                 pgtype.UUID
 	Sku                      string
 	Name                     string
-	DosageForm               string
-	PackSize                 string
-	HsnCode                  string
-	GstRateBps               int32
+	DosageForm               *string
+	PackSize                 *string
+	HsnCode                  *string
+	GstRateBps               *int32
 	Manufacturer             string
 	IsActive                 bool
 	CreatedAt                pgtype.Timestamptz
@@ -271,6 +337,11 @@ type InsertProductParams struct {
 	Composition              string
 	StorageCondition         string
 	DrugScheduleClassID      pgtype.UUID
+	OwnBrand                 *bool
+	CreatedByMembershipID    pgtype.UUID
+	OperatorPersonID         pgtype.UUID
+	ImportID                 pgtype.UUID
+	SourceKey                *string
 }
 
 // Product queries — inventory.products is tenant-scoped + RLS-FORCE.
@@ -300,16 +371,366 @@ func (q *Queries) InsertProduct(ctx context.Context, arg InsertProductParams) er
 		arg.Composition,
 		arg.StorageCondition,
 		arg.DrugScheduleClassID,
+		arg.OwnBrand,
+		arg.CreatedByMembershipID,
+		arg.OperatorPersonID,
+		arg.ImportID,
+		arg.SourceKey,
 	)
 	return err
 }
 
+const insertProducts = `-- name: InsertProducts :exec
+INSERT INTO inventory.products (
+    id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, gst_rate_id,
+    manufacturer, is_active, own_brand, product_category, expiry_alert_threshold_days,
+    default_sale_rate_paise, composition, drug_schedule_class_id, created_by_membership_id, operator_person_id,
+    import_id, source_key, pending_maker_key, created_at, updated_at
+)
+SELECT u.id, $1::uuid, u.sku, u.name, NULLIF(u.dosage_form, ''), NULLIF(u.pack_size, ''),
+       NULLIF(u.hsn_code, ''), NULLIF(u.gst_rate_bps, -1), u.gst_rate_id,
+       u.manufacturer, u.is_active, NULLIF(u.own_brand, '')::boolean, u.product_category, u.expiry_alert_threshold_days,
+       u.default_sale_rate_paise, u.composition, u.drug_schedule_class_id, u.created_by_membership_id, u.operator_person_id,
+       u.import_id, NULLIF(u.source_key, ''), NULLIF(u.pending_maker_key, ''), u.created_at, u.created_at
+FROM   (SELECT unnest($2::uuid[]) AS id,
+               unnest($3::text[]) AS sku,
+               unnest($4::text[]) AS name,
+               unnest($5::text[]) AS dosage_form,
+               unnest($6::text[]) AS pack_size,
+               unnest($7::text[]) AS hsn_code,
+               unnest($8::int[]) AS gst_rate_bps,
+               unnest($9::uuid[]) AS gst_rate_id,
+               unnest($10::text[]) AS manufacturer,
+               unnest($11::boolean[]) AS is_active,
+               unnest($12::text[]) AS own_brand,
+               unnest($13::text[]) AS product_category,
+               unnest($14::int[]) AS expiry_alert_threshold_days,
+               unnest($15::bigint[]) AS default_sale_rate_paise,
+               unnest($16::text[]) AS composition,
+               unnest($17::uuid[]) AS drug_schedule_class_id,
+               unnest($18::uuid[]) AS created_by_membership_id,
+               unnest($19::uuid[]) AS operator_person_id,
+               unnest($20::uuid[]) AS import_id,
+               unnest($21::text[]) AS source_key,
+               unnest($22::text[]) AS pending_maker_key,
+               unnest($23::timestamptz[]) AS created_at) AS u
+`
+
+type InsertProductsParams struct {
+	TenantID                 pgtype.UUID
+	Ids                      []pgtype.UUID
+	Skus                     []string
+	Names                    []string
+	DosageForms              []string
+	PackSizes                []string
+	HsnCodes                 []string
+	GstRateBps               []int32
+	GstRateIds               []pgtype.UUID
+	Manufacturers            []string
+	IsActive                 []bool
+	OwnBrands                []string
+	ProductCategories        []string
+	ExpiryAlertThresholdDays []int32
+	DefaultSaleRatePaise     []int64
+	Compositions             []string
+	DrugScheduleClassIds     []pgtype.UUID
+	CreatedByMembershipIds   []pgtype.UUID
+	OperatorPersonIds        []pgtype.UUID
+	ImportIds                []pgtype.UUID
+	SourceKeys               []string
+	PendingMakerKeys         []string
+	CreatedAts               []pgtype.Timestamptz
+}
+
+// The workbook importer's products (product.NewImported): one multi-row statement for a chunk of ONE
+// tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is refused on a table with
+// row-level security, and products has FORCE RLS (ADR 0080). An imported product carries no
+// events and no alert level: reorder_level, generic_name and storage_condition take their defaults.
+// A missing optional value travels as the array's neutral element and is stored NULL: ” for
+// the texts, -1 for the rate, ” for own_brand (else 'true' or 'false'), NULL for the uuids (the
+// author not set: exactly one of created_by_membership_id and operator_person_id is, ADR 0080).
+// uq_products_tenant_sku refuses a SKU the company already has.
+func (q *Queries) InsertProducts(ctx context.Context, arg InsertProductsParams) error {
+	_, err := q.db.Exec(ctx, insertProducts,
+		arg.TenantID,
+		arg.Ids,
+		arg.Skus,
+		arg.Names,
+		arg.DosageForms,
+		arg.PackSizes,
+		arg.HsnCodes,
+		arg.GstRateBps,
+		arg.GstRateIds,
+		arg.Manufacturers,
+		arg.IsActive,
+		arg.OwnBrands,
+		arg.ProductCategories,
+		arg.ExpiryAlertThresholdDays,
+		arg.DefaultSaleRatePaise,
+		arg.Compositions,
+		arg.DrugScheduleClassIds,
+		arg.CreatedByMembershipIds,
+		arg.OperatorPersonIds,
+		arg.ImportIds,
+		arg.SourceKeys,
+		arg.PendingMakerKeys,
+		arg.CreatedAts,
+	)
+	return err
+}
+
+const listPendingMakerKeysOfProducts = `-- name: ListPendingMakerKeysOfProducts :many
+SELECT DISTINCT pending_maker_key
+FROM   inventory.products
+WHERE  tenant_id = $1::uuid
+AND    id = ANY($2::uuid[])
+AND    pending_maker_key IS NOT NULL
+`
+
+type ListPendingMakerKeysOfProductsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+// The distinct keys the products asked still wait on (a chunk's own commit asks whether its products
+// name a supplier that has landed meanwhile).
+func (q *Queries) ListPendingMakerKeysOfProducts(ctx context.Context, arg ListPendingMakerKeysOfProductsParams) ([]*string, error) {
+	rows, err := q.db.Query(ctx, listPendingMakerKeysOfProducts, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*string
+	for rows.Next() {
+		var pending_maker_key *string
+		if err := rows.Scan(&pending_maker_key); err != nil {
+			return nil, err
+		}
+		items = append(items, pending_maker_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductCategoryGstDefaults = `-- name: ListProductCategoryGstDefaults :many
+SELECT category, default_gst_rate_bps
+FROM   shared.product_category_gst_defaults
+ORDER  BY category
+`
+
+type ListProductCategoryGstDefaultsRow struct {
+	Category          string
+	DefaultGstRateBps int32
+}
+
+// The platform reference table of product categories (BRD Appendix C.5), in category order: the
+// product form's category options. shared.* has no RLS and no tenant (read-only reference data).
+func (q *Queries) ListProductCategoryGstDefaults(ctx context.Context) ([]ListProductCategoryGstDefaultsRow, error) {
+	rows, err := q.db.Query(ctx, listProductCategoryGstDefaults)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductCategoryGstDefaultsRow
+	for rows.Next() {
+		var i ListProductCategoryGstDefaultsRow
+		if err := rows.Scan(&i.Category, &i.DefaultGstRateBps); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductFacts = `-- name: ListProductFacts :many
+SELECT p.id, p.name, p.hsn_code, p.gst_rate_bps, p.is_active
+FROM   unnest($1::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT id, name, hsn_code, gst_rate_bps, is_active FROM inventory.products
+    WHERE  tenant_id = $2 AND id = x.id
+    LIMIT  1
+) p
+`
+
+type ListProductFactsParams struct {
+	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
+}
+
+type ListProductFactsRow struct {
+	ID         pgtype.UUID
+	Name       string
+	HsnCode    *string
+	GstRateBps *int32
+	IsActive   bool
+}
+
+// What other modules ask of a set of products: name, HSN, whether the GST rate is set, active. Driven by the
+// ids, one primary-key probe each (as HomeProductNames), so the company's catalogue is never scanned.
+func (q *Queries) ListProductFacts(ctx context.Context, arg ListProductFactsParams) ([]ListProductFactsRow, error) {
+	rows, err := q.db.Query(ctx, listProductFacts, arg.Ids, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductFactsRow
+	for rows.Next() {
+		var i ListProductFactsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.HsnCode,
+			&i.GstRateBps,
+			&i.IsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductIDsByPendingMakerKeys = `-- name: ListProductIDsByPendingMakerKeys :many
+SELECT id, pending_maker_key
+FROM   inventory.products
+WHERE  tenant_id = $1::uuid
+AND    pending_maker_key = ANY($2::text[])
+ORDER  BY created_at, id
+`
+
+type ListProductIDsByPendingMakerKeysParams struct {
+	TenantID pgtype.UUID
+	Keys     []string
+}
+
+type ListProductIDsByPendingMakerKeysRow struct {
+	ID              pgtype.UUID
+	PendingMakerKey *string
+}
+
+// The products of the company still waiting on one of the supplier source keys asked (their import
+// named the maker before its supplier landed): the relink of a landed supplier. Bounded by the keys a
+// chunk lands; served by idx_products_pending_maker_key.
+func (q *Queries) ListProductIDsByPendingMakerKeys(ctx context.Context, arg ListProductIDsByPendingMakerKeysParams) ([]ListProductIDsByPendingMakerKeysRow, error) {
+	rows, err := q.db.Query(ctx, listProductIDsByPendingMakerKeys, arg.TenantID, arg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductIDsByPendingMakerKeysRow
+	for rows.Next() {
+		var i ListProductIDsByPendingMakerKeysRow
+		if err := rows.Scan(&i.ID, &i.PendingMakerKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductIDsBySKUs = `-- name: ListProductIDsBySKUs :many
+SELECT id, sku
+FROM   inventory.products
+WHERE  tenant_id = $1::uuid
+AND    sku = ANY($2::text[])
+`
+
+type ListProductIDsBySKUsParams struct {
+	TenantID pgtype.UUID
+	Skus     []string
+}
+
+type ListProductIDsBySKUsRow struct {
+	ID  pgtype.UUID
+	Sku string
+}
+
+// The products (active or inactive: a SKU never frees up) holding one of the SKUs asked: an import
+// names the record a row's SKU clashes with (rule 4). Bounded by the SKUs asked (one chunk's rows);
+// served by uq_products_tenant_sku.
+func (q *Queries) ListProductIDsBySKUs(ctx context.Context, arg ListProductIDsBySKUsParams) ([]ListProductIDsBySKUsRow, error) {
+	rows, err := q.db.Query(ctx, listProductIDsBySKUs, arg.TenantID, arg.Skus)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductIDsBySKUsRow
+	for rows.Next() {
+		var i ListProductIDsBySKUsRow
+		if err := rows.Scan(&i.ID, &i.Sku); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductIDsBySourceKeys = `-- name: ListProductIDsBySourceKeys :many
+SELECT id, source_key, import_id
+FROM   inventory.products
+WHERE  tenant_id = $1::uuid
+AND    source_key = ANY($2::text[])
+`
+
+type ListProductIDsBySourceKeysParams struct {
+	TenantID   pgtype.UUID
+	SourceKeys []string
+}
+
+type ListProductIDsBySourceKeysRow struct {
+	ID        pgtype.UUID
+	SourceKey *string
+	ImportID  pgtype.UUID
+}
+
+// The products landed from one of the source keys asked (an import's own claim on the record,
+// design 2026-12-12 section 4.2.1): the record and the import that landed it. Bounded by the keys
+// asked (one chunk's rows); served by uq_products_source_key.
+func (q *Queries) ListProductIDsBySourceKeys(ctx context.Context, arg ListProductIDsBySourceKeysParams) ([]ListProductIDsBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listProductIDsBySourceKeys, arg.TenantID, arg.SourceKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductIDsBySourceKeysRow
+	for rows.Next() {
+		var i ListProductIDsBySourceKeysRow
+		if err := rows.Scan(&i.ID, &i.SourceKey, &i.ImportID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProductPrices = `-- name: ListProductPrices :many
 SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_paise,
-       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise, p.hsn_code
+       COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise,
+       (b.sellable > 0 AND b.mrp_paise IS NULL)::boolean AS mrp_missing,
+       COALESCE(left(b.no_mrp_batch, 36), '')::text AS no_mrp_batch_id,
+       COALESCE(substr(b.no_mrp_batch, 37), '')::text AS no_mrp_batch_number,
+       p.hsn_code
 FROM   inventory.products p
 LEFT   JOIN LATERAL (
-           SELECT min(sb.mrp_paise) AS mrp_paise
+           SELECT min(sb.mrp_paise) AS mrp_paise, count(*) AS sellable,
+                  min((sb.id::text || sb.batch_number) COLLATE "C") FILTER (WHERE sb.mrp_paise IS NULL) AS no_mrp_batch
            FROM   inventory.batches sb
            WHERE  sb.tenant_id   = p.tenant_id
            AND    sb.product_id  = p.id
@@ -331,10 +752,13 @@ type ListProductPricesRow struct {
 	Sku                  string
 	Name                 string
 	IsActive             bool
-	GstRateBps           int32
+	GstRateBps           *int32
 	DefaultSaleRatePaise int64
 	MrpPaise             int64
-	HsnCode              string
+	MrpMissing           bool
+	NoMrpBatchID         string
+	NoMrpBatchNumber     string
+	HsnCode              *string
 }
 
 // What the product master says each product sells for, for Orders' quotation pricing (price
@@ -343,8 +767,12 @@ type ListProductPricesRow struct {
 // batches FEFO may allocate: free units (on hand less reserved less quarantined) and an expiry on
 // or after min_sellable, the one expiry bound (common/expiry.MinSellableExpiry) — so a rate that
 // passes "sale <= MRP" here is at most the MRP of any pack that can ship (DPCO). 0 when the product
-// has no sellable batch. The lateral is one product's batches through idx_batches_product
-// (product_id, then expiry_date bounded below by min_sellable); MIN needs no order.
+// has no sellable batch, or none of them carries an MRP (an imported batch); mrp_missing is the
+// second case (Ruling 9: such a product is not quoted), and no_mrp_batch_id / no_mrp_batch_number then
+// name a sellable batch to fill (the MRP is filled on the batch): the one with the lowest id, the
+// oldest (UUIDv7). MIN over the id text (36 characters, byte order) with the number appended keeps
+// the pair together without a sort. The lateral is one product's batches through idx_batches_product
+// (product_id, then expiry_date bounded below by min_sellable); MIN and COUNT need no order.
 func (q *Queries) ListProductPrices(ctx context.Context, arg ListProductPricesParams) ([]ListProductPricesRow, error) {
 	rows, err := q.db.Query(ctx, listProductPrices, arg.MinSellable, arg.TenantID, arg.Ids)
 	if err != nil {
@@ -362,6 +790,9 @@ func (q *Queries) ListProductPrices(ctx context.Context, arg ListProductPricesPa
 			&i.GstRateBps,
 			&i.DefaultSaleRatePaise,
 			&i.MrpPaise,
+			&i.MrpMissing,
+			&i.NoMrpBatchID,
+			&i.NoMrpBatchNumber,
 			&i.HsnCode,
 		); err != nil {
 			return nil, err
@@ -379,6 +810,7 @@ SELECT p.id, p.tenant_id, p.sku, p.name, p.dosage_form, p.pack_size, p.hsn_code,
        p.gst_rate_bps, p.manufacturer, p.is_active, p.created_at, p.updated_at,
        p.reorder_level, p.expiry_alert_threshold_days, p.product_category,
        p.gst_rate_id, p.default_sale_rate_paise, p.generic_name, p.composition, p.storage_condition, p.drug_schedule_class_id,
+       p.own_brand,
        COALESCE(s.stock_on_hand, 0)::bigint     AS stock_on_hand,
        COALESCE(s.stock_reserved, 0)::bigint    AS stock_reserved,
        COALESCE(s.stock_quarantined, 0)::bigint AS stock_quarantined,
@@ -390,13 +822,14 @@ LEFT   JOIN LATERAL (
            SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
                   SUM(b.quantity_reserved)   AS stock_reserved,
                   SUM(b.quantity_quarantined) AS stock_quarantined,
-                  SUM(CASE WHEN b.expiry_date >= $1::date
+                  SUM(CASE WHEN b.expiry_date >= $1::date AND b.mrp_paise IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
-                  SUM(CASE WHEN b.expiry_date <  $1::date
-                           THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_unsellable,
-                  SUM(CASE WHEN b.expiry_date >= $1::date
+                  SUM(CASE WHEN b.expiry_date >= $1::date AND b.mrp_paise IS NOT NULL THEN 0
+                           ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
+                  SUM(CASE WHEN b.expiry_date >= $1::date AND b.mrp_paise IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= $1::date
+                                              AND  b.mrp_paise IS NOT NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id
@@ -427,9 +860,28 @@ AND    (
         OR EXISTS (SELECT 1 FROM inventory.batches qb
                    WHERE  qb.tenant_id = p.tenant_id AND qb.product_id = p.id AND qb.quantity_quarantined > 0)
        )
-AND    (p.created_at, p.id) < ($13::timestamptz, $14::uuid)
+AND    CASE $13::text
+           WHEN ''              THEN true
+           WHEN 'dosage_form'   THEN p.dosage_form IS NULL
+           WHEN 'pack_size'     THEN p.pack_size IS NULL
+           WHEN 'hsn_code'      THEN p.hsn_code IS NULL
+           WHEN 'gst_rate'      THEN p.gst_rate_bps IS NULL
+           WHEN 'drug_schedule' THEN p.drug_schedule_class_id IS NULL
+           ELSE EXISTS (
+               SELECT 1 FROM inventory.batches mb
+               WHERE  mb.tenant_id = p.tenant_id AND mb.product_id = p.id
+               AND    CASE $13::text
+                          WHEN 'batch.expiry_date'                  THEN mb.expiry_date IS NULL
+                          WHEN 'batch.mrp'                          THEN mb.mrp_paise IS NULL
+                          WHEN 'batch.purchase_price'               THEN mb.purchase_price_paise IS NULL
+                          WHEN 'batch.manufacturer_name'            THEN mb.manufacturer_name IS NULL
+                          WHEN 'batch.manufacturing_licence_number' THEN mb.manufacturing_licence_number IS NULL
+                          ELSE false
+                      END)
+       END
+AND    (p.created_at, p.id) < ($14::timestamptz, $15::uuid)
 ORDER  BY p.created_at DESC, p.id DESC
-LIMIT  $15
+LIMIT  $16
 `
 
 type ListProductStockPageParams struct {
@@ -445,6 +897,7 @@ type ListProductStockPageParams struct {
 	ExpiringFilter  bool
 	ExpiringUpper   pgtype.Date
 	Quarantined     bool
+	Missing         string
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	Limit           int32
@@ -455,10 +908,10 @@ type ListProductStockPageRow struct {
 	TenantID                 pgtype.UUID
 	Sku                      string
 	Name                     string
-	DosageForm               string
-	PackSize                 string
-	HsnCode                  string
-	GstRateBps               int32
+	DosageForm               *string
+	PackSize                 *string
+	HsnCode                  *string
+	GstRateBps               *int32
 	Manufacturer             string
 	IsActive                 bool
 	CreatedAt                pgtype.Timestamptz
@@ -472,6 +925,7 @@ type ListProductStockPageRow struct {
 	Composition              string
 	StorageCondition         string
 	DrugScheduleClassID      pgtype.UUID
+	OwnBrand                 *bool
 	StockOnHand              int64
 	StockReserved            int64
 	StockQuarantined         int64
@@ -498,14 +952,21 @@ type ListProductStockPageRow struct {
 //	quarantined          false; true = at least one batch with units set apart
 //	                     (quantity_quarantined > 0), found through the partial index
 //	                     idx_batches_tenant_quarantined (C-7)
+//	missing              ''   a gap (completeness): a product field missing (dosage_form,
+//	                     pack_size, hsn_code, gst_rate, drug_schedule), or batch.<field>: the
+//	                     product has a batch missing it (batch.expiry_date, batch.mrp,
+//	                     batch.purchase_price, batch.manufacturer_name,
+//	                     batch.manufacturing_licence_number). The port refuses any other value.
 //	expiring_filter      false; true = a sellable batch with stock whose LAST
 //	                     SELLABLE DAY is on or before the window's end:
 //	                     expiry_date <= expiring_upper
 //	                     (common/expiry.LatestExpiryBy(today + n days, N))
 //
 // min_sellable is the ONE expiry bound (common/expiry.MinSellableExpiry): a
-// batch is sellable exactly when expiry_date >= min_sellable. The buckets sum
-// to on-hand: reserved + available + unsellable + quarantined.
+// batch is sellable exactly when expiry_date >= min_sellable and it has an MRP (an imported
+// batch without either is never: FEFO leaves it out, preflight M12; its free units are
+// unsellable). The
+// buckets sum to on-hand: reserved + available + unsellable + quarantined.
 func (q *Queries) ListProductStockPage(ctx context.Context, arg ListProductStockPageParams) ([]ListProductStockPageRow, error) {
 	rows, err := q.db.Query(ctx, listProductStockPage,
 		arg.MinSellable,
@@ -520,6 +981,7 @@ func (q *Queries) ListProductStockPage(ctx context.Context, arg ListProductStock
 		arg.ExpiringFilter,
 		arg.ExpiringUpper,
 		arg.Quarantined,
+		arg.Missing,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.Limit,
@@ -553,6 +1015,7 @@ func (q *Queries) ListProductStockPage(ctx context.Context, arg ListProductStock
 			&i.Composition,
 			&i.StorageCondition,
 			&i.DrugScheduleClassID,
+			&i.OwnBrand,
 			&i.StockOnHand,
 			&i.StockReserved,
 			&i.StockQuarantined,
@@ -576,7 +1039,9 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        created_at, updated_at,
        created_by_membership_id, reorder_level, expiry_alert_threshold_days,
        product_category,
-       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id,
+       import_id, source_key, pending_maker_key
 FROM   inventory.products
 WHERE  tenant_id = $1
 AND    (NOT $2::boolean OR is_active = true)
@@ -642,6 +1107,76 @@ func (q *Queries) ListProductsByTenantPage(ctx context.Context, arg ListProducts
 			&i.Composition,
 			&i.StorageCondition,
 			&i.DrugScheduleClassID,
+			&i.OwnBrand,
+			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
+			&i.PendingMakerKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductsForUpdate = `-- name: ListProductsForUpdate :many
+SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
+       gst_rate_bps, manufacturer, is_active,
+       created_at, updated_at,
+       created_by_membership_id, reorder_level, expiry_alert_threshold_days,
+       product_category,
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id,
+       import_id, source_key, pending_maker_key
+FROM   inventory.products
+WHERE  id = ANY($1::uuid[])
+ORDER  BY id
+FOR UPDATE
+`
+
+// The products asked, locked in id order (one fixed order, so two writers of overlapping sets cannot
+// deadlock): the load of UpdateByIDs. Column order MUST match GetProductByID.
+func (q *Queries) ListProductsForUpdate(ctx context.Context, ids []pgtype.UUID) ([]InventoryProduct, error) {
+	rows, err := q.db.Query(ctx, listProductsForUpdate, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []InventoryProduct
+	for rows.Next() {
+		var i InventoryProduct
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Sku,
+			&i.Name,
+			&i.DosageForm,
+			&i.PackSize,
+			&i.HsnCode,
+			&i.GstRateBps,
+			&i.Manufacturer,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CreatedByMembershipID,
+			&i.ReorderLevel,
+			&i.ExpiryAlertThresholdDays,
+			&i.ProductCategory,
+			&i.GstRateID,
+			&i.DefaultSaleRatePaise,
+			&i.GenericName,
+			&i.Composition,
+			&i.StorageCondition,
+			&i.DrugScheduleClassID,
+			&i.OwnBrand,
+			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
+			&i.PendingMakerKey,
 		); err != nil {
 			return nil, err
 		}
@@ -668,14 +1203,18 @@ SET    name                        = $2,
        generic_name                = $12,
        composition                 = $13,
        storage_condition           = $14,
-       drug_schedule_class_id      = $15
+       drug_schedule_class_id      = $15,
+       dosage_form                 = $16,
+       pack_size                   = $17,
+       hsn_code                    = $18,
+       pending_maker_key           = $19
 WHERE  id = $1
 `
 
 type UpdateProductParams struct {
 	ID                       pgtype.UUID
 	Name                     string
-	GstRateBps               int32
+	GstRateBps               *int32
 	Manufacturer             string
 	IsActive                 bool
 	UpdatedAt                pgtype.Timestamptz
@@ -688,10 +1227,15 @@ type UpdateProductParams struct {
 	Composition              string
 	StorageCondition         string
 	DrugScheduleClassID      pgtype.UUID
+	DosageForm               *string
+	PackSize                 *string
+	HsnCode                  *string
+	PendingMakerKey          *string
 }
 
-// General-purpose update covering the Product.Update mutator and the activate / deactivate
-// transitions.
+// General-purpose update covering the Product.Update and Product.Fill mutators and the activate /
+// deactivate transitions. dosage_form, pack_size and hsn_code only ever go from NULL to a value
+// (Product.Fill: fill-only); the aggregate writes its whole state.
 // The aggregate persists ALL its current state on every write; the
 // repo doesn't try to compute a partial UPDATE.
 func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) error {
@@ -711,6 +1255,104 @@ func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) er
 		arg.Composition,
 		arg.StorageCondition,
 		arg.DrugScheduleClassID,
+		arg.DosageForm,
+		arg.PackSize,
+		arg.HsnCode,
+		arg.PendingMakerKey,
+	)
+	return err
+}
+
+const updateProductsMany = `-- name: UpdateProductsMany :exec
+UPDATE inventory.products p
+SET    name                        = u.name,
+       gst_rate_bps                = NULLIF(u.gst_rate_bps, -1),
+       manufacturer                = u.manufacturer,
+       is_active                   = u.is_active,
+       updated_at                  = u.updated_at,
+       reorder_level               = u.reorder_level,
+       expiry_alert_threshold_days = u.expiry_alert_threshold_days,
+       product_category            = u.product_category,
+       gst_rate_id                 = u.gst_rate_id,
+       default_sale_rate_paise     = u.default_sale_rate_paise,
+       generic_name                = u.generic_name,
+       composition                 = u.composition,
+       storage_condition           = u.storage_condition,
+       drug_schedule_class_id      = u.drug_schedule_class_id,
+       dosage_form                 = NULLIF(u.dosage_form, ''),
+       pack_size                   = NULLIF(u.pack_size, ''),
+       hsn_code                    = NULLIF(u.hsn_code, ''),
+       pending_maker_key           = NULLIF(u.pending_maker_key, '')
+FROM   (SELECT unnest($1::uuid[]) AS id,
+               unnest($2::text[]) AS name,
+               unnest($3::int[]) AS gst_rate_bps,
+               unnest($4::text[]) AS manufacturer,
+               unnest($5::boolean[]) AS is_active,
+               unnest($6::timestamptz[]) AS updated_at,
+               unnest($7::int[]) AS reorder_level,
+               unnest($8::int[]) AS expiry_alert_threshold_days,
+               unnest($9::text[]) AS product_category,
+               unnest($10::uuid[]) AS gst_rate_id,
+               unnest($11::bigint[]) AS default_sale_rate_paise,
+               unnest($12::text[]) AS generic_name,
+               unnest($13::text[]) AS composition,
+               unnest($14::text[]) AS storage_condition,
+               unnest($15::uuid[]) AS drug_schedule_class_id,
+               unnest($16::text[]) AS dosage_form,
+               unnest($17::text[]) AS pack_size,
+               unnest($18::text[]) AS hsn_code,
+               unnest($19::text[]) AS pending_maker_key) AS u
+WHERE  p.id = u.id
+`
+
+type UpdateProductsManyParams struct {
+	Ids                      []pgtype.UUID
+	Names                    []string
+	GstRateBps               []int32
+	Manufacturers            []string
+	IsActive                 []bool
+	UpdatedAts               []pgtype.Timestamptz
+	ReorderLevels            []int32
+	ExpiryAlertThresholdDays []int32
+	ProductCategories        []string
+	GstRateIds               []pgtype.UUID
+	DefaultSaleRatePaise     []int64
+	GenericNames             []string
+	Compositions             []string
+	StorageConditions        []string
+	DrugScheduleClassIds     []pgtype.UUID
+	DosageForms              []string
+	PackSizes                []string
+	HsnCodes                 []string
+	PendingMakerKeys         []string
+}
+
+// UpdateProduct for many products in one statement (the whole state of each, as UpdateProduct writes it):
+// UPDATE ... FROM unnest, the pattern of InsertProducts. A missing optional value travels as the array's
+// neutral element and is stored NULL: ” for dosage form, pack size, HSN and the pending maker key, -1 for
+// the rate; the uuid array carries NULLs. The rows are locked FOR UPDATE by ListProductsForUpdate in the
+// same transaction.
+func (q *Queries) UpdateProductsMany(ctx context.Context, arg UpdateProductsManyParams) error {
+	_, err := q.db.Exec(ctx, updateProductsMany,
+		arg.Ids,
+		arg.Names,
+		arg.GstRateBps,
+		arg.Manufacturers,
+		arg.IsActive,
+		arg.UpdatedAts,
+		arg.ReorderLevels,
+		arg.ExpiryAlertThresholdDays,
+		arg.ProductCategories,
+		arg.GstRateIds,
+		arg.DefaultSaleRatePaise,
+		arg.GenericNames,
+		arg.Compositions,
+		arg.StorageConditions,
+		arg.DrugScheduleClassIds,
+		arg.DosageForms,
+		arg.PackSizes,
+		arg.HsnCodes,
+		arg.PendingMakerKeys,
 	)
 	return err
 }

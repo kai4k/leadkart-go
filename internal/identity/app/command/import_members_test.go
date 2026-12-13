@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -101,24 +101,10 @@ func (r recordingEvents) EnqueueInTx(ctx context.Context, events ...integratione
 	return nil
 }
 
-type fakeBudget struct {
-	refuse bool
-	keys   []string
-}
-
-func (b *fakeBudget) Allow(key string) (bool, time.Duration) {
-	b.keys = append(b.keys, key)
-	if b.refuse {
-		return false, 3 * time.Second
-	}
-	return true, 0
-}
-
 type importWorld struct {
 	*authzWorld
 	persons     *persontest.FakeRepository
 	memberships membership.Repository
-	budget      *fakeBudget
 	uows        int
 	events      []enqueued
 	reads       int
@@ -128,7 +114,7 @@ type importWorld struct {
 
 func newImportWorld(t *testing.T) *importWorld {
 	t.Helper()
-	w := &importWorld{authzWorld: newAuthzWorld(t), persons: persontest.NewFakeRepository(), budget: &fakeBudget{}, nextID: 1000}
+	w := &importWorld{authzWorld: newAuthzWorld(t), persons: persontest.NewFakeRepository(), nextID: 1000}
 	w.memberships = w.members
 	return w
 }
@@ -138,7 +124,7 @@ func (w *importWorld) handler() command.ImportMembersHandler {
 	newPersonID := func() person.ID { w.nextID++; return person.ID(awID(w.nextID)) }
 	newMembershipID := func() membership.ID { w.nextID++; return membership.ID(awID(w.nextID)) }
 	return command.NewImportMembersHandler(numberedUoW{&w.uows}, persons, w.memberships, w.roles, w.history, w.lock,
-		recordingEvents{&w.events}, w.budget, awClock, newPersonID, newMembershipID, func() uuid.UUID { return chunkID })
+		recordingEvents{&w.events}, awClock, newPersonID, newMembershipID, func() uuid.UUID { return chunkID })
 }
 
 func (w *importWorld) run(t *testing.T, actor authority.Actor, dryRun bool, rows ...command.ImportMemberRow) ([]bulkimport.RowResult, error) {
@@ -150,14 +136,10 @@ func (w *importWorld) run(t *testing.T, actor authority.Actor, dryRun bool, rows
 	return res.Results, err
 }
 
-// seedPerson stores a person with a credential of their own.
+// seedPerson stores a person (a credential is a membership's login's, ADR 0079 amendment).
 func (w *importWorld) seedPerson(t *testing.T, id person.ID, addr, first, last string) *person.Person {
 	t.Helper()
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=4$YWJjZGVmZ2g$ZS1zdHViLWhhc2gtdGVzdC1maXh0dXJlLW9ubHk")
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
-	p, err := person.New(id, mustEmail(t, addr), first, last, hash, testNow)
+	p, err := person.New(id, mustEmail(t, addr), first, last, testNow)
 	if err != nil {
 		t.Fatalf("person.New: %v", err)
 	}
@@ -276,6 +258,26 @@ func TestImportMembers_DryRunWritesNothing(t *testing.T) {
 	}
 }
 
+// The chunk event is the import-log and inbox fact and nothing else: no member ids, no manager counts.
+func TestImportMembers_ChunkEventCarriesFactsOnly(t *testing.T) {
+	t.Parallel()
+	w := newImportWorld(t)
+	w.withEmail(t, w.member(t, w.manager), "boss@import.test")
+	if _, err := w.run(t, w.adminActor(t), false, reportingTo(importRow("r1@import.test", w.exec), "boss@import.test")); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	ev := w.eventsOf("identity.members_imported.v1")[0].event.(integrationevents.MembersImportedV1)
+	typ := reflect.TypeOf(ev)
+	for i := range typ.NumField() {
+		if name := typ.Field(i).Name; name != "ChunkFacts" && name != "TenantIDClaim" {
+			t.Errorf("MembersImportedV1 carries %s: the chunk event is facts only", name)
+		}
+	}
+	if ev.Created != 1 {
+		t.Errorf("Created = %d, want 1", ev.Created)
+	}
+}
+
 func TestImportMembers_CommitCreatesInactiveMembers(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
@@ -287,7 +289,6 @@ func TestImportMembers_CommitCreatesInactiveMembers(t *testing.T) {
 	}
 	requireAllOK(t, results, 3)
 	wantRoles := [][]role.ID{{w.exec.ID()}, {w.exec.ID(), w.teamLead.ID()}, {w.teamLead.ID()}}
-	ids := make([]uuid.UUID, 0, 3)
 	for i, r := range results {
 		m, err := w.members.GetByID(t.Context(), awTenant, membership.ID(r.ID))
 		if err != nil {
@@ -303,10 +304,9 @@ func TestImportMembers_CommitCreatesInactiveMembers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("row %d: person not stored: %v", i, err)
 		}
-		if p.HasCredential() || p.FirstName() != "Asha" {
-			t.Errorf("row %d: person credential %v name %q, want none and Asha", i, p.HasCredential(), p.FirstName())
+		if p.FirstName() != "Asha" {
+			t.Errorf("row %d: person name %q, want Asha", i, p.FirstName())
 		}
-		ids = append(ids, uuid.MustParse(r.ID))
 	}
 	// new persons are inserted in email order (the lock order of concurrent imports)
 	if len(w.added) != 1 || !slices.Equal(w.added[0], []string{"amy@import.test", "max@import.test", "zed@import.test"}) {
@@ -314,16 +314,16 @@ func TestImportMembers_CommitCreatesInactiveMembers(t *testing.T) {
 	}
 	got := w.eventsOf("identity.members_imported.v1")
 	if len(got) != 1 || len(w.events) != 1 {
-		t.Fatalf("events = %v, want one members_imported", w.events)
+		t.Fatalf("events = %v, want one members_imported (the members' own Registered facts drain with the repository)", w.events)
 	}
 	ev, ok := got[0].event.(integrationevents.MembersImportedV1)
 	if !ok {
 		t.Fatalf("event type %T", got[0].event)
 	}
-	if !slices.Equal(ev.MembershipIDs, ids) || ev.Created != 3 || ev.Failed != 0 || ev.Kind != bulkimport.KindUsers ||
+	if ev.Created != 3 || ev.Failed != 0 || ev.Kind != bulkimport.KindUsers ||
 		ev.FileName != "team.xlsx" || ev.ImportID != importID || ev.ChunkID != chunkID || !ev.LastChunk ||
 		ev.TenantIDClaim.String() != awTenant.String() || ev.ActorMembershipID.String() != admin.MembershipID().String() ||
-		!ev.At.Equal(testNow) || len(ev.ManagerReports) != 0 {
+		!ev.At.Equal(testNow) {
 		t.Errorf("event = %+v", ev)
 	}
 	if got[0].uow != 1 || w.uows != 1 {
@@ -448,12 +448,14 @@ func TestImportMembers_AlreadyMemberOfThisCompany(t *testing.T) {
 	}
 }
 
+// ADR 0079 amendment, goal 7: a person known elsewhere joins like anyone else, no warning: the
+// membership is the company's own and gets its own password at activation. The person's names
+// stay theirs.
 func TestImportMembers_PersonInAnotherCompanyJoins(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
 	p := w.seedPerson(t, person.ID(awID(600)), "elsewhere@import.test", "Kept", "Name")
 	w.membershipElsewhere(t, p, membership.StatusActive)
-	hash := p.PasswordHash()
 	row := importRow("elsewhere@import.test", w.exec)
 	row.FirstName, row.LastName = "Other", "Spelling"
 	results, err := w.run(t, w.adminActor(t), false, row, importRow("fresh@import.test", w.exec))
@@ -461,8 +463,8 @@ func TestImportMembers_PersonInAnotherCompanyJoins(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 	requireAllOK(t, results, 2)
-	if !slices.Equal(results[0].Warnings, []string{"person_existed"}) || len(results[1].Warnings) != 0 {
-		t.Errorf("warnings = %v / %v, want person_existed on the first row only", results[0].Warnings, results[1].Warnings)
+	if len(results[0].Warnings) != 0 || len(results[1].Warnings) != 0 {
+		t.Errorf("warnings = %v / %v, want none", results[0].Warnings, results[1].Warnings)
 	}
 	m, err := w.members.GetByID(t.Context(), awTenant, membership.ID(results[0].ID))
 	if err != nil || m.PersonID() != p.ID() || m.Status() != membership.StatusInactive {
@@ -472,17 +474,17 @@ func TestImportMembers_PersonInAnotherCompanyJoins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("person: %v", err)
 	}
-	if got.PasswordHash() != hash || got.FirstName() != "Kept" || got.LastName() != "Name" {
-		t.Errorf("the existing person changed: names %q %q, credential kept %v", got.FirstName(), got.LastName(), got.PasswordHash() == hash)
+	if got.FirstName() != "Kept" || got.LastName() != "Name" {
+		t.Errorf("the existing person changed: names %q %q", got.FirstName(), got.LastName())
 	}
 	if len(w.added) != 1 || !slices.Equal(w.added[0], []string{"fresh@import.test"}) {
 		t.Errorf("persons added = %v, want only the new one", w.added)
 	}
 }
 
-// Pre-flight F7: a person Active in no company joins without the warning, credential untouched
-// (activation issues them a temporary password later).
-func TestImportMembers_PersonActiveNowhereJoinsWithoutWarning(t *testing.T) {
+// A person who left another company, is switched off there or is in none joins the same way: no
+// warning, no new person.
+func TestImportMembers_PersonCurrentNowhereJoinsWithoutWarning(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
 	p := w.seedPerson(t, person.ID(awID(601)), "former@import.test", "Former", "Staff")
@@ -504,17 +506,13 @@ func TestImportMembers_PersonActiveNowhereJoinsWithoutWarning(t *testing.T) {
 		if err != nil || m.PersonID() != want.ID() {
 			t.Errorf("row %d: membership %v (err %v), want one of %s", i, m, err, want.ID())
 		}
-		got, _ := w.persons.GetByID(t.Context(), want.ID())
-		if got.PasswordHash() != want.PasswordHash() {
-			t.Errorf("row %d: the credential changed", i)
-		}
 	}
 	if len(w.added) != 0 {
 		t.Errorf("persons added = %v, want none", w.added)
 	}
 }
 
-func TestImportMembers_DryRunHidesPersonExisted(t *testing.T) {
+func TestImportMembers_DryRunOfAKnownPersonIsPlain(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
 	p := w.seedPerson(t, person.ID(awID(600)), "elsewhere@import.test", "Kept", "Name")
@@ -812,8 +810,8 @@ func TestImportMembers_ACommitWithoutACommandIDIsRefused(t *testing.T) {
 	if err := send(false); !errors.Is(err, bulkimport.ErrCommandIDRequired) {
 		t.Fatalf("commit err = %v, want ErrCommandIDRequired", err)
 	}
-	if w.reads != 0 || len(w.budget.keys) != 0 || w.lock.calls != 0 || w.uows != 0 || len(w.events) != 0 {
-		t.Errorf("reads %d, budget %v, locks %d, units of work %d, events %d: want none", w.reads, w.budget.keys, w.lock.calls, w.uows, len(w.events))
+	if w.reads != 0 || w.lock.calls != 0 || w.uows != 0 || len(w.events) != 0 {
+		t.Errorf("reads %d, locks %d, units of work %d, events %d: want none", w.reads, w.lock.calls, w.uows, len(w.events))
 	}
 	if err := send(true); err != nil {
 		t.Fatalf("dry run without a command id: %v", err)
@@ -829,29 +827,31 @@ func TestImportMembers_AuthorityBeforeAnyRead(t *testing.T) {
 	if !errors.Is(err, authority.ErrAdminTierOnly) {
 		t.Fatalf("err = %v, want ErrAdminTierOnly", err)
 	}
-	if w.reads != 0 || len(w.budget.keys) != 0 || w.lock.calls != 0 || w.uows != 0 {
-		t.Errorf("reads %d, budget %v, locks %d, units of work %d: want none before the authority answer", w.reads, w.budget.keys, w.lock.calls, w.uows)
+	if w.reads != 0 || w.lock.calls != 0 || w.uows != 0 {
+		t.Errorf("reads %d, locks %d, units of work %d: want none before the authority answer", w.reads, w.lock.calls, w.uows)
 	}
 }
 
-func TestImportMembers_BudgetSpentPerCompany(t *testing.T) {
-	t.Parallel()
-	w := newImportWorld(t)
-	w.budget.refuse = true
-	_, err := w.run(t, w.adminActor(t), true, importRow("one@import.test", w.exec))
-	var limited *bulkimport.RateLimitedError
-	if !errors.As(err, &limited) || limited.RetryAfter != 3*time.Second {
-		t.Fatalf("err = %v, want RateLimitedError", err)
+// registeredOf is the Registered fact a stored imported member carries.
+func (w *importWorld) registeredOf(t *testing.T, id string) membership.Registered {
+	t.Helper()
+	m, err := w.memberships.GetByID(t.Context(), awTenant, membership.ID(id))
+	if err != nil {
+		t.Fatalf("membership %s not stored: %v", id, err)
 	}
-	if !slices.Equal(w.budget.keys, []string{"bulk-import:" + awTenant.String()}) {
-		t.Errorf("budget keys = %v", w.budget.keys)
+	for _, e := range m.PullEvents() {
+		if r, ok := e.(membership.Registered); ok {
+			return r
+		}
 	}
-	if w.reads != 0 || w.uows != 0 {
-		t.Errorf("reads %d, units of work %d after a refused budget", w.reads, w.uows)
-	}
+	t.Fatalf("membership %s recorded no Registered", id)
+	return membership.Registered{}
 }
 
-func TestImportMembers_ManagerReportsCountExistingManagersOnly(t *testing.T) {
+// The manager's Active-ness is a fact of each member's registration (the notice to the manager reads
+// it from members_registered): an existing Active manager is told, a manager created in the same
+// chunk (Inactive) is not, and the member at the top of the tree names none.
+func TestImportMembers_RegisteredCarriesTheManagerAndWhetherActive(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
 	m := w.withEmail(t, w.member(t, w.manager), "existing.manager@import.test")
@@ -864,23 +864,27 @@ func TestImportMembers_ManagerReportsCountExistingManagersOnly(t *testing.T) {
 		t.Fatalf("commit: %v", err)
 	}
 	requireAllOK(t, results, 4)
-	ev := w.eventsOf("identity.members_imported.v1")[0].event.(integrationevents.MembersImportedV1)
-	want := []integrationevents.ManagerReportCount{{ManagerMembershipID: uuid.MustParse(m.ID().String()), Count: 2}}
-	if !slices.Equal(ev.ManagerReports, want) {
-		t.Errorf("manager reports = %+v, want %+v", ev.ManagerReports, want)
+	for i, want := range []struct {
+		reportsTo membership.ID
+		active    bool
+	}{{m.ID(), true}, {m.ID(), true}, {"", false}, {membership.ID(results[2].ID), false}} {
+		r := w.registeredOf(t, results[i].ID)
+		if r.ReportsTo != want.reportsTo || r.ReportsToActive != want.active || r.Source != membership.SourceImport {
+			t.Errorf("row %d: Registered = %+v, want reports to %q (active %v)", i, r, want.reportsTo, want.active)
+		}
 	}
 	if len(w.history.All()) != 3 {
 		t.Errorf("history rows = %d, want 3", len(w.history.All()))
 	}
 }
 
-// Only an Active manager is told (Task 6's summary): a switched-off manager, and a manager the
-// same import created Inactive in an earlier chunk, take their reports without a ManagerReports
-// entry; an Active manager in the same chunk still gets one.
-func TestImportMembers_ManagerReportsSkipInactiveManagers(t *testing.T) {
+// Only an Active manager is told: a switched-off manager, and a manager the same import created
+// Inactive in an earlier chunk, take their reports with ReportsToActive false; an Active manager
+// still carries true.
+func TestImportMembers_RegisteredSkipsInactiveManagers(t *testing.T) {
 	t.Parallel()
 	w := newImportWorld(t)
-	active := w.withEmail(t, w.member(t, w.manager), "active.manager@import.test")
+	w.withEmail(t, w.member(t, w.manager), "active.manager@import.test")
 	off := w.memberSnap(t, membership.Snapshot{RoleAssignments: []role.ID{w.manager.ID()}, Status: membership.StatusInactive})
 	w.withEmail(t, off, "off.manager@import.test")
 
@@ -903,13 +907,65 @@ func TestImportMembers_ManagerReportsSkipInactiveManagers(t *testing.T) {
 		t.Fatalf("chunk 2: %v", err)
 	}
 	requireAllOK(t, results, 3)
-	events := w.eventsOf("identity.members_imported.v1")
-	ev := events[len(events)-1].event.(integrationevents.MembersImportedV1)
-	want := []integrationevents.ManagerReportCount{{ManagerMembershipID: uuid.MustParse(active.ID().String()), Count: 1}}
-	if !slices.Equal(ev.ManagerReports, want) {
-		t.Errorf("manager reports = %+v, want only the Active manager %+v", ev.ManagerReports, want)
+	for i, wantActive := range []bool{true, false, false} {
+		if r := w.registeredOf(t, results[i].ID); r.ReportsTo.IsZero() || r.ReportsToActive != wantActive {
+			t.Errorf("row %d: Registered = %+v, want reports_to_active %v", i, r, wantActive)
+		}
 	}
 	if len(w.history.All()) != 3 {
 		t.Errorf("history rows = %d, want 3: every report still takes its manager", len(w.history.All()))
 	}
+}
+
+// Owner decision 2026-12-08: a LeadKart staff email (a current member of the platform tenant) is
+// never attached to a company by an import: the row fails with staff_email, in the dry run too
+// (the typed refusal is the only thing the import tells about the address), and the commit writes
+// nothing for the chunk.
+func TestImportMembers_StaffEmailIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, status := range []membership.Status{membership.StatusActive, membership.StatusInactive} {
+		for _, dryRun := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s dry run %v", status, dryRun), func(t *testing.T) {
+				t.Parallel()
+				w := newImportWorld(t)
+				staff := w.seedPerson(t, person.ID(awID(620)), "staffer@import.test", "Lead", "Kart")
+				w.next++
+				if err := w.members.Add(t.Context(), membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(w.next)), PersonID: staff.ID(),
+					TenantID: importPlatform, Status: status, JoinedAt: testNow})); err != nil {
+					t.Fatal(err)
+				}
+				admin := actorAsWithin(t, w.member(t, w.admin).ID(), importPlatform, authority.RankAdmin, tenantAdminEffective()...)
+				results, err := w.run(t, admin, dryRun, importRow("staffer@import.test", w.exec), importRow("fresh@import.test", w.exec))
+				if !dryRun {
+					var refused *bulkimport.RefusedError
+					if !errors.As(err, &refused) {
+						t.Fatalf("commit with a staff row: %v, want the chunk refused", err)
+					}
+					results = refused.Results
+				} else if err != nil {
+					t.Fatalf("dry run: %v", err)
+				}
+				want := map[int]map[string][]string{0: {"email": {"staff_email"}}}
+				if got := errorsOf(results); fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Errorf("errors = %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// importPlatform is LeadKart's own tenant in the import tests.
+const importPlatform = tenant.ID("55555555-5555-5555-5555-555555555555")
+
+// actorAsWithin is actorAs knowing the platform tenant (production actors always do: authn
+// resolves it from the database).
+func actorAsWithin(t *testing.T, id membership.ID, platform tenant.ID, rank authority.Rank, perms ...string) authority.Actor {
+	t.Helper()
+	r := rank.Int()
+	a, err := authority.NewActor(authority.ActorInput{MembershipID: id, TenantID: awTenant, Rank: &r, EffectivePermissions: perms,
+		MayManageRoles: true, PlatformTenantID: platform})
+	if err != nil {
+		t.Fatalf("NewActor: %v", err)
+	}
+	return a
 }

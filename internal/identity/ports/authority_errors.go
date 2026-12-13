@@ -16,6 +16,9 @@ import (
 // strings: the policy's own wording names ranks and members and is not for
 // clients.
 func writeAuthorityError(w http.ResponseWriter, err error) bool {
+	if writeRetryConflict(w, err) {
+		return true
+	}
 	switch {
 	case errors.Is(err, authority.ErrSelfTarget):
 		httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeSelfModificationForbidden, "callers cannot change their own roles, permissions, status or manager")
@@ -38,10 +41,6 @@ func writeAuthorityError(w http.ResponseWriter, err error) bool {
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeLastOwnerProtected, "the tenant's last active owner cannot be deactivated or demoted")
 	case errors.Is(err, authority.ErrOwnerProtected):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeOwnerProtected, "tenant.admin cannot be revoked from an owner")
-	case errors.Is(err, command.ErrPersonMembershipsChanging):
-		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonMembershipsChanging, "the person's memberships changed while the change was checked; retry")
-	case errors.Is(err, command.ErrMemberRolesInconsistent):
-		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeMemberRolesInconsistent, "the member's assigned roles cannot be loaded consistently")
 	case errors.Is(err, command.ErrHandoverAssigneeLacksPermission):
 		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, ErrCodeAssigneeNotEligible,
 			"the member to hand the work to cannot work both leads and tasks",
@@ -60,6 +59,23 @@ func writeAuthorityError(w http.ResponseWriter, err error) bool {
 		// An inactive role is readable but confers nothing, takes no holder and cannot be edited
 		// (ADR 0073); reactivate it first.
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeRoleInactive, "the role is inactive; reactivate it first")
+	default:
+		return false
+	}
+	return true
+}
+
+// writeRetryConflict answers the 409s a client retries as they are: the change met another
+// write on the same people at the same moment (fix round 1: a deadlock the database broke is
+// write_conflict). Returns false when err is none of them.
+func writeRetryConflict(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, command.ErrPersonMembershipsChanging):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonMembershipsChanging, "the person's memberships changed while the change was checked; retry")
+	case errors.Is(err, command.ErrWriteConflict):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeWriteConflict, "a concurrent change conflicted with this one; retry")
+	case errors.Is(err, command.ErrMemberRolesInconsistent):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeMemberRolesInconsistent, "the member's assigned roles cannot be loaded consistently")
 	default:
 		return false
 	}

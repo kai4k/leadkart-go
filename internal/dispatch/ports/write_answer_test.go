@@ -2,18 +2,22 @@ package ports
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
+	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
@@ -90,5 +94,66 @@ func TestWriteNoteResult_TheGETBodyThe204AndTheReadFailure(t *testing.T) {
 				t.Fatalf("%d %q, want %d %q", rec.Code, rec.Body.String(), tt.wantStatus, tt.wantBody)
 			}
 		})
+	}
+}
+
+type addressedCustomer struct{}
+
+func (addressedCustomer) AddressFacts(context.Context, tenant.ID, string) (command.AddressFacts, error) {
+	return command.AddressFacts{Name: "City Medicos", HasAddress: true, HasPincode: true}, nil
+}
+
+// POST .../dispatch records the request and answers the note as GET reads it: dispatching, with the request
+// time and no failure; a writer who may not read it gets 204; another docket while it runs is 409.
+func TestRequestDispatch_AnswersTheNoteDispatching(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	read := permission.IdentityPermissions.Dispatch.ConsignmentNotes.Read
+	manage := permission.IdentityPermissions.Dispatch.ConsignmentNotes.Manage
+	all := permission.IdentityPermissions.Orders.Orders.ReadAll
+	tid, noteID := uuid.NewString(), uuid.NewString()
+	now := func() time.Time { return time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC) }
+	repo := consignmentnotetest.NewFakeRepository()
+	note, err := consignmentnote.New(consignmentnote.NewInput{
+		ID: consignmentnote.ID(noteID), TenantID: tenant.ID(tid), OrderID: consignmentnote.OrderID(uuid.NewString()), CustomerLeadID: consignmentnote.LeadID(uuid.NewString()),
+		CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500, CreatedByMembershipID: "0190a000-0000-7000-8000-0000000000aa", Now: now().Add(-time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Add(t.Context(), note); err != nil {
+		t.Fatal(err)
+	}
+	a := app.Application{
+		Commands: app.Commands{RequestDispatch: command.NewRequestDispatchHandler(repo, addressedCustomer{}, uuid.NewString, now, messaging.SagaStalled)},
+		Queries:  app.Queries{GetConsignmentNote: query.NewGetConsignmentNoteHandler(repo, query.WithStall(now, messaging.SagaStalled))},
+	}
+	post := func(docket string, perms ...string) *httptest.ResponseRecorder {
+		r := answerRequest(t, tid, perms...)
+		r.Body = io.NopCloser(strings.NewReader(`{"docket_number":"` + docket + `"}`))
+		r.SetPathValue("consignmentNoteId", noteID)
+		rec := httptest.NewRecorder()
+		handleRequestDispatch(log, a).ServeHTTP(rec, r)
+		return rec
+	}
+
+	rec := post("BDX-1", read, manage, all)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a reader: %d %s", rec.Code, rec.Body.String())
+	}
+	var dto ConsignmentNoteDto
+	if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
+		t.Fatal(err)
+	}
+	if dto.Status != "dispatching" || dto.DocketNumber != "BDX-1" || dto.DispatchRequestedAt == nil || dto.DispatchFailure != nil || dto.Stalled || dto.DispatchedAt != nil {
+		t.Fatalf("answer = %+v, want dispatching with the request time, not stalled, no failure, not dispatched", dto)
+	}
+
+	if rec := post("BDX-1", manage, all); rec.Code != http.StatusNoContent {
+		t.Fatalf("a writer without read: %d %s, want 204", rec.Code, rec.Body.String())
+	}
+	rec = post("BDX-OTHER", read, manage, all)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "dispatch_in_progress") {
+		t.Fatalf("another docket while dispatching: %d %s, want 409 dispatch_in_progress", rec.Code, rec.Body.String())
 	}
 }

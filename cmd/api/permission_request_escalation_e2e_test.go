@@ -218,10 +218,11 @@ func TestE2E_PermissionRequest_PlatformTenantMembersCannotSelfElevate(t *testing
 	a := f.createMember(t, plat, "plat-a")
 	b := f.createMember(t, plat, "plat-b")
 	mint := func(m createdMember, perms ...string) string {
+		session, stamp := identitytest.Session(t, f.Pool, m.personID, tenant.ID(plat.TenantID))
 		tok, err := f.Issuer.Issue(jwt.IssueArgs{
 			PersonID: m.personID, TenantID: plat.TenantID, TenantSlug: tenant.PlatformSlug,
-			MembershipID: m.membershipID, SecurityStamp: identitytest.GetSecurityStamp(t, f.Pool, m.personID),
-			IsPlatform: true, Permissions: perms, FamilyID: identitytest.CurrentSession(t, f.Pool, m.personID),
+			MembershipID: m.membershipID, SecurityStamp: stamp,
+			IsPlatform: true, Permissions: perms, FamilyID: session,
 		})
 		if err != nil {
 			t.Fatalf("mint: %v", err)

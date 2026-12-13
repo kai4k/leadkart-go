@@ -76,14 +76,17 @@ func TestNew_HappyPath(t *testing.T) {
 	if b.Version() != 0 {
 		t.Fatalf("version should start at 0: %d", b.Version())
 	}
-	if b.MRPPaise() != 25000 || b.PurchasePricePaise() != 18000 {
-		t.Fatalf("money: %d %d", b.MRPPaise(), b.PurchasePricePaise())
+	if mrp, _ := b.MRPPaise(); mrp != 25000 {
+		t.Fatalf("mrp: %d", mrp)
+	}
+	if cost, _ := b.PurchasePricePaise(); cost != 18000 {
+		t.Fatalf("cost: %d", cost)
 	}
 	evs := b.PullEvents()
 	if len(evs) != 1 {
 		t.Fatalf("events: %d", len(evs))
 	}
-	added, ok := evs[0].(batch.AddedEvent)
+	added, ok := evs[0].(batch.Registered)
 	if !ok {
 		t.Fatalf("event type: %T", evs[0])
 	}
@@ -121,7 +124,6 @@ func TestNew_InvalidInputs(t *testing.T) {
 			s.ExpiryDate = mfg
 		}},
 		{name: "expiry equals manufacture", mut: func(s *batch.Spec) { s.ExpiryDate = s.ManufactureDate }},
-		{name: "manufacture zero", mut: func(s *batch.Spec) { s.ManufactureDate = time.Time{} }},
 		{name: "expiry zero", mut: func(s *batch.Spec) { s.ExpiryDate = time.Time{} }},
 	}
 	for _, tc := range cases {
@@ -363,8 +365,8 @@ func TestUnmarshalFromDB_RoundTripsState(t *testing.T) {
 		ExpiryDate:                 exp,
 		ManufacturerName:           "Acme",
 		ManufacturingLicenceNumber: "ML-1",
-		MRPPaise:                   100,
-		PurchasePricePaise:         50,
+		MRPPaise:                   ptr(int64(100)),
+		PurchasePricePaise:         ptr(int64(50)),
 		QuantityOnHand:             42,
 		QuantityReserved:           12,
 		Version:                    7,

@@ -43,3 +43,17 @@ func TestRefusalChunkID_OnePerCommand(t *testing.T) {
 	require.NotEqual(t, cmd, id, "the chunk id is not the command id itself")
 	require.Equal(t, uuid.Version(5), id.Version())
 }
+
+// A per-row kind's chunk also says how many of its created rows are incomplete and how many rows
+// were already there; an inbox retry is marked so the import log moves rows out of failed.
+func TestChunkFacts_PerRowCounts(t *testing.T) {
+	t.Parallel()
+	f := bulkimport.ChunkFacts{
+		ImportID: uuid.MustParse("3f9a2f1e-6d3c-4b7a-9a51-2c1f0e8d7b64"), ChunkID: uuid.MustParse("0b6f2c4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f"),
+		Kind: bulkimport.KindProducts, FileName: "import.xlsx", OperatorPersonID: uuid.MustParse("9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"),
+		Created: 8, Incomplete: 3, AlreadyThere: 2, Failed: 1, Retry: true, At: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
+	}
+	b, err := json.Marshal(f)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"import_id":"3f9a2f1e-6d3c-4b7a-9a51-2c1f0e8d7b64","chunk_id":"0b6f2c4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f","kind":"products","file_name":"import.xlsx","operator_person_id":"9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a","created":8,"incomplete":3,"already_there":2,"failed":1,"retry":true,"last_chunk":false,"occurred_at_utc":"2026-12-09T10:00:00Z"}`, string(b))
+}

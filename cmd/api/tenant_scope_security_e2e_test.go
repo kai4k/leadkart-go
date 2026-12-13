@@ -51,7 +51,7 @@ func TestE2E_TenantScope_PermissionRequestsRejectScope(t *testing.T) {
 	b := f.registerAndLogin(t, "scopepr")
 	memberToken, reqID, memberID := f.pendingRequestIn(t, b, "requester")
 
-	plainPlatformMember := mintOperatorJWTExact(t, f.Issuer, f.persons, "", nil, false)
+	plainPlatformMember := mintOperatorJWTExact(t, f, "", nil, false)
 	operator := f.mintPlatformTokenWith(t, nil, true)
 
 	for name, token := range map[string]string{"platform member without permissions": plainPlatformMember, "operator": operator} {
@@ -169,7 +169,7 @@ func TestE2E_TenantScope_ScopedWriteCarriesOperatorAttribution(t *testing.T) {
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "scopeattr")
 	operatorID := ids.NewV7().String()
-	op := mintOperatorJWT(t, f.Issuer, f.persons, operatorID, nil, true)
+	op := mintOperatorJWT(t, f, operatorID, nil, true)
 
 	r := f.doWithHeaders(t, http.MethodPost, "/api/v1/roles", op, ports.CreateRoleRequest{Name: "Attributed Role", HierarchyLevel: 50}, scopeHdr(b.TenantID))
 	if r.status != http.StatusCreated {

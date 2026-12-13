@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -37,24 +36,29 @@ type UpdateProductCommand struct {
 	StorageCondition         *string
 	// DrugSchedule is the class id; a pointer to "" clears it. nil leaves it alone.
 	DrugSchedule *string
+	// DosageForm, PackSize and HSNCode fill a field an import left missing ([product.Product.Fill]):
+	// fill-only, so a product that has a different value refuses with [completeness.ErrAlreadySet].
+	DosageForm *string
+	PackSize   *string
+	HSNCode    *string
 }
 
 // UpdateProductHandler runs load → updateFn → persist plus event drain under
 // the repository's tx (TDL UpdateFn pattern, ADR 0004).
 type UpdateProductHandler struct {
 	products product.Repository
-	policy   sellability.PolicyReader
+	policy   PolicyReader
 	now      func() time.Time
 }
 
-// NewUpdateProductHandler wires the handler. now is the injected clock (nil →
-// time.Now).
-func NewUpdateProductHandler(products product.Repository, policy sellability.PolicyReader, now func() time.Time) UpdateProductHandler {
+// NewUpdateProductHandler wires the handler. now is the injected clock
+// (required).
+func NewUpdateProductHandler(products product.Repository, policy PolicyReader, now func() time.Time) UpdateProductHandler {
 	if policy == nil {
 		panic("command: NewUpdateProductHandler policy required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewUpdateProductHandler now required")
 	}
 	return UpdateProductHandler{products: products, policy: policy, now: now}
 }
@@ -73,20 +77,26 @@ func (h UpdateProductHandler) Handle(ctx context.Context, cmd UpdateProductComma
 		return fmt.Errorf("update product: read policy: %w", err)
 	}
 	err = h.products.UpdateByID(ctx, cmd.TenantID, cmd.ProductID, func(p *product.Product) (bool, error) {
+		if cmd.DosageForm != nil || cmd.PackSize != nil || cmd.HSNCode != nil {
+			// The fill records its own UpdatedEvent naming the filled fields.
+			if err := p.Fill(cmd.ActorMembershipID, product.Fill{DosageForm: cmd.DosageForm, PackSize: cmd.PackSize, HSNCode: cmd.HSNCode}, now); err != nil {
+				return false, err
+			}
+		}
 		var rate *int
 		if cmd.GSTRateID != nil || cmd.DrugSchedule != nil {
 			if cmd.GSTRateID != nil && *cmd.GSTRateID == "" {
-				return false, &FieldRefusal{Fields: map[string][]string{"gst_rate_id": {CodeRequired}}}
+				return false, &product.FieldRefusal{Fields: map[string][]string{"gst_rate_id": {product.CodeRequired}}}
 			}
-			bps, refusal := resolveCatalogue(pol.Policy, catalogueChoice{
+			cat, _, refusal := product.ResolveCatalogue(pol.Policy, product.CatalogueChoice{
 				CurrentGSTRateID: p.GSTRateID(), GSTRateID: derefString(cmd.GSTRateID),
-				ScheduleGiven: cmd.DrugSchedule != nil, DrugSchedule: derefString(cmd.DrugSchedule), CurrentDrugSchedule: p.DrugScheduleClassID(),
-			})
+				ScheduleGiven: cmd.DrugSchedule != nil, Schedule: derefString(cmd.DrugSchedule), CurrentSchedule: p.DrugScheduleClassID(),
+			}, product.Strict)
 			if refusal != nil {
 				return false, refusal
 			}
-			if bps >= 0 {
-				rate = &bps
+			if cat.HasGSTRate {
+				rate = &cat.GSTRateBps
 			}
 		}
 		if err := p.Update(cmd.ActorMembershipID, product.UpdateSpec{

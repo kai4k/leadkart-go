@@ -39,7 +39,9 @@ package batchtest
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -215,8 +217,11 @@ func (r *FakeRepository) ListFefoForProduct(_ context.Context, tenantID tenant.I
 		if b.AvailableQuantity() <= 0 {
 			continue
 		}
-		if b.ExpiryDate().Before(minSellable) {
+		if !b.HasExpiry() || b.ExpiryDate().Before(minSellable) {
 			continue
+		}
+		if _, ok := b.MRPPaise(); !ok {
+			continue // the invoice refuses a batch without an MRP (preflight M12)
 		}
 		out = append(out, b)
 	}
@@ -230,4 +235,170 @@ func (r *FakeRepository) ListFefoForProduct(_ context.Context, tenantID tenant.I
 		return cmp.Compare(a.ID(), b.ID())
 	})
 	return out, nil
+}
+
+// ListIncompleteForProduct returns the product's batches FEFO leaves out only for a gap (free
+// units; no expiry, or a sellable expiry and no MRP): a missing expiry first, then oldest first,
+// as the adapter's query.
+func (r *FakeRepository) ListIncompleteForProduct(_ context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
+	out := make([]*batch.Batch, 0)
+	for _, b := range r.Batches {
+		if b.TenantID() != tenantID || b.ProductID() != productID || b.AvailableQuantity() <= 0 {
+			continue
+		}
+		_, hasMRP := b.MRPPaise()
+		if !b.HasExpiry() || (!hasMRP && !b.ExpiryDate().Before(minSellable)) {
+			out = append(out, b)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b *batch.Batch) int {
+		if a.HasExpiry() != b.HasExpiry() {
+			if !a.HasExpiry() {
+				return -1
+			}
+			return 1
+		}
+		if c := a.CreatedAt().Compare(b.CreatedAt()); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID(), b.ID())
+	})
+	return out, nil
+}
+
+// AddMany persists the batches of one import chunk all or nothing, as the adapter's one
+// statement: a batch number the product (or the chunk) already has is
+// [batch.ErrBatchNumberTaken] and nothing is added; a batch of another tenant or with events is
+// refused.
+func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, bs []*batch.Batch) error {
+	type key struct {
+		product product.ID
+		number  string
+	}
+	seen := map[key]bool{}
+	keys := map[string]bool{}
+	for _, existing := range r.Batches {
+		seen[key{existing.ProductID(), existing.BatchNumber()}] = true
+		if o, ok := existing.Origin(); ok && existing.TenantID() == tenantID {
+			keys[o.SourceKey] = true
+		}
+	}
+	for _, b := range bs {
+		if o, ok := b.Origin(); ok {
+			if keys[o.SourceKey] {
+				return batch.ErrSourceKeyTaken
+			}
+			keys[o.SourceKey] = true
+		}
+		if b.TenantID() != tenantID {
+			return fmt.Errorf("fake batch repo: add many: a batch of %s in the batch of %s", b.TenantID(), tenantID)
+		}
+		k := key{b.ProductID(), b.BatchNumber()}
+		if seen[k] {
+			return batch.ErrBatchNumberTaken
+		}
+		seen[k] = true
+	}
+	for _, b := range bs {
+		for _, e := range b.PullEvents() {
+			if _, ok := e.(batch.Registered); !ok {
+				return fmt.Errorf("fake batch repo: add many: batch %s has an event this path would lose: %T", b.ID(), e)
+			}
+		}
+	}
+	for _, b := range bs {
+		r.Batches[b.ID()] = b
+	}
+	return nil
+}
+
+// ListIDsByNumber answers the tenant's batches holding one of keys, as the adapter's read.
+func (r *FakeRepository) ListIDsByNumber(_ context.Context, tenantID tenant.ID, keys []batch.NumberKey) (map[batch.NumberKey]batch.ID, error) {
+	want := make(map[batch.NumberKey]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := map[batch.NumberKey]batch.ID{}
+	for _, b := range r.Batches {
+		k := batch.NumberKey{ProductID: b.ProductID(), BatchNumber: b.BatchNumber()}
+		if b.TenantID() == tenantID && want[k] {
+			out[k] = b.ID()
+		}
+	}
+	return out, nil
+}
+
+// ListIDsBySourceKeys answers the tenant's batches landed from one of keys, keyed by source key, as
+// the adapter's read.
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]batch.Keyed, error) {
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := map[string]batch.Keyed{}
+	for _, b := range r.Batches {
+		if o, ok := b.Origin(); ok && b.TenantID() == tenantID && want[o.SourceKey] {
+			out[o.SourceKey] = batch.Keyed{ID: b.ID(), ImportID: o.ImportID}
+		}
+	}
+	return out, nil
+}
+
+// ListIDsByPendingMakerKeys answers the tenant's batches waiting on one of keys, by key, in id order.
+func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string][]batch.ID, error) {
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	var waiting []*batch.Batch
+	for _, b := range r.Batches {
+		if b.TenantID() == tenantID && want[b.PendingMakerKey()] {
+			waiting = append(waiting, b)
+		}
+	}
+	slices.SortFunc(waiting, func(a, b *batch.Batch) int { return strings.Compare(a.ID().String(), b.ID().String()) })
+	out := map[string][]batch.ID{}
+	for _, b := range waiting {
+		out[b.PendingMakerKey()] = append(out[b.PendingMakerKey()], b.ID())
+	}
+	return out, nil
+}
+
+// ListPendingMakerKeys answers the distinct keys the batches ids still wait on.
+func (r *FakeRepository) ListPendingMakerKeys(_ context.Context, tenantID tenant.ID, ids []batch.ID) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range ids {
+		if b, ok := r.Batches[id]; ok && b.TenantID() == tenantID && b.PendingMakerKey() != "" && !seen[b.PendingMakerKey()] {
+			seen[b.PendingMakerKey()] = true
+			out = append(out, b.PendingMakerKey())
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// UpdateByIDs runs updateFn on each of the tenant's batches in ids (id order), as the SQL adapter does
+// in one transaction; an error stops at once (the SQL adapter rolls all back, the fake keeps what ran).
+func (r *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenant.ID, ids []batch.ID, fn func(*batch.Batch) (bool, error)) error {
+	r.UpdateCalls++
+	if r.UpdateErr != nil {
+		return r.UpdateErr
+	}
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	for _, id := range sorted {
+		b, ok := r.Batches[id]
+		if !ok || b.TenantID() != tenantID {
+			continue
+		}
+		commit, err := fn(b)
+		if err != nil {
+			return err
+		}
+		if commit {
+			_ = b.PullEvents()
+		}
+	}
+	return nil
 }

@@ -22,15 +22,40 @@ type Event interface {
 	isMembershipEvent()
 }
 
-// CreatedEvent fires on [New].
-type CreatedEvent struct {
+// Source is how a membership came to be: the closed list of the [Registered] events.
+type Source string
+
+// The sources of a membership.
+const (
+	// SourceManual: a person added the member (POST /users, a company's first admin).
+	SourceManual Source = "manual"
+	// SourceImport: a team import created it.
+	SourceImport Source = "import"
+)
+
+// Registered fires on [New] and [NewImported]: the membership came to be. The repository's drain
+// turns every one of a transaction into one batched integration event, so a manual add and an
+// import chunk publish the same fact (design 2026-12-12 §4.8). ReportsTo and ReportsToActive are
+// facts AT registration: the manager the member joined under and whether that manager was Active
+// then (an Inactive manager cannot open the notice yet), never read again later.
+type Registered struct {
 	MembershipID ID
 	PersonID     person.ID
 	TenantID     tenant.ID
-	At           time.Time
+	// ReportsTo is the manager the member joined under; zero = top of the tree.
+	ReportsTo ID
+	// ReportsToActive is whether ReportsTo was an Active member when the member joined.
+	ReportsToActive bool
+	Source          Source
+	// CreatedBy is the member who made this one; zero on a system path (a first admin, or platform staff
+	// importing inside the operator scope, who have no membership in the company).
+	CreatedBy ID
+	// ImportID is the import that created the member, canonical; empty for a manual add.
+	ImportID string
+	At       time.Time
 }
 
-func (CreatedEvent) isMembershipEvent() {}
+func (Registered) isMembershipEvent() {}
 
 // SwitchedOffEvent fires when a Membership transitions Active → Inactive (ADR 0079): still
 // with the company, no hand-over, cannot sign in.
@@ -156,3 +181,22 @@ type ManagerRemovedEvent struct {
 }
 
 func (ManagerRemovedEvent) isMembershipEvent() {}
+
+// MovedToPersonEvent fires when [Membership.MoveToPerson] moves the membership to the person who
+// holds its new email (ADR 0079 amendment, goal 5): the company changed the address its member
+// signs in with, and only this company's membership follows it. The stamp-cache subscriber evicts
+// both persons; the family subscriber ends the moved membership's sessions; Notifications tells
+// the membership's inbox.
+type MovedToPersonEvent struct {
+	MembershipID ID
+	TenantID     tenant.ID
+	FromPersonID person.ID
+	ToPersonID   person.ID
+	OldEmail     string
+	NewEmail     string
+	By           person.ID
+	RequestID    string
+	At           time.Time
+}
+
+func (MovedToPersonEvent) isMembershipEvent() {}

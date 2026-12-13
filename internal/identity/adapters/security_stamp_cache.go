@@ -11,19 +11,22 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// PersonStampReader is the interface [SecurityStampCache] requires from
-// the PersonRepository. Declared here so tests can inject in-memory fakes.
+// PersonStampReader reads a person's [SessionGuard] on a cache miss ([LoginRepository]).
+// Declared here so tests can inject in-memory fakes. A person who is gone is
+// [person.ErrNotFound].
 type PersonStampReader interface {
-	GetByID(ctx context.Context, id person.ID) (*person.Person, error)
+	GetSessionGuard(ctx context.Context, id person.ID) (SessionGuard, error)
 }
 
 // SessionGuard is what every authenticated request checks its token against, read
 // in ONE cache entry so the second check costs no second round trip: the person's
-// security stamp and their one current session (one device at a time, owner decision
-// 2026-11-29: the refresh-token family of the last sign-in; "" before the first).
+// current session in each company (one device per login, owner decision 2026-11-29 and
+// the ADR 0079 amendment fix round 1, I1: the refresh-token family of the last sign-in to
+// that company), each with the security stamp of the person's login there ("" when the
+// person may not sign in, so every token of theirs is stale).
 type SessionGuard struct {
-	Stamp   string `json:"stamp"`
-	Session string `json:"session"`
+	// Sessions maps each current session (family id) to its login's stamp.
+	Sessions map[string]string `json:"sessions"`
 }
 
 // SecurityStampCache is the typed cache facade for the
@@ -40,24 +43,18 @@ type SecurityStampCache struct {
 // and L1+L2 has an Invalidate race (L1 can refill from stale L2 before Del
 // completes). Single-tier L2 is the canonical shape for security-bearing
 // caches (Stripe / GitHub PAT / banking).
-func NewSecurityStampCache(hybrid *cache.HybridCache, persons PersonStampReader) *SecurityStampCache {
+func NewSecurityStampCache(hybrid *cache.HybridCache, guards PersonStampReader) *SecurityStampCache {
 	if hybrid == nil {
 		panic("adapters: NewSecurityStampCache hybrid cache required")
 	}
-	if persons == nil {
-		panic("adapters: NewSecurityStampCache persons reader required")
+	if guards == nil {
+		panic("adapters: NewSecurityStampCache session guard reader required")
 	}
 	facade := cache.NewFacade[person.ID, SessionGuard](
 		hybrid,
 		"identity.session_guard",
 		securityStampKey,
-		func(ctx context.Context, id person.ID) (SessionGuard, error) {
-			p, err := persons.GetByID(ctx, id)
-			if err != nil {
-				return SessionGuard{}, err
-			}
-			return SessionGuard{Stamp: p.SecurityStamp().String(), Session: p.CurrentSession().String()}, nil
-		},
+		guards.GetSessionGuard,
 		cache.WithTTL(cache.SecurityStampTTL()),
 		cache.WithOmitL1(),
 	)
@@ -68,7 +65,7 @@ func NewSecurityStampCache(hybrid *cache.HybridCache, persons PersonStampReader)
 // names the value's shape (a [SessionGuard]), so an entry written by an earlier build
 // (a bare stamp string) is never decoded as one.
 func securityStampKey(id person.ID) string {
-	return fmt.Sprintf("identity:session_guard:person=%s", id)
+	return fmt.Sprintf("identity:session_guards:person=%s", id)
 }
 
 // Get returns the current [SessionGuard] for the PersonID, populating from
@@ -90,6 +87,7 @@ func (c *SecurityStampCache) Invalidate(ctx context.Context, id person.ID) error
 type SecurityStampValidator struct {
 	cache    *SecurityStampCache
 	sessions impersonation.Store
+	ended    func(context.Context, impersonation.Session, impersonation.EndReason)
 }
 
 // NewSecurityStampValidator wires the validator.
@@ -100,9 +98,10 @@ func NewSecurityStampValidator(c *SecurityStampCache) *SecurityStampValidator {
 	return &SecurityStampValidator{cache: c}
 }
 
-// IsFresh reports, from ONE cached read, whether claimStamp matches the stored stamp
-// and whether claimSession (the token's family_id) is the person's one current session.
-// A token that names no session, or a person with none, is never current (fail closed).
+// IsFresh reports, from ONE cached read, whether claimSession (the token's family_id) is
+// the current session of one of the person's companies and whether claimStamp matches the
+// stamp of the person's login there. A token that names no session, or a session that is
+// not current, is never current nor fresh (fail closed).
 // Returns (false, false, nil) for an empty personID without a lookup, and (_, _, err)
 // for lookup failures (caller treats as 401 per "fail closed on auth").
 func (v *SecurityStampValidator) IsFresh(
@@ -118,7 +117,9 @@ func (v *SecurityStampValidator) IsFresh(
 	if err != nil {
 		return false, false, fmt.Errorf("security stamp validate: %w", err)
 	}
-	return stored.Stamp == claimStamp, claimSession != "" && stored.Session == claimSession, nil
+	stamp, current := stored.Sessions[claimSession]
+	current = current && claimSession != ""
+	return current && stamp != "" && stamp == claimStamp, current, nil
 }
 
 // WithImpersonationSessions gives the validator the impersonation session store
@@ -138,7 +139,7 @@ func (v *SecurityStampValidator) IsSessionLive(ctx context.Context, sessionID, o
 	if v.sessions == nil || sessionID == "" {
 		return false, nil
 	}
-	sess, err := v.sessions.Get(ctx, sessionID)
+	sess, err := v.sessions.GetByID(ctx, sessionID)
 	if errors.Is(err, impersonation.ErrSessionNotFound) {
 		return false, nil
 	}
@@ -146,4 +147,26 @@ func (v *SecurityStampValidator) IsSessionLive(ctx context.Context, sessionID, o
 		return false, fmt.Errorf("impersonation session validate: %w", err)
 	}
 	return sess.OperatorID() == operatorID && sess.TargetTenantID() == tenantID.String(), nil
+}
+
+// WithImplicitEnds gives the validator the hook told of every impersonation session it ends itself
+// ([SecurityStampValidator.EndSession]). It must not wait: the session is already out of the store, and
+// the hook only queues its end event for the janitor (review AUD N-2, N2-4).
+func (v *SecurityStampValidator) WithImplicitEnds(ended func(context.Context, impersonation.Session, impersonation.EndReason)) *SecurityStampValidator {
+	v.ended = ended
+	return v
+}
+
+// EndSession ends an impersonation session the request gate found dead because its operator's stamp
+// rotated or the operator signed in elsewhere: the session is taken out of the store and, if it was
+// still there, reported ended with why, once. Implements [authn.SessionValidator].
+func (v *SecurityStampValidator) EndSession(ctx context.Context, sessionID string, why impersonation.EndReason) {
+	if v.sessions == nil || sessionID == "" {
+		return
+	}
+	sess, err := v.sessions.Remove(ctx, sessionID)
+	if err != nil || v.ended == nil {
+		return
+	}
+	v.ended(ctx, sess, why)
 }

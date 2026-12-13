@@ -29,6 +29,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -147,6 +148,12 @@ var ErrInsufficientQuarantined = errs.New(errs.KindConflict, "batch", "insuffici
 // day: a batch cannot have been made tomorrow.
 var ErrManufactureDateInFuture = errs.New(errs.KindInvalidInput, "batch", "manufacture_date is in the future")
 
+// ErrExpiryMissing — the movement would reserve or sell units of a batch that has no printed
+// expiry (an imported batch, its expiry_date missing): it takes stock in and may be corrected,
+// quarantined, written off or returned to the maker, but nothing is reserved or shipped until the
+// expiry is filled (preflight M11).
+var ErrExpiryMissing = errs.New(errs.KindConflict, "batch", "batch has no expiry; it cannot be reserved or sold")
+
 // ErrConcurrencyConflict — the optimistic concurrency check failed:
 // another writer modified the batch between load + persist. Adapter
 // surfaces this; the application handler retries with the fresh row.
@@ -181,7 +188,13 @@ type Spec struct {
 //   - manufacturingLicenceNumber trimmed 1..100
 //   - mrpPaise >= 0 (Stripe canon: int64 minor units, never float)
 //   - purchasePricePaise >= 0
-//   - manufactureDate + expiryDate non-zero; expiry > manufacture
+//   - expiryDate non-zero, the last day of the printed month; manufactureDate optional
+//     (owner 2026-12-07), and when present the expiry follows it
+//
+// [NewImported] (the workbook importer) relaxes the printed fields: expiry, MRP, purchase price,
+// manufacturer name and licence may be missing ([Batch.MissingFields] names them), and are set
+// later by [Batch.Fill], never changed or cleared. A batch without an expiry takes stock in but
+// is never reserved or sold ([ErrExpiryMissing]).
 //   - quantityOnHand >= 0 at all times
 //   - quantityReserved >= 0 and quantityReserved <= quantityOnHand at all
 //     times (available = on-hand − reserved is never negative)
@@ -196,20 +209,35 @@ type Batch struct {
 	manufacturingLicenceNumber string
 	mrpPaise                   int64
 	purchasePricePaise         int64
-	quantityOnHand             int64
-	quantityReserved           int64
-	quantityQuarantined        int64
-	version                    int64
-	createdAt                  time.Time
-	updatedAt                  time.Time
-	events                     []Event
+	// hasMRP and hasPurchasePrice are false for an imported batch without them (missing).
+	hasMRP           bool
+	hasPurchasePrice bool
+	// supplierID is the supplier an import resolved the manufacturer to; "" when none
+	// (a soft reference: the supplier lives in Purchase).
+	supplierID string
+	// pendingMakerKey is the source key of the supplier an import named as the maker before it landed; ended
+	// by [Batch.LinkMaker] or by a person naming the maker ([Batch.Fill]). "" otherwise.
+	pendingMakerKey string
+	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
+	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
+	createdBy        membership.ID
+	operatorPersonID uuid.UUID
+	// origin is the import and source key the batch landed from; zero for one made by hand.
+	origin              bulkimport.Origin
+	quantityOnHand      int64
+	quantityReserved    int64
+	quantityQuarantined int64
+	version             int64
+	createdAt           time.Time
+	updatedAt           time.Time
+	events              []Event
 }
 
 // New constructs a brand-new Batch with quantity_on_hand = 0 + version = 0.
-// Returns ErrInvalid (wrapped) on invariant violation. Emits AddedEvent.
+// Returns ErrInvalid (wrapped) on invariant violation. Records Registered (source manual).
 //
 // actorID is the membership that added the batch — populates
-// AddedEvent.ActorID for the integration mapper.
+// Registered.ActorID for the integration mapper.
 //
 // `now` is the explicit instant for createdAt + updatedAt + event
 // timestamp. Per the clock-injection refactor (post-Wave-9), the
@@ -229,81 +257,94 @@ func New(id ID, productID product.ID, tenantID tenant.ID, actorID membership.ID,
 	if err := validateUUID("actor_id", actorID.String()); err != nil {
 		return nil, err
 	}
-	bn := strings.TrimSpace(spec.BatchNumber)
-	if bn == "" {
-		return nil, fmt.Errorf("%w: batch_number required", ErrInvalid)
-	}
-	// Limits are in CHARACTERS, the unit of the column CHECKs (length()); the
-	// same check refuses U+0000, which a text column cannot hold.
-	if err := textlimit.Chars("batch_number", bn, BatchNumberMaxLen); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	man := strings.TrimSpace(spec.ManufacturerName)
-	if man == "" {
-		return nil, fmt.Errorf("%w: manufacturer_name required", ErrInvalid)
-	}
-	if err := textlimit.Chars("manufacturer_name", man, ManufacturerNameMaxLen); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	ml := strings.TrimSpace(spec.ManufacturingLicenceNumber)
-	if ml == "" {
-		return nil, fmt.Errorf("%w: manufacturing_licence_number required", ErrInvalid)
-	}
-	if err := textlimit.Chars("manufacturing_licence_number", ml, ManufacturingLicenceMax); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	if spec.MRPPaise < 0 {
-		return nil, fmt.Errorf("%w: mrp_paise must be >= 0 (got %d)", ErrInvalid, spec.MRPPaise)
-	}
-	if spec.PurchasePricePaise < 0 {
-		return nil, fmt.Errorf("%w: purchase_price_paise must be >= 0 (got %d)", ErrInvalid, spec.PurchasePricePaise)
-	}
-	if spec.ManufactureDate.IsZero() {
-		return nil, fmt.Errorf("%w: manufacture_date required", ErrInvalid)
-	}
-	if spec.ExpiryDate.IsZero() {
-		return nil, fmt.Errorf("%w: expiry_date required", ErrInvalid)
-	}
-	if !expiry.IsMonthEnd(spec.ExpiryDate) {
-		return nil, fmt.Errorf("%w: expiry_date must be the last day of the printed month", ErrInvalid)
-	}
-	if !spec.ExpiryDate.After(spec.ManufactureDate) {
-		return nil, fmt.Errorf("%w: expiry_date must be after manufacture_date", ErrInvalid)
+	bn, man, ml, err := validateSpec(spec)
+	if err != nil {
+		return nil, err
 	}
 	now = now.UTC()
 	b := &Batch{
 		id:                         id,
+		createdBy:                  actorID,
 		productID:                  productID,
 		tenantID:                   tenantID,
 		batchNumber:                bn,
-		manufactureDate:            spec.ManufactureDate.UTC(),
+		manufactureDate:            utcOrZero(spec.ManufactureDate),
 		expiryDate:                 spec.ExpiryDate.UTC(),
 		manufacturerName:           man,
 		manufacturingLicenceNumber: ml,
 		mrpPaise:                   spec.MRPPaise,
 		purchasePricePaise:         spec.PurchasePricePaise,
+		hasMRP:                     true,
+		hasPurchasePrice:           true,
 		quantityOnHand:             0,
 		version:                    0,
 		createdAt:                  now,
 		updatedAt:                  now,
 	}
-	b.recordEvent(AddedEvent{
-		BatchID:        id,
-		ProductID:      productID,
-		TenantID:       tenantID,
-		ActorID:        actorID,
-		BatchNumber:    bn,
-		ExpiryDate:     b.expiryDate,
-		QuantityOnHand: 0,
-		At:             now,
-	})
+	b.record(Registered{BatchID: id, ProductID: productID, TenantID: tenantID, ActorID: actorID, Source: SourceManual, At: now})
 	return b, nil
+}
+
+// CheckSpec is the rule a new batch's printed facts must meet, the one [New] applies after its ids: it
+// builds nothing, so a caller can judge a spec it will build later.
+func CheckSpec(spec Spec) error {
+	_, _, _, err := validateSpec(spec)
+	return err
+}
+
+// validateSpec checks the printed facts and answers the batch number, manufacturer and licence, trimmed.
+func validateSpec(spec Spec) (bn, man, ml string, err error) {
+	bn = strings.TrimSpace(spec.BatchNumber)
+	if bn == "" {
+		return "", "", "", fmt.Errorf("%w: batch_number required", ErrInvalid)
+	}
+	// Limits are in CHARACTERS, the unit of the column CHECKs (length()); the
+	// same check refuses U+0000, which a text column cannot hold.
+	if err := textlimit.Chars("batch_number", bn, BatchNumberMaxLen); err != nil {
+		return "", "", "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	man = strings.TrimSpace(spec.ManufacturerName)
+	if man == "" {
+		return "", "", "", fmt.Errorf("%w: manufacturer_name required", ErrInvalid)
+	}
+	if err := textlimit.Chars("manufacturer_name", man, ManufacturerNameMaxLen); err != nil {
+		return "", "", "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	ml = strings.TrimSpace(spec.ManufacturingLicenceNumber)
+	if ml == "" {
+		return "", "", "", fmt.Errorf("%w: manufacturing_licence_number required", ErrInvalid)
+	}
+	if err := textlimit.Chars("manufacturing_licence_number", ml, ManufacturingLicenceMax); err != nil {
+		return "", "", "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if spec.MRPPaise < 0 {
+		return "", "", "", fmt.Errorf("%w: mrp_paise must be >= 0 (got %d)", ErrInvalid, spec.MRPPaise)
+	}
+	if spec.PurchasePricePaise < 0 {
+		return "", "", "", fmt.Errorf("%w: purchase_price_paise must be >= 0 (got %d)", ErrInvalid, spec.PurchasePricePaise)
+	}
+	if spec.ExpiryDate.IsZero() {
+		return "", "", "", fmt.Errorf("%w: expiry_date required", ErrInvalid)
+	}
+	if !expiry.IsMonthEnd(spec.ExpiryDate) {
+		return "", "", "", fmt.Errorf("%w: expiry_date must be the last day of the printed month", ErrInvalid)
+	}
+	// Manufacture date is optional on every batch (owner, 2026-12-07); when given, the expiry follows it.
+	if err := checkDates(spec.ManufactureDate, spec.ExpiryDate); err != nil {
+		return "", "", "", err
+	}
+	return bn, man, ml, nil
 }
 
 // ----- Getters --------------------------------------------------------------
 
 // ID returns the Batch's primary key.
 func (b *Batch) ID() ID { return b.id }
+
+// Origin is the import and source key the batch landed from; ok is false for a batch made by hand.
+func (b *Batch) Origin() (o bulkimport.Origin, ok bool) {
+	return b.origin, b.origin != bulkimport.Origin{}
+}
 
 // ProductID returns the FK to [product.Product].
 func (b *Batch) ProductID() product.ID { return b.productID }
@@ -314,11 +355,28 @@ func (b *Batch) TenantID() tenant.ID { return b.tenantID }
 // BatchNumber returns the manufacturer-supplied batch identifier.
 func (b *Batch) BatchNumber() string { return b.batchNumber }
 
-// ManufactureDate returns the date of manufacture (UTC, date-only semantics).
+// ManufactureDate returns the date of manufacture (UTC, date-only semantics); the zero time when
+// the batch has none (it is optional on every batch).
 func (b *Batch) ManufactureDate() time.Time { return b.manufactureDate }
 
-// ExpiryDate returns the date past which the batch is expired (UTC).
+// ExpiryDate returns the date past which the batch is expired (UTC); the zero time for an
+// imported batch without one ([Batch.HasExpiry]).
 func (b *Batch) ExpiryDate() time.Time { return b.expiryDate }
+
+// HasExpiry reports whether the batch has its printed expiry. A batch without one takes stock in
+// but is never reserved or sold ([ErrExpiryMissing]).
+func (b *Batch) HasExpiry() bool { return !b.expiryDate.IsZero() }
+
+// CreatedBy is the member who created the batch (by hand, by a goods receipt or by import); zero
+// only when LeadKart staff imported it ([Batch.OperatorPersonID]).
+func (b *Batch) CreatedBy() membership.ID { return b.createdBy }
+
+// OperatorPersonID is the LeadKart staff person who imported the batch inside operator scope;
+// uuid.Nil otherwise.
+func (b *Batch) OperatorPersonID() uuid.UUID { return b.operatorPersonID }
+
+// SupplierID returns the supplier the batch's manufacturer resolved to on import; "" when none.
+func (b *Batch) SupplierID() string { return b.supplierID }
 
 // ManufacturerName returns the manufacturer's declared name.
 func (b *Batch) ManufacturerName() string { return b.manufacturerName }
@@ -328,11 +386,12 @@ func (b *Batch) ManufacturerName() string { return b.manufacturerName }
 func (b *Batch) ManufacturingLicenceNumber() string { return b.manufacturingLicenceNumber }
 
 // MRPPaise returns the Maximum Retail Price in paise (int64 minor units;
-// 1 INR = 100 paise) per Stripe canon (never float).
-func (b *Batch) MRPPaise() int64 { return b.mrpPaise }
+// 1 INR = 100 paise) per Stripe canon (never float), and whether the batch has one (an imported
+// batch may not: its mrp is missing).
+func (b *Batch) MRPPaise() (int64, bool) { return b.mrpPaise, b.hasMRP }
 
-// PurchasePricePaise returns the actual purchase cost in paise.
-func (b *Batch) PurchasePricePaise() int64 { return b.purchasePricePaise }
+// PurchasePricePaise returns the actual purchase cost in paise, and whether the batch has one.
+func (b *Batch) PurchasePricePaise() (int64, bool) { return b.purchasePricePaise, b.hasPurchasePrice }
 
 // QuantityOnHand returns the current physical stock count (running total
 // updated by ApplyMovement Inbound/Outbound/Adjustment).
@@ -404,9 +463,9 @@ func (b *Batch) UpdatedAt() time.Time { return b.updatedAt }
 
 // IsPastPrintedExpiry reports whether the batch's printed expiry month is over
 // on the business day today. This is the legal limit; the company's own
-// cut-off is the Window of the inventory app.
+// cut-off is the Window of the inventory app. A batch without an expiry is never past it.
 func (b *Batch) IsPastPrintedExpiry(today time.Time) bool {
-	return expiry.IsPastPrintedExpiry(b.expiryDate, today)
+	return b.HasExpiry() && expiry.IsPastPrintedExpiry(b.expiryDate, today)
 }
 
 // ----- State transitions ----------------------------------------------------
@@ -446,6 +505,9 @@ func (b *Batch) IsPastPrintedExpiry(today time.Time) bool {
 func (b *Batch) ApplyMovement(movement MovementType, quantity int64, now, today time.Time) error {
 	if !movement.IsValid() {
 		return fmt.Errorf("%w: unknown movement type %q", ErrInvalid, movement)
+	}
+	if !b.HasExpiry() && sells(movement) {
+		return fmt.Errorf("%w: batch %s", ErrExpiryMissing, b.batchNumber)
 	}
 	switch movement {
 	case MovementInbound:
@@ -509,8 +571,44 @@ func (b *Batch) ReceivePurchase(quantity, landedRatePaise int64, now, today time
 	if err := b.ApplyMovement(MovementInbound, quantity, now, today); err != nil {
 		return err
 	}
-	b.purchasePricePaise = weightedCost(b.purchasePricePaise, before, max(landedRatePaise, 0), quantity)
+	b.purchasePricePaise = costAfterReceipt(b.purchasePricePaise, b.hasPurchasePrice, before, max(landedRatePaise, 0), quantity)
+	b.hasPurchasePrice = true
 	return nil
+}
+
+// costAfterReceipt is the batch's cost once a receipt of quantity units at rate lands on the before
+// units it held: the weighted cost, or the receipt's rate when the cost was not known (an imported
+// batch without a purchase price).
+func costAfterReceipt(cost int64, known bool, before, rate, quantity int64) int64 {
+	if !known {
+		return rate
+	}
+	return weightedCost(cost, before, rate, quantity)
+}
+
+// sells reports whether a movement reserves or ships units: the movements a batch without an
+// expiry refuses ([ErrExpiryMissing]). A count correction, quarantine, write-off or return to
+// the maker stays allowed, so imported stock without an expiry can still be counted down or
+// written off (preflight M11).
+func sells(movement MovementType) bool {
+	return movement == MovementReservation || movement == MovementOutbound
+}
+
+// checkDates is the one rule between the two dates: when both are present, the expiry follows
+// the manufacture date. Either may be absent (the zero time).
+func checkDates(manufacture, expiryDate time.Time) error {
+	if !manufacture.IsZero() && !expiryDate.IsZero() && !expiryDate.After(manufacture) {
+		return fmt.Errorf("%w: expiry_date must be after manufacture_date", ErrInvalid)
+	}
+	return nil
+}
+
+// utcOrZero is t in UTC; the zero time stays zero.
+func utcOrZero(t time.Time) time.Time {
+	if t.IsZero() {
+		return time.Time{}
+	}
+	return t.UTC()
 }
 
 // weightedCost is the moving average cost of onHand units at cost and qty units at rate, half up.
@@ -586,30 +684,42 @@ type Snapshot struct {
 	ExpiryDate                 time.Time
 	ManufacturerName           string
 	ManufacturingLicenceNumber string
-	MRPPaise                   int64
-	PurchasePricePaise         int64
-	QuantityOnHand             int64
-	QuantityReserved           int64
-	QuantityQuarantined        int64
-	Version                    int64
-	CreatedAt                  time.Time
-	UpdatedAt                  time.Time
+	// MRPPaise and PurchasePricePaise are nil when the batch has none.
+	MRPPaise           *int64
+	PurchasePricePaise *int64
+	SupplierID         string
+	// PendingMakerKey is the key of an imported maker not yet linked; "" otherwise.
+	PendingMakerKey string
+	// CreatedBy and OperatorPersonID are the author of an imported batch; both zero otherwise.
+	CreatedBy        membership.ID
+	OperatorPersonID uuid.UUID
+	// Origin is the import and source key the batch landed from; zero for one made by hand.
+	Origin              bulkimport.Origin
+	QuantityOnHand      int64
+	QuantityReserved    int64
+	QuantityQuarantined int64
+	Version             int64
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 // UnmarshalFromDB re-hydrates a Batch from persistence. Repository-only.
 // Does NOT re-validate (TDL canon). Does NOT emit events.
 func UnmarshalFromDB(s Snapshot) *Batch {
-	return &Batch{
+	b := &Batch{
 		id:                         s.ID,
 		productID:                  s.ProductID,
 		tenantID:                   s.TenantID,
 		batchNumber:                s.BatchNumber,
-		manufactureDate:            s.ManufactureDate.UTC(),
-		expiryDate:                 s.ExpiryDate.UTC(),
+		manufactureDate:            utcOrZero(s.ManufactureDate),
+		expiryDate:                 utcOrZero(s.ExpiryDate),
 		manufacturerName:           s.ManufacturerName,
 		manufacturingLicenceNumber: s.ManufacturingLicenceNumber,
-		mrpPaise:                   s.MRPPaise,
-		purchasePricePaise:         s.PurchasePricePaise,
+		supplierID:                 s.SupplierID,
+		pendingMakerKey:            s.PendingMakerKey,
+		createdBy:                  s.CreatedBy,
+		operatorPersonID:           s.OperatorPersonID,
+		origin:                     s.Origin,
 		quantityOnHand:             s.QuantityOnHand,
 		quantityReserved:           s.QuantityReserved,
 		quantityQuarantined:        s.QuantityQuarantined,
@@ -617,6 +727,13 @@ func UnmarshalFromDB(s Snapshot) *Batch {
 		createdAt:                  s.CreatedAt,
 		updatedAt:                  s.UpdatedAt,
 	}
+	if s.MRPPaise != nil {
+		b.mrpPaise, b.hasMRP = *s.MRPPaise, true
+	}
+	if s.PurchasePricePaise != nil {
+		b.purchasePricePaise, b.hasPurchasePrice = *s.PurchasePricePaise, true
+	}
+	return b
 }
 
 // ----- Event handling -------------------------------------------------------
@@ -628,9 +745,19 @@ func (b *Batch) PullEvents() []Event {
 	}
 	out := b.events
 	b.events = nil
+	for i, e := range out {
+		if r, ok := e.(Registered); ok {
+			r.OpeningQty = b.quantityOnHand // the stock it was saved with
+			out[i] = r
+		}
+	}
 	return out
 }
 
 func (b *Batch) recordEvent(e Event) {
 	b.events = append(b.events, e)
 }
+
+// record records the fact that the aggregate was registered: the one thing a factory records, whatever
+// path made it (design 2026-12-12 section 4.8).
+func (b *Batch) record(e Registered) { b.recordEvent(e) }

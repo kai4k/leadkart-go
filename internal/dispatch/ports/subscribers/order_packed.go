@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
@@ -40,25 +41,18 @@ const (
 // subscribers (e.g. BlueDart API call).
 type OrderPackedIngestor struct {
 	cmd command.CreateConsignmentNoteHandler
-	log *slog.Logger
 }
 
-// NewOrderPackedIngestor wires the subscriber. log is mandatory.
-func NewOrderPackedIngestor(
-	cmd command.CreateConsignmentNoteHandler,
-	log *slog.Logger,
-) *OrderPackedIngestor {
-	if log == nil {
-		panic("subscribers: NewOrderPackedIngestor log required")
-	}
-	return &OrderPackedIngestor{cmd: cmd, log: log}
+// NewOrderPackedIngestor wires the subscriber.
+func NewOrderPackedIngestor(cmd command.CreateConsignmentNoteHandler) *OrderPackedIngestor {
+	return &OrderPackedIngestor{cmd: cmd}
 }
 
 // Handle is the typed cqrs handler for `orders.order_packed.v1`. Topic
 // routing + payload decode are owned by the EventProcessor (ADR 0067);
 // this is the business reaction only.
 func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.OrderPackedV1) error {
-	if strings.TrimSpace(evt.OrderID) == "" || strings.TrimSpace(evt.TenantID) == "" {
+	if strings.TrimSpace(evt.OrderID) == "" || evt.TenantIDClaim == uuid.Nil {
 		// retry — defensively reject malformed payload (missing IDs).
 		// Producer-side bug; same rationale as decode failure.
 		return errors.New("dispatch subscribers: order_packed envelope missing tenant_id or order_id")
@@ -69,8 +63,8 @@ func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.Orde
 		t := evt.ExpectedDeliveryAtUTC.UTC()
 		eta = &t
 	}
-	out, err := h.cmd.Handle(ctx, command.CreateConsignmentNoteCommand{
-		TenantID:              tenant.ID(evt.TenantID),
+	_, err := h.cmd.Handle(ctx, command.CreateConsignmentNoteCommand{
+		TenantID:              tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:               consignmentnote.OrderID(evt.OrderID),
 		CustomerLeadID:        consignmentnote.LeadID(evt.CustomerLeadID),
 		CarrierName:           defaultCarrierName(evt.CarrierName),
@@ -87,14 +81,6 @@ func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.Orde
 		// retry — DB hiccup or transient; idempotent so safe.
 		return fmt.Errorf("dispatch subscribers: create consignment note: %w", err)
 	}
-	if out.AlreadyExisted {
-		h.log.InfoContext(ctx, "dispatch: consignment note already existed (idempotency hit)",
-			"order_id", evt.OrderID, "consignment_note_id", out.ConsignmentNoteID.String())
-		return nil
-	}
-	h.log.InfoContext(ctx, "dispatch: consignment note slot created",
-		"order_id", evt.OrderID, "consignment_note_id", out.ConsignmentNoteID.String(),
-		"carrier", defaultCarrierName(evt.CarrierName))
 	return nil
 }
 

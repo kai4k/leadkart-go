@@ -4,9 +4,9 @@
 //
 // TDL canon (Wild Workouts + "Go with the Domain"): the fake is a faithful
 // implementation of the interface, not a mock. It honors the optimistic-concurrency
-// contract — a stored row's version must match the in-aggregate version on
-// UpsertWithVersion or [leadcredit.ErrConflict] is returned (mirrors the adapter's
-// WHERE version = $expected matching 0 rows). [FakeRepository.ForceConflictOnce]
+// contract — UpdateByID writes only when the stored version still matches the loaded one,
+// else [leadcredit.ErrConflict] (mirrors the adapter's WHERE version = $loaded matching 0
+// rows), and Add of a tenant that has its row is ErrConflict. [FakeRepository.ForceConflictOnce]
 // drives the retry-loop test. [FakeRepository.Snapshot] satisfies TransactionalFake
 // for closure-error rollback — required by the PurchaseLead race test where the
 // loser's debit must unwind when the lead UPDATE returns ErrAlreadySold in the same
@@ -36,8 +36,8 @@ type FakeRepository struct {
 	// DrainedEvents captures events pulled off the aggregate at commit time.
 	DrainedEvents []leadcredit.Event
 
-	// ForceConflictOnce makes the next UpsertWithVersion return [leadcredit.ErrConflict]
-	// regardless of version match; drives the app-layer retry-loop test.
+	// ForceConflictOnce makes the next Add or committing UpdateByID return
+	// [leadcredit.ErrConflict] regardless of version match; drives the app-layer retry-loop test.
 	ForceConflictOnce bool
 }
 
@@ -74,40 +74,62 @@ func (r *FakeRepository) GetByTenant(
 	return leadcredit.UnmarshalFromDB(snap), nil
 }
 
-// UpsertWithVersion INSERTs a new row (no stored version, in-aggregate Version == 0)
-// or UPDATEs under the WHERE version = $loaded predicate. Returns
-// [leadcredit.ErrConflict] when ForceConflictOnce is set (consumes itself), the
-// version mismatches, or an INSERT is attempted with a non-zero version. On success
-// persists the next-version snapshot and drains events into DrainedEvents.
-func (r *FakeRepository) UpsertWithVersion(
-	_ context.Context, l *leadcredit.LeadCredit,
-) error {
-
+// Add stores the tenant's first row at version 1. [leadcredit.ErrConflict] when
+// ForceConflictOnce is set (consumes itself) or the tenant already has a row; nothing is
+// written then. On success it drains events into DrainedEvents.
+func (r *FakeRepository) Add(_ context.Context, l *leadcredit.LeadCredit) error {
 	if r.ForceConflictOnce {
 		r.ForceConflictOnce = false
 		return leadcredit.ErrConflict
 	}
-	stored, exists := r.versions[l.TenantID()]
-	if !exists {
-		// INSERT path: aggregate version must be 0.
-		if l.Version() != 0 {
-			return leadcredit.ErrConflict
-		}
-	} else if l.Version() != stored {
+	if _, exists := r.versions[l.TenantID()]; exists {
 		return leadcredit.ErrConflict
 	}
-	// Persist version+1 so subsequent reads see the new state.
-	snap := leadcredit.Snapshot{
+	r.store(l, 1)
+	return nil
+}
+
+// UpdateByID loads a fresh copy of the tenant's row ([leadcredit.ErrNotFound] without one),
+// runs updateFn and, on (true, nil), stores it at the next version under the adapter's
+// WHERE version = $loaded rule: [leadcredit.ErrConflict] when ForceConflictOnce is set
+// (consumes itself) or the stored version moved since the load (updateFn may move it).
+func (r *FakeRepository) UpdateByID(
+	ctx context.Context, id leadcredit.TenantID, updateFn func(*leadcredit.LeadCredit) (bool, error),
+) error {
+	l, err := r.GetByTenant(ctx, id)
+	if err != nil {
+		return err
+	}
+	loaded := l.Version()
+	commit, err := updateFn(l)
+	if err != nil {
+		return err
+	}
+	if !commit {
+		return nil
+	}
+	if r.ForceConflictOnce {
+		r.ForceConflictOnce = false
+		return leadcredit.ErrConflict
+	}
+	if r.versions[id] != loaded {
+		return leadcredit.ErrConflict
+	}
+	r.store(l, loaded+1)
+	return nil
+}
+
+// store keeps l's state at version and drains its events.
+func (r *FakeRepository) store(l *leadcredit.LeadCredit, version int64) {
+	r.Store[l.TenantID()] = leadcredit.UnmarshalFromDB(leadcredit.Snapshot{
 		TenantID:  l.TenantID(),
 		Balance:   l.Balance(),
-		Version:   l.Version() + 1,
+		Version:   version,
 		CreatedAt: l.CreatedAt(),
 		UpdatedAt: l.UpdatedAt(),
-	}
-	r.Store[l.TenantID()] = leadcredit.UnmarshalFromDB(snap)
-	r.versions[l.TenantID()] = l.Version() + 1
+	})
+	r.versions[l.TenantID()] = version
 	r.DrainedEvents = append(r.DrainedEvents, l.PullEvents()...)
-	return nil
 }
 
 // Snapshot satisfies platformtest.TransactionalFake. It captures Store, versions,

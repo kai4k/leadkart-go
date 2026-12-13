@@ -61,7 +61,7 @@ func TestE2E_HumanText_PersonNamesAndTitlesRefused_NothingWritten(t *testing.T) 
 	f := newE2EFixture(t)
 	tn := f.registerAndLogin(t, "hperson")
 	p := permission.IdentityPermissions
-	opTok := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.UsersView, p.Platform.UsersManage}, false)
+	opTok := mintOperatorJWTExact(t, f, "", []string{p.Platform.UsersView, p.Platform.UsersManage}, false)
 
 	usersBefore := f.authedJSON(t, http.MethodGet, "/api/v1/users", tn.AccessToken, nil)
 
@@ -143,7 +143,7 @@ func TestE2E_HumanText_FreeTextReasonsRefused(t *testing.T) {
 	f := newE2EFixture(t)
 	tn := f.registerAndLogin(t, "hreason")
 	p := permission.IdentityPermissions
-	opTok := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView, p.Platform.UsersManage}, false)
+	opTok := mintOperatorJWTExact(t, f, "", []string{p.Platform.ImpersonationManage, p.Platform.TenantsView, p.Platform.UsersManage}, false)
 
 	// Impersonation reason (422 impersonation_invalid).
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", opTok,
@@ -180,7 +180,7 @@ func TestE2E_HumanText_RegisterTenantNamesRefused_NothingWritten(t *testing.T) {
 	requireInvalidCharacters(t, "register admin first name", register("Globex Pvt Ltd", "Globex", "An"+rlo+"n", "Lee", "htext-c"), "person_invalid", "admin_first_name")
 	requireInvalidCharacters(t, "register admin last name", register("Globex Pvt Ltd", "Globex", "Ann", "Le\x00e", "htext-d"), "person_invalid", "admin_last_name")
 	for _, s := range []string{"htext-a", "htext-b", "htext-c", "htext-d"} {
-		if got := f.authedJSON(t, http.MethodGet, "/api/v1/tenants/by-slug/"+s, op, nil); got.status != http.StatusNotFound {
+		if got, left := f.tenantsBySlug(t, op, s); got.status != http.StatusOK || len(left) != 0 {
 			t.Errorf("a refused registration left tenant %s behind: %d %s", s, got.status, got.body)
 		}
 	}

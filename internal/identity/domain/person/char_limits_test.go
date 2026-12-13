@@ -12,16 +12,15 @@ import (
 // The columns check length() <= 100, which counts characters; so does the domain.
 func TestPersonNames_AreCountedInCharacters(t *testing.T) {
 	t.Parallel()
-	hash := mustHash(t)
 	ok, over := strings.Repeat("अ", 100), strings.Repeat("अ", 101)
-	p, err := person.New(newID(t), mustEmail(t, "hindi@example.test"), ok, ok, hash, testNow)
+	p, err := person.New(newID(t), mustEmail(t, "hindi@example.test"), ok, ok, testNow)
 	if err != nil {
 		t.Fatalf("100 characters (300 bytes) refused on create: %v", err)
 	}
-	if _, err := person.New(newID(t), mustEmail(t, "h2@example.test"), over, "K", hash, testNow); !errors.Is(err, person.ErrInvalid) {
+	if _, err := person.New(newID(t), mustEmail(t, "h2@example.test"), over, "K", testNow); !errors.Is(err, person.ErrInvalid) {
 		t.Errorf("create with a 101-character first name: err = %v", err)
 	}
-	if _, err := person.New(newID(t), mustEmail(t, "h3@example.test"), "K", over, hash, testNow); !errors.Is(err, person.ErrInvalid) {
+	if _, err := person.New(newID(t), mustEmail(t, "h3@example.test"), "K", over, testNow); !errors.Is(err, person.ErrInvalid) {
 		t.Errorf("create with a 101-character last name: err = %v", err)
 	}
 	if err := p.UpdateProfile(ok, ok, testNow); err != nil {
@@ -40,7 +39,7 @@ func TestUpdateProfile_OnlyAChangedOverlongNameIsRefused(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("n", 150)
 	fresh := func() *person.Person {
-		return person.UnmarshalFromDB(person.Snapshot{ID: newID(t), Email: mustEmail(t, "long@example.test"), FirstName: long, LastName: long, PasswordHash: mustHash(t), IsActive: true, CreatedAt: testNow})
+		return person.UnmarshalFromDB(person.Snapshot{ID: newID(t), Email: mustEmail(t, "long@example.test"), FirstName: long, LastName: long, IsActive: true, CreatedAt: testNow})
 	}
 	p := fresh()
 	if err := p.UpdateProfile(long, long, testNow); err != nil {

@@ -104,6 +104,13 @@ const (
 	// been turned off; ask your company's admin".
 	ErrCodeAccountSuspended = "account_suspended"
 
+	// ErrCodeMembershipSwitchedOff — login with the CORRECT password of a person
+	// Active in no company and switched off in one (403, review M7). Answered only
+	// after the password was verified, like [ErrCodeAccountSuspended]; the attempt
+	// does not count toward the lockout. The web says "your company has switched
+	// off your sign-in; ask its admin".
+	ErrCodeMembershipSwitchedOff = "membership_switched_off"
+
 	// ErrCodeCompanyChoiceRequired — login with the CORRECT password of a person who may
 	// sign in to more than one company (ADR 0079, Auth0's mfa_required shape): 403 with
 	// the extensions company_choice_token, expires_at and companies; no session yet. The
@@ -214,10 +221,11 @@ const (
 	// denied or cancelled. 409 surface.
 	ErrCodeEmailChangeRequestNotPending = "email_change_request_not_pending"
 
-	// ErrCodeNotAllowedCrossCompany — the person is also active in another
-	// company: their sign-in is global, so only LeadKart staff may change it
-	// (ADR 0078). 403 surface.
-	ErrCodeNotAllowedCrossCompany = "not_allowed_cross_company"
+	// ErrCodeStaffEmail — the address belongs to LeadKart staff (a current
+	// member of the platform tenant): no company adds it as a member or an
+	// owner (owner decision 2026-12-08). 409 surface; an import row carries it
+	// as errors.email ["staff_email"].
+	ErrCodeStaffEmail = "staff_email"
 
 	// ErrCodeStaffAuthorityRequired — the target is the company's owner or a
 	// super-admin member: only LeadKart staff change their sign-in (ADR 0078,
@@ -302,6 +310,11 @@ const (
 	// ErrCodePersonMembershipsChanging — a person-level change (global suspend)
 	// kept racing membership changes and was not applied; retry. 409 surface.
 	ErrCodePersonMembershipsChanging = "person_memberships_changing"
+
+	// ErrCodeWriteConflict — the change met a concurrent one in a database deadlock and was
+	// rolled back whole (pg 40P01; ADR 0079 amendment fix round 1: two email moves crossing).
+	// 409 surface, retryable: nothing was changed.
+	ErrCodeWriteConflict = "write_conflict"
 
 	// ErrCodeOwnershipAuthorityRequired — a cross-tenant operator under the
 	// operator exemption tried to change who owns the tenant (assign or revoke

@@ -1,0 +1,4 @@
+package adapters
+
+// A module asks the transactor for its pool: the pool is the composition root's.
+func reads(tx interface{ Pool() any }) any { return tx.Pool() }

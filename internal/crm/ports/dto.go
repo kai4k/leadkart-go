@@ -7,39 +7,52 @@
 // paired spec update (CI-gated by the route-spec-drift test below).
 package ports
 
-import "time"
+import (
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+)
 
 // ----- Lead read DTOs --------------------------------------------------------
 
 // LeadDto is the wire shape returned by GET /api/v1/crm/leads/{leadId}
 // + every item in the GET /api/v1/crm/leads list.
 type LeadDto struct {
-	ID                      string         `json:"id"`
-	TenantID                string         `json:"tenant_id"`
-	Stage                   string         `json:"stage"`
-	Temperature             string         `json:"temperature"`
-	ContactName             string         `json:"contact_name"`
-	PhoneE164               string         `json:"phone_e164"`
-	City                    string         `json:"city,omitzero"`
-	District                string         `json:"district,omitzero"`
-	StateCode               string         `json:"state_code,omitzero"` // GST state code (GOR-I1)
-	State                   string         `json:"state,omitzero"`      // its name, from the one list
-	Pincode                 string         `json:"pincode,omitzero"`
-	BusinessType            string         `json:"business_type,omitzero"`
-	MedicineSystem          string         `json:"medicine_system,omitzero"`
-	OrderValue              string         `json:"order_value,omitzero"`
-	BuyTimeline             string         `json:"buy_timeline,omitzero"`
-	HasDrugLicence          bool           `json:"has_drug_licence"`
-	HasGst                  bool           `json:"has_gst"`
-	GstVerified             bool           `json:"gst_verified"`
-	ProductRanges           []string       `json:"product_ranges,omitzero"`
-	DosageForms             []string       `json:"dosage_forms,omitzero"`
+	ID          string `json:"id"`
+	TenantID    string `json:"tenant_id"`
+	Stage       string `json:"stage"`
+	Temperature string `json:"temperature"`
+	ContactName string `json:"contact_name"`
+	// PhoneE164 is null for a customer a workbook import created without a phone (source imported).
+	PhoneE164      *string  `json:"phone_e164"`
+	City           string   `json:"city,omitzero"`
+	District       string   `json:"district,omitzero"`
+	StateCode      string   `json:"state_code,omitzero"` // GST state code (GOR-I1)
+	State          string   `json:"state,omitzero"`      // its name, from the one list
+	Pincode        string   `json:"pincode,omitzero"`
+	BusinessType   string   `json:"business_type,omitzero"`
+	MedicineSystem string   `json:"medicine_system,omitzero"`
+	OrderValue     string   `json:"order_value,omitzero"`
+	BuyTimeline    string   `json:"buy_timeline,omitzero"`
+	HasDrugLicence bool     `json:"has_drug_licence"`
+	HasGst         bool     `json:"has_gst"`
+	GstVerified    bool     `json:"gst_verified"`
+	ProductRanges  []string `json:"product_ranges,omitzero"`
+	DosageForms    []string `json:"dosage_forms,omitzero"`
+	// GSTIN, AddressLine1, AddressLine2, DrugLicenceNumbers and ContactPerson are the customer
+	// profile a workbook import (or the PATCH) fills; absent when empty.
+	GSTIN                   string         `json:"gstin,omitzero"`
+	AddressLine1            string         `json:"address_line1,omitzero"`
+	AddressLine2            string         `json:"address_line2,omitzero"`
+	DrugLicenceNumbers      string         `json:"drug_licence_numbers,omitzero"`
+	ContactPerson           string         `json:"contact_person,omitzero"`
 	ExtraProfile            map[string]any `json:"extra_profile,omitzero"`
 	AssigneeMembershipID    string         `json:"assignee_membership_id,omitzero"`
 	AssignedAt              time.Time      `json:"assigned_at,omitzero"`
 	Source                  string         `json:"source"`
 	SourcePurchaseID        string         `json:"source_purchase_id,omitzero"`
 	SourcePlatformLeadID    string         `json:"source_platform_lead_id,omitzero"`
+	ImportID                string         `json:"import_id,omitzero"` // the workbook import (source imported)
 	ConvertedAt             time.Time      `json:"converted_at,omitzero"`
 	ConvertedByMembershipID string         `json:"converted_by_membership_id,omitzero"`
 	LostAt                  time.Time      `json:"lost_at,omitzero"`
@@ -50,6 +63,11 @@ type LeadDto struct {
 
 	ProfileUpdatedAt             time.Time `json:"profile_updated_at,omitzero"`
 	ProfileUpdatedByMembershipID string    `json:"profile_updated_by_membership_id,omitzero"`
+
+	// MissingFields is the lead's gaps, each naming what it blocks, at any stage (the actions refuse on
+	// them at any stage; always an array). Incomplete is len > 0.
+	MissingFields []completeness.Gap `json:"missing_fields"`
+	Incomplete    bool               `json:"incomplete"`
 }
 
 // ListLeadsResponse is the wire shape returned by GET /api/v1/crm/leads.
@@ -83,14 +101,19 @@ type CreateLeadResponse struct {
 // UpdateLeadRequest is the body for PATCH /api/v1/crm/leads/{leadId} (LB-4): any of the contact and
 // profile fields; a field that is absent is left as it is. Unknown fields are refused.
 type UpdateLeadRequest struct {
-	ContactName    *string `json:"contact_name"`
-	PhoneE164      *string `json:"phone_e164"`
-	City           *string `json:"city"`
-	District       *string `json:"district"`
-	StateCode      *string `json:"state_code"` // a GST state code from the one list; "" clears it
-	Pincode        *string `json:"pincode"`
-	BusinessType   *string `json:"business_type"`
-	MedicineSystem *string `json:"medicine_system"`
+	ContactName        *string `json:"contact_name"`
+	PhoneE164          *string `json:"phone_e164"`
+	City               *string `json:"city"`
+	District           *string `json:"district"`
+	StateCode          *string `json:"state_code"` // a GST state code from the one list; "" clears it
+	Pincode            *string `json:"pincode"`
+	BusinessType       *string `json:"business_type"`
+	MedicineSystem     *string `json:"medicine_system"`
+	GSTIN              *string `json:"gstin"` // 15 characters; "" clears it
+	AddressLine1       *string `json:"address_line1"`
+	AddressLine2       *string `json:"address_line2"`
+	DrugLicenceNumbers *string `json:"drug_licence_numbers"`
+	ContactPerson      *string `json:"contact_person"`
 }
 
 // AssignLeadRequest is the body for POST /api/v1/crm/leads/{leadId}/assign.
@@ -309,7 +332,9 @@ const (
 	errCodeContactNameRequired   = "contact_name_required"
 	errCodeBusinessTypeInvalid   = "business_type_invalid"
 	errCodeMedicineSystemInvalid = "medicine_system_invalid"
+	errCodeGSTINInvalid          = "gstin_invalid"
 	errCodeInvalidSource         = "invalid_source"
+	errCodeInvalidMissingFilter  = "invalid_missing_filter"
 	errCodeInvalidSelection      = "invalid_selection"
 	errCodeLeadTerminal          = "lead_terminal"
 	errCodeReasonRequired        = "reason_required"

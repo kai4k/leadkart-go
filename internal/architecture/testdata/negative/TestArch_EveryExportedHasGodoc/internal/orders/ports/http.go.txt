@@ -1,0 +1,4 @@
+// Package ports is a fixture: ports is not a scoped layer.
+package ports
+
+type HTTPServer struct{}

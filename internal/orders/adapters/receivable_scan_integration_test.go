@@ -68,7 +68,7 @@ func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
 		}
 		var ev integrationevents.InvoiceDueSoonV1
 		require.NoError(t, json.Unmarshal(row.Message.Payload, &ev))
-		if ev.TenantID == tid.String() {
+		if ev.TenantID().String() == tid.String() {
 			seen = append(seen, ev)
 		}
 	}
@@ -81,6 +81,45 @@ func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
 	n, err = scanner.ScanTenant(t.Context(), uuid.MustParse(tid.String()))
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
+}
+
+// Task 9 review n1: an opening bill of the old books is scanned like an invoice: due the next day it is
+// alerted once as an opening (its own id, no invoice), and two days later once more as overdue.
+func TestReceivableScan_AlertsAnOpeningBillOncePerTier(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	tid := tenant.ID(uuid.NewString())
+	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(pool, tx), tid, uuid.NewString(), openingAt{"2027-01-01", 50_000})
+	repo := adapters.NewReceivableScanRepository(pool, tx)
+	at := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	scanner := jobs.NewScanner(repo, adapters.NewPolicyReplicaRepository(pool, tx), slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return at })
+
+	for want := range 2 {
+		n, err := scanner.ScanTenant(t.Context(), uuid.MustParse(tid.String()))
+		require.NoError(t, err)
+		require.Equal(t, 1-want, n, "alerted once; the stamp makes the second scan of the day a no-op")
+	}
+	var soon []integrationevents.InvoiceDueSoonV1
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != integrationevents.TopicInvoiceDueSoonV1 {
+			continue
+		}
+		var ev integrationevents.InvoiceDueSoonV1
+		require.NoError(t, json.Unmarshal(row.Message.Payload, &ev))
+		if ev.TenantID().String() == tid.String() {
+			soon = append(soon, ev)
+		}
+	}
+	require.Len(t, soon, 1)
+	require.Equal(t, "opening", soon[0].DocumentKind)
+	require.Equal(t, ids[0].String(), soon[0].OpeningReceivableID)
+	require.Empty(t, soon[0].InvoiceID)
+	require.Equal(t, int64(50_000), soon[0].OutstandingPaise)
+
+	at = time.Date(2027, 1, 3, 10, 0, 0, 0, time.UTC)
+	n, err := scanner.ScanTenant(t.Context(), uuid.MustParse(tid.String()))
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "overdue is a higher tier: alerted at once")
 }
 
 // An invoice a cheque in hand already covers raises no reminder alert and is not on the Home's
@@ -98,7 +137,7 @@ func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T)
 	o, err := orders.GetByID(ctx, tid, inv.OrderID())
 	require.NoError(t, err)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	_, err = command.NewRecordChequeHandler(adapters.NewChequeRepository(pool, tx), orders, policy, nil, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
+	_, err = command.NewRecordChequeHandler(adapters.NewChequeRepository(pool, tx), orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: o.CustomerLeadID().String(), Number: "600001", DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
 		AmountPaise: inv.GrandTotalPaise(), ChequeDate: expiry.BusinessDay(time.Now(), 330).AddDate(0, 1, 0),
 		Allocations: []command.AllocationInput{{OrderID: inv.OrderID().String(), AmountPaise: inv.GrandTotalPaise()}}, By: actor,
@@ -134,6 +173,16 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 		       1000, CASE WHEN g % 3 = 0 THEN 1000 ELSE 0 END, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	// Task 9 (review I1, preflight M4): the opening receivables of the old books are scanned too, 5,000 a
+	// company over the same customers (one in ten an opening credit, one in ten paid); the cover of each
+	// opening row the walk reaches reads its customer's openings in their index's order
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('rs' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'OLD-' || g, now(),
+		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
+		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
+		FROM generate_series(1, 25000) g`)
+	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)
 	require.NoError(t, err)
 	var tid uuid.UUID
@@ -158,7 +207,7 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)
-			require.Equal(t, []string{"idx_orders_receivables_tenant_open_due"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
+			require.Equal(t, []string{"idx_orders_receivables_openings", "idx_orders_receivables_tenant_open_due"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts instead of walking the index in order:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.name, mode, got)
 		}

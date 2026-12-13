@@ -142,11 +142,11 @@ Outstanding:
 Status: 0% on `main`; foundation slice on `feature/dispatch-domain-skeleton`.
 
 Phase C.1 PR open — **`feature/dispatch-domain-skeleton`**:
-- ConsignmentNote aggregate with 5-state strict machine (`pending → dispatched → in_transit → delivered | failed`).
+- ConsignmentNote aggregate with a strict state machine (`pending → dispatching → dispatched | dispatch_failed`, then `dispatched → in_transit → delivered | failed`; `dispatch_failed → dispatching` on a new attempt; ADR 0086).
 - Carrier-skip-in-transit path supported (dispatched → delivered directly).
 - 5 integration events (`dispatch.consignment_note_created/dispatched/in_transit/delivered/failed.v1`).
 - ConsignmentDeliveredV1 is the ADR 0063 §4 saga input — Orders subscriber will route off it.
-- Mark-dispatched is ONE transaction over stock, order and note, or nothing changes (ADR 0072); the pack no longer deducts stock.
+- Dispatch is a saga, not one transaction: the note goes `dispatching`, Orders locks the order, Inventory ships the hold, and the note ends `dispatched` or `dispatch_failed` with the reason (ADR 0086, which supersedes ADR 0072); the pack no longer deducts stock.
 - OrderPacked subscriber (LOCAL MIRROR pattern until Orders integrationevents lands on the same branch).
 - End-to-end test proves: envelope → subscriber → command → aggregate → fake-repo-drain (DRAINED event verification).
 

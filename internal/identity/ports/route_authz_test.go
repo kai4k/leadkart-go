@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange/emailchangetest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -72,6 +73,7 @@ func azServeApp(t *testing.T, a app.Application, c *jwt.Claims, method, path, bo
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, logger, a, tokenVerifier{"tok": c}, stubStampValidator{})
+	ports.AddBulkRoutes(mux, logger, a, everyAttempt{}, tokenVerifier{"tok": c}, stubStampValidator{})
 	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
@@ -257,17 +259,17 @@ func selfTargetApp(t *testing.T) app.Application {
 	}
 	now := func() time.Time { return bodyNow }
 	var a app.Application
-	a.Commands.SwitchOffUser = command.NewSwitchOffUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
-	a.Commands.MarkMemberLeft = command.NewMarkMemberLeftHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
-	a.Commands.ReactivateUser = command.NewReactivateUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), everyAttempt{}, now)
-	a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), now)
-	a.Commands.RevokeUserRole = command.NewRevokeUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
-	a.Commands.ReplaceUserPermissionOverrides = command.NewReplaceUserPermissionOverridesHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
+	a.Commands.SwitchOffUser = command.NewSwitchOffUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, logintest.NewFakeRepository(), command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
+	a.Commands.MarkMemberLeft = command.NewMarkMemberLeftHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, logintest.NewFakeRepository(), command.NewEmailChangeLeavers(emailchangetest.NewFakeRepository()), now)
+	a.Commands.ReactivateUser = command.NewReactivateUserHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), everyAttempt{}, now)
+	a.Commands.AssignUserRole = command.NewAssignUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, logintest.NewFakeRepository(), command.NewEmailChangeRerouter(emailchangetest.NewFakeRepository()), now)
+	a.Commands.RevokeUserRole = command.NewRevokeUserRoleHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, logintest.NewFakeRepository(), now)
+	a.Commands.ReplaceUserPermissionOverrides = command.NewReplaceUserPermissionOverridesHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, logintest.NewFakeRepository(), now)
 	a.Commands.AssignUserManager = command.NewAssignUserManagerHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, membershiptest.NewFakeReportingHistory(), now)
 	a.Commands.RemoveUserManager = command.NewRemoveUserManagerHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, membershiptest.NewFakeReportingHistory(), now)
-	a.Commands.ReplaceRolePermissions = command.NewReplaceRolePermissionsHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
-	a.Commands.GrantRolePermission = command.NewGrantRolePermissionHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
-	a.Commands.RevokeRolePermission = command.NewRevokeRolePermissionHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, now)
+	a.Commands.ReplaceRolePermissions = command.NewReplaceRolePermissionsHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, logintest.NewFakeRepository(), now)
+	a.Commands.GrantRolePermission = command.NewGrantRolePermissionHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, logintest.NewFakeRepository(), now)
+	a.Commands.RevokeRolePermission = command.NewRevokeRolePermissionHandler(inlineUoW{}, bodyLock{}, mems, roles, bodyPersons{}, logintest.NewFakeRepository(), now)
 	a.Queries.GetUser = query.NewGetUserHandler(mems, bodyPersons{})
 	a.Queries.GetUserOverrides = query.NewGetUserOverridesHandler(mems, roles, bodyPersons{}, now)
 	return a

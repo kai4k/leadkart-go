@@ -36,3 +36,61 @@ func TestWiring_TheDeadLetterReplayJobIsRegisteredAndScheduled(t *testing.T) {
 		}
 	}
 }
+
+// Workbook importer Task 7 (review): the worker hosts the imports module's handlers of Inventory's
+// catalogue chunks (inventory.products_imported.v1, inventory.batches_imported.v1), built once and
+// registered once: without them no products or batches chunk reaches the import log.
+func TestWiring_TheCatalogueChunkHandlersAreRegistered(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "wire_imports.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "importssubscribers" {
+				calls[sel.Sel.Name]++
+			}
+		}
+		return true
+	})
+	for _, want := range []string{"NewInventoryChunksSubscriber", "InventoryHandlers"} {
+		if calls[want] != 1 {
+			t.Errorf("cmd/worker calls importssubscribers.%s %d times, want once", want, calls[want])
+		}
+	}
+}
+
+// Review RL M-2: the worker hosts Inventory's maker relink (the subscriber on purchase.suppliers_imported.v1
+// and on Inventory's own import chunks), built once and registered once: without it a product or batch
+// that named a held supplier is never linked when it lands.
+func TestWiring_TheMakerRelinkIsRegistered(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "wire_inventory.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "inventorysubscribers" {
+				calls[sel.Sel.Name]++
+			}
+		}
+		return true
+	})
+	for _, want := range []string{"NewMakerRelinkSubscriber", "MakerRelinkHandlers"} {
+		if calls[want] != 1 {
+			t.Errorf("cmd/worker calls inventorysubscribers.%s %d times, want once", want, calls[want])
+		}
+	}
+}

@@ -27,13 +27,13 @@ type CreateMaterialHandler struct {
 	newID     func() material.ID
 }
 
-// NewCreateMaterialHandler wires the handler; newID is required, now nil → time.Now.
+// NewCreateMaterialHandler wires the handler; newID is required, now is required.
 func NewCreateMaterialHandler(materials material.Repository, now func() time.Time, newID func() material.ID) CreateMaterialHandler {
 	if newID == nil {
 		panic("command: NewCreateMaterialHandler newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return CreateMaterialHandler{materials: materials, now: now, newID: newID}
 }
@@ -88,13 +88,13 @@ type ChangeMaterialHandler struct {
 	newMovementID func() string
 }
 
-// NewChangeMaterialHandler wires the handler; newMovementID is required, now nil → time.Now.
+// NewChangeMaterialHandler wires the handler; newMovementID is required, now is required.
 func NewChangeMaterialHandler(materials material.Repository, now func() time.Time, newMovementID func() string) ChangeMaterialHandler {
 	if newMovementID == nil {
 		panic("command: NewChangeMaterialHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return ChangeMaterialHandler{materials: materials, now: now, newMovementID: newMovementID}
 }

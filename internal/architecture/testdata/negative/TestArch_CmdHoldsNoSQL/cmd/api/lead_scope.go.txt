@@ -1,0 +1,8 @@
+// Fixture: a composition-root file that reads another module's table itself.
+package main
+
+import "github.com/jackc/pgx/v5/pgxpool"
+
+const leadsAssignedTo = `SELECT id FROM crm.crm_leads WHERE assigned_to = $1`
+
+type leadScope struct{ pool *pgxpool.Pool }

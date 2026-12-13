@@ -26,11 +26,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
-	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmjobs "github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -166,7 +166,7 @@ func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {
 	// deactivation and writes the leaver's stand-in (the API process does not consume events, so the
 	// test runs the same refresher the worker's subscriber runs, on the real store and tree reader)
 	custody := crmjobs.NewCustodyRefresher(crmadapters.NewReminderCustodyPG(f.Pool, pg.NewTransactor(f.Pool)),
-		hierarchypg.New(pg.NewTransactor(f.Pool), slog.New(slog.DiscardHandler), otel.Meter("test")))
+		identityadapters.NewReportingTreePG(pg.NewTransactor(f.Pool), slog.New(slog.DiscardHandler), otel.Meter("test")))
 	if n, err := custody.Refresh(t.Context(), tenant.ID(owner.TenantID), rep.membershipID); err != nil || n != 1 {
 		t.Fatalf("refresh the leaver's custody = %d, %v; want the one pending reminder", n, err)
 	}

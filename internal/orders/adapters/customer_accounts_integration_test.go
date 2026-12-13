@@ -8,6 +8,8 @@ package adapters_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,8 +18,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
@@ -33,6 +38,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 func intPtr(v int) *int { return &v }
@@ -48,7 +54,7 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 	actor := membership.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 
-	a, err := repo.Get(ctx, tid, lead)
+	a, err := repo.GetByID(ctx, tid, lead)
 	require.NoError(t, err)
 	require.Zero(t, a.Version())
 	require.Nil(t, a.TermsDays())
@@ -64,7 +70,7 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 	require.ErrorIs(t, change(0, customeraccount.ChangeInput{Hold: customeraccount.HoldAuto}), customeraccount.ErrVersionConflict)
 	require.NoError(t, change(1, customeraccount.ChangeInput{Hold: customeraccount.HoldAuto}))
 
-	a, err = repo.Get(ctx, tid, lead)
+	a, err = repo.GetByID(ctx, tid, lead)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, a.Version())
 	require.Nil(t, a.TermsDays(), "null restores the company default")
@@ -72,7 +78,7 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 
 	// the other company's lead of the same id reads as defaults (RLS + the tenant predicate)
 	other := tenant.ID(uuid.NewString())
-	b, err := repo.Get(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, lead)
+	b, err := repo.GetByID(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, lead)
 	require.NoError(t, err)
 	require.Zero(t, b.Version())
 
@@ -189,6 +195,15 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 		       1000, CASE WHEN g % 10 = 0 THEN 0 ELSE 1000 END, 0, CASE WHEN g % 10 = 0 THEN 1000 ELSE 0 END, now(), gen_random_uuid(), current_date + (g % 90)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	// Task 9 (review I1): 5,000 opening receivables a company from its old books over the same customers,
+	// one in ten an opening credit, one in ten paid: the cover is computed once per customer holding a credit
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('ca' || (g % 5))::uuid, gen_random_uuid(), md5('cal' || (g % 4000))::uuid, 'OLD-' || g, now(),
+		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
+		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90) - 60
+		FROM generate_series(1, 25000) g`)
+	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.customer_accounts (tenant_id, customer_lead_id, terms_days, hold, version,
 			created_by_membership_id, updated_by_membership_id, updated_at)
 		SELECT md5('ca' || (g % 5))::uuid, md5('cal' || g)::uuid, 30, 'auto', 1, gen_random_uuid(), gen_random_uuid(), now()
@@ -217,6 +232,8 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 		names := pgtest.IndexNames(got)
 		require.Contains(t, names, "idx_orders_receivables_tenant_open_due", "%s plan: the open receivables read another index:\n%s", mode, got)
 		require.Contains(t, names, "customer_accounts_pkey", "%s plan: the accounts are not read by key:\n%s", mode, got)
+		require.Contains(t, names, "idx_orders_receivables_tenant_credits", "%s plan: the customers holding a credit are not read by its index:\n%s", mode, got)
+		require.Contains(t, names, "idx_orders_receivables_openings", "%s plan: the cover does not read the customers' openings by its index:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
 	}
 }
@@ -341,6 +358,15 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		       1000, CASE WHEN g % 3 = 0 THEN 1000 ELSE 0 END, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	// Task 9 (review I1): 5,000 opening receivables a company from its old books over the same customers,
+	// one in ten an opening credit, one in ten paid: the cover is computed once per customer holding a credit
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'OLD-' || g, now(),
+		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
+		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90) - 60
+		FROM generate_series(1, 25000) g`)
+	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
 			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq, seller_membership_id,
 			company_state_code, place_of_supply, round_off_rule)
@@ -378,6 +404,191 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		names := pgtest.IndexNames(got)
 		require.Contains(t, names, "idx_orders_receivables_customer", "%s plan: the receivables part reads another index:\n%s", mode, got)
 		require.Contains(t, names, "idx_orders_orders_customer_unbilled", "%s plan: the unbilled-orders part reads another index:\n%s", mode, got)
+		require.Contains(t, names, "idx_orders_receivables_openings", "%s plan: the cover does not read the customer's openings by its index:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
 	}
+}
+
+// An import chunk's accounts land at version 1 with one "Imported" history row each, by a member or by
+// LeadKart staff inside operator scope (no membership: the operator's person is the author); a later
+// change by a member moves on from version 1. Joined to the caller's transaction, a failure later in it
+// leaves no account.
+func TestCustomerAccount_AddManyImported(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCustomerAccountRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	member, operator := membership.ID(uuid.NewString()), uuid.New()
+	byMember, byOperator, rolledBack := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	limit := int64(2_500_000)
+
+	a, err := customeraccount.NewImported(tid, byMember, intPtr(30), &limit, accountOrigin(t, "K-member"), member, uuid.Nil, now)
+	require.NoError(t, err)
+	b, err := customeraccount.NewImported(tid, byOperator, intPtr(0), nil, accountOrigin(t, "K-operator"), "", operator, now)
+	require.NoError(t, err)
+	require.NoError(t, repo.AddMany(ctx, tid, []*customeraccount.Account{a, b}))
+
+	got, err := repo.GetByID(ctx, tid, byMember)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, got.Version())
+	require.Equal(t, 30, *got.TermsDays())
+	require.Equal(t, limit, *got.LimitPaise())
+	require.Equal(t, member, got.UpdatedBy())
+	got, err = repo.GetByID(ctx, tid, byOperator)
+	require.NoError(t, err)
+	require.Equal(t, 0, *got.TermsDays())
+	require.Nil(t, got.LimitPaise(), "no limit given: the company default")
+	require.Empty(t, got.UpdatedBy(), "an operator import has no member author")
+
+	// a member changes the operator-imported account afterwards
+	require.NoError(t, repo.UpdateByID(ctx, tid, byOperator, 1, func(acc *customeraccount.Account) (bool, error) {
+		return true, acc.Change(customeraccount.ChangeInput{TermsDays: intPtr(45), Hold: customeraccount.HoldAuto, Reason: "agreed", By: member, Now: now})
+	}))
+
+	// joined to a transaction that fails later: nothing stays
+	boom := errors.New("later step failed")
+	c, err := customeraccount.NewImported(tid, rolledBack, intPtr(15), nil, accountOrigin(t, "K-rolled"), member, uuid.Nil, now)
+	require.NoError(t, err)
+	err = tx.WithinTenantTx(ctx, tid.String(), func(ctx context.Context) error {
+		if err := repo.AddMany(ctx, tid, []*customeraccount.Account{c}); err != nil {
+			return err
+		}
+		return boom
+	})
+	require.ErrorIs(t, err, boom)
+	got, err = repo.GetByID(ctx, tid, rolledBack)
+	require.NoError(t, err)
+	require.Zero(t, got.Version(), "the rolled-back account is not stored")
+
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
+	var imported, operatorRows, total int
+	require.NoError(t, owner.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE reason = 'Imported' AND version = 1),
+		count(*) FILTER (WHERE operator_person_id = $2 AND created_by_membership_id IS NULL), count(*)
+		FROM orders.customer_account_history WHERE tenant_id = $1`, tid.String(), operator.String()).Scan(&imported, &operatorRows, &total))
+	require.Equal(t, 2, imported, "one Imported history row per account")
+	require.Equal(t, 1, operatorRows)
+	require.Equal(t, 3, total, "plus the member's later change")
+}
+
+// An opening_bills import reads the terms its customers' accounts set, in one statement: an account
+// that leaves its terms to the company default, a customer with no account and another company's
+// account are not answered.
+func TestCustomerAccount_ListTermsDays(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCustomerAccountRepository(pool, tx)
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	limit := int64(100)
+	own, zero, limitOnly, none, foreign := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	add := func(tid tenant.ID, lead string, terms *int, limit *int64) {
+		t.Helper()
+		a, err := customeraccount.NewImported(tid, lead, terms, limit, accountOrigin(t, "K-"+lead), membership.ID(uuid.NewString()), uuid.Nil, now)
+		require.NoError(t, err)
+		require.NoError(t, repo.AddMany(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), tid, []*customeraccount.Account{a}))
+	}
+	add(tid, own, intPtr(30), nil)
+	add(tid, zero, intPtr(0), nil)
+	add(tid, limitOnly, nil, &limit)
+	add(other, foreign, intPtr(60), nil)
+
+	got, err := repo.ListTermsDays(ctx, tid, []string{own, zero, limitOnly, none, foreign})
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{own: 30, zero: 0}, got)
+
+	empty, err := repo.ListTermsDays(ctx, tid, nil)
+	require.NoError(t, err)
+	require.Empty(t, empty)
+}
+
+// accountOrigin is the origin of a row of an import, keyed key.
+func accountOrigin(t *testing.T, key string) bulkimport.Origin {
+	t.Helper()
+	o, err := bulkimport.NewOrigin(uuid.New(), key)
+	require.NoError(t, err)
+	return o
+}
+
+// A source key is on one account of a company: a second import landing it is ErrSourceKeyTaken and
+// writes nothing (the chunk's other accounts included); another company may use the same key; the
+// known keys answer the lead and the import that landed each, and nothing for a key not there.
+func TestCustomerAccountRepository_SourceKeyIsUnique(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCustomerAccountRepository(pool, tx)
+	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	member := membership.ID(uuid.NewString())
+	first, second, third := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	build := func(tid tenant.ID, lead, key string) *customeraccount.Account {
+		t.Helper()
+		a, err := customeraccount.NewImported(tid, lead, intPtr(30), nil, accountOrigin(t, key), member, uuid.Nil, now)
+		require.NoError(t, err)
+		return a
+	}
+	one := build(tid, first, "C1")
+	require.NoError(t, repo.AddMany(ctx, tid, []*customeraccount.Account{one}))
+
+	err := repo.AddMany(ctx, tid, []*customeraccount.Account{build(tid, second, "C2"), build(tid, third, "C1")})
+	require.ErrorIs(t, err, customeraccount.ErrSourceKeyTaken)
+	got, err := repo.GetByID(ctx, tid, second)
+	require.NoError(t, err)
+	require.Zero(t, got.Version(), "the chunk's other account is not stored")
+
+	require.NoError(t, repo.AddMany(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other,
+		[]*customeraccount.Account{build(other, uuid.NewString(), "C1")}), "another company may use the key")
+
+	known, err := repo.ListIDsBySourceKeys(ctx, tid, []string{"C1", "C2"})
+	require.NoError(t, err)
+	require.Len(t, known, 1)
+	require.Equal(t, first, known["C1"].RecordID)
+	require.Equal(t, one.Origin().ImportID, known["C1"].ImportID)
+
+	// A customer that has an account (the primary key, not the source key) is its own sentinel.
+	err = repo.AddMany(ctx, tid, []*customeraccount.Account{build(tid, first, "C9")})
+	require.ErrorIs(t, err, customeraccount.ErrAccountExists)
+	require.NotErrorIs(t, err, customeraccount.ErrSourceKeyTaken)
+
+	have, err := repo.ListLeadIDsWithAccount(ctx, tid, []string{first, second})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{first: true}, have, "only the customer with an account")
+	other2, err := repo.ListLeadIDsWithAccount(tenancy.WithID(t.Context(), tenancy.ID(other.String())), other, []string{first})
+	require.NoError(t, err)
+	require.Empty(t, other2, "another company's accounts are not seen")
+}
+
+// A customer is registered when an account is stored for them, not when an update merely ran: a
+// function that answers "persist" without changing anything stores nothing and announces nothing.
+func TestCustomerAccount_RegisteredOnlyWhenStored(t *testing.T) {
+	pool := ordersPool(t)
+	repo := adapters.NewCustomerAccountRepository(pool, pg.NewTransactor(pool))
+	tid := tenant.ID(uuid.NewString())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	lead := uuid.NewString()
+	registered := func() int {
+		n := 0
+		for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+			if row.Message.Metadata.Get(messaging.HeaderEventType) == integrationevents.TopicCustomerAccountsRegisteredV1 &&
+				strings.Contains(string(row.Message.Payload), tid.String()) {
+				n++
+			}
+		}
+		return n
+	}
+
+	require.NoError(t, repo.UpdateByID(ctx, tid, lead, -1, func(*customeraccount.Account) (bool, error) { return true, nil }))
+	require.Zero(t, registered(), "nothing was stored, nothing was registered")
+
+	ten := 10
+	require.NoError(t, repo.UpdateByID(ctx, tid, lead, -1, func(a *customeraccount.Account) (bool, error) {
+		return true, a.Change(customeraccount.ChangeInput{TermsDays: &ten, Hold: customeraccount.HoldAuto, Reason: "set",
+			By: membership.ID(uuid.NewString()), Now: time.Now().UTC()})
+	}))
+	require.Equal(t, 1, registered())
 }

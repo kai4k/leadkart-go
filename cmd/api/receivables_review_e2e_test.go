@@ -113,10 +113,10 @@ func TestE2E_Receivables_AnotherRepsReceivableIsNotFound(t *testing.T) {
 	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	repTok := f.loginToken(t, rep.email, rep.password)
 
-	if d := f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables/"+rec.InvoiceID, repTok, nil); d.status != http.StatusNotFound || errorCode(t, d.body) != "receivable_not_found" {
+	if d := f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables/"+*rec.InvoiceID, repTok, nil); d.status != http.StatusNotFound || errorCode(t, d.body) != "receivable_not_found" {
 		t.Errorf("rep reads another rep's receivable: %d %s", d.status, d.body)
 	}
-	if d := f.authedJSON(t, http.MethodPost, "/api/v1/orders/invoices/"+rec.InvoiceID+"/reminders", repTok, ordersports.LogReminderRequest{Channel: "call"}); d.status != http.StatusNotFound || errorCode(t, d.body) != "receivable_not_found" {
+	if d := f.authedJSON(t, http.MethodPost, "/api/v1/orders/invoices/"+*rec.InvoiceID+"/reminders", repTok, ordersports.LogReminderRequest{Channel: "call"}); d.status != http.StatusNotFound || errorCode(t, d.body) != "receivable_not_found" {
 		t.Errorf("rep logs a reminder on another rep's receivable: %d %s", d.status, d.body)
 	}
 }

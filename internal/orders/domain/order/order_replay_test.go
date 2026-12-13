@@ -28,10 +28,10 @@ func advanceTo(t *testing.T, target order.State) *order.Order {
 		{order.StatePacked, func() error { return o.MarkPacked(actor, now) }},
 		{order.StateInvoiced, func() error { return o.AttachInvoice("inv-1", actor, now) }},
 		{order.StateDispatched, func() error {
-			if err := o.AttachConsignment("cn-1"); err != nil {
+			if err := o.StartDispatch(actor, now); err != nil {
 				return err
 			}
-			return o.MarkDispatched(actor, now)
+			return o.ConfirmDispatch("cn-1", actor, now)
 		}},
 		{order.StateDelivered, func() error { return o.MarkDelivered(actor, now) }},
 		{order.StateComplete, func() error { return o.MarkComplete(actor, now) }},
@@ -131,36 +131,40 @@ func TestOrder_AttachConsignment_OnlyLinksTheNote(t *testing.T) {
 	}
 }
 
-// TestOrder_MarkDispatched_OnlyFromInvoiced pins the one edge into dispatched: the order
-// leaves invoiced when the goods leave. Any other state is an invalid transition, and a
-// dispatched order is not dispatched a second time.
-func TestOrder_MarkDispatched_OnlyFromInvoiced(t *testing.T) {
+// TestOrder_DispatchedIsReachedOnlyThroughDispatching pins the one edge into dispatched: the
+// order leaves invoiced by StartDispatch and is dispatched by ConfirmDispatch only from
+// dispatching. Any other state is an invalid transition, and a dispatched order is not
+// dispatched a second time.
+func TestOrder_DispatchedIsReachedOnlyThroughDispatching(t *testing.T) {
 	t.Parallel()
 	actor := membership.ID(ids.NewV7().String())
 	now := fixedNow()
 
 	o := advanceTo(t, order.StateInvoiced)
-	if err := o.MarkDispatched(actor, now); err != nil {
-		t.Fatalf("dispatch invoiced: %v", err)
+	if err := o.ConfirmDispatch("cn-1", actor, now); !errors.Is(err, order.ErrInvalidTransition) {
+		t.Fatalf("confirm from invoiced: err=%v want ErrInvalidTransition", err)
+	}
+	if err := o.StartDispatch(actor, now); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := o.ConfirmDispatch("cn-1", actor, now); err != nil {
+		t.Fatalf("confirm: %v", err)
 	}
 	if o.State() != order.StateDispatched || o.DispatchedAt() == nil || !o.DispatchedAt().Equal(now) {
 		t.Fatalf("state=%s dispatchedAt=%v", o.State(), o.DispatchedAt())
 	}
-	if n := len(o.PullEvents()); n != 1 {
-		t.Fatalf("dispatch emitted %d events, want 1", n)
-	}
 
 	for _, state := range []order.State{order.StatePacked, order.StateDispatched, order.StateDelivered} {
 		o := advanceTo(t, state)
-		if err := o.MarkDispatched(actor, now); !errors.Is(err, order.ErrInvalidTransition) {
-			t.Errorf("dispatch from %s: err=%v want ErrInvalidTransition", state, err)
+		if err := o.ConfirmDispatch("cn-1", actor, now); !errors.Is(err, order.ErrInvalidTransition) {
+			t.Errorf("confirm from %s: err=%v want ErrInvalidTransition", state, err)
 		}
 	}
 	c := advanceTo(t, order.StateInvoiced)
 	if err := c.Cancel("changed mind", actor, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.MarkDispatched(actor, now); !errors.Is(err, order.ErrInvalidTransition) {
-		t.Errorf("dispatch a cancelled order: err=%v want ErrInvalidTransition", err)
+	if err := c.StartDispatch(actor, now); !errors.Is(err, order.ErrInvalidTransition) {
+		t.Errorf("start dispatch of a cancelled order: err=%v want ErrInvalidTransition", err)
 	}
 }

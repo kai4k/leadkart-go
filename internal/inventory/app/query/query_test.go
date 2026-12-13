@@ -4,16 +4,17 @@ import (
 	"context"
 	"errors"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability/sellabilitytest"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -37,7 +38,7 @@ type fakeProductReader struct {
 	gotLimit  int
 }
 
-func (r *fakeProductReader) GetProduct(_ context.Context, tid tenant.ID, id product.ID, w sellability.Window) (query.ProductView, error) {
+func (r *fakeProductReader) GetProduct(_ context.Context, tid tenant.ID, id product.ID, w batch.SaleWindow) (query.ProductView, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.gotToday = w.Today
@@ -52,7 +53,7 @@ func (r *fakeProductReader) GetProduct(_ context.Context, tid tenant.ID, id prod
 	return query.ProductView{}, product.ErrNotFound
 }
 
-func (r *fakeProductReader) ListProducts(_ context.Context, _ tenant.ID, f query.ProductListFilter, w sellability.Window, _ pagination.Cursor, limit int) ([]query.ProductView, error) {
+func (r *fakeProductReader) ListProducts(_ context.Context, _ tenant.ID, f query.ProductListFilter, w batch.SaleWindow, _ pagination.Cursor, limit int) ([]query.ProductView, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.gotFilter, r.gotToday, r.gotLimit = f, w.Today, limit
@@ -89,7 +90,17 @@ func newFakeBatchRepo() *fakeBatchRepo {
 	return &fakeBatchRepo{batches: make(map[batch.ID]*batch.Batch)}
 }
 
-func (r *fakeBatchRepo) Add(context.Context, *batch.Batch) error { return nil }
+func (r *fakeBatchRepo) Add(context.Context, *batch.Batch) error                  { return nil }
+func (r *fakeBatchRepo) AddMany(context.Context, tenant.ID, []*batch.Batch) error { return nil }
+func (r *fakeBatchRepo) ListIDsByNumber(context.Context, tenant.ID, []batch.NumberKey) (map[batch.NumberKey]batch.ID, error) {
+	return map[batch.NumberKey]batch.ID{}, nil
+}
+func (r *fakeBatchRepo) ListIDsBySourceKeys(context.Context, tenant.ID, []string) (map[string]batch.Keyed, error) {
+	return map[string]batch.Keyed{}, nil
+}
+func (r *fakeBatchRepo) ListIncompleteForProduct(context.Context, tenant.ID, product.ID, time.Time) ([]*batch.Batch, error) {
+	return nil, nil
+}
 func (r *fakeBatchRepo) GetByProductAndNumber(context.Context, tenant.ID, product.ID, string) (*batch.Batch, error) {
 	return nil, batch.ErrNotFound
 }
@@ -130,6 +141,9 @@ type fakeMovementRepo struct {
 }
 
 func (r *fakeMovementRepo) Add(context.Context, *stockmovement.Movement) error { return nil }
+func (r *fakeMovementRepo) AddMany(context.Context, tenant.ID, []*stockmovement.Movement) error {
+	return nil
+}
 func (r *fakeMovementRepo) GetByID(context.Context, tenant.ID, stockmovement.ID) (*stockmovement.Movement, error) {
 	return nil, stockmovement.ErrNotFound
 }
@@ -158,7 +172,8 @@ func newTenantID(t *testing.T) tenant.ID {
 
 // ----- GetProduct ----------------------------------------------------------
 
-func clock() sellability.Resolver { return sellabilitytest.Resolver(fixedNow) }
+// clockAt is a clock stopped at t.
+func clockAt(t time.Time) func() time.Time { return func() time.Time { return t } }
 
 func TestGetProductHandler_HappyPath(t *testing.T) {
 	t.Parallel()
@@ -170,12 +185,14 @@ func TestGetProductHandler_HappyPath(t *testing.T) {
 	}
 	reader := &fakeProductReader{views: []query.ProductView{want}}
 
-	got, err := query.NewGetProductHandler(reader, clock()).Handle(t.Context(), query.GetProductQuery{TenantID: tid, ProductID: product.ID(want.ID)})
+	got, err := query.NewGetProductHandler(reader, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.GetProductQuery{TenantID: tid, ProductID: product.ID(want.ID)})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if got != want {
-		t.Fatalf("got %+v, want %+v", got, want)
+	// The handler names the gaps: a row without the catalogue fields misses all four.
+	want.MissingFields = []string{"dosage_form", "pack_size", "hsn_code", "gst_rate"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("view mismatch (-want +got):\n%s", diff)
 	}
 	if !reader.gotToday.Equal(time.Date(2026, 5, 24, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("expiry judged at %v, want the handler's clock %v", reader.gotToday, time.Date(2026, 5, 24, 0, 0, 0, 0, time.UTC))
@@ -184,7 +201,7 @@ func TestGetProductHandler_HappyPath(t *testing.T) {
 
 func TestGetProductHandler_NotFound(t *testing.T) {
 	t.Parallel()
-	h := query.NewGetProductHandler(&fakeProductReader{}, clock())
+	h := query.NewGetProductHandler(&fakeProductReader{}, policytest.Default(), clockAt(fixedNow))
 	_, err := h.Handle(t.Context(), query.GetProductQuery{ProductID: product.ID("nope")})
 	if !errors.Is(err, product.ErrNotFound) {
 		t.Fatalf("err: got %v want ErrNotFound", err)
@@ -193,7 +210,7 @@ func TestGetProductHandler_NotFound(t *testing.T) {
 
 func TestGetProductHandler_ReaderError_Propagates(t *testing.T) {
 	t.Parallel()
-	h := query.NewGetProductHandler(&fakeProductReader{err: errSentinel}, clock())
+	h := query.NewGetProductHandler(&fakeProductReader{err: errSentinel}, policytest.Default(), clockAt(fixedNow))
 	_, err := h.Handle(t.Context(), query.GetProductQuery{ProductID: product.ID("any")})
 	if !errors.Is(err, errSentinel) {
 		t.Fatalf("err: got %v want errSentinel propagated", err)
@@ -208,7 +225,7 @@ func TestListProductsPageHandler_PassesFilterAndClockAndAsksOneExtraRow(t *testi
 	days := 30
 	filter := query.ProductListFilter{Status: lifecycle.FilterInactive, Category: "Cardiac", LowStock: true, ExpiringWithinDays: &days}
 
-	page, err := query.NewListProductsPageHandler(reader, clock()).Handle(t.Context(), query.ListProductsPageQuery{
+	page, err := query.NewListProductsPageHandler(reader, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.ListProductsPageQuery{
 		TenantID: newTenantID(t), PageSize: 25, Filter: filter,
 	})
 	if err != nil {
@@ -234,7 +251,7 @@ func TestListProductsPageHandler_ExtraRowBecomesHasMore(t *testing.T) {
 		})
 	}
 
-	page, err := query.NewListProductsPageHandler(reader, clock()).Handle(t.Context(), query.ListProductsPageQuery{
+	page, err := query.NewListProductsPageHandler(reader, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.ListProductsPageQuery{
 		TenantID: newTenantID(t), PageSize: 2,
 	})
 	if err != nil {
@@ -254,7 +271,7 @@ func TestListProductsPageHandler_ExtraRowBecomesHasMore(t *testing.T) {
 
 func TestListProductsPageHandler_ReaderError_Propagates(t *testing.T) {
 	t.Parallel()
-	h := query.NewListProductsPageHandler(&fakeProductReader{err: errSentinel}, clock())
+	h := query.NewListProductsPageHandler(&fakeProductReader{err: errSentinel}, policytest.Default(), clockAt(fixedNow))
 	_, err := h.Handle(t.Context(), query.ListProductsPageQuery{TenantID: newTenantID(t), PageSize: 25})
 	if !errors.Is(err, errSentinel) {
 		t.Fatalf("err: got %v want errSentinel propagated", err)
@@ -266,7 +283,7 @@ func TestListProductsPageHandler_ReaderError_Propagates(t *testing.T) {
 func TestGetBatchHandler_NotFound(t *testing.T) {
 	t.Parallel()
 	repo := newFakeBatchRepo()
-	h := query.NewGetBatchHandler(repo, clock())
+	h := query.NewGetBatchHandler(repo, policytest.Default(), clockAt(fixedNow))
 	_, err := h.Handle(t.Context(), query.GetBatchQuery{BatchID: batch.ID("nope")})
 	if !errors.Is(err, batch.ErrNotFound) {
 		t.Fatalf("err: got %v want ErrNotFound", err)
@@ -277,7 +294,7 @@ func TestGetBatchHandler_RepoError_Propagates(t *testing.T) {
 	t.Parallel()
 	repo := newFakeBatchRepo()
 	repo.getErr = errSentinel
-	h := query.NewGetBatchHandler(repo, clock())
+	h := query.NewGetBatchHandler(repo, policytest.Default(), clockAt(fixedNow))
 	_, err := h.Handle(t.Context(), query.GetBatchQuery{BatchID: batch.ID("any")})
 	if !errors.Is(err, errSentinel) {
 		t.Fatalf("err: got %v want errSentinel propagated", err)
@@ -290,7 +307,7 @@ func TestListBatchesByProductHandler_HappyPath(t *testing.T) {
 	t.Parallel()
 	repo := newFakeBatchRepo()
 	repo.listPage = pagination.Page[*batch.Batch]{Items: []*batch.Batch{}}
-	h := query.NewListBatchesByProductHandler(repo, clock())
+	h := query.NewListBatchesByProductHandler(repo, policytest.Default(), clockAt(fixedNow))
 	_, err := h.Handle(t.Context(), query.ListBatchesByProductQuery{
 		ProductID: product.ID("p"), PageSize: 10,
 	})
@@ -303,7 +320,7 @@ func TestListBatchesByProductHandler_RepoError_Propagates(t *testing.T) {
 	t.Parallel()
 	repo := newFakeBatchRepo()
 	repo.listErr = errSentinel
-	h := query.NewListBatchesByProductHandler(repo, clock())
+	h := query.NewListBatchesByProductHandler(repo, policytest.Default(), clockAt(fixedNow))
 	_, err := h.Handle(t.Context(), query.ListBatchesByProductQuery{
 		ProductID: product.ID("p"), PageSize: 10,
 	})
@@ -359,7 +376,7 @@ func TestFefoBatchesHandler_HappyPath_ReturnsItems(t *testing.T) {
 	t.Parallel()
 	repo := newFakeBatchRepo()
 	repo.listPage = pagination.Page[*batch.Batch]{Items: []*batch.Batch{}}
-	h := query.NewFefoBatchesHandler(repo, clock())
+	h := query.NewFefoBatchesHandler(repo, policytest.Default(), clockAt(fixedNow))
 	_, err := h.Handle(t.Context(), query.FefoBatchesQuery{
 		TenantID: newTenantID(t), ProductID: product.ID("p"),
 	})
@@ -372,7 +389,7 @@ func TestFefoBatchesHandler_RepoError_Propagates(t *testing.T) {
 	t.Parallel()
 	repo := newFakeBatchRepo()
 	repo.listErr = errSentinel
-	h := query.NewFefoBatchesHandler(repo, clock())
+	h := query.NewFefoBatchesHandler(repo, policytest.Default(), clockAt(fixedNow))
 	_, err := h.Handle(t.Context(), query.FefoBatchesQuery{
 		TenantID: newTenantID(t), ProductID: product.ID("p"),
 	})
@@ -425,7 +442,7 @@ func TestGetBatchHandler_CarriesQuantityReserved(t *testing.T) {
 		QuantityOnHand: 40, QuantityReserved: 15,
 	})
 
-	got, err := query.NewGetBatchHandler(repo, clock()).Handle(t.Context(), query.GetBatchQuery{TenantID: tid, BatchID: id})
+	got, err := query.NewGetBatchHandler(repo, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.GetBatchQuery{TenantID: tid, BatchID: id})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
@@ -453,7 +470,7 @@ func (f *fakeHeldStock) CountExpiredBatchesHeldByOrder(_ context.Context, _ tena
 func TestOrderHoldExpiry_JudgesOnTheBusinessDay(t *testing.T) {
 	t.Parallel()
 	reader := &fakeHeldStock{n: 1}
-	h := query.NewOrderHoldExpiryHandler(reader, sellabilitytest.Resolver(time.Date(2027, 2, 28, 18, 30, 0, 0, time.UTC)))
+	h := query.NewOrderHoldExpiryHandler(reader, policytest.Default(), clockAt(time.Date(2027, 2, 28, 18, 30, 0, 0, time.UTC)))
 
 	got, err := h.Handle(t.Context(), query.OrderHoldExpiryQuery{TenantID: "t", OrderID: "order-1"})
 
@@ -470,18 +487,65 @@ func TestOrderHoldExpiry_JudgesOnTheBusinessDay(t *testing.T) {
 
 func TestOrderHoldExpiry_NothingExpiredAndErrors(t *testing.T) {
 	t.Parallel()
-	res := sellabilitytest.Resolver(fixedNow)
-	if got, err := query.NewOrderHoldExpiryHandler(&fakeHeldStock{}, res).Handle(t.Context(), query.OrderHoldExpiryQuery{TenantID: "t", OrderID: "o"}); err != nil || got {
+	if got, err := query.NewOrderHoldExpiryHandler(&fakeHeldStock{}, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.OrderHoldExpiryQuery{TenantID: "t", OrderID: "o"}); err != nil || got {
 		t.Fatalf("no expired batch: got %v, %v; want false, nil", got, err)
 	}
 	boom := errors.New("db down")
-	if _, err := query.NewOrderHoldExpiryHandler(&fakeHeldStock{err: boom}, res).Handle(t.Context(), query.OrderHoldExpiryQuery{TenantID: "t", OrderID: "o"}); !errors.Is(err, boom) {
+	if _, err := query.NewOrderHoldExpiryHandler(&fakeHeldStock{err: boom}, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.OrderHoldExpiryQuery{TenantID: "t", OrderID: "o"}); !errors.Is(err, boom) {
 		t.Fatalf("reader error lost: %v", err)
 	}
-	if _, err := query.NewOrderHoldExpiryHandler(&fakeHeldStock{}, res).Handle(t.Context(), query.OrderHoldExpiryQuery{OrderID: "o"}); err == nil {
+	if _, err := query.NewOrderHoldExpiryHandler(&fakeHeldStock{}, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.OrderHoldExpiryQuery{OrderID: "o"}); err == nil {
 		t.Fatal("tenant required")
 	}
-	if _, err := query.NewOrderHoldExpiryHandler(&fakeHeldStock{}, res).Handle(t.Context(), query.OrderHoldExpiryQuery{TenantID: "t"}); err == nil {
+	if _, err := query.NewOrderHoldExpiryHandler(&fakeHeldStock{}, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.OrderHoldExpiryQuery{TenantID: "t"}); err == nil {
 		t.Fatal("order required")
 	}
+}
+
+// ----- order hold MRP -------------------------------------------------------
+
+type fakeHeldMRP struct {
+	batch  *query.BatchRef
+	err    error
+	gotRef string
+}
+
+func (f *fakeHeldMRP) FirstHeldBatchWithoutMRP(_ context.Context, _ tenant.ID, ref string) (query.BatchRef, bool, error) {
+	f.gotRef = ref
+	if f.batch == nil {
+		return query.BatchRef{}, false, f.err
+	}
+	return *f.batch, true, f.err
+}
+
+// Ruling 9: the invoice asks for a held batch without an MRP; the reader's answer is passed on.
+func TestOrderHoldMRP_NamesTheHeldBatchWithoutAnMRP(t *testing.T) {
+	t.Parallel()
+	reader := &fakeHeldMRP{batch: &query.BatchRef{ID: "b1", Number: "NB24"}}
+	got, err := query.NewOrderHoldMRPHandler(reader).Handle(t.Context(), query.OrderHoldMRPQuery{TenantID: "t", OrderID: "order-1"})
+	if err != nil || got != (query.HeldWithoutMRP{Batch: query.BatchRef{ID: "b1", Number: "NB24"}, Found: true}) || reader.gotRef != "order-1" {
+		t.Fatalf("got %+v %v (asked %q); want NB24 for order-1", got, err, reader.gotRef)
+	}
+	if got, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{}).Handle(t.Context(), query.OrderHoldMRPQuery{TenantID: "t", OrderID: "o"}); err != nil || got.Found {
+		t.Fatalf("every held batch has an MRP: got %+v, %v", got, err)
+	}
+	boom := errors.New("db down")
+	if _, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{err: boom}).Handle(t.Context(), query.OrderHoldMRPQuery{TenantID: "t", OrderID: "o"}); !errors.Is(err, boom) {
+		t.Fatalf("reader error lost: %v", err)
+	}
+	for _, q := range []query.OrderHoldMRPQuery{{OrderID: "o"}, {TenantID: "t"}} {
+		if _, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{}).Handle(t.Context(), q); err == nil {
+			t.Fatalf("%+v: tenant and order required", q)
+		}
+	}
+}
+
+func (r *fakeBatchRepo) ListIDsByPendingMakerKeys(context.Context, tenant.ID, []string) (map[string][]batch.ID, error) {
+	return map[string][]batch.ID{}, nil
+}
+func (r *fakeBatchRepo) ListPendingMakerKeys(context.Context, tenant.ID, []batch.ID) ([]string, error) {
+	return nil, nil
+}
+func (r *fakeBatchRepo) UpdateByIDs(context.Context, tenant.ID, []batch.ID, func(*batch.Batch) (bool, error)) error {
+	return nil
 }

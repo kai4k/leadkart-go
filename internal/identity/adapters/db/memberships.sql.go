@@ -459,44 +459,6 @@ func (q *Queries) InsertRoleAssignments(ctx context.Context, arg InsertRoleAssig
 	return err
 }
 
-const listActiveMembershipRefsForPerson = `-- name: ListActiveMembershipRefsForPerson :many
-SELECT id, tenant_id
-FROM   identity.tenant_memberships
-WHERE  person_id = $1
-  AND  status    = 'active'
-ORDER  BY tenant_id
-`
-
-type ListActiveMembershipRefsForPersonRow struct {
-	ID       pgtype.UUID
-	TenantID pgtype.UUID
-}
-
-// The person's ACTIVE memberships in every tenant, id and tenant only. Run by
-// MembershipRepository.ListActiveRefsForPersonInTx inside a savepoint that sets
-// the platform scope and is rolled back, on the caller's transaction: the person
-// change guard's re-read under the tenant authority lock and the person row, and
-// the join's re-check of an existing person under the same locks.
-func (q *Queries) ListActiveMembershipRefsForPerson(ctx context.Context, personID pgtype.UUID) ([]ListActiveMembershipRefsForPersonRow, error) {
-	rows, err := q.db.Query(ctx, listActiveMembershipRefsForPerson, personID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListActiveMembershipRefsForPersonRow
-	for rows.Next() {
-		var i ListActiveMembershipRefsForPersonRow
-		if err := rows.Scan(&i.ID, &i.TenantID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listActiveMembershipsForPerson = `-- name: ListActiveMembershipsForPerson :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
@@ -621,42 +583,6 @@ func (q *Queries) ListActiveMembershipsInTenantPage(ctx context.Context, arg Lis
 	return items, nil
 }
 
-const listActiveTenantsForPersons = `-- name: ListActiveTenantsForPersons :many
-SELECT person_id, tenant_id
-FROM   identity.tenant_memberships
-WHERE  person_id = ANY($1::uuid[])
-  AND  status = 'active'
-ORDER  BY person_id, tenant_id
-`
-
-type ListActiveTenantsForPersonsRow struct {
-	PersonID pgtype.UUID
-	TenantID pgtype.UUID
-}
-
-// The tenants each of the persons is Active in (plan 2026-12-07, pre-flight F7: the bulk import
-// warns person_existed only for a person Active in another company). One statement for every
-// person; idx_memberships_person_active. Cross-tenant: runs under the platform scope.
-func (q *Queries) ListActiveTenantsForPersons(ctx context.Context, personIds []pgtype.UUID) ([]ListActiveTenantsForPersonsRow, error) {
-	rows, err := q.db.Query(ctx, listActiveTenantsForPersons, personIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListActiveTenantsForPersonsRow
-	for rows.Next() {
-		var i ListActiveTenantsForPersonsRow
-		if err := rows.Scan(&i.PersonID, &i.TenantID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listActorsInTenantByPersons = `-- name: ListActorsInTenantByPersons :many
 SELECT m.id AS membership_id, m.person_id, p.first_name, p.last_name
 FROM   identity.tenant_memberships m
@@ -752,6 +678,89 @@ func (q *Queries) ListAllMembershipsInTenantPage(ctx context.Context, arg ListAl
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCurrentMembershipRefsForPerson = `-- name: ListCurrentMembershipRefsForPerson :many
+SELECT id, tenant_id, status
+FROM   identity.tenant_memberships
+WHERE  person_id = $1
+  AND  status IN ('active', 'inactive')
+ORDER  BY tenant_id
+`
+
+type ListCurrentMembershipRefsForPersonRow struct {
+	ID       pgtype.UUID
+	TenantID pgtype.UUID
+	Status   string
+}
+
+// The person's CURRENT (active or inactive) memberships in every tenant: id,
+// tenant and status. Run by MembershipRepository.ListCurrentRefsForPersonInTx
+// inside a savepoint that sets the platform scope and is rolled back, on the
+// caller's transaction: the person change guard's re-read under the tenant
+// authority lock and the person row, and the join's re-check of an existing
+// person under the same locks.
+func (q *Queries) ListCurrentMembershipRefsForPerson(ctx context.Context, personID pgtype.UUID) ([]ListCurrentMembershipRefsForPersonRow, error) {
+	rows, err := q.db.Query(ctx, listCurrentMembershipRefsForPerson, personID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCurrentMembershipRefsForPersonRow
+	for rows.Next() {
+		var i ListCurrentMembershipRefsForPersonRow
+		if err := rows.Scan(&i.ID, &i.TenantID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCurrentRefsForPersons = `-- name: ListCurrentRefsForPersons :many
+SELECT id, person_id, tenant_id, status
+FROM   identity.tenant_memberships
+WHERE  person_id = ANY($1::uuid[])
+  AND  status IN ('active', 'inactive')
+ORDER  BY person_id, tenant_id
+`
+
+type ListCurrentRefsForPersonsRow struct {
+	ID       pgtype.UUID
+	PersonID pgtype.UUID
+	TenantID pgtype.UUID
+	Status   string
+}
+
+// The current (active or inactive) memberships of each of the persons (owner decision 3,
+// 2026-12-08: the bulk import refuses a LeadKart staff row). One statement for every person.
+// Cross-tenant: runs under the platform scope.
+func (q *Queries) ListCurrentRefsForPersons(ctx context.Context, personIds []pgtype.UUID) ([]ListCurrentRefsForPersonsRow, error) {
+	rows, err := q.db.Query(ctx, listCurrentRefsForPersons, personIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCurrentRefsForPersonsRow
+	for rows.Next() {
+		var i ListCurrentRefsForPersonsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.TenantID,
+			&i.Status,
 		); err != nil {
 			return nil, err
 		}
@@ -1467,13 +1476,15 @@ func (q *Queries) ListRoleAssignmentsByMemberships(ctx context.Context, ids []pg
 }
 
 const listSignInCompaniesForPerson = `-- name: ListSignInCompaniesForPerson :many
-SELECT m.id           AS membership_id,
+SELECT m.id             AS membership_id,
        m.tenant_id,
-       t.slug         AS tenant_slug,
-       t.display_name AS tenant_display_name,
-       t.status       AS tenant_status
+       t.slug           AS tenant_slug,
+       t.display_name   AS tenant_display_name,
+       t.status         AS tenant_status,
+       l.security_stamp AS login_stamp
 FROM   identity.tenant_memberships m
 JOIN   identity.tenants t ON t.id = m.tenant_id
+LEFT   JOIN identity.membership_logins l ON l.membership_id = m.id
 WHERE  m.person_id = $1
   AND  m.status    = 'active'
 ORDER  BY lower(t.display_name), m.id
@@ -1485,11 +1496,14 @@ type ListSignInCompaniesForPersonRow struct {
 	TenantSlug        string
 	TenantDisplayName string
 	TenantStatus      string
+	LoginStamp        pgtype.UUID
 }
 
-// The companies a Person may be offered at sign-in (ADR 0079): every ACTIVE
-// membership with its company's slug, display name and status, ordered like
-// GetPersonAndActiveMembershipsByEmail. Platform scope.
+// The companies a Person may be offered at sign-in or switch to (ADR 0079): every ACTIVE
+// membership with its company's slug, display name and status and its login's stamp (NULL: no
+// login), ordered like GetPersonAndActiveMembershipsByEmail. The company choice and the switch
+// offer only the memberships the sign-in proved, while their stamps are unchanged (ADR 0079
+// amendment). Platform scope.
 func (q *Queries) ListSignInCompaniesForPerson(ctx context.Context, personID pgtype.UUID) ([]ListSignInCompaniesForPersonRow, error) {
 	rows, err := q.db.Query(ctx, listSignInCompaniesForPerson, personID)
 	if err != nil {
@@ -1505,6 +1519,7 @@ func (q *Queries) ListSignInCompaniesForPerson(ctx context.Context, personID pgt
 			&i.TenantSlug,
 			&i.TenantDisplayName,
 			&i.TenantStatus,
+			&i.LoginStamp,
 		); err != nil {
 			return nil, err
 		}
@@ -1637,6 +1652,24 @@ func (q *Queries) SearchCurrentMembersByName(ctx context.Context, arg SearchCurr
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateMembershipPerson = `-- name: UpdateMembershipPerson :exec
+UPDATE identity.tenant_memberships
+SET    person_id = $2
+WHERE  id = $1
+`
+
+type UpdateMembershipPersonParams struct {
+	ID       pgtype.UUID
+	PersonID pgtype.UUID
+}
+
+// An email change moves the membership to the person holding the new address (ADR 0079
+// amendment, goal 5). uq_memberships_person_tenant refuses a person already in the tenant.
+func (q *Queries) UpdateMembershipPerson(ctx context.Context, arg UpdateMembershipPersonParams) error {
+	_, err := q.db.Exec(ctx, updateMembershipPerson, arg.ID, arg.PersonID)
+	return err
 }
 
 const updateMembershipProfile = `-- name: UpdateMembershipProfile :exec

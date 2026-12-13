@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/handover"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -68,7 +69,7 @@ type MemberHandoverHandler struct {
 	repo     workitem.Repository
 	reads    HandoverTaskReads
 	perms    TaskWorkAuthorizer
-	team     leadscope.TeamReader
+	team     TeamReader
 	uow      pg.UnitOfWork
 	enqueuer OutboxEnqueuer
 	now      func() time.Time
@@ -81,7 +82,7 @@ type MemberHandoverDeps struct {
 	Reads HandoverTaskReads
 	Perms TaskWorkAuthorizer
 	// Team is the reporting tree a team-scoped caller's reach is resolved over.
-	Team     leadscope.TeamReader
+	Team     TeamReader
 	UoW      pg.UnitOfWork
 	Enqueuer OutboxEnqueuer
 	Now      func() time.Time
@@ -93,7 +94,7 @@ func NewMemberHandoverHandler(d MemberHandoverDeps) MemberHandoverHandler {
 		panic("command: NewMemberHandoverHandler repo, reads, permissions, team, uow and enqueuer required")
 	}
 	if d.Now == nil {
-		d.Now = time.Now
+		panic("command: NewMemberHandoverHandler now required")
 	}
 	return MemberHandoverHandler{bulk: d.Bulk, repo: d.Repo, reads: d.Reads, perms: d.Perms, team: d.Team, uow: d.UoW, enqueuer: d.Enqueuer, now: d.Now}
 }
@@ -105,10 +106,15 @@ func (h MemberHandoverHandler) Handle(ctx context.Context, cmd MemberHandoverCom
 	}
 	in := cmd.Reach
 	in.MembershipID = cmd.Plan.RequestedBy
-	scope, err := leadscope.Resolve(ctx, h.team, tenancy.ID(cmd.TenantID.String()), in)
-	if err != nil {
-		return fmt.Errorf("tasks member handover: caller's scope: %w", err)
+	var subtree []hierarchy.Node
+	if root := in.TeamRoot(); root != "" {
+		nodes, err := h.team.Subtree(ctx, tenancy.ID(cmd.TenantID.String()), root)
+		if err != nil {
+			return fmt.Errorf("tasks member handover: caller's scope: %w", err)
+		}
+		subtree = nodes
 	}
+	scope := leadscope.Resolve(in, subtree)
 	out, err := handover.Run(ctx, cmd.Plan, taskMover{h: h, tid: cmd.TenantID, plan: cmd.Plan, scope: scope})
 	if err != nil {
 		return fmt.Errorf("tasks member handover: %w", err)

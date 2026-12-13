@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -80,7 +82,7 @@ func NewPurchaseLeadHandler(
 		panic("command: NewPurchaseLeadHandler newPurchaseID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewPurchaseLeadHandler now required")
 	}
 	return PurchaseLeadHandler{
 		uow: uow, leads: leads, credits: credits, tiers: tiers, outboxEnq: outboxEnq,
@@ -177,28 +179,26 @@ func (h PurchaseLeadHandler) runOnce(
 		// Charge first: never record the purchase before the debit succeeds,
 		// so a failed payment leaves the lead available. The credit cost is a
 		// flat 1 (BRD §4.2); the money price is computed below.
-		credit, err := h.credits.GetByTenant(ctx, leadcredit.TenantID(cmd.PurchasingTenantID.String()))
-		if err != nil {
-			if errors.Is(err, leadcredit.ErrNotFound) {
-				// No row = no balance; same shape as balance < 1.
-				return ErrInsufficientCredits
-			}
-			return fmt.Errorf("load credits: %w", err)
-		}
-		err = credit.Charge(
-			purchaseChargeCredits,
-			"Marketplace purchase: "+cmd.PlatformLeadID.String(),
-			leadcredit.MembershipID(cmd.PurchasingMembershipID.String()),
-			now,
-		)
-		if err != nil {
+		err := h.credits.UpdateByID(ctx, leadcredit.TenantID(cmd.PurchasingTenantID.String()), func(credit *leadcredit.LeadCredit) (bool, error) {
+			err := credit.Charge(
+				purchaseChargeCredits,
+				"Marketplace purchase: "+cmd.PlatformLeadID.String(),
+				leadcredit.MembershipID(cmd.PurchasingMembershipID.String()),
+				now,
+			)
 			if errors.Is(err, leadcredit.ErrInsufficientBalance) {
-				return ErrInsufficientCredits
+				return false, ErrInsufficientCredits
 			}
-			return fmt.Errorf("charge credits: %w", err)
-		}
-		if err := h.credits.UpsertWithVersion(ctx, credit); err != nil {
-			return err // bubble ErrConflict so the outer loop retries
+			if err != nil {
+				return false, fmt.Errorf("charge credits: %w", err)
+			}
+			return true, nil
+		})
+		switch {
+		case errors.Is(err, leadcredit.ErrNotFound):
+			return ErrInsufficientCredits // no row = no balance; same shape as balance < 1
+		case err != nil:
+			return err // ErrConflict bubbles so the outer loop retries
 		}
 
 		// Resolve the lead's tier config (base price + default sale limit)
@@ -251,12 +251,16 @@ func (h PurchaseLeadHandler) runOnce(
 			return fmt.Errorf("reload lead: %w", err)
 		}
 
+		tid, err := uuid.Parse(cmd.PurchasingTenantID.String())
+		if err != nil {
+			return fmt.Errorf("lead-purchased: tenant id: %w", err)
+		}
 		// Emit LeadPurchasedV1 (TenantScoped to the purchaser) with a full
 		// snapshot for CRM autonomy. Per-purchase event (ADR 0065). UUIDs ride
 		// as strings (ADR 0059).
 		purchasedEv := integrationevents.LeadPurchasedV1{
 			PurchaseID:              purchaseID,
-			TenantID:                cmd.PurchasingTenantID.String(),
+			TenantIDClaim:           tid,
 			PlatformLeadID:          cmd.PlatformLeadID.String(),
 			PurchasedAt:             now.UTC(),
 			PurchasedByMembershipID: cmd.PurchasingMembershipID.String(),

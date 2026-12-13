@@ -10,68 +10,99 @@
 package identitytest
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// GetSecurityStamp returns the live security_stamp value stored on
-// the identity.persons row for the supplied personID. Used by E2E
-// fixtures that mint synthetic JWTs needing the freshness-check
-// middleware to accept them.
-//
-// Failure (query error) calls t.Fatalf — callers should treat the
-// returned stamp as authoritative.
-func GetSecurityStamp(t testing.TB, pool *pgxpool.Pool, personID string) string {
+// Session ensures the person has an open current session in tenantID (one per company: one
+// device per login, persons.current_sessions) and answers its id and the security stamp of the
+// person's login in that company (ADR 0079 amendment, 2026-12-09: a
+// login is (company, email); the session guard checks the stamp of the login of the company the
+// session is in). For E2E fixtures that mint an access token by hand: the token's family_id and
+// security_stamp must be these or every authenticated route answers 401. A current session in
+// tenantID that is still open is kept; otherwise one is opened (a family row, as a sign-in on a
+// device writes). A membership with no login yet is given one (a fresh stamp, no password).
+// Call it before the person's first request: the session guard is cached for 30 s.
+func Session(t testing.TB, pool *pgxpool.Pool, personID string, tenantID tenant.ID) (session, stamp string) {
 	t.Helper()
-	var stamp string
-	const q = `SELECT security_stamp::text FROM identity.persons WHERE id = $1`
-	if err := pool.QueryRow(t.Context(), q, personID).Scan(&stamp); err != nil {
-		t.Fatalf("identitytest.GetSecurityStamp(%s): %v", personID, err)
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("identitytest.Session: begin: %v", err)
 	}
-	return stamp
+	defer tx.Rollback(t.Context()) //nolint:errcheck // rollback after commit is a no-op
+	rlstest.SetSessionPlatformLocal(t, t.Context(), tx)
+	const ensureLogin = `INSERT INTO identity.membership_logins (membership_id, security_stamp, updated_at)
+		SELECT m.id, gen_random_uuid(), now() FROM identity.tenant_memberships m
+		WHERE  m.person_id = $1 AND m.tenant_id = $2
+		ON CONFLICT (membership_id) DO NOTHING`
+	if _, err := tx.Exec(t.Context(), ensureLogin, personID, tenantID.String()); err != nil {
+		t.Fatalf("identitytest.Session(%s): login: %v", personID, err)
+	}
+	const readStamp = `SELECT l.security_stamp::text FROM identity.membership_logins l
+		JOIN identity.tenant_memberships m ON m.id = l.membership_id
+		WHERE m.person_id = $1 AND m.tenant_id = $2`
+	if err := tx.QueryRow(t.Context(), readStamp, personID, tenantID.String()).Scan(&stamp); err != nil {
+		t.Fatalf("identitytest.Session(%s): no membership in %s: %v", personID, tenantID, err)
+	}
+	const current = `SELECT f.id::text FROM identity.persons p
+		JOIN identity.refresh_token_families f ON f.id = (p.current_sessions ->> $2::text)::uuid
+		WHERE p.id = $1 AND f.tenant_id = $2::text::uuid AND f.revoked_at IS NULL`
+	err = tx.QueryRow(t.Context(), current, personID, tenantID.String()).Scan(&session)
+	if errors.Is(err, pgx.ErrNoRows) {
+		const open = `WITH f AS (
+			INSERT INTO identity.refresh_token_families (id, person_id, tenant_id, device_label, created_at, last_used_at)
+			VALUES (gen_random_uuid(), $1, $2::text::uuid, 'identitytest', now(), now()) RETURNING id)
+			UPDATE identity.persons
+			SET    current_sessions = current_sessions || jsonb_build_object($2::text, (SELECT id::text FROM f))
+			WHERE  id = $1
+			RETURNING current_sessions ->> $2::text`
+		err = tx.QueryRow(t.Context(), open, personID, tenantID.String()).Scan(&session)
+	}
+	if err != nil {
+		t.Fatalf("identitytest.Session(%s): session: %v", personID, err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatalf("identitytest.Session: commit: %v", err)
+	}
+	return session, stamp
 }
 
-// CurrentSession returns the person's one current session (the refresh-token family of
-// their last sign-in; one device at a time), for E2E fixtures that mint an access token
-// by hand: the token's family_id must name it or every authenticated route answers 401.
-// A person who has never signed in is given one (a fresh id, as if they had signed in
-// on a device with no refresh family in play), so a hand-minted token of a fixture
-// person passes the session check. Call it before the person's first request: the
-// session guard is cached for 30 s.
-func CurrentSession(t testing.TB, pool *pgxpool.Pool, personID string) string {
-	t.Helper()
-	var session string
-	const q = `UPDATE identity.persons
-	           SET    current_session_id = COALESCE(current_session_id, gen_random_uuid())
-	           WHERE  id = $1
-	           RETURNING current_session_id::text`
-	if err := pool.QueryRow(t.Context(), q, personID).Scan(&session); err != nil {
-		t.Fatalf("identitytest.CurrentSession(%s): %v", personID, err)
-	}
-	return session
-}
-
-// ClearMustChangePassword clears the forced-password-change flag of the person
-// with this email, without touching the credential or the security stamp. Since
-// the API enforces the flag (plan D8), a person created with a temporary password
-// (RegisterTenant, CreateUser) can only call change-password until it is cleared;
-// fixtures that need an ordinary logged-in member call this before the login so
-// the many tests that are not about the forced change keep their one-login flow.
-// A temporary password's lifetime goes with the flag, as a completed change ends it
-// (and the table's CHECK requires). Exactly one row must change.
+// ClearMustChangePassword clears the forced-password-change flag of every login of the
+// person with this email (one per company since ADR 0079's 2026-12-09 amendment), without
+// touching the credential or the security stamp. Since the API enforces the flag (plan D8), a
+// person created with a temporary password (RegisterTenant, CreateUser) can only call
+// change-password until it is cleared; fixtures that need an ordinary logged-in member call
+// this before the login so the many tests that are not about the forced change keep their
+// one-login flow. A temporary password's lifetime goes with the flag, as a completed change
+// ends it (and the table's CHECK requires). At least one login must change.
 func ClearMustChangePassword(t testing.TB, pool *pgxpool.Pool, email string) {
 	t.Helper()
-	tag, err := pool.Exec(t.Context(),
-		`UPDATE identity.persons SET must_change_password = false, temporary_password_expires_at = NULL WHERE email = lower($1)`, email)
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("identitytest.ClearMustChangePassword: begin: %v", err)
+	}
+	defer tx.Rollback(t.Context()) //nolint:errcheck // rollback after commit is a no-op
+	rlstest.SetSessionPlatformLocal(t, t.Context(), tx)
+	const q = `UPDATE identity.membership_logins l
+		SET    must_change_password = false, temporary_password_expires_at = NULL
+		FROM   identity.tenant_memberships m JOIN identity.persons p ON p.id = m.person_id
+		WHERE  m.id = l.membership_id AND p.email = lower($1)`
+	tag, err := tx.Exec(t.Context(), q, email)
 	if err != nil {
 		t.Fatalf("identitytest.ClearMustChangePassword(%s): %v", email, err)
 	}
-	if tag.RowsAffected() != 1 {
-		t.Fatalf("identitytest.ClearMustChangePassword(%s): %d rows changed, want 1", email, tag.RowsAffected())
+	if tag.RowsAffected() == 0 {
+		t.Fatalf("identitytest.ClearMustChangePassword(%s): the person has no login", email)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatalf("identitytest.ClearMustChangePassword: commit: %v", err)
 	}
 }
 
@@ -112,19 +143,20 @@ func CountFamilyTokens(t testing.TB, pool *pgxpool.Pool, tokenHash string) int {
 	return n
 }
 
-// RestoreTemporaryPassword makes the person's current password a temporary one again (must
-// change, living until expiresAt), without touching the hash or the security stamp: a fixture
-// that cleared the flag to act as the person ([ClearMustChangePassword]) puts the temporary
-// credential back to assert what a departure does to it. Exactly one row must change.
-func RestoreTemporaryPassword(t testing.TB, pool *pgxpool.Pool, personID string, expiresAt time.Time) {
+// RestoreTemporaryPassword makes the current password of the membership's login a temporary
+// one again (must change, living until expiresAt), without touching the hash or the security
+// stamp: a fixture that cleared the flag to act as the person ([ClearMustChangePassword]) puts
+// the temporary credential back to assert what a departure does to it. Exactly one row must
+// change.
+func RestoreTemporaryPassword(t testing.TB, pool *pgxpool.Pool, membershipID string, expiresAt time.Time) {
 	t.Helper()
-	const q = `UPDATE identity.persons SET must_change_password = true, temporary_password_expires_at = $2 WHERE id = $1`
-	tag, err := pool.Exec(t.Context(), q, personID, expiresAt)
+	const q = `UPDATE identity.membership_logins SET must_change_password = true, temporary_password_expires_at = $2 WHERE membership_id = $1`
+	tag, err := pool.Exec(t.Context(), q, membershipID, expiresAt)
 	if err != nil {
-		t.Fatalf("identitytest.RestoreTemporaryPassword(%s): %v", personID, err)
+		t.Fatalf("identitytest.RestoreTemporaryPassword(%s): %v", membershipID, err)
 	}
 	if tag.RowsAffected() != 1 {
-		t.Fatalf("identitytest.RestoreTemporaryPassword(%s): %d rows changed, want 1", personID, tag.RowsAffected())
+		t.Fatalf("identitytest.RestoreTemporaryPassword(%s): %d rows changed, want 1", membershipID, tag.RowsAffected())
 	}
 }
 

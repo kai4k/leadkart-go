@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
@@ -45,13 +46,21 @@ func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 	})
 }
 
+// addOnTx locks the document the payment pays (the order, or the opening receivable's receivable row),
+// inserts the payment, then recomputes that document's receivable: one order of locks for every writer.
 func (r *PaymentRepository) addOnTx(ctx context.Context, tx pgx.Tx, p *payment.Payment) error {
 	params, err := insertPaymentParams(p)
 	if err != nil {
 		return err
 	}
 	q := r.q.WithTx(tx)
-	if err := lockOrderForReceivable(ctx, q, params.TenantID, params.OrderID); err != nil {
+	opening := params.OpeningReceivableID.Valid
+	if opening {
+		err = lockOpeningReceivable(ctx, q, params.TenantID, params.OpeningReceivableID)
+	} else {
+		err = lockOrderForReceivable(ctx, q, params.TenantID, params.OrderID)
+	}
+	if err != nil {
 		return err
 	}
 	if err := q.InsertPayment(ctx, params); err != nil {
@@ -60,6 +69,9 @@ func (r *PaymentRepository) addOnTx(ctx context.Context, tx pgx.Tx, p *payment.P
 			return payment.ErrAlreadyExistsForExternalReference
 		}
 		return fmt.Errorf("orders repo: insert payment: %w", err)
+	}
+	if opening {
+		return refreshOpeningReceivables(ctx, q, params.TenantID, []pgtype.UUID{params.OpeningReceivableID})
 	}
 	return refreshReceivable(ctx, q, params.TenantID, params.OrderID)
 }
@@ -120,6 +132,33 @@ func (r *PaymentRepository) ListByOrder(ctx context.Context, tenantID tenant.ID,
 	return out, nil
 }
 
+// ListByOpeningReceivable returns the opening receivable's payments in receipt order.
+func (r *PaymentRepository) ListByOpeningReceivable(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID) ([]*payment.Payment, error) {
+	tp, ip, err := tenantAndID(tenantID, id.String())
+	if err != nil {
+		return nil, err
+	}
+	out := []*payment.Payment{}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListPaymentsByOpeningReceivable(ctx, db.ListPaymentsByOpeningReceivableParams{TenantID: tp, OpeningReceivableID: ip})
+		if qerr != nil {
+			return fmt.Errorf("orders repo: list opening receivable payments: %w", qerr)
+		}
+		for _, row := range rows {
+			hydrated, herr := paymentRowToAggregate(row)
+			if herr != nil {
+				return herr
+			}
+			out = append(out, hydrated)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ----- mappers --------------------------------------------------------------
 
 func insertPaymentParams(p *payment.Payment) (db.InsertPaymentParams, error) {
@@ -131,9 +170,19 @@ func insertPaymentParams(p *payment.Payment) (db.InsertPaymentParams, error) {
 	if err != nil {
 		return db.InsertPaymentParams{}, fmt.Errorf("orders repo: parse tenant id: %w", err)
 	}
-	oid, err := uuid.Parse(p.OrderID().String())
-	if err != nil {
-		return db.InsertPaymentParams{}, fmt.Errorf("orders repo: parse order id: %w", err)
+	var orderID, openingID pgtype.UUID
+	if p.OpeningReceivableID() != "" {
+		id, perr := uuid.Parse(p.OpeningReceivableID().String())
+		if perr != nil {
+			return db.InsertPaymentParams{}, fmt.Errorf("orders repo: parse opening receivable id: %w", perr)
+		}
+		openingID = pgconv.PgUUID(id)
+	} else {
+		id, perr := uuid.Parse(p.OrderID().String())
+		if perr != nil {
+			return db.InsertPaymentParams{}, fmt.Errorf("orders repo: parse order id: %w", perr)
+		}
+		orderID = pgconv.PgUUID(id)
 	}
 	recordedBy, err := uuid.Parse(p.RecordedByMembership().String())
 	if err != nil {
@@ -157,7 +206,8 @@ func insertPaymentParams(p *payment.Payment) (db.InsertPaymentParams, error) {
 		ChequePresentation:     presentation,
 		ID:                     pgconv.PgUUID(pid),
 		TenantID:               pgconv.PgUUID(tid),
-		OrderID:                pgconv.PgUUID(oid),
+		OrderID:                orderID,
+		OpeningReceivableID:    openingID,
 		Kind:                   p.Kind().String(),
 		Method:                 p.Method().String(),
 		AmountPaise:            p.AmountPaise(),
@@ -178,12 +228,21 @@ func paymentRowToAggregate(row db.OrdersPayment) (*payment.Payment, error) {
 	if row.ChequePresentation != nil {
 		presentation = int(*row.ChequePresentation)
 	}
+	var orderID order.ID
+	if row.OrderID.Valid {
+		orderID = order.ID(pgconv.UUIDFromPg(row.OrderID).String())
+	}
+	var openingID openingreceivable.ID
+	if row.OpeningReceivableID.Valid {
+		openingID = openingreceivable.ID(pgconv.UUIDFromPg(row.OpeningReceivableID).String())
+	}
 	return payment.UnmarshalFromDB(payment.Snapshot{
 		ChequeID:             chequeID,
 		ChequePresentation:   presentation,
 		ID:                   payment.ID(pgconv.UUIDFromPg(row.ID).String()),
 		TenantID:             tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		OrderID:              order.ID(pgconv.UUIDFromPg(row.OrderID).String()),
+		OrderID:              orderID,
+		OpeningReceivableID:  openingID,
 		Kind:                 payment.Kind(row.Kind),
 		Method:               payment.Method(row.Method),
 		AmountPaise:          row.AmountPaise,

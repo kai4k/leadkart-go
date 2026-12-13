@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -26,10 +27,10 @@ const tenantStatusPlain = "correct horse battery staple"
 // seedTenantMember seeds one member whose tenant the router reports in status.
 func seedTenantMember(t *testing.T, rig wiredLoginRig, status tenant.Status) (*person.Person, func() int) {
 	t.Helper()
-	p := newPersonWithPassword(t, tenantStatusPlain)
+	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
 	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m)
+	seedLoginCandidate(t, rig, p, m, tenantStatusPlain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}
@@ -127,9 +128,9 @@ func TestLogin_RegisteredTenant_FirstAdminSignsIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	rig := newLoginRig(t)
-	p := newPersonWithPassword(t, tenantStatusPlain)
+	p := newTestPerson(t)
 	m := activeMembership(t, p, tn)
-	seedLoginCandidate(t, rig, p, m)
+	seedLoginCandidate(t, rig, p, m, tenantStatusPlain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}
@@ -355,9 +356,9 @@ func TestRefresh_Idle_AGraceReplayExtendsNothing(t *testing.T) {
 // exactly like a suspended one: all of them ask Person.MaySignIn.
 func TestChangePassword_DeactivatedPerson_IsRefusedLikeAWrongPassword(t *testing.T) {
 	t.Parallel()
-	p := newPersonInactive(t, "real-current-pw")
+	p := newPersonInactive(t)
 	repo := seedPersonRepo(t, p)
-	h := command.NewChangePasswordHandler(repo, refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
+	h := command.NewChangePasswordHandler(repo, logintest.NewFakeRepository(), refreshtokentest.NewFakeRepository(), tenanttest.NewFakeRepository(), fakeUoW{}, passwordpolicy.Noop{}, unlimitedAttempts{}, func() time.Time { return testNow })
 
 	err := h.Handle(t.Context(), command.ChangePasswordCommand{
 		PersonID: p.ID(), CurrentPassword: "real-current-pw", NewPassword: "Anything-Stronger-Than-Floor-9!",

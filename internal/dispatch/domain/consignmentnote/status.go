@@ -2,25 +2,37 @@ package consignmentnote
 
 import "fmt"
 
-// Status is the lifecycle position of a [ConsignmentNote] per BRD §6.6.
+// Status is the lifecycle position of a [ConsignmentNote] per BRD §6.6 and the dispatch saga
+// (design X4E §2).
 //
 // State machine (strict):
 //
-//	pending → dispatched → in_transit → delivered (terminal-success)
-//	                                  ↘ failed    (terminal-failure)
+//	pending → dispatching → dispatched → in_transit → delivered (terminal-success)
+//	             ↓  ↑                               ↘ failed    (terminal-failure)
+//	        dispatch_failed
 //
-// Self-transitions are idempotent. Terminal states refuse outgoing
-// transitions.
+// A note is dispatching while the saga of one attempt runs (Orders locks the order, Inventory ships
+// the stock); it ends dispatched, or dispatch_failed with the refusing module's code. dispatch_failed
+// is not terminal: the note is one per order, so a failure the company can fix is tried again on the
+// same note (dispatch_failed → dispatching). Only the saga moves a dispatching note: no person edge
+// leaves it. Self-transitions are idempotent. Terminal states refuse outgoing transitions.
 type Status string
 
 // Closed catalogue. Wire-stable lowercase strings — match the CHECK
-// constraint on dispatch.consignment_notes.status in the init
-// migration.
+// constraint on dispatch.consignment_notes.status.
 const (
 	// StatusPending — note created (slot reserved) but not yet handed
 	// to carrier. The carrier docket number may be unknown at this
-	// stage; the warehouse fills it in before flipping to dispatched.
+	// stage; the warehouse fills it in when it asks to dispatch.
 	StatusPending Status = "pending"
+
+	// StatusDispatching — an attempt to send the goods is running: the request is with Orders and
+	// Inventory, and the note reads dispatched or dispatch_failed when they answer.
+	StatusDispatching Status = "dispatching"
+
+	// StatusDispatchFailed — the last attempt was refused (see the failure code). Not terminal: a
+	// new attempt may be requested on the same note.
+	StatusDispatchFailed Status = "dispatch_failed"
 
 	// StatusDispatched — note handed to carrier; docket number
 	// confirmed; in carrier's possession.
@@ -36,8 +48,8 @@ const (
 	StatusDelivered Status = "delivered"
 
 	// StatusFailed — carrier reports undeliverable (consignee absent,
-	// address invalid, refused). Terminal-failure. Operator manually
-	// initiates RTO (return-to-origin) via separate flow.
+	// address invalid, refused), or the order was cancelled. Terminal-failure.
+	// Operator manually initiates RTO (return-to-origin) via separate flow.
 	StatusFailed Status = "failed"
 )
 
@@ -50,7 +62,7 @@ func (s Status) IsTerminal() bool { return s == StatusDelivered || s == StatusFa
 // IsValid reports whether s is a known catalogue entry.
 func (s Status) IsValid() bool {
 	switch s {
-	case StatusPending, StatusDispatched, StatusInTransit, StatusDelivered, StatusFailed:
+	case StatusPending, StatusDispatching, StatusDispatchFailed, StatusDispatched, StatusInTransit, StatusDelivered, StatusFailed:
 		return true
 	}
 	return false
@@ -67,11 +79,16 @@ func ParseStatus(raw string) (Status, error) {
 }
 
 // canAdvance reports whether cur → target is a permitted forward edge.
-// Self-transitions handled BEFORE this function runs.
+// Self-transitions handled BEFORE this function runs. A dispatching note admits only the two saga
+// outcomes (and the order-cancelled failure); no person edge leaves it.
 func canAdvance(cur, target Status) bool {
 	switch cur {
 	case StatusPending:
-		return target == StatusDispatched || target == StatusFailed
+		return target == StatusDispatching || target == StatusFailed
+	case StatusDispatching:
+		return target == StatusDispatched || target == StatusDispatchFailed || target == StatusFailed
+	case StatusDispatchFailed:
+		return target == StatusDispatching || target == StatusFailed
 	case StatusDispatched:
 		return target == StatusInTransit || target == StatusDelivered || target == StatusFailed
 	case StatusInTransit:

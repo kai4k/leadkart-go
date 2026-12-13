@@ -36,6 +36,10 @@ type OldestPending struct {
 	Requests []*Request
 }
 
+// HandoverCountWindow is how far a hand-over counts the requests waiting on the leaving member (rows 0: the
+// count only). The preview and the recorded hand-over share it, so they count the same way.
+const HandoverCountWindow = 500
+
 // Repository persists [Request] aggregates. Per Cheney "accept
 // interfaces, return structs" the contract lives in the domain layer;
 // the concrete pgx/sqlc adapter lives in internal/identity/adapters/.
@@ -109,3 +113,7 @@ type Repository interface {
 		cursor pagination.Cursor,
 	) (pagination.Page[*Request], error)
 }
+
+// ApproverQueueWindow bounds one approver-queue call: at most this many pending requests are
+// examined, so a call costs a fixed number of reads however many requests wait.
+const ApproverQueueWindow = 100

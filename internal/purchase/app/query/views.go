@@ -28,6 +28,8 @@ type SupplierRow struct {
 	MSMECategory     string
 	Active           bool
 	CreatedAt        time.Time
+	// MissingFields is the supplier's gaps (completeness field codes: supplier.Presence), in order.
+	MissingFields []string
 }
 
 // SupplierOption is one entry of the supplier picker.
@@ -90,6 +92,8 @@ type LinkedDoc struct {
 	Number int64
 	// Label is a short state or reference to show beside the number.
 	Label string
+	// Status is the saga state of a goods receipt (pending, received, failed, ...); empty for a bill.
+	Status string
 }
 
 // OrderRow is one line of the purchase-order list.
@@ -122,6 +126,11 @@ type ReceiptRow struct {
 	ReceivedOn      time.Time
 	Billing         string
 	CreatedAt       time.Time
+	// the saga: Status is pending | received | failed; RequestedAt is when Inventory was last asked, FailedAt when it refused
+	Status      string
+	Failure     goodsreceipt.Failure
+	FailedAt    time.Time
+	RequestedAt time.Time
 }
 
 // ReceiptView is a receipt with its supplier's name and the bills that cover it.
@@ -152,8 +161,16 @@ type BillView struct {
 	SupplierName string
 }
 
-// PayableRow is one open bill in the payables list, with how late it is (negative = not yet due).
+// The kinds of payable: a purchase bill, or an opening payable (what was owed at the cut-over to LeadKart).
+const (
+	PayableBill        = "bill"
+	PayableOpeningBill = "opening_bill"
+)
+
+// PayableRow is one open bill in the payables list, with how late it is (negative = not yet due). Kind is
+// [PayableBill] or [PayableOpeningBill]; an opening has no Number (0) and its old books' number is InvoiceNo.
 type PayableRow struct {
+	Kind             string
 	ID               string
 	Number           int64
 	SupplierID       string
@@ -215,6 +232,11 @@ type DebitNoteRow struct {
 	SupplierCreditRef string
 	AmountPaise       int64
 	CreatedAt         time.Time
+	// the saga: Status is pending | issued | failed; RequestedAt is when Inventory was last asked, FailedAt when it refused
+	Status      string
+	Failure     debitnote.Failure
+	FailedAt    time.Time
+	RequestedAt time.Time
 }
 
 // DebitNoteView is a debit note with its supplier's name.
@@ -255,9 +277,11 @@ type BalanceRow struct {
 	OldestChallanDate *time.Time
 }
 
-// LedgerRow is one entry of a supplier's statement: a bill (credit), a payment or a debit note (debit).
+// LedgerRow is one entry of a supplier's statement: a bill (credit), a payment or a debit note (debit), or an
+// opening payable (`opening_bill`: owed is a credit, an advance paid a debit; DocNumber its old number).
 type LedgerRow struct {
 	Kind        string
+	DocNumber   string
 	DocID       string
 	Number      int64
 	DocDate     time.Time

@@ -25,7 +25,7 @@ func TestE2E_RegisterTenant_InvalidInputIsRefusedNotA500_NothingWritten(t *testi
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	op := f.mintPlatformTokenWith(t, nil, true)
-	reader := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.UsersView}, false)
+	reader := mintOperatorJWTExact(t, f, "", []string{p.Platform.UsersView}, false)
 
 	type in struct{ slug, email, legal, display, first, last string }
 	good := in{"reg-ok", "reg-ok@e2e.test", "Globex Pvt Ltd", "Globex", "Ann", "Lee"}
@@ -79,7 +79,7 @@ func TestE2E_RegisterTenant_InvalidInputIsRefusedNotA500_NothingWritten(t *testi
 			t.Errorf("%s: errors = %v; want {%s:[%s]}", c.name, er.Errors, c.wantField, c.wantFieldC)
 		}
 		if c.wantCode != "invalid_slug" {
-			if got := f.authedJSON(t, http.MethodGet, "/api/v1/tenants/by-slug/"+c.in.slug, op, nil); got.status != http.StatusNotFound {
+			if got, left := f.tenantsBySlug(t, op, c.in.slug); got.status != http.StatusOK || len(left) != 0 {
 				t.Errorf("%s: a refused registration left a tenant behind: %d %s", c.name, got.status, got.body)
 			}
 		}

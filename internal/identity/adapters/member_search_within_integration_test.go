@@ -41,7 +41,7 @@ func TestMemberSearchPG_WithinBoundsTheSearch(t *testing.T) {
 		require.NoError(t, err)
 		base := newPerson(t, addr.String())
 		p := person.UnmarshalFromDB(person.Snapshot{ID: base.ID(), Email: base.Email(), FirstName: marker, LastName: last,
-			PasswordHash: base.PasswordHash(), SecurityStamp: base.SecurityStamp(), IsActive: true, CreatedAt: testNow})
+			IsActive: true, CreatedAt: testNow})
 		require.NoError(t, persons.Add(t.Context(), p))
 		m, err := membership.New(membership.ID(ids.NewV7().String()), p.ID(), tid, membership.ID(""), testNow)
 		require.NoError(t, err)

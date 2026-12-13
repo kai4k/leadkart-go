@@ -136,16 +136,6 @@ func FromDate(t time.Time) FY {
 	return FY(fmt.Sprintf("%04d-%02d", y, tail))
 }
 
-// Current returns the FY containing now. Convenience for cron jobs +
-// reporting endpoints. Callers that need test-deterministic time
-// should use [FromDate](nowFunc()) instead.
-func Current(now func() time.Time) FY {
-	if now == nil {
-		now = time.Now
-	}
-	return FromDate(now())
-}
-
 // Previous returns the FY preceding fy (the one that ENDED on this
 // fy's Start instant). Useful for year-over-year reports.
 func (fy FY) Previous() FY {

@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	integrationevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
 // permission-override kind constants — mirror of the
@@ -85,8 +86,8 @@ func (r *MembershipRepository) addOnTx(ctx context.Context, tx pgx.Tx, m *member
 // AddMany satisfies [membership.Repository]: the memberships of one tenant in ONE multi-row
 // statement and their role assignments in a second (INSERT ... SELECT FROM unnest; never COPY,
 // which row-level security refuses), in the ambient unit of work or a tenant-scoped transaction
-// of its own. An imported membership has no events, so none are drained; a membership that has
-// some is refused (this path would lose them). A person already in the tenant is
+// of its own. Their [membership.Registered] events drain as ONE batched integration event; a
+// membership with any other change is refused (this path would lose it). A person already in the tenant is
 // [membership.ErrAlreadyMember] and the statement writes nothing.
 func (r *MembershipRepository) AddMany(ctx context.Context, tenantID tenant.ID, ms []*membership.Membership) error {
 	if len(ms) == 0 {
@@ -104,13 +105,12 @@ func (r *MembershipRepository) AddMany(ctx context.Context, tenantID tenant.ID, 
 			}
 			return fmt.Errorf("membership repo: insert many: %w", err)
 		}
-		if len(roles.MembershipIds) == 0 {
-			return nil
+		if len(roles.MembershipIds) > 0 {
+			if err := q.InsertRoleAssignments(ctx, roles); err != nil {
+				return fmt.Errorf("membership repo: insert many role assignments: %w", err)
+			}
 		}
-		if err := q.InsertRoleAssignments(ctx, roles); err != nil {
-			return fmt.Errorf("membership repo: insert many role assignments: %w", err)
-		}
-		return nil
+		return drainMembershipEvents(ctx, tx, ms...)
 	})
 }
 
@@ -132,7 +132,7 @@ func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (d
 		if m.TenantID() != tenantID {
 			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: a membership of %s in the batch of %s", m.TenantID(), tenantID)
 		}
-		if m.HasPendingEvents() {
+		if !m.OnlyRegisteredPending() {
 			return db.InsertMembershipsParams{}, db.InsertRoleAssignmentsParams{}, fmt.Errorf("membership repo: insert many: membership %s has events this path would lose", m.ID())
 		}
 		if m.Designation() != "" || m.Department() != "" || m.StatusMessage() != "" || len(m.GrantedPermissions()) > 0 || len(m.RevokedPermissions()) > 0 {
@@ -223,13 +223,13 @@ func (r *MembershipRepository) ListByEmails(ctx context.Context, tenantID tenant
 	return out, nil
 }
 
-// ListActiveTenantsForPersons satisfies [membership.Repository]: one statement for every person
+// ListCurrentRefsForPersons satisfies [membership.Repository]: one statement for every person
 // under the platform scope. It joins the caller's unit of work only when that is platform-scoped
 // (the import's is) and refuses a tenant-scoped one ([pg.ErrJoinNotPlatformTx]), where row-level
 // security would confine the answer to one tenant; without one it opens a platform-scoped
 // transaction.
-func (r *MembershipRepository) ListActiveTenantsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]tenant.ID, error) {
-	out := map[person.ID][]tenant.ID{}
+func (r *MembershipRepository) ListCurrentRefsForPersons(ctx context.Context, personIDs []person.ID) (map[person.ID][]membership.Ref, error) {
+	out := map[person.ID][]membership.Ref{}
 	if len(personIDs) == 0 {
 		return out, nil
 	}
@@ -239,16 +239,24 @@ func (r *MembershipRepository) ListActiveTenantsForPersons(ctx context.Context, 
 	}
 	uids, err := pgconv.ParseUUIDs("person id", pids)
 	if err != nil {
-		return nil, fmt.Errorf("membership repo: active tenants for persons: %w", err)
+		return nil, fmt.Errorf("membership repo: current refs for persons: %w", err)
 	}
 	err = r.tx.JoinTxPgxPlatform(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := r.q.WithTx(tx).ListActiveTenantsForPersons(ctx, uids)
+		rows, err := r.q.WithTx(tx).ListCurrentRefsForPersons(ctx, uids)
 		if err != nil {
-			return fmt.Errorf("membership repo: active tenants for persons: %w", err)
+			return fmt.Errorf("membership repo: current refs for persons: %w", err)
 		}
 		for _, row := range rows {
+			status, err := membership.ParseStatus(row.Status)
+			if err != nil {
+				return fmt.Errorf("membership repo: current refs for persons: %w", err)
+			}
 			pid := person.ID(pgconv.UUIDFromPg(row.PersonID).String())
-			out[pid] = append(out[pid], tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()))
+			out[pid] = append(out[pid], membership.Ref{
+				ID:       membership.ID(pgconv.UUIDFromPg(row.ID).String()),
+				TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+				Status:   status,
+			})
 		}
 		return nil
 	})
@@ -290,12 +298,18 @@ func (r *MembershipRepository) UpdateByID(
 		if err != nil {
 			return err
 		}
+		personBefore := m.PersonID()
 		shouldPersist, err := updateFn(m)
 		if err != nil {
 			return err
 		}
 		if !shouldPersist {
 			return nil
+		}
+		if m.PersonID() != personBefore {
+			if err := persistMembershipPerson(ctx, q, m); err != nil {
+				return err
+			}
 		}
 		if err := persistMembershipStatus(ctx, q, m); err != nil {
 			return err
@@ -712,10 +726,10 @@ func (r *MembershipRepository) ListForTenantPage(
 	return out, nil
 }
 
-// HasActiveSuperAdmin satisfies [membership.Repository]. Platform-scoped;
+// ExistsActiveSuperAdmin satisfies [membership.Repository]. Platform-scoped;
 // returns true when the tenant has at least one active Membership with
 // is_super_admin=true.
-func (r *MembershipRepository) HasActiveSuperAdmin(
+func (r *MembershipRepository) ExistsActiveSuperAdmin(
 	ctx context.Context,
 	tenantID tenant.ID,
 ) (bool, error) {
@@ -767,7 +781,7 @@ func (r *MembershipRepository) ListAllForPerson(
 	return out, nil
 }
 
-// ErrNoTx is returned by [MembershipRepository.ListActiveRefsForPersonInTx] when
+// ErrNoTx is returned by [MembershipRepository.ListCurrentRefsForPersonInTx] when
 // ctx carries no unit-of-work transaction: that read exists to stay on its
 // caller's connection, so it never opens one of its own.
 var ErrNoTx = errors.New("identity: this membership read must run inside a UoW tx")
@@ -777,8 +791,9 @@ var ErrNoTx = errors.New("identity: this membership read must run inside a UoW t
 // scope off the transaction again, so it is not skipped).
 const platformReadRollbackTimeout = 5 * time.Second
 
-// ListActiveRefsForPersonInTx satisfies [membership.Repository]: the person's
-// active memberships in every tenant, read on the transaction ctx carries.
+// ListCurrentRefsForPersonInTx satisfies [membership.Repository]: the person's
+// current (Active or Inactive) memberships in every tenant, read on the
+// transaction ctx carries.
 //
 // The caller's transaction is usually scoped to ONE tenant, and row-level
 // security would hide the person's memberships elsewhere. The read therefore
@@ -787,7 +802,7 @@ const platformReadRollbackTimeout = 5 * time.Second
 // transaction-local setting to what it was before the savepoint, so the
 // transaction leaves this method with exactly the scope it entered with. A pure
 // read loses nothing in the rollback.
-func (r *MembershipRepository) ListActiveRefsForPersonInTx(ctx context.Context, personID person.ID) ([]membership.ActiveRef, error) {
+func (r *MembershipRepository) ListCurrentRefsForPersonInTx(ctx context.Context, personID person.ID) ([]membership.Ref, error) {
 	uid, err := parsePersonIDForMembership(personID)
 	if err != nil {
 		return nil, err
@@ -796,17 +811,22 @@ func (r *MembershipRepository) ListActiveRefsForPersonInTx(ctx context.Context, 
 	if !ok {
 		return nil, ErrNoTx
 	}
-	var out []membership.ActiveRef
+	var out []membership.Ref
 	err = readAsPlatformOnTx(ctx, tx, func(sp pgx.Tx) error {
-		rows, err := r.q.WithTx(sp).ListActiveMembershipRefsForPerson(ctx, pgconv.PgUUID(uid))
+		rows, err := r.q.WithTx(sp).ListCurrentMembershipRefsForPerson(ctx, pgconv.PgUUID(uid))
 		if err != nil {
-			return fmt.Errorf("membership repo: list active refs for person: %w", err)
+			return fmt.Errorf("membership repo: list current refs for person: %w", err)
 		}
-		out = make([]membership.ActiveRef, 0, len(rows))
+		out = make([]membership.Ref, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, membership.ActiveRef{
+			status, err := membership.ParseStatus(row.Status)
+			if err != nil {
+				return fmt.Errorf("membership repo: list current refs for person: %w", err)
+			}
+			out = append(out, membership.Ref{
 				ID:       membership.ID(pgconv.UUIDFromPg(row.ID).String()),
 				TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+				Status:   status,
 			})
 		}
 		return nil
@@ -818,7 +838,7 @@ func (r *MembershipRepository) ListActiveRefsForPersonInTx(ctx context.Context, 
 }
 
 // readAsPlatformOnTx runs read on tx with the platform scope on, inside a
-// savepoint that is always rolled back (see ListActiveRefsForPersonInTx, its
+// savepoint that is always rolled back (see ListCurrentRefsForPersonInTx, its
 // only caller). When the savepoint cannot be rolled back the transaction may
 // still carry the platform scope, so that is an error even if read succeeded:
 // the caller must not go on. The rollback runs on a context of its own, so a
@@ -1001,22 +1021,45 @@ func persistMembershipStatus(ctx context.Context, q *db.Queries, m *membership.M
 	return nil
 }
 
-func drainMembershipEvents(ctx context.Context, tx pgx.Tx, m *membership.Membership) error {
-	evs := m.PullEvents()
-	if len(evs) == 0 {
+// drainMembershipEvents writes the events of ms to the outbox in tx: their Registered facts as ONE
+// batched integration event per source (an Add drains one, an AddMany its N), every other event as
+// its own.
+func drainMembershipEvents(ctx context.Context, tx pgx.Tx, ms ...*membership.Membership) error {
+	var registered []membership.Registered
+	var rest []any
+	for _, m := range ms {
+		for _, e := range m.PullEvents() {
+			if r, ok := e.(membership.Registered); ok {
+				registered = append(registered, r)
+				continue
+			}
+			rest = append(rest, e)
+		}
+	}
+	if len(registered) == 0 && len(rest) == 0 {
 		return nil
 	}
-	tid, err := parseTenantIDForMembership(m.TenantID())
+	tid, err := parseTenantIDForMembership(ms[0].TenantID())
 	if err != nil {
 		return err
 	}
-	asAny := make([]any, len(evs))
-	for i, e := range evs {
-		asAny[i] = e
-	}
-	mapped, err := mapDomainEvents(asAny)
+	mapped, err := mapDomainEvents(rest)
 	if err != nil {
 		return fmt.Errorf("membership repo: map events: %w", err)
+	}
+	// The registration is the first fact of a new member (the aggregate records it at New, before a
+	// manager is assigned), so its batched event goes out first: a consumer never sees a manager
+	// change for a member it has not seen registered.
+	if len(registered) > 0 {
+		batched, err := integrationevents.MembersRegistered(registered)
+		if err != nil {
+			return fmt.Errorf("membership repo: registered event: %w", err)
+		}
+		first := make([]integrationevents.Event, 0, len(batched)+len(mapped))
+		for _, e := range batched {
+			first = append(first, e)
+		}
+		mapped = append(first, mapped...)
 	}
 	return writeOutboxEvents(ctx, tx, tid, mapped)
 }
@@ -1372,4 +1415,25 @@ func (r *MembershipRepository) CountByStatus(ctx context.Context, tenantID tenan
 		return nil
 	})
 	return out, err
+}
+
+// persistMembershipPerson writes the membership's new person (an email change inside the company
+// moved it, ADR 0079 amendment). The person already a member of the tenant is
+// [membership.ErrAlreadyMember] (the unique key of one membership per person and tenant).
+func persistMembershipPerson(ctx context.Context, q *db.Queries, m *membership.Membership) error {
+	id, err := uuid.Parse(m.ID().String())
+	if err != nil {
+		return fmt.Errorf("membership repo: parse id: %w", err)
+	}
+	pid, err := parsePersonIDForMembership(m.PersonID())
+	if err != nil {
+		return err
+	}
+	if err := q.UpdateMembershipPerson(ctx, db.UpdateMembershipPersonParams{ID: pgconv.PgUUID(id), PersonID: pgconv.PgUUID(pid)}); err != nil {
+		if isUniqueViolation(err) {
+			return membership.ErrAlreadyMember
+		}
+		return fmt.Errorf("membership repo: move to person: %w", err)
+	}
+	return nil
 }

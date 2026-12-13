@@ -7,7 +7,8 @@ import "fmt"
 // Strict machine, no skips/backtracking:
 //
 //	quotation_draft → quotation_approved → token_paid → confirmed →
-//	  packed → invoiced → dispatched → delivered → complete (terminal)
+//	  packed → invoiced → dispatching → dispatched → delivered → complete (terminal)
+//	dispatching → invoiced (the dispatch saga compensation: Inventory refused)
 //	(any non-terminal) → cancelled (terminal)
 //
 // Terminal states refuse transitions; self-transitions are idempotent no-ops.
@@ -25,6 +26,7 @@ const (
 	StateConfirmed         State = "confirmed"
 	StatePacked            State = "packed"
 	StateInvoiced          State = "invoiced"
+	StateDispatching       State = "dispatching"
 	StateDispatched        State = "dispatched"
 	StateDelivered         State = "delivered"
 	StateComplete          State = "complete"
@@ -42,7 +44,7 @@ func (s State) IsTerminal() bool { return s == StateComplete || s == StateCancel
 func (s State) IsValid() bool {
 	switch s {
 	case StateQuotationDraft, StateQuotationApproved, StateTokenPaid,
-		StateConfirmed, StatePacked, StateInvoiced,
+		StateConfirmed, StatePacked, StateInvoiced, StateDispatching,
 		StateDispatched, StateDelivered, StateComplete, StateCancelled:
 		return true
 	}
@@ -74,6 +76,8 @@ func canAdvance(cur, target State) bool {
 	case StatePacked:
 		return target == StateInvoiced
 	case StateInvoiced:
+		return target == StateDispatching
+	case StateDispatching:
 		return target == StateDispatched
 	case StateDispatched:
 		return target == StateDelivered

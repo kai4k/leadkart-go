@@ -53,10 +53,24 @@ func (m Method) IsValid() bool {
 	return false
 }
 
-// Allocation is the part of a payment set against one bill.
+// Allocation is the part of a payment set against one bill, or against one opening payable (what was
+// owed to the supplier at the cut-over to LeadKart, workbook importer): exactly one of BillID and
+// OpeningPayableID is set.
 type Allocation struct {
-	BillID      string `json:"bill_id"`
-	AmountPaise int64  `json:"amount_paise"`
+	BillID           string `json:"bill_id,omitzero"`
+	OpeningPayableID string `json:"opening_payable_id,omitzero"`
+	AmountPaise      int64  `json:"amount_paise"`
+}
+
+// IsOpening reports an allocation to an opening payable.
+func (a Allocation) IsOpening() bool { return a.OpeningPayableID != "" }
+
+// target is what the allocation settles, unique across both kinds.
+func (a Allocation) target() string {
+	if a.IsOpening() {
+		return "opening:" + a.OpeningPayableID
+	}
+	return "bill:" + a.BillID
 }
 
 // NewInput is the constructor input.
@@ -92,7 +106,7 @@ type Payment struct {
 	events      []Event
 }
 
-// New constructs a payment: the allocations are distinct bills, each positive, and sum to at most
+// New constructs a payment: the allocations are distinct bills or opening payables, each positive, and sum to at most
 // the amount; the rest is on account.
 func New(in NewInput) (*Payment, error) {
 	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
@@ -131,7 +145,7 @@ func New(in NewInput) (*Payment, error) {
 	p := &Payment{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, amount: in.AmountPaise,
 		method: in.Method, reference: ref, paidOn: in.PaidOn.UTC(), allocations: append([]Allocation(nil), in.Allocations...),
 		onAccount: in.AmountPaise - allocated, createdAt: now, createdBy: in.Actor}
-	p.recordEvent(ChangedEvent{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: p.amount, Action: ActionRecorded, At: now})
+	p.recordEvent(Recorded{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: p.amount, At: now})
 	return p, nil
 }
 
@@ -139,16 +153,19 @@ func checkAllocations(as []Allocation) (int64, error) {
 	var sum int64
 	seen := map[string]bool{}
 	for _, a := range as {
-		if err := validate.UUID(ErrInvalid, "allocation bill_id", a.BillID); err != nil {
+		if (a.BillID == "") == (a.OpeningPayableID == "") {
+			return 0, fmt.Errorf("%w: an allocation names a bill or an opening payable, exactly one", ErrInvalid)
+		}
+		if err := validate.UUID(ErrInvalid, "allocation target", a.BillID+a.OpeningPayableID); err != nil {
 			return 0, err
 		}
 		if err := validate.Positive(ErrInvalid, "allocation amount_paise", a.AmountPaise); err != nil {
 			return 0, err
 		}
-		if seen[a.BillID] {
-			return 0, fmt.Errorf("%w: bill %s is allocated twice", ErrInvalid, a.BillID)
+		if seen[a.target()] {
+			return 0, fmt.Errorf("%w: %s is allocated twice", ErrInvalid, a.target())
 		}
-		seen[a.BillID] = true
+		seen[a.target()] = true
 		sum += a.AmountPaise
 	}
 	return sum, nil
@@ -172,7 +189,7 @@ func (p *Payment) ApplyAdvance(as []Allocation, now time.Time) error {
 	p.allocations = mergeAllocations(p.allocations, as)
 	p.onAccount -= sum
 	p.version++
-	p.recordEvent(ChangedEvent{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: sum, Action: ActionAdvanceApplied, At: now.UTC()})
+	p.recordEvent(AdvanceApplied{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: sum, At: now.UTC()})
 	return nil
 }
 
@@ -184,7 +201,7 @@ func mergeAllocations(have, add []Allocation) []Allocation {
 	for _, a := range add {
 		merged := false
 		for i := range out {
-			if out[i].BillID == a.BillID {
+			if out[i].target() == a.target() {
 				out[i].AmountPaise += a.AmountPaise
 				merged = true
 			}

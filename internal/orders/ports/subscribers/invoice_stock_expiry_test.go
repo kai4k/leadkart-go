@@ -21,7 +21,7 @@ func TestAutoInvoice_ExpiredHeldStockIsRefusedWithoutRetry(t *testing.T) {
 	f.stock.expired = true
 
 	err := f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
-		OrderID: f.orderID.String(), TenantID: f.tenantID.String(), PackedByMembershipID: f.actor.String(),
+		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()), PackedByMembershipID: f.actor.String(),
 	})
 
 	require.ErrorIs(t, err, order.ErrStockExpired)

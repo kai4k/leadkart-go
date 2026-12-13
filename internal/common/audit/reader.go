@@ -44,11 +44,23 @@ type Reader interface {
 }
 
 // The two actions of the platform-access trail (ADR 0076 P4): one row per request a platform
-// operator ran in a foreign company through the X-Tenant-Id operator scope.
+// operator ran in a foreign company through the operator scope (the X-Tenant-Id or the path door). A
+// write's row is its one edge write row (ADR 0087).
 const (
 	ActionPlatformScopeRead  = "platform.scope.read"
 	ActionPlatformScopeWrite = "platform.scope.write"
 )
+
+// ActionAPIWrite is the edge row of every other write the API answered (ADR 0087): one row per request
+// with a method other than GET or HEAD that a route answered, success or refusal. An operator's write
+// into a foreign company is the same one row, written as [ActionPlatformScopeWrite].
+const ActionAPIWrite = "api.write"
+
+// ActionBootstrapSuperAdminCreated is the row cmd/bootstrap writes, in the transaction that creates it,
+// when it creates the platform Super Admin (review AUD M-8, ADR 0087): the one authority write that
+// does not pass through the API. No actor (a deploy runs it); the platform company; the new person,
+// membership and role ids.
+const ActionBootstrapSuperAdminCreated = "bootstrap.super_admin_created"
 
 // IsPlatformAccessAction reports whether action is a platform-access row.
 func IsPlatformAccessAction(action string) bool {

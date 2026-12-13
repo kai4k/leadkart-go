@@ -23,7 +23,7 @@ func TestE2E_PlatformReads_NameTheCompanyBesideItsId(t *testing.T) {
 	p := permission.IdentityPermissions.Platform
 	company := f.registerAndLogin(t, "rwnamed")
 	const operatorID = "0190a000-0000-7000-8000-0000000000f1"
-	operator := mintOperatorJWTExact(t, f.Issuer, f.persons, operatorID, []string{p.TenantsView, p.TenantsManage, p.UsersView, p.AuditView}, false)
+	operator := mintOperatorJWTExact(t, f, operatorID, []string{p.TenantsView, p.TenantsManage, p.UsersView, p.AuditView}, false)
 
 	// the person's memberships: the company's name and slug beside tenant_id
 	var mems ports.ListPersonMembershipsResponse

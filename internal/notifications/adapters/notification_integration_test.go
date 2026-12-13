@@ -63,6 +63,7 @@ func TestNotificationRepository_EveryCategoryIsStored(t *testing.T) {
 		notification.CategoryApprovalRequested, notification.CategoryApprovalDecided,
 		notification.CategoryInvoiceDueSoon, notification.CategoryInvoiceOverdue, notification.CategoryChequeBounced,
 		notification.CategoryPurchaseOrderOverdue, notification.CategoryPurchaseBillDue,
+		notification.CategoryEmailChange, notification.CategoryMembersAdded, notification.CategoryMemberSignedInElsewhere,
 	} {
 		require.True(t, c.IsValid(), "%s is in the domain's catalogue", c)
 		n, err := notification.New(notification.NewInput{
@@ -216,4 +217,67 @@ func TestNotificationRepository_MarkReadAndMarkAll(t *testing.T) {
 	count, err := repo.CountUnreadForRecipient(ctx, tid, recipient)
 	require.NoError(t, err)
 	require.Zero(t, count)
+}
+
+// TestNotificationRepository_ReadAllIsMarkReadOnEveryRow is the parity proof for the set-based
+// read-all (the named UpdateAllUnreadForRecipient exception of the repository grammar): on every
+// notification of the recipient, the statement leaves exactly what the aggregate's MarkRead would
+// (unread → read at the given time; read keeps its read_at; dismissed refuses and is unchanged), it
+// counts only the rows MarkRead changes, and it leaves another recipient's notifications alone.
+func TestNotificationRepository_ReadAllIsMarkReadOnEveryRow(t *testing.T) {
+	repo := newNotificationRepo(t)
+	pool := repoFixture(t)
+	tid := seedTenant(t, pool)
+	ctx := tenantCtx(t, tid)
+	recipient, other := membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+
+	var mine []notification.ID
+	for i := range 4 {
+		n := sourcedNotification(t, tid, recipient, membership.ID(""), fixedNow.Add(time.Duration(i)*time.Minute))
+		require.NoError(t, repo.Add(ctx, n))
+		mine = append(mine, n.ID())
+	}
+	theirs := sourcedNotification(t, tid, other, membership.ID(""), fixedNow)
+	require.NoError(t, repo.Add(ctx, theirs))
+	// mine[0], mine[1] stay unread; mine[2] is read earlier; mine[3] is dismissed.
+	require.NoError(t, repo.UpdateByID(ctx, tid, mine[2], func(n *notification.Notification) (bool, error) {
+		return true, n.MarkRead(fixedNow.Add(10 * time.Minute))
+	}))
+	require.NoError(t, repo.UpdateByID(ctx, tid, mine[3], func(n *notification.Notification) (bool, error) {
+		return true, n.Dismiss(fixedNow.Add(11 * time.Minute))
+	}))
+
+	readAt := fixedNow.Add(20 * time.Minute)
+	want := map[notification.ID]*notification.Notification{}
+	var changed int64
+	for _, id := range mine {
+		n, err := repo.GetByID(ctx, tid, id)
+		require.NoError(t, err)
+		before := n.State()
+		// The aggregate's rule: a dismissed notification refuses and stays as it was.
+		if err := n.MarkRead(readAt); err != nil {
+			require.ErrorIs(t, err, notification.ErrInvalidTransition)
+			require.Equal(t, notification.StateDismissed, before)
+		}
+		if n.State() != before {
+			changed++
+		}
+		want[id] = n
+	}
+
+	affected, err := repo.UpdateAllUnreadForRecipient(ctx, tid, recipient, readAt.UnixNano())
+	require.NoError(t, err)
+	require.Equal(t, changed, affected, "read-all counts exactly the rows MarkRead changes")
+	for _, id := range mine {
+		got, err := repo.GetByID(ctx, tid, id)
+		require.NoError(t, err)
+		require.Equal(t, want[id].State(), got.State(), "state of %s", id)
+		require.Equal(t, want[id].ReadAt() == nil, got.ReadAt() == nil, "read_at presence of %s", id)
+		if got.ReadAt() != nil {
+			require.True(t, want[id].ReadAt().Equal(*got.ReadAt()), "read_at of %s: %v, MarkRead gives %v", id, *got.ReadAt(), *want[id].ReadAt())
+		}
+	}
+	got, err := repo.GetByID(ctx, tid, theirs.ID())
+	require.NoError(t, err)
+	require.Equal(t, notification.StateUnread, got.State(), "another recipient's notification is not read")
 }

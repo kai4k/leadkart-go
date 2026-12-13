@@ -18,8 +18,6 @@ package adapters_test
 import (
 	"context"
 	"errors"
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -97,7 +95,7 @@ func TestImportLogRepository_RoundTripAndRLS(t *testing.T) {
 	member := importlog.Actor{MembershipID: membership.ID(uuid.NewString())}
 	staff := importlog.Actor{OperatorPersonID: importlog.PersonID(uuid.NewString())}
 
-	// three users imports a minute apart, one leads import, all of A; one users import of B
+	// three users imports a minute apart, one customers import, all of A; one users import of B
 	var users []*importlog.Entry
 	for i := range 3 {
 		e := newEntry(t, a, "users", t0.Add(time.Duration(i)*time.Minute), member)
@@ -107,7 +105,7 @@ func TestImportLogRepository_RoundTripAndRLS(t *testing.T) {
 		require.NoError(t, repo.Add(t.Context(), e))
 		users = append(users, e)
 	}
-	require.NoError(t, repo.Add(t.Context(), newEntry(t, a, "leads", t0.Add(time.Hour), member)))
+	require.NoError(t, repo.Add(t.Context(), newEntry(t, a, "customers", t0.Add(time.Hour), member)))
 	other := newEntry(t, b, "users", t0.Add(time.Hour), member)
 	require.NoError(t, repo.Add(t.Context(), other))
 
@@ -146,7 +144,7 @@ func TestImportLogRepository_RoundTripAndRLS(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 	require.Equal(t, users[0].ID(), page2[0].ID())
-	leads, err := repo.ListByKind(t.Context(), a, "leads", pagination.Cursor{}, 10)
+	leads, err := repo.ListByKind(t.Context(), a, "customers", pagination.Cursor{}, 10)
 	require.NoError(t, err)
 	require.Len(t, leads, 1)
 }
@@ -184,12 +182,12 @@ func TestImportLogRepository_TheLedgerRecordsAChunkOnce(t *testing.T) {
 	var first, again bool
 	require.NoError(t, tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
 		var err error
-		if first, err = repo.AddChunk(ctx, tid, e.ID(), c); err != nil {
+		if first, err = repo.Chunks().Add(ctx, tid, e.ID(), c); err != nil {
 			return err
 		}
 		return repo.Add(ctx, e)
 	}))
-	again, err := repo.AddChunk(t.Context(), tid, e.ID(), c)
+	again, err := repo.Chunks().Add(t.Context(), tid, e.ID(), c)
 	require.NoError(t, err)
 	require.True(t, first)
 	require.False(t, again, "a chunk id already in the ledger is not recorded again")
@@ -210,9 +208,9 @@ func TestRecordChunk_AnotherCompanysImportIDOpensItsOwnLine(t *testing.T) {
 	e := newEntry(t, a, "users", t0, importlog.Actor{})
 	require.NoError(t, repo.Add(t.Context(), e))
 
-	h := command.NewRecordChunkHandler(tx, repo, repo)
+	h := command.NewRecordChunkHandler(repo.Chunks(), repo)
 	chunk := uuid.New()
-	require.NoError(t, h.Handle(t.Context(), command.ChunkOutcome{TenantID: b, Committed: true, Facts: bulkimport.ChunkFacts{
+	require.NoError(t, recordIn(t, tx, h, command.ChunkOutcome{TenantID: b, Committed: true, Facts: bulkimport.ChunkFacts{
 		ImportID: uuid.MustParse(e.ID().String()), ChunkID: chunk, Kind: bulkimport.KindUsers, FileName: "b.csv", Created: 9, At: t0,
 	}}))
 	mine, err := repo.GetByID(t.Context(), b, e.ID())
@@ -245,17 +243,15 @@ func TestRecordChunk_TheLedgerRowAndTheLineCommitTogether(t *testing.T) {
 		ImportID: importID, ChunkID: chunk, Kind: bulkimport.KindUsers, FileName: "team.csv", Created: 4, At: t0,
 	}}
 
-	err := command.NewRecordChunkHandler(tx, repo, failingLines{repo}).Handle(t.Context(), o)
+	err := recordIn(t, tx, command.NewRecordChunkHandler(repo.Chunks(), failingLines{repo}), o)
 	require.ErrorIs(t, err, errLineWrite)
 	require.False(t, ledgerHolds(t, tx, tid, importlog.ID(importID.String()), chunk.String()), "the ledger kept a chunk whose line was never written")
 
-	require.NoError(t, command.NewRecordChunkHandler(tx, repo, repo).Handle(t.Context(), o), "the redelivery")
+	require.NoError(t, recordIn(t, tx, command.NewRecordChunkHandler(repo.Chunks(), repo), o), "the redelivery")
 	got, err := repo.GetByID(t.Context(), tid, importlog.ID(importID.String()))
 	require.NoError(t, err)
 	require.Equal(t, 4, got.Created())
 }
-
-func silentLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 // The identity chunk events, through the real subscriber, command and repository: two committed
 // chunks (one delivered twice), a refusal, and the refusal of the same command again (the retried
@@ -264,7 +260,7 @@ func silentLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, 
 func TestImportLogSubscriber_FromIdentityEvents(t *testing.T) {
 	t.Parallel()
 	repo, tx := newRepo(t)
-	sub := subscribers.NewIdentityChunksSubscriber(command.NewRecordChunkHandler(tx, repo, repo), silentLog())
+	sub := subscribers.NewIdentityChunksSubscriber(newIngest(t, tx, repo))
 	tid, importID, actor := uuid.New(), uuid.New(), uuid.New()
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	facts := func(chunk uuid.UUID, created, failed int, at time.Time) bulkimport.ChunkFacts {

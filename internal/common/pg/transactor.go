@@ -47,6 +47,12 @@ func NewTransactor(pool *pgxpool.Pool) *Transactor {
 	return &Transactor{pool: pool}
 }
 
+// Pool is the pool the transactor wraps, for a composition-root builder that constructs repositories
+// from the same pool and transactor without naming the driver type. COMPOSITION ROOT ONLY: cmd wiring
+// and the bridge builders call it; a module's app, domain and ports never do (arch gate
+// TestArch_TransactorPoolIsForTheCompositionRoot).
+func (t *Transactor) Pool() *pgxpool.Pool { return t.pool }
+
 // WithinTxPgx opens a transaction, binds tenant context per scope,
 // runs fn, and commits if fn returns nil (rolls back otherwise). If
 // fn returns a non-nil error, the rollback error is intentionally
@@ -175,7 +181,7 @@ var ErrJoinUnscopedTx = errors.New("pg: ambient transaction has no tenant scope"
 // it and nothing is begun or committed here; otherwise it opens a tenant transaction as
 // WithinTxPgxTenant does. A read that always began its own transaction would take a second
 // connection inside the caller's (not atomic with it, and a deadlock on a small pool), which is
-// the trap ADR 0072 names. A tx in ctx opened for another tenant, or without tenant scope, is
+// the trap ADR 0072 named and ADR 0086 Decision 9 keeps closed. A tx in ctx opened for another tenant, or without tenant scope, is
 // refused with [ErrJoinTenantMismatch] / [ErrJoinUnscopedTx] rather than silently used.
 func (t *Transactor) JoinTxPgxTenant(
 	ctx context.Context,

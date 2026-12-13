@@ -47,7 +47,7 @@ func NewInitialiseLeadCreditsHandler(
 	now func() time.Time,
 ) InitialiseLeadCreditsHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewInitialiseLeadCreditsHandler now required")
 	}
 	return InitialiseLeadCreditsHandler{uow: uow, credits: credits, now: now}
 }
@@ -80,7 +80,7 @@ func (h InitialiseLeadCreditsHandler) Handle(
 		if err != nil {
 			return fmt.Errorf("construct credit row: %w", err)
 		}
-		if err := h.credits.UpsertWithVersion(ctx, credit); err != nil {
+		if err := h.credits.Add(ctx, credit); err != nil {
 			// A concurrent insert won the race — re-load + treat as
 			// "already existed" so the subscriber ACKs cleanly. Per
 			// at-least-once delivery doctrine: a competing Initialise

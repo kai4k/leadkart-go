@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -13,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
 // InvoiceOrderCommand advances packed → invoiced: it allocates a gapless
@@ -38,52 +40,60 @@ type InvoiceOrderHandler struct {
 	invoices     invoice.Repository
 	allocator    invoicenumber.Allocator
 	stock        StockExpiryChecker
+	mrp          HeldStockMRPReader
+	parties      SupplyStatesReader
 	terms        InvoiceTermsReader
 	now          func() time.Time
 	newInvoiceID func() invoice.ID
 }
 
-// NewInvoiceOrderHandler wires the handler. stock is required: the invoice is issued by
-// an event that can arrive after the printed month of a held batch has ended, so the
-// guard that runs at the pack runs here too (auto-invoice, the manual route and the
-// consignment saga's ensure-invoiced all pass through this handler).
-func NewInvoiceOrderHandler(
-	uow pg.UnitOfWork, orders order.Repository, invoices invoice.Repository,
-	allocator invoicenumber.Allocator, stock StockExpiryChecker, terms InvoiceTermsReader, now func() time.Time, newInvoiceID func() invoice.ID,
-) InvoiceOrderHandler {
-	if stock == nil {
-		panic("command: NewInvoiceOrderHandler stock guard required")
-	}
-	if terms == nil {
-		panic("command: NewInvoiceOrderHandler invoice terms required")
-	}
-	if now == nil {
-		now = time.Now
-	}
-	return InvoiceOrderHandler{uow: uow, orders: orders, invoices: invoices, allocator: allocator, stock: stock, terms: terms, now: now, newInvoiceID: newInvoiceID}
+// InvoiceOrderDeps are what an invoice is checked against before it is issued: the batches the order
+// holds (their expiry, stock; their MRP, mrp) and the parties as they are recorded now (parties).
+type InvoiceOrderDeps struct {
+	Stock   StockExpiryChecker
+	MRP     HeldStockMRPReader
+	Parties SupplyStatesReader
+	Terms   InvoiceTermsReader
 }
 
-// Handle mints the invoice + attaches it, atomically.
+// NewInvoiceOrderHandler wires the handler. Every dep is required: the invoice is issued by an event
+// that can arrive after the printed month of a held batch has ended, or after the company or the
+// customer lost a field invoicing needs, so the guards run here (auto-invoice, the manual route and
+// the consignment saga's ensure-invoiced all pass through this handler).
+func NewInvoiceOrderHandler(
+	uow pg.UnitOfWork, orders order.Repository, invoices invoice.Repository,
+	allocator invoicenumber.Allocator, deps InvoiceOrderDeps, now func() time.Time, newInvoiceID func() invoice.ID,
+) InvoiceOrderHandler {
+	if deps.Stock == nil || deps.MRP == nil || deps.Parties == nil || deps.Terms == nil {
+		panic("command: NewInvoiceOrderHandler stock, MRP, parties and invoice terms required")
+	}
+	if now == nil {
+		panic("NewInvoiceOrderHandler requires a clock")
+	}
+	return InvoiceOrderHandler{
+		uow: uow, orders: orders, invoices: invoices, allocator: allocator, stock: deps.Stock, mrp: deps.MRP,
+		parties: deps.Parties, terms: deps.Terms, now: now, newInvoiceID: newInvoiceID,
+	}
+}
+
+// Handle mints the invoice + attaches it, atomically. Before it does, in this order: the company has
+// its GSTIN and state, the buyer its state, every held batch an MRP (each a [*completeness.MissingError]
+// of invoicing), and no held batch is past its printed expiry ([order.ErrStockExpired]).
 func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand) (InvoiceOrderResult, error) {
 	if cmd.TenantID == "" {
 		return InvoiceOrderResult{}, errors.New("orders invoice_order: tenant id required")
 	}
+	// Identity reads on a connection of its own: asked before the transaction takes one.
+	seller, err := h.parties.Seller(ctx, cmd.TenantID)
+	if err != nil {
+		return InvoiceOrderResult{}, fmt.Errorf("orders invoice_order: read the company: %w", err)
+	}
 	var result InvoiceOrderResult
-	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		now := h.now().UTC()
 		return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
-			// No tax invoice on expired stock, however late this runs. Asked here, after the
-			// order row is locked and inside the transaction that commits the invoice, so the
-			// month cannot end between the question and the commit. Both Inventory reads (the
-			// held batches, the company's expiry rule) join this transaction through ctx: no
-			// second pooled connection is taken. A consume that ran before the expiry has
-			// drained the hold, so its invoice still passes.
-			expired, err := h.stock.HoldsExpiredStock(ctx, cmd.TenantID, cmd.OrderID)
-			if err != nil {
-				return false, fmt.Errorf("check held stock expiry: %w", err)
-			}
-			if expired {
-				return false, order.ErrStockExpired
+			if err := h.check(ctx, cmd, seller, o); err != nil {
+				return false, err
 			}
 			num, err := h.allocator.Allocate(ctx, cmd.TenantID, invoicenumber.FromDate(now), invoicenumber.KindInvoice)
 			if err != nil {
@@ -130,4 +140,36 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 		return InvoiceOrderResult{}, fmt.Errorf("orders invoice_order: %w", err)
 	}
 	return result, nil
+}
+
+// check runs the guards of [InvoiceOrderHandler.Handle] on the locked order. The CRM and Inventory
+// reads join this transaction through ctx: no second pooled connection is taken. The stock is asked
+// after the order row is locked, inside the transaction that commits the invoice, so the month cannot
+// end between the question and the commit; a consume that ran before the expiry has drained the hold,
+// so its invoice still passes.
+func (h InvoiceOrderHandler) check(ctx context.Context, cmd InvoiceOrderCommand, seller quotation.Seller, o *order.Order) error {
+	buyer, err := h.parties.Buyer(ctx, cmd.TenantID, string(o.CustomerLeadID()))
+	if err != nil {
+		return fmt.Errorf("read the customer: %w", err)
+	}
+	if err := quotation.CheckInvoiceParties(seller, buyer); err != nil {
+		return err
+	}
+	b, missing, err := h.mrp.HeldBatchWithoutMRP(ctx, cmd.TenantID, cmd.OrderID)
+	if err != nil {
+		return fmt.Errorf("check held stock MRP: %w", err)
+	}
+	if missing {
+		return &completeness.MissingError{
+			Kind: completeness.KindBatch, RecordID: b.ID, RecordName: b.Number, Field: quotation.FieldMRP, Action: completeness.ActionInvoicing,
+		}
+	}
+	expired, err := h.stock.HoldsExpiredStock(ctx, cmd.TenantID, cmd.OrderID)
+	if err != nil {
+		return fmt.Errorf("check held stock expiry: %w", err)
+	}
+	if expired {
+		return order.ErrStockExpired
+	}
+	return nil
 }

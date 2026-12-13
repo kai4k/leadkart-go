@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -53,6 +54,9 @@ type TenantView struct {
 	// Version counts the section edits that changed the company (C5-1); a section PATCH sends it back
 	// as expected_version.
 	Version int64
+
+	// MissingFields is the company's own gaps (completeness field codes: tenant), in order; computed.
+	MissingFields []string
 }
 
 // AdminAddressView is the postal-address projection in TenantView.
@@ -78,11 +82,11 @@ type PasswordPolicyView struct {
 
 // GetTenantHandler runs the read.
 type GetTenantHandler struct {
-	tenants tenant.Repository
+	tenants CompanyReader
 }
 
 // NewGetTenantHandler wires the handler.
-func NewGetTenantHandler(tenants tenant.Repository) GetTenantHandler {
+func NewGetTenantHandler(tenants CompanyReader) GetTenantHandler {
 	if tenants == nil {
 		panic("query: NewGetTenantHandler tenants repository required")
 	}
@@ -115,11 +119,11 @@ type GetTenantBySlugQuery struct {
 // GetTenantBySlugHandler runs the slug read. Returns
 // [tenant.ErrNotFound] when no row matches.
 type GetTenantBySlugHandler struct {
-	tenants tenant.Repository
+	tenants CompanyBySlugReader
 }
 
 // NewGetTenantBySlugHandler wires the handler.
-func NewGetTenantBySlugHandler(tenants tenant.Repository) GetTenantBySlugHandler {
+func NewGetTenantBySlugHandler(tenants CompanyBySlugReader) GetTenantBySlugHandler {
 	if tenants == nil {
 		panic("query: NewGetTenantBySlugHandler tenants repository required")
 	}
@@ -185,5 +189,7 @@ func projectTenant(t *tenant.Tenant) TenantView {
 		DateFormat: prefs.DateFormat(),
 		Currency:   prefs.Currency(),
 		Version:    t.Version(),
+
+		MissingFields: completeness.Fields(t.MissingFields()),
 	}
 }

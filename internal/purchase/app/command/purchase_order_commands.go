@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -43,10 +44,12 @@ func (s itemStamper) facts(ctx context.Context, tenantID tenant.ID, kind, itemID
 		return itemFacts{}, err
 	}
 	d := m.Details()
-	return itemFacts{ItemFacts: ItemFacts{Name: d.Name, HSN: d.HSN, GSTRateBps: d.GSTRateBps, Active: m.IsActive()}, Unit: d.Unit}, nil
+	return itemFacts{ItemFacts: ItemFacts{Name: d.Name, HSN: d.HSN, GSTRateBps: d.GSTRateBps, GSTRateSet: true, Active: m.IsActive()}, Unit: d.Unit}, nil
 }
 
-// activeFacts is [itemStamper.facts] refused when the item is inactive.
+// activeFacts is [itemStamper.facts] refused when the item is inactive, and when it has no GST rate: a
+// purchase line taxes with it, so a product imported without one is the one missing_field problem,
+// never a silent 0% input tax (preflight H2). A missing HSN alone does not stop purchasing.
 func (s itemStamper) activeFacts(ctx context.Context, tenantID tenant.ID, kind, itemID string) (itemFacts, error) {
 	f, err := s.facts(ctx, tenantID, kind, itemID)
 	if err != nil {
@@ -57,6 +60,11 @@ func (s itemStamper) activeFacts(ctx context.Context, tenantID tenant.ID, kind, 
 			return itemFacts{}, ErrProductInactive
 		}
 		return itemFacts{}, material.ErrInactive
+	}
+	if !f.GSTRateSet {
+		return itemFacts{}, &completeness.MissingError{
+			Kind: completeness.KindProduct, RecordID: itemID, RecordName: f.Name, Field: fieldGSTRate, Action: completeness.ActionPurchasing,
+		}
 	}
 	return f, nil
 }
@@ -70,9 +78,14 @@ type POLine struct {
 	RatePaise  int64
 }
 
-func stampPOLines(ctx context.Context, st itemStamper, tenantID tenant.ID, in []POLine) ([]purchaseorder.LineInput, error) {
+// stampPOLines stamps the lines from the masters, refusing a medicine the supplier's kind does not
+// supply ([refuseMedicineFrom]).
+func stampPOLines(ctx context.Context, st itemStamper, tenantID tenant.ID, sup *supplier.Supplier, in []POLine) ([]purchaseorder.LineInput, error) {
 	out := make([]purchaseorder.LineInput, 0, len(in))
-	for _, l := range in {
+	for i, l := range in {
+		if err := refuseMedicineFrom(sup, i, l.Kind == purchaseorder.LineProduct); err != nil {
+			return nil, err
+		}
 		f, err := st.activeFacts(ctx, tenantID, string(l.Kind), l.ItemID)
 		if err != nil {
 			return nil, err
@@ -145,19 +158,20 @@ type CreatePurchaseOrderHandler struct {
 	newID     func() purchaseorder.ID
 }
 
-// NewCreatePurchaseOrderHandler wires the handler; newID is required, now nil → time.Now.
+// NewCreatePurchaseOrderHandler wires the handler; newID is required, now is required.
 func NewCreatePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductFinder, materials material.Repository, numbers docnumber.Allocator, now func() time.Time, newID func() purchaseorder.ID) CreatePurchaseOrderHandler {
 	if newID == nil {
 		panic("command: NewCreatePurchaseOrderHandler newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return CreatePurchaseOrderHandler{uow: uow, orders: orders, suppliers: suppliers, stamper: itemStamper{products: products, materials: materials},
 		numbers: numbers, now: now, newID: newID}
 }
 
-// Handle creates the draft. supplier.ErrNotFound / ErrSupplierInactive, ErrProductNotFound /
+// Handle creates the draft. supplier.ErrNotFound / ErrSupplierInactive, a [*LineError] (a medicine from a
+// packing or other supplier), ErrProductNotFound /
 // ErrProductInactive, material.ErrNotFound / ErrInactive, purchaseorder.ErrInvalid.
 func (h CreatePurchaseOrderHandler) Handle(ctx context.Context, cmd CreatePurchaseOrderCommand) (CreatePurchaseOrderResult, error) {
 	if err := requireTenant("create purchase order", cmd.TenantID); err != nil {
@@ -165,10 +179,11 @@ func (h CreatePurchaseOrderHandler) Handle(ctx context.Context, cmd CreatePurcha
 	}
 	var out CreatePurchaseOrderResult
 	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
-		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID); err != nil {
+		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.SupplierID)
+		if err != nil {
 			return err
 		}
-		lines, err := stampPOLines(ctx, h.stamper, cmd.TenantID, cmd.Lines)
+		lines, err := stampPOLines(ctx, h.stamper, cmd.TenantID, sup, cmd.Lines)
 		if err != nil {
 			return err
 		}
@@ -226,10 +241,10 @@ type ChangePurchaseOrderHandler struct {
 	now       func() time.Time
 }
 
-// NewChangePurchaseOrderHandler wires the handler; now nil → time.Now.
+// NewChangePurchaseOrderHandler wires the handler; now is required.
 func NewChangePurchaseOrderHandler(uow pg.TenantUnitOfWork, orders purchaseorder.Repository, suppliers supplier.Repository, products ProductFinder, materials material.Repository, now func() time.Time) ChangePurchaseOrderHandler {
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return ChangePurchaseOrderHandler{uow: uow, orders: orders, suppliers: suppliers, stamper: itemStamper{products: products, materials: materials}, now: now}
 }
@@ -253,17 +268,25 @@ func (h ChangePurchaseOrderHandler) Handle(ctx context.Context, cmd ChangePurcha
 func (h ChangePurchaseOrderHandler) apply(ctx context.Context, po *purchaseorder.PurchaseOrder, cmd ChangePurchaseOrderCommand, now time.Time) error {
 	switch cmd.Change {
 	case POEdit:
-		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.Edit.SupplierID); err != nil {
+		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.Edit.SupplierID)
+		if err != nil {
 			return err
 		}
-		lines, err := stampPOLines(ctx, h.stamper, cmd.TenantID, cmd.Edit.Lines)
+		lines, err := stampPOLines(ctx, h.stamper, cmd.TenantID, sup, cmd.Edit.Lines)
 		if err != nil {
 			return err
 		}
 		return po.Edit(purchaseorder.Details{SupplierID: cmd.Edit.SupplierID, ExpectedOn: cmd.Edit.ExpectedOn, Notes: cmd.Edit.Notes, Lines: lines}, now)
 	case POPlace:
-		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, po.SupplierID()); err != nil {
+		sup, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, po.SupplierID())
+		if err != nil {
 			return err
+		}
+		// the supplier's kind may have changed since the draft was written
+		for i, l := range po.Lines() {
+			if err := refuseMedicineFrom(sup, i, l.Kind == purchaseorder.LineProduct); err != nil {
+				return err
+			}
 		}
 		return po.Place(now)
 	case POCancel:

@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -152,6 +154,7 @@ func TestImportWrites_AddManyRoundTrip(t *testing.T) {
 	require.NoError(t, r.writeChunk(t, ps, ms, historyOf(r.tn, ms, imp)))
 
 	ctx := ctxOf(t, r.tn)
+	logins := adapters.NewLoginRepository(r.pool, r.tx)
 	for i, want := range ms {
 		got, err := r.members.GetByID(ctx, r.tn, want.ID())
 		require.NoError(t, err)
@@ -160,12 +163,12 @@ func TestImportWrites_AddManyRoundTrip(t *testing.T) {
 		require.ElementsMatch(t, []role.ID{r.role, role2}, got.RoleAssignments())
 		require.Equal(t, want.ReportsTo(), got.ReportsTo(), "row %d", i)
 
-		// persons.password_hash IS NULL: the read hydrates only NULL as "no credential"; any
-		// stored string, the empty one included, is a hash or a hydration error.
+		// ADR 0079 amendment: an imported member has no login (no membership_logins row) until
+		// activation issues one; the person is active (an eligible reporting manager).
+		_, err = logins.GetByID(t.Context(), want.ID())
+		require.ErrorIs(t, err, login.ErrNotFound)
 		p, err := r.persons.GetByID(t.Context(), ps[i].ID())
 		require.NoError(t, err)
-		require.False(t, p.HasCredential())
-		require.False(t, p.MaySignIn())
 		require.True(t, p.IsActive())
 	}
 	rows, err := r.history.ListForMember(ctx, r.tn, ms[2].ID(), pagination.FirstPageSortValue(), pagination.FirstPageID, 10)
@@ -174,19 +177,18 @@ func TestImportWrites_AddManyRoundTrip(t *testing.T) {
 	require.Equal(t, ms[0].ID(), rows[0].ManagerID)
 	require.Equal(t, imp, rows[0].BatchID)
 
-	// Activation issues the credential: the NULL becomes the issued hash (Plan 1 Task 5 writes it
-	// through UpdateByID, the path exercised here).
+	// Activation issues the credential: the membership's login is written with the issued hash
+	// (Plan 1 Task 5 writes it through UpdateByID, the path exercised here).
 	hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA")
 	require.NoError(t, err)
-	issue := person.InitialPasswordIssue{TenantID: r.tn.String(), MembershipID: ms[0].ID().String()}
-	require.NoError(t, r.persons.UpdateByID(t.Context(), ps[0].ID(), func(p *person.Person) (bool, error) {
-		return true, p.IssueInitialPassword(hash, issue, testNow.Add(72*time.Hour), testNow)
+	require.NoError(t, logins.UpdateByID(t.Context(), login.OwnerOf(ms[0]), func(l *login.Login) (bool, error) {
+		return true, l.IssueInitialPassword(hash, "", testNow.Add(72*time.Hour), testNow)
 	}))
-	p, err := r.persons.GetByID(t.Context(), ps[0].ID())
+	l, err := logins.GetByID(t.Context(), ms[0].ID())
 	require.NoError(t, err)
-	require.True(t, p.HasCredential())
-	require.Equal(t, hash, p.PasswordHash())
-	require.True(t, p.MustChangePassword())
+	require.True(t, l.HasCredential())
+	require.Equal(t, hash, l.PasswordHash())
+	require.True(t, l.MustChangePassword())
 }
 
 func TestImportWrites_AddManyIsOneStatementPerTable(t *testing.T) {
@@ -283,44 +285,53 @@ func TestImportWrites_ListByEmailsInTenantOnly(t *testing.T) {
 	require.Len(t, fromB, 2)
 }
 
-// Pre-flight F7: only a person Active in another company is "person_existed".
-func TestImportWrites_ListActiveTenantsForPersons(t *testing.T) {
+// Owner decision 2026-12-08: each person's CURRENT memberships (Active and Inactive, never Left),
+// with their status, ordered by tenant: the import's staff refusal and person_existed warning.
+func TestImportWrites_ListCurrentRefsForPersons(t *testing.T) {
 	t.Parallel()
 	r := newImportRig(t, repoFixture(t))
 	tnB, tnC, tnD := seedTenant(t, r.tenants).ID(), seedTenant(t, r.tenants).ID(), seedTenant(t, r.tenants).ID()
 	ps := awaiting(t, 2)
 	require.NoError(t, r.persons.AddMany(t.Context(), ps))
 	x, nowhere := ps[0], ps[1]
-	for tn, state := range map[tenant.ID]func(*membership.Membership) error{
-		tnB: func(*membership.Membership) error { return nil },
-		tnC: func(m *membership.Membership) error { return m.SwitchOff("switched off", testNow) },
-		tnD: func(m *membership.Membership) error { return m.MarkLeft("left", membership.HandoverPlan{}, testNow) },
+	var want []membership.Ref
+	for _, c := range []struct {
+		tn    tenant.ID
+		state func(*membership.Membership) error
+	}{
+		{tnB, func(*membership.Membership) error { return nil }},
+		{tnC, func(m *membership.Membership) error { return m.SwitchOff("switched off", testNow) }},
+		{tnD, func(m *membership.Membership) error { return m.MarkLeft("left", membership.HandoverPlan{}, testNow) }},
 	} {
-		m, err := membership.New(membership.ID(ids.NewV7().String()), x.ID(), tn, membership.ID(""), testNow)
+		m, err := membership.New(membership.ID(ids.NewV7().String()), x.ID(), c.tn, membership.ID(""), testNow)
 		require.NoError(t, err)
-		require.NoError(t, state(m))
-		require.NoError(t, r.members.Add(ctxOf(t, tn), m))
+		require.NoError(t, c.state(m))
+		require.NoError(t, r.members.Add(ctxOf(t, c.tn), m))
+		if m.Status().IsCurrent() {
+			want = append(want, membership.RefOf(m))
+		}
 	}
-	want := map[person.ID][]tenant.ID{x.ID(): {tnB}}
+	slices.SortFunc(want, func(a, b membership.Ref) int { return strings.Compare(a.TenantID.String(), b.TenantID.String()) })
+	wantMap := map[person.ID][]membership.Ref{x.ID(): want}
 
-	got, err := r.members.ListActiveTenantsForPersons(t.Context(), []person.ID{x.ID(), nowhere.ID()})
+	got, err := r.members.ListCurrentRefsForPersons(t.Context(), []person.ID{x.ID(), nowhere.ID()})
 	require.NoError(t, err)
-	require.Equal(t, want, got)
+	require.Equal(t, wantMap, got)
 
 	// The import's platform-scoped unit of work: the same answer on the caller's transaction.
 	require.NoError(t, r.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
-		inTx, err := r.members.ListActiveTenantsForPersons(ctx, []person.ID{x.ID(), nowhere.ID()})
+		inTx, err := r.members.ListCurrentRefsForPersons(ctx, []person.ID{x.ID(), nowhere.ID()})
 		require.NoError(t, err)
-		require.Equal(t, want, inTx)
+		require.Equal(t, wantMap, inTx)
 		return nil
 	}))
 	// A tenant-scoped unit of work would confine the read to one tenant: refused, not answered.
 	err = r.tx.WithinTx(ctxOf(t, r.tn), pg.TxScopeTenant, func(ctx context.Context) error {
-		_, err := r.members.ListActiveTenantsForPersons(ctx, []person.ID{x.ID()})
+		_, err := r.members.ListCurrentRefsForPersons(ctx, []person.ID{x.ID()})
 		return err
 	})
 	require.ErrorIs(t, err, pg.ErrJoinNotPlatformTx)
-	got, err = r.members.ListActiveTenantsForPersons(t.Context(), nil)
+	got, err = r.members.ListCurrentRefsForPersons(t.Context(), nil)
 	require.NoError(t, err)
 	require.Empty(t, got)
 }

@@ -1,0 +1,13 @@
+package bridges
+
+import invapp "github.com/leadkart/leadkart-go/internal/inventory/app"
+
+// A builtin and a local helper are not bridges: handing a handler to them is wiring's own business.
+func collect(a invapp.Application) []any {
+	var subs []any
+	subs = append(subs, a.Commands.ShipForDispatch)
+	register(a.Commands.ShipForDispatch)
+	return subs
+}
+
+func register(h any) {}

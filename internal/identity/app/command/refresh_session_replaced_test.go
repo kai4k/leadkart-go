@@ -21,7 +21,7 @@ func TestRefresh_ASessionEndedBySignInElsewhereAnswersSessionReplaced(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	signInElsewhere(t, rig, fx.person.ID())
+	signInElsewhere(t, rig, fx)
 	if err := rig.families.UpdateByID(t.Context(), fam.ID(), func(f *refreshtoken.Family) (bool, error) {
 		return true, f.Revoke(refreshtoken.RevokeReasonSessionReplaced, testNow)
 	}); err != nil {
@@ -45,7 +45,7 @@ func TestRefresh_ASessionEndedByACompanySwitchAnswersSessionReplaced(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	signInElsewhere(t, rig, fx.person.ID())
+	signInElsewhere(t, rig, fx)
 	if err := rig.families.UpdateByID(t.Context(), fam.ID(), func(f *refreshtoken.Family) (bool, error) {
 		return true, f.Revoke(refreshtoken.RevokeReasonCompanySwitched, testNow)
 	}); err != nil {
@@ -69,7 +69,7 @@ func TestRefresh_AFamilyThatIsNotTheCurrentSessionIsEndedAsReplaced(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	signInElsewhere(t, rig, fx.person.ID())
+	signInElsewhere(t, rig, fx)
 
 	res, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext})
 	if !errors.Is(err, command.ErrRefreshRejected) || !errors.Is(err, command.ErrSessionReplaced) {
@@ -101,18 +101,36 @@ func TestRefresh_TheTokenNamesTheCurrentSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claims.FamilyID == "" || person.SessionID(claims.FamilyID) != p.CurrentSession() {
-		t.Fatalf("family_id %q, want the current session %q", claims.FamilyID, p.CurrentSession())
+	if claims.FamilyID == "" || person.SessionID(claims.FamilyID) != onlySession(t, p) {
+		t.Fatalf("family_id %q, want the current session %q", claims.FamilyID, onlySession(t, p))
 	}
 }
 
-// signInElsewhere makes a new session the person's current one, as a sign-in on another
-// device does.
-func signInElsewhere(t *testing.T, rig *refreshRig, id person.ID) {
+// signInElsewhere makes a new session the current one of the fixture's login, as a
+// sign-in on another device does.
+func signInElsewhere(t *testing.T, rig *refreshRig, fx refreshFixture) {
+	t.Helper()
+	startSessionIn(t, rig, fx.person.ID(), person.SessionCompany{TenantID: fx.tenant.ID().String(), MembershipID: fx.mem.ID().String()})
+}
+
+func startSessionIn(t *testing.T, rig *refreshRig, id person.ID, in person.SessionCompany) {
 	t.Helper()
 	if err := rig.persons.UpdateByID(t.Context(), id, func(p *person.Person) (bool, error) {
-		return true, p.StartSession(person.SessionID(ids.NewV7().String()), testNow)
+		return true, p.StartSession(person.SessionID(ids.NewV7().String()), in, testNow)
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// One device per login (fix round 1, I1): a session the same person opened in another
+// company leaves this one current, and its refresh succeeds.
+func TestRefresh_ASessionInAnotherCompanyLeavesThisOneCurrent(t *testing.T) {
+	t.Parallel()
+	rig := newRefreshRig(t)
+	fx := seedFullRefreshFixture(t, rig)
+	startSessionIn(t, rig, fx.person.ID(), person.SessionCompany{TenantID: ids.NewV7().String(), MembershipID: ids.NewV7().String()})
+
+	if _, err := rig.handler.Handle(t.Context(), command.RefreshCommand{RefreshTokenPlain: fx.plaintext}); err != nil {
+		t.Fatalf("refresh after a sign-in in another company = %v, want success", err)
 	}
 }

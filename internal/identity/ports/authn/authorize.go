@@ -2,11 +2,14 @@ package authn
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/actclaim"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -212,6 +215,29 @@ func RequirePermissionOrSelf(verifier Verifier, validator StampValidator, pathVa
 	}
 }
 
+// teamReader is the reporting-tree read the two resolvers below pass to common/leadscope; each
+// caller hands in its own module's TeamReader port (ports declare no exported interface).
+type teamReader interface {
+	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
+}
+
+// subtreeUnder reads the reporting tree under root for the two resolvers below (common/leadscope
+// is pure; root is the input's TeamRoot). "" reads nothing. A team tier with no reader is a
+// wiring error, never a silent downgrade to own.
+func subtreeUnder(ctx context.Context, team teamReader, tenantID tenancy.ID, root string) ([]hierarchy.Node, error) {
+	if root == "" {
+		return nil, nil
+	}
+	if team == nil {
+		return nil, errors.New("authn: a team tier needs a TeamReader")
+	}
+	nodes, err := team.Subtree(ctx, tenantID, root)
+	if err != nil {
+		return nil, fmt.Errorf("authn: list team: %w", err)
+	}
+	return nodes, nil
+}
+
 // ResolveLeadScope is the ONE place a caller's permissions become the scope of
 // lead-linked records they may read (ADR 0075, 0076): perms.ReadAll (or operator
 // reach, or tenant.admin through [Satisfies]) = the whole company; perms.ReadTeam
@@ -222,13 +248,17 @@ func RequirePermissionOrSelf(verifier Verifier, validator StampValidator, pathVa
 // nothing. The see-everything set (Owner and the Administrator tier through
 // tenant.admin, Super Admin and platform users holding platform.tenants.view)
 // is all-scope here, so no module has to name it.
-func ResolveLeadScope(ctx context.Context, team leadscope.TeamReader, perms leadscope.Perms) (leadscope.Scope, error) {
+func ResolveLeadScope(ctx context.Context, team teamReader, perms leadscope.Perms) (leadscope.Scope, error) {
 	in, ok := LeadScopeInput(ctx, perms)
 	if !ok {
 		return leadscope.Scope{}, nil
 	}
 	tenantID, _ := EffectiveTenantID(ctx)
-	return leadscope.Resolve(ctx, team, tenancy.ID(tenantID), in)
+	nodes, err := subtreeUnder(ctx, team, tenancy.ID(tenantID), in.TeamRoot())
+	if err != nil {
+		return leadscope.Scope{}, err
+	}
+	return leadscope.Resolve(in, nodes), nil
 }
 
 // ReachPerms names the permissions of one write about members: Company is the company-wide
@@ -243,7 +273,7 @@ type ReachPerms struct {
 // member; perms.Company reaches every member the caller strictly outranks (the rank is the
 // caller's authority, an impersonation session Admin-equivalent); perms.Team the caller's
 // subtree. A read scope (read_all) widens nothing here. Without claims it reaches nobody.
-func ResolveReach(ctx context.Context, team leadscope.TeamReader, perms ReachPerms) (leadscope.Reach, error) {
+func ResolveReach(ctx context.Context, team teamReader, perms ReachPerms) (leadscope.Reach, error) {
 	c, ok := ClaimsFromContext(ctx)
 	if !ok {
 		return leadscope.Reach{}, nil
@@ -256,7 +286,11 @@ func ResolveReach(ctx context.Context, team leadscope.TeamReader, perms ReachPer
 		Team:         perms.Team != "" && Satisfies(ctx, perms.Team),
 	}
 	tenantID, _ := EffectiveTenantID(ctx)
-	return leadscope.ResolveReach(ctx, team, tenancy.ID(tenantID), in)
+	nodes, err := subtreeUnder(ctx, team, tenancy.ID(tenantID), in.TeamRoot())
+	if err != nil {
+		return leadscope.Reach{}, err
+	}
+	return leadscope.ResolveReach(in, nodes), nil
 }
 
 // LeadScopeInput is what [ResolveLeadScope] resolves: the caller's own membership and which scope
@@ -380,5 +414,6 @@ func bindTenant(r *http.Request, c *jwt.Claims, canonicalTenant string) *http.Re
 			ctx = actclaim.WithContext(ctx, actclaim.Claim{OperatorID: c.Subject, Reason: ScopeActReasonPath})
 		}
 	}
+	noteActor(ctx)
 	return r.WithContext(ctx)
 }

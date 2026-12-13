@@ -10,7 +10,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/passwordpolicy"
@@ -45,6 +47,7 @@ type b2RegisterDeps struct {
 	memberships membership.Repository
 	roles       role.Repository
 	families    refreshtoken.Repository
+	logins      *logintest.FakeRepository
 }
 
 func b2NewRegisterDeps() b2RegisterDeps {
@@ -55,12 +58,13 @@ func b2NewRegisterDeps() b2RegisterDeps {
 		memberships: membershiptest.NewFakeRepository(),
 		roles:       roletest.NewFakeRepository(),
 		families:    refreshtokentest.NewFakeRepository(),
+		logins:      logintest.NewFakeRepository(),
 	}
 }
 
 func b2NewRegisterHandler(d b2RegisterDeps) command.RegisterTenantHandler {
 	return command.NewRegisterTenantHandler(
-		d.uow, d.tenants, d.persons, d.memberships, d.roles, d.families,
+		d.uow, d.tenants, d.persons, d.memberships, d.roles, d.families, d.logins,
 		func() time.Time { return testNow },
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
@@ -207,11 +211,7 @@ var errB2RegTenant = errors.New("b2: synthetic infrastructure failure (register_
 // reuse + conflict branches.
 func b2PrebuiltPerson(t *testing.T, addr email.Address, pid person.ID) *person.Person {
 	t.Helper()
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=1$c29tZXNhbHQAAAAA$WjQXjLDXrEPYz8KGRwl9N6c1L+sM5n5L0c0kMmH3vLU")
-	if err != nil {
-		t.Fatalf("NewPasswordHash: %v", err)
-	}
-	p, err := person.New(pid, addr, "Existing", "User", hash, testNow)
+	p, err := person.New(pid, addr, "Existing", "User", testNow)
 	if err != nil {
 		t.Fatalf("person.New: %v", err)
 	}
@@ -254,13 +254,13 @@ func TestRegisterTenant_HappyPath_FreshPerson(t *testing.T) {
 	if p.Email().String() != cmd.AdminEmail.String() {
 		t.Errorf("person email = %q, want %q", p.Email().String(), cmd.AdminEmail.String())
 	}
-	if !p.MustChangePassword() {
-		t.Error("admin Person MUST be flagged MustChangePassword (BRD line 241 / ADR 0053)")
-	}
 
 	m, err := deps.memberships.GetByID(t.Context(), out.TenantID, out.MembershipID)
 	if err != nil {
 		t.Fatalf("memberships.GetByID: %v", err)
+	}
+	if l := loginOf(t, deps.logins, m.ID()); !l.MustChangePassword() || !l.HasCredential() || l.PersonID() != p.ID() {
+		t.Error("the owner's login MUST hold the onboarding password, flagged MustChangePassword (BRD line 241 / ADR 0053)")
 	}
 	if m.PersonID() != out.PersonID {
 		t.Errorf("membership.PersonID = %v, want %v", m.PersonID(), out.PersonID)
@@ -313,10 +313,10 @@ func TestRegisterTenant_GetByEmail_NonNotFoundError_Wrapped(t *testing.T) {
 	}
 }
 
-// ADR 0079 (pre-flight F7): an owner Active in another company owns the new company with the login
-// they have: the typed onboarding password is not set, their credential and sessions untouched,
-// PersonExisted.
-func TestRegisterTenant_OwnerActiveElsewhereKeepsTheirPassword(t *testing.T) {
+// ADR 0079 amendment, goal 7: an owner Active in another company owns the new company with a login
+// of its own: the typed onboarding password is this company's, to change at the first sign-in.
+// Their login and sessions in the other company are untouched.
+func TestRegisterTenant_OwnerActiveElsewhereGetsTheirOwnLoginHere(t *testing.T) {
 	t.Parallel()
 	deps := b2NewRegisterDeps()
 	cmd := b2RegisterCmd(t)
@@ -332,26 +332,28 @@ func TestRegisterTenant_OwnerActiveElsewhereKeepsTheirPassword(t *testing.T) {
 	if err := deps.memberships.Add(t.Context(), m); err != nil {
 		t.Fatalf("seed active membership: %v", err)
 	}
+	elsewhere := seedPassword(t, deps.logins, m, "their-own-password")
 	families := refreshtokentest.NewFakeRepository()
-	fam := seedActiveFamily(t, families, existing.ID())
+	fam := seedFamilyIn(t, families, existing.ID(), m.TenantID())
 	deps.families = families
 
 	out, err := b2NewRegisterHandler(deps).Handle(t.Context(), cmd)
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if !out.PersonExisted || out.PersonID != existing.ID() {
-		t.Fatalf("result %+v, want the existing person, PersonExisted", out)
+	if out.PersonID != existing.ID() {
+		t.Fatalf("result %+v, want the existing person", out)
 	}
-	got, err := deps.persons.GetByID(t.Context(), existing.ID())
-	if err != nil {
-		t.Fatal(err)
+	here := loginOf(t, deps.logins, out.MembershipID)
+	if !here.HasCredential() || !here.MustChangePassword() || argon2.Verify(cmd.AdminPassword, here.PasswordHash().String()) != nil {
+		t.Fatal("the new company's login does not hold the typed onboarding password")
 	}
-	if got.PasswordHash() != existing.PasswordHash() || !got.SecurityStamp().Equal(existing.SecurityStamp()) || got.MustChangePassword() {
-		t.Fatal("the credential of an owner active elsewhere changed")
+	got := loginOf(t, deps.logins, m.ID())
+	if got.PasswordHash() != elsewhere.PasswordHash() || got.SecurityStamp() != elsewhere.SecurityStamp() || got.MustChangePassword() {
+		t.Fatal("the login of the other company changed")
 	}
 	if f, _ := families.GetByID(t.Context(), fam); f == nil || f.IsRevoked() {
-		t.Fatal("the sessions of an owner active elsewhere ended")
+		t.Fatal("the sessions of the other company ended")
 	}
 }
 
@@ -493,7 +495,7 @@ func TestNewRegisterTenantHandler_PanicsOnNilFactories(t *testing.T) {
 				fM = nil
 			}
 			_ = command.NewRegisterTenantHandler( // arch-test:ignore-err - panic-on-construct test
-				deps.uow, deps.tenants, deps.persons, deps.memberships, deps.roles, deps.families,
+				deps.uow, deps.tenants, deps.persons, deps.memberships, deps.roles, deps.families, logintest.NewFakeRepository(),
 				func() time.Time { return testNow }, fT, fP, fM,
 			)
 		})

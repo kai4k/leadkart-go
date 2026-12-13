@@ -19,10 +19,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -106,13 +107,6 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("GET /api/v1/tenants",
 			tenantLookup(handleListTenantsByFilter(log, a)))
 
-		// Slug lookup (deprecated — superseded by GET /tenants?slug=).
-		// Kept for v0.2 frontend-contract compatibility per ADR 0049
-		// grandfather rule. Remove in v0.4+ once frontend migrates.
-		// Enumeration-safe 404 inline authz per ADR 0044.
-		mux.Handle("GET /api/v1/tenants/by-slug/{slug}",
-			tenantLookup(handleGetTenantBySlug(log, a)))
-
 		// Permission-gated per ADR 0036/0068: the permission must be
 		// satisfied IN THE PATH TENANT (tenant.admin only in its own).
 		tenantView := authn.RequireTenantPermission(verifier, stampValidator, "tenantId", p.Tenants.View)
@@ -159,7 +153,6 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		writable := authn.TenantScopeWritable
 		usersView := authn.RequirePermission(verifier, stampValidator, p.Users.View)
 		usersCreate := authn.RequirePermission(verifier, stampValidator, p.Users.Create)
-		usersImport := authn.RequirePermission(verifier, stampValidator, p.Users.Import)
 		usersUpdate := authn.RequirePermission(verifier, stampValidator, p.Users.Update)
 		usersDeactivate := authn.RequirePermission(verifier, stampValidator, p.Users.Deactivate)
 		usersReactivate := authn.RequirePermission(verifier, stampValidator, p.Users.Reactivate)
@@ -219,10 +212,6 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("POST /api/v1/users/{userId}/reports/transfer",
 			writable(usersUpdate(handleTransferReports(log, a))))
 		mux.Handle("POST /api/v1/users", writable(usersCreate(handleCreateUser(log, a))))
-		// Plan 2026-12-07: one chunk of a team import (dry run or all-or-nothing commit); admin tier
-		// only. The per-company bulk budget and the 1 MiB body bound are spent inside the command and
-		// the decode; X-Command-Id replays a lost answer (the idempotency middleware).
-		mux.Handle("POST /api/v1/users/bulk", writable(usersImport(handleImportUsers(log, a))))
 		// ADR 0078: an admin's reset of a member's forgotten password (the temporary password,
 		// shown once) and edit of a member's sign-in email. The credential policy decides inside
 		// the command (same company, strictly outranks, never self, never an impersonation
@@ -383,13 +372,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// (authn.RequireTenantPermission, tenants.view in the path tenant).
 		mux.Handle("GET /api/v1/auth/me/activity",
 			auth(handleListMyAuditEvents(log, a)))
-		// Sub-resource path (`/audit/events`) deliberately ≠ the by-slug
-		// lookup's shape (`/by-slug/{slug}`) — both 2-segment tails would
-		// trigger a Go 1.22 ServeMux pattern conflict (literal+wildcard
-		// vs wildcard+literal in the same positions = ambiguous). Splitting
-		// into `/audit/events` adds the literal "audit" segment at position
-		// 5, making this route 6 segments deep — structurally distinct
-		// from /by-slug/{slug}.
+		// Sub-resource path: the literal "audit" segment keeps this route
+		// structurally distinct from the other /tenants/{tenantId}/... routes.
 		mux.Handle("GET /api/v1/tenants/{tenantId}/audit/events",
 			tenantView(handleListTenantAuditEvents(log, a)))
 	}
@@ -436,6 +420,10 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePersonMembershipsChanging,
 				"the owner's account changed while the company was registered; retry")
 			return
+		case errors.Is(err, command.ErrStaffEmail):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeStaffEmail,
+				"this email belongs to LeadKart staff; it cannot own a company")
+			return
 		case registerFieldRefusal(err):
 			writeRegisterInvalid(w, err)
 			return
@@ -446,10 +434,9 @@ func handleRegisterTenant(log *slog.Logger, a app.Application) http.Handler {
 		}
 
 		httpanswer.WriteJSON(w, http.StatusCreated, RegisterTenantResponse{
-			TenantID:      out.TenantID.String(),
-			PersonID:      out.PersonID.String(),
-			MembershipID:  out.MembershipID.String(),
-			PersonExisted: out.PersonExisted,
+			TenantID:     out.TenantID.String(),
+			PersonID:     out.PersonID.String(),
+			MembershipID: out.MembershipID.String(),
 		})
 	})
 }
@@ -605,7 +592,7 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			// header carries integer seconds until unlock per RFC 7231
 			// §7.1.3 (the "delta-seconds" form, not the HTTP-date form
 			// — easier for SPAs to consume).
-			writeLockoutError(w, command.LockedUntilFromError(err))
+			writeLockoutErrorAt(w, command.LockedUntilFromError(err), command.LockedAsOfFromError(err))
 			return
 		case errors.Is(err, command.ErrInvalidCredentials):
 			// Every login refusal carries the attempt's countdown (review RG1-M1), a right
@@ -616,6 +603,10 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrAccountSuspended):
 			// The password was verified: naming the state tells a stranger nothing.
 			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeAccountSuspended, "")
+			return
+		case errors.Is(err, command.ErrMembershipSwitchedOff):
+			// The password was verified (review M7): the same rule as account_suspended.
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeMembershipSwitchedOff, "")
 			return
 		case errors.Is(err, command.ErrTemporaryPasswordExpired):
 			// The password was verified: an admin's temporary password whose lifetime is
@@ -669,16 +660,12 @@ func writeInvalidCredentials(w http.ResponseWriter, attemptsLeft int) {
 	})
 }
 
-// writeLockoutError emits the 423 Locked surface for Login's lockout
+// writeLockoutErrorAt emits the 423 Locked surface for Login's lockout
 // branch per ADR 0053. Retry-After carries the seconds-until-unlock
 // per RFC 7231 §7.1.3 delta-seconds form. lockedUntil may be zero
 // (defensive — when LockedUntilFromError can't extract it); we still
 // emit 423 + a default Retry-After equal to person.LockoutDuration to
 // avoid leaking handler state.
-func writeLockoutError(w http.ResponseWriter, lockedUntil time.Time) {
-	writeLockoutErrorAt(w, lockedUntil, time.Now())
-}
-
 func writeLockoutErrorAt(w http.ResponseWriter, lockedUntil, now time.Time) {
 	// Rounded UP: a client that waits the advertised time must not meet the
 	// lock again for the sub-second remainder.
@@ -796,7 +783,10 @@ func handleChangePassword(log *slog.Logger, a app.Application) http.Handler {
 			PersonID: person.ID(c.Subject),
 			// The caller's OWN tenant from the token, not an operator's acted-on
 			// scope: change-password is self-service.
-			TenantID:        tenant.ID(c.TenantID),
+			TenantID: tenant.ID(c.TenantID),
+			// ADR 0079 amendment: the password changed is the login of the token's own
+			// membership (a login is (company, email)); the other companies' are untouched.
+			MembershipID:    membership.ID(c.MembershipID),
 			CurrentPassword: req.CurrentPassword,
 			NewPassword:     req.NewPassword,
 		})

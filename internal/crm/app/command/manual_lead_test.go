@@ -78,8 +78,9 @@ func TestCreateLead_StartsNewAndManualAndAssignedToTheCreator(t *testing.T) {
 func TestCreateLead_AnExplicitAssigneeMustBeEligible(t *testing.T) {
 	t.Parallel()
 	resolve := func(in leadscope.Input) leadscope.Scope {
-		s, err := leadscope.Resolve(t.Context(), teamOf{creatorM: {teammateM}}, tenancy.ID(testTenantID), in)
+		nodes, err := teamOf{creatorM: {teammateM}}.Subtree(t.Context(), tenancy.ID(testTenantID), in.TeamRoot())
 		require.NoError(t, err)
+		s := leadscope.Resolve(in, nodes)
 		return s
 	}
 	for _, tc := range []struct {

@@ -58,18 +58,18 @@ func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
 	cheques, policy := adapters.NewChequeRepository(pool, tx), adapters.NewPolicyReplicaRepository(pool, tx)
 	ord, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, orderID)
 	require.NoError(t, err)
-	chequeID, err := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, nil,
+	chequeID, err := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now,
 		func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: ord.CustomerLeadID().String(), Number: "000777", DraweeBank: "SBI", DrawerName: "Sharma Medicos",
 		AmountPaise: 100, ChequeDate: expiry.BusinessDay(time.Now(), 330),
 		Allocations: []command.AllocationInput{{OrderID: orderID.String(), AmountPaise: 100}}, By: actor,
 	})
 	require.NoError(t, err)
-	require.NoError(t, command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, nil).
+	require.NoError(t, command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now).
 		Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: chequeID}))
 	charge := int64(250)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
-	require.NoError(t, command.NewBounceChequeHandler(tx, cheques, adapters.NewPaymentRepository(pool, tx), adapters.NewOrderRepository(pool, tx), policy, nil, newPayID).
+	require.NoError(t, command.NewBounceChequeHandler(tx, cheques, adapters.NewPaymentRepository(pool, tx), adapters.NewOrderRepository(pool, tx), policy, time.Now, newPayID).
 		Handle(ctx, command.BounceChequeCommand{TenantID: tid, ChequeID: chequeID, Reason: cheque.ReasonInsufficientFunds, CustomerChargePaise: &charge}))
 
 	got, err := balances.ReceivableOf(ctx, tid, invID.String())

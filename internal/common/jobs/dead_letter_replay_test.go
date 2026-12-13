@@ -45,7 +45,7 @@ func TestDeadLetterReplayWorker_ReplaysABatchAtTheClock(t *testing.T) {
 func TestDeadLetterReplayWorker_ReportsAFailureSoRiverRetries(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("db down")
-	w := jobs.NewDeadLetterReplayWorker(&fakeReplayer{err: boom}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	w := jobs.NewDeadLetterReplayWorker(&fakeReplayer{err: boom}, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Now)
 	if err := w.Work(t.Context(), &river.Job[jobs.DeadLetterReplayJob]{}); !errors.Is(err, boom) {
 		t.Fatalf("Work error = %v, want the replay error", err)
 	}
@@ -68,4 +68,15 @@ func TestDeadLetterReplay_IsScheduledEveryMinuteAndNotAtStart(t *testing.T) {
 	if kind := (jobs.DeadLetterReplayJob{}).Kind(); kind != "common.dead_letter_replay" {
 		t.Fatalf("job kind %q changed; river kinds are stable", kind)
 	}
+}
+
+// The clock is injected; a nil one is refused at construction (conformance design §4.11 M2).
+func TestNewDeadLetterReplayWorker_PanicsOnNilNow(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("NewDeadLetterReplayWorker accepted a nil clock")
+		}
+	}()
+	jobs.NewDeadLetterReplayWorker(&fakeReplayer{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 }

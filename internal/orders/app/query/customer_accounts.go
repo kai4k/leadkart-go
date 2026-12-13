@@ -83,7 +83,7 @@ type ListCustomerAccountsQuery struct {
 // ListCustomerAccountsHandler reads one page of the customers list.
 type ListCustomerAccountsHandler struct {
 	rows      CustomerAccountLister
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
 	now       func() time.Time
@@ -91,7 +91,7 @@ type ListCustomerAccountsHandler struct {
 
 // NewListCustomerAccountsHandler wires the handler (WithPolicy required: the business date, the grace
 // days and the defaults come from it).
-func NewListCustomerAccountsHandler(rows CustomerAccountLister, leads leadscope.LeadSource, opts ...Option) ListCustomerAccountsHandler {
+func NewListCustomerAccountsHandler(rows CustomerAccountLister, leads LeadSource, opts ...Option) ListCustomerAccountsHandler {
 	if rows == nil || leads == nil {
 		panic("query: NewListCustomerAccountsHandler rows and leads required")
 	}
@@ -112,7 +112,7 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: policy: %w", err)
 	}
-	leadIDs, restricted, err := q.Scope.LeadFilter(ctx, h.leads, tenancy.ID(q.TenantID))
+	leadIDs, restricted, err := leadIDsInScope(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID))
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
 	}
@@ -160,16 +160,16 @@ type GetCustomerAccountQuery struct {
 
 // GetCustomerAccountHandler reads an account with its exposure.
 type GetCustomerAccountHandler struct {
-	accounts  customeraccount.Repository
+	accounts  CustomerAccountLoader
 	exposure  customeraccount.ExposureReader
-	leads     leadscope.LeadSource
+	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
 	now       func() time.Time
 }
 
 // NewGetCustomerAccountHandler wires the handler (WithPolicy required).
-func NewGetCustomerAccountHandler(accounts customeraccount.Repository, exposure customeraccount.ExposureReader, leads leadscope.LeadSource, opts ...Option) GetCustomerAccountHandler {
+func NewGetCustomerAccountHandler(accounts CustomerAccountLoader, exposure customeraccount.ExposureReader, leads LeadSource, opts ...Option) GetCustomerAccountHandler {
 	if accounts == nil || exposure == nil || leads == nil {
 		panic("query: NewGetCustomerAccountHandler accounts, exposure and leads required")
 	}
@@ -189,7 +189,7 @@ func (h GetCustomerAccountHandler) InScope(ctx context.Context, q GetCustomerAcc
 	}
 	// an unknown lead is never visible, whatever the caller's scope (a company-wide caller included):
 	// an account belongs to a customer that exists in the company
-	found, visible, err := q.Scope.LeadAccess(ctx, h.leads, tenancy.ID(q.TenantID), q.CustomerLeadID)
+	found, visible, err := LeadAccess(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), q.CustomerLeadID)
 	if err != nil {
 		return fmt.Errorf("orders get_customer_account: scope: %w", err)
 	}
@@ -208,7 +208,7 @@ func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAcco
 	if err != nil {
 		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: policy: %w", err)
 	}
-	acc, err := h.accounts.Get(ctx, q.TenantID, q.CustomerLeadID)
+	acc, err := h.accounts.GetByID(ctx, q.TenantID, q.CustomerLeadID)
 	if err != nil {
 		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: %w", err)
 	}

@@ -18,9 +18,23 @@ func TestHandlers_OnlyThePolicyReplicaIsReplaySafe(t *testing.T) {
 	handlers := subscribers.Handlers(
 		&subscribers.AutoInvoiceSubscriber{}, &subscribers.ConsignmentCreatedSubscriber{},
 		&subscribers.ConsignmentDeliveredSubscriber{}, &subscribers.CancelCompensationSubscriber{},
-		&subscribers.PolicyChangedSubscriber{})
+		&subscribers.PolicyChangedSubscriber{}, &subscribers.HeldRowsReleasedSubscriber{})
 
 	require.ElementsMatch(t,
 		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished},
 		messaging.ReplaySafeHandlerNames(handlers))
+}
+
+// X4E-3: the three handlers of Orders' dispatch saga are replay-safe: the ledger has decided or nothing has.
+func TestDispatchSagaHandlers_AreReplaySafe(t *testing.T) {
+	t.Parallel()
+	handlers := subscribers.DispatchSagaHandlers(&subscribers.DispatchSagaSubscriber{})
+
+	require.ElementsMatch(t,
+		[]string{subscribers.HandlerDispatchRequested, subscribers.HandlerOrderStockShipped, subscribers.HandlerOrderStockShipRefused},
+		messaging.ReplaySafeHandlerNames(handlers))
+	require.Equal(t, "orders.subscribers.DispatchRequested", subscribers.HandlerDispatchRequested)
+	require.Equal(t, "orders.subscribers.OrderStockShipped", subscribers.HandlerOrderStockShipped)
+	require.Equal(t, "orders.subscribers.OrderStockShipRefused", subscribers.HandlerOrderStockShipRefused)
+	require.Empty(t, subscribers.DispatchSagaHandlers(nil))
 }

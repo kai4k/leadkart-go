@@ -8,19 +8,53 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 )
 
 // ----- CompanyChoices (ADR 0079) ----------------------------------------------
 
-// SignInState is what a company choice is checked against now: the person's security stamp and
-// how many sessions they ever opened (a choice is good only while both are still the token's,
-// [jwt.CompanyChoiceClaims.Current]) and the companies they are Active in.
+// SignInState is what a company choice is checked against now: how many sessions the person ever
+// opened and the companies they are Active in, each with its login's stamp (a choice is good only
+// while the offered logins' stamps, one fingerprint, and the count are still the token's,
+// [jwt.CompanyChoiceClaims.Current]; ADR 0079 amendment).
 type SignInState struct {
-	Stamp     string
 	Opened    int
-	Companies []signin.Company
+	Companies []StampedCompany
+}
+
+// StampedCompany is a company a person is Active in with the security stamp of their login there
+// (ADR 0079 amendment: a login is (company, email)). The stamp is never answered to a caller.
+type StampedCompany struct {
+	signin.Company
+	Stamp string
+}
+
+// offeredFingerprint is [signin.Fingerprint] of the offered memberships as companies lists them
+// now; an offered membership no longer listed (switched off, left) leaves its stamp empty, so the
+// fingerprint is no longer the token's.
+func offeredFingerprint(offered []string, companies []StampedCompany) string {
+	proofs := make([]refreshtoken.Proof, 0, len(offered))
+	for _, id := range offered {
+		stamp := ""
+		for _, c := range companies {
+			if c.MembershipID.String() == id {
+				stamp = c.Stamp
+			}
+		}
+		proofs = append(proofs, refreshtoken.Proof{MembershipID: id, Stamp: stamp})
+	}
+	return signin.Fingerprint(proofs)
+}
+
+// companiesOf is the companies of cs, in order.
+func companiesOf(cs []StampedCompany) []signin.Company {
+	out := make([]signin.Company, len(cs))
+	for i, c := range cs {
+		out[i] = c.Company
+	}
+	return out
 }
 
 // SignInCompanyReader is the consumer-side port that reads a person's [SignInState], the
@@ -86,12 +120,12 @@ func (h CompanyChoicesHandler) Handle(ctx context.Context, token string) (Compan
 		return CompanyChoiceView{}, signin.ErrCompanyChoiceExpired
 	case err != nil:
 		return CompanyChoiceView{}, fmt.Errorf("company choices: %w", err)
-	case !claims.Current(state.Stamp, state.Opened):
+	case !claims.Current(offeredFingerprint(claims.Offered, state.Companies), state.Opened):
 		// the choice's own check (review T4-6 M2): never a picker the choice would then refuse
 		return CompanyChoiceView{}, signin.ErrCompanyChoiceExpired
 	}
 	out := make([]signin.Company, 0, len(state.Companies))
-	for _, c := range signin.Open(state.Companies) {
+	for _, c := range signin.Open(companiesOf(state.Companies)) {
 		if slices.Contains(claims.Offered, c.MembershipID.String()) {
 			out = append(out, c)
 		}

@@ -1,0 +1,357 @@
+// Package openingpayable owns the [OpeningPayable]: what the company owed a supplier on the day it moved
+// to LeadKart, imported from its old books (workbook importer, spec "Opening balances"). One row per
+// open supplier bill, plus one "difference" entry where the supplier's ledger total differs from the
+// sum of its open bills. It is the mirror of Orders' opening receivable.
+//
+// It counts like a purchase bill in the payables list, the ageing, the supplier's statement and its
+// balance, and supplier payments (and advances applied later) are allocated to it. A negative open
+// amount is an advance the company paid: it stands on account in the supplier's balance, is never aged
+// and is never allocated to bills (ruling 16).
+//
+// The imported values are written once and never change (a released bill keeps them); like a bill row,
+// only the settlement (paid, outstanding) moves, under the row's lock, as payments are allocated.
+package openingpayable
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
+)
+
+// Sentinels.
+var (
+	// ErrInvalid is a constructor or payment refusal (422).
+	ErrInvalid = errors.New("openingpayable: invalid")
+	// ErrExceedsOutstanding — a payment larger than what is still owed; an advance owes nothing (409).
+	ErrExceedsOutstanding = errors.New("openingpayable: more than the outstanding amount")
+)
+
+// Limits mirroring the CHECK constraints of purchase.opening_payables.
+const (
+	// MaxNumberChars bounds the supplier's bill number (a purchase bill's invoice_no is 1..100).
+	MaxNumberChars = 100
+	// MaxTermsDays bounds the credit terms a missing due date is worked out from.
+	MaxTermsDays = 365
+)
+
+// ID is the primary key (a UUID).
+type ID string
+
+// String returns the UUID string.
+func (id ID) String() string { return string(id) }
+
+// Kind says what the entry stands for.
+type Kind string
+
+// The closed set of kinds (the CHECK of purchase.opening_payables.kind).
+const (
+	// KindBill is one open supplier bill of the old books; it carries the bill's number.
+	KindBill Kind = "bill"
+	// KindDifference is the gap between the supplier's ledger total and its open bills; no number.
+	KindDifference Kind = "difference"
+)
+
+// IsValid reports whether k is in the closed set.
+func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference }
+
+// NewInput is the constructor input.
+type NewInput struct {
+	ID         ID
+	TenantID   tenant.ID
+	SupplierID string
+	Kind       Kind
+	Number     string
+	// BillDate is the bill's date in the old books; DueOn its due date, zero for "work it out":
+	// BillDate plus TermsDays.
+	BillDate, DueOn time.Time
+	TermsDays       int
+	// BillAmountPaise is the bill's full amount when the source has it (information only).
+	BillAmountPaise *int64
+	// OpenPaise is what was still open at the cut-over: positive is owed, negative an advance paid.
+	OpenPaise int64
+	// ImportID is the import that posted it.
+	ImportID string
+	// Actor is the member who posted it; OperatorPersonID the LeadKart operator's person instead, when
+	// staff import inside the company's operator scope without a membership there (ADR 0080). Exactly
+	// one is set.
+	Actor            membership.ID
+	OperatorPersonID string
+	Now              time.Time
+}
+
+// OpeningPayable is the aggregate root.
+type OpeningPayable struct {
+	id              ID
+	tenantID        tenant.ID
+	supplierID      string
+	kind            Kind
+	number          string
+	billDate        time.Time
+	dueOn           time.Time
+	termsDays       int
+	billAmountPaise *int64
+	openPaise       int64
+	paid            int64
+	outstanding     int64
+	importID        string
+	version         int64
+	createdAt       time.Time
+	updatedAt       time.Time
+	createdBy       membership.ID
+	operatorPerson  string
+	origin          *bulkimport.Origin
+	events          []Event
+}
+
+// build checks the input and makes the entry; its factories record the fact.
+//
+// An opening payable is posted by an import: [NewImported] is the factory the importer calls, [New] the
+// same entry with no origin (tests and the Orders poster that [NewImported] replaces).
+//
+// A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero; a
+// bill needs a Number, a difference may have none. Dates are calendar dates: the wall-clock date of
+// the time given, kept at midnight UTC. Nothing is paid yet: the outstanding amount is the open one.
+func build(in NewInput) (*OpeningPayable, error) {
+	for _, f := range [...]struct{ name, v string }{
+		{"id", in.ID.String()}, {"tenant_id", in.TenantID.String()}, {"supplier_id", in.SupplierID},
+		{"import_id", in.ImportID},
+	} {
+		if err := validate.UUID(ErrInvalid, f.name, f.v); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkAuthor(in.Actor, in.OperatorPersonID); err != nil {
+		return nil, err
+	}
+	if !in.Kind.IsValid() {
+		return nil, fmt.Errorf("%w: kind %q is not bill or difference", ErrInvalid, in.Kind)
+	}
+	number, err := validate.Text(ErrInvalid, "number", in.Number, MaxNumberChars, in.Kind == KindDifference)
+	if err != nil {
+		return nil, err
+	}
+	if in.OpenPaise == 0 {
+		return nil, fmt.Errorf("%w: open_paise must not be zero", ErrInvalid)
+	}
+	if in.BillDate.IsZero() || in.Now.IsZero() {
+		return nil, fmt.Errorf("%w: bill_date and now are required", ErrInvalid)
+	}
+	if in.TermsDays < 0 || in.TermsDays > MaxTermsDays {
+		return nil, fmt.Errorf("%w: terms are 0 to %d days", ErrInvalid, MaxTermsDays)
+	}
+	billDate := calendarDate(in.BillDate)
+	dueOn := billDate.AddDate(0, 0, in.TermsDays)
+	if !in.DueOn.IsZero() {
+		dueOn = calendarDate(in.DueOn)
+	}
+	if dueOn.Before(billDate) {
+		return nil, fmt.Errorf("%w: due_on %s is before bill_date %s", ErrInvalid, dueOn.Format(time.DateOnly), billDate.Format(time.DateOnly))
+	}
+	var amount *int64
+	if in.BillAmountPaise != nil {
+		v := *in.BillAmountPaise
+		amount = &v
+	}
+	return &OpeningPayable{
+		id: in.ID, tenantID: in.TenantID, supplierID: in.SupplierID, kind: in.Kind, number: number,
+		billDate: billDate, dueOn: dueOn, termsDays: in.TermsDays, billAmountPaise: amount, openPaise: in.OpenPaise,
+		outstanding: in.OpenPaise, importID: in.ImportID, createdAt: in.Now, updatedAt: in.Now, createdBy: in.Actor,
+		operatorPerson: in.OperatorPersonID,
+	}, nil
+}
+
+// checkAuthor holds the ADR 0080 creator rule: exactly one of the member and the operator's person, a uuid.
+func checkAuthor(actor membership.ID, operatorPersonID string) error {
+	author := actor.String()
+	if (author == "") == (operatorPersonID == "") {
+		return fmt.Errorf("%w: exactly one of the actor and the operator person", ErrInvalid)
+	}
+	if author == "" {
+		author = operatorPersonID
+	}
+	return validate.UUID(ErrInvalid, "author", author)
+}
+
+// calendarDate is t's wall-clock date at midnight UTC (the storage of a `date`).
+func calendarDate(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// ApplyPayment takes a payment allocation off what is still owed. More than is owed, or anything on
+// an advance (it owes nothing), is [ErrExceedsOutstanding]; a non-positive amount is [ErrInvalid].
+//
+// It records no domain event, as Orders' opening receivable records none (T9 review m5): the allocating
+// payment's own Recorded or AdvanceApplied event is the event of this change, in the same
+// transaction, and nothing consumes a per-payable settlement event.
+func (o *OpeningPayable) ApplyPayment(amount int64, now time.Time) error {
+	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
+		return err
+	}
+	if amount > o.outstanding {
+		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, max(o.outstanding, 0), amount)
+	}
+	o.paid += amount
+	o.outstanding -= amount
+	o.version++
+	o.updatedAt = now.UTC()
+	return nil
+}
+
+// Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
+type Snapshot struct {
+	ID               ID
+	TenantID         tenant.ID
+	SupplierID       string
+	Kind             Kind
+	Number           string
+	BillDate         time.Time
+	DueOn            time.Time
+	TermsDays        int
+	BillAmountPaise  *int64
+	OpenPaise        int64
+	PaidPaise        int64
+	OutstandingPaise int64
+	ImportID         string
+	Version          int64
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	CreatedBy        membership.ID
+	OperatorPerson   string
+	// Origin is the import and key the entry landed under; nil when it carries no key.
+	Origin *bulkimport.Origin
+}
+
+// UnmarshalFromDB rehydrates without validating.
+func UnmarshalFromDB(s Snapshot) *OpeningPayable {
+	return &OpeningPayable{
+		id: s.ID, tenantID: s.TenantID, supplierID: s.SupplierID, kind: s.Kind, number: s.Number,
+		billDate: s.BillDate, dueOn: s.DueOn, termsDays: s.TermsDays, billAmountPaise: s.BillAmountPaise,
+		openPaise: s.OpenPaise, paid: s.PaidPaise, outstanding: s.OutstandingPaise, importID: s.ImportID,
+		version: s.Version, createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy,
+		operatorPerson: s.OperatorPerson, origin: s.Origin,
+	}
+}
+
+// IsCredit reports an advance paid to the supplier (OpenPaise < 0).
+func (o *OpeningPayable) IsCredit() bool { return o.openPaise < 0 }
+
+// ID returns the primary key.
+func (o *OpeningPayable) ID() ID { return o.id }
+
+// TenantID returns the owning company.
+func (o *OpeningPayable) TenantID() tenant.ID { return o.tenantID }
+
+// SupplierID returns the supplier owed.
+func (o *OpeningPayable) SupplierID() string { return o.supplierID }
+
+// Kind returns bill or difference.
+func (o *OpeningPayable) Kind() Kind { return o.kind }
+
+// Number returns the supplier's bill number ("" for a difference).
+func (o *OpeningPayable) Number() string { return o.number }
+
+// BillDate returns the bill's date.
+func (o *OpeningPayable) BillDate() time.Time { return o.billDate }
+
+// DueOn returns the due date it ages by.
+func (o *OpeningPayable) DueOn() time.Time { return o.dueOn }
+
+// TermsDays returns the credit terms it was posted with.
+func (o *OpeningPayable) TermsDays() int { return o.termsDays }
+
+// BillAmountPaise returns a copy of the bill's full amount, or nil when the source had none.
+func (o *OpeningPayable) BillAmountPaise() *int64 {
+	if o.billAmountPaise == nil {
+		return nil
+	}
+	v := *o.billAmountPaise
+	return &v
+}
+
+// OpenPaise returns what was open at the cut-over (negative: an advance paid).
+func (o *OpeningPayable) OpenPaise() int64 { return o.openPaise }
+
+// PaidPaise returns what payments have taken off it since.
+func (o *OpeningPayable) PaidPaise() int64 { return o.paid }
+
+// OutstandingPaise returns what is still owed (open less paid); negative for an advance.
+func (o *OpeningPayable) OutstandingPaise() int64 { return o.outstanding }
+
+// ImportID returns the import that posted it.
+func (o *OpeningPayable) ImportID() string { return o.importID }
+
+// Version is the optimistic-concurrency token.
+func (o *OpeningPayable) Version() int64 { return o.version }
+
+// CreatedAt returns when it was posted.
+func (o *OpeningPayable) CreatedAt() time.Time { return o.createdAt }
+
+// UpdatedAt returns when its settlement last moved.
+func (o *OpeningPayable) UpdatedAt() time.Time { return o.updatedAt }
+
+// CreatedBy returns the member who posted it ("" when an operator did).
+func (o *OpeningPayable) CreatedBy() membership.ID { return o.createdBy }
+
+// OperatorPersonID returns the LeadKart operator's person who posted it ("" when a member did).
+func (o *OpeningPayable) OperatorPersonID() string { return o.operatorPerson }
+
+// New posts an opening payable that no import landed (no origin): see [build] for the rules. It records
+// [Registered]. No production code calls it today (opening payables arrive by import, [NewImported]); it is
+// kept for the posting path of Task X3 or a manual entry, and for the domain's own tests.
+func New(in NewInput) (*OpeningPayable, error) {
+	o, err := build(in)
+	if err != nil {
+		return nil, err
+	}
+	o.record(Registered{PayableID: o.id, TenantID: o.tenantID, SupplierID: o.supplierID, OpenPaise: o.openPaise, At: o.createdAt})
+	return o, nil
+}
+
+// NewImported posts the opening payable the import of origin landed from the row keyed by origin's key:
+// the entry carries the import and the key, which is the claim that it landed (design §4.2.1). The input's
+// ImportID is the origin's. It records [Registered] with the origin. An origin no key can hold is
+// [ErrInvalid].
+func NewImported(in NewInput, origin bulkimport.Origin) (*OpeningPayable, error) {
+	if _, err := bulkimport.NewOrigin(origin.ImportID, origin.SourceKey); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	in.ImportID = origin.ImportID.String()
+	o, err := build(in)
+	if err != nil {
+		return nil, err
+	}
+	o.origin = &origin
+	recorded := origin // the event holds its own copy: the aggregate's provenance is not reachable through it
+	o.record(Registered{PayableID: o.id, TenantID: o.tenantID, SupplierID: o.supplierID, OpenPaise: o.openPaise, Origin: &recorded, At: o.createdAt})
+	return o, nil
+}
+
+// recordEvent notes a fact for the adapter to drain.
+func (o *OpeningPayable) recordEvent(e Event) { o.events = append(o.events, e) }
+
+// record is [OpeningPayable.recordEvent] under the name TestArch_ImportableAggregatesRecordRegistered
+// looks for in a factory (record(Registered{…})); TestArch_MutatorsEmitEventsOnStateChange looks for
+// recordEvent in a mutator. Both gates bind, so the aggregate answers to both names.
+func (o *OpeningPayable) record(e Event) { o.recordEvent(e) }
+
+// PullEvents drains the recorded domain events.
+func (o *OpeningPayable) PullEvents() []Event {
+	out := o.events
+	o.events = nil
+	return out
+}
+
+// Origin returns the import and row key the entry landed under; nil for one no import landed.
+func (o *OpeningPayable) Origin() *bulkimport.Origin {
+	if o.origin == nil {
+		return nil
+	}
+	c := *o.origin
+	return &c
+}

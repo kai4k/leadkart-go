@@ -6,20 +6,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote/debitnotetest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt/goodsreceipttest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork/jobworktest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material/materialtest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable/openingpayabletest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder/purchaseordertest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -51,28 +55,41 @@ func (c *counter) Allocate(_ context.Context, _ tenant.ID, _ membership.ID, kind
 	return c.next[kind], nil
 }
 
-// fakeStock stands in for Inventory's two steps; it records what it was asked and can be told to refuse.
-type fakeStock struct {
-	received []command.ReceiveStockRequest
-	returned []command.ReturnStockRequest
-	recvErr  error
-	retErr   error
+// fakeJudge stands in for Inventory's receipt judge: it records the lines it was asked and refuses the lines (by line
+// number) a test names; every other line is accepted with the warnings the test sets.
+type fakeJudge struct {
+	asked    [][]command.JudgedLine
+	refuse   map[int]command.LineVerdict
+	warnings []string
+	err      error
 }
 
-func (f *fakeStock) ReceiveStock(_ context.Context, r command.ReceiveStockRequest) (command.ReceiveStockResult, error) {
-	if f.recvErr != nil {
-		return command.ReceiveStockResult{}, f.recvErr
+func (f *fakeJudge) JudgeReceipt(_ context.Context, _ tenant.ID, lines []command.JudgedLine) ([]command.LineVerdict, error) {
+	f.asked = append(f.asked, lines)
+	if f.err != nil {
+		return nil, f.err
 	}
-	f.received = append(f.received, r)
-	return command.ReceiveStockResult{BatchID: newID()}, nil
+	out := make([]command.LineVerdict, 0, len(lines))
+	for _, l := range lines {
+		v, refused := f.refuse[l.LineNo]
+		if !refused {
+			v = command.LineVerdict{Warnings: f.warnings}
+		}
+		v.LineNo = l.LineNo
+		out = append(out, v)
+	}
+	return out, nil
 }
 
-func (f *fakeStock) ReturnStock(_ context.Context, r command.ReturnStockRequest) error {
-	if f.retErr != nil {
-		return f.retErr
+// fakeQuarantine stands in for Inventory's batch read: the units each known batch holds in quarantine.
+type fakeQuarantine struct{ held map[string]int64 }
+
+func (f *fakeQuarantine) Quarantined(_ context.Context, _ tenant.ID, batchID string) (int64, error) {
+	n, ok := f.held[batchID]
+	if !ok {
+		return 0, command.ErrBatchNotFound
 	}
-	f.returned = append(f.returned, r)
-	return nil
+	return n, nil
 }
 
 // fakeCatalogue answers the product facts of the products it knows.
@@ -91,7 +108,9 @@ type fakeCompany struct {
 	err   error
 }
 
-func (c fakeCompany) StateCode(context.Context, tenant.ID) (string, error) { return c.state, c.err }
+func (c fakeCompany) CompanyGST(_ context.Context, tid tenant.ID) (company.GST, error) {
+	return company.GST{ID: tid.String(), Name: "Medisun Pharma", StateCode: c.state}, c.err
+}
 
 type fakeCash struct{ paid int64 }
 
@@ -101,22 +120,24 @@ func (c fakeCash) CashPaidOn(context.Context, tenant.ID, string, time.Time) (int
 
 // world is the module wired on fakes.
 type world struct {
-	t         *testing.T
-	tenantID  tenant.ID
-	actor     membership.ID
-	uow       *passThroughUoW
-	nums      *counter
-	suppliers *suppliertest.FakeRepository
-	materials *materialtest.FakeRepository
-	orders    *purchaseordertest.FakeRepository
-	receipts  *goodsreceipttest.FakeRepository
-	bills     *billtest.FakeRepository
-	payments  *paymenttest.FakeRepository
-	notes     *debitnotetest.FakeRepository
-	challans  *jobworktest.FakeRepository
-	stock     *fakeStock
-	products  fakeCatalogue
-	productID string
+	t          *testing.T
+	tenantID   tenant.ID
+	actor      membership.ID
+	uow        *passThroughUoW
+	nums       *counter
+	suppliers  *suppliertest.FakeRepository
+	materials  *materialtest.FakeRepository
+	orders     *purchaseordertest.FakeRepository
+	receipts   *goodsreceipttest.FakeRepository
+	bills      *billtest.FakeRepository
+	payments   *paymenttest.FakeRepository
+	openings   *openingpayabletest.FakeRepository
+	notes      *debitnotetest.FakeRepository
+	challans   *jobworktest.FakeRepository
+	judge      *fakeJudge
+	quarantine *fakeQuarantine
+	products   fakeCatalogue
+	productID  string
 	// limits is the company's purchase tolerances (the policy defaults unless a test changes them)
 	limits fakeTolerances
 }
@@ -136,10 +157,11 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, tenantID: tenant.ID(newID()), actor: membership.ID(newID()), uow: &passThroughUoW{}, nums: &counter{},
 		suppliers: suppliertest.NewFakeRepository(), materials: materialtest.NewFakeRepository(), orders: purchaseordertest.NewFakeRepository(),
 		receipts: goodsreceipttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
-		notes: debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), stock: &fakeStock{}, productID: newID(),
+		openings: openingpayabletest.NewFakeRepository(),
+		notes:    debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), judge: &fakeJudge{}, quarantine: &fakeQuarantine{held: map[string]int64{}}, productID: newID(),
 		limits: defaultTolerances}
 	w.products = fakeCatalogue{products: map[string]command.ItemFacts{
-		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, Active: true},
+		w.productID: {Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, GSTRateSet: true, Active: true},
 	}}
 	return w
 }
@@ -181,4 +203,29 @@ func (w *world) carton(onHand int64) material.ID {
 		require.NoError(w.t, err)
 	}
 	return out.MaterialID
+}
+
+// importedTrader adds an imported trading supplier in Maharashtra with the given drug licence ("" is the
+// gap an import may leave).
+func (w *world) importedTrader(drugLicence string) supplier.ID {
+	w.t.Helper()
+	id := supplier.ID(newID())
+	s, err := supplier.NewImported(supplier.NewInput{ID: id, TenantID: w.tenantID, Actor: w.actor, Now: fixedNow,
+		Details: supplier.Details{Name: "Trade House", Kind: supplier.KindSupplier, StateCode: "27", PaymentTermsDays: 30, DrugLicence: drugLicence}}, anOrigin())
+	require.NoError(w.t, err)
+	require.NoError(w.t, w.suppliers.Add(w.t.Context(), s))
+	return id
+}
+
+// importedUnderKey adds a supplier an earlier import landed under key: what makes the key already there.
+func (w *world) importedUnderKey(key string) supplier.ID {
+	w.t.Helper()
+	id := supplier.ID(newID())
+	s, err := supplier.NewImported(supplier.NewInput{ID: id, TenantID: w.tenantID, Actor: w.actor, Now: fixedNow,
+		Details: supplier.Details{Name: "Earlier", Kind: supplier.KindPacking, StateCode: "27"}},
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: key})
+	require.NoError(w.t, err)
+	require.NoError(w.t, w.suppliers.AddMany(w.t.Context(), w.tenantID, []*supplier.Supplier{s}))
+	w.suppliers.AddManyCalls = 0
+	return id
 }

@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -125,10 +126,10 @@ var pincodePattern = regexp.MustCompile(pincodeRegex)
 // fields. Treated as a single VO at the aggregate boundary; the
 // repository decomposes it into the per-column persistence shape.
 //
-// All filterable columns live as direct fields; non-filterable supplementary
-// data (street / GST / PAN / email / notes) lives in [Extra]. The DB
-// schema enforces the same split via dedicated columns + a single jsonb
-// `extra_profile` column.
+// All filterable columns live as direct fields, and so do the customer-profile columns a workbook
+// import brings (GSTIN, address lines, drug licence numbers, contact person: Ruling 11); the other
+// supplementary data (PAN / email / notes) lives in [Extra]. The DB schema enforces the same split via
+// dedicated columns + a single jsonb `extra_profile` column.
 //
 // Empty-string defaults match the migration's NOT NULL DEFAULT ” shape —
 // the aggregate accepts partial profiles (manual import slice 2+ will use
@@ -153,14 +154,22 @@ type Profile struct {
 	ProductRanges  []string
 	DosageForms    []string
 
+	// GSTIN is the customer's GSTIN (common/gst: 15 characters, upper case); "" when not recorded.
+	GSTIN string
+	// AddressLine1 and AddressLine2 are the customer's postal address; AddressLine1 "" = no address
+	// (a dispatch needs one).
+	AddressLine1, AddressLine2 string
+	// DrugLicenceNumbers is the customer's drug licence numbers as one text ("20B-123, 21B-124").
+	DrugLicenceNumbers string
+	// ContactPerson is the person to speak to; ContactName is the customer's (the lead's) name.
+	ContactPerson string
+
 	Extra ExtraProfile // non-filterable supplementary fields (DB JSONB)
 }
 
 // ExtraProfile is the JSONB-backed supplementary-data carrier. Per BRD
 // §6.3 + database.md "JSONB rule": never used in WHERE clauses.
 type ExtraProfile struct {
-	Street    string `json:"street,omitzero"`
-	GstNumber string `json:"gst_number,omitzero"`
 	PanNumber string `json:"pan_number,omitzero"`
 	HasPan    bool   `json:"has_pan,omitzero"`
 	Email     string `json:"email,omitzero"`
@@ -187,6 +196,9 @@ type CrmLead struct {
 	// subscriber. Manual-import paths (slice 2+) leave these zero.
 	sourcePurchaseID     string // platform.lead-purchased.v1 PurchaseID; UNIQUE on the table
 	sourcePlatformLeadID string // platform_leads.id
+	// origin is the import and the row key a workbook import landed the lead under (a customer, [NewImported]); nil
+	// for a lead entered by hand or bought.
+	origin *bulkimport.Origin
 
 	// Current assignee (mirrored from the latest crm.assignment_history row).
 	// Cleared (zero) when the lead has never been assigned.
@@ -205,7 +217,10 @@ type CrmLead struct {
 	lostReason              string
 
 	createdAt             time.Time
-	createdByMembershipID string // empty for subscriber-created leads
+	createdByMembershipID string // empty for subscriber-created leads and for LeadKart staff imports
+	// operatorPersonID is the LeadKart staff person who imported the lead inside operator scope (ADR
+	// 0080, preflight H1); uuid.Nil otherwise.
+	operatorPersonID uuid.UUID
 
 	// Last hand edit of the contact / profile (LB-4); zero / empty when never edited.
 	profileUpdatedAt             time.Time
@@ -218,11 +233,21 @@ type CrmLead struct {
 // [TemperatureWarm]. Used by the (slice 2+) manual-import path; the
 // subscriber path uses [NewFromPurchaseSnapshot] instead.
 //
-// On success, the lead has emitted a [CreatedEvent] which the repository
+// On success, the lead has recorded a [Registered] event which the repository
 // drains via [PullEvents] when persisting.
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func New(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
+	l, err := build(id, tenantID, p, createdByMembershipID, now)
+	if err != nil {
+		return nil, err
+	}
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredManual, Stage: l.stage, At: now})
+	return l, nil
+}
+
+// build is the construction [New] and [NewManual] share: the validated lead, before it records that it was registered.
+func build(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
 	}
@@ -236,7 +261,7 @@ func New(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now
 		return nil, err
 	}
 	p = p.trimmed()
-	if err := validateProfile(p); err != nil {
+	if err := validateProfile(p, phoneRequired); err != nil {
 		return nil, err
 	}
 	if now.IsZero() {
@@ -251,13 +276,6 @@ func New(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now
 		createdAt:             now,
 		createdByMembershipID: createdByMembershipID,
 	}
-	l.recordEvent(CreatedEvent{
-		LeadID:                id,
-		TenantID:              tenantID,
-		SourcePurchaseID:      "",
-		CreatedByMembershipID: createdByMembershipID,
-		At:                    now,
-	})
 	return l, nil
 }
 
@@ -356,15 +374,15 @@ func NewFromPurchaseSnapshot(id ID, tenantID tenant.ID, s PurchaseSnapshot, now 
 		HasGst:         s.HasGst,
 		ProductRanges:  s.ProductRanges,
 		DosageForms:    s.DosageForms,
+		AddressLine1:   snapshotStreet(s.Street),
+		GSTIN:          snapshotGSTIN(s.GstNumber),
 		Extra: ExtraProfile{
-			Street:    s.Street,
-			GstNumber: s.GstNumber,
 			PanNumber: s.PanNumber,
 			HasPan:    s.HasPan,
 			Email:     s.Email,
 		},
 	}
-	if err := validateProfile(p); err != nil {
+	if err := validateProfile(p, phoneRequired); err != nil {
 		return nil, err
 	}
 	if now.IsZero() {
@@ -381,13 +399,7 @@ func NewFromPurchaseSnapshot(id ID, tenantID tenant.ID, s PurchaseSnapshot, now 
 		createdAt:             now,
 		createdByMembershipID: s.PurchasedByMembershipID,
 	}
-	l.recordEvent(CreatedEvent{
-		LeadID:                id,
-		TenantID:              tenantID,
-		SourcePurchaseID:      s.PurchaseID,
-		CreatedByMembershipID: s.PurchasedByMembershipID,
-		At:                    now,
-	})
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredPurchased, Stage: l.stage, At: now})
 	return l, nil
 }
 
@@ -412,6 +424,8 @@ type Snapshot struct {
 	LostReason              string
 	CreatedAt               time.Time
 	CreatedByMembershipID   string
+	Origin                  *bulkimport.Origin
+	OperatorPersonID        uuid.UUID
 
 	ProfileUpdatedAt             time.Time
 	ProfileUpdatedByMembershipID string
@@ -439,6 +453,8 @@ func UnmarshalFromDB(s Snapshot) *CrmLead {
 		lostReason:              s.LostReason,
 		createdAt:               s.CreatedAt,
 		createdByMembershipID:   s.CreatedByMembershipID,
+		origin:                  s.Origin,
+		operatorPersonID:        s.OperatorPersonID,
 
 		profileUpdatedAt:             s.ProfileUpdatedAt,
 		profileUpdatedByMembershipID: s.ProfileUpdatedByMembershipID,
@@ -761,6 +777,10 @@ func (l *CrmLead) recordEvent(e Event) {
 	l.events = append(l.events, e)
 }
 
+// record is [CrmLead.recordEvent] under the name TestArch_ImportableAggregatesRecordRegistered looks for in
+// a factory; the mutators' gate looks for recordEvent. Both gates bind, so the aggregate answers to both names.
+func (l *CrmLead) record(e Event) { l.recordEvent(e) }
+
 // ----- Validation helpers ---------------------------------------------------
 
 // trimmed is the profile as it is stored: the name and the place without the spaces around them, so
@@ -770,6 +790,11 @@ func (p Profile) trimmed() Profile {
 	p.City = strings.TrimSpace(p.City)
 	p.District = strings.TrimSpace(p.District)
 	p.StateCode = strings.TrimSpace(p.StateCode)
+	p.GSTIN = strings.ToUpper(strings.TrimSpace(p.GSTIN))
+	p.AddressLine1 = strings.TrimSpace(p.AddressLine1)
+	p.AddressLine2 = strings.TrimSpace(p.AddressLine2)
+	p.DrugLicenceNumbers = strings.TrimSpace(p.DrugLicenceNumbers)
+	p.ContactPerson = strings.TrimSpace(p.ContactPerson)
 	return p
 }
 
@@ -784,7 +809,16 @@ func stateCodeOf(typed string) string {
 	return ""
 }
 
-func validateProfile(p Profile) error {
+// phonePolicy says whether a profile must carry a phone: every lead does, but a customer a workbook
+// import created ([NewImported]), whose phone is checked only when present.
+type phonePolicy bool
+
+const (
+	phoneRequired phonePolicy = true
+	phoneOptional phonePolicy = false
+)
+
+func validateProfile(p Profile, phone phonePolicy) error {
 	// contact_name is limited in CHARACTERS, the unit of the column CHECK (length()).
 	name := strings.TrimSpace(p.ContactName)
 	if err := textlimit.Chars("contact_name", name, contactNameMax); err != nil {
@@ -793,7 +827,7 @@ func validateProfile(p Profile) error {
 	if n := utf8.RuneCountInString(name); n < contactNameMin {
 		return fmt.Errorf("%w: %w: contact_name length %d below the minimum %d", ErrInvalid, ErrContactNameRequired, n, contactNameMin)
 	}
-	if !isValidIndianMobile(p.PhoneE164) {
+	if (phone == phoneRequired || p.PhoneE164 != "") && !isValidIndianMobile(p.PhoneE164) {
 		return fmt.Errorf("%w: %w: phone_e164 must match %s, got %q", ErrInvalid, ErrPhoneInvalid, mobileE164Regex, p.PhoneE164)
 	}
 	if p.Pincode != "" && !pincodePattern.MatchString(p.Pincode) {
@@ -808,6 +842,9 @@ func validateProfile(p Profile) error {
 	}
 	if p.StateCode != "" && !gststate.IsCurrentCode(p.StateCode) {
 		return fmt.Errorf("%w: %w: state_code %q is not the GST code of a current state or union territory", ErrInvalid, ErrStateCodeInvalid, p.StateCode)
+	}
+	if err := validateCustomerColumns(p); err != nil {
+		return err
 	}
 	if !p.BusinessType.IsValid() {
 		return fmt.Errorf("%w: %w: business_type %q not in {PCD, ThirdParty}", ErrInvalid, ErrBusinessTypeInvalid, p.BusinessType)
@@ -840,3 +877,6 @@ func isValidIndianMobile(s string) bool {
 	}
 	return true
 }
+
+// ValidPincode reports whether s is a pincode a lead may carry: the India-Post rule its profile is held to.
+func ValidPincode(s string) bool { return pincodePattern.MatchString(s) }

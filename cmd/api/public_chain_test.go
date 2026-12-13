@@ -76,7 +76,7 @@ func newChain(t *testing.T, trusted string, v chainVerifier) builtChain {
 
 func newChainFrom(t *testing.T, cfg config.AppConfig, v chainVerifier) builtChain {
 	t.Helper()
-	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(nil), v, time.Now)
+	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(time.Now), v, time.Now, nil)
 	if err != nil {
 		t.Fatalf("buildPublicChain: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestBuildPublicChain_RefusesToKeyAccountsWithoutAServerSecret(t *testing.T)
 	t.Parallel()
 	cfg := config.Defaults()
 	cfg.HTTP.TrustedProxies = "none"
-	if _, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(nil), chainVerifier{}, time.Now); err == nil {
+	if _, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(time.Now), chainVerifier{}, time.Now, nil); err == nil {
 		t.Fatal("want an error")
 	}
 }
@@ -337,7 +337,33 @@ func TestBuildPublicChain_RefusesAnUnparseableTrustedProxyList(t *testing.T) {
 	t.Parallel()
 	cfg := config.Defaults()
 	cfg.HTTP.TrustedProxies = "not-an-ip"
-	if _, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(nil), chainVerifier{}, time.Now); err == nil {
+	if _, err := buildPublicChain(cfg, silentLogger(), idempotency.NewInMemoryStore(time.Now), chainVerifier{}, time.Now, nil); err == nil {
 		t.Fatal("want an error")
+	}
+}
+
+// Owner decision 5 (2026-12-08): normal signed-in use never meets a 429. A member's general bucket
+// holds at least 200 calls at once (a Team page load is a dozen; "Activate all" walks several
+// pages) and refills at least 50 a second, while an anonymous address keeps the tight bucket.
+func TestPublicChain_AMemberNeverMeetsTheAnonymousLimit(t *testing.T) {
+	t.Parallel()
+	if apiMemberRateBurst < 200 || apiMemberRatePerSecond < 50 {
+		t.Fatalf("member bucket %v/s burst %d, want at least 50/s burst 200", apiMemberRatePerSecond, apiMemberRateBurst)
+	}
+	v := chainVerifier{"a": chainClaims("tenant-a", "person-a")}
+	c := newChainFrom(t, chainConfig("none"), v)
+	for i := range 200 {
+		if code := c.do(t, http.MethodGet, "/api/v1/users", "203.0.113.9:4000", "", "a", "").Code; code != http.StatusOK {
+			t.Fatalf("signed-in call %d of 200 at once: %d, want 200", i+1, code)
+		}
+	}
+	anonymous := 0
+	for range apiIPRateBurst + 1 {
+		if c.do(t, http.MethodGet, "/api/v1/users", "203.0.113.10:4000", "", "", "").Code == http.StatusTooManyRequests {
+			anonymous++
+		}
+	}
+	if anonymous == 0 {
+		t.Fatalf("an anonymous address past its burst of %d was never refused", apiIPRateBurst)
 	}
 }

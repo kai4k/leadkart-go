@@ -1,0 +1,3 @@
+package query
+
+func list(n int) bool { return n > 777 } // app/query is not the scope

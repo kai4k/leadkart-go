@@ -19,6 +19,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -70,6 +71,59 @@ func TestSeedSuperAdmin_FreshDatabase(t *testing.T) {
 	}
 	assertSeedState(t, ctx, db, email, password, firstName, lastName)
 	assertRowCounts(t, ctx, db, 1)
+}
+
+// Review AUD M-8 (ADR 0087): creating the Super Admin is audited in the same transaction: one
+// bootstrap.super_admin_created row in the platform company naming the new person, membership and
+// role (never the email or the password). A re-run creates nobody and leaves no second row.
+func TestSeedSuperAdmin_CreatingTheSuperAdminIsAudited(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	db := startTestDB(t, ctx)
+	const address, password = "platform-admin@bootstrap.test", "BootstrapTestPassword!2026"
+	for range 2 {
+		if err := runOnce(ctx, db, address, password, "Boot", "Strap", true); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+
+	var personID, membershipID, tenantID string
+	if err := db.QueryRowContext(ctx, `
+		SELECT p.id::text, m.id::text, t.id::text
+		FROM   identity.persons p
+		JOIN   identity.tenant_memberships m ON m.person_id = p.id
+		JOIN   identity.tenants t ON t.id = m.tenant_id AND t.slug = 'platform'
+		WHERE  p.email = $1`, address).Scan(&personID, &membershipID, &tenantID); err != nil {
+		t.Fatalf("read the Super Admin: %v", err)
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT coalesce(user_id::text, ''), coalesce(tenant_id::text, ''), succeeded, payload::text
+		FROM   common.audit_log_entry
+		WHERE  action = $1`, audit.ActionBootstrapSuperAdminCreated)
+	if err != nil {
+		t.Fatalf("read audit rows: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var user, tenantOf, payload string
+		var ok bool
+		if err := rows.Scan(&user, &tenantOf, &ok, &payload); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		if user != "" || tenantOf != tenantID || !ok || !strings.Contains(payload, personID) || !strings.Contains(payload, membershipID) ||
+			strings.Contains(payload, address) || strings.Contains(payload, password) {
+			t.Errorf("bootstrap row = user %q tenant %q succeeded %v payload %s, want the platform company, the new person and membership, no email or password",
+				user, tenantOf, ok, payload)
+		}
+		got = append(got, payload)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("two bootstrap runs left %d bootstrap.super_admin_created rows, want exactly 1: %v", len(got), got)
+	}
 }
 
 // TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex pins the role upsert to the partial
@@ -136,8 +190,8 @@ func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
 
 // Re-review 2 RR2-I1: bootstrap attaches an existing person only when they are already the
 // platform SuperAdmin. A person who merely has the configured address (the SuperAdmin's old
-// email, now a company member's, with a password someone else chose) is refused loudly, and
-// nothing is written: no platform membership, no role, their credential untouched.
+// email, now someone else's) is refused loudly, and nothing is written: no platform membership,
+// no role, no login (a login is (company, email), ADR 0079 amendment of 2026-12-09).
 func TestSeedSuperAdmin_RefusesAnExistingPersonWhoIsNotTheSuperAdmin(t *testing.T) {
 	const (
 		email    = "former-superadmin@bootstrap.test"
@@ -146,13 +200,9 @@ func TestSeedSuperAdmin_RefusesAnExistingPersonWhoIsNotTheSuperAdmin(t *testing.
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db := startTestDB(t, ctx)
-	theirs, err := argon2.Hash("Chosen-By-A-Company-Admin!2026")
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedtest.InsertPerson(t, ctx, db, ids.NewV7().String(), email, theirs)
+	seedtest.InsertPerson(t, ctx, db, ids.NewV7().String(), email, "")
 
-	err = runOnce(ctx, db, email, password, "Boot", "Strap", true)
+	err := runOnce(ctx, db, email, password, "Boot", "Strap", true)
 	if err == nil || !strings.Contains(err.Error(), envSuperAdminEmail) {
 		t.Fatalf("bootstrap over a person who is not the SuperAdmin: %v, want a refusal naming %s", err, envSuperAdminEmail)
 	}
@@ -162,8 +212,8 @@ func TestSeedSuperAdmin_RefusesAnExistingPersonWhoIsNotTheSuperAdmin(t *testing.
 	if n := seedtest.CountAllRoleAssignments(t, ctx, db); n != 0 {
 		t.Fatalf("%d role assignments after the refusal, want none", n)
 	}
-	if _, _, hash, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email); hash != theirs {
-		t.Fatal("the refused bootstrap changed the person's credential")
+	if _, _, hash, _, _ := seedtest.GetSeededSuperAdminPerson(t, ctx, db, email); hash != "" {
+		t.Fatal("the refused bootstrap gave the person a platform login")
 	}
 }
 
@@ -429,7 +479,7 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 	tx := pg.NewTransactor(pool)
 	lock := &gatedLock{inner: adapters.NewAuthorityLockPG(), held: make(chan struct{}), release: make(chan struct{})}
 	revoke := command.NewRevokeUserRoleHandler(tx, lock, adapters.NewMembershipRepository(pool, tx), adapters.NewRoleRepository(pool, tx),
-		adapters.NewPersonRepository(pool, tx), time.Now)
+		adapters.NewPersonRepository(pool, tx), adapters.NewLoginRepository(pool, tx), time.Now)
 	rank := authority.RankNone.Int()
 	actor, err := authority.NewActor(authority.ActorInput{
 		MembershipID: membership.ID(secondMembership), TenantID: tenant.ID(tenantID), Rank: &rank, IsSuperUser: true,

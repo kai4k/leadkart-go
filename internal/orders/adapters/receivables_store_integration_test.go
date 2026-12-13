@@ -28,7 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
-// An invoice's due date lands on its receivable; the list is keyset on (due_on, invoice_id) under
+// An invoice's due date lands on its receivable; the list is keyset on (due_on, document_id) under
 // RLS; an extension rewrites only the receivable and leaves a history row; a reminder is logged.
 func TestReceivableStore_ListExtendRemind(t *testing.T) {
 	pool := ordersPool(t)
@@ -63,7 +63,7 @@ func TestReceivableStore_ListExtendRemind(t *testing.T) {
 	// extension
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
 	newID := func() string { return uuid.NewString() }
-	change := command.NewChangeDueDateHandler(tx, store, policy, nil, newID)
+	change := command.NewChangeDueDateHandler(tx, store, policy, time.Now, newID)
 	to := time.Date(2027, 3, 15, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, change.Handle(ctx, command.ChangeDueDateCommand{TenantID: tid, InvoiceID: invA.String(), DueOn: to, Reason: "customer asked", By: actor}))
 	got, err := store.Get(ctx, tid, invA.String())
@@ -77,7 +77,7 @@ func TestReceivableStore_ListExtendRemind(t *testing.T) {
 	require.ErrorIs(t, change.Handle(otherCtx, command.ChangeDueDateCommand{TenantID: other, InvoiceID: invA.String(), DueOn: from, Reason: "x", By: actor}), receivable.ErrNotFound, "another company's invoice is not found")
 
 	// reminder
-	remind := command.NewLogReminderHandler(tx, store, nil, newID)
+	remind := command.NewLogReminderHandler(tx, store, time.Now, newID)
 	_, err = remind.Handle(ctx, command.LogReminderCommand{TenantID: tid, InvoiceID: invB.String(), Channel: receivable.ChannelWhatsApp, Note: "sent link", By: actor})
 	require.NoError(t, err)
 	got, err = store.Get(ctx, tid, invB.String())
@@ -112,6 +112,17 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 		       1000, CASE WHEN g % 3 = 0 THEN 1000 ELSE 0 END, 0, CASE WHEN g % 3 = 0 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	// Task 9 (review I1): each company also holds 5,000 opening receivables from its old books over the
+	// same customers (about 25 a customer): one in ten an opening credit (an advance received), one in ten
+	// paid, the rest open. Most customers then hold a credit, so the cover is read for the opening rows a
+	// page reaches (idx_orders_receivables_openings), and it must not cost the walk its index or add a sort.
+	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('rl' || (g % 60))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'OLD-' || g, now(),
+		       CASE WHEN g % 10 = 0 THEN -300 ELSE 1000 END, CASE WHEN g % 10 = 5 THEN 1000 ELSE 0 END, 0,
+		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
+		FROM generate_series(1, 300000) g`)
+	require.NoError(t, err)
 	// as the owner: the application role does not own the table, and PostgreSQL skips its ANALYZE with
 	// only a warning, which leaves the plan to whatever statistics an earlier test left behind
 	_, err = owner.Exec(t.Context(), `ANALYZE orders.receivables`)
@@ -134,7 +145,7 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	// the open-due index in order from the keyset (an index boundary; the first page binds the low sentinel):
 	// no Sort, no Seq Scan. One customer, or a rep's scope, reads the customer index and sorts that
 	// customer's or scope's open receivables (a handful each): the open-due index does not lead with the customer.
-	const keyset = "ROW(due_on, invoice_id) > ROW("
+	const keyset = "ROW(due_on, document_id) > ROW("
 	cases := []struct {
 		name   string
 		filter query.ReceivableFilter
@@ -158,7 +169,8 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 			if c.sorts {
 				bound = "" // the customer index holds no due date: the keyset filters the customer's rows
 			}
-			requireIndexWalk(t, plan, c.index, bound, c.sorts)
+			// the cover of the opening rows the page reaches: each through its customer's openings
+			requireIndexWalk(t, plan, c.index, bound, c.sorts, "idx_orders_receivables_openings")
 		})
 	}
 }

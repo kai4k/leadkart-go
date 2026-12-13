@@ -19,9 +19,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
-	"github.com/leadkart/leadkart-go/internal/common/hsncode"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -37,7 +37,7 @@ const (
 	DosageFormMaxLength = 50
 	PackSizeMinLength   = 1
 	PackSizeMaxLength   = 100
-	HSNCodeMinLength    = 4 // shortest HSN code; the full rule lives in common/hsncode
+	HSNCodeMinLength    = 4 // shortest HSN code; the full rule lives in hsn.go
 	HSNCodeMaxLength    = 8 // longest HSN code (the DB CHECK still allows up to 10: rows stored before the rule)
 	ManufacturerMaxLen  = 200
 	// ReorderLevelMin floors the reorder_level field. 0 disables the
@@ -135,20 +135,31 @@ type UpdateSpec struct {
 //   - SKU trimmed + upper-cased, 1..SKUMaxLength
 //   - Name trimmed, 1..NameMaxLength
 //   - DosageForm + PackSize trimmed, length-bounded
-//   - HSNCode trimmed, 4, 6 or 8 digits, leading zero allowed (common/hsncode)
+//   - HSNCode trimmed, 4, 6 or 8 digits, leading zero allowed (hsn.go)
 //   - GSTRateBps a GST 2.0 slab: 0, 500, 1800 or 4000 (basis points; 1800 = 18%)
 //   - Manufacturer trimmed, <=ManufacturerMaxLen
+//
+// [NewImported] (the workbook importer) relaxes the catalogue fields: dosage form, pack size, HSN code
+// and the GST rate may be missing, and [Product.MissingFields] names them. A missing field is
+// set later by [Product.Fill] (or, for the rate, [Product.Update]) and never cleared.
 type Product struct {
-	id                       ID
-	tenantID                 tenant.ID
-	sku                      string
-	name                     string
-	dosageForm               string
-	packSize                 string
-	hsnCode                  string
-	gstRateBps               int
-	manufacturer             string
-	isActive                 bool
+	id         ID
+	tenantID   tenant.ID
+	sku        string
+	name       string
+	dosageForm string
+	packSize   string
+	hsnCode    string
+	gstRateBps int
+	// hasGSTRate is false for an imported product without a rate (gst_rate is missing).
+	hasGSTRate   bool
+	manufacturer string
+	// pendingMakerKey is the source key of the supplier an import named as the maker before it landed; set by
+	// the import, cleared when [Product.LinkMaker] links it or a person sets the maker by hand. "" otherwise.
+	pendingMakerKey string
+	isActive        bool
+	// ownBrand is whether the company sells it under its own brand; nil when not known.
+	ownBrand                 *bool
 	reorderLevel             int
 	expiryAlertThresholdDays int
 	productCategory          string
@@ -158,9 +169,15 @@ type Product struct {
 	composition              string
 	storageCondition         string
 	drugScheduleClassID      string
-	createdAt                time.Time
-	updatedAt                time.Time
-	events                   []Event
+	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
+	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
+	createdBy        membership.ID
+	operatorPersonID uuid.UUID
+	// origin is the import and source key the product landed from; zero for one made by hand.
+	origin    bulkimport.Origin
+	createdAt time.Time
+	updatedAt time.Time
+	events    []Event
 }
 
 // checkGSTRate is the one rate rule: a GST 2.0 slab (0, 5, 18 or 40%). Pre-launch no product carries a
@@ -185,9 +202,9 @@ func validateUUID(name, val string) error {
 	return nil
 }
 
-// New constructs a Product, validates all invariants, and emits [CreatedEvent].
+// New constructs a Product, validates all invariants, and records [Registered] (source manual).
 // Returns ErrInvalid (wrapped) on violation.
-// actorID populates CreatedEvent.ActorID for the integration mapper.
+// actorID populates Registered.ActorID for the integration mapper.
 // now is the explicit clock instant; the aggregate has no temporal dependency.
 func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.Time) (*Product, error) {
 	if err := validateUUID("id", id.String()); err != nil {
@@ -215,7 +232,7 @@ func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.T
 	if err != nil {
 		return nil, err
 	}
-	hsnCode, err := hsncode.New(spec.HSNCode) // the one HSN rule: trimmed, 4/6/8 digits, leading zero allowed
+	hsnCode, err := NewHSN(spec.HSNCode) // the one HSN rule: trimmed, 4/6/8 digits, leading zero allowed
 	if err != nil {
 		return nil, fmt.Errorf("%w: hsn_code: %w", ErrInvalid, err)
 	}
@@ -243,6 +260,7 @@ func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.T
 	}
 	now = now.UTC()
 	p := &Product{
+		createdBy:                actorID,
 		gstRateID:                extra.gstRateID,
 		defaultSaleRatePaise:     spec.DefaultSaleRatePaise,
 		genericName:              extra.genericName,
@@ -257,6 +275,7 @@ func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.T
 		packSize:                 packSize,
 		hsnCode:                  hsn,
 		gstRateBps:               spec.GSTRateBps,
+		hasGSTRate:               true,
 		manufacturer:             manufacturer,
 		isActive:                 true,
 		reorderLevel:             spec.ReorderLevel,
@@ -265,24 +284,17 @@ func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.T
 		createdAt:                now,
 		updatedAt:                now,
 	}
-	p.recordEvent(CreatedEvent{
-		ProductID:    id,
-		TenantID:     tenantID,
-		ActorID:      actorID,
-		SKU:          sku,
-		Name:         name,
-		DosageForm:   dosage,
-		PackSize:     packSize,
-		HSNCode:      hsn,
-		GSTRateBps:   spec.GSTRateBps,
-		Manufacturer: manufacturer,
-		At:           now,
-	})
+	p.record(Registered{ProductID: id, TenantID: tenantID, ActorID: actorID, Source: SourceManual, At: now})
 	return p, nil
 }
 
 // ID returns the Product's primary key.
 func (p *Product) ID() ID { return p.id }
+
+// Origin is the import and source key the product landed from; ok is false for a product made by hand.
+func (p *Product) Origin() (o bulkimport.Origin, ok bool) {
+	return p.origin, p.origin != bulkimport.Origin{}
+}
 
 // GSTRateID returns the id of the company GST rate list entry the product uses
 // (empty for a product that predates the list).
@@ -323,8 +335,26 @@ func (p *Product) PackSize() string { return p.packSize }
 // under the current rule).
 func (p *Product) HSNCode() string { return p.hsnCode }
 
-// GSTRateBps returns the GST rate in basis points (1200 = 12.00%; never float).
-func (p *Product) GSTRateBps() int { return p.gstRateBps }
+// GSTRateBps returns the GST rate in basis points (1800 = 18.00%; never float) and whether the
+// product has one: an imported product may have none (its gst_rate is missing).
+func (p *Product) GSTRateBps() (int, bool) { return p.gstRateBps, p.hasGSTRate }
+
+// OwnBrand reports whether the company sells the product under its own brand; nil when not known.
+func (p *Product) OwnBrand() *bool {
+	if p.ownBrand == nil {
+		return nil
+	}
+	v := *p.ownBrand
+	return &v
+}
+
+// CreatedBy is the member who created the product (by hand or by import); zero only when
+// LeadKart staff imported it ([Product.OperatorPersonID]).
+func (p *Product) CreatedBy() membership.ID { return p.createdBy }
+
+// OperatorPersonID is the LeadKart staff person who imported the product inside operator scope;
+// uuid.Nil otherwise.
+func (p *Product) OperatorPersonID() uuid.UUID { return p.operatorPersonID }
 
 // Manufacturer returns the declared manufacturer name (may be empty).
 func (p *Product) Manufacturer() string { return p.manufacturer }
@@ -377,8 +407,8 @@ func (p *Product) Update(actorID membership.ID, spec UpdateSpec, now time.Time) 
 		if err := checkGSTRate(v); err != nil {
 			return err
 		}
-		if v != p.gstRateBps {
-			p.gstRateBps = v
+		if v != p.gstRateBps || !p.hasGSTRate {
+			p.gstRateBps, p.hasGSTRate = v, true
 			changed = append(changed, "gst_rate_bps")
 		}
 	}
@@ -389,6 +419,7 @@ func (p *Product) Update(actorID membership.ID, spec UpdateSpec, now time.Time) 
 		}
 		if m != p.manufacturer {
 			p.manufacturer = m
+			p.pendingMakerKey = "" // a hand edit settles the maker for good
 			changed = append(changed, "manufacturer")
 		}
 	}
@@ -591,16 +622,19 @@ func (p *Product) Deactivate(actorID membership.ID, now time.Time) error {
 
 // Snapshot is the persistence-layer projection consumed by [UnmarshalFromDB].
 type Snapshot struct {
-	ID                       ID
-	TenantID                 tenant.ID
-	SKU                      string
-	Name                     string
-	DosageForm               string
-	PackSize                 string
-	HSNCode                  string
-	GSTRateBps               int
-	Manufacturer             string
-	IsActive                 bool
+	ID         ID
+	TenantID   tenant.ID
+	SKU        string
+	Name       string
+	DosageForm string
+	PackSize   string
+	HSNCode    string
+	// GSTRateBps is nil for a product without a rate.
+	GSTRateBps   *int
+	Manufacturer string
+	IsActive     bool
+	// PendingMakerKey is the source key of an imported maker not yet linked; "" otherwise.
+	PendingMakerKey          string
 	ReorderLevel             int
 	ExpiryAlertThresholdDays int
 	ProductCategory          string
@@ -610,8 +644,14 @@ type Snapshot struct {
 	Composition              string
 	StorageCondition         string
 	DrugScheduleClassID      string
-	CreatedAt                time.Time
-	UpdatedAt                time.Time
+	OwnBrand                 *bool
+	// CreatedBy and OperatorPersonID are the author of an imported product; both zero otherwise.
+	CreatedBy        membership.ID
+	OperatorPersonID uuid.UUID
+	// Origin is the import and source key the product landed from; zero for one made by hand.
+	Origin    bulkimport.Origin
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // UnmarshalFromDB re-hydrates a Product from persistence.
@@ -621,7 +661,7 @@ func UnmarshalFromDB(s Snapshot) *Product {
 	if cat == "" {
 		cat = ProductCategoryDefault
 	}
-	return &Product{
+	p := &Product{
 		id:                       s.ID,
 		tenantID:                 s.TenantID,
 		sku:                      s.SKU,
@@ -629,8 +669,12 @@ func UnmarshalFromDB(s Snapshot) *Product {
 		dosageForm:               s.DosageForm,
 		packSize:                 s.PackSize,
 		hsnCode:                  s.HSNCode,
-		gstRateBps:               s.GSTRateBps,
+		ownBrand:                 s.OwnBrand,
+		createdBy:                s.CreatedBy,
+		operatorPersonID:         s.OperatorPersonID,
+		origin:                   s.Origin,
 		manufacturer:             s.Manufacturer,
+		pendingMakerKey:          s.PendingMakerKey,
 		isActive:                 s.IsActive,
 		reorderLevel:             s.ReorderLevel,
 		expiryAlertThresholdDays: s.ExpiryAlertThresholdDays,
@@ -644,6 +688,10 @@ func UnmarshalFromDB(s Snapshot) *Product {
 		createdAt:                s.CreatedAt,
 		updatedAt:                s.UpdatedAt,
 	}
+	if s.GSTRateBps != nil {
+		p.gstRateBps, p.hasGSTRate = *s.GSTRateBps, true
+	}
+	return p
 }
 
 // PullEvents drains and returns recorded domain events, then clears the slice.
@@ -702,3 +750,7 @@ func validateBoundedTrim(raw, field string, min, max int) (string, error) {
 	}
 	return t, nil
 }
+
+// record records the fact that the aggregate was registered: the one thing a factory records, whatever
+// path made it (design 2026-12-12 section 4.8).
+func (p *Product) record(e Registered) { p.recordEvent(e) }

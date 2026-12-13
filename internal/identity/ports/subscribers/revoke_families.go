@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -55,7 +57,7 @@ type RevokeFamiliesOnSecurityChange struct {
 // the production wiring point passes *adapters.RefreshTokenFamilyRepository.
 //
 // `now` is the explicit time source per the clock-injection refactor —
-// composition root wires `time.Now`. Nil → time.Now.
+// composition root wires `time.Now`. `now` is required.
 func NewRevokeFamiliesOnSecurityChange(
 	families refreshtoken.Repository,
 	log *slog.Logger,
@@ -65,7 +67,7 @@ func NewRevokeFamiliesOnSecurityChange(
 		panic("subscribers: NewRevokeFamiliesOnSecurityChange log required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("subscribers: NewRevokeFamiliesOnSecurityChange now required")
 	}
 	return &RevokeFamiliesOnSecurityChange{
 		families: families,
@@ -74,10 +76,17 @@ func NewRevokeFamiliesOnSecurityChange(
 	}
 }
 
-// HandlePasswordChanged handles `identity.person_password_changed.v1`.
+// HandlePasswordChanged handles `identity.person_password_changed.v1`. A login is (company,
+// email) (ADR 0079 amendment): the change ends the person's sessions in the login's company only;
+// an event without a company (none is written any more) ends them all. Only the sessions opened
+// up to the change end: one the person opened afterwards proved the new password, and the event
+// may be delivered after it (the change already ended the earlier ones in its transaction).
 func (h *RevokeFamiliesOnSecurityChange) HandlePasswordChanged(
 	ctx context.Context, evt *integrationevents.PersonPasswordChangedV1,
 ) error {
+	if evt.TenantID != uuid.Nil {
+		return h.revokeForTenantOpenedBy(ctx, evt.PersonID.String(), evt.TenantID.String(), "password_changed", evt.OccurredAtUTC)
+	}
 	return h.revokeAll(ctx, evt.PersonID.String(), "password_changed")
 }
 
@@ -92,13 +101,16 @@ func (h *RevokeFamiliesOnSecurityChange) HandleGloballySuspended(
 	return h.revokeAll(ctx, evt.PersonID.String(), "globally_suspended")
 }
 
-// HandleEmailChanged handles `identity.person_email_changed.v1`. Email IS
-// the global identity primary; rotating it without invalidating sessions
-// would let stale JWTs continue to authenticate against the new email's
-// account. Auth0/Okta canon: every email change forces a re-login.
+// HandleEmailChanged handles `identity.person_email_changed.v1`. Auth0/Okta canon: every email
+// change forces a re-login. A membership moved to another email (ADR 0079 amendment: the event
+// names the company) ends the old person's sessions in that company only; a staff rename of the
+// person ends them all.
 func (h *RevokeFamiliesOnSecurityChange) HandleEmailChanged(
 	ctx context.Context, evt *integrationevents.PersonEmailChangedV1,
 ) error {
+	if evt.TenantID != uuid.Nil {
+		return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantID.String(), "email_changed")
+	}
 	return h.revokeAll(ctx, evt.PersonID.String(), "email_changed")
 }
 
@@ -153,10 +165,6 @@ func (h *RevokeFamiliesOnSecurityChange) revokeAllForTenant(ctx context.Context,
 			return fmt.Errorf("subscribers: list families for tenant %s: %w", tenantID, err)
 		}
 		if len(page) == 0 {
-			if total > 0 {
-				h.log.InfoContext(ctx, "revoked families on tenant status change",
-					"tenant_id", tenantID, "reason", reason, "count", total)
-			}
 			return nil
 		}
 		now := h.now()
@@ -190,6 +198,14 @@ func (h *RevokeFamiliesOnSecurityChange) revokeAllForTenant(ctx context.Context,
 func (h *RevokeFamiliesOnSecurityChange) revokeForTenant(
 	ctx context.Context, personID, tenantID, reason string,
 ) error {
+	return h.revokeForTenantOpenedBy(ctx, personID, tenantID, reason, time.Time{})
+}
+
+// revokeForTenantOpenedBy is [revokeForTenant] limited to the families opened at or before
+// openedBy (the zero time: every family).
+func (h *RevokeFamiliesOnSecurityChange) revokeForTenantOpenedBy(
+	ctx context.Context, personID, tenantID, reason string, openedBy time.Time,
+) error {
 	pid := person.ID(personID)
 	actives, err := h.families.ListActiveForPerson(ctx, pid)
 	if err != nil {
@@ -198,7 +214,7 @@ func (h *RevokeFamiliesOnSecurityChange) revokeForTenant(
 	now := h.now()
 	count := 0
 	for _, f := range actives {
-		if f.TenantID().String() != tenantID {
+		if f.TenantID().String() != tenantID || (!openedBy.IsZero() && f.CreatedAt().After(openedBy)) {
 			continue
 		}
 		fid := f.ID()
@@ -214,10 +230,6 @@ func (h *RevokeFamiliesOnSecurityChange) revokeForTenant(
 			return fmt.Errorf("revoke family %s: %w", fid, err)
 		}
 		count++
-	}
-	if count > 0 {
-		h.log.InfoContext(ctx, "revoked tenant-scoped families on a membership change",
-			"person_id", personID, "tenant_id", tenantID, "count", count)
 	}
 	return nil
 }
@@ -262,7 +274,5 @@ func (h *RevokeFamiliesOnSecurityChange) revokeAll(
 			return fmt.Errorf("revoke family %s: %w", f.ID(), err)
 		}
 	}
-	h.log.InfoContext(ctx, "revoked families on security change",
-		"person_id", personID, "reason", reason, "count", len(actives))
 	return nil
 }

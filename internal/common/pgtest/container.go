@@ -1,50 +1,5 @@
 //go:build integration
 
-// Package pgtest provides the SHARED testcontainer + migration bootstrap
-// for integration tests across every module. Replaces the per-test
-// container anti-pattern (15s per test × 60 tests = 15min) with the
-// canon Go+Postgres pattern: ONE container per package, applied via
-// TestMain; tests get isolation via RLS-tenant partitioning (the
-// preferred path, parallel-safe) or TruncateAll (the fallback for
-// cross-tenant tests).
-//
-// CANON SOURCES:
-//   - Brandur Leach "Postgres at Stripe" — shared container, per-test tx
-//     or per-test tenant. Used in production for Stripe's Ruby tests +
-//     the river queue Go test suite.
-//   - TDL Wild Workouts — shared container per package, per-test reset
-//     (Firestore.Reset or MySQL TRUNCATE). Same shape; we picked
-//     RLS-tenant partitioning where possible because our domain is
-//     already tenant-sharded.
-//   - mattermost-server — postgres TRUNCATE per test (used here as
-//     fallback via TruncateAll).
-//   - pgx test suite (Jack Christensen) — shared container + tx rollback.
-//
-// USAGE in a test package:
-//
-//	//go:build integration
-//	package adapters_test
-//
-//	import "github.com/leadkart/leadkart-go/internal/common/pgtest"
-//
-//	var sharedPG *pgtest.Container
-//
-//	func TestMain(m *testing.M) {
-//	    code := pgtest.RunMain(m, pgtest.Config{
-//	        TruncateSchemas: []string{"identity"},
-//	    }, func(c *pgtest.Container) {
-//	        sharedPG = c   // ← runs BEFORE m.Run() so tests see non-nil
-//	    })
-//	    os.Exit(code)
-//	}
-//
-//	func TestThing(t *testing.T) {
-//	    t.Parallel()                          // parallel-safe — RLS isolates
-//	    pool := sharedPG.Pool()
-//	    tenantID := tenant.ID(ids.NewV7().String())
-//	    ctx := tenancy.WithID(t.Context(), tenancy.ID(tenantID.String()))
-//	    // ... test against pool with tenant_id GUC bound
-//	}
 package pgtest
 
 import (

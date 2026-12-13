@@ -110,12 +110,11 @@ func TestOnTheRoad_NamesTheCustomerOfEachNote_FromTheNoteItself_InOneCall(t *tes
 // dispatch list (a note follows its order's scope).
 func TestDispatchWidgets_ReadInsideTheCallersLeadScope(t *testing.T) {
 	t.Parallel()
-	own, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
-	require.NoError(t, err)
+	own := leadscope.Resolve(leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"}, nil)
 	d := &fakeDispatch{state: homefacts.DispatchState{OnRoad: 1, Road: []homefacts.Consignment{{ID: "c1", OrderID: "o1", CustomerLeadID: "l1"}}}}
 	o := &fakeOrders{offset: 330}
 	a := &fakeAssigned{ids: []string{"l1"}}
-	_, err = query.NewSummaryHandler(query.Deps{
+	_, err := query.NewSummaryHandler(query.Deps{
 		Orders: o, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: d, Inventory: &fakeInventory{},
 		Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, Now: func() time.Time { return now },
 	}).Handle(t.Context(), query.Query{
@@ -130,10 +129,9 @@ func TestDispatchWidgets_ReadInsideTheCallersLeadScope(t *testing.T) {
 // Review RG1-M4: the scope is turned into lead ids only when a wanted fact reads inside it.
 func TestTheScopeIsNotResolved_WhenNoWantedFactReadsInsideIt(t *testing.T) {
 	t.Parallel()
-	own, err := leadscope.Resolve(t.Context(), nil, tenantID, leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"})
-	require.NoError(t, err)
+	own := leadscope.Resolve(leadscope.Input{MembershipID: "22222222-2222-2222-2222-222222222222"}, nil)
 	a := &fakeAssigned{ids: []string{"l1"}}
-	_, err = query.NewSummaryHandler(query.Deps{
+	_, err := query.NewSummaryHandler(query.Deps{
 		Orders: &fakeOrders{offset: 330}, Leads: &fakeLeads{}, Companies: fakeCompanies{}, Assigned: a, Dispatch: &fakeDispatch{},
 		Inventory: &fakeInventory{}, Reminders: &fakeReminders{}, Identity: &fakeIdentity{}, Targets: &fakeTargets{}, Now: func() time.Time { return now },
 	}).Handle(t.Context(), query.Query{

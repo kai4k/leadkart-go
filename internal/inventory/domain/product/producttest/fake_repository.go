@@ -34,6 +34,9 @@ package producttest
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -164,4 +167,143 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id produ
 // a list fake nobody exercises from the command layer.
 func (r *FakeRepository) ListPage(_ context.Context, _ tenant.ID, _ product.ListFilter, _ pagination.Cursor, _ int) (pagination.Page[*product.Product], error) {
 	return pagination.Page[*product.Product]{Items: []*product.Product{}}, nil
+}
+
+// AddMany persists the products of one import chunk all or nothing, as the adapter's one
+// statement: a SKU the tenant (or the chunk) already has is [product.ErrSKUTaken] and nothing is
+// added; a product of another tenant or with events is refused.
+func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ps []*product.Product) error {
+	seen := map[string]bool{}
+	keys := map[string]bool{}
+	for _, existing := range r.Products {
+		if existing.TenantID() == tenantID {
+			seen[existing.SKU()] = true
+			if o, ok := existing.Origin(); ok {
+				keys[o.SourceKey] = true
+			}
+		}
+	}
+	for _, p := range ps {
+		if o, ok := p.Origin(); ok {
+			if keys[o.SourceKey] {
+				return product.ErrSourceKeyTaken
+			}
+			keys[o.SourceKey] = true
+		}
+		if p.TenantID() != tenantID {
+			return fmt.Errorf("fake product repo: add many: a product of %s in the batch of %s", p.TenantID(), tenantID)
+		}
+		if seen[p.SKU()] {
+			return product.ErrSKUTaken
+		}
+		seen[p.SKU()] = true
+	}
+	for _, p := range ps {
+		for _, e := range p.PullEvents() {
+			if _, ok := e.(product.Registered); !ok {
+				return fmt.Errorf("fake product repo: add many: product %s has an event this path would lose: %T", p.ID(), e)
+			}
+		}
+	}
+	for _, p := range ps {
+		r.Products[p.ID()] = p
+	}
+	return nil
+}
+
+// ListIDsBySKU answers the tenant's products (active or inactive) holding any of skus, keyed by
+// their SKU, as the adapter's read.
+func (r *FakeRepository) ListIDsBySKU(_ context.Context, tenantID tenant.ID, skus []string) (map[string]product.ID, error) {
+	want := make(map[string]bool, len(skus))
+	for _, s := range skus {
+		want[s] = true
+	}
+	out := map[string]product.ID{}
+	for _, p := range r.Products {
+		if p.TenantID() == tenantID && want[p.SKU()] {
+			out[p.SKU()] = p.ID()
+		}
+	}
+	return out, nil
+}
+
+// ListIDsBySourceKeys answers the tenant's products landed from one of keys, keyed by source key, as
+// the adapter's read.
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]product.Keyed, error) {
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	out := map[string]product.Keyed{}
+	for _, p := range r.Products {
+		if o, ok := p.Origin(); ok && p.TenantID() == tenantID && want[o.SourceKey] {
+			out[o.SourceKey] = product.Keyed{ID: p.ID(), ImportID: o.ImportID}
+		}
+	}
+	return out, nil
+}
+
+// ListIDsByPendingMakerKeys answers the tenant's products waiting on one of keys, by key, in
+// creation order.
+func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string][]product.ID, error) {
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	var waiting []*product.Product
+	for _, p := range r.Products {
+		if p.TenantID() == tenantID && want[p.PendingMakerKey()] {
+			waiting = append(waiting, p)
+		}
+	}
+	slices.SortFunc(waiting, func(a, b *product.Product) int {
+		if c := a.CreatedAt().Compare(b.CreatedAt()); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID().String(), b.ID().String())
+	})
+	out := map[string][]product.ID{}
+	for _, p := range waiting {
+		out[p.PendingMakerKey()] = append(out[p.PendingMakerKey()], p.ID())
+	}
+	return out, nil
+}
+
+// ListPendingMakerKeys answers the distinct keys the products ids still wait on.
+func (r *FakeRepository) ListPendingMakerKeys(_ context.Context, tenantID tenant.ID, ids []product.ID) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range ids {
+		if p, ok := r.Products[id]; ok && p.TenantID() == tenantID && p.PendingMakerKey() != "" && !seen[p.PendingMakerKey()] {
+			seen[p.PendingMakerKey()] = true
+			out = append(out, p.PendingMakerKey())
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// UpdateByIDs runs updateFn on each of the tenant's products in ids (id order), as the SQL adapter does
+// in one transaction; an error stops at once (the SQL adapter rolls all back, the fake keeps what ran).
+func (r *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenant.ID, ids []product.ID, fn func(*product.Product) (bool, error)) error {
+	r.UpdateCalls++
+	if r.UpdateErr != nil {
+		return r.UpdateErr
+	}
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	for _, id := range sorted {
+		p, ok := r.Products[id]
+		if !ok || p.TenantID() != tenantID {
+			continue
+		}
+		commit, err := fn(p)
+		if err != nil {
+			return err
+		}
+		if commit {
+			_ = p.PullEvents()
+		}
+	}
+	return nil
 }

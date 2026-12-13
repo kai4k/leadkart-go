@@ -39,12 +39,12 @@ type GetRoleQuery struct {
 
 // GetRoleHandler runs the read.
 type GetRoleHandler struct {
-	roles role.Repository
-	edges rolehierarchy.Repository
+	roles RoleReader
+	edges RoleParentReader
 }
 
 // NewGetRoleHandler wires the handler. edges may be nil; nil is treated as "always root".
-func NewGetRoleHandler(r role.Repository, edges rolehierarchy.Repository) GetRoleHandler {
+func NewGetRoleHandler(r RoleReader, edges RoleParentReader) GetRoleHandler {
 	if r == nil {
 		panic("query: NewGetRoleHandler roles repository required")
 	}
@@ -104,12 +104,12 @@ type ListRolesResult struct {
 
 // ListRolesHandler runs the list.
 type ListRolesHandler struct {
-	roles role.Repository
-	edges rolehierarchy.Repository
+	roles RoleListReader
+	edges RoleParentReader
 }
 
 // NewListRolesHandler wires the handler. edges may be nil (treated as "always root").
-func NewListRolesHandler(r role.Repository, edges rolehierarchy.Repository) ListRolesHandler {
+func NewListRolesHandler(r RoleListReader, edges RoleParentReader) ListRolesHandler {
 	if r == nil {
 		panic("query: NewListRolesHandler roles repository required")
 	}

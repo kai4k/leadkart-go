@@ -1,6 +1,7 @@
 package ports_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
@@ -33,16 +35,16 @@ func TestEndImpersonationSession_OwnSessionNeedsNoPermission(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.Put(t.Context(), sess); err != nil {
+		if err := store.Add(t.Context(), sess); err != nil {
 			t.Fatal(err)
 		}
 		var a app.Application
-		a.Commands.EndImpersonationSession = command.NewEndImpersonationSessionHandler(store)
+		a.Commands.EndImpersonationSession = command.NewEndImpersonationSessionHandler(store, inlineUoW{}, droppedEvents{}, func() time.Time { return now })
 		return a, store, sess.ID()
 	}
 	exists := func(t *testing.T, store *adapters.ImpersonationInMemoryStore, id string) bool {
 		t.Helper()
-		_, err := store.Get(t.Context(), id)
+		_, err := store.GetByID(t.Context(), id)
 		return err == nil
 	}
 
@@ -94,3 +96,8 @@ func TestEndImpersonationSession_OwnSessionNeedsNoPermission(t *testing.T) {
 		}
 	})
 }
+
+// droppedEvents takes the session events and keeps none: these tests look at the session store.
+type droppedEvents struct{}
+
+func (droppedEvents) EnqueueInTx(context.Context, ...integrationevents.Event) error { return nil }

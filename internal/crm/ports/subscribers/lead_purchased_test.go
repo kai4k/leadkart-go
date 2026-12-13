@@ -2,8 +2,6 @@ package subscribers_test
 
 import (
 	"encoding/json"
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -17,12 +15,6 @@ import (
 	platformevents "github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
 
-// silentLog returns a no-output *slog.Logger for tests — required by
-// subscriber constructors per Mat Ryer canon (no nil-fallback).
-func silentLog() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
-}
-
 // Subscriber tests use the canonical co-located crmleadtest.FakeRepository
 // (per-aggregate fake mandate) rather than a hand-rolled local fake — the
 // faithful fake errors on a source_purchase_id collision, so a regression
@@ -31,7 +23,7 @@ func silentLog() *slog.Logger {
 func validEvent(tenantID string, purchase string) platformevents.LeadPurchasedV1 {
 	return platformevents.LeadPurchasedV1{
 		PurchaseID:              purchase,
-		TenantID:                tenantID,
+		TenantIDClaim:           uuid.MustParse(tenantID),
 		PlatformLeadID:          uuid.NewString(),
 		PurchasedAt:             time.Now().UTC(), // arch-test:wall-clock -- wire-envelope fixture; subscriber doesn't pin timestamps.
 		PurchasedByMembershipID: uuid.NewString(),
@@ -61,7 +53,7 @@ func validEvent(tenantID string, purchase string) platformevents.LeadPurchasedV1
 func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }), silentLog())
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
 	tenantID := uuid.NewString()
 	purchase := uuid.NewString()
 	evt := validEvent(tenantID, purchase)
@@ -80,7 +72,7 @@ func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 func TestPurchasedLeadIngestor_IdempotentOnReplay(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }), silentLog())
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
 	tenantID := uuid.NewString()
 	purchase := uuid.NewString()
 	evt := validEvent(tenantID, purchase)
@@ -151,8 +143,8 @@ func TestLeadPurchasedV1_FrozenWireContract(t *testing.T) {
 		t.Fatalf("decode canonical: %v", err)
 	}
 
-	if got.TenantID != "7f7b0e6a-3c52-4f25-9c1d-7e8f44b1c001" {
-		t.Fatalf("TenantID drift: got %q", got.TenantID)
+	if got.TenantIDClaim.String() != "7f7b0e6a-3c52-4f25-9c1d-7e8f44b1c001" {
+		t.Fatalf("TenantID drift: got %q", got.TenantIDClaim)
 	}
 	if got.PurchaseID != "01HN8ZN3X4Y5MN0PQR7VWXY8Z3" {
 		t.Fatalf("PurchaseID drift: got %q", got.PurchaseID)

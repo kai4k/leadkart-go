@@ -1,0 +1,4 @@
+// Fixture: a classified leaf; the gate must not report it.
+package money
+
+type Paise int64

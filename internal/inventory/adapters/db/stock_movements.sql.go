@@ -73,11 +73,67 @@ func (q *Queries) CountReservationsForSource(ctx context.Context, arg CountReser
 	return count, err
 }
 
+const firstHeldBatchWithoutMRP = `-- name: FirstHeldBatchWithoutMRP :many
+SELECT b.id, b.batch_number
+FROM   inventory.batches b
+WHERE  b.tenant_id = $1
+AND    b.mrp_paise IS NULL
+AND    b.id IN (
+           SELECT m.batch_id
+           FROM   inventory.stock_movements m
+           WHERE  m.tenant_id = $1
+           AND    m.source_reference = $2
+           GROUP  BY m.batch_id
+           HAVING COALESCE(SUM(
+                      CASE m.type
+                          WHEN 'reservation' THEN m.quantity
+                          WHEN 'release'     THEN -m.quantity
+                          ELSE 0
+                      END), 0) > 0
+       )
+ORDER  BY b.batch_number, b.id
+LIMIT  1
+`
+
+type FirstHeldBatchWithoutMRPParams struct {
+	TenantID        pgtype.UUID
+	SourceReference *string
+}
+
+type FirstHeldBatchWithoutMRPRow struct {
+	ID          pgtype.UUID
+	BatchNumber string
+}
+
+// A batch the order still holds units on that carries no printed MRP (an imported batch): the
+// invoice prints each batch's MRP and checks the sale rate against it (Ruling 9), so Orders asks
+// this before it issues the invoice. Held is the rule of CountExpiredBatchesHeldByOrder. At most one
+// row, the lowest batch number, so the answer is stable.
+func (q *Queries) FirstHeldBatchWithoutMRP(ctx context.Context, arg FirstHeldBatchWithoutMRPParams) ([]FirstHeldBatchWithoutMRPRow, error) {
+	rows, err := q.db.Query(ctx, firstHeldBatchWithoutMRP, arg.TenantID, arg.SourceReference)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FirstHeldBatchWithoutMRPRow
+	for rows.Next() {
+		var i FirstHeldBatchWithoutMRPRow
+		if err := rows.Scan(&i.ID, &i.BatchNumber); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getStockMovementByID = `-- name: GetStockMovementByID :one
 SELECT id, batch_id, product_id, tenant_id,
        type, quantity, quantity_on_hand_after,
        reason, actor_membership_id, source_reference,
-       occurred_at
+       occurred_at, operator_person_id
 FROM   inventory.stock_movements
 WHERE  id = $1
 `
@@ -97,6 +153,7 @@ func (q *Queries) GetStockMovementByID(ctx context.Context, id pgtype.UUID) (Inv
 		&i.ActorMembershipID,
 		&i.SourceReference,
 		&i.OccurredAt,
+		&i.OperatorPersonID,
 	)
 	return i, err
 }
@@ -149,11 +206,65 @@ func (q *Queries) InsertStockMovement(ctx context.Context, arg InsertStockMoveme
 	return err
 }
 
+const insertStockMovements = `-- name: InsertStockMovements :exec
+INSERT INTO inventory.stock_movements (
+    id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after,
+    reason, actor_membership_id, operator_person_id, source_reference, occurred_at
+)
+SELECT u.id, u.batch_id, u.product_id, $1::uuid, 'inbound', u.quantity, u.quantity,
+       u.reason, u.actor_membership_id, u.operator_person_id, NULLIF(u.source_reference, ''), u.occurred_at
+FROM   (SELECT unnest($2::uuid[]) AS id,
+               unnest($3::uuid[]) AS batch_id,
+               unnest($4::uuid[]) AS product_id,
+               unnest($5::bigint[]) AS quantity,
+               unnest($6::text[]) AS reason,
+               unnest($7::uuid[]) AS actor_membership_id,
+               unnest($8::uuid[]) AS operator_person_id,
+               unnest($9::text[]) AS source_reference,
+               unnest($10::timestamptz[]) AS occurred_at) AS u
+`
+
+type InsertStockMovementsParams struct {
+	TenantID           pgtype.UUID
+	Ids                []pgtype.UUID
+	BatchIds           []pgtype.UUID
+	ProductIds         []pgtype.UUID
+	Quantities         []int64
+	Reasons            []string
+	ActorMembershipIds []pgtype.UUID
+	OperatorPersonIds  []pgtype.UUID
+	SourceReferences   []string
+	OccurredAts        []pgtype.Timestamptz
+}
+
+// The workbook importer's opening stock (stockmovement.NewImported): one inbound row per imported batch
+// that has stock, ONE multi-row statement for a chunk of ONE tenant. INSERT ... SELECT FROM unnest,
+// never COPY: COPY FROM is refused on a table with row-level security (ADR 0080). Exactly one author
+// is set (chk_stock_movements_one_author): the membership, or the LeadKart staff person of an operator
+// import; the other travels NULL. The composite foreign key refuses a batch of another tenant. Each
+// movement names the import that posted it in source_reference ("import:<import_id>"); an empty
+// element travels NULL.
+func (q *Queries) InsertStockMovements(ctx context.Context, arg InsertStockMovementsParams) error {
+	_, err := q.db.Exec(ctx, insertStockMovements,
+		arg.TenantID,
+		arg.Ids,
+		arg.BatchIds,
+		arg.ProductIds,
+		arg.Quantities,
+		arg.Reasons,
+		arg.ActorMembershipIds,
+		arg.OperatorPersonIds,
+		arg.SourceReferences,
+		arg.OccurredAts,
+	)
+	return err
+}
+
 const listMovementsByBatchPage = `-- name: ListMovementsByBatchPage :many
 SELECT id, batch_id, product_id, tenant_id,
        type, quantity, quantity_on_hand_after,
        reason, actor_membership_id, source_reference,
-       occurred_at
+       occurred_at, operator_person_id
 FROM   inventory.stock_movements
 WHERE  batch_id = $1
 AND    ($2::text = '' OR type = $2)
@@ -200,6 +311,7 @@ func (q *Queries) ListMovementsByBatchPage(ctx context.Context, arg ListMovement
 			&i.ActorMembershipID,
 			&i.SourceReference,
 			&i.OccurredAt,
+			&i.OperatorPersonID,
 		); err != nil {
 			return nil, err
 		}
@@ -215,7 +327,7 @@ const listMovementsByProductPage = `-- name: ListMovementsByProductPage :many
 SELECT m.id, m.batch_id, m.product_id, m.tenant_id,
        m.type, m.quantity, m.quantity_on_hand_after,
        m.reason, m.actor_membership_id, m.source_reference,
-       m.occurred_at, b.batch_number
+       m.occurred_at, m.operator_person_id, b.batch_number
 FROM   inventory.stock_movements m
 JOIN   inventory.batches b ON b.id = m.batch_id AND b.tenant_id = m.tenant_id AND b.product_id = m.product_id
 WHERE  m.tenant_id = $1
@@ -247,6 +359,7 @@ type ListMovementsByProductPageRow struct {
 	ActorMembershipID   pgtype.UUID
 	SourceReference     *string
 	OccurredAt          pgtype.Timestamptz
+	OperatorPersonID    pgtype.UUID
 	BatchNumber         string
 }
 
@@ -284,6 +397,7 @@ func (q *Queries) ListMovementsByProductPage(ctx context.Context, arg ListMoveme
 			&i.ActorMembershipID,
 			&i.SourceReference,
 			&i.OccurredAt,
+			&i.OperatorPersonID,
 			&i.BatchNumber,
 		); err != nil {
 			return nil, err

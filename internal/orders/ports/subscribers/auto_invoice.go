@@ -8,8 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -34,21 +34,17 @@ const HandlerAutoInvoice = "orders.subscribers.AutoInvoice"
 // dispatched. The manual InvoiceOrder HTTP route is the alternative.
 type AutoInvoiceSubscriber struct {
 	invoiceOrder command.InvoiceOrderHandler
-	log          *slog.Logger
 }
 
-// NewAutoInvoiceSubscriber wires the subscriber. log is required.
-func NewAutoInvoiceSubscriber(invoiceOrder command.InvoiceOrderHandler, log *slog.Logger) *AutoInvoiceSubscriber {
-	if log == nil {
-		panic("subscribers: NewAutoInvoiceSubscriber log required")
-	}
-	return &AutoInvoiceSubscriber{invoiceOrder: invoiceOrder, log: log}
+// NewAutoInvoiceSubscriber wires the subscriber.
+func NewAutoInvoiceSubscriber(invoiceOrder command.InvoiceOrderHandler) *AutoInvoiceSubscriber {
+	return &AutoInvoiceSubscriber{invoiceOrder: invoiceOrder}
 }
 
 // Handle is the typed cqrs handler for `orders.order_packed.v1`.
 func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationevents.OrderPackedV1) error {
 	_, err := h.invoiceOrder.Handle(ctx, command.InvoiceOrderCommand{
-		TenantID:           tenant.ID(evt.TenantID),
+		TenantID:           tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:            order.ID(evt.OrderID),
 		IssuedByMembership: membership.ID(evt.PackedByMembershipID),
 	})
@@ -57,11 +53,15 @@ func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationeven
 		return nil
 	case errors.Is(err, invoice.ErrAlreadyExistsForOrder):
 		// Already invoiced (replay or manual invoice) — idempotent success.
-		h.log.InfoContext(ctx, "orders: auto-invoice idempotent hit", "order_id", evt.OrderID)
 		return nil
 	case errors.Is(err, order.ErrStockExpired):
 		// The held stock passed its printed expiry: retrying cannot change that. The
 		// order stays packed (cancellable) and this stays in the dead letters for a person.
+		return messaging.NonRetryable(fmt.Errorf("orders auto-invoice: %w", err))
+	case errors.Is(err, completeness.ErrMissingField):
+		// The company, the buyer or a held batch misses a field invoicing needs: a retry cannot add
+		// it. The order stays packed; once the field is added, a person invoices it on the manual
+		// route, and this stays in the dead letters.
 		return messaging.NonRetryable(fmt.Errorf("orders auto-invoice: %w", err))
 	default:
 		return fmt.Errorf("orders auto-invoice: %w", err)

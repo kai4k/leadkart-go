@@ -28,11 +28,12 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
@@ -45,7 +46,7 @@ import (
 
 // newTestHybridCache spins an in-process miniredis + wires the
 // LeadKart [cache.HybridCache] against it. Lets cmd/api integration
-// tests exercise the same composition root [buildIdentityApp] uses in
+// tests exercise the same composition root [wireIdentity] uses in
 // production (HybridCache + SecurityStampCache + Validator) without
 // needing a real Redis container.
 func newTestHybridCache(t *testing.T) *cache.HybridCache {
@@ -65,6 +66,15 @@ func newTestHybridCache(t *testing.T) *cache.HybridCache {
 	return hc
 }
 
+// depsOf is the host dependencies a fixture wires one module with: the pool and the clock, no cache
+// and no logger. A nil clock is the real one: the Orders constructors refuse a nil one.
+func depsOf(pool *pgxpool.Pool, now func() time.Time) hostDeps {
+	if now == nil {
+		now = time.Now
+	}
+	return newHostDeps(pool, nil, nil, now)
+}
+
 func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 	pool := startWiredPostgresForHTTP(t)
 
@@ -80,12 +90,12 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC) }
 
 	hybrid := newTestHybridCache(t)
-	wiring, err := buildIdentityApp(pool, hybrid, cfg, now)
+	wiring, err := wireIdentity(newHostDeps(pool, hybrid, nil, now), cfg)
 	if err != nil {
-		t.Fatalf("buildIdentityApp: %v", err)
+		t.Fatalf("wireIdentity: %v", err)
 	}
 
-	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformapp.Application{}, buildInventoryApp(pool, nil), crmapp.Application{}, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator))
+	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformapp.Application{}, wireInventory(depsOf(pool, nil)), crmapp.Application{}, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
 	t.Cleanup(srv.Close)
 
 	full := ids.NewV7().String()
@@ -93,7 +103,7 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 
 	// 1. Register tenant.
 	// Tenant registration is operator-only (ADR 0053/0068 D6).
-	opTok := mintOperatorJWT(t, wiring.Issuer, wiring.Persons, "", []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
+	opTok := mintOperatorJWT(t, wiredFixture(pool, wiring), "", []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
 	reg := postJSONWithBearer(t, srv.URL+"/api/v1/tenants", opTok, ports.RegisterTenantRequest{
 		Slug:           registerSlug,
 		LegalName:      "HTTP Acme Pharma Pvt Ltd",
@@ -191,11 +201,11 @@ func TestHTTPFlow_LoginInvalidCredentials_Returns401(t *testing.T) {
 	}
 	now := func() time.Time { return time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC) }
 	hybrid := newTestHybridCache(t)
-	wiring, err := buildIdentityApp(pool, hybrid, cfg, now)
+	wiring, err := wireIdentity(newHostDeps(pool, hybrid, nil, now), cfg)
 	if err != nil {
-		t.Fatalf("buildIdentityApp: %v", err)
+		t.Fatalf("wireIdentity: %v", err)
 	}
-	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformapp.Application{}, buildInventoryApp(pool, nil), crmapp.Application{}, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator))
+	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformapp.Application{}, wireInventory(depsOf(pool, nil)), crmapp.Application{}, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
 	t.Cleanup(srv.Close)
 
 	resp := postJSON(t, srv.URL+"/api/v1/auth/login", ports.LoginRequest{

@@ -20,7 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -67,11 +67,15 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, i
 			return fmt.Errorf("product reader: prices: %w", qerr)
 		}
 		for _, row := range rows {
-			out = append(out, query.ProductPrice{
+			p := query.ProductPrice{
 				ProductID: uuid.UUID(row.ID.Bytes).String(), SKU: row.Sku, Name: row.Name, Active: row.IsActive,
-				MrpPaise: row.MrpPaise, DefaultSaleRatePaise: row.DefaultSaleRatePaise, GstRateBps: row.GstRateBps,
-				HSN: row.HsnCode,
-			})
+				MrpPaise: row.MrpPaise, MRPMissing: row.MrpMissing, DefaultSaleRatePaise: row.DefaultSaleRatePaise,
+				GstRateBps: derefInt32(row.GstRateBps), GSTRateSet: row.GstRateBps != nil, HSN: derefText(row.HsnCode),
+			}
+			if row.MrpMissing {
+				p.MRPMissingBatch = query.BatchRef{ID: row.NoMrpBatchID, Number: row.NoMrpBatchNumber}
+			}
+			out = append(out, p)
 		}
 		return nil
 	})
@@ -79,7 +83,7 @@ func (r *ProductReader) ProductPrices(ctx context.Context, tenantID tenant.ID, i
 }
 
 // GetProduct satisfies [query.ProductReader].
-func (r *ProductReader) GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w sellability.Window) (query.ProductView, error) {
+func (r *ProductReader) GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w batch.SaleWindow) (query.ProductView, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
 		return query.ProductView{}, fmt.Errorf("product reader: parse id %q: %w", id, err)
@@ -108,7 +112,7 @@ func (r *ProductReader) GetProduct(ctx context.Context, tenantID tenant.ID, id p
 
 // ListProducts satisfies [query.ProductReader]. An empty cursor maps to the
 // sentinel MAX values so the keyset predicate matches every row.
-func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, filter query.ProductListFilter, w sellability.Window, cursor pagination.Cursor, limit int) ([]query.ProductView, error) {
+func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, filter query.ProductListFilter, w batch.SaleWindow, cursor pagination.Cursor, limit int) ([]query.ProductView, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("product reader: parse tenant id: %w", err)
@@ -143,6 +147,7 @@ func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, fi
 			Manufacturer:    filter.Manufacturer,
 			LowStock:        filter.LowStock,
 			Quarantined:     filter.Quarantined,
+			Missing:         filter.Missing,
 			ExpiringFilter:  expiringFilter,
 			ExpiringUpper:   pgconv.PgDate(expiringUpper),
 			CursorCreatedAt: pgconv.PgRequiredTimestamp(cursorCreatedAt),
@@ -175,10 +180,11 @@ func productStockRowToView(row db.ListProductStockPageRow) query.ProductView {
 		TenantID:     pgconv.UUIDFromPg(row.TenantID).String(),
 		SKU:          row.Sku,
 		Name:         row.Name,
-		DosageForm:   row.DosageForm,
-		PackSize:     row.PackSize,
-		HSNCode:      row.HsnCode,
-		GSTRateBps:   int(row.GstRateBps),
+		DosageForm:   derefText(row.DosageForm),
+		PackSize:     derefText(row.PackSize),
+		HSNCode:      derefText(row.HsnCode),
+		GSTRateBps:   intOrNil(row.GstRateBps),
+		OwnBrand:     row.OwnBrand,
 		Manufacturer: row.Manufacturer,
 		IsActive:     row.IsActive,
 		CreatedAt:    pgconv.TimeFromPg(row.CreatedAt),
@@ -224,4 +230,12 @@ func (r *ProductReader) CountByStatus(ctx context.Context, tenantID tenant.ID) (
 		return nil
 	})
 	return out, err
+}
+
+// derefInt32 is the value of an optional int column: 0 when NULL (the caller keeps the NULL apart).
+func derefInt32(p *int32) int32 {
+	if p == nil {
+		return 0
+	}
+	return *p
 }

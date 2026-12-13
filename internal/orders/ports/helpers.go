@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
@@ -21,7 +21,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -127,24 +126,27 @@ func decodeQuotationBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 
 // CallerOf is the acting member as the verified token states it, for the approval rule: its
 // membership, rank, impersonation, and the kinds it may approve (authn.Satisfies, the token's
-// effective permissions). The one reading of the token for Orders' decide rule: the approvals routes
-// use it, and so does the composition root's Home bridge.
-func CallerOf(r *http.Request) decide.Caller {
+// effective permissions). The one reading of the token for Orders' decide rule behind the approvals
+// routes; the Home builds its own caller from the same token (home/ports) and its bridge converts it.
+func CallerOf(r *http.Request) approval.Caller {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok || c == nil {
-		return decide.Caller{}
+		return approval.Caller{}
 	}
 	ctx := r.Context()
 	p := permission.IdentityPermissions.Orders
-	return decide.Caller{
+	return approval.Caller{
 		MembershipID:  membership.ID(c.MembershipID),
 		Rank:          c.Rank,
 		Impersonating: c.IsImpersonation(),
 		MayApprove: func(k approval.Kind) bool {
-			if k == approval.KindDiscount {
+			switch k {
+			case approval.KindDiscount:
 				return authn.Satisfies(ctx, p.Discounts.Approve)
+			case approval.KindWriteOff:
+				return authn.Satisfies(ctx, p.WriteOffs.Approve)
 			}
-			return authn.Satisfies(ctx, p.WriteOffs.Approve)
+			return false // a kind not named here is approved by nobody
 		},
 	}
 }
@@ -224,7 +226,7 @@ func quotationCustomerInScope(w http.ResponseWriter, log *slog.Logger, r *http.R
 // /orders/quotations/{id} and every quotation write's answer (ADR 0074), under
 // the same lead scope: a quotation on a lead outside it is query.ErrQuotationNotFound.
 // It carries the current revision's discount against the caller's own limit.
-func readQuotationDto(ctx context.Context, a app.Application, tid tenant.ID, id quotation.ID, caller decide.Caller) (QuotationDto, error) {
+func readQuotationDto(ctx context.Context, a app.Application, tid tenant.ID, id quotation.ID, caller approval.Caller) (QuotationDto, error) {
 	scope, err := quotationScope(ctx, a)
 	if err != nil {
 		return QuotationDto{}, err
@@ -361,26 +363,16 @@ func creditNoteToDto(v query.CreditNoteView) CreditNoteDto {
 	}
 }
 
-// mapPricing answers a pricing refusal of a quotation line (the product master and the company's
-// discount rules) and reports whether err was one.
+// mapPricing answers a pricing refusal of a quotation (the product master, the parties and the
+// company's discount rules) and reports whether err was one. A field the quote needs and a record
+// misses (a product's HSN, GST rate or MRP; the company's GSTIN; the customer's state) is the one 422
+// missing_field naming the record.
 func mapPricing(w http.ResponseWriter, err error) bool {
-	var missing *quotation.HSNMissingError
-	if errors.As(err, &missing) {
-		field := fmt.Sprintf("items[%d].product_id", missing.Line)
-		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, errCodeProductHSNMissing, err.Error(),
-			map[string][]string{field: {errCodeProductHSNMissing}})
-		return true
-	}
-	if errors.Is(err, quotation.ErrCustomerStateMissing) {
-		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, errCodeCustomerStateMissing,
-			"the customer's state is not recorded: pick it on the lead before quoting",
-			map[string][]string{"customer_lead_id": {errCodeCustomerStateMissing}})
+	if completenesshttp.WriteProblem(w, err) {
 		return true
 	}
 	code := ""
 	switch {
-	case errors.Is(err, quotation.ErrCompanyGSTINMissing):
-		code = errCodeCompanyGSTINMissing
 	case errors.Is(err, quotation.ErrProductNotFound):
 		code = errCodeProductNotFound
 	case errors.Is(err, quotation.ErrProductInactive):
@@ -426,6 +418,8 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeTokenAlreadyPaid, "the token payment for this order was already recorded")
 	case errors.Is(err, order.ErrStockExpired):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of packing it")
+	case errors.Is(err, order.ErrDispatchInProgress):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderDispatchInProgress, "the order is being dispatched; it can be cancelled once the dispatch has settled")
 	case errors.Is(err, order.ErrInvalidTransition):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 	case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):
@@ -559,7 +553,7 @@ func taxLinesToDto(lines []query.TaxLineView) []TaxLineDto {
 
 func paymentToDto(v query.PaymentView) PaymentDto {
 	return PaymentDto{
-		ID: v.ID, OrderID: v.OrderID, Kind: v.Kind, Method: v.Method,
+		ID: v.ID, OrderID: v.OrderID, OpeningReceivableID: v.OpeningReceivableID, Kind: v.Kind, Method: v.Method,
 		AmountPaise: v.AmountPaise, ExternalReference: v.ExternalReference, ReceivedAt: v.ReceivedAt,
 	}
 }

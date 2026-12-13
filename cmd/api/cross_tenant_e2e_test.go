@@ -78,6 +78,12 @@ type e2eFixture struct {
 	// person's stamp and then log the person in again evict it (evictStamp), as the
 	// production stamp-rotation subscriber does.
 	stamps *adapters.SecurityStampCache
+	// janitor writes the impersonation ends the process notices itself; a test runs a tick of it (review
+	// AUD N2-4: no request path writes them).
+	janitor *impersonationJanitor
+	// abort, when set, cancels every request of the fixture once closed, and each request carries a
+	// timeout: a rig that bounds its steps (import_conformance_e2e_test.go) sets it.
+	abort <-chan struct{}
 }
 
 func newE2EFixture(t *testing.T) e2eFixture {
@@ -163,9 +169,9 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 		RateLimit: config.RateLimitConfig{CreateUser: generousCreateUser},
 	}
 	hybrid := newTestHybridCache(t)
-	wiring, err := buildIdentityApp(pool, hybrid, cfg, now)
+	wiring, err := wireIdentity(newHostDeps(pool, hybrid, nil, now), cfg)
 	if err != nil {
-		t.Fatalf("buildIdentityApp: %v", err)
+		t.Fatalf("wireIdentity: %v", err)
 	}
 	if wire != nil {
 		wire(&wiring, pool)
@@ -181,10 +187,10 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 	if err != nil {
 		t.Fatalf("trusted proxies: %v", err)
 	}
-	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, buildPlatformApp(pool, now).App, buildInventoryApp(pool, nil), buildCrmApp(pool, now).App, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, appsNow), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator,
-		withScopeAccessRecorder(newScopeAccessRecorder(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.Meter("leadkart/e2e"))),
-		withHome(buildHomeApp(pool, homeNow)),
-		withPurchase(buildPurchaseApp(pool, time.Now)))))
+	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, now)), wireInventory(depsOf(pool, nil)), wireCrm(depsOf(pool, now)), wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, appsNow)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator,
+		withAudit(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.GetMeterProvider(), time.Now),
+		withHome(wireHome(depsOf(pool, homeNow))),
+		withPurchase(wirePurchase(depsOf(pool, time.Now))))))
 	t.Cleanup(srv.Close)
 	return e2eFixture{
 		URL:     srv.URL,
@@ -193,6 +199,7 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 		app:     wiring.App,
 		persons: wiring.Persons,
 		stamps:  wiring.StampCache,
+		janitor: wiring.Janitor,
 	}
 }
 
@@ -278,20 +285,17 @@ func (f e2eFixture) registerOnly(t *testing.T, namePrefix string) registeredTena
 // in production (no HTTP endpoint provisions them — see A.7
 // "Deferred"); for testing we mint directly via the issuer.
 //
-// The operator Person is inserted into the persons table with a
-// freshly-generated SecurityStamp; the JWT's `security_stamp` claim
-// is bound to that stamp so [authn.RequireFreshStamp] (which the v0.2
-// route stack composes) lets the request through. Without the real
-// row, the SecurityStampValidator's read-through factory would 404
-// on cache miss + the middleware would 401 — the freshness gate is
-// not bypassable for synthetic operators.
+// The operator is a real person signed in to a real company (see
+// [mintOperatorJWTExact]): the JWT's `security_stamp` and `family_id` are that
+// login's stamp and that session, so [authn.RequireFreshStamp] lets the request
+// through. The freshness gate is not bypassable for synthetic operators.
 //
 // Pass operatorPersonID="" to auto-generate a UUIDv7. For tests that
 // need a stable ID across calls (e.g. operator-isolation scenarios),
 // pass an explicit ID; the helper still inserts a Person under that ID.
 func (f e2eFixture) mintPlatformToken(t *testing.T, operatorPersonID string) string {
 	t.Helper()
-	return mintOperatorJWT(t, f.Issuer, f.persons, operatorPersonID, nil, false)
+	return mintOperatorJWT(t, f, operatorPersonID, nil, false)
 }
 
 // mintPlatformTokenWith mints a platform-operator JWT that always carries
@@ -299,15 +303,20 @@ func (f e2eFixture) mintPlatformToken(t *testing.T, operatorPersonID string) str
 // extra permissions; superUser sets the is_super_user claim.
 func (f e2eFixture) mintPlatformTokenWith(t *testing.T, perms []string, superUser bool) string {
 	t.Helper()
-	return mintOperatorJWT(t, f.Issuer, f.persons, "",
+	return mintOperatorJWT(t, f, "",
 		append([]string{permission.IdentityPermissions.Platform.TenantsCreate}, perms...), superUser)
 }
 
-// mintOperatorJWT is the shared body behind the fixture helpers; it is a
-// plain function so tests that do not use e2eFixture can mint operators too.
-func mintOperatorJWT(t *testing.T, issuer *jwt.Issuer, persons *adapters.PersonRepository, operatorPersonID string, extra []string, superUser bool) string {
+// wiredFixture is the fixture over a hand-built server's identity wiring, for tests that do not
+// use newE2EFixture but mint operators too.
+func wiredFixture(pool *pgxpool.Pool, w identityWiring) e2eFixture {
+	return e2eFixture{Issuer: w.Issuer, Pool: pool, app: w.App, persons: w.Persons, stamps: w.StampCache}
+}
+
+// mintOperatorJWT is the shared body behind the fixture helpers.
+func mintOperatorJWT(t *testing.T, f e2eFixture, operatorPersonID string, extra []string, superUser bool) string {
 	t.Helper()
-	return mintOperatorJWTExact(t, issuer, persons, operatorPersonID, append([]string{
+	return mintOperatorJWTExact(t, f, operatorPersonID, append([]string{
 		permission.IdentityPermissions.Platform.TenantsView,
 		permission.IdentityPermissions.Platform.TenantsManage,
 		permission.IdentityPermissions.Platform.UsersView,
@@ -318,47 +327,49 @@ func mintOperatorJWT(t *testing.T, issuer *jwt.Issuer, persons *adapters.PersonR
 
 // mintOperatorJWTExact mints a slug-anchored platform operator JWT carrying
 // exactly perms (no implicit defaults).
-func mintOperatorJWTExact(t *testing.T, issuer *jwt.Issuer, persons *adapters.PersonRepository, operatorPersonID string, perms []string, superUser bool) string {
+//
+// The operator Person is seeded under operatorPersonID and signed in to a company of
+// their own, which stands for the platform tenant (the token carries the platform slug
+// and is_platform): since ADR 0079's 2026-12-09 amendment a session is in a company and
+// the freshness gate checks the stamp of the login there, so an operator with no company
+// could hold no valid token.
+func mintOperatorJWTExact(t *testing.T, f e2eFixture, operatorPersonID string, perms []string, superUser bool) string {
 	t.Helper()
 	if operatorPersonID == "" {
 		operatorPersonID = ids.NewV7().String()
 	}
-
-	// Seed the operator Person row so the freshness validator can
-	// resolve the security_stamp claim. Email + name are synthetic;
-	// the password hash is a fixed-shape placeholder (operators don't
-	// authenticate via password in v0.2 — they're seeded via JWT).
 	suffix := operatorPersonID[len(operatorPersonID)-12:]
 	addr, err := email.New("operator-" + suffix + "@platform.test")
 	if err != nil {
 		t.Fatalf("operator email: %v", err)
 	}
-	pwHash, err := person.NewPasswordHash(
-		"$argon2id$v=19$m=19456,t=2,p=1$c2FsdHkx$abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
-	)
-	if err != nil {
-		t.Fatalf("operator pw hash: %v", err)
-	}
-	op, err := person.New(person.ID(operatorPersonID), addr, "Platform", "Operator", pwHash, testNow)
+	op, err := person.New(person.ID(operatorPersonID), addr, "Platform", "Operator", testNow)
 	if err != nil {
 		t.Fatalf("operator person.New: %v", err)
 	}
-	// The operator is signed in on one device (one device at a time): the token names it.
-	session := person.SessionID(ids.NewV7().String())
-	if err := op.StartSession(session, testNow); err != nil {
-		t.Fatalf("operator StartSession: %v", err)
-	}
-	if err := persons.Add(t.Context(), op); err != nil {
+	if err := f.persons.Add(t.Context(), op); err != nil {
 		t.Fatalf("operator persons.Add: %v", err)
 	}
+	sl, err := slug.New("operator-" + suffix)
+	if err != nil {
+		t.Fatalf("operator slug: %v", err)
+	}
+	reg, err := f.app.Commands.RegisterTenant.Handle(t.Context(), command.RegisterTenantCommand{
+		Slug: sl, LegalName: "Operator " + suffix + " Pvt Ltd", DisplayName: "Operator " + suffix,
+		AdminEmail: addr, AdminPassword: "Correct-Horse-Battery-9!" + suffix, AdminFirstName: "Platform", AdminLastName: "Operator",
+	})
+	if err != nil {
+		t.Fatalf("operator's company: %v", err)
+	}
+	session, stamp := identitytest.Session(t, f.Pool, operatorPersonID, reg.TenantID)
 
-	tok, err := issuer.Issue(jwt.IssueArgs{
+	tok, err := f.Issuer.Issue(jwt.IssueArgs{
 		PersonID:      operatorPersonID,
-		TenantID:      ids.NewV7().String(), // synthetic — Platform doesn't bind to a real tenant for these tests
+		TenantID:      reg.TenantID.String(),
 		TenantSlug:    "platform",
-		MembershipID:  ids.NewV7().String(),
-		SecurityStamp: op.SecurityStamp().String(),
-		FamilyID:      session.String(),
+		MembershipID:  reg.MembershipID.String(),
+		SecurityStamp: stamp,
+		FamilyID:      session,
 		IsPlatform:    true,
 		IsSuperUser:   superUser,
 		Permissions:   perms,
@@ -457,6 +468,18 @@ func (f e2eFixture) tryDo(ctx context.Context, method, path, token string, body 
 			return httpResp{}, fmt.Errorf("encode body: %w", err)
 		}
 		buf = enc
+	}
+	if f.abort != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		go func() {
+			select {
+			case <-f.abort:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
 	}
 	req, err := http.NewRequestWithContext(ctx, method, f.URL+path, buf)
 	if err != nil {
@@ -841,9 +864,11 @@ func TestE2E_PlatformStats_ReflectsState(t *testing.T) {
 	}
 	operators := []string{f.mintPlatformToken(t, "")}
 
-	wantTenants := len(admins)
+	// Each minted operator is a real person who is the admin of a company of their own
+	// (mintOperatorJWTExact: a session needs a family and a login, ADR 0079 amendment).
+	wantTenants := len(admins) + len(operators)
 	wantPersons := len(admins) + len(operators)
-	wantActiveMemberships := len(admins)
+	wantActiveMemberships := len(admins) + len(operators)
 
 	resp := f.authedJSON(t, http.MethodGet, "/api/v1/platform/stats", operators[0], nil)
 	if resp.status != http.StatusOK {
@@ -854,26 +879,26 @@ func TestE2E_PlatformStats_ReflectsState(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	if stats.TenantsTotal != wantTenants {
-		t.Errorf("TenantsTotal = %d, want %d (registerAndLogin × %d)",
-			stats.TenantsTotal, wantTenants, len(admins))
+		t.Errorf("TenantsTotal = %d, want %d (registerAndLogin × %d + mintPlatformToken × %d)",
+			stats.TenantsTotal, wantTenants, len(admins), len(operators))
 	}
 	if stats.PersonsTotal != wantPersons {
 		t.Errorf("PersonsTotal = %d, want %d (registerAndLogin × %d + mintPlatformToken × %d)",
 			stats.PersonsTotal, wantPersons, len(admins), len(operators))
 	}
 	if stats.MembershipsActive != wantActiveMemberships {
-		t.Errorf("MembershipsActive = %d, want %d (registerAndLogin × %d)",
-			stats.MembershipsActive, wantActiveMemberships, len(admins))
+		t.Errorf("MembershipsActive = %d, want %d (registerAndLogin × %d + mintPlatformToken × %d)",
+			stats.MembershipsActive, wantActiveMemberships, len(admins), len(operators))
 	}
 }
 
 // ----- Registering with an email Active elsewhere ------------------------------
 
-// TestE2E_RegisterTenant_OwnerActiveElsewhereKeepsTheirLogin — registering a SECOND tenant
-// with an admin email that already has an Active membership makes that person its owner with the
-// login they have (ADR 0079): 201 person_existed, the typed admin password is not set, and the
-// person's own password now asks which company.
-func TestE2E_RegisterTenant_OwnerActiveElsewhereKeepsTheirLogin(t *testing.T) {
+// TestE2E_RegisterTenant_OwnerActiveElsewhereGetsALoginThere — registering a SECOND tenant
+// with an admin email that already has an Active membership makes that person its owner with a
+// login of the new company's (ADR 0079 amendment, 2026-12-09): the typed admin password signs in
+// to the new company alone (to be changed), and the person's own password still to acme alone.
+func TestE2E_RegisterTenant_OwnerActiveElsewhereGetsALoginThere(t *testing.T) {
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "acme")
 
@@ -890,12 +915,16 @@ func TestE2E_RegisterTenant_OwnerActiveElsewhereKeepsTheirLogin(t *testing.T) {
 	})
 	f.wantStatus(t, "register a company for an owner Active elsewhere", resp, http.StatusCreated)
 	got := decodeInto[ports.RegisterTenantResponse](t, resp.body)
-	if !got.PersonExisted || got.PersonID != tenantA.PersonID {
-		t.Fatalf("registration: person %s person_existed %v, want acme's owner %s and true", got.PersonID, got.PersonExisted, tenantA.PersonID)
+	if got.PersonID != tenantA.PersonID {
+		t.Fatalf("registration: person %s, want acme's owner %s", got.PersonID, tenantA.PersonID)
 	}
-	f.wantSignInRefused(t, "the typed admin password", tenantA.Email, typed)
-	f.wantForbidden(t, "the owner's own password", f.postJSON(t, "/api/v1/auth/login",
-		ports.LoginRequest{Email: tenantA.Email, Password: tenantA.Password, DeviceLabel: "e2e"}), http.StatusForbidden, ports.ErrCodeCompanyChoiceRequired)
+	if inGlobex := f.rawLogin(t, tenantA.Email, typed); tenantOfToken(t, inGlobex.AccessToken) != got.TenantID || !inGlobex.MustChangePassword {
+		t.Fatalf("the typed admin password signed in to %s (must change %v), want globex %s and a forced change",
+			tenantOfToken(t, inGlobex.AccessToken), inGlobex.MustChangePassword, got.TenantID)
+	}
+	if inAcme := f.rawLogin(t, tenantA.Email, tenantA.Password); tenantOfToken(t, inAcme.AccessToken) != tenantA.TenantID {
+		t.Fatalf("the owner's own password signed in to %s, want acme %s", tenantOfToken(t, inAcme.AccessToken), tenantA.TenantID)
+	}
 }
 
 // ----- Self-service positives (sanity that authentic happy paths work) ------

@@ -177,8 +177,8 @@ func billLookupErr(err error) error {
 	return fmt.Errorf("bill repo: get: %w", err)
 }
 
-// acceptedBy reads the nullable releaser of a held bill ("" for none).
-func acceptedBy(p pgtype.UUID) membership.ID {
+// optionalMembership is a nullable membership column as the domain holds an optional author: "" for NULL.
+func optionalMembership(p pgtype.UUID) membership.ID {
 	if !p.Valid {
 		return ""
 	}
@@ -198,7 +198,7 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 		SupplierState: row.SupplierState, CompanyState: row.CompanyState, Lines: lines,
 		Tax:     bill.Tax{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},
 		Taxable: row.TaxablePaise, RoundOff: row.RoundOffPaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
-		VarianceAcceptedBy: acceptedBy(row.VarianceAcceptedByMembershipID), VarianceAcceptedAt: pgconv.TimeFromPg(row.VarianceAcceptedAt),
+		VarianceAcceptedBy: optionalMembership(row.VarianceAcceptedByMembershipID), VarianceAcceptedAt: pgconv.TimeFromPg(row.VarianceAcceptedAt),
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil

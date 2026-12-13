@@ -40,7 +40,6 @@ var scopeIgnoreTable = func() *http.ServeMux {
 	// Platform-wide lookups with no effective tenant: slug resolution and the
 	// operator omni-search read across tenants by design.
 	ignore("GET /api/v1/tenants")
-	ignore("GET /api/v1/tenants/by-slug/{slug}")
 	ignore("GET /api/v1/search")
 	return m
 }()

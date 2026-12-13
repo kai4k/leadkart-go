@@ -8,9 +8,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -18,8 +19,8 @@ var choiceNow = time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 
 const choicePerson = "0190a000-0000-7000-8000-0000000000aa"
 
-// companiesReader answers fixed companies for choicePerson, in the order given, with the stamp
-// "stamp" and no session ever opened unless set.
+// companiesReader answers fixed companies for choicePerson, in the order given, each login with
+// the stamp "stamp" and no session ever opened unless set.
 type companiesReader struct {
 	companies []signin.Company
 	stamp     string
@@ -36,7 +37,21 @@ func (r *companiesReader) SignInState(_ context.Context, id person.ID) (query.Si
 	if stamp == "" {
 		stamp = "stamp"
 	}
-	return query.SignInState{Stamp: stamp, Opened: r.opened, Companies: r.companies}, nil
+	out := make([]query.StampedCompany, len(r.companies))
+	for i, c := range r.companies {
+		out[i] = query.StampedCompany{Company: c, Stamp: stamp}
+	}
+	return query.SignInState{Opened: r.opened, Companies: out}, nil
+}
+
+// choiceStamp is the stamp a choice token offering ids carries when every offered login's stamp
+// is "stamp" (ADR 0079 amendment: the fingerprint of the offered logins).
+func choiceStamp(ids ...string) string {
+	proofs := make([]refreshtoken.Proof, len(ids))
+	for i, id := range ids {
+		proofs[i] = refreshtoken.Proof{MembershipID: id, Stamp: "stamp"}
+	}
+	return signin.Fingerprint(proofs)
 }
 
 // spendRecorder records the keys spent; refuse refuses every attempt.
@@ -70,7 +85,7 @@ func TestCompanyChoices_ListsTheOfferedCompaniesStillOpen(t *testing.T) {
 	}}
 	budget := &spendRecorder{}
 	h := query.NewCompanyChoicesHandler(iss, reader, budget)
-	tok, expires, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: choicePerson, SecurityStamp: "stamp", Offered: []string{"m-alpha", "m-beta", "m-zeta"}})
+	tok, expires, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: choicePerson, SecurityStamp: choiceStamp("m-alpha", "m-beta", "m-zeta"), Offered: []string{"m-alpha", "m-beta", "m-zeta"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +108,7 @@ func TestCompanyChoices_ListsTheOfferedCompaniesStillOpen(t *testing.T) {
 func TestCompanyChoices_RefusesAnythingButAFreshChoiceToken(t *testing.T) {
 	t.Parallel()
 	iss := choiceIssuer(t, choiceNow)
-	tok, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: choicePerson, SecurityStamp: "stamp", Offered: []string{"m-alpha"}})
+	tok, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: choicePerson, SecurityStamp: choiceStamp("m-alpha"), Offered: []string{"m-alpha"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +139,7 @@ func TestCompanyChoices_RefusesAnythingButAFreshChoiceToken(t *testing.T) {
 func TestCompanyChoices_SpentBudgetIsTooManyAttempts(t *testing.T) {
 	t.Parallel()
 	iss := choiceIssuer(t, choiceNow)
-	tok, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: choicePerson, SecurityStamp: "stamp", Offered: []string{"m-alpha"}})
+	tok, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: choicePerson, SecurityStamp: choiceStamp("m-alpha"), Offered: []string{"m-alpha"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +152,8 @@ func TestCompanyChoices_SpentBudgetIsTooManyAttempts(t *testing.T) {
 }
 
 // Review T4-6 M2: the listing checks the token like the choice does. A token whose stamp is no
-// longer the person's (a password change, reset or sign-out-everywhere since) or whose count of
+// longer the fingerprint of the offered logins (a password change, reset or sign-out-everywhere
+// of one of them since, or one switched off) or whose count of
 // sessions opened moved (they signed in since, the token's own choice included) lists
 // nothing: signin.ErrCompanyChoiceExpired, the choice's own answer. A person gone is the same.
 func TestCompanyChoices_StaleTokenListsNothing(t *testing.T) {
@@ -145,7 +161,7 @@ func TestCompanyChoices_StaleTokenListsNothing(t *testing.T) {
 	iss := choiceIssuer(t, choiceNow)
 	open := []signin.Company{{MembershipID: "m-alpha", TenantID: "t-alpha", DisplayName: "alpha", TenantStatus: tenant.StatusActive}}
 	mint := func(personID string, opened int) string {
-		tok, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: personID, SecurityStamp: "stamp", Opened: opened, Offered: []string{"m-alpha"}})
+		tok, _, err := iss.IssueCompanyChoice(jwt.CompanyChoiceArgs{PersonID: personID, SecurityStamp: choiceStamp("m-alpha"), Opened: opened, Offered: []string{"m-alpha"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,9 +171,10 @@ func TestCompanyChoices_StaleTokenListsNothing(t *testing.T) {
 		reader *companiesReader
 		tok    string
 	}{
-		"password changed since": {&companiesReader{companies: open, stamp: "stamp-after-change"}, mint(choicePerson, 0)},
-		"signed in since":        {&companiesReader{companies: open, opened: 2}, mint(choicePerson, 1)},
-		"person gone":            {&companiesReader{companies: open}, mint("0190a000-0000-7000-8000-0000000000bb", 0)},
+		"password changed since":   {&companiesReader{companies: open, stamp: "stamp-after-change"}, mint(choicePerson, 0)},
+		"offered login gone since": {&companiesReader{}, mint(choicePerson, 0)},
+		"signed in since":          {&companiesReader{companies: open, opened: 2}, mint(choicePerson, 1)},
+		"person gone":              {&companiesReader{companies: open}, mint("0190a000-0000-7000-8000-0000000000bb", 0)},
 	} {
 		got, err := query.NewCompanyChoicesHandler(iss, c.reader, &spendRecorder{}).Handle(t.Context(), c.tok)
 		if !errors.Is(err, signin.ErrCompanyChoiceExpired) || len(got.Companies) != 0 {

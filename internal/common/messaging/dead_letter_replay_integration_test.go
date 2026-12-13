@@ -25,6 +25,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/actclaim"
+	"github.com/leadkart/leadkart-go/internal/common/actor"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
@@ -230,6 +232,60 @@ func TestDeadLetterReplay_ATimedOutEventIsDeliveredOnceTheBlockClears(t *testing
 	time.Sleep(300 * time.Millisecond) // arch-test:wait-justified — absence of a second delivery has no event to wait for
 	if got := successes.Load(); got != 1 {
 		t.Fatalf("the handler succeeded %d times, want exactly once", got)
+	}
+}
+
+// The person and the act claim a message was produced under survive its dead letter and its replay: the
+// handler of the replayed event sees them (design X4E §7; a saga step that timed out resumes as the same person).
+func TestDeadLetterReplay_KeepsTheActorOfTheProducer(t *testing.T) {
+	pool := inboxFixture(t)
+	const handler = "test.replay.actor.Handler"
+	var blocked atomic.Bool
+	blocked.Store(true)
+	type seen struct {
+		person string
+		claim  actclaim.Claim
+	}
+	got := make(chan seen, 1)
+	h := messaging.ReplaySafe(cqrs.NewEventHandler(handler, func(hctx context.Context, _ *pubsubTestEvent) error {
+		if blocked.Load() {
+			<-hctx.Done()
+			return hctx.Err()
+		}
+		person, _ := actor.PersonFromContext(hctx)
+		claim, _ := actclaim.FromContext(hctx)
+		got <- seen{person: person, claim: claim}
+		return nil
+	}))
+	rig := startReplayRig(t, pool, fastRetry, 150*time.Millisecond, h)
+
+	person, operator, session := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	ctx := actclaim.WithContext(actor.WithPerson(t.Context(), person), actclaim.Claim{OperatorID: operator, SessionID: session, Reason: "ticket 42"})
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := messaging.PublishOutbox(ctx, tx, "test.events", uuid.New(), []pubsubTestEvent{{N: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 10*time.Second, "the stuck event is dead-lettered", func() bool {
+		return messagingtest.DeadLetterCount(t.Context(), t, pool, handler) == 1
+	})
+
+	blocked.Store(false)
+	if n, err := rig.replayer.ReplayDueFor(t.Context(), time.Now().Add(2*time.Minute), 10, handler); err != nil || n != 1 {
+		t.Fatalf("replay: %d, %v; want 1", n, err)
+	}
+	select {
+	case s := <-got:
+		if s.person != person || s.claim != (actclaim.Claim{OperatorID: operator, SessionID: session, Reason: "ticket 42"}) {
+			t.Fatalf("the replayed handler saw person %q, claim %+v; want the producer's", s.person, s.claim)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the replayed event did not reach the handler")
 	}
 }
 

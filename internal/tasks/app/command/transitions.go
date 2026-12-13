@@ -33,7 +33,7 @@ func NewStartWorkItemHandler(repo workitem.Repository, now func() time.Time) Sta
 		panic("command: NewStartWorkItemHandler repo required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewStartWorkItemHandler now required")
 	}
 	return StartWorkItemHandler{repo: repo, now: now}
 }
@@ -89,7 +89,7 @@ func NewCompleteWorkItemHandler(repo workitem.Repository, now func() time.Time) 
 		panic("command: NewCompleteWorkItemHandler repo required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCompleteWorkItemHandler now required")
 	}
 	return CompleteWorkItemHandler{repo: repo, now: now}
 }
@@ -146,7 +146,7 @@ func NewCancelWorkItemHandler(repo workitem.Repository, now func() time.Time) Ca
 		panic("command: NewCancelWorkItemHandler repo required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCancelWorkItemHandler now required")
 	}
 	return CancelWorkItemHandler{repo: repo, now: now}
 }
@@ -204,7 +204,7 @@ func NewMarkOverdueHandler(repo workitem.Repository, now func() time.Time) MarkO
 		panic("command: NewMarkOverdueHandler repo required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewMarkOverdueHandler now required")
 	}
 	return MarkOverdueHandler{repo: repo, now: now}
 }

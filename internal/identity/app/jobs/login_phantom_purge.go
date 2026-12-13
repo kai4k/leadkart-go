@@ -62,7 +62,7 @@ func NewLoginPhantomPurgeWorker(purger PhantomPurger, log *slog.Logger, now func
 		panic("jobs: NewLoginPhantomPurgeWorker log required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("jobs: NewLoginPhantomPurgeWorker now required")
 	}
 	return &LoginPhantomPurgeWorker{purger: purger, log: log, now: now}
 }

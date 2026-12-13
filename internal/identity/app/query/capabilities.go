@@ -6,10 +6,10 @@ import (
 	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -45,13 +45,13 @@ type GetCapabilitiesQuery struct {
 // (Person.GetByID + RoleRepo.GetByIDs). Wrap with
 // CachedGetCapabilitiesHandler at the composition root.
 type GetCapabilitiesHandler struct {
-	persons     person.Repository
-	memberships membership.Repository
-	roles       role.Repository
+	persons     PersonReader
+	memberships MemberReader
+	roles       RolesByIDsReader
 }
 
 // NewGetCapabilitiesHandler wires the un-cached handler.
-func NewGetCapabilitiesHandler(p person.Repository, m membership.Repository, r role.Repository) GetCapabilitiesHandler {
+func NewGetCapabilitiesHandler(p PersonReader, m MemberReader, r RolesByIDsReader) GetCapabilitiesHandler {
 	if p == nil {
 		panic("query: NewGetCapabilitiesHandler persons repository required")
 	}
@@ -132,7 +132,7 @@ type capabilitiesCacheKey struct {
 // factory reads the membership first (1 DB hit) to resolve PersonID,
 // then delegates to the inner handler — same cost as un-cached.
 // Cache hit ratio is high per ADR 0042 (same user hits this on every page load).
-func NewCachedGetCapabilitiesHandler(inner GetCapabilitiesHandler, hc *cache.HybridCache, m membership.Repository) CachedGetCapabilitiesHandler {
+func NewCachedGetCapabilitiesHandler(inner GetCapabilitiesHandler, hc *cache.HybridCache, m MemberReader) CachedGetCapabilitiesHandler {
 	if hc == nil {
 		panic("query: NewCachedGetCapabilitiesHandler hybrid cache required")
 	}
@@ -174,37 +174,81 @@ func (h CachedGetCapabilitiesHandler) Handle(ctx context.Context, q GetCapabilit
 
 // ----- The caller's companies (ADR 0079) ---------------------------------------
 
-// SignInCompanyLister lists the companies a person is Active in, by the company's name
-// (case-insensitive) then the membership id. Cross-tenant: the adapter reads under the platform
-// scope.
+// SignInCompanyLister lists the companies a person is Active in, each with their login's stamp,
+// by the company's name (case-insensitive) then the membership id. Cross-tenant: the adapter
+// reads under the platform scope.
 type SignInCompanyLister interface {
-	ListSignInCompanies(ctx context.Context, personID person.ID) ([]signin.Company, error)
+	ListSignInCompanies(ctx context.Context, personID person.ID) ([]StampedCompany, error)
 }
 
-// GetMyCompaniesHandler answers the companies a signed-in person may switch to (ADR 0079): the ones
-// they are Active in whose members may sign in now, the current one included. Read fresh on every
-// call (never from the capabilities cache): a company suspended or a membership switched off a
-// moment ago is not offered.
+// SessionProofReader reads what a session's sign-in proved: the refresh family's proven set
+// (ADR 0079 amendment). refreshtoken.Repository implements it.
+type SessionProofReader interface {
+	GetByID(ctx context.Context, id refreshtoken.FamilyID) (*refreshtoken.Family, error)
+}
+
+// GetMyCompaniesQuery is the signed-in person and the session (refresh family) asking.
+type GetMyCompaniesQuery struct {
+	PersonID person.ID
+	Session  refreshtoken.FamilyID
+}
+
+// MyCompanyView is one company a session may switch to.
+type MyCompanyView struct {
+	MembershipID membership.ID
+	TenantID     tenant.ID
+	DisplayName  string
+}
+
+// GetMyCompaniesHandler answers the companies a signed-in person may switch to (ADR 0079 and its
+// amendment): the ones they are Active in whose members may sign in now and whose login the
+// session's sign-in proved, its stamp unchanged since, the current one included. Read fresh on
+// every call (never from the capabilities cache): a company suspended, a membership switched off
+// or a password reset a moment ago is not offered. A session that is gone offers none.
 type GetMyCompaniesHandler struct {
-	lister SignInCompanyLister
+	lister   SignInCompanyLister
+	sessions SessionProofReader
 }
 
 // NewGetMyCompaniesHandler wires the handler.
-func NewGetMyCompaniesHandler(l SignInCompanyLister) GetMyCompaniesHandler {
-	if l == nil {
-		panic("query: NewGetMyCompaniesHandler lister required")
+func NewGetMyCompaniesHandler(l SignInCompanyLister, sessions SessionProofReader) GetMyCompaniesHandler {
+	if l == nil || sessions == nil {
+		panic("query: NewGetMyCompaniesHandler lister and sessions required")
 	}
-	return GetMyCompaniesHandler{lister: l}
+	return GetMyCompaniesHandler{lister: l, sessions: sessions}
 }
 
-// Handle answers the person's sign-in-able companies. See [GetMyCompaniesHandler].
-func (h GetMyCompaniesHandler) Handle(ctx context.Context, personID person.ID) ([]signin.Company, error) {
-	if h.lister == nil {
+// Handle answers the companies the session may switch to. See [GetMyCompaniesHandler].
+func (h GetMyCompaniesHandler) Handle(ctx context.Context, q GetMyCompaniesQuery) ([]MyCompanyView, error) {
+	personID, session := q.PersonID, q.Session
+	if h.lister == nil || h.sessions == nil {
 		return nil, errors.New("my companies: not wired")
+	}
+	f, err := h.sessions.GetByID(ctx, session)
+	switch {
+	case errors.Is(err, refreshtoken.ErrNotFound):
+		return []MyCompanyView{}, nil
+	case err != nil:
+		return nil, fmt.Errorf("my companies: read the session: %w", err)
+	case f.PersonID() != personID:
+		return []MyCompanyView{}, nil
 	}
 	all, err := h.lister.ListSignInCompanies(ctx, personID)
 	if err != nil {
 		return nil, fmt.Errorf("my companies: %w", err)
 	}
-	return append([]signin.Company{}, signin.Open(all)...), nil
+	var proven []signin.Company
+	for _, c := range all {
+		// The session's own company is proven by the session itself (review T15 M3: a role change
+		// there rotates its login's stamp, and it must still be listed).
+		if c.TenantID == f.TenantID() || f.Proves(c.MembershipID.String(), c.Stamp) {
+			proven = append(proven, c.Company)
+		}
+	}
+	open := signin.Open(proven)
+	out := make([]MyCompanyView, len(open))
+	for i, c := range open {
+		out[i] = MyCompanyView{MembershipID: c.MembershipID, TenantID: c.TenantID, DisplayName: c.DisplayName}
+	}
+	return out, nil
 }

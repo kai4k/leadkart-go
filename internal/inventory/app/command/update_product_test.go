@@ -95,7 +95,7 @@ func TestUpdateProductHandler_GSTMovesToAnotherListEntry(t *testing.T) {
 	for _, tc := range []struct {
 		id   string
 		want []string
-	}{{l.retired, []string{command.CodeInactive}}, {uuid.NewString(), []string{command.CodeNotInList}}, {"", []string{command.CodeRequired}}} {
+	}{{l.retired, []string{product.CodeInactive}}, {uuid.NewString(), []string{product.CodeNotInList}}, {"", []string{product.CodeRequired}}} {
 		err := h.Handle(t.Context(), command.UpdateProductCommand{TenantID: tid, ProductID: p.ID(), ActorMembershipID: actor, GSTRateID: &tc.id})
 		if got := fieldCodes(t, err, "gst_rate_id"); !slices.Equal(got, tc.want) {
 			t.Fatalf("rate %q: codes %v, want %v", tc.id, got, tc.want)
@@ -106,8 +106,8 @@ func TestUpdateProductHandler_GSTMovesToAnotherListEntry(t *testing.T) {
 		t.Fatalf("Handle: %v", err)
 	}
 	got, _ := repo.GetByID(t.Context(), tid, p.ID())
-	if got.GSTRateBps() != 0 || got.GSTRateID() != l.nilRated {
-		t.Fatalf("rate %d id %s after choosing the nil entry", got.GSTRateBps(), got.GSTRateID())
+	if rateOf(got) != 0 || got.GSTRateID() != l.nilRated {
+		t.Fatalf("rate %d id %s after choosing the nil entry", rateOf(got), got.GSTRateID())
 	}
 }
 
@@ -125,7 +125,7 @@ func TestUpdateProductHandler_InactiveDrugScheduleClassIsKeptNotNewlySet(t *test
 	}
 
 	fresh := seedProduct(t, repo, tid, actor, "INACT-NEW")
-	if got := fieldCodes(t, set(fresh, l.classOff), "drug_schedule"); !slices.Equal(got, []string{command.CodeInactive}) {
+	if got := fieldCodes(t, set(fresh, l.classOff), "drug_schedule"); !slices.Equal(got, []string{product.CodeInactive}) {
 		t.Fatalf("newly setting an inactive class: %v, want inactive", got)
 	}
 
@@ -166,7 +166,7 @@ func TestUpdateProductHandler_DrugScheduleFollowsTheCompanyModeAndList(t *testin
 
 			err := set(l.classA)
 			if mode == commercepolicy.DrugScheduleOff {
-				if got := fieldCodes(t, err, "drug_schedule"); !slices.Equal(got, []string{command.CodeScheduleIsOff}) {
+				if got := fieldCodes(t, err, "drug_schedule"); !slices.Equal(got, []string{product.CodeScheduleIsOff}) {
 					t.Fatalf("a class under mode off: %v", err)
 				}
 				return
@@ -177,12 +177,12 @@ func TestUpdateProductHandler_DrugScheduleFollowsTheCompanyModeAndList(t *testin
 			if got, _ := repo.GetByID(t.Context(), tid, p.ID()); got.DrugScheduleClassID() != l.classA {
 				t.Fatalf("stored %q", got.DrugScheduleClassID())
 			}
-			if got := fieldCodes(t, set(uuid.NewString()), "drug_schedule"); !slices.Equal(got, []string{command.CodeNotInList}) {
+			if got := fieldCodes(t, set(uuid.NewString()), "drug_schedule"); !slices.Equal(got, []string{product.CodeNotInList}) {
 				t.Fatalf("a class outside the list: %v", got)
 			}
 			err = set("")
 			if mode == commercepolicy.DrugScheduleRequired {
-				if got := fieldCodes(t, err, "drug_schedule"); !slices.Equal(got, []string{command.CodeRequired}) {
+				if got := fieldCodes(t, err, "drug_schedule"); !slices.Equal(got, []string{product.CodeRequired}) {
 					t.Fatalf("clearing under required: %v", err)
 				}
 				return

@@ -17,7 +17,7 @@ import (
 )
 
 func (w *world) payHandler(cashAlready int64) command.RecordPaymentHandler {
-	return command.NewRecordPaymentHandler(w.uow, w.payments, w.bills, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
+	return command.NewRecordPaymentHandler(w.uow, w.payments, w.bills, w.openings, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
 		func() payment.ID { return payment.ID(newID()) })
 }
 
@@ -100,7 +100,7 @@ func TestApplyAdvanceHandler_SettlesALaterBill(t *testing.T) {
 	sup, b := w.billed() // owes 210000
 	adv, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 300000, payment.MethodNEFT))
 	require.NoError(t, err)
-	h := command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, clock)
+	h := command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, w.openings, clock)
 
 	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
 		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 210001}}})
@@ -117,7 +117,7 @@ func TestApplyAdvanceHandler_SettlesALaterBill(t *testing.T) {
 	fsup, fb := fresh.billed()
 	fadv, err := fresh.payHandler(0).Handle(t.Context(), fresh.pay(fsup, 300000, payment.MethodNEFT))
 	require.NoError(t, err)
-	fh := command.NewApplyAdvanceHandler(fresh.uow, fresh.payments, fresh.bills, clock)
+	fh := command.NewApplyAdvanceHandler(fresh.uow, fresh.payments, fresh.bills, fresh.openings, clock)
 	_, err = fh.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: fresh.tenantID, PaymentID: fadv.PaymentID,
 		Allocations: []payment.Allocation{{BillID: fb.String(), AmountPaise: 210000}}})
 	require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
 }
 
 func (w *world) noteHandler() command.IssueDebitNoteHandler {
-	return command.NewIssueDebitNoteHandler(w.uow, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.stock, w.nums, clock,
+	return command.NewIssueDebitNoteHandler(w.uow, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.quarantine, w.nums, clock,
 		func() debitnote.ID { return debitnote.ID(newID()) })
 }
 
@@ -160,6 +160,7 @@ func TestIssueDebitNoteHandler_ExpiredGoodsGoBackAndLowerTheBill(t *testing.T) {
 	w := newWorld(t)
 	sup, b := w.billed()
 	batch := w.batchOf(b)
+	w.quarantine.held[batch] = 15
 	out, err := w.noteHandler().Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(),
 		Reason: debitnote.ReasonExpired, Lines: []command.DebitNoteLine{
 			{ProductID: w.productID, BatchID: batch, Qty: 10},
@@ -167,9 +168,9 @@ func TestIssueDebitNoteHandler_ExpiredGoodsGoBackAndLowerTheBill(t *testing.T) {
 		}})
 	require.NoError(t, err)
 	require.Equal(t, "DN-0001", out.Number)
-	require.Len(t, w.stock.returned, 1, "a batch on two lines goes back in one step")
-	require.EqualValues(t, 15, w.stock.returned[0].Quantity)
-	require.Equal(t, "DN-0001", w.stock.returned[0].Reference)
+	require.Equal(t, debitnote.StatusPending, out.Status, "a goods return waits for Inventory")
+	require.Equal(t, debitnote.StatusPending, w.notes.Notes[out.NoteID].Status())
+	require.EqualValues(t, 15, w.quarantine.held[batch], "the check does not take units; Inventory does")
 	n := w.notes.Notes[out.NoteID]
 	l := n.Lines()[0]
 	require.EqualValues(t, 5000, l.RatePaise, "the rate is the bill's, not the client's")
@@ -192,11 +193,11 @@ func TestIssueDebitNoteHandler_RefusalsWriteNothing(t *testing.T) {
 	batch := w.batchOf(b)
 	goods := []command.DebitNoteLine{{BatchID: batch, Qty: 1}}
 
-	w.stock.retErr = command.ErrNotQuarantined
+	w.quarantine.held[batch] = 0
 	_, err := h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), Reason: debitnote.ReasonDamaged, Lines: goods})
 	require.ErrorIs(t, err, command.ErrNotQuarantined, "only quarantined units go back")
 	require.Empty(t, w.notes.Notes)
-	w.stock.retErr = nil
+	w.quarantine.held[batch] = 1
 
 	// a batch that did not come in from this supplier, and a product that is not the batch's
 	_, err = h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), Reason: debitnote.ReasonDamaged,
@@ -230,7 +231,7 @@ func TestRecordCreditNoteHandler_RecordsTheSuppliersReference(t *testing.T) {
 	out, err := w.noteHandler().Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(),
 		Reason: debitnote.ReasonShort, Lines: []command.DebitNoteLine{{Description: "short supply", BillLineNo: 1, Qty: 2}}})
 	require.NoError(t, err)
-	require.Empty(t, w.stock.returned, "a short note has no stock lines")
+	require.Equal(t, debitnote.StatusIssued, out.Status, "a short note has no stock lines and is issued at once")
 	// 2 x 50.00 (the billed rate) + 2.5% + 2.5%
 	require.EqualValues(t, 10500, w.notes.Notes[out.NoteID].Amount())
 

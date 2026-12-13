@@ -1,0 +1,4 @@
+package adapters
+
+// Reads has a doc comment, but the package has none.
+type Reads struct{}

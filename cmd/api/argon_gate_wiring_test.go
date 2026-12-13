@@ -15,7 +15,7 @@ import (
 func TestWiring_EveryPasswordHandlerRunsUnderTheArgonGate(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "main.go", nil, 0)
+	f, err := parser.ParseFile(fset, "wire_identity.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestWiring_EveryPasswordHandlerRunsUnderTheArgonGate(t *testing.T) {
 
 	for name := range passwordHandlers {
 		if built[name] == 0 {
-			t.Errorf("%s is no longer built in main.go: update this test if the handler moved", name)
+			t.Errorf("%s is no longer built in wire_identity.go: update this test if the handler moved", name)
 			continue
 		}
 		if gated[name] != built[name] {

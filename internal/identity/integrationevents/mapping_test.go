@@ -1,14 +1,19 @@
 package integrationevents_test
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -85,9 +90,8 @@ func TestFromDomainEvent_TenantRegistered_RoundTrip(t *testing.T) {
 func TestFromDomainEvent_InitialPasswordIssued(t *testing.T) {
 	t.Parallel()
 	pid, tid, mid, by := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
-	got, err := integrationevents.FromDomainEvent(person.InitialPasswordIssuedEvent{
-		PersonID: person.ID(pid), TenantID: tid, MembershipID: mid, By: person.ID(by), At: fixedTime(),
-	})
+	owner := login.Owner{PersonID: person.ID(pid), TenantID: tenant.ID(tid), MembershipID: membership.ID(mid)}
+	got, err := integrationevents.FromDomainEvent(login.InitialPasswordIssuedEvent{Owner: owner, By: person.ID(by), At: fixedTime()})
 	if err != nil {
 		t.Fatalf("map: %v", err)
 	}
@@ -95,44 +99,69 @@ func TestFromDomainEvent_InitialPasswordIssued(t *testing.T) {
 	if !ok {
 		t.Fatalf("type: got %T", got)
 	}
-	if v1.PersonID.String() != pid || v1.TenantID != tid || v1.MembershipID != mid || v1.IssuedBy != by || !v1.OccurredAtUTC.Equal(fixedTime()) {
+	if v1.PersonID.String() != pid || v1.TenantID.String() != tid || v1.MembershipID != mid || v1.IssuedBy != by || !v1.OccurredAtUTC.Equal(fixedTime()) {
 		t.Fatalf("mapped %+v", v1)
 	}
 	if v1.Topic() != "identity.person_initial_password_issued.v1" {
 		t.Fatalf("topic: %q", v1.Topic())
 	}
-	anon, err := integrationevents.FromDomainEvent(person.InitialPasswordIssuedEvent{
-		PersonID: person.ID(pid), TenantID: tid, MembershipID: mid, At: fixedTime(),
-	})
+	anon, err := integrationevents.FromDomainEvent(login.InitialPasswordIssuedEvent{Owner: owner, At: fixedTime()})
 	if err != nil || anon.(integrationevents.PersonInitialPasswordIssuedV1).IssuedBy != "" {
 		t.Fatalf("without an issuer: %+v %v", anon, err)
 	}
 }
 
-func TestFromDomainEvent_MembershipCreated_TenantScoped(t *testing.T) {
+func TestMembersRegistered_ReportsToActiveIsAFactAtRegistration(t *testing.T) {
 	t.Parallel()
-	mid := membership.ID(ids.NewV7().String())
-	pid := person.ID(ids.NewV7().String())
 	tid := tenant.ID(ids.NewV7().String())
-	got, err := integrationevents.FromDomainEvent(membership.CreatedEvent{
-		MembershipID: mid,
-		PersonID:     pid,
-		TenantID:     tid,
-		At:           fixedTime(),
-	})
-	if err != nil {
-		t.Fatalf("map: %v", err)
+	boss := membership.ID(ids.NewV7().String())
+	importID := ids.NewV7().String()
+	at := fixedTime()
+	reg := func(source membership.Source, reportsTo membership.ID, active bool, imp string) membership.Registered {
+		return membership.Registered{
+			MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+			ReportsTo: reportsTo, ReportsToActive: active, Source: source, ImportID: imp, At: at,
+		}
 	}
-	v1, ok := got.(integrationevents.MembershipCreatedV1)
-	if !ok {
-		t.Fatalf("type: got %T", got)
+	rs := []membership.Registered{
+		reg(membership.SourceImport, boss, true, importID),
+		reg(membership.SourceImport, boss, false, importID),
+		reg(membership.SourceImport, "", false, importID),
 	}
-	if v1.TenantID().String() != tid.String() {
-		t.Fatalf("tenant_id: %s want %s", v1.TenantID(), tid)
+	got, err := integrationevents.MembersRegistered(rs)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("MembersRegistered = %+v, %v; want one batched event", got, err)
 	}
-	// Compile-time guarantees TenantScoped; confirm at runtime too.
-	if _, isTS := any(v1).(integrationevents.TenantScoped); !isTS {
-		t.Fatal("MembershipCreatedV1 must satisfy TenantScoped marker")
+	ev := got[0]
+	if ev.Topic() != "identity.members_registered.v1" || ev.TenantID().String() != tid.String() || ev.Source != "import" || ev.ImportID.String() != importID || len(ev.Items) != 3 {
+		t.Fatalf("event = %+v", ev)
+	}
+	for i, want := range []struct {
+		reportsTo string
+		active    bool
+	}{{boss.String(), true}, {boss.String(), false}, {"00000000-0000-0000-0000-000000000000", false}} {
+		it := ev.Items[i]
+		if it.ReportsTo.String() != want.reportsTo || it.ReportsToActive != want.active || it.MembershipID.String() != rs[i].MembershipID.String() {
+			t.Errorf("item %d = %+v, want reports_to %s active %v", i, it, want.reportsTo, want.active)
+		}
+	}
+	// A manual add is the same event with one item and no import.
+	manual, err := integrationevents.MembersRegistered([]membership.Registered{reg(membership.SourceManual, "", false, "")})
+	if err != nil || len(manual) != 1 || manual[0].Source != "manual" || manual[0].ImportID != uuid.Nil || len(manual[0].Items) != 1 {
+		t.Fatalf("manual = %+v, %v", manual, err)
+	}
+	// Sources never merge.
+	mixed, err := integrationevents.MembersRegistered([]membership.Registered{reg(membership.SourceManual, "", false, ""), reg(membership.SourceImport, "", false, importID)})
+	if err != nil || len(mixed) != 2 {
+		t.Fatalf("mixed = %+v, %v; want one event per source", mixed, err)
+	}
+	if _, err := integrationevents.MembersRegistered(nil); err == nil {
+		t.Fatal("nothing registered must be an error")
+	}
+	// The single-event mapping is the same fact.
+	one, err := integrationevents.FromDomainEvent(rs[0])
+	if v, ok := one.(integrationevents.MembersRegisteredV1); err != nil || !ok || len(v.Items) != 1 {
+		t.Fatalf("FromDomainEvent = %+v, %v", one, err)
 	}
 }
 
@@ -275,5 +304,59 @@ func TestMapping_LeftEvent_CarriesTheHandover(t *testing.T) {
 	h := v1.Handover
 	if h == nil || h.HandoverID.String() != hid || h.To != "member" || h.TargetMembershipID.String() != target.String() || h.Reason != "Left the company: job change" {
 		t.Fatalf("handover = %+v", h)
+	}
+}
+
+// Owner decision 4 (2026-12-08): the session event names the company the sign-in landed in, so
+// Notifications tells the person's other companies (never naming this one).
+func TestMapping_SessionStarted_NamesTheCompany(t *testing.T) {
+	t.Parallel()
+	pid, sid, tid, mid := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
+	got, err := integrationevents.FromDomainEvent(person.SessionStartedEvent{
+		PersonID: person.ID(pid), SessionID: person.SessionID(sid),
+		Company: person.SessionCompany{TenantID: tid, MembershipID: mid}, At: fixedTime(),
+	})
+	if err != nil {
+		t.Fatalf("map: %v", err)
+	}
+	v1, ok := got.(integrationevents.PersonSessionStartedV1)
+	if !ok {
+		t.Fatalf("type: got %T", got)
+	}
+	if v1.PersonID.String() != pid || v1.SessionID.String() != sid || v1.SessionTenantID.String() != tid || v1.SessionMembershipID.String() != mid {
+		t.Fatalf("got %+v", v1)
+	}
+}
+
+// The event names who made the members, once per event: an actor never merges with another, and a
+// system path (no membership) leaves the field absent from the wire.
+func TestMembersRegistered_NamesWhoCreatedTheMembers(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(ids.NewV7().String())
+	alice, bob := membership.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	reg := func(by membership.ID) membership.Registered {
+		return membership.Registered{
+			MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+			Source: membership.SourceManual, CreatedBy: by, At: fixedTime(),
+		}
+	}
+	got, err := integrationevents.MembersRegistered([]membership.Registered{reg(alice), reg(alice), reg(bob), reg("")})
+	if err != nil || len(got) != 3 {
+		t.Fatalf("MembersRegistered = %+v, %v; want one event per actor", got, err)
+	}
+	for i, want := range []struct {
+		by    string
+		items int
+	}{{alice.String(), 2}, {bob.String(), 1}, {uuid.Nil.String(), 1}} {
+		if got[i].CreatedByMembershipID.String() != want.by || len(got[i].Items) != want.items {
+			t.Errorf("event %d: created_by %s with %d items, want %s with %d", i, got[i].CreatedByMembershipID, len(got[i].Items), want.by, want.items)
+		}
+	}
+	raw, err := json.Marshal(got[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "created_by_membership_id") {
+		t.Errorf("a system path must omit created_by_membership_id: %s", raw)
 	}
 }

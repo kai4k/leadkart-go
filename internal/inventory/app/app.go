@@ -26,6 +26,16 @@ type Commands struct {
 	ReactivateProduct command.ReactivateProductHandler
 	AddBatch          command.AddBatchHandler
 	LogStockMovement  command.LogStockMovementHandler
+	// FillBatch fills the printed fields an import left missing on a batch (fill-only).
+	FillBatch command.FillBatchHandler
+	// ImportProducts and ImportBatches land one chunk of a workbook import row by row (ADR 0081). Nil
+	// until the composition root wires them with the ledger and the bulk import budget: Inventory then
+	// serves no import route.
+	ImportProducts *command.ImportProductsHandler
+	ImportBatches  *command.ImportBatchesHandler
+	// LinkMakers links the products that named a supplier as their maker before it landed, when it lands (the
+	// maker relink subscriber; ADR 0081/0084). Nil until the composition root wires it.
+	LinkMakers *command.LinkMakersHandler
 }
 
 // Queries aggregates all Inventory query handlers.
@@ -43,4 +53,7 @@ type Queries struct {
 	// GetPolicy reads the replica of the company commerce policy (ADR 0070).
 	ScheduleUsage query.ScheduleUsageHandler
 	GetPolicy     query.GetPolicyHandler
+	// JudgeReceipt answers which lines of a goods receipt Inventory would refuse, by the rule the receipt
+	// step runs (design X4E §3). Purchase asks it before it posts.
+	JudgeReceipt query.JudgeReceiptHandler
 }

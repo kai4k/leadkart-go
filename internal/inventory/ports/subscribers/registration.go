@@ -15,8 +15,8 @@ import (
 // Handlers returns the Inventory in-module cqrs handlers — cross-module
 // consumers of the Orders lifecycle (true-hold reservation, ADR 0063 §4). Each
 // arg may be nil in test fixtures that opt out; nils are skipped. The shipment
-// of the hold is NOT an event handler: Dispatch's one transaction does it when
-// the goods leave (ADR 0072), and `orders.order_packed.v1` no longer touches stock.
+// of the hold is NOT a pack handler: the dispatch saga's Inventory step does it when
+// the goods leave (ADR 0086), and `orders.order_packed.v1` no longer touches stock.
 //
 // Post-cqrs (ADR 0067): the EventProcessor derives each handler's subscribe
 // topic from the event alias (orders.order_*.v1 → orders.events), so this takes
@@ -27,6 +27,10 @@ func Handlers(
 	reserve *ReserveStockSubscriber,
 	release *ReleaseStockSubscriber,
 	policyChanged *PolicyChangedSubscriber,
+	heldReleased *HeldRowsReleasedSubscriber,
+	dispatchStarted *OrderDispatchStartedSubscriber,
+	receiptRecorded *GoodsReceiptRecordedSubscriber,
+	noteRecorded *DebitNoteRecordedSubscriber,
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if reserve != nil {
@@ -46,5 +50,38 @@ func Handlers(
 			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerPolicyChanged, policyChanged.Handle)),
 			messaging.ReplaySafe(cqrs.NewEventHandler(HandlerPolicyRepublished, policyChanged.HandleRepublished)))
 	}
+	if heldReleased != nil {
+		// Replay-safe: a released row lands under its source key (a key landed meanwhile is
+		// already_there) and the import log settles each row at the version it was read at, so a
+		// late delivery lands what is still owed and nothing twice; the chunk id is derived from the release.
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerHeldRowsReleased, heldReleased.Handle)))
+	}
+	// The saga requests (design X4E): each is decided once in the request ledger, so a late run is always
+	// right: it answers again what was decided, or decides what nothing had, and a lost one leaves a
+	// Pending order, receipt or note waiting for good.
+	if dispatchStarted != nil {
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOrderDispatchStarted, dispatchStarted.Handle)))
+	}
+	if receiptRecorded != nil {
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerGoodsReceiptRecorded, receiptRecorded.Handle)))
+	}
+	if noteRecorded != nil {
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerDebitNoteRecorded, noteRecorded.Handle)))
+	}
 	return handlers
+}
+
+// MakerRelinkHandlers returns the cqrs handlers of the maker relink (purchase.suppliers_imported.v1 and Inventory's own import chunks → the
+// products waiting on a landed supplier get their maker). A nil subscriber is skipped.
+func MakerRelinkHandlers(sub *MakerRelinkSubscriber) []cqrs.EventHandler {
+	if sub == nil {
+		return nil
+	}
+	// Replay-safe: a link clears the product's wait with its maker, so a late delivery finds nothing
+	// waiting, or links a product that waited all along, and a lost one leaves a product without its maker.
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMakerRelink, sub.Handle)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMakerRelinkProducts, sub.HandleProductsRegistered)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMakerRelinkBatches, sub.HandleBatchesRegistered)),
+	}
 }

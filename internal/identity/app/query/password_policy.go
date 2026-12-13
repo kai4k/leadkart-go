@@ -38,11 +38,11 @@ func rulesOf(p tenant.PasswordPolicy) PasswordRulesView {
 // policy at any moment and a rule list that lags the server is a wrong message on a
 // form.
 type GetOwnPasswordPolicyHandler struct {
-	tenants tenant.Repository
+	tenants CompanyReader
 }
 
 // NewGetOwnPasswordPolicyHandler wires the handler.
-func NewGetOwnPasswordPolicyHandler(tenants tenant.Repository) GetOwnPasswordPolicyHandler {
+func NewGetOwnPasswordPolicyHandler(tenants CompanyReader) GetOwnPasswordPolicyHandler {
 	if tenants == nil {
 		panic("query: NewGetOwnPasswordPolicyHandler tenants repository required")
 	}

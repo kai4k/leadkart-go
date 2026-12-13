@@ -25,6 +25,7 @@ func (s server) receiptRoutes(mux *http.ServeMux, verifier authn.Verifier, valid
 	mux.Handle("POST /api/v1/purchase/goods-receipts", manage(http.HandlerFunc(s.postReceipt)))
 	mux.Handle("GET /api/v1/purchase/goods-receipts", read(http.HandlerFunc(s.listReceipts)))
 	mux.Handle("GET /api/v1/purchase/goods-receipts/{receiptId}", read(http.HandlerFunc(s.getReceipt)))
+	mux.Handle("POST /api/v1/purchase/goods-receipts/{receiptId}/retry", manage(http.HandlerFunc(s.retryReceipt)))
 }
 
 func (s server) readReceipt(ctx context.Context, tid tenant.ID, id string) (GoodsReceiptDto, error) {
@@ -32,7 +33,7 @@ func (s server) readReceipt(ctx context.Context, tid tenant.ID, id string) (Good
 	if err != nil {
 		return GoodsReceiptDto{}, err
 	}
-	return receiptDto(v), nil
+	return receiptDto(v, s.a.Now()), nil
 }
 
 // receiptLines turns the request lines into the command's, answering 400 for a malformed date.
@@ -48,7 +49,8 @@ func receiptLines(w http.ResponseWriter, in []ReceiptLineRequest) ([]command.Rec
 			return nil, false
 		}
 		out = append(out, command.ReceiptLine{Kind: goodsreceipt.LineKind(l.Kind), ItemID: l.ItemID, POLineNo: l.POLineNo, BatchNumber: l.BatchNumber,
-			MfgDate: mfg, ExpiryDate: exp, MRPPaise: l.MRPPaise, RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, FreeQty: l.FreeQty, RejectedQty: l.RejectedQty})
+			MfgDate: mfg, ExpiryDate: exp, MRPPaise: l.MRPPaise, RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, FreeQty: l.FreeQty, RejectedQty: l.RejectedQty,
+			ManufacturerName: l.ManufacturerName, ManufacturingLicenceNumber: l.ManufacturingLicenceNumber})
 	}
 	return out, true
 }
@@ -81,7 +83,7 @@ func (s server) postReceipt(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err, "post goods receipt")
 		return
 	}
-	created(w, out.ReceiptID.String(), out.Number, out.Warnings)
+	createdWith(w, out.ReceiptID.String(), out.Number, string(out.Status), out.Warnings)
 }
 
 func (s server) getReceipt(w http.ResponseWriter, r *http.Request) {
@@ -120,5 +122,22 @@ func (s server) listReceipts(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err, "list goods receipts")
 		return
 	}
-	writeOK(w, listOf(page, receiptRowDto))
+	writeOK(w, listOf(page, receiptRowDto(s.a.Now())))
+}
+
+// retryReceipt is "Try again" of a pending receipt whose answer is late: the request goes to Inventory again, as it
+// was and under the same id, so the stock moves once. A receipt that is no longer pending answers 409 not_pending.
+func (s server) retryReceipt(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "receiptId")
+	if !ok {
+		return
+	}
+	err := s.a.Commands.ResendStockRequest.Handle(r.Context(), command.ResendStockRequestCommand{TenantID: tid, Receipt: goodsreceipt.ID(id)})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Orders.Read, "retry goods receipt", err, func(ctx context.Context) (GoodsReceiptDto, error) {
+		return s.readReceipt(ctx, tid, id)
+	})
 }

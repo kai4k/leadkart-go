@@ -74,6 +74,9 @@ type Row struct {
 	Flag        *string `json:"flag"`
 	Subject     Subject `json:"subject"`
 	AmountPaise *int64  `json:"amount_paise"`
+	// DocumentKind is `opening` when ID is an opening receivable (the overdue row, preflight M4); absent
+	// otherwise.
+	DocumentKind string `json:"document_kind,omitzero"`
 }
 
 // Bar is one bar of a bar widget.
@@ -141,13 +144,16 @@ type DispatchPeek struct {
 
 // PeekRow is one line of a peek card.
 type PeekRow struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Ref         string `json:"ref,omitzero"`
-	Place       string `json:"place,omitzero"`
-	Days        *int64 `json:"days,omitzero"`
-	Items       *int64 `json:"items,omitzero"`
-	AmountPaise *int64 `json:"amount_paise,omitzero"`
+	ID string `json:"id"`
+	// DocumentKind is `opening` when ID is an opening receivable (preflight M4); absent for an invoice
+	// and on every other card.
+	DocumentKind string `json:"document_kind,omitzero"`
+	Name         string `json:"name"`
+	Ref          string `json:"ref,omitzero"`
+	Place        string `json:"place,omitzero"`
+	Days         *int64 `json:"days,omitzero"`
+	Items        *int64 `json:"items,omitzero"`
+	AmountPaise  *int64 `json:"amount_paise,omitzero"`
 }
 
 // Today is what needs doing today.

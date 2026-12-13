@@ -150,7 +150,7 @@ func NewMintCreditNoteHandler(
 	allocator invoicenumber.Allocator, now func() time.Time, newCreditNoteID func() creditnote.ID,
 ) MintCreditNoteHandler {
 	if now == nil {
-		now = time.Now
+		panic("NewMintCreditNoteHandler requires a clock")
 	}
 	return MintCreditNoteHandler{uow: uow, creditNotes: creditNotes, invoices: invoices, orders: orders, allocator: allocator, now: now, newCreditNoteID: newCreditNoteID}
 }

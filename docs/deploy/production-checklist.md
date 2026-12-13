@@ -85,8 +85,8 @@ their inbox, and the deciders of a request in theirs.
   or staff's email edits; it keeps `email_taken` from being an unlimited address oracle.
   Pending the owner's confirmation (ADR 0069 item 64).
 - [ ] **The add-member limit** (`LEADKART_RATE_LIMIT__CREATE_USER__PER_MINUTE`, default 2, and
-  `__BURST`, default 20) is per ACTING person on `POST /users`, whose `person_existed` and
-  `409 user_already_member` name a used address (re-review 2 OOS-C);
+  `__BURST`, default 20) is per ACTING person on `POST /users`, whose
+  `409 user_already_member` names a used address (re-review 2 OOS-C);
   raise the burst for a company onboarding a large team at once. Pending the owner's
   confirmation (ADR 0069 item 64).
 - [ ] **The bulk-activation limit** (`LEADKART_RATE_LIMIT__USER_ACTIVATION__PER_MINUTE`, default
@@ -227,7 +227,9 @@ and their replays; `20261126100013_history_tables_append_only`: no UPDATE or DEL
 reporting-line, task and reminder assignment histories; `20261130070002_backlog_history_tables_append_only`:
 no UPDATE or DELETE on the sales-target history; `20261203010005_purchase_bill_receipts_write_once`: no UPDATE or
 DELETE on the bill-to-receipt links; `20261203020005_identity_email_change_requests_kept`: no DELETE on
-the email-change requests), then run `migrate up` once more for River's grants. The base grants hand the
+the email-change requests; `20261210030002_imports_inbox_grants`: no UPDATE or DELETE on the source-key
+ledger, no DELETE on the Import inbox; `20261210040003_opening_balances_kept`: no UPDATE or DELETE on the
+opening receivables, no DELETE on the opening payables; `20261211000003_identity_membership_logins_kept`: no DELETE on the logins; `20261212060002_imports_claimed_keys_grants`: no UPDATE or DELETE on the claimed keys; `20261212090006_inventory_stock_requests_grants`: no UPDATE or DELETE on the stock requests), then run `migrate up` once more for River's grants. The base grants hand the
 role DELETE on every table; skipping the later two leaves it on the audit trail, and the
 api and the worker refuse to boot (`holds DELETE on table common.audit_log_entry, which
 is append-only`). Each block is idempotent:
@@ -239,7 +241,12 @@ for f in migrations/20260606000001_application_role_grants.sql migrations/202611
          migrations/20261126100013_history_tables_append_only.sql \
          migrations/20261130070002_backlog_history_tables_append_only.sql \
          migrations/20261203010005_purchase_bill_receipts_write_once.sql \
-         migrations/20261203020005_identity_email_change_requests_kept.sql; do
+         migrations/20261203020005_identity_email_change_requests_kept.sql \
+         migrations/20261210030002_imports_inbox_grants.sql \
+         migrations/20261210040003_opening_balances_kept.sql \
+         migrations/20261211000003_identity_membership_logins_kept.sql \
+         migrations/20261212060002_imports_claimed_keys_grants.sql \
+         migrations/20261212090006_inventory_stock_requests_grants.sql; do
   sed -n '/^-- +goose Up/,/^-- +goose Down/p' "$f" | psql -v ON_ERROR_STOP=1 "$OWNER_DATABASE_URL"
 done
 ```

@@ -34,7 +34,7 @@ const (
 	scopeTenant = "0190a000-0000-7000-8000-0000000000ff"
 )
 
-// leadsFake is a leadscope.LeadSource over lead -> assignee.
+// leadsFake is a query.LeadSource over lead -> assignee.
 type leadsFake struct {
 	assignee map[string]string
 	err      error
@@ -69,8 +69,9 @@ func (f teamFake) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarc
 
 func scopeOf(t *testing.T, in leadscope.Input) leadscope.Scope {
 	t.Helper()
-	s, err := leadscope.Resolve(t.Context(), teamFake{under: map[string][]string{scopeMe: {scopeMe, scopeReport}}}, scopeTenant, in)
+	nodes, err := teamFake{under: map[string][]string{scopeMe: {scopeMe, scopeReport}}}.Subtree(t.Context(), scopeTenant, in.TeamRoot())
 	require.NoError(t, err)
+	s := leadscope.Resolve(in, nodes)
 	return s
 }
 

@@ -1,0 +1,17 @@
+// Fixture: a repository read of a saga step that opens its own transaction without joining the one in ctx.
+package adapters
+
+import "context"
+
+func (r *BatchRepository) BadRead(ctx context.Context) error {
+	return r.tx.WithinTxPgxTenant(ctx, func(ctx context.Context) error { return nil })
+}
+
+// GoodRead joins the transaction in ctx first, as a saga step's repository must.
+func (r *BatchRepository) GoodRead(ctx context.Context) error {
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		_ = tx
+		return nil
+	}
+	return r.tx.WithinTxPgxTenant(ctx, func(ctx context.Context) error { return nil })
+}

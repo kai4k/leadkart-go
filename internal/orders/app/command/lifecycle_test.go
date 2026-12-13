@@ -16,11 +16,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest/dispatchrequesttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable/openingreceivabletest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -135,7 +138,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	require.Equal(t, customerLead, packed.CustomerLeadID)
 
 	// Invoice → invoiced + gapless number.
-	invoiceOrder := command.NewInvoiceOrderHandler(uow, orders, invoices, alloc, stockFresh(), terms30(), now, invID)
+	invoiceOrder := command.NewInvoiceOrderHandler(uow, orders, invoices, alloc, invoiceDeps(stockFresh()), now, invID)
 	invRes, err := invoiceOrder.Handle(ctx, command.InvoiceOrderCommand{
 		TenantID: tid, OrderID: orderID, IssuedByMembership: actor,
 	})
@@ -157,11 +160,13 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, order.StateInvoiced, linked.State(), "linking the note is not a shipment")
 
-	// The goods leave (Dispatch's transaction) → dispatched.
-	dispatch := command.NewDispatchOrderHandler(orders, now)
-	require.NoError(t, dispatch.Handle(ctx, command.DispatchOrderCommand{
-		TenantID: tid, OrderID: orderID, ConsignmentNoteID: noteID, TransitionedByMembership: actor,
+	// The goods leave: the saga's start and confirm handlers → dispatched.
+	dispatchRequests := dispatchrequesttest.NewFakeRepository()
+	attempt := dispatchrequest.ID(uuid.NewString())
+	require.NoError(t, command.NewStartDispatchHandler(uow, orders, dispatchRequests, enq, now).Handle(ctx, command.StartDispatchCommand{
+		TenantID: tid, AttemptID: attempt, OrderID: orderID, ConsignmentNoteID: noteID, RequestedBy: actor,
 	}))
+	require.NoError(t, command.NewConfirmDispatchHandler(uow, orders, dispatchRequests, enq, now).Handle(ctx, command.ConfirmDispatchCommand{TenantID: tid, AttemptID: attempt}))
 
 	// Delivered (saga) → delivered, then complete.
 	deliver := command.NewMarkOrderDeliveredHandler(orders, now)
@@ -304,7 +309,7 @@ func TestRecordPayment(t *testing.T) {
 	payments := paymenttest.NewFakeRepository()
 	orders := ordertest.NewFakeRepository()
 	orderID := seedOrderRow(t, orders, tid)
-	h := command.NewRecordPaymentHandler(orders, payments, now, payID)
+	h := command.NewRecordPaymentHandler(orders, openingreceivabletest.NewFakeRepository(), payments, now, payID)
 
 	res, err := h.Handle(ctx, command.RecordPaymentCommand{
 		TenantID: tid, OrderID: orderID,
@@ -329,4 +334,9 @@ func hasEvent(evs []integrationevents.Event, topic string) bool {
 		}
 	}
 	return false
+}
+
+// WithinTenantTx runs the closure directly: the fake repositories need no real tx.
+func (fakeUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
 }

@@ -63,26 +63,26 @@ type PostBillHandler struct {
 }
 
 // NewPostBillHandler wires the handler; the tolerances (rate variance, invoice total) and newID are
-// required, now nil → time.Now.
+// required, now is required.
 func NewPostBillHandler(uow pg.TenantUnitOfWork, bills bill.Repository, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, company CompanyStateResolver, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() bill.ID) PostBillHandler {
 	if newID == nil || limits == nil {
 		panic("command: NewPostBillHandler tolerances and newID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return PostBillHandler{uow: uow, bills: bills, receipts: receipts, orders: orders, suppliers: suppliers, company: company, numbers: numbers, limits: limits, now: now, newID: newID}
 }
 
-// Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, ErrCompanyGSTINMissing,
-// goodsreceipt.ErrNotFound, ErrWrongSupplier, goodsreceipt.ErrOverBilled, bill.ErrInvalid, bill.ErrDuplicate.
+// Handle posts the bill. Refusals: supplier.ErrNotFound / ErrSupplierInactive, a company without a GSTIN (*completeness.MissingError),
+// goodsreceipt.ErrNotFound, ErrWrongSupplier, ErrReceiptNotReceived, goodsreceipt.ErrOverBilled, bill.ErrInvalid, bill.ErrDuplicate.
 func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostBillResult, error) {
 	if err := requireTenant("post bill", cmd.TenantID); err != nil {
 		return PostBillResult{}, err
 	}
 	// The company's state is read BEFORE the transaction opens: it comes from Identity on a connection
 	// of its own, and taking a second connection inside the bill's transaction is the pool-deadlock shape.
-	companyState, err := h.company.StateCode(ctx, cmd.TenantID)
+	companyState, err := companyStateOf(ctx, h.company, cmd.TenantID)
 	if err != nil {
 		return PostBillResult{}, err
 	}
@@ -178,6 +178,9 @@ func (h PostBillHandler) takeFromReceipt(ctx context.Context, cmd PostBillComman
 		if g.SupplierID() != cmd.SupplierID {
 			return false, ErrWrongSupplier
 		}
+		if g.Status() != goodsreceipt.StatusReceived {
+			return false, fmt.Errorf("%w: receipt is %s", ErrReceiptNotReceived, g.Status())
+		}
 		qs := make([]goodsreceipt.BillQty, 0, len(want))
 		gl := g.Lines()
 		for _, w := range want {
@@ -240,10 +243,10 @@ type AcceptBillVarianceHandler struct {
 	now   func() time.Time
 }
 
-// NewAcceptBillVarianceHandler wires the handler; now nil → time.Now.
+// NewAcceptBillVarianceHandler wires the handler; now is required.
 func NewAcceptBillVarianceHandler(bills bill.Repository, now func() time.Time) AcceptBillVarianceHandler {
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return AcceptBillVarianceHandler{bills: bills, now: now}
 }

@@ -48,7 +48,7 @@ func TestNewPerson_AcceptsValid(t *testing.T) {
 
 	id := newID(t)
 	e := mustEmail(t, "alice@example.com")
-	p, err := person.New(id, e, "Alice", "Sharma", mustHash(t), testNow)
+	p, err := person.New(id, e, "Alice", "Sharma", testNow)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -67,12 +67,6 @@ func TestNewPerson_AcceptsValid(t *testing.T) {
 	if p.LastName() != "Sharma" {
 		t.Errorf("LastName() = %q", p.LastName())
 	}
-	if p.PasswordHash().IsZero() {
-		t.Error("password hash not set")
-	}
-	if p.SecurityStamp().IsZero() {
-		t.Error("security stamp not set on creation")
-	}
 	if !p.IsActive() {
 		t.Error("new Person should default to IsActive=true")
 	}
@@ -84,7 +78,7 @@ func TestNewPerson_AcceptsValid(t *testing.T) {
 // Review T4-6 M5: the one composition of a person's name as people read it.
 func TestPerson_DisplayName(t *testing.T) {
 	t.Parallel()
-	p, err := person.New(newID(t), mustEmail(t, "alice@example.com"), "Alice", "Sharma", mustHash(t), testNow)
+	p, err := person.New(newID(t), mustEmail(t, "alice@example.com"), "Alice", "Sharma", testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +101,7 @@ func TestNewPerson_EmitsCreatedEvent(t *testing.T) {
 	t.Parallel()
 
 	id := newID(t)
-	p, err := person.New(id, mustEmail(t, "a@b.io"), "A", "B", mustHash(t), testNow)
+	p, err := person.New(id, mustEmail(t, "a@b.io"), "A", "B", testNow)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -138,13 +132,12 @@ func TestNewPerson_RejectsInvalid(t *testing.T) {
 		{"zero email", person.ID(ids.NewV7().String()), email.Address{}, "A", "B", mustHash(t)},
 		{"empty first name", person.ID(ids.NewV7().String()), mustEmail(t, "a@b.io"), "", "B", mustHash(t)},
 		{"empty last name", person.ID(ids.NewV7().String()), mustEmail(t, "a@b.io"), "A", "", mustHash(t)},
-		{"zero hash", person.ID(ids.NewV7().String()), mustEmail(t, "a@b.io"), "A", "B", person.PasswordHash{}},
 	}
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := person.New(tc.id, tc.email, tc.firstName, tc.lastName, tc.hash, testNow)
+			_, err := person.New(tc.id, tc.email, tc.firstName, tc.lastName, testNow)
 			if err == nil {
 				t.Fatalf("expected error")
 			}
@@ -159,44 +152,6 @@ func TestNewPerson_RejectsInvalid(t *testing.T) {
 }
 
 // ----- ChangePassword -------------------------------------------------------
-
-func TestChangePassword_RotatesSecurityStamp(t *testing.T) {
-	t.Parallel()
-
-	p := newPerson(t)
-	_ = p.PullEvents()
-	originalStamp := p.SecurityStamp()
-
-	newHash, _ := person.NewPasswordHash(
-		"$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc",
-	)
-	if err := p.ChangePassword(newHash, testNow); err != nil {
-		t.Fatalf("ChangePassword: %v", err)
-	}
-
-	if p.SecurityStamp().Equal(originalStamp) {
-		t.Fatal("SecurityStamp did not rotate after password change")
-	}
-	if !p.PasswordHash().IsZero() && p.PasswordHash().String() != newHash.String() {
-		t.Errorf("password hash not updated")
-	}
-
-	events := p.PullEvents()
-	if len(events) != 1 {
-		t.Fatalf("expected 1 event, got %d", len(events))
-	}
-	if _, ok := events[0].(person.PasswordChangedEvent); !ok {
-		t.Errorf("event[0] = %T, want PasswordChangedEvent", events[0])
-	}
-}
-
-func TestChangePassword_RejectsZeroHash(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	if err := p.ChangePassword(person.PasswordHash{}, testNow); err == nil {
-		t.Fatal("expected error on zero hash")
-	}
-}
 
 // ----- UpdateProfile --------------------------------------------------------
 
@@ -276,227 +231,13 @@ func TestUpdateProfile_RejectsEmptyAndOverlong(t *testing.T) {
 
 // ----- ResetPasswordByAdmin (ADR 0078) ---------------------------------------
 
-func TestResetPasswordByAdmin_ReplacesTheHashRotatesTheStampAndForcesAChange(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	p.MarkPasswordChanged()
-	_ = p.PullEvents()
-	stamp, admin := p.SecurityStamp(), newID(t)
-
-	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	if err := p.ResetPasswordByAdmin(newHash, admin, testNow.Add(24*time.Hour), testNow); err != nil {
-		t.Fatalf("ResetPasswordByAdmin: %v", err)
-	}
-	if !p.TemporaryPasswordExpiresAt().Equal(testNow.Add(24 * time.Hour)) {
-		t.Errorf("TemporaryPasswordExpiresAt = %v, want the given expiry", p.TemporaryPasswordExpiresAt())
-	}
-	if p.PasswordHash() != newHash {
-		t.Error("the temporary password's hash is not stored")
-	}
-	if p.SecurityStamp().Equal(stamp) {
-		t.Error("SecurityStamp did not rotate")
-	}
-	if !p.MustChangePassword() {
-		t.Error("must_change_password is not set: the temporary password would stay usable")
-	}
-	events := p.PullEvents()
-	if len(events) != 2 {
-		t.Fatalf("events: %d, want the audit and the password change", len(events))
-	}
-	audit, ok := events[0].(person.PasswordResetByAdminEvent)
-	if !ok || audit.By != admin || audit.PersonID != p.ID() {
-		t.Errorf("event[0] = %#v, want PasswordResetByAdminEvent by the admin", events[0])
-	}
-	if _, ok := events[1].(person.PasswordChangedEvent); !ok {
-		t.Errorf("event[1] = %T, want PasswordChangedEvent", events[1])
-	}
-}
-
-func TestResetPasswordByAdmin_Refusals(t *testing.T) {
-	t.Parallel()
-	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	p := newPerson(t)
-	for name, try := range map[string]func() error{
-		"zero hash": func() error {
-			return p.ResetPasswordByAdmin(person.PasswordHash{}, newID(t), testNow.Add(time.Hour), testNow)
-		},
-		"no author":   func() error { return p.ResetPasswordByAdmin(newHash, "", testNow.Add(time.Hour), testNow) },
-		"on yourself": func() error { return p.ResetPasswordByAdmin(newHash, p.ID(), testNow.Add(time.Hour), testNow) },
-		"no lifetime": func() error { return p.ResetPasswordByAdmin(newHash, newID(t), testNow, testNow) },
-	} {
-		if err := try(); !errors.Is(err, person.ErrInvalid) {
-			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
-		}
-	}
-	if evs := p.PullEvents(); len(evs) != 1 { // the CreatedEvent only
-		t.Errorf("a refused reset recorded events: %d", len(evs))
-	}
-}
-
-// ACR-I3: the lock guarded the old password, which is gone: a reset clears it, so the member
-// signs in with the temporary password at once.
-func TestResetPasswordByAdmin_ClearsTheLoginLockout(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	for range person.MaxFailedLogins {
-		p.RegisterFailedLogin(testNow)
-	}
-	if !p.IsLocked(testNow) {
-		t.Fatal("precondition: the person is locked")
-	}
-	_ = p.PullEvents()
-	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	if err := p.ResetPasswordByAdmin(newHash, newID(t), testNow.Add(time.Hour), testNow); err != nil {
-		t.Fatalf("ResetPasswordByAdmin: %v", err)
-	}
-	if p.IsLocked(testNow) || p.FailedLoginCount() != 0 || !p.LastFailedLoginAt().IsZero() {
-		t.Errorf("lockout not cleared: locked=%v count=%d last=%v", p.IsLocked(testNow), p.FailedLoginCount(), p.LastFailedLoginAt())
-	}
-	var unlocked bool
-	for _, e := range p.PullEvents() {
-		_, ok := e.(person.AccountUnlockedEvent)
-		unlocked = unlocked || ok
-	}
-	if !unlocked {
-		t.Error("AccountUnlockedEvent not recorded")
-	}
-}
-
-// ----- IssueInitialPassword (re-review RR-C1) -----------------------------------
-
-// A returning person's credential is the joining company's: the admin's initial password
-// replaces whatever they had (their own, another company's temporary one), as a must-change
-// temporary password with a lifetime; the stamp rotates and the lockout ends. The audit event
-// names the company and who issued it, never the value.
-func TestIssueInitialPassword_ReplacesTheCredentialWithTheJoiningCompanysTemporaryOne(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	for range person.MaxFailedLogins {
-		p.RegisterFailedLogin(testNow)
-	}
-	p.MarkPasswordChanged()
-	_ = p.PullEvents()
-	stamp, admin := p.SecurityStamp(), newID(t)
-	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	expires := testNow.Add(24 * time.Hour)
-	issue := person.InitialPasswordIssue{TenantID: "tenant-c", MembershipID: "membership-c", By: admin}
-
-	if err := p.IssueInitialPassword(newHash, issue, expires, testNow); err != nil {
-		t.Fatalf("IssueInitialPassword: %v", err)
-	}
-	if p.PasswordHash() != newHash || !p.MustChangePassword() || !p.TemporaryPasswordExpiresAt().Equal(expires) {
-		t.Fatalf("credential: replaced %v, must change %v, expires %v", p.PasswordHash() == newHash, p.MustChangePassword(), p.TemporaryPasswordExpiresAt())
-	}
-	if p.SecurityStamp().Equal(stamp) {
-		t.Error("SecurityStamp did not rotate")
-	}
-	if p.IsLocked(testNow) || p.FailedLoginCount() != 0 {
-		t.Error("the lockout of the replaced password stayed")
-	}
-	var issued, changed bool
-	for _, e := range p.PullEvents() {
-		switch ev := e.(type) {
-		case person.InitialPasswordIssuedEvent:
-			issued = ev.PersonID == p.ID() && ev.TenantID == "tenant-c" && ev.MembershipID == "membership-c" && ev.By == admin && ev.At.Equal(testNow)
-		case person.PasswordChangedEvent:
-			changed = true
-		}
-	}
-	if !issued || !changed {
-		t.Errorf("events: issued %v, password changed %v", issued, changed)
-	}
-
-	// No person behind the call (an onboarding through the command alone): still issued.
-	q := newPerson(t)
-	if err := q.IssueInitialPassword(newHash, person.InitialPasswordIssue{TenantID: "tenant-d", MembershipID: "membership-d"}, expires, testNow); err != nil {
-		t.Fatalf("without an issuer: %v", err)
-	}
-}
-
-func TestIssueInitialPassword_Refusals(t *testing.T) {
-	t.Parallel()
-	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	p := newPerson(t)
-	ok := person.InitialPasswordIssue{TenantID: "tenant-c", MembershipID: "membership-c", By: newID(t)}
-	for name, try := range map[string]func() error{
-		"zero hash": func() error {
-			return p.IssueInitialPassword(person.PasswordHash{}, ok, testNow.Add(time.Hour), testNow)
-		},
-		"no company": func() error {
-			return p.IssueInitialPassword(newHash, person.InitialPasswordIssue{MembershipID: "m"}, testNow.Add(time.Hour), testNow)
-		},
-		"no membership": func() error {
-			return p.IssueInitialPassword(newHash, person.InitialPasswordIssue{TenantID: "t"}, testNow.Add(time.Hour), testNow)
-		},
-		"by yourself": func() error {
-			return p.IssueInitialPassword(newHash, person.InitialPasswordIssue{TenantID: "t", MembershipID: "m", By: p.ID()}, testNow.Add(time.Hour), testNow)
-		},
-		"no lifetime": func() error { return p.IssueInitialPassword(newHash, ok, testNow, testNow) },
-	} {
-		if err := try(); !errors.Is(err, person.ErrInvalid) {
-			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
-		}
-	}
-	if evs := p.PullEvents(); len(evs) != 1 { // the CreatedEvent only
-		t.Errorf("a refused issue recorded events: %d", len(evs))
-	}
-}
-
-// ACR-C2: the temporary password lives until its expiry, a change of password ends it, and a
-// leaver's is ended at once.
-func TestTemporaryPassword_Lifetime(t *testing.T) {
-	t.Parallel()
-	newHash, _ := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$bmV3c2FsdG5ld3NhbHQ$bmV3aGFzaG5ld2hhc2huZXc")
-	expires := testNow.Add(24 * time.Hour)
-
-	p := newPerson(t)
-	if p.TemporaryPasswordExpired(testNow) || p.ExpireTemporaryPassword(testNow) {
-		t.Error("a person with their own password has no temporary one to expire")
-	}
-	if err := p.ResetPasswordByAdmin(newHash, newID(t), expires, testNow); err != nil {
-		t.Fatal(err)
-	}
-	if p.TemporaryPasswordExpired(expires.Add(-time.Second)) {
-		t.Error("expired before its time")
-	}
-	if !p.TemporaryPasswordExpired(expires) {
-		t.Error("not expired at its expiry")
-	}
-
-	changed := newPerson(t)
-	if err := changed.ResetPasswordByAdmin(newHash, newID(t), expires, testNow); err != nil {
-		t.Fatal(err)
-	}
-	if err := changed.ChangePassword(newHash, testNow.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if !changed.TemporaryPasswordExpiresAt().IsZero() || changed.TemporaryPasswordExpired(expires.Add(time.Hour)) {
-		t.Error("a changed password still carries the temporary expiry")
-	}
-
-	leaver := newPerson(t)
-	if err := leaver.ResetPasswordByAdmin(newHash, newID(t), expires, testNow); err != nil {
-		t.Fatal(err)
-	}
-	at := testNow.Add(time.Hour)
-	if !leaver.ExpireTemporaryPassword(at) {
-		t.Error("ExpireTemporaryPassword: a pending temporary password was not ended")
-	}
-	if !leaver.TemporaryPasswordExpired(at) {
-		t.Error("an ended temporary password still signs in")
-	}
-	if leaver.ExpireTemporaryPassword(at.Add(time.Minute)) {
-		t.Error("ExpireTemporaryPassword twice: the second must change nothing")
-	}
-}
-
 // ----- ChangeEmail (ADR 0078) -------------------------------------------------
 
-func TestChangeEmail_ReplacesTheEmailRotatesTheStampAndRecordsHow(t *testing.T) {
+func TestChangeEmail_ReplacesTheEmailAndRecordsHow(t *testing.T) {
 	t.Parallel()
 	p := newPerson(t)
 	_ = p.PullEvents()
-	stamp, old, admin := p.SecurityStamp(), p.Email(), newID(t)
+	old, admin := p.Email(), newID(t)
 	how := person.EmailChange{By: admin, RequestID: "req-1", NotifyTenantID: "t-1", NotifyMembershipID: "m-1"}
 
 	if err := p.ChangeEmail(mustEmail(t, "rotated@b.io"), how, testNow); err != nil {
@@ -504,9 +245,6 @@ func TestChangeEmail_ReplacesTheEmailRotatesTheStampAndRecordsHow(t *testing.T) 
 	}
 	if p.Email().String() != "rotated@b.io" {
 		t.Errorf("Email = %q", p.Email())
-	}
-	if p.SecurityStamp().Equal(stamp) {
-		t.Error("SecurityStamp did not rotate")
 	}
 	events := p.PullEvents()
 	if len(events) != 1 {
@@ -545,13 +283,11 @@ func TestChangeEmail_Refusals(t *testing.T) {
 
 // ----- GloballySuspend ------------------------------------------------------
 
-func TestGloballySuspend_FlipsFlagAndRotatesStamp(t *testing.T) {
+func TestGloballySuspend_FlipsFlagAndEndsSigningIn(t *testing.T) {
 	t.Parallel()
 
 	p := newPerson(t)
 	_ = p.PullEvents()
-	originalStamp := p.SecurityStamp()
-
 	if err := p.GloballySuspend("compliance-violation-PCI-DSS", testNow); err != nil {
 		t.Fatalf("GloballySuspend: %v", err)
 	}
@@ -564,8 +300,8 @@ func TestGloballySuspend_FlipsFlagAndRotatesStamp(t *testing.T) {
 	if p.GloballySuspendedAt().IsZero() {
 		t.Error("GloballySuspendedAt is zero")
 	}
-	if p.SecurityStamp().Equal(originalStamp) {
-		t.Error("SecurityStamp did not rotate on global suspend")
+	if p.MaySignIn() {
+		t.Error("MaySignIn() = true after a global suspension: the session guard would keep its tokens")
 	}
 
 	events := p.PullEvents()
@@ -658,22 +394,16 @@ func TestLiftGlobalSuspension_NoOp_WhenNotSuspended(t *testing.T) {
 
 func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
 	t.Parallel()
-	stamp := person.NewSecurityStamp()
 	p := person.UnmarshalFromDB(person.Snapshot{
-		ID:            person.ID(ids.NewV7().String()),
-		Email:         mustEmail(t, "a@b.io"),
-		FirstName:     "A",
-		LastName:      "B",
-		PasswordHash:  mustHash(t),
-		SecurityStamp: stamp,
-		IsActive:      true,
-		CreatedAt:     time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		ID:        person.ID(ids.NewV7().String()),
+		Email:     mustEmail(t, "a@b.io"),
+		FirstName: "A",
+		LastName:  "B",
+		IsActive:  true,
+		CreatedAt: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 	})
 	if p == nil {
 		t.Fatal("UnmarshalFromDB returned nil")
-	}
-	if !p.SecurityStamp().Equal(stamp) {
-		t.Error("SecurityStamp not preserved")
 	}
 	if got := p.PullEvents(); len(got) != 0 {
 		t.Errorf("re-hydration emitted %d events, want 0", len(got))
@@ -684,77 +414,19 @@ func TestUnmarshalFromDB_DoesNotEmitEvents(t *testing.T) {
 
 func newPerson(t *testing.T) *person.Person {
 	t.Helper()
-	p, err := person.New(newID(t), mustEmail(t, "a@b.io"), "A", "B", mustHash(t), testNow)
+	p, err := person.New(newID(t), mustEmail(t, "a@b.io"), "A", "B", testNow)
 	if err != nil {
 		t.Fatalf("newPerson: %v", err)
 	}
 	return p
 }
 
-// ----- RotateSecurityStamp --------------------------------------------------
-
-func TestRotateSecurityStamp_RotatesStampAndEmitsOneEventWithoutTouchingCredentials(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	_ = p.PullEvents()
-	stamp, hash := p.SecurityStamp(), p.PasswordHash()
-
-	if err := p.RotateSecurityStamp("role_revoked", testNow); err != nil {
-		t.Fatalf("RotateSecurityStamp: %v", err)
-	}
-	if p.SecurityStamp().Equal(stamp) {
-		t.Fatal("SecurityStamp did not rotate")
-	}
-	if p.PasswordHash().String() != hash.String() {
-		t.Error("the password hash changed")
-	}
-	events := p.PullEvents()
-	if len(events) != 1 {
-		t.Fatalf("events = %d, want 1", len(events))
-	}
-	ev, ok := events[0].(person.SecurityStampRotatedEvent)
-	if !ok || ev.Reason != "role_revoked" || ev.PersonID != p.ID() {
-		t.Errorf("event = %#v, want SecurityStampRotatedEvent{role_revoked}", events[0])
-	}
-}
-
-func TestRotateSecurityStamp_ReasonIsRequiredAndNothingChangesWithout(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	_ = p.PullEvents()
-	stamp := p.SecurityStamp()
-	for _, reason := range []string{"", "   ", "\t\n"} {
-		if err := p.RotateSecurityStamp(reason, testNow); !errors.Is(err, person.ErrInvalid) {
-			t.Errorf("reason %q: err = %v, want ErrInvalid", reason, err)
-		}
-	}
-	if !p.SecurityStamp().Equal(stamp) || len(p.PullEvents()) != 0 {
-		t.Error("a refused rotation changed the stamp or recorded an event")
-	}
-}
-
-func TestRotateSecurityStamp_EveryCallRotatesAgain(t *testing.T) {
-	t.Parallel()
-	p := newPerson(t)
-	if err := p.RotateSecurityStamp("role_assigned", testNow); err != nil {
-		t.Fatalf("first rotation: %v", err)
-	}
-	first := p.SecurityStamp()
-	if err := p.RotateSecurityStamp("role_assigned", testNow); err != nil {
-		t.Fatalf("second rotation: %v", err)
-	}
-	if p.SecurityStamp().Equal(first) {
-		t.Error("a second rotation kept the first stamp")
-	}
-}
-
 // ----- MaySignIn (fix round 13, item 1) ---------------------------------------
 
 func TestMaySignIn_IsTheOnePredicate(t *testing.T) {
 	t.Parallel()
-	hash := mustHash(t)
 	snap := func(mutate func(*person.Snapshot)) *person.Person {
-		s := person.Snapshot{ID: newID(t), Email: mustEmail(t, "mx@example.test"), FirstName: "M", LastName: "X", PasswordHash: hash, IsActive: true, CreatedAt: testNow}
+		s := person.Snapshot{ID: newID(t), Email: mustEmail(t, "mx@example.test"), FirstName: "M", LastName: "X", IsActive: true, CreatedAt: testNow}
 		mutate(&s)
 		return person.UnmarshalFromDB(s)
 	}
@@ -802,8 +474,7 @@ func TestGloballySuspend_ReasonsAreStoredTrimmed(t *testing.T) {
 
 func TestNew_NamesAreTrimmedBeforeTheyAreMeasuredAndStoredTrimmed(t *testing.T) {
 	t.Parallel()
-	hash := mustHash(t)
-	p, err := person.New(newID(t), mustEmail(t, "trim@example.test"), "  Ravi ", "\tKumar  ", hash, testNow)
+	p, err := person.New(newID(t), mustEmail(t, "trim@example.test"), "  Ravi ", "\tKumar  ", testNow)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -812,22 +483,21 @@ func TestNew_NamesAreTrimmedBeforeTheyAreMeasuredAndStoredTrimmed(t *testing.T) 
 	}
 	// 100 characters of name plus padding is within the limit; 101 once trimmed is not
 	hundred := strings.Repeat("a", 100)
-	if _, err := person.New(newID(t), mustEmail(t, "t2@example.test"), "  "+hundred+"  ", "K", hash, testNow); err != nil {
+	if _, err := person.New(newID(t), mustEmail(t, "t2@example.test"), "  "+hundred+"  ", "K", testNow); err != nil {
 		t.Errorf("100 characters padded with spaces was refused: %v", err)
 	}
-	if _, err := person.New(newID(t), mustEmail(t, "t3@example.test"), hundred+"a", "K", hash, testNow); err == nil {
+	if _, err := person.New(newID(t), mustEmail(t, "t3@example.test"), hundred+"a", "K", testNow); err == nil {
 		t.Error("101 characters was accepted")
 	}
-	if _, err := person.New(newID(t), mustEmail(t, "t4@example.test"), "   ", "K", hash, testNow); err == nil {
+	if _, err := person.New(newID(t), mustEmail(t, "t4@example.test"), "   ", "K", testNow); err == nil {
 		t.Error("a blank first name was accepted")
 	}
 }
 
 func TestUpdateProfile_NamesAreTrimmedAndAnUnchangedStoredValueStaysAccepted(t *testing.T) {
 	t.Parallel()
-	hash := mustHash(t)
 	// a person stored before names were trimmed
-	legacy := person.UnmarshalFromDB(person.Snapshot{ID: newID(t), Email: mustEmail(t, "legacy@example.test"), FirstName: " Ravi ", LastName: "Kumar ", PasswordHash: hash, IsActive: true, CreatedAt: testNow})
+	legacy := person.UnmarshalFromDB(person.Snapshot{ID: newID(t), Email: mustEmail(t, "legacy@example.test"), FirstName: " Ravi ", LastName: "Kumar ", IsActive: true, CreatedAt: testNow})
 	_ = legacy.PullEvents()
 	// the form re-sends the stored values untouched: accepted, nothing changes, no event
 	if err := legacy.UpdateProfile(" Ravi ", "Kumar ", testNow); err != nil {

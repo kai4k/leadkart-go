@@ -86,7 +86,7 @@ func NewCreateLeadHandler(
 		panic("command: NewCreateLeadHandler leads, phones, history, uow, members and the id factories required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewCreateLeadHandler now required")
 	}
 	return CreateLeadHandler{leads: leads, phones: phones, history: history, uow: uow, members: members, now: now, newLeadID: newLeadID, newHistID: newHistID}
 }
@@ -170,7 +170,7 @@ func NewUpdateLeadProfileHandler(leads crmlead.Repository, phones crmlead.PhoneF
 		panic("command: NewUpdateLeadProfileHandler leads, phones and uow required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewUpdateLeadProfileHandler now required")
 	}
 	return UpdateLeadProfileHandler{leads: leads, phones: phones, uow: uow, now: now}
 }

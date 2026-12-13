@@ -94,9 +94,17 @@ const (
 	// is sent, the inbox is how the member learns it).
 	CategoryEmailChange Category = "email_change"
 
-	// CategoryMembersImported — people were imported to report to the recipient (an existing
-	// manager), one summary per chunk (identity.members_imported.v1).
-	CategoryMembersImported Category = "members_imported"
+	// CategoryMembersAdded — people were added to report to the recipient (a manager who was Active
+	// at registration), one summary per event, on both the manual and the import path
+	// (identity.members_registered.v1, owner decision D4). Named for what it covers (it was members_imported while only the import path existed);
+	// the notice carries no author (a staff import's operator is never shown, ADR 0076).
+	CategoryMembersAdded Category = "members_added"
+
+	// CategoryMemberSignedInElsewhere — a member of the recipient's company signed in on another device,
+	// ending their login's earlier session (one device per login, ADR 0079 amendment fix round 1;
+	// identity.person_session_started.v1), told to the members who may switch them off or mark them as
+	// left and their manager. Other companies of the person are never told.
+	CategoryMemberSignedInElsewhere Category = "member_signed_in_elsewhere"
 )
 
 // String returns the wire form.
@@ -110,7 +118,8 @@ func (c Category) IsValid() bool {
 		CategoryStockExpiring, CategoryStockBelowReorder, CategoryReminder, CategoryMemberHandover,
 		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
 		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
-		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange, CategoryMembersImported:
+		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange, CategoryMembersAdded,
+		CategoryMemberSignedInElsewhere:
 		return true
 	}
 	return false

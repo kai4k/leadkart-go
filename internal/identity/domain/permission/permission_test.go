@@ -152,3 +152,37 @@ func TestAll_NoDuplicates(t *testing.T) {
 		seen[p.Name()] = true
 	}
 }
+
+// The workbook importer's import permissions (ADR 0081; crm.customers.import, conformance design §4.3): one per owning module, in the
+// closed catalogue, implied by tenant.admin (Company Owner, Administrator, Office Administrator).
+func TestImportPermissions_Catalogue(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	for got, want := range map[string]string{
+		p.Purchase.Suppliers.Import: "purchase.suppliers.import",
+		p.Inventory.Catalog.Import:  "inventory.catalog.import",
+		p.Orders.Customers.Import:   "orders.customers.import",
+		p.Crm.Customers.Import:      "crm.customers.import",
+	} {
+		if got != want {
+			t.Fatalf("permission %q, want %q", got, want)
+		}
+		if !permission.IsKnown(got) || !permission.ImpliedByTenantAdmin(got) {
+			t.Fatalf("%s: known %v, implied by tenant.admin %v", got, permission.IsKnown(got), permission.ImpliedByTenantAdmin(got))
+		}
+	}
+}
+
+// GET /data-completeness (workbook importer Task 12, preflight M6) is gated by a concrete permission the
+// web can check: implied by tenant.admin (the Company Owner, the Administrator, the Office
+// Administrator), so no seeded role names it.
+func TestDataCompletenessPermission_Catalogue(t *testing.T) {
+	t.Parallel()
+	name := permission.IdentityPermissions.Home.DataCompleteness.View
+	if name != "home.data_completeness.view" {
+		t.Fatalf("permission %q, want home.data_completeness.view", name)
+	}
+	if !permission.IsKnown(name) || !permission.ImpliedByTenantAdmin(name) {
+		t.Fatalf("%s: known %v, implied by tenant.admin %v", name, permission.IsKnown(name), permission.ImpliedByTenantAdmin(name))
+	}
+}

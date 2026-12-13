@@ -1,0 +1,111 @@
+//go:build integration
+
+package adapters_test
+
+import "testing"
+
+// A placeholder: an `if` on one of the three lines above the skip fooled the old heuristic.
+func TestPlaceholder_UsesIndex(t *testing.T) {
+	const expectedIndex = "idx"
+	if expectedIndex == "" {
+		t.Fatal("empty")
+	}
+	t.Skip("known violation: lands in a follow-up")
+}
+
+// A marker no longer excuses a skip.
+func TestMarked(t *testing.T) {
+	t.Skipf("arch-test: %s", "parked")
+}
+
+// A subtest that always skips.
+func TestSubtestSkips(t *testing.T) {
+	t.Run("a", func(t *testing.T) { t.SkipNow() })
+}
+
+// A constant-true if guards nothing.
+func TestIfTrue(t *testing.T) {
+	if true {
+		t.Skip("always")
+	}
+}
+
+// A condition folded from literals alone guards nothing either.
+func TestIfNotFalse(t *testing.T) {
+	if !false {
+		t.Skip("always")
+	}
+}
+
+func TestIfOneEqualsOne(t *testing.T) {
+	if 1 == 1 {
+		t.Skip("always")
+	}
+}
+
+func TestIfTrueAndNotFalse(t *testing.T) {
+	if (true && !false) || "a" != "a" {
+		t.Skip("always")
+	}
+}
+
+// A switch or select whose only clause is default guards nothing.
+func TestSwitchDefault(t *testing.T) {
+	switch {
+	default:
+		t.Skip("always")
+	}
+}
+
+func TestTaggedSwitchDefault(t *testing.T) {
+	switch n := t.Name(); n {
+	default:
+		t.SkipNow()
+	}
+}
+
+func TestTypeSwitchDefault(t *testing.T) {
+	var v any = t
+	switch v.(type) {
+	default:
+		t.Skip("always")
+	}
+}
+
+func TestSelectDefault(t *testing.T) {
+	select {
+	default:
+		t.Skip("always")
+	}
+}
+
+// Guarded skips are fine.
+func TestGuarded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short")
+	}
+	switch {
+	case t.Name() == "":
+		t.Skip("never")
+	}
+	switch {
+	case testing.Short():
+	default:
+		t.Skip("long only")
+	}
+	done := make(chan struct{})
+	select {
+	case <-done:
+		t.Skip("closed")
+	default:
+	}
+	if !false && testing.Short() {
+		t.Skip("short")
+	}
+	if testing.Short() {
+		t.Run("b", func(t *testing.T) { t.Skip("short") })
+	}
+}
+
+// A comment that mentions t.Skip("x") is no call.
+func TestComment(t *testing.T) {}

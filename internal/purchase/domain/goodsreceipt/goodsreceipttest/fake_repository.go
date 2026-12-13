@@ -32,7 +32,7 @@ func (r *FakeRepository) Add(ctx context.Context, g *goodsreceipt.GoodsReceipt) 
 		return r.AddErr
 	}
 	// the unique key of purchase.goods_receipt_keys
-	if seq, found, _ := r.FindBooking(ctx, g.TenantID(), g.SupplierID(), goodsreceipt.RefKey(g.SupplierRef()), g.LineKeys()); found {
+	if seq, found, _ := r.GetBooking(ctx, g.TenantID(), g.SupplierID(), goodsreceipt.RefKey(g.SupplierRef()), g.LineKeys()); found {
 		return &goodsreceipt.DuplicateError{NumberSeq: seq}
 	}
 	_ = g.PullEvents()
@@ -49,10 +49,11 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id goods
 	return g, nil
 }
 
-// FindBooking answers the stored receipt of the supplier whose challan key and a line key match.
-func (r *FakeRepository) FindBooking(_ context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
+// GetBooking answers the stored, not failed, receipt of the supplier whose challan key and a line key match.
+func (r *FakeRepository) GetBooking(_ context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
+	// a failed receipt has released its keys (released_at in purchase.goods_receipt_keys)
 	for _, g := range r.Receipts {
-		if g.TenantID() != tenantID || g.SupplierID() != supplierID || goodsreceipt.RefKey(g.SupplierRef()) != refKey {
+		if g.TenantID() != tenantID || g.SupplierID() != supplierID || goodsreceipt.RefKey(g.SupplierRef()) != refKey || g.Status() == goodsreceipt.StatusFailed {
 			continue
 		}
 		for _, k := range g.LineKeys() {
@@ -64,8 +65,8 @@ func (r *FakeRepository) FindBooking(_ context.Context, tenantID tenant.ID, supp
 	return 0, false, nil
 }
 
-// FindLatestWithBatch returns the supplier's latest stored receipt carrying the batch.
-func (r *FakeRepository) FindLatestWithBatch(_ context.Context, tenantID tenant.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
+// GetLatestWithBatch returns the supplier's latest stored receipt carrying the batch.
+func (r *FakeRepository) GetLatestWithBatch(_ context.Context, tenantID tenant.ID, supplierID, batchID string) (*goodsreceipt.GoodsReceipt, error) {
 	var out *goodsreceipt.GoodsReceipt
 	for _, g := range r.Receipts {
 		if g.TenantID() != tenantID || g.SupplierID() != supplierID {

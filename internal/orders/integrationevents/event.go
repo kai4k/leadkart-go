@@ -12,6 +12,8 @@ package integrationevents
 
 import (
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Topic is the Watermill destination for all Orders integration events.
@@ -25,7 +27,7 @@ type Event interface {
 }
 
 // TenantScoped tags events belonging to a single tenant. Wire field
-// `tenant_id` is a UUID-as-string (ADR 0059). The pipeline promotes it
+// `tenant_id` is a UUID, serialised as a string (ADR 0059). The pipeline promotes it
 // to Watermill's envelope.TenantId for per-tenant subscriber routing.
 //
 // Compile-time assertion shape in each record file:
@@ -33,5 +35,5 @@ type Event interface {
 //	var _ TenantScoped = OrderPackedV1{}
 type TenantScoped interface {
 	Event
-	TenantIDString() string
+	TenantID() uuid.UUID
 }

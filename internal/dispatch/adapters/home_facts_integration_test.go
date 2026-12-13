@@ -41,8 +41,14 @@ func seedNote(t *testing.T, tenantID, leadID, status string, created time.Time, 
 	id := uuid.NewString()
 	_, err = tx.Exec(t.Context(), `
 		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
-		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id)
-		VALUES ($1, $2, $3, $4, $5, 'Speedline Cargo', 'D-1', 3, 1000, $6, $7, $8, $9)`,
+		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id,
+		                                        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at)
+		VALUES ($1, $2, $3, $4, $5, 'Speedline Cargo', 'D-1', 3, 1000, $6, $7, $8, $9,
+		        CASE WHEN $5::text IN ('dispatching', 'dispatch_failed') THEN gen_random_uuid() END,
+		        CASE WHEN $5::text IN ('dispatching', 'dispatch_failed') THEN $8::timestamptz END,
+		        CASE WHEN $5::text IN ('dispatching', 'dispatch_failed') THEN gen_random_uuid() END,
+		        CASE WHEN $5::text = 'dispatch_failed' THEN 'order_not_invoiced' ELSE '' END,
+		        CASE WHEN $5::text = 'dispatch_failed' THEN $8::timestamptz END)`,
 		id, tenantID, uuid.NewString(), leadID, status, expected, dispatched, created, uuid.NewString())
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit(t.Context()))
@@ -62,6 +68,9 @@ func TestHomeFacts_State_CountsWhatWaitsAndWhatIsOnTheRoad_AndListsTheFirstFew(t
 	oldLead := lead()
 	oldWaiting := seedNote(t, tid, oldLead, "pending", ago(30), nil, nil)
 	seedNote(t, tid, lead(), "pending", ago(2), nil, nil)
+	// a note being dispatched and one whose last attempt failed still wait to be sent (design X4E §7)
+	seedNote(t, tid, lead(), "dispatching", ago(1), nil, nil)
+	seedNote(t, tid, lead(), "dispatch_failed", ago(3), nil, nil)
 	late := seedNote(t, tid, lead(), "dispatched", ago(80), day(-2), new(ago(70)))
 	seedNote(t, tid, lead(), "in_transit", ago(60), day(1), new(ago(50)))
 	seedNote(t, tid, lead(), "in_transit", ago(55), nil, new(ago(40)))
@@ -71,7 +80,7 @@ func TestHomeFacts_State_CountsWhatWaitsAndWhatIsOnTheRoad_AndListsTheFirstFew(t
 
 	got, err := facts.State(t.Context(), tenancy.ID(tid), homefacts.LeadRestriction{}, now, ago(24), 2, 1)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, got.ToSend)
+	require.EqualValues(t, 4, got.ToSend, "pending, pending, dispatching and dispatch_failed all wait to be sent")
 	require.EqualValues(t, 1, got.ToSendOver, "one waited longer than a day")
 	require.EqualValues(t, 3, got.OnRoad, "delivered and failed are off the road")
 	require.EqualValues(t, 1, got.Late, "only the dispatched note past its expected date")

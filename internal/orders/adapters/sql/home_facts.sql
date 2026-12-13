@@ -34,6 +34,7 @@ FROM (
                     WHEN 'confirmed'  THEN COALESCE(confirmed_at, created_at)
                     WHEN 'packed'     THEN COALESCE(packed_at, created_at)
                     WHEN 'invoiced'   THEN COALESCE(invoiced_at, created_at)
+                    WHEN 'dispatching' THEN COALESCE(invoiced_at, created_at)
                     WHEN 'dispatched' THEN COALESCE(dispatched_at, created_at)
                     ELSE created_at
                 END)::timestamptz AS at
@@ -50,35 +51,63 @@ ORDER BY state, rn;
 -- What is owed, from the receivables projection (the rows still owed only, through
 -- idx_orders_receivables_tenant_open_due): the total, the part past its due date, the ageing
 -- by whole days PAST DUE (not due, 1-30, 31-60, 61-90, over 90; `today` is the business date),
--- and the distinct customers behind them. `>= 1` spells the index's predicate.
-SELECT COALESCE(sum(outstanding_paise), 0)::bigint AS to_collect,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date), 0))::bigint AS overdue,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on >= sqlc.arg('today')::date), 0))::bigint AS age_not_due,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date AND due_on >= sqlc.arg('today')::date - 30), 0))::bigint AS age_1_30,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date - 30 AND due_on >= sqlc.arg('today')::date - 60), 0))::bigint AS age_31_60,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date - 60 AND due_on >= sqlc.arg('today')::date - 90), 0))::bigint AS age_61_90,
-       (COALESCE(sum(outstanding_paise) FILTER (WHERE due_on < sqlc.arg('today')::date - 90), 0))::bigint AS age_over_90,
+-- and the distinct customers behind them. `>= 1` spells the index's predicate. Opening receivables
+-- (migration 20261210040001) count like invoices; an opening credit first covers its customer's open
+-- openings, oldest first (preflight m16), and a row it clears is not counted. The cover is computed once
+-- per customer holding a credit (idx_orders_receivables_tenant_credits, then orders.opening_cover over
+-- that customer's openings), and joined to the open rows by document id.
+WITH cover AS MATERIALIZED (
+    SELECT oc.document_id, oc.applied_paise
+    FROM  (SELECT DISTINCT cr.customer_lead_id
+           FROM   orders.receivables cr
+           WHERE  cr.tenant_id = sqlc.arg('tenant_id')
+           AND    cr.billed_paise < 0 AND cr.outstanding_paise < 0
+           AND    (NOT sqlc.arg('restrict_leads')::boolean OR cr.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))) cu
+    CROSS  JOIN LATERAL orders.opening_cover(sqlc.arg('tenant_id'), cu.customer_lead_id) AS oc(document_id, applied_paise)
+), owed AS (
+    SELECT r.customer_lead_id, r.due_on, (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS owed
+    FROM   orders.receivables r
+    LEFT   JOIN cover c ON c.document_id = r.document_id
+    WHERE  r.tenant_id = sqlc.arg('tenant_id')
+    AND    r.outstanding_paise >= 1
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+)
+SELECT COALESCE(sum(n.owed), 0)::bigint AS to_collect,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on < sqlc.arg('today')::date), 0))::bigint AS overdue,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on >= sqlc.arg('today')::date), 0))::bigint AS age_not_due,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on < sqlc.arg('today')::date AND n.due_on >= sqlc.arg('today')::date - 30), 0))::bigint AS age_1_30,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on < sqlc.arg('today')::date - 30 AND n.due_on >= sqlc.arg('today')::date - 60), 0))::bigint AS age_31_60,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on < sqlc.arg('today')::date - 60 AND n.due_on >= sqlc.arg('today')::date - 90), 0))::bigint AS age_61_90,
+       (COALESCE(sum(n.owed) FILTER (WHERE n.due_on < sqlc.arg('today')::date - 90), 0))::bigint AS age_over_90,
        (count(*))::bigint AS open_invoices,
-       (count(*) FILTER (WHERE due_on < sqlc.arg('today')::date))::bigint AS overdue_invoices,
-       (count(DISTINCT customer_lead_id) FILTER (WHERE due_on < sqlc.arg('today')::date))::bigint AS overdue_customers,
-       (count(DISTINCT customer_lead_id) FILTER (WHERE due_on < sqlc.arg('today')::date - 30))::bigint AS customers_over_30
-FROM   orders.receivables
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    outstanding_paise >= 1
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]));
+       (count(*) FILTER (WHERE n.due_on < sqlc.arg('today')::date))::bigint AS overdue_invoices,
+       (count(DISTINCT n.customer_lead_id) FILTER (WHERE n.due_on < sqlc.arg('today')::date))::bigint AS overdue_customers,
+       (count(DISTINCT n.customer_lead_id) FILTER (WHERE n.due_on < sqlc.arg('today')::date - 30))::bigint AS customers_over_30
+FROM   owed n
+WHERE  n.owed >= 1;
 
 -- name: HomeOverdueReceivables :many
--- The longest-overdue invoices: the same partial index, due date order, LIMIT. An invoice a cheque in
--- hand or at the bank already covers (outstanding <= in_cheques_paise) needs no reminder: it is not here.
-SELECT invoice_id, invoice_number, customer_lead_id, due_on, outstanding_paise
-FROM   orders.receivables
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    outstanding_paise >= 1
-AND    outstanding_paise > in_cheques_paise
-AND    due_on < sqlc.arg('today')::date
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-ORDER  BY due_on, invoice_id
+-- The longest-overdue receivables, invoices and opening receivables alike (preflight M4): the same partial
+-- index, due date order, LIMIT. What a cheque in hand or at the bank already covers (outstanding <=
+-- in_cheques_paise) needs no reminder, nor what the customer's opening credits cover (preflight m16,
+-- orders.opening_cover, read for the opening rows the walk reaches, gated as in ListReceivablesPage):
+-- it is not here. document_kind says
+-- which record a row opens.
+SELECT r.document_kind, r.document_id, r.invoice_number, r.customer_lead_id, r.due_on,
+       (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise
+FROM   orders.receivables r
+LEFT   JOIN LATERAL (
+         SELECT oc.applied_paise FROM orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise)
+         WHERE  r.document_kind = 'opening' AND oc.document_id = r.document_id
+         OFFSET 0) c ON true
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    r.outstanding_paise >= 1
+AND    r.outstanding_paise - COALESCE(c.applied_paise, 0) > r.in_cheques_paise
+AND    r.due_on < sqlc.arg('today')::date
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+ORDER  BY r.due_on, r.document_id
 LIMIT  sqlc.arg('row_limit');
+
 
 -- name: HomeCollectedByDay :many
 -- What came in per business day over [received_from, received_to): the payments window
@@ -90,6 +119,8 @@ LIMIT  sqlc.arg('row_limit');
 -- day_zero is the first instant of a business day, and a payment's day is the whole days
 -- since it (a fixed UTC offset has 24-hour days). No timestamptz is cast to a date, so the
 -- database session's TimeZone never matters (review RG1-I5).
+-- A receipt against an opening receivable (migration 20261210040001) is a collection like any other; in a
+-- scope its customer is the one its receivable row names (a primary-key probe of the projection).
 SELECT (floor(extract(epoch FROM (p.received_at - sqlc.arg('day_zero')::timestamptz)) / 86400))::int AS day_index,
        sum(CASE WHEN p.kind = 'cheque_return' THEN -p.amount_paise ELSE p.amount_paise END)::bigint AS paise
 FROM   orders.payments p
@@ -97,19 +128,27 @@ WHERE  p.tenant_id = sqlc.arg('tenant_id')
 AND    p.kind <> 'refund'
 AND    p.received_at >= sqlc.arg('received_from')::timestamptz
 AND    p.received_at <  sqlc.arg('received_to')::timestamptz
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR EXISTS (
+AND    (NOT sqlc.arg('restrict_leads')::boolean
+        OR EXISTS (
            SELECT 1 FROM orders.orders o
            WHERE  o.tenant_id = p.tenant_id AND o.id = p.order_id
-           AND    o.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])))
+           AND    o.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+        OR EXISTS (
+           SELECT 1 FROM orders.receivables r
+           WHERE  r.tenant_id = p.tenant_id AND r.document_kind = 'opening' AND r.document_id = p.opening_receivable_id
+           AND    r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])))
 GROUP  BY 1
 ORDER  BY 1;
 
 -- name: HomeRecentPayments :many
 -- The newest payments received in the whole company: idx_orders_payments_tenant_received,
--- newest first, then a primary-key lookup of each of the few orders for its customer.
-SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
+-- newest first, then a primary-key lookup of each of the few orders for its customer, or of the
+-- receivable of an opening receivable a receipt paid (migration 20261210040001).
+SELECT p.id, COALESCE(o.customer_lead_id, r.customer_lead_id)::uuid AS customer_lead_id, p.amount_paise, p.received_at
 FROM   orders.payments p
-JOIN   orders.orders   o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
+LEFT   JOIN orders.orders o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
+LEFT   JOIN orders.receivables r
+       ON r.tenant_id = p.tenant_id AND r.document_kind = 'opening' AND r.document_id = p.opening_receivable_id
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
 AND    p.kind NOT IN ('refund', 'cheque_return')
 ORDER  BY p.received_at DESC, p.id DESC
@@ -120,18 +159,31 @@ LIMIT  sqlc.arg('row_limit');
 -- (idx_orders_orders_tenant_lead_created) and their payments
 -- (idx_orders_payments_tenant_order_received), its newest row_limit; then the newest row_limit
 -- of those. Per lead, so the planner can never trade it for a walk of the company's newest
--- payments filtered row by row (review RG1-I3): the cost is bounded by the scope's own orders.
+-- payments filtered row by row (review RG1-I3): the cost is bounded by the scope's own orders. Each lead
+-- also reaches the receipts of its opening receivables (migration 20261210040001): its rows of the
+-- projection (idx_orders_receivables_customer) and their payments
+-- (idx_orders_payments_tenant_opening_received).
 SELECT x.id, x.customer_lead_id, x.amount_paise, x.received_at
 FROM   unnest(sqlc.arg('lead_ids')::uuid[]) AS l(id)
 CROSS  JOIN LATERAL (
-    SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
-    FROM   orders.orders o
-    JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
-    WHERE  o.tenant_id = sqlc.arg('tenant_id')
-    AND    o.customer_lead_id = l.id
-    AND    p.kind NOT IN ('refund', 'cheque_return')
-    ORDER  BY p.received_at DESC, p.id DESC
-    LIMIT  sqlc.arg('row_limit')
+    (SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
+     FROM   orders.orders o
+     JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
+     WHERE  o.tenant_id = sqlc.arg('tenant_id')
+     AND    o.customer_lead_id = l.id
+     AND    p.kind NOT IN ('refund', 'cheque_return')
+     ORDER  BY p.received_at DESC, p.id DESC
+     LIMIT  sqlc.arg('row_limit'))
+    UNION ALL
+    (SELECT p.id, r.customer_lead_id, p.amount_paise, p.received_at
+     FROM   orders.receivables r
+     JOIN   orders.payments p ON p.tenant_id = r.tenant_id AND p.opening_receivable_id = r.document_id
+     WHERE  r.customer_lead_id = l.id
+     AND    r.tenant_id = sqlc.arg('tenant_id')
+     AND    r.document_kind = 'opening'
+     AND    p.kind NOT IN ('refund', 'cheque_return')
+     ORDER  BY p.received_at DESC, p.id DESC
+     LIMIT  sqlc.arg('row_limit'))
 ) x
 ORDER  BY x.received_at DESC, x.id DESC
 LIMIT  sqlc.arg('row_limit');

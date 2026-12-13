@@ -63,25 +63,49 @@ ORDER  BY b.created_at DESC, b.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListPayablesPage :many
--- What is owed, by due date then id (keyset), served by idx_purchase_bills_payables. min_days_past_due /
--- max_days_past_due bound an ageing bucket by days past due at today (negative = not yet due); a bucket
--- of NULL bounds is open on that side. supplier_id NULL = every supplier.
-SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
-       b.total_paise, b.outstanding_paise,
-       (sqlc.arg('today')::date - b.due_on)::integer AS days_past_due
-FROM   purchase.bills b
-JOIN   purchase.suppliers s ON s.id = b.supplier_id
-WHERE  b.tenant_id = sqlc.arg('tenant_id')
-AND    b.outstanding_paise > 0
-AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
-AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - b.due_on) >= sqlc.narg('min_days_past_due')::integer)
-AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - b.due_on) <= sqlc.narg('max_days_past_due')::integer)
-AND    (b.due_on, b.id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
-ORDER  BY b.due_on, b.id
+-- What is owed, by due date then id (keyset): the open bills (idx_purchase_bills_payables) and the open
+-- opening payables, what the company owed at the cut-over (idx_purchase_opening_payables_payables;
+-- migration 20261210040002), each arm walking its own index to the page (its own ORDER BY and LIMIT) and the
+-- two pages merged in due-date order. kind is `bill` or `opening_bill`; an opening has no
+-- LeadKart number (0) and carries the old books' bill number as its invoice_no; an advance paid (outstanding
+-- below zero) is never listed. min_days_past_due / max_days_past_due bound an ageing bucket by days past
+-- due at today (negative = not yet due); a bucket of NULL bounds is open on that side. supplier_id NULL =
+-- every supplier.
+SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.bill_date, p.due_on, p.review,
+       p.total_paise, p.outstanding_paise,
+       (sqlc.arg('today')::date - p.due_on)::integer AS days_past_due
+FROM (
+    (SELECT 'bill'::text AS kind, b.id, b.number_seq, b.supplier_id, b.invoice_no, b.bill_date, b.due_on, b.review,
+           b.total_paise, b.outstanding_paise
+    FROM   purchase.bills b
+    WHERE  b.tenant_id = sqlc.arg('tenant_id')
+    AND    b.outstanding_paise > 0
+    AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
+    AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - b.due_on) >= sqlc.narg('min_days_past_due')::integer)
+    AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - b.due_on) <= sqlc.narg('max_days_past_due')::integer)
+    AND    (b.due_on, b.id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
+    ORDER  BY b.due_on, b.id
+    LIMIT  sqlc.arg('row_limit'))
+    UNION ALL
+    (SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.bill_date, o.due_on, 'ok'::text,
+           COALESCE(o.bill_amount_paise, o.open_paise), o.outstanding_paise
+    FROM   purchase.opening_payables o
+    WHERE  o.tenant_id = sqlc.arg('tenant_id')
+    AND    o.outstanding_paise > 0
+    AND    (sqlc.narg('supplier_id')::uuid IS NULL OR o.supplier_id = sqlc.narg('supplier_id')::uuid)
+    AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - o.due_on) >= sqlc.narg('min_days_past_due')::integer)
+    AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - o.due_on) <= sqlc.narg('max_days_past_due')::integer)
+    AND    (o.due_on, o.id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
+    ORDER  BY o.due_on, o.id
+    LIMIT  sqlc.arg('row_limit'))
+) p
+JOIN   purchase.suppliers s ON s.id = p.supplier_id
+ORDER  BY p.due_on, p.id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: PayablesAgeing :one
--- The whole company's payables by days past due at today: not yet due, 1-15, 16-30, 31-60, over 60.
+-- The whole company's payables by days past due at today: not yet due, 1-15, 16-30, 31-60, over 60. The open
+-- bills and the open opening payables (migration 20261210040002) alike; an advance paid is never aged.
 SELECT (count(*) FILTER (WHERE b.due_on >= sqlc.arg('today')::date))::bigint AS not_due_count,
        (coalesce(sum(b.outstanding_paise) FILTER (WHERE b.due_on >= sqlc.arg('today')::date), 0))::bigint AS not_due_paise,
        (coalesce(sum(b.outstanding_paise) FILTER (WHERE sqlc.arg('today')::date - b.due_on BETWEEN 1 AND 15), 0))::bigint AS d1_15_paise,
@@ -94,9 +118,11 @@ SELECT (count(*) FILTER (WHERE b.due_on >= sqlc.arg('today')::date))::bigint AS 
        (count(*) FILTER (WHERE sqlc.arg('today')::date - b.due_on > 60))::bigint AS over_60_count,
        (coalesce(sum(b.outstanding_paise) FILTER (WHERE b.due_on BETWEEN sqlc.arg('today')::date AND sqlc.arg('soon')::date), 0))::bigint AS due_soon_paise,
        (count(*) FILTER (WHERE b.due_on BETWEEN sqlc.arg('today')::date AND sqlc.arg('soon')::date))::bigint AS due_soon_count
-FROM   purchase.bills b
-WHERE  b.tenant_id = sqlc.arg('tenant_id')
-AND    b.outstanding_paise > 0;
+FROM   (SELECT bb.due_on, bb.outstanding_paise FROM purchase.bills bb
+        WHERE  bb.tenant_id = sqlc.arg('tenant_id') AND bb.outstanding_paise > 0
+        UNION ALL
+        SELECT o.due_on, o.outstanding_paise FROM purchase.opening_payables o
+        WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.outstanding_paise > 0) b;
 
 -- name: InsertBillReceipts :exec
 -- The receipts a bill covers, written in the bill's transaction in one statement (migration
@@ -119,34 +145,47 @@ ORDER  BY b.created_at DESC, b.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: SupplierStatement :many
--- One supplier's ledger: bills (credit), payments and debit notes (debit), newest first. A UNION of the
--- three documents, each served by its (tenant, supplier, created_at) index.
-SELECT kind, doc_id, number_seq, doc_date, debit_paise, credit_paise, created_at FROM (
-    SELECT 'bill'::text AS kind, b.id AS doc_id, b.number_seq, b.bill_date AS doc_date,
+-- One supplier's ledger: bills (credit), payments and debit notes (debit), and the opening payables of the
+-- cut-over (`opening_bill`, migration 20261210040002: what was owed is a credit, an advance paid a debit;
+-- doc_number is the old books' bill number, empty for the other documents), newest first. A UNION of the
+-- four documents, each served by its (tenant, supplier, created_at) index.
+SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM (
+    SELECT 'bill'::text AS kind, b.id AS doc_id, b.number_seq, ''::text AS doc_number, b.bill_date AS doc_date,
            0::bigint AS debit_paise, b.total_paise AS credit_paise, b.created_at
     FROM   purchase.bills b
     WHERE  b.tenant_id = sqlc.arg('tenant_id') AND b.supplier_id = sqlc.arg('supplier_id')
     UNION ALL
-    SELECT 'payment'::text, p.id, p.number_seq, p.paid_on, p.amount_paise, 0::bigint, p.created_at
+    SELECT 'payment'::text, p.id, p.number_seq, ''::text, p.paid_on, p.amount_paise, 0::bigint, p.created_at
     FROM   purchase.supplier_payments p
     WHERE  p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id')
     UNION ALL
     -- a debit note is dated on the business day it was issued (IST, the market default), not the UTC day
-    SELECT 'debit_note'::text, d.id, d.number_seq, (d.created_at AT TIME ZONE 'Asia/Kolkata')::date, d.amount_paise, 0::bigint, d.created_at
+    SELECT 'debit_note'::text, d.id, d.number_seq, ''::text, (d.created_at AT TIME ZONE 'Asia/Kolkata')::date, d.amount_paise, 0::bigint, d.created_at
     FROM   purchase.debit_notes d
     WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id')
+    AND    (d.status = 'issued' OR (d.status = 'pending' AND d.bill_id IS NOT NULL))
+    UNION ALL
+    SELECT 'opening_bill'::text, o.id, 0::bigint, o.number, o.bill_date,
+           GREATEST(-o.open_paise, 0)::bigint, GREATEST(o.open_paise, 0)::bigint, o.created_at
+    FROM   purchase.opening_payables o
+    WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id')
 ) AS ledger
 WHERE  (created_at, doc_id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, doc_id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: SupplierBalance :one
--- What the company owes one supplier: the outstanding amount of its bills, and what stands to the company's
--- credit: the advances paid on account plus the debit notes that lowered no bill (the statement lists both,
--- so the two always agree).
+-- What the company owes one supplier: the outstanding amount of its bills and of its open opening payables
+-- (migration 20261210040002), and what stands to the company's credit: the advances paid on account, the
+-- opening advances (an opening payable below zero) and the debit notes that lowered no bill (the statement
+-- lists them all, so the two always agree).
 SELECT (coalesce((SELECT sum(b.outstanding_paise) FROM purchase.bills b
-                  WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.supplier_id = sqlc.arg('supplier_id')), 0))::bigint AS outstanding_paise,
+                  WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.supplier_id = sqlc.arg('supplier_id')), 0)
+        + coalesce((SELECT sum(o.outstanding_paise) FROM purchase.opening_payables o
+                  WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id') AND o.outstanding_paise > 0), 0))::bigint AS outstanding_paise,
        (coalesce((SELECT sum(p.on_account_paise) FROM purchase.supplier_payments p
                   WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id')), 0)
+        + coalesce((SELECT -sum(o.outstanding_paise) FROM purchase.opening_payables o
+                  WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id') AND o.outstanding_paise < 0), 0)
         + coalesce((SELECT sum(d.amount_paise) FROM purchase.debit_notes d
-                  WHERE d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id') AND d.bill_id IS NULL), 0))::bigint AS on_account_paise;
+                  WHERE d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id') AND d.bill_id IS NULL AND d.status = 'issued'), 0))::bigint AS on_account_paise;

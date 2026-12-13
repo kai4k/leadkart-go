@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -60,7 +61,7 @@ func (r *ReceivableScanRepository) ListCandidates(ctx context.Context, tenantID 
 		TenantID: pgconv.PgUUID(tenantID), DueTo: pgconv.PgDate(dueTo), RowLimit: int32(limit), //nolint:gosec // a page size, 500
 	}
 	if after != nil {
-		cid, err := uuid.Parse(after.InvoiceID)
+		cid, err := uuid.Parse(after.DocumentID)
 		if err != nil {
 			return nil, fmt.Errorf("receivable scan repo: parse cursor: %w", err)
 		}
@@ -74,10 +75,14 @@ func (r *ReceivableScanRepository) ListCandidates(ctx context.Context, tenantID 
 		}
 		for _, row := range rows {
 			c := jobs.AlertCandidate{
-				InvoiceID: pgconv.UUIDFromPg(row.InvoiceID).String(), OrderID: pgconv.UUIDFromPg(row.OrderID).String(),
 				CustomerLeadID: pgconv.UUIDFromPg(row.CustomerLeadID).String(), InvoiceNumber: row.InvoiceNumber,
 				DueOn: pgconv.TimeFromPgDate(row.DueOn), OutstandingPaise: row.OutstandingPaise, InChequesPaise: row.InChequesPaise,
 				AlertedOn: dateOut(row.AlertOn),
+			}
+			if docID := pgconv.UUIDFromPg(row.DocumentID).String(); row.DocumentKind == query.DocumentOpening {
+				c.OpeningReceivableID = docID
+			} else {
+				c.InvoiceID, c.OrderID = docID, pgconv.UUIDFromPg(row.OrderID).String()
 			}
 			if row.AlertTier != nil {
 				c.AlertedTier = receivable.Tier(*row.AlertTier)
@@ -92,17 +97,18 @@ func (r *ReceivableScanRepository) ListCandidates(ctx context.Context, tenantID 
 	return out, nil
 }
 
-// EmitAndStamp satisfies [jobs.ReceivableScanRepo]: the stamp and the outbox row are ONE
-// transaction, so an event is published exactly when its stamp is written.
-func (r *ReceivableScanRepository) EmitAndStamp(ctx context.Context, tenantID uuid.UUID, invoiceID string, tier receivable.Tier, today time.Time, event integrationevents.Event) error {
-	iid, err := uuid.Parse(invoiceID)
+// EmitAndStamp satisfies [jobs.ReceivableScanRepo]: the stamp (on the receivable's key, an invoice's or an
+// opening receivable's) and the outbox row are ONE transaction, so an event is published exactly when its
+// stamp is written.
+func (r *ReceivableScanRepository) EmitAndStamp(ctx context.Context, tenantID uuid.UUID, documentKind, documentID string, tier receivable.Tier, today time.Time, event integrationevents.Event) error {
+	did, err := uuid.Parse(documentID)
 	if err != nil {
-		return fmt.Errorf("receivable scan repo: parse invoice id: %w", err)
+		return fmt.Errorf("receivable scan repo: parse document id: %w", err)
 	}
 	tierName := string(tier)
 	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		n, err := r.q.WithTx(tx).StampReceivableAlert(ctx, db.StampReceivableAlertParams{
-			AlertTier: &tierName, AlertOn: pgconv.PgDate(today), TenantID: pgconv.PgUUID(tenantID), InvoiceID: pgconv.PgUUID(iid),
+			AlertTier: &tierName, AlertOn: pgconv.PgDate(today), TenantID: pgconv.PgUUID(tenantID), DocumentKind: documentKind, DocumentID: pgconv.PgUUID(did),
 		})
 		if err != nil {
 			return fmt.Errorf("stamp: %w", err)

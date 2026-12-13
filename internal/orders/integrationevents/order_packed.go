@@ -2,6 +2,8 @@ package integrationevents
 
 import (
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // OrderPackedV1 signals that an order has been packed and is ready for dispatch.
@@ -10,8 +12,8 @@ import (
 //
 // All UUID fields are wire-shaped as strings (ADR 0059).
 type OrderPackedV1 struct {
-	OrderID  string `json:"order_id"`
-	TenantID string `json:"tenant_id"`
+	OrderID       string    `json:"order_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
 	// CustomerLeadID is the order's customer lead. Dispatch copies it onto the consignment note, whose
 	// lead scope it is (ADR 0076 N-9); required.
 	CustomerLeadID        string     `json:"customer_lead_id"`
@@ -33,8 +35,8 @@ func (OrderPackedV1) Topic() string { return TopicOrderPackedV1 }
 // OccurredAt returns the domain timestamp.
 func (e OrderPackedV1) OccurredAt() time.Time { return e.PackedAtUTC }
 
-// TenantIDString satisfies [TenantScoped] for envelope-level routing.
-func (e OrderPackedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped] for envelope-level routing.
+func (e OrderPackedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = OrderPackedV1{}

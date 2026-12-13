@@ -42,7 +42,7 @@ func TestE2E_TenantScope_ForeignWritesReadOnlyByDefault(t *testing.T) {
 	a := f.registerAndLogin(t, "rowrite")
 	p := permission.IdentityPermissions
 	super := f.mintPlatformTokenWith(t, nil, true)
-	nonSuper := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage}, false)
+	nonSuper := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.UsersView, p.Platform.UsersManage}, false)
 
 	for name, tok := range map[string]string{"super user": super, "non-super operator": nonSuper} {
 		q := f.doWithHeaders(t, http.MethodPost, "/api/v1/orders/quotations", tok, ordersports.CreateQuotationRequest{
@@ -75,7 +75,7 @@ func TestE2E_TenantScope_NotificationsIgnoreHeader(t *testing.T) {
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "notifscope")
 	p := permission.IdentityPermissions
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Notifications.Inbox.Read}, false)
+	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Notifications.Inbox.Read}, false)
 
 	// Tenant B's admin has one notification. Control: B's admin sees it. The
 	// operator, with any header (including B's own id), sees only its own inbox.
@@ -105,7 +105,7 @@ func TestE2E_TenantScope_NotificationsIgnoreHeader(t *testing.T) {
 // notifications command, the same path the subscribers use.
 func (f e2eFixture) seedNotification(t *testing.T, tenantID, membershipID, title string) {
 	t.Helper()
-	notif := buildNotificationsApp(f.Pool, time.Now)
+	notif := wireNotifications(depsOf(f.Pool, time.Now))
 	if _, err := notif.Commands.CreateNotification.Handle(t.Context(), notificationscommand.CreateNotificationCommand{
 		TenantID:              tenant.ID(tenantID),
 		RecipientMembershipID: membership.ID(membershipID),
@@ -122,7 +122,7 @@ func TestE2E_TenantScope_PathWriteOnSuspendedTenantIgnoresHeaderState(t *testing
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "pathsusp")
 	p := permission.IdentityPermissions
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView, p.Platform.TenantsManage, p.Tenants.Suspend}, false)
+	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.TenantsManage, p.Tenants.Suspend}, false)
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/tenants/"+b.TenantID+"/suspend", op, ports.SuspendTenantRequest{Reason: "path write test"}); r.status >= 300 {
 		t.Fatalf("suspend: %d %s", r.status, r.body)
 	}
@@ -144,7 +144,7 @@ func TestE2E_TenantScope_PathOnlyWriteCarriesOperatorAttribution(t *testing.T) {
 	b := f.registerAndLogin(t, "pathattr")
 	operatorID := ids.NewV7().String()
 	p := permission.IdentityPermissions
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, operatorID, []string{p.Platform.TenantsView, p.Platform.TenantsManage}, false)
+	op := mintOperatorJWTExact(t, f, operatorID, []string{p.Platform.TenantsView, p.Platform.TenantsManage}, false)
 
 	r := f.authedJSON(t, http.MethodPatch, "/api/v1/tenants/"+b.TenantID+"/profile", op, ports.UpdateTenantProfileRequest{LegalName: "Path Written Pvt Ltd", DisplayName: "Path Written"})
 	if r.status >= 300 {
@@ -173,7 +173,7 @@ func TestE2E_TenantScope_PathOnlyWriteCarriesOperatorAttribution(t *testing.T) {
 func TestE2E_TenantScope_IgnoredRouteWriteWithNonSuperOperator(t *testing.T) {
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsCreate}, false)
+	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsCreate}, false)
 	r := f.doWithHeaders(t, http.MethodPost, "/api/v1/tenants", op, ports.RegisterTenantRequest{
 		Slug: "ign-write-ok", LegalName: "Ignored Header Pvt Ltd", DisplayName: "Ignored Header",
 		AdminEmail: "admin@ign-write.test", AdminPassword: "Correct-Horse-Battery-9!", AdminFirstName: "Ign", AdminLastName: "Header",
@@ -189,7 +189,7 @@ func TestE2E_TenantScope_PermissionRequestSubmitListCancelRejectScope(t *testing
 	b := f.registerAndLogin(t, "prscope")
 	memberToken, reqID, _ := f.pendingRequestIn(t, b, "prmember")
 	p := permission.IdentityPermissions
-	op := mintOperatorJWTExact(t, f.Issuer, f.persons, "", []string{p.Platform.TenantsView}, false)
+	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView}, false)
 	for _, rt := range []struct {
 		method, path string
 		body         any

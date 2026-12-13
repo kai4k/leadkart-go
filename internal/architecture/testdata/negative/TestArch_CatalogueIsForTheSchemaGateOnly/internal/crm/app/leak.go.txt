@@ -1,0 +1,5 @@
+package app
+
+import crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
+
+func Leak() int { return len(crmevents.Catalogue()) }

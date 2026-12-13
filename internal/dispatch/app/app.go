@@ -13,7 +13,6 @@ package app
 import (
 	"context"
 
-	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
@@ -38,15 +37,15 @@ type Application struct {
 	// The three below let the HTTP port apply the caller's orders scope to a
 	// consignment note (ADR 0076 N-9, W3, W11): the reporting tree, the lead
 	// assignments and the order-to-lead lookup. All bound in cmd/api.
-	LeadTeam        leadscope.TeamReader
-	LeadAssignments leadscope.LeadSource
+	LeadTeam        query.TeamReader
+	LeadAssignments query.LeadSource
 	OrderLeads      OrderLeadResolver
 }
 
 // Commands aggregates all Dispatch command handlers.
 type Commands struct {
 	CreateConsignmentNote command.CreateConsignmentNoteHandler
-	MarkDispatched        command.MarkDispatchedHandler
+	RequestDispatch       command.RequestDispatchHandler
 	MarkInTransit         command.MarkInTransitHandler
 	MarkDelivered         command.MarkDeliveredHandler
 	MarkFailed            command.MarkFailedHandler

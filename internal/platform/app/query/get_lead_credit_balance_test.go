@@ -27,7 +27,7 @@ func TestGetLeadCreditBalance_HappyPath(t *testing.T) {
 	if err := c.Topup(250, "seed", op, qNow()); err != nil {
 		t.Fatalf("topup: %v", err)
 	}
-	if err := credits.UpsertWithVersion(t.Context(), c); err != nil {
+	if err := credits.Add(t.Context(), c); err != nil {
 		t.Fatalf("persist: %v", err)
 	}
 

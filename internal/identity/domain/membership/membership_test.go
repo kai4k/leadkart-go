@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -71,33 +70,99 @@ func TestNewMembership_AcceptsValid_StartsActive(t *testing.T) {
 	}
 }
 
-func TestNewMembership_EmitsCreatedEvent(t *testing.T) {
+func TestMembership_BothFactoriesRecordRegistered(t *testing.T) {
 	t.Parallel()
 
-	id := newMembershipID(t)
-	pid := newPersonID(t)
-	tid := newTenantID(t)
+	id, pid, tid := newMembershipID(t), newPersonID(t), newTenantID(t)
 	m, err := membership.New(id, pid, tid, membership.ID(""), testNow)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-
 	events := m.PullEvents()
 	if len(events) != 1 {
-		t.Fatalf("expected 1 event, got %d", len(events))
+		t.Fatalf("New: expected 1 event, got %d", len(events))
 	}
-	created, ok := events[0].(membership.CreatedEvent)
+	reg, ok := events[0].(membership.Registered)
 	if !ok {
-		t.Fatalf("event[0] = %T, want CreatedEvent", events[0])
+		t.Fatalf("New: event[0] = %T, want Registered", events[0])
 	}
-	if created.MembershipID != id {
-		t.Errorf("event MembershipID = %v, want %v", created.MembershipID, id)
+	if reg.MembershipID != id || reg.PersonID != pid || reg.TenantID != tid || reg.Source != membership.SourceManual || reg.ImportID != "" || !reg.At.Equal(testNow) {
+		t.Errorf("New: Registered = %+v", reg)
 	}
-	if created.PersonID != pid {
-		t.Errorf("event PersonID mismatch")
+
+	in := importedInput(t)
+	imp, err := membership.NewImported(in, testNow)
+	if err != nil {
+		t.Fatalf("NewImported: %v", err)
 	}
-	if tenancy.ID(created.TenantID) != tenancy.ID(tid.String()) {
-		t.Errorf("event TenantID mismatch")
+	events = imp.PullEvents()
+	if len(events) != 1 {
+		t.Fatalf("NewImported: expected 1 event, got %d", len(events))
+	}
+	reg, ok = events[0].(membership.Registered)
+	if !ok {
+		t.Fatalf("NewImported: event[0] = %T, want Registered", events[0])
+	}
+	if reg.MembershipID != in.ID || reg.Source != membership.SourceImport || reg.ImportID != in.ImportID || reg.ReportsTo != in.ReportsTo {
+		t.Errorf("NewImported: Registered = %+v", reg)
+	}
+}
+
+// The manager's Active-ness is a fact of the registration, never read again: an imported member
+// carries what the import decided (and none for a member at the top of the tree), a manual one
+// what the handler notes once it placed the member.
+func TestRegistered_ReportsToActiveIsAFactAtRegistration(t *testing.T) {
+	t.Parallel()
+	registered := func(m *membership.Membership) membership.Registered {
+		t.Helper()
+		return m.PullEvents()[0].(membership.Registered)
+	}
+
+	in := importedInput(t)
+	in.ReportsToActive = true
+	m, err := membership.NewImported(in, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := registered(m); r.ReportsTo != in.ReportsTo || !r.ReportsToActive {
+		t.Errorf("imported under an Active manager: %+v", r)
+	}
+
+	in = importedInput(t)
+	in.ReportsToActive = false
+	if m, err = membership.NewImported(in, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if r := registered(m); r.ReportsTo != in.ReportsTo || r.ReportsToActive {
+		t.Errorf("imported under an Inactive manager: %+v", r)
+	}
+
+	in = importedInput(t)
+	in.ReportsTo, in.ReportsToActive = "", true
+	if m, err = membership.NewImported(in, testNow); err != nil {
+		t.Fatal(err)
+	}
+	if r := registered(m); !r.ReportsTo.IsZero() || r.ReportsToActive {
+		t.Errorf("imported at the top of the tree: %+v", r)
+	}
+
+	manual, err := membership.New(newMembershipID(t), newPersonID(t), newTenantID(t), membership.ID(""), testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boss := newMembershipID(t)
+	if err := manual.AssignManager(boss, testNow); err != nil {
+		t.Fatal(err)
+	}
+	manual.NoteManagerActive(true)
+	var got membership.Registered
+	for _, e := range manual.PullEvents() {
+		if r, ok := e.(membership.Registered); ok {
+			got = r
+		}
+	}
+	if got.ReportsTo != boss || !got.ReportsToActive {
+		t.Errorf("manual under an Active manager: %+v", got)
 	}
 }
 
@@ -454,5 +519,38 @@ func TestMembership_CanonicalIDs(t *testing.T) {
 	}
 	if n := len(m.PullEvents()); n != 1 {
 		t.Fatalf("events = %d, want 1 (spelling must not defeat dedup)", n)
+	}
+}
+
+// The registered fact names who made the member (the audit chain the aggregate already holds): the
+// notifications subscriber must not tell a manager of a report they added themselves.
+func TestRegistered_CarriesWhoCreatedTheMember(t *testing.T) {
+	t.Parallel()
+
+	by := newMembershipID(t)
+	m, err := membership.New(newMembershipID(t), newPersonID(t), newTenantID(t), by, testNow)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if reg := m.PullEvents()[0].(membership.Registered); reg.CreatedBy != by {
+		t.Errorf("New: Registered.CreatedBy = %q, want %q", reg.CreatedBy, by)
+	}
+
+	in := importedInput(t)
+	in.CreatedBy = by
+	imp, err := membership.NewImported(in, testNow)
+	if err != nil {
+		t.Fatalf("NewImported: %v", err)
+	}
+	if reg := imp.PullEvents()[0].(membership.Registered); reg.CreatedBy != by {
+		t.Errorf("NewImported: Registered.CreatedBy = %q, want %q", reg.CreatedBy, by)
+	}
+
+	sys, err := membership.New(newMembershipID(t), newPersonID(t), newTenantID(t), membership.ID(""), testNow)
+	if err != nil {
+		t.Fatalf("New (system): %v", err)
+	}
+	if reg := sys.PullEvents()[0].(membership.Registered); !reg.CreatedBy.IsZero() {
+		t.Errorf("system path: Registered.CreatedBy = %q, want zero", reg.CreatedBy)
 	}
 }

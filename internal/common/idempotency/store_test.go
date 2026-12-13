@@ -55,7 +55,7 @@ func TestInMemoryStore_PutGet_RoundTrip(t *testing.T) {
 
 func TestInMemoryStore_Get_AbsentKey_ReturnsZero(t *testing.T) {
 	t.Parallel()
-	store := idempotency.NewInMemoryStore(nil)
+	store := idempotency.NewInMemoryStore(time.Now)
 	got, err := store.Get(t.Context(), testCaller, uuid.New(), hashOf("anything"))
 	if err != nil {
 		t.Fatalf("Get on absent: %v", err)
@@ -150,7 +150,7 @@ func TestInMemoryStore_Get_ExpiredRecord_TreatedAsAbsent(t *testing.T) {
 
 func TestInMemoryStore_Put_RejectsZeroKey(t *testing.T) {
 	t.Parallel()
-	store := idempotency.NewInMemoryStore(nil)
+	store := idempotency.NewInMemoryStore(time.Now)
 	err := store.Put(t.Context(), idempotency.Record{
 		CallerID:  testCaller,
 		Key:       uuid.Nil,
@@ -163,7 +163,7 @@ func TestInMemoryStore_Put_RejectsZeroKey(t *testing.T) {
 
 func TestInMemoryStore_Put_RejectsEmptyCaller(t *testing.T) {
 	t.Parallel()
-	store := idempotency.NewInMemoryStore(nil)
+	store := idempotency.NewInMemoryStore(time.Now)
 	err := store.Put(t.Context(), idempotency.Record{
 		Key:       uuid.New(),
 		ExpiresAt: fixedNow.Add(time.Hour),
@@ -175,7 +175,7 @@ func TestInMemoryStore_Put_RejectsEmptyCaller(t *testing.T) {
 
 func TestInMemoryStore_Put_RejectsZeroExpiresAt(t *testing.T) {
 	t.Parallel()
-	store := idempotency.NewInMemoryStore(nil)
+	store := idempotency.NewInMemoryStore(time.Now)
 	err := store.Put(t.Context(), idempotency.Record{
 		CallerID: testCaller,
 		Key:      uuid.New(),
@@ -187,7 +187,7 @@ func TestInMemoryStore_Put_RejectsZeroExpiresAt(t *testing.T) {
 
 func TestInMemoryStore_Purge_DropsExpired(t *testing.T) {
 	t.Parallel()
-	store := idempotency.NewInMemoryStore(nil)
+	store := idempotency.NewInMemoryStore(time.Now)
 	now := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
 
 	live := uuid.New()
@@ -223,3 +223,14 @@ var _ idempotency.Store = (*idempotency.InMemoryStore)(nil)
 
 // Compile-time assertion: *PostgresStore satisfies Store.
 var _ idempotency.Store = (*idempotency.PostgresStore)(nil)
+
+// The clock is injected; a nil one is refused at construction (conformance design §4.11 M2).
+func TestNewInMemoryStore_PanicsOnNilNow(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("NewInMemoryStore accepted a nil clock")
+		}
+	}()
+	idempotency.NewInMemoryStore(nil)
+}

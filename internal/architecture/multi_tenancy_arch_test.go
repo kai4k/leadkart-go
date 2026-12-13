@@ -293,6 +293,7 @@ func TestArch_TenantEntitiesCarryTenantID(t *testing.T) {
 	t.Parallel()
 
 	// Aggregates that are global by design (not tenant-scoped).
+	// arch-relaxation: TestArch_TenantEntitiesCarryTenantID | Aggregates that are global by design (the tenant, global identity, platform-owned surfaces, append-only ledgers keyed through a parent); each is documented at its entry.
 	globalAggs := map[string]bool{
 		"tenant":            true, // Tenant IS the tenant — no parent tenant
 		"person":            true, // global identity
@@ -403,11 +404,11 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 	t.Parallel()
 
 	// Adapters that are platform-only by design.
+	// arch-relaxation: TestArch_RepoTenantScopedReadsUseTxScopeTenant | Adapters that run under TxScopePlatform by design, each documented in its godoc (platform-wide scans, cross-tenant listers).
 	platformOnly := []string{
 		"internal/identity/adapters/auth_router_pg.go",
 		"internal/identity/adapters/preference_repository_pg.go", // per-person table (identity.person_preferences, no tenant, no RLS) — platform scope keyed on the token subject
 		"internal/identity/adapters/audit_reader_pg.go",
-		"internal/identity/adapters/impersonation_audit_pg.go",
 		"internal/identity/adapters/impersonation_inmemory_store.go",
 		"internal/identity/adapters/outbox_forwarder.go",
 		"internal/identity/adapters/platform_stats_pg.go",
@@ -571,6 +572,7 @@ func TestArch_NoBareTenantIDStrings(t *testing.T) {
 	// Files where bare `tenantID string` is acceptable because the
 	// function operates at the substrate boundary (email gateway,
 	// subscriber dispatch by Watermill metadata string).
+	// arch-relaxation: TestArch_NoBareTenantIDStrings | Substrate boundaries where the tenant id is a plain string (email gateway, Watermill metadata, pg tenancy and transactor); callers convert tenant.ID at the boundary (ADR 0047).
 	allowList := []string{
 		"internal/common/email/gateway.go",                       // gateway crosses substrate; ID is a metadata string
 		"internal/identity/ports/subscribers/revoke_families.go", // Watermill metadata is plain string

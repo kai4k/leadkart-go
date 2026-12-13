@@ -1,0 +1,69 @@
+package openingreceivable
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// ErrNotFound — no opening receivable for the (tenant, id) pair (404).
+var ErrNotFound = errors.New("openingreceivable: not found")
+
+// ErrDuplicate — an entry with the same [Key] is already posted (a unique violation met on the write:
+// another commit posted it after the import judged its rows).
+var ErrDuplicate = errors.New("openingreceivable: an entry with this natural key is already posted")
+
+// ErrSourceKeyTaken — an entry with the same source key is already posted (a unique violation met on
+// the write: another commit landed the row after the import judged it).
+var ErrSourceKeyTaken = errors.New("openingreceivable: an entry with this source key is already posted")
+
+// Key is an entry's natural key, the way the old books name it (final review I1): a bill is its
+// customer, number and bill date (bill numbers repeat across financial years); a customer has one
+// difference, so a difference's key is its customer alone. Build it with [KeyOf].
+type Key struct {
+	CustomerLeadID string
+	Kind           Kind
+	Number         string
+	// BillDate is a calendar date at midnight UTC; zero for a difference.
+	BillDate time.Time
+}
+
+// KeyOf is the natural key of an entry of kind for customerLeadID: the number trimmed and the date a
+// calendar date, both dropped for a difference.
+func KeyOf(customerLeadID string, kind Kind, number string, billDate time.Time) Key {
+	if kind == KindDifference {
+		return Key{CustomerLeadID: customerLeadID, Kind: kind}
+	}
+	return Key{CustomerLeadID: customerLeadID, Kind: kind, Number: strings.TrimSpace(number), BillDate: calendarDate(billDate)}
+}
+
+// Key is the entry's natural key.
+func (o *OpeningReceivable) Key() Key { return KeyOf(o.customerLeadID, o.kind, o.number, o.billDate) }
+
+// Repository persists [OpeningReceivable] entries. APPEND-ONLY: an entry is posted once and never
+// changed or deleted (no UpdateByID); a mistake is answered by a new document.
+//
+// arch-test:append-only table=orders.opening_receivables — posted once by a workbook import (ADR 0063 §3, ADR 0081).
+type Repository interface {
+	// AddMany posts the entries in one multi-row insert (ADR 0080: unnest, never COPY) and writes each
+	// one's receivable in the same transaction. Every entry belongs to tenantID. It joins the
+	// transaction on ctx when there is one. An entry whose [Key] is already posted is [ErrDuplicate], one
+	// whose source key is, [ErrSourceKeyTaken]; either posts none.
+	AddMany(ctx context.Context, tenantID tenant.ID, rs []*OpeningReceivable) error
+
+	// GetByID returns the entry or [ErrNotFound].
+	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*OpeningReceivable, error)
+
+	// ListIDsByKey answers the tenant's entries holding one of keys, by key (a key no entry holds is
+	// absent). It joins the transaction on ctx when there is one.
+	ListIDsByKey(ctx context.Context, tenantID tenant.ID, keys []Key) (map[Key]ID, error)
+
+	// ListIDsBySourceKeys answers the entries an import landed under one of keys: each key's entry
+	// and the import that landed it (a key no entry holds is absent). It joins the transaction on
+	// ctx when there is one.
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]bulkimport.Known, error)
+}

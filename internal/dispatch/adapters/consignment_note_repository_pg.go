@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -206,15 +207,28 @@ func updateConsignmentNoteRow(ctx context.Context, q *db.Queries, cn *consignmen
 	if err != nil {
 		return fmt.Errorf("consignment note repo: parse id: %w", err)
 	}
+	attempt, err := nullableUUID("dispatch_attempt_id", cn.DispatchAttemptID())
+	if err != nil {
+		return err
+	}
+	requestedBy, err := nullableUUID("dispatch_requested_by", cn.DispatchRequestedBy().String())
+	if err != nil {
+		return err
+	}
 	err = q.UpdateConsignmentNoteState(ctx, db.UpdateConsignmentNoteStateParams{
-		ID:            pgconv.PgUUID(id),
-		Status:        cn.Status().String(),
-		DocketNumber:  cn.DocketNumber(),
-		DispatchedAt:  pgconv.PgTimestampPtr(cn.DispatchedAt()),
-		InTransitAt:   pgconv.PgTimestampPtr(cn.InTransitAt()),
-		DeliveredAt:   pgconv.PgTimestampPtr(cn.DeliveredAt()),
-		FailedAt:      pgconv.PgTimestampPtr(cn.FailedAt()),
-		FailureReason: cn.FailureReason(),
+		ID:                  pgconv.PgUUID(id),
+		Status:              cn.Status().String(),
+		DocketNumber:        cn.DocketNumber(),
+		DispatchedAt:        pgconv.PgTimestampPtr(cn.DispatchedAt()),
+		InTransitAt:         pgconv.PgTimestampPtr(cn.InTransitAt()),
+		DeliveredAt:         pgconv.PgTimestampPtr(cn.DeliveredAt()),
+		FailedAt:            pgconv.PgTimestampPtr(cn.FailedAt()),
+		FailureReason:       cn.FailureReason(),
+		DispatchAttemptID:   attempt,
+		DispatchRequestedAt: pgconv.PgTimestampPtr(cn.DispatchRequestedAt()),
+		DispatchRequestedBy: requestedBy,
+		DispatchFailureCode: cn.DispatchFailureCode().String(),
+		DispatchFailedAt:    pgconv.PgTimestampPtr(cn.DispatchFailedAt()),
 	})
 	if err != nil {
 		return fmt.Errorf("consignment note repo: update: %w", err)
@@ -241,6 +255,11 @@ func rowToConsignmentNote(row db.DispatchConsignmentNote) *consignmentnote.Consi
 		FailureReason:         row.FailureReason,
 		CreatedAt:             pgconv.TimeFromPg(row.CreatedAt),
 		CreatedByMembershipID: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		DispatchAttemptID:     optionalUUIDString(row.DispatchAttemptID),
+		DispatchRequestedAt:   pgconv.TimePtrFromPg(row.DispatchRequestedAt),
+		DispatchRequestedBy:   membership.ID(optionalUUIDString(row.DispatchRequestedBy)),
+		DispatchFailureCode:   consignmentnote.FailureCode(row.DispatchFailureCode),
+		DispatchFailedAt:      pgconv.TimePtrFromPg(row.DispatchFailedAt),
 	})
 }
 
@@ -266,6 +285,11 @@ func drainConsignmentNoteEvents(ctx context.Context, tx pgx.Tx, cn *consignmentn
 		switch v := ie.(type) {
 		case integrationevents.ConsignmentNoteDispatchedV1:
 			v.DocketNumber = cn.DocketNumber()
+			attempt, err := uuid.Parse(cn.DispatchAttemptID())
+			if err != nil {
+				return fmt.Errorf("consignment note repo: parse attempt id for outbox: %w", err)
+			}
+			v.AttemptID = attempt
 			ie = v
 		case integrationevents.ConsignmentNoteFailedV1:
 			v.Reason = cn.FailureReason()
@@ -277,6 +301,26 @@ func drainConsignmentNoteEvents(ctx context.Context, tx pgx.Tx, cn *consignmentn
 }
 
 // ----- helpers --------------------------------------------------------------
+
+// nullableUUID is a uuid column that is NULL until a dispatch attempt exists: "" is NULL.
+func nullableUUID(name, s string) (pgtype.UUID, error) {
+	if s == "" {
+		return pgtype.UUID{}, nil
+	}
+	u, err := uuid.Parse(s)
+	if err != nil {
+		return pgtype.UUID{}, fmt.Errorf("consignment note repo: parse %s: %w", name, err)
+	}
+	return pgconv.PgUUID(u), nil
+}
+
+// optionalUUIDString is the text of a nullable uuid column: "" for NULL.
+func optionalUUIDString(p pgtype.UUID) string {
+	if !p.Valid {
+		return ""
+	}
+	return pgconv.UUIDFromPg(p).String()
+}
 
 // isUniqueViolation reports whether err is a Postgres 23505. The only unique
 // business constraint on consignment_notes is (tenant_id, order_id); a PK

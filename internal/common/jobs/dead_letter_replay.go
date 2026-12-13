@@ -66,7 +66,7 @@ type DeadLetterReplayWorker struct {
 	now      func() time.Time
 }
 
-// NewDeadLetterReplayWorker wires the worker. now is the explicit clock (nil = time.Now).
+// NewDeadLetterReplayWorker wires the worker. now is the explicit clock (required).
 func NewDeadLetterReplayWorker(replayer DeadLetterReplayer, log *slog.Logger, now func() time.Time) *DeadLetterReplayWorker {
 	if replayer == nil {
 		panic("jobs: NewDeadLetterReplayWorker replayer required")
@@ -75,7 +75,7 @@ func NewDeadLetterReplayWorker(replayer DeadLetterReplayer, log *slog.Logger, no
 		panic("jobs: NewDeadLetterReplayWorker log required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("jobs: NewDeadLetterReplayWorker clock required")
 	}
 	return &DeadLetterReplayWorker{replayer: replayer, log: log, now: now}
 }

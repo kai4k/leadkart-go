@@ -86,14 +86,14 @@ func TestSecurityStampInvalidation_PasswordChange_Returns401WithinFastPath(t *te
 	}
 	now := func() time.Time { return time.Date(2026, 5, 8, 12, 0, 0, 0, time.UTC) }
 
-	wiring, err := buildIdentityApp(pool, hybrid, cfg, now)
+	wiring, err := wireIdentity(newHostDeps(pool, hybrid, nil, now), cfg)
 	if err != nil {
-		t.Fatalf("buildIdentityApp: %v", err)
+		t.Fatalf("wireIdentity: %v", err)
 	}
 
 	startStampCascade(t, pool, wiring)
 
-	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformapp.Application{}, buildInventoryApp(pool, nil), crmapp.Application{}, buildTasksApp(pool, nil), buildDispatchApp(pool, nil), buildOrdersApp(pool, nil), buildNotificationsApp(pool, nil), buildCompanySettingsApp(pool, nil), wiring.Issuer, wiring.StampValidator))
+	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformapp.Application{}, wireInventory(depsOf(pool, nil)), crmapp.Application{}, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
 	t.Cleanup(srv.Close)
 
 	// 1. Register tenant.
@@ -102,7 +102,7 @@ func TestSecurityStampInvalidation_PasswordChange_Returns401WithinFastPath(t *te
 	regEmail := "stamp-admin-" + full[len(full)-8:] + "@flow.test"
 	const password = "Correct-Horse-Battery-9!"
 	// Tenant registration is operator-only (ADR 0053/0068 D6).
-	opTok := mintOperatorJWT(t, wiring.Issuer, wiring.Persons, "", []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
+	opTok := mintOperatorJWT(t, wiredFixture(pool, wiring), "", []string{permission.IdentityPermissions.Platform.TenantsCreate}, true)
 	if r := postJSONWithBearer(t, srv.URL+"/api/v1/tenants", opTok, ports.RegisterTenantRequest{
 		Slug:           regSlug,
 		LegalName:      "Stamp Flow Pharma Pvt Ltd",

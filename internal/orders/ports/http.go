@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -66,10 +67,16 @@ import (
 //	POST approvals/{approvalId}/cancel       withdraw your own         (any approvals or Orders read permission; the requester only)
 //	GET  receivables                        what customers owe (payments.read)
 //	GET  receivables/{invoiceId}             one receivable + reminder log (payments.read)
+//	GET  opening-receivables/{openingReceivableId}           one opening receivable + payments (payments.read)
+//	POST opening-receivables/{openingReceivableId}/payments  record a receipt against it (payments.record)
 //	POST invoices/{invoiceId}/due-date-changes  move a due date (credit.manage)
 //	POST invoices/{invoiceId}/reminders      log a reminder (payments.record)
 //	GET customer-accounts                    the customers who owe or have an account, longest overdue first (payments.read)
 //	GET/PUT customer-accounts/{leadId}       a customer's credit terms, limit and hold (payments.read / credit.manage)
+//	POST customer-accounts/bulk              a chunk of the workbook importer's customers (customers.import)
+//	POST customer-accounts/bulk/retry        land an Import inbox row of that kind again (customers.import)
+//	POST opening-receivables/bulk            a chunk of the workbook importer's customer open bills (customers.import)
+//	POST opening-receivables/bulk/retry      land an Import inbox row of that kind again (customers.import)
 //	GET  cheques, cheques/{chequeId}         the cheque register (payments.read)
 //	POST cheques, PUT cheques/{id}/allocations   log a cheque, set what it pays (payments.record)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
@@ -140,6 +147,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	paymentRead := authn.RequirePermission(verifier, stampValidator, p.Payments.Read)
 	mux.Handle("GET /api/v1/orders/receivables", paymentRead(handleListReceivables(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
+	// opening receivables (workbook importer): what a customer owed at the cut-over, and its receipts
+	mux.Handle("GET /api/v1/orders/opening-receivables/{openingReceivableId}", paymentRead(handleGetOpeningReceivable(log, a)))
+	mux.Handle("POST /api/v1/orders/opening-receivables/{openingReceivableId}/payments", paymentRecord(handleRecordOpeningPayment(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/due-date-changes", creditManage(handleChangeDueDate(log, a)))
 	mux.Handle("POST /api/v1/orders/invoices/{invoiceId}/reminders", paymentRecord(handleLogReminder(log, a)))
 	// customer accounts: credit terms, limit and hold of one customer; the credit gate reads them at confirm
@@ -317,7 +327,7 @@ func handleCreateQuotation(log *slog.Logger, a app.Application) http.Handler {
 			// 404 lead_not_found for a lead that does not exist, whatever the caller's scope
 			// (the whole-company scope included), and for one outside the scope (review G4 M-1)
 			var found bool
-			found, visible, err = scope.LeadAccess(r.Context(), a.Leads, tenancy.ID(tid), lead)
+			found, visible, err = query.LeadAccess(r.Context(), scope, a.Leads, tenancy.ID(tid), lead)
 			if err != nil {
 				internal(w, log, r, "create quotation: scope check", err)
 				return
@@ -575,6 +585,8 @@ func handleInvoiceOrder(log *slog.Logger, a app.Application) http.Handler {
 		case err == nil:
 			answerOrderChildWrite(w, log, r, a, tid, id, "invoice order", http.StatusOK,
 				InvoiceOrderResponse{InvoiceID: res.InvoiceID.String(), NumberDisplay: res.NumberDisplay})
+		case completenesshttp.WriteProblem(w, err):
+			// the company, the buyer or a held batch misses a field invoicing needs (422 missing_field)
 		case errors.Is(err, order.ErrNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case errors.Is(err, invoice.ErrAlreadyExistsForOrder):

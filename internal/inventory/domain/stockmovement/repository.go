@@ -24,12 +24,20 @@ var ErrNotFound = errs.New(errs.KindNotFound, "stock_movement", "stock movement 
 // adapter binds the GUC from the parameter at tx-begin (NOT from ctx-
 // tenancy.WithID — that's a domain value in context, which Khorikov §11
 // + Cheney mark as a hidden input). RLS remains the security backstop.
+//
+// arch-test:append-only table=inventory.stock_movements — the ledger is written once per movement (ADR 0073).
 type Repository interface {
 	// Add appends a new ledger row. The aggregate already carries its
 	// TenantID — no separate param needed. Drains the aggregate's
 	// events into the outbox same-tx. Joins the surrounding UoW tx via
 	// pg.TxFromContext when present.
 	Add(ctx context.Context, m *Movement) error
+
+	// AddMany appends the opening stock of one import chunk (all of one tenant, [NewImported]) in
+	// ONE multi-row statement, joining the ambient unit of work or opening a tenant transaction of
+	// its own. Imported movements carry no events; one that has some is refused (this path would
+	// lose them). All or nothing.
+	AddMany(ctx context.Context, tenantID tenant.ID, ms []*Movement) error
 
 	// GetByID returns a movement by ID in the supplied tenant scope or
 	// ErrNotFound.

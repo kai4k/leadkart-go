@@ -114,30 +114,35 @@ WHERE  person_id = $1
 ORDER  BY tenant_id;
 
 -- name: ListSignInCompaniesForPerson :many
--- The companies a Person may be offered at sign-in (ADR 0079): every ACTIVE
--- membership with its company's slug, display name and status, ordered like
--- GetPersonAndActiveMembershipsByEmail. Platform scope.
-SELECT m.id           AS membership_id,
+-- The companies a Person may be offered at sign-in or switch to (ADR 0079): every ACTIVE
+-- membership with its company's slug, display name and status and its login's stamp (NULL: no
+-- login), ordered like GetPersonAndActiveMembershipsByEmail. The company choice and the switch
+-- offer only the memberships the sign-in proved, while their stamps are unchanged (ADR 0079
+-- amendment). Platform scope.
+SELECT m.id             AS membership_id,
        m.tenant_id,
-       t.slug         AS tenant_slug,
-       t.display_name AS tenant_display_name,
-       t.status       AS tenant_status
+       t.slug           AS tenant_slug,
+       t.display_name   AS tenant_display_name,
+       t.status         AS tenant_status,
+       l.security_stamp AS login_stamp
 FROM   identity.tenant_memberships m
 JOIN   identity.tenants t ON t.id = m.tenant_id
+LEFT   JOIN identity.membership_logins l ON l.membership_id = m.id
 WHERE  m.person_id = $1
   AND  m.status    = 'active'
 ORDER  BY lower(t.display_name), m.id;
 
--- name: ListActiveMembershipRefsForPerson :many
--- The person's ACTIVE memberships in every tenant, id and tenant only. Run by
--- MembershipRepository.ListActiveRefsForPersonInTx inside a savepoint that sets
--- the platform scope and is rolled back, on the caller's transaction: the person
--- change guard's re-read under the tenant authority lock and the person row, and
--- the join's re-check of an existing person under the same locks.
-SELECT id, tenant_id
+-- name: ListCurrentMembershipRefsForPerson :many
+-- The person's CURRENT (active or inactive) memberships in every tenant: id,
+-- tenant and status. Run by MembershipRepository.ListCurrentRefsForPersonInTx
+-- inside a savepoint that sets the platform scope and is rolled back, on the
+-- caller's transaction: the person change guard's re-read under the tenant
+-- authority lock and the person row, and the join's re-check of an existing
+-- person under the same locks.
+SELECT id, tenant_id, status
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
-  AND  status    = 'active'
+  AND  status IN ('active', 'inactive')
 ORDER  BY tenant_id;
 
 -- name: ListMembershipsInCurrentTenant :many
@@ -281,6 +286,13 @@ WHERE  m.tenant_id     = $1
 UPDATE identity.tenant_memberships
 SET    status  = $2,
        left_at = $3
+WHERE  id = $1;
+
+-- name: UpdateMembershipPerson :exec
+-- An email change moves the membership to the person holding the new address (ADR 0079
+-- amendment, goal 5). uq_memberships_person_tenant refuses a person already in the tenant.
+UPDATE identity.tenant_memberships
+SET    person_id = $2
 WHERE  id = $1;
 
 -- name: UpdateMembershipProfile :exec
@@ -486,14 +498,14 @@ FROM   identity.persons p
 JOIN   identity.tenant_memberships m ON m.person_id = p.id AND m.tenant_id = sqlc.arg(tenant_id)::uuid
 WHERE  p.email = ANY(sqlc.arg(emails)::text[]);
 
--- name: ListActiveTenantsForPersons :many
--- The tenants each of the persons is Active in (plan 2026-12-07, pre-flight F7: the bulk import
--- warns person_existed only for a person Active in another company). One statement for every
--- person; idx_memberships_person_active. Cross-tenant: runs under the platform scope.
-SELECT person_id, tenant_id
+-- name: ListCurrentRefsForPersons :many
+-- The current (active or inactive) memberships of each of the persons (owner decision 3,
+-- 2026-12-08: the bulk import refuses a LeadKart staff row). One statement for every person.
+-- Cross-tenant: runs under the platform scope.
+SELECT id, person_id, tenant_id, status
 FROM   identity.tenant_memberships
 WHERE  person_id = ANY(sqlc.arg(person_ids)::uuid[])
-  AND  status = 'active'
+  AND  status IN ('active', 'inactive')
 ORDER  BY person_id, tenant_id;
 
 -- name: CountMembershipsByStatusInTenant :many

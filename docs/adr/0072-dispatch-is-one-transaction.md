@@ -1,6 +1,6 @@
 # ADR 0072 — Dispatch is one database transaction: stock, order and consignment note change together, or none of them change
 
-**Status:** Accepted (owner decision, 2026-11-24).
+**Status:** Superseded by [ADR 0086](0086-cross-module-work-is-a-saga.md) (2026-12-13).
 **Date:** 2026-11-24
 **Amends:** [ADR 0063](0063-orders-module-state-based-aggregates-and-saga.md) §4 (the `order_packed` fan-out and the order moving to `dispatched` when the consignment note is created) and [ADR 0071](0071-data-is-retained-erasure-is-deferred.md) (the replay note on the order-lifecycle handlers).
 
@@ -65,4 +65,17 @@ The release (cancellation) and the shipment (dispatch) share one private routine
 
 ## Fitness function
 
-`TestArch_DispatchStepsJoinTheDispatchTransaction` (in `internal/architecture/`) gates the shape of the trap: the Inventory shipment step and the Orders dispatch step contain no `WithinTx`, `WithinTenantTx`, `WithinTxPgx`, `WithinTxPgxTenant` or unit of work; `MarkDispatchedHandler.Handle` opens exactly one tenant transaction; both composition-root bridges check `pg.TxFromContext` so neither step runs outside it. The behavioural proofs listed above (the one-connection pool and the failure injected at each step) catch what the text cannot.
+`TestArch_DispatchStepsJoinTheDispatchTransaction` (in `internal/architecture/`) gates the shape of the trap: the Inventory shipment step and the Orders dispatch step contain no `WithinTx`, `WithinTenantTx`, `WithinTxPgx`, `WithinTxPgxTenant` or unit of work; `MarkDispatchedHandler.Handle` opens exactly one tenant transaction; both composition-root bridges check `pg.TxFromContext` so neither step runs outside it; that last check is `TestArch_CrossModuleWriteSeamsAreClosed`, which holds every method of every write-seam file to it (conformance plan, Task 0.4). The behavioural proofs listed above (the one-connection pool and the failure injected at each step) catch what the text cannot.
+
+Since X4E-6 the seam list and these gates are gone: no bridge runs a command, and `TestArch_BridgesCallNoCommand` holds that (the record is rewritten by X4E-7).
+
+## Amendment 2026-12-12: the cross-module transaction is a closed list of two seams (owner decision D1; ADR 0085)
+
+**R1 is re-ruled.** The owner kept dispatch and goods receipt as single cross-module database transactions (decision D1) and closed the list. Exactly two seams may call another module's command inside the caller's transaction, each one bridge file in `cmd/internal/bridges`, each method starting with `pg.RequireTx` (fail closed without the transaction):
+
+1. **Dispatch** (`dispatch_shipment.go`): `OrderShipper` (Orders' `DispatchOrderHandler`) and `StockShipper` (Inventory's `ShipOrderStockHandler`), with the `CustomerAddress` read (`customer_address.go`, CRM's query) inside the same transaction. This is the transaction this ADR describes.
+2. **Purchase stock** (`purchase_stock.go`): `PurchaseStock.ReceiveStock` and `ReturnStock`, the goods receipt taking its stock in and a return to the maker sending it out, with the purchase document, in one transaction (Inventory's `ReceivePurchasedStockHandler` and `ReturnStockToMakerHandler`).
+
+**ADR 0081's extension is revoked.** ADR 0081 extended "one transaction across modules through a composition-root bridge" to the importer (the source-key ledger and the inbox's landers). That reach is gone with ADR 0084: an import writes only its own module's schema, and the inbox is fed by events. The two seams above are the only cross-module transactions. `purchase_stock.go` is not an extension of the importer; goods receipt predates it.
+
+**As built.** The gate is `TestArch_CrossModuleWriteSeamsAreClosed`: a call into another module's `app/command` handler outside the seam files is a finding. The four findings that name the two seams are kept as the named list `d1ClosedSeams` in `internal/architecture/bridges_arch_test.go` (not as ratchet lines: they are seams to finish, not debt to delete), and `TestArch_D1ClosedSeamsAreLive` fails on an entry that no longer names a finding. Today the Dispatch pair is in `dispatch_shipment.go` and the Purchase pair is still in `purchase.go`; Task X4 moves the Purchase pair to `purchase_stock.go`, starts every seam method with `pg.RequireTx` and deletes each `d1ClosedSeams` entry as its finding goes, after which the seam files carry the closed list alone.

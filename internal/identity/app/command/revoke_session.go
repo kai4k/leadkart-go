@@ -45,13 +45,13 @@ type RevokeSessionHandler struct {
 }
 
 // NewRevokeSessionHandler wires the handler. `now` is the explicit time
-// source per the clock-injection refactor. Nil → time.Now.
+// source per the clock-injection refactor. `now` is required.
 func NewRevokeSessionHandler(families refreshtoken.Repository, persons person.Repository, uow pg.UnitOfWork, now func() time.Time) RevokeSessionHandler {
 	if families == nil {
 		panic("command: NewRevokeSessionHandler families repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewRevokeSessionHandler now required")
 	}
 	return RevokeSessionHandler{families: families, sessions: newSessionEnder(persons, uow, "NewRevokeSessionHandler"), now: now}
 }
@@ -74,7 +74,7 @@ func (h RevokeSessionHandler) Handle(ctx context.Context, cmd RevokeSessionComma
 	// (ErrSessionNotFound) rolls the whole transaction back.
 	this := person.SessionID(cmd.FamilyID)
 	err := h.sessions.signOut(ctx, cmd.PersonID, now,
-		func(person.SessionID) person.SessionID { return this },
+		func(current person.SessionID) bool { return current == this },
 		func(ctx context.Context) error { return h.revoke(ctx, cmd, reason, now) })
 	if err != nil {
 		if errors.Is(err, refreshtoken.ErrNotFound) {
@@ -140,13 +140,13 @@ type RevokeAllSessionsHandler struct {
 }
 
 // NewRevokeAllSessionsHandler wires the handler. `now` is the explicit
-// time source per the clock-injection refactor. Nil → time.Now.
+// time source per the clock-injection refactor. `now` is required.
 func NewRevokeAllSessionsHandler(families refreshtoken.Repository, persons person.Repository, uow pg.UnitOfWork, now func() time.Time) RevokeAllSessionsHandler {
 	if families == nil {
 		panic("command: NewRevokeAllSessionsHandler families repository required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewRevokeAllSessionsHandler now required")
 	}
 	return RevokeAllSessionsHandler{families: families, sessions: newSessionEnder(persons, uow, "NewRevokeAllSessionsHandler"), now: now}
 }
@@ -166,12 +166,7 @@ func (h RevokeAllSessionsHandler) Handle(ctx context.Context, cmd RevokeAllSessi
 	kept := person.SessionID(cmd.ExceptFamilyID)
 	revoked := 0
 	err := h.sessions.signOut(ctx, cmd.PersonID, now,
-		func(current person.SessionID) person.SessionID {
-			if current == kept {
-				return ""
-			}
-			return current
-		},
+		func(current person.SessionID) bool { return current != kept },
 		func(ctx context.Context) error {
 			n, err := h.revokeAll(ctx, cmd, reason, now)
 			revoked = n

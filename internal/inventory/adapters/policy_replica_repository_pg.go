@@ -86,17 +86,24 @@ func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenan
 	}
 	var out commercepolicy.Versioned
 	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		got, gerr := loadPolicyReplica(ctx, r.q.WithTx(tx), tid)
+		got, gerr := policyOn(ctx, r.q.WithTx(tx), tid)
 		out = got
 		return gerr
 	})
-	if errors.Is(err, ErrPolicyReplicaNotFound) {
-		return commercepolicy.Initial(), nil
-	}
 	if err != nil {
 		return commercepolicy.Versioned{}, fmt.Errorf("inventory policy replica: read: %w", err)
 	}
 	return out, nil
+}
+
+// policyOn is the company's stored policy read on q (its transaction), or the defaults at version 0
+// (commercepolicy.Initial) when none is stored.
+func policyOn(ctx context.Context, q *db.Queries, tid uuid.UUID) (commercepolicy.Versioned, error) {
+	got, err := loadPolicyReplica(ctx, q, tid)
+	if errors.Is(err, ErrPolicyReplicaNotFound) {
+		return commercepolicy.Initial(), nil
+	}
+	return got, err
 }
 
 // loadPolicyReplica reads one row, mapping a missing one to

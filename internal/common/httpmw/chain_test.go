@@ -21,7 +21,7 @@ func publicChainFor(t *testing.T, trustedCSV string, routes httpmw.RouteRateLimi
 	}
 	chain := httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
-		IdempotencyStore: idempotency.NewInMemoryStore(nil),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
 		Now:              time.Now,
 		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 3},
 		TrustedProxies:   trusted,
@@ -117,9 +117,10 @@ func TestPublicChain_SignedInTrafficStillHasAnOuterAddressCeiling(t *testing.T) 
 	}
 	h := httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
-		IdempotencyStore: idempotency.NewInMemoryStore(nil),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
 		Now:              time.Now,
 		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 3},
+		MemberRateLimit:  httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 3},
 		TrustedProxies:   trusted,
 		MemberKey:        func(r *http.Request) string { return r.Header.Get("X-Test-Member") },
 	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
@@ -153,7 +154,9 @@ func TestPublicChain_SignedInTrafficStillHasAnOuterAddressCeiling(t *testing.T) 
 
 // Final review N-7(b): a whole office behind one NAT address must not share the general bucket
 // once signed in. The global limiter keys a signed-in request by the member (what MemberKey
-// names from the verified token), and keeps the client address for everyone else.
+// names from the verified token), and keeps the client address for everyone else. Owner decision 5
+// (2026-12-08): a member's bucket is its own size (MemberRateLimit, 5 here), larger than an
+// anonymous address's (IPRateLimit, 3 here), so normal signed-in use never meets a 429.
 func TestPublicChain_GlobalLimiterKeysSignedInTrafficByMember(t *testing.T) {
 	t.Parallel()
 	trusted, err := httpmw.ParseTrustedProxies("127.0.0.1")
@@ -163,9 +166,10 @@ func TestPublicChain_GlobalLimiterKeysSignedInTrafficByMember(t *testing.T) {
 	memberOf := func(r *http.Request) string { return r.Header.Get("X-Test-Member") }
 	h := httpmw.PublicChain(httpmw.PublicChainConfig{
 		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
-		IdempotencyStore: idempotency.NewInMemoryStore(nil),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
 		Now:              time.Now,
 		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 3},
+		MemberRateLimit:  httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 5},
 		TrustedProxies:   trusted,
 		MemberKey:        memberOf,
 	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
@@ -180,16 +184,16 @@ func TestPublicChain_GlobalLimiterKeysSignedInTrafficByMember(t *testing.T) {
 		h.ServeHTTP(rec, r)
 		return rec.Code
 	}
-	// ten members behind ONE address each get their own bucket
+	// ten members behind ONE address each get their own bucket, of the member size
 	for i := range 10 {
-		for range 3 {
+		for range 5 {
 			if code := as("member-"+strconv.Itoa(i), "198.51.100.1"); code != http.StatusOK {
 				t.Fatalf("member %d behind a shared address: %d, want 200 (own bucket)", i, code)
 			}
 		}
 	}
 	// one member is one bucket wherever they come from
-	for range 3 {
+	for range 5 {
 		as("member-x", "198.51.100.2")
 	}
 	if code := as("member-x", "198.51.100.3"); code != http.StatusTooManyRequests {
@@ -206,6 +210,23 @@ func TestPublicChain_GlobalLimiterKeysSignedInTrafficByMember(t *testing.T) {
 	if code := as("", "198.51.100.1"); code != http.StatusOK {
 		t.Errorf("an anonymous request from the office address: %d, want 200 (its own address bucket)", code)
 	}
+}
+
+// A chain that keys by member needs the member bucket's size: no silent fallback to the address's.
+func TestPublicChain_MemberKeyNeedsAMemberRateLimit(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("PublicChain with MemberKey and no MemberRateLimit did not panic")
+		}
+	}()
+	httpmw.PublicChain(httpmw.PublicChainConfig{
+		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
+		Now:              time.Now,
+		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 1, Burst: 3},
+		MemberKey:        func(*http.Request) string { return "m" },
+	})
 }
 
 // The refusal of an unreadable query is part of the public chain, so every
@@ -225,5 +246,32 @@ func TestPublicChain_RefusesAnUnreadableQueryAndStillCountsIt(t *testing.T) {
 	}
 	if rec := do(t.Context(), h, "GET", "/x?q=ram", "127.0.0.1:9", "198.51.100.6"); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("a readable query: %d, want the handler's 401", rec.Code)
+	}
+}
+
+// Review AUD I-2: RefusalAudit sees every answer the chain gives before the handler (a limiter's 429,
+// an unreadable query's 400) as well as the handler's own: it wraps the limiters and idempotency.
+func TestPublicChain_RefusalAuditWrapsTheLimiters(t *testing.T) {
+	t.Parallel()
+	var seen []int
+	audit := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := httptest.NewRecorder()
+			next.ServeHTTP(rec, r)
+			seen = append(seen, rec.Code)
+			w.WriteHeader(rec.Code)
+		})
+	}
+	h := httpmw.PublicChain(httpmw.PublicChainConfig{
+		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
+		IdempotencyStore: idempotency.NewInMemoryStore(time.Now),
+		Now:              time.Now,
+		IPRateLimit:      httpmw.LimiterConfig{RatePerSecond: 0.001, Burst: 1},
+		RefusalAudit:     audit,
+	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) }))
+	do(t.Context(), h, "POST", "/x", "203.0.113.9:9", "")
+	do(t.Context(), h, "POST", "/x", "203.0.113.9:9", "")
+	if len(seen) != 2 || seen[0] != http.StatusCreated || seen[1] != http.StatusTooManyRequests {
+		t.Fatalf("refusal audit saw %v, want [201 429]", seen)
 	}
 }

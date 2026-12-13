@@ -43,8 +43,8 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 		pgtest.Rows{Table: "identity.persons", Where: "id IN (SELECT md5('dp' || g)::uuid FROM generate_series(1, 300000) g)"})
 	// 6 companies x 600 members, among 300,000 people of the platform (a person is global: most have no
 	// membership here, which is what makes a scan of the persons table the thing to rule out)
-	_, err = owner.Exec(ctx, `INSERT INTO identity.persons (id, email, first_name, last_name, password_hash, security_stamp, created_at)
-		SELECT md5('dp' || g)::uuid, 'member' || g || '@example.test', 'First' || g, 'Last' || g, 'x', gen_random_uuid(), now()
+	_, err = owner.Exec(ctx, `INSERT INTO identity.persons (id, email, first_name, last_name, created_at)
+		SELECT md5('dp' || g)::uuid, 'member' || g || '@example.test', 'First' || g, 'Last' || g, now()
 		FROM generate_series(1, 300000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO identity.tenant_memberships (id, person_id, tenant_id, status, joined_at)

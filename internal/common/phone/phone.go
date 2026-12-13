@@ -57,3 +57,51 @@ func (n Number) IsZero() bool { return n.value == "" }
 
 // Equal compares two phone numbers by value.
 func (n Number) Equal(other Number) bool { return n.value == other.value }
+
+// ParseIndianMobile reads an Indian mobile number as people write it ("98290 12345", "+91-98290-12345",
+// "098290 12345", "0091 9829012345") as its E.164 form (+91 and 10 digits). Spaces, hyphens, dots and
+// parentheses are dropped; a +91, 0091 or 91 country prefix or a leading trunk 0 is read off. The 10
+// digits must start with 6 to 9 (an Indian mobile), so a landline with its STD code ("0141 2345678")
+// is no mobile. false, with the zero Number, for anything else, an empty value included.
+func ParseIndianMobile(raw string) (Number, bool) {
+	digits := make([]byte, 0, len(raw))
+	for i, r := range raw {
+		switch {
+		case r >= '0' && r <= '9':
+			digits = append(digits, byte(r))
+		case r == '+' && len(digits) == 0 && i == leadingSpace(raw):
+		case isSeparator(r):
+		default:
+			return Number{}, false
+		}
+	}
+	d := string(digits)
+	switch {
+	case len(d) == 14 && d[:4] == "0091":
+		d = d[4:]
+	case len(d) == 12 && d[:2] == "91":
+		d = d[2:]
+	case len(d) == 11 && d[0] == '0':
+		d = d[1:]
+	}
+	if len(d) != 10 || d[0] < '6' {
+		return Number{}, false
+	}
+	return Number{value: "+91" + d}, true
+}
+
+// leadingSpace is the byte index of raw's first character that is not a space.
+func leadingSpace(raw string) int {
+	for i, r := range raw {
+		if r != ' ' {
+			return i
+		}
+	}
+	return len(raw)
+}
+
+// isSeparator reports whether r is a character people write between a number's digits (space,
+// hyphen, dot, parenthesis); ParseIndianMobile drops it.
+func isSeparator(r rune) bool {
+	return r == ' ' || r == '-' || r == '.' || r == '(' || r == ')'
+}

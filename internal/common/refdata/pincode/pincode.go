@@ -5,9 +5,10 @@
 // ReferenceData":
 //
 //	internal/common/refdata/pincode/
-//	├── pincode.go            VO + Reader interface
-//	├── pincodetest/          FakeReader for app-layer tests
-//	└── (adapters live elsewhere — composed at the host)
+//	└── pincode.go            the Code and Lookup value objects
+//
+// The lookup port belongs to its consumer, and its adapter to the consumer's module (conformance
+// design §4.9: a kernel leaf declares no interface and does no I/O).
 //
 // Data shape — India Post directory (data.gov.in seed) into
 // `shared.pincodes`:
@@ -20,13 +21,12 @@
 //	state_gst_code text   NOT NULL   (2-digit GST state code — 27, 29, 07 …)
 //
 // Schema lives in the SHARED schema (no RLS) — reference data is the
-// SAME for every tenant. Reads via the Reader interface; writes via
+// SAME for every tenant. Reads via the consumer's own port; writes via
 // SuperAdmin endpoint (future slice — initial migration seeds the
 // canonical India Post dump).
 package pincode
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -34,10 +34,6 @@ import (
 
 // ErrInvalid is the sentinel for VO invariant failures.
 var ErrInvalid = errors.New("pincode: invalid")
-
-// ErrNotFound is returned by [Reader.Lookup] when the supplied pincode
-// has no row in `shared.pincodes`. Map to HTTP 404 at the port.
-var ErrNotFound = errors.New("pincode: not found")
 
 // pattern enforces India-Post canon: 6 digits, first digit 1-9.
 var pattern = regexp.MustCompile(`^[1-9][0-9]{5}$`)
@@ -72,7 +68,7 @@ func (c Code) String() string { return string(c) }
 func (c Code) IsZero() bool { return c == "" }
 
 // Lookup is the resolved row — the values the front-end auto-populates
-// after the user types a pincode. Immutable VO returned by reader.
+// after the user types a pincode. Immutable VO.
 type Lookup struct {
 	Pincode      Code
 	City         string
@@ -80,13 +76,4 @@ type Lookup struct {
 	State        string
 	StateCode    string // 2-letter alpha (KA, MH, DL)
 	StateGSTCode string // 2-digit GST state code (27, 29, 07)
-}
-
-// Reader is the canonical "give me the lookup row for this pincode"
-// primitive. Concrete impl lives in the adapter; FakeReader in
-// pincodetest/ for unit tests.
-type Reader interface {
-	// Lookup returns the row or [ErrNotFound] when the pincode isn't
-	// in the seed table.
-	Lookup(ctx context.Context, code Code) (Lookup, error)
 }

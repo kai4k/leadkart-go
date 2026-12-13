@@ -113,3 +113,15 @@ func TestTimestampRoundTrip(t *testing.T) {
 		t.Fatalf("PgRequiredTimestamp(zero)→TimeFromPg: want zero, got %v", got)
 	}
 }
+
+// TestPtrIf_KnownZeroIsNotNull pins the difference from ZeroToNil: a known zero (a free-goods
+// purchase price of 0) is a value, only an unknown one is NULL.
+func TestPtrIf_KnownZeroIsNotNull(t *testing.T) {
+	t.Parallel()
+	if got := pgconv.PtrIf(int64(0), true); got == nil || *got != 0 {
+		t.Fatalf("PtrIf(0, true): want &0, got %v", got)
+	}
+	if got := pgconv.PtrIf(int64(5), false); got != nil {
+		t.Fatalf("PtrIf(5, false): want nil, got %d", *got)
+	}
+}

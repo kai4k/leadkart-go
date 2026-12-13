@@ -8,24 +8,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 )
 
-// MembersImportedV1 — one committed chunk of a team import (plan 2026-12-07): the members it
-// created (Inactive, in the chunk's row order) and, per EXISTING ACTIVE member of the company the
-// chunk placed reports under, how many (a manager created in the same chunk, or Inactive — switched
-// off, or imported by an earlier chunk — is not counted: nobody is told about reports of a member
-// who does not sign in yet). One event per chunk, never one per
-// member. Wire alias: `identity.members_imported.v1`. Tenant-scoped.
+// MembersImportedV1 — one committed chunk of a team import (plan 2026-12-07): the import-log and
+// inbox fact, [bulkimport.ChunkFacts] and nothing else. The members it created are
+// [MembersRegisteredV1], recorded by the aggregates and drained in the same transaction, so a
+// manual add and an import publish the same fact (design 2026-12-12 §4.8). One event per chunk,
+// never one per member. Wire alias: `identity.members_imported.v1`. Tenant-scoped.
 type MembersImportedV1 struct {
 	bulkimport.ChunkFacts
-	TenantIDClaim  uuid.UUID            `json:"tenant_id"`
-	MembershipIDs  []uuid.UUID          `json:"membership_ids"`
-	ManagerReports []ManagerReportCount `json:"manager_reports,omitzero"`
-}
-
-// ManagerReportCount is one existing Active manager of [MembersImportedV1] (a field, not an event) and
-// how many of the chunk's members now report to them.
-type ManagerReportCount struct {
-	ManagerMembershipID uuid.UUID `json:"manager_membership_id"`
-	Count               int       `json:"count"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
 }
 
 // Topic returns the canonical wire alias.

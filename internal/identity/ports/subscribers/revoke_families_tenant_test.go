@@ -154,3 +154,37 @@ func TestRevokeFamilies_SwitchedOff_RevokesOnlyThatTenant(t *testing.T) {
 		})
 	}
 }
+
+// A password change ends the sessions the old password opened: a session the person opened
+// after the change (with the new password) outlives a late delivery of the change's event. The
+// change itself ended the earlier ones in its own transaction; the event is the safety net.
+func TestRevokeFamilies_PasswordChanged_SparesASessionOpenedAfterTheChange(t *testing.T) {
+	t.Parallel()
+	repo := refreshtokentest.NewFakeRepository()
+	tid := tenant.ID(uuid.NewString())
+	before := seedTenantFamily(t, repo, tid, 0)
+	pid := before.PersonID()
+	hash, err := refreshtoken.NewTokenHash(strings.Repeat("b", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedAt := tenantCascadeNow.Add(time.Second)
+	after, err := refreshtoken.NewFamily(refreshtoken.FamilyID(ids.NewV7().String()), pid, tid, "device", hash, time.Hour, changedAt.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Add(t.Context(), after); err != nil {
+		t.Fatal(err)
+	}
+	h := subscribers.NewRevokeFamiliesOnSecurityChange(repo, slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return changedAt.Add(time.Minute) })
+	evt := &integrationevents.PersonPasswordChangedV1{PersonID: uuid.MustParse(pid.String()), TenantID: uuid.MustParse(tid.String()), OccurredAtUTC: changedAt}
+	if err := h.HandlePasswordChanged(t.Context(), evt); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := repo.GetByID(t.Context(), before.ID()); !f.IsRevoked() {
+		t.Fatal("the session opened before the change survived it")
+	}
+	if f, _ := repo.GetByID(t.Context(), after.ID()); f.IsRevoked() {
+		t.Fatal("the session opened with the new password was ended by the change's late event")
+	}
+}

@@ -155,63 +155,68 @@ func TestArch_TypeAssertionsUseCommaOk(t *testing.T) {
 // declaration (`const x int64 = 100`).
 //
 // Pragmatic predicate: lines in `<module>/app/command/` containing
-// bare numeric literals >= 10 that are NOT inside a `const`,
-// `time.`, `len(`, `cap(`, `make(`, or a switch case.
+// bare numeric literals >= 100 that are NOT inside a `const` (line or
+// block) or a comment, and on a line without `time.`, `http.Status`, `len(`,
+// `cap(`, `make(`, `rand.` or `[]byte`.
 //
 // This is a SOFT check (heuristic) — opt out via
 // `// arch-test:magic-ok <reason>` on the same line.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
+// Strict since Task X5: no ceiling. A literal in a comment is no literal, and a const block's
+// lines are consts like a `const` line.
 func TestArch_NoUntypedNumericConstantsInBusiness(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoUntypedNumericConstantsInBusiness", checkNoUntypedNumericConstantsInBusiness)
+}
 
-	root := internalDir(t)
-	// Lines with a bare digit literal >= 10 (but not 100% nor floats
-	// nor hex 0x... nor times).
-	bigNumRE := regexp.MustCompile(`\b([1-9]\d{2,})\b`)
-	var bad []string
+var (
+	// bigNumRE: a bare digit literal >= 100 (not floats, not hex 0x..., not times).
+	bigNumRE    = regexp.MustCompile(`\b([1-9]\d{2,})\b`)
+	stringLitRE = regexp.MustCompile(`"[^"]*"`)
+)
 
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(root, mod, "app", "command")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			body := string(src)
-			lines := strings.Split(body, "\n")
-			for i, ln := range lines {
-				trimmed := strings.TrimSpace(ln)
-				if trimmed == "" || strings.HasPrefix(trimmed, "//") {
-					continue
-				}
-				if strings.Contains(ln, "arch-test:magic-ok") {
-					continue
-				}
-				if strings.Contains(ln, "const ") ||
-					strings.Contains(ln, "time.") ||
-					strings.Contains(ln, "http.Status") ||
-					strings.Contains(ln, "len(") ||
-					strings.Contains(ln, "cap(") ||
-					strings.Contains(ln, "make(") ||
-					strings.Contains(ln, "rand.") ||
-					strings.Contains(ln, "[]byte") {
-					continue
-				}
-				// Strip string literals on the line (e.g. URL paths).
-				stripped := regexp.MustCompile(`"[^"]*"`).ReplaceAllString(ln, `""`)
-				m := bigNumRE.FindString(stripped)
-				if m == "" {
-					continue
-				}
-				bad = append(bad, pathToSlash(path)+":"+itoa(i+1)+" — literal "+m)
+func checkNoUntypedNumericConstantsInBusiness(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "app") || !strings.HasPrefix(strings.SplitN(rel, "/", 4)[3], "command/") {
+			return
+		}
+		inConstBlock := false
+		for i, ln := range strings.Split(string(src), "\n") {
+			trimmed := strings.TrimSpace(ln)
+			switch {
+			case strings.HasPrefix(trimmed, "const ("):
+				inConstBlock = true
+				continue
+			case inConstBlock && trimmed == ")":
+				inConstBlock = false
+				continue
 			}
-		})
-	}
-
-	// Only fail if violations EXCEED a permissive ceiling (this is the
-	// gentlest possible introduction; once a magic-number sweep ships
-	// the budget tightens).
-	const ceiling = 50
-	if len(bad) > ceiling {
-		t.Fatalf("too many bare numeric literals (> %d) in app/command/ — name them as consts:\n  %s",
-			ceiling, strings.Join(bad[:30], "\n  "))
-	}
+			if inConstBlock || trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.Contains(ln, "arch-test:magic-ok") {
+				continue
+			}
+			if strings.Contains(ln, "const ") ||
+				strings.Contains(ln, "time.") ||
+				strings.Contains(ln, "http.Status") ||
+				strings.Contains(ln, "len(") ||
+				strings.Contains(ln, "cap(") ||
+				strings.Contains(ln, "make(") ||
+				strings.Contains(ln, "rand.") ||
+				strings.Contains(ln, "[]byte") {
+				continue
+			}
+			// Strip string literals (URL paths, messages), then the trailing comment.
+			code := stringLitRE.ReplaceAllString(ln, `""`)
+			if idx := strings.Index(code, "//"); idx >= 0 {
+				code = code[:idx]
+			}
+			if m := bigNumRE.FindString(code); m != "" {
+				out = append(out, finding{key: rel + ":" + m, msg: "line " + itoa(i+1) + ": a bare numeric literal in app/command; name it as a const"})
+			}
+		}
+	})
+	return out
 }
 
 // ----------------------------------------------------------------------------

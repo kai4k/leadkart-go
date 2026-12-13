@@ -20,7 +20,7 @@ import (
 )
 
 // PlatformLeadRepository is the pgx/sqlc implementation of
-// [platformlead.Repository]. MarketplaceBrowse uses null-guarded params +
+// [platformlead.Repository]. ListForMarketplace uses null-guarded params +
 // GIN && overlap predicates expressed natively in the generated query.
 type PlatformLeadRepository struct {
 	pool *pgxpool.Pool
@@ -95,7 +95,7 @@ func (r *PlatformLeadRepository) GetByID(ctx context.Context, id platformlead.ID
 	return loadPlatformLead(ctx, q, id)
 }
 
-// MarketplaceBrowse satisfies [platformlead.Repository]. Null-guarded
+// ListForMarketplace satisfies [platformlead.Repository]. Null-guarded
 // optional filters (nil = don't filter) + GIN && overlap + (verified_at, id)
 // keyset, all in SQL.
 //
@@ -105,7 +105,7 @@ func (r *PlatformLeadRepository) GetByID(ctx context.Context, id platformlead.ID
 // subset makes sqlc emit db.MarketplaceBrowseRow with no PII fields to leak;
 // [marketplaceRowToPlatformLead] hydrates from it. Post-purchase, the buyer
 // reads the full row (incl PII) via GetByID under their own tenant.
-func (r *PlatformLeadRepository) MarketplaceBrowse(
+func (r *PlatformLeadRepository) ListForMarketplace(
 	ctx context.Context,
 	filter platformlead.MarketplaceFilter,
 	cursor pagination.Cursor,

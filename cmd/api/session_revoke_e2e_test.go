@@ -63,7 +63,7 @@ func TestE2E_RevokeSession_OwnIsIdempotent204_UnknownAndForeignAre404(t *testing
 		t.Fatal("an unknown session and another person's session answer differently: session ids can be enumerated")
 	}
 
-	// A second sign-in ends the first device (one device at a time), whose family is
+	// A second sign-in ends the first device (one device per login), whose family is
 	// now an own, already-revoked session: revoking it is the idempotent 204, twice,
 	// and leaves the current device working.
 	current := f.loginPair(t, owner.Email, owner.Password)

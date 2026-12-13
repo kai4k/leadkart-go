@@ -315,7 +315,7 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 	if err := cr.Topup(10, "seed", leadcredit.MembershipID(claims.MembershipID), now()); err != nil {
 		t.Fatalf("topup: %v", err)
 	}
-	if err := credits.UpsertWithVersion(t.Context(), cr); err != nil {
+	if err := credits.Add(t.Context(), cr); err != nil {
 		t.Fatalf("persist credit: %v", err)
 	}
 

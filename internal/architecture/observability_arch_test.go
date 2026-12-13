@@ -22,6 +22,7 @@ import (
 	"go/ast"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -48,73 +49,105 @@ import (
 // the message text references error / fail / reject / deny / blocked /
 // lock (those are diagnostic, not narrative).
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
+// Strict since Task X5 (design §4.11 M4): ports/subscribers joined the gate at Task 0.4 — every function
+// there, through slog or an injected logger.
 func TestArch_NoInfoLogOnHandlerSuccessPath(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoInfoLogOnHandlerSuccessPath", checkNoInfoLogOnHandlerSuccessPath)
+}
 
-	type violation struct {
-		file string
-		line int
-		msg  string
-	}
-	var violations []violation
-
-	for _, mod := range modulesUnderInternal(t) {
-		dir := filepath.Join(internalDir(t), mod, "app", "command")
-		walkGoFiles(t, dir, false, func(path string, src []byte) {
-			fset, f := parseFile(t, path, src)
-			for _, decl := range f.Decls {
-				fd, ok := decl.(*ast.FuncDecl)
-				if !ok || fd.Recv == nil || fd.Body == nil {
-					continue
-				}
-				if fd.Name.Name != "Handle" {
-					continue
-				}
-				if !isHandlerReceiver(fd.Recv) {
-					continue
-				}
-				ast.Inspect(fd.Body, func(n ast.Node) bool {
-					call, ok := n.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					pkg, name := callPkgAndName(call.Fun)
-					if pkg != "slog" {
-						return true
-					}
-					if name != "Info" && name != "InfoContext" && name != "Debug" && name != "DebugContext" {
-						return true
-					}
-					if len(call.Args) == 0 {
-						return true
-					}
-					msgLit, ok := call.Args[0].(*ast.BasicLit)
-					if !ok {
-						return true
-					}
-					msg := strings.ToLower(strings.Trim(msgLit.Value, "\""))
-					if strings.Contains(msg, "err") || strings.Contains(msg, "fail") ||
-						strings.Contains(msg, "reject") || strings.Contains(msg, "deny") ||
-						strings.Contains(msg, "blocked") || strings.Contains(msg, "lock") {
-						return true
-					}
-					violations = append(violations, violation{
-						file: path,
-						line: fset.Position(call.Pos()).Line,
-						msg:  msg,
-					})
-					return true
-				})
-			}
-		})
-	}
-
-	if len(violations) > 0 {
-		t.Errorf("handler Handle() emits success-path Info/Debug log — narrate via requestlog middleware, not per-handler (Cheney 'Let's talk about logging' + Bourgon 'Go best practices' §logging):")
-		for _, v := range violations {
-			t.Logf("  %s:%d — %q", v.file, v.line, v.msg)
+func checkNoInfoLogOnHandlerSuccessPath(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		mod, rest, ok := internalModuleOf(goModule + rel)
+		if !ok || mod == "common" || mod == "architecture" {
+			return
 		}
+		subscriber := under(rest, "ports/subscribers")
+		if !subscriber && !under(rest, "app/command") {
+			return
+		}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			if !subscriber && (fd.Recv == nil || fd.Name.Name != "Handle" || !isHandlerReceiver(fd.Recv)) {
+				continue
+			}
+			if msg, ok := successPathLog(fd.Body); ok {
+				out = append(out, finding{key: rel, msg: "success-path log " + strconv.Quote(msg) + "; narrate via requestlog middleware (Cheney, Bourgon)"})
+				break
+			}
+		}
+	})
+	return out
+}
+
+// successPathLog returns the first Info/Debug message in body (through slog or a logger
+// named log/logger) that is not diagnostic (error, fail, reject, deny, blocked, lock).
+func successPathLog(body *ast.BlockStmt) (string, bool) {
+	var msg string
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || found {
+			return !found
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch sel.Sel.Name {
+		case "Info", "InfoContext", "Debug", "DebugContext":
+		default:
+			return true
+		}
+		if !isLogger(sel.X) || len(call.Args) == 0 {
+			return true
+		}
+		arg := call.Args[0]
+		if sel.Sel.Name == "InfoContext" || sel.Sel.Name == "DebugContext" {
+			if len(call.Args) < 2 {
+				return true
+			}
+			arg = call.Args[1]
+		}
+		lit, ok := arg.(*ast.BasicLit)
+		if !ok {
+			return true
+		}
+		m := strings.ToLower(strings.Trim(lit.Value, "\"`"))
+		for _, diag := range []string{"err", "fail", "reject", "deny", "blocked", "lock"} {
+			if strings.Contains(m, diag) {
+				return true
+			}
+		}
+		msg, found = m, true
+		return false
+	})
+	return msg, found
+}
+
+// isLogger reports whether e is the slog package or a value named log or logger.
+func isLogger(e ast.Expr) bool {
+	name := ""
+	switch x := e.(type) {
+	case *ast.Ident:
+		name = x.Name
+	case *ast.SelectorExpr:
+		name = x.Sel.Name
 	}
+	switch strings.ToLower(name) {
+	case "slog", "log", "logger":
+		return true
+	}
+	return false
 }
 
 // ----------------------------------------------------------------------------

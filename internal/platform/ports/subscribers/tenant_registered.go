@@ -3,7 +3,6 @@ package subscribers
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
@@ -29,21 +28,11 @@ const (
 // natural-key precheck inside the command short-circuits replays.
 type TenantRegisteredIngestor struct {
 	cmd command.InitialiseLeadCreditsHandler
-	log *slog.Logger
 }
 
-// NewTenantRegisteredIngestor wires the subscriber. log is mandatory —
-// pass slog.New(slog.NewTextHandler(io.Discard, nil)) in tests that
-// don't want output. Mat Ryer canon (NewServer takes the logger
-// explicitly); no nil-fallback.
-func NewTenantRegisteredIngestor(
-	cmd command.InitialiseLeadCreditsHandler,
-	log *slog.Logger,
-) *TenantRegisteredIngestor {
-	if log == nil {
-		panic("subscribers: NewTenantRegisteredIngestor log required")
-	}
-	return &TenantRegisteredIngestor{cmd: cmd, log: log}
+// NewTenantRegisteredIngestor wires the subscriber.
+func NewTenantRegisteredIngestor(cmd command.InitialiseLeadCreditsHandler) *TenantRegisteredIngestor {
+	return &TenantRegisteredIngestor{cmd: cmd}
 }
 
 // Handle is the typed cqrs handler for `identity.tenant_registered.v1`.
@@ -51,7 +40,7 @@ func NewTenantRegisteredIngestor(
 // 0067); this is the business reaction only. Returns nil on duplicate
 // (AlreadyExisted=true) — the natural-key precheck makes replay a no-op.
 func (h *TenantRegisteredIngestor) Handle(ctx context.Context, evt *identityevents.TenantRegisteredV1) error {
-	out, err := h.cmd.Handle(ctx, command.InitialiseLeadCreditsCommand{
+	_, err := h.cmd.Handle(ctx, command.InitialiseLeadCreditsCommand{
 		TenantID: leadcredit.TenantID(evt.TenantID.String()),
 	})
 	if err != nil {
@@ -60,12 +49,5 @@ func (h *TenantRegisteredIngestor) Handle(ctx context.Context, evt *identityeven
 		// retry safe.
 		return fmt.Errorf("platform subscribers: initialise lead credits: %w", err)
 	}
-	if out.AlreadyExisted {
-		h.log.InfoContext(ctx, "platform: lead-credits row already existed (idempotency hit)",
-			"tenant_id", evt.TenantID.String(), "slug", evt.Slug)
-		return nil
-	}
-	h.log.InfoContext(ctx, "platform: lead-credits row initialised",
-		"tenant_id", evt.TenantID.String(), "slug", evt.Slug)
 	return nil
 }

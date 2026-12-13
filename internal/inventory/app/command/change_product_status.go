@@ -29,10 +29,10 @@ type DeactivateProductHandler struct {
 	now      func() time.Time
 }
 
-// NewDeactivateProductHandler wires the handler. now is the injected clock (nil: time.Now).
+// NewDeactivateProductHandler wires the handler. now is the injected clock.
 func NewDeactivateProductHandler(products product.Repository, now func() time.Time) DeactivateProductHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewDeactivateProductHandler now required")
 	}
 	return DeactivateProductHandler{products: products, now: now}
 }
@@ -60,10 +60,10 @@ type ReactivateProductHandler struct {
 	now      func() time.Time
 }
 
-// NewReactivateProductHandler wires the handler. now is the injected clock (nil: time.Now).
+// NewReactivateProductHandler wires the handler. now is the injected clock.
 func NewReactivateProductHandler(products product.Repository, now func() time.Time) ReactivateProductHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewReactivateProductHandler now required")
 	}
 	return ReactivateProductHandler{products: products, now: now}
 }

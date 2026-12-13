@@ -41,8 +41,8 @@ type prWorld struct {
 func newPRWorld(t *testing.T) *prWorld {
 	t.Helper()
 	w := &prWorld{authzWorld: newAuthzWorld(t), reqs: permissionrequesttest.NewFakeRepository(), t: t}
-	l, p := command.AuthorityLocker(w.lock), anyPersons{rotations: &w.rotations}
-	w.approve = command.NewApprovePermissionRequestHandler(fakeUoW{}, l, w.reqs, w.members, w.roles, p, awClock, func() uuid.UUID { return uuid.MustParse(awID(7000)) })
+	l, p := command.AuthorityLocker(w.lock), anyPersons{}
+	w.approve = command.NewApprovePermissionRequestHandler(fakeUoW{}, l, w.reqs, w.members, w.roles, p, w.recordingLogins(), awClock, func() uuid.UUID { return uuid.MustParse(awID(7000)) })
 	w.deny = command.NewDenyPermissionRequestHandler(fakeUoW{}, l, w.reqs, w.members, w.roles, p, awClock)
 	w.view = command.NewAuthorizePermissionRequestViewHandler(fakeUoW{}, w.reqs, w.members, w.roles, p, awClock)
 	w.reqs.ManagerLookup(func(id membership.ID) membership.ID {

@@ -1,0 +1,3 @@
+package integrationevents
+
+func Catalogue() []Event { return all() }

@@ -1,0 +1,4 @@
+package main
+
+// cmd wiring is the composition root.
+func host(tx interface{ Pool() any }) any { return tx.Pool() }

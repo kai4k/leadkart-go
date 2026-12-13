@@ -1,5 +1,5 @@
 // home_facts_pg.go — the Orders side of the Home summary (web contract A-1): what this
-// module states about its own orders, as [homefacts.OrdersFacts]. Every read is bounded
+// module states about its own orders, as the Home's OrdersFacts port. Every read is bounded
 // statements in one tenant transaction (RLS binds as well as the tenant_id predicate); the
 // lead restriction is the caller's scope, decided by the Home.
 
@@ -23,18 +23,17 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
 
-// HomeFacts is the pgx/sqlc-backed [homefacts.OrdersFacts].
+// HomeFacts is the pgx/sqlc-backed answer to the Home's OrdersFacts port.
 type HomeFacts struct {
 	tx       *pg.Transactor
 	q        *db.Queries
 	policies *PolicyReplicaRepository
 }
-
-var _ homefacts.OrdersFacts = (*HomeFacts)(nil)
 
 // NewHomeFacts wires the reader.
 func NewHomeFacts(pool *pgxpool.Pool, tx *pg.Transactor) *HomeFacts {
@@ -72,7 +71,7 @@ func read[T any](ctx context.Context, h *HomeFacts, tenantID tenancy.ID, r homef
 
 func id(u pgtype.UUID) string { return uuid.UUID(u.Bytes).String() }
 
-// Policy satisfies [homefacts.OrdersFacts]: the company's business-day offset and default
+// Policy satisfies the Home's OrdersFacts port: the company's business-day offset and default
 // credit terms, from the replica of its commerce policy (the defaults when none is stored).
 func (h *HomeFacts) Policy(ctx context.Context, tenantID tenancy.ID) (homefacts.BusinessPolicy, error) {
 	v, err := h.policies.ReadPolicy(ctx, tenant.ID(string(tenantID)))
@@ -85,7 +84,7 @@ func (h *HomeFacts) Policy(ctx context.Context, tenantID tenancy.ID) (homefacts.
 	}, nil
 }
 
-// StateCounts satisfies [homefacts.OrdersFacts].
+// StateCounts satisfies the Home's OrdersFacts port.
 func (h *HomeFacts) StateCounts(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time) ([]homefacts.StateCount, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.StateCount, error) {
 		rows, err := q.HomeOrderStateCounts(ctx, db.HomeOrderStateCountsParams{
@@ -103,7 +102,7 @@ func (h *HomeFacts) StateCounts(ctx context.Context, tenantID tenancy.ID, r home
 	})
 }
 
-// Queues satisfies [homefacts.OrdersFacts].
+// Queues satisfies the Home's OrdersFacts port.
 func (h *HomeFacts) Queues(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, cutoff time.Time, states []string, perState int) (map[string]homefacts.WaitingOrders, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) (map[string]homefacts.WaitingOrders, error) {
 		rows, err := q.HomeQueues(ctx, db.HomeQueuesParams{
@@ -130,7 +129,7 @@ func (h *HomeFacts) Queues(ctx context.Context, tenantID tenancy.ID, r homefacts
 	})
 }
 
-// Recent satisfies [homefacts.OrdersFacts].
+// Recent satisfies the Home's OrdersFacts port.
 func (h *HomeFacts) Recent(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, limit int) ([]homefacts.OrderRow, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.OrderRow, error) {
 		//nolint:gosec // limit is a small constant chosen by the Home (at most a handful of rows)
@@ -163,7 +162,7 @@ func (h *HomeFacts) Recent(ctx context.Context, tenantID tenancy.ID, r homefacts
 	})
 }
 
-// Receivables satisfies [homefacts.OrdersFacts]: one aggregate and one short oldest-first
+// Receivables satisfies the Home's OrdersFacts port: one aggregate and one short oldest-first
 // list, both over the rows of the receivables projection that are still owed.
 func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, today time.Time, rows int) (homefacts.Receivables, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) (homefacts.Receivables, error) {
@@ -191,16 +190,22 @@ func (h *HomeFacts) Receivables(ctx context.Context, tenantID tenancy.ID, r home
 			return homefacts.Receivables{}, fmt.Errorf("orders home: overdue receivables: %w", err)
 		}
 		for _, row := range list {
-			out.Oldest = append(out.Oldest, homefacts.ReceivableRow{
-				InvoiceID: id(row.InvoiceID), InvoiceNumber: row.InvoiceNumber, CustomerLeadID: id(row.CustomerLeadID),
+			rr := homefacts.ReceivableRow{
+				InvoiceNumber: row.InvoiceNumber, CustomerLeadID: id(row.CustomerLeadID),
 				DueOn: pgconv.TimeFromPgDate(row.DueOn), OutstandingPaise: row.OutstandingPaise,
-			})
+			}
+			if row.DocumentKind == query.DocumentOpening {
+				rr.OpeningReceivableID = id(row.DocumentID)
+			} else {
+				rr.InvoiceID = id(row.DocumentID)
+			}
+			out.Oldest = append(out.Oldest, rr)
 		}
 		return out, nil
 	})
 }
 
-// Cheques satisfies [homefacts.OrdersFacts]: the counters of the cheques widget in one pass over
+// Cheques satisfies the Home's OrdersFacts port: the counters of the cheques widget in one pass over
 // the cheques in play, then the first cheque to deposit (an in-hand index walk) and the first
 // bounced cheque still waiting for its Section 138 demand notice. today is the business date.
 func (h *HomeFacts) Cheques(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, today time.Time) (homefacts.Cheques, error) {
@@ -268,7 +273,7 @@ func (h *HomeFacts) Cheques(ctx context.Context, tenantID tenancy.ID, r homefact
 // noticeWindowDays is how many days after the bank's return memo the Section 138 demand notice must go out.
 const noticeWindowDays = 30
 
-// CollectedByDay satisfies [homefacts.OrdersFacts]: the days with payments, oldest first
+// CollectedByDay satisfies the Home's OrdersFacts port: the days with payments, oldest first
 // (the Home fills the quiet days in). The business day is the one conversion of the module
 // (expiry.BusinessDay / expiry.DayStart, the orders list's placed days use it too): the
 // statement counts whole days from the first instant of the business day `from` falls in.
@@ -291,7 +296,7 @@ func (h *HomeFacts) CollectedByDay(ctx context.Context, tenantID tenancy.ID, r h
 	})
 }
 
-// RecentPayments satisfies [homefacts.OrdersFacts].
+// RecentPayments satisfies the Home's OrdersFacts port.
 func (h *HomeFacts) RecentPayments(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, limit int) ([]homefacts.PaymentRow, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.PaymentRow, error) {
 		//nolint:gosec // limit is a small constant chosen by the Home
@@ -318,7 +323,7 @@ func (h *HomeFacts) RecentPayments(ctx context.Context, tenantID tenancy.ID, r h
 	})
 }
 
-// TopProducts satisfies [homefacts.OrdersFacts].
+// TopProducts satisfies the Home's OrdersFacts port.
 func (h *HomeFacts) TopProducts(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, basis string, from, to time.Time, limit int) ([]homefacts.ProductSale, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.ProductSale, error) {
 		if billed(basis) {
@@ -354,7 +359,7 @@ func (h *HomeFacts) TopProducts(ctx context.Context, tenantID tenancy.ID, r home
 	})
 }
 
-// Customers satisfies [homefacts.OrdersFacts].
+// Customers satisfies the Home's OrdersFacts port.
 func (h *HomeFacts) Customers(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, orderIDs []string) (map[string]homefacts.OrderRow, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) (map[string]homefacts.OrderRow, error) {
 		ids, err := pgconv.ParseUUIDs("orders home: order id", orderIDs)
@@ -378,7 +383,7 @@ func (h *HomeFacts) Customers(ctx context.Context, tenantID tenancy.ID, r homefa
 	})
 }
 
-// SalesBySeller satisfies [homefacts.OrdersFacts].
+// SalesBySeller satisfies the Home's OrdersFacts port.
 func (h *HomeFacts) SalesBySeller(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, basis string, from, to time.Time, limit int) ([]homefacts.SellerSale, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.SellerSale, error) {
 		out := make([]homefacts.SellerSale, 0, limit)
@@ -417,7 +422,7 @@ func (h *HomeFacts) SalesBySeller(ctx context.Context, tenantID tenancy.ID, r ho
 // basis the Home read once from the company's policy ([HomeFacts.Policy]).
 func billed(basis string) bool { return basis != commercepolicy.TargetsBooked }
 
-// Goals satisfies [homefacts.OrdersFacts].
+// Goals satisfies the Home's OrdersFacts port.
 func (h *HomeFacts) Goals(ctx context.Context, tenantID tenancy.ID, period string, m homefacts.MemberRestriction) (map[string]int64, error) {
 	members, err := pgconv.ParseUUIDs("orders home: member id", m.Members)
 	if err != nil {
@@ -440,7 +445,7 @@ func (h *HomeFacts) Goals(ctx context.Context, tenantID tenancy.ID, period strin
 	})
 }
 
-// MemberSales satisfies [homefacts.OrdersFacts].
+// MemberSales satisfies the Home's OrdersFacts port.
 func (h *HomeFacts) MemberSales(ctx context.Context, tenantID tenancy.ID, m homefacts.MemberRestriction, basis string, from, to time.Time) (map[string]int64, error) {
 	members, err := pgconv.ParseUUIDs("orders home: member id", m.Members)
 	if err != nil {
@@ -451,7 +456,7 @@ func (h *HomeFacts) MemberSales(ctx context.Context, tenantID tenancy.ID, m home
 	})
 }
 
-// SalesByDay satisfies [homefacts.OrdersFacts].
+// SalesByDay satisfies the Home's OrdersFacts port.
 func (h *HomeFacts) SalesByDay(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, basis string, from, to time.Time) ([]homefacts.DayIndexAmount, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.DayIndexAmount, error) {
 		f, t := pgconv.PgRequiredTimestamp(from), pgconv.PgRequiredTimestamp(to)

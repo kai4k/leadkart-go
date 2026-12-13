@@ -8,34 +8,44 @@ package subscribers
 // TestEverySourceTypeHasATarget fails on one the target list does not know (review GOR-M8), so a new
 // subscriber never silently ships notices without a page.
 const (
-	SourceLead                  = "lead"
-	SourceLeadBatch             = "lead_batch"
-	SourceWorkItem              = "work_item"
-	SourceOrder                 = "order"
-	SourceTargetPlan            = "target_plan"
-	SourceApprovalRequest       = "approval_request"
-	SourceInvoiceDueSoon        = "invoice_due_soon"
-	SourceInvoiceOverdue        = "invoice_overdue"
-	SourceChequeBounced         = "cheque_bounced"
-	SourceBatchExpiryTier       = "batch_expiry_tier"
-	SourceBatchExpired          = "batch_expired"
-	SourceProductReorder        = "product_reorder"
-	SourcePurchaseOrderOverdue  = "purchase_order_overdue"
-	SourcePurchaseBillDue       = "purchase_bill_due"
-	SourceHandoverAdmin         = "member_handover_admin"
-	SourceHandoverLead          = "member_handover_lead"
-	SourceHandoverApprover      = "member_handover_approver"
-	SourceHandoverReport        = "member_handover_report"
-	SourceHandoverReceiverLeads = sourceHandoverReceiver + "leads"
-	SourceHandoverReceiverTasks = sourceHandoverReceiver + "tasks"
-	SourceEmailChanged          = "email_changed"
-	SourceEmailChangeDenied     = "email_change_denied"
+	SourceLead                 = "lead"
+	SourceLeadBatch            = "lead_batch"
+	SourceWorkItem             = "work_item"
+	SourceOrder                = "order"
+	SourceTargetPlan           = "target_plan"
+	SourceApprovalRequest      = "approval_request"
+	SourceInvoiceDueSoon       = "invoice_due_soon"
+	SourceInvoiceOverdue       = "invoice_overdue"
+	SourceChequeBounced        = "cheque_bounced"
+	SourceBatchExpiryTier      = "batch_expiry_tier"
+	SourceBatchExpired         = "batch_expired"
+	SourceProductReorder       = "product_reorder"
+	SourcePurchaseOrderOverdue = "purchase_order_overdue"
+	SourcePurchaseBillDue      = "purchase_bill_due"
+	// SourceOpeningReceivableDueSoon / SourceOpeningReceivableOverdue are the invoice alerts of an opening
+	// receivable (the old books' open bill, preflight M4): same categories, the opening as the target.
+	SourceOpeningReceivableDueSoon = "opening_receivable_due_soon"
+	SourceOpeningReceivableOverdue = "opening_receivable_overdue"
+	// SourcePurchaseOpeningPayableDue is the due-bill alert of an opening payable (preflight M4): same
+	// category, the payables list as the target (an opening payable has no page of its own).
+	SourcePurchaseOpeningPayableDue = "purchase_opening_payable_due"
+	SourceHandoverAdmin             = "member_handover_admin"
+	SourceHandoverLead              = "member_handover_lead"
+	SourceHandoverApprover          = "member_handover_approver"
+	SourceHandoverReport            = "member_handover_report"
+	SourceHandoverReceiverLeads     = sourceHandoverReceiver + "leads"
+	SourceHandoverReceiverTasks     = sourceHandoverReceiver + "tasks"
+	SourceEmailChanged              = "email_changed"
+	SourceEmailChangeDenied         = "email_change_denied"
 	// SourceEmailChangeRequested is a company's email-change request, told to its approvers;
 	// SourceStaffEmailChangeRequested one LeadKart staff decide, told to staff.
 	SourceEmailChangeRequested      = "email_change_request"
 	SourceStaffEmailChangeRequested = "staff_email_change_request"
-	// SourceMembersImported is one chunk of an import, told to the existing managers it adds reports to.
-	SourceMembersImported = "members_imported"
+	// SourceMembersAdded is a registration event (a manual add or an import chunk), told to the managers it adds reports to.
+	SourceMembersAdded = "members_added"
+	// SourceMemberSignedInElsewhere is a member's login signing in on another device and ending its earlier
+	// session, told to that company (one device per login); the source id opens with the membership.
+	SourceMemberSignedInElsewhere = "member_signed_in_elsewhere"
 )
 
 // SourceTypes is every source type the subscribers write.
@@ -46,6 +56,7 @@ func SourceTypes() []string {
 		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourceHandoverAdmin, SourceHandoverLead,
 		SourceHandoverApprover, SourceHandoverReport, SourceHandoverReceiverLeads, SourceHandoverReceiverTasks,
 		SourceEmailChanged, SourceEmailChangeDenied, SourceEmailChangeRequested, SourceStaffEmailChangeRequested,
-		SourceMembersImported,
+		SourceMembersAdded, SourceMemberSignedInElsewhere, SourceOpeningReceivableDueSoon, SourceOpeningReceivableOverdue,
+		SourcePurchaseOpeningPayableDue,
 	}
 }

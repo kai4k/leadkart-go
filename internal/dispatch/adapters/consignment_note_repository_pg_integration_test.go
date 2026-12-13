@@ -84,12 +84,25 @@ func TestConsignmentNoteRepository_StatusTransitionPersists(t *testing.T) {
 		t.Fatalf("add: %v", err)
 	}
 
-	actor := membership.ID(ids.NewV7().String())
+	actor, attempt := membership.ID(ids.NewV7().String()), ids.NewV7().String()
 	err := repo.UpdateByID(t.Context(), tenantID, cn.ID(), func(c *consignmentnote.ConsignmentNote) (bool, error) {
-		return true, c.MarkDispatched("BD-DOCKET-123", actor, nowUTC())
+		return true, c.RequestDispatch(attempt, "BD-DOCKET-123", actor, nowUTC())
 	})
 	if err != nil {
-		t.Fatalf("mark dispatched: %v", err)
+		t.Fatalf("request dispatch: %v", err)
+	}
+	mid, err := repo.GetByID(t.Context(), tenantID, cn.ID())
+	if err != nil {
+		t.Fatalf("reload dispatching: %v", err)
+	}
+	if mid.Status() != consignmentnote.StatusDispatching || mid.DispatchAttemptID() != attempt || mid.DispatchRequestedBy() != actor || mid.DispatchRequestedAt() == nil {
+		t.Fatalf("dispatching note round trip: status=%q attempt=%q by=%q at=%v", mid.Status(), mid.DispatchAttemptID(), mid.DispatchRequestedBy(), mid.DispatchRequestedAt())
+	}
+	err = repo.UpdateByID(t.Context(), tenantID, cn.ID(), func(c *consignmentnote.ConsignmentNote) (bool, error) {
+		return c.CompleteDispatch(attempt, nowUTC()), nil
+	})
+	if err != nil {
+		t.Fatalf("complete dispatch: %v", err)
 	}
 
 	reloaded, err := repo.GetByID(t.Context(), tenantID, cn.ID())
@@ -131,5 +144,49 @@ func TestConsignmentNoteRepository_GetByID_NotFound(t *testing.T) {
 	_, err := repo.GetByID(t.Context(), tenant.ID(ids.NewV7().String()), consignmentnote.ID(ids.NewV7().String()))
 	if !errors.Is(err, consignmentnote.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}
+
+// A failed attempt is kept with its code, and the next attempt clears it: dispatch_failed is not terminal.
+func TestConsignmentNoteRepository_FailedAttemptIsKeptAndTriedAgain(t *testing.T) {
+	t.Parallel()
+	pool := dispatchPool(t)
+	repo := adapters.NewConsignmentNoteRepository(pool, pg.NewTransactor(pool))
+	tenantID := tenant.ID(ids.NewV7().String())
+	cn := newNote(t, tenantID, consignmentnote.OrderID(ids.NewV7().String()))
+	if err := repo.Add(t.Context(), cn); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	actor, first, second := membership.ID(ids.NewV7().String()), ids.NewV7().String(), ids.NewV7().String()
+	update := func(fn func(c *consignmentnote.ConsignmentNote) (bool, error)) {
+		t.Helper()
+		if err := repo.UpdateByID(t.Context(), tenantID, cn.ID(), fn); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+	}
+	update(func(c *consignmentnote.ConsignmentNote) (bool, error) {
+		return true, c.RequestDispatch(first, "BD-1", actor, nowUTC())
+	})
+	update(func(c *consignmentnote.ConsignmentNote) (bool, error) {
+		return c.FailDispatch(first, consignmentnote.FailureOrderStockExpired, nowUTC())
+	})
+
+	got, err := repo.GetByID(t.Context(), tenantID, cn.ID())
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if got.Status() != consignmentnote.StatusDispatchFailed || got.DispatchFailureCode() != consignmentnote.FailureOrderStockExpired || got.DispatchFailedAt() == nil {
+		t.Fatalf("failed attempt: status=%q code=%q at=%v", got.Status(), got.DispatchFailureCode(), got.DispatchFailedAt())
+	}
+
+	update(func(c *consignmentnote.ConsignmentNote) (bool, error) {
+		return true, c.RequestDispatch(second, "BD-2", actor, nowUTC())
+	})
+	got, err = repo.GetByID(t.Context(), tenantID, cn.ID())
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if got.Status() != consignmentnote.StatusDispatching || got.DispatchAttemptID() != second || got.DispatchFailureCode() != "" || got.DispatchFailedAt() != nil {
+		t.Fatalf("new attempt: status=%q attempt=%q code=%q failedAt=%v", got.Status(), got.DispatchAttemptID(), got.DispatchFailureCode(), got.DispatchFailedAt())
 	}
 }

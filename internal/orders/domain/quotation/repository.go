@@ -14,7 +14,7 @@ var ErrNotFound = errors.New("quotation: not found")
 // Repository persists [Quotation] aggregates. Mutation goes through
 // [Repository.UpdateByID]: TDL "load → mutate → persist → outbox" run
 // inside one UoW tx. No business-verb methods (no Approve/Revise) —
-// enforced by [TestArch_TDL_RepositoryHasNoBusinessVerbMethods].
+// enforced by [TestArch_TDL_RepositoryGrammar].
 type Repository interface {
 	// Add persists a brand-new aggregate. Errors if (tenant_id, id)
 	// already exists (23505 translated to a wrapped sentinel).

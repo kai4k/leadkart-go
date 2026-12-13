@@ -9,21 +9,56 @@ import (
 // Event is the sealed marker every bill domain event satisfies.
 type Event interface{ isBillEvent() }
 
-// The actions a [ChangedEvent] names.
-const (
-	ActionPosted           = "posted"
-	ActionVarianceAccepted = "variance_accepted"
-	ActionPaid             = "paid"
-	ActionDebited          = "debited"
-)
+// One event per fact (design 2026-12-12 §4.6): each type names one thing that happened.
 
-// ChangedEvent fires on every change of a bill; Action says which.
-type ChangedEvent struct {
+// Posted — a supplier bill was entered.
+type Posted struct {
 	BillID     ID
 	TenantID   tenant.ID
 	SupplierID string
-	Action     string
 	At         time.Time
 }
 
-func (ChangedEvent) isBillEvent() {}
+func (Posted) isBillEvent() {}
+
+// VarianceAccepted — the bill's variance against its receipt was accepted.
+type VarianceAccepted struct {
+	BillID     ID
+	TenantID   tenant.ID
+	SupplierID string
+	At         time.Time
+}
+
+func (VarianceAccepted) isBillEvent() {}
+
+// Paid — a payment was set against the bill.
+type Paid struct {
+	BillID     ID
+	TenantID   tenant.ID
+	SupplierID string
+	At         time.Time
+}
+
+func (Paid) isBillEvent() {}
+
+// Debited — a debit note was set against the bill.
+type Debited struct {
+	BillID     ID
+	TenantID   tenant.ID
+	SupplierID string
+	At         time.Time
+}
+
+func (Debited) isBillEvent() {}
+
+// DebitReversed — the debit of a failed debit note was put back on the bill's outstanding.
+type DebitReversed struct {
+	BillID      ID
+	TenantID    tenant.ID
+	SupplierID  string
+	NoteID      string
+	AmountPaise int64
+	At          time.Time
+}
+
+func (DebitReversed) isBillEvent() {}

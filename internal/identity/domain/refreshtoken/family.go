@@ -112,11 +112,23 @@ type Family struct {
 	lastUsedAt   time.Time
 	revokedAt    time.Time
 	revokeReason string
-	tokens       []Token
-	events       []Event
+	// proven are the memberships whose password the sign-in that opened this session proved (or
+	// the session it was switched from), each with its login's stamp then (ADR 0079 amendment,
+	// 2026-12-09): a company switch goes to one of them only, while that stamp is unchanged.
+	proven []Proof
+	tokens []Token
+	events []Event
 }
 
-// NewFamily creates a new family with one token at generation 0.
+// Proof is one membership whose password a sign-in proved, and the security stamp its login had
+// then (carried as strings, like person.SessionCompany, so this package imports neither).
+type Proof struct {
+	MembershipID string
+	Stamp        string
+}
+
+// NewFamily creates a new family with one token at generation 0 and no proven memberships
+// ([NewFamilyWithProof]).
 //
 // firstHash is the SHA-256 hex of the opaque token string the auth adapter
 // just generated; ttl is the per-token TTL (typically 14 days = 14*24*time.Hour).
@@ -132,8 +144,29 @@ func NewFamily(
 	ttl time.Duration,
 	now time.Time,
 ) (*Family, error) {
+	return NewFamilyWithProof(id, personID, tenantID, deviceLabel, firstHash, ttl, nil, now)
+}
+
+// NewFamilyWithProof is [NewFamily] for a sign-in that proved the passwords of proven (the
+// session's own membership among them): the session may switch to any of them while its stamp is
+// unchanged ([Family.Proves]). Every proof needs its membership and stamp.
+func NewFamilyWithProof(
+	id FamilyID,
+	personID person.ID,
+	tenantID tenant.ID,
+	deviceLabel string,
+	firstHash TokenHash,
+	ttl time.Duration,
+	proven []Proof,
+	now time.Time,
+) (*Family, error) {
 	if id.IsZero() {
 		return nil, fmt.Errorf("%w: family id required", ErrInvalid)
+	}
+	for _, p := range proven {
+		if p.MembershipID == "" || p.Stamp == "" {
+			return nil, fmt.Errorf("%w: a proof names its membership and stamp", ErrInvalid)
+		}
 	}
 	if personID.IsZero() {
 		return nil, fmt.Errorf("%w: person id required", ErrInvalid)
@@ -166,6 +199,7 @@ func NewFamily(
 		deviceLabel: strings.TrimSpace(deviceLabel),
 		createdAt:   now,
 		lastUsedAt:  now,
+		proven:      append([]Proof(nil), proven...),
 		tokens:      []Token{first},
 	}
 	f.recordEvent(FamilyCreatedEvent{
@@ -188,6 +222,7 @@ type FamilySnapshot struct {
 	LastUsedAt   time.Time
 	RevokedAt    time.Time
 	RevokeReason string
+	Proven       []Proof
 	Tokens       []TokenSnapshot
 }
 
@@ -203,6 +238,7 @@ func UnmarshalFromDB(s FamilySnapshot) *Family {
 		lastUsedAt:   s.LastUsedAt,
 		revokedAt:    s.RevokedAt,
 		revokeReason: s.RevokeReason,
+		proven:       append([]Proof(nil), s.Proven...),
 		tokens:       make([]Token, len(s.Tokens)),
 	}
 	for i, ts := range s.Tokens {
@@ -241,6 +277,21 @@ func (f *Family) CreatedAt() time.Time { return f.createdAt }
 
 // LastUsedAt returns the most recent rotation timestamp.
 func (f *Family) LastUsedAt() time.Time { return f.lastUsedAt }
+
+// Proven returns a copy of the memberships the session's sign-in proved, with their stamps then.
+func (f *Family) Proven() []Proof { return append([]Proof(nil), f.proven...) }
+
+// Proves reports whether the session's sign-in proved membershipID's password and its login's
+// stamp is still stamp (a reset, a new temporary password or any other rotation since makes the
+// proof stale: the person signs in again).
+func (f *Family) Proves(membershipID, stamp string) bool {
+	for _, p := range f.proven {
+		if p.MembershipID == membershipID {
+			return stamp != "" && p.Stamp == stamp
+		}
+	}
+	return false
+}
 
 // IsRevoked reports whether the family has been revoked (for any reason).
 func (f *Family) IsRevoked() bool { return !f.revokedAt.IsZero() }

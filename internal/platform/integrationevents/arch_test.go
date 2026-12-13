@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -137,7 +138,7 @@ func TestArch_NoFrameworkImports(t *testing.T) {
 }
 
 // TestArch_TenantScopedRecordsExposeTenantID smoke-checks that TenantScoped
-// records honour the interface contract. UUIDs travel as strings per ADR 0059.
+// records honour the interface contract. The tenant id is a uuid.UUID, a string on the wire (ADR 0059).
 func TestArch_TenantScopedRecordsExposeTenantID(t *testing.T) {
 	t.Parallel()
 	seen := 0
@@ -146,7 +147,7 @@ func TestArch_TenantScopedRecordsExposeTenantID(t *testing.T) {
 		if !ok {
 			continue
 		}
-		_ = ts.TenantIDString() // arch-test:ignore-err — smoke check; interface satisfaction is the load-bearing surface
+		_ = ts.TenantID() // arch-test:ignore-err — smoke check; interface satisfaction is the load-bearing surface
 		seen++
 	}
 	require.Positive(t, seen, "no TenantScoped records discovered; the TenantScoped contract has zero implementers")
@@ -173,7 +174,8 @@ func TestArch_FromDomainEvent_HandlesAllRegisteredDomainEvents(t *testing.T) {
 		verificationcall.LoggedEvent{},
 		platformlead.VerifiedEvent{},
 		platformlead.PurchasedEvent{},
-		leadcredit.AdjustedEvent{},
+		// The credit mapper reads the tenant, so this sample carries a valid one.
+		leadcredit.AdjustedEvent{TenantID: leadcredit.TenantID(uuid.NewString())},
 	}
 
 	for _, s := range samples {

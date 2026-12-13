@@ -56,7 +56,8 @@ func (h PasswordHash) String() string { return h.value }
 // IsZero reports whether the hash was constructed.
 func (h PasswordHash) IsZero() bool { return h.value == "" }
 
-// SecurityStamp is a per-Person opaque token that rotates on every
+// SecurityStamp is a per-login opaque token (one per membership since the ADR 0079
+// amendment, login.Login) that rotates on every
 // auth-relevant change (password change, role assignment, email change,
 // logout-all). JWT issuance embeds the current stamp; subsequent requests
 // validate the JWT's stamp matches the stored one.

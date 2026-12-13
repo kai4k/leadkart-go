@@ -70,9 +70,9 @@ func TestInactiveRole_ConfersNothingInTheHolderAndSuperAdminReads(t *testing.T) 
 		if err != nil {
 			t.Fatalf("ActiveMembershipsHoldingAny: %v", err)
 		}
-		sa, err := memberships.HasActiveSuperAdmin(t.Context(), tn.ID())
+		sa, err := memberships.ExistsActiveSuperAdmin(t.Context(), tn.ID())
 		if err != nil {
-			t.Fatalf("HasActiveSuperAdmin: %v", err)
+			t.Fatalf("ExistsActiveSuperAdmin: %v", err)
 		}
 		return len(ids), sa
 	}

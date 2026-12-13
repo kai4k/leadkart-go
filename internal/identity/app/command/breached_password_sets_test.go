@@ -5,11 +5,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken/refreshtokentest"
@@ -85,10 +85,11 @@ func TestPasswordSets_RefuseAPasswordBuiltOnThePersonsOwnNameOrEmail(t *testing.
 		t.Fatalf("register tenant with the admin's own name: %v, want ErrPasswordBreached", err)
 	}
 
-	p := newPersonWithPassword(t, "real-current-pw") // Alice Test, alice@example.test
+	w := newPasswordMember(t, "real-current-pw") // Alice Test, alice@example.test
 	tenants, tid := lenientTenantRepo(t)
-	change := command.NewChangePasswordHandler(seedPersonRepo(t, p), refreshtokentest.NewFakeRepository(), tenants, fakeUoW{}, never, unlimitedAttempts{}, func() time.Time { return testNow })
-	if err := change.Handle(t.Context(), command.ChangePasswordCommand{PersonID: p.ID(), TenantID: tid, CurrentPassword: "real-current-pw", NewPassword: "Alice@2026"}); !errors.Is(err, command.ErrPasswordBreached) {
+	change := w.change("real-current-pw", "Alice@2026")
+	change.TenantID = tid
+	if err := w.handler(tenants, never, unlimitedAttempts{}, testNow).Handle(t.Context(), change); !errors.Is(err, command.ErrPasswordBreached) {
 		t.Fatalf("change to the person's own name: %v, want ErrPasswordBreached", err)
 	}
 }
@@ -98,7 +99,7 @@ func TestPasswordSets_RefuseAPasswordBuiltOnThePersonsOwnNameOrEmail(t *testing.
 func TestPasswordSets_WithoutABreachCheckerRefuse(t *testing.T) {
 	t.Parallel()
 	addr, _ := email.New("recruit@example.test")
-	create := command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), unlimitedAttempts{}, policyNow, testNewPersonID, testNewMembershipID).
+	create := command.NewCreateUserHandler(fakeUoW{}, seedPersonRepo(t, nil), newFakeMembershipRepo(), defaultTenantRepo(t), refreshtokentest.NewFakeRepository(), logintest.NewFakeRepository(), unlimitedAttempts{}, policyNow, testNewPersonID, testNewMembershipID).
 		WithAuthority(&fakeAuthorityLock{}, roletest.NewFakeRepository())
 	_, err := create.Handle(t.Context(), command.CreateUserCommand{Actor: superActor(t),
 		TenantID: tenant.ID("11111111-1111-1111-1111-111111111111"), Email: addr, Password: "Tr0ub4dor&3-fresh-passphrase", FirstName: "R", LastName: "T",
@@ -107,7 +108,7 @@ func TestPasswordSets_WithoutABreachCheckerRefuse(t *testing.T) {
 		t.Fatalf("create user without a breach checker: %v, want a wiring refusal", err)
 	}
 	d := b2NewRegisterDeps()
-	register := command.NewRegisterTenantHandler(d.uow, d.tenants, d.persons, d.memberships, d.roles, d.families, policyNow,
+	register := command.NewRegisterTenantHandler(d.uow, d.tenants, d.persons, d.memberships, d.roles, d.families, logintest.NewFakeRepository(), policyNow,
 		func() tenant.ID { return tenant.ID(ids.NewV7().String()) },
 		func() person.ID { return person.ID(ids.NewV7().String()) },
 		func() membership.ID { return membership.ID(ids.NewV7().String()) })

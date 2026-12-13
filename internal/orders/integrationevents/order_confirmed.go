@@ -1,6 +1,10 @@
 package integrationevents
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // OrderLineItem is the wire shape of one confirmed order line. Carries the
 // product + quantity an Inventory stock-reservation subscriber needs; prices
@@ -20,7 +24,7 @@ type OrderLineItem struct {
 // via the OutboxEnqueuer inside the order's UoW tx.
 type OrderConfirmedV1 struct {
 	OrderID                 string          `json:"order_id"`
-	TenantID                string          `json:"tenant_id"`
+	TenantIDClaim           uuid.UUID       `json:"tenant_id"`
 	CustomerLeadID          string          `json:"customer_lead_id"`
 	Items                   []OrderLineItem `json:"items"`
 	GrandTotalPaise         int64           `json:"grand_total_paise"`
@@ -37,8 +41,8 @@ func (OrderConfirmedV1) Topic() string { return TopicOrderConfirmedV1 }
 // OccurredAt returns the domain timestamp.
 func (e OrderConfirmedV1) OccurredAt() time.Time { return e.ConfirmedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e OrderConfirmedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e OrderConfirmedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = OrderConfirmedV1{}

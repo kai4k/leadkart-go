@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -36,28 +37,32 @@ const (
 	ErrCodeInternalError = "internal_error"
 )
 
-// kindPermission is the permission that reads each kind's imports: the one that runs them. A kind
-// whose import is not built yet has no entry (400 import_kind_unavailable); later plans add theirs.
-var kindPermission = map[bulkimport.Kind]string{
-	bulkimport.KindUsers: permission.IdentityPermissions.Users.Import,
-}
-
-// AddRoutes registers the import log's HTTP reads. When verifier or stampValidator is nil the block
-// stays unregistered (fixtures that only exercise unauthenticated surface pass nil).
+// AddRoutes registers the import log's HTTP reads and the import inbox (ADR 0081). When verifier or
+// stampValidator is nil the block stays unregistered (fixtures that only exercise unauthenticated
+// surface pass nil).
 //
-// Gate: the route admits a caller holding the import permission of ANY kind (today only
-// identity.users.import; later plans append theirs); the handler then requires the permission of the
-// kind asked for. Operators read a company's log inside its scope (X-Tenant-Id, the default: reads
-// honoured) through the platform equivalents of those permissions.
+// Gate: the route admits a caller holding the import permission of ANY kind (identity.users.import,
+// purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import); the handler then
+// requires the permission of the kind asked for. Operators read a company's log inside its scope
+// (X-Tenant-Id, the default: reads honoured) through the platform equivalents of those permissions
+// (identity.users.import only; the workbook kinds are imported and read inside an impersonation
+// session, ADR 0081). The inbox routes share the gate; each handler then needs the row's kind permission
+// (another kind's row reads as 404 inbox_row_not_found). Retrying a held row is its owning
+// module's route (design 2026-12-12 §4.2.3); the inbox edits and dismisses.
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
 	p := permission.IdentityPermissions
-	importsRead := authn.RequireAnyPermission(verifier, stampValidator, p.Users.Import)
+	importsRead := authn.RequireAnyPermission(verifier, stampValidator,
+		p.Users.Import, p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Crm.Customers.Import, p.Orders.Customers.Import)
 
 	mux.Handle("GET /api/v1/imports", importsRead(handleListImports(log, a)))
 	mux.Handle("GET /api/v1/imports/{importId}", importsRead(handleGetImport(log, a)))
+	mux.Handle("GET /api/v1/imports/inbox", importsRead(handleListInbox(log, a)))
+	mux.Handle("GET /api/v1/imports/inbox/{rowId}", importsRead(handleGetInboxRow(log, a)))
+	mux.Handle("POST /api/v1/imports/inbox/{rowId}/dismiss", importsRead(handleDismissInboxRow(log, a)))
+	mux.Handle("PATCH /api/v1/imports/inbox/{rowId}", importsRead(handleEditInboxRow(log, a)))
 }
 
 // handleListImports is GET /api/v1/imports?kind=&cursor=&page_size=: the company's imports of one
@@ -92,7 +97,7 @@ func handleListImports(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		out := ListImportsResponse{Imports: make([]ImportLogEntryDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
-		staff := callerIsStaff(r)
+		staff := callerIsStaff(r.Context())
 		for _, v := range page.Items {
 			out.Imports = append(out.Imports, entryDto(v, staff))
 		}
@@ -108,7 +113,7 @@ func kindOf(w http.ResponseWriter, r *http.Request, raw string) (bulkimport.Kind
 		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidFilter, "kind must be one of the import kinds")
 		return "", false
 	}
-	perm, built := kindPermission[kind]
+	perm, built := authn.ImportPermission(kind)
 	if !built {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeImportKindUnavailable, "")
 		return "", false
@@ -143,11 +148,11 @@ func handleGetImport(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		if perm, built := kindPermission[bulkimport.Kind(v.Kind)]; !built || !authn.Satisfies(r.Context(), perm) {
+		if perm, built := authn.ImportPermission(bulkimport.Kind(v.Kind)); !built || !authn.Satisfies(r.Context(), perm) {
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeImportNotFound, "")
 			return
 		}
-		httpanswer.WriteJSON(w, http.StatusOK, entryDto(v, callerIsStaff(r)))
+		httpanswer.WriteJSON(w, http.StatusOK, entryDto(v, callerIsStaff(r.Context())))
 	})
 }
 
@@ -163,8 +168,8 @@ func parseImportID(w http.ResponseWriter, r *http.Request) (importlog.ID, bool) 
 
 // callerIsStaff reports whether the caller is a platform operator (LeadKart staff, not an
 // impersonation session): only they are told which staff person ran an import.
-func callerIsStaff(r *http.Request) bool {
-	c, ok := authn.ClaimsFromContext(r.Context())
+func callerIsStaff(ctx context.Context) bool {
+	c, ok := authn.ClaimsFromContext(ctx)
 	return ok && authn.IsPlatformOperator(c)
 }
 

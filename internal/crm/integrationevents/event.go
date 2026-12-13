@@ -43,7 +43,7 @@ type Event interface {
 //
 // Compile-time assertion in each file:
 //
-//	var _ TenantScoped = CrmLeadCreatedV1{}
+//	var _ TenantScoped = LeadsRegisteredV1{}
 type TenantScoped interface {
 	Event
 	TenantID() uuid.UUID

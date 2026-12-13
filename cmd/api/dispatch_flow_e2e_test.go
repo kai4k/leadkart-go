@@ -13,20 +13,27 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/actclaim"
+	"github.com/leadkart/leadkart-go/internal/common/actor"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
 
 // TestE2E_Dispatch_ConsignmentLifecycle drives create → get-by-order →
@@ -76,11 +83,15 @@ func TestE2E_Dispatch_ConsignmentLifecycle(t *testing.T) {
 
 	base := "/api/v1/dispatch/consignment-notes/" + note.ID
 
-	// pending → dispatched (docket) → in_transit → delivered.
+	// pending → dispatching → dispatched (docket) → in_transit → delivered.
 	resp = f.authedJSON(t, http.MethodPost, base+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BD-12345"})
 	if resp.status != http.StatusOK {
 		t.Fatalf("dispatch: status %d body %s", resp.status, resp.body)
 	}
+	waitFor(t, "the dispatch saga settles the note", func() bool {
+		var n dispatchports.ConsignmentNoteDto
+		return json.Unmarshal(f.authedJSON(t, http.MethodGet, base, tok, nil).body, &n) == nil && n.Status == "dispatched"
+	})
 	for _, step := range []string{"/in-transit", "/delivered"} {
 		resp = f.authedJSON(t, http.MethodPost, base+step, tok, nil)
 		if resp.status != http.StatusOK {
@@ -119,6 +130,18 @@ var stockStacks sync.Map
 // stockRecorders holds, per pool, the observer of the bus the stock stack was started with.
 var stockRecorders sync.Map
 
+// stockStackHandler is the set of handlers the stock stack runs: the stock pair, the dispatch saga's five
+// steps, and the note's compensation for a cancelled order.
+func stockStackHandler(name string) bool {
+	return slices.Contains([]string{
+		inventorysubscribers.HandlerReserveStock, inventorysubscribers.HandlerReleaseStock,
+		inventorysubscribers.HandlerOrderDispatchStarted,
+		orderssubscribers.HandlerDispatchRequested, orderssubscribers.HandlerOrderStockShipped, orderssubscribers.HandlerOrderStockShipRefused,
+		dispatchsubscribers.HandlerOrderDispatched, dispatchsubscribers.HandlerOrderDispatchRefused,
+		dispatchsubscribers.HandlerOrderCancelled,
+	}, name)
+}
+
 // busRecorder observes, through the production bus, the events a dispatch publishes: the
 // stock movements and the note's dispatched event (and the pack events). Nothing reads the
 // outbox table (ADR 0062 Amendment 1).
@@ -127,6 +150,7 @@ type busRecorder struct {
 	movements []inventoryevents.StockMovementLoggedV1
 	notes     []dispatchevents.ConsignmentNoteDispatchedV1
 	packed    []ordersevents.OrderPackedV1
+	saga      []sagaSeen
 }
 
 func (b *busRecorder) handlers() []cqrs.EventHandler {
@@ -149,7 +173,67 @@ func (b *busRecorder) handlers() []cqrs.EventHandler {
 			b.packed = append(b.packed, *e)
 			return nil
 		}),
+		sagaRecorder(b, func(e *dispatchevents.ConsignmentDispatchRequestedV1) (uuid.UUID, uuid.UUID, uuid.UUID) {
+			return e.OrderID, e.AttemptID, e.RequestedByMembership
+		}),
+		sagaRecorder(b, func(e *dispatchevents.ConsignmentDispatchFailedV1) (uuid.UUID, uuid.UUID, uuid.UUID) {
+			return e.OrderID, e.AttemptID, e.RequestedByMembership
+		}),
+		sagaRecorder(b, func(e *ordersevents.OrderDispatchStartedV1) (uuid.UUID, uuid.UUID, uuid.UUID) {
+			return e.OrderID, e.AttemptID, e.RequestedByMembership
+		}),
+		sagaRecorder(b, func(e *ordersevents.OrderDispatchedV1) (uuid.UUID, uuid.UUID, uuid.UUID) {
+			return e.OrderID, e.AttemptID, e.DispatchedByMembership
+		}),
+		sagaRecorder(b, func(e *ordersevents.OrderDispatchRefusedV1) (uuid.UUID, uuid.UUID, uuid.UUID) {
+			return e.OrderID, e.AttemptID, uuid.Nil
+		}),
+		sagaRecorder(b, func(e *inventoryevents.OrderStockShippedV1) (uuid.UUID, uuid.UUID, uuid.UUID) {
+			return e.OrderID, e.AttemptID, e.ShippedByMembership
+		}),
+		sagaRecorder(b, func(e *inventoryevents.OrderStockShipRefusedV1) (uuid.UUID, uuid.UUID, uuid.UUID) {
+			return e.OrderID, e.AttemptID, uuid.Nil
+		}),
 	}
+}
+
+// sagaSeen is one saga event on the bus: which step, of which order and attempt, and who the delivery says started
+// the work (the person and the operator of an impersonation claim restored onto its context).
+type sagaSeen struct {
+	step       string
+	orderID    uuid.UUID
+	attemptID  uuid.UUID
+	membership uuid.UUID
+	person     string
+	operatorID string
+	event      any
+}
+
+// sagaRecorder observes one saga event type. The step name is the event type's name, so a test asks for it.
+func sagaRecorder[E any](b *busRecorder, ids func(*E) (order, attempt, membership uuid.UUID)) cqrs.EventHandler {
+	step := reflect.TypeFor[E]().Name()
+	return cqrs.NewEventHandler("test.recorder."+step, func(ctx context.Context, e *E) error {
+		order, attempt, member := ids(e)
+		person, _ := actor.PersonFromContext(ctx)
+		claim, _ := actclaim.FromContext(ctx)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.saga = append(b.saga, sagaSeen{step: step, orderID: order, attemptID: attempt, membership: member, person: person, operatorID: claim.OperatorID, event: *e})
+		return nil
+	})
+}
+
+// sagaOf is the saga events of one step and order seen on the bus, in arrival order.
+func (b *busRecorder) sagaOf(step, orderID string) []sagaSeen {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []sagaSeen
+	for _, s := range b.saga {
+		if s.step == step && s.orderID.String() == orderID {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // movementsOf counts the stock movement events of one order and type seen on the bus.
@@ -191,9 +275,9 @@ func (b *busRecorder) packedOf(orderID string) int {
 	return n
 }
 
-// startStockStack runs the production outbox forwarder and router with the two stock
-// handlers only: a confirmed order reserves its stock and a cancelled order releases it, and
-// nothing else happens on its own (no auto-invoice, no consignment note), so a test drives the
+// startStockStack runs the production outbox forwarder and router with the two stock handlers and the
+// dispatch saga's (a confirmed order reserves its stock, a cancelled order releases it, and a dispatch
+// request is decided by Orders and Inventory and settled on the note); nothing else happens on its own (no auto-invoice, no consignment note), so a test drives the
 // invoice and the note through the API. It is started once per pool.
 func startStockStack(t *testing.T, pool *pgxpool.Pool) *fulfilmentStack {
 	t.Helper()
@@ -202,9 +286,7 @@ func startStockStack(t *testing.T, pool *pgxpool.Pool) *fulfilmentStack {
 	}
 	rec := &busRecorder{}
 	stack := startFulfilmentStackWith(t, pool, fulfilmentOptions{
-		keep: func(name string) bool {
-			return name == inventorysubscribers.HandlerReserveStock || name == inventorysubscribers.HandlerReleaseStock
-		},
+		keep:  stockStackHandler,
 		extra: rec.handlers(),
 	})
 	stockStacks.Store(pool, stack)
@@ -215,8 +297,19 @@ func startStockStack(t *testing.T, pool *pgxpool.Pool) *fulfilmentStack {
 // invoicedOrderID makes a real order that holds 10 units of valid stock and has a tax invoice
 // (quote, approve, token payment, confirm and its reservation, pack, manual invoice) and
 // returns its id: a consignment note is dispatched only for an order with an invoice (review
-// G2d B1) and a hold to ship (ADR 0072).
+// G2d B1) and a hold to ship (the dispatch saga, ADR 0086).
 func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
+	t.Helper()
+	orderID, orderPath := packedOrderID(t, f, tok, sku)
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil); r.status != http.StatusOK {
+		t.Fatalf("invoice: %d %s", r.status, r.body)
+	}
+	return orderID
+}
+
+// packedOrderID is [invoicedOrderID] up to the pack: a real order that holds 10 units of valid stock,
+// packed and not yet invoiced; it returns its id and path.
+func packedOrderID(t *testing.T, f e2eFixture, tok, sku string) (orderID, orderPath string) {
 	t.Helper()
 	startStockStack(t, f.Pool)
 	productID := invCreateProduct(t, f, tok, sku, nil)
@@ -226,7 +319,7 @@ func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
 		t.Fatalf("add batch: %d %s", add.status, add.body)
 	}
 	batchID, _ := invObj(t, add.body)["batch_id"].(string)
-	orderID, orderPath := confirmedOrderOn(t, f, tok, productID, sku)
+	orderID, orderPath = confirmedOrderOn(t, f, tok, productID, sku)
 	waitFor(t, "the confirmed order reserves 10 units", func() bool {
 		b := invObj(t, f.authedJSON(t, http.MethodGet, "/api/v1/inventory/batches/"+batchID, tok, nil).body)
 		r, _ := b["quantity_reserved"].(float64)
@@ -235,8 +328,5 @@ func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil); r.status != http.StatusOK {
-		t.Fatalf("invoice: %d %s", r.status, r.body)
-	}
-	return orderID
+	return orderID, orderPath
 }

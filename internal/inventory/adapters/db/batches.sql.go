@@ -19,7 +19,9 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_on_hand, version,
        created_at, updated_at,
        created_by_membership_id,
-       quantity_reserved, quantity_quarantined
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id,
+       import_id, source_key, pending_maker_key
 FROM   inventory.batches
 WHERE  id = $1
 `
@@ -45,6 +47,11 @@ func (q *Queries) GetBatchByID(ctx context.Context, id pgtype.UUID) (InventoryBa
 		&i.CreatedByMembershipID,
 		&i.QuantityReserved,
 		&i.QuantityQuarantined,
+		&i.SupplierID,
+		&i.OperatorPersonID,
+		&i.ImportID,
+		&i.SourceKey,
+		&i.PendingMakerKey,
 	)
 	return i, err
 }
@@ -57,7 +64,9 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_on_hand, version,
        created_at, updated_at,
        created_by_membership_id,
-       quantity_reserved, quantity_quarantined
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id,
+       import_id, source_key, pending_maker_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    batch_number = $2
@@ -91,6 +100,11 @@ func (q *Queries) GetBatchByProductAndNumber(ctx context.Context, arg GetBatchBy
 		&i.CreatedByMembershipID,
 		&i.QuantityReserved,
 		&i.QuantityQuarantined,
+		&i.SupplierID,
+		&i.OperatorPersonID,
+		&i.ImportID,
+		&i.SourceKey,
+		&i.PendingMakerKey,
 	)
 	return i, err
 }
@@ -103,14 +117,16 @@ INSERT INTO inventory.batches (
     manufacturer_name, manufacturing_licence_number,
     mrp_paise, purchase_price_paise,
     quantity_on_hand, version,
-    created_at, updated_at
+    created_at, updated_at,
+    supplier_id, created_by_membership_id, operator_person_id, import_id, source_key
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
     $7, $8,
     $9, $10,
     $11, $12,
-    $13, $14
+    $13, $14,
+    $15, $16, $17, $18, $19
 )
 `
 
@@ -121,14 +137,19 @@ type InsertBatchParams struct {
 	BatchNumber                string
 	ManufactureDate            pgtype.Date
 	ExpiryDate                 pgtype.Date
-	ManufacturerName           string
-	ManufacturingLicenceNumber string
-	MrpPaise                   int64
-	PurchasePricePaise         int64
+	ManufacturerName           *string
+	ManufacturingLicenceNumber *string
+	MrpPaise                   *int64
+	PurchasePricePaise         *int64
 	QuantityOnHand             int64
 	Version                    int64
 	CreatedAt                  pgtype.Timestamptz
 	UpdatedAt                  pgtype.Timestamptz
+	SupplierID                 pgtype.UUID
+	CreatedByMembershipID      pgtype.UUID
+	OperatorPersonID           pgtype.UUID
+	ImportID                   pgtype.UUID
+	SourceKey                  *string
 }
 
 // Batch queries — inventory.batches is tenant-scoped + RLS-FORCE.
@@ -150,8 +171,226 @@ func (q *Queries) InsertBatch(ctx context.Context, arg InsertBatchParams) error 
 		arg.Version,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.SupplierID,
+		arg.CreatedByMembershipID,
+		arg.OperatorPersonID,
+		arg.ImportID,
+		arg.SourceKey,
 	)
 	return err
+}
+
+const insertBatches = `-- name: InsertBatches :exec
+INSERT INTO inventory.batches (
+    id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
+    manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise,
+    supplier_id, created_by_membership_id, operator_person_id, import_id, source_key, pending_maker_key,
+    quantity_on_hand, version, created_at, updated_at
+)
+SELECT u.id, u.product_id, $1::uuid, u.batch_number, u.manufacture_date, u.expiry_date,
+       NULLIF(u.manufacturer_name, ''), NULLIF(u.manufacturing_licence_number, ''),
+       NULLIF(u.mrp_paise, -1), NULLIF(u.purchase_price_paise, -1),
+       u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.import_id, NULLIF(u.source_key, ''), NULLIF(u.pending_maker_key, ''),
+       u.quantity_on_hand, u.version, u.created_at, u.created_at
+FROM   (SELECT unnest($2::uuid[]) AS id,
+               unnest($3::uuid[]) AS product_id,
+               unnest($4::text[]) AS batch_number,
+               unnest($5::date[]) AS manufacture_date,
+               unnest($6::date[]) AS expiry_date,
+               unnest($7::text[]) AS manufacturer_name,
+               unnest($8::text[]) AS manufacturing_licence_number,
+               unnest($9::bigint[]) AS mrp_paise,
+               unnest($10::bigint[]) AS purchase_price_paise,
+               unnest($11::uuid[]) AS supplier_id,
+               unnest($12::uuid[]) AS created_by_membership_id,
+               unnest($13::uuid[]) AS operator_person_id,
+               unnest($14::uuid[]) AS import_id,
+               unnest($15::text[]) AS source_key,
+               unnest($16::text[]) AS pending_maker_key,
+               unnest($17::bigint[]) AS quantity_on_hand,
+               unnest($18::bigint[]) AS version,
+               unnest($19::timestamptz[]) AS created_at) AS u
+`
+
+type InsertBatchesParams struct {
+	TenantID                    pgtype.UUID
+	Ids                         []pgtype.UUID
+	ProductIds                  []pgtype.UUID
+	BatchNumbers                []string
+	ManufactureDates            []pgtype.Date
+	ExpiryDates                 []pgtype.Date
+	ManufacturerNames           []string
+	ManufacturingLicenceNumbers []string
+	MrpPaise                    []int64
+	PurchasePricePaise          []int64
+	SupplierIds                 []pgtype.UUID
+	CreatedByMembershipIds      []pgtype.UUID
+	OperatorPersonIds           []pgtype.UUID
+	ImportIds                   []pgtype.UUID
+	SourceKeys                  []string
+	PendingMakerKeys            []string
+	QuantitiesOnHand            []int64
+	Versions                    []int64
+	CreatedAts                  []pgtype.Timestamptz
+}
+
+// The workbook importer's batches (batch.NewImported): one multi-row statement for a chunk of ONE
+// tenant. INSERT ... SELECT FROM unnest, never COPY: COPY FROM is refused on a table with
+// row-level security, and batches has FORCE RLS (ADR 0080). An imported batch carries no events and
+// holds its opening stock already (quantity_on_hand at the version ApplyMovement left; 0 and 0 for
+// none): the chunk posts that stock as one inbound movement in the same transaction
+// (InsertStockMovements), as a hand-made batch is inserted holding its opening stock. A missing
+// optional value travels as the array's neutral element and is stored NULL: ” for the texts,
+// -1 for the amounts, NULL for the dates, the supplier and the author not set (exactly one of
+// created_by_membership_id and operator_person_id is, ADR 0080). The composite foreign key refuses a
+// product of another tenant; uq_batches_product_number a batch number the product already has.
+func (q *Queries) InsertBatches(ctx context.Context, arg InsertBatchesParams) error {
+	_, err := q.db.Exec(ctx, insertBatches,
+		arg.TenantID,
+		arg.Ids,
+		arg.ProductIds,
+		arg.BatchNumbers,
+		arg.ManufactureDates,
+		arg.ExpiryDates,
+		arg.ManufacturerNames,
+		arg.ManufacturingLicenceNumbers,
+		arg.MrpPaise,
+		arg.PurchasePricePaise,
+		arg.SupplierIds,
+		arg.CreatedByMembershipIds,
+		arg.OperatorPersonIds,
+		arg.ImportIds,
+		arg.SourceKeys,
+		arg.PendingMakerKeys,
+		arg.QuantitiesOnHand,
+		arg.Versions,
+		arg.CreatedAts,
+	)
+	return err
+}
+
+const listBatchIDsByNumbers = `-- name: ListBatchIDsByNumbers :many
+SELECT b.id, b.product_id, b.batch_number
+FROM   (SELECT unnest($1::uuid[]) AS product_id,
+               unnest($2::text[]) AS batch_number) AS k
+JOIN   inventory.batches b ON b.product_id = k.product_id AND b.batch_number = k.batch_number
+WHERE  b.tenant_id = $3::uuid
+`
+
+type ListBatchIDsByNumbersParams struct {
+	ProductIds   []pgtype.UUID
+	BatchNumbers []string
+	TenantID     pgtype.UUID
+}
+
+type ListBatchIDsByNumbersRow struct {
+	ID          pgtype.UUID
+	ProductID   pgtype.UUID
+	BatchNumber string
+}
+
+// The batches holding one of the (product, batch number) pairs asked (uq_batches_product_number): an
+// import names the record a row's batch number clashes with (rule 4). Bounded by the pairs asked (one
+// chunk's rows); served by uq_batches_product_number.
+func (q *Queries) ListBatchIDsByNumbers(ctx context.Context, arg ListBatchIDsByNumbersParams) ([]ListBatchIDsByNumbersRow, error) {
+	rows, err := q.db.Query(ctx, listBatchIDsByNumbers, arg.ProductIds, arg.BatchNumbers, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBatchIDsByNumbersRow
+	for rows.Next() {
+		var i ListBatchIDsByNumbersRow
+		if err := rows.Scan(&i.ID, &i.ProductID, &i.BatchNumber); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBatchIDsByPendingMakerKeys = `-- name: ListBatchIDsByPendingMakerKeys :many
+SELECT id, pending_maker_key
+FROM   inventory.batches
+WHERE  tenant_id = $1::uuid
+AND    pending_maker_key = ANY($2::text[])
+ORDER  BY created_at, id
+`
+
+type ListBatchIDsByPendingMakerKeysParams struct {
+	TenantID pgtype.UUID
+	Keys     []string
+}
+
+type ListBatchIDsByPendingMakerKeysRow struct {
+	ID              pgtype.UUID
+	PendingMakerKey *string
+}
+
+// The batches of the company still waiting on one of the supplier source keys asked: the relink of a
+// landed supplier. Served by idx_batches_pending_maker_key.
+func (q *Queries) ListBatchIDsByPendingMakerKeys(ctx context.Context, arg ListBatchIDsByPendingMakerKeysParams) ([]ListBatchIDsByPendingMakerKeysRow, error) {
+	rows, err := q.db.Query(ctx, listBatchIDsByPendingMakerKeys, arg.TenantID, arg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBatchIDsByPendingMakerKeysRow
+	for rows.Next() {
+		var i ListBatchIDsByPendingMakerKeysRow
+		if err := rows.Scan(&i.ID, &i.PendingMakerKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBatchIDsBySourceKeys = `-- name: ListBatchIDsBySourceKeys :many
+SELECT id, source_key, import_id
+FROM   inventory.batches
+WHERE  tenant_id = $1::uuid
+AND    source_key = ANY($2::text[])
+`
+
+type ListBatchIDsBySourceKeysParams struct {
+	TenantID   pgtype.UUID
+	SourceKeys []string
+}
+
+type ListBatchIDsBySourceKeysRow struct {
+	ID        pgtype.UUID
+	SourceKey *string
+	ImportID  pgtype.UUID
+}
+
+// The batches landed from one of the source keys asked (an import's own claim on the record, design
+// 2026-12-12 section 4.2.1): the record and the import that landed it. Bounded by the keys asked
+// (one chunk's rows); served by uq_batches_source_key.
+func (q *Queries) ListBatchIDsBySourceKeys(ctx context.Context, arg ListBatchIDsBySourceKeysParams) ([]ListBatchIDsBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listBatchIDsBySourceKeys, arg.TenantID, arg.SourceKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBatchIDsBySourceKeysRow
+	for rows.Next() {
+		var i ListBatchIDsBySourceKeysRow
+		if err := rows.Scan(&i.ID, &i.SourceKey, &i.ImportID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listBatchesByProductPage = `-- name: ListBatchesByProductPage :many
@@ -162,12 +401,14 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_on_hand, version,
        created_at, updated_at,
        created_by_membership_id,
-       quantity_reserved, quantity_quarantined
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id,
+       import_id, source_key, pending_maker_key
 FROM   inventory.batches
 WHERE  product_id = $1
-AND    ($2::boolean OR expiry_date >= $3::date)
-AND    (expiry_date, id) < ($4::date, $5::uuid)
-ORDER  BY expiry_date DESC, id DESC
+AND    ($2::boolean OR expiry_date IS NULL OR expiry_date >= $3::date)
+AND    (COALESCE(expiry_date, '9999-12-31'::date), id) < ($4::date, $5::uuid)
+ORDER  BY COALESCE(expiry_date, '9999-12-31'::date) DESC, id DESC
 LIMIT  $6
 `
 
@@ -185,6 +426,10 @@ type ListBatchesByProductPageParams struct {
 // would be natural, but to keep the canonical "(sort_value, id) <"
 // predicate consistent with the rest of the platform, we order DESC
 // on (expiry_date, id) — the frontend can reverse for FEFO display.
+// A batch without an expiry (NULL: an imported batch) sorts as 9999-12-31, the first-page sentinel
+// (pagination.FirstPageSortValue), so it leads the list (it waits for its expiry to be filled) and
+// the keyset stays a plain row comparison; it is listed whatever include_expired says (it is not
+// expired, only not sellable).
 func (q *Queries) ListBatchesByProductPage(ctx context.Context, arg ListBatchesByProductPageParams) ([]InventoryBatch, error) {
 	rows, err := q.db.Query(ctx, listBatchesByProductPage,
 		arg.ProductID,
@@ -219,6 +464,11 @@ func (q *Queries) ListBatchesByProductPage(ctx context.Context, arg ListBatchesB
 			&i.CreatedByMembershipID,
 			&i.QuantityReserved,
 			&i.QuantityQuarantined,
+			&i.SupplierID,
+			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
+			&i.PendingMakerKey,
 		); err != nil {
 			return nil, err
 		}
@@ -240,6 +490,7 @@ JOIN   inventory.products p
    AND p.tenant_id = b.tenant_id
 WHERE  b.tenant_id = $1
 AND    b.quantity_on_hand - b.quantity_quarantined > 0
+AND    b.expiry_date IS NOT NULL
 ORDER  BY b.expiry_date ASC, b.id ASC
 `
 
@@ -259,7 +510,8 @@ type ListBatchesForExpiryScanRow struct {
 // ExpiryScanJob workhorse. Every live batch of the tenant that still holds units
 // not set apart (on hand minus quarantined > 0), with its product. The scan
 // decides the tier and whether the printed expiry has passed in Go with
-// common/expiry, the one rule; this query only narrows to batches with stock.
+// common/expiry, the one rule; this query only narrows to batches with stock and
+// an expiry (a batch without one, an imported batch, has nothing to alert on).
 // $1 = tenant_id.
 func (q *Queries) ListBatchesForExpiryScan(ctx context.Context, tenantID pgtype.UUID) ([]ListBatchesForExpiryScanRow, error) {
 	rows, err := q.db.Query(ctx, listBatchesForExpiryScan, tenantID)
@@ -292,6 +544,68 @@ func (q *Queries) ListBatchesForExpiryScan(ctx context.Context, tenantID pgtype.
 	return items, nil
 }
 
+const listBatchesForUpdate = `-- name: ListBatchesForUpdate :many
+SELECT id, product_id, tenant_id, batch_number,
+       manufacture_date, expiry_date,
+       manufacturer_name, manufacturing_licence_number,
+       mrp_paise, purchase_price_paise,
+       quantity_on_hand, version,
+       created_at, updated_at,
+       created_by_membership_id,
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id,
+       import_id, source_key, pending_maker_key
+FROM   inventory.batches
+WHERE  id = ANY($1::uuid[])
+ORDER  BY id
+FOR UPDATE
+`
+
+// The batches asked, locked in id order (one fixed order, so two writers of overlapping sets cannot
+// deadlock): the load of UpdateByIDs. Column order MUST match GetBatchByID.
+func (q *Queries) ListBatchesForUpdate(ctx context.Context, ids []pgtype.UUID) ([]InventoryBatch, error) {
+	rows, err := q.db.Query(ctx, listBatchesForUpdate, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []InventoryBatch
+	for rows.Next() {
+		var i InventoryBatch
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProductID,
+			&i.TenantID,
+			&i.BatchNumber,
+			&i.ManufactureDate,
+			&i.ExpiryDate,
+			&i.ManufacturerName,
+			&i.ManufacturingLicenceNumber,
+			&i.MrpPaise,
+			&i.PurchasePricePaise,
+			&i.QuantityOnHand,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CreatedByMembershipID,
+			&i.QuantityReserved,
+			&i.QuantityQuarantined,
+			&i.SupplierID,
+			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
+			&i.PendingMakerKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFefoBatchesForProduct = `-- name: ListFefoBatchesForProduct :many
 SELECT id, product_id, tenant_id, batch_number,
        manufacture_date, expiry_date,
@@ -300,11 +614,15 @@ SELECT id, product_id, tenant_id, batch_number,
        quantity_on_hand, version,
        created_at, updated_at,
        created_by_membership_id,
-       quantity_reserved, quantity_quarantined
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id,
+       import_id, source_key, pending_maker_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
+AND    expiry_date IS NOT NULL
 AND    expiry_date >= $2::date
+AND    mrp_paise IS NOT NULL
 ORDER  BY expiry_date ASC, id ASC
 `
 
@@ -319,8 +637,11 @@ type ListFefoBatchesForProductParams struct {
 // ASC, id ASC. No pagination — the dispatch picker needs the FULL set.
 // min_sellable is the ONE expiry bound (common/expiry.MinSellableExpiry): a batch
 // is sellable exactly when expiry_date >= min_sellable. Only batches with FREE
-// units (on hand minus reserved minus quarantined) are returned. Column order
-// MUST match inventory.batches so sqlc returns the db.InventoryBatch model.
+// units (on hand minus reserved minus quarantined) are returned. A batch without
+// an expiry (NULL) is never returned: it cannot be reserved or sold (the NULL
+// comparison is false; IS NOT NULL says so). Nor is a batch without an MRP: the
+// invoice refuses it, so a reservation must not take it (preflight M12). Column order MUST match
+// inventory.batches so sqlc returns the db.InventoryBatch model.
 func (q *Queries) ListFefoBatchesForProduct(ctx context.Context, arg ListFefoBatchesForProductParams) ([]InventoryBatch, error) {
 	rows, err := q.db.Query(ctx, listFefoBatchesForProduct, arg.ProductID, arg.MinSellable)
 	if err != nil {
@@ -348,10 +669,120 @@ func (q *Queries) ListFefoBatchesForProduct(ctx context.Context, arg ListFefoBat
 			&i.CreatedByMembershipID,
 			&i.QuantityReserved,
 			&i.QuantityQuarantined,
+			&i.SupplierID,
+			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
+			&i.PendingMakerKey,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIncompleteBatchesForProduct = `-- name: ListIncompleteBatchesForProduct :many
+SELECT id, product_id, tenant_id, batch_number,
+       manufacture_date, expiry_date,
+       manufacturer_name, manufacturing_licence_number,
+       mrp_paise, purchase_price_paise,
+       quantity_on_hand, version,
+       created_at, updated_at,
+       created_by_membership_id,
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id,
+       import_id, source_key, pending_maker_key
+FROM   inventory.batches
+WHERE  product_id = $1
+AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
+AND    (expiry_date IS NULL OR (mrp_paise IS NULL AND expiry_date >= $2::date))
+ORDER  BY expiry_date IS NOT NULL, created_at ASC, id ASC
+`
+
+type ListIncompleteBatchesForProductParams struct {
+	ProductID   pgtype.UUID
+	MinSellable pgtype.Date
+}
+
+// The product's batches FEFO leaves out only for a gap: free units, and no expiry, or a sellable
+// expiry but no MRP (imported batches). A reservation that falls short names the first as the gap
+// to fill (completeness.MissingError): a missing expiry before a missing MRP, then oldest first.
+// Column order MUST match inventory.batches so sqlc returns the db.InventoryBatch model.
+func (q *Queries) ListIncompleteBatchesForProduct(ctx context.Context, arg ListIncompleteBatchesForProductParams) ([]InventoryBatch, error) {
+	rows, err := q.db.Query(ctx, listIncompleteBatchesForProduct, arg.ProductID, arg.MinSellable)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []InventoryBatch
+	for rows.Next() {
+		var i InventoryBatch
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProductID,
+			&i.TenantID,
+			&i.BatchNumber,
+			&i.ManufactureDate,
+			&i.ExpiryDate,
+			&i.ManufacturerName,
+			&i.ManufacturingLicenceNumber,
+			&i.MrpPaise,
+			&i.PurchasePricePaise,
+			&i.QuantityOnHand,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CreatedByMembershipID,
+			&i.QuantityReserved,
+			&i.QuantityQuarantined,
+			&i.SupplierID,
+			&i.OperatorPersonID,
+			&i.ImportID,
+			&i.SourceKey,
+			&i.PendingMakerKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingMakerKeysOfBatches = `-- name: ListPendingMakerKeysOfBatches :many
+SELECT DISTINCT pending_maker_key
+FROM   inventory.batches
+WHERE  tenant_id = $1::uuid
+AND    id = ANY($2::uuid[])
+AND    pending_maker_key IS NOT NULL
+`
+
+type ListPendingMakerKeysOfBatchesParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+// The distinct keys the batches asked still wait on (a chunk's own commit asks whether its batches
+// name a supplier that has landed meanwhile).
+func (q *Queries) ListPendingMakerKeysOfBatches(ctx context.Context, arg ListPendingMakerKeysOfBatchesParams) ([]*string, error) {
+	rows, err := q.db.Query(ctx, listPendingMakerKeysOfBatches, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*string
+	for rows.Next() {
+		var pending_maker_key *string
+		if err := rows.Scan(&pending_maker_key); err != nil {
+			return nil, err
+		}
+		items = append(items, pending_maker_key)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -368,6 +799,7 @@ LEFT JOIN inventory.batches b
     AND b.tenant_id  = p.tenant_id
     AND b.quantity_on_hand - b.quantity_quarantined > 0
     AND b.expiry_date >= $2::date
+    AND b.mrp_paise IS NOT NULL
 WHERE  p.tenant_id = $1
 AND    p.is_active
 AND    p.reorder_level > 0
@@ -393,7 +825,8 @@ type ListProductsBelowReorderForTenantRow struct {
 //	reorder_level > 0 AND
 //	SUM(sellable batches' on-hand units, quarantined excluded) < reorder_level
 //
-// A sellable batch is one with expiry_date >= min_sellable (the one bound).
+// A sellable batch is one with expiry_date >= min_sellable (the one bound) and an MRP (FEFO
+// leaves a batch without one out, preflight M12).
 // LEFT JOIN so products with NO sellable stock still surface.
 // $1 = tenant_id, min_sellable = common/expiry.MinSellableExpiry.
 func (q *Queries) ListProductsBelowReorderForTenant(ctx context.Context, arg ListProductsBelowReorderForTenantParams) ([]ListProductsBelowReorderForTenantRow, error) {
@@ -448,9 +881,14 @@ SET    quantity_on_hand = $2,
        manufacturing_licence_number = $7,
        quantity_reserved = $8,
        quantity_quarantined = $9,
-       purchase_price_paise = $10
+       purchase_price_paise = $10,
+       expiry_date      = $11,
+       manufacture_date = $12,
+       mrp_paise        = $13,
+       supplier_id      = $14,
+       pending_maker_key = $15
 WHERE  id = $1
-AND    version = $11
+AND    version = $16
 `
 
 type UpdateBatchWithVersionCheckParams struct {
@@ -459,11 +897,16 @@ type UpdateBatchWithVersionCheckParams struct {
 	Version                    int64
 	UpdatedAt                  pgtype.Timestamptz
 	BatchNumber                string
-	ManufacturerName           string
-	ManufacturingLicenceNumber string
+	ManufacturerName           *string
+	ManufacturingLicenceNumber *string
 	QuantityReserved           int64
 	QuantityQuarantined        int64
-	PurchasePricePaise         int64
+	PurchasePricePaise         *int64
+	ExpiryDate                 pgtype.Date
+	ManufactureDate            pgtype.Date
+	MrpPaise                   *int64
+	SupplierID                 pgtype.UUID
+	PendingMakerKey            *string
 	VersionExpected            int64
 }
 
@@ -483,10 +926,93 @@ func (q *Queries) UpdateBatchWithVersionCheck(ctx context.Context, arg UpdateBat
 		arg.QuantityReserved,
 		arg.QuantityQuarantined,
 		arg.PurchasePricePaise,
+		arg.ExpiryDate,
+		arg.ManufactureDate,
+		arg.MrpPaise,
+		arg.SupplierID,
+		arg.PendingMakerKey,
 		arg.VersionExpected,
 	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const updateBatchesMany = `-- name: UpdateBatchesMany :exec
+UPDATE inventory.batches b
+SET    quantity_on_hand             = u.quantity_on_hand,
+       version                      = u.version,
+       updated_at                   = u.updated_at,
+       batch_number                 = u.batch_number,
+       manufacturer_name            = NULLIF(u.manufacturer_name, ''),
+       manufacturing_licence_number = NULLIF(u.manufacturing_licence_number, ''),
+       quantity_reserved            = u.quantity_reserved,
+       quantity_quarantined         = u.quantity_quarantined,
+       purchase_price_paise         = NULLIF(u.purchase_price_paise, -1),
+       expiry_date                  = u.expiry_date,
+       manufacture_date             = u.manufacture_date,
+       mrp_paise                    = NULLIF(u.mrp_paise, -1),
+       supplier_id                  = u.supplier_id,
+       pending_maker_key            = NULLIF(u.pending_maker_key, '')
+FROM   (SELECT unnest($1::uuid[]) AS id,
+               unnest($2::bigint[]) AS quantity_on_hand,
+               unnest($3::bigint[]) AS version,
+               unnest($4::timestamptz[]) AS updated_at,
+               unnest($5::text[]) AS batch_number,
+               unnest($6::text[]) AS manufacturer_name,
+               unnest($7::text[]) AS manufacturing_licence_number,
+               unnest($8::bigint[]) AS quantity_reserved,
+               unnest($9::bigint[]) AS quantity_quarantined,
+               unnest($10::bigint[]) AS purchase_price_paise,
+               unnest($11::date[]) AS expiry_date,
+               unnest($12::date[]) AS manufacture_date,
+               unnest($13::bigint[]) AS mrp_paise,
+               unnest($14::uuid[]) AS supplier_id,
+               unnest($15::text[]) AS pending_maker_key) AS u
+WHERE  b.id = u.id
+`
+
+type UpdateBatchesManyParams struct {
+	Ids                         []pgtype.UUID
+	QuantitiesOnHand            []int64
+	Versions                    []int64
+	UpdatedAts                  []pgtype.Timestamptz
+	BatchNumbers                []string
+	ManufacturerNames           []string
+	ManufacturingLicenceNumbers []string
+	QuantitiesReserved          []int64
+	QuantitiesQuarantined       []int64
+	PurchasePricePaise          []int64
+	ExpiryDates                 []pgtype.Date
+	ManufactureDates            []pgtype.Date
+	MrpPaise                    []int64
+	SupplierIds                 []pgtype.UUID
+	PendingMakerKeys            []string
+}
+
+// UpdateBatchWithVersionCheck for many batches in one statement (the whole state of each): UPDATE ... FROM
+// unnest. The rows are locked FOR UPDATE by ListBatchesForUpdate in the same transaction, so no other
+// writer can move the version between the load and this write: the version predicate of the single-row
+// statement is not needed. Neutral elements stored NULL: ” for the maker name and licence and the
+// pending key, -1 for the amounts; the date and uuid arrays carry NULLs.
+func (q *Queries) UpdateBatchesMany(ctx context.Context, arg UpdateBatchesManyParams) error {
+	_, err := q.db.Exec(ctx, updateBatchesMany,
+		arg.Ids,
+		arg.QuantitiesOnHand,
+		arg.Versions,
+		arg.UpdatedAts,
+		arg.BatchNumbers,
+		arg.ManufacturerNames,
+		arg.ManufacturingLicenceNumbers,
+		arg.QuantitiesReserved,
+		arg.QuantitiesQuarantined,
+		arg.PurchasePricePaise,
+		arg.ExpiryDates,
+		arg.ManufactureDates,
+		arg.MrpPaise,
+		arg.SupplierIds,
+		arg.PendingMakerKeys,
+	)
+	return err
 }

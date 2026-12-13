@@ -1,8 +1,6 @@
 package subscribers_test
 
 import (
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -15,12 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/ports/subscribers"
 )
 
-// silentLog returns a no-output *slog.Logger for tests — required by
-// subscriber constructors per Mat Ryer canon (no nil-fallback).
-func silentLog() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
-}
-
 func buildHandler(t *testing.T) (*subscribers.TenantRegisteredIngestor, *platformtest.FakeLeadCreditRepository) {
 	t.Helper()
 	credits := platformtest.NewFakeLeadCreditRepository()
@@ -28,7 +20,7 @@ func buildHandler(t *testing.T) (*subscribers.TenantRegisteredIngestor, *platfor
 	cmd := command.NewInitialiseLeadCreditsHandler(uow, credits, func() time.Time {
 		return time.Date(2026, 5, 26, 12, 0, 0, 0, time.UTC)
 	})
-	return subscribers.NewTenantRegisteredIngestor(cmd, silentLog()), credits
+	return subscribers.NewTenantRegisteredIngestor(cmd), credits
 }
 
 // Post-cqrs (ADR 0067): the handler receives the already-decoded typed event;

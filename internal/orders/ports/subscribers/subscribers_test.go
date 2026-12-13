@@ -10,7 +10,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -18,6 +20,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest/dispatchrequesttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
@@ -29,8 +33,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
 
-// fakeStock answers the Inventory expiry question with a switchable answer.
-type fakeStock struct{ expired bool }
+// fakeStock answers the Inventory expiry and MRP questions with switchable answers.
+type fakeStock struct {
+	expired bool
+	noMRP   *command.HeldBatch
+}
 
 // fakeTerms: 30 days on a UTC business day.
 type fakeTerms struct{}
@@ -39,6 +46,14 @@ func (fakeTerms) InvoiceTerms(context.Context, tenant.ID) (int, int, error) { re
 
 func (g *fakeStock) HoldsExpiredStock(context.Context, tenant.ID, order.ID) (bool, error) {
 	return g.expired, nil
+}
+
+// HeldBatchWithoutMRP: noMRP, else every held batch has its MRP.
+func (g *fakeStock) HeldBatchWithoutMRP(context.Context, tenant.ID, order.ID) (command.HeldBatch, bool, error) {
+	if g.noMRP != nil {
+		return *g.noMRP, true, nil
+	}
+	return command.HeldBatch{}, false, nil
 }
 
 type fakeUoW struct{}
@@ -83,16 +98,16 @@ func newFixture(t *testing.T) *fixture {
 	newInvoiceID := func() invoice.ID { return invoice.ID(uuid.NewString()) }
 	newNoteID := func() creditnote.ID { return creditnote.ID(uuid.NewString()) }
 
-	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, f.stock, fakeTerms{}, now, newInvoiceID)
+	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, MRP: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}}, now, newInvoiceID)
 	attach := command.NewAttachConsignmentHandler(f.orders)
 	deliver := command.NewMarkOrderDeliveredHandler(f.orders, now)
 	mint := command.NewMintCreditNoteHandler(uow, f.notes, f.invoices, f.orders, alloc, now, newNoteID)
 	compensate := command.NewCompensateOrderCancellationHandler(f.invoices, f.notes, mint)
 
-	f.autoInvoice = subscribers.NewAutoInvoiceSubscriber(invoiceOrder, silentLog())
+	f.autoInvoice = subscribers.NewAutoInvoiceSubscriber(invoiceOrder)
 	f.created = subscribers.NewConsignmentCreatedSubscriber(attach, silentLog())
 	f.delivered = subscribers.NewConsignmentDeliveredSubscriber(attach, deliver, silentLog())
-	f.cancelComp = subscribers.NewCancelCompensationSubscriber(compensate, silentLog())
+	f.cancelComp = subscribers.NewCancelCompensationSubscriber(compensate)
 
 	// Seed an order at `packed` — the state at which the saga races begin.
 	o, err := order.New(order.NewInput{NumberSeq: 1,
@@ -160,13 +175,15 @@ func (f *fixture) invoiceAndDispatch(t *testing.T) {
 func (f *fixture) invoiceAndDispatchNote(t *testing.T, noteID string) {
 	t.Helper()
 	require.NoError(t, f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
-		OrderID: f.orderID.String(), TenantID: f.tenantID.String(),
+		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()),
 		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	}))
-	require.NoError(t, command.NewDispatchOrderHandler(f.orders, now).Handle(t.Context(), command.DispatchOrderCommand{
-		TenantID: f.tenantID, OrderID: f.orderID, ConsignmentNoteID: noteID, TransitionedByMembership: f.actor,
+	ledger, enq, attempt := dispatchrequesttest.NewFakeRepository(), &sagaEnqueuer{}, dispatchrequest.ID(uuid.NewString())
+	require.NoError(t, command.NewStartDispatchHandler(fakeUoW{}, f.orders, ledger, enq, now).Handle(t.Context(), command.StartDispatchCommand{
+		TenantID: f.tenantID, AttemptID: attempt, OrderID: f.orderID, ConsignmentNoteID: noteID, RequestedBy: f.actor,
 	}))
+	require.NoError(t, command.NewConfirmDispatchHandler(fakeUoW{}, f.orders, ledger, enq, now).Handle(t.Context(), command.ConfirmDispatchCommand{TenantID: f.tenantID, AttemptID: attempt}))
 }
 
 // TestConsignmentCreated_OnlyLinksTheNote pins review G2g: the consignment-created event
@@ -194,7 +211,7 @@ func TestConsignmentCreated_AfterAutoInvoiceKeepsTheOrderInvoiced(t *testing.T) 
 	t.Parallel()
 	f := newFixture(t)
 	require.NoError(t, f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
-		OrderID: f.orderID.String(), TenantID: f.tenantID.String(),
+		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()),
 		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	}))
@@ -230,7 +247,7 @@ func TestConsignmentDelivered_LinksAndDeliversADispatchedOrder(t *testing.T) {
 }
 
 // TestConsignmentDelivered_ForAnOrderThatNeverLeftIsAConflict: a delivered note can exist only
-// for an order the dispatch transaction moved to dispatched. An order that is not dispatched
+// for an order the dispatch saga moved to dispatched. An order that is not dispatched
 // is a genuine conflict (retry, then the dead letter for a person), and nothing is repaired
 // from here: no invoice is minted, the order does not move.
 func TestConsignmentDelivered_ForAnOrderThatNeverLeftIsAConflict(t *testing.T) {
@@ -260,7 +277,7 @@ func TestConsignmentDelivered_ReplayAcks(t *testing.T) {
 func (f *fixture) cancelledEvent(priorState order.State, reason string) *integrationevents.OrderCancelledV1 {
 	return &integrationevents.OrderCancelledV1{
 		OrderID:               f.orderID.String(),
-		TenantID:              f.tenantID.String(),
+		TenantIDClaim:         uuid.MustParse(f.tenantID.String()),
 		PriorState:            priorState.String(),
 		Reason:                reason,
 		CancelledAtUTC:        now(),
@@ -313,11 +330,34 @@ func TestAutoInvoice_ReplayAcks(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	evt := &integrationevents.OrderPackedV1{
-		OrderID: f.orderID.String(), TenantID: f.tenantID.String(),
+		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()),
 		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	}
 	require.NoError(t, f.autoInvoice.Handle(t.Context(), evt))
 	require.NoError(t, f.autoInvoice.Handle(t.Context(), evt), "replay must ack")
 	require.Equal(t, order.StateInvoiced, f.orderState(t))
+}
+
+// Review t4 m7: an auto-invoice stopped by a missing field is not retried (a retry cannot fill the
+// record): the handler answers a NonRetryable missing_field, the order stays packed and no invoice
+// is issued. It is issued by hand once the batch has its MRP.
+func TestAutoInvoice_MissingFieldIsNonRetryable(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.stock.noMRP = &command.HeldBatch{ID: uuid.NewString(), Number: "NB24"}
+	err := f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
+		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()),
+		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
+		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
+	})
+	require.ErrorIs(t, err, completeness.ErrMissingField)
+	require.True(t, messaging.IsNonRetryable(err), "a retry cannot fill the record: %v", err)
+	require.Equal(t, order.StatePacked, f.orderState(t))
+	require.Empty(t, f.invoices.Store, "no invoice is issued")
+}
+
+// WithinTenantTx runs the closure directly: the fake repositories need no real tx.
+func (fakeUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
 }

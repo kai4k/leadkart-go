@@ -1,0 +1,13 @@
+package command
+
+import "context"
+
+// ApplyChunk is a command not named *Command: the argument of its handler's Handle.
+type ApplyChunk struct{}
+
+// ChunkMode is a plain type of the package, taken by no Handle.
+type ChunkMode string
+
+type ApplyChunkHandler struct{}
+
+func (h ApplyChunkHandler) Handle(ctx context.Context, cmd ApplyChunk) (int, error) { return 0, nil }

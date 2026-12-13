@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -24,18 +26,26 @@ import (
 // are read by a [ProductReader] in one statement, not assembled from
 // repositories.
 type ProductView struct {
-	ID           string
-	TenantID     string
-	SKU          string
-	Name         string
+	ID       string
+	TenantID string
+	SKU      string
+	Name     string
+	// DosageForm, PackSize and HSNCode are "" and GSTRateBps nil when an import left them missing
+	// (MissingFields names them).
 	DosageForm   string
 	PackSize     string
 	HSNCode      string
-	GSTRateBps   int
+	GSTRateBps   *int
 	Manufacturer string
 	IsActive     bool
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// OwnBrand is whether the company sells it under its own brand; nil when not known.
+	OwnBrand  *bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	// MissingFields is the product's gaps (completeness), computed by the query handlers from the
+	// row and the company policy (drug_schedule only when the company requires a schedule); never
+	// nil.
+	MissingFields []string
 
 	ProductCategory          string
 	ReorderLevel             int
@@ -88,6 +98,10 @@ type ProductListFilter struct {
 	// ExpiringWithinDays, when set, keeps products whose EarliestExpiry is
 	// on or before today plus that many days.
 	ExpiringWithinDays *int
+	// Missing, when set, keeps the products with that gap: a product field ([product.GapFields])
+	// or "batch." and a batch field ([batch.GapFields]), a batch of the product missing it. The
+	// port refuses any other value.
+	Missing string
 }
 
 // ProductReader is the read side of the product screens, declared with its
@@ -98,10 +112,10 @@ type ProductListFilter struct {
 // ADR 0062; RLS remains the backstop.
 type ProductReader interface {
 	// GetProduct returns the product (active or inactive) or [product.ErrNotFound].
-	GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w sellability.Window) (ProductView, error)
+	GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w batch.SaleWindow) (ProductView, error)
 	// ListProducts returns at most limit products after cursor, ordered
 	// (created_at DESC, id DESC) per ADR 0038.
-	ListProducts(ctx context.Context, tenantID tenant.ID, filter ProductListFilter, w sellability.Window, cursor pagination.Cursor, limit int) ([]ProductView, error)
+	ListProducts(ctx context.Context, tenantID tenant.ID, filter ProductListFilter, w batch.SaleWindow, cursor pagination.Cursor, limit int) ([]ProductView, error)
 	// CountByStatus is how many products the company has per status, whatever the filter is.
 	CountByStatus(ctx context.Context, tenantID tenant.ID) (lifecycle.Counts, error)
 }
@@ -119,18 +133,20 @@ type GetProductQuery struct {
 // GetProductHandler returns a Product view or product.ErrNotFound.
 type GetProductHandler struct {
 	products ProductReader
-	window   sellability.Resolver
+	policy   PolicyReader
+	now      func() time.Time
 }
 
 // NewGetProductHandler wires the handler. now is the explicit time source
-// (nil → time.Now); it decides which batches are expired.
-func NewGetProductHandler(products ProductReader, window sellability.Resolver) GetProductHandler {
-	return GetProductHandler{products: products, window: window}
+// (required); it decides which batches are expired.
+func NewGetProductHandler(products ProductReader, policy PolicyReader, now func() time.Time) GetProductHandler {
+	requireWindow("NewGetProductHandler", policy, now)
+	return GetProductHandler{products: products, policy: policy, now: now}
 }
 
 // Handle returns the product View or product.ErrNotFound.
 func (h GetProductHandler) Handle(ctx context.Context, q GetProductQuery) (ProductView, error) {
-	w, err := h.window.Resolve(ctx, q.TenantID)
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return ProductView{}, fmt.Errorf("get product: %w", err)
 	}
@@ -175,22 +191,28 @@ func (h CountProductsByStatusHandler) Handle(ctx context.Context, q CountProduct
 // ListProductsPageHandler returns a keyset-paginated page.
 type ListProductsPageHandler struct {
 	products ProductReader
-	window   sellability.Resolver
+	policy   PolicyReader
+	now      func() time.Time
 }
 
 // NewListProductsPageHandler wires the handler. now is the explicit time
-// source (nil → time.Now); it decides which batches are expired.
-func NewListProductsPageHandler(products ProductReader, window sellability.Resolver) ListProductsPageHandler {
-	return ListProductsPageHandler{products: products, window: window}
+// source (required); it decides which batches are expired.
+func NewListProductsPageHandler(products ProductReader, policy PolicyReader, now func() time.Time) ListProductsPageHandler {
+	requireWindow("NewListProductsPageHandler", policy, now)
+	return ListProductsPageHandler{products: products, policy: policy, now: now}
 }
 
 // Handle returns the page of ProductView. It asks the reader for one row more
 // than the page holds; pagination.BuildPage turns the extra row into HasMore.
 func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQuery) (pagination.Page[ProductView], error) {
 	size := pagination.ClampPageSize(q.PageSize)
-	w, err := h.window.Resolve(ctx, q.TenantID)
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return pagination.Page[ProductView]{}, fmt.Errorf("list products: %w", err)
+	}
+	if q.Filter.Missing == product.FieldDrugSchedule && !scheduleRequired(w) {
+		// No schedule required: no product misses one (the gap does not exist).
+		return pagination.Page[ProductView]{Items: []ProductView{}}, nil
 	}
 	rows, err := h.products.ListProducts(ctx, q.TenantID, q.Filter, w, q.Cursor, size+1)
 	if err != nil {
@@ -208,8 +230,13 @@ func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQ
 	return page, nil
 }
 
-// labelled fills the labels of the company lists the product ids point into.
-func labelled(v ProductView, w sellability.Window) ProductView {
+// labelled fills the labels of the company lists the product ids point into, and the product's
+// gaps (drug_schedule is a gap only when the company requires a schedule).
+func labelled(v ProductView, w batch.SaleWindow) ProductView {
+	v.MissingFields = completeness.Fields(product.Presence{
+		DosageForm: v.DosageForm, PackSize: v.PackSize, HSNCode: v.HSNCode,
+		HasGSTRate: v.GSTRateBps != nil, DrugScheduleClassID: v.DrugScheduleClassID,
+	}.MissingFields(scheduleRequired(w)))
 	for _, r := range w.Policy.Tax.GSTRates {
 		if r.ID == v.GSTRateID {
 			v.GSTRateLabel = r.Label
@@ -219,4 +246,10 @@ func labelled(v ProductView, w sellability.Window) ProductView {
 		v.DrugScheduleLabel = c.Label
 	}
 	return v
+}
+
+// scheduleRequired reports whether the company requires a drug schedule on every product: only
+// then is a missing schedule a gap.
+func scheduleRequired(w batch.SaleWindow) bool {
+	return w.Policy.DrugSchedule.Mode == commercepolicy.DrugScheduleRequired
 }

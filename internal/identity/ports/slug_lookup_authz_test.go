@@ -18,7 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
-// Both slug lookups decide with ONE permission decision in the resolved tenant
+// The slug lookup decides with ONE permission decision in the resolved tenant
 // (authn.SatisfiesInTenant): identity.tenants.view in the caller's own tenant,
 // or the platform.tenants.view equivalent for an operator. Ids compare as UUID
 // values, never as raw strings.
@@ -77,15 +77,6 @@ func TestSlugLookups_DecideViaSatisfiesInTenant(t *testing.T) {
 			}
 			if (len(list.Tenants) == 1) != tc.visible {
 				t.Errorf("list: %d tenants, visible want %v", len(list.Tenants), tc.visible)
-			}
-			// an operator entering another company by slug gives the reason (review G4 final M-9)
-			rec = azServeApp(t, a, tc.claims, "GET", "/api/v1/tenants/by-slug/acme", "", [2]string{authn.TenantScopeReasonHeader, "support ticket 9"})
-			want := http.StatusOK
-			if !tc.visible {
-				want = http.StatusNotFound
-			}
-			if rec.Code != want {
-				t.Errorf("by-slug: %d %s, want %d", rec.Code, rec.Body.String(), want)
 			}
 		})
 	}

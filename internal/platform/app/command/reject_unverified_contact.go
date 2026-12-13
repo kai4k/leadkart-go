@@ -29,7 +29,7 @@ func NewRejectUnverifiedContactHandler(
 	now func() time.Time,
 ) RejectUnverifiedContactHandler {
 	if now == nil {
-		now = time.Now
+		panic("command: NewRejectUnverifiedContactHandler now required")
 	}
 	return RejectUnverifiedContactHandler{contacts: contacts, now: now}
 }

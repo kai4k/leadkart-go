@@ -3,6 +3,8 @@ package product
 import (
 	"context"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -14,6 +16,17 @@ var ErrNotFound = errs.New(errs.KindNotFound, "product", "product not found")
 // ErrSKUTaken is returned by [Repository.Add] when another live product in the same tenant holds the SKU.
 // SKUs are canonicalised upper-case; the check is case-insensitive.
 var ErrSKUTaken = errs.New(errs.KindAlreadyExists, "product", "sku already taken in this tenant")
+
+// ErrSourceKeyTaken is returned by [Repository.AddMany] when the tenant already holds a product landed
+// from the same import source key (uq_products_source_key): the import's commit maps it to
+// bulkimport.ErrConflict.
+var ErrSourceKeyTaken = errs.New(errs.KindAlreadyExists, "product", "source key already taken in this tenant")
+
+// Keyed is a product named by its source key: its id and the import that landed it.
+type Keyed struct {
+	ID       ID
+	ImportID uuid.UUID
+}
 
 // ErrSKUTakenByInactive is returned by [Repository.Add] when the SKU is held by an INACTIVE product of
 // the tenant. A SKU never frees up (old invoices print it), so the owner wants this told apart from
@@ -47,6 +60,38 @@ type Repository interface {
 	// Add persists a new product and drains its events into the outbox in the same tx (ADR 0008).
 	// TenantID is read from the aggregate. Returns [ErrSKUTaken] on unique-index violation.
 	Add(ctx context.Context, p *Product) error
+
+	// AddMany persists the products of one import chunk (all of one tenant) in ONE multi-row
+	// statement, joining the ambient unit of work or opening a tenant transaction of its own.
+	// Each imported product records [Registered]; the chunk's are one integration event. A product
+	// with any other event is refused (this path would lose it). [ErrSKUTaken] when a SKU is taken (by an active or an inactive product). All or
+	// nothing.
+	AddMany(ctx context.Context, tenantID tenant.ID, ps []*Product) error
+
+	// ListIDsBySKU answers the products of the tenant (active or inactive: a SKU never frees up)
+	// holding any of skus, keyed by their canonical (upper-case) SKU. An import reads it to name the
+	// record a row's SKU clashes with. Joins the ambient unit of work.
+	ListIDsBySKU(ctx context.Context, tenantID tenant.ID, skus []string) (map[string]ID, error)
+
+	// ListIDsBySourceKeys answers the products of the tenant landed from one of keys (an import
+	// source key, uq_products_source_key), keyed by the source key: the record and the import that
+	// landed it. An import reads it to find a row it already landed. Joins the ambient unit of work.
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
+
+	// ListIDsByPendingMakerKeys answers the products of the tenant still waiting on one of keys as the
+	// supplier source key their import named as the maker ([Product.PendingMakerKey]), grouped by key,
+	// oldest first. The maker relink reads it when a supplier lands. Joins the ambient unit of work.
+	ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string][]ID, error)
+
+	// ListPendingMakerKeys answers the distinct keys the products ids still wait on (none for a product that
+	// waits on nothing). Joins the ambient unit of work.
+	ListPendingMakerKeys(ctx context.Context, tenantID tenant.ID, ids []ID) ([]string, error)
+
+	// UpdateByIDs is [Repository.UpdateByID] for many products of the tenant in ONE transaction: it
+	// locks them (in id order), calls updateFn on each, persists the ones that answer (true, nil) in one
+	// round trip and drains their events together. (_, err) rolls back all. An id that is not the tenant's
+	// is skipped.
+	UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []ID, updateFn func(*Product) (bool, error)) error
 
 	// UpdateByID loads (scoped to tenantID), calls updateFn, and persists + emits events in one tx.
 	// updateFn returns (true, nil) to commit, (false, nil) to abort, (_, err) to roll back.

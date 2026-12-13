@@ -36,6 +36,8 @@ type ProfilePatch struct {
 	Pincode        *string
 	BusinessType   *BusinessType
 	MedicineSystem *MedicineSystem
+	// The customer-profile columns (Ruling 11); "" clears one.
+	GSTIN, AddressLine1, AddressLine2, DrugLicenceNumbers, ContactPerson *string
 }
 
 // IsEmpty reports whether the patch names no field at all.
@@ -48,7 +50,12 @@ func NewManual(id ID, tenantID tenant.ID, p Profile, createdByMembershipID strin
 	if !pincodePattern.MatchString(p.Pincode) {
 		return nil, fmt.Errorf("%w: %w: pincode %q must match %s", ErrInvalid, ErrPincodeInvalid, p.Pincode, pincodeRegex)
 	}
-	return New(id, tenantID, p, createdByMembershipID, now)
+	l, err := build(id, tenantID, p, createdByMembershipID, now)
+	if err != nil {
+		return nil, err
+	}
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredManual, Stage: l.stage, At: now})
+	return l, nil
 }
 
 // UpdateProfile applies a partial edit to the lead's contact and profile and reports whether
@@ -60,32 +67,28 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 		return false, err
 	}
 	next := l.profile
-	if patch.ContactName != nil {
-		next.ContactName = strings.TrimSpace(*patch.ContactName)
-	}
-	if patch.PhoneE164 != nil {
-		next.PhoneE164 = *patch.PhoneE164
-	}
-	if patch.City != nil {
-		next.City = strings.TrimSpace(*patch.City)
-	}
-	if patch.District != nil {
-		next.District = strings.TrimSpace(*patch.District)
-	}
-	if patch.StateCode != nil {
-		next.StateCode = strings.TrimSpace(*patch.StateCode)
-	}
-	if patch.Pincode != nil {
-		next.Pincode = *patch.Pincode
-	}
 	if patch.BusinessType != nil {
 		next.BusinessType = *patch.BusinessType
 	}
 	if patch.MedicineSystem != nil {
 		next.MedicineSystem = *patch.MedicineSystem
 	}
-	if err := validateProfile(next); err != nil {
+	for _, f := range []struct{ dst, in *string }{
+		{&next.ContactName, patch.ContactName}, {&next.PhoneE164, patch.PhoneE164}, {&next.City, patch.City},
+		{&next.District, patch.District}, {&next.StateCode, patch.StateCode}, {&next.Pincode, patch.Pincode},
+		{&next.GSTIN, patch.GSTIN}, {&next.AddressLine1, patch.AddressLine1}, {&next.AddressLine2, patch.AddressLine2},
+		{&next.DrugLicenceNumbers, patch.DrugLicenceNumbers}, {&next.ContactPerson, patch.ContactPerson},
+	} {
+		if f.in != nil {
+			*f.dst = *f.in
+		}
+	}
+	next = next.trimmed() // the one normalisation of New and the edit (trim; GSTIN upper case)
+	if err := validateProfile(next, l.phonePolicyOf()); err != nil {
 		return false, err
+	}
+	if patch.PhoneE164 != nil && next.PhoneE164 == "" && l.profile.PhoneE164 != "" {
+		return false, fmt.Errorf("%w: %w: a lead keeps its phone", ErrInvalid, ErrPhoneInvalid)
 	}
 	if patch.Pincode != nil && next.Pincode == "" && l.profile.Pincode != "" {
 		return false, fmt.Errorf("%w: %w: a lead keeps its pincode", ErrInvalid, ErrPincodeInvalid)
@@ -106,7 +109,9 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 func sameProfile(a, b Profile) bool {
 	return a.ContactName == b.ContactName && a.PhoneE164 == b.PhoneE164 && a.City == b.City &&
 		a.District == b.District && a.StateCode == b.StateCode && a.Pincode == b.Pincode &&
-		a.BusinessType == b.BusinessType && a.MedicineSystem == b.MedicineSystem
+		a.BusinessType == b.BusinessType && a.MedicineSystem == b.MedicineSystem &&
+		a.GSTIN == b.GSTIN && a.AddressLine1 == b.AddressLine1 && a.AddressLine2 == b.AddressLine2 &&
+		a.DrugLicenceNumbers == b.DrugLicenceNumbers && a.ContactPerson == b.ContactPerson
 }
 
 // ProfileUpdatedAt is when the contact or profile was last edited by hand; zero when never.

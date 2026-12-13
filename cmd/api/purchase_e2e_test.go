@@ -9,8 +9,8 @@
 // arch-test:raw-sql-justified — the proofs read the stock ledger and the document counters directly: no
 // API lists the movements of a batch by reference, and none shows a counter.
 
-// The Purchase module end to end on a real Postgres: a goods receipt moves the order and Inventory's
-// stock in ONE transaction, a bill splits the GST, a payment settles named bills, a debit note sends
+// The Purchase module end to end on a real Postgres: a goods receipt moves the order at once and Inventory's
+// stock in by event (the saga), a bill splits the GST, a payment settles named bills, a debit note sends
 // quarantined stock back, and each attack (over-receipt, a bill entered twice, an over-allocation) writes
 // nothing.
 
@@ -29,10 +29,13 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
@@ -53,6 +56,7 @@ func newPurchaseRig(t *testing.T) purchaseRig {
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "purchase")
 	r := purchaseRig{f: f, tok: reg.AccessToken, reg: reg}
+	startPurchaseSagaStack(t, f.Pool) // Inventory answers the receipts and returns on the production outbox and router
 	if x := f.authedJSON(t, http.MethodPatch, "/api/v1/tenants/"+reg.TenantID+"/statutory", r.tok,
 		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}); x.status != http.StatusOK {
 		t.Fatalf("company statutory: %d %s", x.status, x.body)
@@ -79,11 +83,21 @@ func intPtr(n int) *int    { return &n }
 
 func (r purchaseRig) post(t *testing.T, path string, body any) (int, map[string]any) {
 	t.Helper()
-	x := r.f.authedJSON(t, http.MethodPost, purchaseBase+path, r.tok, body)
+	return r.send(t, http.MethodPost, path, body)
+}
+
+func (r purchaseRig) patch(t *testing.T, path string, body any) (int, map[string]any) {
+	t.Helper()
+	return r.send(t, http.MethodPatch, path, body)
+}
+
+func (r purchaseRig) send(t *testing.T, method, path string, body any) (int, map[string]any) {
+	t.Helper()
+	x := r.f.authedJSON(t, method, purchaseBase+path, r.tok, body)
 	var out map[string]any
 	if len(x.body) > 0 {
 		if err := json.Unmarshal(x.body, &out); err != nil {
-			t.Fatalf("POST %s: undecodable answer %q: %v", path, x.body, err)
+			t.Fatalf("%s %s: undecodable answer %q: %v", method, path, x.body, err)
 		}
 	}
 	return x.status, out
@@ -127,7 +141,8 @@ func (r purchaseRig) receipt(poID string, qty, free, rejected int64) purchasepor
 
 func (r purchaseRig) batchOf(t *testing.T, grnID string) (id string, onHand, quarantined int64) {
 	t.Helper()
-	lines, _ := r.get(t, "/goods-receipts/"+grnID)["lines"].([]any)
+	// the stock comes in when Inventory has answered the receipt
+	lines, _ := r.waitStatus(t, "/goods-receipts/"+grnID, "received")["lines"].([]any)
 	id, _ = lines[0].(map[string]any)["batch_id"].(string)
 	b := r.f.authedJSON(t, http.MethodGet, "/api/v1/inventory/batches/"+id, r.tok, nil)
 	var dto invports.BatchDto
@@ -267,6 +282,8 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	if st, out = r.post(t, "/debit-notes", note); st != http.StatusCreated || out["number"] != "DN-0001" {
 		t.Fatalf("debit note: %d %v", st, out)
 	}
+	noteID, _ := out["id"].(string)
+	r.waitStatus(t, "/debit-notes/"+noteID, "issued")
 	if _, onHand, q := r.batchOf(t, grn); onHand != 56 || q != 0 {
 		t.Fatalf("after the return: on hand %d quarantined %d, want 56 and 0", onHand, q)
 	}
@@ -382,8 +399,6 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 	}
 }
 
-// ADR 0072 shape: a goods receipt is ONE transaction. On a pool of one connection a step that opened a
-// transaction (or took a second connection) of its own would wait forever; this must complete.
 // PUR-I24: every purchase list takes `q`: a document number of its kind or the start of a supplier's
 // name, any case; a name no supplier starts with is an empty page, never the whole list.
 func TestE2E_Purchase_ListSearch(t *testing.T) {
@@ -431,8 +446,11 @@ func TestE2E_Purchase_ListSearch(t *testing.T) {
 	}
 }
 
-func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *testing.T) {
+// A goods receipt settles as a saga (ADR 0086): each step commits on its own. On a pool of one connection a step that opened a
+// transaction (or took a second connection) of its own would wait forever; this must complete.
+func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *testing.T) {
 	r := newPurchaseRig(t)
+	stack := startPurchaseSagaStack(t, r.f.Pool)
 	cfg := r.f.Pool.Config().Copy()
 	cfg.MaxConns = 1
 	one, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -440,7 +458,7 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *t
 		t.Fatalf("one-connection pool: %v", err)
 	}
 	t.Cleanup(one.Close)
-	app := buildPurchaseApp(one, time.Now)
+	app := wirePurchase(depsOf(one, time.Now))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -452,13 +470,186 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_CompleteOnAOneConnectionPool(t *t
 	if err != nil {
 		t.Fatalf("goods receipt on a one-connection pool: %v", err)
 	}
+	if got.Status != goodsreceipt.StatusPending {
+		t.Fatalf("status %s, want pending", got.Status)
+	}
+	// the answer settles it on the same one-connection pool: a refusal fails the receipt, and the order lock and the
+	// receipt row are taken in one transaction on the one connection
+	stack.pause()
+	failed, err := app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
+		SupplierID: r.supplierID, SupplierRef: "INV-2C", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{
+			Kind: goodsreceipt.LineProduct, ItemID: r.productID, BatchNumber: "LOT-2C", MfgDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), ExpiryDate: exp,
+			MRPPaise: 9000, RatePaise: 4000, ReceivedQty: 5}}})
+	if err != nil {
+		t.Fatalf("second receipt on a one-connection pool: %v", err)
+	}
+	oneTx := pg.NewTransactor(one)
+	fail := purchasecommand.NewFailReceiptHandler(oneTx, purchaseadapters.NewGoodsReceiptRepository(one, oneTx), purchaseadapters.NewPurchaseOrderRepository(one, oneTx), time.Now)
+	if err := fail.Handle(ctx, purchasecommand.FailReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), ReceiptID: failed.ReceiptID,
+		Failure: goodsreceipt.Failure{Code: goodsreceipt.FailureBatchExpired, LineNo: 1}}); err != nil {
+		t.Fatalf("fail a receipt on a one-connection pool: %v", err)
+	}
+	if got := r.get(t, "/goods-receipts/"+failed.ReceiptID.String())["status"]; got != "failed" {
+		t.Fatalf("status %v, want failed", got)
+	}
+	stack.resume()
 	if _, onHand, _ := r.batchOf(t, got.ReceiptID.String()); onHand != 20 {
 		t.Fatalf("on hand %d, want 20", onHand)
 	}
+	// a goods return on the one connection: the quarantine read runs before the transaction, never inside it
+	batchID, _, _ := r.batchOf(t, got.ReceiptID.String())
+	total := int64(84000) // 20 x 40.00 + 5% IGST
+	st, out := r.post(t, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/1C", BillDate: time.Now().UTC().Format(time.DateOnly),
+		InvoiceTotalPaise: &total, Lines: []purchaseports.BillLineRequest{{GRNID: got.ReceiptID.String(), GRNLineNo: 1, Qty: 20}}})
+	if st != http.StatusCreated {
+		t.Fatalf("post bill: %d %v", st, out)
+	}
+	billID, _ := out["id"].(string)
+	if mv := r.f.authedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", r.tok,
+		invports.LogMovementRequest{Type: "quarantine", Quantity: 5, Reason: "damaged"}); mv.status != http.StatusCreated {
+		t.Fatalf("quarantine: %d %s", mv.status, mv.body)
+	}
+	note, err := app.Commands.IssueDebitNote.Handle(ctx, purchasecommand.IssueDebitNoteCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
+		SupplierID: r.supplierID, BillID: billID, Reason: debitnote.ReasonDamaged, Lines: []purchasecommand.DebitNoteLine{{ProductID: r.productID, BatchID: batchID, Qty: 5}}})
+	if err != nil || note.Status != debitnote.StatusPending {
+		t.Fatalf("debit note on a one-connection pool: %+v %v", note, err)
+	}
+	r.waitStatus(t, "/debit-notes/"+note.NoteID.String(), "issued")
 	// a refusal gives the connection back too
 	_, err = app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
 		SupplierID: ids.NewV7().String(), SupplierRef: "X", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{Kind: goodsreceipt.LineProduct, ItemID: r.productID, ReceivedQty: 1}}})
 	if err == nil || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a receipt from an unknown supplier: %v, want a refusal (not a deadline)", err)
+	}
+}
+
+// A receipt line carries the maker printed on a new batch (controller ruling 3, option c): a trader's
+// line names it, a trader's line without the licence (or over its limit) is refused on that line, a
+// packing supplier is neither ordered nor delivers a medicine, and a supplier made without a licence its
+// kind needs is refused on that licence. Each refusal writes nothing.
+func TestE2E_Purchase_ATradersReceiptCarriesThePrintedMaker(t *testing.T) {
+	r := newPurchaseRig(t)
+	newSupplier := func(name, kind, drugLicence string) string {
+		t.Helper()
+		req := purchaseports.SupplierRequest{Name: ptr(name), Kind: ptr(kind), StateCode: ptr("27"), PaymentTermsDays: intPtr(30)}
+		if drugLicence != "" {
+			req.DrugLicence = ptr(drugLicence)
+		}
+		st, out := r.post(t, "/suppliers", req)
+		if st != http.StatusCreated {
+			t.Fatalf("create %s supplier: %d %v", kind, st, out)
+		}
+		id, _ := out["id"].(string)
+		return id
+	}
+	direct := func(supplierID, ref string, line func(*purchaseports.ReceiptLineRequest)) purchaseports.GoodsReceiptRequest {
+		req := r.receipt("", 10, 0, 0)
+		req.SupplierID, req.SupplierRef = supplierID, ref
+		req.Lines[0].POLineNo, req.Lines[0].RatePaise, req.Lines[0].BatchNumber = 0, 4000, "LOT-"+ref
+		line(&req.Lines[0])
+		return req
+	}
+	trader := newSupplier("Trade House", "supplier", "MH-W-20B-54321")
+
+	// a trader's new batch without its manufacturing licence: 422 on the line's member
+	st, out := r.post(t, "/goods-receipts", direct(trader, "T-1", func(l *purchaseports.ReceiptLineRequest) { l.ManufacturerName = "Cipla Ltd" }))
+	wantPurchaseFieldError(t, "a trader's line without the licence", st, out, "lines[0].manufacturing_licence_number", "required")
+	// the product names no manufacturer, so a line without the name is refused on the name
+	st, out = r.post(t, "/goods-receipts", direct(trader, "T-2", func(l *purchaseports.ReceiptLineRequest) { l.ManufacturingLicenceNumber = "MFG/GJ/777" }))
+	wantPurchaseFieldError(t, "a trader's line without the maker's name", st, out, "lines[0].manufacturer_name", "required")
+	// the maker is bounded as the batch column, answered on the line (never a bare invalid_batch)
+	st, out = r.post(t, "/goods-receipts", direct(trader, "T-4", func(l *purchaseports.ReceiptLineRequest) {
+		l.ManufacturerName, l.ManufacturingLicenceNumber = "Cipla Ltd", strings.Repeat("L", 101)
+	}))
+	wantPurchaseFieldError(t, "an over-long licence", st, out, "lines[0].manufacturing_licence_number", "too_long")
+
+	// the line's maker is stamped on the new batch
+	st, out = r.post(t, "/goods-receipts", direct(trader, "T-3", func(l *purchaseports.ReceiptLineRequest) {
+		l.ManufacturerName, l.ManufacturingLicenceNumber = "Cipla Ltd", "MFG/GJ/777"
+	}))
+	if st != http.StatusCreated {
+		t.Fatalf("a trader's receipt with the maker: %d %v", st, out)
+	}
+	grn, _ := out["id"].(string)
+	batchID, _, _ := r.batchOf(t, grn)
+	b := r.f.authedJSON(t, http.MethodGet, "/api/v1/inventory/batches/"+batchID, r.tok, nil)
+	var dto invports.BatchDto
+	if err := json.Unmarshal(b.body, &dto); err != nil || dto.ManufacturerName == nil || *dto.ManufacturerName != "Cipla Ltd" ||
+		dto.ManufacturingLicenceNumber == nil || *dto.ManufacturingLicenceNumber != "MFG/GJ/777" {
+		t.Fatalf("batch maker %s (%v), want Cipla Ltd / MFG/GJ/777", b.body, err)
+	}
+
+	// a packing supplier delivers no medicine: refused on the line's item, received or ordered
+	packing := newSupplier("Carton Co", "packing", "")
+	st, out = r.post(t, "/goods-receipts", direct(packing, "P-1", func(*purchaseports.ReceiptLineRequest) {}))
+	wantPurchaseFieldError(t, "a packing supplier's medicine received", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
+	st, out = r.post(t, "/orders", purchaseports.PurchaseOrderRequest{SupplierID: packing, Lines: []purchaseports.POLineRequest{
+		{Kind: "product", ItemID: r.productID, OrderedQty: 10, RatePaise: 4000}}})
+	wantPurchaseFieldError(t, "a packing supplier's medicine ordered", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
+
+	// a supplier made by hand without a licence its kind needs is refused on each missing licence
+	st, out = r.post(t, "/suppliers", purchaseports.SupplierRequest{Name: ptr("Medisun Labs"), Kind: ptr("manufacturer"), StateCode: ptr("27"),
+		PaymentTermsDays: intPtr(30), DrugLicence: ptr("MH-W-20B-77777")})
+	wantPurchaseFieldError(t, "a manufacturer without its manufacturing licence", st, out, "mfg_licence", "licence_required")
+	if items, _ := r.get(t, "/goods-receipts")["items"].([]any); len(items) != 1 {
+		t.Fatalf("receipts %d, want only the accepted one", len(items))
+	}
+}
+
+// Final review M12 (T3 R3-m1): the supplier-kind rules hold on the edits too, not only on create and
+// receive. A supplier changed by hand to a kind that needs a licence it lacks is refused on that licence;
+// a purchase order edited to a packing supplier, or placed after its supplier became one, is refused on
+// the medicine line.
+func TestE2E_Purchase_TheSupplierKindRulesHoldOnEveryEdit(t *testing.T) {
+	r := newPurchaseRig(t)
+	created := func(what string, st int, out map[string]any) string {
+		t.Helper()
+		if st != http.StatusCreated {
+			t.Fatalf("%s: %d %v", what, st, out)
+		}
+		id, _ := out["id"].(string)
+		return id
+	}
+	st, out := r.post(t, "/suppliers", purchaseports.SupplierRequest{Name: ptr("Trade House"), Kind: ptr("supplier"),
+		StateCode: ptr("27"), PaymentTermsDays: intPtr(30), DrugLicence: ptr("MH-W-20B-54321")})
+	trader := created("a trader", st, out)
+	st, out = r.post(t, "/suppliers", purchaseports.SupplierRequest{Name: ptr("Carton Co"), Kind: ptr("packing"),
+		StateCode: ptr("27"), PaymentTermsDays: intPtr(30)})
+	packing := created("a packing supplier", st, out)
+
+	// the supplier PATCH: a trader made a manufacturer needs its manufacturing licence
+	st, out = r.patch(t, "/suppliers/"+trader, purchaseports.SupplierRequest{Kind: ptr("manufacturer")})
+	wantPurchaseFieldError(t, "a trader made a manufacturer without its licence", st, out, "mfg_licence", "licence_required")
+
+	// the purchase order edit: a medicine order moved to the packing supplier
+	order := func() purchaseports.PurchaseOrderRequest {
+		return purchaseports.PurchaseOrderRequest{SupplierID: trader, Lines: []purchaseports.POLineRequest{
+			{Kind: "product", ItemID: r.productID, OrderedQty: 10, RatePaise: 4000}}}
+	}
+	st, out = r.post(t, "/orders", order())
+	draft := created("a draft order", st, out)
+	moved := order()
+	moved.SupplierID = packing
+	st, out = r.patch(t, "/orders/"+draft, moved)
+	wantPurchaseFieldError(t, "a medicine order moved to a packing supplier", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
+
+	// the placement: the order's supplier became a packing supplier after the draft
+	st, out = r.patch(t, "/suppliers/"+trader, purchaseports.SupplierRequest{Kind: ptr("packing")})
+	if st != http.StatusOK {
+		t.Fatalf("the trader made a packing supplier: %d %v", st, out)
+	}
+	st, out = r.post(t, "/orders/"+draft+"/placements", nil)
+	wantPurchaseFieldError(t, "placing a medicine order with a packing supplier", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
+	if o := r.get(t, "/orders/"+draft); o["state"] != "draft" {
+		t.Fatalf("the refused order is %v, want still a draft", o["state"])
+	}
+}
+
+// wantPurchaseFieldError asserts 422 validation_failed with errors[key] = [code].
+func wantPurchaseFieldError(t *testing.T, what string, st int, out map[string]any, key, code string) {
+	t.Helper()
+	errs, _ := out["errors"].(map[string]any)
+	if got, _ := errs[key].([]any); st != http.StatusUnprocessableEntity || codeOf(out) != "validation_failed" || len(got) != 1 || got[0] != code {
+		t.Fatalf("%s: %d %v, want 422 validation_failed %s: [%s]", what, st, out, key, code)
 	}
 }

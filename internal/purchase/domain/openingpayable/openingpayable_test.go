@@ -1,0 +1,187 @@
+package openingpayable_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
+)
+
+type opt func(*openingpayable.NewInput)
+
+func date(s string) time.Time {
+	d, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		panic(err)
+	}
+	return d
+}
+
+func billDate(s string) opt { return func(in *openingpayable.NewInput) { in.BillDate = date(s) } }
+func dueOn(s string) opt    { return func(in *openingpayable.NewInput) { in.DueOn = date(s) } }
+func terms(d int) opt       { return func(in *openingpayable.NewInput) { in.TermsDays = d } }
+func open(p int64) opt      { return func(in *openingpayable.NewInput) { in.OpenPaise = p } }
+func kind(k string) opt {
+	return func(in *openingpayable.NewInput) { in.Kind = openingpayable.Kind(k) }
+}
+func number(n string) opt { return func(in *openingpayable.NewInput) { in.Number = n } }
+
+func input(opts ...opt) openingpayable.NewInput {
+	in := openingpayable.NewInput{
+		ID:         "0193a1b2-0000-7000-8000-000000000001",
+		TenantID:   "0193a1b2-0000-7000-8000-0000000000aa",
+		SupplierID: "0193a1b2-0000-7000-8000-0000000000bb",
+		Kind:       openingpayable.KindBill,
+		Number:     "INV/25-26/0042",
+		BillDate:   date("2026-03-01"),
+		OpenPaise:  100000,
+		ImportID:   "0193a1b2-0000-7000-8000-0000000000cc",
+		Actor:      "0193a1b2-0000-7000-8000-0000000000dd",
+		Now:        time.Date(2026, 4, 1, 9, 30, 0, 0, time.UTC),
+	}
+	for _, o := range opts {
+		o(&in)
+	}
+	return in
+}
+
+func TestNew_DueDateDefaultsToBillDatePlusTerms(t *testing.T) {
+	t.Parallel()
+	r, err := openingpayable.New(input(billDate("2026-04-10"), terms(30), open(250000)))
+	require.NoError(t, err)
+	require.Equal(t, date("2026-05-10"), r.DueOn())
+}
+
+func TestNew_AGivenDueDateIsKept(t *testing.T) {
+	t.Parallel()
+	r, err := openingpayable.New(input(billDate("2026-04-10"), terms(30), dueOn("2026-04-25")))
+	require.NoError(t, err)
+	require.Equal(t, date("2026-04-25"), r.DueOn())
+}
+
+func TestNew_NegativeOpenIsACredit(t *testing.T) {
+	t.Parallel()
+	r, err := openingpayable.New(input(open(-250000)))
+	require.NoError(t, err)
+	require.True(t, r.IsCredit())
+
+	owed, err := openingpayable.New(input(open(250000)))
+	require.NoError(t, err)
+	require.False(t, owed.IsCredit())
+}
+
+func TestNew_ABillNeedsANumber(t *testing.T) {
+	t.Parallel()
+	_, err := openingpayable.New(input(kind("bill"), number("")))
+	require.ErrorIs(t, err, openingpayable.ErrInvalid)
+	_, err = openingpayable.New(input(kind("bill"), number("   ")))
+	require.ErrorIs(t, err, openingpayable.ErrInvalid)
+}
+
+func TestNew_ADifferenceNeedsNone(t *testing.T) {
+	t.Parallel()
+	r, err := openingpayable.New(input(kind("difference"), number("")))
+	require.NoError(t, err)
+	require.Equal(t, openingpayable.KindDifference, r.Kind())
+	require.Empty(t, r.Number())
+}
+
+func TestNew_Refusals(t *testing.T) {
+	t.Parallel()
+	for name, o := range map[string]opt{
+		"zero open":            open(0),
+		"unknown kind":         kind("invoice"),
+		"no bill date":         func(in *openingpayable.NewInput) { in.BillDate = time.Time{} },
+		"due before the bill":  dueOn("2026-02-28"),
+		"negative terms":       terms(-1),
+		"terms over a year":    terms(366),
+		"number too long":      number(strings.Repeat("9", openingpayable.MaxNumberChars+1)),
+		"supplier not a uuid":  func(in *openingpayable.NewInput) { in.SupplierID = "supplier-1" },
+		"import id not a uuid": func(in *openingpayable.NewInput) { in.ImportID = "" },
+		"no author":            func(in *openingpayable.NewInput) { in.Actor = "" },
+		"two authors":          func(in *openingpayable.NewInput) { in.OperatorPersonID = "0193a1b2-0000-7000-8000-0000000000ee" },
+		"operator not a uuid":  func(in *openingpayable.NewInput) { in.Actor, in.OperatorPersonID = "", "op-1" },
+		"no id":                func(in *openingpayable.NewInput) { in.ID = "" },
+		"no tenant":            func(in *openingpayable.NewInput) { in.TenantID = "" },
+		"no clock":             func(in *openingpayable.NewInput) { in.Now = time.Time{} },
+	} {
+		_, err := openingpayable.New(input(o))
+		require.ErrorIs(t, err, openingpayable.ErrInvalid, name)
+	}
+}
+
+func TestNew_KeepsTheImportedValues(t *testing.T) {
+	t.Parallel()
+	amount := int64(300000)
+	in := input(number("  INV-7  "), func(in *openingpayable.NewInput) {
+		in.BillAmountPaise = &amount
+		in.BillDate = time.Date(2026, 3, 1, 18, 45, 0, 0, time.FixedZone("IST", 330*60))
+	})
+	r, err := openingpayable.New(in)
+	require.NoError(t, err)
+	require.Equal(t, "INV-7", r.Number())
+	require.Equal(t, date("2026-03-01"), r.BillDate(), "a bill date is the calendar date as written")
+	require.Equal(t, int64(100000), r.OpenPaise())
+	require.NotNil(t, r.BillAmountPaise())
+	amount = 1 // the caller's pointer never reaches inside
+	require.Equal(t, int64(300000), *r.BillAmountPaise())
+	require.Equal(t, in.ImportID, r.ImportID())
+	require.Equal(t, in.Actor, r.CreatedBy())
+	require.Equal(t, in.Now, r.CreatedAt())
+}
+
+func TestNew_StartsWithEverythingOpen(t *testing.T) {
+	t.Parallel()
+	p, err := openingpayable.New(input(open(250000)))
+	require.NoError(t, err)
+	require.Equal(t, int64(0), p.PaidPaise())
+	require.Equal(t, int64(250000), p.OutstandingPaise())
+
+	advance, err := openingpayable.New(input(open(-40000)))
+	require.NoError(t, err)
+	require.Equal(t, int64(-40000), advance.OutstandingPaise(), "an advance paid stands to the company's credit")
+}
+
+func TestApplyPayment_TakesOffWhatIsOwed(t *testing.T) {
+	t.Parallel()
+	p, err := openingpayable.New(input(open(250000)))
+	require.NoError(t, err)
+	later := time.Date(2026, 5, 2, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, p.ApplyPayment(100000, later))
+	require.NoError(t, p.ApplyPayment(150000, later))
+	require.Equal(t, int64(250000), p.PaidPaise())
+	require.Equal(t, int64(0), p.OutstandingPaise())
+	require.Equal(t, int64(250000), p.OpenPaise(), "the imported open amount never changes")
+	require.Equal(t, int64(2), p.Version())
+	require.Equal(t, later, p.UpdatedAt())
+}
+
+func TestApplyPayment_Refusals(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 5, 2, 10, 0, 0, 0, time.UTC)
+	p, err := openingpayable.New(input(open(250000)))
+	require.NoError(t, err)
+	require.ErrorIs(t, p.ApplyPayment(250001, now), openingpayable.ErrExceedsOutstanding)
+	require.ErrorIs(t, p.ApplyPayment(0, now), openingpayable.ErrInvalid)
+	require.ErrorIs(t, p.ApplyPayment(-5, now), openingpayable.ErrInvalid)
+	require.Equal(t, int64(250000), p.OutstandingPaise(), "a refused payment moves nothing")
+
+	advance, err := openingpayable.New(input(open(-40000)))
+	require.NoError(t, err)
+	require.ErrorIs(t, advance.ApplyPayment(100, now), openingpayable.ErrExceedsOutstanding, "an advance owes nothing to pay")
+}
+
+// An import LeadKart staff run inside the company's operator scope has no membership there: the entry
+// names the operator's person instead (ADR 0080's creator rule; preflight H1).
+func TestNew_AStaffImportNamesTheOperator(t *testing.T) {
+	t.Parallel()
+	r, err := openingpayable.New(input(func(in *openingpayable.NewInput) {
+		in.Actor, in.OperatorPersonID = "", "0193a1b2-0000-7000-8000-0000000000ee"
+	}))
+	require.NoError(t, err)
+	require.Empty(t, r.CreatedBy())
+	require.Equal(t, "0193a1b2-0000-7000-8000-0000000000ee", r.OperatorPersonID())
+}

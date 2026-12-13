@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -521,6 +523,9 @@ func handleLogCall(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, LeadID: id, Outcome: outcome, Notes: req.Notes, LoggedByMembershipID: c.MembershipID,
 			OnlyAssignedTo: scope,
 		})
+		if completenesshttp.WriteProblem(w, err) { // a lead without a phone cannot be called
+			return
+		}
 		switch {
 		case errors.Is(err, command.ErrLeadNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
@@ -660,9 +665,15 @@ func parseListFilter(params url.Values) (crmlead.ListFilter, error) {
 	if s := strings.TrimSpace(params.Get("source")); s != "" {
 		src, err := crmlead.ParseSource(s)
 		if err != nil {
-			return crmlead.ListFilter{}, filterError{code: errCodeInvalidSource, msg: "source must be purchased or manual"}
+			return crmlead.ListFilter{}, filterError{code: errCodeInvalidSource, msg: "source must be purchased, manual or imported"}
 		}
 		f.Source = src
+	}
+	if s := strings.TrimSpace(params.Get("missing")); s != "" {
+		if !slices.Contains(crmlead.GapFields(), s) {
+			return crmlead.ListFilter{}, filterError{code: errCodeInvalidMissingFilter, msg: "missing must be one of " + strings.Join(crmlead.GapFields(), ", ")}
+		}
+		f.Missing = s // the converted leads (customers) that lack it
 	}
 	if err := parseHandover(params, &f); err != nil {
 		return crmlead.ListFilter{}, err
@@ -755,13 +766,17 @@ func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, er
 // Per STRICT CQRS the write aggregate never reaches the port — the
 // projection lives in query.projectLead; this is a trivial copy.
 func leadViewToDto(v query.LeadView) LeadDto {
+	var phone *string
+	if v.PhoneE164 != "" {
+		phone = &v.PhoneE164
+	}
 	return LeadDto{
 		ID:                      v.ID,
 		TenantID:                v.TenantID,
 		Stage:                   v.Stage,
 		Temperature:             v.Temperature,
 		ContactName:             v.ContactName,
-		PhoneE164:               v.PhoneE164,
+		PhoneE164:               phone,
 		City:                    v.City,
 		District:                v.District,
 		StateCode:               v.StateCode,
@@ -776,12 +791,18 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		GstVerified:             v.GstVerified,
 		ProductRanges:           v.ProductRanges,
 		DosageForms:             v.DosageForms,
+		GSTIN:                   v.GSTIN,
+		AddressLine1:            v.AddressLine1,
+		AddressLine2:            v.AddressLine2,
+		DrugLicenceNumbers:      v.DrugLicenceNumbers,
+		ContactPerson:           v.ContactPerson,
 		ExtraProfile:            v.ExtraProfile,
 		AssigneeMembershipID:    v.AssigneeMembershipID,
 		AssignedAt:              v.AssignedAt,
 		Source:                  v.Source,
 		SourcePurchaseID:        v.SourcePurchaseID,
 		SourcePlatformLeadID:    v.SourcePlatformLeadID,
+		ImportID:                v.ImportID,
 		ConvertedAt:             v.ConvertedAt,
 		ConvertedByMembershipID: v.ConvertedByMembershipID,
 		LostAt:                  v.LostAt,
@@ -792,5 +813,8 @@ func leadViewToDto(v query.LeadView) LeadDto {
 
 		ProfileUpdatedAt:             v.ProfileUpdatedAt,
 		ProfileUpdatedByMembershipID: v.ProfileUpdatedByMembershipID,
+
+		MissingFields: completeness.GapsOf(completeness.KindCustomer, v.MissingFields),
+		Incomplete:    len(v.MissingFields) > 0,
 	}
 }

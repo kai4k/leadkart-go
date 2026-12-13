@@ -10,10 +10,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -31,9 +31,13 @@ type ReserveLine struct {
 }
 
 // mayAllocate is the DPCO rule at the point stock is allocated: the batch's printed MRP covers the
-// line's sale rate.
+// line's sale rate. A batch without an MRP (an imported batch, its mrp missing) covers no rate.
 func (l ReserveLine) mayAllocate(b *batch.Batch) bool {
-	return l.UnitSalePaise <= 0 || b.MRPPaise() >= l.UnitSalePaise
+	if l.UnitSalePaise <= 0 {
+		return true
+	}
+	mrp, ok := b.MRPPaise()
+	return ok && mrp >= l.UnitSalePaise
 }
 
 // ErrSaleAboveMrp is an allocation of a batch whose printed MRP is below the line's sale rate
@@ -54,10 +58,16 @@ type ReserveOrderStockCommand struct {
 // lines were fully reserved; AlreadyReserved signals an idempotent no-op (the
 // order was reserved by a prior delivery); Shortfalls is non-empty when stock
 // was insufficient (nothing reserved — a StockReservationFailedV1 was emitted).
+// When a short line has units in a batch without an expiry or an MRP (an imported
+// batch, which FEFO never offers), Gap names that batch: the gap to fill for the
+// order to be served. The shortfall is handled either way (never an error, so a
+// redelivery cannot emit it twice); GapUnknown is a failed gap lookup, for the log.
 type ReserveOrderStockResult struct {
 	Reserved        bool
 	AlreadyReserved bool
 	Shortfalls      []integrationevents.ReservationShortfall
+	Gap             *completeness.MissingError
+	GapUnknown      error
 }
 
 // ReserveOrderStockHandler reserves stock for a confirmed order. Multi-batch,
@@ -73,23 +83,23 @@ type ReserveOrderStockHandler struct {
 	movements     stockmovement.Repository
 	ledger        ReservationLedger
 	enqueuer      OutboxEnqueuer
-	window        sellability.Resolver
+	policy        PolicyReader
 	now           func() time.Time
 	newMovementID func() stockmovement.ID
 }
 
 // NewReserveOrderStockHandler wires the handler. newMovementID is required
-// (TestArch_HandlersInjectIDFactory); now nil → time.Now.
-func NewReserveOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, enqueuer OutboxEnqueuer, window sellability.Resolver, now func() time.Time, newMovementID func() stockmovement.ID) ReserveOrderStockHandler {
+// (TestArch_HandlersInjectIDFactory);.
+func NewReserveOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, enqueuer OutboxEnqueuer, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ReserveOrderStockHandler {
 	if newMovementID == nil {
 		panic("command: NewReserveOrderStockHandler newMovementID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewReserveOrderStockHandler now required")
 	}
 	return ReserveOrderStockHandler{
 		uow: uow, batches: batches, movements: movements, ledger: ledger,
-		enqueuer: enqueuer, window: window, now: now, newMovementID: newMovementID,
+		enqueuer: enqueuer, policy: policy, now: now, newMovementID: newMovementID,
 	}
 }
 
@@ -125,7 +135,7 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 
 	now := h.now()
 	// The ONE expiry bound: FEFO never offers a batch past the company cut-off.
-	w, err := h.window.Resolve(ctx, cmd.TenantID)
+	w, err := saleWindow(ctx, h.policy, cmd.TenantID, now)
 	if err != nil {
 		return ReserveOrderStockResult{}, fmt.Errorf("reserve order stock: %w", err)
 	}
@@ -137,7 +147,9 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 		if eerr := h.emitShortfall(ctx, cmd, shortfalls, now); eerr != nil {
 			return ReserveOrderStockResult{}, eerr
 		}
-		return ReserveOrderStockResult{Shortfalls: shortfalls}, nil
+		// The shortfall is committed; a batch waiting for its expiry or MRP is named in the result.
+		gap, gerr := h.gapOf(ctx, cmd.TenantID, shortfalls, w.MinSellable)
+		return ReserveOrderStockResult{Shortfalls: shortfalls, Gap: gap, GapUnknown: gerr}, nil
 	}
 
 	if err := h.apply(ctx, cmd, plan, now, w.Today); err != nil {
@@ -152,7 +164,7 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 // full plan (shortfalls empty) or the shortfalls (plan ignored). A batch whose
 // printed MRP is below the line's sale rate is never allocated (DPCO): its units
 // do not count as available, so a line only such stock could fill is a shortfall.
-func (h ReserveOrderStockHandler) plan(ctx context.Context, cmd ReserveOrderStockCommand, w sellability.Window) ([]allocation, []integrationevents.ReservationShortfall, error) {
+func (h ReserveOrderStockHandler) plan(ctx context.Context, cmd ReserveOrderStockCommand, w batch.SaleWindow) ([]allocation, []integrationevents.ReservationShortfall, error) {
 	var plan []allocation
 	var shortfalls []integrationevents.ReservationShortfall
 	for _, line := range cmd.Lines {
@@ -204,7 +216,7 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 		// The window is resolved AGAIN inside the transaction: the plan was made before it,
 		// and the business day or the company rule may have moved since (review S6). A batch
 		// that is no longer sellable is refused (the retry plans again and sees the shortfall).
-		w, werr := h.window.Resolve(ctx, cmd.TenantID)
+		w, werr := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
 		if werr != nil {
 			return fmt.Errorf("reserve order stock: %w", werr)
 		}
@@ -217,15 +229,19 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 		for _, a := range ordered {
 			var loaded *batch.Batch
 			updErr := h.batches.UpdateByID(ctx, cmd.TenantID, a.batchID, func(b *batch.Batch) (bool, error) {
+				if !b.HasExpiry() {
+					return false, missingExpiry(b)
+				}
 				if !w.IsSellable(b.ExpiryDate()) {
 					return false, fmt.Errorf("%w: batch %s is no longer sellable", batch.ErrExpired, a.batchID)
 				}
 				// DPCO, re-checked on the locked row: the printed MRP covers the sale rate.
 				if !(ReserveLine{UnitSalePaise: a.unitSalePaise}).mayAllocate(b) {
-					return false, fmt.Errorf("%w: batch %s is printed at %d paise, below the sale rate %d", ErrSaleAboveMrp, a.batchID, b.MRPPaise(), a.unitSalePaise)
+					mrp, _ := b.MRPPaise()
+					return false, fmt.Errorf("%w: batch %s is printed at %d paise, below the sale rate %d", ErrSaleAboveMrp, a.batchID, mrp, a.unitSalePaise)
 				}
 				if merr := b.ApplyMovement(batch.MovementReservation, a.quantity, now, today); merr != nil {
-					return false, merr
+					return false, namedExpiryGap(b, merr)
 				}
 				loaded = b
 				return true, nil
@@ -257,6 +273,22 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 		return err
 	}
 	return nil
+}
+
+// gapOf names a batch that holds free units of the first short product that has one but lacks an
+// expiry or an MRP: FEFO never offers such a batch (the invoice would refuse it), so it is the gap
+// that stopped the order. nil when no short product has one (the stock is simply not there).
+func (h ReserveOrderStockHandler) gapOf(ctx context.Context, tenantID tenant.ID, shortfalls []integrationevents.ReservationShortfall, minSellable time.Time) (*completeness.MissingError, error) {
+	for _, s := range shortfalls {
+		waiting, err := h.batches.ListIncompleteForProduct(ctx, tenantID, product.ID(s.ProductID.String()), minSellable)
+		if err != nil {
+			return nil, fmt.Errorf("reserve order stock: incomplete batches %s: %w", s.ProductID, err)
+		}
+		if len(waiting) > 0 {
+			return missingOnBatch(waiting[0]), nil
+		}
+	}
+	return nil, nil //nolint:nilnil // nil gap is "the stock is simply not there", by contract
 }
 
 // emitShortfall publishes StockReservationFailedV1 to the outbox (nothing was

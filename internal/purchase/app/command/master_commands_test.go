@@ -1,10 +1,12 @@
 package command_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
@@ -146,7 +148,15 @@ func TestCreatePurchaseOrderHandler_Refusals(t *testing.T) {
 	w.products.products[w.productID] = command.ItemFacts{Name: "Old", Active: false}
 	_, err = create.Handle(t.Context(), cmd(sup.String(), line))
 	require.ErrorIs(t, err, command.ErrProductInactive)
-	w.products.products[w.productID] = command.ItemFacts{Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, Active: true}
+	// H2: a product imported without a GST rate is refused here, in the app layer, never taxed at 0%;
+	// a missing HSN alone does not stop it
+	w.products.products[w.productID] = command.ItemFacts{Name: "NEMOCIN 500 INJ", Active: true}
+	_, err = create.Handle(t.Context(), cmd(sup.String(), line))
+	gap, isGap := errors.AsType[*completeness.MissingError](err)
+	require.True(t, isGap, "%v", err)
+	require.Equal(t, completeness.MissingError{Kind: completeness.KindProduct, RecordID: w.productID, RecordName: "NEMOCIN 500 INJ",
+		Field: "gst_rate", Action: completeness.ActionPurchasing}, *gap)
+	w.products.products[w.productID] = command.ItemFacts{Name: "Paracetamol 500", HSN: "3004", GSTRateBps: 500, GSTRateSet: true, Active: true}
 
 	ok, err := create.Handle(t.Context(), cmd(sup.String(), line))
 	require.NoError(t, err)
@@ -188,4 +198,50 @@ func TestChangePurchaseOrderHandler_Lifecycle(t *testing.T) {
 	require.Equal(t, "rush", w.orders.Orders[d2.OrderID].Notes())
 	l, _ := w.orders.Orders[d2.OrderID].Line(1)
 	require.EqualValues(t, 20, l.OrderedQty)
+}
+
+// A packing or other supplier delivers no medicine, so it is not ordered one either: the same 422 on the
+// line as the goods receipt (controller ruling, fix round 3), at create, edit and place. A licence gap
+// does not stop an order, only receiving the goods.
+func TestPurchaseOrder_AMedicineOnlyFromAKindThatSuppliesIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	create, change := w.orderHandlers()
+	carton := w.carton(0)
+	packing := w.packingMaker("29").String()
+	lines := []command.POLine{
+		{Kind: purchaseorder.LineMaterial, ItemID: carton.String(), OrderedQty: 5, RatePaise: 200},
+		{Kind: purchaseorder.LineProduct, ItemID: w.productID, OrderedQty: 1, RatePaise: 1},
+	}
+	refused := command.LineError{Index: 1, Field: "item_id", Code: command.CodeSupplierKindCannotSupplyMedicine}
+
+	_, err := create.Handle(t.Context(), command.CreatePurchaseOrderCommand{TenantID: w.tenantID, Actor: w.actor,
+		POHeader: command.POHeader{SupplierID: packing, Lines: lines}})
+	lineErr, ok := errors.AsType[*command.LineError](err)
+	require.True(t, ok, "create: got %v", err)
+	require.Equal(t, refused, *lineErr)
+
+	// a trader imported without its drug licence is still ordered a medicine (the gap blocks receiving)
+	trader := w.importedTrader("").String()
+	draft, err := create.Handle(t.Context(), command.CreatePurchaseOrderCommand{TenantID: w.tenantID, Actor: w.actor,
+		POHeader: command.POHeader{SupplierID: trader, Lines: lines}})
+	require.NoError(t, err)
+
+	_, err = change.Handle(t.Context(), command.ChangePurchaseOrderCommand{TenantID: w.tenantID, OrderID: draft.OrderID, Change: command.POEdit,
+		Edit: command.POHeader{SupplierID: packing, Lines: lines}})
+	lineErr, ok = errors.AsType[*command.LineError](err)
+	require.True(t, ok, "edit: got %v", err)
+	require.Equal(t, refused, *lineErr)
+
+	// the trader turns out to be a packing supplier before the order is placed
+	d := w.suppliers.Suppliers[supplier.ID(trader)].Details()
+	d.Kind = supplier.KindPacking
+	_, err = command.NewChangeSupplierHandler(w.suppliers, clock).Handle(t.Context(), command.ChangeSupplierCommand{TenantID: w.tenantID,
+		SupplierID: supplier.ID(trader), Change: command.SupplierUpdate, Details: d})
+	require.NoError(t, err)
+	_, err = change.Handle(t.Context(), command.ChangePurchaseOrderCommand{TenantID: w.tenantID, OrderID: draft.OrderID, Change: command.POPlace})
+	lineErr, ok = errors.AsType[*command.LineError](err)
+	require.True(t, ok, "place: got %v", err)
+	require.Equal(t, refused, *lineErr)
+	require.Equal(t, purchaseorder.StateDraft, w.orders.Orders[draft.OrderID].State())
 }

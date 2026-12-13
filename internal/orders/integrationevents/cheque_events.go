@@ -1,6 +1,10 @@
 package integrationevents
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // The cheque register's events (design cheque-deposits-design.md). All TenantScoped. Tasks reacts
 // to a Section 138 bounce and to a notice sent (a follow-up work item); Notifications tells the
@@ -9,7 +13,7 @@ import "time"
 // ChequeRecordedV1 signals a cheque was logged.
 type ChequeRecordedV1 struct {
 	ChequeID       string    `json:"cheque_id"`
-	TenantID       string    `json:"tenant_id"`
+	TenantIDClaim  uuid.UUID `json:"tenant_id"`
 	CustomerLeadID string    `json:"customer_lead_id"`
 	AmountPaise    int64     `json:"amount_paise"`
 	PostDated      bool      `json:"post_dated"`
@@ -25,13 +29,13 @@ func (ChequeRecordedV1) Topic() string { return TopicChequeRecordedV1 }
 // OccurredAt returns the domain timestamp.
 func (e ChequeRecordedV1) OccurredAt() time.Time { return e.RecordedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e ChequeRecordedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e ChequeRecordedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // ChequeDepositedV1 signals a cheque was put to the bank (again, on a re-presentation).
 type ChequeDepositedV1 struct {
 	ChequeID       string    `json:"cheque_id"`
-	TenantID       string    `json:"tenant_id"`
+	TenantIDClaim  uuid.UUID `json:"tenant_id"`
 	CustomerLeadID string    `json:"customer_lead_id"`
 	Presentation   int       `json:"presentation"`
 	DepositedAtUTC time.Time `json:"deposited_at_utc"`
@@ -46,13 +50,13 @@ func (ChequeDepositedV1) Topic() string { return TopicChequeDepositedV1 }
 // OccurredAt returns the domain timestamp.
 func (e ChequeDepositedV1) OccurredAt() time.Time { return e.DepositedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e ChequeDepositedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e ChequeDepositedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // ChequeClearedV1 signals a deposited cheque became money (its payments are written).
 type ChequeClearedV1 struct {
 	ChequeID       string    `json:"cheque_id"`
-	TenantID       string    `json:"tenant_id"`
+	TenantIDClaim  uuid.UUID `json:"tenant_id"`
 	CustomerLeadID string    `json:"customer_lead_id"`
 	AmountPaise    int64     `json:"amount_paise"`
 	ClearedAtUTC   time.Time `json:"cleared_at_utc"`
@@ -67,15 +71,15 @@ func (ChequeClearedV1) Topic() string { return TopicChequeClearedV1 }
 // OccurredAt returns the domain timestamp.
 func (e ChequeClearedV1) OccurredAt() time.Time { return e.ClearedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e ChequeClearedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e ChequeClearedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // ChequeBouncedV1 signals the bank returned a cheque. S138Eligible starts the legal clock: the
 // demand notice is due 30 days after MemoReceivedOn.
 type ChequeBouncedV1 struct {
-	ChequeID       string `json:"cheque_id"`
-	TenantID       string `json:"tenant_id"`
-	CustomerLeadID string `json:"customer_lead_id"`
+	ChequeID       string    `json:"cheque_id"`
+	TenantIDClaim  uuid.UUID `json:"tenant_id"`
+	CustomerLeadID string    `json:"customer_lead_id"`
 	// Presentation is the presentation that came back: (cheque, presentation) names this return, so a
 	// second bounce of the same cheque has its own follow-ups.
 	Presentation   int       `json:"presentation"`
@@ -99,14 +103,14 @@ func (ChequeBouncedV1) Topic() string { return TopicChequeBouncedV1 }
 // OccurredAt returns the domain timestamp.
 func (e ChequeBouncedV1) OccurredAt() time.Time { return e.BouncedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e ChequeBouncedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e ChequeBouncedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // ChequeNoticeSentV1 signals the Section 138 demand notice was recorded. When ServedOn is set the
 // drawer has 15 days from it to pay, and the complaint window follows.
 type ChequeNoticeSentV1 struct {
 	ChequeID       string     `json:"cheque_id"`
-	TenantID       string     `json:"tenant_id"`
+	TenantIDClaim  uuid.UUID  `json:"tenant_id"`
 	CustomerLeadID string     `json:"customer_lead_id"`
 	Presentation   int        `json:"presentation"`
 	SentOn         time.Time  `json:"sent_on"`
@@ -124,14 +128,14 @@ func (ChequeNoticeSentV1) Topic() string { return TopicChequeNoticeSentV1 }
 // OccurredAt returns the domain timestamp.
 func (e ChequeNoticeSentV1) OccurredAt() time.Time { return e.SentOn }
 
-// TenantIDString satisfies [TenantScoped].
-func (e ChequeNoticeSentV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e ChequeNoticeSentV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // ChequeSettledV1 signals the drawer paid after the bounce of Presentation: its Section 138 clock
 // stopped, so its legal follow-ups are done.
 type ChequeSettledV1 struct {
 	ChequeID       string    `json:"cheque_id"`
-	TenantID       string    `json:"tenant_id"`
+	TenantIDClaim  uuid.UUID `json:"tenant_id"`
 	CustomerLeadID string    `json:"customer_lead_id"`
 	Presentation   int       `json:"presentation"`
 	SettledOn      time.Time `json:"settled_on"`
@@ -148,14 +152,14 @@ func (ChequeSettledV1) Topic() string { return TopicChequeSettledV1 }
 // OccurredAt returns the domain timestamp.
 func (e ChequeSettledV1) OccurredAt() time.Time { return e.SettledOn }
 
-// TenantIDString satisfies [TenantScoped].
-func (e ChequeSettledV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e ChequeSettledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // ChequeRepresentedV1 signals a bounced cheque went back into hand to be presented again: the legal
 // follow-ups of BouncedPresentation end (a new bounce of Presentation starts its own).
 type ChequeRepresentedV1 struct {
 	ChequeID            string    `json:"cheque_id"`
-	TenantID            string    `json:"tenant_id"`
+	TenantIDClaim       uuid.UUID `json:"tenant_id"`
 	CustomerLeadID      string    `json:"customer_lead_id"`
 	Presentation        int       `json:"presentation"`
 	BouncedPresentation int       `json:"bounced_presentation"`
@@ -173,14 +177,14 @@ func (ChequeRepresentedV1) Topic() string { return TopicChequeRepresentedV1 }
 // OccurredAt returns the domain timestamp.
 func (e ChequeRepresentedV1) OccurredAt() time.Time { return e.RepresentedAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e ChequeRepresentedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e ChequeRepresentedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // ChequeComplaintFiledV1 signals the Section 138 complaint of the bounce of Presentation was filed: its
 // legal follow-ups are done.
 type ChequeComplaintFiledV1 struct {
 	ChequeID       string    `json:"cheque_id"`
-	TenantID       string    `json:"tenant_id"`
+	TenantIDClaim  uuid.UUID `json:"tenant_id"`
 	CustomerLeadID string    `json:"customer_lead_id"`
 	Presentation   int       `json:"presentation"`
 	FiledOn        time.Time `json:"filed_on"`
@@ -197,8 +201,8 @@ func (ChequeComplaintFiledV1) Topic() string { return TopicChequeComplaintFiledV
 // OccurredAt returns the domain timestamp.
 func (e ChequeComplaintFiledV1) OccurredAt() time.Time { return e.FiledOn }
 
-// TenantIDString satisfies [TenantScoped].
-func (e ChequeComplaintFiledV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e ChequeComplaintFiledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = ChequeComplaintFiledV1{}

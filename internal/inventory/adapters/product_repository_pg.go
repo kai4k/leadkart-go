@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
@@ -65,7 +67,7 @@ func (r *ProductRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 
 func (r *ProductRepository) updateOnTx(ctx context.Context, tx pgx.Tx, id product.ID, updateFn func(*product.Product) (bool, error)) error {
 	q := r.q.WithTx(tx)
-	p, err := loadProduct(ctx, q, id)
+	p, err := loadProductForUpdate(ctx, q, id)
 	if err != nil {
 		return err
 	}
@@ -169,6 +171,21 @@ func (r *ProductRepository) ListPage(ctx context.Context, tenantID tenant.ID, fi
 
 // ----- Helpers ---------------------------------------------------------------
 
+func loadProductForUpdate(ctx context.Context, q *db.Queries, id product.ID) (*product.Product, error) {
+	uid, err := uuid.Parse(id.String())
+	if err != nil {
+		return nil, fmt.Errorf("product repo: parse id %q: %w", id, err)
+	}
+	row, err := q.GetProductByIDForUpdate(ctx, pgconv.PgUUID(uid))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, product.ErrNotFound
+		}
+		return nil, fmt.Errorf("product repo: lock by id: %w", err)
+	}
+	return rowToProduct(db.InventoryProduct(row))
+}
+
 func loadProduct(ctx context.Context, q *db.Queries, id product.ID) (*product.Product, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
@@ -205,20 +222,23 @@ func insertProductRow(ctx context.Context, q *db.Queries, p *product.Product) er
 		}
 		return product.ErrSKUTakenByInactive
 	}
+	importID, sourceKey := originColumns(p.Origin())
 	err = q.InsertProduct(ctx, db.InsertProductParams{
-		ID:         pgconv.PgUUID(pid),
-		TenantID:   pgconv.PgUUID(tid),
-		Sku:        p.SKU(),
-		Name:       p.Name(),
-		DosageForm: p.DosageForm(),
-		PackSize:   p.PackSize(),
-		HsnCode:    p.HSNCode(),
-		//nolint:gosec // bounded by aggregate invariant
-		GstRateBps:   int32(p.GSTRateBps()),
-		Manufacturer: p.Manufacturer(),
-		IsActive:     p.IsActive(),
-		CreatedAt:    pgconv.PgRequiredTimestamp(p.CreatedAt()),
-		UpdatedAt:    pgconv.PgRequiredTimestamp(p.UpdatedAt()),
+		ID:                    pgconv.PgUUID(pid),
+		TenantID:              pgconv.PgUUID(tid),
+		Sku:                   p.SKU(),
+		Name:                  p.Name(),
+		DosageForm:            pgconv.ZeroToNil(p.DosageForm()),
+		PackSize:              pgconv.ZeroToNil(p.PackSize()),
+		HsnCode:               pgconv.ZeroToNil(p.HSNCode()),
+		GstRateBps:            gstRateColumn(p),
+		OwnBrand:              p.OwnBrand(),
+		CreatedByMembershipID: optionalUUID(p.CreatedBy().String()),
+		OperatorPersonID:      pgconv.PgUUIDOrNull(p.OperatorPersonID()),
+		Manufacturer:          p.Manufacturer(),
+		IsActive:              p.IsActive(),
+		CreatedAt:             pgconv.PgRequiredTimestamp(p.CreatedAt()),
+		UpdatedAt:             pgconv.PgRequiredTimestamp(p.UpdatedAt()),
 		//nolint:gosec // bounded by aggregate invariant (>= 0)
 		ReorderLevel: int32(p.ReorderLevel()),
 		//nolint:gosec // bounded by aggregate invariant (>= 0)
@@ -230,8 +250,13 @@ func insertProductRow(ctx context.Context, q *db.Queries, p *product.Product) er
 		Composition:              p.Composition(),
 		StorageCondition:         p.StorageCondition(),
 		DrugScheduleClassID:      optionalUUID(p.DrugScheduleClassID()),
+		ImportID:                 importID,
+		SourceKey:                sourceKey,
 	})
 	if err != nil {
+		if isSourceKeyViolation(err) {
+			return product.ErrSourceKeyTaken
+		}
 		if isSKUUniqueViolation(err) {
 			return product.ErrSKUTaken
 		}
@@ -241,15 +266,33 @@ func insertProductRow(ctx context.Context, q *db.Queries, p *product.Product) er
 }
 
 func persistProductState(ctx context.Context, q *db.Queries, p *product.Product) error {
+	arg, err := productUpdateParams(p)
+	if err != nil {
+		return err
+	}
+	err = q.UpdateProduct(ctx, arg)
+	if err != nil {
+		if isSKUUniqueViolation(err) {
+			return product.ErrSKUTaken
+		}
+		return fmt.Errorf("product repo: update: %w", err)
+	}
+	return nil
+}
+
+// productUpdateParams is the whole state of p as the UPDATE writes it.
+func productUpdateParams(p *product.Product) (db.UpdateProductParams, error) {
 	pid, err := uuid.Parse(p.ID().String())
 	if err != nil {
-		return fmt.Errorf("product repo: parse id: %w", err)
+		return db.UpdateProductParams{}, fmt.Errorf("product repo: parse id: %w", err)
 	}
-	err = q.UpdateProduct(ctx, db.UpdateProductParams{
-		ID:   pgconv.PgUUID(pid),
-		Name: p.Name(),
-		//nolint:gosec // bounded by aggregate invariant
-		GstRateBps:   int32(p.GSTRateBps()),
+	return db.UpdateProductParams{
+		ID:           pgconv.PgUUID(pid),
+		Name:         p.Name(),
+		GstRateBps:   gstRateColumn(p),
+		DosageForm:   pgconv.ZeroToNil(p.DosageForm()),
+		PackSize:     pgconv.ZeroToNil(p.PackSize()),
+		HsnCode:      pgconv.ZeroToNil(p.HSNCode()),
 		Manufacturer: p.Manufacturer(),
 		IsActive:     p.IsActive(),
 		UpdatedAt:    pgconv.PgRequiredTimestamp(p.UpdatedAt()),
@@ -264,14 +307,8 @@ func persistProductState(ctx context.Context, q *db.Queries, p *product.Product)
 		Composition:              p.Composition(),
 		StorageCondition:         p.StorageCondition(),
 		DrugScheduleClassID:      optionalUUID(p.DrugScheduleClassID()),
-	})
-	if err != nil {
-		if isSKUUniqueViolation(err) {
-			return product.ErrSKUTaken
-		}
-		return fmt.Errorf("product repo: update: %w", err)
-	}
-	return nil
+		PendingMakerKey:          pgconv.ZeroToNil(p.PendingMakerKey()),
+	}, nil
 }
 
 func rowToProduct(row db.InventoryProduct) (*product.Product, error) {
@@ -282,10 +319,13 @@ func rowToProduct(row db.InventoryProduct) (*product.Product, error) {
 		TenantID:                 tid,
 		SKU:                      row.Sku,
 		Name:                     row.Name,
-		DosageForm:               row.DosageForm,
-		PackSize:                 row.PackSize,
-		HSNCode:                  row.HsnCode,
-		GSTRateBps:               int(row.GstRateBps),
+		DosageForm:               derefText(row.DosageForm),
+		PackSize:                 derefText(row.PackSize),
+		HSNCode:                  derefText(row.HsnCode),
+		GSTRateBps:               intOrNil(row.GstRateBps),
+		OwnBrand:                 row.OwnBrand,
+		CreatedBy:                membership.ID(uuidString(row.CreatedByMembershipID)),
+		OperatorPersonID:         pgconv.UUIDFromPg(row.OperatorPersonID),
 		Manufacturer:             row.Manufacturer,
 		IsActive:                 row.IsActive,
 		ReorderLevel:             int(row.ReorderLevel),
@@ -297,6 +337,8 @@ func rowToProduct(row db.InventoryProduct) (*product.Product, error) {
 		Composition:              row.Composition,
 		StorageCondition:         row.StorageCondition,
 		DrugScheduleClassID:      uuidString(row.DrugScheduleClassID),
+		Origin:                   originFromColumns(row.ImportID, row.SourceKey),
+		PendingMakerKey:          derefText(row.PendingMakerKey),
 		CreatedAt:                pgconv.TimeFromPg(row.CreatedAt),
 		UpdatedAt:                pgconv.TimeFromPg(row.UpdatedAt),
 	}), nil
@@ -322,6 +364,14 @@ func drainProductEvents(ctx context.Context, tx pgx.Tx, p *product.Product) erro
 		return fmt.Errorf("product repo: map events: %w", err)
 	}
 	return writeOutboxEvents(ctx, tx, tid, mapped)
+}
+
+// constraintProductSourceKey is the unique index on (tenant_id, source_key) of the imported products.
+const constraintProductSourceKey = "uq_products_source_key"
+
+// isSourceKeyViolation reports whether err is a unique violation of the source key index.
+func isSourceKeyViolation(err error) bool {
+	return isUniqueViolationOn(err, constraintProductSourceKey)
 }
 
 // constraintProductTenantSku is the unique index on
@@ -359,4 +409,229 @@ func uuidString(u pgtype.UUID) string {
 		return ""
 	}
 	return pgconv.UUIDFromPg(u).String()
+}
+
+// gstRateColumn is the product's gst_rate_bps column: NULL when it has no rate (an import).
+func gstRateColumn(p *product.Product) *int32 {
+	bps, ok := p.GSTRateBps()
+	if !ok {
+		return nil
+	}
+	v := int32(bps) //nolint:gosec // a GST slab (aggregate invariant)
+	return &v
+}
+
+// intOrNil is the domain value of an optional int column.
+func intOrNil(p *int32) *int {
+	if p == nil {
+		return nil
+	}
+	v := int(*p)
+	return &v
+}
+
+// derefText is the domain value of an optional text column: "" when NULL.
+func derefText(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// AddMany satisfies [product.Repository]: the products of one import chunk in ONE multi-row
+// statement (INSERT ... SELECT FROM unnest; never COPY, which row-level security refuses), in
+// the ambient unit of work or a tenant-scoped transaction of its own. An imported product has no
+// events and no alert level; a product that has events is refused (this path would lose them).
+// A SKU the tenant already has is [product.ErrSKUTaken] and the statement writes nothing.
+func (r *ProductRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps []*product.Product) error {
+	if len(ps) == 0 {
+		return nil
+	}
+	rows, events, err := insertProductsParams(tenantID, ps)
+	if err != nil {
+		return err
+	}
+	tid := rows.TenantID
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.q.WithTx(tx).InsertProducts(ctx, rows); err != nil {
+			switch {
+			case isSourceKeyViolation(err):
+				return product.ErrSourceKeyTaken
+			case isSKUUniqueViolation(err):
+				return product.ErrSKUTaken
+			}
+			return fmt.Errorf("product repo: insert many: %w", err)
+		}
+		mapped, err := mapDomainEvents(events)
+		if err != nil {
+			return fmt.Errorf("product repo: map events: %w", err)
+		}
+		return writeOutboxEvents(ctx, tx, uuid.UUID(tid.Bytes), mapped)
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// insertProductsParams is the column arrays of [ProductRepository.AddMany], one element per
+// product; a missing value is the array's neutral element (” for the texts, -1 for the rate,
+// ” for own_brand), stored NULL by the statement.
+//
+// It also answers the products' Registered events: the chunk's one integration event is written
+// with the rows, in the same transaction.
+func insertProductsParams(tenantID tenant.ID, ps []*product.Product) (db.InsertProductsParams, []any, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return db.InsertProductsParams{}, nil, fmt.Errorf("product repo: %w", err)
+	}
+	n := len(ps)
+	rows := db.InsertProductsParams{
+		TenantID: tid, Ids: make([]pgtype.UUID, 0, n), Skus: make([]string, 0, n), Names: make([]string, 0, n),
+		DosageForms: make([]string, 0, n), PackSizes: make([]string, 0, n), HsnCodes: make([]string, 0, n),
+		GstRateBps: make([]int32, 0, n), GstRateIds: make([]pgtype.UUID, 0, n), Manufacturers: make([]string, 0, n),
+		IsActive: make([]bool, 0, n), OwnBrands: make([]string, 0, n), ProductCategories: make([]string, 0, n),
+		ExpiryAlertThresholdDays: make([]int32, 0, n), DefaultSaleRatePaise: make([]int64, 0, n),
+		Compositions: make([]string, 0, n), DrugScheduleClassIds: make([]pgtype.UUID, 0, n),
+		CreatedByMembershipIds: make([]pgtype.UUID, 0, n), OperatorPersonIds: make([]pgtype.UUID, 0, n),
+		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), PendingMakerKeys: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
+	}
+	var events []any
+	for _, p := range ps {
+		if p.TenantID() != tenantID {
+			return db.InsertProductsParams{}, nil, fmt.Errorf("product repo: insert many: a product of %s in the batch of %s", p.TenantID(), tenantID)
+		}
+		for _, e := range p.PullEvents() {
+			if _, ok := e.(product.Registered); !ok {
+				return db.InsertProductsParams{}, nil, fmt.Errorf("product repo: insert many: product %s has an event this path would lose: %T", p.ID(), e)
+			}
+			events = append(events, e)
+		}
+		id, err := pgconv.ParseUUID("product id", p.ID().String())
+		if err != nil {
+			return db.InsertProductsParams{}, nil, fmt.Errorf("product repo: %w", err)
+		}
+		rate := int32(-1)
+		if v := gstRateColumn(p); v != nil {
+			rate = *v
+		}
+		ownBrand := ""
+		if b := p.OwnBrand(); b != nil {
+			ownBrand = strconv.FormatBool(*b)
+		}
+		rows.Ids = append(rows.Ids, id)
+		rows.Skus = append(rows.Skus, p.SKU())
+		rows.Names = append(rows.Names, p.Name())
+		rows.DosageForms = append(rows.DosageForms, p.DosageForm())
+		rows.PackSizes = append(rows.PackSizes, p.PackSize())
+		rows.HsnCodes = append(rows.HsnCodes, p.HSNCode())
+		rows.GstRateBps = append(rows.GstRateBps, rate)
+		rows.GstRateIds = append(rows.GstRateIds, optionalUUID(p.GSTRateID()))
+		rows.Manufacturers = append(rows.Manufacturers, p.Manufacturer())
+		rows.IsActive = append(rows.IsActive, p.IsActive())
+		rows.OwnBrands = append(rows.OwnBrands, ownBrand)
+		rows.ProductCategories = append(rows.ProductCategories, p.ProductCategory())
+		rows.ExpiryAlertThresholdDays = append(rows.ExpiryAlertThresholdDays, int32(p.ExpiryAlertThresholdDays())) //nolint:gosec // bounded by the aggregate
+		rows.DefaultSaleRatePaise = append(rows.DefaultSaleRatePaise, p.DefaultSaleRatePaise())
+		rows.Compositions = append(rows.Compositions, p.Composition())
+		rows.DrugScheduleClassIds = append(rows.DrugScheduleClassIds, optionalUUID(p.DrugScheduleClassID()))
+		rows.CreatedByMembershipIds = append(rows.CreatedByMembershipIds, optionalUUID(p.CreatedBy().String()))
+		rows.OperatorPersonIds = append(rows.OperatorPersonIds, pgconv.PgUUIDOrNull(p.OperatorPersonID()))
+		importID, sourceKey := originColumns(p.Origin())
+		rows.ImportIds = append(rows.ImportIds, importID)
+		key := ""
+		if sourceKey != nil {
+			key = *sourceKey
+		}
+		rows.SourceKeys = append(rows.SourceKeys, key)
+		rows.PendingMakerKeys = append(rows.PendingMakerKeys, p.PendingMakerKey())
+		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(p.CreatedAt()))
+	}
+	return rows, events, nil
+}
+
+// ListIDsBySourceKeys satisfies [product.Repository]: the tenant's products landed from one of keys,
+// keyed by source key, in the ambient unit of work or a tenant-scoped read of its own.
+func (r *ProductRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]product.Keyed, error) {
+	out := make(map[string]product.Keyed, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("product repo: %w", err)
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListProductIDsBySourceKeys(ctx, db.ListProductIDsBySourceKeysParams{TenantID: tid, SourceKeys: keys})
+		if qerr != nil {
+			return fmt.Errorf("product repo: list ids by source key: %w", qerr)
+		}
+		for _, row := range rows {
+			if row.SourceKey != nil {
+				out[*row.SourceKey] = product.Keyed{ID: product.ID(pgconv.UUIDFromPg(row.ID).String()), ImportID: pgconv.UUIDFromPg(row.ImportID)}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListIDsBySKU satisfies [product.Repository]: the tenant's products (active or inactive) holding
+// one of skus, keyed by their SKU, in the ambient unit of work or a tenant-scoped read of its own.
+func (r *ProductRepository) ListIDsBySKU(ctx context.Context, tenantID tenant.ID, skus []string) (map[string]product.ID, error) {
+	out := make(map[string]product.ID, len(skus))
+	if len(skus) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("product repo: %w", err)
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListProductIDsBySKUs(ctx, db.ListProductIDsBySKUsParams{TenantID: tid, Skus: skus})
+		if qerr != nil {
+			return fmt.Errorf("product repo: list ids by sku: %w", qerr)
+		}
+		for _, row := range rows {
+			out[row.Sku] = product.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListIDsByPendingMakerKeys satisfies [product.Repository]: the tenant's products waiting on one of keys
+// as their maker, grouped by key (oldest first), in the ambient unit of work or a tenant-scoped read of
+// its own.
+func (r *ProductRepository) ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string][]product.ID, error) {
+	out := make(map[string][]product.ID, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("product repo: %w", err)
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListProductIDsByPendingMakerKeys(ctx, db.ListProductIDsByPendingMakerKeysParams{TenantID: tid, Keys: keys})
+		if qerr != nil {
+			return fmt.Errorf("product repo: list ids by pending maker key: %w", qerr)
+		}
+		for _, row := range rows {
+			if row.PendingMakerKey != nil {
+				out[*row.PendingMakerKey] = append(out[*row.PendingMakerKey], product.ID(pgconv.UUIDFromPg(row.ID).String()))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

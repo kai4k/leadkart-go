@@ -9,17 +9,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
 // Reader is the base of the Purchase read side: it runs a read on a tenant-scoped transaction,
 // joining the caller's when ctx carries one (a read that always began its own would take a second
-// connection inside a caller's transaction, the trap ADR 0072 names). Each reader family below embeds
+// connection inside a caller's transaction, the trap ADR 0072 named, kept by ADR 0086, Decision 9). Each reader family below embeds
 // it and carries its own list methods (the lists share a name, so each family is its own type).
 type Reader struct {
 	tx *pg.Transactor
@@ -31,7 +33,9 @@ func NewReader(pool *pgxpool.Pool, tx *pg.Transactor) *Reader {
 	return &Reader{tx: tx, q: db.New(pool)}
 }
 
-var _ query.SupplierNamer = (*Reader)(nil)
+var (
+	_ query.SupplierNamer = (*Reader)(nil)
+)
 
 // read runs fn on a tenant-scoped transaction (joining the caller's).
 func (r *Reader) read(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
@@ -174,6 +178,52 @@ func (r *Reader) SupplierNames(ctx context.Context, tenantID tenant.ID, ids []st
 	return out, err
 }
 
+var _ query.SupplierFactsReader = (*Reader)(nil)
+
+// SupplierFactsByIDs answers the facts of the company's suppliers among ids (an id not of the
+// company is not answered).
+func (r *Reader) SupplierFactsByIDs(ctx context.Context, tenantID tenant.ID, ids []string) ([]query.SupplierFact, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)
+	}
+	uids := make([]pgtype.UUID, 0, len(ids))
+	for _, s := range ids {
+		u, err := uuid.Parse(s)
+		if err != nil {
+			return nil, fmt.Errorf("purchase reader: supplier id: %w", err)
+		}
+		uids = append(uids, pgconv.PgUUID(u))
+	}
+	var out []query.SupplierFact
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.ListSupplierFactsByIDs(ctx, db.ListSupplierFactsByIDsParams{TenantID: pgconv.PgUUID(tid), Ids: uids})
+		for _, x := range rows {
+			out = append(out, query.SupplierFact{ID: idStr(x.ID), Name: x.Name, MfgLicence: x.MfgLicence})
+		}
+		return qerr
+	})
+	return out, err
+}
+
+// SupplierFactsByNames answers, per name asked, every supplier of the company whose name equals it
+// as the list compares names (trimmed, case ignored).
+func (r *Reader) SupplierFactsByNames(ctx context.Context, tenantID tenant.ID, names []string) (map[string][]query.SupplierFact, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)
+	}
+	out := map[string][]query.SupplierFact{}
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.ListSupplierFactsByNames(ctx, db.ListSupplierFactsByNamesParams{TenantID: pgconv.PgUUID(tid), Names: names})
+		for _, x := range rows {
+			out[x.Asked] = append(out[x.Asked], query.SupplierFact{ID: idStr(x.ID), Name: x.Name, MfgLicence: x.MfgLicence})
+		}
+		return qerr
+	})
+	return out, err
+}
+
 // ----- suppliers ---------------------------------------------------------------------
 
 // SupplierReader is the [query.SupplierReader] of the module.
@@ -188,12 +238,13 @@ func (r SupplierReader) ListPage(ctx context.Context, tenantID tenant.ID, f quer
 		return pagination.Page[query.SupplierRow]{}, err
 	}
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.SupplierRow, error) {
-		rows, err := q.ListSuppliersPage(ctx, db.ListSuppliersPageParams{TenantID: tid, ActiveFilter: f.Active, Kind: f.Kind,
+		rows, err := q.ListSuppliersPage(ctx, db.ListSuppliersPageParams{TenantID: tid, ActiveFilter: f.Active, Kind: f.Kind, Missing: f.Missing,
 			RestrictIds: restrict, Ids: ids, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.SupplierRow, 0, len(rows))
 		for _, x := range rows {
 			out = append(out, query.SupplierRow{ID: idStr(x.ID), Name: x.Name, Kind: x.Kind, GSTIN: derefText(x.Gstin), StateCode: x.StateCode,
-				Phone: x.Phone, PaymentTermsDays: int(x.PaymentTermsDays), MSMECategory: x.MsmeCategory, Active: x.IsActive, CreatedAt: pgconv.TimeFromPg(x.CreatedAt)})
+				Phone: x.Phone, PaymentTermsDays: int(x.PaymentTermsDays), MSMECategory: x.MsmeCategory, Active: x.IsActive, CreatedAt: pgconv.TimeFromPg(x.CreatedAt),
+				MissingFields: completeness.Fields(supplier.Presence{Kind: supplier.Kind(x.Kind), DrugLicence: x.DrugLicence, MfgLicence: x.MfgLicence}.MissingFields())})
 		}
 		return out, err
 	}, func(x query.SupplierRow) pagination.Cursor {
@@ -293,4 +344,22 @@ func (r MaterialReader) Movements(ctx context.Context, tenantID tenant.ID, mater
 	}, func(x query.MovementRow) pagination.Cursor {
 		return pagination.Cursor{SortValue: x.OccurredAt, ID: x.ID}
 	})
+}
+
+// SupplierFactsByKeys answers the facts of the company's suppliers that carry one of keys as the key an
+// import landed them under, keyed by that key (a key no supplier of the company carries is absent).
+func (r *Reader) SupplierFactsByKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]query.SupplierFact, error) {
+	tid, err := uuid.Parse(tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("purchase reader: tenant id: %w", err)
+	}
+	out := map[string]query.SupplierFact{}
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := q.ListSupplierFactsBySourceKeys(ctx, db.ListSupplierFactsBySourceKeysParams{TenantID: pgconv.PgUUID(tid), SourceKeys: keys})
+		for _, x := range rows {
+			out[x.SourceKey] = query.SupplierFact{ID: idStr(x.ID), Name: x.Name, MfgLicence: x.MfgLicence}
+		}
+		return qerr
+	})
+	return out, err
 }

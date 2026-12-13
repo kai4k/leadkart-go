@@ -16,7 +16,7 @@
 //     unique index uq_memberships_person_tenant), joined_at
 //     ordering on ListForTenant, status='active' + tuple-comparison
 //     keyset on ListForTenantPage, active-only filter on
-//     HasActiveSuperAdmin (the fake answers conservatively false since
+//     ExistsActiveSuperAdmin (the fake answers conservatively false since
 //     it has no role-flag knowledge — see method doc).
 //   - Single-test-owner pattern: each test creates its OWN
 //     FakeRepository via [NewFakeRepository] — no shared mutable state
@@ -59,7 +59,7 @@ type FakeRepository struct {
 	// (Active / Inactive). Lookups by ID succeed for every row
 	// regardless of status — the contract method that filters is
 	// the `_active_only` variants (ListForTenantPage, ListActiveForPerson,
-	// HasActiveSuperAdmin).
+	// ExistsActiveSuperAdmin).
 	rows map[membership.ID]*membership.Membership
 
 	// emails is the person → email the SQL adapter joins for ListByEmails; a test records it
@@ -105,7 +105,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ms []*me
 		if m.TenantID() != tenantID {
 			return fmt.Errorf("membershiptest: AddMany of tenant %s got a membership of %s", tenantID, m.TenantID())
 		}
-		if m.HasPendingEvents() || m.Designation() != "" || m.Department() != "" || m.StatusMessage() != "" ||
+		if !m.OnlyRegisteredPending() || m.Designation() != "" || m.Department() != "" || m.StatusMessage() != "" ||
 			len(m.GrantedPermissions()) > 0 || len(m.RevokedPermissions()) > 0 {
 			return fmt.Errorf("membershiptest: AddMany got membership %s with what the adapter would lose", m.ID())
 		}
@@ -140,17 +140,17 @@ func (f *FakeRepository) ListByEmails(_ context.Context, tenantID tenant.ID, es 
 	return out, nil
 }
 
-// ListActiveTenantsForPersons returns the tenants each person is Active in, ordered by tenant;
-// a person Active nowhere is absent.
-func (f *FakeRepository) ListActiveTenantsForPersons(_ context.Context, personIDs []person.ID) (map[person.ID][]tenant.ID, error) {
-	out := map[person.ID][]tenant.ID{}
+// ListCurrentRefsForPersons returns each person's current (Active or Inactive) memberships,
+// ordered by tenant; a person current nowhere is absent.
+func (f *FakeRepository) ListCurrentRefsForPersons(_ context.Context, personIDs []person.ID) (map[person.ID][]membership.Ref, error) {
+	out := map[person.ID][]membership.Ref{}
 	for _, m := range f.rows {
-		if m.Status() == membership.StatusActive && slices.Contains(personIDs, m.PersonID()) {
-			out[m.PersonID()] = append(out[m.PersonID()], m.TenantID())
+		if m.Status().IsCurrent() && slices.Contains(personIDs, m.PersonID()) {
+			out[m.PersonID()] = append(out[m.PersonID()], membership.RefOf(m))
 		}
 	}
-	for _, ts := range out {
-		slices.Sort(ts)
+	for _, refs := range out {
+		slices.SortFunc(refs, func(a, b membership.Ref) int { return cmp.Compare(a.TenantID.String(), b.TenantID.String()) })
 	}
 	return out, nil
 }
@@ -458,23 +458,23 @@ func (f *FakeRepository) ListAllForPerson(_ context.Context, personID person.ID)
 	return out, nil
 }
 
-// ListActiveRefsForPersonInTx returns the id and tenant of the Person's ACTIVE
-// Memberships across all tenants, ordered by tenant. The fake has no
-// transaction to require; the SQL adapter refuses to run outside one.
-func (f *FakeRepository) ListActiveRefsForPersonInTx(_ context.Context, personID person.ID) ([]membership.ActiveRef, error) {
-	var out []membership.ActiveRef
+// ListCurrentRefsForPersonInTx returns the id, tenant and status of the Person's
+// CURRENT (Active or Inactive) Memberships across all tenants, ordered by tenant.
+// The fake has no transaction to require; the SQL adapter refuses to run outside one.
+func (f *FakeRepository) ListCurrentRefsForPersonInTx(_ context.Context, personID person.ID) ([]membership.Ref, error) {
+	var out []membership.Ref
 	for _, m := range f.rows {
-		if m.PersonID() == personID && m.Status() == membership.StatusActive {
-			out = append(out, membership.ActiveRef{ID: m.ID(), TenantID: m.TenantID()})
+		if m.PersonID() == personID && m.Status().IsCurrent() {
+			out = append(out, membership.RefOf(m))
 		}
 	}
-	slices.SortFunc(out, func(a, b membership.ActiveRef) int {
+	slices.SortFunc(out, func(a, b membership.Ref) int {
 		return cmp.Compare(a.TenantID.String(), b.TenantID.String())
 	})
 	return out, nil
 }
 
-// HasActiveSuperAdmin always returns false in the fake — the
+// ExistsActiveSuperAdmin always returns false in the fake — the
 // Membership aggregate doesn't expose the role's is_super_admin flag
 // (that joins through identity.role_assignments + identity.roles in
 // the SQL adapter). Tests that depend on a true return value should
@@ -491,7 +491,7 @@ func (f *FakeRepository) ListActiveRefsForPersonInTx(_ context.Context, personID
 // production — i.e. a tenant with no SuperAdmin role assignments. It
 // does NOT bypass the platform-tenant guard; the suspend
 // command consults this method via the SQL adapter at runtime.
-func (f *FakeRepository) HasActiveSuperAdmin(_ context.Context, _ tenant.ID) (bool, error) {
+func (f *FakeRepository) ExistsActiveSuperAdmin(_ context.Context, _ tenant.ID) (bool, error) {
 
 	return false, nil
 }

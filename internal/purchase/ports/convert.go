@@ -3,9 +3,13 @@ package ports
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
 // day renders a date-only value ("2026-11-30"); the zero time renders "".
@@ -53,7 +57,7 @@ func linked(in []query.LinkedDoc) []LinkedDocDto {
 		if d.Kind == "bill" {
 			kind = docnumber.KindBill
 		}
-		out = append(out, LinkedDocDto{Kind: d.Kind, ID: d.ID, Number: number(kind, d.Number), Label: d.Label})
+		out = append(out, LinkedDocDto{Kind: d.Kind, ID: d.ID, Number: number(kind, d.Number), Label: d.Label, Status: d.Status})
 	}
 	return out
 }
@@ -64,6 +68,7 @@ func supplierDto(v query.SupplierView) SupplierDto {
 		Phone: d.Phone, Email: d.Email, PaymentTermsDays: d.PaymentTermsDays, MSMEUdyam: d.MSMEUdyam, MSMECategory: string(d.MSMECategory),
 		DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence, IsActive: s.IsActive(),
 		Version: s.Version(), CreatedAt: s.CreatedAt(), UpdatedAt: s.UpdatedAt()}
+	out.MissingFields, out.Incomplete = supplierGaps(completeness.Fields(s.MissingFields()))
 	if v.BalanceShown {
 		out.OutstandingPaise, out.OnAccountPaise = &v.OutstandingPaise, &v.OnAccountPaise
 	}
@@ -71,8 +76,15 @@ func supplierDto(v query.SupplierView) SupplierDto {
 }
 
 func supplierRowDto(r query.SupplierRow) SupplierRowDto {
-	return SupplierRowDto{ID: r.ID, Name: r.Name, Kind: r.Kind, GSTIN: r.GSTIN, StateCode: r.StateCode, Phone: r.Phone, PaymentTermsDays: r.PaymentTermsDays,
+	out := SupplierRowDto{ID: r.ID, Name: r.Name, Kind: r.Kind, GSTIN: r.GSTIN, StateCode: r.StateCode, Phone: r.Phone, PaymentTermsDays: r.PaymentTermsDays,
 		MSMECategory: r.MSMECategory, IsActive: r.Active, CreatedAt: r.CreatedAt}
+	out.MissingFields, out.Incomplete = supplierGaps(r.MissingFields)
+	return out
+}
+
+// supplierGaps is the missing_fields and incomplete members of a supplier: each gap with what it blocks.
+func supplierGaps(fields []string) ([]completeness.Gap, bool) {
+	return completeness.GapsOf(completeness.KindSupplier, fields), len(fields) > 0
 }
 
 func ledgerRowDto(r query.LedgerRow) LedgerRowDto {
@@ -83,7 +95,11 @@ func ledgerRowDto(r query.LedgerRow) LedgerRowDto {
 	case "debit_note":
 		kind = docnumber.KindDebitNote
 	}
-	return LedgerRowDto{Kind: r.Kind, DocumentID: r.DocID, Number: number(kind, r.Number), Date: day(r.DocDate), DebitPaise: r.DebitPaise,
+	num := number(kind, r.Number)
+	if r.Kind == query.PayableOpeningBill {
+		num = r.DocNumber // the old books' number: an opening has no LeadKart number
+	}
+	return LedgerRowDto{Kind: r.Kind, DocumentID: r.DocID, Number: num, Date: day(r.DocDate), DebitPaise: r.DebitPaise,
 		CreditPaise: r.CreditPaise, CreatedAt: r.CreatedAt}
 }
 
@@ -119,7 +135,7 @@ func orderRowDto(r query.OrderRow) PurchaseOrderRowDto {
 		State: r.State, ExpectedOn: dayPtr(r.ExpectedOn), TotalPaise: r.TotalPaise, CreatedAt: r.CreatedAt}
 }
 
-func receiptDto(v query.ReceiptView) GoodsReceiptDto {
+func receiptDto(v query.ReceiptView, now time.Time) GoodsReceiptDto {
 	g := v.Receipt
 	lines := make([]ReceiptLineDto, 0, len(g.Lines()))
 	for _, l := range g.Lines() {
@@ -129,12 +145,25 @@ func receiptDto(v query.ReceiptView) GoodsReceiptDto {
 	}
 	return GoodsReceiptDto{ID: g.ID().String(), Number: number(docnumber.KindGoodsReceipt, g.NumberSeq()), SupplierID: g.SupplierID(), SupplierName: v.SupplierName,
 		PurchaseOrderID: g.PurchaseOrderID(), SupplierRef: g.SupplierRef(), ReceivedOn: day(g.ReceivedOn()), Billing: string(g.Billing()), Notes: g.Notes(),
-		Lines: lines, Bills: linked(v.Bills), Version: g.Version(), CreatedAt: g.CreatedAt()}
+		Lines: lines, Bills: linked(v.Bills), Version: g.Version(), CreatedAt: g.CreatedAt(),
+		Status: string(g.Status()), Stalled: messaging.SagaStalled(g.Status() == goodsreceipt.StatusPending, g.RequestedAt(), now), Failure: receiptFailure(g.Status(), g.Failure(), g.FailedAt())}
 }
 
-func receiptRowDto(r query.ReceiptRow) GoodsReceiptRowDto {
-	return GoodsReceiptRowDto{ID: r.ID, Number: number(docnumber.KindGoodsReceipt, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName,
-		PurchaseOrderID: r.PurchaseOrderID, SupplierRef: r.SupplierRef, ReceivedOn: day(r.ReceivedOn), Billing: r.Billing, CreatedAt: r.CreatedAt}
+func receiptRowDto(now time.Time) func(query.ReceiptRow) GoodsReceiptRowDto {
+	return func(r query.ReceiptRow) GoodsReceiptRowDto {
+		return GoodsReceiptRowDto{ID: r.ID, Number: number(docnumber.KindGoodsReceipt, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName,
+			PurchaseOrderID: r.PurchaseOrderID, SupplierRef: r.SupplierRef, ReceivedOn: day(r.ReceivedOn), Billing: r.Billing, CreatedAt: r.CreatedAt,
+			Status: r.Status, Stalled: messaging.SagaStalled(r.Status == string(goodsreceipt.StatusPending), r.RequestedAt, now),
+			Failure: receiptFailure(goodsreceipt.Status(r.Status), r.Failure, r.FailedAt)}
+	}
+}
+
+// receiptFailure is the failure of a failed receipt, nil for any other.
+func receiptFailure(s goodsreceipt.Status, f goodsreceipt.Failure, at time.Time) *ReceiptFailureDto {
+	if s != goodsreceipt.StatusFailed {
+		return nil
+	}
+	return &ReceiptFailureDto{Code: string(f.Code), LineNo: f.LineNo, Field: f.Field, FieldCode: f.FieldCode, FailedAt: at}
 }
 
 func billDto(v query.BillView) BillDto {
@@ -168,7 +197,11 @@ func billRowDto(r query.BillRow) BillRowDto {
 }
 
 func payableRowDto(r query.PayableRow) PayableRowDto {
-	return PayableRowDto{ID: r.ID, Number: number(docnumber.KindBill, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, InvoiceNo: r.InvoiceNo,
+	num := number(docnumber.KindBill, r.Number)
+	if r.Kind == query.PayableOpeningBill {
+		num = ""
+	}
+	return PayableRowDto{Kind: r.Kind, ID: r.ID, Number: num, SupplierID: r.SupplierID, SupplierName: r.SupplierName, InvoiceNo: r.InvoiceNo,
 		BillDate: day(r.BillDate), DueOn: day(r.DueOn), Review: r.Review, TotalPaise: r.TotalPaise, OutstandingPaise: r.OutstandingPaise, DaysPastDue: r.DaysPastDue}
 }
 
@@ -185,7 +218,7 @@ func paymentDto(v query.PaymentView) PaymentDto {
 	p := v.Payment
 	allocs := make([]AllocationDto, 0, len(p.Allocations()))
 	for _, a := range p.Allocations() {
-		allocs = append(allocs, AllocationDto{BillID: a.BillID, AmountPaise: a.AmountPaise})
+		allocs = append(allocs, AllocationDto{BillID: a.BillID, OpeningPayableID: a.OpeningPayableID, AmountPaise: a.AmountPaise})
 	}
 	return PaymentDto{ID: p.ID().String(), Number: number(docnumber.KindPayment, p.NumberSeq()), SupplierID: p.SupplierID(), SupplierName: v.SupplierName,
 		AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: day(p.PaidOn()), Allocations: allocs,
@@ -197,7 +230,7 @@ func paymentRowDto(r query.PaymentRow) PaymentRowDto {
 		Method: r.Method, Reference: r.Reference, PaidOn: day(r.PaidOn), OnAccountPaise: r.OnAccountPaise, CreatedAt: r.CreatedAt}
 }
 
-func debitNoteDto(v query.DebitNoteView) DebitNoteDto {
+func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
 	d := v.Note
 	lines := make([]DebitNoteLineDto, 0, len(d.Lines()))
 	for _, l := range d.Lines() {
@@ -208,12 +241,25 @@ func debitNoteDto(v query.DebitNoteView) DebitNoteDto {
 	cgst, sgst, igst := d.Heads()
 	return DebitNoteDto{ID: d.ID().String(), Number: number(docnumber.KindDebitNote, d.NumberSeq()), SupplierID: d.SupplierID(), SupplierName: v.SupplierName,
 		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines, TaxablePaise: d.Taxable(),
-		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: d.Amount(), Version: d.Version(), CreatedAt: d.CreatedAt()}
+		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: d.Amount(), Version: d.Version(), CreatedAt: d.CreatedAt(),
+		Status: string(d.Status()), Stalled: messaging.SagaStalled(d.Status() == debitnote.StatusPending, d.RequestedAt(), now), Failure: debitNoteFailure(d.Status(), d.Failure(), d.FailedAt())}
 }
 
-func debitNoteRowDto(r query.DebitNoteRow) DebitNoteRowDto {
-	return DebitNoteRowDto{ID: r.ID, Number: number(docnumber.KindDebitNote, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, BillID: r.BillID,
-		Reason: r.Reason, SupplierCreditRef: r.SupplierCreditRef, AmountPaise: r.AmountPaise, CreatedAt: r.CreatedAt}
+func debitNoteRowDto(now time.Time) func(query.DebitNoteRow) DebitNoteRowDto {
+	return func(r query.DebitNoteRow) DebitNoteRowDto {
+		return DebitNoteRowDto{ID: r.ID, Number: number(docnumber.KindDebitNote, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, BillID: r.BillID,
+			Reason: r.Reason, SupplierCreditRef: r.SupplierCreditRef, AmountPaise: r.AmountPaise, CreatedAt: r.CreatedAt,
+			Status: r.Status, Stalled: messaging.SagaStalled(r.Status == string(debitnote.StatusPending), r.RequestedAt, now),
+			Failure: debitNoteFailure(debitnote.Status(r.Status), r.Failure, r.FailedAt)}
+	}
+}
+
+// debitNoteFailure is the failure of a failed note, nil for any other.
+func debitNoteFailure(s debitnote.Status, f debitnote.Failure, at time.Time) *DebitNoteFailureDto {
+	if s != debitnote.StatusFailed {
+		return nil
+	}
+	return &DebitNoteFailureDto{Code: string(f.Code), BatchID: f.BatchID, FailedAt: at}
 }
 
 func challanDto(v query.ChallanView) ChallanDto {

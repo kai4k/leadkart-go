@@ -1,5 +1,5 @@
 // home_facts_pg.go — the Inventory side of the Home summary (web contract A-1): what this
-// module states about its own stock, as [homefacts.InventoryFacts]. Every read is bounded
+// module states about its own stock, as the Home's InventoryFacts port. Every read is bounded
 // by the live stock (partial indexes) or the catalogue, in one tenant transaction (RLS
 // binds as well as the tenant_id predicate).
 
@@ -22,20 +22,19 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 )
 
 // expiryHorizonDays caps how far ahead an expiring batch is looked for (the index bound);
 // a product whose alert threshold is longer is alerted from this far out.
 const expiryHorizonDays = 366
 
-// HomeFacts is the pgx/sqlc-backed [homefacts.InventoryFacts].
+// HomeFacts is the pgx/sqlc-backed answer to the Home's InventoryFacts port.
 type HomeFacts struct {
 	tx       *pg.Transactor
 	q        *db.Queries
 	policies *PolicyReplicaRepository
 }
-
-var _ homefacts.InventoryFacts = (*HomeFacts)(nil)
 
 // NewHomeFacts wires the reader.
 func NewHomeFacts(pool *pgxpool.Pool, tx *pg.Transactor) *HomeFacts {
@@ -44,7 +43,7 @@ func NewHomeFacts(pool *pgxpool.Pool, tx *pg.Transactor) *HomeFacts {
 
 func pgID(u pgtype.UUID) string { return uuid.UUID(u.Bytes).String() }
 
-// StockAlerts satisfies [homefacts.InventoryFacts].
+// StockAlerts satisfies the Home's InventoryFacts port.
 func (h *HomeFacts) StockAlerts(ctx context.Context, tenantID tenancy.ID, today time.Time, perKind int) (homefacts.StockAlerts, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
@@ -101,19 +100,11 @@ func (h *HomeFacts) StockAlerts(ctx context.Context, tenantID tenancy.ID, today 
 	return out, err
 }
 
-// LowStockProduct is an active product under its reorder level, sellable units only.
-type LowStockProduct struct {
-	ProductID    string
-	ProductName  string
-	OnHand       int64
-	ReorderLevel int64
-}
-
 // ProductsBelowReorder lists the active products under their reorder level, counting sellable units only
 // (on hand less quarantined, expiry not before the company's sellable bound at today): the same query as
 // the Home's low-stock alert, so Purchase's reorder suggestions and the alert can never disagree. The
 // lowest stock comes first, at most limit.
-func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]LowStockProduct, error) {
+func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID, today time.Time, limit int) ([]query.LowStockProduct, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("inventory low stock: parse tenant id: %w", err)
@@ -123,19 +114,19 @@ func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID
 		return nil, fmt.Errorf("inventory low stock: policy: %w", err)
 	}
 	minSellable := expiry.MinSellableExpiry(today, pol.Policy.Expiry.StopMonthsBefore)
-	out := []LowStockProduct{}
+	out := []query.LowStockProduct{}
 	err = h.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := h.q.WithTx(tx).HomeStockLow(ctx, db.HomeStockLowParams{TenantID: pgconv.PgUUID(tid), MinSellable: pgconv.PgDate(minSellable),
 			PerKind: int32(limit)}) //nolint:gosec // bounded by the caller (purchase query.ReorderLimit)
 		for _, row := range rows {
-			out = append(out, LowStockProduct{ProductID: pgID(row.ProductID), ProductName: row.ProductName, OnHand: row.StockOnHand, ReorderLevel: row.ReorderLevel})
+			out = append(out, query.LowStockProduct{ProductID: pgID(row.ProductID), ProductName: row.ProductName, OnHand: row.StockOnHand, ReorderLevel: row.ReorderLevel})
 		}
 		return qerr
 	})
 	return out, err
 }
 
-// ProductNames satisfies [homefacts.InventoryFacts].
+// ProductNames satisfies the Home's InventoryFacts port.
 func (h *HomeFacts) ProductNames(ctx context.Context, tenantID tenancy.ID, productIDs []string) (map[string]string, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {

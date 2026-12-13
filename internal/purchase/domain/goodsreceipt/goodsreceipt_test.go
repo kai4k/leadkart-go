@@ -89,19 +89,9 @@ func TestApplyBilling(t *testing.T) {
 	require.ErrorIs(t, g.ApplyBilling([]goodsreceipt.BillQty{{LineNo: 1, Qty: 41}}, now), goodsreceipt.ErrOverBilled)
 	require.EqualValues(t, 60, g.Lines()[0].BilledQty, "a refused bill changes nothing")
 	require.NoError(t, g.ApplyBilling([]goodsreceipt.BillQty{{LineNo: 1, Qty: 40}}, now))
-	require.Equal(t, goodsreceipt.Billed, g.Billing())
+	require.Equal(t, goodsreceipt.FullyBilled, g.Billing())
 	require.ErrorIs(t, g.ApplyBilling([]goodsreceipt.BillQty{{LineNo: 2, Qty: 1}}, now), goodsreceipt.ErrInvalid)
 	require.Len(t, g.PullEvents(), 2)
-}
-
-func TestAttachBatch(t *testing.T) {
-	t.Parallel()
-	g, err := goodsreceipt.New(input(medicine()))
-	require.NoError(t, err)
-	b := ids.NewV7().String()
-	g.AttachBatch(1, b)
-	g.AttachBatch(9, "ignored")
-	require.Equal(t, b, g.Lines()[0].BatchID)
 }
 
 // PUR-I7: one delivery is keyed by the supplier's challan (normalised) and each delivered line (the order

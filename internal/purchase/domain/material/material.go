@@ -141,7 +141,7 @@ func New(in NewInput) (*Material, error) {
 	}
 	now := in.Now.UTC()
 	m := &Material{id: in.ID, tenantID: in.TenantID, d: d, nameKey: NameKey(d.Name), active: true, createdAt: now, updatedAt: now, createdBy: in.Actor}
-	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionCreated, At: now})
+	m.recordEvent(Registered{MaterialID: m.id, TenantID: m.tenantID, At: now})
 	return m, nil
 }
 
@@ -153,7 +153,7 @@ func (m *Material) Update(d Details, now time.Time) error {
 	}
 	m.d, m.nameKey = nd, NameKey(nd.Name)
 	m.touch(now)
-	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionUpdated, At: m.updatedAt})
+	m.recordEvent(Updated{MaterialID: m.id, TenantID: m.tenantID, At: m.updatedAt})
 	return nil
 }
 
@@ -164,7 +164,7 @@ func (m *Material) Deactivate(now time.Time) error {
 	}
 	m.active = false
 	m.touch(now)
-	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionDeactivated, At: m.updatedAt})
+	m.recordEvent(Deactivated{MaterialID: m.id, TenantID: m.tenantID, At: m.updatedAt})
 	return nil
 }
 
@@ -175,7 +175,7 @@ func (m *Material) Reactivate(now time.Time) error {
 	}
 	m.active = true
 	m.touch(now)
-	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionReactivated, At: m.updatedAt})
+	m.recordEvent(Reactivated{MaterialID: m.id, TenantID: m.tenantID, At: m.updatedAt})
 	return nil
 }
 
@@ -185,6 +185,21 @@ func (m *Material) Apply(kind MovementKind, qty int64, reference string, actor m
 	if !m.active {
 		return ErrInactive
 	}
+	return m.apply(kind, qty, reference, actor, movementID, now)
+}
+
+// ApplyPostedReceipt adds the units of a goods receipt that was accepted while the material was active: a
+// receipt only, positive, with no active check, because a pending receipt confirmed after the material was
+// deactivated must still complete (nothing may refuse a step Inventory already took, design X4E §3). The
+// material stays inactive.
+func (m *Material) ApplyPostedReceipt(qty int64, reference string, actor membership.ID, movementID string, now time.Time) error {
+	if qty <= 0 {
+		return fmt.Errorf("%w: a posted receipt adds a positive quantity (got %d)", ErrInvalid, qty)
+	}
+	return m.apply(MovementReceipt, qty, reference, actor, movementID, now)
+}
+
+func (m *Material) apply(kind MovementKind, qty int64, reference string, actor membership.ID, movementID string, now time.Time) error {
 	if qty == 0 {
 		return fmt.Errorf("%w: quantity must be non-zero", ErrInvalid)
 	}
@@ -202,7 +217,7 @@ func (m *Material) Apply(kind MovementKind, qty int64, reference string, actor m
 	m.touch(now)
 	m.pending = append(m.pending, Movement{Kind: kind, Quantity: qty, OnHandAfter: m.onHand, Reference: ref,
 		Actor: actor, OccurredAt: m.updatedAt, MovementID: movementID})
-	m.recordEvent(ChangedEvent{MaterialID: m.id, TenantID: m.tenantID, Action: ActionMoved, At: m.updatedAt})
+	m.recordEvent(StockMoved{MaterialID: m.id, TenantID: m.tenantID, At: m.updatedAt})
 	return nil
 }
 

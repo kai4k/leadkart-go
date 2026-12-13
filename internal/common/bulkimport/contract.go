@@ -1,18 +1,25 @@
-// Package bulkimport is the one contract behind every bulk import endpoint (suppliers,
-// products, team members, leads, customer accounts): the browser parses the file, then sends
-// it in chunks of at most [MaxRows] rows, each under the chain's 1 MiB body limit
-// (httpmw.DefaultMaxBodyBytes), first as a dry run, then for real.
+// Package bulkimport is the published language of every bulk import endpoint (suppliers, products,
+// batches, team members, customers, customer accounts, opening receivables, opening payables): the
+// client parses the file, then sends it in chunks of at most [MaxRows] rows, each under the chain's
+// 1 MiB body limit (httpmw.DefaultMaxBodyBytes), first as a dry run, then for real.
 //
-// A chunk is all-or-nothing. A dry run always answers 200 with a verdict per row and writes
+// Two landing modes share it. The workbook kinds (suppliers, products, batches, customers, customer
+// accounts, opening receivables, opening payables; ADR 0081, design 2026-12-12 §4.3) land per row: a
+// commit writes the chunk's created and incomplete rows and holds its to-fix rows in the imports
+// module's inbox ([Triage], [Parents], [ChunkFactsOf]). The strict kind (users) keeps the
+// all-or-nothing chunk below.
+//
+// A strict chunk is all-or-nothing. A dry run always answers 200 with a verdict per row and writes
 // nothing. A commit answers 200 with the created ids when every row passes, otherwise 422
 // import_chunk_refused with the same per-row results and nothing written. The caller sends
 // X-Command-Id per chunk, so a chunk retried after a lost answer replays the stored 200; a commit
 // without one is refused ([ErrCommandIDRequired]).
 //
-// This package holds what every kind shares: the request and its bounds ([Decode]), the
-// per-row verdict builder ([Verdicts]), the 200 / 422 / 409 / 413 / 429 answers
-// ([WriteResults], [WriteError]), the per-company budget ([Spend]) and the facts every chunk
-// event carries ([ChunkFacts]). Each kind keeps its own row struct, row rules and row codes.
+// This package holds what every kind shares and no transport: the request shapes and their bounds,
+// the per-row verdict builder ([Verdicts]), the row outcomes ([Landed]), the errors the answers map
+// and the facts every chunk event carries ([ChunkFacts]). Its HTTP side (decoding, the 200 / 422 /
+// 409 / 413 / 429 answers, the route handler, the per-company budget) is bulkimporthttp, a ports-only
+// helper (design 2026-12-12 §4.9). Each kind keeps its own row struct, row rules and row codes.
 package bulkimport
 
 import (
@@ -22,13 +29,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 )
-
-// paths are the bulk import routes (POST), one per kind built: the idempotency middleware's
-// oversize answer ([AnswerOversized]) names them. A new kind's route joins the list.
-var paths = []string{"/api/v1/users/bulk"}
-
-// Paths is the bulk import routes' paths, a fresh copy on each call.
-func Paths() []string { return slices.Clone(paths) }
 
 // MaxRows is the most rows one chunk carries.
 const MaxRows = 500
@@ -41,14 +41,20 @@ type Kind string
 
 // The kinds, in the order the product lists them.
 const (
-	KindSuppliers        Kind = "suppliers"
-	KindProducts         Kind = "products"
-	KindUsers            Kind = "users"
-	KindLeads            Kind = "leads"
-	KindCustomerAccounts Kind = "customer_accounts"
+	KindSuppliers          Kind = "suppliers"
+	KindProducts           Kind = "products"
+	KindBatches            Kind = "batches"
+	KindUsers              Kind = "users"
+	KindCustomers          Kind = "customers"
+	KindCustomerAccounts   Kind = "customer_accounts"
+	KindOpeningReceivables Kind = "opening_receivables"
+	KindOpeningPayables    Kind = "opening_payables"
 )
 
-var kinds = []Kind{KindSuppliers, KindProducts, KindUsers, KindLeads, KindCustomerAccounts}
+var kinds = []Kind{
+	KindSuppliers, KindProducts, KindBatches, KindUsers, KindCustomers, KindCustomerAccounts,
+	KindOpeningReceivables, KindOpeningPayables,
+}
 
 // Kinds is the closed list of kinds, a fresh copy on each call.
 func Kinds() []Kind { return slices.Clone(kinds) }
@@ -59,7 +65,7 @@ func ParseKind(s string) (Kind, bool) {
 	return k, slices.Contains(kinds, k)
 }
 
-// Request is one chunk as the browser sends it. R is the kind's row struct; [Decode] reads it
+// Request is one chunk as the browser sends it. R is the kind's row struct; bulkimporthttp.Decode reads it
 // strictly (an unknown member anywhere is a 400).
 type Request[R any] struct { // arch-test:bare-any-generic — R is the kind's row DTO; it is only decoded.
 	// DryRun asks for the verdicts only: nothing is written and the answer is always 200.
@@ -102,6 +108,7 @@ const CommandIDField = "X-Command-Id"
 const (
 	CodeRequired          = humantext.CodeRequired // a blank value
 	CodeTooLong           = humantext.CodeTooLong  // a value over its length limit
+	CodeInvalidCharacters = humantext.Code         // a value holding a refused character (U+0000)
 	CodeInvalid           = "invalid"              // a value that is not of its kind (an email, a number)
 	CodeDuplicateInImport = "duplicate_in_import"  // the value appears on an earlier row of the import
 	CodeTooMany           = "too_many"             // more than [MaxRows] rows

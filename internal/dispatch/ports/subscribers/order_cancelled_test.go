@@ -3,6 +3,7 @@ package subscribers_test
 import (
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -21,7 +22,7 @@ func buildCancelHandler(t *testing.T) (*subscribers.OrderCancelledSubscriber, *c
 	repo := consignmentnotetest.NewFakeRepository()
 	return subscribers.NewOrderCancelledSubscriber(
 		query.NewGetConsignmentNoteByOrderHandler(repo),
-		command.NewMarkFailedHandler(repo, fixedNow),
+		command.NewCancelForOrderHandler(repo, fixedNow),
 		silentLog(),
 	), repo
 }
@@ -48,7 +49,7 @@ func seedPendingNote(t *testing.T, repo *consignmentnotetest.FakeRepository, ten
 func cancelledEvent(tenantID, orderID, priorState string) *ordersevents.OrderCancelledV1 {
 	return &ordersevents.OrderCancelledV1{
 		OrderID:               orderID,
-		TenantID:              tenantID,
+		TenantIDClaim:         uuid.MustParse(tenantID),
 		PriorState:            priorState,
 		Reason:                "customer withdrew",
 		CancelledAtUTC:        fixedNow(),
@@ -95,4 +96,16 @@ func TestOrderCancelled_SlotNotYetVisibleRetries(t *testing.T) {
 	h, _ := buildCancelHandler(t)
 	evt := cancelledEvent(ids.NewV7().String(), ids.NewV7().String(), "packed")
 	require.Error(t, h.Handle(t.Context(), evt))
+}
+
+// A note whose attempt is running fails with the cancelled order: the attempt's late success no longer applies.
+func TestOrderCancelled_FailsADispatchingNote(t *testing.T) {
+	t.Parallel()
+	h, repo := buildCancelHandler(t)
+	cn, attempt := dispatchingNote(t, repo)
+
+	require.NoError(t, h.Handle(t.Context(), cancelledEvent(cn.TenantID().String(), cn.OrderID().String(), "invoiced")))
+
+	require.Equal(t, consignmentnote.StatusFailed, repo.Store[cn.ID()].Status())
+	require.False(t, repo.Store[cn.ID()].CompleteDispatch(attempt.String(), fixedNow()))
 }

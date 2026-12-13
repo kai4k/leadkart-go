@@ -5,7 +5,7 @@
 // TDL canon (Wild Workouts + "Go with the Domain"):
 //   - Co-located in a sibling <aggregate>test/ package.
 //   - Faithful contract implementation, not a canned-response mock: ErrNotFound
-//     on missing IDs, availability-filtered MarketplaceBrowse (purchase count
+//     on missing IDs, availability-filtered ListForMarketplace (purchase count
 //     below the effective sale limit, per ADR 0065), event drain on each
 //     commit, and pending-purchase drain into Purchases (mirrors the adapter
 //     inserting lead_purchases rows).
@@ -28,7 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 )
 
-// defaultTierLimits mirrors the platform.lead_tiers seed so MarketplaceBrowse
+// defaultTierLimits mirrors the platform.lead_tiers seed so ListForMarketplace
 // availability matches the adapter without a tier-config dependency.
 func defaultTierLimits() map[platformlead.Tier]int {
 	return map[platformlead.Tier]int{
@@ -53,7 +53,7 @@ type FakeRepository struct {
 	// DrainedEvents collects events pulled at Add and committed UpdateByID.
 	DrainedEvents []platformlead.Event
 
-	// TierLimits is the per-tier default sale limit used by MarketplaceBrowse.
+	// TierLimits is the per-tier default sale limit used by ListForMarketplace.
 	TierLimits map[platformlead.Tier]int
 
 	// FailAddOnce, when non-nil, makes the next Add return it (and clears
@@ -129,10 +129,10 @@ func (r *FakeRepository) GetByID(
 	return l, nil
 }
 
-// MarketplaceBrowse returns still-available leads (purchase count below the
+// ListForMarketplace returns still-available leads (purchase count below the
 // effective sale limit) up to pageSize. Filters are exercised by the
 // integration suite, not here.
-func (r *FakeRepository) MarketplaceBrowse(
+func (r *FakeRepository) ListForMarketplace(
 	_ context.Context,
 	_ platformlead.MarketplaceFilter,
 	_ pagination.Cursor,

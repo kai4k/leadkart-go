@@ -158,7 +158,7 @@ func TestFindLeadHoldingPhone_UsesItsIndexUnderCustomAndGenericPlans(t *testing.
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ph0')::uuid`).Scan(&tenantID))
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "FindLeadHoldingPhone")
-	args := st.Args(t, []any{tenantID, "+919800000006"}, nil)
+	args := st.Args(t, []any{tenantID}, map[string]any{"phone": "+919800000006"})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

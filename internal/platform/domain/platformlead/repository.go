@@ -41,9 +41,9 @@ type Repository interface {
 	// (unsold OR purchased-by-this-tenant OR platform) gates visibility.
 	GetByID(ctx context.Context, id ID) (*PlatformLead, error)
 
-	// MarketplaceBrowse returns a page of unsold leads matching filter,
+	// ListForMarketplace returns a page of unsold leads matching filter,
 	// keyset-paginated on (verified_at, id) DESC. Caller clamps pageSize.
-	MarketplaceBrowse(
+	ListForMarketplace(
 		ctx context.Context,
 		filter MarketplaceFilter,
 		cursor pagination.Cursor,

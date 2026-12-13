@@ -39,7 +39,7 @@ func listNotes(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.A
 	status := strings.TrimSpace(q.Get("status"))
 	if status != "" {
 		if _, err := consignmentnote.ParseStatus(status); err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidStatusFilter, "status must be one of pending, dispatched, in_transit, delivered, failed")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidStatusFilter, "status must be one of pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed")
 			return
 		}
 	}

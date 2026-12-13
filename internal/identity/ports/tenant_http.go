@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
@@ -27,9 +28,9 @@ import (
 
 // handleListTenantsByFilter serves GET /api/v1/tenants?slug=acme.
 //
-// Per ADR 0049 + ADR 0052 (Wave 9.1c): canonical replacement for the
-// grandfathered GET /api/v1/tenants/by-slug/{slug} path-segment
-// lookup. Stripe / Auth0 / GitHub canon: "find by alternate key" uses
+// Per ADR 0049 + ADR 0052 (Wave 9.1c): the one slug lookup (the by-slug
+// path-segment route is removed, ADR 0049, ADR 0052). Stripe / Auth0 / GitHub canon:
+// "find by alternate key" uses
 // a query param on the listing endpoint and returns a list of 0-1
 // matches (NOT a 404). The frontend checks `result.tenants.length`.
 //
@@ -76,7 +77,7 @@ func handleListTenantsByFilter(log *slog.Logger, a app.Application) http.Handler
 			return
 		}
 
-		// Inline authz — same as handleGetTenantBySlug; enumeration-safe.
+		// Inline authz; enumeration-safe.
 		_, ok := authn.ClaimsFromContext(r.Context())
 		if !ok {
 			log.ErrorContext(r.Context(), "list tenants: missing claims in authenticated handler")
@@ -90,92 +91,6 @@ func handleListTenantsByFilter(log *slog.Logger, a app.Application) http.Handler
 		}
 
 		httpanswer.WriteJSON(w, http.StatusOK, ListTenantsResponse{Tenants: []TenantDto{projectViewToDto(view)}})
-	})
-}
-
-// ----- GetTenantBySlug (deprecated; superseded by ?slug= filter) -----------
-
-// handleGetTenantBySlug serves GET /api/v1/tenants/by-slug/{slug}.
-//
-// The endpoint resolves a human-readable slug to a tenant. Because
-// slugs are guessable (low-entropy, often the company name), the
-// authz model MUST be enumeration-safe: callers who lack access to
-// the resolved tenant see 404, NOT 403 — indistinguishable from
-// "slug doesn't exist" (security.md enumeration-safety canon; ADR 0044).
-//
-// The mounting middleware is `auth` (RequireFreshStamp), NOT
-// `RequireTenantPermission` — the tenant identity isn't in the path as
-// a UUID; it's a slug that needs DB resolution before the authz
-// comparison. The handler does the gate inline:
-//
-//	caller can see this tenant IFF:
-//	   caller.JWT.is_platform=true (+ slug-anchored)  OR
-//	   caller.JWT.tenant_id == resolved tenant.ID
-//	otherwise → 404
-//
-// Vs the existing GET /api/v1/tenants/{tenantId} route which uses
-// RequireTenantPermission middleware and returns 403 on mismatch.
-// 403-vs-404 is acceptable for UUID paths (UUIDs aren't guessable, so
-// enumeration is infeasible); slugs need 404 for the same security
-// property. This is the standard GitHub / Stripe / Auth0 pattern for
-// natural-key resource lookups.
-//
-// Status code matrix:
-//
-//	| Caller             | Slug exists, theirs | Slug exists, others' | Slug missing | Invalid slug |
-//	|--------------------|---------------------|----------------------|--------------|--------------|
-//	| Tenant admin       | 200 + TenantDto     | 404 (tenant_not_found) | 404         | 400 (invalid_slug) |
-//	| Platform operator  | 200 + TenantDto     | 200 + TenantDto      | 404         | 400 |
-//	| Unauthenticated    | 401 (caught by middleware before this handler) |   |   |   |
-func handleGetTenantBySlug(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s, err := slug.New(r.PathValue("slug"))
-		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidSlug, err.Error())
-			return
-		}
-
-		view, err := a.Queries.GetTenantBySlug.Handle(r.Context(), query.GetTenantBySlugQuery{Slug: s})
-		switch {
-		case errors.Is(err, tenant.ErrNotFound):
-			// Real 404 — slug doesn't resolve to any tenant.
-			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "get tenant by slug failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-
-		// Inline authz gate per ADR 0044 enumeration safety.
-		// RequireFreshStamp populated claims; missing-claims here is a
-		// wiring bug (defensive 500).
-		_, ok := authn.ClaimsFromContext(r.Context())
-		if !ok {
-			log.ErrorContext(r.Context(), "get tenant by slug: missing claims in authenticated handler")
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-
-		// One decision in the RESOLVED tenant: identity.tenants.view in the
-		// caller's own tenant, or the platform.tenants.view equivalent for a
-		// slug-anchored operator (authn.SatisfiesInTenant).
-		if !authn.SatisfiesInTenant(r.Context(), tenancy.ID(view.ID), permission.IdentityPermissions.Tenants.View) {
-			// Tenant exists, caller can't see it. Same 404 surface as
-			// "slug doesn't exist" — enumeration-safe per ADR 0044.
-			// NOTE: NOT 403 — that would confirm "this slug is real,
-			// you just can't access it" to the attacker.
-			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeTenantNotFound, "")
-			return
-		}
-
-		// An operator reading another company by slug is entering it: a reason and an access row,
-		// like the id door (ADR 0076 P3, P4).
-		if !authn.EnterResolvedTenant(w, r, tenancy.ID(view.ID)) {
-			return
-		}
-
-		httpanswer.WriteJSON(w, http.StatusOK, projectViewToDto(view))
 	})
 }
 
@@ -513,5 +428,8 @@ func projectViewToDto(v query.TenantView) TenantDto {
 		DateFormat: v.DateFormat,
 		Currency:   v.Currency,
 		Version:    v.Version,
+
+		MissingFields: completeness.GapsOf(completeness.KindCompany, v.MissingFields),
+		Incomplete:    len(v.MissingFields) > 0,
 	}
 }

@@ -221,11 +221,16 @@ func FiscalYear(d time.Time) string {
 
 // DueOn is the date a bill must be paid by under the supplier's terms.
 func DueOn(billDate time.Time, termsDays int, msmeCapped bool) time.Time {
-	days := termsDays
-	if msmeCapped && days > MSMEDueCapDays {
-		days = MSMEDueCapDays
+	return billDate.AddDate(0, 0, TermsDays(termsDays, msmeCapped))
+}
+
+// TermsDays is the days a bill of a supplier on termsDays is due after: its terms, at most
+// [MSMEDueCapDays] for a micro or small supplier.
+func TermsDays(termsDays int, msmeCapped bool) int {
+	if msmeCapped && termsDays > MSMEDueCapDays {
+		return MSMEDueCapDays
 	}
-	return billDate.AddDate(0, 0, days)
+	return termsDays
 }
 
 func checkLine(pre string, l LineInput) error {
@@ -358,7 +363,7 @@ func New(in NewInput) (*Bill, error) {
 		supplierState: in.Terms.SupplierState, companyState: in.Terms.CompanyState,
 		lines: lines, tax: tax, taxable: taxable, roundOff: roundOff, outstanding: in.InvoiceTotalPaise,
 		createdAt: now, updatedAt: now, createdBy: in.Actor}
-	b.recordEvent(ChangedEvent{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, Action: ActionPosted, At: now})
+	b.recordEvent(Posted{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: now})
 	return b, nil
 }
 
@@ -378,7 +383,7 @@ func (b *Bill) AcceptVariance(by membership.ID, now time.Time) error {
 	b.varianceAcceptedBy = by
 	b.touch(now)
 	b.varianceAcceptedAt = b.updatedAt
-	b.recordEvent(ChangedEvent{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, Action: ActionVarianceAccepted, At: b.updatedAt})
+	b.recordEvent(VarianceAccepted{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: b.updatedAt})
 	return nil
 }
 
@@ -392,7 +397,7 @@ func (b *Bill) ApplyPayment(amount int64, now time.Time) error {
 	}
 	b.paid += amount
 	b.touch(now)
-	b.recordEvent(ChangedEvent{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, Action: ActionPaid, At: b.updatedAt})
+	b.recordEvent(Paid{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: b.updatedAt})
 	return nil
 }
 
@@ -403,7 +408,21 @@ func (b *Bill) ApplyDebit(amount int64, now time.Time) error {
 	}
 	b.debited += amount
 	b.touch(now)
-	b.recordEvent(ChangedEvent{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, Action: ActionDebited, At: b.updatedAt})
+	b.recordEvent(Debited{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: b.updatedAt})
+	return nil
+}
+
+// ReverseDebit puts the amount of a debit note that failed back on what is owed: the compensation of the lock
+// [Bill.ApplyDebit] took when the note was issued. It refuses only an amount the bill never debited ([ErrInvalid]):
+// for an amount it did debit it never refuses, whatever was paid meanwhile (it only raises the outstanding).
+func (b *Bill) ReverseDebit(noteID string, amount int64, now time.Time) error {
+	if amount <= 0 || amount > b.debited {
+		return fmt.Errorf("%w: %d asked back of %d debited", ErrInvalid, amount, b.debited)
+	}
+	b.debited -= amount
+	b.outstanding += amount
+	b.touch(now)
+	b.recordEvent(DebitReversed{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, NoteID: noteID, AmountPaise: amount, At: b.updatedAt})
 	return nil
 }
 

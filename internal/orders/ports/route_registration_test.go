@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -48,3 +50,39 @@ func TestArch_RouteRegistration_NoConflicts(t *testing.T) {
 type discardWriter struct{}
 
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+// Each workbook import (customer_accounts, opening_receivables) is served only once the composition root
+// wires it (its readers and budget): an Orders app without it has no such route, so the request is a
+// 404 (or the mux's 405), never a nil handler's 500.
+func TestRoutes_TheImportsAreServedOnlyWhenWired(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(discardWriter{}, nil))
+	for _, tc := range []struct {
+		name, route string
+		wired       app.Commands
+	}{
+		{"customer_accounts", "/api/v1/orders/customer-accounts/bulk", app.Commands{ImportCustomerAccounts: &command.ImportCustomerAccountsHandler{}}},
+		{"opening_receivables", "/api/v1/orders/opening-receivables/bulk", app.Commands{ImportOpeningReceivables: &command.ImportOpeningReceivablesHandler{}}},
+	} {
+		for _, mode := range []struct {
+			name string
+			a    app.Application
+			want string
+		}{
+			{"unwired", app.Application{}, ""},
+			{"wired", app.Application{Commands: tc.wired}, "POST " + tc.route},
+		} {
+			mux := http.NewServeMux()
+			ports.AddBulkRoutes(mux, log, mode.a, openBudget{}, stubVerifier{}, stubStampValidator{})
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, tc.route, nil)
+			if _, pattern := mux.Handler(req); pattern != mode.want {
+				t.Errorf("%s %s: POST %s matches %q, want %q", tc.name, mode.name, tc.route, pattern, mode.want)
+			}
+		}
+	}
+}
+
+// openBudget is the company bulk budget of a test that is not about budgets: every chunk allowed.
+type openBudget struct{}
+
+func (openBudget) Allow(string) (bool, time.Duration) { return true, 0 }

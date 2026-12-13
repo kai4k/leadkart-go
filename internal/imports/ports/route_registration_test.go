@@ -9,6 +9,7 @@ package ports_test
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -48,4 +49,23 @@ func TestArch_RouteRegistration_NoConflicts(t *testing.T) {
 
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, nil, app.Application{}, stubVerifier{}, stubStampValidator{})
+}
+
+// TestImportsHTTP_NoRetryRoute: retrying a held row is its owning module's route (design 2026-12-12
+// §4.2.3), so the inbox serves no .../retry and the edit is the one write on the row's own path.
+func TestImportsHTTP_NoRetryRoute(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	ports.AddRoutes(mux, nil, app.Application{}, stubVerifier{}, stubStampValidator{})
+	const row = "/api/v1/imports/inbox/0190d000-0000-7000-8000-000000000009"
+	for _, tc := range []struct{ method, path string }{{http.MethodPost, row + "/retry"}, {http.MethodPut, row + "/retry"}} {
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
+		if _, pattern := mux.Handler(req); pattern != "" {
+			t.Errorf("%s %s is served by %q, want no route", tc.method, tc.path, pattern)
+		}
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, row, nil)
+	if _, pattern := mux.Handler(req); pattern != "PATCH /api/v1/imports/inbox/{rowId}" {
+		t.Errorf("PATCH row is served by %q, want the edit route", pattern)
+	}
 }

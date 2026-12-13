@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 )
 
 // PolicyReader reads Inventory' replica of the company commerce policy (ADR 0070).
@@ -49,4 +51,22 @@ func (h GetPolicyHandler) Handle(ctx context.Context, q GetPolicyQuery) (commerc
 		return commercepolicy.Versioned{}, fmt.Errorf("get policy: %w", err)
 	}
 	return v, nil
+}
+
+// saleWindow is the company's expiry rule at now: the policy read through p, resolved by the domain's
+// own [batch.SaleWindowFrom].
+func saleWindow(ctx context.Context, p PolicyReader, tenantID tenant.ID, now time.Time) (batch.SaleWindow, error) {
+	v, err := p.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return batch.SaleWindow{}, fmt.Errorf("read the company policy: %w", err)
+	}
+	return batch.SaleWindowFrom(v.Policy, now), nil
+}
+
+// requireWindow panics at wiring when a handler that resolves the sale window lacks its policy reader
+// or its clock (a nil now is never defaulted).
+func requireWindow(name string, p PolicyReader, now func() time.Time) {
+	if p == nil || now == nil {
+		panic("query: " + name + " policy and now required")
+	}
 }

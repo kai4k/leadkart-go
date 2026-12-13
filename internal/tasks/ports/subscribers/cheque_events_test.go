@@ -1,8 +1,6 @@
 package subscribers_test
 
 import (
-	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -22,8 +20,7 @@ func newChequeSub(repo *workitemtest.FakeRepository, now time.Time) *subscribers
 	newID := func() workitem.ID { return workitem.ID(uuid.NewString()) }
 	return subscribers.NewChequeSubscriber(
 		command.NewAutoCreateChequeFollowUpHandler(repo, clock, newID),
-		command.NewAutoCompleteBySourceHandler(repo, clock),
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+		command.NewAutoCompleteBySourceHandler(repo, clock))
 }
 
 func openOf(repo *workitemtest.FakeRepository, entityType, chequeID string) *workitem.WorkItem {
@@ -42,7 +39,7 @@ func TestChequeBounced_AsksTheRecorderForTheDemandNoticeWithinThirtyDays(t *test
 	sub := newChequeSub(repo, now)
 	tid, recorder, cheque, lead := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	evt := &ordersevents.ChequeBouncedV1{
-		ChequeID: cheque, TenantID: tid, CustomerLeadID: lead, Presentation: 1, Reason: "insufficient_funds", S138Eligible: true,
+		ChequeID: cheque, TenantIDClaim: uuid.MustParse(tid), CustomerLeadID: lead, Presentation: 1, Reason: "insufficient_funds", S138Eligible: true,
 		MemoReceivedOn: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC), RecordedByMembershipID: recorder,
 	}
 	require.NoError(t, sub.HandleBounced(t.Context(), evt))
@@ -63,7 +60,7 @@ func TestChequeBounced_ATechnicalReturnNeedsNoTask(t *testing.T) {
 	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	sub := newChequeSub(repo, at)
 	require.NoError(t, sub.HandleBounced(t.Context(), &ordersevents.ChequeBouncedV1{
-		ChequeID: uuid.NewString(), TenantID: uuid.NewString(), CustomerLeadID: uuid.NewString(), Reason: "technical",
+		ChequeID: uuid.NewString(), TenantIDClaim: uuid.New(), CustomerLeadID: uuid.NewString(), Reason: "technical",
 		S138Eligible: false, MemoReceivedOn: at, RecordedByMembershipID: uuid.NewString(),
 	}))
 	require.Empty(t, repo.ByID)
@@ -76,12 +73,12 @@ func TestChequeNoticeSent_CompletesTheNoticeTaskAndOpensThePaymentWindow(t *test
 	sub := newChequeSub(repo, now)
 	tid, recorder, cheque, lead := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	require.NoError(t, sub.HandleBounced(t.Context(), &ordersevents.ChequeBouncedV1{
-		ChequeID: cheque, TenantID: tid, CustomerLeadID: lead, Presentation: 1, Reason: "payment_stopped", S138Eligible: true,
+		ChequeID: cheque, TenantIDClaim: uuid.MustParse(tid), CustomerLeadID: lead, Presentation: 1, Reason: "payment_stopped", S138Eligible: true,
 		MemoReceivedOn: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC), RecordedByMembershipID: recorder,
 	}))
 	served := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	notice := &ordersevents.ChequeNoticeSentV1{
-		ChequeID: cheque, TenantID: tid, CustomerLeadID: lead, Presentation: 1, SentOn: time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC),
+		ChequeID: cheque, TenantIDClaim: uuid.MustParse(tid), CustomerLeadID: lead, Presentation: 1, SentOn: time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC),
 		ServedOn: &served, RecordedByMembershipID: recorder,
 	}
 	require.NoError(t, sub.HandleNoticeSent(t.Context(), notice))
@@ -117,19 +114,19 @@ func TestChequeSettledOrRepresented_ClosesTheBounceFollowUps(t *testing.T) {
 	tid, recorder, cheque, lead := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	bounce := func(presentation int) *ordersevents.ChequeBouncedV1 {
 		return &ordersevents.ChequeBouncedV1{
-			ChequeID: cheque, TenantID: tid, CustomerLeadID: lead, Presentation: presentation, Reason: "insufficient_funds", S138Eligible: true,
+			ChequeID: cheque, TenantIDClaim: uuid.MustParse(tid), CustomerLeadID: lead, Presentation: presentation, Reason: "insufficient_funds", S138Eligible: true,
 			MemoReceivedOn: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC), RecordedByMembershipID: recorder,
 		}
 	}
 	served := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, sub.HandleBounced(t.Context(), bounce(1)))
 	require.NoError(t, sub.HandleNoticeSent(t.Context(), &ordersevents.ChequeNoticeSentV1{
-		ChequeID: cheque, TenantID: tid, CustomerLeadID: lead, Presentation: 1, SentOn: served, ServedOn: &served, RecordedByMembershipID: recorder,
+		ChequeID: cheque, TenantIDClaim: uuid.MustParse(tid), CustomerLeadID: lead, Presentation: 1, SentOn: served, ServedOn: &served, RecordedByMembershipID: recorder,
 	}))
 	require.NotNil(t, openOf(repo, "cheque_payment_window", cheque+":1"))
 
 	// re-presented: the first bounce's follow-ups end
-	represented := &ordersevents.ChequeRepresentedV1{ChequeID: cheque, TenantID: tid, CustomerLeadID: lead, Presentation: 2, BouncedPresentation: 1, RecordedByMembershipID: recorder}
+	represented := &ordersevents.ChequeRepresentedV1{ChequeID: cheque, TenantIDClaim: uuid.MustParse(tid), CustomerLeadID: lead, Presentation: 2, BouncedPresentation: 1, RecordedByMembershipID: recorder}
 	require.NoError(t, sub.HandleRepresented(t.Context(), represented))
 	require.NoError(t, sub.HandleRepresented(t.Context(), represented), "a redelivery is a no-op")
 	require.Nil(t, openOf(repo, "cheque_payment_window", cheque+":1"))
@@ -139,7 +136,7 @@ func TestChequeSettledOrRepresented_ClosesTheBounceFollowUps(t *testing.T) {
 	require.NotNil(t, openOf(repo, "cheque_demand_notice", cheque+":2"), "the second bounce has its own task")
 
 	// the drawer pays: the second bounce's task is done
-	require.NoError(t, sub.HandleSettled(t.Context(), &ordersevents.ChequeSettledV1{ChequeID: cheque, TenantID: tid, CustomerLeadID: lead, Presentation: 2, SettledOn: now, RecordedByMembershipID: recorder}))
+	require.NoError(t, sub.HandleSettled(t.Context(), &ordersevents.ChequeSettledV1{ChequeID: cheque, TenantIDClaim: uuid.MustParse(tid), CustomerLeadID: lead, Presentation: 2, SettledOn: now, RecordedByMembershipID: recorder}))
 	require.Nil(t, openOf(repo, "cheque_demand_notice", cheque+":2"))
 	for _, w := range repo.ByID {
 		require.True(t, w.State().IsTerminal(), "no legal follow-up of a settled cheque stays open: %s %s", w.Source().EntityType, w.State())
@@ -152,7 +149,7 @@ func TestChequeNoticeSent_WithoutAServiceDateOpensNoWindow(t *testing.T) {
 	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	sub := newChequeSub(repo, at)
 	require.NoError(t, sub.HandleNoticeSent(t.Context(), &ordersevents.ChequeNoticeSentV1{
-		ChequeID: uuid.NewString(), TenantID: uuid.NewString(), CustomerLeadID: uuid.NewString(), SentOn: at, RecordedByMembershipID: uuid.NewString(),
+		ChequeID: uuid.NewString(), TenantIDClaim: uuid.New(), CustomerLeadID: uuid.NewString(), SentOn: at, RecordedByMembershipID: uuid.NewString(),
 	}))
 	require.Empty(t, repo.ByID)
 }

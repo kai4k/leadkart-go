@@ -38,6 +38,10 @@ func TestE2E_Dispatch_ListConsignmentNotes(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes/"+older+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "DK-1"}); r.status != http.StatusOK {
 		t.Fatalf("dispatch: %d %s", r.status, r.body)
 	}
+	waitFor(t, "the saga dispatches the note", func() bool {
+		var n dispatchports.ConsignmentNoteDto
+		return json.Unmarshal(f.authedJSON(t, http.MethodGet, "/api/v1/dispatch/consignment-notes/"+older, tok, nil).body, &n) == nil && n.Status == "dispatched"
+	})
 
 	list := func(query string) (int, dispatchports.ListConsignmentNotesResponse, []byte) {
 		t.Helper()

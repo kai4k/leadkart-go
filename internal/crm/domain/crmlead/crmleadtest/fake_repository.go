@@ -108,6 +108,41 @@ func (r *FakeRepository) Add(_ context.Context, l *crmlead.CrmLead) error {
 	return nil
 }
 
+// AddMany mirrors the adapter's chunk insert: every lead of tenantID, all or none. A present phone is
+// [crmlead.ErrPhoneTaken] when another lead of the chunk, or a lead of the company that is not a
+// purchased one, holds it: uq_crm_leads_tenant_manual_phone leaves purchased leads out (the marketplace
+// may sell one number twice), so the adapter lands an imported customer beside a purchased lead of the
+// same phone, and so does the fake (a caller that must not, the workbook import, asks ListByPhones).
+func (r *FakeRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
+	seen := map[string]bool{}
+	seenKeys := map[string]bool{}
+	for _, l := range ls {
+		if l.TenantID() != tenantID {
+			return errors.New("fake: a lead of another tenant in the chunk")
+		}
+		if o := l.Origin(); o != nil {
+			if seenKeys[o.SourceKey] || r.keyHeld(tenantID, o.SourceKey) {
+				return crmlead.ErrSourceKeyTaken
+			}
+			seenKeys[o.SourceKey] = true
+		}
+		phone := l.Profile().PhoneE164
+		if phone == "" {
+			continue
+		}
+		if seen[phone] || r.uniquePhoneHeld(tenantID, phone) {
+			return crmlead.ErrPhoneTaken
+		}
+		seen[phone] = true
+	}
+	for _, l := range ls {
+		if err := r.Add(ctx, l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // UpdateByID loads (scoped to tenantID), mutates via fn, then either
 // persists (commit=true) or rolls back (commit=false / err). Returns
 // [crmlead.ErrNotFound] when the row doesn't exist OR belongs to a
@@ -185,6 +220,9 @@ var _ crmlead.PhoneFinder = (*FakeRepository)(nil)
 // FindByPhone mirrors the adapter: the oldest lead of the tenant holding phone, other than except,
 // or [crmlead.ErrNotFound].
 func (r *FakeRepository) FindByPhone(_ context.Context, tenantID tenant.ID, phone string, except crmlead.ID) (crmlead.PhoneHolder, error) {
+	if phone == "" { // no lead holds "no phone" (the adapter: a NULL phone equals nothing)
+		return crmlead.PhoneHolder{}, crmlead.ErrNotFound
+	}
 	var oldest *crmlead.CrmLead
 	for _, l := range r.ByID {
 		if l.TenantID() != tenantID || l.ID() == except || l.Profile().PhoneE164 != phone {
@@ -198,6 +236,41 @@ func (r *FakeRepository) FindByPhone(_ context.Context, tenantID tenant.ID, phon
 		return crmlead.PhoneHolder{}, crmlead.ErrNotFound
 	}
 	return crmlead.PhoneHolder{LeadID: oldest.ID(), AssigneeMembershipID: oldest.AssigneeMembershipID()}, nil
+}
+
+// uniquePhoneHeld mirrors uq_crm_leads_tenant_manual_phone: a lead of tenantID that is not a purchased one
+// holds phone.
+func (r *FakeRepository) uniquePhoneHeld(tenantID tenant.ID, phone string) bool {
+	for _, l := range r.ByID {
+		if l.TenantID() == tenantID && l.SourcePurchaseID() == "" && l.Profile().PhoneE164 == phone {
+			return true
+		}
+	}
+	return false
+}
+
+// ListByPhones mirrors the adapter: for each phone some lead of tenantID holds, the oldest such lead
+// (by created at, then id), purchased leads included; "" is held by nobody.
+func (r *FakeRepository) ListByPhones(_ context.Context, tenantID tenant.ID, phones []string) (map[string]crmlead.ID, error) {
+	wanted := make(map[string]bool, len(phones))
+	for _, p := range phones {
+		wanted[p] = p != ""
+	}
+	oldest := map[string]*crmlead.CrmLead{}
+	for _, l := range r.ByID {
+		p := l.Profile().PhoneE164
+		if l.TenantID() != tenantID || !wanted[p] {
+			continue
+		}
+		if o, ok := oldest[p]; !ok || l.CreatedAt().Before(o.CreatedAt()) || (l.CreatedAt().Equal(o.CreatedAt()) && l.ID() < o.ID()) {
+			oldest[p] = l
+		}
+	}
+	out := make(map[string]crmlead.ID, len(oldest))
+	for p, l := range oldest {
+		out[p] = l.ID()
+	}
+	return out, nil
 }
 
 // ListPage mirrors the adapter's list: the stage, temperature, assignee, SelfFilter (with the
@@ -260,4 +333,27 @@ func matchesFilter(l *crmlead.CrmLead, f crmlead.ListFilter) bool {
 		return false
 	}
 	return true
+}
+
+// keyHeld mirrors uq_crm_leads_source_key: a lead of tenantID carries key.
+func (r *FakeRepository) keyHeld(tenantID tenant.ID, key string) bool {
+	for _, l := range r.ByID {
+		if o := l.Origin(); o != nil && l.TenantID() == tenantID && o.SourceKey == key {
+			return true
+		}
+	}
+	return false
+}
+
+// ListIDsBySourceKeys mirrors the adapter: the customers of tenantID carrying one of keys.
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]crmlead.Keyed, error) {
+	out := map[string]crmlead.Keyed{}
+	for _, k := range keys {
+		for _, l := range r.ByID {
+			if o := l.Origin(); o != nil && l.TenantID() == tenantID && o.SourceKey == k {
+				out[k] = crmlead.Keyed{ID: l.ID(), ImportID: o.ImportID}
+			}
+		}
+	}
+	return out, nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -66,9 +67,39 @@ func (r *CrmLeadRepository) Add(ctx context.Context, l *crmlead.CrmLead) error {
 func (r *CrmLeadRepository) addOnTx(ctx context.Context, tx pgx.Tx, l *crmlead.CrmLead) error {
 	q := r.q.WithTx(tx)
 	if err := insertLeadRow(ctx, q, l); err != nil {
-		return mapPhoneTaken(err)
+		return mapKeyAndPhone(err)
 	}
 	return drainLeadEvents(ctx, tx, l)
+}
+
+// mapKeyAndPhone maps the unique violations an insert may raise.
+func mapKeyAndPhone(err error) error { return mapSourceKeyTaken(mapPhoneTaken(err)) }
+
+// sourceKeyIndex is the unique index that stops two customers of a company sharing an import key.
+const sourceKeyIndex = "uq_crm_leads_source_key"
+
+// mapSourceKeyTaken turns the key guard's unique violation into the domain refusal; any other error passes through.
+func mapSourceKeyTaken(err error) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == pg.SQLStateUniqueViolation && pgErr.ConstraintName == sourceKeyIndex {
+		return crmlead.ErrSourceKeyTaken
+	}
+	return err
+}
+
+// sourceKeyOf is the key a lead was imported under; "" for one that was not.
+func sourceKeyOf(l *crmlead.CrmLead) string {
+	if o := l.Origin(); o != nil {
+		return o.SourceKey
+	}
+	return ""
+}
+
+// originOf is the origin a row carries: nil unless an import landed it.
+func originOf(row db.CrmCrmLead) *bulkimport.Origin {
+	if row.SourceKey == nil || !row.ImportID.Valid {
+		return nil
+	}
+	return &bulkimport.Origin{ImportID: pgconv.UUIDFromPg(row.ImportID), SourceKey: *row.SourceKey}
 }
 
 // phoneGuardIndex is the unique index that stops two hand-entered leads of a company sharing a phone.
@@ -95,7 +126,7 @@ func (r *CrmLeadRepository) FindByPhone(ctx context.Context, tenantID tenant.ID,
 	var holder crmlead.PhoneHolder
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		row, err := r.q.WithTx(tx).FindLeadHoldingPhone(ctx, db.FindLeadHoldingPhoneParams{
-			TenantID: pgconv.PgUUID(tid), PhoneE164: phone, Except: uuidParamOpt(except.String()),
+			TenantID: pgconv.PgUUID(tid), Phone: phone, Except: uuidParamOpt(except.String()),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return crmlead.ErrNotFound
@@ -265,7 +296,7 @@ func (r *CrmLeadRepository) ListPage(
 // statements of their own so their partial indexes serve them under any plan (see
 // ListUnassignedCrmLeadsPage, ListManualCrmLeadsPage).
 func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant pgtype.UUID, f crmlead.ListFilter, cursor pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
-	purchasedOnly, manualOnly := f.Source == crmlead.SourcePurchased, f.Source == crmlead.SourceManual
+	purchasedOnly, manualOnly, importedOnly := f.Source == crmlead.SourcePurchased, f.Source == crmlead.SourceManual, f.Source == crmlead.SourceImported
 	if f.BatchID != "" {
 		batch, err := uuid.Parse(f.BatchID)
 		if err != nil {
@@ -285,8 +316,10 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
 			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
 			NameQuery:       nameQueryPattern(f.NameQuery),
+			Missing:         f.Missing,
 			PurchasedOnly:   purchasedOnly,
 			ManualOnly:      manualOnly,
+			ImportedOnly:    importedOnly,
 			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
 			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
 			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
@@ -309,6 +342,7 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
 			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
 			NameQuery:       nameQueryPattern(f.NameQuery),
+			Missing:         f.Missing,
 			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
 			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
 			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
@@ -331,8 +365,37 @@ func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant
 			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
 			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
 			NameQuery:       nameQueryPattern(f.NameQuery),
+			Missing:         f.Missing,
 			PurchasedOnly:   purchasedOnly,
 			ManualOnly:      manualOnly,
+			ImportedOnly:    importedOnly,
+			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
+			CursorID:        uuidParamOpt(cursor.ID),
+		})
+	}
+	if f.Missing != "" || importedOnly {
+		// the customers (converted leads) through their own partial index; the pool and ?source=manual
+		// went to their own statements above
+		return q.ListCustomerCrmLeadsPage(ctx, db.ListCustomerCrmLeadsPageParams{
+			TenantID:        tenant,
+			PageSize:        limit,
+			ProductRanges:   nullableTextArray(f.ProductRanges),
+			DosageForms:     nullableTextArray(f.DosageForms),
+			Stage:           pgconv.ZeroToNil(f.Stage.String()),
+			Stages:          stagesParam(f.Stages),
+			Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
+			City:            pgconv.ZeroToNil(f.City),
+			Pincode:         pgconv.ZeroToNil(f.Pincode),
+			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
+			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
+			NameQuery:       nameQueryPattern(f.NameQuery),
+			Missing:         f.Missing,
+			PurchasedOnly:   purchasedOnly,
+			ImportedOnly:    importedOnly,
+			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
+			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
+			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
+			AssigneeIn:      uuidArrayOpt(f.AssigneeIn),
 			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
 			CursorID:        uuidParamOpt(cursor.ID),
 		})
@@ -409,7 +472,7 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		Stage:                   l.Stage().String(),
 		Temperature:             l.Temperature().String(),
 		ContactName:             p.ContactName,
-		PhoneE164:               p.PhoneE164,
+		PhoneE164:               pgconv.ZeroToNil(p.PhoneE164),
 		City:                    p.City,
 		District:                p.District,
 		StateCode:               pgconv.ZeroToNil(p.StateCode),
@@ -434,6 +497,14 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		CreatedAt:               pgconv.PgRequiredTimestamp(l.CreatedAt()),
 		CreatedByMembershipID:   uuidParamOpt(l.CreatedByMembershipID()),
 		AssignmentVersion:       l.AssignmentVersion(),
+		Gstin:                   pgconv.ZeroToNil(p.GSTIN),
+		AddressLine1:            pgconv.ZeroToNil(p.AddressLine1),
+		AddressLine2:            pgconv.ZeroToNil(p.AddressLine2),
+		DrugLicenceNumbers:      pgconv.ZeroToNil(p.DrugLicenceNumbers),
+		ContactPerson:           pgconv.ZeroToNil(p.ContactPerson),
+		ImportID:                uuidParamOpt(l.ImportID()),
+		SourceKey:               pgconv.ZeroToNil(sourceKeyOf(l)),
+		OperatorPersonID:        pgconv.PgUUIDOrNull(l.OperatorPersonID()),
 	})
 }
 
@@ -461,7 +532,7 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 		LostReason:                   l.LostReason(),
 		ExtraProfile:                 extra,
 		ContactName:                  p.ContactName,
-		PhoneE164:                    p.PhoneE164,
+		PhoneE164:                    pgconv.ZeroToNil(p.PhoneE164),
 		City:                         p.City,
 		District:                     p.District,
 		StateCode:                    pgconv.ZeroToNil(p.StateCode),
@@ -477,21 +548,33 @@ func persistLeadState(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) er
 		DosageForms:                  notNilStrings(p.DosageForms),
 		ProfileUpdatedAt:             pgconv.PgTimestamp(l.ProfileUpdatedAt()),
 		ProfileUpdatedByMembershipID: uuidParamOpt(l.ProfileUpdatedByMembershipID()),
+		Gstin:                        pgconv.ZeroToNil(p.GSTIN),
+		AddressLine1:                 pgconv.ZeroToNil(p.AddressLine1),
+		AddressLine2:                 pgconv.ZeroToNil(p.AddressLine2),
+		DrugLicenceNumbers:           pgconv.ZeroToNil(p.DrugLicenceNumbers),
+		ContactPerson:                pgconv.ZeroToNil(p.ContactPerson),
 	})
 }
 
 func drainLeadEvents(ctx context.Context, tx pgx.Tx, l *crmlead.CrmLead) error {
-	evs := l.PullEvents()
-	if len(evs) == 0 {
+	return drainLeadsEvents(ctx, tx, l.TenantID(), []*crmlead.CrmLead{l})
+}
+
+// drainLeadsEvents writes the events the leads recorded to the outbox as one write: the Registered events of
+// one source and import are one integration event, whatever the number of leads.
+func drainLeadsEvents(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, ls []*crmlead.CrmLead) error {
+	var asAny []any
+	for _, l := range ls {
+		for _, e := range l.PullEvents() {
+			asAny = append(asAny, e)
+		}
+	}
+	if len(asAny) == 0 {
 		return nil
 	}
-	tid, err := uuid.Parse(l.TenantID().String())
+	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
-		return fmt.Errorf("crm lead repo: parse tenant id %q: %w", l.TenantID(), err)
-	}
-	asAny := make([]any, len(evs))
-	for i, e := range evs {
-		asAny[i] = e
+		return fmt.Errorf("crm lead repo: parse tenant id %q: %w", tenantID, err)
 	}
 	mapped, err := mapDomainEvents(asAny)
 	if err != nil {
@@ -532,22 +615,27 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 		Stage:                stage,
 		Temperature:          temp,
 		Profile: crmlead.Profile{
-			ContactName:    row.ContactName,
-			PhoneE164:      row.PhoneE164,
-			City:           row.City,
-			District:       row.District,
-			StateCode:      deref(row.StateCode),
-			Pincode:        row.Pincode,
-			BusinessType:   crmlead.BusinessType(row.BusinessType),
-			MedicineSystem: crmlead.MedicineSystem(row.MedicineSystem),
-			OrderValue:     crmlead.OrderValue(row.OrderValue),
-			BuyTimeline:    crmlead.BuyTimeline(row.BuyTimeline),
-			HasDrugLicence: row.HasDrugLicence,
-			HasGst:         row.HasGst,
-			GstVerified:    row.GstVerified,
-			ProductRanges:  row.ProductRanges,
-			DosageForms:    row.DosageForms,
-			Extra:          extra,
+			ContactName:        row.ContactName,
+			PhoneE164:          deref(row.PhoneE164),
+			City:               row.City,
+			District:           row.District,
+			StateCode:          deref(row.StateCode),
+			Pincode:            row.Pincode,
+			BusinessType:       crmlead.BusinessType(row.BusinessType),
+			MedicineSystem:     crmlead.MedicineSystem(row.MedicineSystem),
+			OrderValue:         crmlead.OrderValue(row.OrderValue),
+			BuyTimeline:        crmlead.BuyTimeline(row.BuyTimeline),
+			HasDrugLicence:     row.HasDrugLicence,
+			HasGst:             row.HasGst,
+			GstVerified:        row.GstVerified,
+			ProductRanges:      row.ProductRanges,
+			DosageForms:        row.DosageForms,
+			GSTIN:              deref(row.Gstin),
+			AddressLine1:       deref(row.AddressLine1),
+			AddressLine2:       deref(row.AddressLine2),
+			DrugLicenceNumbers: deref(row.DrugLicenceNumbers),
+			ContactPerson:      deref(row.ContactPerson),
+			Extra:              extra,
 		},
 		AssigneeMembershipID:    uuidStringOrEmpty(row.AssigneeMembershipID),
 		AssignedAt:              pgconv.TimeFromPg(row.AssignedAt),
@@ -559,6 +647,8 @@ func rowToLead(row db.CrmCrmLead) (*crmlead.CrmLead, error) {
 		LostReason:              row.LostReason,
 		CreatedAt:               pgconv.TimeFromPg(row.CreatedAt),
 		CreatedByMembershipID:   uuidStringOrEmpty(row.CreatedByMembershipID),
+		Origin:                  originOf(row),
+		OperatorPersonID:        pgconv.UUIDFromPg(row.OperatorPersonID),
 
 		ProfileUpdatedAt:             pgconv.TimeFromPg(row.ProfileUpdatedAt),
 		ProfileUpdatedByMembershipID: uuidStringOrEmpty(row.ProfileUpdatedByMembershipID),

@@ -67,9 +67,9 @@ func validProfile() crmlead.Profile {
 		HasGst:         true,
 		ProductRanges:  []string{"Antibiotics", "Cardiac"},
 		DosageForms:    []string{"Tablet", "Capsule"},
+		AddressLine1:   "MG Road 12",
+		GSTIN:          "27ABCDE1234F1Z5",
 		Extra: crmlead.ExtraProfile{
-			Street:    "MG Road 12",
-			GstNumber: "27ABCDE1234F1Z5",
 			HasPan:    true,
 			PanNumber: "ABCDE1234F",
 			Email:     "owner@sharma.example",
@@ -101,15 +101,12 @@ func TestNew_HappyPath(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("events: want 1 got %d", len(evs))
 	}
-	created, ok := evs[0].(crmlead.CreatedEvent)
+	created, ok := evs[0].(crmlead.Registered)
 	if !ok {
 		t.Fatalf("event type: %T", evs[0])
 	}
-	if created.LeadID != crmlead.ID(tidLead1) || created.TenantID != tenantID1 || created.CreatedByMembershipID != tidMemCreator {
+	if created.LeadID != crmlead.ID(tidLead1) || created.TenantID != tenantID1 || created.Source != crmlead.RegisteredManual {
 		t.Fatalf("event fields: %+v", created)
-	}
-	if created.SourcePurchaseID != "" {
-		t.Fatalf("SourcePurchaseID should be empty on manual New, got %q", created.SourcePurchaseID)
 	}
 	// PullEvents drains.
 	if got := l.PullEvents(); len(got) != 0 {
@@ -202,8 +199,8 @@ func TestNewFromPurchaseSnapshot_HappyPath(t *testing.T) {
 	if len(evs) != 1 {
 		t.Fatalf("events: %d", len(evs))
 	}
-	if got := evs[0].(crmlead.CreatedEvent).SourcePurchaseID; got != tidPurchase1 {
-		t.Fatalf("CreatedEvent.SourcePurchaseID: %q", got)
+	if got := evs[0].(crmlead.Registered).Source; got != crmlead.RegisteredPurchased {
+		t.Fatalf("Registered.Source: %q", got)
 	}
 }
 
@@ -247,7 +244,7 @@ func newLead(t *testing.T) *crmlead.CrmLead {
 	if err != nil {
 		t.Fatalf("seed New: %v", err)
 	}
-	_ = l.PullEvents() // discard CreatedEvent so test asserts only the transition emit
+	_ = l.PullEvents() // discard Registered so test asserts only the transition emit
 	return l
 }
 

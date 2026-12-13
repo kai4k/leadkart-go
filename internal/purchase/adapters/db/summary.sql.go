@@ -79,13 +79,18 @@ func (q *Queries) BillsHeldCount(ctx context.Context, tenantID pgtype.UUID) (int
 }
 
 const dueBillAlertRows = `-- name: DueBillAlertRows :many
-SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise
-FROM   purchase.bills b
-JOIN   purchase.suppliers s ON s.id = b.supplier_id
-WHERE  b.tenant_id = $1
-AND    b.outstanding_paise > 0
-AND    b.due_on <= $2::date
-ORDER  BY b.due_on, b.id
+SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.due_on, p.outstanding_paise
+FROM (
+    SELECT 'bill'::text AS kind, b.id, b.number_seq, b.supplier_id, b.invoice_no, b.due_on, b.outstanding_paise
+    FROM   purchase.bills b
+    WHERE  b.tenant_id = $1 AND b.outstanding_paise > 0 AND b.due_on <= $2::date
+    UNION ALL
+    SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.due_on, o.outstanding_paise
+    FROM   purchase.opening_payables o
+    WHERE  o.tenant_id = $1 AND o.outstanding_paise > 0 AND o.due_on <= $2::date
+) p
+JOIN   purchase.suppliers s ON s.id = p.supplier_id
+ORDER  BY p.due_on, p.id
 `
 
 type DueBillAlertRowsParams struct {
@@ -94,6 +99,7 @@ type DueBillAlertRowsParams struct {
 }
 
 type DueBillAlertRowsRow struct {
+	Kind             string
 	ID               pgtype.UUID
 	NumberSeq        int64
 	SupplierID       pgtype.UUID
@@ -103,7 +109,10 @@ type DueBillAlertRowsRow struct {
 	OutstandingPaise int64
 }
 
-// The daily scan: bills with money owed due by the window's end, overdue included (idx_purchase_bills_payables).
+// The daily scan: what is owed and due by the window's end, overdue included: the bills with money owed
+// (idx_purchase_bills_payables) and the open opening payables (idx_purchase_opening_payables_payables;
+// preflight M4: the old books' open bills are reminded of too), kind `bill` or `opening_bill` (an opening
+// has no LeadKart number, 0, and its old number as invoice_no).
 func (q *Queries) DueBillAlertRows(ctx context.Context, arg DueBillAlertRowsParams) ([]DueBillAlertRowsRow, error) {
 	rows, err := q.db.Query(ctx, dueBillAlertRows, arg.TenantID, arg.Until)
 	if err != nil {
@@ -114,6 +123,7 @@ func (q *Queries) DueBillAlertRows(ctx context.Context, arg DueBillAlertRowsPara
 	for rows.Next() {
 		var i DueBillAlertRowsRow
 		if err := rows.Scan(
+			&i.Kind,
 			&i.ID,
 			&i.NumberSeq,
 			&i.SupplierID,
@@ -133,13 +143,22 @@ func (q *Queries) DueBillAlertRows(ctx context.Context, arg DueBillAlertRowsPara
 }
 
 const dueBillRows = `-- name: DueBillRows :many
-SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise,
+SELECT b.kind, b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.due_on, b.outstanding_paise,
        ($1::date - b.due_on)::integer AS days_past_due
-FROM   purchase.bills b
+FROM (
+    (SELECT 'bill'::text AS kind, bb.id, bb.number_seq, bb.supplier_id, bb.invoice_no, bb.due_on, bb.outstanding_paise
+    FROM   purchase.bills bb
+    WHERE  bb.tenant_id = $2 AND bb.outstanding_paise > 0 AND bb.due_on <= $3::date
+    ORDER  BY bb.due_on, bb.id
+    LIMIT  $4)
+    UNION ALL
+    (SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.due_on, o.outstanding_paise
+    FROM   purchase.opening_payables o
+    WHERE  o.tenant_id = $2 AND o.outstanding_paise > 0 AND o.due_on <= $3::date
+    ORDER  BY o.due_on, o.id
+    LIMIT  $4)
+) b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
-WHERE  b.tenant_id = $2
-AND    b.outstanding_paise > 0
-AND    b.due_on <= $3::date
 ORDER  BY b.due_on, b.id
 LIMIT  $4
 `
@@ -152,6 +171,7 @@ type DueBillRowsParams struct {
 }
 
 type DueBillRowsRow struct {
+	Kind             string
 	ID               pgtype.UUID
 	NumberSeq        int64
 	SupplierID       pgtype.UUID
@@ -162,7 +182,10 @@ type DueBillRowsRow struct {
 	DaysPastDue      int32
 }
 
-// The bills to pay first: overdue and due within the window, the earliest due first.
+// The bills to pay first: overdue and due within the window, the earliest due first. The open opening
+// payables (what was owed at the cut-over, migration 20261210040002) are among them, kind `opening_bill`
+// (their old number as invoice_no); each arm stops at the limit by its own payables index. The daily
+// due-bill alert (DueBillAlertRows) reads bills only.
 func (q *Queries) DueBillRows(ctx context.Context, arg DueBillRowsParams) ([]DueBillRowsRow, error) {
 	rows, err := q.db.Query(ctx, dueBillRows,
 		arg.Today,
@@ -178,6 +201,7 @@ func (q *Queries) DueBillRows(ctx context.Context, arg DueBillRowsParams) ([]Due
 	for rows.Next() {
 		var i DueBillRowsRow
 		if err := rows.Scan(
+			&i.Kind,
 			&i.ID,
 			&i.NumberSeq,
 			&i.SupplierID,
@@ -329,10 +353,12 @@ const listTenantsWithOpenPurchaseWork = `-- name: ListTenantsWithOpenPurchaseWor
 SELECT DISTINCT tenant_id FROM purchase.purchase_orders WHERE state IN ('placed', 'part_received')
 UNION
 SELECT DISTINCT tenant_id FROM purchase.bills WHERE outstanding_paise > 0
+UNION
+SELECT DISTINCT tenant_id FROM purchase.opening_payables WHERE outstanding_paise > 0
 `
 
-// The daily scan's companies: those with an open order (idx_purchase_po_awaiting) or an unpaid bill
-// (idx_purchase_bills_payables). Read as the platform.
+// The daily scan's companies: those with an open order (idx_purchase_po_awaiting), an unpaid bill
+// (idx_purchase_bills_payables) or an open opening payable (preflight M4). Read as the platform.
 func (q *Queries) ListTenantsWithOpenPurchaseWork(ctx context.Context) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listTenantsWithOpenPurchaseWork)
 	if err != nil {
@@ -500,6 +526,7 @@ const receiptsToBillCount = `-- name: ReceiptsToBillCount :one
 SELECT (count(*))::bigint AS to_bill
 FROM   purchase.goods_receipts
 WHERE  tenant_id = $1
+AND    status = 'received'
 AND    billing IN ('unbilled', 'part_billed')
 `
 

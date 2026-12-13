@@ -76,13 +76,13 @@ type Repository interface {
 	// per BRD §4.6).
 	ListPagePending(ctx context.Context, tenantID tenant.ID, filter PendingFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*Reminder], error)
 
-	// FindPendingMatureForLead returns the open (pending) mature-lead
+	// GetPendingMatureForLead returns the open (pending) mature-lead
 	// reminder for the supplied lead, or [ErrNotFound] when none
 	// exists. The mature-lead daily scan uses this for the at-most-
 	// one-pending-per-lead idempotency check (a partial unique index
 	// also enforces this at the DB layer; this helper avoids the round-
 	// trip of catching the SQLSTATE 23505 on the hot scan path).
-	FindPendingMatureForLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (*Reminder, error)
+	GetPendingMatureForLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) (*Reminder, error)
 }
 
 // PendingFilter narrows the [Repository.ListPagePending] result set.

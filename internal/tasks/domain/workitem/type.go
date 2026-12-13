@@ -24,7 +24,7 @@ const (
 	TypeReorderReminder Type = "reorder_reminder"
 
 	// TypeFollowUp is the manual-but-categorised follow-up (the user
-	// chose "this is a follow-up", not just a generic todo).
+	// chose "this is a follow-up", not just a generic to-do).
 	TypeFollowUp Type = "follow_up"
 
 	// TypeCustom is the extensibility hatch — tenant-specific workflows

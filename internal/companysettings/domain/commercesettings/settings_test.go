@@ -62,7 +62,7 @@ func TestNew_ReadsTheDefaultsAtVersionZeroThroughInitial(t *testing.T) {
 func TestSeed_FirstVersionOnce(t *testing.T) {
 	t.Parallel()
 	s := fresh(t)
-	if err := s.Seed(t0); err != nil {
+	if err := s.Seed(t0, slabIDs()); err != nil {
 		t.Fatalf("Seed: %v", err)
 	}
 	if s.Version() != 1 {
@@ -76,7 +76,7 @@ func TestSeed_FirstVersionOnce(t *testing.T) {
 	if !ok || pc.Version != 1 || pc.Reason != commercesettings.ReasonInitial {
 		t.Fatalf("seed event = %+v", evs[0])
 	}
-	if err := s.Seed(t0); !errors.Is(err, commercesettings.ErrAlreadySeeded) {
+	if err := s.Seed(t0, slabIDs()); !errors.Is(err, commercesettings.ErrAlreadySeeded) {
 		t.Fatalf("second Seed = %v, want ErrAlreadySeeded (replay is harmless)", err)
 	}
 }
@@ -301,7 +301,7 @@ func TestRepublish_EmitsTheCurrentVersionWithoutChangingIt(t *testing.T) {
 	if err := s.Republish(t0); !errors.Is(err, commercesettings.ErrNothingToRepublish) {
 		t.Fatalf("version 0 has nothing stored to republish: %v", err)
 	}
-	if err := s.Seed(t0); err != nil {
+	if err := s.Seed(t0, slabIDs()); err != nil {
 		t.Fatal(err)
 	}
 	s.PullEvents()
@@ -413,5 +413,64 @@ func TestScheduleClassLabels_AreUniqueAmongActiveClassesOnly(t *testing.T) {
 	}
 	if err := s.ReactivateScheduleClass(commercesettings.SetScheduleClassActiveInput{ID: old, Reason: "r", Actor: actor, Now: t0}); !errors.Is(err, commercesettings.ErrScheduleClassNameTaken) {
 		t.Fatalf("still taken: %v", err)
+	}
+}
+
+// A new company starts with the statutory GST rates (owner, 2026-12-11): the four GST 2.0 slabs
+// (in force from 22 Sep 2025), active, under the ids the caller gives, in the seeded first version and
+// its one event; the removed 12% and 28% never. A slab without a valid id is refused, nothing seeded.
+func TestSeed_StartsWithTheStatutoryGSTRates(t *testing.T) {
+	t.Parallel()
+	s := fresh(t)
+	ids := slabIDs()
+	if err := s.Seed(t0, ids); err != nil {
+		t.Fatalf("Seed: %v", err)
+	}
+	rates := s.Policy().Tax.GSTRates
+	var bps []int
+	for _, r := range rates {
+		bps = append(bps, r.RateBps)
+		if !r.Active || r.ConfirmedOn != "2025-09-22" || r.ConfirmedBy == "" || r.ID != ids[r.RateBps] {
+			t.Errorf("seeded rate %+v: want active, confirmed on 2025-09-22, named, under the given id", r)
+		}
+	}
+	if !slices.Equal(bps, []int{0, 500, 1800, 4000}) {
+		t.Fatalf("seeded slabs = %v, want 0, 500, 1800, 4000 (never 1200 or 2800)", bps)
+	}
+	var labels []string
+	for _, r := range rates {
+		labels = append(labels, r.Label)
+	}
+	if want := []string{"GST 0%", "GST 5%", "GST 18%", "GST 40%"}; !slices.Equal(labels, want) {
+		t.Fatalf("labels = %v, want %v", labels, want)
+	}
+	evs := s.PullEvents()
+	if pc, ok := evs[0].(commercesettings.PolicyChangedEvent); !ok || len(evs) != 1 || len(pc.Policy.Tax.GSTRates) != 4 || s.Version() != 1 {
+		t.Fatalf("the seeded version carries the rates in its one event: %+v", evs)
+	}
+	if err := s.Seed(t0, ids); !errors.Is(err, commercesettings.ErrAlreadySeeded) {
+		t.Fatalf("a replayed seed = %v, want ErrAlreadySeeded", err)
+	}
+	if len(s.Policy().Tax.GSTRates) != 4 {
+		t.Fatal("a replayed seed adds nothing")
+	}
+
+	missing := slabIDs()
+	delete(missing, 1800)
+	bad := slabIDs()
+	bad[500] = "not-a-uuid"
+	for name, ids := range map[string]map[int]string{"a slab without an id": missing, "an id that is not a uuid": bad} {
+		s := fresh(t)
+		if err := s.Seed(t0, ids); !errors.Is(err, commercesettings.ErrInvalid) || s.Version() != 0 {
+			t.Fatalf("%s: Seed = %v at version %d, want ErrInvalid and nothing seeded", name, err, s.Version())
+		}
+	}
+}
+
+// slabIDs gives each GST 2.0 slab a fixed rate id.
+func slabIDs() map[int]string {
+	return map[int]string{
+		0: "0197a2c0-0000-7000-8000-000000000000", 500: "0197a2c0-0000-7000-8000-000000000500",
+		1800: "0197a2c0-0000-7000-8000-000000001800", 4000: "0197a2c0-0000-7000-8000-000000004000",
 	}
 }

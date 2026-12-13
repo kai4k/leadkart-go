@@ -27,7 +27,6 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
-	"github.com/leadkart/leadkart-go/internal/common/hierarchy/hierarchypg"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -37,7 +36,6 @@ import (
 	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	notificationssubscribers "github.com/leadkart/leadkart-go/internal/notifications/ports/subscribers"
-	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -49,11 +47,7 @@ func runApprovalNotices(t *testing.T, f e2eFixture) {
 	log := silentLogger()
 	create := notificationscommand.NewCreateNotificationHandler(notificationsadapters.NewNotificationRepository(f.Pool, tx), time.Now,
 		func() notification.ID { return notification.ID(uuid.NewString()) })
-	sub := notificationssubscribers.NewApprovalSubscriber(create, bridges.Approvers{
-		Tree:    hierarchypg.New(tx, log, otel.Meter(hierarchypg.MeterName)),
-		Holders: identityadapters.NewPermissionHolderReader(f.Pool, tx),
-		Policy:  ordersadapters.NewPolicyReplicaRepository(f.Pool, tx),
-	}, log)
+	sub := notificationssubscribers.NewApprovalSubscriber(create, bridges.NewApprovers(tx, identityadapters.NewReportingTreePG(tx, log, otel.Meter(identityadapters.ReportingTreeMeterName))), log)
 	stack := policyStack{pool: f.Pool, tx: tx, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log))}
 	t.Cleanup(func() { _ = stack.pubsub.Close() })
 	stack.runRouter(t, notificationssubscribers.ApprovalHandlers(sub))

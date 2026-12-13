@@ -55,8 +55,8 @@ func (f *fakeMembershipRepo) AddMany(context.Context, tenant.ID, []*membership.M
 func (f *fakeMembershipRepo) ListByEmails(context.Context, tenant.ID, []email.Address) ([]membership.MemberByEmail, error) {
 	return nil, errors.New("fake: ListByEmails unused")
 }
-func (f *fakeMembershipRepo) ListActiveTenantsForPersons(context.Context, []person.ID) (map[person.ID][]tenant.ID, error) {
-	return nil, errors.New("fake: ListActiveTenantsForPersons unused")
+func (f *fakeMembershipRepo) ListCurrentRefsForPersons(context.Context, []person.ID) (map[person.ID][]membership.Ref, error) {
+	return nil, errors.New("fake: ListCurrentRefsForPersons unused")
 }
 func (f *fakeMembershipRepo) UpdateByID(context.Context, tenant.ID, membership.ID, func(*membership.Membership) (bool, error)) error {
 	return errors.New("fake: UpdateByID unused")
@@ -96,8 +96,8 @@ func (f *fakeMembershipRepo) GetDepths(context.Context, tenant.ID, []membership.
 func (f *fakeMembershipRepo) ListAllForPerson(context.Context, person.ID) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListAllForPerson unused")
 }
-func (f *fakeMembershipRepo) ListActiveRefsForPersonInTx(context.Context, person.ID) ([]membership.ActiveRef, error) {
-	return nil, errors.New("fake: ListActiveRefsForPersonInTx unused")
+func (f *fakeMembershipRepo) ListCurrentRefsForPersonInTx(context.Context, person.ID) ([]membership.Ref, error) {
+	return nil, errors.New("fake: ListCurrentRefsForPersonInTx unused")
 }
 func (f *fakeMembershipRepo) ListForTenantPage(context.Context, tenant.ID, time.Time, string, int) ([]*membership.Membership, error) {
 	return nil, errors.New("fake: ListForTenantPage unused")
@@ -111,7 +111,7 @@ func (f *fakeMembershipRepo) ListForTenantPageFiltered(context.Context, tenant.I
 func (f *fakeMembershipRepo) CountByStatus(context.Context, tenant.ID) (membership.StatusCounts, error) {
 	return membership.StatusCounts{}, errors.New("fake: CountByStatus unused")
 }
-func (f *fakeMembershipRepo) HasActiveSuperAdmin(context.Context, tenant.ID) (bool, error) {
+func (f *fakeMembershipRepo) ExistsActiveSuperAdmin(context.Context, tenant.ID) (bool, error) {
 	return false, nil
 }
 

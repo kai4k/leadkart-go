@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 )
 
 // MaxPricedProducts bounds one price read (a quotation's distinct products).
@@ -21,11 +20,21 @@ type ProductPrice struct {
 	Active    bool
 	// MrpPaise is the lowest printed MRP among the product's sellable batches (free units, an
 	// expiry the company may still sell): the batches FEFO may allocate, so a rate at most this
-	// MRP is at most the MRP of any pack that can ship (DPCO). 0 when the product has none.
-	MrpPaise             int64
+	// MRP is at most the MRP of any pack that can ship (DPCO). 0 when the product has none, or none
+	// of them carries an MRP.
+	MrpPaise int64
+	// MRPMissing: the product has sellable batches and none of them carries an MRP (an imported
+	// batch): Orders does not quote it (Ruling 9).
+	MRPMissing bool
+	// MRPMissingBatch is, when MRPMissing, a sellable batch to fill (the oldest: its lowest id).
+	MRPMissingBatch      BatchRef
 	DefaultSaleRatePaise int64
 	GstRateBps           int32
-	// HSN is the product's HSN code: the sales line carries it to the invoice (PUR-I26).
+	// GSTRateSet is false for a product imported without a rate (GstRateBps is then 0, not a
+	// 0% rate): its gst_rate is missing (completeness).
+	GSTRateSet bool
+	// HSN is the product's HSN code: the sales line carries it to the invoice (PUR-I26); "" when
+	// an import left it missing.
 	HSN string
 }
 
@@ -39,16 +48,18 @@ type ProductPriceReader interface {
 // catalogue port to it, so every price on a quotation line comes from the product master.
 type ProductPricesHandler struct {
 	reader ProductPriceReader
-	window sellability.Resolver
+	policy PolicyReader
+	now    func() time.Time
 }
 
 // NewProductPricesHandler wires the handler. window resolves the company's expiry bound, the same
 // one FEFO allocation applies.
-func NewProductPricesHandler(reader ProductPriceReader, window sellability.Resolver) ProductPricesHandler {
+func NewProductPricesHandler(reader ProductPriceReader, policy PolicyReader, now func() time.Time) ProductPricesHandler {
 	if reader == nil {
 		panic("query: NewProductPricesHandler reader required")
 	}
-	return ProductPricesHandler{reader: reader, window: window}
+	requireWindow("NewProductPricesHandler", policy, now)
+	return ProductPricesHandler{reader: reader, policy: policy, now: now}
 }
 
 // ProductPricesQuery names the products to price.
@@ -69,7 +80,7 @@ func (h ProductPricesHandler) Handle(ctx context.Context, q ProductPricesQuery) 
 	if len(q.ProductIDs) == 0 {
 		return out, nil
 	}
-	w, err := h.window.Resolve(ctx, q.TenantID)
+	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return nil, fmt.Errorf("product prices: %w", err)
 	}

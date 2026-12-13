@@ -32,7 +32,11 @@ type Repository interface {
 // ChunkLedger is the natural-key ledger of the chunks already on a line (imports.import_chunks):
 // events arrive at least once, and each chunk must count once.
 type ChunkLedger interface {
-	// AddChunk records chunk c of import id and reports whether it was new; false (nothing written)
+	// Add records chunk c of import id and reports whether it was new; false (nothing written)
 	// when the chunk id is already in the ledger.
-	AddChunk(ctx context.Context, tenantID tenant.ID, id ID, c Chunk) (bool, error)
+	Add(ctx context.Context, tenantID tenant.ID, id ID, c Chunk) (bool, error)
+
+	// ExistsChunk reports whether the chunk is in the ledger already: the inbox's apply of the chunk is
+	// then done (it commits with the ledger row).
+	ExistsChunk(ctx context.Context, tenantID tenant.ID, chunkID string) (bool, error)
 }

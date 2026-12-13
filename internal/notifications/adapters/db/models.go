@@ -169,14 +169,15 @@ type CrmCallLog struct {
 
 // CrmLead aggregate per ADR 0060 + BRD §6.3. Stage state machine + independent temperature axis. source_purchase_id is the idempotency key for the lead-purchased subscriber.
 type CrmCrmLead struct {
-	ID                      pgtype.UUID
-	TenantID                pgtype.UUID
-	SourcePurchaseID        pgtype.UUID
-	SourcePlatformLeadID    pgtype.UUID
-	Stage                   string
-	Temperature             string
-	ContactName             string
-	PhoneE164               string
+	ID                   pgtype.UUID
+	TenantID             pgtype.UUID
+	SourcePurchaseID     pgtype.UUID
+	SourcePlatformLeadID pgtype.UUID
+	Stage                string
+	Temperature          string
+	ContactName          string
+	// The lead's mobile, +91 and 10 digits. NULL only on a customer a workbook import brought without one (it cannot be called until someone adds it).
+	PhoneE164               *string
 	City                    string
 	District                string
 	Pincode                 string
@@ -205,7 +206,19 @@ type CrmCrmLead struct {
 	ProfileUpdatedByMembershipID pgtype.UUID
 	ContactNameKey               *string
 	// The customer's state as a GST state code (common/gststate.Current); NULL = not recorded. The place of supply of its quotations (GOR-I1).
-	StateCode *string
+	StateCode          *string
+	Gstin              *string
+	AddressLine1       *string
+	AddressLine2       *string
+	DrugLicenceNumbers *string
+	// The person to speak to at the customer; contact_name is the customer's own name (Ruling 11).
+	ContactPerson *string
+	// The workbook import that created the lead (a customer, stage converted, source imported); NULL otherwise.
+	ImportID pgtype.UUID
+	// The LeadKart staff person who imported the lead inside operator scope (ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
+	// The key of the workbook row the customer was landed from (an import); NULL for a lead entered by hand or bought. Unique per company.
+	SourceKey *string
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -267,6 +280,12 @@ type DispatchConsignmentNote struct {
 	CreatedByMembershipID pgtype.UUID
 	// The customer lead of the note's order, copied when the note is created (a note follows its order's lead scope, ADR 0076 N-9). Not an FK (ADR 0001).
 	CustomerLeadID pgtype.UUID
+	// The last dispatch attempt (a UUIDv7 minted per accepted request): an answer for another attempt is ignored (design X4E §2).
+	DispatchAttemptID   pgtype.UUID
+	DispatchRequestedAt pgtype.Timestamptz
+	DispatchRequestedBy pgtype.UUID
+	DispatchFailureCode string
+	DispatchFailedAt    pgtype.Timestamptz
 }
 
 // Cross-tenant email→tenant index for login. NOT RLS-scoped (intentional — login flow predates tenant context). Maintained via Watermill events.
@@ -351,6 +370,26 @@ type IdentityMemberHandoverRetry struct {
 	CreatedAt             pgtype.Timestamptz
 }
 
+// ADR 0079 amendment 2026-12-09: the login of one membership (company + email): password hash, security stamp, forced change, temporary-password lifetime, failed-attempt counter and lock. Never deleted.
+type IdentityMembershipLogin struct {
+	MembershipID               pgtype.UUID
+	PasswordHash               *string
+	SecurityStamp              pgtype.UUID
+	MustChangePassword         bool
+	TemporaryPasswordExpiresAt pgtype.Timestamptz
+	UpdatedAt                  pgtype.Timestamptz
+	// NIST 800-63B §5.2.2: consecutive failed attempts against this login in the sliding window. Cleared by this login's own successful sign-in or an admin-issued password (fix round 1, C1 + I4).
+	FailedLoginCount int32
+	// Set to now + LockoutDuration when failed_login_count reaches MaxFailedLogins; blocks this login only.
+	LockedUntil pgtype.Timestamptz
+	// The most recent failed attempt; drives the sliding-window reset.
+	LastFailedLoginAt pgtype.Timestamptz
+	// When the password was last written (change, reset, initial or temporary password). An acceptance by a password set inside the lockout window never undoes an attempt counted on another login (ADR 0079 amendment fix round 3, N1).
+	PasswordSetAt pgtype.Timestamptz
+	// The locked_until whose identity.person_account_locked.v1 event has been written; a lock is announced only while it stands and only once (ADR 0079 amendment fix round 4).
+	LockAnnouncedUntil pgtype.Timestamptz
+}
+
 // Per-Membership permission overlay. Effective set = role union ∪ granted \ revoked.
 type IdentityMembershipPermissionOverride struct {
 	MembershipID   pgtype.UUID
@@ -382,13 +421,10 @@ type IdentityPermissionRequest struct {
 
 // Person aggregate. Global identity (Auth0/Entra ID pattern). NOT tenant-scoped.
 type IdentityPerson struct {
-	ID        pgtype.UUID
-	Email     string
-	FirstName string
-	LastName  string
-	// Argon2id PHC string. NULL = no credential yet: a person added by a bulk import, until activation issues a temporary password.
-	PasswordHash           *string
-	SecurityStamp          pgtype.UUID
+	ID                     pgtype.UUID
+	Email                  string
+	FirstName              string
+	LastName               string
 	IsActive               bool
 	CreatedAt              pgtype.Timestamptz
 	IsGloballySuspended    bool
@@ -396,17 +432,8 @@ type IdentityPerson struct {
 	GloballySuspendedAt    pgtype.Timestamptz
 	// Audit chain — Person of the user who created this row globally. NULL = system-bootstrapped (SuperAdmin, first-admin via RegisterTenant). Allows cross-tenant lookup of "who originally onboarded this user."
 	CreatedByPersonID pgtype.UUID
-	// BRD line 241 — true when admin/operator provisioned the credential; cleared on self-change/self-reset. Login still succeeds (frontend redirects); strict middleware enforcement is a v0.3 follow-up.
-	MustChangePassword bool
-	// NIST 800-63B §5.2.2 — count of consecutive failed login attempts in the current sliding window. Reset to 0 on successful login OR when LockoutWindow elapses since last_failed_login_at.
-	FailedLoginCount int32
-	// NIST 800-63B §5.2.2 — set to now+LockoutDuration when failed_login_count reaches MaxFailedLogins. NULL once login has succeeded (or never been locked).
-	LockedUntil pgtype.Timestamptz
-	// Timestamp of the most recent failed login; drives the sliding-window counter reset. NULL when failed_login_count = 0.
-	LastFailedLoginAt pgtype.Timestamptz
-	// The refresh-token family of the person's one signed-in device (one device at a time); an access token of any other family is refused with session_replaced. NULL until the first sign-in.
-	CurrentSessionID           pgtype.UUID
-	TemporaryPasswordExpiresAt pgtype.Timestamptz
+	// ADR 0079 amendment fix round 1 (I1): one signed-in device per login. Object tenant id -> the refresh-token family of the person's current session in that company; a sign-in replaces only its own company's entry.
+	CurrentSessions []byte
 }
 
 // A person's saved look (palette, mode, dock, density, transparency). One row per person across all companies; never deleted.
@@ -454,6 +481,10 @@ type IdentityRefreshTokenFamily struct {
 	LastUsedAt   pgtype.Timestamptz
 	RevokedAt    pgtype.Timestamptz
 	RevokeReason *string
+	// The memberships whose password the sign-in that opened this session (or the session it was switched from) proved; a company switch goes only to one of them (ADR 0079 amendment 2026-12-09).
+	ProvenMembershipIds []pgtype.UUID
+	// The security stamp of each proven membership when it was proved, in the same order: a switch is refused once the stamp moved.
+	ProvenStamps []pgtype.UUID
 }
 
 // ADR 0076 L12. Append-only: one row per manager change of a member (previous and new manager, who, why, when). Never updated, never deleted.
@@ -561,6 +592,15 @@ type IdentityTenantMembership struct {
 	ImportID pgtype.UUID
 }
 
+// Read model of the source keys the records carry: (company, kind, source key) → record; fed by the chunk events, insert-if-absent, never changed or deleted (conformance design 2026-12-12 §4.2.3).
+type ImportsClaimedKey struct {
+	TenantID  pgtype.UUID
+	Kind      string
+	SourceKey string
+	RecordID  pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
 // Natural-key ledger of the chunks recorded on a line: each chunk counts once; append-only.
 type ImportsImportChunk struct {
 	ChunkID    pgtype.UUID
@@ -587,6 +627,35 @@ type ImportsImportLog struct {
 	Status            string
 }
 
+// Import inbox: the to-fix rows of per-row imports; resolved or dismissed, never deleted (ADR 0081).
+type ImportsInboxRow struct {
+	ID                          pgtype.UUID
+	TenantID                    pgtype.UUID
+	ImportID                    pgtype.UUID
+	LastImportID                pgtype.UUID
+	Kind                        string
+	SourceKey                   string
+	Fingerprint                 []byte
+	Payload                     []byte
+	Reasons                     []byte
+	WaitingForKind              *string
+	WaitingForKey               *string
+	Status                      string
+	RecordID                    pgtype.UUID
+	ResolvedState               *string
+	DismissReason               *string
+	DismissedByMembershipID     pgtype.UUID
+	DismissedByOperatorPersonID pgtype.UUID
+	CreatedByMembershipID       pgtype.UUID
+	OperatorPersonID            pgtype.UUID
+	CreatedAt                   pgtype.Timestamptz
+	UpdatedAt                   pgtype.Timestamptz
+	Version                     int32
+	EditedByMembershipID        pgtype.UUID
+	EditedByOperatorPersonID    pgtype.UUID
+	EditedAt                    pgtype.Timestamptz
+}
+
 // Dedup ledger for the expiry and reorder scans. PK (tenant, kind, subject, emission_key): one expiry alert per warning tier, one reorder alert per business day, one expired-on-hand alert per batch.
 type InventoryAlertEmission struct {
 	TenantID    pgtype.UUID
@@ -599,26 +668,34 @@ type InventoryAlertEmission struct {
 
 // Batch aggregate. Tenant-scoped, FORCE RLS. Composite-FK to products enforces same-tenant linkage. `version` column drives optimistic-concurrency retry.
 type InventoryBatch struct {
-	ID                         pgtype.UUID
-	ProductID                  pgtype.UUID
-	TenantID                   pgtype.UUID
-	BatchNumber                string
-	ManufactureDate            pgtype.Date
+	ID              pgtype.UUID
+	ProductID       pgtype.UUID
+	TenantID        pgtype.UUID
+	BatchNumber     string
+	ManufactureDate pgtype.Date
+	// Last day of the printed expiry month. NULL only on an imported batch that had none: such a batch takes stock in but is never reserved or sold.
 	ExpiryDate                 pgtype.Date
-	ManufacturerName           string
-	ManufacturingLicenceNumber string
-	MrpPaise                   int64
-	PurchasePricePaise         int64
+	ManufacturerName           *string
+	ManufacturingLicenceNumber *string
+	MrpPaise                   *int64
+	PurchasePricePaise         *int64
 	QuantityOnHand             int64
 	Version                    int64
 	CreatedAt                  pgtype.Timestamptz
 	UpdatedAt                  pgtype.Timestamptz
-	// Audit chain — Membership that created this batch. NULL = system-bootstrapped (seed / import). Wave 1.5 ADR 0027.
+	// Audit chain: the membership that created the batch (by hand, by a goods receipt or by an import); NULL only when LeadKart staff imported it inside operator scope (operator_person_id). ADR 0027, ADR 0080.
 	CreatedByMembershipID pgtype.UUID
 	// Units soft-committed to confirmed orders but not yet shipped (ADR 0063 §4 true-hold). available = quantity_on_hand − quantity_reserved.
 	QuantityReserved int64
 	// Units set apart as "Not for sale" (expired or otherwise held). Part of quantity_on_hand; never reservable. Moved by quarantine / release_quarantine / write_off ledger rows.
 	QuantityQuarantined int64
+	// The purchase supplier an import resolved the batch manufacturer to; NULL when it stayed text. A soft reference: no cross-schema foreign key.
+	SupplierID pgtype.UUID
+	// The LeadKart staff person who imported the batch inside operator scope (ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
+	ImportID         pgtype.UUID
+	SourceKey        *string
+	PendingMakerKey  *string
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
@@ -635,15 +712,15 @@ type InventoryProduct struct {
 	TenantID     pgtype.UUID
 	Sku          string
 	Name         string
-	DosageForm   string
-	PackSize     string
-	HsnCode      string
-	GstRateBps   int32
+	DosageForm   *string
+	PackSize     *string
+	HsnCode      *string
+	GstRateBps   *int32
 	Manufacturer string
 	IsActive     bool
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
-	// Audit chain — Membership that created this product. NULL = system-bootstrapped (seed / import). Wave 1.5 ADR 0027.
+	// Audit chain: the membership that created the product (by hand or by an import); NULL only when LeadKart staff imported it inside operator scope (operator_person_id). ADR 0027, ADR 0080.
 	CreatedByMembershipID pgtype.UUID
 	// When SUM(batches.quantity_on_hand, quarantined excluded, of sellable batches) < reorder_level, the daily ReorderScanJob emits ProductBelowReorderLevelV1 for an ACTIVE product. 0 disables the alert (BRD §6.5).
 	ReorderLevel int32
@@ -657,6 +734,13 @@ type InventoryProduct struct {
 	Composition          string
 	StorageCondition     string
 	DrugScheduleClassID  pgtype.UUID
+	// Whether the company sells the product under its own brand; NULL when not known (workbook importer).
+	OwnBrand *bool
+	// The LeadKart staff person who imported the product inside operator scope (ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
+	ImportID         pgtype.UUID
+	SourceKey        *string
+	PendingMakerKey  *string
 }
 
 // Append-only stock-movement ledger. Tenant-scoped, FORCE RLS. NO update/delete policies (Vernon IDDD append-only aggregate).
@@ -669,9 +753,25 @@ type InventoryStockMovement struct {
 	Quantity            int64
 	QuantityOnHandAfter int64
 	Reason              string
-	ActorMembershipID   pgtype.UUID
-	SourceReference     *string
-	OccurredAt          pgtype.Timestamptz
+	// The membership that posted the movement; NULL only when LeadKart staff posted an imported batch's opening stock inside operator scope (operator_person_id). ADR 0080.
+	ActorMembershipID pgtype.UUID
+	SourceReference   *string
+	OccurredAt        pgtype.Timestamptz
+	// The LeadKart staff person who posted the movement inside operator scope (an imported batch's opening stock, ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
+}
+
+// Inventory decision ledger of the saga requests (design X4E): one row per request id, decided once with its effect and reply; answered again from here. Append-only, tenant-scoped, FORCE RLS.
+type InventoryStockRequest struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	Kind                  string
+	SourceID              string
+	Outcome               string
+	Reason                string
+	Answer                []byte
+	CreatedByMembershipID pgtype.UUID
+	DecidedAt             pgtype.Timestamptz
 }
 
 // Notification aggregate. Tenant-scoped, FORCE RLS. Recipient-scoped at query time. unread → read/dismissed lifecycle. Kept, never purged; the default inbox reads the live rows off idx_notifications_recipient_live_keyset.
@@ -805,6 +905,12 @@ type OrdersCustomerAccount struct {
 	CreatedByMembershipID pgtype.UUID
 	UpdatedByMembershipID pgtype.UUID
 	UpdatedAt             pgtype.Timestamptz
+	// The LeadKart staff person who imported the account inside operator scope (ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
+	// The import that landed the account; NULL for an account made by hand.
+	ImportID pgtype.UUID
+	// The workbook row key the account landed from (an import); NULL for an account made by hand. One per company.
+	SourceKey *string
 }
 
 type OrdersCustomerAccountHistory struct {
@@ -819,6 +925,8 @@ type OrdersCustomerAccountHistory struct {
 	Reason                string
 	CreatedByMembershipID pgtype.UUID
 	ChangedAt             pgtype.Timestamptz
+	// The LeadKart staff person who made the change inside operator scope (an import, ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
 }
 
 // A bank deposit slip (DS-0001): the in-hand cheques paid into one company bank account on one day.
@@ -842,6 +950,20 @@ type OrdersDepositSlipCheque struct {
 	AmountPaise           int64
 	Draft                 bool
 	CreatedByMembershipID pgtype.UUID
+}
+
+// Orders' decision ledger of the dispatch saga: one row per dispatch attempt, started then dispatched or refused; a request delivered again is answered from it (design X4E §2).
+type OrdersDispatchRequest struct {
+	TenantID              pgtype.UUID
+	ID                    pgtype.UUID
+	OrderID               pgtype.UUID
+	ConsignmentNoteID     pgtype.UUID
+	Status                string
+	Reason                string
+	Items                 []byte
+	CreatedByMembershipID pgtype.UUID
+	DecidedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
 }
 
 // Gap-free QT-/SO- counters per (tenant, kind). The allocator upserts last_used + 1 inside the document's own transaction; rollback gives the number back (LB-8).
@@ -899,6 +1021,26 @@ type OrdersInvoiceNumberSequence struct {
 	LastUsed      int64
 }
 
+// What a customer owed at the cut-over to LeadKart, from the old books: one open bill or the ledger difference. Posted once by an import, never changed or deleted; negative = an advance received. Counts in receivables like an invoice.
+type OrdersOpeningReceivable struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	CustomerLeadID        pgtype.UUID
+	Kind                  string
+	Number                string
+	BillDate              pgtype.Date
+	DueOn                 pgtype.Date
+	TermsDays             int32
+	BillAmountPaise       *int64
+	OpenPaise             int64
+	ImportID              pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+	// The workbook row key the entry landed from (an import); NULL for an entry posted by hand. One per company.
+	SourceKey *string
+}
+
 // Order aggregate per BRD §6.4 + ADR 0063 fulfillment saga. Strict state machine quotation_approved → … → complete | cancelled. Confirmed items + totals snapshotted at creation.
 type OrdersOrder struct {
 	ID                           pgtype.UUID
@@ -954,6 +1096,7 @@ type OrdersPayment struct {
 	RecordedByMembershipID pgtype.UUID
 	ChequeID               pgtype.UUID
 	ChequePresentation     *int32
+	OpeningReceivableID    pgtype.UUID
 }
 
 type OrdersPaymentReminderLog struct {
@@ -1013,7 +1156,13 @@ type OrdersReceivable struct {
 	AlertTier             *string
 	AlertOn               pgtype.Date
 	// Bounce charges the customer owes on this order's invoice, on top of the bill (cheque returns charged to the order).
-	ChargesPaise int64
+	ChargesPaise        int64
+	OpeningReceivableID pgtype.UUID
+	OperatorPersonID    pgtype.UUID
+	// invoice or opening, generated from which document id is set.
+	DocumentKind string
+	// The invoice or the opening receivable the row is for, generated.
+	DocumentID pgtype.UUID
 }
 
 // What a member billed: one row per invoice line and per credit note (negative), pre-tax. A projection written in the transaction that issues the document; read by the sales-target roll-up and the Home sales numbers.
@@ -1255,6 +1404,12 @@ type PurchaseDebitNote struct {
 	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	// pending (Inventory has not answered) | issued | failed; saga of design X4E §4.
+	Status         string
+	FailureCode    string
+	FailureBatchID string
+	FailedAt       pgtype.Timestamptz
+	RequestedAt    pgtype.Timestamptz
 }
 
 type PurchaseDocumentCounter struct {
@@ -1278,6 +1433,14 @@ type PurchaseGoodsReceipt struct {
 	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
+	// pending (Inventory has not answered) | received | failed; saga of design X4E §3.
+	Status           string
+	FailureCode      string
+	FailureLineNo    int32
+	FailureField     string
+	FailureFieldCode string
+	FailedAt         pgtype.Timestamptz
+	RequestedAt      pgtype.Timestamptz
 }
 
 type PurchaseGoodsReceiptKey struct {
@@ -1288,6 +1451,7 @@ type PurchaseGoodsReceiptKey struct {
 	GoodsReceiptID        pgtype.UUID
 	NumberSeq             int64
 	CreatedByMembershipID pgtype.UUID
+	ReleasedAt            pgtype.Timestamptz
 }
 
 type PurchaseItemLastPurchase struct {
@@ -1349,6 +1513,30 @@ type PurchaseMaterialMovement struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
+// What the company owed a supplier at the cut-over to LeadKart, from the old books: one open bill or the ledger difference. Imported values written once; paid and outstanding move as payments are allocated. Negative = an advance paid. Never deleted.
+type PurchaseOpeningPayable struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	SupplierID            pgtype.UUID
+	Kind                  string
+	Number                string
+	BillDate              pgtype.Date
+	DueOn                 pgtype.Date
+	TermsDays             int32
+	BillAmountPaise       *int64
+	OpenPaise             int64
+	PaidPaise             int64
+	OutstandingPaise      int64
+	ImportID              pgtype.UUID
+	Version               int64
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+	// The key of the workbook row the entry was landed from; NULL for one posted without a key. Unique per company.
+	SourceKey *string
+}
+
 // Event-fed replica of the company commerce policy (ADR 0070 D6, G4). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
 type PurchasePolicyReplica struct {
 	TenantID  pgtype.UUID
@@ -1375,27 +1563,34 @@ type PurchasePurchaseOrder struct {
 }
 
 type PurchaseSupplier struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	Name                  string
-	Kind                  string
-	Gstin                 *string
-	Pan                   *string
-	StateCode             string
-	Address               string
-	Phone                 string
-	Email                 string
-	PaymentTermsDays      int32
-	MsmeUdyam             string
-	MsmeCategory          string
-	DrugLicence           string
-	MfgLicence            string
-	IsActive              bool
-	Version               int64
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
+	ID               pgtype.UUID
+	TenantID         pgtype.UUID
+	Name             string
+	Kind             string
+	Gstin            *string
+	Pan              *string
+	StateCode        string
+	Address          string
+	Phone            string
+	Email            string
+	PaymentTermsDays int32
+	MsmeUdyam        string
+	MsmeCategory     string
+	DrugLicence      string
+	MfgLicence       string
+	IsActive         bool
+	Version          int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	// The membership that created the supplier (by hand or by an import); NULL only when LeadKart staff imported it inside operator scope (operator_person_id). ADR 0080.
 	CreatedByMembershipID pgtype.UUID
 	NameKey               *string
+	// The LeadKart staff person who imported the supplier inside operator scope (ADR 0080); NULL otherwise.
+	OperatorPersonID pgtype.UUID
+	// The workbook import that landed the supplier; NULL for one entered by hand.
+	ImportID pgtype.UUID
+	// The key of the workbook row the supplier was landed from; NULL for one entered by hand. Unique per company.
+	SourceKey *string
 }
 
 type PurchaseSupplierPayment struct {

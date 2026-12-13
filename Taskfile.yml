@@ -69,6 +69,11 @@ tasks:
     cmds:
       - go build -trimpath -ldflags="-s -w" -o {{.BIN_DIR}}/ ./cmd/...
 
+  import:workbook:
+    desc: Build the workbook importer, leadkart-import (docs/import/workbook-v1.md; ADR 0081), into bin/
+    cmds:
+      - go build -o bin/leadkart-import ./cmd/import-workbook
+
   run:
     desc: Run API locally with hot reload (requires `air`)
     cmds:
@@ -112,6 +117,7 @@ tasks:
     # containers at once, which Docker Desktop (esp. Windows) can't service
     # → spurious fast setup failures. Serial startup is deterministic.
     cmds:
+      - task: test:prune
       - go test -shuffle=on -tags=integration -timeout=15m -p 1 -coverprofile={{.COVER_INT_OUT}} ./...
 
   # ---- CI-flavored variants — wrap the above in gotestsum + JUnit XML.
@@ -172,6 +178,11 @@ tasks:
     desc: 'Run the bootstrap seed integration tests (one Postgres testcontainer, ~20s, requires Docker). The seed SQL runs against the real migrated schema, so an index migration that breaks its ON CONFLICT target fails here and not only in CI (82230ad).'
     cmds:
       - go test -count=1 -tags=integration -timeout=10m -p 1 ./cmd/bootstrap/...
+
+  test:prune:
+    desc: 'Remove STOPPED testcontainers containers (label org.testcontainers=true) left by an integration run whose process died while Docker went down, so neither TestMain nor the Ryuk reaper removed them. Never touches a running container (a live test run is safe) or the compose stack (unlabelled).'
+    cmds:
+      - docker container prune --force --filter label=org.testcontainers=true
 
   test:smoke:
     desc: Container-level smoke against running compose stack (requires `docker:up:full`)

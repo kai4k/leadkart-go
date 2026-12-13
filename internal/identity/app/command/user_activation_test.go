@@ -9,29 +9,31 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
-	"github.com/leadkart/leadkart-go/internal/identity/app/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
 
-// Bulk activation (ADR 0079): switched-off members come back; a person Active nowhere gets a
-// fresh temporary password (ADR 0078's add-member rule, pre-flight F7), a person Active in another
-// company keeps their login. One call takes at most command.ActivationBatchMax members.
+// Bulk activation (ADR 0079): switched-off members come back, each with a fresh temporary password
+// on the membership's login (ADR 0079 amendment: a login is (company, email); supersedes
+// pre-flight F7's "a person Active in another company keeps their login"). One call takes at most
+// command.ActivationBatchMax members.
 
 func (w *credWorld) activator() command.ActivateUsersHandler {
 	return w.activatorWithin(unlimitedAttempts{})
 }
 
 func (w *credWorld) activatorWithin(attempts command.AttemptLimiter) command.ActivateUsersHandler {
-	return command.NewActivateUsersHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), attempts, awClock)
+	return command.NewActivateUsersHandler(fakeUoW{}, w.lock, w.members, w.roles, w.personsRepo(), w.logins, w.families, tenanttest.NewFakeRepository(), attempts, awClock)
 }
 
 // adminActing is an Active Administrator of the world and their actor.
@@ -62,15 +64,11 @@ func (w *credWorld) inStatus(t *testing.T, s membership.Status, seed func(id per
 	return m
 }
 
-// named is a person called first last at addr, holding a password of their own.
+// named is a person called first last at addr.
 func named(t *testing.T, first, last, addr string) func(id person.ID) *person.Person {
 	t.Helper()
 	return func(id person.ID) *person.Person {
-		hash, err := person.NewPasswordHash("$argon2id$v=19$m=65536,t=3,p=4$YWJjZGVmZ2g$ZS1zdHViLWhhc2gtdGVzdC1maXh0dXJlLW9ubHk")
-		if err != nil {
-			t.Fatal(err)
-		}
-		p, err := person.New(id, mustAddr(t, addr), first, last, hash, testNow.Add(-48*time.Hour))
+		p, err := person.New(id, mustAddr(t, addr), first, last, testNow.Add(-48*time.Hour))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,21 +111,17 @@ func activatedIDs(res command.ActivateUsersResult) []membership.ID {
 	return out
 }
 
-// Pre-flight F7: a person Active nowhere always gets a new temporary password, whatever they held:
-// their own password, an expired temporary one, or no credential at all.
-func TestActivateUsers_ActiveNowhereGetsAPassword(t *testing.T) {
+// Every activated member gets a new temporary password on the company's login, whatever it held:
+// their own password, an expired temporary one, or no login at all (an imported member, plan
+// 2026-12-07); their session in the company ends with the old credential.
+func TestActivateUsers_IssuesEachMemberATemporaryPassword(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
 	admin := w.adminActing(t)
 	own := w.switchedOff(t, nil)
+	w.withPassword(t, own)
 	expired := w.switchedOff(t, nil)
-	err := w.persons.UpdateByID(t.Context(), expired.PersonID(), func(p *person.Person) (bool, error) {
-		return true, p.ResetPasswordByAdmin(p.PasswordHash(), person.ID(awID(7001)), testNow.Add(-time.Hour), testNow.Add(-2*time.Hour))
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// an imported person: no credential until this activation (plan 2026-12-07)
+	seedTemporaryPassword(t, w.logins, expired, "Expired-Temp-Passw0rd", testNow.Add(-time.Hour))
 	none := w.switchedOff(t, func(id person.ID) *person.Person {
 		p, err := person.NewAwaitingActivation(id, mustAddr(t, "awaiting@authz.test"), "No", "Credential", testNow)
 		if err != nil {
@@ -137,7 +131,7 @@ func TestActivateUsers_ActiveNowhereGetsAPassword(t *testing.T) {
 	})
 	fams := map[membership.ID]refreshtoken.FamilyID{}
 	for _, m := range []*membership.Membership{own, expired, none} {
-		fams[m.ID()] = seedActiveFamily(t, w.families, m.PersonID())
+		fams[m.ID()] = seedFamilyIn(t, w.families, m.PersonID(), awTenant)
 	}
 
 	res := activate(t, w.activator().WithTemporaryPasswordTTL(2*time.Hour), admin, own.ID(), expired.ID(), none.ID())
@@ -145,100 +139,50 @@ func TestActivateUsers_ActiveNowhereGetsAPassword(t *testing.T) {
 		t.Fatalf("activated %d, skipped %v, want 3 and none", len(res.Activated), res.Skipped)
 	}
 	for _, a := range res.Activated {
-		if a.TemporaryPassword == "" || a.PersonExisted {
-			t.Fatalf("%s: temporary password %q, person existed %v, want a password and false", a.MembershipID, a.TemporaryPassword, a.PersonExisted)
+		if a.TemporaryPassword == "" {
+			t.Fatalf("%s: no temporary password", a.MembershipID)
 		}
-		m, _ := w.members.GetByID(t.Context(), awTenant, a.MembershipID)
-		got := w.got(t, m.PersonID())
-		if err := argon2.Verify(a.TemporaryPassword, got.PasswordHash().String()); err != nil {
-			t.Fatalf("%s: the temporary password does not sign in: %v", a.MembershipID, err)
-		}
-		if !got.HasCredential() || !got.MaySignIn() {
-			t.Fatalf("%s: has credential %v, may sign in %v, want both", a.MembershipID, got.HasCredential(), got.MaySignIn())
-		}
-		if !got.MustChangePassword() || !got.TemporaryPasswordExpiresAt().Equal(testNow.Add(2*time.Hour)) {
-			t.Fatalf("%s: must change %v, expires %v", a.MembershipID, got.MustChangePassword(), got.TemporaryPasswordExpiresAt())
-		}
-		if m.Status() != membership.StatusActive {
-			t.Fatalf("%s: status %s, want active", a.MembershipID, m.Status())
-		}
-	}
-	for id, fam := range fams {
-		if f, _ := w.families.GetByID(t.Context(), fam); f == nil || !f.IsRevoked() {
-			t.Fatalf("%s: the person's sessions did not end with the old credential", id)
+		wantInitialPassword(t, w.logins, a.MembershipID, a.TemporaryPassword, 2*time.Hour, w.families, fams[a.MembershipID], admin.OperatorPersonID())
+		if s := w.statusOf(t, a.MembershipID); s != membership.StatusActive {
+			t.Fatalf("%s: status %s, want active", a.MembershipID, s)
 		}
 	}
 }
 
-// Pre-flight F7, ADR 0079: a person Active in another company keeps their login: no password,
-// the hash, the temporary password and the sessions untouched.
-func TestActivateUsers_ActiveElsewhereKeepsTheCredential(t *testing.T) {
+// ADR 0079 amendment, goal 9 (the takeover chain is closed; supersedes owner decision 2026-12-08
+// C1(a)): company Y imports P (no login), company X adds P with a password X's admin types, then
+// Y activates P. Y's membership gets Y's own temporary password; X's password never signs in to Y,
+// Y's temporary password never to X, and X's login and session are untouched.
+func TestActivateUsers_TheTakeoverChainIsClosed(t *testing.T) {
 	t.Parallel()
+	const xPassword = "X-Typed-Passw0rd"
 	w := newCredWorld(t)
 	admin := w.adminActing(t)
-	m := w.switchedOff(t, nil)
-	w.activeElsewhere(t, m)
-	err := w.persons.UpdateByID(t.Context(), m.PersonID(), func(p *person.Person) (bool, error) {
-		return true, p.ResetPasswordByAdmin(p.PasswordHash(), person.ID(awID(7001)), testNow.Add(time.Hour), testNow.Add(-time.Minute))
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := w.got(t, m.PersonID())
-	hash, expires, stamp := before.PasswordHash(), before.TemporaryPasswordExpiresAt(), before.SecurityStamp()
-	fam := seedActiveFamily(t, w.families, m.PersonID())
-
-	res := activate(t, w.activator(), admin, m.ID())
-	if len(res.Activated) != 1 || res.Activated[0].TemporaryPassword != "" || !res.Activated[0].PersonExisted {
-		t.Fatalf("activated %+v, want one with no password and person_existed", res.Activated)
-	}
-	if s := w.statusOf(t, m.ID()); s != membership.StatusActive {
-		t.Fatalf("status %s, want active", s)
-	}
-	got := w.got(t, m.PersonID())
-	if got.PasswordHash() != hash || !got.TemporaryPasswordExpiresAt().Equal(expires) || !got.SecurityStamp().Equal(stamp) {
-		t.Fatal("the credential of a person active elsewhere changed")
-	}
-	if f, _ := w.families.GetByID(t.Context(), fam); f == nil || f.IsRevoked() {
-		t.Fatal("the sessions of a person active elsewhere ended")
-	}
-}
-
-// Pre-flight F7: an expired temporary password is the other company's to reset when the person is
-// Active there: activation keeps it (no password, PersonExisted). The same expired temporary
-// password of a person Active nowhere is replaced by a new one.
-func TestActivateUsers_ActiveElsewhereExpiredTemporaryKept(t *testing.T) {
-	t.Parallel()
-	w := newCredWorld(t)
-	admin := w.adminActing(t)
-	elsewhere, nowhere := w.switchedOff(t, nil), w.switchedOff(t, nil)
-	w.activeElsewhere(t, elsewhere)
-	for _, m := range []*membership.Membership{elsewhere, nowhere} {
-		if err := w.persons.UpdateByID(t.Context(), m.PersonID(), func(p *person.Person) (bool, error) {
-			return true, p.ResetPasswordByAdmin(p.PasswordHash(), person.ID(awID(7001)), testNow.Add(-time.Hour), testNow.Add(-2*time.Hour))
-		}); err != nil {
+	inY := w.switchedOff(t, func(id person.ID) *person.Person {
+		p, err := person.NewAwaitingActivation(id, mustAddr(t, "imported@authz.test"), "Imported", "Member", testNow)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	kept := w.got(t, elsewhere.PersonID()).PasswordHash()
+		return p
+	})
+	inX := w.elsewhere(t, inY, membership.StatusActive)
+	seedPassword(t, w.logins, inX, xPassword)
+	xBefore := w.loginOf(t, inX.ID())
+	xFamily := seedFamilyIn(t, w.families, inY.PersonID(), inX.TenantID())
 
-	res := activate(t, w.activator(), admin, elsewhere.ID(), nowhere.ID())
-	byID := map[membership.ID]command.ActivatedUser{}
-	for _, a := range res.Activated {
-		byID[a.MembershipID] = a
+	res := activate(t, w.activator(), admin, inY.ID())
+	if len(res.Activated) != 1 || res.Activated[0].TemporaryPassword == "" {
+		t.Fatalf("activated %+v, want Y's own temporary password", res.Activated)
 	}
-	if a, ok := byID[elsewhere.ID()]; !ok || a.TemporaryPassword != "" || !a.PersonExisted {
-		t.Fatalf("active elsewhere: %+v, want activated with no password and PersonExisted", a)
+	temp := res.Activated[0].TemporaryPassword
+	if !w.signsIn(t, inY.ID(), temp) || w.signsIn(t, inY.ID(), xPassword) {
+		t.Fatal("Y's login does not hold only Y's temporary password")
 	}
-	if got := w.got(t, elsewhere.PersonID()); got.PasswordHash() != kept || !got.TemporaryPasswordExpired(testNow) {
-		t.Fatal("the expired temporary password of a person active elsewhere was replaced")
+	if w.signsIn(t, inX.ID(), temp) || w.loginOf(t, inX.ID()) != xBefore {
+		t.Fatal("the activation in Y changed X's login")
 	}
-	a, ok := byID[nowhere.ID()]
-	if !ok || a.TemporaryPassword == "" || a.PersonExisted {
-		t.Fatalf("active nowhere: %+v, want a new temporary password", a)
-	}
-	if err := argon2.Verify(a.TemporaryPassword, w.got(t, nowhere.PersonID()).PasswordHash().String()); err != nil {
-		t.Fatalf("the new temporary password does not sign in: %v", err)
+	if f, _ := w.families.GetByID(t.Context(), xFamily); f == nil || f.IsRevoked() {
+		t.Fatal("the activation in Y ended the session in X")
 	}
 }
 
@@ -249,7 +193,6 @@ func TestActivateUsers_NamesEachActivatedMember(t *testing.T) {
 	admin := w.adminActing(t)
 	priya := w.switchedOff(t, named(t, "Priya", "Sharma", "priya@authz.test"))
 	ravi := w.switchedOff(t, named(t, "Ravi", "Kumar", "ravi@authz.test"))
-	w.activeElsewhere(t, ravi)
 
 	res := activate(t, w.activator(), admin, priya.ID(), ravi.ID())
 	want := map[membership.ID][2]string{priya.ID(): {"Priya Sharma", "priya@authz.test"}, ravi.ID(): {"Ravi Kumar", "ravi@authz.test"}}
@@ -339,7 +282,11 @@ func TestActivateUsers_SkipsWhatItMayNot(t *testing.T) {
 	slices.SortFunc(want, func(a, b command.SkippedUser) int {
 		return strings.Compare(string(a.MembershipID), string(b.MembershipID))
 	})
-	if !slices.Equal(res.Skipped, want) {
+	codes := make([]command.SkippedUser, 0, len(res.Skipped))
+	for _, s := range res.Skipped {
+		codes = append(codes, command.SkippedUser{MembershipID: s.MembershipID, Code: s.Code})
+	}
+	if !slices.Equal(codes, want) {
 		t.Fatalf("skipped %v, want %v", res.Skipped, want)
 	}
 	if got := activatedIDs(res); !slices.Equal(got, []membership.ID{ok.ID()}) {
@@ -348,7 +295,7 @@ func TestActivateUsers_SkipsWhatItMayNot(t *testing.T) {
 	if w.statusOf(t, left.ID()) != membership.StatusLeft || w.statusOf(t, owner.ID()) != membership.StatusInactive {
 		t.Fatal("a skipped member was written")
 	}
-	if w.got(t, owner.PersonID()).MustChangePassword() {
+	if w.loginOf(t, owner.ID()).mustChange {
 		t.Fatal("a skipped member's password was replaced")
 	}
 }
@@ -461,13 +408,18 @@ func TestActivateUsers_RollsBackOnFailure(t *testing.T) {
 	w := newCredWorld(t)
 	admin := w.adminActing(t)
 	ms := []*membership.Membership{w.switchedOff(t, nil), w.switchedOff(t, nil), w.switchedOff(t, nil)}
+	before := map[membership.ID]loginState{}
+	for _, m := range ms {
+		w.withPassword(t, m)
+		before[m.ID()] = w.loginOf(t, m.ID())
+	}
 	journal := &txJournal{}
-	persons := failingPersons{Repository: journalPersons{Repository: w.personsRepo(), j: journal}, fail: ms[2].PersonID()}
-	h := command.NewActivateUsersHandler(journalUoW{journal}, w.lock, journalMembers{FakeRepository: w.members, j: journal}, w.roles, persons,
+	logins := failingLogins{journalLogins: journalLogins{FakeRepository: w.logins, j: journal}, fail: ms[2].ID()}
+	h := command.NewActivateUsersHandler(journalUoW{journal}, w.lock, journalMembers{FakeRepository: w.members, j: journal}, w.roles, w.personsRepo(), logins,
 		w.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
 
 	res, err := h.Handle(t.Context(), command.ActivateUsersCommand{TenantID: awTenant, MembershipIDs: []membership.ID{ms[0].ID(), ms[1].ID(), ms[2].ID()}, Actor: admin})
-	if !errors.Is(err, errPersonWrite) {
+	if !errors.Is(err, errLoginWrite) {
 		t.Fatalf("err %v, want the failing write", err)
 	}
 	if len(res.Activated) != 0 {
@@ -480,57 +432,60 @@ func TestActivateUsers_RollsBackOnFailure(t *testing.T) {
 		if s := w.statusOf(t, m.ID()); s != membership.StatusInactive {
 			t.Errorf("%s: status %s after the rollback, want inactive", m.ID(), s)
 		}
-		if w.got(t, m.PersonID()).MustChangePassword() {
+		if w.loginOf(t, m.ID()) != before[m.ID()] {
 			t.Errorf("%s: the password was replaced after the rollback", m.ID())
 		}
 	}
 }
 
 // A member who changed between the check and the transaction is skipped as changed and not
-// touched: here the person looked Active in another company (no password prepared) and is not by
-// the time the transaction reads them again.
+// touched: here another writer activated them after the check.
 func TestActivateUsers_ChangedSinceTheCheckIsSkipped(t *testing.T) {
 	t.Parallel()
 	w := newCredWorld(t)
 	admin := w.adminActing(t)
 	m := w.switchedOff(t, nil)
 	ok := w.switchedOff(t, nil)
-	members := staleElsewhere{FakeRepository: w.members, person: m.PersonID()}
-	h := command.NewActivateUsersHandler(fakeUoW{}, w.lock, members, w.roles, w.personsRepo(), w.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
+	members := &activatedUnder{FakeRepository: w.members, target: m.ID()}
+	h := command.NewActivateUsersHandler(fakeUoW{}, w.lock, members, w.roles, w.personsRepo(), w.logins, w.families, tenanttest.NewFakeRepository(), unlimitedAttempts{}, awClock)
 
 	res := activate(t, h, admin, m.ID(), ok.ID())
-	if !slices.Equal(res.Skipped, []command.SkippedUser{{MembershipID: m.ID(), Code: command.SkipChanged}}) {
+	if len(res.Skipped) != 1 || res.Skipped[0].MembershipID != m.ID() || res.Skipped[0].Code != command.SkipChanged {
 		t.Fatalf("skipped %v, want %s changed", res.Skipped, m.ID())
 	}
 	if got := activatedIDs(res); !slices.Equal(got, []membership.ID{ok.ID()}) {
 		t.Fatalf("activated %v, want only %s", got, ok.ID())
 	}
-	if w.statusOf(t, m.ID()) != membership.StatusInactive || w.got(t, m.PersonID()).MustChangePassword() {
-		t.Fatal("a changed member was written")
+	if w.loginOf(t, m.ID()).mustChange {
+		t.Fatal("a changed member was given a password")
 	}
 }
 
-// staleElsewhere answers the read outside the transaction as if person were Active in another
-// company; the read inside it sees the truth.
-type staleElsewhere struct {
+// activatedUnder activates target (another writer, committed) just before the activation's
+// transaction writes it.
+type activatedUnder struct {
 	*membershiptest.FakeRepository
-	person person.ID
+	target membership.ID
+	done   bool
 }
 
-func (s staleElsewhere) ListAllForPerson(ctx context.Context, id person.ID) ([]*membership.Membership, error) {
-	all, err := s.FakeRepository.ListAllForPerson(ctx, id)
-	if id == s.person {
-		all = append(all, membership.UnmarshalFromDB(membership.Snapshot{ID: membership.ID(awID(8888)), PersonID: id,
-			TenantID: tenant.ID(awID(8000)), Status: membership.StatusActive, JoinedAt: testNow}))
+func (a *activatedUnder) UpdateByID(ctx context.Context, tenantID tenant.ID, id membership.ID, fn func(*membership.Membership) (bool, error)) error {
+	if id == a.target && !a.done {
+		a.done = true
+		if err := a.FakeRepository.UpdateByID(ctx, tenantID, id, func(m *membership.Membership) (bool, error) {
+			return true, m.Activate("", testNow)
+		}); err != nil {
+			return err
+		}
 	}
-	return all, err
+	return a.FakeRepository.UpdateByID(ctx, tenantID, id, fn)
 }
 
 // ----- a transaction over the fakes ----------------------------------------
 
-var errPersonWrite = errors.New("person write failed")
+var errLoginWrite = errors.New("login write failed")
 
-// txJournal is the transaction double of the rollback test: every membership and person row a write
+// txJournal is the transaction double of the rollback test: every membership and login row a write
 // touches inside the outermost transaction is put back when it fails, as Postgres rolls it back.
 type txJournal struct {
 	depth, txs int
@@ -580,36 +535,58 @@ func (r journalMembers) UpdateByID(ctx context.Context, tenantID tenant.ID, id m
 	})
 }
 
-type journalPersons struct {
-	person.Repository
+// journalLogins puts a login a write touches back when the transaction fails.
+type journalLogins struct {
+	*logintest.FakeRepository
 	j *txJournal
 }
 
-func (r journalPersons) UpdateByID(ctx context.Context, id person.ID, fn func(*person.Person) (bool, error)) error {
-	return r.Repository.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
-		before := *p
-		r.j.record(func() {
-			_ = r.Repository.UpdateByID(ctx, id, func(p *person.Person) (bool, error) { // arch-test:ignore-err - restoring a fake row
-				*p = before
-				return true, nil
-			})
-		})
-		return fn(p)
-	})
+func (r journalLogins) UpdateByID(ctx context.Context, owner login.Owner, fn func(*login.Login) (bool, error)) error {
+	if prior, err := r.GetByID(ctx, owner.MembershipID); err == nil {
+		r.j.record(func() { r.Seed(prior) })
+	}
+	return r.FakeRepository.UpdateByID(ctx, owner, fn)
 }
 
-// failingPersons fails every write that changes person fail.
-type failingPersons struct {
-	person.Repository
-	fail person.ID
+// failingLogins fails every write that changes the login of membership fail.
+type failingLogins struct {
+	journalLogins
+	fail membership.ID
 }
 
-func (r failingPersons) UpdateByID(ctx context.Context, id person.ID, fn func(*person.Person) (bool, error)) error {
-	return r.Repository.UpdateByID(ctx, id, func(p *person.Person) (bool, error) {
-		ok, err := fn(p)
-		if ok && err == nil && id == r.fail {
-			return false, errPersonWrite
+func (r failingLogins) UpdateByID(ctx context.Context, owner login.Owner, fn func(*login.Login) (bool, error)) error {
+	return r.journalLogins.UpdateByID(ctx, owner, func(l *login.Login) (bool, error) {
+		ok, err := fn(l)
+		if ok && err == nil && owner.MembershipID == r.fail {
+			return false, errLoginWrite
 		}
 		return ok, err
 	})
+}
+
+// Review M5 (pre-flight F3 for skipped members): the answer names each skipped member it found, so
+// "Activate all" never shows a member no loaded page held as a raw id. A named id the company does
+// not have stays unnamed.
+func TestActivateUsers_NamesEachSkippedMember(t *testing.T) {
+	t.Parallel()
+	w := newCredWorld(t)
+	admin := w.adminActing(t)
+	active := w.inStatus(t, membership.StatusActive, named(t, "Asha", "Rao", "asha@skipped.test"), w.exec)
+	left := w.inStatus(t, membership.StatusLeft, named(t, "Ravi", "Iyer", "ravi@skipped.test"), w.exec)
+	unknown := membership.ID(awID(4445))
+
+	res := activate(t, w.activator(), admin, active.ID(), left.ID(), unknown)
+	got := map[membership.ID]command.SkippedUser{}
+	for _, s := range res.Skipped {
+		got[s.MembershipID] = s
+	}
+	if s := got[active.ID()]; s.DisplayName != "Asha Rao" || s.Email != "asha@skipped.test" {
+		t.Fatalf("skipped active member %+v, want named", s)
+	}
+	if s := got[left.ID()]; s.DisplayName != "Ravi Iyer" || s.Email != "ravi@skipped.test" {
+		t.Fatalf("skipped leaver %+v, want named", s)
+	}
+	if s := got[unknown]; s.Code != command.SkipNotFound || s.DisplayName != "" || s.Email != "" {
+		t.Fatalf("unknown id %+v, want not_found and unnamed", s)
+	}
 }

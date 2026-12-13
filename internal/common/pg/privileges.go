@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,22 @@ import (
 // it; [VerifyApplicationPrivileges] checks it at start-up; the integration test
 // TestAppRoleHasPrivilegesOnEveryApplicationTable pins the database to it. All
 // three read the values below, so a change here is a change to all of them.
+
+// privilegeRevokingMigrations take privileges away again after the grants migrations (an
+// append-only or never-deleted table): a repair that re-runs the grants re-runs these after them.
+var privilegeRevokingMigrations = []string{
+	"20261125000003_audit_log_is_kept_forever.sql", "20261125000004_dead_letter_replay.sql",
+	"20261126100013_history_tables_append_only.sql", "20261130070002_backlog_history_tables_append_only.sql",
+	"20261203010005_purchase_bill_receipts_write_once.sql", "20261203020005_identity_email_change_requests_kept.sql",
+	"20261210030002_imports_inbox_grants.sql", "20261210040003_opening_balances_kept.sql",
+	"20261211000003_identity_membership_logins_kept.sql", "20261212060002_imports_claimed_keys_grants.sql",
+	"20261212090006_inventory_stock_requests_grants.sql",
+}
+
+// PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
+// the grants migrations: both start-up repair messages, the production checklist and the integration
+// test's repair name the same files.
+func PrivilegeRevokingMigrations() []string { return slices.Clone(privilegeRevokingMigrations) }
 
 // ApplicationSchemas are the schemas the application role gets USAGE on.
 // Adding a module schema means adding it here AND to the grants migration (its
@@ -65,6 +82,18 @@ func TablePrivilegeExceptions() map[string][]string {
 		// The import log is updated as chunks arrive and never deleted; its chunk ledger is append-only (ADR 0080).
 		"imports.import_log":    {"SELECT", "INSERT", "UPDATE"},
 		"imports.import_chunks": {"SELECT", "INSERT"},
+		// An inbox row is resolved or dismissed, never deleted (ADR 0081).
+		"imports.inbox_rows": {"SELECT", "INSERT", "UPDATE"},
+		// The claimed keys read model of the inbox's projection: added once, never changed or deleted.
+		"imports.claimed_keys": {"SELECT", "INSERT"},
+		// The opening balances of the workbook importer are never deleted; an opening receivable is posted
+		// once and never rewritten, an opening payable's settlement moves (ADR 0071, Task 9 H8).
+		"orders.opening_receivables": {"SELECT", "INSERT"},
+		"purchase.opening_payables":  {"SELECT", "INSERT", "UPDATE"},
+		// A login is never deleted: a leaver's stays, switched off by its membership (ADR 0079, final review M7).
+		"identity.membership_logins": {"SELECT", "INSERT", "UPDATE"},
+		// Inventory's saga decision ledger is append-only: a request is decided once and never changed (design X4E §1).
+		"inventory.stock_requests": {"SELECT", "INSERT"},
 	}
 }
 
@@ -259,9 +288,7 @@ func VerifyApplicationPrivileges(ctx context.Context, db interface {
 		return fmt.Errorf("pg: database role %q lacks %s: the grants migration (20260606000001_application_role_grants) did not reach this role "+
 			"(it is a no-op when the role does not exist yet, goose records it as applied and will not run it again, and `migrate up` re-applies only River's grants). "+
 			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql, 20261130060002_purchase_grants.sql, 20261207020003_imports_grants.sql) "+
-			"and of the later migrations that take privileges away again (20261125000003_audit_log_is_kept_forever.sql, 20261125000004_dead_letter_replay.sql, "+
-			"20261126100013_history_tables_append_only.sql, 20261130070002_backlog_history_tables_append_only.sql, "+
-			"20261203010005_purchase_bill_receipts_write_once.sql, 20261203020005_identity_email_change_requests_kept.sql) by hand "+
+			"and of the later migrations that take privileges away again ("+strings.Join(privilegeRevokingMigrations, ", ")+") by hand "+
 			"(docs/deploy/production-checklist.md, \"The application role\"), then `migrate up`. "+
 			"To avoid it: create the role BEFORE the first migration and run every migration as the same owner role", role, missing)
 	}
@@ -317,8 +344,7 @@ func verifyNoExtraPrivileges(ctx context.Context, db interface {
 	}
 	return fmt.Errorf("pg: the application's database role holds %s on table %s, which is append-only for the application (ADR 0071: data is never deleted). "+
 		"Fix as the OWNER role: REVOKE %s ON %s FROM leadkart_app, and run the Up block of every migration that takes privileges away "+
-		"(20261125000003_audit_log_is_kept_forever.sql, 20261125000004_dead_letter_replay.sql, "+
-		"20261126100013_history_tables_append_only.sql) after any repair that re-runs the grants migrations "+
+		"("+strings.Join(privilegeRevokingMigrations, ", ")+") after any repair that re-runs the grants migrations "+
 		"(docs/deploy/production-checklist.md, \"The application role\")", priv, table, priv, table)
 }
 

@@ -32,6 +32,7 @@ package stockmovementtest
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -105,4 +106,25 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id stock
 // without a list fake nobody exercises from the command layer.
 func (r *FakeRepository) ListByBatchPage(_ context.Context, _ tenant.ID, _ batch.ID, _ stockmovement.PageRequest) (pagination.Page[*stockmovement.Movement], error) {
 	return pagination.Page[*stockmovement.Movement]{Items: []*stockmovement.Movement{}}, nil
+}
+
+// AddMany appends the opening stock of one import chunk all or nothing, as the adapter's one
+// statement: a movement of another tenant or with events is refused and nothing is added.
+func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, ms []*stockmovement.Movement) error {
+	r.AddCalls++
+	if r.AddErr != nil {
+		return r.AddErr
+	}
+	for _, m := range ms {
+		if m.TenantID() != tenantID {
+			return fmt.Errorf("fake movement repo: add many: a movement of %s in the batch of %s", m.TenantID(), tenantID)
+		}
+		if len(m.PullEvents()) > 0 {
+			return fmt.Errorf("fake movement repo: add many: movement %s has events this path would lose", m.ID())
+		}
+	}
+	for _, m := range ms {
+		r.Movements[m.ID()] = m
+	}
+	return nil
 }

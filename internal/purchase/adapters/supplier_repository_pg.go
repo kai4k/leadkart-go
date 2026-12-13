@@ -6,11 +6,12 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -32,6 +33,9 @@ var _ supplier.Repository = (*SupplierRepository)(nil)
 // uqLiveGSTIN is the unique index that allows one live supplier per GSTIN.
 const uqLiveGSTIN = "uq_purchase_suppliers_live_gstin"
 
+// uqSourceKey is the unique index on the key an import landed a supplier under.
+const uqSourceKey = "uq_purchase_suppliers_source_key"
+
 // Add persists a new supplier and drains its events; joins the surrounding transaction.
 func (r *SupplierRepository) Add(ctx context.Context, s *supplier.Supplier) error {
 	return runInTx(ctx, r.tx, s.TenantID(), func(ctx context.Context, tx pgx.Tx) error {
@@ -43,9 +47,9 @@ func (r *SupplierRepository) Add(ctx context.Context, s *supplier.Supplier) erro
 		if err != nil {
 			return err
 		}
-		by, err := parseID("created_by", s.CreatedBy().String())
+		by, err := optUUID(s.CreatedBy().String())
 		if err != nil {
-			return err
+			return fmt.Errorf("supplier repo: created_by: %w", err)
 		}
 		d := s.Details()
 		err = r.q.WithTx(tx).InsertSupplier(ctx, db.InsertSupplierParams{
@@ -53,11 +57,16 @@ func (r *SupplierRepository) Add(ctx context.Context, s *supplier.Supplier) erro
 			Gstin: textOrNil(d.GSTIN), Pan: textOrNil(d.PAN), StateCode: d.StateCode, Address: d.Address, Phone: d.Phone, Email: d.Email,
 			PaymentTermsDays: int32(d.PaymentTermsDays), MsmeUdyam: d.MSMEUdyam, MsmeCategory: string(d.MSMECategory), //nolint:gosec // bounded 0..365 by the aggregate
 			DrugLicence: d.DrugLicence, MfgLicence: d.MfgLicence, IsActive: s.IsActive(), Version: s.Version(),
-			CreatedAt: pgconv.PgRequiredTimestamp(s.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+			CreatedAt: pgconv.PgRequiredTimestamp(s.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(s.UpdatedAt()), CreatedByMembershipID: by,
+			OperatorPersonID: pgconv.PgUUIDOrNull(s.OperatorPersonID()),
+			ImportID:         importIDOf(s.Origin()), SourceKey: sourceKeyOf(s.Origin()),
 		})
 		if err != nil {
 			if isUnique(err, uqLiveGSTIN) {
 				return supplier.ErrGSTINTaken
+			}
+			if isUnique(err, uqSourceKey) {
+				return supplier.ErrSourceKeyTaken
 			}
 			return fmt.Errorf("supplier repo: insert: %w", err)
 		}
@@ -134,6 +143,31 @@ func rowToSupplier(row db.PurchaseSupplier) *supplier.Supplier {
 			MSMEUdyam: row.MsmeUdyam, MSMECategory: supplier.MSMECategory(row.MsmeCategory), DrugLicence: row.DrugLicence, MfgLicence: row.MfgLicence,
 		},
 		Active: row.IsActive, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy:        optionalMembership(row.CreatedByMembershipID),
+		OperatorPersonID: pgconv.UUIDFromPg(row.OperatorPersonID), Origin: originOf(row),
 	})
+}
+
+// importIDOf is the import a supplier landed under, NULL for one made by hand.
+func importIDOf(o *bulkimport.Origin) pgtype.UUID {
+	if o == nil {
+		return pgtype.UUID{}
+	}
+	return pgconv.PgUUID(o.ImportID)
+}
+
+// sourceKeyOf is the key a supplier landed under, NULL for one made by hand.
+func sourceKeyOf(o *bulkimport.Origin) *string {
+	if o == nil {
+		return nil
+	}
+	return &o.SourceKey
+}
+
+// originOf is the origin a supplier row carries; nil for one made by hand.
+func originOf(row db.PurchaseSupplier) *bulkimport.Origin {
+	if row.SourceKey == nil || !row.ImportID.Valid {
+		return nil
+	}
+	return &bulkimport.Origin{ImportID: pgconv.UUIDFromPg(row.ImportID), SourceKey: *row.SourceKey}
 }

@@ -17,7 +17,7 @@ import (
 // HandlerOrderCancelled is the CI-stable handler name. DO NOT rename.
 const HandlerOrderCancelled = "dispatch.subscribers.OrderCancelled"
 
-// arch-test:idempotency-via-state-machine — MarkFailed is self-idempotent
+// arch-test:idempotency-via-state-machine — CancelForOrder is self-idempotent
 // (failed → failed is a no-op) and prior-state cancels with no consignment ack
 // immediately, so at-least-once replays converge.
 
@@ -33,26 +33,26 @@ var priorStatesWithConsignment = map[string]bool{
 }
 
 // OrderCancelledSubscriber is Dispatch's compensation for
-// `orders.order_cancelled.v1` (ADR 0063 §4): fail the consignment so the
-// warehouse pulls it from the carrier flow. A consignment already DELIVERED is
+// `orders.order_cancelled.v1` (ADR 0063 §4): fail the consignment (a dispatching
+// one included) so the warehouse pulls it from the carrier flow. A consignment already DELIVERED is
 // a genuine business conflict (goods handed over, order cancelled) — that
 // errors → retry → durable DLQ, which is correct: a human must resolve it.
 type OrderCancelledSubscriber struct {
-	byOrder    query.GetConsignmentNoteByOrderHandler
-	markFailed command.MarkFailedHandler
-	log        *slog.Logger
+	byOrder query.GetConsignmentNoteByOrderHandler
+	cancel  command.CancelForOrderHandler
+	log     *slog.Logger
 }
 
 // NewOrderCancelledSubscriber wires the subscriber. log is required.
 func NewOrderCancelledSubscriber(
 	byOrder query.GetConsignmentNoteByOrderHandler,
-	markFailed command.MarkFailedHandler,
+	cancel command.CancelForOrderHandler,
 	log *slog.Logger,
 ) *OrderCancelledSubscriber {
 	if log == nil {
 		panic("subscribers: NewOrderCancelledSubscriber log required")
 	}
-	return &OrderCancelledSubscriber{byOrder: byOrder, markFailed: markFailed, log: log}
+	return &OrderCancelledSubscriber{byOrder: byOrder, cancel: cancel, log: log}
 }
 
 // Handle is the typed cqrs handler for `orders.order_cancelled.v1`.
@@ -60,7 +60,7 @@ func (h *OrderCancelledSubscriber) Handle(ctx context.Context, evt *ordersevents
 	if !priorStatesWithConsignment[evt.PriorState] {
 		return nil // cancelled before packing — no consignment will ever exist
 	}
-	tid := tenant.ID(evt.TenantID)
+	tid := tenant.ID(evt.TenantIDClaim.String())
 	note, err := h.byOrder.Handle(ctx, query.GetConsignmentNoteByOrderQuery{
 		TenantID: tid,
 		OrderID:  consignmentnote.OrderID(evt.OrderID),
@@ -73,13 +73,13 @@ func (h *OrderCancelledSubscriber) Handle(ctx context.Context, evt *ordersevents
 		}
 		return fmt.Errorf("dispatch order-cancelled: load consignment: %w", err)
 	}
-	if err := h.markFailed.Handle(ctx, command.MarkFailedCommand{
-		TenantID:                 tid,
-		ConsignmentNoteID:        consignmentnote.ID(note.ID),
-		Reason:                   "order cancelled: " + evt.Reason,
-		TransitionedByMembership: membership.ID(evt.CancelledByMembership),
+	if err := h.cancel.Handle(ctx, command.CancelForOrderCommand{
+		TenantID:          tid,
+		ConsignmentNoteID: consignmentnote.ID(note.ID),
+		Reason:            evt.Reason,
+		CancelledBy:       membership.ID(evt.CancelledByMembership),
 	}); err != nil {
-		return fmt.Errorf("dispatch order-cancelled: mark failed: %w", err)
+		return fmt.Errorf("dispatch order-cancelled: cancel the consignment: %w", err)
 	}
 	h.log.InfoContext(ctx, "dispatch: consignment failed on order cancellation",
 		"order_id", evt.OrderID, "consignment_note_id", note.ID)

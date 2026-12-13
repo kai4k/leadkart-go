@@ -9,11 +9,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -215,6 +217,10 @@ func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenant
 		return pagination.Page[*batch.Batch]{}, err
 	}
 	page := pagination.BuildPage(out, pageSize, func(b *batch.Batch) pagination.Cursor {
+		// A batch without an expiry sorts as the first-page sentinel date (ListBatchesByProductPage).
+		if !b.HasExpiry() {
+			return pagination.Cursor{SortValue: pagination.FirstPageSortValue(), ID: b.ID().String()}
+		}
 		return pagination.Cursor{SortValue: b.ExpiryDate(), ID: b.ID().String()}
 	})
 	if page.Items == nil {
@@ -284,6 +290,7 @@ func insertBatchRow(ctx context.Context, q *db.Queries, b *batch.Batch) error {
 	if err != nil {
 		return fmt.Errorf("batch repo: parse tenant_id: %w", err)
 	}
+	importID, sourceKey := originColumns(b.Origin())
 	err = q.InsertBatch(ctx, db.InsertBatchParams{
 		ID:                         pgconv.PgUUID(bid),
 		ProductID:                  pgconv.PgUUID(pid),
@@ -291,16 +298,24 @@ func insertBatchRow(ctx context.Context, q *db.Queries, b *batch.Batch) error {
 		BatchNumber:                b.BatchNumber(),
 		ManufactureDate:            pgconv.PgDate(b.ManufactureDate()),
 		ExpiryDate:                 pgconv.PgDate(b.ExpiryDate()),
-		ManufacturerName:           b.ManufacturerName(),
-		ManufacturingLicenceNumber: b.ManufacturingLicenceNumber(),
-		MrpPaise:                   b.MRPPaise(),
-		PurchasePricePaise:         b.PurchasePricePaise(),
+		ManufacturerName:           pgconv.ZeroToNil(b.ManufacturerName()),
+		ManufacturingLicenceNumber: pgconv.ZeroToNil(b.ManufacturingLicenceNumber()),
+		MrpPaise:                   pgconv.PtrIf(b.MRPPaise()),
+		PurchasePricePaise:         pgconv.PtrIf(b.PurchasePricePaise()),
 		QuantityOnHand:             b.QuantityOnHand(),
 		Version:                    b.Version(),
 		CreatedAt:                  pgconv.PgRequiredTimestamp(b.CreatedAt()),
 		UpdatedAt:                  pgconv.PgRequiredTimestamp(b.UpdatedAt()),
+		SupplierID:                 optionalUUID(b.SupplierID()),
+		CreatedByMembershipID:      optionalUUID(b.CreatedBy().String()),
+		OperatorPersonID:           pgconv.PgUUIDOrNull(b.OperatorPersonID()),
+		ImportID:                   importID,
+		SourceKey:                  sourceKey,
 	})
 	if err != nil {
+		if isBatchSourceKeyViolation(err) {
+			return batch.ErrSourceKeyTaken
+		}
 		if isBatchNumberUniqueViolation(err) {
 			return batch.ErrBatchNumberTaken
 		}
@@ -316,11 +331,24 @@ func insertBatchRow(ctx context.Context, q *db.Queries, b *batch.Batch) error {
 // persistBatchState writes mutable Batch state with WHERE version=$expected
 // and bumps version. Returns rows-affected so the caller can detect 0 → conflict.
 func persistBatchState(ctx context.Context, q *db.Queries, b *batch.Batch, expectedVersion int64) (int64, error) {
+	arg, err := batchUpdateParams(b, expectedVersion)
+	if err != nil {
+		return 0, err
+	}
+	rowsAffected, err := q.UpdateBatchWithVersionCheck(ctx, arg)
+	if err != nil {
+		return 0, fmt.Errorf("batch repo: update: %w", err)
+	}
+	return rowsAffected, nil
+}
+
+// batchUpdateParams is the whole state of b as the versioned UPDATE writes it.
+func batchUpdateParams(b *batch.Batch, expectedVersion int64) (db.UpdateBatchWithVersionCheckParams, error) {
 	bid, err := uuid.Parse(b.ID().String())
 	if err != nil {
-		return 0, fmt.Errorf("batch repo: parse id: %w", err)
+		return db.UpdateBatchWithVersionCheckParams{}, fmt.Errorf("batch repo: parse id: %w", err)
 	}
-	rowsAffected, err := q.UpdateBatchWithVersionCheck(ctx, db.UpdateBatchWithVersionCheckParams{
+	return db.UpdateBatchWithVersionCheckParams{
 		ID:                         pgconv.PgUUID(bid),
 		QuantityOnHand:             b.QuantityOnHand(),
 		QuantityReserved:           b.QuantityReserved(),
@@ -328,15 +356,16 @@ func persistBatchState(ctx context.Context, q *db.Queries, b *batch.Batch, expec
 		Version:                    b.Version(),
 		UpdatedAt:                  pgconv.PgRequiredTimestamp(b.UpdatedAt()),
 		BatchNumber:                b.BatchNumber(),
-		ManufacturerName:           b.ManufacturerName(),
-		ManufacturingLicenceNumber: b.ManufacturingLicenceNumber(),
-		PurchasePricePaise:         b.PurchasePricePaise(),
+		ManufacturerName:           pgconv.ZeroToNil(b.ManufacturerName()),
+		ManufacturingLicenceNumber: pgconv.ZeroToNil(b.ManufacturingLicenceNumber()),
+		PurchasePricePaise:         pgconv.PtrIf(b.PurchasePricePaise()),
+		MrpPaise:                   pgconv.PtrIf(b.MRPPaise()),
+		ExpiryDate:                 pgconv.PgDate(b.ExpiryDate()),
+		ManufactureDate:            pgconv.PgDate(b.ManufactureDate()),
 		VersionExpected:            expectedVersion,
-	})
-	if err != nil {
-		return 0, fmt.Errorf("batch repo: update: %w", err)
-	}
-	return rowsAffected, nil
+		SupplierID:                 optionalUUID(b.SupplierID()),
+		PendingMakerKey:            pgconv.ZeroToNil(b.PendingMakerKey()),
+	}, nil
 }
 
 func drainBatchEvents(ctx context.Context, tx pgx.Tx, b *batch.Batch) error {
@@ -370,10 +399,15 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 		BatchNumber:                row.BatchNumber,
 		ManufactureDate:            pgconv.TimeFromPgDate(row.ManufactureDate),
 		ExpiryDate:                 pgconv.TimeFromPgDate(row.ExpiryDate),
-		ManufacturerName:           row.ManufacturerName,
-		ManufacturingLicenceNumber: row.ManufacturingLicenceNumber,
+		ManufacturerName:           derefText(row.ManufacturerName),
+		ManufacturingLicenceNumber: derefText(row.ManufacturingLicenceNumber),
 		MRPPaise:                   row.MrpPaise,
 		PurchasePricePaise:         row.PurchasePricePaise,
+		SupplierID:                 uuidString(row.SupplierID),
+		CreatedBy:                  membership.ID(uuidString(row.CreatedByMembershipID)),
+		OperatorPersonID:           pgconv.UUIDFromPg(row.OperatorPersonID),
+		Origin:                     originFromColumns(row.ImportID, row.SourceKey),
+		PendingMakerKey:            derefText(row.PendingMakerKey),
 		QuantityOnHand:             row.QuantityOnHand,
 		QuantityReserved:           row.QuantityReserved,
 		QuantityQuarantined:        row.QuantityQuarantined,
@@ -384,6 +418,14 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 }
 
 const constraintBatchNumber = "uq_batches_product_number"
+
+// constraintBatchSourceKey is the unique index on (tenant_id, source_key) of the imported batches.
+const constraintBatchSourceKey = "uq_batches_source_key"
+
+// isBatchSourceKeyViolation reports whether err is a unique violation of the source key index.
+func isBatchSourceKeyViolation(err error) bool {
+	return isUniqueViolationOn(err, constraintBatchSourceKey)
+}
 
 // isBatchNumberUniqueViolation reports whether err is a unique-constraint
 // violation on the (product_id, batch_number) partial index.
@@ -407,4 +449,211 @@ func isFKViolation(err error) bool {
 		return false
 	}
 	return pgErr.Code == pg.SQLStateForeignKeyViolation
+}
+
+// ListIncompleteForProduct satisfies [batch.Repository]: the product's batches FEFO leaves out
+// only for a gap (no expiry, or no MRP). GUC bound from tenantID (ADR 0062); joins the
+// transaction in ctx.
+func (r *BatchRepository) ListIncompleteForProduct(ctx context.Context, tenantID tenant.ID, productID product.ID, minSellable time.Time) ([]*batch.Batch, error) {
+	pid, err := pgconv.ParseUUID("product id", productID.String())
+	if err != nil {
+		return nil, fmt.Errorf("batch repo: %w", err)
+	}
+	var out []*batch.Batch
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListIncompleteBatchesForProduct(ctx, db.ListIncompleteBatchesForProductParams{ProductID: pid, MinSellable: pgconv.PgDate(minSellable)})
+		if qerr != nil {
+			return fmt.Errorf("batch repo: list incomplete: %w", qerr)
+		}
+		for _, row := range rows {
+			b, perr := rowToBatch(row)
+			if perr != nil {
+				return perr
+			}
+			out = append(out, b)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// AddMany satisfies [batch.Repository]: the batches of one import chunk in ONE multi-row
+// statement (INSERT ... SELECT FROM unnest; never COPY, which row-level security refuses), in
+// the ambient unit of work or a tenant-scoped transaction of its own. An imported batch has no
+// events (a batch that has some is refused: this path would lose them) and holds only its opening
+// stock, which the caller posts as one inbound movement in the same transaction
+// (stockmovement.Repository.AddMany).
+func (r *BatchRepository) AddMany(ctx context.Context, tenantID tenant.ID, bs []*batch.Batch) error {
+	if len(bs) == 0 {
+		return nil
+	}
+	rows, events, err := insertBatchesParams(tenantID, bs)
+	if err != nil {
+		return err
+	}
+	tid := rows.TenantID
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.q.WithTx(tx).InsertBatches(ctx, rows); err != nil {
+			switch {
+			case isBatchSourceKeyViolation(err):
+				return batch.ErrSourceKeyTaken
+			case isBatchNumberUniqueViolation(err):
+				return batch.ErrBatchNumberTaken
+			case isFKViolation(err):
+				return product.ErrNotFound
+			}
+			return fmt.Errorf("batch repo: insert many: %w", err)
+		}
+		mapped, err := mapDomainEvents(events)
+		if err != nil {
+			return fmt.Errorf("batch repo: map events: %w", err)
+		}
+		return writeOutboxEvents(ctx, tx, uuid.UUID(tid.Bytes), mapped)
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// insertBatchesParams is the column arrays of [BatchRepository.AddMany], one element per batch;
+// a missing value is the array's neutral element (” for the texts, -1 for the amounts, NULL for
+// the dates and the supplier), stored NULL by the statement.
+//
+// It also answers the batches' Registered events (each stamped with its opening stock): the chunk's
+// one integration event is written with the rows, in the same transaction.
+func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatchesParams, []any, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: %w", err)
+	}
+	n := len(bs)
+	rows := db.InsertBatchesParams{
+		TenantID: tid, Ids: make([]pgtype.UUID, 0, n), ProductIds: make([]pgtype.UUID, 0, n), BatchNumbers: make([]string, 0, n),
+		ManufactureDates: make([]pgtype.Date, 0, n), ExpiryDates: make([]pgtype.Date, 0, n),
+		ManufacturerNames: make([]string, 0, n), ManufacturingLicenceNumbers: make([]string, 0, n),
+		MrpPaise: make([]int64, 0, n), PurchasePricePaise: make([]int64, 0, n), SupplierIds: make([]pgtype.UUID, 0, n),
+		CreatedByMembershipIds: make([]pgtype.UUID, 0, n), OperatorPersonIds: make([]pgtype.UUID, 0, n),
+		QuantitiesOnHand: make([]int64, 0, n), Versions: make([]int64, 0, n),
+		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), PendingMakerKeys: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
+	}
+	var events []any
+	amount := func(v int64, ok bool) int64 {
+		if !ok {
+			return -1
+		}
+		return v
+	}
+	for _, b := range bs {
+		if b.TenantID() != tenantID {
+			return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: insert many: a batch of %s in the batch of %s", b.TenantID(), tenantID)
+		}
+		for _, e := range b.PullEvents() {
+			if _, ok := e.(batch.Registered); !ok {
+				return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: insert many: batch %s has an event this path would lose: %T", b.ID(), e)
+			}
+			events = append(events, e)
+		}
+		if b.QuantityReserved() != 0 || b.QuantityQuarantined() != 0 {
+			return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: insert many: batch %s holds stock apart (only its opening stock goes in with it)", b.ID())
+		}
+		id, err := pgconv.ParseUUID("batch id", b.ID().String())
+		if err != nil {
+			return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: %w", err)
+		}
+		pid, err := pgconv.ParseUUID("product id", b.ProductID().String())
+		if err != nil {
+			return db.InsertBatchesParams{}, nil, fmt.Errorf("batch repo: %w", err)
+		}
+		rows.Ids = append(rows.Ids, id)
+		rows.ProductIds = append(rows.ProductIds, pid)
+		rows.BatchNumbers = append(rows.BatchNumbers, b.BatchNumber())
+		rows.ManufactureDates = append(rows.ManufactureDates, pgconv.PgDate(b.ManufactureDate()))
+		rows.ExpiryDates = append(rows.ExpiryDates, pgconv.PgDate(b.ExpiryDate()))
+		rows.ManufacturerNames = append(rows.ManufacturerNames, b.ManufacturerName())
+		rows.ManufacturingLicenceNumbers = append(rows.ManufacturingLicenceNumbers, b.ManufacturingLicenceNumber())
+		rows.MrpPaise = append(rows.MrpPaise, amount(b.MRPPaise()))
+		rows.PurchasePricePaise = append(rows.PurchasePricePaise, amount(b.PurchasePricePaise()))
+		rows.SupplierIds = append(rows.SupplierIds, optionalUUID(b.SupplierID()))
+		rows.CreatedByMembershipIds = append(rows.CreatedByMembershipIds, optionalUUID(b.CreatedBy().String()))
+		rows.OperatorPersonIds = append(rows.OperatorPersonIds, pgconv.PgUUIDOrNull(b.OperatorPersonID()))
+		rows.QuantitiesOnHand = append(rows.QuantitiesOnHand, b.QuantityOnHand())
+		rows.Versions = append(rows.Versions, b.Version())
+		importID, sourceKey := originColumns(b.Origin())
+		rows.ImportIds = append(rows.ImportIds, importID)
+		key := ""
+		if sourceKey != nil {
+			key = *sourceKey
+		}
+		rows.SourceKeys = append(rows.SourceKeys, key)
+		rows.PendingMakerKeys = append(rows.PendingMakerKeys, b.PendingMakerKey())
+		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(b.CreatedAt()))
+	}
+	return rows, events, nil
+}
+
+// ListIDsBySourceKeys satisfies [batch.Repository]: the tenant's batches landed from one of keys,
+// keyed by source key, in the ambient unit of work or a tenant-scoped read of its own.
+func (r *BatchRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]batch.Keyed, error) {
+	out := make(map[string]batch.Keyed, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("batch repo: %w", err)
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListBatchIDsBySourceKeys(ctx, db.ListBatchIDsBySourceKeysParams{TenantID: tid, SourceKeys: keys})
+		if qerr != nil {
+			return fmt.Errorf("batch repo: list ids by source key: %w", qerr)
+		}
+		for _, row := range rows {
+			if row.SourceKey != nil {
+				out[*row.SourceKey] = batch.Keyed{ID: batch.ID(pgconv.UUIDFromPg(row.ID).String()), ImportID: pgconv.UUIDFromPg(row.ImportID)}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListIDsByNumber satisfies [batch.Repository]: the tenant's batches holding one of keys, in the
+// ambient unit of work or a tenant-scoped read of its own.
+func (r *BatchRepository) ListIDsByNumber(ctx context.Context, tenantID tenant.ID, keys []batch.NumberKey) (map[batch.NumberKey]batch.ID, error) {
+	out := make(map[batch.NumberKey]batch.ID, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("batch repo: %w", err)
+	}
+	params := db.ListBatchIDsByNumbersParams{TenantID: tid, ProductIds: make([]pgtype.UUID, 0, len(keys)), BatchNumbers: make([]string, 0, len(keys))}
+	for _, k := range keys {
+		pid, err := pgconv.ParseUUID("product id", k.ProductID.String())
+		if err != nil {
+			return nil, fmt.Errorf("batch repo: %w", err)
+		}
+		params.ProductIds = append(params.ProductIds, pid)
+		params.BatchNumbers = append(params.BatchNumbers, k.BatchNumber)
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListBatchIDsByNumbers(ctx, params)
+		if qerr != nil {
+			return fmt.Errorf("batch repo: list ids by number: %w", qerr)
+		}
+		for _, row := range rows {
+			k := batch.NumberKey{ProductID: product.ID(pgconv.UUIDFromPg(row.ProductID).String()), BatchNumber: row.BatchNumber}
+			out[k] = batch.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

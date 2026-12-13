@@ -1,0 +1,55 @@
+package main
+
+import (
+	"context"
+
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
+	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
+	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
+	invcommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
+)
+
+// A struct field named orders holds a command handler here ...
+type holder struct{ orders invcommand.ShipOrderForDispatchHandler }
+
+// ... but another function's orders is an Application: its query handler is no command (the command rule stays quiet); wiring still
+// calls no Handle (the hardening rule fires).
+func listOrders(ctx context.Context, orders ordersapp.Application) error {
+	return orders.Queries.List.Handle(ctx, nil)
+}
+
+func queryIntoBridge(orders ordersapp.Application) { _ = bridges.NewNames(orders.Queries.List) }
+
+// h is a held command handler in this function only ...
+func takesHandler(a ordersapp.Application) { h := a.Commands.Ship; _ = h }
+
+// ... so another function's q.h is not one (the command rule stays quiet); wiring still calls no Handle (the hardening rule fires).
+func readsQuery(ctx context.Context, q struct{ h ordersapp.Application }) error {
+	return q.h.Queries.List.Handle(ctx, nil)
+}
+
+// An Application built around its own module's command handler: its query handler is still only a query.
+func queryOfABuiltApp() {
+	crm := crmapp.New(crmcommand.NewImportCustomersHandler(nil))
+	_ = bridges.NewNames(crm.Queries.List)
+}
+
+// A subscriber built around its own module's command is registered on the router: wiring's job, no bridge.
+func subscriberOnTheRouter(r interface{ Add(func(context.Context, any) error) }) {
+	sub := crmsubscribers.NewImporter(crmcommand.NewImportCustomersHandler(nil))
+	r.Add(sub.Handle)
+}
+
+// HTTP routing: Handle with a route pattern is no command handler.
+func routes(mux interface{ Handle(string, any) }, h any) { mux.Handle("/x", h) }
+
+// A route pattern built from a literal, or a string const of this file, is still a route pattern.
+const ordersRoute = "GET /api/v1/orders"
+
+func routesBuilt(mux interface{ Handle(string, any) }, prefix string, h any) {
+	mux.Handle(prefix+"/z", h)
+	mux.Handle("GET "+prefix, h)
+	mux.Handle(ordersRoute, h)
+}

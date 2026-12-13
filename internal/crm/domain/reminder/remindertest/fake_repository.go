@@ -211,9 +211,9 @@ func (r *FakeRepository) ListPagePending(_ context.Context, tenantID tenant.ID, 
 	return pagination.Page[*reminder.Reminder]{Items: out, HasMore: false}, nil
 }
 
-// FindPendingMatureForLead returns the open mature-lead reminder for
+// GetPendingMatureForLead returns the open mature-lead reminder for
 // the supplied lead, or [reminder.ErrNotFound].
-func (r *FakeRepository) FindPendingMatureForLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID) (*reminder.Reminder, error) {
+func (r *FakeRepository) GetPendingMatureForLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID) (*reminder.Reminder, error) {
 	for _, rem := range r.ByID {
 		if rem.TenantID() != tenantID {
 			continue

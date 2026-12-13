@@ -35,6 +35,8 @@ import (
 // Modules NEVER reference each other's domain/app/ports/adapters.
 // The integrationevents/ package is the explicit anti-corruption layer
 // per Vernon IDDD ch. 13 + the canonical shared-kernel allow-list.
+// An internal/common import must name a package on one of the closed
+// kernel lists (kernel_arch_test.go, design §4.9).
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_NoCrossModuleImports(t *testing.T) {
 	t.Parallel()
@@ -47,6 +49,7 @@ func TestArch_NoCrossModuleImports(t *testing.T) {
 	// sharedKernelAllowed lists the exact identity import paths every
 	// module may import. The list is deliberately closed — adding a
 	// new entry requires an ADR amendment.
+	// arch-relaxation: TestArch_NoCrossModuleImports | The identity packages every module may import, a closed list (Vernon IDDD ch. 13 Shared Kernel, ADR 0051).
 	sharedKernelAllowed := map[string]bool{
 		"github.com/leadkart/leadkart-go/internal/identity/domain/tenant":     true,
 		"github.com/leadkart/leadkart-go/internal/identity/domain/membership": true,
@@ -81,7 +84,19 @@ func TestArch_NoCrossModuleImports(t *testing.T) {
 				}
 				targetMod := parts[0]
 				targetRest := parts[1]
-				if targetMod == mod || targetMod == "common" || targetMod == "architecture" {
+				if targetMod == "common" {
+					// The shared kernel is a closed list (design §4.9, kernel_arch_test.go).
+					if kernelClassOf(targetRest) == "" {
+						violations = append(violations, violation{
+							file: path,
+							imp:  imp,
+							from: mod,
+							to:   "common/" + targetRest + " (on no kernel list)",
+						})
+					}
+					continue
+				}
+				if targetMod == mod || targetMod == "architecture" {
 					continue
 				}
 				if sharedKernelAllowed[imp] {

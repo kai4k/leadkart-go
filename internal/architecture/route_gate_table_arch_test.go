@@ -324,16 +324,18 @@ func (g *gateReader) collectDefs(body *ast.BlockStmt) {
 	})
 }
 
-// routeGateSources are the AddRoutes files the table is generated from: identity's (every route
-// gated by an identity permission it owns), then the import log's (ADR 0080: gated by each kind's
+// routeGateSources are the route functions the table is generated from: identity's AddRoutes (every
+// route gated by an identity permission it owns) and AddBulkRoutes (the team import), then the import log's (ADR 0080: gated by each kind's
 // import permission, identity.users.import today). minRows is a floor per file: a scan that finds
 // fewer has lost its way and fails closed.
 var routeGateSources = []struct {
 	path    []string
+	fn      string
 	minRows int
 }{
-	{path: []string{"identity", "ports", "http.go"}, minRows: 60},
-	{path: []string{"imports", "ports", "http.go"}, minRows: 2},
+	{path: []string{"identity", "ports", "http.go"}, fn: "AddRoutes", minRows: 60},
+	{path: []string{"identity", "ports", "import_http.go"}, fn: "AddBulkRoutes", minRows: 1},
+	{path: []string{"imports", "ports", "http.go"}, fn: "AddRoutes", minRows: 2},
 }
 
 // renderIdentityRouteGateTable parses each source's AddRoutes and returns the markdown table.
@@ -342,7 +344,7 @@ func renderIdentityRouteGateTable(t *testing.T) string {
 	var rows []routeGateRow
 	for _, src := range routeGateSources {
 		file := filepath.Join(append([]string{internalDir(t)}, src.path...)...)
-		got := renderRouteGateRows(t, file)
+		got := renderRouteGateRows(t, file, src.fn)
 		if len(got) < src.minRows {
 			t.Fatalf("the generator found only %d routes in %s (AddRoutes registers at least %d): the scan lost its way", len(got), file, src.minRows)
 		}
@@ -356,8 +358,8 @@ func renderIdentityRouteGateTable(t *testing.T) string {
 	return b.String()
 }
 
-// renderRouteGateRows parses the AddRoutes of file and returns one row per registered route.
-func renderRouteGateRows(t *testing.T, file string) []routeGateRow {
+// renderRouteGateRows parses the route function fn of file and returns one row per registered route.
+func renderRouteGateRows(t *testing.T, file, fn string) []routeGateRow {
 	t.Helper()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
@@ -371,7 +373,7 @@ func renderRouteGateRows(t *testing.T, file string) []routeGateRow {
 	var rows []routeGateRow
 	for _, d := range f.Decls {
 		fd, ok := d.(*ast.FuncDecl)
-		if !ok || fd.Name.Name != "AddRoutes" || fd.Body == nil {
+		if !ok || fd.Name.Name != fn || fd.Body == nil {
 			continue
 		}
 		g.collectDefs(fd.Body)

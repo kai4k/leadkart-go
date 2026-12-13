@@ -1,0 +1,4 @@
+package bridges
+
+// A bridge builder (*_wiring.go) is the composition root: it hands the pool to the owner's adapter.
+func newLeadOwner(tx interface{ Pool() any }) any { return tx.Pool() }

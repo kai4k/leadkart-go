@@ -58,7 +58,7 @@ func TestCallbackReminderCreator_NoWindow_NoOp(t *testing.T) {
 		leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedSubNow,
 		func() reminder.ID { return reminder.ID(ids.NewV7().String()) },
 	)
-	h := subscribers.NewCallbackReminderCreator(create, silentLog())
+	h := subscribers.NewCallbackReminderCreator(create)
 
 	evt := &integrationevents.CrmCallLoggedV1{
 		CallID:               uuid.New(),
@@ -91,7 +91,7 @@ func TestCallbackReminderCreator_WithWindow_CreatesReminder(t *testing.T) {
 		leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedSubNow,
 		func() reminder.ID { return reminder.ID(ids.NewV7().String()) },
 	)
-	h := subscribers.NewCallbackReminderCreator(create, silentLog())
+	h := subscribers.NewCallbackReminderCreator(create)
 
 	evt := &integrationevents.CrmCallLoggedV1{
 		CallID:                callID,
@@ -136,7 +136,7 @@ func TestCallbackReminderCreator_DuplicateBrokerDelivery_Ack(t *testing.T) {
 		leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedSubNow,
 		func() reminder.ID { return reminder.ID(ids.NewV7().String()) },
 	)
-	h := subscribers.NewCallbackReminderCreator(create, silentLog())
+	h := subscribers.NewCallbackReminderCreator(create)
 
 	due := pinnedSubNow().Add(2 * time.Hour)
 	evt := &integrationevents.CrmCallLoggedV1{

@@ -2,9 +2,11 @@ package ports
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
@@ -15,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -36,7 +39,6 @@ var refusals = []refusal{
 	{supplier.ErrGSTINTaken, http.StatusConflict, "gstin_taken"},
 	{supplier.ErrAlreadyActive, http.StatusConflict, "supplier_already_active"},
 	{supplier.ErrAlreadyInactive, http.StatusConflict, "supplier_already_inactive"},
-	{supplier.ErrLicenceRequired, http.StatusUnprocessableEntity, "licence_required"},
 	{command.ErrSupplierInactive, http.StatusUnprocessableEntity, "supplier_inactive"},
 	{command.ErrWrongSupplier, http.StatusUnprocessableEntity, "supplier_mismatch"},
 	{command.ErrBillNotOfSupplier, http.StatusUnprocessableEntity, "supplier_mismatch"},
@@ -57,19 +59,23 @@ var refusals = []refusal{
 	{command.ErrProductInactive, http.StatusUnprocessableEntity, "product_inactive"},
 	{command.ErrBatchMismatch, http.StatusConflict, "batch_mismatch"},
 	{command.ErrBatchExpired, http.StatusConflict, "batch_expired"},
-	{command.ErrBatchConflict, http.StatusConflict, "batch_conflict"},
 	{command.ErrBatchInvalid, http.StatusUnprocessableEntity, "invalid_batch"},
 	{command.ErrNotQuarantined, http.StatusConflict, "not_quarantined"},
 	{command.ErrBatchNotFound, http.StatusNotFound, "batch_not_found"},
-	{command.ErrCompanyGSTINMissing, http.StatusUnprocessableEntity, "company_gstin_missing"},
 	{goodsreceipt.ErrNotFound, http.StatusNotFound, "goods_receipt_not_found"},
 	{goodsreceipt.ErrOverBilled, http.StatusConflict, "over_billed"},
+	{goodsreceipt.ErrNotPending, http.StatusConflict, "not_pending"},
+	{debitnote.ErrNotPending, http.StatusConflict, "not_pending"},
+	{debitnote.ErrFailed, http.StatusConflict, "debit_note_failed"},
+	{command.ErrReceiptNotReceived, http.StatusConflict, "receipt_not_received"},
 	{bill.ErrNotFound, http.StatusNotFound, "bill_not_found"},
 	{bill.ErrDuplicate, http.StatusConflict, "duplicate_bill"},
 	{bill.ErrExceedsOutstanding, http.StatusConflict, "exceeds_outstanding"},
 	{bill.ErrNeedsReview, http.StatusConflict, "bill_needs_review"},
 	{bill.ErrNothingToAccept, http.StatusConflict, "no_variance_to_accept"},
 	{bill.ErrOwnBill, http.StatusForbidden, "own_bill"},
+	{openingpayable.ErrNotFound, http.StatusNotFound, "opening_payable_not_found"},
+	{openingpayable.ErrExceedsOutstanding, http.StatusConflict, "exceeds_outstanding"},
 	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
 	{payment.ErrExceedsOnAccount, http.StatusConflict, "exceeds_on_account"},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
@@ -77,6 +83,7 @@ var refusals = []refusal{
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},
 	{jobwork.ErrClosed, http.StatusConflict, "job_work_closed"},
 	{jobwork.ErrOverReceived, http.StatusConflict, "over_received"},
+	{query.ErrInvalidMissingFilter, http.StatusBadRequest, errCodeInvalidMissingFilter},
 	{query.ErrInvalidFilter, http.StatusBadRequest, errCodeInvalidFilter},
 	{query.ErrSearchTooBroad, http.StatusBadRequest, "search_too_broad"},
 	{query.ErrTooManyRows, http.StatusUnprocessableEntity, "period_too_large"},
@@ -86,6 +93,7 @@ var refusals = []refusal{
 	{purchaseorder.ErrInvalid, http.StatusUnprocessableEntity, "invalid_purchase_order"},
 	{goodsreceipt.ErrInvalid, http.StatusUnprocessableEntity, "invalid_goods_receipt"},
 	{bill.ErrInvalid, http.StatusUnprocessableEntity, "invalid_bill"},
+	{openingpayable.ErrInvalid, http.StatusUnprocessableEntity, "invalid_opening_payable"},
 	{payment.ErrInvalid, http.StatusUnprocessableEntity, "invalid_payment"},
 	{debitnote.ErrInvalid, http.StatusUnprocessableEntity, "invalid_debit_note"},
 	{jobwork.ErrInvalid, http.StatusUnprocessableEntity, "invalid_job_work"},
@@ -95,6 +103,9 @@ var refusals = []refusal{
 // over its limit answers its field-named code; anything else is logged and answers 500.
 func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	if writeExtendedRefusal(w, err) {
+		return
+	}
+	if completenesshttp.WriteProblem(w, err) { // a product without a GST rate (H2), a company without a GSTIN (M5), a supplier without a licence it needs (c2)
 		return
 	}
 	for _, f := range refusals {
@@ -132,6 +143,19 @@ func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
 			Problem: httpanswer.Problem{Type: httpanswer.ProblemType(code), Title: http.StatusText(status), Status: status,
 				Detail: mm.Error(), Error: code, Message: mm.Error()},
 			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise, TolerancePaise: mm.TolerancePaise})
+		return true
+	}
+	if le, ok := errors.AsType[*command.LineError](err); ok {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed,
+			map[string][]string{fmt.Sprintf("lines[%d].%s", le.Index, le.Field): {le.Code}})
+		return true
+	}
+	if lr, ok := errors.AsType[*supplier.LicenceRequiredError](err); ok {
+		errs := make(map[string][]string, len(lr.Fields))
+		for _, f := range lr.Fields {
+			errs[f] = []string{errCodeLicenceRequired}
+		}
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed, errs)
 		return true
 	}
 	var dup *goodsreceipt.DuplicateError

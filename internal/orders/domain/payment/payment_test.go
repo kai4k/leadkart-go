@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
@@ -213,5 +214,41 @@ func TestPayment_New_TextLimits(t *testing.T) {
 				t.Fatalf("want ErrInvalid + %s, got %v", tc.code, err)
 			}
 		})
+	}
+}
+
+// A receipt pays an order or an opening receivable, exactly one; an opening takes payments, never a
+// cheque's clearance (ruling 17), and only a receipt (full) or a refund.
+func TestPayment_AgainstAnOpeningReceivable(t *testing.T) {
+	t.Parallel()
+	opening := openingreceivable.ID(ids.NewV7().String())
+	in := sampleNewInput(t)
+	in.OrderID, in.OpeningReceivableID, in.Kind = "", opening, payment.KindFull
+	p, err := payment.New(in)
+	if err != nil {
+		t.Fatalf("a receipt against an opening: %v", err)
+	}
+	if p.OpeningReceivableID() != opening || p.OrderID() != "" {
+		t.Fatalf("target = (%q, %q), want the opening only", p.OrderID(), p.OpeningReceivableID())
+	}
+
+	for name, edit := range map[string]func(*payment.NewInput){
+		"both targets":     func(in *payment.NewInput) { in.OrderID = order.ID(ids.NewV7().String()) },
+		"no target":        func(in *payment.NewInput) { in.OpeningReceivableID = "" },
+		"a token":          func(in *payment.NewInput) { in.Kind = payment.KindToken },
+		"a cheque return":  func(in *payment.NewInput) { in.Kind = payment.KindChequeReturn },
+		"from a clearance": func(in *payment.NewInput) { in.ChequeID, in.ChequePresentation = ids.NewV7().String(), 1 },
+	} {
+		bad := in
+		edit(&bad)
+		if _, err := payment.New(bad); !errors.Is(err, payment.ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
+	}
+
+	refund := in
+	refund.Kind = payment.KindRefund
+	if _, err := payment.New(refund); err != nil {
+		t.Fatalf("a refund of an opening credit: %v", err)
 	}
 }

@@ -43,7 +43,7 @@ LIMIT  sqlc.arg('per_kind');
 
 -- name: HomeStockLow :many
 -- Active products under their reorder level, counting only sellable units (on hand less
--- quarantined, expiry not before min_sellable): how many in all and the lowest per_kind
+-- quarantined, expiry not before min_sellable, an MRP: what FEFO may reserve): how many in all and the lowest per_kind
 -- first. Bounded by the products that carry a reorder level.
 SELECT product_id, product_name, stock_on_hand, reorder_level, total
 FROM (
@@ -56,6 +56,7 @@ FROM (
            AND b.tenant_id  = p.tenant_id
            AND b.quantity_on_hand - b.quantity_quarantined > 0
            AND b.expiry_date >= sqlc.arg('min_sellable')::date
+           AND b.mrp_paise IS NOT NULL
     WHERE  p.tenant_id = sqlc.arg('tenant_id')
     AND    p.is_active
     AND    p.reorder_level > 0

@@ -21,6 +21,8 @@ var ErrNotFound = errs.New(errs.KindNotFound, "call_log", "call log not found")
 // adapter binds the GUC from the parameter at tx-begin (NOT from ctx-
 // tenancy.WithID — that's a domain value in context, which Khorikov §11
 // + Cheney mark as a hidden input).
+//
+// arch-test:append-only table=crm.call_logs — a call is logged once (ADR 0060).
 type Repository interface {
 	// Add persists a brand-new CallLog from [New] and drains its
 	// events into the crm.outbox in the same transaction. The aggregate

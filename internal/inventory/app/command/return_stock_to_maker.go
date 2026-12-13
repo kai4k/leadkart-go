@@ -8,14 +8,13 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/inventory/app/sellability"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
-// ReturnStockToMakerCommand sends units of a batch back to the manufacturer on a debit note. The units
+// returnLine sends units of a batch back to the manufacturer on a debit note. The units
 // must already be in quarantine (Drugs Rules 65(17): a return takes set-apart stock only).
-type ReturnStockToMakerCommand struct {
+type returnLine struct {
 	TenantID          tenant.ID
 	BatchID           batch.ID
 	ActorMembershipID membership.ID
@@ -24,40 +23,23 @@ type ReturnStockToMakerCommand struct {
 	SourceReference string
 }
 
-// ReturnStockToMakerHandler is ONE STEP of the debit-note transaction: it owns no transaction (every
-// repository it calls joins the transaction in ctx; the composition-root bridge refuses a ctx with none).
-//
-// arch-test:idempotency-via-source-reference — a replayed debit note is stopped by its own number (the
-// note row is unique per company), never by this step.
-type ReturnStockToMakerHandler struct {
+// returnStep is the one return of units to the maker: the saga's [ReturnDebitNoteGoodsHandler] runs it per batch.
+type returnStep struct {
 	batches       batch.Repository
 	movements     stockmovement.Repository
-	window        sellability.Resolver
+	policy        PolicyReader
 	now           func() time.Time
 	newMovementID func() stockmovement.ID
 }
 
-// NewReturnStockToMakerHandler wires the handler. newMovementID required; now nil → time.Now.
-func NewReturnStockToMakerHandler(batches batch.Repository, movements stockmovement.Repository, window sellability.Resolver, now func() time.Time, newMovementID func() stockmovement.ID) ReturnStockToMakerHandler {
-	if newMovementID == nil {
-		panic("command: NewReturnStockToMakerHandler newMovementID required")
-	}
-	if now == nil {
-		now = time.Now
-	}
-	return ReturnStockToMakerHandler{batches: batches, movements: movements, window: window, now: now, newMovementID: newMovementID}
-}
-
-// Handle writes the return_to_maker movement. batch.ErrNotFound for a missing batch;
-// batch.ErrInsufficientQuarantined when fewer units than asked are in quarantine.
-func (h ReturnStockToMakerHandler) Handle(ctx context.Context, cmd ReturnStockToMakerCommand) error {
+func (h returnStep) returnBatch(ctx context.Context, cmd returnLine) error {
 	if cmd.TenantID.IsZero() || cmd.BatchID.IsZero() {
 		return errors.New("return stock to maker: tenant id and batch id required")
 	}
 	if cmd.Quantity <= 0 {
 		return fmt.Errorf("%w: quantity must be > 0 (got %d)", batch.ErrInvalid, cmd.Quantity)
 	}
-	w, err := h.window.Resolve(ctx, cmd.TenantID)
+	w, err := saleWindow(ctx, h.policy, cmd.TenantID, h.now())
 	if err != nil {
 		return fmt.Errorf("return stock to maker: %w", err)
 	}

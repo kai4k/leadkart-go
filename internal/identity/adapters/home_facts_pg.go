@@ -1,5 +1,5 @@
 // home_facts_pg.go — the Identity side of the Home summary (web contract A-1): what this
-// module states about the company's people, as [homefacts.IdentityReader]. Every read is
+// module states about the company's people, as the Home's IdentityReader port. Every read is
 // bounded (primary-key probes, one count) in one tenant transaction (RLS binds as well as
 // the tenant_id predicate).
 
@@ -22,20 +22,18 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
-// HomeFacts is the pgx/sqlc-backed [homefacts.IdentityReader].
+// HomeFacts is the pgx/sqlc-backed answer to the Home's IdentityReader port.
 type HomeFacts struct {
 	tx *pg.Transactor
 	q  *db.Queries
 }
-
-var _ homefacts.IdentityReader = (*HomeFacts)(nil)
 
 // NewHomeFacts wires the reader.
 func NewHomeFacts(pool *pgxpool.Pool, tx *pg.Transactor) *HomeFacts {
 	return &HomeFacts{tx: tx, q: db.New(pool)}
 }
 
-// MemberNames satisfies [homefacts.IdentityReader].
+// MemberNames satisfies the Home's IdentityReader port.
 func (h *HomeFacts) MemberNames(ctx context.Context, tenantID tenancy.ID, membershipIDs []string) (map[string]homefacts.MemberName, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
@@ -65,7 +63,7 @@ func (h *HomeFacts) MemberNames(ctx context.Context, tenantID tenancy.ID, member
 	return out, err
 }
 
-// ActiveMembers satisfies [homefacts.IdentityReader].
+// ActiveMembers satisfies the Home's IdentityReader port.
 func (h *HomeFacts) ActiveMembers(ctx context.Context, tenantID tenancy.ID) (int64, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 
 // The plain reads of the email-change requests (ADR 0078). The approver queue and the
 // decision who may read one request share the authority facts with the commands, so they
-// live there (command.ListDecidableEmailChangeRequestsHandler,
+// live there (DecidableEmailChangeRequestsHandler in this package,
 // command.AuthorizeEmailChangeRequestViewHandler); the port reads the request here after
 // the command allowed it.
 
@@ -52,9 +52,8 @@ func projectEmailChangeRequest(r *emailchange.Request) EmailChangeRequestView {
 	}
 }
 
-// EmailChangeRequestPage projects a page of requests (the approver queue's, from the
-// command side) onto the read shape.
-func EmailChangeRequestPage(p pagination.Page[*emailchange.Request]) pagination.Page[EmailChangeRequestView] {
+// emailChangeRequestPage projects a page of requests onto the read shape.
+func emailChangeRequestPage(p pagination.Page[*emailchange.Request]) pagination.Page[EmailChangeRequestView] {
 	out := pagination.Page[EmailChangeRequestView]{Items: make([]EmailChangeRequestView, 0, len(p.Items)), HasMore: p.HasMore, NextCursor: p.NextCursor}
 	for _, r := range p.Items {
 		out.Items = append(out.Items, projectEmailChangeRequest(r))
@@ -73,10 +72,10 @@ type GetEmailChangeRequestQuery struct {
 }
 
 // GetEmailChangeRequestHandler runs the read.
-type GetEmailChangeRequestHandler struct{ requests emailchange.Repository }
+type GetEmailChangeRequestHandler struct{ requests EmailChangeRequestReader }
 
 // NewGetEmailChangeRequestHandler wires the handler.
-func NewGetEmailChangeRequestHandler(r emailchange.Repository) GetEmailChangeRequestHandler {
+func NewGetEmailChangeRequestHandler(r EmailChangeRequestReader) GetEmailChangeRequestHandler {
 	if r == nil {
 		panic("query: NewGetEmailChangeRequestHandler requests repository required")
 	}
@@ -103,10 +102,10 @@ type ListMyEmailChangeRequestsQuery struct {
 }
 
 // ListMyEmailChangeRequestsHandler lists the caller's own requests, newest first, every state.
-type ListMyEmailChangeRequestsHandler struct{ requests emailchange.Repository }
+type ListMyEmailChangeRequestsHandler struct{ requests EmailChangeHistoryReader }
 
 // NewListMyEmailChangeRequestsHandler wires the handler.
-func NewListMyEmailChangeRequestsHandler(r emailchange.Repository) ListMyEmailChangeRequestsHandler {
+func NewListMyEmailChangeRequestsHandler(r EmailChangeHistoryReader) ListMyEmailChangeRequestsHandler {
 	if r == nil {
 		panic("query: NewListMyEmailChangeRequestsHandler requests repository required")
 	}
@@ -122,7 +121,7 @@ func (h ListMyEmailChangeRequestsHandler) Handle(ctx context.Context, q ListMyEm
 	if err != nil {
 		return pagination.Page[EmailChangeRequestView]{}, fmt.Errorf("list_my_email_change_requests: %w", err)
 	}
-	return EmailChangeRequestPage(page), nil
+	return emailChangeRequestPage(page), nil
 }
 
 // ----- ListStaffEmailChangeRequests --------------------------------------------------
@@ -138,10 +137,10 @@ type ListStaffEmailChangeRequestsQuery struct {
 }
 
 // ListStaffEmailChangeRequestsHandler lists the staff queue, oldest first.
-type ListStaffEmailChangeRequestsHandler struct{ requests emailchange.Repository }
+type ListStaffEmailChangeRequestsHandler struct{ requests PendingEmailChangeReader }
 
 // NewListStaffEmailChangeRequestsHandler wires the handler.
-func NewListStaffEmailChangeRequestsHandler(r emailchange.Repository) ListStaffEmailChangeRequestsHandler {
+func NewListStaffEmailChangeRequestsHandler(r PendingEmailChangeReader) ListStaffEmailChangeRequestsHandler {
 	if r == nil {
 		panic("query: NewListStaffEmailChangeRequestsHandler requests repository required")
 	}
@@ -157,5 +156,5 @@ func (h ListStaffEmailChangeRequestsHandler) Handle(ctx context.Context, q ListS
 	if err != nil {
 		return pagination.Page[EmailChangeRequestView]{}, fmt.Errorf("list_staff_email_change_requests: %w", err)
 	}
-	return EmailChangeRequestPage(page), nil
+	return emailChangeRequestPage(page), nil
 }

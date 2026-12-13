@@ -21,23 +21,29 @@ var ErrConsignmentNoteNotFound = errors.New("dispatch query: consignment note no
 // ConsignmentNoteView is the read-side projection of a ConsignmentNote
 // aggregate.
 type ConsignmentNoteView struct {
-	ID                    string
-	TenantID              string
-	OrderID               string
-	CustomerLeadID        string // the order's customer lead (RG2-I2)
-	OrderNumberDisplay    string // SO-0412, named by Orders (RW2-2); "" when unknown
-	CustomerName          string // the lead's contact name (RW2-2); "" when the lead is gone
-	Status                string
-	CarrierName           string
-	DocketNumber          string
-	BoxCount              int32
-	WeightGrams           int64
-	ExpectedDeliveryAt    *time.Time
-	DispatchedAt          *time.Time
-	InTransitAt           *time.Time
-	DeliveredAt           *time.Time
-	FailedAt              *time.Time
-	FailureReason         string
+	ID                 string
+	TenantID           string
+	OrderID            string
+	CustomerLeadID     string // the order's customer lead (RG2-I2)
+	OrderNumberDisplay string // SO-0412, named by Orders (RW2-2); "" when unknown
+	CustomerName       string // the lead's contact name (RW2-2); "" when the lead is gone
+	Status             string
+	CarrierName        string
+	DocketNumber       string
+	BoxCount           int32
+	WeightGrams        int64
+	ExpectedDeliveryAt *time.Time
+	DispatchedAt       *time.Time
+	InTransitAt        *time.Time
+	DeliveredAt        *time.Time
+	FailedAt           *time.Time
+	FailureReason      string
+	// the last dispatch attempt (design X4E §2): when it was asked, whether the answer is overdue (derived on
+	// read with the injected clock, never stored) and, for dispatch_failed, why and when.
+	DispatchRequestedAt   *time.Time
+	Stalled               bool
+	DispatchFailureCode   string
+	DispatchFailedAt      *time.Time
 	CreatedAt             time.Time
 	CreatedByMembershipID string
 }
@@ -61,6 +67,9 @@ func NewConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNote
 		DeliveredAt:           cn.DeliveredAt(),
 		FailedAt:              cn.FailedAt(),
 		FailureReason:         cn.FailureReason(),
+		DispatchRequestedAt:   cn.DispatchRequestedAt(),
+		DispatchFailureCode:   cn.DispatchFailureCode().String(),
+		DispatchFailedAt:      cn.DispatchFailedAt(),
 		CreatedAt:             cn.CreatedAt(),
 		CreatedByMembershipID: cn.CreatedByMembershipID().String(),
 	}
@@ -76,12 +85,12 @@ type GetConsignmentNoteQuery struct {
 
 // GetConsignmentNoteHandler runs the by-id read.
 type GetConsignmentNoteHandler struct {
-	notes consignmentnote.Repository
+	notes ConsignmentNoteLoader
 	names noteNames
 }
 
 // NewGetConsignmentNoteHandler wires the handler; [WithNames] names the note's order and customer.
-func NewGetConsignmentNoteHandler(notes consignmentnote.Repository, opts ...Option) GetConsignmentNoteHandler {
+func NewGetConsignmentNoteHandler(notes ConsignmentNoteLoader, opts ...Option) GetConsignmentNoteHandler {
 	if notes == nil {
 		panic("query: NewGetConsignmentNoteHandler notes required")
 	}
@@ -121,12 +130,12 @@ type GetConsignmentNoteByOrderQuery struct {
 
 // GetConsignmentNoteByOrderHandler runs the by-order read.
 type GetConsignmentNoteByOrderHandler struct {
-	notes consignmentnote.Repository
+	notes OrderConsignmentNoteLoader
 	names noteNames
 }
 
 // NewGetConsignmentNoteByOrderHandler wires the handler; [WithNames] names the note's order and customer.
-func NewGetConsignmentNoteByOrderHandler(notes consignmentnote.Repository, opts ...Option) GetConsignmentNoteByOrderHandler {
+func NewGetConsignmentNoteByOrderHandler(notes OrderConsignmentNoteLoader, opts ...Option) GetConsignmentNoteByOrderHandler {
 	if notes == nil {
 		panic("query: NewGetConsignmentNoteByOrderHandler notes required")
 	}

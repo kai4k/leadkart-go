@@ -30,6 +30,9 @@ var (
 	// ErrDuplicate — the same delivery is already booked (409 duplicate_receipt); the error is a
 	// [*DuplicateError] naming the receipt that booked it.
 	ErrDuplicate = errors.New("goodsreceipt: this delivery is already booked")
+	// ErrNotPending — the receipt is no longer waiting for Inventory's answer (409 not_pending): it was received,
+	// or failed, and either is final.
+	ErrNotPending = errors.New("goodsreceipt: the receipt is not pending")
 )
 
 // DuplicateError names the receipt that already booked a delivery.
@@ -77,6 +80,63 @@ const (
 	LineMaterial LineKind = "material"
 )
 
+// Status is where the receipt stands in the goods-receipt saga (design X4E §3).
+type Status string
+
+// The closed set of statuses; they match the CHECK of purchase.goods_receipts.status. A receipt is pending
+// while Inventory has not said whether the product lines came in, then received (final, billable) or failed
+// (final: it keeps its number and its reason, and nothing came in).
+const (
+	StatusPending  Status = "pending"
+	StatusReceived Status = "received"
+	StatusFailed   Status = "failed"
+)
+
+// FailureCode is why Inventory refused a receipt: its closed list of reasons.
+type FailureCode string
+
+// The reasons a pending receipt fails with (Inventory's codes, design X4E §3).
+const (
+	FailureProductNotFound FailureCode = "product_not_found"
+	FailureProductInactive FailureCode = "product_inactive"
+	FailureBatchMismatch   FailureCode = "batch_mismatch"
+	FailureBatchExpired    FailureCode = "batch_expired"
+	FailureInvalidBatch    FailureCode = "invalid_batch"
+)
+
+// IsValid reports whether c is in the closed list.
+func (c FailureCode) IsValid() bool {
+	switch c {
+	case FailureProductNotFound, FailureProductInactive, FailureBatchMismatch, FailureBatchExpired, FailureInvalidBatch:
+		return true
+	}
+	return false
+}
+
+// ParseFailureCode answers the code a wire reason names, or ErrInvalid for one outside the list.
+func ParseFailureCode(s string) (FailureCode, error) {
+	c := FailureCode(s)
+	if !c.IsValid() {
+		return "", fmt.Errorf("%w: failure reason %q is unknown", ErrInvalid, s)
+	}
+	return c, nil
+}
+
+// Failure is why a receipt failed: the code, the line Inventory refused and, for a printed-field refusal, the
+// receipt member (manufacturer_name, manufacturing_licence_number, ...) and its code (required, too_long, ...).
+type Failure struct {
+	Code      FailureCode
+	LineNo    int
+	Field     string
+	FieldCode string
+}
+
+// BatchOfLine is the Inventory batch one line's stock went into.
+type BatchOfLine struct {
+	LineNo  int
+	BatchID string
+}
+
 // Billing is how far purchase bills have taken the receipt.
 type Billing string
 
@@ -85,7 +145,7 @@ type Billing string
 const (
 	Unbilled      Billing = "unbilled"
 	PartBilled    Billing = "part_billed"
-	Billed        Billing = "billed"
+	FullyBilled   Billing = "billed"
 	NothingToBill Billing = "nothing_to_bill"
 )
 
@@ -107,7 +167,12 @@ type Line struct {
 	FreeQty     int64     `json:"free_qty"`
 	RejectedQty int64     `json:"rejected_qty"`
 	BatchID     string    `json:"batch_id,omitempty"` // the Inventory batch the stock went into
-	BilledQty   int64     `json:"billed_qty"`
+	// ManufacturerName and ManufacturingLicenceNumber are the maker printed on the batch, resolved when the receipt was
+	// posted (a manufacturer is the maker of what it delivers): what Inventory stamps on a NEW batch, kept so the
+	// request can be sent again as it was.
+	ManufacturerName           string `json:"manufacturer_name,omitempty"`
+	ManufacturingLicenceNumber string `json:"manufacturing_licence_number,omitempty"`
+	BilledQty                  int64  `json:"billed_qty"`
 }
 
 // LandedRatePaise is the cost of one unit once the free units are counted: rate × qty / (qty + free),
@@ -139,6 +204,9 @@ type LineInput struct {
 	ReceivedQty int64
 	FreeQty     int64
 	RejectedQty int64
+	// The maker printed on the batch, as resolved for the supplier (a medicine line only).
+	ManufacturerName           string
+	ManufacturingLicenceNumber string
 }
 
 // BillQty is the quantity a bill takes of one line.
@@ -173,12 +241,18 @@ type GoodsReceipt struct {
 	supplierRef     string
 	receivedOn      time.Time
 	billing         Billing
-	notes           string
-	lines           []Line
-	version         int64
-	createdAt       time.Time
-	createdBy       membership.ID
-	events          []Event
+	status          Status
+	failure         Failure
+	failedAt        time.Time
+	// requestedAt is when the request to Inventory was last sent: the posting, or a resend. A pending receipt
+	// older than the stall window reads stalled.
+	requestedAt time.Time
+	notes       string
+	lines       []Line
+	version     int64
+	createdAt   time.Time
+	createdBy   membership.ID
+	events      []Event
 }
 
 func buildLines(in []LineInput) ([]Line, error) {
@@ -250,10 +324,17 @@ func withBatchFacts(line Line, l LineInput, pre string) (Line, error) {
 		return Line{}, fmt.Errorf("%w: %s: expiry_date must be after mfg_date", ErrInvalid, pre)
 	}
 	line.BatchNumber, line.MfgDate, line.ExpiryDate = bn, l.MfgDate.UTC(), l.ExpiryDate.UTC()
+	line.ManufacturerName, line.ManufacturingLicenceNumber = l.ManufacturerName, l.ManufacturingLicenceNumber
 	return line, nil
 }
 
-// New constructs a goods receipt, not yet billed.
+// takesUnits reports whether a product line brings units into stock: accepted plus free units (rejected units
+// go back with the truck).
+func (l Line) takesUnits() bool { return l.Kind == LineProduct && l.ReceivedQty+l.FreeQty > 0 }
+
+// New constructs a goods receipt, not yet billed. It is pending when a product line takes units in (Inventory
+// must say yes; its Recorded event asks), else received at once (materials only, or every medicine unit
+// rejected: nothing for Inventory to decide).
 func New(in NewInput) (*GoodsReceipt, error) {
 	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
@@ -309,16 +390,89 @@ func New(in NewInput) (*GoodsReceipt, error) {
 	now := in.Now.UTC()
 	g := &GoodsReceipt{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID,
 		purchaseOrderID: in.PurchaseOrderID, supplierRef: ref, receivedOn: in.ReceivedOn.UTC(), billing: billing,
-		notes: notes, lines: lines, createdAt: now, createdBy: in.Actor}
-	g.recordEvent(ChangedEvent{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, Action: ActionPosted, At: now})
+		status: StatusReceived, notes: notes, lines: lines, createdAt: now, createdBy: in.Actor, requestedAt: now}
+	if len(g.requestedLines()) > 0 {
+		g.status = StatusPending
+		g.recordEvent(g.recorded(now))
+		return g, nil
+	}
+	g.recordEvent(Received{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, At: now})
 	return g, nil
 }
 
-// AttachBatch records the Inventory batch a medicine line's stock went into.
-func (g *GoodsReceipt) AttachBatch(lineNo int, batchID string) {
-	if lineNo >= 1 && lineNo <= len(g.lines) {
-		g.lines[lineNo-1].BatchID = batchID
+// requestedLines are the product lines Inventory is asked to take in, in line order.
+func (g *GoodsReceipt) requestedLines() []RecordedLine {
+	var out []RecordedLine
+	for _, l := range g.lines {
+		if !l.takesUnits() {
+			continue
+		}
+		out = append(out, RecordedLine{LineNo: l.LineNo, ItemID: l.ItemID, BatchNumber: l.BatchNumber, MfgDate: l.MfgDate,
+			ExpiryDate: l.ExpiryDate, ManufacturerName: l.ManufacturerName, ManufacturingLicenceNumber: l.ManufacturingLicenceNumber,
+			MRPPaise: l.MRPPaise, LandedRatePaise: l.LandedRatePaise(), Quantity: l.ReceivedQty + l.FreeQty})
 	}
+	return out
+}
+
+func (g *GoodsReceipt) recorded(at time.Time) Recorded {
+	return Recorded{ReceiptID: g.id, TenantID: g.tenantID, NumberSeq: g.numberSeq, SupplierID: g.supplierID,
+		Lines: g.requestedLines(), RecordedBy: g.createdBy, At: at}
+}
+
+// Confirm settles a pending receipt as received: Inventory took every product line in, and bs names the batch
+// each went into. A receipt that is not pending is [ErrNotPending]; a batch for a line that takes no units, or
+// a line taking units without its batch, is [ErrInvalid] and changes nothing.
+func (g *GoodsReceipt) Confirm(bs []BatchOfLine, now time.Time) error {
+	if g.status != StatusPending {
+		return fmt.Errorf("%w: it is %s", ErrNotPending, g.status)
+	}
+	batchOf := make(map[int]string, len(bs))
+	for _, b := range bs {
+		if b.LineNo < 1 || b.LineNo > len(g.lines) || !g.lines[b.LineNo-1].takesUnits() || b.BatchID == "" {
+			return fmt.Errorf("%w: line %d takes no units or names no batch", ErrInvalid, b.LineNo)
+		}
+		batchOf[b.LineNo] = b.BatchID
+	}
+	for _, l := range g.lines {
+		if l.takesUnits() && batchOf[l.LineNo] == "" {
+			return fmt.Errorf("%w: line %d took units in without a batch", ErrInvalid, l.LineNo)
+		}
+	}
+	for n, id := range batchOf {
+		g.lines[n-1].BatchID = id
+	}
+	g.status = StatusReceived
+	g.version++
+	g.recordEvent(Received{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, At: now.UTC()})
+	return nil
+}
+
+// Fail settles a pending receipt as failed: Inventory refused and nothing came in. The receipt is final and
+// keeps its number and the reason; it has nothing to bill. A receipt that is not pending is [ErrNotPending]; a
+// code outside the closed list is [ErrInvalid].
+func (g *GoodsReceipt) Fail(f Failure, now time.Time) error {
+	if g.status != StatusPending {
+		return fmt.Errorf("%w: it is %s", ErrNotPending, g.status)
+	}
+	if !f.Code.IsValid() {
+		return fmt.Errorf("%w: failure reason %q is unknown", ErrInvalid, f.Code)
+	}
+	g.status, g.failure, g.failedAt, g.billing = StatusFailed, f, now.UTC(), NothingToBill
+	g.version++
+	g.recordEvent(Failed{ReceiptID: g.id, TenantID: g.tenantID, NumberSeq: g.numberSeq, Failure: f, RequestedBy: g.createdBy, At: g.failedAt})
+	return nil
+}
+
+// Resend asks Inventory again, with the same request: only while the receipt is pending ([ErrNotPending]
+// otherwise). Inventory answers a request it already decided from its ledger, so nothing acts twice.
+func (g *GoodsReceipt) Resend(now time.Time) error {
+	if g.status != StatusPending {
+		return fmt.Errorf("%w: it is %s", ErrNotPending, g.status)
+	}
+	g.requestedAt = now.UTC()
+	g.version++
+	g.recordEvent(g.recorded(g.requestedAt))
+	return nil
 }
 
 // ApplyBilling takes quantities of lines into a bill. A bill takes at most what was received and not
@@ -336,14 +490,14 @@ func (g *GoodsReceipt) ApplyBilling(qs []BillQty, now time.Time) error {
 		l.BilledQty += q.Qty
 	}
 	g.lines = next
-	g.billing = Billed
+	g.billing = FullyBilled
 	for _, l := range g.lines {
 		if l.Unbilled() > 0 {
 			g.billing = PartBilled
 		}
 	}
 	g.version++
-	g.recordEvent(ChangedEvent{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, Action: ActionBilled, At: now.UTC()})
+	g.recordEvent(Billed{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, At: now.UTC()})
 	return nil
 }
 
@@ -357,6 +511,10 @@ type Snapshot struct {
 	SupplierRef     string
 	ReceivedOn      time.Time
 	Billing         Billing
+	Status          Status
+	Failure         Failure
+	FailedAt        time.Time
+	RequestedAt     time.Time
 	Notes           string
 	Lines           []Line
 	Version         int64
@@ -368,7 +526,7 @@ type Snapshot struct {
 func UnmarshalFromDB(s Snapshot) *GoodsReceipt {
 	return &GoodsReceipt{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID,
 		purchaseOrderID: s.PurchaseOrderID, supplierRef: s.SupplierRef, receivedOn: s.ReceivedOn, billing: s.Billing,
-		notes: s.Notes, lines: s.Lines, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, notes: s.Notes, lines: s.Lines, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
 }
 
 // ID returns the primary key.
@@ -400,6 +558,18 @@ func (g *GoodsReceipt) LineKeys() []string {
 
 // ReceivedOn returns the date the goods arrived.
 func (g *GoodsReceipt) ReceivedOn() time.Time { return g.receivedOn }
+
+// Status returns where the receipt stands: pending, received or failed.
+func (g *GoodsReceipt) Status() Status { return g.status }
+
+// Failure returns why the receipt failed; the zero Failure unless it did.
+func (g *GoodsReceipt) Failure() Failure { return g.failure }
+
+// FailedAt returns when the receipt failed; the zero time unless it did.
+func (g *GoodsReceipt) FailedAt() time.Time { return g.failedAt }
+
+// RequestedAt returns when the request to Inventory was last sent.
+func (g *GoodsReceipt) RequestedAt() time.Time { return g.requestedAt }
 
 // Billing returns how far bills have taken the receipt.
 func (g *GoodsReceipt) Billing() Billing { return g.billing }

@@ -28,15 +28,17 @@ func (PersonCreatedV1) Topic() string { return "identity.person_created.v1" }
 // OccurredAt returns the domain timestamp.
 func (e PersonCreatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// PersonPasswordChangedV1 — Person rotated their password. The
-// SecurityStamp on the Person changed; Identity subscribers MUST
-// revoke every refresh-token family for this Person across tenants
-// (logout-all-sessions choreography per `security.md` "SecurityStamp
-// rotation triggers").
+// PersonPasswordChangedV1 — the password of the person's login in one company changed (their
+// own change, an admin's reset, an initial or temporary password; ADR 0079 amendment
+// 2026-12-09: a login is a membership's). TenantID and MembershipID name that login. Identity
+// subscribers evict the person's cached session guard and revoke the person's refresh-token
+// families in THAT company only; another company's sessions stay.
 type PersonPasswordChangedV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
+	TenantID      uuid.UUID `json:"tenant_id"`
+	MembershipID  string    `json:"membership_id"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
@@ -107,19 +109,24 @@ func (PersonGlobalSuspensionLiftedV1) Topic() string {
 // OccurredAt returns the domain timestamp.
 func (e PersonGlobalSuspensionLiftedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// PersonEmailChangedV1 — the Person's sign-in email was replaced (ADR 0078: an
-// admin's direct edit, or an approved email-change request). Email is the global
-// identity primary; changing it ends every session per `security.md`
-// SecurityStamp rotation triggers: the command revokes every refresh-token family
-// in the same transaction and the stamp-cache subscriber evicts the stamp.
+// PersonEmailChangedV1 — a sign-in email was replaced (ADR 0078). Two shapes:
+//   - a company's change (an admin's edit, or an approved email-change request; ADR 0079
+//     amendment, goal 5): only that company's membership moved from PersonID to MovedToPersonID,
+//     the person holding the new address; TenantID names the company, and only its sessions end;
+//   - LeadKart staff re-addressed PersonID in every company (MovedToPersonID nil, TenantID
+//     empty): every session of the person ends.
 //
-// ChangedBy is the person who applied the change; RequestID the approved request
-// (empty for a direct edit). NotifyTenantID and NotifyMembershipID name the inbox
-// the Notifications module tells "your sign-in email was changed" (empty: nobody).
+// The command revokes the refresh-token families in the same transaction and the stamp-cache
+// subscriber evicts the cached guard of each person named. ChangedBy is the person who applied
+// the change; RequestID the approved request (empty for a direct edit). NotifyTenantID and
+// NotifyMembershipID name the inbox the Notifications module tells "your sign-in email was
+// changed" (empty: nobody).
 type PersonEmailChangedV1 struct {
 	platformMarker
 
 	PersonID           uuid.UUID `json:"person_id"`
+	MovedToPersonID    uuid.UUID `json:"moved_to_person_id,omitzero"`
+	TenantID           uuid.UUID `json:"tenant_id,omitzero"`
 	OldEmail           string    `json:"old_email"`
 	NewEmail           string    `json:"new_email"`
 	ChangedBy          uuid.UUID `json:"changed_by"`
@@ -135,15 +142,17 @@ func (PersonEmailChangedV1) Topic() string { return "identity.person_email_chang
 // OccurredAt returns the domain timestamp.
 func (e PersonEmailChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// PersonPasswordResetByAdminV1 — an admin (or LeadKart staff) replaced the
-// Person's password with a temporary one (ADR 0078). The audit signal: who reset
-// whose password, never the value. [PersonPasswordChangedV1] fires beside it as
-// the security signal; the command revoked every refresh-token family in the same
-// transaction.
+// PersonPasswordResetByAdminV1 — an admin of the company (or LeadKart staff) replaced the
+// password of the person's login in that company (TenantID, MembershipID) with a temporary one
+// (ADR 0078). The audit signal: who reset whose password, never the value.
+// [PersonPasswordChangedV1] fires beside it as the security signal; the command revoked that
+// company's refresh-token families in the same transaction.
 type PersonPasswordResetByAdminV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
+	TenantID      uuid.UUID `json:"tenant_id"`
+	MembershipID  string    `json:"membership_id"`
 	ResetBy       uuid.UUID `json:"reset_by"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
@@ -156,17 +165,16 @@ func (PersonPasswordResetByAdminV1) Topic() string {
 // OccurredAt returns the domain timestamp.
 func (e PersonPasswordResetByAdminV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// PersonInitialPasswordIssuedV1 — a person who was active in no company joined one (a new
-// member, or the owner of a newly registered company), and that company's initial password
-// replaced their credential (ADR 0078, re-review RR-C1): a must-change temporary password with
-// a lifetime. The audit signal: whose, by which company and membership, who typed it (empty
-// when no person was behind the call), never the value. [PersonPasswordChangedV1] fires beside
-// it; the command revoked every refresh-token family in the same transaction.
+// PersonInitialPasswordIssuedV1 — a membership was given its password (adding a member,
+// registering a company, an activation or a reactivation; ADR 0078 RR-C1, ADR 0079 amendment
+// goal 7): a must-change temporary password with a lifetime, for that company's login only. The
+// audit signal: whose, by which company and membership, who issued it (empty when no person was
+// behind the call), never the value. [PersonPasswordChangedV1] fires beside it.
 type PersonInitialPasswordIssuedV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
-	TenantID      string    `json:"tenant_id"`
+	TenantID      uuid.UUID `json:"tenant_id"`
 	MembershipID  string    `json:"membership_id"`
 	IssuedBy      string    `json:"issued_by,omitempty"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
@@ -180,9 +188,10 @@ func (PersonInitialPasswordIssuedV1) Topic() string {
 // OccurredAt returns the domain timestamp.
 func (e PersonInitialPasswordIssuedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// PersonAccountLockedV1 — Person hit the [person.MaxFailedLogins]
-// threshold; account is now locked until LockedUntilUTC. Platform-
-// scoped (account is global; lockout doesn't carry a tenant).
+// PersonAccountLockedV1 — the person's login in one company (TenantID, MembershipID) hit the
+// [person.MaxFailedLogins] threshold and is locked until LockedUntilUTC (per login since the ADR
+// 0079 amendment fix round 1, C1; the person's other logins are not locked). Platform-scoped like
+// the person's other events.
 //
 // Per NIST 800-63B §5.2.2 + OWASP Authentication Cheat Sheet 2025
 // §7.4 brute-force defense — SIEM subscribers correlate with the
@@ -193,6 +202,8 @@ type PersonAccountLockedV1 struct {
 	platformMarker
 
 	PersonID       uuid.UUID `json:"person_id"`
+	TenantID       uuid.UUID `json:"tenant_id"`
+	MembershipID   string    `json:"membership_id"`
 	LockedUntilUTC time.Time `json:"locked_until_utc"`
 	FailedCount    int       `json:"failed_count"`
 	OccurredAtUTC  time.Time `json:"occurred_at_utc"`
@@ -204,14 +215,15 @@ func (PersonAccountLockedV1) Topic() string { return "identity.person_account_lo
 // OccurredAt returns the domain timestamp.
 func (e PersonAccountLockedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// PersonAccountUnlockedV1 — Person logged in successfully after one
-// or more failed attempts (or after a prior lockout). Closes out the
-// SIEM correlation window opened by [PersonAccountLockedV1].
-// Platform-scoped (account is global).
+// PersonAccountUnlockedV1 — the person's login in one company was cleared after one or more
+// failed attempts (or a lock): its own successful sign-in, or an admin-issued password. Closes
+// out the SIEM correlation window opened by [PersonAccountLockedV1].
 type PersonAccountUnlockedV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
+	TenantID      uuid.UUID `json:"tenant_id"`
+	MembershipID  string    `json:"membership_id"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
@@ -246,17 +258,19 @@ var (
 	_ = register(PersonAccountUnlockedV1{})
 )
 
-// PersonSecurityStampRotatedV1 — the Person's SecurityStamp was rotated because
-// an authority fact of one of their memberships changed (role assigned or
-// revoked, permission overrides replaced, membership deactivated or
-// reactivated). Access tokens minted before now answer 401 stale_token; the
-// session is NOT ended — subscribers evict the cached stamp and MUST NOT
-// revoke refresh-token families (the BFF's silent refresh re-mints the token
-// from the current roles).
+// PersonSecurityStampRotatedV1 — the stamp of the person's login in one company (TenantID,
+// MembershipID) was rotated because an authority fact of that membership changed (role assigned
+// or revoked, permission overrides replaced, switched off, activated, left, reactivated). Access
+// tokens of that membership minted before now answer 401 stale_token; another company's tokens
+// are untouched (ADR 0079 amendment, goal 8). The session is NOT ended — subscribers evict the
+// cached guard and MUST NOT revoke refresh-token families (the BFF's silent refresh re-mints the
+// token from the current roles).
 type PersonSecurityStampRotatedV1 struct {
 	platformMarker
 
 	PersonID      uuid.UUID `json:"person_id"`
+	TenantID      uuid.UUID `json:"tenant_id"`
+	MembershipID  string    `json:"membership_id"`
 	Reason        string    `json:"reason"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
@@ -279,15 +293,20 @@ var (
 // decision 2026-11-29). PreviousSessionID is the session it replaced (the zero UUID for
 // the first sign-in); its access tokens answer 401 session_replaced from now on, and
 // its refresh family was revoked in the same transaction (reason session_replaced, its
-// own RefreshTokenFamilyRevokedV1). Subscribers evict the cached session guard (the
-// backstop of the repository's own eviction after the commit).
+// own RefreshTokenFamilyRevokedV1). SessionTenantID and SessionMembershipID name the company
+// the session opened in (owner decision 4, 2026-12-08). Subscribers evict the cached session
+// guard (the backstop of the repository's own eviction after the commit), and Notifications
+// tells every other company where the person is still current that they signed in elsewhere.
+// The event stays Platform: it is the person's, and the companies it concerns are several.
 type PersonSessionStartedV1 struct {
 	platformMarker
 
-	PersonID          uuid.UUID `json:"person_id"`
-	SessionID         uuid.UUID `json:"session_id"`
-	PreviousSessionID uuid.UUID `json:"previous_session_id"`
-	OccurredAtUTC     time.Time `json:"occurred_at_utc"`
+	PersonID            uuid.UUID `json:"person_id"`
+	SessionID           uuid.UUID `json:"session_id"`
+	PreviousSessionID   uuid.UUID `json:"previous_session_id"`
+	SessionTenantID     uuid.UUID `json:"tenant_id"`
+	SessionMembershipID uuid.UUID `json:"membership_id"`
+	OccurredAtUTC       time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

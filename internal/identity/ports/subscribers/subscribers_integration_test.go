@@ -113,12 +113,10 @@ func newFixture(t *testing.T) *fixture {
 		tenants:    adapters.NewTenantRepository(pool, tx),
 		persons:    persons,
 		families:   adapters.NewRefreshTokenFamilyRepository(pool, tx),
-		stampCache: adapters.NewSecurityStampCache(hc, persons),
+		stampCache: adapters.NewSecurityStampCache(hc, adapters.NewLoginRepository(pool, tx)),
 		miniredis:  store,
 	}
 }
-
-const fxStrongHash = "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHkx$abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
 
 func (fx *fixture) seedPerson(t *testing.T, addr string) *person.Person {
 	t.Helper()
@@ -126,11 +124,7 @@ func (fx *fixture) seedPerson(t *testing.T, addr string) *person.Person {
 	if err != nil {
 		t.Fatalf("email: %v", err)
 	}
-	hash, err := person.NewPasswordHash(fxStrongHash)
-	if err != nil {
-		t.Fatalf("hash: %v", err)
-	}
-	p, err := person.New(person.ID(ids.NewV7().String()), e, "Alice", "Acme", hash, testNow)
+	p, err := person.New(person.ID(ids.NewV7().String()), e, "Alice", "Acme", testNow)
 	if err != nil {
 		t.Fatalf("person.New: %v", err)
 	}

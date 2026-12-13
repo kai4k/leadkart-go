@@ -29,6 +29,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -82,14 +83,12 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 	strayR := mkRole("Stray Level Zero", false, 0, true) // authority.levelOf ranks it as the user tier
 	goneAdminR := mkRole("Former Admin Role", false, 10, false)
 
-	hash, err := person.NewPasswordHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHkx$abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
-	require.NoError(t, err)
 	n := 0
 	mk := func(rs ...*role.Role) *membership.Membership {
 		n++
 		addr, err := email.New(fmt.Sprintf("m%d-%s@fa4.example.test", n, full[len(full)-8:]))
 		require.NoError(t, err)
-		per, err := person.New(person.ID(ids.NewV7().String()), addr, "Member", fmt.Sprintf("No %d", n), hash, base)
+		per, err := person.New(person.ID(ids.NewV7().String()), addr, "Member", fmt.Sprintf("No %d", n), base)
 		require.NoError(t, err)
 		require.NoError(t, persons.Add(ctx, per))
 		rids := make([]role.ID, 0, len(rs))
@@ -142,7 +141,7 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 		}))
 	}
 
-	oldest := command.NewOldestDecidablePermissionRequestsHandler(tx, reqs, members, roles, persons, now)
+	oldest := query.NewOldestDecidablePermissionRequestsHandler(tx, reqs, command.NewAuthorityReads(members, roles, persons), now)
 	queue := command.NewListDecidablePermissionRequestsHandler(tx, reqs, members, roles, persons, now)
 	actor := func(m *membership.Membership, rank authority.Rank, perms ...string) authority.Actor {
 		r := rank.Int()
@@ -182,7 +181,7 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel() // reads only, in the parent's tenant
-			res, err := oldest.Handle(ctx, command.OldestDecidablePermissionRequestsQuery{TenantID: tid, Actor: c.a, Rows: 50})
+			res, err := oldest.Handle(ctx, query.OldestDecidablePermissionRequestsQuery{TenantID: tid, Actor: c.a, Rows: 50})
 			require.NoError(t, err)
 			page, err := queue.Handle(ctx, command.ListDecidablePermissionRequestsQuery{TenantID: tid, Actor: c.a, PageSize: 50})
 			require.NoError(t, err)
@@ -190,7 +189,8 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 			var got, policy []permissionrequest.ID
 			var gotWho, policyWho []string
 			for _, r := range res.Oldest {
-				got, gotWho = append(got, r.ID()), append(gotWho, whose[r.ID()])
+				id := permissionrequest.ID(r.ID)
+				got, gotWho = append(got, id), append(gotWho, whose[id])
 			}
 			for _, it := range page.Page.Items {
 				policy, policyWho = append(policy, it.Request.ID()), append(policyWho, whose[it.Request.ID()])
@@ -203,14 +203,14 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 			require.Equal(t, c.want, gotWho)
 			require.False(t, res.Capped)
 
-			few, err := oldest.Handle(ctx, command.OldestDecidablePermissionRequestsQuery{TenantID: tid, Actor: c.a, Rows: 2})
+			few, err := oldest.Handle(ctx, query.OldestDecidablePermissionRequestsQuery{TenantID: tid, Actor: c.a, Rows: 2})
 			require.NoError(t, err)
 			require.Equal(t, res.Count, few.Count, "the count does not depend on how many rows are shown")
 			require.Len(t, few.Oldest, min(2, len(policy)))
 			for i, r := range few.Oldest {
-				require.Equal(t, got[i], r.ID(), "the oldest of the same set")
+				require.Equal(t, got[i], permissionrequest.ID(r.ID), "the oldest of the same set")
 			}
-			none, err := oldest.Handle(ctx, command.OldestDecidablePermissionRequestsQuery{TenantID: tid, Actor: c.a, Rows: 0})
+			none, err := oldest.Handle(ctx, query.OldestDecidablePermissionRequestsQuery{TenantID: tid, Actor: c.a, Rows: 0})
 			require.NoError(t, err)
 			require.Equal(t, res.Count, none.Count, "counted even when no row is wanted")
 			require.Empty(t, none.Oldest)

@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
+	invapp "github.com/leadkart/leadkart-go/internal/inventory/app"
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
+	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
+	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+)
+
+// A handler taken from .Commands into a local, then run through it.
+func viaLocal(ctx context.Context, a invapp.Application) error {
+	h := a.Commands.ShipForDispatch
+	return h.Handle(ctx, nil)
+}
+
+// The whole Commands value held, then a handler reached through it.
+func viaCommands(ctx context.Context, a invapp.Application) error {
+	cmds := a.Commands
+	return cmds.ShipForDispatch.Handle(ctx, nil)
+}
+
+// A Handle method value: the command runs wherever the value is called.
+func asMethodValue(a invapp.Application) func(context.Context, any) error {
+	return a.Commands.ShipForDispatch.Handle
+}
+
+// A command handler handed to a bridge, by constructor and by composite literal.
+func intoBridges(a invapp.Application) {
+	_ = bridges.NewShipper(a.Commands.ShipForDispatch)
+	_ = bridges.Shipper{S: a.Commands.ShipForDispatch}
+}
+
+// A command handler set on a bridge by field assignment, and one nested inside another call.
+func intoBridgeLater(a invapp.Application) {
+	b := bridges.Shipper{}
+	b.S = a.Commands.ShipForDispatch
+	_ = bridges.NewWrapped(wrap(a.Commands.ShipForDispatch))
+}
+
+// A query handler handed to a bridge is the bridge's whole job.
+func queryIntoBridge(q crmquery.CustomerNamesHandler) { _ = bridges.NewNames(q) }
+
+type group struct{ ship, run any }
+
+// A handler stored in a struct field and run through the field.
+func viaField(ctx context.Context, g *group, a invapp.Application) error {
+	g.ship = a.Commands.ShipForDispatch
+	g.run = orderscommand.NewShipOrderHandler(nil)
+	_ = g.run.Handle(ctx, nil)
+	return g.ship.Handle(ctx, nil)
+}
+
+// A bridge received as a parameter is a bridge value too.
+func viaParam(p *bridges.Shipper, a invapp.Application) { p.S = a.Commands.ShipForDispatch }
+
+// A command wrapped by its own module's subscriber, then handed to a bridge: the bridge runs the command
+// whenever it calls the subscriber.
+func viaOwnSubscriber() {
+	_ = bridges.NewRelay(crmsubscribers.NewImporter(crmcommand.NewImportCustomersHandler(nil)))
+}
+
+// The same wrap through an owner-module helper.
+func viaOwnerHelper(a invapp.Application) {
+	_ = bridges.NewRunner(invports.AsFunc(a.Commands.ShipForDispatch))
+}
+
+// The subscriber bound to a local first, then handed over whole or as a method value.
+func viaBoundSubscriber() {
+	sub := crmsubscribers.NewImporter(crmcommand.NewImportCustomersHandler(nil))
+	_ = bridges.NewBound(sub)
+	_ = bridges.NewBoundFn(sub.Handle)
+}
+
+// A subscriber that reached this code across a function boundary (untraced), run inside a primitive-typed
+// closure a bridge holds: wiring runs no handler at all, whatever its receiver.
+func viaClosure(sub interface {
+	Handle(context.Context, any) error
+}) {
+	_ = bridges.NewStrRelay(func(ctx context.Context, id string) error { return sub.Handle(ctx, id) })
+}
+
+// A helper's return value carries sub.Handle across a function boundary; the bridge side catches the func type
+// the bridge must spell to hold it (fn_relay.go: event-handler:func(any)).
+func subFn() func(context.Context, any) error {
+	sub := crmsubscribers.NewImporter(crmcommand.NewImportCustomersHandler(nil))
+	return sub.Handle
+}
+
+func viaHelper() { _ = bridges.NewFnRelay(subFn()) }
+
+// A first argument that is no pattern (a variable, a concatenation of two variables) is no route: the
+// call runs a handler.
+var notARoute = "x"
+
+func handleUntraced(byVar, byConcat interface{ Handle(any, any) error }, a, b string) {
+	_ = byVar.Handle(notARoute, nil)
+	_ = byConcat.Handle(a+b, nil)
+}

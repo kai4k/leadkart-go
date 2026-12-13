@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -15,7 +16,7 @@ import (
 // supplierRoutes registers the supplier master:
 //
 //	POST  /api/v1/purchase/suppliers                    create
-//	GET   /api/v1/purchase/suppliers                    list (keyset; ?active=active|inactive&kind=)
+//	GET   /api/v1/purchase/suppliers                    list (keyset; ?active=active|inactive&kind=&missing=drug_licence|mfg_licence)
 //	GET   /api/v1/purchase/suppliers/options            picker entries
 //	GET   /api/v1/purchase/suppliers/{supplierId}       read (what is owed only to a reader of bills or payments)
 //	PATCH /api/v1/purchase/suppliers/{supplierId}       update
@@ -169,7 +170,7 @@ func (s server) listSuppliers(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	page, err := s.a.Queries.ListSuppliers.Handle(r.Context(), query.ListSuppliersQuery{TenantID: tid, Page: p,
-		Filter: query.SupplierFilter{Active: q.Get("active"), Kind: q.Get("kind")}})
+		Filter: query.SupplierFilter{Active: q.Get("active"), Kind: q.Get("kind"), Missing: strings.TrimSpace(q.Get("missing"))}})
 	if err != nil {
 		s.fail(w, r, err, "list suppliers")
 		return

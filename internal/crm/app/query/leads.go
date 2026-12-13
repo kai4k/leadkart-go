@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -31,39 +32,47 @@ var ErrLeadNotFound = errors.New("crm query: lead not found")
 // leaks past the app layer into ports/. The port serializes this View
 // into the wire LeadDto (1:1).
 type LeadView struct {
-	ID                      string
-	TenantID                string
-	Stage                   string
-	Temperature             string
-	ContactName             string
-	PhoneE164               string
-	City                    string
-	District                string
-	StateCode               string // the GST state code; "" when not recorded
-	State                   string // its name, from the one list (common/gststate)
-	Pincode                 string
-	BusinessType            string
-	MedicineSystem          string
-	OrderValue              string
-	BuyTimeline             string
-	HasDrugLicence          bool
-	HasGst                  bool
-	GstVerified             bool
-	ProductRanges           []string
-	DosageForms             []string
-	ExtraProfile            map[string]any
-	AssigneeMembershipID    string
-	AssignedAt              time.Time
-	Source                  string
-	SourcePurchaseID        string
-	SourcePlatformLeadID    string
-	ConvertedAt             time.Time
-	ConvertedByMembershipID string
-	LostAt                  time.Time
-	LostByMembershipID      string
-	LostReason              string
-	CreatedAt               time.Time
-	CreatedByMembershipID   string
+	ID             string
+	TenantID       string
+	Stage          string
+	Temperature    string
+	ContactName    string
+	PhoneE164      string
+	City           string
+	District       string
+	StateCode      string // the GST state code; "" when not recorded
+	State          string // its name, from the one list (common/gststate)
+	Pincode        string
+	BusinessType   string
+	MedicineSystem string
+	OrderValue     string
+	BuyTimeline    string
+	HasDrugLicence bool
+	HasGst         bool
+	GstVerified    bool
+	ProductRanges  []string
+	DosageForms    []string
+	// GSTIN, AddressLine1, AddressLine2, DrugLicenceNumbers and ContactPerson are the customer-profile
+	// columns (Ruling 11); "" when not recorded.
+	GSTIN, AddressLine1, AddressLine2, DrugLicenceNumbers, ContactPerson string
+	ExtraProfile                                                         map[string]any
+	AssigneeMembershipID                                                 string
+	AssignedAt                                                           time.Time
+	Source                                                               string
+	SourcePurchaseID                                                     string
+	SourcePlatformLeadID                                                 string
+	ConvertedAt                                                          time.Time
+	ConvertedByMembershipID                                              string
+	LostAt                                                               time.Time
+	LostByMembershipID                                                   string
+	LostReason                                                           string
+	CreatedAt                                                            time.Time
+	CreatedByMembershipID                                                string
+	// ImportID is the workbook import that created the lead (source imported); "" otherwise.
+	ImportID string
+	// MissingFields is the lead's gaps at any stage (completeness field codes: crmlead), in order;
+	// never nil.
+	MissingFields []string
 
 	ProfileUpdatedAt             time.Time
 	ProfileUpdatedByMembershipID string
@@ -87,12 +96,6 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 	// compatible: the JSONB column can grow new keys without forcing a
 	// wire-DTO field bump.
 	extra := map[string]any{}
-	if p.Extra.Street != "" {
-		extra["street"] = p.Extra.Street
-	}
-	if p.Extra.GstNumber != "" {
-		extra["gst_number"] = p.Extra.GstNumber
-	}
 	if p.Extra.PanNumber != "" {
 		extra["pan_number"] = p.Extra.PanNumber
 	}
@@ -126,6 +129,11 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 		GstVerified:             p.GstVerified,
 		ProductRanges:           p.ProductRanges,
 		DosageForms:             p.DosageForms,
+		GSTIN:                   p.GSTIN,
+		AddressLine1:            p.AddressLine1,
+		AddressLine2:            p.AddressLine2,
+		DrugLicenceNumbers:      p.DrugLicenceNumbers,
+		ContactPerson:           p.ContactPerson,
 		ExtraProfile:            extra,
 		AssigneeMembershipID:    l.AssigneeMembershipID(),
 		AssignedAt:              l.AssignedAt(),
@@ -139,6 +147,8 @@ func projectLead(l *crmlead.CrmLead) LeadView {
 		LostReason:              l.LostReason(),
 		CreatedAt:               l.CreatedAt(),
 		CreatedByMembershipID:   l.CreatedByMembershipID(),
+		ImportID:                l.ImportID(),
+		MissingFields:           completeness.Fields(l.MissingFields()),
 
 		ProfileUpdatedAt:             l.ProfileUpdatedAt(),
 		ProfileUpdatedByMembershipID: l.ProfileUpdatedByMembershipID(),
@@ -156,13 +166,13 @@ type GetLeadQuery struct {
 
 // GetLeadHandler runs the single-lead read.
 type GetLeadHandler struct {
-	leads crmlead.Repository
+	leads LeadLoader
 }
 
 // NewGetLeadHandler wires the handler.
-func NewGetLeadHandler(leads crmlead.Repository) GetLeadHandler {
+func NewGetLeadHandler(leads LeadLoader) GetLeadHandler {
 	if leads == nil {
-		panic("query: NewGetLeadHandler leads repository required")
+		panic("query: NewGetLeadHandler leads read model required")
 	}
 	return GetLeadHandler{leads: leads}
 }
@@ -206,13 +216,13 @@ type ListLeadsQuery struct {
 
 // ListLeadsHandler runs the cursor-paginated list query.
 type ListLeadsHandler struct {
-	leads crmlead.Repository
+	leads LeadPager
 }
 
 // NewListLeadsHandler wires the handler.
-func NewListLeadsHandler(leads crmlead.Repository) ListLeadsHandler {
+func NewListLeadsHandler(leads LeadPager) ListLeadsHandler {
 	if leads == nil {
-		panic("query: NewListLeadsHandler leads repository required")
+		panic("query: NewListLeadsHandler leads read model required")
 	}
 	return ListLeadsHandler{leads: leads}
 }

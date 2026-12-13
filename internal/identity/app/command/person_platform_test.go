@@ -28,7 +28,7 @@ func (r *failingPersonsForPlatform) UpdateByID(ctx context.Context, id person.ID
 
 func TestGlobalSuspendPerson_Succeeds(t *testing.T) {
 	t.Parallel()
-	p := newPersonWithPassword(t, "irrelevant")
+	p := newTestPerson(t)
 	repo := seedPersonRepo(t, p)
 	h := command.NewGlobalSuspendPersonHandler(emptyGuard(), repo, func() time.Time { return testNow })
 	err := h.Handle(t.Context(), command.GlobalSuspendPersonCommand{
@@ -45,7 +45,7 @@ func TestGlobalSuspendPerson_Succeeds(t *testing.T) {
 
 func TestGlobalSuspendPerson_RequiresReason(t *testing.T) {
 	t.Parallel()
-	p := newPersonWithPassword(t, "irrelevant")
+	p := newTestPerson(t)
 	repo := seedPersonRepo(t, p)
 	h := command.NewGlobalSuspendPersonHandler(emptyGuard(), repo, func() time.Time { return testNow })
 	err := h.Handle(t.Context(), command.GlobalSuspendPersonCommand{
@@ -58,7 +58,7 @@ func TestGlobalSuspendPerson_RequiresReason(t *testing.T) {
 
 func TestLiftPersonGlobalSuspension_RoundTrip(t *testing.T) {
 	t.Parallel()
-	p := newPersonWithPassword(t, "irrelevant")
+	p := newTestPerson(t)
 	if err := p.GloballySuspend("temp-ban", testNow); err != nil {
 		t.Fatalf("setup GloballySuspend: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestLiftPersonGlobalSuspension_RoundTrip(t *testing.T) {
 
 func TestUpdatePersonProfile_Succeeds(t *testing.T) {
 	t.Parallel()
-	p := newPersonWithPassword(t, "irrelevant")
+	p := newTestPerson(t)
 	repo := seedPersonRepo(t, p)
 	h := command.NewUpdatePersonProfileHandler(repo, func() time.Time { return testNow })
 	if err := h.Handle(t.Context(), command.UpdatePersonProfileCommand{
@@ -168,7 +168,7 @@ func TestPersonPlatformHandlers_AggregateRejection_Wrapped(t *testing.T) {
 
 	t.Run("UpdateProfile empty first name", func(t *testing.T) {
 		t.Parallel()
-		p := newPersonWithPassword(t, "irrelevant")
+		p := newTestPerson(t)
 		repo := seedPersonRepo(t, p)
 		h := command.NewUpdatePersonProfileHandler(repo, func() time.Time { return testNow })
 		err := h.Handle(t.Context(), command.UpdatePersonProfileCommand{
@@ -183,7 +183,7 @@ func TestPersonPlatformHandlers_AggregateRejection_Wrapped(t *testing.T) {
 
 	t.Run("UpdateProfile empty last name", func(t *testing.T) {
 		t.Parallel()
-		p := newPersonWithPassword(t, "irrelevant")
+		p := newTestPerson(t)
 		repo := seedPersonRepo(t, p)
 		h := command.NewUpdatePersonProfileHandler(repo, func() time.Time { return testNow })
 		err := h.Handle(t.Context(), command.UpdatePersonProfileCommand{

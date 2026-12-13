@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
-	"github.com/leadkart/leadkart-go/internal/orders/app/decide"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
@@ -88,8 +87,8 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
-func caller(id string, rank int, perms ...approval.Kind) decide.Caller {
-	return decide.Caller{
+func caller(id string, rank int, perms ...approval.Kind) approval.Caller {
+	return approval.Caller{
 		MembershipID: membership.ID(id), Rank: rankOf(rank),
 		MayApprove: func(k approval.Kind) bool {
 			for _, p := range perms {
@@ -124,8 +123,8 @@ func (w *world) askDiscount(id quotation.ID) (approval.ID, error) {
 		Handle(w.t.Context(), command.RequestDiscountApprovalCommand{TenantID: w.tid, QuotationID: id, Requester: caller(rep, 50), Reason: "matching the distributor's rate"})
 }
 
-func (w *world) decide(id approval.ID, c decide.Caller, action command.DecideAction, reason string) error {
-	return command.NewDecideApprovalHandler(fakeUoW{}, w.approvals, decide.New(w.team, w.policy), w.orders, w.writeOffs, w.balances, w.numbers, now,
+func (w *world) decide(id approval.ID, c approval.Caller, action command.DecideAction, reason string) error {
+	return command.NewDecideApprovalHandler(fakeUoW{}, w.approvals, w.team, w.policy, w.orders, w.writeOffs, w.balances, w.numbers, now,
 		func() writeoff.ID { return writeoff.ID(uuid.NewString()) }).
 		Handle(w.t.Context(), command.DecideApprovalCommand{TenantID: w.tid, RequestID: id, Action: action, Reason: reason, Caller: c})
 }
@@ -146,7 +145,7 @@ func TestQuotationLines_ArePricedFromTheProductMaster(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	pid := uuid.NewString()
-	w.catalog.Prices[pid] = quotation.CatalogPrice{ProductID: pid, SKU: "PCM-650", Name: "Paracetamol 650", Active: true, MrpPaise: 3000, DefaultSaleRatePaise: 2500, GstRateBps: 1800, HSN: "30049099"}
+	w.catalog.Prices[pid] = quotation.CatalogPrice{ProductID: pid, SKU: "PCM-650", Name: "Paracetamol 650", Active: true, MrpPaise: 3000, DefaultSaleRatePaise: 2500, GstRateBps: 1800, GSTRateSet: true, HSN: "30049099"}
 	id, err := command.NewCreateQuotationHandler(fakeUoW{}, w.quotes, w.numbers, w.catalog, w.policy, quotationtest.SupplyStates{}, std30(), now, qID).Handle(t.Context(), command.CreateQuotationCommand{
 		TenantID: w.tid, CustomerLeadID: uuid.NewString(), CreatedByMembershipID: rep,
 		Items: []command.QuotationLine{{ProductID: pid, Quantity: 4, DiscountBps: 400}},
@@ -334,14 +333,14 @@ func TestDecideRule(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
-		by   decide.Caller
+		by   approval.Caller
 		want error
 	}{
 		{name: "the rep themselves", by: caller(rep, 50, approval.KindDiscount), want: approval.ErrSelfDecision},
 		{name: "a team lead of another team", by: caller(peerLead, 30, approval.KindDiscount), want: approval.ErrNotFound},
 		{name: "their lead without the permission", by: caller(lead, 30), want: approval.ErrNotFound},
 		{name: "their lead, whose 8% does not cover 10%", by: caller(lead, 30, approval.KindDiscount), want: approval.ErrOverDeciderLimit},
-		{name: "an impersonation session", by: func() decide.Caller {
+		{name: "an impersonation session", by: func() approval.Caller {
 			c := caller(manager, 20, approval.KindDiscount)
 			c.Impersonating = true
 			return c
@@ -409,7 +408,7 @@ func (w *world) order() order.ID {
 	return res.OrderID
 }
 
-func (w *world) writeOff(oid order.ID, amount int64, by decide.Caller) (command.PostWriteOffResult, error) {
+func (w *world) writeOff(oid order.ID, amount int64, by approval.Caller) (command.PostWriteOffResult, error) {
 	return command.NewPostWriteOffHandler(fakeUoW{}, w.orders, w.writeOffs, w.approvals, w.balances, w.numbers, w.policy, now,
 		func() writeoff.ID { return writeoff.ID(uuid.NewString()) }, func() approval.ID { return approval.ID(uuid.NewString()) }).
 		Handle(w.t.Context(), command.PostWriteOffCommand{TenantID: w.tid, OrderID: oid, AmountPaise: amount, Reason: "short payment on delivery", PostedBy: by})

@@ -2,9 +2,10 @@ package person
 
 import "time"
 
-// LockoutOutcome is what the atomic failed-login registration returns: the count
-// and the lock as the database decided them for THIS attempt, from the row it
-// just wrote (not from a snapshot read earlier). The login flow answers 423 or
+// LockoutOutcome is what an atomic failed-attempt registration returns (a login's,
+// or the phantom counter's of an address with no usable account): the count and the
+// lock as the database decided them for THIS attempt, from the row it just wrote (not
+// from a snapshot read earlier). The login flow answers 423 or
 // 401 from it, so concurrent attempts cannot disagree with the stored state.
 type LockoutOutcome struct {
 	// FailedCount is the consecutive-failure count after this attempt.
@@ -14,6 +15,17 @@ type LockoutOutcome struct {
 	// JustLocked is true for the attempt that crossed the threshold (a lock was not
 	// in force before it and is now). Only that attempt records the lock event.
 	JustLocked bool
+	// Before is the row as it was before this attempt: what a revert restores when another
+	// login accepted the password (ADR 0079 amendment fix round 2). Zero for the phantom counter.
+	Before LockoutState
+}
+
+// LockoutState is a login's counter as stored: the count, the last failure and the lock (zero
+// times when none).
+type LockoutState struct {
+	FailedCount  int
+	LastFailedAt time.Time
+	LockedUntil  time.Time
 }
 
 // LockedAt reports whether the outcome leaves the account locked at now.

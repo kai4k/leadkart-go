@@ -222,7 +222,7 @@ func (h *TargetSetSubscriber) Handle(ctx context.Context, evt *ordersevents.Targ
 		return nil
 	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tenant.ID(evt.TenantID),
+		TenantID:              tenant.ID(evt.TenantIDClaim.String()),
 		RecipientMembershipID: membership.ID(evt.MembershipID),
 		Category:              notification.CategoryTargetSet,
 		Title:                 TargetSetTitle(evt.Period, *evt.ValuePaise),
@@ -276,7 +276,7 @@ func (h *OrderConfirmedSubscriber) Handle(ctx context.Context, evt *ordersevents
 		return nil
 	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID:              tenant.ID(evt.TenantID),
+		TenantID:              tenant.ID(evt.TenantIDClaim.String()),
 		RecipientMembershipID: membership.ID(recipient),
 		Category:              notification.CategoryOrderConfirmed,
 		Title:                 "Order confirmed",

@@ -381,8 +381,8 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		// Re-review 2 RR2-C1: the reactivation issues a fresh temporary password, answered
-		// once like a reset (201, no-store); a person Active in another company keeps their
-		// login instead (person_existed, no password; ADR 0079).
+		// once like a reset (201, no-store), whoever the person is (ADR 0079 amendment: a
+		// login is (company, email)).
 		res, err := a.Commands.ReactivateUser.Handle(r.Context(), command.ReactivateUserCommand{
 			TenantID:     tenant.ID(tid),
 			MembershipID: id,
@@ -393,7 +393,7 @@ func handleReactivateUser(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		httpanswer.WriteJSON(w, http.StatusCreated, ReactivateUserResponse{TemporaryPassword: res.TemporaryPassword, PersonExisted: res.PersonExisted})
+		httpanswer.WriteJSON(w, http.StatusCreated, ReactivateUserResponse{TemporaryPassword: res.TemporaryPassword})
 	})
 }
 
@@ -439,10 +439,10 @@ func handleActivateUsers(log *slog.Logger, a app.Application) http.Handler {
 			Remaining: res.Remaining, NotAllowed: res.NotAllowed}
 		for _, u := range res.Activated {
 			out.Activated = append(out.Activated, ActivatedUserDto{MembershipID: u.MembershipID.String(), Name: u.DisplayName, Email: u.Email,
-				TemporaryPassword: u.TemporaryPassword, PersonExisted: u.PersonExisted})
+				TemporaryPassword: u.TemporaryPassword})
 		}
 		for _, s := range res.Skipped {
-			out.Skipped = append(out.Skipped, SkippedUserDto{MembershipID: s.MembershipID.String(), Code: s.Code})
+			out.Skipped = append(out.Skipped, SkippedUserDto{MembershipID: s.MembershipID.String(), Code: s.Code, Name: s.DisplayName, Email: s.Email})
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		httpanswer.WriteJSON(w, http.StatusOK, out)
@@ -751,6 +751,10 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTextRefusal(w, err)
 			return
+		case errors.Is(err, command.ErrStaffEmail):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeStaffEmail,
+				"this email belongs to LeadKart staff; a company cannot add it")
+			return
 		case errors.Is(err, command.ErrUserAlreadyMember):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUserAlreadyMember,
 				"this person is already a member of this company; reactivate them")
@@ -766,7 +770,7 @@ func handleCreateUser(log *slog.Logger, a app.Application) http.Handler {
 		}
 		answerUser(w, log, r, a, tenant.ID(tid), out.MembershipID, http.StatusCreated, nil,
 			func(d UserDto) CreateUserResponse {
-				return CreateUserResponse{UserDto: d, PersonExisted: out.PersonExisted}
+				return CreateUserResponse{UserDto: d}
 			})
 	})
 }

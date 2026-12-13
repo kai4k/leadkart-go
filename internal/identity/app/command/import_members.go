@@ -1,7 +1,6 @@
 package command
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/authority"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -85,9 +83,9 @@ const (
 	ImportCodeManagerCycle       = "manager_cycle"
 	ImportCodeManagerNotEligible = "manager_not_eligible"
 	ImportCodeManagerRowInvalid  = "manager_row_invalid"
-	// ImportWarningPersonExisted: the address belongs to a person Active in another company, who
-	// joins with the sign-in they have there (ADR 0079, pre-flight F7). Commit answers only.
-	ImportWarningPersonExisted = "person_existed"
+	// ImportCodeStaffEmail: the address is LeadKart staff's (a current member of the platform
+	// tenant); a company never attaches it (owner decision 2026-12-08, [ErrStaffEmail]).
+	ImportCodeStaffEmail = "staff_email"
 )
 
 // ImportMembersHandler imports one chunk of team members (plan 2026-12-07): every row is judged
@@ -114,7 +112,6 @@ type ImportMembersHandler struct {
 	history         membership.ReportingHistory
 	lock            AuthorityLocker
 	events          ImportEventEnqueuer
-	budget          bulkimport.Limiter
 	now             func() time.Time
 	newPersonID     func() person.ID
 	newMembershipID func() membership.ID
@@ -122,29 +119,29 @@ type ImportMembersHandler struct {
 }
 
 // NewImportMembersHandler wires the handler against interfaces only; every dependency is
-// required (a nil now is time.Now).
+// required (`now` is required).
 func NewImportMembersHandler(uow pg.UnitOfWork, persons person.Repository, memberships membership.Repository, roles role.Repository,
-	history membership.ReportingHistory, lock AuthorityLocker, events ImportEventEnqueuer, budget bulkimport.Limiter,
+	history membership.ReportingHistory, lock AuthorityLocker, events ImportEventEnqueuer,
 	now func() time.Time, newPersonID func() person.ID, newMembershipID func() membership.ID, newChunkID func() uuid.UUID,
 ) ImportMembersHandler {
-	if uow == nil || persons == nil || memberships == nil || roles == nil || history == nil || lock == nil || events == nil || budget == nil {
+	if uow == nil || persons == nil || memberships == nil || roles == nil || history == nil || lock == nil || events == nil {
 		panic("command: NewImportMembersHandler all dependencies required")
 	}
 	if newPersonID == nil || newMembershipID == nil || newChunkID == nil {
 		panic("command: NewImportMembersHandler id factories required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewImportMembersHandler now required")
 	}
 	return ImportMembersHandler{uow: uow, persons: persons, memberships: memberships, roles: roles, history: history, lock: lock,
-		events: events, budget: budget, now: now, newPersonID: newPersonID, newMembershipID: newMembershipID, newChunkID: newChunkID}
+		events: events, now: now, newPersonID: newPersonID, newMembershipID: newMembershipID, newChunkID: newChunkID}
 }
 
 // Handle judges the chunk and, on a commit whose every row passes, writes it. The token's actor
-// is asked first, then a commit's command id, and the company's budget is spent before anything is
-// read. A dry run answers the results. A commit answers the results with the new membership ids,
+// is asked first, then a commit's command id, before anything is read (the port spent the company's
+// bulk budget). A dry run answers the results. A commit answers the results with the new membership ids,
 // or bulkimport.ErrCommandIDRequired, a *bulkimport.RefusedError (some row failed),
-// bulkimport.ErrConflict (the company changed under the commit), *bulkimport.RateLimitedError, or
+// bulkimport.ErrConflict (the company changed under the commit), or
 // an authority error; nothing is written then.
 func (h ImportMembersHandler) Handle(ctx context.Context, cmd ImportMembersCommand) (ImportMembersResult, error) {
 	if err := cmd.Actor.MayImportMembers(cmd.TenantID); err != nil {
@@ -152,9 +149,6 @@ func (h ImportMembersHandler) Handle(ctx context.Context, cmd ImportMembersComma
 	}
 	if !cmd.Request.DryRun && cmd.CommandID == uuid.Nil {
 		return ImportMembersResult{}, fmt.Errorf("import members: %w", bulkimport.ErrCommandIDRequired)
-	}
-	if err := bulkimport.Spend(h.budget, tenancy.ID(cmd.TenantID.String())); err != nil {
-		return ImportMembersResult{}, err
 	}
 	now := h.now()
 	chunk := h.newChunkID()
@@ -338,14 +332,14 @@ type importKnown struct {
 	roles   map[role.ID]*role.Role            // the company's roles, deleted ones included
 	// depths: how many members sit above each existing member a row names as its manager.
 	depths map[membership.ID]int
-	// activeElsewhere: the existing persons Active in another company (a commit only).
-	activeElsewhere map[person.ID]bool
+	// current: the current memberships of the existing persons the rows would add.
+	current map[person.ID][]membership.Ref
 }
 
 // load reads, in this order, the persons the chunk names (FOR KEY SHARE), this company's members
 // among them, the depth of every existing member named as a manager (one read), the company's
-// roles and, on a commit, which of the existing persons are Active in another company. Each is
-// one set read whatever the chunk holds.
+// roles and the current memberships of the existing persons. Each is one set read whatever the
+// chunk holds.
 func (h ImportMembersHandler) load(ctx context.Context, cmd ImportMembersCommand, plans []importRowPlan) (importKnown, error) {
 	var addrs []email.Address
 	seen := make(map[string]struct{}, 2*len(plans))
@@ -382,10 +376,7 @@ func (h ImportMembersHandler) load(ctx context.Context, cmd ImportMembersCommand
 	for _, r := range roles {
 		k.roles[r.ID()] = r
 	}
-	if cmd.Request.DryRun {
-		return k, nil
-	}
-	k.activeElsewhere, err = h.activeElsewhere(ctx, cmd.TenantID, plans, k)
+	k.current, err = h.currentElsewhere(ctx, plans, k)
 	return k, err
 }
 
@@ -406,27 +397,24 @@ func managersAmong(plans []importRowPlan, members map[string]*membership.Members
 	return out
 }
 
-// activeElsewhere reads, for the existing persons the rows would add, whether they are Active in
-// another company (pre-flight F7).
-func (h ImportMembersHandler) activeElsewhere(ctx context.Context, tenantID tenant.ID, plans []importRowPlan, k importKnown) (map[person.ID]bool, error) {
+// currentElsewhere reads, for the existing persons the rows would add, their current memberships
+// (one statement): a row of LeadKart staff fails, and a person who keeps their login is warned
+// about (owner decision 2026-12-08).
+func (h ImportMembersHandler) currentElsewhere(ctx context.Context, plans []importRowPlan, k importKnown) (map[person.ID][]membership.Ref, error) {
 	var ids []person.ID
 	for _, p := range plans {
 		if existing, ok := k.persons[p.email.String()]; ok && !p.email.IsZero() && k.members[p.email.String()] == nil {
 			ids = append(ids, existing.ID())
 		}
 	}
-	out := map[person.ID]bool{}
 	if len(ids) == 0 {
-		return out, nil
+		return map[person.ID][]membership.Ref{}, nil
 	}
-	active, err := h.memberships.ListActiveTenantsForPersons(ctx, ids)
+	current, err := h.memberships.ListCurrentRefsForPersons(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("import members: read active companies: %w", err)
+		return nil, fmt.Errorf("import members: read the persons' companies: %w", err)
 	}
-	for id, tenants := range active {
-		out[id] = slices.ContainsFunc(tenants, func(t tenant.ID) bool { return t != tenantID })
-	}
-	return out, nil
+	return current, nil
 }
 
 // placedRow is a row the decision accepted: the person (new or existing), the membership as it
@@ -437,9 +425,6 @@ type placedRow struct {
 	m         *membership.Membership
 	member    authority.Member
 	depth     int
-	// managedBy is the manager when it is an existing Active member of the company, told of the
-	// report (ManagerReports); zero otherwise.
-	managedBy membership.ID
 }
 
 // importDecision is one chunk's judgement inside the locked transaction.
@@ -462,8 +447,8 @@ type importDecision struct {
 type existingManager struct {
 	member authority.Member
 	depth  int
-	// active: the manager is Active, so they are told of their new reports (ManagerReports). An
-	// Inactive manager (switched off, or imported Inactive by an earlier chunk of this import)
+	// active: the manager is Active, a fact the new member's registration carries (its manager is told
+	// of the report from it). An Inactive manager (switched off, or imported Inactive by an earlier chunk of this import)
 	// takes reports but cannot open the notice yet.
 	active bool
 	err    string // the row code every report of this manager gets; empty when eligible
@@ -502,6 +487,9 @@ func (d *importDecision) row(i, managerRow int, cyclic bool) error {
 	personID := d.h.newPersonID()
 	if existing != nil {
 		personID = existing.ID()
+		if refuseStaff(d.cmd.TenantID, d.cmd.Actor.PlatformTenantID(), d.known.current[existing.ID()]) != nil {
+			d.v.Fail(i, importFieldEmail, ImportCodeStaffEmail)
+		}
 		if !d.cmd.Request.DryRun {
 			state = authority.NewPersonState(existing.IsActive(), existing.IsGloballySuspended())
 		}
@@ -575,8 +563,9 @@ func roleIDsOf(roles []*role.Role) []role.ID {
 type rowManager struct {
 	id    membership.ID
 	depth int // members above the row
-	// notify: an existing Active member, counted in ManagerReports
-	notify bool
+	// active: an existing Active member (a manager created in this chunk starts Inactive): the
+	// fact the new member's registration carries.
+	active bool
 }
 
 // manager decides row i's manager and fails the row when it is not eligible.
@@ -606,7 +595,7 @@ func (d *importDecision) manager(i, managerRow int, cyclic bool, sub authority.M
 			d.v.Fail(i, importFieldManagerEmail, em.err)
 			return rowManager{}, nil
 		}
-		mgr, out = em.member, rowManager{id: em.member.ID(), depth: em.depth + 1, notify: em.active}
+		mgr, out = em.member, rowManager{id: em.member.ID(), depth: em.depth + 1, active: em.active}
 	case d.cmd.Request.DryRun && p.row.ManagerInImport:
 		return rowManager{}, nil
 	default:
@@ -663,10 +652,11 @@ func (d *importDecision) projectManager(m *membership.Membership, p *person.Pers
 }
 
 // place builds what a passing row writes: the membership with its roles and manager, and the
-// person when it is new; an existing person Active in another company is warned about (commit).
+// person when it is new. An existing person joins with their names; their login in this company is
+// issued at activation, like a new person's (ADR 0079 amendment, goal 7).
 func (d *importDecision) place(i int, in membership.ImportedMember, roles []*role.Role, mgr rowManager, existing *person.Person, state authority.PersonState) error {
 	p := d.plans[i]
-	in.RoleIDs, in.ReportsTo = roleIDsOf(roles), mgr.id
+	in.RoleIDs, in.ReportsTo, in.ReportsToActive = roleIDsOf(roles), mgr.id, mgr.active
 	m, err := membership.NewImported(in, d.now)
 	if err != nil {
 		return fmt.Errorf("import members: row %d: %w", i, err)
@@ -676,29 +666,24 @@ func (d *importDecision) place(i int, in membership.ImportedMember, roles []*rol
 		return fmt.Errorf("import members: row %d: %w", i, err)
 	}
 	row := &placedRow{person: existing, m: m, member: member, depth: mgr.depth}
-	if mgr.notify {
-		row.managedBy = mgr.id
-	}
 	if existing == nil {
 		if row.person, err = person.NewAwaitingActivation(in.PersonID, p.email, p.first, p.last, d.now); err != nil {
 			return fmt.Errorf("import members: row %d: %w", i, err)
 		}
 		row.newPerson = true
-	} else if d.known.activeElsewhere[existing.ID()] {
-		d.v.Warn(i, ImportWarningPersonExisted)
 	}
 	d.placed[i] = row
 	return nil
 }
 
 // write stores the chunk: the new persons (in email order, the one insert order of every
-// import), the members, their first reporting-line rows, and one MembersImportedV1.
+// import), the members (whose Registered events drain as one members_registered event), their first
+// reporting-line rows, and one MembersImportedV1 (the chunk's facts).
 func (d *importDecision) write(ctx context.Context) error {
 	var persons []*person.Person
 	var members []*membership.Membership
 	var changes []membership.ReportingChange
-	ids := make([]uuid.UUID, 0, len(d.placed))
-	reports := map[membership.ID]int{}
+	created := 0
 	for i, row := range d.placed {
 		if row.newPerson {
 			persons = append(persons, row.person)
@@ -707,14 +692,7 @@ func (d *importDecision) write(ctx context.Context) error {
 		if mgr := row.m.ReportsTo(); !mgr.IsZero() {
 			changes = append(changes, reportingChange(d.actor, d.cmd.TenantID, row.m.ID(), "", mgr, "", d.chunk.String(), d.now))
 		}
-		if !row.managedBy.IsZero() {
-			reports[row.managedBy]++
-		}
-		id, err := uuid.Parse(row.m.ID().String())
-		if err != nil {
-			return fmt.Errorf("import members: member id: %w", err)
-		}
-		ids = append(ids, id)
+		created++
 		d.v.Created(i, row.m.ID().String())
 	}
 	slices.SortFunc(persons, func(a, b *person.Person) int { return strings.Compare(a.Email().String(), b.Email().String()) })
@@ -729,27 +707,16 @@ func (d *importDecision) write(ctx context.Context) error {
 	if err := newReportingLog("ImportMembersHandler", d.h.history).record(ctx, changes...); err != nil {
 		return err
 	}
-	return d.enqueueImported(ctx, ids, reports)
+	return d.enqueueImported(ctx, created)
 }
 
-func (d *importDecision) enqueueImported(ctx context.Context, ids []uuid.UUID, reports map[membership.ID]int) error {
+func (d *importDecision) enqueueImported(ctx context.Context, created int) error {
 	facts, tid, err := chunkFacts(d.cmd, d.chunk, d.now)
 	if err != nil {
 		return err
 	}
-	facts.Created = len(ids)
-	ev := integrationevents.MembersImportedV1{ChunkFacts: facts, TenantIDClaim: tid, MembershipIDs: ids}
-	for id, n := range reports {
-		mid, err := uuid.Parse(id.String())
-		if err != nil {
-			return fmt.Errorf("import members: manager id: %w", err)
-		}
-		ev.ManagerReports = append(ev.ManagerReports, integrationevents.ManagerReportCount{ManagerMembershipID: mid, Count: n})
-	}
-	slices.SortFunc(ev.ManagerReports, func(a, b integrationevents.ManagerReportCount) int {
-		return cmp.Compare(a.ManagerMembershipID.String(), b.ManagerMembershipID.String())
-	})
-	if err := d.h.events.EnqueueInTx(ctx, ev); err != nil {
+	facts.Created = created
+	if err := d.h.events.EnqueueInTx(ctx, integrationevents.MembersImportedV1{ChunkFacts: facts, TenantIDClaim: tid}); err != nil {
 		return fmt.Errorf("import members: enqueue: %w", err)
 	}
 	return nil

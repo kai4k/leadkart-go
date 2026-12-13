@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -22,6 +24,10 @@ import (
 
 // ErrInvalidFilter is returned for a filter value outside its closed set (HTTP 400).
 var ErrInvalidFilter = errors.New("purchase query: invalid filter")
+
+// ErrInvalidMissingFilter is a ?missing= value that names no gap of the record listed (HTTP 400
+// invalid_missing_filter, the code every module's ?missing= answers).
+var ErrInvalidMissingFilter = errors.New("purchase query: invalid missing filter")
 
 // Page is the keyset position of a list: the cursor of the row after which the page starts and the
 // page size (already clamped by the caller).
@@ -49,10 +55,12 @@ func supplierName(ctx context.Context, n SupplierNamer, tenantID tenant.ID, id s
 
 // ----- suppliers ---------------------------------------------------------------
 
-// SupplierFilter narrows the supplier list: Active is "", "active" or "inactive"; Kind is "" or a supplier kind.
+// SupplierFilter narrows the supplier list: Active is "", "active" or "inactive"; Kind is "" or a supplier kind;
+// Missing is "" or a supplier gap (supplier.GapFields: the manufacturers that miss that licence).
 type SupplierFilter struct {
-	Active string
-	Kind   string
+	Active  string
+	Kind    string
+	Missing string
 }
 
 // SupplierReader is the read port behind the supplier queries.
@@ -85,6 +93,9 @@ func (h ListSuppliersHandler) Handle(ctx context.Context, q ListSuppliersQuery) 
 	}
 	if q.Filter.Kind != "" && !supplier.Kind(q.Filter.Kind).IsValid() {
 		return pagination.Page[SupplierRow]{}, fmt.Errorf("%w: kind", ErrInvalidFilter)
+	}
+	if q.Filter.Missing != "" && !slices.Contains(supplier.GapFields(), q.Filter.Missing) {
+		return pagination.Page[SupplierRow]{}, fmt.Errorf("%w: missing", ErrInvalidMissingFilter)
 	}
 	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, "")
 	if err != nil {
@@ -123,12 +134,12 @@ type GetSupplierQuery struct {
 
 // GetSupplierHandler reads one supplier with what is owed to it.
 type GetSupplierHandler struct {
-	repo supplier.Repository
+	repo SupplierGetter
 	r    SupplierReader
 }
 
 // NewGetSupplierHandler wires the handler.
-func NewGetSupplierHandler(repo supplier.Repository, r SupplierReader) GetSupplierHandler {
+func NewGetSupplierHandler(repo SupplierGetter, r SupplierReader) GetSupplierHandler {
 	return GetSupplierHandler{repo: repo, r: r}
 }
 
@@ -203,10 +214,10 @@ type GetMaterialQuery struct {
 }
 
 // GetMaterialHandler reads one packing material.
-type GetMaterialHandler struct{ repo material.Repository }
+type GetMaterialHandler struct{ repo MaterialGetter }
 
 // NewGetMaterialHandler wires the handler.
-func NewGetMaterialHandler(repo material.Repository) GetMaterialHandler {
+func NewGetMaterialHandler(repo MaterialGetter) GetMaterialHandler {
 	return GetMaterialHandler{repo: repo}
 }
 
@@ -228,12 +239,12 @@ type ListMaterialMovementsQuery struct {
 
 // ListMaterialMovementsHandler lists one material's ledger, newest first.
 type ListMaterialMovementsHandler struct {
-	repo material.Repository
+	repo MaterialGetter
 	r    MaterialReader
 }
 
 // NewListMaterialMovementsHandler wires the handler.
-func NewListMaterialMovementsHandler(repo material.Repository, r MaterialReader) ListMaterialMovementsHandler {
+func NewListMaterialMovementsHandler(repo MaterialGetter, r MaterialReader) ListMaterialMovementsHandler {
 	return ListMaterialMovementsHandler{repo: repo, r: r}
 }
 
@@ -309,13 +320,13 @@ type GetOrderQuery struct {
 
 // GetOrderHandler reads one order with its supplier and its receipts.
 type GetOrderHandler struct {
-	repo  purchaseorder.Repository
+	repo  OrderGetter
 	r     OrderReader
 	names SupplierNamer
 }
 
 // NewGetOrderHandler wires the handler.
-func NewGetOrderHandler(repo purchaseorder.Repository, r OrderReader, names SupplierNamer) GetOrderHandler {
+func NewGetOrderHandler(repo OrderGetter, r OrderReader, names SupplierNamer) GetOrderHandler {
 	return GetOrderHandler{repo: repo, r: r, names: names}
 }
 
@@ -381,13 +392,13 @@ type GetReceiptQuery struct {
 
 // GetReceiptHandler reads one receipt with its supplier and the bills that cover it.
 type GetReceiptHandler struct {
-	repo  goodsreceipt.Repository
+	repo  ReceiptGetter
 	r     ReceiptReader
 	names SupplierNamer
 }
 
 // NewGetReceiptHandler wires the handler.
-func NewGetReceiptHandler(repo goodsreceipt.Repository, r ReceiptReader, names SupplierNamer) GetReceiptHandler {
+func NewGetReceiptHandler(repo ReceiptGetter, r ReceiptReader, names SupplierNamer) GetReceiptHandler {
 	return GetReceiptHandler{repo: repo, r: r, names: names}
 }
 
@@ -448,12 +459,12 @@ type GetBillQuery struct {
 
 // GetBillHandler reads one bill with its supplier.
 type GetBillHandler struct {
-	repo  bill.Repository
+	repo  BillGetter
 	names SupplierNamer
 }
 
 // NewGetBillHandler wires the handler.
-func NewGetBillHandler(repo bill.Repository, names SupplierNamer) GetBillHandler {
+func NewGetBillHandler(repo BillGetter, names SupplierNamer) GetBillHandler {
 	return GetBillHandler{repo: repo, names: names}
 }
 
@@ -581,12 +592,12 @@ type GetPaymentQuery struct {
 
 // GetPaymentHandler reads one payment with its supplier.
 type GetPaymentHandler struct {
-	repo  payment.Repository
+	repo  PaymentGetter
 	names SupplierNamer
 }
 
 // NewGetPaymentHandler wires the handler.
-func NewGetPaymentHandler(repo payment.Repository, names SupplierNamer) GetPaymentHandler {
+func NewGetPaymentHandler(repo PaymentGetter, names SupplierNamer) GetPaymentHandler {
 	return GetPaymentHandler{repo: repo, names: names}
 }
 
@@ -643,12 +654,12 @@ type GetDebitNoteQuery struct {
 
 // GetDebitNoteHandler reads one debit note with its supplier.
 type GetDebitNoteHandler struct {
-	repo  debitnote.Repository
+	repo  DebitNoteGetter
 	names SupplierNamer
 }
 
 // NewGetDebitNoteHandler wires the handler.
-func NewGetDebitNoteHandler(repo debitnote.Repository, names SupplierNamer) GetDebitNoteHandler {
+func NewGetDebitNoteHandler(repo DebitNoteGetter, names SupplierNamer) GetDebitNoteHandler {
 	return GetDebitNoteHandler{repo: repo, names: names}
 }
 
@@ -679,9 +690,10 @@ type JobWorkReader interface {
 // ErrTooManyRows — an export does not fit its bound; ask for a shorter period (422 period_too_large).
 var ErrTooManyRows = errors.New("purchase query: the period has more rows than one export holds")
 
-// CompanyStateReader answers the company's own GST state code (the ITC-04 rates of tax by head).
+// CompanyStateReader answers the company's own GST facts as Identity records them; the ITC-04 rates of
+// tax by head follow from its state ([company.GST.State] applies the rule, a missing GSTIN included).
 type CompanyStateReader interface {
-	StateCode(ctx context.Context, tenantID tenant.ID) (string, error)
+	CompanyGST(ctx context.Context, tenantID tenant.ID) (company.GST, error)
 }
 
 // ListChallansQuery is the input of GET /purchase/job-work.
@@ -715,12 +727,12 @@ type GetChallanQuery struct {
 
 // GetChallanHandler reads one challan with its job worker.
 type GetChallanHandler struct {
-	repo  jobwork.Repository
+	repo  ChallanGetter
 	names SupplierNamer
 }
 
 // NewGetChallanHandler wires the handler.
-func NewGetChallanHandler(repo jobwork.Repository, names SupplierNamer) GetChallanHandler {
+func NewGetChallanHandler(repo ChallanGetter, names SupplierNamer) GetChallanHandler {
 	return GetChallanHandler{repo: repo, names: names}
 }
 
@@ -790,7 +802,11 @@ func (h Itc04Handler) Handle(ctx context.Context, q Itc04Query) (Itc04, error) {
 	if q.From.IsZero() || q.To.IsZero() || q.To.Before(q.From) || q.To.Sub(q.From) > MaxItc04Days*24*time.Hour {
 		return Itc04{}, fmt.Errorf("%w: period", ErrInvalidFilter)
 	}
-	companyState, err := h.company.StateCode(ctx, q.TenantID)
+	gst, err := h.company.CompanyGST(ctx, q.TenantID)
+	if err != nil {
+		return Itc04{}, err
+	}
+	companyState, err := gst.State()
 	if err != nil {
 		return Itc04{}, err
 	}
@@ -823,12 +839,12 @@ type SupplierStatementQuery struct {
 
 // SupplierStatementHandler lists one supplier's bills, payments and debit notes, newest first.
 type SupplierStatementHandler struct {
-	repo supplier.Repository
+	repo SupplierGetter
 	r    StatementReader
 }
 
 // NewSupplierStatementHandler wires the handler.
-func NewSupplierStatementHandler(repo supplier.Repository, r StatementReader) SupplierStatementHandler {
+func NewSupplierStatementHandler(repo SupplierGetter, r StatementReader) SupplierStatementHandler {
 	return SupplierStatementHandler{repo: repo, r: r}
 }
 

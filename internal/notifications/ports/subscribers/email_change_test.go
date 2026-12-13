@@ -152,6 +152,30 @@ func TestEmailChange_TellsTheMemberWhoseEmailChanged(t *testing.T) {
 	require.Empty(t, silentRepo.Store)
 }
 
+// ADR 0079 amendment, goal 5: a company's email change moves only that company's membership, so
+// the member is told they now sign in to this company with the new address and were signed out
+// here; never that every device was (their other companies keep their sessions). The staff
+// re-address of a person (no move) still says every device.
+func TestEmailChange_ACompanysChangeSaysThisCompanyOnly(t *testing.T) {
+	t.Parallel()
+	sub, repo := newEmailChangeSub(t)
+	tid, member := uuid.New(), uuid.New()
+	require.NoError(t, sub.HandleEmailChanged(t.Context(), &identityevents.PersonEmailChangedV1{
+		PersonID: uuid.New(), MovedToPersonID: uuid.New(), TenantID: tid, OldEmail: "old@e.test", NewEmail: "new@e.test",
+		ChangedBy: uuid.New(), NotifyTenantID: tid.String(), NotifyMembershipID: member.String(), OccurredAtUTC: emailChangeAt,
+	}))
+	got := inbox(t, repo, tid, membership.ID(member.String()))
+	require.Len(t, got, 1)
+	require.Equal(t, "You now sign in to this company with new@e.test. You were signed out of this company.", got[0].Body())
+
+	staff, staffRepo := newEmailChangeSub(t)
+	require.NoError(t, staff.HandleEmailChanged(t.Context(), &identityevents.PersonEmailChangedV1{
+		PersonID: uuid.New(), OldEmail: "old@e.test", NewEmail: "new@e.test", ChangedBy: uuid.New(),
+		NotifyTenantID: tid.String(), NotifyMembershipID: member.String(), OccurredAtUTC: emailChangeAt,
+	}))
+	require.Equal(t, "You now sign in with new@e.test. Every device was signed out.", inbox(t, staffRepo, tid, membership.ID(member.String()))[0].Body())
+}
+
 // A denied request tells the requester, with the reason.
 func TestEmailChange_TellsTheRequesterTheirRequestWasDenied(t *testing.T) {
 	t.Parallel()

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -245,15 +246,21 @@ func insertFamilyRow(ctx context.Context, q *db.Queries, f *refreshtoken.Family)
 	if err != nil {
 		return err
 	}
+	ids, stamps, err := provenToPg(f.Proven())
+	if err != nil {
+		return err
+	}
 	err = q.InsertRefreshTokenFamily(ctx, db.InsertRefreshTokenFamilyParams{
-		ID:           pgconv.PgUUID(uid),
-		PersonID:     pgconv.PgUUID(pid),
-		TenantID:     pgconv.PgUUID(tid),
-		DeviceLabel:  f.DeviceLabel(),
-		CreatedAt:    pgconv.PgRequiredTimestamp(f.CreatedAt()),
-		LastUsedAt:   pgconv.PgRequiredTimestamp(f.LastUsedAt()),
-		RevokedAt:    pgconv.PgTimestamp(f.RevokedAt()),
-		RevokeReason: pgconv.ZeroToNil(f.RevokeReason()),
+		ID:                  pgconv.PgUUID(uid),
+		PersonID:            pgconv.PgUUID(pid),
+		TenantID:            pgconv.PgUUID(tid),
+		DeviceLabel:         f.DeviceLabel(),
+		CreatedAt:           pgconv.PgRequiredTimestamp(f.CreatedAt()),
+		LastUsedAt:          pgconv.PgRequiredTimestamp(f.LastUsedAt()),
+		RevokedAt:           pgconv.PgTimestamp(f.RevokedAt()),
+		RevokeReason:        pgconv.ZeroToNil(f.RevokeReason()),
+		ProvenMembershipIds: ids,
+		ProvenStamps:        stamps,
 	})
 	if err != nil {
 		return fmt.Errorf("refresh token repo: insert family: %w", err)
@@ -441,7 +448,38 @@ func hydrateFamily(ctx context.Context, q *db.Queries, row db.IdentityRefreshTok
 		RevokedAt:    pgconv.TimeFromPg(row.RevokedAt),
 		RevokeReason: revokeReason,
 		Tokens:       tokenSnaps,
+		Proven:       provenFromPg(row.ProvenMembershipIds, row.ProvenStamps),
 	}), nil
+}
+
+// provenToPg is the family's proven set as the two parallel uuid arrays of its row (ADR 0079
+// amendment: the memberships whose login the sign-in proved, each with the login's stamp).
+func provenToPg(proven []refreshtoken.Proof) (ids, stamps []pgtype.UUID, err error) {
+	ids, stamps = make([]pgtype.UUID, 0, len(proven)), make([]pgtype.UUID, 0, len(proven))
+	for _, p := range proven {
+		id, err := uuid.Parse(p.MembershipID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("refresh token repo: parse proven membership %q: %w", p.MembershipID, err)
+		}
+		stamp, err := uuid.Parse(p.Stamp)
+		if err != nil {
+			return nil, nil, fmt.Errorf("refresh token repo: parse proven stamp: %w", err)
+		}
+		ids, stamps = append(ids, pgconv.PgUUID(id)), append(stamps, pgconv.PgUUID(stamp))
+	}
+	return ids, stamps, nil
+}
+
+// provenFromPg is the read side of [provenToPg]; the table's check keeps the arrays the same length.
+func provenFromPg(ids, stamps []pgtype.UUID) []refreshtoken.Proof {
+	out := make([]refreshtoken.Proof, 0, len(ids))
+	for i := range min(len(ids), len(stamps)) {
+		out = append(out, refreshtoken.Proof{
+			MembershipID: pgconv.UUIDFromPg(ids[i]).String(),
+			Stamp:        pgconv.UUIDFromPg(stamps[i]).String(),
+		})
+	}
+	return out
 }
 
 func parseFamilyID(id refreshtoken.FamilyID) (uuid.UUID, error) {

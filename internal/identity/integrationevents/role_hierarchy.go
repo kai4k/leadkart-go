@@ -19,7 +19,7 @@ type RoleHierarchyEdgeEstablishedV1 struct {
 	TenantIDClaim             uuid.UUID `json:"tenant_id"`
 	ChildRoleID               uuid.UUID `json:"child_role_id"`
 	ParentRoleID              uuid.UUID `json:"parent_role_id"`
-	EstablishedByMembershipID uuid.UUID `json:"established_by_membership_id,omitempty"`
+	EstablishedByMembershipID uuid.UUID `json:"established_by_membership_id,omitzero"`
 	Reason                    string    `json:"reason,omitempty"`
 	OccurredAtUTC             time.Time `json:"occurred_at_utc"`
 }
@@ -42,7 +42,7 @@ type RoleHierarchyEdgeRemovedV1 struct {
 	TenantIDClaim         uuid.UUID `json:"tenant_id"`
 	ChildRoleID           uuid.UUID `json:"child_role_id"`
 	ParentRoleID          uuid.UUID `json:"parent_role_id"`
-	RemovedByMembershipID uuid.UUID `json:"removed_by_membership_id,omitempty"`
+	RemovedByMembershipID uuid.UUID `json:"removed_by_membership_id,omitzero"`
 	RemovalReason         string    `json:"removal_reason,omitempty"`
 	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
 }

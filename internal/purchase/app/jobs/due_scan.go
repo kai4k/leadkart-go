@@ -39,9 +39,12 @@ type LateOrder struct {
 	ExpectedOn   time.Time
 }
 
-// DueBill is a bill with money owed, due by the window's end (overdue included).
+// DueBill is a bill with money owed, due by the window's end (overdue included): a purchase bill (BillID)
+// or an opening payable from the old books (OpeningPayableID, preflight M4; no LeadKart Number, its old
+// number as InvoiceNo); exactly one id is set.
 type DueBill struct {
 	BillID           uuid.UUID
+	OpeningPayableID uuid.UUID
 	SupplierID       uuid.UUID
 	SupplierName     string
 	Number           string
@@ -73,10 +76,10 @@ type Scanner struct {
 	now  func() time.Time
 }
 
-// NewScanner wires the scanner; now nil → time.Now.
+// NewScanner wires the scanner; now is required.
 func NewScanner(repo DueScanRepo, now func() time.Time) *Scanner {
 	if now == nil {
-		now = time.Now
+		panic("purchase: now is required")
 	}
 	return &Scanner{repo: repo, now: now}
 }
@@ -107,12 +110,17 @@ func (s *Scanner) Scan(ctx context.Context, tid uuid.UUID) (int, error) {
 		return emitted, fmt.Errorf("purchase due scan: tenant %s bills: %w", tid, err)
 	}
 	for _, b := range bills {
-		evt := integrationevents.BillDueV1{BillID: b.BillID, TenantIDClaim: tid, SupplierID: b.SupplierID, SupplierName: b.SupplierName,
+		// the dedup ledger keys an opening payable by its own id under bill_due (ids never collide)
+		subject, kind := b.BillID, integrationevents.PayableBill
+		if b.OpeningPayableID != uuid.Nil {
+			subject, kind = b.OpeningPayableID, integrationevents.PayableOpeningBill
+		}
+		evt := integrationevents.BillDueV1{Kind: kind, BillID: b.BillID, OpeningPayableID: b.OpeningPayableID, TenantIDClaim: tid, SupplierID: b.SupplierID, SupplierName: b.SupplierName,
 			Number: b.Number, InvoiceNo: b.InvoiceNo, DueOn: b.DueOn, DaysPastDue: int(today.Sub(b.DueOn).Hours() / 24),
 			OutstandingPaise: b.OutstandingPaise, OccurredAtUTC: at}
-		ok, err := s.repo.EmitIfNew(ctx, tid, AlertKindBillDue, b.BillID, key, evt)
+		ok, err := s.repo.EmitIfNew(ctx, tid, AlertKindBillDue, subject, key, evt)
 		if err != nil {
-			return emitted, fmt.Errorf("purchase due scan: emit %s: %w", b.BillID, err)
+			return emitted, fmt.Errorf("purchase due scan: emit %s %s: %w", kind, subject, err)
 		}
 		if ok {
 			emitted++

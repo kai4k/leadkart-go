@@ -1,6 +1,6 @@
 # ADR 0063 — Orders module: state-based aggregates, Postgres-sequence invoice numbering, outbox-correlation fulfillment saga
 
-**Status:** Accepted
+**Status:** Accepted (§4's dispatch edge and the `invoiced → dispatched` row are superseded by [ADR 0086](0086-cross-module-work-is-a-saga.md))
 **Date:** 2026-05-26
 **Related:** ADR 0003 (state-based persistence default), ADR 0035 (event-sourcing deferred), ADR 0008 (Watermill outbox), ADR 0027 (outbox-as-audit), ADR 0047 (layer-boundary discipline), ADR 0062 (TDL test pyramid + per-aggregate fake canon).
 **Supersedes for Go-port purposes:** the .NET BRD §6.4 Marten event-sourcing prescription for Orders + §A-010 Wolverine `Saga<T>` prescription. Both are state-based here.

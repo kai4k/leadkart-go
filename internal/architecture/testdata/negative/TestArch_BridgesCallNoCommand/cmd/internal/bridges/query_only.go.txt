@@ -1,0 +1,11 @@
+// Fixture: a bridge that binds a query handler is allowed; common/pgconv is not common/pg.
+package bridges
+
+import (
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+)
+
+type CustomerNames struct{ q crmquery.CustomerNamesHandler }
+
+var _ = pgconv.Text

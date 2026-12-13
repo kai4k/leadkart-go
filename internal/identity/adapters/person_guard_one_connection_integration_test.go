@@ -117,7 +117,7 @@ func newSmallPool(t *testing.T, n int32) smallPool {
 	tx := pg.NewTransactor(pool)
 	members, persons := adapters.NewMembershipRepository(pool, tx), adapters.NewPersonRepository(pool, tx)
 	return smallPool{tx: tx, members: members, persons: persons,
-		guard: command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), members, adapters.NewRoleRepository(pool, tx), persons, func() time.Time { return testNow })}
+		guard: command.NewPersonChangeGuard(tx, adapters.NewAuthorityLockPG(), members, adapters.NewRoleRepository(pool, tx), persons, adapters.NewLoginRepository(pool, tx), func() time.Time { return testNow })}
 }
 
 func inTenant(ctx context.Context, tid tenant.ID) context.Context {
@@ -128,7 +128,7 @@ func inTenant(ctx context.Context, tid tenant.ID) context.Context {
 // transaction is scoped to, uses that transaction (on a pool of ONE connection a
 // read that asked for its own could never be served) and leaves the transaction
 // tenant-scoped: another tenant's row is as invisible after it as before.
-func TestMembershipRepository_ListActiveRefsForPersonInTx_ReadsEveryTenantOnTheCallersTxAndLeavesItTenantScoped(t *testing.T) {
+func TestMembershipRepository_ListCurrentRefsForPersonInTx_ReadsEveryTenantOnTheCallersTxAndLeavesItTenantScoped(t *testing.T) {
 	t.Parallel()
 	w := newGuardWorld(t)
 	p, m := w.member(t, w.a.ID())
@@ -140,7 +140,7 @@ func TestMembershipRepository_ListActiveRefsForPersonInTx_ReadsEveryTenantOnTheC
 		if _, err := sp.members.GetByID(ctx, w.a.ID(), m.ID()); !errors.Is(err, membership.ErrNotFound) {
 			t.Errorf("before: tenant A's membership read inside tenant B's transaction = %v, want ErrNotFound", err)
 		}
-		refs, err := sp.members.ListActiveRefsForPersonInTx(ctx, p.ID())
+		refs, err := sp.members.ListCurrentRefsForPersonInTx(ctx, p.ID())
 		if err != nil {
 			return err
 		}
@@ -160,34 +160,45 @@ func TestMembershipRepository_ListActiveRefsForPersonInTx_ReadsEveryTenantOnTheC
 	}
 }
 
-// Only ACTIVE memberships are listed.
-func TestMembershipRepository_ListActiveRefsForPersonInTx_ListsOnlyActiveMemberships(t *testing.T) {
+// Only CURRENT memberships are listed, each with its status (owner decision 2026-12-08): a
+// switched-off one is, a left one is not.
+func TestMembershipRepository_ListCurrentRefsForPersonInTx_ListsCurrentMembershipsWithTheirStatus(t *testing.T) {
 	t.Parallel()
 	w := newGuardWorld(t)
 	p, m := w.member(t, w.a.ID())
-	if err := w.members.UpdateByID(t.Context(), w.a.ID(), m.ID(), func(m *membership.Membership) (bool, error) {
-		return true, m.MarkLeft("left", membership.HandoverPlan{}, testNow)
-	}); err != nil {
-		t.Fatalf("deactivate: %v", err)
-	}
 	sp := newSmallPool(t, 1)
-	ctx, cancel := context.WithTimeout(inTenant(t.Context(), w.a.ID()), 5*time.Second)
-	defer cancel()
-	err := sp.tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		refs, err := sp.members.ListActiveRefsForPersonInTx(ctx, p.ID())
-		if err == nil && len(refs) != 0 {
-			t.Errorf("refs = %+v, want none: the person's only membership is inactive", refs)
+	read := func(change func(m *membership.Membership) error) []membership.Ref {
+		t.Helper()
+		if err := w.members.UpdateByID(t.Context(), w.a.ID(), m.ID(), func(m *membership.Membership) (bool, error) {
+			return true, change(m)
+		}); err != nil {
+			t.Fatalf("change: %v", err)
 		}
-		return err
-	})
-	if err != nil {
-		t.Fatalf("read: %v", err)
+		ctx, cancel := context.WithTimeout(inTenant(t.Context(), w.a.ID()), 5*time.Second)
+		defer cancel()
+		var refs []membership.Ref
+		if err := sp.tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+			var err error
+			refs, err = sp.members.ListCurrentRefsForPersonInTx(ctx, p.ID())
+			return err
+		}); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		return refs
+	}
+	refs := read(func(m *membership.Membership) error { return m.SwitchOff("on leave", testNow) })
+	if len(refs) != 1 || refs[0].ID != m.ID() || refs[0].Status != membership.StatusInactive {
+		t.Fatalf("switched off: refs = %+v, want the one membership, Inactive", refs)
+	}
+	refs = read(func(m *membership.Membership) error { return m.MarkLeft("left", membership.HandoverPlan{}, testNow) })
+	if len(refs) != 0 {
+		t.Fatalf("left: refs = %+v, want none", refs)
 	}
 }
 
 // Without a transaction on the context the read refuses at once: it never opens
 // a connection of its own (here the pool's only connection is held).
-func TestMembershipRepository_ListActiveRefsForPersonInTx_RefusesWithoutATransaction(t *testing.T) {
+func TestMembershipRepository_ListCurrentRefsForPersonInTx_RefusesWithoutATransaction(t *testing.T) {
 	t.Parallel()
 	w := newGuardWorld(t)
 	p, _ := w.member(t, w.a.ID())
@@ -196,7 +207,7 @@ func TestMembershipRepository_ListActiveRefsForPersonInTx_RefusesWithoutATransac
 	defer cancel()
 	err := sp.tx.WithinTx(outer, pg.TxScopeTenant, func(context.Context) error {
 		began := time.Now()
-		_, err := sp.members.ListActiveRefsForPersonInTx(outer, p.ID()) // outer carries no transaction
+		_, err := sp.members.ListCurrentRefsForPersonInTx(outer, p.ID()) // outer carries no transaction
 		if !errors.Is(err, adapters.ErrNoTx) {
 			t.Errorf("without a transaction: %v, want ErrNoTx", err)
 		}
@@ -301,7 +312,7 @@ func TestMembershipRepository_PlatformReadOnTx_AScopeThatCannotBeRestoredIsAnErr
 
 // Inside a platform transaction (the guard's path for a person with no active
 // membership) the read leaves the transaction platform-scoped, as it found it.
-func TestMembershipRepository_ListActiveRefsForPersonInTx_InsideAPlatformTransactionKeepsItPlatform(t *testing.T) {
+func TestMembershipRepository_ListCurrentRefsForPersonInTx_InsideAPlatformTransactionKeepsItPlatform(t *testing.T) {
 	t.Parallel()
 	w := newGuardWorld(t)
 	p, m := w.member(t, w.a.ID())
@@ -309,7 +320,7 @@ func TestMembershipRepository_ListActiveRefsForPersonInTx_InsideAPlatformTransac
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	err := sp.tx.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		refs, err := sp.members.ListActiveRefsForPersonInTx(ctx, p.ID())
+		refs, err := sp.members.ListCurrentRefsForPersonInTx(ctx, p.ID())
 		if err != nil {
 			return err
 		}

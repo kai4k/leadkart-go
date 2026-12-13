@@ -43,8 +43,8 @@ func TestMigration_GSTRateColumnsTakeOnlyTheSlabs(t *testing.T) {
 
 	inserts := map[string]func(rate int) error{
 		"inventory.products": func(rate int) error {
-			_, err := db.ExecContext(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at)
-				VALUES ($1, $2, $3, 'Drug', 'Tablet', '10', '3004', $4, $5, $5)`, uuid.NewString(), tenantID, "SKU-"+uuid.NewString()[:8], rate, at)
+			_, err := db.ExecContext(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at, created_by_membership_id)
+				VALUES ($1, $2, $3, 'Drug', 'Tablet', '10', '3004', $4, $5, $5, gen_random_uuid())`, uuid.NewString(), tenantID, "SKU-"+uuid.NewString()[:8], rate, at)
 			return err
 		},
 		"companysettings.gst_rates": func(rate int) error {

@@ -1,0 +1,14 @@
+// Fixture: a bridge may hold a query handler through an interface; its Handle takes a query, not an event.
+package bridges
+
+import (
+	"context"
+
+	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+)
+
+type namer interface {
+	Handle(ctx context.Context, q crmquery.CustomerNamesQuery) error
+}
+
+type QueryIface struct{ n namer }

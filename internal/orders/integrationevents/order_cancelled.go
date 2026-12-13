@@ -1,6 +1,10 @@
 package integrationevents
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // OrderCancelledV1 signals an Order moved to the terminal `cancelled` state.
 // TenantScoped — consumed by the compensation subscribers per ADR 0063 §4:
@@ -9,7 +13,7 @@ import "time"
 // every field is present on the domain CancelledEvent.
 type OrderCancelledV1 struct {
 	OrderID               string    `json:"order_id"`
-	TenantID              string    `json:"tenant_id"`
+	TenantIDClaim         uuid.UUID `json:"tenant_id"`
 	PriorState            string    `json:"prior_state"`
 	Reason                string    `json:"reason"`
 	CancelledAtUTC        time.Time `json:"cancelled_at_utc"`
@@ -25,8 +29,8 @@ func (OrderCancelledV1) Topic() string { return TopicOrderCancelledV1 }
 // OccurredAt returns the domain timestamp.
 func (e OrderCancelledV1) OccurredAt() time.Time { return e.CancelledAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e OrderCancelledV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e OrderCancelledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = OrderCancelledV1{}

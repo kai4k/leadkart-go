@@ -13,6 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -51,6 +55,8 @@ type Account struct {
 	updatedBy  membership.ID
 	updatedAt  time.Time
 	changes    []Change
+	events     []Registered
+	origin     bulkimport.Origin
 }
 
 // Change is one applied change, for the append-only history.
@@ -62,20 +68,56 @@ type Change struct {
 	HoldReason string
 	Reason     string
 	By         membership.ID
-	At         time.Time
+	// Operator is the LeadKart staff person who made the change inside operator scope (an import, ADR
+	// 0080 precedent, preflight H1): By is then empty. Exactly one of the two is set.
+	Operator uuid.UUID
+	At       time.Time
 }
 
 // ErrNotFound is the repository's internal "no stored row" answer; a read turns it into the
 // all-defaults account from [NewAccount].
 var ErrNotFound = errors.New("customer account: not found")
 
+// ImportedReason is the history reason of an account a workbook import created ([NewImported]).
+const ImportedReason = "Imported"
+
+// NewImported is the account a workbook import created for a new customer lead: [NewAccount] plus
+// one [Account.Change] ([ImportedReason]) setting the terms and limit the file gave (either may be nil: the row still puts its key on a record),
+// hold auto, version 1, carrying the row's [bulkimport.Origin]. Its author is exactly one of createdBy
+// and operator, the LeadKart staff person importing inside operator scope ([completeness.CheckAuthor],
+// preflight H1). No rule is restated here: the terms and the limit are checked by [Account.Change].
+// Stored with [Repository.AddMany].
+func NewImported(tenantID tenant.ID, leadID string, termsDays *int, limitPaise *int64, origin bulkimport.Origin, createdBy membership.ID, operator uuid.UUID, now time.Time) (*Account, error) {
+	if now.IsZero() {
+		return nil, fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	if err := completeness.CheckAuthor(createdBy.String(), operator); err != nil {
+		return nil, fmt.Errorf("customer account: %w", err)
+	}
+	a, err := NewAccount(tenantID, leadID)
+	if err != nil {
+		return nil, err
+	}
+	a.origin = origin
+	a.events = nil
+	a.record(Registered{TenantID: tenantID, LeadID: leadID, Source: SourceImport, Origin: origin})
+	if err := a.Change(ChangeInput{TermsDays: termsDays, LimitPaise: limitPaise, Hold: HoldAuto,
+		Reason: ImportedReason, By: createdBy, Operator: operator, Now: now}); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
 // NewAccount is the account of a customer nobody set anything for: all defaults, version 0. It is
-// not stored until [Account.Change] is persisted.
+// not stored until [Account.Change] is persisted, and it then records the account as registered by
+// hand ([Registered]).
 func NewAccount(tenantID tenant.ID, leadID string) (*Account, error) {
 	if tenantID == "" || leadID == "" {
 		return nil, fmt.Errorf("%w: tenant and customer lead id required", ErrInvalid)
 	}
-	return &Account{tenantID: tenantID, leadID: leadID, hold: HoldAuto}, nil
+	a := &Account{tenantID: tenantID, leadID: leadID, hold: HoldAuto}
+	a.record(Registered{TenantID: tenantID, LeadID: leadID, Source: SourceManual})
+	return a, nil
 }
 
 // Snapshot is the stored shape of an account, for [UnmarshalFromDB].
@@ -89,13 +131,15 @@ type Snapshot struct {
 	Version    int64
 	UpdatedBy  membership.ID
 	UpdatedAt  time.Time
+	// Origin is the import and source key the account landed from; zero for one made by hand.
+	Origin bulkimport.Origin
 }
 
 // UnmarshalFromDB rehydrates a stored account; it does not validate or emit.
 func UnmarshalFromDB(s Snapshot) *Account {
 	return &Account{
 		tenantID: s.TenantID, leadID: s.LeadID, termsDays: s.TermsDays, limitPaise: s.LimitPaise, hold: s.Hold,
-		holdReason: s.HoldReason, version: s.Version, updatedBy: s.UpdatedBy, updatedAt: s.UpdatedAt,
+		holdReason: s.HoldReason, version: s.Version, updatedBy: s.UpdatedBy, updatedAt: s.UpdatedAt, origin: s.Origin,
 	}
 }
 
@@ -123,6 +167,9 @@ func (a *Account) Version() int64 { return a.version }
 // UpdatedAt is when the account last changed (zero for an account never stored).
 func (a *Account) UpdatedAt() time.Time { return a.updatedAt }
 
+// Origin is the import and source key the account landed from (zero for one made by hand).
+func (a *Account) Origin() bulkimport.Origin { return a.origin }
+
 // UpdatedBy is who last changed it.
 func (a *Account) UpdatedBy() membership.ID { return a.updatedBy }
 
@@ -134,7 +181,10 @@ type ChangeInput struct {
 	HoldReason string
 	Reason     string
 	By         membership.ID
-	Now        time.Time
+	// Operator is the LeadKart staff person making the change inside operator scope (an import), instead
+	// of By.
+	Operator uuid.UUID
+	Now      time.Time
 }
 
 // Change replaces the account's terms, limit and hold, bumping its version and recording the
@@ -149,8 +199,8 @@ func (a *Account) Change(in ChangeInput) error {
 		return fmt.Errorf("%w: reasons are at most %d characters", ErrInvalid, MaxReasonChars)
 	case !in.Hold.IsValid():
 		return fmt.Errorf("%w: hold %q is not known", ErrInvalid, in.Hold)
-	case in.TermsDays != nil && (*in.TermsDays < 0 || *in.TermsDays > 365):
-		return fmt.Errorf("%w: terms are 0 to 365 days", ErrInvalid)
+	case in.TermsDays != nil && !termsInRange(*in.TermsDays):
+		return fmt.Errorf("%w: terms are 0 to %d days", ErrInvalid, MaxTermsDays)
 	case in.LimitPaise != nil && *in.LimitPaise < 0:
 		return fmt.Errorf("%w: the limit may not be negative", ErrInvalid)
 	}
@@ -159,7 +209,7 @@ func (a *Account) Change(in ChangeInput) error {
 	a.updatedBy, a.updatedAt = in.By, in.Now
 	a.changes = append(a.changes, Change{
 		Version: a.version, TermsDays: in.TermsDays, LimitPaise: in.LimitPaise, Hold: in.Hold,
-		HoldReason: holdReason, Reason: reason, By: in.By, At: in.Now,
+		HoldReason: holdReason, Reason: reason, By: in.By, Operator: in.Operator, At: in.Now,
 	})
 	return nil
 }
@@ -169,16 +219,6 @@ func (a *Account) PullChanges() []Change {
 	out := a.changes
 	a.changes = nil
 	return out
-}
-
-// Repository persists accounts. It owns the transaction unless the caller's unit of work is open on ctx.
-type Repository interface {
-	// Get returns the stored account, or a [NewAccount] when none is stored.
-	Get(ctx context.Context, tenantID tenant.ID, leadID string) (*Account, error)
-	// UpdateByID loads the account under a lock (a [NewAccount] when none is stored), runs fn and
-	// persists with its history when fn answers (true, nil). expectedVersion must be the stored version
-	// ([ErrVersionConflict] otherwise); a negative value skips the check.
-	UpdateByID(ctx context.Context, tenantID tenant.ID, leadID string, expectedVersion int64, fn func(*Account) (bool, error)) error
 }
 
 // Exposure is what one customer owes or will owe: open receivables, the unpaid part of orders
@@ -203,17 +243,26 @@ type ExposureReader interface {
 	LockCredit(ctx context.Context, tenantID tenant.ID, leadID string) error
 }
 
-// ResolveTerms is the credit terms an order is confirmed under: its own override, else the
-// customer's, else the company default.
+// ResolveTerms is the credit terms an order is confirmed under: its own override, else [TermsOr]
+// the customer's and the company default.
 func ResolveTerms(orderTerms *int, a *Account, companyDefault int) int {
-	switch {
-	case orderTerms != nil:
+	if orderTerms != nil {
 		return *orderTerms
-	case a != nil && a.termsDays != nil:
-		return *a.termsDays
-	default:
-		return companyDefault
 	}
+	var own *int
+	if a != nil {
+		own = a.termsDays
+	}
+	return TermsOr(own, companyDefault)
+}
+
+// TermsOr is a customer's credit terms: its own (customerTerms, nil when the customer has none set),
+// else the company default. An order and an imported opening bill both resolve terms by it.
+func TermsOr(customerTerms *int, companyDefault int) int {
+	if customerTerms != nil {
+		return *customerTerms
+	}
+	return companyDefault
 }
 
 // Reason is why the credit gate stops an order.

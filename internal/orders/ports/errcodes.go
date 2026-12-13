@@ -10,11 +10,13 @@ const (
 	errCodeOrderNotFound      = "order_not_found"
 	errCodeInvoiceNotFound    = "invoice_not_found"
 	errCodeInvalidTransition  = "invalid_state_transition"
-	errCodeInvoiceConflict    = "invoice_already_exists"
-	errCodePaymentConflict    = "payment_duplicate_reference"
-	errCodeReasonRequired     = "reason_required"
-	errCodeValidation         = "validation_failed"
-	errCodeCreditNoteInvalid  = "credit_note_invalid"
+	// errCodeOrderDispatchInProgress: the order is being dispatched (a dispatch attempt holds it), so it cannot be cancelled (409).
+	errCodeOrderDispatchInProgress = "order_dispatch_in_progress"
+	errCodeInvoiceConflict         = "invoice_already_exists"
+	errCodePaymentConflict         = "payment_duplicate_reference"
+	errCodeReasonRequired          = "reason_required"
+	errCodeValidation              = "validation_failed"
+	errCodeCreditNoteInvalid       = "credit_note_invalid"
 	// errCodeTokenAlreadyPaid: the order's token payment was already recorded (409).
 	errCodeTokenAlreadyPaid = "token_payment_already_recorded"
 	// errCodeTokenRoute: POST /payments cannot take kind=token; use /token-payment (422).
@@ -44,15 +46,6 @@ const (
 	errCodeProductNotFound = "product_not_found"
 	errCodeProductInactive = "product_inactive"
 	errCodeProductUnpriced = "product_unpriced"
-	// errCodeProductHSNMissing: a quotation line's product has no HSN code (GSTR-1 needs one on every
-	// taxable sale); the errors extension names the line's product_id.
-	errCodeProductHSNMissing = "product_hsn_missing"
-	// errCodeCustomerStateMissing: the customer lead has no state recorded, so the place of supply is
-	// unknown and nothing is taxed on a guess (GOR-I1); the errors extension names customer_lead_id.
-	errCodeCustomerStateMissing = "customer_state_missing"
-	// errCodeCompanyGSTINMissing: the company has no GSTIN, so it may not charge GST (GOR-I2); Purchase
-	// answers the same company with the same code.
-	errCodeCompanyGSTINMissing = "company_gstin_missing"
 	// The company's discount rules, binding everyone (422).
 	errCodeDiscountDisabled       = "discount_disabled"
 	errCodeDiscountOverCompanyCap = "discount_over_company_cap"

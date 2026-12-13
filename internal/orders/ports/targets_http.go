@@ -60,7 +60,7 @@ func AddTargetRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, ve
 // they strictly outrank for the Owner and Administrator tier (tenant.admin); any member for
 // platform staff. Never themselves, and a read scope (orders.orders.read_all) widens nothing.
 // The Home's "targets to set" row resolves the same reach.
-func TargetReach(ctx context.Context, team leadscope.TeamReader) (leadscope.Reach, error) {
+func TargetReach(ctx context.Context, team query.TeamReader) (leadscope.Reach, error) {
 	p := permission.IdentityPermissions
 	return authn.ResolveReach(ctx, team, authn.ReachPerms{Company: p.Meta.TenantAdmin, Team: p.Orders.Targets.Manage})
 }

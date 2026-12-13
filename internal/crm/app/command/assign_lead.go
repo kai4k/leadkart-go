@@ -120,7 +120,7 @@ type AssignLeadHandler struct {
 
 // NewAssignLeadHandler wires the handler against domain interfaces +
 // the UoW primitive. members is required: the W5 check on the target is never optional
-// (integration todo 3, the shape of RG2-M5's create).
+// (integration item 3, the shape of RG2-M5's create).
 //
 // newHistID is the assignment-history ID factory per the
 // `TestArch_HandlersInjectIDFactory` discipline. Production passes
@@ -146,7 +146,7 @@ func NewAssignLeadHandler(leads crmlead.Repository, history assignmenthistory.Re
 		panic("command: NewAssignLeadHandler newHistID required")
 	}
 	if now == nil {
-		now = time.Now
+		panic("command: NewAssignLeadHandler now required")
 	}
 	return AssignLeadHandler{leads: leads, history: history, reminders: reminders, uow: uow, members: members, now: now, newHistID: newHistID}
 }

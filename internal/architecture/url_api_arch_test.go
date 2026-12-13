@@ -193,6 +193,7 @@ func TestArch_SpecHasNoNullNodes(t *testing.T) {
 func TestArch_RoutesPrefixedAPIV1(t *testing.T) {
 	t.Parallel()
 
+	// arch-relaxation: TestArch_RoutesPrefixedAPIV1 | Root, docs, openapi, favicon and the probe routes sit outside /api/v1.
 	exempt := map[string]bool{
 		"/":             true,
 		"/docs":         true,
@@ -261,14 +262,17 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"impersonation": true,
 		"me":            true,
 		"docs":          true,
+		"inbox":         true, // the company's one Import inbox (ADR 0081): a singleton namespace over its rows, like /home
 
 		// Action / verb endpoints.
 		"audit":             true,
 		"history":           true, // uncountable sub-resource: the version history of one policy (ADR 0070)
 		"bulk":              true, // verb-as-resource: a chunk of an import (bulk import spec)
+		"retry":             true, // POST /imports/inbox/{rowId}/retry: a verb sub-action on an inbox row (ADR 0081), like /transfer, /dismiss
 		"bulk-assign":       true, // verb-as-resource: the bulk transfer of leads (ADR 0076 L6, section 5.2), like change-password
 		"bulk-reassign":     true, // verb-as-resource: the bulk transfer of a leaver's tasks, the twin of bulk-assign (ADR 0076 L6, section 5.2)
 		"handover-summary":  true, // uncountable read: what a leaver holds, per member (ADR 0076 section 5.2)
+		"data-completeness": true, // uncountable read: what the caller's company's data misses (GET /data-completeness, workbook importer Task 12)
 		"reporting-history": true, // uncountable sub-resource: a member's manager-change history (ADR 0076 L12), the path the ADR names
 		"email":             true, // singleton sub-resource: a person's one sign-in email, replaced by PUT (ADR 0078), like /manager
 		"search":            true,
@@ -325,7 +329,6 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"token-payment":          true,
 		"global-suspend":         true,
 		"lift-global-suspension": true,
-		"by-slug":                true,
 		"resend":                 true,
 		// Notifications inbox sub-actions per Stripe canon (POST
 		// /notifications/{id}/read). BRD §6.9.
@@ -402,15 +405,11 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 // Per ADR 0049: lookups by non-primary-key use query params (?slug=,
 // ?email=), not path segments (/by-slug/{slug}). Stripe / Auth0 canon.
 //
-// EXCEPTION: /api/v1/tenants/by-slug/{slug} is grandfathered for v0.2
-// FE-contract compat (ADR 0052; removal in v0.4+).
+// No path is exempt: the by-slug route was removed (ADR 0049, ADR 0052; pre-launch, no shim).
 func TestArch_NoByXPathLookups(t *testing.T) {
 	t.Parallel()
 
 	byXRE := regexp.MustCompile(`/by-[a-z-]+/\{`)
-	grandfathered := map[string]bool{
-		"/api/v1/tenants/by-slug/{slug}": true,
-	}
 
 	type violation struct{ path string }
 	var violations []violation
@@ -418,9 +417,6 @@ func TestArch_NoByXPathLookups(t *testing.T) {
 	doc := loadSpec(t)
 	paths, _ := doc["paths"].(map[string]any)
 	for k := range paths {
-		if grandfathered[k] {
-			continue
-		}
 		if byXRE.MatchString(k) {
 			violations = append(violations, violation{path: k})
 		}
@@ -453,6 +449,7 @@ func TestArch_CursorParamsCanonical(t *testing.T) {
 	// Omni-search uses `limit` (max results per category) — per ADR
 	// 0040 this is a CAP, not cursor pagination. Tracked in
 	// KNOWN_VIOLATIONS.md if the team decides to rename later.
+	// arch-relaxation: TestArch_CursorParamsCanonical | Typeahead and omni-search take a hard `limit` cap, not a page size (ADR 0040).
 	opAllowList := map[string]bool{
 		"GET /api/v1/search": true,
 		// The member picker is a top-N typeahead like the omni-search: `limit` is a
@@ -602,11 +599,10 @@ func TestArch_PathParamNamingCanonical(t *testing.T) {
 			if regexp.MustCompile(`^[a-z][a-zA-Z0-9]*Id$`).MatchString(name) {
 				continue
 			}
-			// Accept singular naming for tightly-scoped sub-resources
-			// where context is obvious (e.g. `slug` in tenants/by-slug,
-			// `id` in nested /unverified-contacts/{id} is unambiguous
-			// within the platform sub-resource).
-			if name == "slug" || name == "id" {
+			// Accept the singular `id` for tightly-scoped sub-resources where
+			// context is obvious (e.g. nested /unverified-contacts/{id} is
+			// unambiguous within the platform sub-resource).
+			if name == "id" {
 				continue
 			}
 			violations = append(violations, violation{path: k, param: name})

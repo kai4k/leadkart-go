@@ -3,7 +3,6 @@ package subscribers
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -35,19 +34,14 @@ const HandlerCallLogged = "tasks.subscribers.CallLogged"
 type CallLoggedSubscriber struct {
 	create       command.AutoCreateFromCallLogHandler
 	autoComplete command.AutoCompleteBySourceHandler
-	log          *slog.Logger
 }
 
 // NewCallLoggedSubscriber wires the subscriber.
 func NewCallLoggedSubscriber(
 	create command.AutoCreateFromCallLogHandler,
 	autoComplete command.AutoCompleteBySourceHandler,
-	log *slog.Logger,
 ) *CallLoggedSubscriber {
-	if log == nil {
-		panic("subscribers: NewCallLoggedSubscriber log required")
-	}
-	return &CallLoggedSubscriber{create: create, autoComplete: autoComplete, log: log}
+	return &CallLoggedSubscriber{create: create, autoComplete: autoComplete}
 }
 
 // Handle is the typed cqrs handler for `crm.call_logged.v1`. Topic routing +
@@ -75,24 +69,15 @@ func (h *CallLoggedSubscriber) Handle(ctx context.Context, evt *integrationevent
 	if evt.CallbackWindowStartAt.IsZero() {
 		return nil
 	}
-	out, err := h.create.Handle(ctx, command.AutoCreateFromCallLogCommand{
+	if _, err := h.create.Handle(ctx, command.AutoCreateFromCallLogCommand{
 		TenantID:             tenantID,
 		CallLogID:            callID,
 		LoggedByMembershipID: evt.LoggedByMembershipID.String(),
 		CallbackAt:           evt.CallbackWindowStartAt,
 		LeadID:               evt.LeadID.String(),
-	})
-	if err != nil {
+	}); err != nil {
 		// retry — source-uniqueness partial index makes the replay safe.
 		return fmt.Errorf("tasks subscribers: auto-create callback: %w", err)
 	}
-	if out.AlreadyExisted {
-		h.log.InfoContext(ctx, "tasks: callback reminder duplicate (idempotency hit)",
-			"call_id", callID, "work_item_id", out.WorkItemID.String())
-		return nil
-	}
-	h.log.InfoContext(ctx, "tasks: callback reminder auto-created",
-		"call_id", callID, "work_item_id", out.WorkItemID.String(),
-		"tenant_id", tenantID.String())
 	return nil
 }

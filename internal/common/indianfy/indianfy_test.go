@@ -127,16 +127,6 @@ func TestFromDate(t *testing.T) {
 	}
 }
 
-func TestCurrent_UsesInjectedNow(t *testing.T) {
-	t.Parallel()
-	fixedNow := func() time.Time { return time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC) }
-	if got := indianfy.Current(fixedNow); got != "2026-27" {
-		t.Errorf("Current(injected) = %s want 2026-27", got)
-	}
-	// nil now falls back to time.Now — just assert it doesn't panic.
-	_ = indianfy.Current(nil) // arch-test:ignore-err -- Current returns FY (no error); test asserts non-panic with nil now-injection.
-}
-
 func TestPreviousNext(t *testing.T) {
 	t.Parallel()
 	fy := indianfy.FY("2026-27")

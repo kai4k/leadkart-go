@@ -2,7 +2,6 @@ package person
 
 import (
 	"context"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
@@ -43,29 +42,6 @@ type Repository interface {
 	// Per ADR 0004 + TDL Sep 2024 UpdateFn pattern. updateFn returns
 	// (true, nil) to commit; (false, nil) for no-op; (_, err) to rollback.
 	UpdateByID(ctx context.Context, id ID, updateFn func(*Person) (bool, error)) error
-
-	// UpdateAfterFailedLogin counts one failed password attempt for the person and
-	// applies the lock policy in ONE atomic statement (row locked, new count and
-	// lock computed from the locked version, no read-modify-write in Go), so
-	// concurrent attempts neither lose updates nor guess past the lock. now is the
-	// attempt's time, taken by the caller after its password check. It implements
-	// exactly [Person.RegisterFailedLogin]'s policy (MaxFailedLogins within
-	// LockoutWindow, locked for LockoutDuration) and records the account-locked
-	// event, in the same transaction, for the attempt that crosses the threshold.
-	// Returns [ErrNotFound] when the person does not exist.
-	UpdateAfterFailedLogin(ctx context.Context, id ID, now time.Time) (LockoutOutcome, error)
-
-	// UpdateAfterSuccessfulLogin undoes the attempt's own count after the password
-	// verified, in ONE atomic statement that never clears a lock set by anyone else:
-	// the counters are reset only when no lock is in force at now, or the lock in
-	// force is ownLock (the one THIS attempt's registration set when it crossed the
-	// threshold; zero for every other attempt). A concurrent failure may have locked
-	// the account while this attempt was being verified. LockoutClear reports
-	// whether it cleared and, when not, the lock that prevented it. Records
-	// the account-unlocked event, in the same transaction, when failures or an
-	// expired lock preceded this attempt. Returns [ErrNotFound] when the person
-	// does not exist.
-	UpdateAfterSuccessfulLogin(ctx context.Context, id ID, now, ownLock time.Time) (LockoutClear, error)
 
 	// GetByIDForShare returns the Person read under a row SHARE lock (it waits for
 	// a password writer that is committing and blocks a writer that starts later

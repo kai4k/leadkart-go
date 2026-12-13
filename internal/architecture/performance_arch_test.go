@@ -26,9 +26,8 @@ import (
 // ----------------------------------------------------------------------------
 //
 // Every adapter with a `*Page` repo method has a sibling
-// `*_explain_integration_test.go` file. Skip-with-violation is
-// acceptable; the contract is that the EXPLAIN gate prevents regression
-// once added.
+// `*_explain_integration_test.go` file, and that file runs (TestArch_NoUnconditionalTSkip
+// refuses a placeholder that always skips): the EXPLAIN gate prevents regression.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_KeysetQueryEXPLAINTest(t *testing.T) {
 	t.Parallel()
@@ -116,6 +115,7 @@ func TestArch_NoNPlusOneInLoops(t *testing.T) {
 	// a small known catalog (e.g. system roles) — Brandur exception
 	// per "one-shot DDL-shaped initialization is not a request-path
 	// concern".
+	// arch-relaxation: TestArch_NoNPlusOneInLoops | Test code, the composition root and one-shot boot-time seeds iterate a small known set (Brandur: one-shot DDL-shaped initialisation is no request-path concern).
 	allow := []string{
 		"_test.go",
 		"/cmd/",
@@ -197,6 +197,7 @@ func TestArch_HTTPTimeoutsSetExplicit(t *testing.T) {
 
 	// Files where the http.Server intentionally omits one or more
 	// timeouts (long-lived pprof streams etc.).
+	// arch-relaxation: TestArch_HTTPTimeoutsSetExplicit | The pprof admin server omits ReadTimeout for streaming probes.
 	allowFiles := []string{
 		"internal/common/obs/admin.go", // pprof admin server — ReadTimeout omitted for streaming probes
 	}
@@ -342,12 +343,13 @@ func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 
 	// Domain-bounded handlers — explicit allow-list with cited rationale.
 	// Each entry MUST carry a comment explaining the invariant.
+	// arch-relaxation: TestArch_ListHandlersBoundedByPaginationShape | List handlers bounded by a domain invariant or another pagination shape; each entry cites its bound.
 	allow := map[string]string{
 		// Bounded by JWT scope: caller can only see THEIR sessions
 		// (refresh-token families per person, capped at MaxFamiliesPerPerson).
 		"handleListSessions": "sessions per JWT-owner capped by refreshtoken.MaxFamiliesPerPerson; security invariant (ADR 0011)",
 		// Bounded by URL: returns 0..1 result (lookup by slug).
-		"handleListTenantsByFilter": "by-slug filter returns at most one match (ADR 0044 / 0052 enumeration-safe lookup)",
+		"handleListTenantsByFilter": "slug filter returns at most one match (ADR 0044 / 0052 enumeration-safe lookup)",
 		// Bounded by JWT: per-person small set, platform-only operator read.
 		"handleListPersonMemberships": "memberships per person bounded by domain invariant (typically 1-3)",
 		// Bounded by ADR 0040 — uses per-category `limit` param, not cursor.

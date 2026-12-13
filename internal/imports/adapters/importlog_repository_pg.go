@@ -17,7 +17,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/imports/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
@@ -39,8 +38,19 @@ func NewImportLogRepository(pool *pgxpool.Pool, tx *pg.Transactor) *ImportLogRep
 
 var (
 	_ importlog.Repository  = (*ImportLogRepository)(nil)
-	_ importlog.ChunkLedger = (*ImportLogRepository)(nil)
+	_ importlog.ChunkLedger = (*ImportChunkLedger)(nil)
 )
+
+// ImportChunkLedger is the chunk ledger over imports.import_chunks. It shares its repository's
+// transactor, so a chunk and its line commit in the same tenant transaction.
+type ImportChunkLedger struct {
+	log *ImportLogRepository
+}
+
+// Chunks returns the chunk ledger beside this import log.
+func (r *ImportLogRepository) Chunks() *ImportChunkLedger {
+	return &ImportChunkLedger{log: r}
+}
 
 // runInTx joins the tenant transaction on ctx (refused when it is another company's or not a
 // tenant transaction), else runs fn in a fresh tenant transaction.
@@ -48,9 +58,9 @@ func (r *ImportLogRepository) runInTx(ctx context.Context, tenantID tenant.ID, f
 	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), fn)
 }
 
-// AddChunk satisfies [importlog.ChunkLedger]: ON CONFLICT (chunk_id) DO NOTHING, so a chunk already
+// Add satisfies [importlog.ChunkLedger]: ON CONFLICT (chunk_id) DO NOTHING, so a chunk already
 // recorded answers false and writes nothing.
-func (r *ImportLogRepository) AddChunk(ctx context.Context, tenantID tenant.ID, id importlog.ID, c importlog.Chunk) (bool, error) {
+func (l *ImportChunkLedger) Add(ctx context.Context, tenantID tenant.ID, id importlog.ID, c importlog.Chunk) (bool, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
 		return false, err
@@ -72,12 +82,15 @@ func (r *ImportLogRepository) AddChunk(ctx context.Context, tenantID tenant.ID, 
 		return false, err
 	}
 	outcome := "refused"
-	if c.Committed {
+	switch {
+	case c.Retry:
+		outcome = "retried"
+	case c.Committed:
 		outcome = "committed"
 	}
 	var added bool
-	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		n, qerr := r.q.WithTx(tx).InsertImportChunk(ctx, db.InsertImportChunkParams{
+	err = l.log.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		n, qerr := l.log.q.WithTx(tx).InsertImportChunk(ctx, db.InsertImportChunkParams{
 			ChunkID: cid, ImportID: iid, TenantID: tid, Outcome: outcome, Created: created, Failed: failed,
 			RecordedAt: pgconv.PgRequiredTimestamp(c.At),
 		})
@@ -88,6 +101,28 @@ func (r *ImportLogRepository) AddChunk(ctx context.Context, tenantID tenant.ID, 
 		return false, fmt.Errorf("import log: add chunk: %w", err)
 	}
 	return added, nil
+}
+
+// ExistsChunk satisfies [importlog.ChunkLedger].
+func (l *ImportChunkLedger) ExistsChunk(ctx context.Context, tenantID tenant.ID, chunkID string) (bool, error) {
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return false, err
+	}
+	cid, err := pgconv.ParseUUID("chunk id", chunkID)
+	if err != nil {
+		return false, err
+	}
+	var exists bool
+	err = l.log.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		var qerr error
+		exists, qerr = l.log.q.WithTx(tx).ExistsImportChunk(ctx, db.ExistsImportChunkParams{TenantID: tid, ChunkID: cid})
+		return qerr
+	})
+	if err != nil {
+		return false, fmt.Errorf("import log: chunk exists: %w", err)
+	}
+	return exists, nil
 }
 
 // Add satisfies [importlog.Repository].
@@ -255,13 +290,7 @@ func count(n int) (int32, error) {
 }
 
 func entryFromRow(row db.ImportsImportLog) *importlog.Entry {
-	var a importlog.Actor
-	if row.ActorMembershipID.Valid {
-		a.MembershipID = membership.ID(pgconv.UUIDFromPg(row.ActorMembershipID).String())
-	}
-	if row.OperatorPersonID.Valid {
-		a.OperatorPersonID = importlog.PersonID(pgconv.UUIDFromPg(row.OperatorPersonID).String())
-	}
+	a := actorOf(row.ActorMembershipID, row.OperatorPersonID)
 	return importlog.UnmarshalFromDB(tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()), importlog.ID(pgconv.UUIDFromPg(row.ID).String()),
 		row.Kind, row.FileName, a, pgconv.TimeFromPg(row.StartedAt), pgconv.TimeFromPg(row.UpdatedAt),
 		int(row.CreatedCount), int(row.FailedCount), importlog.Status(row.Status))

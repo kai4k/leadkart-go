@@ -1,0 +1,4 @@
+internal/common/leadscope/leadscope.go:github.com/jackc/pgx/v5
+internal/common/leadscope/leadscope.go:interface
+internal/common/money/money.go:net/http
+internal/common/money/money.go:os

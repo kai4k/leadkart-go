@@ -20,7 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 )
 
-// teamOf answers leadscope.TeamReader: the member and the listed reports.
+// teamOf answers the TeamReader port: the member and the listed reports.
 type teamOf struct{ reports []string }
 
 func (t teamOf) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarchy.Node, error) {

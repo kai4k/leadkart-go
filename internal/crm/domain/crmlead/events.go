@@ -3,6 +3,7 @@ package crmlead
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -20,18 +21,33 @@ type Event interface {
 	isCrmLeadEvent()
 }
 
-// CreatedEvent fires when a CrmLead is created via [New] or
-// [NewFromPurchaseSnapshot]. SourcePurchaseID is empty for manual-import
-// leads, populated for subscriber-created leads.
-type CreatedEvent struct {
-	LeadID                ID
-	TenantID              tenant.ID
-	SourcePurchaseID      string // empty for manual-import
-	CreatedByMembershipID string
-	At                    time.Time
+// RegisteredSource is how a lead came to be registered.
+type RegisteredSource string
+
+const (
+	// RegisteredManual is a lead a person typed in.
+	RegisteredManual RegisteredSource = "manual"
+	// RegisteredPurchased is a lead the company bought.
+	RegisteredPurchased RegisteredSource = "purchased"
+	// RegisteredImport is a customer a workbook import landed.
+	RegisteredImport RegisteredSource = "import"
+)
+
+// Registered fires when a CrmLead is registered, whatever made it: by hand ([New], [NewManual]), from a
+// purchase ([NewFromPurchaseSnapshot]) or by a workbook import ([NewImported]). Origin is the import and the
+// row's key; nil for a lead not imported. The adapter that drains a write batches the Registered events of
+// one write into one integration event.
+type Registered struct {
+	LeadID   ID
+	TenantID tenant.ID
+	Source   RegisteredSource
+	Origin   *bulkimport.Origin
+	Stage    Stage
+	Assignee string // a lead is registered unassigned: CreateLead's assignment follows as crm.lead_assigned.v1 in the same write
+	At       time.Time
 }
 
-func (CreatedEvent) isCrmLeadEvent() {}
+func (Registered) isCrmLeadEvent() {}
 
 // AssignedEvent fires when [Assign] changes the current assignee.
 // PreviousAssignee is empty for the first assignment.

@@ -8,6 +8,7 @@ package adapters_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -85,7 +86,7 @@ func TestTargetPlans_SaveReadAndKeepHistory(t *testing.T) {
 	ten := int64(1000000)
 
 	save := func(m membership.ID, value *int64, expected int, lines ...targetplan.Line) error {
-		return repo.UpdateMonth(t.Context(), tid, period, []membership.ID{m}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+		return repo.UpdateByPeriod(t.Context(), tid, period, []membership.ID{m}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
 			_, err := plans[m].Set(targetplan.SetInput{ValuePaise: value, Lines: lines, ExpectedVersion: expected, Change: targetplan.Change{Actor: manager, Reason: "set"}, Now: now})
 			return true, err
 		})
@@ -140,7 +141,7 @@ func TestTargetPlans_UpdateByID(t *testing.T) {
 	v := func(n int64) *int64 { return &n }
 
 	var planID string
-	require.NoError(t, repo.UpdateMonth(t.Context(), tid, period, []membership.ID{rep}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+	require.NoError(t, repo.UpdateByPeriod(t.Context(), tid, period, []membership.ID{rep}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
 		planID = plans[rep].ID()
 		_, err := plans[rep].Set(targetplan.SetInput{ValuePaise: v(100), Change: targetplan.Change{Actor: manager}, Now: now})
 		return true, err
@@ -180,7 +181,7 @@ func TestTargetPlans_ConcurrentFirstSaves_OneWinsTheOtherConflicts(t *testing.T)
 		wg.Go(func() {
 			<-start
 			value := int64(1000 * (i + 1))
-			errs[i] = repo.UpdateMonth(t.Context(), tid, period, []membership.ID{rep}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+			errs[i] = repo.UpdateByPeriod(t.Context(), tid, period, []membership.ID{rep}, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
 				_, err := plans[rep].Set(targetplan.SetInput{ValuePaise: &value, Now: now})
 				return true, err
 			})
@@ -224,8 +225,9 @@ func TestSetTargets_AcrossMonths_IsOneTransaction(t *testing.T) {
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	now := func() time.Time { return time.Date(2026, 11, 15, 8, 0, 0, 0, time.UTC) }
 	h := command.NewSetTargetsHandler(tx, repo, onePerson{id: rep}, noProducts{}, func(context.Context, tenant.ID) (int, error) { return 330, nil }, now)
-	reach, err := leadscope.ResolveReach(ctx, underMe{manager: manager, rep: rep}, tenancy.ID(tid.String()), leadscope.ReachInput{MembershipID: manager, Team: true})
+	nodes, err := underMe{manager: manager, rep: rep}.Subtree(ctx, tenancy.ID(tid.String()), manager)
 	require.NoError(t, err)
+	reach := leadscope.ResolveReach(leadscope.ReachInput{MembershipID: manager, Team: true}, nodes)
 	v := func(n int64) *int64 { return &n }
 	spread := func(marchVersion int) command.SetTargetsCommand {
 		return command.SetTargetsCommand{TenantID: tid, Actor: membership.ID(manager), Reach: reach, Plans: []command.TargetPlanInput{
@@ -280,4 +282,44 @@ func (u underMe) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarch
 		return []hierarchy.Node{{ID: id}}, nil
 	}
 	return []hierarchy.Node{{ID: u.manager}, {ID: u.rep, Depth: 1}}, nil
+}
+
+// Two grids that name the same members in opposite order must not deadlock: the repository locks
+// and writes in one order (the member id's), whatever order the caller asked in.
+func TestTargetPlanRepository_UpdateByPeriodLocksInOneOrder(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewTargetPlanRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	a, b := membership.ID(uuid.NewString()), membership.ID(uuid.NewString())
+	period := targetplan.Period("2026-11")
+	now := nowUTC()
+
+	for round := range 10 {
+		period = targetplan.Period(fmt.Sprintf("2027-%02d", round+1))
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i, order := range [][]membership.ID{{a, b}, {b, a}} {
+			wg.Go(func() {
+				<-start
+				value := int64(100 * (i + 1))
+				errs[i] = repo.UpdateByPeriod(t.Context(), tid, period, order, func(plans map[membership.ID]*targetplan.Plan) (bool, error) {
+					for _, m := range order {
+						if _, err := plans[m].Set(targetplan.SetInput{ValuePaise: &value, Now: now}); err != nil {
+							return false, err
+						}
+					}
+					return true, nil
+				})
+			})
+		}
+		close(start)
+		wg.Wait()
+		for _, err := range errs {
+			if err != nil {
+				require.ErrorIs(t, err, targetplan.ErrVersionConflict, "round %d: a lost race is a version conflict, never a deadlock: %v", round, errs)
+			}
+		}
+	}
 }

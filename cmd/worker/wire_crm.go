@@ -1,0 +1,72 @@
+// wire_crm.go — the worker side of the CRM module: the purchased-lead ingest, the callback reminders,
+// the reminders' custody (ADR 0076 L4), the lead hand-over (ADR 0077) and the daily scans.
+package main
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/riverqueue/river"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
+	crmjobs "github.com/leadkart/leadkart-go/internal/crm/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
+	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
+)
+
+// wireCrm wires CRM's subscribers and jobs; handover is CRM's part of the leaver hand-over, built by
+// the hand-over wiring.
+func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.MemberHandoverSubscriber) (moduleWiring, error) {
+	pool, tx, logger, reminderTree := deps.Pool, deps.Tx, deps.Log, deps.Tree
+	crmLeads := crmadapters.NewCrmLeadRepository(pool, tx)
+	crmReminders := crmadapters.NewReminderRepository(pool, tx)
+	crmMatureScanner := crmadapters.NewMatureLeadScannerPG(pool, tx)
+	newCrmLeadID := func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }
+	newCrmReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
+	crmCreateReminder := crmcommand.NewCreateReminderHandler(crmLeads, crmReminders, tx, time.Now, newCrmReminderID)
+	crmIngest := crmsubscribers.NewPurchasedLeadIngestor(
+		crmcommand.NewIngestPurchasedLeadHandler(crmLeads, time.Now, newCrmLeadID))
+	crmImportCustomers := crmcommand.NewImportCustomersHandler(tx, crmLeads, crmLeads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), time.Now, newCrmLeadID, ids.NewV7)
+	crmHeldRowsReleased := crmsubscribers.NewHeldRowsReleasedSubscriber(crmImportCustomers, logger)
+	crmCallback := crmsubscribers.NewCallbackReminderCreator(crmCreateReminder)
+	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes
+	// it at creation, the membership events refresh it the moment a member leaves or returns, and the
+	// hourly custody sweep repairs the rest. All three read the shared tree reader.
+	reminderCustody := crmadapters.NewReminderCustodyPG(pool, tx)
+	crmMembershipCustody := crmsubscribers.NewMembershipCustodySubscriber(crmjobs.NewCustodyRefresher(reminderCustody, reminderTree))
+
+	// CRM mature-lead daily scan (BRD §4.7) — flags converted leads
+	// with no reorder activity in the configured window.
+	if err := river.AddWorkerSafely(workers, crmjobs.NewMatureLeadScanWorker(
+		crmMatureScanner, crmCreateReminder, logger, time.Now,
+	).WithCustody(reminderTree)); err != nil {
+		return moduleWiring{}, fmt.Errorf("register crm mature-lead scan worker: %w", err)
+	}
+	if err := river.AddWorkerSafely(workers, crmjobs.NewReminderCustodyWorker(
+		reminderCustody, reminderTree, logger,
+	)); err != nil {
+		return moduleWiring{}, fmt.Errorf("register crm reminder custody worker: %w", err)
+	}
+	return moduleWiring{
+		handlers: append(crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover), crmsubscribers.HeldRowsReleasedHandlers(crmHeldRowsReleased)...),
+		periodics: []*river.PeriodicJob{
+			river.NewPeriodicJob(
+				river.PeriodicInterval(crmjobs.MatureLeadScanInterval),
+				func() (river.JobArgs, *river.InsertOpts) {
+					return crmjobs.MatureLeadScanJob{}, nil
+				},
+				&river.PeriodicJobOpts{RunOnStart: false},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(crmjobs.ReminderCustodyInterval),
+				func() (river.JobArgs, *river.InsertOpts) {
+					return crmjobs.ReminderCustodyJob{}, nil
+				},
+				&river.PeriodicJobOpts{RunOnStart: true},
+			),
+		},
+	}, nil
+}

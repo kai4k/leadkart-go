@@ -13,12 +13,12 @@ import (
 
 func TestParseSource(t *testing.T) {
 	t.Parallel()
-	for _, ok := range []string{"purchased", "manual"} {
+	for _, ok := range []string{"purchased", "manual", "imported"} {
 		s, err := crmlead.ParseSource(ok)
 		require.NoError(t, err)
 		require.Equal(t, ok, s.String())
 	}
-	for _, bad := range []string{"", "imported", "Manual"} {
+	for _, bad := range []string{"", "Imported", "Manual"} {
 		_, err := crmlead.ParseSource(bad)
 		require.ErrorIs(t, err, crmlead.ErrInvalid, bad)
 	}
