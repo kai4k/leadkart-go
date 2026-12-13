@@ -121,7 +121,7 @@ func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 		{Key: "S2", Name: "Aster Pharma", Kind: "Manufacturer", State: "27"},
 		{Key: "S3", Name: "Clash Co", GSTIN: bulkTakenGSTIN},
 		{Key: "S4", Name: "Bad GSTIN", GSTIN: "27ABCDE", State: "Maharashtra", DrugLicence: bulkDrugLicence},
-		{Key: "S5", Name: "Nowhere"},
+		{Key: "S5", Name: "Nowhere", State: "Atlantis"}, // a wrong state is held; a missing one lands incomplete
 	}
 	want := []bulkimport.State{"created", "incomplete", "to_fix", "created", "to_fix"}
 
