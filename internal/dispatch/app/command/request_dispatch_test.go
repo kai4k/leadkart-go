@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
@@ -18,7 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-const stallAfter = 5 * time.Minute
+const stallAfter = messaging.SagaStallAfter
 
 // fakeAddress is CRM's answer: the customer's address facts. It counts its reads and notes the lead asked
 // for; the handler reads it before the note's own transaction (never inside one).
@@ -42,7 +43,7 @@ func (f *fakeAddress) AddressFacts(_ context.Context, _ tenant.ID, leadID string
 var addressed = command.AddressFacts{Name: "City Medicos", HasAddress: true, HasPincode: true}
 
 func newRequestHandler(repo consignmentnote.Repository, address command.CustomerAddressReader, now func() time.Time) command.RequestDispatchHandler {
-	return command.NewRequestDispatchHandler(repo, address, func() string { return ids.NewV7().String() }, now, stallAfter)
+	return command.NewRequestDispatchHandler(repo, address, func() string { return ids.NewV7().String() }, now, messaging.SagaStalled)
 }
 
 func requestCmd(tID tenant.ID, cnID consignmentnote.ID, actor membership.ID) command.RequestDispatchCommand {
@@ -175,7 +176,7 @@ func TestRequestDispatch_AStalledAttemptIsSentAgainWithTheSameID(t *testing.T) {
 	first, _ := repo.GetByID(t.Context(), tID, cnID)
 	attempt := first.DispatchAttemptID()
 
-	clock = clock.Add(stallAfter + time.Second)
+	clock = clock.Add(stallAfter) // the bound counts in (messaging.SagaStalled)
 	require.NoError(t, h.Handle(t.Context(), requestCmd(tID, cnID, actor)))
 
 	evs := requestedEvents(repo)

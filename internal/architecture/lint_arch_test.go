@@ -81,41 +81,34 @@ func TestArch_NoNolintWithoutReason(t *testing.T) {
 // same predicate (no fmt.Print* in internal/ production).
 
 // TestArch_NoTODOWithoutTicket asserts production TODO/FIXME comments cite
-// #NNN or ADR-NNNN. Budget: ≤ 30 ticketless TODOs total.
+// #NNN or ADR-NNNN. Strict since Task X5: no ceiling, every finding fails.
 //
-// Scope: production — test-file TODOs don't count against the debt ratchet.
+// Scope: production — test-file TODOs are not shipped code.
 func TestArch_NoTODOWithoutTicket(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoTODOWithoutTicket", checkNoTODOWithoutTicket)
+}
 
-	root := repoRoot(t)
-	todoRE := regexp.MustCompile(`(?i)\b(TODO|FIXME)\b[^:]*:?\s*(.*)$`)
-	ticketRE := regexp.MustCompile(`(?i)(#\d+|ADR[\s-]?\d+|TRACKED IN|WAVE)`)
-	var bad []string
+var (
+	todoRE       = regexp.MustCompile(`(?i)\b(TODO|FIXME)\b[^:]*:?\s*(.*)$`)
+	todoTicketRE = regexp.MustCompile(`(?i)(#\d+|ADR[\s-]?\d+|TRACKED IN|WAVE)`)
+)
 
-	walkGoFiles(t, filepath.Join(root, "internal"), false, func(path string, src []byte) {
+func checkNoTODOWithoutTicket(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		for i, ln := range strings.Split(string(src), "\n") {
-			if !strings.Contains(ln, "//") {
-				continue
-			}
 			idx := strings.Index(ln, "//")
 			if idx < 0 {
 				continue
 			}
-			comment := ln[idx:]
-			m := todoRE.FindStringSubmatch(comment)
-			if m == nil {
+			m := todoRE.FindStringSubmatch(ln[idx:])
+			if m == nil || todoTicketRE.MatchString(m[2]) {
 				continue
 			}
-			if ticketRE.MatchString(m[2]) {
-				continue
-			}
-			bad = append(bad, pathToSlash(path)+":"+itoa(i+1))
+			out = append(out, finding{key: rel, msg: "line " + itoa(i+1) + ": a TODO/FIXME must cite #NNN or ADR-NNNN"})
 		}
 	})
-
-	const ceiling = 30
-	if len(bad) > ceiling {
-		t.Fatalf("too many ticketless TODO/FIXME (> %d) — every TODO must cite #NNN or ADR-NNNN:\n  %s",
-			ceiling, strings.Join(bad[:20], "\n  "))
-	}
+	return out
 }

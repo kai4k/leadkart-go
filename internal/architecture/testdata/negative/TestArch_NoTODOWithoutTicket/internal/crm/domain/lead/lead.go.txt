@@ -1,0 +1,5 @@
+package lead
+
+// TODO: #123 a ticketed TODO is allowed.
+// FIXME: ADR-0086 so is one citing an ADR.
+func lead() {}

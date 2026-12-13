@@ -8,11 +8,10 @@
 package architecture_test
 
 import (
+	"bytes"
 	"go/ast"
 	"go/token"
-	"io/fs"
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -46,7 +45,7 @@ func isBridgeFile(rel string) bool {
 // sentinel, never a function (design §4.1: a bridge never calls a domain rule).
 func TestArch_BridgesImportOnlyQueriesAndPorts(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_BridgesImportOnlyQueriesAndPorts", checkBridgesImportOnlyQueriesAndPorts)
+	runGate(t, "TestArch_BridgesImportOnlyQueriesAndPorts", checkBridgesImportOnlyQueriesAndPorts)
 }
 
 func checkBridgesImportOnlyQueriesAndPorts(t *testing.T, root, ext string) []finding {
@@ -130,7 +129,7 @@ var poolFiles = map[string]bool{
 // the migrations) and the poolFiles' pgxpool.
 func TestArch_CmdHoldsNoSQL(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_CmdHoldsNoSQL", checkCmdHoldsNoSQL)
+	runGate(t, "TestArch_CmdHoldsNoSQL", checkCmdHoldsNoSQL)
 }
 
 func checkCmdHoldsNoSQL(t *testing.T, root, ext string) []finding {
@@ -176,7 +175,7 @@ func checkCmdHoldsNoSQL(t *testing.T, root, ext string) []finding {
 // file: bridges live in cmd/internal/bridges, in its bridge files.
 func TestArch_BridgesLiveInOnePackage(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_BridgesLiveInOnePackage", checkBridgesLiveInOnePackage)
+	runGate(t, "TestArch_BridgesLiveInOnePackage", checkBridgesLiveInOnePackage)
 }
 
 func checkBridgesLiveInOnePackage(t *testing.T, root, ext string) []finding {
@@ -256,7 +255,7 @@ func recvTypeName(recv *ast.FieldList) string {
 // when wiring (cmd/api, cmd/worker and bridges/*_wiring.go) runs a command or hands one, however
 // wrapped, to a bridge (constructing one with its New*Handler is wiring's job), or calls any Handle
 // but an HTTP route's.
-// It has no list, no ratchet and no relaxation: the negative fixture proves it can fail, and the
+// It has no list and no relaxation: the negative fixture proves it can fail, and the
 // repo holds no finding.
 //
 // Known limit: the gate is name-based (go/types over these packages costs ~45 s each), so it traces
@@ -266,12 +265,7 @@ func recvTypeName(recv *ast.FieldList) string {
 // module, against ADR 0086.
 func TestArch_BridgesCallNoCommand(t *testing.T) {
 	t.Parallel()
-	t.Run("negative_fixture_fails", func(t *testing.T) {
-		assertFixtureFindings(t, "TestArch_BridgesCallNoCommand", checkBridgesCallNoCommand)
-	})
-	for _, f := range checkBridgesCallNoCommand(t, repoRoot(t), ".go") {
-		t.Errorf("%s: %s", f.key, f.msg)
-	}
+	runGate(t, "TestArch_BridgesCallNoCommand", checkBridgesCallNoCommand)
 }
 
 func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
@@ -283,7 +277,7 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 	for _, dir := range []string{"cmd/api", "cmd/worker"} {
 		walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
 			if f := parseSource(t, rel, src); f != nil {
-				out = append(out, wiringRunsCommandFindings(rel, f, bridgeDecls)...)
+				out = append(out, wiringRunsCommandFindings(rel, src, f, bridgeDecls)...)
 			}
 		})
 	}
@@ -296,7 +290,7 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 			return
 		}
 		if strings.HasSuffix(rel, "_wiring.go") {
-			out = append(out, wiringRunsCommandFindings(rel, f, bridgeDecls)...)
+			out = append(out, wiringRunsCommandFindings(rel, src, f, bridgeDecls)...)
 			return
 		}
 		names := importsByName(f)
@@ -476,7 +470,7 @@ func (s wiringScope) clone() wiringScope {
 //
 // A bridge is a name of the bridges package; inside it, only a type or New* function the package declares.
 // Constructing a handler is wiring; running one is a write, and a cross-module write is a saga (ADR 0086).
-func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]string) []finding {
+func wiringRunsCommandFindings(rel string, src []byte, f *ast.File, bridgeDecls map[string]string) []finding {
 	names := importsByName(f)
 	isCommandPkg := func(x ast.Expr) bool {
 		id, ok := x.(*ast.Ident)
@@ -677,12 +671,14 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 	}
 	var out []finding
 	seen := map[string]bool{}
-	add := func(key, msg string) {
+	// add records the first finding of a key, with its line: a key such as <complex>.Handle(...) names no line.
+	add := func(at ast.Node, key, msg string) {
 		if !seen[key] {
 			seen[key] = true
-			out = append(out, finding{key: key, msg: msg})
+			out = append(out, finding{key: key, msg: "line " + strconv.Itoa(lineAt(f, src, at.Pos())) + ": " + msg})
 		}
 	}
+	consts := stringConsts(f)
 	const (
 		runs   = "wiring constructs command handlers and never runs one; a cross-module write is a saga (ADR 0086)"
 		handed = "a command handler is never handed to a bridge: a bridge binds queries only (ADR 0086)"
@@ -710,24 +706,19 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 					return true
 				}
 				if called[v] {
-					add(rel+":"+exprString(v.X)+".Handle", runs)
+					add(v, rel+":"+exprString(v.X)+".Handle", runs)
 				} else {
-					add(rel+":"+exprString(v.X)+".Handle:value", runs+": a Handle method value runs it wherever it is called")
+					add(v, rel+":"+exprString(v.X)+".Handle:value", runs+": a Handle method value runs it wherever it is called")
 				}
 			case *ast.CallExpr:
 				if toBridges(v.Fun) && slices.ContainsFunc(v.Args, func(a ast.Expr) bool { return holdsDeep(a, sc) }) {
-					add(rel+":"+exprString(v.Fun)+"(command)", handed)
+					add(v, rel+":"+exprString(v.Fun)+"(command)", handed)
 				}
-				// Whatever the receiver, wiring calls no Handle but an HTTP route's (a pattern literal first): a handler or
+				// Whatever the receiver, wiring calls no Handle but an HTTP route's (a route pattern first): a handler or
 				// subscriber that reached this code untraced (a helper's return value) runs from no wiring code either.
 				if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Handle" && !throughCommands(sel.X) && !holds(sel.X, sc) {
-					pattern := false
-					if len(v.Args) > 0 {
-						lit, ok := v.Args[0].(*ast.BasicLit)
-						pattern = ok && lit.Kind == token.STRING
-					}
-					if !pattern {
-						add(rel+":"+exprString(sel.X)+".Handle(...)", "wiring runs no handler: its only Handle calls are HTTP routes, with a pattern literal first; a subscriber runs from the router (ADR 0086)")
+					if len(v.Args) == 0 || !routePattern(v.Args[0], consts) {
+						add(v, rel+":"+exprString(sel.X)+".Handle(...)", "wiring runs no handler: its only Handle calls are HTTP routes, with a route pattern first (a string literal, a + concatenation with one, or a string const of the file); a subscriber runs from the router, a query call belongs in a bridge file, and a job runs from the scheduler (ADR 0086)")
 					}
 				}
 			case *ast.CompositeLit:
@@ -739,13 +730,13 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 						el = kv.Value
 					}
 					if holdsDeep(el, sc) {
-						add(rel+":"+exprString(v.Type)+"{command}", handed)
+						add(el, rel+":"+exprString(v.Type)+"{command}", handed)
 					}
 				}
 			case *ast.AssignStmt:
 				for i, lhs := range v.Lhs {
 					if sel, ok := lhs.(*ast.SelectorExpr); ok && i < len(v.Rhs) && sc.bridge[rootName(sel)] && holdsDeep(v.Rhs[i], sc) {
-						add(rel+":"+exprString(sel)+"=command", handed)
+						add(v, rel+":"+exprString(sel)+"=command", handed)
 					}
 				}
 			}
@@ -753,6 +744,58 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 		})
 	}
 	return out
+}
+
+// routePattern reports an HTTP route pattern: a string literal, a + concatenation with a pattern
+// operand, or a name in consts (the string consts the file declares).
+func routePattern(e ast.Expr, consts map[string]bool) bool {
+	switch v := e.(type) {
+	case *ast.BasicLit:
+		return v.Kind == token.STRING
+	case *ast.Ident:
+		return consts[v.Name]
+	case *ast.ParenExpr:
+		return routePattern(v.X, consts)
+	case *ast.BinaryExpr:
+		if v.Op != token.ADD {
+			return false
+		}
+		return routePattern(v.X, consts) || routePattern(v.Y, consts)
+	}
+	return false
+}
+
+// stringConsts returns the package-level consts of f whose value is a route pattern (a string literal, or
+// built from one and the consts declared before it).
+func stringConsts(f *ast.File) map[string]bool {
+	out := map[string]bool{}
+	for _, decl := range f.Decls {
+		g, ok := decl.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range g.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, nm := range vs.Names {
+				if i < len(vs.Values) && routePattern(vs.Values[i], out) {
+					out[nm.Name] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// lineAt is the 1-based line of pos in src, the source f was parsed from.
+func lineAt(f *ast.File, src []byte, pos token.Pos) int {
+	off := int(pos - f.FileStart)
+	if off < 0 || off > len(src) {
+		return 0
+	}
+	return 1 + bytes.Count(src[:off], []byte("\n"))
 }
 
 // rootName is the first identifier of a selector chain ("" otherwise).
@@ -883,40 +926,49 @@ func declaredNamesWhere(t *testing.T, root, ext, dir string, keep func(rel strin
 }
 
 // TestArch_TransactorPoolIsForTheCompositionRoot fails on a call of `.Pool()` in a production file
-// under internal/ outside the pg package (which defines it) and pgtest: pg.Transactor.Pool hands the
-// pool to a composition-root builder (cmd wiring, the bridge builders), never to a module.
-// arch-test:no-negative-fixture (RED proof: add `tx.Pool()` to any module file and this test fails on it)
+// under internal/ outside the pg package (which defines it) and pgtest, and in a bridge file of
+// cmd/internal/bridges (one not named *_wiring.go): pg.Transactor.Pool hands the pool to a
+// composition-root builder (cmd wiring, the bridge builders in *_wiring.go), never to a module or a
+// bridge.
 func TestArch_TransactorPoolIsForTheCompositionRoot(t *testing.T) {
 	t.Parallel()
-	root := repoRoot(t)
-	err := filepath.WalkDir(filepath.Join(root, "internal"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
-			return err
-		}
-		rel, _ := filepath.Rel(root, p)
-		rel = filepath.ToSlash(rel)
-		if strings.HasPrefix(rel, "internal/common/pg/") || strings.HasPrefix(rel, "internal/common/pgtest/") {
-			return nil
-		}
-		src, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
+	runGate(t, "TestArch_TransactorPoolIsForTheCompositionRoot", checkTransactorPoolIsForTheCompositionRoot)
+}
+
+func checkTransactorPoolIsForTheCompositionRoot(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	visit := func(rel string, src []byte) {
 		f := parseSource(t, rel, src)
 		if f == nil {
-			return nil
+			return
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if c, ok := n.(*ast.CallExpr); ok && len(c.Args) == 0 {
 				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Pool" {
-					t.Errorf("%s calls .Pool(): the pool is for the composition root (cmd), not a module", rel)
+					out = append(out, finding{key: rel, msg: "calls .Pool() on line " + strconv.Itoa(lineAt(f, src, c.Pos())) +
+						": the pool is for the composition root (cmd wiring, bridges/*_wiring.go), not a module or a bridge"})
+					return false
 				}
 			}
 			return true
 		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
+	// Every production source, integration-tagged and generated ones included.
+	for _, sub := range []string{"internal", bridgesDir} {
+		walkFilesByExt(t, filepath.Join(root, filepath.FromSlash(sub)), ext, func(p string, src []byte) {
+			relPath, err := filepath.Rel(root, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rel := strings.TrimSuffix(filepath.ToSlash(relPath), ext) + ".go"
+			switch {
+			case strings.HasSuffix(rel, "_test.go"), strings.HasPrefix(rel, "internal/common/pg/"), strings.HasPrefix(rel, "internal/common/pgtest/"):
+			case strings.HasPrefix(rel, bridgesDir+"/") && strings.HasSuffix(rel, "_wiring.go"):
+			default:
+				visit(rel, src)
+			}
+		})
+	}
+	return out
 }

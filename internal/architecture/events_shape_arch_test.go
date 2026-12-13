@@ -15,7 +15,7 @@ import (
 // that multiplexes facts behind a discriminator is several events in one.
 func TestArch_NoActionDiscriminatorInEvents(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_NoActionDiscriminatorInEvents", checkNoActionDiscriminatorInEvents)
+	runGate(t, "TestArch_NoActionDiscriminatorInEvents", checkNoActionDiscriminatorInEvents)
 }
 
 func checkNoActionDiscriminatorInEvents(t *testing.T, root, ext string) []finding {
@@ -95,7 +95,7 @@ var importableAggregates = map[string]string{
 // does not call record(Registered{…}).
 func TestArch_ImportableAggregatesRecordRegistered(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_ImportableAggregatesRecordRegistered", checkImportableAggregatesRecordRegistered)
+	runGate(t, "TestArch_ImportableAggregatesRecordRegistered", checkImportableAggregatesRecordRegistered)
 }
 
 func checkImportableAggregatesRecordRegistered(t *testing.T, root, ext string) []finding {

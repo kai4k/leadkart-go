@@ -28,3 +28,8 @@ cmd/internal/bridges/typed_relay.go:event-handler:func(*crmevents.CrmCallLoggedV
 cmd/internal/bridges/cqrs_relay.go:cqrs.EventHandler
 cmd/internal/bridges/fn_relay.go:event-handler:func(any)
 cmd/api/wire_leaks.go:sub.Handle(...)
+cmd/api/wire_orders.go:q.Handle(...)
+cmd/api/wire_names.go:orders.Queries.List.Handle(...)
+cmd/api/wire_names.go:q.h.Queries.List.Handle(...)
+cmd/api/wire_leaks.go:byVar.Handle(...)
+cmd/api/wire_leaks.go:byConcat.Handle(...)

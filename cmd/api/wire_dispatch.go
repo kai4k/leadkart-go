@@ -23,7 +23,7 @@ import (
 // wireDispatch wires the Dispatch module per ADR 0063 (BRD §6.6). It shares the pool + transactor. The
 // dispatch is a saga with the note as its initiator (design X4E §2): the request command records the note
 // dispatching and nothing else (Orders and Inventory answer by event, wired in the worker), and the status
-// transitions use the repository's own UpdateByID tx. The stall bound is [messaging.SagaStallAfter].
+// transitions use the repository's own UpdateByID tx. The stall rule is [messaging.SagaStalled].
 func wireDispatch(deps hostDeps) dispatchapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	repo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
@@ -33,7 +33,7 @@ func wireDispatch(deps hostDeps) dispatchapp.Application {
 	// and reads `stalled` on the injected clock
 	noteReads := []dispatchquery.Option{
 		dispatchquery.WithNames(ordersadapters.NewOrderNumbers(pool, tx), crmadapters.NewLeadDirectory(pool, tx)),
-		dispatchquery.WithStall(now, messaging.SagaStallAfter),
+		dispatchquery.WithStall(now, messaging.SagaStalled),
 	}
 	// goods leave only for a customer with an address and a pincode (CRM's query, read before the note's own tx)
 	customerAddress := bridges.CustomerAddress{Facts: crmquery.NewLeadAddressFactsHandler(crmadapters.NewLeadDirectory(pool, tx))}
@@ -45,7 +45,7 @@ func wireDispatch(deps hostDeps) dispatchapp.Application {
 		OrderLeads:      bridges.NewOrderLeads(tx),
 		Commands: dispatchapp.Commands{
 			CreateConsignmentNote: dispatchcommand.NewCreateConsignmentNoteHandler(tx, repo, now, newID),
-			RequestDispatch:       dispatchcommand.NewRequestDispatchHandler(repo, customerAddress, newAttemptID, now, messaging.SagaStallAfter),
+			RequestDispatch:       dispatchcommand.NewRequestDispatchHandler(repo, customerAddress, newAttemptID, now, messaging.SagaStalled),
 			MarkInTransit:         dispatchcommand.NewMarkInTransitHandler(repo, now),
 			MarkDelivered:         dispatchcommand.NewMarkDeliveredHandler(repo, now),
 			MarkFailed:            dispatchcommand.NewMarkFailedHandler(repo, now),

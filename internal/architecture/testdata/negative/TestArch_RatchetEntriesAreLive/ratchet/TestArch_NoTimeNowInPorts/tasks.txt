@@ -1,3 +1,0 @@
-# Fixture: a file that names its owner.
-# Owner N3 (M2).
-internal/tasks/ports/gone.go

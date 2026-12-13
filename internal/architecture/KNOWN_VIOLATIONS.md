@@ -1,10 +1,10 @@
 # Known violations — architectural fitness-function suite
 
-This file tracks intentional `t.Skip(...)` decisions in the
-`internal/architecture/` suite (Ford / Parsons / Kua canon — see
-`doc.go`). Per the suite's process discipline: prefer fix-the-violation
-over skip-the-test; reach for the skip path only when the violation is
-invasive (>50 LOC) and a separate cleanup PR is the right scope.
+This file records the relaxations (categorical allowlists, each with its
+rationale) of the `internal/architecture/` suite (Ford / Parsons / Kua
+canon — see `doc.go`) and its history. Since Task X5 every gate is strict:
+no ratchet, no known-findings file, no ceiling and no skip path. A gate the
+tree fails is fixed in the code; an allowlist is never grown to pass one.
 
 ## Current state — 2026-05-25 (full closure)
 
@@ -73,12 +73,12 @@ review rejects it.
 | `TestArch_ConstructorsEnumerateAllDeps` | `internal/identity/app/app.go`, `internal/inventory/app/app.go`, `internal/platform/app/app.go` | Per-module Application facades compose sub-constructors through keyword-argument structs. |
 | `TestArch_CursorParamsCanonical` | `GET /api/v1/search`, `GET /api/v1/users/search` | Typeahead and omni-search take a hard `limit` cap, not a page size (ADR 0040). |
 | `TestArch_EveryAuthenticatedRouteHasMiddleware` | `GET /{$}`, `GET /favicon.ico`, `GET /docs`, `GET /docs/`, `GET /openapi.yaml`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`, `POST /api/v1/auth/login/companies`, `POST /api/v1/auth/login/company` | Public routes without an auth gate: sign-in, refresh, logout-adjacent, docs and the root redirect. Asserted exactly: a listed route that gains a gate fails too. |
-| `TestArch_EveryNamedQueryHasGoCaller` | `ListAuditEventsForTenant` | Queries kept in the catalogue ahead of their consumer; each entry is removed when the consumer ships. |
 | `TestArch_HTTPTimeoutsSetExplicit` | `internal/common/obs/admin.go` | The pprof admin server omits ReadTimeout for streaming probes. |
 | `TestArch_ListHandlersBoundedByPaginationShape` | `handleListSessions`, `handleListTenantsByFilter`, `handleListPersonMemberships`, `handleSearch`, `handleSearchMembers`, `handleListImpersonationSessions`, `handleListScheduleClasses`, `handleListGSTRates`, `handleListRoles`, `handleListAllTenants`, `handleListUsers`, `handleListProducts`, `handleListBatchesForProduct`, `handleListBatchMovements`, `handleListUnverifiedContacts`, `handleListPayments`, `handleListCreditNotes`, `handleListProductCategories` | List handlers bounded by a domain invariant or another pagination shape; each entry cites its bound. |
 | `TestArch_MutatorsEmitEventsOnStateChange` | `PullEvents`, `Validate`, `IsActive`, `IsDeleted`, `Equal` | Methods that carry state but emit no event by design (the drain, validators, is-getters). |
 | `TestArch_MutatorsEmitEventsOnStateChange` | `Batch ApplyMovement`, `Batch applyOutbound`, `Batch applyQuarantineMovement`, `Role ChangeHierarchyLevel`, `Order AttachInvoice`, `Order AttachConsignment`, `Product applyCatalogueUpdates`, `Product applyExtendedUpdates` | Aggregate methods whose event is recorded by a paired ledger aggregate or by the state-machine advance (ADR 0058, ADR 0063 §4). |
 | `TestArch_NoBareTenantIDStrings` | `internal/common/email/gateway.go`, `internal/identity/ports/subscribers/revoke_families.go`, `internal/common/pg/rlstest/rlstest.go`, `internal/common/pg/tenancy.go`, `internal/common/pg/transactor.go` | Substrate boundaries where the tenant id is a plain string (email gateway, Watermill metadata, pg tenancy and transactor); callers convert tenant.ID at the boundary (ADR 0047). |
+| `TestArch_NoByXPathLookups` | `/api/v1/tenants/by-slug/{slug}` | /api/v1/tenants/by-slug/{slug} keeps its path shape for the v0.2 FE contract (ADR 0052; removal in v0.4+). |
 | `TestArch_NoCrossModuleImports` | `github.com/leadkart/leadkart-go/internal/identity/domain/tenant`, `github.com/leadkart/leadkart-go/internal/identity/domain/membership`, `github.com/leadkart/leadkart-go/internal/identity/domain/permission`, `github.com/leadkart/leadkart-go/internal/identity/ports/authn`, `github.com/leadkart/leadkart-go/internal/common/actclaim` | The identity packages every module may import, a closed list (Vernon IDDD ch. 13 Shared Kernel, ADR 0051). |
 | `TestArch_NoCrossSchemaJoins` | `common`, `app`, `pg_catalog`, `information_schema`, `public`, `shared` | Schemas that are no module's private schema: common, app, catalog schemas and shared reference data (BRD §8.5). |
 | `TestArch_NoGoroutinesInDomain` | `internal/identity/domain/permission/permission.go` | The permission catalogue is a Flyweight intern guarded by sync.Once; it spawns no goroutine (Vernon IDDD ch. 6, Gang of Four Flyweight). |
@@ -131,7 +131,7 @@ Uber goleak README, Khorikov *Unit Testing* §8.
 | TD10 | `TestArch_NoNetListenInTests` | `httptest.NewServer` over raw `net.Listen` | 0 violations; gate live. |
 | TD11 | `TestArch_NoOutboundHTTPInUnitTests` | No real HTTP from unit tests (use httptest) | 0 violations; gate live. |
 | TD12 | `TestArch_NoPgxImportInUnitTests` | pgx/pgxpool only in `*_integration_test.go` (with goleak + testcontainers safety net) | 10 hits; allow-list closes them (canonical pg pkg + module-local arch tests inspect pgx as their subject). |
-| TD13 | `TestArch_NoUnconditionalTSkipWithoutMarker` | `t.Skip(...)` needs `known violation:` / `arch-test:` marker OR conditional | 0 violations; gate live. |
+| TD13 | `TestArch_NoUnconditionalTSkip` (was `…WithoutMarker`) | A `t.Skip` / `t.Skipf` / `t.SkipNow` no `if` / `switch` / `select` guards (read from the syntax tree); no marker excuses one (Task X5) | X5 deleted the one placeholder it found (`internal/tasks/adapters/keyset_explain_integration_test.go`; `TestWorkItemWebReads_UseTheirIndexesUnderCustomAndGenericPlans` gates the same reads). |
 | TD14 | `TestArch_NoTestRetryLoops` | Replace `for { sleep; if check { break } }` with synctest / ctx-wait; `arch-test:wait-justified` annotation allowed | 4 sites annotated (1 cmd/api + 3 common/messaging — all bounded by deadline, cross-driver). |
 | TD15 | `TestArch_IntegrationTestsHaveTimeout` | Every integration `Test*` wraps in `context.WithTimeout(t.Context(), N)` OR `arch-test:no-timeout-needed` | 22 sites; inventory + platform + crm adapters wrapped at 30s; cmd/api fixtures + messaging file-level annotated (existing internal timeouts in fixture). |
 | TD16 | `TestArch_IntegrationHTTPViaHttptest` | HTTP integration via `httptest.NewServer` not raw `http.Client`; `arch-test:http-justified` for fixture-wrapped cases | 2 sites, annotated: cmd/api/slug_lookup_e2e_test.go uses `f.URL` from the fixture; cmd/api/workbook_import_e2e_test.go drives the importer CLI's client over the fixture's real server. |
@@ -148,23 +148,21 @@ Uber goleak README, Khorikov *Unit Testing* §8.
 
 `internal/common/cache/facade_test.go:TestFacade_Singleflight_CoalescesConcurrentMisses` was flaking under heavy parallel load (50ms sleep insufficient on slow CI). Replaced with `sync.WaitGroup` start-gate + bumped synchronisation budget to 500ms with godoc rationale. Verified via `go test -count=10`: stable. Not technically test-discipline (no TD rule flagged), but the singleflight contract under test deserves a reliable gate.
 
-## How to add an entry to this file
+## When a gate is red
 
-1. Hit a red TestArch_*.
-2. Diagnose the root cause. **Fix the violation in the same PR** — the
-   skip path is a last resort.
-3. If, after sustained effort, the violation is genuinely invasive
-   (>50 LOC of cross-cutting refactor) AND would break the PR's
-   coherence, append a `t.Skip("known violation: <reason> — tracked in
-   KNOWN_VIOLATIONS.md")` line + add a row in a new "Live skip
-   register" section (currently EMPTY — the register being empty is
-   the load-bearing invariant of this file).
-4. The next PR that closes the violation removes BOTH the `t.Skip` AND
-   its row here.
+1. Diagnose the root cause and **fix the code in the same change**. There
+   is no skip path, no ratchet and no ceiling: a red gate is never parked.
+2. If the fix is large or crosses modules, stop and take it to the owner;
+   do not weaken the gate or grow an allowlist.
+3. A new allowlist is a categorical relaxation (never a list of debt to
+   shrink): it carries an `// arch-relaxation: <Test> | <why>` comment,
+   and `go run ./scripts/archrelaxations -w` records it above.
 
-## Live skip register
+## Pending baseline
 
-| Test | Owner | Reason | Removed by |
+The one gate state still pending, owned by the task named.
+
+| Test | Owner | Reason | Closed by |
 |---|---|---|---|
 | `internal/architecture` `TestArch_ReleasedEventSchemasAreStable`, `TestArch_EveryEventTopicIsPinned` | X6 | The golden file `testdata/released_events.txt` holds no baseline and carries the `LK_EVENTS_BASELINE_PENDING` header, so both gates compare nothing (ADR 0082). Task F1 checks the marker is gone: `grep -L LK_EVENTS_BASELINE_PENDING internal/architecture/testdata/released_events.txt` must list the file. | X6 records the baseline (`LK_RECORD_EVENTS=1`) and the marker goes with it. |
 

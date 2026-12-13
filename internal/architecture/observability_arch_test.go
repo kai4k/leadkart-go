@@ -49,11 +49,11 @@ import (
 // the message text references error / fail / reject / deny / blocked /
 // lock (those are diagnostic, not narrative).
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
-// Ratcheted (Task 0.4, design §4.11 M4): ports/subscribers joined the gate — every function
-// there, through slog or an injected logger — with its two success-path logs listed.
+// Strict since Task X5 (design §4.11 M4): ports/subscribers joined the gate at Task 0.4 — every function
+// there, through slog or an injected logger.
 func TestArch_NoInfoLogOnHandlerSuccessPath(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_NoInfoLogOnHandlerSuccessPath", checkNoInfoLogOnHandlerSuccessPath)
+	runGate(t, "TestArch_NoInfoLogOnHandlerSuccessPath", checkNoInfoLogOnHandlerSuccessPath)
 }
 
 func checkNoInfoLogOnHandlerSuccessPath(t *testing.T, root, ext string) []finding {

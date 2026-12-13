@@ -92,3 +92,12 @@ func subFn() func(context.Context, any) error {
 }
 
 func viaHelper() { _ = bridges.NewFnRelay(subFn()) }
+
+// A first argument that is no pattern (a variable, a concatenation of two variables) is no route: the
+// call runs a handler.
+var notARoute = "x"
+
+func handleUntraced(byVar, byConcat interface{ Handle(any, any) error }, a, b string) {
+	_ = byVar.Handle(notARoute, nil)
+	_ = byConcat.Handle(a+b, nil)
+}

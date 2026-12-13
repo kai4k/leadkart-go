@@ -34,7 +34,7 @@ Purchase published seven `*_changed.v1` topics that carried an `Action string`: 
 
 **Tasks deliberately ignores `crm.leads_registered.v1`.** Registration creates no follow-up task; the follow-up stays on `lead_assigned`. This is recorded here so a reader who looks for the subscriber knows it was a decision, not an omission.
 
-**What is built, and what is still to do.** The aggregates that do not yet record `Registered` are the lines of `internal/architecture/testdata/ratchet/TestArch_ImportableAggregatesRecordRegistered/`; a stale line fails the gate, each lane deletes its own, and X5 leaves the directory empty. The Notifications subscriber follows the Identity event (Lane N, N1, after IDb2).
+**What is built, and what is still to do.** Every importable aggregate records `Registered`: `TestArch_ImportableAggregatesRecordRegistered` is strict since Task X5 (the per-lane ratchet lines that tracked the gap are gone with the ratchet itself). The Notifications subscriber follows the Identity event (Lane N, N1, after IDb2).
 
 ## Fitness function
 

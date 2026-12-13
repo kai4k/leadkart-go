@@ -6,12 +6,14 @@
 // codebase may drift from it silently.
 //
 // This test parses every accepted ADR under docs/adr/ and enforces one
-// of three declared states:
+// of two declared states:
 //
-//  1. ACTIVE: the ADR contains a `## Fitness function` section that
-//     names a TestArch_* (or TestMeta_*) test which exists in the
-//     codebase. Verified by scanning the entire repository's
-//     `func TestArch_` + `func TestMeta_` declarations.
+//  1. ACTIVE: the ADR contains a `## Fitness function` section, and every
+//     test that section names exists in the repository (any `func Test…`
+//     of a *_test.go file: TestArch_, TestMeta_, TestE2E_ and unit tests
+//     alike). A name holding `*` is a pattern and must match at least
+//     one test (`*` anywhere, as a glob). There is no escape: the
+//     history of a removed test lives outside the section.
 //
 //  2. CONVENTION-ONLY: the ADR contains the exact marker
 //     `**Fitness function:** convention-only — not mechanically
@@ -20,11 +22,8 @@
 //     (e.g. naming conventions, ADR review cadence) that cannot be
 //     mechanically encoded.
 //
-//  3. GRANDFATHERED: the ADR contains the marker
-//     `**Fitness function:** TBD — grandfathered`. AT MOST 5 ADRs
-//     may carry this marker at any time. The ratchet forces gradual
-//     closure of the gap — once the backlog drops below 5 the cap
-//     stays at the new floor (this test tracks the live count).
+// There is no third state: the "TBD — grandfathered" marker and its cap
+// were removed at Task X5, so an ADR without a fitness function fails.
 //
 // Status filter: only ADRs whose status line starts with `Accepted`
 // are evaluated. `Superseded by *` ADRs are exempt (their replacement
@@ -33,7 +32,9 @@
 package architecture_test
 
 import (
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -41,142 +42,133 @@ import (
 	"testing"
 )
 
-// grandfatheredCap is the upper bound on ADRs marked "TBD —
-// grandfathered". Lowering this number is the canonical "close the
-// gap" move — every PR that adds a real fitness function to a
-// grandfathered ADR should subtract 1 from this constant.
-//
-// History:
-//   - 2026-05-24 — initial 19-test suite landed; backfill sweep
-//     marked the remaining ADRs as convention-only or TBD.
-const grandfatheredCap = 5
-
 // ----------------------------------------------------------------------------
 // Test 19: TestMeta_EveryAcceptedADRHasFitnessFunctionRef
 // ----------------------------------------------------------------------------
 func TestMeta_EveryAcceptedADRHasFitnessFunctionRef(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestMeta_EveryAcceptedADRHasFitnessFunctionRef", checkADRFitnessFunctionRefs)
+}
 
-	// 1) Discover every TestArch_* / TestMeta_* declared anywhere in
-	//    the repo. The meta-test trusts the test discovery, not the
-	//    ADR — so a stale reference in an ADR pointing to a deleted
-	//    test fails this gate.
-	knownTests := discoverTestArchNames(t)
+var (
+	adrStatusAcceptedRE = regexp.MustCompile(`(?m)^\*\*Status:\*\*\s*Accepted`)
+	adrConventionRE     = regexp.MustCompile(`\*\*Fitness function:\*\*\s*convention-only`)
+	adrFitnessHeadingRE = regexp.MustCompile(`(?m)^##\s+Fitness function\b.*$`)
+	adrNextHeadingRE    = regexp.MustCompile(`(?m)^##\s`)
+	// adrTestNameRE matches a test name, or a glob of test names (`*` anywhere, path.Match semantics).
+	adrTestNameRE = regexp.MustCompile(`\bTest[A-Z0-9_][A-Za-z0-9_*]*`)
+	testFuncRE    = regexp.MustCompile(`(?m)^func\s+(Test[A-Z0-9_]\w*)\s*\(`)
+)
 
-	// 2) Walk every ADR file.
-	entries, err := os.ReadDir(adrDir(t))
+// checkADRFitnessFunctionRefs reads the ADRs under root/docs/adr and the tests under root/internal,
+// root/cmd and root/scripts (sources named *_test + ext). Keys: "docs/adr/<file>:<name>" for a name
+// that resolves to no test, "…:names-no-test" for a Fitness function section that names none, and
+// "…:no-state" for an Accepted ADR with neither the section nor the convention-only marker.
+func checkADRFitnessFunctionRefs(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	tests := discoverTestNames(t, root, ext)
+	entries, err := os.ReadDir(filepath.Join(root, "docs", "adr"))
 	if err != nil {
 		t.Fatalf("read docs/adr: %v", err)
 	}
-
-	statusAcceptedRE := regexp.MustCompile(`(?m)^\*\*Status:\*\*\s*Accepted`)
-	conventionRE := regexp.MustCompile(`\*\*Fitness function:\*\*\s*convention-only`)
-	grandfatheredRE := regexp.MustCompile(`\*\*Fitness function:\*\*\s*TBD\s*—\s*grandfathered`)
-	fitnessSectionRE := regexp.MustCompile(`(?m)^##\s+Fitness function\b`)
-	testNameRE := regexp.MustCompile(`\bTest(Arch|Meta)_[A-Z]\w*`)
-
-	type missing struct {
-		file   string
-		reason string
-	}
-	var (
-		missingList   []missing
-		grandfathered []string
-		danglingRefs  []string
-	)
-
+	var out []finding
 	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
 		name := e.Name()
-		if !strings.HasSuffix(name, ".md") || strings.EqualFold(name, "README.md") {
+		if e.IsDir() || !strings.HasSuffix(name, ".md") || strings.EqualFold(name, "README.md") {
 			continue
 		}
-		path := filepath.Join(adrDir(t), name)
-		raw, rerr := os.ReadFile(path)
-		if rerr != nil {
-			t.Errorf("read %s: %v", path, rerr)
+		raw, err := os.ReadFile(filepath.Join(root, "docs", "adr", name))
+		if err != nil {
+			t.Fatalf("read docs/adr/%s: %v", name, err)
+		}
+		text, key := string(raw), "docs/adr/"+name
+		if !adrStatusAcceptedRE.MatchString(text) || adrConventionRE.MatchString(text) {
 			continue
 		}
-		text := string(raw)
-
-		// Only enforce against Accepted ADRs. Superseded entries
-		// inherit discipline from their replacement.
-		if !statusAcceptedRE.MatchString(text) {
+		section, ok := fitnessSection(text)
+		if !ok {
+			out = append(out, finding{key: key + ":no-state", msg: "an Accepted ADR needs a `## Fitness function` section naming its tests, or the `**Fitness function:** convention-only` marker with a rationale"})
 			continue
 		}
-
-		// State 2: convention-only marker.
-		if conventionRE.MatchString(text) {
-			continue
-		}
-		// State 3: grandfathered marker — count + continue.
-		if grandfatheredRE.MatchString(text) {
-			grandfathered = append(grandfathered, name)
-			continue
-		}
-		// State 1: fitness function section referencing a known test.
-		if fitnessSectionRE.MatchString(text) {
-			refs := testNameRE.FindAllString(text, -1)
-			if len(refs) == 0 {
-				missingList = append(missingList, missing{
-					file:   name,
-					reason: "`## Fitness function` section present but names no TestArch_* / TestMeta_* test",
-				})
-				continue
+		named := 0
+		for _, m := range adrTestNameRE.FindAllStringIndex(section, -1) {
+			ref := section[m[0]:m[1]]
+			named++
+			if !testResolves(ref, tests) {
+				out = append(out, finding{key: key + ":" + ref, msg: "the Fitness function section names a test that does not exist (a `*` pattern must match one); restore the test or fix the reference"})
 			}
-			anyKnown := false
-			for _, ref := range refs {
-				if knownTests[ref] {
-					anyKnown = true
-					break
+		}
+		if named == 0 {
+			out = append(out, finding{key: key + ":names-no-test", msg: "the `## Fitness function` section names no test"})
+		}
+	}
+	return out
+}
+
+// fitnessSection returns the text of the ADR's `## Fitness function` section, up to the next level-2 heading.
+func fitnessSection(text string) (string, bool) {
+	loc := adrFitnessHeadingRE.FindStringIndex(text)
+	if loc == nil {
+		return "", false
+	}
+	body := text[loc[1]:]
+	if next := adrNextHeadingRE.FindStringIndex(body); next != nil {
+		body = body[:next[0]]
+	}
+	return body, true
+}
+
+// testResolves reports whether ref names a test, or, holding a `*`, matches at least one as a glob
+// (path.Match: `*` anywhere, so `TestE2E_*Saga_*` needs a Saga test, not just any e2e test).
+func testResolves(ref string, tests map[string]bool) bool {
+	if !strings.Contains(ref, "*") {
+		return tests[ref]
+	}
+	for name := range tests {
+		if ok, _ := path.Match(ref, name); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// discoverTestNames returns every `func Test…` declared in a source named *_test + ext under root's
+// internal/, cmd/ and scripts/ (build tags ignored: an integration or e2e test counts).
+func discoverTestNames(t *testing.T, root, ext string) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	for _, sub := range []string{"internal", "cmd", "scripts"} {
+		dir := filepath.Join(root, sub)
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if p != dir && (d.Name() == "testdata" || d.Name() == "vendor" || strings.HasPrefix(d.Name(), ".")) {
+					return filepath.SkipDir
 				}
+				return nil
 			}
-			if !anyKnown {
-				danglingRefs = append(danglingRefs, name+" -> "+strings.Join(refs, ","))
+			if !strings.HasSuffix(p, "_test"+ext) {
+				return nil
 			}
-			continue
-		}
-
-		// No state declared — violation.
-		missingList = append(missingList, missing{
-			file:   name,
-			reason: "no `## Fitness function` section + no `**Fitness function:** convention-only` marker + no `**Fitness function:** TBD — grandfathered` marker",
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			for _, m := range testFuncRE.FindAllStringSubmatch(string(raw), -1) {
+				out[m[1]] = true
+			}
+			return nil
 		})
-	}
-
-	if len(grandfathered) > grandfatheredCap {
-		t.Errorf("GRANDFATHERED-CAP BREACH — %d ADRs carry the `TBD — grandfathered` marker (cap = %d)", len(grandfathered), grandfatheredCap)
-		t.Logf("Each PR that adds a fitness function to a grandfathered ADR")
-		t.Logf("should ALSO decrement grandfatheredCap in this test — that's")
-		t.Logf("the canonical 'gap-closure' ratchet (Ford / Parsons / Kua).")
-		for _, g := range grandfathered {
-			t.Logf("  grandfathered: %s", g)
+		if err != nil {
+			t.Fatalf("walk %s: %v", dir, err)
 		}
 	}
-
-	if len(missingList) > 0 {
-		t.Logf("ADR FITNESS-FUNCTION MARKER VIOLATIONS — %d", len(missingList))
-		t.Logf("Per the meta-test contract: every Accepted ADR must declare")
-		t.Logf("ONE of three states:")
-		t.Logf("  (1) `## Fitness function` section naming a TestArch_*/TestMeta_* test")
-		t.Logf("  (2) `**Fitness function:** convention-only — not mechanically expressible` + 1-2 sentence rationale")
-		t.Logf("  (3) `**Fitness function:** TBD — grandfathered` (max %d ADRs)", grandfatheredCap)
-		for _, m := range missingList {
-			t.Errorf("%s — %s", m.file, m.reason)
-		}
-	}
-
-	if len(danglingRefs) > 0 {
-		t.Logf("ADR DANGLING-TEST-REFERENCE VIOLATIONS — %d", len(danglingRefs))
-		t.Logf("These ADRs declare `## Fitness function` and name TestArch_*/TestMeta_*")
-		t.Logf("tests, but none of those tests exist in the repo. Either restore")
-		t.Logf("the test or update the ADR's reference.")
-		for _, d := range danglingRefs {
-			t.Errorf("%s", d)
-		}
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
@@ -284,46 +276,6 @@ func TestMeta_EveryFitnessFunctionHasNegativeFixture(t *testing.T) {
 	}
 }
 
-// walkGoFiles wrapper not used here, but Go's import-collapsing keeps
-// this file dependency-free.
-
-// discoverTestArchNames walks every *_test.go file in the repo and
-// returns the set of `func TestArch_X` / `func TestMeta_X` names.
-//
-// We grep the source (not invoke `go test -list`) so the meta-test
-// stays standalone — no shell-out, no toolchain dependency beyond the
-// stdlib parser.
-func discoverTestArchNames(t *testing.T) map[string]bool {
-	t.Helper()
-	declRE := regexp.MustCompile(`(?m)^func\s+(Test(Arch|Meta)_[A-Z]\w*)\s*\(`)
-	out := map[string]bool{}
-	// Walk the repo root, but only descend into directories that may
-	// contain Go test files (skip docs/, migrations/, etc., for speed).
-	roots := []string{
-		filepath.Join(repoRoot(t), "internal"),
-		filepath.Join(repoRoot(t), "cmd"),
-	}
-	for _, root := range roots {
-		_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-			if err != nil || info.IsDir() {
-				return nil
-			}
-			if !strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			raw, rerr := os.ReadFile(path)
-			if rerr != nil {
-				return nil
-			}
-			for _, m := range declRE.FindAllStringSubmatch(string(raw), -1) {
-				out[m[1]] = true
-			}
-			return nil
-		})
-	}
-	return out
-}
-
 // ============================================================================
 // Principle U — Documentation discipline (3 tests added per the comprehensive
 // catalog brief).
@@ -333,102 +285,75 @@ func discoverTestArchNames(t *testing.T) map[string]bool {
 // U1: TestArch_EveryExportedHasGodoc
 // ----------------------------------------------------------------------------
 //
-// Every exported function/type in `domain/` + `app/` must carry a
-// doc comment. (revive's `exported` linter equivalent.) The check
-// here is gentle — a budget ceiling (`task de-sloppify` will lower
-// it once formal sweeps land).
+// Every exported top-level function and type in a module's `domain/` and
+// `app/` carries a doc comment (revive's `exported` linter equivalent).
+// Strict since Task X5: no ceiling, every finding fails.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_EveryExportedHasGodoc(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryExportedHasGodoc", checkEveryExportedHasGodoc)
+}
 
-	root := internalDir(t)
-	exportedNoDoc := 0
-	var sample []string
+var exportedDeclRE = regexp.MustCompile(`^(func|type)\s+([A-Z]\w*)`)
 
-	for _, mod := range modulesUnderInternal(t) {
-		for _, layer := range []string{"domain", "app"} {
-			dir := filepath.Join(root, mod, layer)
-			walkGoFiles(t, dir, false, func(path string, src []byte) {
-				body := string(src)
-				lines := strings.Split(body, "\n")
-				// Match `func ExportedName` / `type ExportedName` on
-				// line N; check whether line N-1 is a // comment.
-				declRE := regexp.MustCompile(`^(func|type)\s+(\w*[A-Z]\w*)`)
-				for i, ln := range lines {
-					m := declRE.FindStringSubmatch(ln)
-					if m == nil {
-						continue
-					}
-					// Skip method receivers (func (r X) Foo).
-					if m[1] == "func" && strings.HasPrefix(ln, "func (") {
-						continue
-					}
-					if i > 0 && strings.HasPrefix(strings.TrimSpace(lines[i-1]), "//") {
-						continue
-					}
-					exportedNoDoc++
-					if len(sample) < 10 {
-						sample = append(sample, pathToSlash(path)+":"+itoa(i+1)+" "+m[2])
-					}
-				}
-			})
+func checkEveryExportedHasGodoc(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if !inModuleLayer(rel, "domain", "app") {
+			return
 		}
-	}
+		lines := strings.Split(string(src), "\n")
+		for i, ln := range lines {
+			m := exportedDeclRE.FindStringSubmatch(ln)
+			if m == nil || (i > 0 && strings.HasPrefix(strings.TrimSpace(lines[i-1]), "//")) {
+				continue
+			}
+			out = append(out, finding{key: rel + ":" + m[2], msg: "line " + itoa(i+1) + ": exported " + m[1] + " without a doc comment"})
+		}
+	})
+	return out
+}
 
-	const ceiling = 200
-	if exportedNoDoc > ceiling {
-		t.Fatalf("undocumented exported symbols: %d (ceiling %d). Sample:\n  %s",
-			exportedNoDoc, ceiling, strings.Join(sample, "\n  "))
+// inModuleLayer reports whether rel lies in one of the layers of a module under internal/ (not
+// internal/common, not internal/architecture).
+func inModuleLayer(rel string, layers ...string) bool {
+	parts := strings.Split(rel, "/")
+	if len(parts) < 4 || parts[0] != "internal" || parts[1] == "common" || parts[1] == "architecture" {
+		return false
 	}
+	return slices.Contains(layers, parts[2])
 }
 
 // ----------------------------------------------------------------------------
 // U2: TestArch_EveryPackageHasDocComment
 // ----------------------------------------------------------------------------
 //
-// Every package should have AT LEAST one file beginning with
-// `// Package <name> ...`. doc.go is the canonical home but any
-// .go file qualifies.
+// Every package under internal/ has AT LEAST one production file beginning
+// with `// Package <name> ...`. doc.go is the canonical home but any .go file
+// qualifies. Strict since Task X5: no ceiling, every finding fails.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_EveryPackageHasDocComment(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryPackageHasDocComment", checkEveryPackageHasDocComment)
+}
 
-	root := internalDir(t)
-	// pkg dir -> documented?
-	docs := map[string]bool{}
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		pkgDir := filepath.Dir(path)
-		head := string(src)
-		if len(head) > 1024 {
-			head = head[:1024]
-		}
-		if strings.Contains(head, "// Package ") {
-			docs[pkgDir] = true
-			return
-		}
-		if _, ok := docs[pkgDir]; !ok {
-			docs[pkgDir] = false
-		}
+func checkEveryPackageHasDocComment(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	docs := map[string]bool{} // package dir -> documented?
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		dir := path.Dir(rel)
+		head := string(src[:min(len(src), 1024)])
+		docs[dir] = docs[dir] || strings.Contains(head, "// Package ")
 	})
-
-	var bad []string
+	var out []finding
 	for dir, has := range docs {
-		if has {
+		if has || strings.Contains(dir, "/adapters/db") { // the generated sqlc packages
 			continue
 		}
-		// Skip the generated sqlc db/ subdirs.
-		if strings.Contains(pathToSlash(dir), "/adapters/db") {
-			continue
-		}
-		bad = append(bad, pathToSlash(dir))
+		out = append(out, finding{key: dir, msg: "no production file of the package starts with a `// Package` doc comment"})
 	}
-
-	const ceiling = 25
-	if len(bad) > ceiling {
-		t.Fatalf("packages without doc comment: %d (ceiling %d). Sample:\n  %s",
-			len(bad), ceiling, strings.Join(bad[:min(10, len(bad))], "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------

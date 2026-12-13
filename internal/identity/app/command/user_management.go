@@ -311,7 +311,7 @@ func (h MarkMemberLeftHandler) Handle(ctx context.Context, cmd MarkMemberLeftCom
 					return membership.HandoverPlan{}, err
 				}
 				// counted before the reports move: the requests of the leaver's reports are the ones waiting on them
-				asked, err := h.handover.Requests.ListOldestPending(ctx, cmd.TenantID, permissionrequest.PendingFilter{ReportsTo: cmd.MembershipID}, 0, 500)
+				asked, err := h.handover.Requests.ListOldestPending(ctx, cmd.TenantID, permissionrequest.PendingFilter{ReportsTo: cmd.MembershipID}, 0, permissionrequest.HandoverCountWindow)
 				if err != nil {
 					return membership.HandoverPlan{}, fmt.Errorf("count requests waiting: %w", err)
 				}
@@ -338,7 +338,7 @@ func (h MarkMemberLeftHandler) Handle(ctx context.Context, cmd MarkMemberLeftCom
 		}
 		// the requests still under the leaver are those of the reports that could not move (they wait on
 		// the team lead); the rest went with the moved reports to their new manager (LVR-I8)
-		kept, err := h.handover.Requests.ListOldestPending(ctx, cmd.TenantID, permissionrequest.PendingFilter{ReportsTo: cmd.MembershipID}, 0, 500)
+		kept, err := h.handover.Requests.ListOldestPending(ctx, cmd.TenantID, permissionrequest.PendingFilter{ReportsTo: cmd.MembershipID}, 0, permissionrequest.HandoverCountWindow)
 		if err != nil {
 			return fmt.Errorf("count requests kept: %w", err)
 		}

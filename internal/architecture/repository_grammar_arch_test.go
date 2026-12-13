@@ -45,7 +45,7 @@ var repositoryGrammarAllowlist = map[string]bool{
 // files named repository.go and let GetOrCreate, AddOrRefreshTwins and UpdateMonth through.
 func TestArch_TDL_RepositoryGrammar(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_TDL_RepositoryGrammar", checkRepositoryGrammar)
+	runGate(t, "TestArch_TDL_RepositoryGrammar", checkRepositoryGrammar)
 }
 
 func checkRepositoryGrammar(t *testing.T, root, ext string) []finding {

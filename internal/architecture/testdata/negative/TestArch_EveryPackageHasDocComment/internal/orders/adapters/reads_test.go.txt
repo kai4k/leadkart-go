@@ -1,0 +1,2 @@
+// Package adapters is documented only in a test file: that does not count.
+package adapters

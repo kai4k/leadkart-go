@@ -1,0 +1,3 @@
+internal/orders/domain/order/order.go:Line
+internal/orders/domain/order/order.go:New
+internal/orders/app/query/list.go:ListHandler

@@ -1,0 +1,4 @@
+package db
+
+// The generated wrapper is no caller.
+func (q *Queries) wrapper() { q.ListAuditEventsForTenant(nil) }

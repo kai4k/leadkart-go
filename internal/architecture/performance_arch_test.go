@@ -26,9 +26,8 @@ import (
 // ----------------------------------------------------------------------------
 //
 // Every adapter with a `*Page` repo method has a sibling
-// `*_explain_integration_test.go` file. Skip-with-violation is
-// acceptable; the contract is that the EXPLAIN gate prevents regression
-// once added.
+// `*_explain_integration_test.go` file, and that file runs (TestArch_NoUnconditionalTSkip
+// refuses a placeholder that always skips): the EXPLAIN gate prevents regression.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_KeysetQueryEXPLAINTest(t *testing.T) {
 	t.Parallel()

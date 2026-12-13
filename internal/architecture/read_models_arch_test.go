@@ -16,7 +16,7 @@ import (
 // type in a production file under internal/*/app/query.
 func TestArch_QueryHandlersReadThroughReadModels(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_QueryHandlersReadThroughReadModels", checkQueryHandlersReadThroughReadModels)
+	runGate(t, "TestArch_QueryHandlersReadThroughReadModels", checkQueryHandlersReadThroughReadModels)
 }
 
 func checkQueryHandlersReadThroughReadModels(t *testing.T, root, ext string) []finding {

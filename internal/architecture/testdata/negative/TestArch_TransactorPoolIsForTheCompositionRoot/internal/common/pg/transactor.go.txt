@@ -1,0 +1,8 @@
+package pg
+
+// The pg package defines Pool and may call it.
+type Transactor struct{}
+
+func (Transactor) Pool() any { return nil }
+
+func (t Transactor) self() any { return t.Pool() }

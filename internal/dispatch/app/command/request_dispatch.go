@@ -67,18 +67,19 @@ type RequestDispatchHandler struct {
 	address      CustomerAddressReader
 	newAttemptID func() string
 	now          func() time.Time
-	stallAfter   time.Duration
+	stalled      consignmentnote.StallRule
 }
 
 // NewRequestDispatchHandler wires the handler. newAttemptID mints a UUID per accepted request;
-// stallAfter is how long an unanswered request waits before the same press sends it again.
+// stalled is the one stall rule (messaging.SagaStalled): it decides when an unanswered request is sent again
+// by the same press.
 func NewRequestDispatchHandler(notes consignmentnote.Repository, address CustomerAddressReader, newAttemptID func() string,
-	now func() time.Time, stallAfter time.Duration,
+	now func() time.Time, stalled consignmentnote.StallRule,
 ) RequestDispatchHandler {
-	if notes == nil || address == nil || newAttemptID == nil || now == nil || stallAfter <= 0 {
-		panic("command: NewRequestDispatchHandler notes, address, newAttemptID, now and stallAfter required")
+	if notes == nil || address == nil || newAttemptID == nil || now == nil || stalled == nil {
+		panic("command: NewRequestDispatchHandler notes, address, newAttemptID, now and stalled required")
 	}
-	return RequestDispatchHandler{notes: notes, address: address, newAttemptID: newAttemptID, now: now, stallAfter: stallAfter}
+	return RequestDispatchHandler{notes: notes, address: address, newAttemptID: newAttemptID, now: now, stalled: stalled}
 }
 
 // Handle takes a dispatch request, in this order:
@@ -127,6 +128,6 @@ func (h RequestDispatchHandler) Handle(ctx context.Context, cmd RequestDispatchC
 		if cn.Status() != prior || cn.DispatchAttemptID() != priorAttempt {
 			return true, nil
 		}
-		return cn.ResendDispatch(now, h.stallAfter), nil
+		return cn.ResendDispatch(now, h.stalled), nil
 	})
 }

@@ -16,7 +16,7 @@ import (
 // internal/*/ports.
 func TestArch_NoTimeNowInPorts(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_NoTimeNowInPorts", checkNoTimeNowInPorts)
+	runGate(t, "TestArch_NoTimeNowInPorts", checkNoTimeNowInPorts)
 }
 
 func checkNoTimeNowInPorts(t *testing.T, root, ext string) []finding {
@@ -66,7 +66,7 @@ func refersToTimeNow(f *ast.File, n ast.Node) bool {
 // assigns time.Now to the nil-checked name) in a production file under internal/.
 func TestArch_NoNilNowDefault(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_NoNilNowDefault", checkNoNilNowDefault)
+	runGate(t, "TestArch_NoNilNowDefault", checkNoNilNowDefault)
 }
 
 func checkNoNilNowDefault(t *testing.T, root, ext string) []finding {

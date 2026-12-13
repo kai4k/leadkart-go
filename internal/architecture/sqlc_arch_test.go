@@ -182,75 +182,42 @@ func TestArch_SqlcGeneratedCodeUnchanged(t *testing.T) {
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_EveryNamedQueryHasGoCaller(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryNamedQueryHasGoCaller", checkEveryNamedQueryHasGoCaller)
+}
 
-	// Allow-list: queries kept in the catalog ahead of their consumer
-	// landing. Each entry must be removed once the consumer ships.
-	// arch-relaxation: TestArch_EveryNamedQueryHasGoCaller | Queries kept in the catalogue ahead of their consumer; each entry is removed when the consumer ships.
-	allow := map[string]struct{}{
-		// Outbox: backs the planned admin "raw audit-log" inspector
-		// endpoint (currently AuditReader serves the JSON-projected
-		// shape). Tracked in KNOWN_VIOLATIONS.md.
-		"ListAuditEventsForTenant": {},
+var sqlcNameRE = regexp.MustCompile(`(?m)^--\s*name:\s+(\w+)\s+:\w+\s*$`)
+
+// checkEveryNamedQueryHasGoCaller has no allow-list: a query kept ahead of its consumer is dead code until
+// the consumer ships with it (Task X5 removed the last entry, a query that no longer existed).
+func checkEveryNamedQueryHasGoCaller(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	mods, err := os.ReadDir(filepath.Join(root, "internal"))
+	if err != nil {
+		t.Fatalf("read internal/: %v", err)
 	}
-
-	nameRE := regexp.MustCompile(`(?m)^--\s*name:\s+(\w+)\s+:\w+\s*$`)
-	root := internalDir(t)
-
-	type queryRef struct {
-		name string
-		mod  string
-		path string
-	}
-
-	var queries []queryRef
-	for _, mod := range modulesUnderInternal(t) {
-		sqlDir := filepath.Join(root, mod, "adapters", "sql")
-		if _, err := os.Stat(sqlDir); err != nil {
+	for _, m := range mods {
+		mod := m.Name()
+		if !m.IsDir() || mod == "common" || mod == "architecture" {
 			continue
 		}
-		walkFilesByExt(t, sqlDir, ".sql", func(path string, src []byte) {
-			for _, m := range nameRE.FindAllStringSubmatch(string(src), -1) {
-				queries = append(queries, queryRef{name: m[1], mod: mod, path: path})
+		// The hand-written adapters, not the generated db/ wrappers, must call each query.
+		var src strings.Builder
+		walkSources(t, root, "internal/"+mod+"/adapters", ext, false, func(rel string, b []byte) {
+			if !strings.Contains(rel, "/adapters/db/") {
+				src.Write(b)
+				src.WriteString("\n")
+			}
+		})
+		walkFilesByExt(t, filepath.Join(root, "internal", mod, "adapters", "sql"), ".sql", func(path string, b []byte) {
+			for _, q := range sqlcNameRE.FindAllStringSubmatch(string(b), -1) {
+				if !strings.Contains(src.String(), "."+q[1]+"(") {
+					out = append(out, finding{key: mod + "/" + q[1], msg: "the sqlc query (in " + filepath.Base(path) + ") has no Go caller: delete it or wire it up (ADR 0004 dead-query gate)"})
+				}
 			}
 		})
 	}
-
-	// Index adapter source per module (the whole adapters/ tree,
-	// excluding the generated db/ subdir).
-	adapterSrcByMod := map[string]string{}
-	for _, mod := range modulesUnderInternal(t) {
-		adapterDir := filepath.Join(root, mod, "adapters")
-		if _, err := os.Stat(adapterDir); err != nil {
-			continue
-		}
-		var b strings.Builder
-		walkGoFiles(t, adapterDir, false, func(path string, src []byte) {
-			// Skip the generated db/ subdirectory; we want to verify
-			// that hand-written adapters CALL the generated wrappers.
-			if strings.Contains(pathToSlash(path), "/adapters/db/") {
-				return
-			}
-			b.Write(src)
-			b.WriteString("\n")
-		})
-		adapterSrcByMod[mod] = b.String()
-	}
-
-	var dead []string
-	for _, q := range queries {
-		if _, ok := allow[q.name]; ok {
-			continue
-		}
-		src := adapterSrcByMod[q.mod]
-		if !strings.Contains(src, "."+q.name+"(") {
-			dead = append(dead, q.mod+"/"+q.name+" (in "+filepath.Base(q.path)+")")
-		}
-	}
-
-	if len(dead) > 0 {
-		t.Fatalf("sqlc query has no Go caller — delete or wire it up (ADR 0004 dead-query gate):\n  %s",
-			strings.Join(dead, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------
