@@ -254,8 +254,29 @@ func (f factsByKey) Facts(_ context.Context, _ tenant.ID, ask command.SupplierFa
 	return out, nil
 }
 
-// A maker named by 2000 products and 2000 batches is linked inside one handler attempt (the router's
-// defaultHandlerTimeout is 5s): in set-based chunks of one transaction each, not one transaction per record.
+// countingProducts and countingBatches record the size of every UpdateByIDs call: each is one transaction.
+type countingProducts struct {
+	product.Repository
+	calls []int
+}
+
+func (c *countingProducts) UpdateByIDs(ctx context.Context, tid tenant.ID, ids []product.ID, fn func(*product.Product) (bool, error)) error {
+	c.calls = append(c.calls, len(ids))
+	return c.Repository.UpdateByIDs(ctx, tid, ids, fn)
+}
+
+type countingBatches struct {
+	batch.Repository
+	calls []int
+}
+
+func (c *countingBatches) UpdateByIDs(ctx context.Context, tid tenant.ID, ids []batch.ID, fn func(*batch.Batch) (bool, error)) error {
+	c.calls = append(c.calls, len(ids))
+	return c.Repository.UpdateByIDs(ctx, tid, ids, fn)
+}
+
+// A maker named by 2000 products and 2000 batches is linked in set-based chunks of one transaction each
+// (500 records at most), not one transaction per record, so it fits one handler attempt on any runner.
 func TestLinkMakers_TwoThousandProductsAndBatchesFitOneHandlerAttempt(t *testing.T) {
 	rig := newStockRig(t)
 	const n = 2000
@@ -274,14 +295,17 @@ func TestLinkMakers_TwoThousandProductsAndBatchesFitOneHandlerAttempt(t *testing
 	}
 	require.NoError(t, rig.batches.AddMany(rig.ctx, rig.tid, batches))
 
-	h := command.NewLinkMakersHandler(rig.products, rig.batches,
+	countP, countB := &countingProducts{Repository: rig.products}, &countingBatches{Repository: rig.batches}
+	h := command.NewLinkMakersHandler(countP, countB,
 		factsByKey{"SUP-MANY": {ID: makerSupplierUUID, Name: "Acme Labs", MfgLicence: "ML-9"}}, func() time.Time { return fixedNow })
-	ctx, cancel := context.WithTimeout(rig.ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(rig.ctx, time.Minute) // a bound against a hang, not an assertion
 	defer cancel()
-	start := time.Now()
 	out, err := h.Handle(ctx, command.LinkMakersCommand{TenantID: rig.tid, Actor: bulkimport.Actor{MembershipID: uuid.MustParse(rig.actor.String())}, SupplierKeys: []string{"SUP-MANY"}})
 	require.NoError(t, err)
-	require.Less(t, time.Since(start), 5*time.Second)
+	// The measure is structural, not wall-clock: 2000 products and 2000 batches are 4 + 4 transactions of at
+	// most 500 records (each UpdateByIDs is one), never one transaction per record.
+	require.Equal(t, []int{500, 500, 500, 500}, countP.calls)
+	require.Equal(t, []int{500, 500, 500, 500}, countB.calls)
 	require.Len(t, out.Linked, 1)
 	require.Len(t, out.Linked[0].ProductIDs, n)
 	require.Len(t, out.Linked[0].BatchIDs, n)
