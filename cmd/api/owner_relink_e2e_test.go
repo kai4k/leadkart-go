@@ -234,8 +234,9 @@ func TestE2E_OwnerImport_ALeaverMatchesNothing(t *testing.T) {
 
 // Lane OW round 1 (ruling 1, review I-1/I-2): only an admin-set number names an owner. A member who sets
 // their own mobile keeps it and is given nothing; the admin re-saving that same number endorses it, and the
-// member gets the customer waiting on it. A sentinel customer, given to a member the admin creates with its
-// number after the member's own edit, shows the cascade ran past that edit.
+// member gets the customers waiting on it. A sentinel customer, given to a member the admin creates with its
+// number after the member's own edit, shows the cascade ran past that edit; a customer imported after the
+// edit is not matched to the member's own number either (the import's match and its chunk claim).
 func TestE2E_OwnerImport_AMembersOwnMobileClaimsNothingUntilAnAdminSavesIt(t *testing.T) {
 	r := newConformanceRig(t, conformanceOpts{})
 	_, res := r.importCustomers(t, ownedCustomer("C1", "9876566666", "9829066666", ""), ownedCustomer("C2", "9876566667", "9829066667", ""))
@@ -251,8 +252,15 @@ func TestE2E_OwnerImport_AMembersOwnMobileClaimsNothingUntilAnAdminSavesIt(t *te
 	if l := r.lead(t, res[0].ID); l.AssigneeMembershipID != "" {
 		t.Fatalf("the member's own number was given the customer: %+v", l)
 	}
+	// nor does an import naming it now: the chunk's own match, then its customers_imported claim
+	_, later := r.importCustomers(t, ownedCustomer("C3", "9876566668", "9829066666", ""))
+	if l := later[0]; l.AssigneeMembershipID != "" || l.State != bulkimport.StateIncomplete {
+		t.Fatalf("an import naming the member's own number: %+v, want unowned", l)
+	}
+	wantNote(t, "an import naming the member's own number", later[0], "owner_mobile", crmcommand.NoteNoMember, "****6666")
 	r.f.wantStatus(t, "the admin re-saves the number", r.setMobile(t, m.membershipID, "9829066666"), http.StatusOK)
 	r.waitOwner(t, res[0].ID, m.membershipID)
+	r.waitOwner(t, later[0].ID, m.membershipID)
 }
 
 // Lane OW round 1 (ruling 3): an admin changing a member's sign-in email gives them the customers waiting on
