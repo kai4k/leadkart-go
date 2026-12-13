@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -187,5 +188,49 @@ func TestAuditMiddleware_AHandlerThatAnnotatesNothingLeavesNoPayload(t *testing.
 	waitAuditRow(t, pool, action)
 	if row, _ := audittest.RowByAction(t, pool, action); row.Payload != nil {
 		t.Fatalf("audit payload = %s, want none", row.Payload)
+	}
+}
+
+// A message whose first attempt changed some records and then failed is retried: the one audit row of the
+// delivery holds what both attempts annotated, so the ids the failed attempt committed are not lost.
+func TestAuditMiddleware_AppendsEveryAttemptsAnnotation(t *testing.T) {
+	pool := inboxFixture(t)
+	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
+	t.Cleanup(func() { _ = pubsub.Close() })
+	r, err := messaging.NewRouter(messaging.Deps{
+		Subscriber: pubsub, Publisher: pubsub, Logger: silentLog(),
+		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
+		AuditWriter:      audit.NewWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		CloseTimeout:     2 * time.Second,
+		Retry:            messaging.RetryConfig{MaxRetries: 2, InitialInterval: 10 * time.Millisecond, MaxInterval: 50 * time.Millisecond, Multiplier: 2.0},
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	var attempt atomic.Int32
+	r.AddSubscriber("retried", "test.retried.topic", func(ctx context.Context, _ string, _ *message.Message) error {
+		if attempt.Add(1) == 1 {
+			messaging.AnnotateAudit(ctx, "test.subscribers.Retried", map[string]any{"changed": []string{"first-attempt-id"}})
+			return errors.New("transient")
+		}
+		messaging.AnnotateAudit(ctx, "test.subscribers.Retried", map[string]any{"changed": []string{"second-attempt-id"}})
+		return nil
+	})
+	t.Cleanup(runRouter(t, r))
+
+	action := "test.retried." + uuid.NewString() + ".v1"
+	msg := message.NewMessage(uuid.NewString(), []byte(`{}`))
+	msg.Metadata.Set(messaging.HeaderEventType, action)
+	if err := pubsub.Publish("test.retried.topic", msg); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	waitAuditRow(t, pool, action)
+	row, _ := audittest.RowByAction(t, pool, action)
+	for _, want := range []string{"first-attempt-id", "second-attempt-id"} {
+		if !strings.Contains(string(row.Payload), want) {
+			t.Fatalf("audit payload %s lacks %q: the retry overwrote the first attempt", row.Payload, want)
+		}
 	}
 }
