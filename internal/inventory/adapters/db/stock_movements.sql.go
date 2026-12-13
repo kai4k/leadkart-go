@@ -335,7 +335,7 @@ FROM   inventory.stock_movements m
 CROSS  JOIN LATERAL (
            SELECT COALESCE(lb.batch_number, lb.source_key, '')::text AS batch_number
            FROM   inventory.batches lb
-           WHERE  lb.id = m.batch_id AND lb.tenant_id = m.tenant_id
+           WHERE  lb.id = m.batch_id AND lb.tenant_id = m.tenant_id AND lb.product_id = m.product_id
            LIMIT  1
        ) b
 WHERE  m.tenant_id = $1
@@ -377,7 +377,8 @@ type ListMovementsByProductPageRow struct {
 // ledger's own foreign key uses: the LIMIT keeps the subquery from being flattened into a join, so the
 // planner never derives the company and product parameters on the batch side and never walks the
 // company's batches (G5 review gate: the join walked idx_batches_tenant_expiry; a generic plan ANDed it
-// with the product's batches once the statistics saw many companies). At most row_limit lookups.
+// with the product's batches once the statistics saw many companies). The lookup also names the product,
+// so a line never takes the name of another product's batch. At most row_limit lookups.
 // type ” = every type. Served by idx_movements_product_keyset (tenant, product, occurred_at, id).
 func (q *Queries) ListMovementsByProductPage(ctx context.Context, arg ListMovementsByProductPageParams) ([]ListMovementsByProductPageRow, error) {
 	rows, err := q.db.Query(ctx, listMovementsByProductPage,
