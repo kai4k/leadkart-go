@@ -50,6 +50,9 @@ type UpdateUserProfileCommand struct {
 	Designation   string
 	Department    string
 	StatusMessage string
+	// Mobile is the member's mobile as typed: nil leaves it as it is, "" clears it. Changing it is
+	// the member's own or the Administrator tier's ([authority.Actor.MaySetMobile]).
+	Mobile *string
 	// Actor is built once by the port via authn.AuthorityFrom; the zero value denies.
 	Actor authority.Actor
 }
@@ -86,7 +89,11 @@ func (h UpdateUserProfileHandler) Handle(ctx context.Context, cmd UpdateUserProf
 				return err
 			}
 		}
-		return m.UpdateProfile(cmd.Designation, cmd.Department, cmd.StatusMessage, now)
+		// The profile first: the mobile folds into the one profile event it records.
+		if err := m.UpdateProfile(cmd.Designation, cmd.Department, cmd.StatusMessage, now); err != nil {
+			return err
+		}
+		return setMobile(actor, m, target, cmd.Mobile, now)
 	})
 	if errors.Is(err, membership.ErrNotFound) {
 		return ErrUserNotFound
@@ -515,4 +522,33 @@ func mayReturn(actor authority.Actor, m *membership.Membership, target authority
 		return ErrMemberNotLeft
 	}
 	return nil
+}
+
+// setMobile applies a profile write's mobile: nil changes nothing and asks no authority. Who sets the
+// number decides whether it is admin-set (lane OW round 1, review I-2: [authority.Actor.MaySetMobile]
+// answers it from the actor's tier). The number the member already holds asks the authority only to see
+// whether an admin re-saving it endorses it; a refusal there is a resend that changes nothing, so a form
+// that resends the whole profile stays the editor's to send.
+func setMobile(actor authority.Actor, m *membership.Membership, target authority.Member, raw *string, now time.Time) error {
+	if raw == nil {
+		return nil
+	}
+	mobile, err := membership.ParseMobile(*raw)
+	if err != nil {
+		return err
+	}
+	byAdmin, err := actor.MaySetMobile(target)
+	if mobile == m.Mobile() {
+		if err != nil || !byAdmin {
+			return nil
+		}
+		return m.ChangeMobile(mobile, now)
+	}
+	if err != nil {
+		return err
+	}
+	if byAdmin {
+		return m.ChangeMobile(mobile, now)
+	}
+	return m.ChangeOwnMobile(mobile, now)
 }

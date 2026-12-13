@@ -29,6 +29,8 @@ type ImportedMember struct {
 	// ReportsToActive is whether the manager is an Active member now (an existing one; a manager
 	// created in the same chunk starts Inactive): the fact the registered event carries.
 	ReportsToActive bool
+	// Mobile is the row's mobile as typed ([ParseMobile]); blank for none.
+	Mobile string
 }
 
 // NewImported constructs a membership added by a bulk import: [StatusInactive] (the admin
@@ -58,6 +60,10 @@ func NewImported(in ImportedMember, now time.Time) (*Membership, error) {
 	if err != nil {
 		return nil, err
 	}
+	mobile, err := ParseMobile(in.Mobile)
+	if err != nil {
+		return nil, err
+	}
 	switch {
 	case createdBy == id:
 		return nil, fmt.Errorf("%w: createdBy cannot equal id", ErrInvalid)
@@ -76,15 +82,17 @@ func NewImported(in ImportedMember, now time.Time) (*Membership, error) {
 		roles = append(roles, r)
 	}
 	m := &Membership{
-		id:              id,
-		personID:        in.PersonID,
-		tenantID:        in.TenantID,
-		status:          StatusInactive,
-		joinedAt:        now.UTC(),
-		roleAssignments: roles,
-		reportsTo:       reportsTo,
-		createdBy:       createdBy,
-		importID:        importID,
+		id:               id,
+		personID:         in.PersonID,
+		tenantID:         in.TenantID,
+		status:           StatusInactive,
+		joinedAt:         now.UTC(),
+		roleAssignments:  roles,
+		reportsTo:        reportsTo,
+		createdBy:        createdBy,
+		importID:         importID,
+		mobile:           mobile,
+		mobileSetByAdmin: mobile != "", // the team import is an admin's
 	}
 	m.record(Registered{
 		MembershipID: id, PersonID: in.PersonID, TenantID: in.TenantID, ReportsTo: reportsTo,

@@ -30,3 +30,23 @@ WHERE  tenant_id = $1
         (assigned_at, id) < (sqlc.narg('cursor_assigned_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY assigned_at DESC, id DESC
 LIMIT  sqlc.arg('page_size')::int;
+
+-- name: InsertAssignmentHistories :exec
+-- AssignmentHistoryRepository.AddMany: the rows of one tenant in one statement (the owner relink and an
+-- import's owner assignments, lane OW). A missing optional uuid travels as NULL.
+INSERT INTO crm.assignment_history (
+    id, tenant_id, lead_id,
+    previous_assignee_membership_id, assignee_membership_id,
+    assigned_by_membership_id, reason, assigned_at, created_at, batch_id, act_operator_id
+)
+SELECT u.id, sqlc.arg(tenant_id)::uuid, u.lead_id, u.previous, u.assignee, u.assigned_by, u.reason, u.assigned_at, u.created_at, u.batch_id, u.act_operator_id
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(lead_ids)::uuid[]) AS lead_id,
+               unnest(sqlc.arg(previous_assignees)::uuid[]) AS previous,
+               unnest(sqlc.arg(assignees)::uuid[]) AS assignee,
+               unnest(sqlc.arg(assigned_bys)::uuid[]) AS assigned_by,
+               unnest(sqlc.arg(reasons)::text[]) AS reason,
+               unnest(sqlc.arg(assigned_ats)::timestamptz[]) AS assigned_at,
+               unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at,
+               unnest(sqlc.arg(batch_ids)::uuid[]) AS batch_id,
+               unnest(sqlc.arg(act_operator_ids)::uuid[]) AS act_operator_id) AS u;

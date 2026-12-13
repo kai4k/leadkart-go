@@ -71,7 +71,7 @@ func (q *Queries) DeleteRoleAssignmentsByMembership(ctx context.Context, members
 const getActiveMembershipByPersonAndTenant = `-- name: GetActiveMembershipByPersonAndTenant :one
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile, mobile_set_by_admin
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
   AND  tenant_id = $2
@@ -99,6 +99,8 @@ func (q *Queries) GetActiveMembershipByPersonAndTenant(ctx context.Context, arg 
 		&i.ReportsTo,
 		&i.CreatedByMembershipID,
 		&i.ImportID,
+		&i.Mobile,
+		&i.MobileSetByAdmin,
 	)
 	return i, err
 }
@@ -106,7 +108,7 @@ func (q *Queries) GetActiveMembershipByPersonAndTenant(ctx context.Context, arg 
 const getMembershipByID = `-- name: GetMembershipByID :one
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile, mobile_set_by_admin
 FROM   identity.tenant_memberships
 WHERE  id = $1
 `
@@ -127,6 +129,8 @@ func (q *Queries) GetMembershipByID(ctx context.Context, id pgtype.UUID) (Identi
 		&i.ReportsTo,
 		&i.CreatedByMembershipID,
 		&i.ImportID,
+		&i.Mobile,
+		&i.MobileSetByAdmin,
 	)
 	return i, err
 }
@@ -134,7 +138,7 @@ func (q *Queries) GetMembershipByID(ctx context.Context, id pgtype.UUID) (Identi
 const getMembershipByIDForUpdate = `-- name: GetMembershipByIDForUpdate :one
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile, mobile_set_by_admin
 FROM   identity.tenant_memberships
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -162,6 +166,8 @@ func (q *Queries) GetMembershipByIDForUpdate(ctx context.Context, id pgtype.UUID
 		&i.ReportsTo,
 		&i.CreatedByMembershipID,
 		&i.ImportID,
+		&i.Mobile,
+		&i.MobileSetByAdmin,
 	)
 	return i, err
 }
@@ -283,8 +289,8 @@ func (q *Queries) GetSessionTarget(ctx context.Context, id pgtype.UUID) (GetSess
 const insertMembership = `-- name: InsertMembership :exec
 
 INSERT INTO identity.tenant_memberships (
-    id, person_id, tenant_id, status, joined_at, created_by_membership_id, import_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7)
+    id, person_id, tenant_id, status, joined_at, created_by_membership_id, import_id, mobile, mobile_set_by_admin
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type InsertMembershipParams struct {
@@ -295,6 +301,8 @@ type InsertMembershipParams struct {
 	JoinedAt              pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	ImportID              pgtype.UUID
+	Mobile                *string
+	MobileSetByAdmin      bool
 }
 
 // Membership queries — identity.tenant_memberships is RLS+FORCE.
@@ -309,7 +317,8 @@ type InsertMembershipParams struct {
 // user. NULL for self-bootstrapped paths (RegisterTenant first
 // admin, SuperAdmin via cmd/bootstrap). Composite FK to
 // (id, tenant_id) prevents cross-tenant audit-chain spoofing per
-// migration 20260507000008.
+// migration 20260507000008. mobile is the member's optional mobile (NULL for none);
+// uq_memberships_tenant_mobile refuses one a current member of the tenant holds.
 func (q *Queries) InsertMembership(ctx context.Context, arg InsertMembershipParams) error {
 	_, err := q.db.Exec(ctx, insertMembership,
 		arg.ID,
@@ -319,6 +328,8 @@ func (q *Queries) InsertMembership(ctx context.Context, arg InsertMembershipPara
 		arg.JoinedAt,
 		arg.CreatedByMembershipID,
 		arg.ImportID,
+		arg.Mobile,
+		arg.MobileSetByAdmin,
 	)
 	return err
 }
@@ -326,28 +337,32 @@ func (q *Queries) InsertMembership(ctx context.Context, arg InsertMembershipPara
 const insertMemberships = `-- name: InsertMemberships :exec
 INSERT INTO identity.tenant_memberships (
     id, person_id, tenant_id, status, joined_at, created_by_membership_id, import_id,
-    reports_to
+    reports_to, mobile, mobile_set_by_admin
 )
 SELECT u.id, u.person_id, $1::uuid, u.status, u.joined_at, u.created_by, u.import_id,
-       u.reports_to
+       u.reports_to, NULLIF(u.mobile, ''), u.mobile_set_by_admin
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::uuid[]) AS person_id,
                unnest($4::text[]) AS status,
                unnest($5::timestamptz[]) AS joined_at,
                unnest($6::uuid[]) AS created_by,
                unnest($7::uuid[]) AS import_id,
-               unnest($8::uuid[]) AS reports_to) AS u
+               unnest($8::uuid[]) AS reports_to,
+               unnest($9::text[]) AS mobile,
+               unnest($10::boolean[]) AS mobile_set_by_admin) AS u
 `
 
 type InsertMembershipsParams struct {
-	TenantID   pgtype.UUID
-	Ids        []pgtype.UUID
-	PersonIds  []pgtype.UUID
-	Statuses   []string
-	JoinedAts  []pgtype.Timestamptz
-	CreatedBys []pgtype.UUID
-	ImportIds  []pgtype.UUID
-	ReportsTos []pgtype.UUID
+	TenantID          pgtype.UUID
+	Ids               []pgtype.UUID
+	PersonIds         []pgtype.UUID
+	Statuses          []string
+	JoinedAts         []pgtype.Timestamptz
+	CreatedBys        []pgtype.UUID
+	ImportIds         []pgtype.UUID
+	ReportsTos        []pgtype.UUID
+	Mobiles           []string
+	MobileSetByAdmins []bool
 }
 
 // The bulk import's memberships (plan 2026-12-07): one multi-row statement for a chunk of ONE
@@ -356,7 +371,8 @@ type InsertMembershipsParams struct {
 // created_by_membership_id are NULL where the array holds NULL; the composite foreign keys
 // check each against the same tenant. A manager created in the same chunk is a row of this
 // statement: foreign keys are checked at the end of the statement, so the order of the rows
-// does not matter. uq_memberships_person_tenant refuses a person already in the tenant.
+// does not matter. uq_memberships_person_tenant refuses a person already in the tenant, and
+// uq_memberships_tenant_mobile a mobile a current member holds; ” in mobiles is no mobile (NULL).
 func (q *Queries) InsertMemberships(ctx context.Context, arg InsertMembershipsParams) error {
 	_, err := q.db.Exec(ctx, insertMemberships,
 		arg.TenantID,
@@ -367,6 +383,8 @@ func (q *Queries) InsertMemberships(ctx context.Context, arg InsertMembershipsPa
 		arg.CreatedBys,
 		arg.ImportIds,
 		arg.ReportsTos,
+		arg.Mobiles,
+		arg.MobileSetByAdmins,
 	)
 	return err
 }
@@ -462,7 +480,7 @@ func (q *Queries) InsertRoleAssignments(ctx context.Context, arg InsertRoleAssig
 const listActiveMembershipsForPerson = `-- name: ListActiveMembershipsForPerson :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile, mobile_set_by_admin
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
   AND  status    = 'active'
@@ -493,6 +511,8 @@ func (q *Queries) ListActiveMembershipsForPerson(ctx context.Context, personID p
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -507,7 +527,7 @@ func (q *Queries) ListActiveMembershipsForPerson(ctx context.Context, personID p
 const listActiveMembershipsInTenantPage = `-- name: ListActiveMembershipsInTenantPage :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile, mobile_set_by_admin
 FROM   identity.tenant_memberships
 WHERE  tenant_id = $1::uuid
   AND  status = 'active'
@@ -572,6 +592,8 @@ func (q *Queries) ListActiveMembershipsInTenantPage(ctx context.Context, arg Lis
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -635,7 +657,7 @@ func (q *Queries) ListActorsInTenantByPersons(ctx context.Context, arg ListActor
 const listAllMembershipsInTenantPage = `-- name: ListAllMembershipsInTenantPage :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile, mobile_set_by_admin
 FROM   identity.tenant_memberships
 WHERE  tenant_id = $1::uuid
   AND  (joined_at, id) < ($2::timestamptz, $3::uuid)
@@ -678,6 +700,8 @@ func (q *Queries) ListAllMembershipsInTenantPage(ctx context.Context, arg ListAl
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -719,6 +743,51 @@ func (q *Queries) ListCurrentMembershipRefsForPerson(ctx context.Context, person
 	for rows.Next() {
 		var i ListCurrentMembershipRefsForPersonRow
 		if err := rows.Scan(&i.ID, &i.TenantID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCurrentMembershipsByMobiles = `-- name: ListCurrentMembershipsByMobiles :many
+SELECT id, mobile::text AS mobile, mobile_set_by_admin
+FROM   identity.tenant_memberships
+WHERE  tenant_id = $1::uuid
+  AND  mobile = ANY($2::text[])
+  AND  mobile IS NOT NULL
+  AND  status <> 'left'
+`
+
+type ListCurrentMembershipsByMobilesParams struct {
+	TenantID pgtype.UUID
+	Mobiles  []string
+}
+
+type ListCurrentMembershipsByMobilesRow struct {
+	ID               pgtype.UUID
+	Mobile           string
+	MobileSetByAdmin bool
+}
+
+// The members of ONE tenant who have not left and hold one of the mobiles (lane OW): the owner an
+// imported customer names by its Owner mobile, and the team import's clash check. At most one per
+// mobile (uq_memberships_tenant_mobile, whose partial predicate this statement repeats so the planner
+// probes it). tenant_id is bound explicitly on top of RLS: the team import's unit of work runs under
+// the platform scope. Nothing but the id, the mobile and who set it is selected.
+func (q *Queries) ListCurrentMembershipsByMobiles(ctx context.Context, arg ListCurrentMembershipsByMobilesParams) ([]ListCurrentMembershipsByMobilesRow, error) {
+	rows, err := q.db.Query(ctx, listCurrentMembershipsByMobiles, arg.TenantID, arg.Mobiles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCurrentMembershipsByMobilesRow
+	for rows.Next() {
+		var i ListCurrentMembershipsByMobilesRow
+		if err := rows.Scan(&i.ID, &i.Mobile, &i.MobileSetByAdmin); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -826,7 +895,7 @@ const listMembershipsByEmailsInTenant = `-- name: ListMembershipsByEmailsInTenan
 SELECT p.email,
        m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id, m.import_id
+       m.created_by_membership_id, m.import_id, m.mobile, m.mobile_set_by_admin
 FROM   identity.persons p
 JOIN   identity.tenant_memberships m ON m.person_id = p.id AND m.tenant_id = $1::uuid
 WHERE  p.email = ANY($2::text[])
@@ -851,6 +920,8 @@ type ListMembershipsByEmailsInTenantRow struct {
 	ReportsTo             pgtype.UUID
 	CreatedByMembershipID pgtype.UUID
 	ImportID              pgtype.UUID
+	Mobile                *string
+	MobileSetByAdmin      bool
 }
 
 // The bulk import's duplicate check (plan 2026-12-07): the members of ONE tenant, any status,
@@ -881,6 +952,8 @@ func (q *Queries) ListMembershipsByEmailsInTenant(ctx context.Context, arg ListM
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -895,7 +968,7 @@ func (q *Queries) ListMembershipsByEmailsInTenant(ctx context.Context, arg ListM
 const listMembershipsByIDs = `-- name: ListMembershipsByIDs :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile, mobile_set_by_admin
 FROM   identity.tenant_memberships
 WHERE  id = ANY($1::uuid[])
 ORDER  BY joined_at, id
@@ -926,6 +999,8 @@ func (q *Queries) ListMembershipsByIDs(ctx context.Context, dollar_1 []pgtype.UU
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -940,7 +1015,7 @@ func (q *Queries) ListMembershipsByIDs(ctx context.Context, dollar_1 []pgtype.UU
 const listMembershipsFilteredPage = `-- name: ListMembershipsFilteredPage :many
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id, m.import_id
+       m.created_by_membership_id, m.import_id, m.mobile, m.mobile_set_by_admin
 FROM   identity.tenant_memberships m
 JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = $1::uuid
@@ -1023,6 +1098,8 @@ func (q *Queries) ListMembershipsFilteredPage(ctx context.Context, arg ListMembe
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -1037,7 +1114,7 @@ func (q *Queries) ListMembershipsFilteredPage(ctx context.Context, arg ListMembe
 const listMembershipsForPerson = `-- name: ListMembershipsForPerson :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile, mobile_set_by_admin
 FROM   identity.tenant_memberships
 WHERE  person_id = $1
 ORDER  BY joined_at
@@ -1068,6 +1145,8 @@ func (q *Queries) ListMembershipsForPerson(ctx context.Context, personID pgtype.
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -1082,7 +1161,7 @@ func (q *Queries) ListMembershipsForPerson(ctx context.Context, personID pgtype.
 const listMembershipsHoldingRole = `-- name: ListMembershipsHoldingRole :many
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id, m.import_id
+       m.created_by_membership_id, m.import_id, m.mobile, m.mobile_set_by_admin
 FROM   identity.tenant_memberships m
 JOIN   identity.role_assignments   ra ON ra.membership_id = m.id
 WHERE  ra.role_id = $1
@@ -1114,6 +1193,8 @@ func (q *Queries) ListMembershipsHoldingRole(ctx context.Context, roleID pgtype.
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -1128,7 +1209,7 @@ func (q *Queries) ListMembershipsHoldingRole(ctx context.Context, roleID pgtype.
 const listMembershipsInCurrentTenant = `-- name: ListMembershipsInCurrentTenant :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile, mobile_set_by_admin
 FROM   identity.tenant_memberships
 ORDER  BY joined_at
 `
@@ -1158,6 +1239,8 @@ func (q *Queries) ListMembershipsInCurrentTenant(ctx context.Context) ([]Identit
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -1172,7 +1255,7 @@ func (q *Queries) ListMembershipsInCurrentTenant(ctx context.Context) ([]Identit
 const listMembershipsLinkedTo = `-- name: ListMembershipsLinkedTo :many
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id, m.import_id
+       m.created_by_membership_id, m.import_id, m.mobile, m.mobile_set_by_admin
 FROM   identity.tenant_memberships m
 WHERE  NOT (m.id = ANY($1::uuid[]))
   AND  (m.reports_to = ANY($1::uuid[])
@@ -1208,6 +1291,8 @@ func (q *Queries) ListMembershipsLinkedTo(ctx context.Context, dollar_1 []pgtype
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -1222,7 +1307,7 @@ func (q *Queries) ListMembershipsLinkedTo(ctx context.Context, dollar_1 []pgtype
 const listMembershipsReportingTo = `-- name: ListMembershipsReportingTo :many
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
        m.designation, m.department, m.status_message, m.reports_to,
-       m.created_by_membership_id, m.import_id
+       m.created_by_membership_id, m.import_id, m.mobile, m.mobile_set_by_admin
 FROM   identity.tenant_memberships m
 WHERE  m.reports_to = $1::uuid
 ORDER  BY m.joined_at, m.id
@@ -1252,6 +1337,8 @@ func (q *Queries) ListMembershipsReportingTo(ctx context.Context, dollar_1 pgtyp
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -1266,7 +1353,7 @@ func (q *Queries) ListMembershipsReportingTo(ctx context.Context, dollar_1 pgtyp
 const listMembershipsWithStatusInTenantPage = `-- name: ListMembershipsWithStatusInTenantPage :many
 SELECT id, person_id, tenant_id, status, joined_at, left_at,
        designation, department, status_message, reports_to,
-       created_by_membership_id, import_id
+       created_by_membership_id, import_id, mobile, mobile_set_by_admin
 FROM   identity.tenant_memberships
 WHERE  tenant_id = $1::uuid
   AND  status = $2::text
@@ -1314,6 +1401,8 @@ func (q *Queries) ListMembershipsWithStatusInTenantPage(ctx context.Context, arg
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -1534,7 +1623,7 @@ func (q *Queries) ListSignInCompaniesForPerson(ctx context.Context, personID pgt
 const listSuperAdminMembershipsInTenant = `-- name: ListSuperAdminMembershipsInTenant :many
 SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at,
        m.left_at, m.designation, m.department, m.status_message,
-       m.reports_to, m.created_by_membership_id, m.import_id
+       m.reports_to, m.created_by_membership_id, m.import_id, m.mobile, m.mobile_set_by_admin
 FROM   identity.tenant_memberships m
 JOIN   identity.role_assignments  ra ON ra.membership_id = m.id
 JOIN   identity.roles             r  ON r.id = ra.role_id
@@ -1572,6 +1661,8 @@ func (q *Queries) ListSuperAdminMembershipsInTenant(ctx context.Context, tenantI
 			&i.ReportsTo,
 			&i.CreatedByMembershipID,
 			&i.ImportID,
+			&i.Mobile,
+			&i.MobileSetByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -1677,21 +1768,28 @@ UPDATE identity.tenant_memberships
 SET    designation    = $2,
        department     = $3,
        status_message = $4,
-       reports_to     = $5
+       reports_to     = $5,
+       mobile         = $6,
+       mobile_set_by_admin = $7
 WHERE  id = $1
 `
 
 type UpdateMembershipProfileParams struct {
-	ID            pgtype.UUID
-	Designation   string
-	Department    string
-	StatusMessage string
-	ReportsTo     pgtype.UUID
+	ID               pgtype.UUID
+	Designation      string
+	Department       string
+	StatusMessage    string
+	ReportsTo        pgtype.UUID
+	Mobile           *string
+	MobileSetByAdmin bool
 }
 
 // Per-tenant profile fields. designation/department/status_message default
 // to ” (NOT NULL DEFAULT ”); reports_to is NULLable (top-of-tree). Caller
 // (UpdateByID) writes the aggregate's current state — no per-field diff.
+// mobile is NULL for none; uq_memberships_tenant_mobile refuses one another
+// current member of the tenant holds. mobile_set_by_admin: an admin set or endorsed it
+// (chk_memberships_mobile_set_by_admin: never without a number).
 func (q *Queries) UpdateMembershipProfile(ctx context.Context, arg UpdateMembershipProfileParams) error {
 	_, err := q.db.Exec(ctx, updateMembershipProfile,
 		arg.ID,
@@ -1699,6 +1797,8 @@ func (q *Queries) UpdateMembershipProfile(ctx context.Context, arg UpdateMembers
 		arg.Department,
 		arg.StatusMessage,
 		arg.ReportsTo,
+		arg.Mobile,
+		arg.MobileSetByAdmin,
 	)
 	return err
 }

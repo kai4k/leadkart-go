@@ -13,11 +13,12 @@ import (
 
 const completenessCustomerCounts = `-- name: CompletenessCustomerCounts :one
 SELECT count(*)::bigint AS records,
-       count(*) FILTER (WHERE phone_e164 IS NULL OR pincode = '' OR address_line1 IS NULL OR state_code IS NULL)::bigint AS incomplete,
+       count(*) FILTER (WHERE phone_e164 IS NULL OR pincode = '' OR address_line1 IS NULL OR state_code IS NULL OR assignee_membership_id IS NULL)::bigint AS incomplete,
        count(*) FILTER (WHERE phone_e164 IS NULL)::bigint AS phone,
        count(*) FILTER (WHERE pincode = '')::bigint AS pincode,
        count(*) FILTER (WHERE address_line1 IS NULL)::bigint AS address,
-       count(*) FILTER (WHERE state_code IS NULL)::bigint AS state_code
+       count(*) FILTER (WHERE state_code IS NULL)::bigint AS state_code,
+       count(*) FILTER (WHERE assignee_membership_id IS NULL)::bigint AS owner
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
 AND    stage = 'converted'
@@ -30,6 +31,7 @@ type CompletenessCustomerCountsRow struct {
 	Pincode    int64
 	Address    int64
 	StateCode  int64
+	Owner      int64
 }
 
 // GET /data-completeness (workbook importer Task 12): the company's customers (kind customer: a lead at
@@ -47,6 +49,7 @@ func (q *Queries) CompletenessCustomerCounts(ctx context.Context, tenantID pgtyp
 		&i.Pincode,
 		&i.Address,
 		&i.StateCode,
+		&i.Owner,
 	)
 	return i, err
 }

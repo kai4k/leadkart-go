@@ -312,3 +312,34 @@ func TestRead_MergedCellsWarn(t *testing.T) {
 	require.Contains(t, b.Warnings[0], "Products: cells D2:D4 are merged")
 	require.Contains(t, b.Warnings[0], "only D2 holds the value")
 }
+
+// Lane OW: Owner mobile and Owner email joined v1 as optional columns, so a v1 workbook written before
+// them (neither column) is read whole, with no warning, and its rows carry no owner; one that names
+// owners carries them under their members.
+func TestRead_TheOwnerColumnsAreOptional(t *testing.T) {
+	t.Parallel()
+	b, err := workbook.Read(synthetic(t, func(f *excelize.File) {
+		email := colLetter(t, "Customers", "Owner email")
+		require.NoError(t, f.RemoveCol("Customers", email))
+		require.NoError(t, f.RemoveCol("Customers", colLetter(t, "Customers", "Owner mobile")))
+	}))
+	require.NoError(t, err)
+	customers := sheetOf(t, b, "Customers")
+	require.Empty(t, customers.Refused)
+	require.Empty(t, b.Warnings)
+	require.Len(t, customers.Rows, workbooktest.Small.Customers)
+	require.NotContains(t, customers.Headers, "Owner mobile")
+	for _, r := range customers.Rows {
+		require.Empty(t, r.Members["owner_mobile"]+r.Members["owner_email"])
+	}
+
+	size := workbooktest.Small
+	size.Owners = workbooktest.Owners{Mobile: "9829012345", Email: "owner@example.com"}
+	path := workbooktest.Write(t, workbooktest.Build(1, size))
+	b, err = workbook.Read(path)
+	require.NoError(t, err)
+	for _, r := range sheetOf(t, b, "Customers").Rows {
+		require.Equal(t, "9829012345", r.Members["owner_mobile"])
+		require.Equal(t, "owner@example.com", r.Members["owner_email"])
+	}
+}

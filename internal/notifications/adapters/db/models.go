@@ -218,7 +218,9 @@ type CrmCrmLead struct {
 	// The LeadKart staff person who imported the lead inside operator scope (ADR 0080); NULL otherwise.
 	OperatorPersonID pgtype.UUID
 	// The key of the workbook row the customer was landed from (an import); NULL for a lead entered by hand or bought. Unique per company.
-	SourceKey *string
+	SourceKey          *string
+	PendingOwnerMobile *string
+	PendingOwnerEmail  *string
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -589,7 +591,9 @@ type IdentityTenantMembership struct {
 	// Audit chain — Membership of the user who created this row. NULL = system-bootstrapped (SuperAdmin, first-admin during tenant onboarding). Composite FK to (id, tenant_id) prevents cross-tenant spoofing.
 	CreatedByMembershipID pgtype.UUID
 	// The bulk import that created this membership; NULL for a member added any other way.
-	ImportID pgtype.UUID
+	ImportID         pgtype.UUID
+	Mobile           *string
+	MobileSetByAdmin bool
 }
 
 // Read model of the source keys the records carry: (company, kind, source key) → record; fed by the chunk events, insert-if-absent, never changed or deleted (conformance design 2026-12-12 §4.2.3).

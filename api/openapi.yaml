@@ -1384,7 +1384,7 @@ paths:
           description: "`forbidden` (the caller lacks `identity.users.create`, including every member below the Administrator tier), `admin_tier_required` (the caller's stored rank is below the Administrator tier), `insufficient_rank` (with `manager_id`: the caller may not appoint a manager more senior than themself; nothing is created), `impersonation_not_allowed` (the email is a returning person's, whose credential an impersonation session may not replace; nothing is created), or `tenant_scope_forbidden` (see TenantScopeForbidden)"
           content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
         '400': { description: "`invalid_body` — the body is not valid JSON; `invalid_email` — the email is not a valid address (with `errors{email: [\"invalid_email\"]}`); `invalid_manager_id` — `manager_id` is not a UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`user_already_member` — the person is an inactive member of this company: reactivate them; `person_memberships_changing` — the person's memberships changed while being added (retry); `staff_email` — the address belongs to LeadKart staff, which a company never adds (owner decision 3 of 2026-12-08; LeadKart's own tenant adds its staff as ever); nothing was created", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`user_already_member` — the person is an inactive member of this company: reactivate them; `person_memberships_changing` — the person's memberships changed while being added (retry); `staff_email` — the address belongs to LeadKart staff, which a company never adds (owner decision 3 of 2026-12-08; LeadKart's own tenant adds its staff as ever); `mobile_taken` — another current member of the company holds `mobile` (with `errors{mobile: [\"mobile_taken\"]}`); nothing was created", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`password_policy_violation` — the password fails the target tenant's policy (field `errors.password`, see PasswordPolicyViolation); `password_breached` — the temporary password is a breached or common one (the block list every password set consults, ADR 0068 D13 addendum); `user_invalid` — the new membership violates a domain invariant (see `message`); `manager_not_eligible` — `manager_id` is unknown, inactive, or would make the tree deeper than 64; `manager_reason_too_long` / `manager_reason_invalid_characters`. Nothing is created on any of these.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/users/search:
@@ -1738,7 +1738,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`user_already_active` — the member is active; nothing was issued; `user_not_left` — this member is switched off, not left (activate them); decided before an attempt is spent or a password hashed, nothing was issued; `person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`user_already_active` — the member is active; nothing was issued; `user_not_left` — this member is switched off, not left (activate them); decided before an attempt is spent or a password hashed, nothing was issued; `person_memberships_changing` or `member_roles_inconsistent` (retry); nothing was changed; `mobile_taken` (with `errors{mobile: [\"mobile_taken\"]}`) — another current member took the leaver's mobile meanwhile: clear or change it first", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '503': { $ref: '#/components/responses/ServiceBusy' }
 
@@ -1853,7 +1853,7 @@ paths:
         `already_member`, `staff_email` (an address of LeadKart staff, never imported by a company; owner decision 3
         of 2026-12-08, dry run included); `role_ids`: `required`, `unknown_role`, `role_not_assignable`; `manager_email`:
         `manager_not_found`, `manager_left`, `manager_is_self`, `manager_cycle`, `manager_not_eligible`,
-        `manager_row_invalid` (the manager's own row fails). `warnings`: none today (the field stays for the future).
+        `manager_row_invalid` (the manager's own row fails). `mobile`: `duplicate_in_import`, `mobile_taken` (a current member of the company holds it, whoever set it; a member who left frees theirs). `warnings`: `mobile_invalid` (the row's mobile is no Indian mobile number: the member lands without one; lane OW round 1).
 
         Admin tier only (Company Owner, Administrator, Office Administrator, through `tenant.admin`):
         `identity.users.import` cannot be held, requested or conferred below it (`admin_tier_required`, 403). LeadKart
@@ -4718,7 +4718,7 @@ paths:
         - name: missing
           in: query
           required: false
-          schema: { type: string, enum: [phone, pincode, address, state_code] }
+          schema: { type: string, enum: [phone, pincode, address, state_code, owner] }
           description: |
             Keeps the customers (leads at stage `converted`) missing this field (a gap
             `missing_fields` names). Any other value is 400 `invalid_missing_filter`.
@@ -8313,7 +8313,7 @@ paths:
         Every row ends in one state:
         - `created`: a customer lead, complete (`id`; none on a dry run).
         - `incomplete`: a customer lead missing a field the sheet may leave out (`phone`, `pincode`, `address`,
-          `state_code`); `missing_fields` names each. A phone another customer keeps is left out too (one phone is one
+          `state_code`, `owner`: nobody in the company holds its `owner_mobile` or `owner_email`, or the row names none); `missing_fields` names each. A customer whose owner a current member holds lands assigned to them (`assignee_membership_id`). A phone another customer keeps is left out too (one phone is one
           customer, but an import never holds a row for its phone): the first to claim it keeps it, a lead of the
           company or else the first row of the import (an earlier chunk's through `assume_taken`); a later row lands
           without it, noted `phone_shared_blanked` on `phone` with `ref` (that row) or else `record_id` (that lead).
@@ -12180,6 +12180,7 @@ components:
         role_ids:
           type: array
           items: { type: string, format: uuid }
+        mobile: { type: string, pattern: '^\+91[6-9][0-9]{9}$', description: "Lane OW: the member's mobile in E.164 (an Indian mobile number). Present for the member themselves and for a caller who holds `identity.users.update` (on `GET /users`, `GET /users/{userId}` and every user write's answer); absent for anyone else, on the member picker and on `GET /platform/persons/{personId}/memberships`, and when the member has none." }
         tenant_display_name: { type: string, description: 'RW3-1: the company''s display name. Present on `GET /platform/persons/{personId}/memberships` only; omitted when the company is unknown.' }
         tenant_slug: { type: string, description: 'RW3-1: the company''s slug (the operator-scope entry posts it). Same route and rule as `tenant_display_name`.' }
         permission_overrides: { $ref: '#/components/schemas/UserPermissionOverridesDto' }
@@ -12264,6 +12265,9 @@ components:
           type: string
           maxLength: 500
           description: Optional why, kept on that history row. Over 500 characters is 422 `manager_reason_too_long`; U+0000 is 422 `manager_reason_invalid_characters`.
+        mobile:
+          type: string
+          description: "Optional (lane OW). The member's mobile, an Indian mobile number as typed (spaces, hyphens, a +91 or 0 prefix read off), stored in E.164. Not one is 422 `validation_failed` with `errors{mobile: [\"invalid_phone\"]}`; a number another current member of the company holds is 409 `mobile_taken` with `errors{mobile: [\"mobile_taken\"]}` (a member who left frees theirs). Nothing is created on either."
 
     CreateUserResponse:
       description: |
@@ -12276,12 +12280,16 @@ components:
 
     UpdateUserProfileRequest:
       type: object
-      description: Full replace. Every field is required (an empty string clears it); a body that omits one is 400 `invalid_body` and nothing is changed.
+      description: Full replace. Every field but `mobile` is required (an empty string clears it); a body that omits one is 400 `invalid_body` and nothing is changed.
       required: [designation, department, status_message]
       properties:
         designation:    { type: string, maxLength: 120, description: "Trimmed, then at most 120 bytes of UTF-8 (not characters); longer is 422 `user_invalid` with `errors{designation: [\"too_long\"]}`. A stored value over the cap, re-sent unchanged, is accepted." }
         department:     { type: string, maxLength: 120, description: "Same rule as `designation`: 120 bytes after trimming." }
         status_message: { type: string, maxLength: 280, description: "Trimmed, then at most 280 bytes of UTF-8; longer is 422 `user_invalid` with `errors{status_message: [\"too_long\"]}`." }
+        mobile:
+          type: string
+          nullable: true
+          description: "Optional (lane OW). Absent or null leaves the stored mobile; an empty string clears it; otherwise an Indian mobile number as typed, stored in E.164 (not one is 422 `validation_failed` with `errors{mobile: [\"invalid_phone\"]}`). The member sets their own; another member's is changed only at the Administrator tier (403 `admin_tier_required` below it), re-sending the stored one is no change. A number another current member of the company holds is 409 `mobile_taken` with `errors{mobile: [\"mobile_taken\"]}`. Who sets it is stored with it (lane OW round 1): a number set by the Administrator tier or above, a super user or LeadKart staff in the company (their own included) is admin-set, and so is re-saving a member's own number; a member below the tier sets only their own, which is kept but not admin-set. Only an admin-set number names an owner: the update is published on `identity.membership_profile_updated.v1` (`mobile_changed`, `mobile_set_by_admin`; never the number) and assigns the company's imported customers waiting for that owner mobile."
 
     SwitchOffUserRequest:
       type: object
@@ -12311,6 +12319,7 @@ components:
         role_ids: { type: array, items: { type: string, format: uuid }, description: "At least one role of the company the caller may assign." }
         manager_email: { type: string, description: "The manager's address: a row of this chunk, or a member of the company; empty for none." }
         manager_in_import: { type: boolean, description: "The manager is a row of the same import in another chunk." }
+        mobile: { type: string, description: "Optional (lane OW). The member's mobile, an Indian mobile number as typed; once in the import, held by no current member of the company. Admin-set (the import is an admin's). One that is no Indian mobile is left out with the row warning `mobile_invalid`." }
 
     BulkImportAnswer:
       type: object
@@ -12326,7 +12335,7 @@ components:
         ok: { type: boolean }
         id: { type: string, format: uuid, description: "The created record's id (a committed chunk only)." }
         errors: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Row field to its codes, in the order they were found." }
-        warnings: { type: array, items: { type: string }, description: "None today (`person_existed` is gone since ADR 0079's amendment of 2026-12-09)." }
+        warnings: { type: array, items: { type: string }, description: "Codes that do not stop the row: `mobile_invalid` (team import: the mobile is no Indian mobile number, so the member lands without one; lane OW round 1). `person_existed` is gone since ADR 0079's amendment of 2026-12-09." }
 
     ImportChunkRefusedProblem:
       description: The 422 of a refused commit; an ErrorResponse that also carries the verdict of every row.
@@ -12387,6 +12396,8 @@ components:
         email: { type: string }
         business_type: { type: string, description: "PCD or Third party." }
         medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
+        owner_mobile: { type: string, description: "The team member who owns the customer, by the mobile on their membership (an Indian mobile, as people write it). Only a mobile an admin set (or endorsed) names its member; one a member set themself names nobody. A current (not left) member of the company holding it becomes the assignee; nobody yet: the customer lands unowned with a `no_member` note and is assigned when a member with that mobile joins or is given it by an admin. A value that is no mobile is an `invalid` note (quoted masked), never a hold." }
+        owner_email: { type: string, description: "The team member who owns the customer, by sign-in email (case ignored); matched like `owner_mobile`, and when both name different members the email wins (`owner_conflict` note on `owner_mobile`). A customer waiting on an address is assigned when a member signing in with it joins, or an admin, an approver or LeadKart staff changes a member's sign-in email to it." }
 
     BulkImportCustomersRequest:
       type: object
@@ -12516,6 +12527,7 @@ components:
         source_key: { type: string }
         state: { type: string, enum: [created, incomplete, already_there, to_fix] }
         id: { type: string, format: uuid, description: "The record created (a commit), or the one already there." }
+        assignee_membership_id: { type: string, format: uuid, description: "Customers only: the member the row's `owner_mobile` or `owner_email` named, who owns the customer (a dry run names them too)." }
         missing_fields: { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: "An incomplete row's gaps." }
         reasons: { type: array, items: { $ref: '#/components/schemas/BulkLandingReason' }, description: "Why a row is to fix." }
         notes: { type: array, items: { $ref: '#/components/schemas/ImportNote' }, description: "Values Go left empty." }
@@ -12549,7 +12561,7 @@ components:
       description: "A value an import left empty, and why. `phone_shared_blanked` (customers): another customer kept the phone (one phone is one customer); the row landed without it, and `ref` or `record_id` names who kept it. `not_whole` (batches): the opening stock had a fraction; the batch landed with none, never rounded, `original` quoting it."
       properties:
         field: { type: string }
-        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, phone_shared_blanked, not_whole] }
+        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, phone_shared_blanked, not_whole, no_member, owner_conflict], description: "`no_member`: no current member holds the customer's `owner_mobile` or `owner_email` yet (`original` masked: `****NNNN`, `r***@domain`); the customer waits unowned and is assigned when one does. `owner_conflict`: `owner_mobile` names another member than `owner_email`, which won." }
         original: { type: string, description: "The value as the file had it (absent for a value with invalid characters)." }
         ref:
           type: object
@@ -13272,7 +13284,7 @@ components:
         profile_updated_by_membership_id: { type: string, format: uuid }
         missing_fields:
           type: array
-          description: 'The lead''s gaps (phone, pincode, address, state_code), each with the actions it blocks, named at any stage (the actions refuse on them at any stage); always present, empty for a complete lead.'
+          description: 'The lead''s gaps (phone, pincode, address, state_code), each with the actions it blocks, named at any stage (the actions refuse on them at any stage), and for a customer (stage converted) without an assignee `owner`, which blocks nothing; always present, empty for a complete lead.'
           items: { $ref: '#/components/schemas/MissingFieldGap' }
         incomplete:                  { type: boolean, description: '`missing_fields` is not empty.' }
 
@@ -13786,7 +13798,7 @@ components:
       required: [field, blocks]
       description: 'One missing field of an incomplete record (workbook importer) and the actions it blocks. An action that needs the field answers 422 `missing_field` naming the record and the field.'
       properties:
-        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number; supplier: drug_licence, mfg_licence; customer: phone, pincode, address, state_code; company: gstin, state, pan, drug_licence, phone, address).' }
+        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number; supplier: drug_licence, mfg_licence; customer: phone, pincode, address, state_code, owner; company: gstin, state, pan, drug_licence, phone, address).' }
         blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing, receiving_goods] }, description: 'Empty: the gap is only shown.' }
 
     BulkLandingProductsRequest:

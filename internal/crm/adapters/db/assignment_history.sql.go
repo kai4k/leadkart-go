@@ -38,6 +38,58 @@ func (q *Queries) GetAssignmentHistoryByID(ctx context.Context, id pgtype.UUID) 
 	return i, err
 }
 
+const insertAssignmentHistories = `-- name: InsertAssignmentHistories :exec
+INSERT INTO crm.assignment_history (
+    id, tenant_id, lead_id,
+    previous_assignee_membership_id, assignee_membership_id,
+    assigned_by_membership_id, reason, assigned_at, created_at, batch_id, act_operator_id
+)
+SELECT u.id, $1::uuid, u.lead_id, u.previous, u.assignee, u.assigned_by, u.reason, u.assigned_at, u.created_at, u.batch_id, u.act_operator_id
+FROM   (SELECT unnest($2::uuid[]) AS id,
+               unnest($3::uuid[]) AS lead_id,
+               unnest($4::uuid[]) AS previous,
+               unnest($5::uuid[]) AS assignee,
+               unnest($6::uuid[]) AS assigned_by,
+               unnest($7::text[]) AS reason,
+               unnest($8::timestamptz[]) AS assigned_at,
+               unnest($9::timestamptz[]) AS created_at,
+               unnest($10::uuid[]) AS batch_id,
+               unnest($11::uuid[]) AS act_operator_id) AS u
+`
+
+type InsertAssignmentHistoriesParams struct {
+	TenantID          pgtype.UUID
+	Ids               []pgtype.UUID
+	LeadIds           []pgtype.UUID
+	PreviousAssignees []pgtype.UUID
+	Assignees         []pgtype.UUID
+	AssignedBys       []pgtype.UUID
+	Reasons           []string
+	AssignedAts       []pgtype.Timestamptz
+	CreatedAts        []pgtype.Timestamptz
+	BatchIds          []pgtype.UUID
+	ActOperatorIds    []pgtype.UUID
+}
+
+// AssignmentHistoryRepository.AddMany: the rows of one tenant in one statement (the owner relink and an
+// import's owner assignments, lane OW). A missing optional uuid travels as NULL.
+func (q *Queries) InsertAssignmentHistories(ctx context.Context, arg InsertAssignmentHistoriesParams) error {
+	_, err := q.db.Exec(ctx, insertAssignmentHistories,
+		arg.TenantID,
+		arg.Ids,
+		arg.LeadIds,
+		arg.PreviousAssignees,
+		arg.Assignees,
+		arg.AssignedBys,
+		arg.Reasons,
+		arg.AssignedAts,
+		arg.CreatedAts,
+		arg.BatchIds,
+		arg.ActOperatorIds,
+	)
+	return err
+}
+
 const insertAssignmentHistory = `-- name: InsertAssignmentHistory :exec
 
 INSERT INTO crm.assignment_history (

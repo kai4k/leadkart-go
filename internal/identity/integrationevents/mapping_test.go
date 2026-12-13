@@ -360,3 +360,58 @@ func TestMembersRegistered_NamesWhoCreatedTheMembers(t *testing.T) {
 		t.Errorf("a system path must omit created_by_membership_id: %s", raw)
 	}
 }
+
+// Lane OW round 1: a member's mobile rides no event (CRM re-reads a member's keys through Identity's
+// owner directory); the profile update says only that it changed and whether an admin set it.
+func TestMemberMobile_NeverRidesAnEvent_OnlyWhoSetIt(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(ids.NewV7().String())
+	at := fixedTime()
+	got, err := integrationevents.MembersRegistered([]membership.Registered{{
+		MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+		Source: membership.SourceManual, At: at,
+	}})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("MembersRegistered = %+v, %v", got, err)
+	}
+	if wire, err := json.Marshal(got[0]); err != nil || strings.Contains(string(wire), `"mobile"`) {
+		t.Fatalf("a registration carries no mobile: %s %v", wire, err)
+	}
+	for _, byAdmin := range []bool{true, false} {
+		mapped, err := integrationevents.FromDomainEvent(membership.ProfileUpdatedEvent{
+			MembershipID: membership.ID(ids.NewV7().String()), PersonID: person.ID(ids.NewV7().String()), TenantID: tid,
+			Designation: "Rep", MobileChanged: true, MobileSetByAdmin: byAdmin, At: at,
+		})
+		v, ok := mapped.(integrationevents.MembershipProfileUpdatedV1)
+		if err != nil || !ok || !v.MobileChanged || v.MobileSetByAdmin != byAdmin || v.Designation != "Rep" {
+			t.Fatalf("profile updated = %+v, %v", mapped, err)
+		}
+		if wire, err := json.Marshal(v); err != nil || strings.Contains(string(wire), `"mobile"`) {
+			t.Fatalf("a profile update carries no mobile: %s %v", wire, err)
+		}
+	}
+}
+
+// Lane OW round 1: an email change says whether someone other than the member made it (an admin, an
+// approver, LeadKart staff), and a company's change names the membership it re-addressed.
+func TestPersonEmailChanged_SaysWhetherAnotherChangedIt(t *testing.T) {
+	t.Parallel()
+	member, admin := person.ID(ids.NewV7().String()), person.ID(ids.NewV7().String())
+	mid, tid := membership.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	for _, tc := range []struct {
+		name string
+		by   person.ID
+		want bool
+	}{{"by an admin", admin, true}, {"by the member", member, false}} {
+		mapped, err := integrationevents.FromDomainEvent(membership.MovedToPersonEvent{MembershipID: mid, TenantID: tid, FromPersonID: member,
+			ToPersonID: person.ID(ids.NewV7().String()), OldEmail: "a@x.test", NewEmail: "b@x.test", By: tc.by, At: fixedTime()})
+		v, ok := mapped.(integrationevents.PersonEmailChangedV1)
+		if err != nil || !ok || v.ChangedByAnother != tc.want || v.MembershipID.String() != mid.String() {
+			t.Fatalf("%s: company change = %+v, %v", tc.name, mapped, err)
+		}
+		mapped, err = integrationevents.FromDomainEvent(person.EmailChangedEvent{PersonID: member, By: tc.by, At: fixedTime()})
+		if v, ok := mapped.(integrationevents.PersonEmailChangedV1); err != nil || !ok || v.ChangedByAnother != tc.want {
+			t.Fatalf("%s: staff change = %+v, %v", tc.name, mapped, err)
+		}
+	}
+}

@@ -34,7 +34,9 @@ const (
 )
 
 // GapFields is every field a customer may miss, in the order [CrmLead.MissingFields] lists them.
-func GapFields() []string { return []string{FieldPhone, FieldPincode, FieldAddress, FieldStateCode} }
+func GapFields() []string {
+	return []string{FieldPhone, FieldPincode, FieldAddress, FieldStateCode, FieldOwner}
+}
 
 // NewImported constructs a customer a workbook import created from the row keyed origin.SourceKey: a lead at [StageConverted]
 // (converted at now, by the importing member when there is one), source [SourceImported]. Only the
@@ -119,6 +121,8 @@ func (l *CrmLead) MissingFields() []completeness.Gap {
 		{FieldPincode, p.Pincode == ""},
 		{FieldAddress, p.AddressLine1 == ""},
 		{FieldStateCode, p.StateCode == ""},
+		// lane OW: a customer nobody owns (a lead before conversion sits in the pool: no gap).
+		{FieldOwner, l.stage == StageConverted && l.assigneeMembershipID == ""},
 	} {
 		if f.missing {
 			gaps = append(gaps, completeness.GapOf(completeness.KindCustomer, f.field))

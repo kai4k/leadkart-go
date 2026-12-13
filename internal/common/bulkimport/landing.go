@@ -104,6 +104,9 @@ type Landed struct {
 	State     State  `json:"state"`
 	// ID is the record's id: the one created (a commit), or the one already there.
 	ID string `json:"id,omitzero"`
+	// AssigneeMembershipID is the member a customer row was given to (lane OW: the member its Owner email or
+	// Owner mobile names), on a dry run as on the commit; empty for none and for every other kind.
+	AssigneeMembershipID string `json:"assignee_membership_id,omitzero"`
 	// MissingFields are the record's gaps and what each blocks (incomplete rows): the record DTOs'
 	// missing_fields shape (completeness.GapsOf).
 	MissingFields []completeness.Gap `json:"missing_fields,omitzero"`
