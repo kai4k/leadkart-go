@@ -45,9 +45,10 @@ func (s *impStoreWithErr) GetByID(ctx context.Context, id string) (impersonation
 	return s.ImpersonationInMemoryStore.GetByID(ctx, id)
 }
 
-func (s *impStoreWithErr) Remove(ctx context.Context, id string) error {
+// Remove is the end's removal (review AUD N-2: an atomic take, so two concurrent ends write one event).
+func (s *impStoreWithErr) Remove(ctx context.Context, id string) (impersonation.Session, error) {
 	if s.deleteErr != nil {
-		return s.deleteErr
+		return impersonation.Session{}, s.deleteErr
 	}
 	return s.ImpersonationInMemoryStore.Remove(ctx, id)
 }

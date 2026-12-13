@@ -361,7 +361,7 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if err := store.Remove(t.Context(), sess.ID()); err != nil {
+	if _, err := store.Remove(t.Context(), sess.ID()); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if live(sess.ID(), "op-1", tenant.ID("tenant-1")) {
@@ -416,5 +416,38 @@ func TestSecurityStampValidator_IsSessionLive_AStoreFailureIsNeverLive(t *testin
 	}
 	if got {
 		t.Fatal("a store failure vouched for the session")
+	}
+}
+
+// Review AUD N-2: when the request gate finds an impersonation token dead because its operator's
+// stamp rotated or the operator signed in elsewhere, the validator ends the session: it is taken out
+// of the store and reported ended, with the reason, exactly once.
+func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	pid := person.ID("01999999-4444-7000-8000-000000000004")
+	fx := newHybridFixture(t, pid, testStamp1)
+	now := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
+	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return now })
+	sess, err := impersonation.NewSession(pid.String(), "tenant-1", "diagnostic: legitimate audit reason here", time.Hour, now)
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	_ = store.Add(t.Context(), sess) // arch-test:ignore-err - test fixture setup
+	type end struct {
+		id     string
+		reason impersonation.EndReason
+	}
+	var ended []end
+	v := adapters.NewSecurityStampValidator(fx.stamps).WithImpersonationSessions(store).
+		WithImplicitEnds(func(_ context.Context, s impersonation.Session, why impersonation.EndReason) {
+			ended = append(ended, end{s.ID(), why})
+		})
+	v.EndSession(t.Context(), sess.ID(), impersonation.EndStampRotated)
+	v.EndSession(t.Context(), sess.ID(), impersonation.EndSignedInElsewhere)
+	if len(ended) != 1 || ended[0] != (end{sess.ID(), impersonation.EndStampRotated}) {
+		t.Fatalf("ended = %+v, want the session once, stamp_rotated", ended)
+	}
+	if _, err := store.GetByID(t.Context(), sess.ID()); !errors.Is(err, impersonation.ErrSessionNotFound) {
+		t.Fatalf("the session is still in the store: %v", err)
 	}
 }

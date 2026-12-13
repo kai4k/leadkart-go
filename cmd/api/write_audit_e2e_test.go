@@ -32,6 +32,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -344,6 +345,56 @@ func TestE2E_WriteAudit_AnImpersonationSessionLeavesItsEventsAndTargets(t *testi
 			p["reason"] != "audit e2e ticket 9001" || p["operator_is_super_user"] != true {
 			t.Errorf("%s = %+v, want the operator, the company, the reason and the Super Admin flag", kind, p)
 		}
+	}
+	if got := events["identity.impersonation_ended.v1"]["end_reason"]; got != string(impersonation.EndedByOperator) {
+		t.Errorf("end_reason = %v, want %s (review AUD N-2)", got, impersonation.EndedByOperator)
+	}
+}
+
+// impersonationEndEvents reads the end events of one session from the outbox, oldest first.
+func impersonationEndEvents(t *testing.T, pool *pgxpool.Pool, sessionID string) []map[string]any { // arch-test:bare-any-generic — a free-form event payload in a test
+	t.Helper()
+	var out []map[string]any // arch-test:bare-any-generic — a free-form event payload in a test
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != "identity.impersonation_ended.v1" {
+			continue
+		}
+		var p map[string]any // arch-test:bare-any-generic — a free-form event payload in a test
+		if err := json.Unmarshal(row.Message.Payload, &p); err != nil {
+			t.Fatalf("event payload: %v", err)
+		}
+		if p["session_id"] == sessionID {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Review AUD N-2: a session the process ends itself leaves its end event with the reason. The
+// operator changes their password (the stamp rotates); the session's token is refused at its next
+// use, and that refusal ends the session: one identity.impersonation_ended.v1, end_reason
+// stamp_rotated, with the operator's Super Admin flag the session kept. Using the token again ends
+// nothing more.
+func TestE2E_Impersonation_AStampRotationEndsTheSessionWithItsReason(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	company := f.registerAndLogin(t, "auditimplicitend")
+	const operatorID = "0190a000-0000-7000-8000-0000000000e5"
+	op := mintOperatorJWTExact(t, f, operatorID, []string{permission.IdentityPermissions.Platform.ImpersonationManage,
+		permission.IdentityPermissions.Platform.TenantsView}, true)
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", op,
+		ports.CreateImpersonationSessionRequest{TargetTenantID: company.TenantID, Reason: "implicit end ticket 9002", DurationMinutes: 30})
+	f.wantStatus(t, "open the session", r, http.StatusCreated)
+	session := decodeInto[ports.CreateImpersonationSessionResponse](t, r.body)
+
+	f.wantStatus(t, "the operator changes their password", f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password", op,
+		ports.ChangePasswordRequest{CurrentPassword: "Correct-Horse-Battery-9!" + operatorID[len(operatorID)-12:], NewPassword: "Another-Horse-Battery-7!e5"}), http.StatusNoContent)
+	for range 2 {
+		f.wantStatus(t, "the session's token after the rotation", f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads", session.AccessToken, nil), http.StatusUnauthorized)
+	}
+	ended := impersonationEndEvents(t, f.Pool, session.SessionID)
+	if len(ended) != 1 || ended[0]["end_reason"] != string(impersonation.EndStampRotated) || ended[0]["operator_is_super_user"] != true ||
+		ended[0]["target_tenant_id"] != company.TenantID {
+		t.Fatalf("end events = %+v, want one, stamp_rotated, flagged", ended)
 	}
 }
 

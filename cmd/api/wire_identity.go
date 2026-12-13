@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -128,7 +130,19 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	// multi-replica drops in a Redis-backed implementation behind the same
 	// [impersonation.Store] interface - composition root change only.
 	impersonationStore := adapters.NewImpersonationInMemoryStore(now)
-	stampValidator := adapters.NewSecurityStampValidator(stampCache).WithImpersonationSessions(impersonationStore)
+	// A session the process ends itself (it expired; the operator's stamp rotated; the operator signed
+	// in elsewhere) leaves identity.impersonation_ended.v1 with that reason (review AUD N-2). The session
+	// is already gone, so a failed event is logged, not retried: its start event's expires_at bounds it.
+	endRecorder := command.NewImpersonationEndRecorder(tx, adapters.NewOutboxEnqueuer(), now)
+	recordImplicitEnd := func(ctx context.Context, s impersonation.Session, why impersonation.EndReason) {
+		if err := endRecorder.Record(ctx, s, why); err != nil {
+			slog.ErrorContext(ctx, "impersonation end event not written", "session_id", s.ID(), "end_reason", string(why), "error", err)
+		}
+	}
+	impersonationStore.OnExpired(func(ctx context.Context, s impersonation.Session) {
+		recordImplicitEnd(ctx, s, impersonation.EndExpired)
+	})
+	stampValidator := adapters.NewSecurityStampValidator(stampCache).WithImpersonationSessions(impersonationStore).WithImplicitEnds(recordImplicitEnd)
 
 	previous := make([]jwt.SigningKey, len(cfg.JWT.PreviousKeys))
 	for i, p := range cfg.JWT.PreviousKeys {

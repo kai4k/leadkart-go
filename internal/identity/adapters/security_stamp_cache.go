@@ -87,6 +87,7 @@ func (c *SecurityStampCache) Invalidate(ctx context.Context, id person.ID) error
 type SecurityStampValidator struct {
 	cache    *SecurityStampCache
 	sessions impersonation.Store
+	ended    func(context.Context, impersonation.Session, impersonation.EndReason)
 }
 
 // NewSecurityStampValidator wires the validator.
@@ -146,4 +147,25 @@ func (v *SecurityStampValidator) IsSessionLive(ctx context.Context, sessionID, o
 		return false, fmt.Errorf("impersonation session validate: %w", err)
 	}
 	return sess.OperatorID() == operatorID && sess.TargetTenantID() == tenantID.String(), nil
+}
+
+// WithImplicitEnds gives the validator the hook told of every impersonation session it ends itself
+// ([SecurityStampValidator.EndSession]): the session's end event (review AUD N-2).
+func (v *SecurityStampValidator) WithImplicitEnds(ended func(context.Context, impersonation.Session, impersonation.EndReason)) *SecurityStampValidator {
+	v.ended = ended
+	return v
+}
+
+// EndSession ends an impersonation session the request gate found dead because its operator's stamp
+// rotated or the operator signed in elsewhere: the session is taken out of the store and, if it was
+// still there, reported ended with why, once. Implements [authn.SessionValidator].
+func (v *SecurityStampValidator) EndSession(ctx context.Context, sessionID string, why impersonation.EndReason) {
+	if v.sessions == nil || sessionID == "" {
+		return
+	}
+	sess, err := v.sessions.Remove(ctx, sessionID)
+	if err != nil || v.ended == nil {
+		return
+	}
+	v.ended(ctx, sess, why)
 }

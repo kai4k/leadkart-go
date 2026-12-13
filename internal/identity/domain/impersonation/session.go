@@ -45,7 +45,26 @@ type Session struct {
 	reason         string
 	createdAt      time.Time
 	expiresAt      time.Time
+	// operatorSuperUser is the operator's Super Admin flag at the session's start (the session token is
+	// downgraded), kept for the end event of a session the process ends itself.
+	operatorSuperUser bool
 }
+
+// EndReason says why a session ended (identity.impersonation_ended.v1 end_reason, review AUD N-2).
+type EndReason string
+
+const (
+	// EndedByOperator means the operator ended it (DELETE /platform/impersonation/sessions/{id}).
+	EndedByOperator EndReason = "ended_by_operator"
+	// EndExpired means it outlived its expiry, noticed when it is next looked up (the store evicts lazily).
+	EndExpired EndReason = "expired"
+	// EndStampRotated means the operator's security stamp rotated (password change, global suspend, ...),
+	// noticed when the session token is next used.
+	EndStampRotated EndReason = "stamp_rotated"
+	// EndSignedInElsewhere means the operator signed in on another device, noticed when the session token is
+	// next used.
+	EndSignedInElsewhere EndReason = "signed_in_elsewhere"
+)
 
 // ----- Sentinels ------------------------------------------------------------
 
@@ -126,6 +145,15 @@ func UnmarshalSession(id, operatorID, targetTenantID, reason string, createdAt, 
 	}
 }
 
+// WithOperatorSuperUser is s, remembering the operator's Super Admin flag at the start.
+func (s Session) WithOperatorSuperUser(superUser bool) Session {
+	s.operatorSuperUser = superUser
+	return s
+}
+
+// OperatorIsSuperUser is the operator's Super Admin flag at the session's start.
+func (s Session) OperatorIsSuperUser() bool { return s.operatorSuperUser }
+
 // ID returns the session UUIDv7.
 func (s Session) ID() string { return s.id }
 
@@ -165,9 +193,11 @@ type Store interface {
 	// as absent (no separate "expired" branch).
 	GetByID(ctx context.Context, id string) (Session, error)
 
-	// Remove ends a session at once instead of at its TTL. Idempotent:
-	// removing a session that is not there returns nil.
-	Remove(ctx context.Context, id string) error
+	// Remove ends a session at once instead of at its TTL: it takes a live session out and returns
+	// it, atomically. Of two concurrent Removes of one session one gets it and the other
+	// [ErrSessionNotFound] (also for a missing or expired session), so a session is ended, and its
+	// end event written, once (review AUD N-2).
+	Remove(ctx context.Context, id string) (Session, error)
 
 	// ListByOperator returns every active (non-expired) session for
 	// the supplied operator. Used by GET .../impersonation/sessions —

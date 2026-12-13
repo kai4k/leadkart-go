@@ -180,6 +180,9 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 	if err != nil {
 		return CreateImpersonationSessionResult{}, fmt.Errorf("%w: %w", ErrImpersonationInvalid, err)
 	}
+	// kept with the session: an end the process notices itself (expiry, stamp, sign-in elsewhere) has no
+	// request carrying the flag, and its end event still names the Super Admin (review AUD N-2)
+	sess = sess.WithOperatorSuperUser(cmd.OperatorIsSuperUser)
 	// Synthetic membership_id — deterministic from session_id. The
 	// handlers that look up Membership rows by this ID will get
 	// ErrNotFound (synthetic, not in DB); they fall back to JWT
@@ -302,6 +305,12 @@ func NewEndImpersonationSessionHandler(store impersonation.Store, uow pg.UnitOfW
 // Handle deletes the session if (a) it exists AND (b) it belongs to
 // the caller. Cross-operator deletion is a 404 (not 403) per
 // security.md enumeration-safety.
+//
+// The removal (an atomic take) is inside the unit of work, the end event right after it (ADR 0087): of two
+// concurrent ends of one session (this one and an implicit end) only one takes it and only one event is
+// written. A failed event puts the session back (no trail, still open); once the event is in the
+// transaction the session is never put back, whatever the commit answers: an error from COMMIT may hide
+// a committed event, and a trail that says "ended" must not meet a live session (review AUD N-2).
 func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImpersonationSessionCommand) (EndImpersonationSessionResult, error) {
 	if cmd.OperatorID == "" {
 		return EndImpersonationSessionResult{}, errors.New("end_impersonation_session: operator id required")
@@ -319,33 +328,81 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 	if sess.OperatorID() != cmd.OperatorID {
 		return EndImpersonationSessionResult{}, nil // collapse cross-operator delete into idempotent no-op
 	}
-	event, err := sessionEvent(sess, cmd.OperatorIsSuperUser)
+	event, err := sessionEvent(sess, cmd.OperatorIsSuperUser || sess.OperatorIsSuperUser())
 	if err != nil {
 		return EndImpersonationSessionResult{}, fmt.Errorf("end_impersonation_session: %w", err)
 	}
+	event.EndReason = string(impersonation.EndedByOperator)
 	event.OccurredAtUTC = h.now().UTC()
-	// The event first, the removal inside the same unit of work (fail closed): a failed event leaves
-	// the session open; a commit that fails after the removal puts the session back.
-	removed := false
+	var taken, enqueued bool
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		if _, err := h.store.Remove(ctx, cmd.SessionID); errors.Is(err, impersonation.ErrSessionNotFound) {
+			return nil // ended meanwhile (expired, or ended elsewhere): that end wrote its own event
+		} else if err != nil {
+			return fmt.Errorf("delete: %w", err)
+		}
+		taken = true
 		if err := h.events.EnqueueInTx(ctx, event); err != nil {
 			return err
 		}
-		if err := h.store.Remove(ctx, cmd.SessionID); err != nil {
-			return fmt.Errorf("delete: %w", err)
-		}
-		removed = true
+		enqueued = true
 		return nil
 	})
 	if err != nil {
-		if removed {
+		if taken && !enqueued {
 			if addErr := h.store.Add(context.WithoutCancel(ctx), sess); addErr != nil {
 				err = errors.Join(err, fmt.Errorf("put the session back: %w", addErr))
 			}
 		}
 		return EndImpersonationSessionResult{}, fmt.Errorf("end_impersonation_session: end event: %w", err)
 	}
+	if !taken {
+		return EndImpersonationSessionResult{}, nil
+	}
 	return EndImpersonationSessionResult{Ended: true, TargetTenantID: sess.TargetTenantID()}, nil
+}
+
+// ----- ImpersonationEndRecorder --------------------------------------------
+
+// ImpersonationEndRecorder writes identity.impersonation_ended.v1 for a session the process ended
+// itself: it expired, the operator's stamp rotated, or the operator signed in elsewhere (review AUD
+// N-2). The session is already gone from the store when it runs, so a failure cannot keep it open: the
+// caller logs it. A session lost to a restart has no end event; its start event's expires_at bounds it
+// (ADR 0087).
+type ImpersonationEndRecorder struct {
+	uow    pg.UnitOfWork
+	events ImpersonationEventEnqueuer
+	now    func() time.Time
+}
+
+// implicitEndTimeout bounds the end event's write: it runs on the request path of whoever noticed the
+// end, detached from that request's cancellation.
+const implicitEndTimeout = 2 * time.Second
+
+// NewImpersonationEndRecorder wires the recorder.
+func NewImpersonationEndRecorder(uow pg.UnitOfWork, events ImpersonationEventEnqueuer, now func() time.Time) ImpersonationEndRecorder {
+	if uow == nil || events == nil || now == nil {
+		panic("command: NewImpersonationEndRecorder uow, events and now required")
+	}
+	return ImpersonationEndRecorder{uow: uow, events: events, now: now}
+}
+
+// Record writes the end event of sess, ended for why.
+func (r ImpersonationEndRecorder) Record(ctx context.Context, sess impersonation.Session, why impersonation.EndReason) error {
+	event, err := sessionEvent(sess, sess.OperatorIsSuperUser())
+	if err != nil {
+		return fmt.Errorf("impersonation_ended: %w", err)
+	}
+	event.EndReason = string(why)
+	event.OccurredAtUTC = r.now().UTC()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), implicitEndTimeout)
+	defer cancel()
+	if err := r.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		return r.events.EnqueueInTx(ctx, event)
+	}); err != nil {
+		return fmt.Errorf("impersonation_ended (%s): %w", why, err)
+	}
+	return nil
 }
 
 // persist stores the session and writes its start event in one unit of work, failing closed (ADR
@@ -372,7 +429,7 @@ func (h CreateImpersonationSessionHandler) persist(ctx context.Context, sess imp
 		return nil
 	}
 	if stored {
-		if rmErr := h.store.Remove(context.WithoutCancel(ctx), sess.ID()); rmErr != nil {
+		if _, rmErr := h.store.Remove(context.WithoutCancel(ctx), sess.ID()); rmErr != nil && !errors.Is(rmErr, impersonation.ErrSessionNotFound) {
 			err = errors.Join(err, fmt.Errorf("take the session back: %w", rmErr))
 		}
 	}

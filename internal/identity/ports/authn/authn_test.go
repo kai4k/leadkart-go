@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -509,3 +510,5 @@ func TestRequirePlatform_NoBearer_Returns401(t *testing.T) {
 		t.Fatalf("status: got %d want 401", rec.Code)
 	}
 }
+
+func (alwaysFresh) EndSession(context.Context, string, impersonation.EndReason) {}

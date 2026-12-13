@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -440,3 +442,43 @@ func TestRequireFreshStamp_ImpersonationToken_StaleOperatorStampStillWinsFirst(t
 		t.Fatalf("stale operator stamp: status %d session calls %d; want 401 before any session lookup", rec.Code, v.sessionCalls.Load())
 	}
 }
+
+// endingValidator remembers which sessions it was asked to end, and why.
+type endingValidator struct {
+	sessionStampValidator
+	ended []string
+}
+
+func (e *endingValidator) EndSession(_ context.Context, sessionID string, why impersonation.EndReason) {
+	e.ended = append(e.ended, sessionID+" "+string(why))
+}
+
+// Review AUD N-2: an impersonation token found dead because its operator's stamp rotated or the
+// operator signed in elsewhere ends its session there and then, with the reason; a token refused for
+// any other cause, and an ordinary token, end nothing.
+func TestRequireFreshStamp_ImpersonationToken_ADeadOperatorEndsTheSession(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		claims          *jwt.Claims
+		fresh, replaced bool
+		err             error
+		want            []string
+	}{
+		"stamp rotated":       {claims: impersonationClaims(stampPersonID, stampPersonID, "sess-1"), want: []string{"sess-1 stamp_rotated"}},
+		"signed in elsewhere": {claims: impersonationClaims(stampPersonID, stampPersonID, "sess-1"), fresh: true, replaced: true, want: []string{"sess-1 signed_in_elsewhere"}},
+		"lookup failed":       {claims: impersonationClaims(stampPersonID, stampPersonID, "sess-1"), err: errors.New("down")},
+		"ordinary token":      {claims: freshClaims(stampFresh)},
+	} {
+		v := &endingValidator{}
+		v.fresh, v.replaced, v.fakeStampValidator.err, v.live = tc.fresh, tc.replaced, tc.err, true
+		rec, s := serveWith(t, tc.claims, v)
+		if rec.Code != http.StatusUnauthorized || s.called {
+			t.Errorf("%s: status %d called %v; want 401", name, rec.Code, s.called)
+		}
+		if !slices.Equal(v.ended, tc.want) {
+			t.Errorf("%s: ended %v, want %v", name, v.ended, tc.want)
+		}
+	}
+}
+
+func (*sessionStampValidator) EndSession(context.Context, string, impersonation.EndReason) {}

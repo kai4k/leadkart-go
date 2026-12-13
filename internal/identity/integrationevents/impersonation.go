@@ -31,10 +31,12 @@ func (ImpersonationStartedV1) Topic() string { return "identity.impersonation_st
 // OccurredAt returns the domain timestamp.
 func (e ImpersonationStartedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// ImpersonationEndedV1 — the operator ended their impersonation session (ADR 0045): the session, the
-// operator, the company, the reason it was opened for, and the operator's Super Admin flag. Written in
-// the end command's own transaction: no event, the session stays open (ADR 0087 decision 4). A
-// session that simply expires has no end event; its start event names its expiry.
+// ImpersonationEndedV1 — an impersonation session ended (ADR 0045): the session, the operator, the
+// company, the reason it was opened for, the operator's Super Admin flag, and why it ended (EndReason,
+// review AUD N-2): the operator ended it (written in the end command's transaction: no event, the session
+// stays open), or the process noticed it was over (expired, the operator's stamp rotated, the operator
+// signed in elsewhere: written when noticed, the session already gone). A session lost to a restart has
+// no end event; its start event names its expiry (ADR 0087 decision 4).
 type ImpersonationEndedV1 struct {
 	platformMarker
 
@@ -43,7 +45,10 @@ type ImpersonationEndedV1 struct {
 	TargetTenantID      uuid.UUID `json:"target_tenant_id"`
 	Reason              string    `json:"reason"`
 	OperatorIsSuperUser bool      `json:"operator_is_super_user"`
-	OccurredAtUTC       time.Time `json:"occurred_at_utc"`
+	// EndReason is why: ended_by_operator, expired, stamp_rotated or signed_in_elsewhere
+	// (impersonation.EndReason). Optional and additive.
+	EndReason     string    `json:"end_reason,omitzero"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

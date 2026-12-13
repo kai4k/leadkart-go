@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
@@ -69,6 +70,10 @@ func TestCreateImpersonationSession_WritesTheStartEvent(t *testing.T) {
 	if claims.IsSuperUser || claims.Act == nil || !claims.Act.SuperUser {
 		t.Fatalf("token: is_super_user %v act %+v, want the downgraded token carrying act.su", claims.IsSuperUser, claims.Act)
 	}
+	// review AUD N-2: the session keeps the flag for an end no request carries (expiry, stamp, sign-in)
+	if stored, err := store.GetByID(t.Context(), res.SessionID); err != nil || !stored.OperatorIsSuperUser() {
+		t.Fatalf("stored session %+v %v, want it to keep the operator's Super Admin flag", stored, err)
+	}
 }
 
 // Fail closed: when the start event cannot be written, no session is left and no token leaves.
@@ -122,7 +127,7 @@ func TestEndImpersonationSession_WritesTheEndEventOrStaysOpen(t *testing.T) {
 	got, ok := events.got[0].(integrationevents.ImpersonationEndedV1)
 	if !ok || got.SessionID.String() != sessionID || got.OperatorPersonID.String() != eventsOperator ||
 		got.TargetTenantID.String() != res.TargetTenantID || got.Reason != "investigate-customer-issue-ticket-1234" ||
-		!got.OperatorIsSuperUser || !got.OccurredAtUTC.Equal(testNow.Add(time.Minute)) {
+		got.EndReason != string(impersonation.EndedByOperator) || !got.OperatorIsSuperUser || !got.OccurredAtUTC.Equal(testNow.Add(time.Minute)) {
 		t.Fatalf("end event = %+v", events.got[0])
 	}
 
@@ -130,5 +135,61 @@ func TestEndImpersonationSession_WritesTheEndEventOrStaysOpen(t *testing.T) {
 	events.got = nil
 	if res, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: eventsOperator, SessionID: sessionID}); err != nil || res.Ended || len(events.got) != 0 {
 		t.Fatalf("second end = %+v %v events %d, want a no-op", res, err, len(events.got))
+	}
+}
+
+// committedButLost is a unit of work whose commit outcome is unknown: the work ran (the event is in
+// the transaction) and the commit answered an error, as a lost connection after COMMIT would.
+type committedButLost struct{}
+
+func (committedButLost) WithinTx(ctx context.Context, _ pg.TxScope, fn func(context.Context) error) error {
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	return errors.New("commit: connection reset")
+}
+
+// Review AUD N-2: once the end event is in the transaction, an error from the commit may mean it was
+// committed: the trail may already say "ended", so the session stays ended (the safe direction), it is
+// never put back.
+func TestEndImpersonationSession_AnAmbiguousCommitLeavesTheSessionEnded(t *testing.T) {
+	t.Parallel()
+	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	sessionID := seedSession(t, store, eventsOperator)
+	h := command.NewEndImpersonationSessionHandler(store, committedButLost{}, &sentEvents{}, func() time.Time { return testNow })
+	if _, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: eventsOperator, SessionID: sessionID}); err == nil {
+		t.Fatal("an unknown commit outcome answered success")
+	}
+	if _, err := store.GetByID(t.Context(), sessionID); !errors.Is(err, impersonation.ErrSessionNotFound) {
+		t.Fatalf("the session was put back after its end event may have committed: %v", err)
+	}
+}
+
+// Review AUD N-2: a session the process ends itself (expired, the operator's stamp rotated, the
+// operator signed in elsewhere) leaves identity.impersonation_ended.v1 with that reason and the
+// operator's super flag the session kept.
+func TestImpersonationEndRecorder_WritesTheEndEventWithItsReason(t *testing.T) {
+	t.Parallel()
+	sess, err := impersonation.NewSession(eventsOperator, "22222222-2222-2222-2222-222222222222", "investigate-customer-issue-ticket-1234",
+		30*time.Minute, testNow)
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	sess = sess.WithOperatorSuperUser(true)
+	events := &sentEvents{}
+	rec := command.NewImpersonationEndRecorder(fakeUoW{}, events, func() time.Time { return testNow.Add(time.Hour) })
+	for _, why := range []impersonation.EndReason{impersonation.EndExpired, impersonation.EndStampRotated, impersonation.EndSignedInElsewhere} {
+		events.got = nil
+		if err := rec.Record(t.Context(), sess, why); err != nil {
+			t.Fatalf("Record(%s): %v", why, err)
+		}
+		got, ok := events.got[0].(integrationevents.ImpersonationEndedV1)
+		if len(events.got) != 1 || !ok || got.SessionID.String() != sess.ID() || got.EndReason != string(why) || !got.OperatorIsSuperUser ||
+			got.Reason != sess.Reason() || !got.OccurredAtUTC.Equal(testNow.Add(time.Hour)) {
+			t.Fatalf("%s: events = %+v", why, events.got)
+		}
+	}
+	if err := command.NewImpersonationEndRecorder(fakeUoW{}, failingEvents{}, func() time.Time { return testNow }).Record(t.Context(), sess, impersonation.EndExpired); err == nil {
+		t.Fatal("an end event that could not be written answered success")
 	}
 }

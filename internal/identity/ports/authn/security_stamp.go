@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -37,8 +38,13 @@ type StampValidator interface {
 //     and targets tenantID.
 //   - (false, nil) - it does not (ended, expired, someone else's, other tenant).
 //   - (_, err)     - the store failed: 401 unauthenticated.
+//
+// EndSession ends a session the gate found dead because its operator's stamp rotated or the operator
+// signed in elsewhere, so the session is over in the store and in the trail (its end event with why,
+// review AUD N-2), not only for this token. It is fire and forget: the token is refused either way.
 type SessionValidator interface {
 	IsSessionLive(ctx context.Context, sessionID, operatorID string, tenantID tenant.ID) (bool, error)
+	EndSession(ctx context.Context, sessionID string, why impersonation.EndReason)
 }
 
 // errCodeStaleToken signals that the bearer's signature/expiry checks
@@ -124,6 +130,7 @@ func RequireFreshStamp(verifier Verifier, validator StampValidator) func(http.Ha
 				return
 			}
 			if v := callerFreshness(r.Context(), validator, c); v != callerFresh {
+				endDeadSession(r.Context(), validator, c, v)
 				v.refuse(w)
 				return
 			}
@@ -228,6 +235,22 @@ func callerFreshness(ctx context.Context, validator StampValidator, c *jwt.Claim
 		return impersonationEnded
 	}
 	return callerFresh
+}
+
+// endDeadSession ends the impersonation session of a token whose operator is no longer current (the
+// stamp rotated, or a sign-in elsewhere replaced the session), when the validator can.
+func endDeadSession(ctx context.Context, validator StampValidator, c *jwt.Claims, v freshness) {
+	ender, ok := validator.(SessionValidator)
+	if c.Act == nil || !ok {
+		return
+	}
+	switch v {
+	case stampStale:
+		ender.EndSession(ctx, strings.TrimSpace(c.Act.SessionID), impersonation.EndStampRotated)
+	case sessionReplaced:
+		ender.EndSession(ctx, strings.TrimSpace(c.Act.SessionID), impersonation.EndSignedInElsewhere)
+	default:
+	}
 }
 
 // refuse writes the 401 of a verdict other than [callerFresh].

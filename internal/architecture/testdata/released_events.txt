@@ -422,6 +422,7 @@ identity.email_change_requested.v1 requester_membership_id string required
 identity.email_change_requested.v1 requester_rank integer required
 identity.email_change_requested.v1 tenant_id string required
 identity.impersonation_ended.v1 $ object required
+identity.impersonation_ended.v1 end_reason string optional
 identity.impersonation_ended.v1 occurred_at_utc string required
 identity.impersonation_ended.v1 operator_is_super_user boolean required
 identity.impersonation_ended.v1 operator_person_id string required
