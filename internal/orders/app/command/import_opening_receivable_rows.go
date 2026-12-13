@@ -49,16 +49,19 @@ const (
 	fieldOpenAmount = "open_amount"
 )
 
-// entryKind reads the Entry cell (Bill, Opening difference; empty is Bill), compared as [bulkimport.ChoiceKey]
-// reads it; false when it names neither.
+// receivableEntries are the Entry choices a customer's row may carry ([bulkimport.OpeningEntryOf]): an
+// on-account payment is a supplier's, so on a customer's row it names no kind.
+var receivableEntries = map[bulkimport.OpeningEntry]openingreceivable.Kind{
+	bulkimport.EntryBill: openingreceivable.KindBill, bulkimport.EntryDifference: openingreceivable.KindDifference,
+	bulkimport.EntryOnAccountReceipt: openingreceivable.KindOnAccount,
+}
+
+// entryKind reads the Entry cell (Bill, Opening difference, On-account receipt; empty is Bill); false
+// when it names none of a customer's entries.
 func entryKind(cell string) (openingreceivable.Kind, bool) {
-	switch bulkimport.ChoiceKey(cell) {
-	case "", "bill":
-		return openingreceivable.KindBill, true
-	case "openingdifference":
-		return openingreceivable.KindDifference, true
-	}
-	return "", false
+	e, _ := bulkimport.OpeningEntryOf(cell)
+	k, ok := receivableEntries[e]
+	return k, ok
 }
 
 // billRow is a row after the row rules: the entry it posts (the party not yet linked), the values it
@@ -81,7 +84,8 @@ type billRow struct {
 // amount: an entry is posted once and never changed, so Go never guesses one); the bill amount,
 // information only, is dropped with a note. A cell holding U+0000 is invalid_characters, never quoted.
 // A bill date after today (the company's business day) is invalid: the old books hold no bill from
-// the future (final review M10).
+// the future (final review M10). An on-account receipt is a credit (its open amount below zero), its
+// number optional; it has no due date or bill amount, so a value given is dropped with a note.
 func normaliseBill(r ImportOpeningReceivableRow, today time.Time) billRow {
 	var b billRow
 	b.partyKey = strings.TrimSpace(r.PartyKey)
@@ -106,7 +110,12 @@ func normaliseBill(r ImportOpeningReceivableRow, today time.Time) billRow {
 		b.reason(bulkimport.CodeInvalid, fieldBillDate)
 		b.billDate = time.Time{}
 	}
-	b.dueOn = b.date(fieldDueDate, r.DueDate, false)
+	onAccount := b.kind == openingreceivable.KindOnAccount
+	if onAccount {
+		b.notApplicable(fieldDueDate, r.DueDate)
+	} else {
+		b.dueOn = b.date(fieldDueDate, r.DueDate, false)
+	}
 	if !b.dueOn.IsZero() && !b.billDate.IsZero() && b.dueOn.Before(b.billDate) {
 		b.reason(bulkimport.CodeInvalid, fieldDueDate)
 	}
@@ -115,14 +124,26 @@ func normaliseBill(r ImportOpeningReceivableRow, today time.Time) billRow {
 		switch {
 		case s == "":
 			b.reason(bulkimport.CodeRequired, fieldOpenAmount)
-		case !money || paise == 0:
+		case !money || paise == 0, onAccount && paise > 0: // an on-account receipt is a credit
 			b.reason(bulkimport.CodeInvalid, fieldOpenAmount)
 		default:
 			b.openPaise = paise
 		}
 	}
-	b.billAmount(r.BillAmount)
+	if onAccount {
+		b.notApplicable(fieldBillAmount, r.BillAmount)
+	} else {
+		b.billAmount(r.BillAmount)
+	}
 	return b
+}
+
+// notApplicable drops a value the row's kind has no use for (an on-account receipt's due date or bill
+// amount) with a note; the row still lands.
+func (b *billRow) notApplicable(field, raw string) {
+	if s := strings.TrimSpace(raw); s != "" {
+		b.notes = append(b.notes, completeness.DroppedNote(field, completeness.NoteNotApplicable, s))
+	}
 }
 
 // reason records why the row cannot land.

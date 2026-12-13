@@ -64,7 +64,9 @@ type payableRow struct {
 // needs is a reason (party key, entry, bill number, bill date, due date, open amount: an entry is posted
 // once and never changed, so Go never guesses one); the bill amount, information only, is dropped with a
 // note. A cell holding U+0000 is invalid_characters, never quoted. A bill date after today (the company's
-// business day) is invalid: the old books hold no bill from the future (final review M10).
+// business day) is invalid: the old books hold no bill from the future (final review M10). An on-account
+// payment is a credit (its open amount below zero), its number optional; it has no due date or bill
+// amount, so a value given is dropped with a note.
 func readPayableRow(r ImportOpeningPayableRow, today time.Time) payableRow {
 	var b payableRow
 	b.partyKey = strings.TrimSpace(r.PartyKey)
@@ -89,7 +91,12 @@ func readPayableRow(r ImportOpeningPayableRow, today time.Time) payableRow {
 		b.reason(bulkimport.CodeInvalid, payableFieldBillDate)
 		b.billDate = time.Time{}
 	}
-	b.dueOn = b.date(payableFieldDueDate, r.DueDate, false)
+	onAccount := b.kind == openingpayable.KindOnAccount
+	if onAccount {
+		b.notApplicable(payableFieldDueDate, r.DueDate)
+	} else {
+		b.dueOn = b.date(payableFieldDueDate, r.DueDate, false)
+	}
 	if !b.dueOn.IsZero() && !b.billDate.IsZero() && b.dueOn.Before(b.billDate) {
 		b.reason(bulkimport.CodeInvalid, payableFieldDueDate)
 	}
@@ -98,26 +105,41 @@ func readPayableRow(r ImportOpeningPayableRow, today time.Time) payableRow {
 		switch {
 		case s == "":
 			b.reason(bulkimport.CodeRequired, payableFieldOpenAmount)
-		case !money || paise == 0:
+		case !money || paise == 0, onAccount && paise > 0: // an on-account payment is a credit
 			b.reason(bulkimport.CodeInvalid, payableFieldOpenAmount)
 		default:
 			b.openPaise = paise
 		}
 	}
-	b.billAmount(r.BillAmount)
+	if onAccount {
+		b.notApplicable(payableFieldBillAmount, r.BillAmount)
+	} else {
+		b.billAmount(r.BillAmount)
+	}
 	return b
 }
 
-// payableEntryKind reads the Entry cell (Bill, Opening difference; empty is Bill), compared as
-// [bulkimport.ChoiceKey] reads it; false when it names neither.
-func payableEntryKind(cell string) (openingpayable.Kind, bool) {
-	switch bulkimport.ChoiceKey(cell) {
-	case "", "bill":
-		return openingpayable.KindBill, true
-	case "openingdifference":
-		return openingpayable.KindDifference, true
+// notApplicable drops a value the row's kind has no use for (an on-account payment's due date or bill
+// amount) with a note; the row still lands.
+func (b *payableRow) notApplicable(field, raw string) {
+	if s := strings.TrimSpace(raw); s != "" {
+		b.notes = append(b.notes, completeness.DroppedNote(field, completeness.NoteNotApplicable, s))
 	}
-	return "", false
+}
+
+// payableEntries are the Entry choices a supplier's row may carry ([bulkimport.OpeningEntryOf]): an
+// on-account receipt is a customer's, so on a supplier's row it names no kind.
+var payableEntries = map[bulkimport.OpeningEntry]openingpayable.Kind{
+	bulkimport.EntryBill: openingpayable.KindBill, bulkimport.EntryDifference: openingpayable.KindDifference,
+	bulkimport.EntryOnAccountPayment: openingpayable.KindOnAccount,
+}
+
+// payableEntryKind reads the Entry cell (Bill, Opening difference, On-account payment; empty is Bill);
+// false when it names none of a supplier's entries.
+func payableEntryKind(cell string) (openingpayable.Kind, bool) {
+	e, _ := bulkimport.OpeningEntryOf(cell)
+	k, ok := payableEntries[e]
+	return k, ok
 }
 
 // reason records why the row cannot land.
@@ -170,13 +192,19 @@ func (b *payableRow) billAmount(raw string) {
 }
 
 // key is the entry's natural key in the chunk (final review I1): the party (by its source key, which a dry
-// run may only assume), the entry, and for a bill its number and date.
+// run may only assume), the entry, and for a bill or an on-account payment its number and date.
 func (b payableRow) key() payableKey {
 	k := payableKey{party: b.partyKey, kind: b.kind}
-	if b.kind == openingpayable.KindBill {
+	if b.kind != openingpayable.KindDifference {
 		k.number, k.billDate = b.number, b.billDate
 	}
 	return k
+}
+
+// unique reports whether the row's entry has a natural key: an on-account payment without a number has
+// none, so only its source key protects it (it takes no value and clashes with nothing).
+func (b payableRow) unique() bool {
+	return openingpayable.KeyOf(b.partyKey, b.kind, b.number, b.billDate).Unique()
 }
 
 // payableKey is a row's natural key as the chunk compares its rows.
@@ -186,7 +214,8 @@ type payableKey struct {
 	billDate      time.Time
 }
 
-// clashField is the row member a clash names: a bill's number, a difference's entry.
+// clashField is the row member a clash names: a bill's (or an on-account payment's) number, a
+// difference's entry.
 func (b payableRow) clashField() string {
 	if b.kind == openingpayable.KindDifference {
 		return payableFieldEntry
@@ -197,7 +226,7 @@ func (b payableRow) clashField() string {
 // taken is the value a row of this natural key takes when it lands (rule 4): the field its clash names
 // (field) and the key, the supplier by its source key.
 func (k payableKey) taken(field string) string {
-	if k.kind != openingpayable.KindBill {
+	if k.kind == openingpayable.KindDifference {
 		return bulkimport.TakenValue(field, k.party, string(k.kind))
 	}
 	return bulkimport.TakenValue(field, k.party, string(k.kind), k.number, k.billDate.Format(time.DateOnly))

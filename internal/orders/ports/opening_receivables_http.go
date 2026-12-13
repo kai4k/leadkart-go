@@ -18,6 +18,8 @@ import (
 const (
 	errCodeInvalidOpeningReceivableID = "invalid_opening_receivable_id"
 	errCodeOpeningReceivableNotFound  = "opening_receivable_not_found"
+	// errCodeOnAccountNotPayable: a payment names an on-account receipt, a credit no payment is allocated to (409).
+	errCodeOnAccountNotPayable = "on_account_not_payable"
 )
 
 func parseOpeningReceivableID(w http.ResponseWriter, r *http.Request) (openingreceivable.ID, bool) {
@@ -106,6 +108,9 @@ func handleRecordOpeningPayment(log *slog.Logger, a app.Application) http.Handle
 		switch {
 		case errors.Is(err, openingreceivable.ErrNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOpeningReceivableNotFound, "")
+		case errors.Is(err, openingreceivable.ErrOnAccount):
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeOnAccountNotPayable,
+				"an on-account receipt is a credit on the customer's account: no payment is allocated to it")
 		case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):
 			httpanswer.WriteProblem(w, http.StatusConflict, errCodePaymentConflict, "")
 		case errors.Is(err, textlimit.ErrInvalid):

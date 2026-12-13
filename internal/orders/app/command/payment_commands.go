@@ -62,7 +62,8 @@ func NewRecordPaymentHandler(orders order.Repository, openings openingreceivable
 // Handle records the payment, returning [payment.ErrAlreadyExistsForExternalReference]
 // on a duplicate external reference (webhook idempotency), [order.ErrNotFound]
 // when the order does not exist in the tenant, and [openingreceivable.ErrNotFound]
-// when the opening receivable does not: the read answers the typed 404 before the
+// when the opening receivable does not, [openingreceivable.ErrOnAccount] when it is an on-account
+// receipt (it takes no payment): the read answers the typed 404 before the
 // insert (the foreign keys are only the last guard). An order or an opening is
 // never deleted, so the read needs no lock and no shared transaction with the insert.
 func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentCommand) (RecordPaymentResult, error) {
@@ -107,14 +108,18 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 }
 
 // requireTarget reads what the receipt pays: the order, or the opening receivable. Naming both or
-// neither is the payment's own refusal ([payment.ErrInvalid]), so it is left to the aggregate.
+// neither is the payment's own refusal ([payment.ErrInvalid]), so it is left to the aggregate. An
+// on-account receipt takes no payment ([openingreceivable.ErrOnAccount]).
 func (h RecordPaymentHandler) requireTarget(ctx context.Context, cmd RecordPaymentCommand) error {
 	switch {
 	case (cmd.OrderID == "") == (cmd.OpeningReceivableID == ""):
 		return nil
 	case cmd.OpeningReceivableID != "":
-		_, err := h.openings.GetByID(ctx, cmd.TenantID, cmd.OpeningReceivableID)
-		return err
+		o, err := h.openings.GetByID(ctx, cmd.TenantID, cmd.OpeningReceivableID)
+		if err != nil {
+			return err
+		}
+		return o.CanTakePayment() // never an on-account receipt
 	default:
 		_, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID)
 		return err

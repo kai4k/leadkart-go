@@ -72,3 +72,28 @@ func TestApplyAdvanceHandler_SettlesAnOpeningPayable(t *testing.T) {
 	require.Zero(t, w.openings.Store[op].OutstandingPaise())
 	require.EqualValues(t, 30000, w.payments.Payments[adv.PaymentID].OnAccountPaise())
 }
+
+// An on-account payment of the old books is a credit on the supplier's account: no payment, and no advance
+// applied, is ever allocated to it (applying it to a bill after the cut-over is a later feature).
+func TestRecordPaymentHandler_RefusesAnOnAccountEntry(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer("27AAAPL1234C1Z5")
+	o, err := openingpayable.New(openingpayable.NewInput{
+		ID: openingpayable.ID(newID()), TenantID: w.tenantID, SupplierID: sup.String(), Kind: openingpayable.KindOnAccount,
+		BillDate: fixedNow.AddDate(0, -2, 0), OpenPaise: -40000, ImportID: newID(), Actor: w.actor, Now: fixedNow,
+	})
+	require.NoError(t, err)
+	require.NoError(t, w.openings.AddMany(t.Context(), w.tenantID, []*openingpayable.OpeningPayable{o}))
+
+	_, err = w.payHandler(0).Handle(t.Context(), w.pay(sup, 10, payment.MethodNEFT, payment.Allocation{OpeningPayableID: o.ID().String(), AmountPaise: 10}))
+	require.ErrorIs(t, err, openingpayable.ErrOnAccount)
+	require.Empty(t, w.payments.Payments, "no payment row for a refused allocation")
+
+	adv, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 80000, payment.MethodNEFT))
+	require.NoError(t, err)
+	_, err = command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, w.openings, clock).Handle(t.Context(), command.ApplyAdvanceCommand{
+		TenantID: w.tenantID, PaymentID: adv.PaymentID, Allocations: []payment.Allocation{{OpeningPayableID: o.ID().String(), AmountPaise: 10}}})
+	require.ErrorIs(t, err, openingpayable.ErrOnAccount)
+	require.EqualValues(t, -40000, w.openings.Store[o.ID()].OutstandingPaise())
+}
