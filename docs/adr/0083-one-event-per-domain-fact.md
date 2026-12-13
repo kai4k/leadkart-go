@@ -22,7 +22,7 @@ Purchase published seven `*_changed.v1` topics that carried an `Action string`: 
 | `batch` | `inventory.batches_registered.v1` | `batch_id`, `product_id`, `opening_qty` |
 | `crmlead` | `crm.leads_registered.v1` | `lead_id`, `stage`, `assignee` |
 | `customeraccount` | `orders.customer_accounts_registered.v1` | `lead_id` |
-| `membership` | `identity.members_registered.v1` | `membership_id`, `person_id`, `reports_to`, `reports_to_active` |
+| `membership` | `identity.members_registered.v1` | `membership_id`, `person_id`, `reports_to`, `reports_to_active`; event-level `created_by_membership_id` (zero on a system path) |
 | `openingreceivable` | `orders.opening_receivables_posted.v1` | `receivable_id`, `lead_id`, `open_paise` |
 | `openingpayable` | `purchase.opening_payables_posted.v1` | `payable_id`, `supplier_id`, `open_paise` |
 

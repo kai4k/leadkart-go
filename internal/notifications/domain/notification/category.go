@@ -97,7 +97,7 @@ const (
 	// CategoryMembersAdded — people were added to report to the recipient (a manager who was Active
 	// at registration), one summary per event, on both the manual and the import path
 	// (identity.members_registered.v1, owner decision D4). Named for what it covers (it was members_imported while only the import path existed);
-	// the notice carries no author because the event names no actor (staff imports have none, ADR 0076).
+	// the notice carries no author (a staff import's operator is never shown, ADR 0076).
 	CategoryMembersAdded Category = "members_added"
 
 	// CategoryMemberSignedInElsewhere — a member of the recipient's company signed in on another device,

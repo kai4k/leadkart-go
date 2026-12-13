@@ -56,7 +56,7 @@ func TestMembersRegistered_OneNoticePerActiveManager(t *testing.T) {
 	require.Equal(t, notification.CategoryMembersAdded, two[0].Category())
 	require.Equal(t, subscribers.SourceMembersAdded, two[0].SourceEntityType())
 	require.Equal(t, "/settings/users", two[0].DeepLink())
-	require.Empty(t, two[0].CreatedByMembershipID(), "the event names no actor, so the notice claims no author")
+	require.Empty(t, two[0].CreatedByMembershipID(), "the notice claims no author")
 	require.Empty(t, noticesFor(t, repo, tid, inactive), "a manager who was not Active at registration is not told")
 }
 
