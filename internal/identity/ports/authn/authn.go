@@ -194,6 +194,7 @@ func RequireAuth(verifier Verifier) func(http.Handler) http.Handler {
 					Reason:     claims.Act.Reason,
 				})
 			}
+			noteActor(ctx)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -402,6 +403,7 @@ func attributePlatformOperator(next http.Handler) http.Handler {
 			if c, ok := ClaimsFromContext(r.Context()); ok {
 				r = r.WithContext(actclaim.WithContext(r.Context(),
 					actclaim.Claim{OperatorID: c.Subject, Reason: ScopeActReasonPlatform}))
+				noteActor(r.Context())
 			}
 		}
 		next.ServeHTTP(w, r)

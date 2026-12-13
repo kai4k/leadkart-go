@@ -6,6 +6,7 @@
 package architecture_test
 
 import (
+	"go/ast"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -87,36 +88,104 @@ func TestArch_AuditLogIsAppendOnly(t *testing.T) {
 	}
 }
 
-// TestArch_AuditEntryHasActorTargetActionResult asserts audit.Write* calls
-// include Actor and Action within a 600-char window.
-// Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
+// auditEntryRequiredKeys are the members every audit row names (ADR 0087): who acted (UserID; uuid.Nil
+// for an anonymous write, but named), in which company (TenantID), what (Action) and how it ended
+// (Succeeded).
+var auditEntryRequiredKeys = []string{"Action", "UserID", "TenantID", "Succeeded"}
+
+// auditEntryLiterals returns every non-empty audit.Entry composite literal in the production Go under
+// the given roots (tests excluded), with the required keys it leaves out ("" when none). An audit row
+// is always built this way: the writer takes an [audit.Entry] by value ([audit.Writer.Write] and
+// WriteStrict, called on the writer or on a consumer-side interface), so the literal is where the row's
+// members are decided, whatever the call looks like.
+func auditEntryLiterals(t *testing.T, roots ...string) (sites []string, offences []string) {
+	t.Helper()
+	for _, root := range roots {
+		walkGoFiles(t, root, false, func(path string, src []byte) {
+			fset, f := parseFile(t, path, src)
+			if f == nil {
+				return
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok || len(lit.Elts) == 0 {
+					return true
+				}
+				if pkg, name := callPkgAndName(lit.Type); pkg != "audit" || name != "Entry" {
+					return true
+				}
+				site := pathToSlash(path) + ":" + itoa(fset.Position(lit.Pos()).Line)
+				sites = append(sites, site)
+				keys := map[string]bool{}
+				for _, el := range lit.Elts {
+					if kv, ok := el.(*ast.KeyValueExpr); ok {
+						if id, ok := kv.Key.(*ast.Ident); ok {
+							keys[id.Name] = true
+						}
+					}
+				}
+				var missing []string
+				for _, k := range auditEntryRequiredKeys {
+					if !keys[k] {
+						missing = append(missing, k)
+					}
+				}
+				if len(missing) > 0 {
+					offences = append(offences, site+" leaves out "+strings.Join(missing, ", "))
+				}
+				return true
+			})
+		})
+	}
+	return sites, offences
+}
+
+// TestArch_AuditEntryHasActorTargetActionResult asserts every audit row the code builds names its
+// actor, target, action and result: each non-empty audit.Entry literal in production Go under
+// internal/ and cmd/ keys Action, UserID, TenantID and Succeeded (ADR 0087). It replaces a text scan
+// for `audit.Write*(` calls, a shape no call site has (rows are written by a writer method), which
+// matched nothing; it also fails when it finds fewer literals than the known writers (the Watermill
+// audit middleware, the platform-access trail and the edge write audit), so it cannot go quiet again.
+// Scope: production — applies to non-test files.
+//
+// arch-test:no-negative-fixture (the plants are in TestAuditEntryGate_NamesItsPlants, which runs this same scan over a scratch tree)
 func TestArch_AuditEntryHasActorTargetActionResult(t *testing.T) {
 	t.Parallel()
 
-	root := internalDir(t)
-	writeRE := regexp.MustCompile(`audit\.Write\w*\(`)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		body := string(src)
-		idx := writeRE.FindAllStringIndex(body, -1)
-		for _, loc := range idx {
-			// Take a 600-char window starting at the call.
-			end := loc[1] + 600
-			if end > len(body) {
-				end = len(body)
-			}
-			window := body[loc[1]:end]
-			if !strings.Contains(window, "Actor") ||
-				!strings.Contains(window, "Action") {
-				bad = append(bad, pathToSlash(path)+":"+itoa(lineNumberAt(body, loc[0])))
-			}
+	root := repoRoot(t)
+	sites, offences := auditEntryLiterals(t, filepath.Join(root, "internal"), filepath.Join(root, "cmd"))
+	if len(offences) > 0 {
+		t.Fatalf("an audit row leaves out its actor, target, action or result:\n  %s", strings.Join(offences, "\n  "))
+	}
+	for _, writer := range []string{"internal/common/messaging/middleware.go", "cmd/api/platform_access_audit.go", "cmd/api/write_audit.go"} {
+		if !slices.ContainsFunc(sites, func(s string) bool { return strings.Contains(s, writer+":") }) {
+			t.Errorf("the scan found no audit.Entry literal in %s: the gate no longer sees the rows it guards (found %v)", writer, sites)
 		}
-	})
+	}
+}
 
-	if len(bad) > 0 {
-		t.Fatalf("audit.Write*() call missing Actor/Action keys in nearby args:\n  %s",
-			strings.Join(bad, "\n  "))
+// TestAuditEntryGate_NamesItsPlants runs the gate's scan over a scratch tree: a row that leaves out
+// its actor and result is named, a complete one and an empty one are not.
+func TestAuditEntryGate_NamesItsPlants(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	const head = "package fixture\n\nimport \"github.com/leadkart/leadkart-go/internal/common/audit\"\n\n"
+	for name, body := range map[string]string{
+		"bad.go": head + "func incomplete() audit.Entry { return audit.Entry{Action: \"api.write\", TenantID: tn} }\n\n" +
+			"func none() audit.Entry { return audit.Entry{} }\n",
+		"good.go": head + "func complete() audit.Entry {\n\treturn audit.Entry{Action: \"api.write\", UserID: p, TenantID: tn, Succeeded: true}\n}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sites, offences := auditEntryLiterals(t, dir)
+	if len(sites) != 2 {
+		t.Fatalf("the scan found %d literals in the fixture, want 2: %v", len(sites), sites)
+	}
+	if len(offences) != 1 || !strings.Contains(offences[0], "bad.go") || !strings.Contains(offences[0], "UserID, Succeeded") {
+		t.Fatalf("offences = %v, want the one incomplete row of bad.go (UserID, Succeeded)", offences)
 	}
 }
 

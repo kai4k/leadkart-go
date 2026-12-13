@@ -1,0 +1,104 @@
+// write_audit.go — the edge write audit (ADR 0087): every write a route of the API answered leaves one
+// row in common.audit_log_entry, written after the response, naming who acted (person, membership,
+// the act chain), in which company, the route pattern and the ids in its path, the answer and its
+// problem code. An operator's write into a foreign company is the same one row, written as the
+// platform-access row with the reason (ADR 0076 P4 as ADR 0087 amends it). No body is ever recorded.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric"
+
+	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/httpmw"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+)
+
+// newWriteRecorder returns the [authn.WriteRecorder] the API installs around its mux. A failed write
+// increments leadkart.api.write_audit_write_failed (alert on it) and is logged at ERROR; the request
+// it describes has already been answered.
+func newWriteRecorder(w strictAuditWriter, log *slog.Logger, meter metric.Meter) authn.WriteRecorder {
+	failures, err := meter.Int64Counter("leadkart.api.write_audit_write_failed",
+		metric.WithDescription("Edge write-audit rows that could not be written (ADR 0087); alert on any"))
+	if err != nil {
+		log.Error("write audit: cannot create the failure counter", "err", err)
+	}
+	return func(ctx context.Context, rec authn.WriteRecord) {
+		entry, err := writeEntry(ctx, rec)
+		if err == nil {
+			err = w.WriteStrict(ctx, entry)
+		}
+		if err == nil {
+			return
+		}
+		log.ErrorContext(ctx, "write audit: row not written",
+			"person_id", rec.PersonID, "tenant_id", rec.TenantID, "route", rec.Route, "status", rec.Status, "err", err)
+		if failures != nil {
+			failures.Add(ctx, 1)
+		}
+	}
+}
+
+// writePayload is the payload of a write row: what the request was and how it was answered. Never a
+// body, never a header value but the X-Command-Id and the scope reason.
+type writePayload struct {
+	Method       string            `json:"method"`
+	Route        string            `json:"route"`
+	PathIDs      map[string]string `json:"path_ids,omitzero"`
+	Status       int               `json:"status"`
+	Code         string            `json:"code,omitzero"`
+	CommandID    string            `json:"command_id,omitzero"`
+	MembershipID string            `json:"membership_id,omitzero"`
+	IsSuperUser  bool              `json:"is_super_user"`
+	IsPlatform   bool              `json:"is_platform"`
+	Reason       string            `json:"reason,omitzero"`
+}
+
+func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error) {
+	payload, err := json.Marshal(writePayload{
+		Method: rec.Method, Route: rec.Route, PathIDs: rec.PathIDs, Status: rec.Status, Code: rec.Code, CommandID: rec.CommandID,
+		MembershipID: rec.MembershipID, IsSuperUser: rec.IsSuperUser, IsPlatform: rec.IsPlatform, Reason: rec.ScopeReason,
+	})
+	if err != nil {
+		return audit.Entry{}, err
+	}
+	action := audit.ActionAPIWrite
+	if rec.Scoped {
+		action = audit.ActionPlatformScopeWrite
+	}
+	succeeded := rec.Status >= http.StatusOK && rec.Status < http.StatusMultipleChoices
+	e := audit.Entry{
+		Action:        action,
+		UserID:        uuidOrNil(rec.PersonID),
+		TenantID:      uuidOrNil(rec.TenantID),
+		CorrelationID: uuidOrNil(httpmw.CorrelationIDFromContext(ctx)),
+		Duration:      rec.Duration,
+		Succeeded:     succeeded,
+		Payload:       payload,
+		ActOperatorID: uuidOrNil(rec.ActOperatorID),
+		ActSessionID:  uuidOrNil(rec.ActSessionID),
+		ActReason:     rec.ActReason,
+	}
+	if !succeeded {
+		e.FailureReason = rec.Code
+		if e.FailureReason == "" {
+			e.FailureReason = "http_" + strconv.Itoa(rec.Status)
+		}
+	}
+	return e, nil
+}
+
+// uuidOrNil parses an id the gates verified; anything else is absent (SQL NULL) rather than a lost row.
+func uuidOrNil(s string) uuid.UUID {
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return uuid.Nil
+	}
+	return id
+}

@@ -4,9 +4,12 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/openapi"
@@ -106,23 +109,33 @@ func newServer(
 		homeports.AddRoutes(mux, log, cfg.home.handler, cfg.home.team, cfg.home.approvals, homeTargetReach, verifier, validator)
 		homeports.AddCompletenessRoutes(mux, log, cfg.home.completeness, verifier, validator)
 	}
+	// ADR 0087: every write a route answers leaves one row, whatever registered the route: the write
+	// audit wraps the whole mux, inside the operator scope (which says whether a write entered a
+	// foreign company, and with what reason). Without [withAudit] (test trees) the records are dropped.
+	writes, now := cfg.writes, cfg.now
+	if writes == nil {
+		writes, now = func(context.Context, authn.WriteRecord) {}, time.Now
+	}
+	audited := authn.AuditWrites(writes, now)(mux)
 	if verifier == nil {
-		return mux
+		return audited
 	}
 	// ADR 0039 per-request scope selection (ADR 0068 D7): the single place
 	// X-Tenant-Id is read, wrapping the whole mux.
 	// Every actor knows LeadKart's own tenant id, read from the database (G2p).
-	// Every request an operator runs in a company that is not theirs is recorded (ADR 0076 P4).
+	// Every read an operator runs in a company that is not theirs is recorded (ADR 0076 P4); its writes
+	// are the write audit's one row each (ADR 0087).
 	var scopeOpts []authn.TenantScopeOption
 	if cfg.scopeAccess != nil {
 		scopeOpts = append(scopeOpts, authn.WithScopeAccessRecorder(cfg.scopeAccess, cfg.now))
 	}
 	return authn.PlatformTenant(ports.NewPlatformTenantResolver(log, identityApp))(
-		authn.TenantScope(ports.NewTenantScopeResolver(identityApp).Lookup, log, scopeOpts...)(mux))
+		authn.TenantScope(ports.NewTenantScopeResolver(identityApp).Lookup, log, scopeOpts...)(audited))
 }
 
 type serverConfig struct {
 	scopeAccess authn.ScopeAccessRecorder
+	writes      authn.WriteRecorder
 	now         func() time.Time
 	home        *homeWiring
 	purchase    *purchaseapp.Application
@@ -158,9 +171,13 @@ func withBulkImports(budget bulkimporthttp.Limiter) serverOption {
 	return func(c *serverConfig) { c.bulkBudget = budget }
 }
 
-// withScopeAccessRecorder installs the platform-access trail on the operator scope (ADR 0076 P4).
-func withScopeAccessRecorder(rec authn.ScopeAccessRecorder, now func() time.Time) serverOption {
-	return func(c *serverConfig) { c.scopeAccess, c.now = rec, now }
+// withAudit installs the API's audit trail over w: the edge write audit (every write a route answers,
+// one row each, ADR 0087) and the platform-access trail of an operator's reads in a foreign company
+// (ADR 0076 P4). Each logs a failed row at ERROR and counts it on meter; durations are on now.
+func withAudit(w strictAuditWriter, log *slog.Logger, meter metric.Meter, now func() time.Time) serverOption {
+	return func(c *serverConfig) {
+		c.scopeAccess, c.writes, c.now = newScopeAccessRecorder(w, log, meter), newWriteRecorder(w, log, meter), now
+	}
 }
 
 // addRootHelpers registers humane handlers for the cross-cutting URLs
