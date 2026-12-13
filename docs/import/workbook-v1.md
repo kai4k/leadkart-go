@@ -200,12 +200,12 @@ The full header, in order: `Source key`, `Name`, `Contact name`, `Address 1`, `A
 
 ### The customer's owner
 
-`Owner mobile` and `Owner email` name the team member who owns the customer: by the mobile on the member's membership in this company (an Indian mobile, as people write it), and by the member's sign-in email (case ignored). Only a current member matches: one who left the company never does.
+`Owner mobile` and `Owner email` name the team member who owns the customer: by the mobile on the member's membership in this company (an Indian mobile, as people write it), and by the member's sign-in email (case ignored). Only a current member matches: one who left the company never does. A mobile matches only when an admin set it (an administrator, LeadKart staff, the team import, or whoever added the member with it); a number a member typed into their own profile names nobody until an admin saves it.
 
 - A member holds the value: the customer is assigned to them as it lands. Its assignment history records the import as the reason.
 - Both columns name members, and different ones: the email wins. The row gets the note `owner_conflict` on `owner_mobile`.
-- Nobody holds the value yet: the customer lands unowned and waits for that member. The row gets the note `no_member` on the column, quoting the value masked (`****NNNN` for a mobile, `r***@domain` for an email). When a member with that mobile or email joins the company (a team import or an added user), is given that mobile, or returns, the customer is assigned to them. A customer someone assigned by hand meanwhile keeps that owner.
-- A value that is no mobile or no email is noted `invalid` and left out. It never holds the row.
+- Nobody holds the value yet: the customer lands unowned and waits for that member. The row gets the note `no_member` on the column, quoting the value masked (`****NNNN` for a mobile, `r***@domain` for an email). When a member with that mobile or email joins the company (a team import or an added user), is given that mobile by an admin, returns, or has their sign-in email changed to it by an admin, an approver or LeadKart staff, the customer is assigned to them. A customer someone assigned by hand meanwhile keeps that owner.
+- A value that is no mobile or no email is noted `invalid` (quoted masked the same way) and left out. It never holds the row.
 
 The dry run answers the same as the commit: the same assignment, the same notes.
 

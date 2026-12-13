@@ -1853,7 +1853,7 @@ paths:
         `already_member`, `staff_email` (an address of LeadKart staff, never imported by a company; owner decision 3
         of 2026-12-08, dry run included); `role_ids`: `required`, `unknown_role`, `role_not_assignable`; `manager_email`:
         `manager_not_found`, `manager_left`, `manager_is_self`, `manager_cycle`, `manager_not_eligible`,
-        `manager_row_invalid` (the manager's own row fails). `mobile`: `invalid` (not an Indian mobile number), `duplicate_in_import`, `mobile_taken` (a current member of the company holds it; a member who left frees theirs). `warnings`: none today (the field stays for the future).
+        `manager_row_invalid` (the manager's own row fails). `mobile`: `duplicate_in_import`, `mobile_taken` (a current member of the company holds it, whoever set it; a member who left frees theirs). `warnings`: `mobile_invalid` (the row's mobile is no Indian mobile number: the member lands without one; lane OW round 1).
 
         Admin tier only (Company Owner, Administrator, Office Administrator, through `tenant.admin`):
         `identity.users.import` cannot be held, requested or conferred below it (`admin_tier_required`, 403). LeadKart
@@ -12279,7 +12279,7 @@ components:
         mobile:
           type: string
           nullable: true
-          description: "Optional (lane OW). Absent or null leaves the stored mobile; an empty string clears it; otherwise an Indian mobile number as typed, stored in E.164 (not one is 422 `validation_failed` with `errors{mobile: [\"invalid_phone\"]}`). The member sets their own; another member's is changed only at the Administrator tier (403 `admin_tier_required` below it), re-sending the stored one is no change. A number another current member of the company holds is 409 `mobile_taken` with `errors{mobile: [\"mobile_taken\"]}`. A change is published on `identity.membership_profile_updated.v1` and assigns the company's imported customers waiting for that owner mobile."
+          description: "Optional (lane OW). Absent or null leaves the stored mobile; an empty string clears it; otherwise an Indian mobile number as typed, stored in E.164 (not one is 422 `validation_failed` with `errors{mobile: [\"invalid_phone\"]}`). The member sets their own; another member's is changed only at the Administrator tier (403 `admin_tier_required` below it), re-sending the stored one is no change. A number another current member of the company holds is 409 `mobile_taken` with `errors{mobile: [\"mobile_taken\"]}`. Who sets it is stored with it (lane OW round 1): a number set by the Administrator tier or above, a super user or LeadKart staff in the company (their own included) is admin-set, and so is re-saving a member's own number; a member below the tier sets only their own, which is kept but not admin-set. Only an admin-set number names an owner: the update is published on `identity.membership_profile_updated.v1` (`mobile_changed`, `mobile_set_by_admin`; never the number) and assigns the company's imported customers waiting for that owner mobile."
 
     SwitchOffUserRequest:
       type: object
@@ -12309,7 +12309,7 @@ components:
         role_ids: { type: array, items: { type: string, format: uuid }, description: "At least one role of the company the caller may assign." }
         manager_email: { type: string, description: "The manager's address: a row of this chunk, or a member of the company; empty for none." }
         manager_in_import: { type: boolean, description: "The manager is a row of the same import in another chunk." }
-        mobile: { type: string, description: "Optional (lane OW). The member's mobile, an Indian mobile number as typed; once in the import, held by no current member of the company." }
+        mobile: { type: string, description: "Optional (lane OW). The member's mobile, an Indian mobile number as typed; once in the import, held by no current member of the company. Admin-set (the import is an admin's). One that is no Indian mobile is left out with the row warning `mobile_invalid`." }
 
     BulkImportAnswer:
       type: object
@@ -12325,7 +12325,7 @@ components:
         ok: { type: boolean }
         id: { type: string, format: uuid, description: "The created record's id (a committed chunk only)." }
         errors: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Row field to its codes, in the order they were found." }
-        warnings: { type: array, items: { type: string }, description: "None today (`person_existed` is gone since ADR 0079's amendment of 2026-12-09)." }
+        warnings: { type: array, items: { type: string }, description: "Codes that do not stop the row: `mobile_invalid` (team import: the mobile is no Indian mobile number, so the member lands without one; lane OW round 1). `person_existed` is gone since ADR 0079's amendment of 2026-12-09." }
 
     ImportChunkRefusedProblem:
       description: The 422 of a refused commit; an ErrorResponse that also carries the verdict of every row.
@@ -12386,8 +12386,8 @@ components:
         email: { type: string }
         business_type: { type: string, description: "PCD or Third party." }
         medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
-        owner_mobile: { type: string, description: "The team member who owns the customer, by the mobile on their membership (an Indian mobile, as people write it). A current (not left) member of the company holding it becomes the assignee; nobody yet: the customer lands unowned with a `no_member` note and is assigned when a member with that mobile joins or is given it. A value that is no mobile is an `invalid` note, never a hold." }
-        owner_email: { type: string, description: "The team member who owns the customer, by sign-in email (case ignored); matched like `owner_mobile`, and when both name different members the email wins (`owner_conflict` note on `owner_mobile`)." }
+        owner_mobile: { type: string, description: "The team member who owns the customer, by the mobile on their membership (an Indian mobile, as people write it). Only a mobile an admin set (or endorsed) names its member; one a member set themself names nobody. A current (not left) member of the company holding it becomes the assignee; nobody yet: the customer lands unowned with a `no_member` note and is assigned when a member with that mobile joins or is given it by an admin. A value that is no mobile is an `invalid` note (quoted masked), never a hold." }
+        owner_email: { type: string, description: "The team member who owns the customer, by sign-in email (case ignored); matched like `owner_mobile`, and when both name different members the email wins (`owner_conflict` note on `owner_mobile`). A customer waiting on an address is assigned when a member signing in with it joins, or an admin, an approver or LeadKart staff changes a member's sign-in email to it." }
 
     BulkImportCustomersRequest:
       type: object
