@@ -185,3 +185,66 @@ func TestNew_AStaffImportNamesTheOperator(t *testing.T) {
 	require.Empty(t, r.CreatedBy())
 	require.Equal(t, "0193a1b2-0000-7000-8000-0000000000ee", r.OperatorPersonID())
 }
+
+// onAccount is an on-account payment to a supplier: money the company paid that the old books never set
+// against a bill (MARG's `*` bill, invoice type O; owner 2026-12-14).
+func onAccount(opts ...opt) openingpayable.NewInput {
+	return input(append([]opt{kind("on_account"), number("PMT/0007"), open(-50000)}, opts...)...)
+}
+
+func TestNew_AnOnAccountPaymentIsACreditNeverDue(t *testing.T) {
+	t.Parallel()
+	require.True(t, openingpayable.KindOnAccount.IsValid())
+	p, err := openingpayable.New(onAccount(billDate("2026-03-05")))
+	require.NoError(t, err)
+	require.Equal(t, openingpayable.KindOnAccount, p.Kind())
+	require.Equal(t, "PMT/0007", p.Number())
+	require.True(t, p.IsCredit())
+	require.Equal(t, int64(-50000), p.OutstandingPaise())
+	require.Equal(t, date("2026-03-05"), p.DueOn(), "never due: its due date is its own date")
+	require.Zero(t, p.TermsDays())
+	require.Nil(t, p.BillAmountPaise())
+}
+
+func TestNew_AnOnAccountPaymentMayHaveNoNumber(t *testing.T) {
+	t.Parallel()
+	p, err := openingpayable.New(onAccount(number("")))
+	require.NoError(t, err)
+	require.Empty(t, p.Number())
+	require.False(t, p.Key().Unique(), "without a number only its source key protects it")
+
+	numbered, err := openingpayable.New(onAccount())
+	require.NoError(t, err)
+	require.True(t, numbered.Key().Unique())
+	bill, err := openingpayable.New(input())
+	require.NoError(t, err)
+	require.True(t, bill.Key().Unique())
+}
+
+func TestNew_OnAccountRefusals(t *testing.T) {
+	t.Parallel()
+	amount := int64(100)
+	for name, o := range map[string]opt{
+		"zero open":         open(0),
+		"positive open":     open(1),
+		"a due date":        dueOn("2026-04-01"),
+		"credit terms":      terms(30),
+		"a bill amount":     func(in *openingpayable.NewInput) { in.BillAmountPaise = &amount },
+		"a number too long": number(strings.Repeat("9", openingpayable.MaxNumberChars+1)),
+		"no date":           func(in *openingpayable.NewInput) { in.BillDate = time.Time{} },
+	} {
+		_, err := openingpayable.New(onAccount(o))
+		require.ErrorIs(t, err, openingpayable.ErrInvalid, name)
+	}
+}
+
+// A payment is never allocated to an on-account entry: it is a credit on the supplier's account (applying
+// it to a bill after the cut-over is a later feature).
+func TestApplyPayment_RefusesAnOnAccountEntry(t *testing.T) {
+	t.Parallel()
+	p, err := openingpayable.New(onAccount())
+	require.NoError(t, err)
+	require.ErrorIs(t, p.ApplyPayment(100, time.Now()), openingpayable.ErrOnAccount)
+	require.Zero(t, p.PaidPaise())
+	require.Equal(t, int64(-50000), p.OutstandingPaise())
+}

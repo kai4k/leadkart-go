@@ -12,7 +12,8 @@ import (
 )
 
 // FakeRepository is an in-memory [openingreceivable.Repository]. Like the table's unique indexes, it
-// refuses a second entry of one natural key ([openingreceivable.ErrDuplicate]).
+// refuses a second entry of one natural key ([openingreceivable.ErrDuplicate]; an on-account entry without a
+// number has none).
 type FakeRepository struct {
 	Store  map[openingreceivable.ID]*openingreceivable.OpeningReceivable
 	events []openingreceivable.Registered
@@ -37,7 +38,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, rs []*op
 		if _, dup := f.Store[r.ID()]; dup || seen[r.ID()] {
 			return fmt.Errorf("openingreceivabletest: entry %s already posted", r.ID())
 		}
-		if keys[r.Key()] {
+		if r.Key().Unique() && keys[r.Key()] {
 			return fmt.Errorf("openingreceivabletest: entry %s: %w", r.ID(), openingreceivable.ErrDuplicate)
 		}
 		if k := r.Origin().SourceKey; k != "" {
@@ -59,7 +60,7 @@ func (f *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, rs []*op
 func (f *FakeRepository) keys(tenantID tenant.ID) map[openingreceivable.Key]bool {
 	out := map[openingreceivable.Key]bool{}
 	for _, r := range f.Store {
-		if r.TenantID() == tenantID {
+		if r.TenantID() == tenantID && r.Key().Unique() {
 			out[r.Key()] = true
 		}
 	}
@@ -83,7 +84,7 @@ func (f *FakeRepository) ListIDsByKey(_ context.Context, tenantID tenant.ID, key
 	}
 	out := map[openingreceivable.Key]openingreceivable.ID{}
 	for id, r := range f.Store {
-		if r.TenantID() == tenantID && asked[r.Key()] {
+		if r.TenantID() == tenantID && r.Key().Unique() && asked[r.Key()] {
 			out[r.Key()] = id
 		}
 	}

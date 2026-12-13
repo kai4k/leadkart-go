@@ -1,7 +1,9 @@
 // Package openingpayable owns the [OpeningPayable]: what the company owed a supplier on the day it moved
 // to LeadKart, imported from its old books (workbook importer, spec "Opening balances"). One row per
 // open supplier bill, plus one "difference" entry where the supplier's ledger total differs from the
-// sum of its open bills. It is the mirror of Orders' opening receivable.
+// sum of its open bills. It is the mirror of Orders' opening receivable. An on-account payment
+// (money the company paid that the old books never set against a bill) is a third kind: a credit on the
+// supplier's account, never a bill, never paid.
 //
 // It counts like a purchase bill in the payables list, the ageing, the supplier's statement and its
 // balance, and supplier payments (and advances applied later) are allocated to it. A negative open
@@ -29,6 +31,9 @@ var (
 	ErrInvalid = errors.New("openingpayable: invalid")
 	// ErrExceedsOutstanding — a payment larger than what is still owed; an advance owes nothing (409).
 	ErrExceedsOutstanding = errors.New("openingpayable: more than the outstanding amount")
+	// ErrOnAccount — a payment allocated to an on-account entry (409): it is a credit on the supplier's
+	// account, and applying it to a bill after the cut-over is a later feature.
+	ErrOnAccount = errors.New("openingpayable: an on-account entry takes no payment")
 )
 
 // Limits mirroring the CHECK constraints of purchase.opening_payables.
@@ -54,10 +59,15 @@ const (
 	KindBill Kind = "bill"
 	// KindDifference is the gap between the supplier's ledger total and its open bills; no number.
 	KindDifference Kind = "difference"
+	// KindOnAccount is an on-account payment: money the company paid the supplier that the old books never
+	// set against a bill (MARG's `*` bill of invoice type O; owner 2026-12-14). It is a credit on the
+	// supplier's account, never a bill: never due, never aged, never paid. Its number is the voucher's,
+	// optional.
+	KindOnAccount Kind = "on_account"
 )
 
 // IsValid reports whether k is in the closed set.
-func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference }
+func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference || k == KindOnAccount }
 
 // NewInput is the constructor input.
 type NewInput struct {
@@ -113,9 +123,9 @@ type OpeningPayable struct {
 // An opening payable is posted by an import: [NewImported] is the factory the importer calls, [New] the
 // same entry with no origin (tests and the Orders poster that [NewImported] replaces).
 //
-// A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero; a
-// bill needs a Number, a difference may have none. Dates are calendar dates: the wall-clock date of
-// the time given, kept at midnight UTC. Nothing is paid yet: the outstanding amount is the open one.
+// A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero; a bill needs a Number, a difference
+// or an on-account payment may have none. Dates are calendar dates: the wall-clock date of the time
+// given, kept at midnight UTC. Nothing is paid yet: the outstanding amount is the open one.
 func build(in NewInput) (*OpeningPayable, error) {
 	for _, f := range [...]struct{ name, v string }{
 		{"id", in.ID.String()}, {"tenant_id", in.TenantID.String()}, {"supplier_id", in.SupplierID},
@@ -129,9 +139,12 @@ func build(in NewInput) (*OpeningPayable, error) {
 		return nil, err
 	}
 	if !in.Kind.IsValid() {
-		return nil, fmt.Errorf("%w: kind %q is not bill or difference", ErrInvalid, in.Kind)
+		return nil, fmt.Errorf("%w: kind %q is not bill, difference or on_account", ErrInvalid, in.Kind)
 	}
-	number, err := validate.Text(ErrInvalid, "number", in.Number, MaxNumberChars, in.Kind == KindDifference)
+	if err := checkOnAccount(in); err != nil {
+		return nil, err
+	}
+	number, err := validate.Text(ErrInvalid, "number", in.Number, MaxNumberChars, in.Kind != KindBill)
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +178,20 @@ func build(in NewInput) (*OpeningPayable, error) {
 	}, nil
 }
 
+// checkOnAccount holds the rules of an on-account payment: a credit (open below zero) with no due date,
+// no terms and no bill amount; it is never due, so its due date is its own date.
+func checkOnAccount(in NewInput) error {
+	switch {
+	case in.Kind != KindOnAccount:
+		return nil
+	case in.OpenPaise >= 0:
+		return fmt.Errorf("%w: an on-account payment is a credit: open_paise must be below zero", ErrInvalid)
+	case !in.DueOn.IsZero() || in.TermsDays != 0 || in.BillAmountPaise != nil:
+		return fmt.Errorf("%w: an on-account payment has no due date, terms or bill amount", ErrInvalid)
+	}
+	return nil
+}
+
 // checkAuthor holds the ADR 0080 creator rule: exactly one of the member and the operator's person, a uuid.
 func checkAuthor(actor membership.ID, operatorPersonID string) error {
 	author := actor.String()
@@ -184,12 +211,16 @@ func calendarDate(t time.Time) time.Time {
 }
 
 // ApplyPayment takes a payment allocation off what is still owed. More than is owed, or anything on
-// an advance (it owes nothing), is [ErrExceedsOutstanding]; a non-positive amount is [ErrInvalid].
+// an advance (it owes nothing), is [ErrExceedsOutstanding]; a non-positive amount is [ErrInvalid]; any
+// payment of an on-account entry is [ErrOnAccount].
 //
 // It records no domain event, as Orders' opening receivable records none (T9 review m5): the allocating
 // payment's own Recorded or AdvanceApplied event is the event of this change, in the same
 // transaction, and nothing consumes a per-payable settlement event.
 func (o *OpeningPayable) ApplyPayment(amount int64, now time.Time) error {
+	if o.kind == KindOnAccount {
+		return fmt.Errorf("%w: %s", ErrOnAccount, o.id)
+	}
 	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
 		return err
 	}
@@ -250,10 +281,10 @@ func (o *OpeningPayable) TenantID() tenant.ID { return o.tenantID }
 // SupplierID returns the supplier owed.
 func (o *OpeningPayable) SupplierID() string { return o.supplierID }
 
-// Kind returns bill or difference.
+// Kind returns bill, difference or on_account.
 func (o *OpeningPayable) Kind() Kind { return o.kind }
 
-// Number returns the supplier's bill number ("" for a difference).
+// Number returns the supplier's bill or the voucher number ("" for a difference, maybe for an on-account payment).
 func (o *OpeningPayable) Number() string { return o.number }
 
 // BillDate returns the bill's date.

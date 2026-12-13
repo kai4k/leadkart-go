@@ -21,9 +21,10 @@ var ErrDuplicate = errors.New("openingreceivable: an entry with this natural key
 // the write: another commit landed the row after the import judged it).
 var ErrSourceKeyTaken = errors.New("openingreceivable: an entry with this source key is already posted")
 
-// Key is an entry's natural key, the way the old books name it (final review I1): a bill is its
-// customer, number and bill date (bill numbers repeat across financial years); a customer has one
-// difference, so a difference's key is its customer alone. Build it with [KeyOf].
+// Key is an entry's natural key, the way the old books name it (final review I1): a bill, or an on-account
+// receipt, is its customer, kind, number and date (numbers repeat across financial years); a customer has
+// one difference, so a difference's key is its customer alone ([Key.Unique]: an on-account receipt without
+// a number has none). Build it with [KeyOf].
 type Key struct {
 	CustomerLeadID string
 	Kind           Kind
@@ -40,6 +41,10 @@ func KeyOf(customerLeadID string, kind Kind, number string, billDate time.Time) 
 	}
 	return Key{CustomerLeadID: customerLeadID, Kind: kind, Number: strings.TrimSpace(number), BillDate: calendarDate(billDate)}
 }
+
+// Unique reports whether the key names one entry: an on-account receipt without a number has no natural
+// key (two such receipts of one customer and date may both stand), so only its source key protects it.
+func (k Key) Unique() bool { return k.Kind != KindOnAccount || k.Number != "" }
 
 // Key is the entry's natural key.
 func (o *OpeningReceivable) Key() Key { return KeyOf(o.customerLeadID, o.kind, o.number, o.billDate) }

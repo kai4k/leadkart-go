@@ -1,7 +1,8 @@
 // Package openingreceivable owns the [OpeningReceivable]: what a customer owed the company on the day
 // it moved to LeadKart, imported from its old books (workbook importer, spec "Opening balances"). One
 // row per open customer bill, plus one "difference" entry where the customer's ledger total differs
-// from the sum of its open bills.
+// from the sum of its open bills. An on-account receipt (money the customer paid that the old books
+// never set against a bill) is a third kind: a credit on its account, never a bill, never paid.
 //
 // It counts like an invoice in receivables, ageing, the customer's balance and the credit exposure,
 // and it takes receipts (payments, never cheque allocations: ruling 17). A negative open amount is an
@@ -54,10 +55,18 @@ const (
 	// KindDifference is the gap between the customer's ledger total and its open bills; it has no
 	// number.
 	KindDifference Kind = "difference"
+	// KindOnAccount is an on-account receipt: money the customer paid that the old books never set against
+	// a bill (MARG's `*` bill of invoice type O; owner 2026-12-14). It is a credit on the customer's
+	// account, never a bill: never due, never aged, never paid. Its number is the voucher's, optional.
+	KindOnAccount Kind = "on_account"
 )
 
 // IsValid reports whether k is in the closed set.
-func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference }
+func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference || k == KindOnAccount }
+
+// ErrOnAccount is a payment allocated to an on-account entry (409): it is a credit on the customer's
+// account, and applying it to a bill after the cut-over is a later feature.
+var ErrOnAccount = errors.New("openingreceivable: an on-account entry takes no payment")
 
 // NewInput is the constructor input.
 type NewInput struct {
@@ -104,9 +113,10 @@ type OpeningReceivable struct {
 	events          []Registered
 }
 
-// New posts an opening receivable by hand and records it [Registered] (source manual). A zero DueOn is BillDate plus TermsDays; OpenPaise is never zero;
-// a bill needs a Number, a difference may have none. Dates are calendar dates: the wall-clock date
-// of the time given, kept at midnight UTC.
+// New posts an opening receivable by hand and records it [Registered] (source manual). A zero DueOn is
+// BillDate plus TermsDays; OpenPaise is never zero; a bill needs a Number, a difference or an on-account
+// receipt may have none. Dates are calendar dates: the wall-clock date of the time given, kept at
+// midnight UTC.
 func New(in NewInput) (*OpeningReceivable, error) {
 	o, err := build(in)
 	if err != nil {
@@ -148,7 +158,10 @@ func build(in NewInput) (*OpeningReceivable, error) {
 		return nil, err
 	}
 	if !in.Kind.IsValid() {
-		return nil, fmt.Errorf("%w: kind %q is not bill or difference", ErrInvalid, in.Kind)
+		return nil, fmt.Errorf("%w: kind %q is not bill, difference or on_account", ErrInvalid, in.Kind)
+	}
+	if err := checkOnAccount(in); err != nil {
+		return nil, err
 	}
 	number := strings.TrimSpace(in.Number)
 	if err := textlimit.Chars("number", number, MaxNumberChars); err != nil {
@@ -184,6 +197,29 @@ func build(in NewInput) (*OpeningReceivable, error) {
 		billDate: billDate, dueOn: dueOn, termsDays: in.TermsDays, billAmountPaise: amount, openPaise: in.OpenPaise,
 		importID: in.ImportID, createdAt: in.Now, createdBy: in.Actor, operatorPerson: in.OperatorPersonID,
 	}, nil
+}
+
+// checkOnAccount holds the rules of an on-account receipt: a credit (open below zero) with no due date,
+// no terms and no bill amount; it is never due, so its due date is its own date.
+func checkOnAccount(in NewInput) error {
+	switch {
+	case in.Kind != KindOnAccount:
+		return nil
+	case in.OpenPaise >= 0:
+		return fmt.Errorf("%w: an on-account receipt is a credit: open_paise must be below zero", ErrInvalid)
+	case !in.DueOn.IsZero() || in.TermsDays != 0 || in.BillAmountPaise != nil:
+		return fmt.Errorf("%w: an on-account receipt has no due date, terms or bill amount", ErrInvalid)
+	}
+	return nil
+}
+
+// CanTakePayment reports whether a payment may be allocated to the entry: never to an on-account
+// receipt ([ErrOnAccount]); a bill, a difference and an opening credit take one (ruling 17).
+func (o *OpeningReceivable) CanTakePayment() error {
+	if o.kind == KindOnAccount {
+		return fmt.Errorf("%w: %s", ErrOnAccount, o.id)
+	}
+	return nil
 }
 
 // checkAuthor holds the ADR 0080 creator rule: exactly one of the member and the operator's person, a uuid.
@@ -248,10 +284,10 @@ func (o *OpeningReceivable) TenantID() tenant.ID { return o.tenantID }
 // CustomerLeadID returns the customer (a CRM lead) who owes it.
 func (o *OpeningReceivable) CustomerLeadID() string { return o.customerLeadID }
 
-// Kind returns bill or difference.
+// Kind returns bill, difference or on_account.
 func (o *OpeningReceivable) Kind() Kind { return o.kind }
 
-// Number returns the old system's bill number ("" for a difference).
+// Number returns the old system's bill or voucher number ("" for a difference, maybe for an on-account receipt).
 func (o *OpeningReceivable) Number() string { return o.number }
 
 // BillDate returns the bill's date.

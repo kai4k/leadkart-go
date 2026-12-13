@@ -22,9 +22,10 @@ var ErrDuplicate = errors.New("openingpayable: an entry with this natural key is
 // commit landed the same row after the import judged it).
 var ErrSourceKeyTaken = errors.New("openingpayable: an entry with this source key is already posted")
 
-// Key is an entry's natural key, the way the old books name it (final review I1): a bill is its
-// supplier, number and bill date (bill numbers repeat across financial years); a supplier has one
-// difference, so a difference's key is its supplier alone. Build it with [KeyOf].
+// Key is an entry's natural key, the way the old books name it (final review I1): a bill, or an on-account
+// payment, is its supplier, kind, number and date (numbers repeat across financial years); a supplier has
+// one difference, so a difference's key is its supplier alone ([Key.Unique]: an on-account payment without
+// a number has none). Build it with [KeyOf].
 type Key struct {
 	SupplierID string
 	Kind       Kind
@@ -41,6 +42,10 @@ func KeyOf(supplierID string, kind Kind, number string, billDate time.Time) Key 
 	}
 	return Key{SupplierID: supplierID, Kind: kind, Number: strings.TrimSpace(number), BillDate: calendarDate(billDate)}
 }
+
+// Unique reports whether the key names one entry: an on-account payment without a number has no natural
+// key (two such payments to one supplier on one date may both stand), so only its source key protects it.
+func (k Key) Unique() bool { return k.Kind != KindOnAccount || k.Number != "" }
 
 // Key is the entry's natural key.
 func (o *OpeningPayable) Key() Key { return KeyOf(o.supplierID, o.kind, o.number, o.billDate) }
