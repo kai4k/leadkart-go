@@ -31,10 +31,7 @@ func (r ImportOpeningReceivableRow) SourceKey() string { return r.Key }
 // Label is the row's name for Triage, never empty: the Open bills sheet has no name cell every row
 // needs, and Bill number is optional (a bill without one lands incomplete; owner 2026-12-14).
 func (r ImportOpeningReceivableRow) Label() string {
-	if n := strings.TrimSpace(r.BillNumber); n != "" {
-		return n
-	}
-	return "opening bill"
+	return bulkimport.OpeningRowLabel(r.BillNumber, r.Entry)
 }
 
 // The opening bill row's members a reason or a note names.

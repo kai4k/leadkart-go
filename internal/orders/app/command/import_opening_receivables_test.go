@@ -349,8 +349,12 @@ func TestImportOpeningReceivableRow_Label(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "INV-1", billRow("B", number(" INV-1 ")).Label())
 	// never empty: Bill number is required only on a bill, which normaliseBill judges with the row's other faults
-	require.NotEmpty(t, billRow("B").Label())
-	require.NotEmpty(t, billRow("B", entry("Opening diff")).Label())
+	require.Equal(t, "opening bill", billRow("B").Label())
+	require.Equal(t, "opening difference", billRow("B", entry("Opening difference")).Label())
+	// an on-account receipt without a number is named as what it is (lane OA review M-3)
+	require.Equal(t, "on-account receipt", billRow("B", entry("On account receipt")).Label())
+	require.Equal(t, "RCT-1", billRow("B", entry("On account receipt"), number("RCT-1")).Label())
+	require.Equal(t, "opening bill", billRow("B", entry("Opening diff")).Label(), "an Entry naming no choice")
 }
 
 // clashOf is the clashes_with reason naming field and the record.
@@ -616,7 +620,7 @@ func TestImportOpeningReceivables_ABillWithoutANumberLandsIncomplete(t *testing.
 	in := rows(aBill("N1", number("")), aBill("N2", number("  ")), aBill("B1"))
 	dry := b.run(t, true, in)
 	res := commit(t, b, in)
-	gap := completeness.GapsOf(completeness.KindOpeningBill, []string{"bill_number"})
+	gap := completeness.GapsOf(completeness.KindOpeningReceivable, []string{"bill_number"})
 	for _, got := range []bulkimport.LandingResult{dry, res} {
 		require.Equal(t, []bulkimport.State{"incomplete", "incomplete", "created"}, states(got), "%+v", got.Rows)
 		require.Equal(t, gap, got.Rows[0].MissingFields)

@@ -367,11 +367,23 @@ func TestImportOpeningPayables_AnOnAccountPaymentIsPostedOnce(t *testing.T) {
 	t.Parallel()
 	r := newPayablesRig(t)
 	imp := uuid.New()
+	ref := &bulkimport.Ref{Kind: bulkimport.KindOpeningPayables, SourceKey: "A1"}
+
+	// A repeat across chunks in the dry run: the later chunk names the earlier chunk's row through
+	// assume_taken, as it does for a bill (lane OA review M-4), and nothing is posted.
+	first := r.land(t, imp, true, anOnAccount("A1"))
+	require.Len(t, first.Rows[0].Takes, 1)
+	dry, err := r.h.Handle(t.Context(), r.cmd(bulkimport.LandingRequest[command.ImportOpeningPayableRow]{DryRun: true, ImportID: imp,
+		Rows: []command.ImportOpeningPayableRow{anOnAccount("A1#2", billNumber("PMT-A1"))}, AssumeTaken: map[string]string{first.Rows[0].Takes[0]: "A1"}}))
+	require.NoError(t, err)
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", Ref: ref}}, dry.Rows[0].Reasons)
+	require.Empty(t, r.w.openings.Store)
+
 	res := r.land(t, imp, false, anOnAccount("A1"), anOnAccount("A1#2", billNumber("PMT-A1")), anOnAccount("N1", billNumber("")),
 		anOnAccount("N2", billNumber("")), payable("B1", "S30", billNumber("PMT-A1")))
 	require.Equal(t, []bulkimport.State{"created", "to_fix", "created", "created", "created"}, states(res), "%+v", res.Rows)
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[0].ID,
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningPayables, SourceKey: "A1"}}}, res.Rows[1].Reasons)
+		Ref: ref}}, res.Rows[1].Reasons)
 
 	again := r.land(t, uuid.New(), false, anOnAccount("A1-v2", billNumber("PMT-A1")), anOnAccount("N3", billNumber("")))
 	require.Equal(t, []bulkimport.State{"to_fix", "created"}, states(again))
@@ -383,7 +395,7 @@ func TestImportOpeningPayables_AnOnAccountPaymentIsPostedOnce(t *testing.T) {
 		Rows: []command.ImportOpeningPayableRow{anOnAccount("A1#3", billNumber("PMT-A1"))}, AssumeTaken: map[string]string{res.Rows[0].Takes[0]: "A1"}}))
 	require.NoError(t, err)
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: res.Rows[0].ID,
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindOpeningPayables, SourceKey: "A1"}}}, later.Rows[0].Reasons)
+		Ref: ref}}, later.Rows[0].Reasons)
 }
 
 // A bill without its number lands, incomplete (owner 2026-12-14: MARG bills of invoice type I have none):
@@ -396,7 +408,7 @@ func TestImportOpeningPayables_ABillWithoutANumberLandsIncomplete(t *testing.T) 
 	in := []command.ImportOpeningPayableRow{payable("N1", "S30", billNumber("")), payable("N2", "S30", billNumber("  ")), payable("B1", "S30")}
 	dry := r.land(t, imp, true, in...)
 	res := r.land(t, imp, false, in...)
-	gap := completeness.GapsOf(completeness.KindOpeningBill, []string{"bill_number"})
+	gap := completeness.GapsOf(completeness.KindOpeningPayable, []string{"bill_number"})
 	for _, got := range []bulkimport.LandingResult{dry, res} {
 		require.Equal(t, []bulkimport.State{"incomplete", "incomplete", "created"}, states(got), "%+v", got.Rows)
 		require.Equal(t, gap, got.Rows[0].MissingFields)
@@ -412,4 +424,15 @@ func TestImportOpeningPayables_ABillWithoutANumberLandsIncomplete(t *testing.T) 
 
 	again := r.land(t, uuid.New(), false, payable("N1-v2", "S30", billNumber("")))
 	require.Equal(t, []bulkimport.State{"incomplete"}, states(again), "a numberless bill never clashes")
+}
+
+// The row's Triage name is its number, else what it is (lane OA review M-3).
+func TestImportOpeningPayableRow_Label(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "INV-1", payable("1", "S").Label())
+	require.Equal(t, "opening bill", payable("1", "S", billNumber(" ")).Label())
+	require.Equal(t, "opening difference", payable("1", "S", billNumber(""), entry("Opening difference")).Label())
+	require.Equal(t, "on-account payment", payable("1", "S", billNumber(""), entry("On account payment")).Label())
+	require.Equal(t, "PMT-1", payable("1", "S", billNumber("PMT-1"), entry("On account payment")).Label())
+	require.Equal(t, "opening bill", payable("1", "S", billNumber(""), entry("Advance")).Label(), "an Entry naming no choice")
 }

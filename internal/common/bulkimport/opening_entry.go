@@ -1,5 +1,7 @@
 package bulkimport
 
+import "strings"
+
 // OpeningEntry is what an Open bills row's Entry cell names (workbook v1 §Open bills), read once for both
 // of the sheet's kinds: Orders' opening receivables (a customer's row) and Purchase's opening payables (a
 // supplier's). Each kind maps the entries its party may carry to its own kinds; an on-account receipt is a
@@ -29,4 +31,23 @@ var openingEntries = map[string]OpeningEntry{
 func OpeningEntryOf(cell string) (OpeningEntry, bool) {
 	e, ok := openingEntries[ChoiceKey(cell)]
 	return e, ok
+}
+
+// openingEntryNames name an Open bills row without a number in Triage, by what its Entry cell posts.
+var openingEntryNames = map[OpeningEntry]string{
+	EntryBill: "opening bill", EntryDifference: "opening difference",
+	EntryOnAccountReceipt: "on-account receipt", EntryOnAccountPayment: "on-account payment",
+}
+
+// OpeningRowLabel is an Open bills row's Triage name, never empty: its number, else what its Entry cell
+// posts (an Entry naming no choice is read as a bill; lane OA review M-3).
+func OpeningRowLabel(number, entry string) string {
+	if n := strings.TrimSpace(number); n != "" {
+		return n
+	}
+	e, _ := OpeningEntryOf(entry)
+	if name, ok := openingEntryNames[e]; ok {
+		return name
+	}
+	return openingEntryNames[EntryBill]
 }
