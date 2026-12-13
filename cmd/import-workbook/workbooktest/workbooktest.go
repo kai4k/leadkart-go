@@ -50,7 +50,11 @@ const (
 	KeyProductNoHSN    = "P-NOHSN"
 	KeyBatchWaiting    = "B-WAITING"
 	KeyBatchFraction   = "B-FRACTION"
-	KeyCustomerNoName  = "C-NONAME"
+	// KeyBatchNoNumber and KeyBatchNoNumber2 are two rows of one product with an empty Batch number: both
+	// land incomplete, each keyed by its source key, and their stock counts (owner 2026-12-14).
+	KeyBatchNoNumber  = "B-NONUMBER"
+	KeyBatchNoNumber2 = "B-NONUMBER2"
+	KeyCustomerNoName = "C-NONAME"
 	// KeyCustomerPhoneClash repeats the first customer's mobile under its own key and name; it follows the
 	// customers directly, so with Customers = bulkimport.MaxRows it opens the sheet's second chunk.
 	KeyCustomerPhoneClash = "C-PHONECLASH"
@@ -70,13 +74,17 @@ const (
 // it (the end-to-end run asserts them against the real API).
 func ProblemRows() []ProblemRow {
 	return []ProblemRow{
-		{Sheet: "Suppliers", SourceKey: KeySupplierNoState, State: "to_fix", Code: "required", Field: "state"},
+		// A row that only lacks data lands incomplete (ADR 0081, 2026-12-14): the gap is in its missing fields.
+		{Sheet: "Suppliers", SourceKey: KeySupplierNoState, State: "incomplete", Field: "state"},
 		{Sheet: "Products", SourceKey: KeyProductNoName, State: "to_fix", Code: "required", Field: "name"},
 		{Sheet: "Products", SourceKey: KeyProductSKUClash, State: "to_fix", Code: "clashes_with", Field: "sku"},
 		{Sheet: "Products", SourceKey: KeyProductRetired, State: "incomplete", Code: "gst_rate_not_active", Field: "gst_rate"},
 		{Sheet: "Products", SourceKey: KeyProductNoHSN, State: "incomplete", Field: "hsn_code"},
 		{Sheet: "Batches", SourceKey: KeyBatchWaiting, State: "to_fix", Code: "waiting_for", Field: "product_key"},
-		{Sheet: "Batches", SourceKey: KeyBatchFraction, State: "to_fix", Code: "not_whole", Field: "opening_stock"},
+		// A fraction lands with no stock and a note quoting it, never rounded; the rest of the row is whole.
+		{Sheet: "Batches", SourceKey: KeyBatchFraction, State: "created", Code: "not_whole", Field: "opening_stock"},
+		{Sheet: "Batches", SourceKey: KeyBatchNoNumber, State: "incomplete", Field: "batch_number"},
+		{Sheet: "Batches", SourceKey: KeyBatchNoNumber2, State: "incomplete", Field: "batch_number"},
 		{Sheet: "Customers", SourceKey: KeyCustomerNoName, State: "to_fix", Code: "required", Field: "name"},
 		{Sheet: "Customers", SourceKey: KeyCustomerPhoneClash, State: "incomplete", Code: "phone_shared_blanked", Field: "phone"},
 		{Sheet: "Open bills", SourceKey: KeyBillUnknownParty, State: "to_fix", Code: "waiting_for", Field: "party_key"},
@@ -296,6 +304,12 @@ func (g *gen) batches(s workbook.Sheet, size Size) {
 	fraction := g.batchRow("P0001", 91)
 	fraction["Source key"], fraction["Opening stock"] = KeyBatchFraction, 2.5
 	g.put(s, fraction)
+	for i, key := range []string{KeyBatchNoNumber, KeyBatchNoNumber2} {
+		numberless := g.batchRow("P0001", 93+i)
+		numberless["Source key"] = key
+		delete(numberless, "Batch number")
+		g.put(s, numberless)
+	}
 	formula := g.batchRow("P0001", 92)
 	formula["Source key"] = keyBatchFormula
 	delete(formula, "Opening stock")

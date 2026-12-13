@@ -74,7 +74,8 @@ const (
 	CodeWaitingFor = "waiting_for"
 	// CodeParentDismissed: the parent the row waited for was dismissed from the inbox.
 	CodeParentDismissed = "parent_dismissed"
-	// CodeNotWhole: a whole number (opening stock) with a fraction; never rounded.
+	// CodeNotWhole: a whole number (opening stock) with a fraction; never rounded. A note since 2026-12-14
+	// (the batch lands with no stock), no longer a reason to hold the row.
 	CodeNotWhole = "not_whole"
 )
 
