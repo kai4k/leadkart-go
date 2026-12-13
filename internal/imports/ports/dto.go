@@ -46,7 +46,7 @@ type ListImportsResponse struct {
 // (an edit or a dismissal names the version it read).
 //
 // Its last editor (ADR 0087), with edited_at: a member by edited_by_membership_id; LeadKart staff inside
-// the operator scope as edited_by_support, and by edited_by_operator_person_id to a platform operator only
+// an impersonation session as edited_by_support, and by edited_by_operator_person_id to a platform operator only
 // (ADR 0076). A row never edited names no editor.
 type InboxRowSummaryDto struct {
 	ID                       string              `json:"id"`

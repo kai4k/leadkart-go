@@ -27,7 +27,7 @@ type RouteOf func(r *http.Request) string
 
 // AuditRefusalsBeforeRouting records the writes the public chain refuses before they reach the API's
 // mux (review AUD I-2, ADR 0087 decision 5): a per-member or per-account 429, a misused idempotency
-// key (a key replayed with another body, or still in flight), an unreadable query. A refusal whose
+// key (an X-Command-Id reused with another body, or malformed), an unreadable query. A refusal whose
 // bearer token verifies is one write row like any other (the route it was for, its status and code,
 // the caller the token names, with stage "before_routing"); the caller's security stamp is not
 // checked here, the token's signature and expiry are.

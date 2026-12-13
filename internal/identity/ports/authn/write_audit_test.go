@@ -87,7 +87,7 @@ func onlyRow(t *testing.T, l *writeLog) authn.WriteRecord {
 	return l.rows[0]
 }
 
-// Every write that reaches a route leaves exactly one record, after the response: the method, the
+// Every write that reaches a route leaves exactly one record, once the handler returned: the method, the
 // route pattern (never the raw path), the ids in the path, the status, the X-Command-Id, and who acted
 // in which company. A success carries no code.
 func TestAuditWrites_RecordsASuccessfulWrite(t *testing.T) {

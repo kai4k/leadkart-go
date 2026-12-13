@@ -1,8 +1,9 @@
 // write_audit.go — the edge write audit (ADR 0087): every write a route of the API answered leaves one
-// row in common.audit_log_entry, written after the response, naming who acted (person, membership,
-// the act chain), in which company, the route pattern and the ids in its path, the answer and its
-// problem code. An operator's write into a foreign company is the same one row, written as the
-// platform-access row with the reason (ADR 0076 P4 as ADR 0087 amends it). No body is ever recorded.
+// row in common.audit_log_entry, written once the handler returned and before the response is flushed
+// (bounded by authn.AuditWriteTimeout), naming who acted (person, membership, the act chain), in which
+// company, the route pattern and the ids in its path, the answer and its problem code. An operator's
+// write into a foreign company is the same one row, written as the platform-access row with the reason
+// (ADR 0076 P4 as ADR 0087 amends it). No body is ever recorded.
 package main
 
 import (
@@ -22,9 +23,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
-// newWriteRecorder returns the [authn.WriteRecorder] the API installs around its mux. A failed write
-// increments leadkart.api.write_audit_write_failed (alert on it) and is logged at ERROR; the request
-// it describes has already been answered.
+// newWriteRecorder returns the [authn.WriteRecorder] the API installs around its mux. A failed
+// or timed-out write increments leadkart.api.write_audit_write_failed (alert on it) and is logged at
+// ERROR; the answer it describes is unchanged (its status and body are already written).
 func newWriteRecorder(w strictAuditWriter, log *slog.Logger, meter metric.Meter) authn.WriteRecorder {
 	failures, err := meter.Int64Counter("leadkart.api.write_audit_write_failed",
 		metric.WithDescription("Edge write-audit rows that could not be written (ADR 0087); alert on any"))

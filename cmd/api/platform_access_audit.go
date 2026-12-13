@@ -1,8 +1,9 @@
 // platform_access_audit.go — the durable trail of what LeadKart staff do inside a company
 // (ADR 0076 P3-P5). The operator scope (X-Tenant-Id) is the one door into a company that is not the
 // operator's own; every request through it that the auth gate accepted leaves one row in
-// common.audit_log_entry, written after the response, naming the operator, the company, the route
-// pattern, the ids in the path, the answer and the reason given at entry.
+// common.audit_log_entry, written once the handler returned and before the response is flushed
+// (bounded by authn.AuditWriteTimeout), naming the operator, the company, the route pattern, the ids
+// in the path, the answer and the reason given at entry.
 package main
 
 import (
