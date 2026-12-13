@@ -46,7 +46,8 @@ func (r *stockRig) numberlessBatch(t *testing.T, productID product.ID, sourceKey
 // only); a numbered duplicate still clashes. The batch edit sets the number once, and a number another
 // batch of the product has answers ErrBatchNumberTaken.
 //
-// SQL-contract: uq_batches_product_number (partial), InsertBatches' NULLIF, UpdateBatchWithVersionCheck.
+// SQL-contract: uq_batches_product_number (the full index: NULLs are distinct, so it holds only a number that
+// is present), InsertBatches' NULLIF, UpdateBatchWithVersionCheck.
 func TestBatchRepository_NumberlessBatchesLandAndTakeTheirNumberLater(t *testing.T) {
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})

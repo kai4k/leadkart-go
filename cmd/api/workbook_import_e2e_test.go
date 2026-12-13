@@ -365,7 +365,7 @@ func openingReceivables(t *testing.T, f e2eFixture, token string) map[string]ord
 var wantFirstRun = map[string]sheetCounts{
 	lineOf("Suppliers", "suppliers"):            {Created: 20, Incomplete: 1},            // S-NOSTATE lands without its state
 	lineOf("Products", "products"):              {Created: 61, Incomplete: 2, ToFix: 2},  // P-GST12 (12% is off the seeded slabs), P-NOHSN; P-NONAME, P-SKUCLASH
-	lineOf("Batches", "batches"):                {Created: 122, Incomplete: 2, ToFix: 1}, // B-FRACTION lands with no stock; B-NONUMBER, B-NONUMBER2; B-WAITING
+	lineOf("Batches", "batches"):                {Created: 121, Incomplete: 3, ToFix: 1}, // B-FRACTION lands with no stock and the gap opening_stock; B-NONUMBER, B-NONUMBER2; B-WAITING
 	lineOf("Customers", "customers"):            {Created: 40, Incomplete: 2, ToFix: 1},  // C-PHONECLASH lands without the phone C0001 kept, C-NOOWNER without an owner (its owner mobile is no member's); C-NONAME
 	lineOf("Customers", "customer_accounts"):    {Created: 42, ToFix: 1},                 // C-NONAME's account waits for its customer
 	lineOf("Open bills", "opening_receivables"): {Created: 81, ToFix: 3},                 // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
@@ -569,10 +569,11 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		t.Errorf("data completeness fields %+v, want hsn_code on 1 product", dc.Fields)
 	}
 	// The rows that only lacked data landed with their gaps counted (ADR 0081, 2026-12-14): the two numberless
-	// batches are one product's, the stateless supplier is one supplier.
+	// batches are one product's, the stateless supplier is one supplier, the fractional opening stock one product's.
 	for _, want := range []homequery.FieldCompleteness{
 		{Kind: completeness.KindBatch, Field: "batch_number", Records: 1},
 		{Kind: completeness.KindSupplier, Field: "state", Records: 1},
+		{Kind: completeness.KindBatch, Field: "opening_stock", Records: 1},
 	} {
 		if !slices.ContainsFunc(dc.Fields, func(g homequery.FieldCompleteness) bool {
 			return g.Kind == want.Kind && g.Field == want.Field && g.Records == want.Records
@@ -663,7 +664,8 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 
 // fixTheGaps fills, through each record's own edit, the gaps the rows that only lacked data landed with: the
 // numberless batch takes its number once (its twin cannot take the same one: 409 on batch_number), and the
-// stateless supplier its state.
+// stateless supplier its state, and the batch whose opening stock was a fraction is counted in by a stock
+// movement (any movement ends that gap).
 func fixTheGaps(t *testing.T, f e2eFixture, admin string, landed landedRows) {
 	t.Helper()
 	idOf := func(kind bulkimport.Kind, key string) string {
@@ -694,6 +696,23 @@ func fixTheGaps(t *testing.T, f e2eFixture, admin string, landed landedRows) {
 		Errors map[string][]string `json:"errors"`
 	}](t, r.body); p.Error != "already_exists" || !slices.Equal(p.Errors["batch_number"], []string{"already_exists"}) {
 		t.Errorf("the clash = %s, want already_exists on batch_number", r.body)
+	}
+
+	fraction := idOf(bulkimport.KindBatches, workbooktest.KeyBatchFraction)
+	r = f.do(t, http.MethodGet, "/api/v1/inventory/batches/"+fraction, admin, nil)
+	f.wantStatus(t, "read the batch whose stock was a fraction", r, http.StatusOK)
+	if b := decodeInto[inventoryports.BatchDto](t, r.body); b.QuantityOnHand != 0 || b.OpeningStockPending == nil || *b.OpeningStockPending != "2.5" ||
+		!slices.Contains(completeness.Fields(b.MissingFields), "opening_stock") {
+		t.Fatalf("the fractional batch = %s, want no stock, 2.5 pending, the gap opening_stock", r.body)
+	}
+	r = f.do(t, http.MethodPost, "/api/v1/inventory/batches/"+fraction+"/movements", admin,
+		inventoryports.LogMovementRequest{Type: "inbound", Quantity: 3, Reason: "opening stock counted"})
+	f.wantStatus(t, "count the opening stock in", r, http.StatusCreated)
+	r = f.do(t, http.MethodGet, "/api/v1/inventory/batches/"+fraction, admin, nil)
+	f.wantStatus(t, "read the counted batch", r, http.StatusOK)
+	if b := decodeInto[inventoryports.BatchDto](t, r.body); b.QuantityOnHand != 3 || b.OpeningStockPending != nil ||
+		slices.Contains(completeness.Fields(b.MissingFields), "opening_stock") {
+		t.Errorf("the counted batch = %s, want 3 on hand and no opening_stock gap", r.body)
 	}
 
 	sup := idOf(bulkimport.KindSuppliers, workbooktest.KeySupplierNoState)

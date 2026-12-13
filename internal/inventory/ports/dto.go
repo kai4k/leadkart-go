@@ -191,6 +191,13 @@ type BatchDto struct {
 	PurchasePricePaise         *int64     `json:"purchase_price_paise"`
 	// SupplierID is the purchase supplier the manufacturer resolved to on import; null when none.
 	SupplierID *string `json:"supplier_id"`
+	// SourceKey is the workbook row an import landed the batch from (null for one made by hand): show it as the
+	// batch's name while BatchNumber is null.
+	SourceKey *string `json:"source_key"`
+	// OpeningStockPending is the opening stock an import could not take in (a fraction, never rounded), as the
+	// file had it, while missing_fields names opening_stock: any stock movement on the batch counts the stock in
+	// and clears it. Null otherwise.
+	OpeningStockPending *string `json:"opening_stock_pending"`
 	// MissingFields is the batch's gaps, each with the actions it blocks; always an array.
 	MissingFields  []completeness.Gap `json:"missing_fields"`
 	Incomplete     bool               `json:"incomplete"`

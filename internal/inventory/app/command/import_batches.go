@@ -41,12 +41,16 @@ type ImportBatchRow struct {
 // SourceKey is the row's source key ([bulkimport.Keyed]).
 func (r ImportBatchRow) SourceKey() string { return r.Key }
 
-// Label is the row's name for Triage ([bulkimport.Keyed]), never empty: its batch number, or "batch" for
-// a row without one. A batch number may be missing (MARG's "no batch" row, owner 2026-12-14): the batch
-// lands incomplete, its number a gap.
+// Label is the row's name for Triage ([bulkimport.Keyed]), never empty: its batch number, else its source
+// key, else "batch". A batch number may be missing (MARG's "no batch" row, owner 2026-12-14): the batch lands
+// incomplete, its number a gap, and a numberless row held for another reason is told apart in the inbox by
+// its source key.
 func (r ImportBatchRow) Label() string {
 	if n := strings.TrimSpace(r.BatchNumber); n != "" {
 		return n
+	}
+	if k := strings.TrimSpace(r.Key); k != "" {
+		return k
 	}
 	return "batch"
 }
@@ -121,14 +125,16 @@ func (h ImportBatchesHandler) Handle(ctx context.Context, cmd ImportBatchesComma
 // whose number it repeats under the same product (-1 for none), and on a dry run the maker fields an
 // assumed supplier fills on commit, and the note of an opening stock it could not take (a fraction).
 type batchDraft struct {
-	productID   product.ID
-	assumed     bool
-	stock       int64
-	stockNotes  []completeness.Note
-	b           *batch.Batch
-	opening     *stockmovement.Movement
-	clashesWith int
-	makerFills  []string
+	productID  product.ID
+	assumed    bool
+	stock      int64
+	stockNotes []completeness.Note
+	// pendingStock is the opening stock it could not take (a fraction), as the file had it: the batch's gap.
+	pendingStock string
+	b            *batch.Batch
+	opening      *stockmovement.Movement
+	clashesWith  int
+	makerFills   []string
 }
 
 func (d batchDraft) clashIndex() int { return d.clashesWith }
@@ -312,6 +318,7 @@ func (h ImportBatchesHandler) parentAndStock(parents bulkimport.Parents, r Impor
 	if !whole {
 		if _, number := bulkimport.ParseRupees(v); number {
 			d.stockNotes = []completeness.Note{note(importFieldOpeningStock, bulkimport.CodeNotWhole, v)}
+			d.pendingStock = v
 			return bulkimport.Reason{}, false
 		}
 		return bulkimport.Reason{Code: bulkimport.CodeInvalid, Field: importFieldOpeningStock}, true
@@ -373,6 +380,7 @@ func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenant.ID, taken 
 // notes of every value it dropped or changed.
 func (h ImportBatchesHandler) build(c chunkMeta, w batch.SaleWindow, r ImportBatchRow, maker func(makerRef) (SupplierFact, batch.MakerLink), d *batchDraft) ([]completeness.Note, error) {
 	printed, notes := batchSpec(r)
+	printed.OpeningStockPending = d.pendingStock // a fraction: the batch lands with no stock and the gap
 	f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.ManufacturerName)})
 	if link != batch.MakerLanded {
 		// the supplier it names has not landed: the batch waits on its key (as a product does, import_products.go)

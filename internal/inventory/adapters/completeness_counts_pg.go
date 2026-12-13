@@ -79,6 +79,7 @@ func (c *CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([
 		{Kind: completeness.KindBatch, Field: batch.FieldPurchasePrice, Records: batches.PurchasePrice},
 		{Kind: completeness.KindBatch, Field: batch.FieldManufacturerName, Records: batches.ManufacturerName},
 		{Kind: completeness.KindBatch, Field: batch.FieldManufacturingLicenceNumber, Records: batches.ManufacturingLicenceNumber},
+		{Kind: completeness.KindBatch, Field: batch.FieldOpeningStock, Records: batches.OpeningStock},
 	}
 	return totals, counts, nil
 }

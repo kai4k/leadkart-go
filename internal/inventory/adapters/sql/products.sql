@@ -239,6 +239,7 @@ AND    CASE sqlc.arg('missing')::text
                           WHEN 'batch.purchase_price'               THEN mb.purchase_price_paise IS NULL
                           WHEN 'batch.manufacturer_name'            THEN mb.manufacturer_name IS NULL
                           WHEN 'batch.manufacturing_licence_number' THEN mb.manufacturing_licence_number IS NULL
+                          WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
                           ELSE false
                       END)
        END

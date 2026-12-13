@@ -57,6 +57,8 @@ const (
 	BatchNumberMaxLen       = 100
 	ManufacturerNameMaxLen  = 200
 	ManufacturingLicenceMax = 100
+	// OpeningStockPendingMaxLen bounds the opening stock an import kept as text ([Batch.OpeningStockPending]).
+	OpeningStockPendingMaxLen = 50
 )
 
 // MovementType is the closed-set classifier on a single stock-movement
@@ -224,6 +226,9 @@ type Batch struct {
 	// pendingMakerKey is the source key of the supplier an import named as the maker before it landed; ended
 	// by [Batch.LinkMaker] or by a person naming the maker ([Batch.Fill]). "" otherwise.
 	pendingMakerKey string
+	// openingStockPending is the opening stock an import could not take in (a fraction, never rounded), as
+	// the file had it: the gap [FieldOpeningStock] until any movement counts the stock in. "" otherwise.
+	openingStockPending string
 	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
 	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
 	createdBy        membership.ID
@@ -514,6 +519,8 @@ func (b *Batch) IsPastPrintedExpiry(today time.Time) bool {
 //   - ErrReleaseExceedsReserved — Release exceeds currently-reserved.
 //   - ErrInvalid              — bad type / zero quantity / negative on Inbound etc.
 //
+// Any movement that applies ends the gap [FieldOpeningStock]: the stock is counted.
+//
 // No domain event emitted from ApplyMovement — the StockMovement
 // aggregate emits the canonical movement event. Batch just updates its
 // own state inside the same tx the StockMovement insert runs under.
@@ -576,6 +583,7 @@ func (b *Batch) ApplyMovement(movement MovementType, quantity int64, now, today 
 			return err
 		}
 	}
+	b.openingStockPending = "" // the stock is counted now: an import's uncounted opening stock is no longer a gap
 	b.version++
 	b.updatedAt = now.UTC()
 	return nil
@@ -730,6 +738,8 @@ type Snapshot struct {
 	SupplierID         string
 	// PendingMakerKey is the key of an imported maker not yet linked; "" otherwise.
 	PendingMakerKey string
+	// OpeningStockPending is the opening stock an import left uncounted; "" otherwise.
+	OpeningStockPending string
 	// CreatedBy and OperatorPersonID are the author of an imported batch; both zero otherwise.
 	CreatedBy        membership.ID
 	OperatorPersonID uuid.UUID
@@ -757,6 +767,7 @@ func UnmarshalFromDB(s Snapshot) *Batch {
 		manufacturingLicenceNumber: s.ManufacturingLicenceNumber,
 		supplierID:                 s.SupplierID,
 		pendingMakerKey:            s.PendingMakerKey,
+		openingStockPending:        s.OpeningStockPending,
 		createdBy:                  s.CreatedBy,
 		operatorPersonID:           s.OperatorPersonID,
 		origin:                     s.Origin,

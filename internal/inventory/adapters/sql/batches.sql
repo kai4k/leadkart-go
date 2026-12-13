@@ -31,7 +31,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  id = $1;
 
@@ -47,7 +47,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    batch_number = sqlc.arg(batch_number)::text;
@@ -80,7 +80,8 @@ SET    quantity_on_hand = $2,
        manufacture_date = sqlc.narg(manufacture_date),
        mrp_paise        = sqlc.narg(mrp_paise),
        supplier_id      = sqlc.narg(supplier_id),
-       pending_maker_key = sqlc.narg(pending_maker_key)
+       pending_maker_key = sqlc.narg(pending_maker_key),
+       opening_stock_pending = sqlc.narg(opening_stock_pending)
 WHERE  id = $1
 AND    version = sqlc.arg(version_expected);
 
@@ -103,7 +104,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    (sqlc.arg(include_expired)::boolean OR expiry_date IS NULL OR expiry_date >= sqlc.arg(min_sellable)::date)
@@ -133,7 +134,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -150,7 +151,7 @@ ORDER  BY expiry_date ASC, id ASC;
 -- common/expiry, the one rule; this query only narrows to batches with stock and
 -- an expiry (a batch without one, an imported batch, has nothing to alert on).
 -- $1 = tenant_id.
-SELECT b.id AS batch_id, b.product_id, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
+SELECT b.id AS batch_id, b.product_id, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number, b.expiry_date,
        b.quantity_on_hand, b.quantity_reserved, b.quantity_quarantined,
        p.sku, p.name AS product_name, p.expiry_alert_threshold_days
 FROM   inventory.batches b
@@ -202,7 +203,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -224,13 +225,13 @@ ORDER  BY batch_number IS NOT NULL, expiry_date IS NOT NULL, created_at ASC, id 
 INSERT INTO inventory.batches (
     id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
     manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise,
-    supplier_id, created_by_membership_id, operator_person_id, import_id, source_key, pending_maker_key,
+    supplier_id, created_by_membership_id, operator_person_id, import_id, source_key, pending_maker_key, opening_stock_pending,
     quantity_on_hand, version, created_at, updated_at
 )
 SELECT u.id, u.product_id, sqlc.arg(tenant_id)::uuid, NULLIF(u.batch_number, ''), u.manufacture_date, u.expiry_date,
        NULLIF(u.manufacturer_name, ''), NULLIF(u.manufacturing_licence_number, ''),
        NULLIF(u.mrp_paise, -1), NULLIF(u.purchase_price_paise, -1),
-       u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.import_id, NULLIF(u.source_key, ''), NULLIF(u.pending_maker_key, ''),
+       u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.import_id, NULLIF(u.source_key, ''), NULLIF(u.pending_maker_key, ''), NULLIF(u.opening_stock_pending, ''),
        u.quantity_on_hand, u.version, u.created_at, u.created_at
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(product_ids)::uuid[]) AS product_id,
@@ -247,6 +248,7 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
                unnest(sqlc.arg(source_keys)::text[]) AS source_key,
                unnest(sqlc.arg(pending_maker_keys)::text[]) AS pending_maker_key,
+               unnest(sqlc.arg(opening_stocks_pending)::text[]) AS opening_stock_pending,
                unnest(sqlc.arg(quantities_on_hand)::bigint[]) AS quantity_on_hand,
                unnest(sqlc.arg(versions)::bigint[]) AS version,
                unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS u;
@@ -282,7 +284,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  id = ANY(sqlc.arg(ids)::uuid[])
 ORDER  BY id
@@ -293,7 +295,7 @@ FOR UPDATE;
 -- unnest. The rows are locked FOR UPDATE by ListBatchesForUpdate in the same transaction, so no other
 -- writer can move the version between the load and this write: the version predicate of the single-row
 -- statement is not needed. Neutral elements stored NULL: '' for the batch number, the maker name and
--- licence and the pending key, -1 for the amounts; the date and uuid arrays carry NULLs.
+-- licence, the pending key and the pending opening stock, -1 for the amounts; the date and uuid arrays carry NULLs.
 UPDATE inventory.batches b
 SET    quantity_on_hand             = u.quantity_on_hand,
        version                      = u.version,
@@ -308,7 +310,8 @@ SET    quantity_on_hand             = u.quantity_on_hand,
        manufacture_date             = u.manufacture_date,
        mrp_paise                    = NULLIF(u.mrp_paise, -1),
        supplier_id                  = u.supplier_id,
-       pending_maker_key            = NULLIF(u.pending_maker_key, '')
+       pending_maker_key            = NULLIF(u.pending_maker_key, ''),
+       opening_stock_pending        = NULLIF(u.opening_stock_pending, '')
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(quantities_on_hand)::bigint[]) AS quantity_on_hand,
                unnest(sqlc.arg(versions)::bigint[]) AS version,
@@ -323,7 +326,8 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(manufacture_dates)::date[]) AS manufacture_date,
                unnest(sqlc.arg(mrp_paise)::bigint[]) AS mrp_paise,
                unnest(sqlc.arg(supplier_ids)::uuid[]) AS supplier_id,
-               unnest(sqlc.arg(pending_maker_keys)::text[]) AS pending_maker_key) AS u
+               unnest(sqlc.arg(pending_maker_keys)::text[]) AS pending_maker_key,
+               unnest(sqlc.arg(opening_stocks_pending)::text[]) AS opening_stock_pending) AS u
 WHERE  b.id = u.id;
 
 -- name: ListBatchIDsByPendingMakerKeys :many

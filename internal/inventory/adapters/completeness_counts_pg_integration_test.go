@@ -145,6 +145,8 @@ func TestCompletenessCounts_Inventory_MatchTheDomain(t *testing.T) {
 				spec.ManufacturerName = ""
 			case batch.FieldManufacturingLicenceNumber:
 				spec.ManufacturingLicenceNumber = ""
+			case batch.FieldOpeningStock:
+				spec.OpeningStockPending = "2.5"
 			default:
 				t.Fatalf("no case for batch field %q", field)
 			}

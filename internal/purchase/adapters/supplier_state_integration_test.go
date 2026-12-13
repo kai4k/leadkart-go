@@ -3,6 +3,8 @@
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:raw-sql-justified — the GSTIN-implies-state CHECK is proved by writing the row past the domain,
+// which never writes it (a raw UPDATE as the application role, rolled back).
 
 package adapters_test
 
@@ -13,12 +15,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
@@ -77,6 +81,9 @@ func TestSupplierWithoutAState_LandsAndCannotPurchaseUntilSet(t *testing.T) {
 	got, err := repo.GetByID(ctx, tid, sid)
 	require.NoError(t, err)
 	require.Empty(t, got.Details().StateCode)
+	// A GSTIN carries its state: the database refuses a GSTIN beside an empty state (review M-5).
+	require.ErrorContains(t, execAsTenant(t, pool, tid, `UPDATE purchase.suppliers SET gstin = '27AAPFU0939F1ZV' WHERE id = $1`, string(sid)),
+		"chk_suppliers_state_with_gstin")
 	page, err := adapters.SupplierReader{Reader: adapters.NewReader(pool, tx)}.ListPage(ctx, tid, query.SupplierFilter{Missing: supplier.FieldState}, query.Page{PageSize: 50})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
@@ -119,4 +126,16 @@ func TestSupplierWithoutAState_LandsAndCannotPurchaseUntilSet(t *testing.T) {
 	require.Equal(t, "27", set.Details().StateCode)
 	require.Empty(t, set.MissingFields())
 	require.NoError(t, set.RequireStateToPurchase())
+}
+
+// execAsTenant runs one statement as the application role inside tid's tenant scope, rolled back.
+func execAsTenant(t *testing.T, pool *pgxpool.Pool, tid tenant.ID, sql string, args ...any) error {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	rlstest.SetSessionTenant(t, ctx, tx, tid.String())
+	_, err = tx.Exec(ctx, sql, args...)
+	return err
 }

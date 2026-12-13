@@ -21,7 +21,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  id = $1
 `
@@ -52,6 +52,7 @@ func (q *Queries) GetBatchByID(ctx context.Context, id pgtype.UUID) (InventoryBa
 		&i.ImportID,
 		&i.SourceKey,
 		&i.PendingMakerKey,
+		&i.OpeningStockPending,
 	)
 	return i, err
 }
@@ -66,7 +67,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    batch_number = $2::text
@@ -105,6 +106,7 @@ func (q *Queries) GetBatchByProductAndNumber(ctx context.Context, arg GetBatchBy
 		&i.ImportID,
 		&i.SourceKey,
 		&i.PendingMakerKey,
+		&i.OpeningStockPending,
 	)
 	return i, err
 }
@@ -184,13 +186,13 @@ const insertBatches = `-- name: InsertBatches :exec
 INSERT INTO inventory.batches (
     id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
     manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise,
-    supplier_id, created_by_membership_id, operator_person_id, import_id, source_key, pending_maker_key,
+    supplier_id, created_by_membership_id, operator_person_id, import_id, source_key, pending_maker_key, opening_stock_pending,
     quantity_on_hand, version, created_at, updated_at
 )
 SELECT u.id, u.product_id, $1::uuid, NULLIF(u.batch_number, ''), u.manufacture_date, u.expiry_date,
        NULLIF(u.manufacturer_name, ''), NULLIF(u.manufacturing_licence_number, ''),
        NULLIF(u.mrp_paise, -1), NULLIF(u.purchase_price_paise, -1),
-       u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.import_id, NULLIF(u.source_key, ''), NULLIF(u.pending_maker_key, ''),
+       u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.import_id, NULLIF(u.source_key, ''), NULLIF(u.pending_maker_key, ''), NULLIF(u.opening_stock_pending, ''),
        u.quantity_on_hand, u.version, u.created_at, u.created_at
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::uuid[]) AS product_id,
@@ -207,9 +209,10 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($14::uuid[]) AS import_id,
                unnest($15::text[]) AS source_key,
                unnest($16::text[]) AS pending_maker_key,
-               unnest($17::bigint[]) AS quantity_on_hand,
-               unnest($18::bigint[]) AS version,
-               unnest($19::timestamptz[]) AS created_at) AS u
+               unnest($17::text[]) AS opening_stock_pending,
+               unnest($18::bigint[]) AS quantity_on_hand,
+               unnest($19::bigint[]) AS version,
+               unnest($20::timestamptz[]) AS created_at) AS u
 `
 
 type InsertBatchesParams struct {
@@ -229,6 +232,7 @@ type InsertBatchesParams struct {
 	ImportIds                   []pgtype.UUID
 	SourceKeys                  []string
 	PendingMakerKeys            []string
+	OpeningStocksPending        []string
 	QuantitiesOnHand            []int64
 	Versions                    []int64
 	CreatedAts                  []pgtype.Timestamptz
@@ -263,6 +267,7 @@ func (q *Queries) InsertBatches(ctx context.Context, arg InsertBatchesParams) er
 		arg.ImportIds,
 		arg.SourceKeys,
 		arg.PendingMakerKeys,
+		arg.OpeningStocksPending,
 		arg.QuantitiesOnHand,
 		arg.Versions,
 		arg.CreatedAts,
@@ -404,7 +409,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    ($2::boolean OR expiry_date IS NULL OR expiry_date >= $3::date)
@@ -470,6 +475,7 @@ func (q *Queries) ListBatchesByProductPage(ctx context.Context, arg ListBatchesB
 			&i.ImportID,
 			&i.SourceKey,
 			&i.PendingMakerKey,
+			&i.OpeningStockPending,
 		); err != nil {
 			return nil, err
 		}
@@ -482,7 +488,7 @@ func (q *Queries) ListBatchesByProductPage(ctx context.Context, arg ListBatchesB
 }
 
 const listBatchesForExpiryScan = `-- name: ListBatchesForExpiryScan :many
-SELECT b.id AS batch_id, b.product_id, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
+SELECT b.id AS batch_id, b.product_id, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number, b.expiry_date,
        b.quantity_on_hand, b.quantity_reserved, b.quantity_quarantined,
        p.sku, p.name AS product_name, p.expiry_alert_threshold_days
 FROM   inventory.batches b
@@ -555,7 +561,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  id = ANY($1::uuid[])
 ORDER  BY id
@@ -596,6 +602,7 @@ func (q *Queries) ListBatchesForUpdate(ctx context.Context, ids []pgtype.UUID) (
 			&i.ImportID,
 			&i.SourceKey,
 			&i.PendingMakerKey,
+			&i.OpeningStockPending,
 		); err != nil {
 			return nil, err
 		}
@@ -617,7 +624,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -677,6 +684,7 @@ func (q *Queries) ListFefoBatchesForProduct(ctx context.Context, arg ListFefoBat
 			&i.ImportID,
 			&i.SourceKey,
 			&i.PendingMakerKey,
+			&i.OpeningStockPending,
 		); err != nil {
 			return nil, err
 		}
@@ -698,7 +706,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -748,6 +756,7 @@ func (q *Queries) ListIncompleteBatchesForProduct(ctx context.Context, arg ListI
 			&i.ImportID,
 			&i.SourceKey,
 			&i.PendingMakerKey,
+			&i.OpeningStockPending,
 		); err != nil {
 			return nil, err
 		}
@@ -891,9 +900,10 @@ SET    quantity_on_hand = $2,
        manufacture_date = $12,
        mrp_paise        = $13,
        supplier_id      = $14,
-       pending_maker_key = $15
+       pending_maker_key = $15,
+       opening_stock_pending = $16
 WHERE  id = $1
-AND    version = $16
+AND    version = $17
 `
 
 type UpdateBatchWithVersionCheckParams struct {
@@ -912,6 +922,7 @@ type UpdateBatchWithVersionCheckParams struct {
 	MrpPaise                   *int64
 	SupplierID                 pgtype.UUID
 	PendingMakerKey            *string
+	OpeningStockPending        *string
 	VersionExpected            int64
 }
 
@@ -936,6 +947,7 @@ func (q *Queries) UpdateBatchWithVersionCheck(ctx context.Context, arg UpdateBat
 		arg.MrpPaise,
 		arg.SupplierID,
 		arg.PendingMakerKey,
+		arg.OpeningStockPending,
 		arg.VersionExpected,
 	)
 	if err != nil {
@@ -959,7 +971,8 @@ SET    quantity_on_hand             = u.quantity_on_hand,
        manufacture_date             = u.manufacture_date,
        mrp_paise                    = NULLIF(u.mrp_paise, -1),
        supplier_id                  = u.supplier_id,
-       pending_maker_key            = NULLIF(u.pending_maker_key, '')
+       pending_maker_key            = NULLIF(u.pending_maker_key, ''),
+       opening_stock_pending        = NULLIF(u.opening_stock_pending, '')
 FROM   (SELECT unnest($1::uuid[]) AS id,
                unnest($2::bigint[]) AS quantity_on_hand,
                unnest($3::bigint[]) AS version,
@@ -974,7 +987,8 @@ FROM   (SELECT unnest($1::uuid[]) AS id,
                unnest($12::date[]) AS manufacture_date,
                unnest($13::bigint[]) AS mrp_paise,
                unnest($14::uuid[]) AS supplier_id,
-               unnest($15::text[]) AS pending_maker_key) AS u
+               unnest($15::text[]) AS pending_maker_key,
+               unnest($16::text[]) AS opening_stock_pending) AS u
 WHERE  b.id = u.id
 `
 
@@ -994,13 +1008,14 @@ type UpdateBatchesManyParams struct {
 	MrpPaise                    []int64
 	SupplierIds                 []pgtype.UUID
 	PendingMakerKeys            []string
+	OpeningStocksPending        []string
 }
 
 // UpdateBatchWithVersionCheck for many batches in one statement (the whole state of each): UPDATE ... FROM
 // unnest. The rows are locked FOR UPDATE by ListBatchesForUpdate in the same transaction, so no other
 // writer can move the version between the load and this write: the version predicate of the single-row
 // statement is not needed. Neutral elements stored NULL: ” for the batch number, the maker name and
-// licence and the pending key, -1 for the amounts; the date and uuid arrays carry NULLs.
+// licence, the pending key and the pending opening stock, -1 for the amounts; the date and uuid arrays carry NULLs.
 func (q *Queries) UpdateBatchesMany(ctx context.Context, arg UpdateBatchesManyParams) error {
 	_, err := q.db.Exec(ctx, updateBatchesMany,
 		arg.Ids,
@@ -1018,6 +1033,7 @@ func (q *Queries) UpdateBatchesMany(ctx context.Context, arg UpdateBatchesManyPa
 		arg.MrpPaise,
 		arg.SupplierIds,
 		arg.PendingMakerKeys,
+		arg.OpeningStocksPending,
 	)
 	return err
 }

@@ -4014,7 +4014,7 @@ paths:
         - name: missing
           in: query
           required: false
-          schema: { type: string, enum: [dosage_form, pack_size, hsn_code, gst_rate, drug_schedule, batch.batch_number, batch.expiry_date, batch.mrp, batch.purchase_price, batch.manufacturer_name, batch.manufacturing_licence_number] }
+          schema: { type: string, enum: [dosage_form, pack_size, hsn_code, gst_rate, drug_schedule, batch.batch_number, batch.expiry_date, batch.mrp, batch.purchase_price, batch.manufacturer_name, batch.manufacturing_licence_number, batch.opening_stock] }
           description: 'Only the products with that gap (workbook importer): a product field the product misses, or `batch.<field>`: the product has a batch that misses it. `drug_schedule` answers no product unless the company requires a schedule. Any other value: 400 `invalid_missing_filter`.'
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -4113,8 +4113,9 @@ paths:
         `expiry` is `YYYY-MM` (the month's last day); `manufacture_date` `YYYY-MM-DD`, not after the company's business
         day (`in_future` otherwise); `mrp` and `purchase_price` rupees to two places. A value that does not read is
         dropped with the note `invalid`, the batch incomplete when the field is a gap (`expiry_date` blocks selling,
-        `mrp` quoting and invoicing). `opening_stock` is a whole number of units: a fraction lands with no stock and
-        the note `not_whole` quoting it (never rounded; count it in with a stock movement), text is `to_fix` `invalid`; a negative count is taken as none (`negative_stock_zeroed`); a batch past its printed
+        `mrp` quoting and invoicing). `opening_stock` is a whole number of units: a fraction lands the batch `incomplete` with no stock
+        (never rounded): the gap `opening_stock` (blocks nothing; `opening_stock_pending` keeps the value) and the note
+        `not_whole` quoting it; any stock movement on the batch counts it in and ends the gap. Text is `to_fix` `invalid`; a negative count is taken as none (`negative_stock_zeroed`); a batch past its printed
         expiry on the business day takes none (`expired_no_stock`). A positive stock is posted as ONE `inbound`
         movement, reason `Opening stock`, with the batch. A re-run answers the batch `already_there` and posts nothing.
         `manufacturer_key` (a landed supplier) or a name exactly one supplier carries links the batch's supplier; an
@@ -4536,6 +4537,9 @@ paths:
         Requires `inventory.stock.manage`. Persists the movement + bumps
         the batch's quantity_on_hand atomically (single tx). Idempotency
         via `X-Command-Id` per ADR 0031.
+
+        Any movement on a batch an import landed with a fractional opening stock counts its stock in: the gap
+        `opening_stock` and `opening_stock_pending` clear.
 
         Quantity is the POSITIVE magnitude — direction is implicit in
         Type (Outbound subtracts). Adjustment writes the positive
@@ -6372,7 +6376,8 @@ paths:
         - `customer` field X: `GET /crm/leads?missing=X` (converted leads).
 
         Imported gaps count like any other: a batch imported without its number is `batch` field
-        `batch_number` (it blocks selling and invoicing), and a supplier imported without its state is
+        `batch_number` (it blocks selling and invoicing), one whose opening stock was a fraction is `batch` field
+        `opening_stock` (only shown: any stock movement counts it in), and a supplier imported without its state is
         `supplier` field `state` (it blocks purchasing).
 
         Go owns the order of `fields`, and a client keeps it: fields that block an action first, then the
@@ -12558,7 +12563,7 @@ components:
     ImportNote:
       type: object
       required: [field, code]
-      description: "A value an import left empty, and why. `phone_shared_blanked` (customers): another customer kept the phone (one phone is one customer); the row landed without it, and `ref` or `record_id` names who kept it. `not_whole` (batches): the opening stock had a fraction; the batch landed with none, never rounded, `original` quoting it."
+      description: "A value an import left empty, and why. `phone_shared_blanked` (customers): another customer kept the phone (one phone is one customer); the row landed without it, and `ref` or `record_id` names who kept it. `not_whole` (batches): the opening stock had a fraction; the batch landed with none, never rounded, `original` quoting it, and incomplete with the gap `opening_stock` until a stock movement counts it in."
       properties:
         field: { type: string }
         code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, phone_shared_blanked, not_whole, no_member, owner_conflict], description: "`no_member`: no current member holds the customer's `owner_mobile` or `owner_email` yet (`original` masked: `****NNNN`, `r***@domain`); the customer waits unowned and is assigned when one does. `owner_conflict`: `owner_mobile` names another member than `owner_email`, which won." }
@@ -13981,9 +13986,9 @@ components:
 
     BatchDto:
       type: object
-      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, supplier_id, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at]
+      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, supplier_id, source_key, opening_stock_pending, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at]
       description: |
-        A batch a workbook import created may be INCOMPLETE: the printed fields it had none of are null and `missing_fields` names them. A batch without its batch number or an expiry takes stock in but is never reserved, sold, invoiced or shipped (`sellable` false, its free units unsellable); one without an MRP is never reserved (the invoice prints it). `PATCH /inventory/batches/{batchId}` fills them once.
+        A batch a workbook import created may be INCOMPLETE: the printed fields it had none of are null and `missing_fields` names them. A batch without its batch number or an expiry takes stock in but is never reserved, sold, invoiced or shipped (`sellable` false, its free units unsellable); one without an MRP is never reserved (the invoice prints it). `PATCH /inventory/batches/{batchId}` fills them once. One whose opening stock was a fraction landed with no stock, never rounded: `opening_stock` is its gap (only shown) and `opening_stock_pending` the value as imported, until any stock movement on it counts the stock in.
       properties:
         id:                            { type: string, format: uuid }
         product_id:                    { type: string, format: uuid }
@@ -13997,6 +14002,8 @@ components:
         mrp_paise:                     { type: [integer, 'null'], format: int64, minimum: 0, description: 'Maximum Retail Price in paise (1 INR = 100 paise; Stripe canon). Null when an import left it missing (0 is a real MRP).' }
         purchase_price_paise:          { type: [integer, 'null'], format: int64, minimum: 0 }
         supplier_id:                   { type: [string, 'null'], format: uuid, description: 'The purchase supplier an import resolved the manufacturer to; null when none.' }
+        source_key:                    { type: [string, 'null'], maxLength: 200, description: 'The workbook row an import landed the batch from; null for a batch made by hand. Show it as the batch name while `batch_number` is null.' }
+        opening_stock_pending:         { type: [string, 'null'], maxLength: 50, description: 'The opening stock an import could not take in (a fraction, never rounded), as the file had it, while `missing_fields` names `opening_stock`; any stock movement on the batch counts the stock in and clears it. Null otherwise.' }
         missing_fields:
           type: array
           description: 'The batch gaps, each with the actions it blocks; always present, empty when complete.'
@@ -14092,7 +14099,7 @@ components:
         - type: object
           required: [batch_number]
           properties:
-            batch_number: { type: string }
+            batch_number: { type: string, description: 'The batch number; the import source key of a batch an import landed without one.' }
 
     ListProductMovementsResponse:
       type: object

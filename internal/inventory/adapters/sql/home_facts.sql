@@ -11,7 +11,7 @@
 SELECT kind, batch_id, product_id, product_name, batch_number, expiry_date, quantity, total
 FROM (
     SELECT k.kind,
-           b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
+           b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number, b.expiry_date,
            (b.quantity_on_hand - b.quantity_quarantined)::bigint AS quantity,
            (count(*) OVER (PARTITION BY k.kind))::bigint AS total,
            row_number() OVER (PARTITION BY k.kind ORDER BY b.expiry_date, b.id) AS rn
@@ -31,7 +31,7 @@ ORDER BY kind, rn;
 -- name: HomeStockHeld :many
 -- Batches with units set apart in quarantine ("not for sale"): the count in all and the
 -- first per_kind, soonest expiry first (idx_batches_tenant_held).
-SELECT b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
+SELECT b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number, b.expiry_date,
        b.quantity_quarantined AS quantity,
        (count(*) OVER ())::bigint AS total
 FROM   inventory.batches b

@@ -36,7 +36,7 @@ An Open bills row whose `Party kind` is blank or neither Customer nor Supplier i
 
 ### A row that only lacks data lands
 
-A row is held (to fix) only when landing it would corrupt data: an identity clash (`clashes_with`, `duplicate_in_workbook`, a Source key that cannot be a key), a link to a parent that is not there (`waiting_for`, `parent_dismissed`), or a value that is wrong rather than missing (`invalid`, `too_long`, `invalid_characters`). A row that only lacks data lands incomplete: the record names each gap in `missing_fields` with what it blocks, the result line carries a note for each value it dropped, and a company admin fills the gap later through the record's own edit (owner, 2026-12-14). So a batch without its number, a fractional opening stock and a supplier without a state all land.
+A row is held (to fix) only when landing it would corrupt data: an identity clash (`clashes_with`, `duplicate_in_workbook`, a Source key that cannot be a key), a link to a parent that is not there (`waiting_for`, `parent_dismissed`), or a value that is wrong rather than missing (`invalid`, `too_long`, `invalid_characters`). A row that only lacks data lands incomplete: the record names each gap in `missing_fields` with what it blocks, the result line carries a note for each value it dropped, and a company admin fills the gap later through the record's own edit (owner, 2026-12-14). So a batch without its number, a batch whose opening stock is a fraction (its stock the gap `opening_stock`) and a supplier without a state all land.
 
 ## Read me
 
@@ -169,7 +169,7 @@ Defaults: `SKU` is the source key when empty. `Drug schedule` is the schedule cl
 | `Notes` |  | text |  |
 | `Filled from` |  | text |  |
 
-A batch names its product by `Product key`. `Manufacturer` and `Manufacturer key` link to a supplier when one matches and otherwise stay text. `Mfg date` is optional on every batch. `Opening stock` is a whole number; a fraction lands with no stock and a note quoting it (`opening_stock` `not_whole`), never rounded, and the stock is then counted in through a stock movement; text that is no number is sent back to be fixed. The `Batch number` column must be present, but a row with an empty cell lands incomplete (`batch_number` in its missing fields), keyed by its `Source key` (two such rows of one product both land): its stock counts, but it is never reserved, sold, invoiced or dispatched until its number is set (PATCH the batch, once; a number another batch of the product has is refused).
+A batch names its product by `Product key`. `Manufacturer` and `Manufacturer key` link to a supplier when one matches and otherwise stay text. `Mfg date` is optional on every batch. `Opening stock` is a whole number; a fraction lands the batch incomplete with no stock, never rounded: `opening_stock` is its gap (the batch keeps the value as the file had it) and a note quotes it (`opening_stock` `not_whole`); any stock movement on the batch counts the stock in and ends the gap. Text that is no number is sent back to be fixed. The `Batch number` column must be present, but a row with an empty cell lands incomplete (`batch_number` in its missing fields), keyed by its `Source key` (two such rows of one product both land): its stock counts, but it is never reserved, sold, invoiced or dispatched until its number is set (PATCH the batch, once; a number another batch of the product has is refused).
 
 ## Customers (`customers`)
 

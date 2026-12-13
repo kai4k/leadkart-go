@@ -71,7 +71,7 @@ LIMIT  sqlc.arg('limit');
 SELECT m.id, m.batch_id, m.product_id, m.tenant_id,
        m.type, m.quantity, m.quantity_on_hand_after,
        m.reason, m.actor_membership_id, m.source_reference,
-       m.occurred_at, m.operator_person_id, COALESCE(b.batch_number, '')::text AS batch_number
+       m.occurred_at, m.operator_person_id, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number
 FROM   inventory.stock_movements m
 JOIN   inventory.batches b ON b.id = m.batch_id AND b.tenant_id = m.tenant_id AND b.product_id = m.product_id
 WHERE  m.tenant_id = sqlc.arg('tenant_id')

@@ -62,7 +62,7 @@ const homeStockExpiry = `-- name: HomeStockExpiry :many
 SELECT kind, batch_id, product_id, product_name, batch_number, expiry_date, quantity, total
 FROM (
     SELECT k.kind,
-           b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
+           b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number, b.expiry_date,
            (b.quantity_on_hand - b.quantity_quarantined)::bigint AS quantity,
            (count(*) OVER (PARTITION BY k.kind))::bigint AS total,
            row_number() OVER (PARTITION BY k.kind ORDER BY b.expiry_date, b.id) AS rn
@@ -141,7 +141,7 @@ func (q *Queries) HomeStockExpiry(ctx context.Context, arg HomeStockExpiryParams
 }
 
 const homeStockHeld = `-- name: HomeStockHeld :many
-SELECT b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
+SELECT b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number, b.expiry_date,
        b.quantity_quarantined AS quantity,
        (count(*) OVER ())::bigint AS total
 FROM   inventory.batches b

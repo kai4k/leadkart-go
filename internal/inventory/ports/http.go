@@ -1028,6 +1028,8 @@ func batchViewToDto(v query.BatchView) BatchDto {
 		MRPPaise:                   v.MRPPaise,
 		PurchasePricePaise:         v.PurchasePricePaise,
 		SupplierID:                 textOrNil(v.SupplierID),
+		SourceKey:                  textOrNil(v.SourceKey),
+		OpeningStockPending:        textOrNil(v.OpeningStockPending),
 		MissingFields:              completeness.GapsOf(completeness.KindBatch, v.MissingFields),
 		Incomplete:                 len(v.MissingFields) > 0,
 		QuantityOnHand:             v.QuantityOnHand,

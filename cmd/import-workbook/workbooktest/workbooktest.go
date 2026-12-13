@@ -92,7 +92,7 @@ func ProblemRows() []ProblemRow {
 		{Sheet: "Products", SourceKey: KeyProductNoHSN, State: "incomplete", Field: "hsn_code"},
 		{Sheet: "Batches", SourceKey: KeyBatchWaiting, State: "to_fix", Code: "waiting_for", Field: "product_key"},
 		// A fraction lands with no stock and a note quoting it, never rounded; the rest of the row is whole.
-		{Sheet: "Batches", SourceKey: KeyBatchFraction, State: "created", Code: "not_whole", Field: "opening_stock"},
+		{Sheet: "Batches", SourceKey: KeyBatchFraction, State: "incomplete", Code: "not_whole", Field: "opening_stock"},
 		{Sheet: "Batches", SourceKey: KeyBatchNoNumber, State: "incomplete", Field: "batch_number"},
 		{Sheet: "Batches", SourceKey: KeyBatchNoNumber2, State: "incomplete", Field: "batch_number"},
 		{Sheet: "Customers", SourceKey: KeyCustomerNoName, State: "to_fix", Code: "required", Field: "name"},

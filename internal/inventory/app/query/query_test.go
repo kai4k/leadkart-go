@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -571,5 +572,30 @@ func TestGetBatchHandler_ABatchWithoutItsNumberIsNotSellable(t *testing.T) {
 	}
 	if !slices.Contains(got.MissingFields, batch.FieldBatchNumber) {
 		t.Fatalf("missing %v; want batch_number", got.MissingFields)
+	}
+}
+
+// An imported batch is named by its source key when it has no number (review M-2), and its uncounted
+// opening stock is read beside the gap it opens (review I-1).
+func TestGetBatchHandler_AnImportedBatchCarriesItsSourceKeyAndUncountedStock(t *testing.T) {
+	t.Parallel()
+	repo := newFakeBatchRepo()
+	tid := newTenantID(t)
+	id := batch.ID(ids.NewV7().String())
+	repo.batches[id] = batch.UnmarshalFromDB(batch.Snapshot{
+		ID: id, TenantID: tid, ProductID: product.ID(ids.NewV7().String()),
+		Origin:              bulkimport.Origin{ImportID: ids.NewV7(), SourceKey: "P0001||2029-01|120.5"},
+		OpeningStockPending: "196.9",
+	})
+
+	got, err := query.NewGetBatchHandler(repo, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.GetBatchQuery{TenantID: tid, BatchID: id})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if got.SourceKey != "P0001||2029-01|120.5" || got.OpeningStockPending != "196.9" {
+		t.Fatalf("source key %q, opening stock pending %q", got.SourceKey, got.OpeningStockPending)
+	}
+	if !slices.Contains(got.MissingFields, batch.FieldOpeningStock) {
+		t.Fatalf("missing %v; want opening_stock", got.MissingFields)
 	}
 }

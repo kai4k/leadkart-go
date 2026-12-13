@@ -368,6 +368,7 @@ func batchUpdateParams(b *batch.Batch, expectedVersion int64) (db.UpdateBatchWit
 		VersionExpected:            expectedVersion,
 		SupplierID:                 optionalUUID(b.SupplierID()),
 		PendingMakerKey:            pgconv.ZeroToNil(b.PendingMakerKey()),
+		OpeningStockPending:        pgconv.ZeroToNil(b.OpeningStockPending()),
 	}, nil
 }
 
@@ -411,6 +412,7 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 		OperatorPersonID:           pgconv.UUIDFromPg(row.OperatorPersonID),
 		Origin:                     originFromColumns(row.ImportID, row.SourceKey),
 		PendingMakerKey:            derefText(row.PendingMakerKey),
+		OpeningStockPending:        derefText(row.OpeningStockPending),
 		QuantityOnHand:             row.QuantityOnHand,
 		QuantityReserved:           row.QuantityReserved,
 		QuantityQuarantined:        row.QuantityQuarantined,
@@ -538,7 +540,7 @@ func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatche
 		MrpPaise: make([]int64, 0, n), PurchasePricePaise: make([]int64, 0, n), SupplierIds: make([]pgtype.UUID, 0, n),
 		CreatedByMembershipIds: make([]pgtype.UUID, 0, n), OperatorPersonIds: make([]pgtype.UUID, 0, n),
 		QuantitiesOnHand: make([]int64, 0, n), Versions: make([]int64, 0, n),
-		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), PendingMakerKeys: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
+		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), PendingMakerKeys: make([]string, 0, n), OpeningStocksPending: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
 	}
 	var events []any
 	amount := func(v int64, ok bool) int64 {
@@ -590,6 +592,7 @@ func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatche
 		}
 		rows.SourceKeys = append(rows.SourceKeys, key)
 		rows.PendingMakerKeys = append(rows.PendingMakerKeys, b.PendingMakerKey())
+		rows.OpeningStocksPending = append(rows.OpeningStocksPending, b.OpeningStockPending())
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(b.CreatedAt()))
 	}
 	return rows, events, nil

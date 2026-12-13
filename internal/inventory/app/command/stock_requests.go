@@ -180,8 +180,11 @@ type ShipOrderForDispatchCommand struct {
 // order_stock_not_held, order_stock_mismatch or order_stock_expired (nothing moved). These three are the closed
 // list Orders accepts (orders dispatchrequest.Reason); a test pins the strings.
 //
-// One domain condition is not answered: a held batch with no printed expiry cannot be judged against the
-// expiry rule, so it is returned as a fault and the delivery retries, then dead-letters for an operator.
+// Two domain conditions are not answered: a held batch with no batch number or no printed expiry (an imported
+// batch) cannot be shipped, the number being printed on the invoice and the expiry judged by the expiry rule,
+// so it is returned as a fault (a completeness.MissingError) and the delivery retries, then dead-letters for
+// an operator. Neither is reachable through a reservation (FEFO never holds such a batch), so the closed list
+// of three refusals stays as it is.
 //
 // arch-test:idempotency-via-dedup-ledger — the request id is the dispatch attempt id, kept in
 // inventory.stock_requests in the same transaction as the shipment and its reply.
