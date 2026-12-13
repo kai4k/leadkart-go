@@ -69,7 +69,7 @@ BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.opening_receivables WHERE kind = 'on_account' OR (kind = 'bill' AND number = ''))
        OR EXISTS (SELECT 1 FROM purchase.opening_payables WHERE kind = 'on_account' OR (kind = 'bill' AND number = '')) THEN
-        RAISE EXCEPTION 'migration 20261214010001 down: on-account opening entries or bills without a number exist (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261214210001 down: on-account opening entries or bills without a number exist (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

@@ -15,7 +15,7 @@
 --
 -- The trigger is the second line of defence: the domain (FillNumber) refuses the same changes first. Its
 -- refusal is SQLSTATE 23514 (check_violation). A filled number takes the party's (number, date) key: the
--- bill indexes of 20261214010001 refuse a second bill with the same one (23505).
+-- bill indexes of 20261214210001 refuse a second bill with the same one (23505).
 --
 -- A migration of its own, listed in pg.PrivilegeRevokingMigrations after 20261210040003, so the repair
 -- that re-runs the base grants and the revoking migrations (docs/deploy/production-checklist.md, "The

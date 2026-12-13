@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	openingBillNumberFill  = 20261214010002
-	openingOnAccount       = 20261214010001
+	openingBillNumberFill  = 20261214210002
+	openingOnAccount       = 20261214210001
 	beforeOpeningOnAccount = 20261213100001
 )
 

@@ -44,7 +44,7 @@ var _ openingreceivable.Repository = (*OpeningReceivableRepository)(nil)
 
 // AddMany satisfies [openingreceivable.Repository]: one insert of every entry, then their receivables.
 // It joins the transaction on ctx (an import chunk's), else runs in its own tenant transaction. A natural
-// key already posted (the unique indexes of migrations 20261211000001 and 20261214010001) is [openingreceivable.ErrDuplicate], a
+// key already posted (the unique indexes of migrations 20261211000001 and 20261214210001) is [openingreceivable.ErrDuplicate], a
 // source key already landed (migration 20261212030002) [openingreceivable.ErrSourceKeyTaken]. The entries'
 // Registered facts leave as one batched orders.opening_receivables_posted event, in the same transaction.
 func (r *OpeningReceivableRepository) AddMany(ctx context.Context, tenantID tenant.ID, rs []*openingreceivable.OpeningReceivable) error {

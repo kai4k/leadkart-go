@@ -18,7 +18,7 @@ import (
 // three read the values below, so a change here is a change to all of them.
 
 // privilegeRevokingMigrations take privileges away again after the grants migrations (an
-// append-only or never-deleted table), or give one of them back (20261214010002: UPDATE on
+// append-only or never-deleted table), or give one of them back (20261214210002: UPDATE on
 // orders.opening_receivables, which 20261210040003 took): a repair that re-runs the grants re-runs
 // these after them, in order.
 var privilegeRevokingMigrations = []string{
@@ -27,7 +27,7 @@ var privilegeRevokingMigrations = []string{
 	"20261203010005_purchase_bill_receipts_write_once.sql", "20261203020005_identity_email_change_requests_kept.sql",
 	"20261210030002_imports_inbox_grants.sql", "20261210040003_opening_balances_kept.sql",
 	"20261211000003_identity_membership_logins_kept.sql", "20261212060002_imports_claimed_keys_grants.sql",
-	"20261212090006_inventory_stock_requests_grants.sql", "20261214010002_opening_bill_number_fill.sql",
+	"20261212090006_inventory_stock_requests_grants.sql", "20261214210002_opening_bill_number_fill.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after

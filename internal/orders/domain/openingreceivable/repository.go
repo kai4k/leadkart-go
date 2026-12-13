@@ -52,7 +52,7 @@ func (o *OpeningReceivable) Key() Key { return KeyOf(o.customerLeadID, o.kind, o
 
 // Repository persists [OpeningReceivable] entries. An entry is posted once and never deleted; the one
 // change it takes is the fill of a bill's missing number ([OpeningReceivable.FillNumber], owner
-// 2026-12-14), which the database holds to that alone (migration 20261214010002); a mistake is answered by
+// 2026-12-14), which the database holds to that alone (migration 20261214210002); a mistake is answered by
 // a new document.
 type Repository interface {
 	// AddMany posts the entries in one multi-row insert (ADR 0080: unnest, never COPY) and writes each

@@ -294,7 +294,7 @@ type UpdateOpeningPayableParams struct {
 }
 
 // Only the settlement moves, and a bill's missing number is filled once (lane OA round 1; the trigger of
-// migration 20261214010002 refuses any other change).
+// migration 20261214210002 refuses any other change).
 func (q *Queries) UpdateOpeningPayable(ctx context.Context, arg UpdateOpeningPayableParams) error {
 	_, err := q.db.Exec(ctx, updateOpeningPayable,
 		arg.PaidPaise,
