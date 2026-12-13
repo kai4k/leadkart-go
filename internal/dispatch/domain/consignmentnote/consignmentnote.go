@@ -333,17 +333,22 @@ func (cn *ConsignmentNote) DispatchFailureCode() FailureCode { return cn.dispatc
 // DispatchFailedAt returns when the last attempt failed; nil unless the note is dispatch_failed.
 func (cn *ConsignmentNote) DispatchFailedAt() *time.Time { return cn.dispatchFailedAt }
 
-// Stalled reports a dispatching note whose request is older than after: the answer did not arrive in
-// the time the saga needs. It is derived on read and never stored; there is no timer that fails the note
-// (a timer racing a late success is the one way to leave work half-done, design X4E §6).
-func (cn *ConsignmentNote) Stalled(now time.Time, after time.Duration) bool {
-	return IsStalled(cn.status, cn.dispatchRequestedAt, now, after)
+// StallRule decides whether a saga record that is still pending has waited too long for its answer. The one
+// rule of every saga record is messaging.SagaStalled; the composition root hands it in, because the domain
+// imports no messaging (design X4E §6, ADR 0086).
+type StallRule func(pending bool, requestedAt, now time.Time) bool
+
+// Stalled reports a dispatching note whose request the stall rule finds unanswered for too long. It is
+// derived on read and never stored; there is no timer that fails the note (a timer racing a late success is
+// the one way to leave work half-done, design X4E §6).
+func (cn *ConsignmentNote) Stalled(now time.Time, stalled StallRule) bool {
+	return IsStalled(cn.status, cn.dispatchRequestedAt, now, stalled)
 }
 
-// IsStalled is the rule of [ConsignmentNote.Stalled] on the three facts it reads, for the read side that holds a
-// row's status and request time without the aggregate.
-func IsStalled(status Status, requestedAt *time.Time, now time.Time, after time.Duration) bool {
-	return status == StatusDispatching && requestedAt != nil && now.Sub(*requestedAt) > after
+// IsStalled is [ConsignmentNote.Stalled] on the facts it reads, for the read side that holds a row's status
+// and request time without the aggregate: only a dispatching note with a request time can be stalled.
+func IsStalled(status Status, requestedAt *time.Time, now time.Time, stalled StallRule) bool {
+	return requestedAt != nil && stalled(status == StatusDispatching, *requestedAt, now)
 }
 
 // ----- State transitions ----------------------------------------------------
@@ -412,8 +417,8 @@ func (cn *ConsignmentNote) RequestDispatch(attemptID, docketNumber string, actor
 // ResendDispatch sends the request of a stalled attempt again, with the same attempt id: the participants
 // answer from their ledgers, so a lost hop heals and nothing acts twice. It reports whether it did. The
 // stall clock restarts, so a note is sent again at most once per bound.
-func (cn *ConsignmentNote) ResendDispatch(now time.Time, stallAfter time.Duration) bool {
-	if !cn.Stalled(now, stallAfter) {
+func (cn *ConsignmentNote) ResendDispatch(now time.Time, stalled StallRule) bool {
+	if !cn.Stalled(now, stalled) {
 		return false
 	}
 	cn.dispatchRequestedAt = &now

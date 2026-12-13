@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
@@ -124,8 +125,8 @@ func TestRequestDispatch_AnswersTheNoteDispatching(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := app.Application{
-		Commands: app.Commands{RequestDispatch: command.NewRequestDispatchHandler(repo, addressedCustomer{}, uuid.NewString, now, 5*time.Minute)},
-		Queries:  app.Queries{GetConsignmentNote: query.NewGetConsignmentNoteHandler(repo, query.WithStall(now, 5*time.Minute))},
+		Commands: app.Commands{RequestDispatch: command.NewRequestDispatchHandler(repo, addressedCustomer{}, uuid.NewString, now, messaging.SagaStalled)},
+		Queries:  app.Queries{GetConsignmentNote: query.NewGetConsignmentNoteHandler(repo, query.WithStall(now, messaging.SagaStalled))},
 	}
 	post := func(docket string, perms ...string) *httptest.ResponseRecorder {
 		r := answerRequest(t, tid, perms...)

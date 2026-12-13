@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
@@ -14,11 +15,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// A dispatching note reads stalled once its request is older than the bound, by the injected clock; the
-// flag is derived on every read and no other status is ever stalled.
+// A dispatching note reads stalled once its request is as old as the bound (the one rule, [messaging.SagaStalled]),
+// by the injected clock; the flag is derived on every read and no other status is ever stalled.
 func TestGetConsignmentNote_StalledIsDerivedWithTheInjectedClock(t *testing.T) {
 	t.Parallel()
-	const after = 5 * time.Minute
+	const after = messaging.SagaStallAfter
 	asked := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 	tid := tenant.ID(ids.NewV7().String())
 	repo := consignmentnotetest.NewFakeRepository()
@@ -31,7 +32,7 @@ func TestGetConsignmentNote_StalledIsDerivedWithTheInjectedClock(t *testing.T) {
 	require.NoError(t, repo.Add(t.Context(), cn))
 	read := func(now time.Time) query.ConsignmentNoteView {
 		t.Helper()
-		got, err := query.NewGetConsignmentNoteHandler(repo, query.WithStall(func() time.Time { return now }, after)).
+		got, err := query.NewGetConsignmentNoteHandler(repo, query.WithStall(func() time.Time { return now }, messaging.SagaStalled)).
 			Handle(t.Context(), query.GetConsignmentNoteQuery{TenantID: tid, ConsignmentNoteID: cn.ID()})
 		require.NoError(t, err)
 		return *got
@@ -40,9 +41,9 @@ func TestGetConsignmentNote_StalledIsDerivedWithTheInjectedClock(t *testing.T) {
 	require.False(t, read(asked).Stalled, "pending is never stalled")
 	require.NoError(t, cn.RequestDispatch(ids.NewV7().String(), "BDX-1", membership.ID(ids.NewV7().String()), asked))
 
-	fresh := read(asked.Add(after))
+	fresh := read(asked.Add(after - time.Second))
 	require.Equal(t, "dispatching", fresh.Status)
 	require.False(t, fresh.Stalled)
 	require.NotNil(t, fresh.DispatchRequestedAt)
-	require.True(t, read(asked.Add(after+time.Second)).Stalled)
+	require.True(t, read(asked.Add(after)).Stalled, "the bound counts in, as for every saga record")
 }

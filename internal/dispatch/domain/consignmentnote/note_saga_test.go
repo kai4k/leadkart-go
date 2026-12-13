@@ -7,11 +7,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
 
-const stall = 5 * time.Minute
+// stall is the bound of the one stall rule, [messaging.SagaStalled], that the composition root hands the note.
+const stall = messaging.SagaStallAfter
 
 func newActor() membership.ID { return membership.ID(ids.NewV7().String()) }
 func newAttempt() string      { return ids.NewV7().String() }
@@ -337,22 +339,25 @@ func TestNote_ResendOnlyWhenStalled(t *testing.T) {
 
 	// inside the stall bound: nothing is sent again
 	soon := requestedAt.Add(stall - time.Second)
-	require.False(t, cn.Stalled(soon, stall))
-	require.False(t, cn.ResendDispatch(soon, stall))
+	require.False(t, cn.Stalled(soon, messaging.SagaStalled))
+	require.False(t, cn.ResendDispatch(soon, messaging.SagaStalled))
 	require.Empty(t, cn.PullEvents())
+
+	// at the bound it is stalled: the one rule counts the bound in (>=), as every saga record does
+	require.True(t, cn.Stalled(requestedAt.Add(stall), messaging.SagaStalled))
 
 	// past it: the same attempt is sent again, and the clock restarts
 	late := requestedAt.Add(stall + time.Second)
-	require.True(t, cn.Stalled(late, stall))
-	require.True(t, cn.ResendDispatch(late, stall))
+	require.True(t, cn.Stalled(late, messaging.SagaStalled))
+	require.True(t, cn.ResendDispatch(late, messaging.SagaStalled))
 	evs := cn.PullEvents()
 	require.Len(t, evs, 1)
 	req, ok := evs[0].(consignmentnote.DispatchRequestedEvent)
 	require.True(t, ok, "%T", evs[0])
 	require.Equal(t, attempt, req.AttemptID, "the same attempt, so the participants answer from their ledgers")
 	require.Equal(t, attempt, cn.DispatchAttemptID())
-	require.False(t, cn.Stalled(late, stall))
-	require.False(t, cn.ResendDispatch(late, stall), "not twice in a row")
+	require.False(t, cn.Stalled(late, messaging.SagaStalled))
+	require.False(t, cn.ResendDispatch(late, messaging.SagaStalled), "not twice in a row")
 	require.Empty(t, cn.PullEvents())
 }
 
@@ -363,8 +368,8 @@ func TestNote_OnlyADispatchingNoteIsStalledOrResent(t *testing.T) {
 		consignmentnote.StatusPending, consignmentnote.StatusDispatchFailed, consignmentnote.StatusDispatched,
 	} {
 		cn, _ := noteIn(t, status)
-		require.False(t, cn.Stalled(way, stall), status)
-		require.False(t, cn.ResendDispatch(way, stall), status)
+		require.False(t, cn.Stalled(way, messaging.SagaStalled), status)
+		require.False(t, cn.ResendDispatch(way, messaging.SagaStalled), status)
 		require.Empty(t, cn.PullEvents())
 	}
 }
