@@ -158,12 +158,4 @@ Uber goleak README, Khorikov *Unit Testing* §8.
    shrink): it carries an `// arch-relaxation: <Test> | <why>` comment,
    and `go run ./scripts/archrelaxations -w` records it above.
 
-## Pending baseline
-
-The one gate state still pending, owned by the task named.
-
-| Test | Owner | Reason | Closed by |
-|---|---|---|---|
-| `internal/architecture` `TestArch_ReleasedEventSchemasAreStable`, `TestArch_EveryEventTopicIsPinned` | X6 | The golden file `testdata/released_events.txt` holds no baseline and carries the `LK_EVENTS_BASELINE_PENDING` header, so both gates compare nothing (ADR 0082). Task F1 checks the marker is gone: `grep -L LK_EVENTS_BASELINE_PENDING internal/architecture/testdata/released_events.txt` must list the file. | X6 records the baseline (`LK_RECORD_EVENTS=1`) and the marker goes with it. |
-
 See also: the parent process discipline in `doc.go` ("Process discipline").

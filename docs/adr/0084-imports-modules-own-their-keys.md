@@ -83,4 +83,4 @@ One kind's chunk events share one topic and one consumer handles a topic seriall
 - The inbox lags the commit by a poll or two, and "Complete your data" counts lag the same. The web's refetch and short poll absorb it.
 - A retry is two steps for the web (`PATCH`, then the kind's retry); the cascade runs through events, so a deep chain lands over a few seconds rather than in one request, with no subtransaction pile-up (the 64-entry cache note of ADR 0081's addendum goes with the savepoint).
 - A permission change between a retry and its release does not stop the release: the snapshot governs, and the person had the right when they acted.
-- The `known violation:` skip of the fresh-company workbook chain is the register's live skip (with the pending event-schema baseline, ADR 0082); X3 removes it and F1 verifies.
+- The `known violation:` skip of the fresh-company workbook chain is the register's live skip (the event-schema baseline is recorded, ADR 0082); X3 removes it and F1 verifies.

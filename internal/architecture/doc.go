@@ -84,9 +84,8 @@
 // `arch-test:no-negative-fixture` marker; a stub proves nothing. An
 // allowlist is a categorical relaxation with its rationale, recorded in
 // KNOWN_VIOLATIONS.md and never grown to make a gate pass.
-// TestArch_NoUnconditionalTSkip refuses a test that always skips. The one
-// pending state left is the event-schema baseline, which Task X6 records
-// (ADR 0082; KNOWN_VIOLATIONS.md).
+// TestArch_NoUnconditionalTSkip refuses a test that always skips. No gate
+// is pending: the event-schema baseline is recorded (ADR 0082, X6).
 //
 // # Cited canon
 //
