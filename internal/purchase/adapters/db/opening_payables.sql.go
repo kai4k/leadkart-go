@@ -179,6 +179,7 @@ JOIN   purchase.opening_payables o
  AND   o.supplier_id = k.supplier_id
  AND   o.kind        = k.kind
  AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date))
+ AND   (k.kind <> 'on_account' OR k.number <> '')
 `
 
 type ListOpeningPayableIDsByKeysParams struct {
@@ -197,9 +198,11 @@ type ListOpeningPayableIDsByKeysRow struct {
 	BillDate   pgtype.Date
 }
 
-// The company's openings holding one of the natural keys (final review I1): a bill by its supplier, number
-// and bill date, a difference by its supplier alone (the arrays are parallel; a difference's number and
-// date elements are ignored). Served by uq_purchase_opening_payables_bill and _difference.
+// The company's openings holding one of the natural keys (final review I1): a bill or a numbered on-account
+// payment by its supplier, kind, number and date, a difference by its supplier alone (the arrays are
+// parallel; a difference's number and date elements are ignored). An on-account payment without a number
+// has no natural key and is never answered. Served by uq_purchase_opening_payables_bill, _difference and
+// _on_account.
 func (q *Queries) ListOpeningPayableIDsByKeys(ctx context.Context, arg ListOpeningPayableIDsByKeysParams) ([]ListOpeningPayableIDsByKeysRow, error) {
 	rows, err := q.db.Query(ctx, listOpeningPayableIDsByKeys,
 		arg.SupplierIds,

@@ -41,7 +41,7 @@ var _ openingpayable.Repository = (*OpeningPayableRepository)(nil)
 
 // AddMany satisfies [openingpayable.Repository]: one insert of every entry. It joins the transaction on
 // ctx (an import chunk's), else runs in its own tenant transaction. A natural key already posted (the
-// unique indexes of migration 20261211000001) is [openingpayable.ErrDuplicate].
+// unique indexes of migrations 20261211000001 and 20261214010001) is [openingpayable.ErrDuplicate].
 func (r *OpeningPayableRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps []*openingpayable.OpeningPayable) error {
 	if len(ps) == 0 {
 		return nil
@@ -55,7 +55,8 @@ func (r *OpeningPayableRepository) AddMany(ctx context.Context, tenantID tenant.
 			if isUnique(err, uqOpeningPayableSourceKey) {
 				return fmt.Errorf("opening payable repo: insert: %w: %w", openingpayable.ErrSourceKeyTaken, err)
 			}
-			if isUnique(err, "uq_purchase_opening_payables_bill") || isUnique(err, "uq_purchase_opening_payables_difference") {
+			if isUnique(err, "uq_purchase_opening_payables_bill") || isUnique(err, "uq_purchase_opening_payables_difference") ||
+				isUnique(err, "uq_purchase_opening_payables_on_account") {
 				return fmt.Errorf("opening payable repo: insert: %w: %w", openingpayable.ErrDuplicate, err)
 			}
 			return fmt.Errorf("opening payable repo: insert: %w", err)

@@ -147,7 +147,8 @@ LIMIT  sqlc.arg('row_limit');
 -- name: SupplierStatement :many
 -- One supplier's ledger: bills (credit), payments and debit notes (debit), and the opening payables of the
 -- cut-over (`opening_bill`, migration 20261210040002: what was owed is a credit, an advance paid a debit;
--- doc_number is the old books' bill number, empty for the other documents), newest first. A UNION of the
+-- `opening_on_account`, an on-account payment of the old books, migration 20261214010001: a debit;
+-- doc_number is the old books' bill or voucher number, empty for the other documents), newest first. A UNION of the
 -- four documents, each served by its (tenant, supplier, created_at) index.
 SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM (
     SELECT 'bill'::text AS kind, b.id AS doc_id, b.number_seq, ''::text AS doc_number, b.bill_date AS doc_date,
@@ -165,7 +166,7 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id')
     AND    (d.status = 'issued' OR (d.status = 'pending' AND d.bill_id IS NOT NULL))
     UNION ALL
-    SELECT 'opening_bill'::text, o.id, 0::bigint, o.number, o.bill_date,
+    SELECT CASE WHEN o.kind = 'on_account' THEN 'opening_on_account' ELSE 'opening_bill' END::text, o.id, 0::bigint, o.number, o.bill_date,
            GREATEST(-o.open_paise, 0)::bigint, GREATEST(o.open_paise, 0)::bigint, o.created_at
     FROM   purchase.opening_payables o
     WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id')

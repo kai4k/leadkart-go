@@ -391,3 +391,84 @@ func TestOpeningPayableRepository_SourceKeyAndNaturalKeyUnique(t *testing.T) {
 	require.Equal(t, a.ID().String(), evs[0].Items[0].PayableID.String())
 	require.Equal(t, int64(90_000), evs[0].Items[0].OpenPaise)
 }
+
+// onAccount posts an on-account payment to sup: money the company paid that the old books never set
+// against a bill, dated date, with the voucher number (optional).
+func (b openingBooks) onAccount(sup supplier.ID, number, date string, open int64) (openingpayable.ID, error) {
+	b.t.Helper()
+	d, err := time.Parse(time.DateOnly, date)
+	require.NoError(b.t, err)
+	o, err := openingpayable.New(openingpayable.NewInput{
+		ID: openingpayable.ID(ids.NewV7().String()), TenantID: b.tid, SupplierID: sup.String(), Kind: openingpayable.KindOnAccount,
+		Number: number, BillDate: d, OpenPaise: open, ImportID: ids.NewV7().String(), Actor: b.actor, Now: time.Now().UTC(),
+	})
+	require.NoError(b.t, err)
+	return o.ID(), b.openings.AddMany(b.t.Context(), b.tid, []*openingpayable.OpeningPayable{o})
+}
+
+// An on-account payment (lane OA) is posted once per (supplier, number, date) when it has a number; two
+// without one both stand. It stands on account in the supplier's balance, is never listed, aged or due,
+// takes no payment, and the statement names it as what it is.
+func TestOpeningPayables_AnOnAccountPaymentIsACreditOnTheSuppliersAccount(t *testing.T) {
+	b := newOpeningBooks(t)
+	b.post(b.supplier, "OLD-1", "2026-05-10", 50_000)
+	numbered, err := b.onAccount(b.supplier, "PMT-1", "2026-03-05", -7_000)
+	require.NoError(t, err)
+	_, err = b.onAccount(b.supplier, "PMT-1", "2026-03-05", -1_000)
+	require.ErrorIs(t, err, openingpayable.ErrDuplicate, "a voucher is posted once")
+	_, err = b.onAccount(b.supplier, "PMT-1", "2026-03-06", -1_000)
+	require.NoError(t, err, "another date is another voucher")
+	_, err = b.onAccount(b.supplier, "", "2026-03-05", -2_000)
+	require.NoError(t, err)
+	_, err = b.onAccount(b.supplier, "", "2026-03-05", -2_000)
+	require.NoError(t, err, "without a number only the source key protects it")
+	_, err = b.onAccount(b.supplier, "OLD-1", "2026-04-10", -500)
+	require.NoError(t, err, "a bill of the same number and date is another entry")
+
+	key := openingpayable.KeyOf(b.supplier.String(), openingpayable.KindOnAccount, "PMT-1", time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC))
+	unnumbered := openingpayable.KeyOf(b.supplier.String(), openingpayable.KindOnAccount, "", time.Date(2026, 3, 5, 0, 0, 0, 0, time.UTC))
+	got, err := b.openings.ListIDsByKey(t.Context(), b.tid, []openingpayable.Key{key, unnumbered})
+	require.NoError(t, err)
+	require.Equal(t, map[openingpayable.Key]openingpayable.ID{key: numbered}, got, "an unnumbered entry has no natural key")
+
+	outstanding, onAccount, err := adapters.SupplierReader{Reader: b.reader}.Balance(t.Context(), b.tid, b.supplier.String())
+	require.NoError(t, err)
+	require.Equal(t, int64(50_000), outstanding)
+	require.Equal(t, int64(7_000+1_000+2_000+2_000+500), onAccount, "the on-account payments stand to the company's credit")
+
+	today := time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC)
+	page, err := adapters.BillReader{Reader: b.reader}.Payables(t.Context(), b.tid, query.PayablesFilter{Today: today}, query.Page{PageSize: 50})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1, "only the bill is listed")
+	ageing, err := adapters.BillReader{Reader: b.reader}.Ageing(t.Context(), b.tid, today)
+	require.NoError(t, err)
+	require.Equal(t, query.Bucket{Count: 1, AmountPaise: 50_000}, ageing.Days31To60)
+	require.Zero(t, ageing.Over60.Count+ageing.Days1To15.Count+ageing.Days16To30.Count+ageing.NotDue.Count, "an on-account payment is never aged")
+	due, err := adapters.NewDueScanRepository(purchasePool(t), b.tx).ListDueBills(t.Context(), uuid.MustParse(b.tid.String()), today)
+	require.NoError(t, err)
+	require.Len(t, due, 1, "never due")
+
+	ledger, err := adapters.StatementReader{Reader: b.reader}.Statement(t.Context(), b.tid, b.supplier.String(), query.Page{PageSize: 50})
+	require.NoError(t, err)
+	kinds := map[string]int{}
+	for _, r := range ledger.Items {
+		kinds[r.Kind]++
+		if r.DocID == numbered.String() {
+			require.Equal(t, int64(7_000), r.DebitPaise, "a payment made is a debit")
+			require.Equal(t, "PMT-1", r.DocNumber)
+		}
+	}
+	require.Equal(t, map[string]int{query.PayableOpeningBill: 1, query.LedgerOpeningOnAccount: 5}, kinds)
+
+	pool := purchasePool(t)
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx), b.openings,
+		adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
+		func() payment.ID { return payment.ID(ids.NewV7().String()) })
+	_, err = record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, SupplierID: b.supplier.String(),
+		AmountPaise: 100, Method: payment.MethodNEFT, PaidOn: time.Now().UTC(),
+		Allocations: []payment.Allocation{{OpeningPayableID: numbered.String(), AmountPaise: 100}}})
+	require.ErrorIs(t, err, openingpayable.ErrOnAccount)
+	stored, err := b.openings.GetByID(t.Context(), b.tid, numbered)
+	require.NoError(t, err)
+	require.Equal(t, int64(-7_000), stored.OutstandingPaise(), "nothing written by a refusal")
+}

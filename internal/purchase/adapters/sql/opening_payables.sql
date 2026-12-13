@@ -56,9 +56,11 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
 
 -- name: ListOpeningPayableIDsByKeys :many
--- The company's openings holding one of the natural keys (final review I1): a bill by its supplier, number
--- and bill date, a difference by its supplier alone (the arrays are parallel; a difference's number and
--- date elements are ignored). Served by uq_purchase_opening_payables_bill and _difference.
+-- The company's openings holding one of the natural keys (final review I1): a bill or a numbered on-account
+-- payment by its supplier, kind, number and date, a difference by its supplier alone (the arrays are
+-- parallel; a difference's number and date elements are ignored). An on-account payment without a number
+-- has no natural key and is never answered. Served by uq_purchase_opening_payables_bill, _difference and
+-- _on_account.
 SELECT o.id, o.supplier_id, o.kind, o.number, o.bill_date
 FROM   (SELECT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id,
                unnest(sqlc.arg('kinds')::text[])        AS kind,
@@ -68,7 +70,8 @@ JOIN   purchase.opening_payables o
   ON   o.tenant_id   = sqlc.arg('tenant_id')::uuid
  AND   o.supplier_id = k.supplier_id
  AND   o.kind        = k.kind
- AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date));
+ AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date))
+ AND   (k.kind <> 'on_account' OR k.number <> '');
 
 -- name: ListOpeningPayableIDsBySourceKeys :many
 -- The company's openings carrying one of the source keys (the record is its own claim: design 2026-12-12

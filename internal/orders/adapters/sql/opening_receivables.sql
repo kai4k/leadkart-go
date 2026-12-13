@@ -50,9 +50,11 @@ AND    r.document_id   = sqlc.arg('opening_receivable_id');
 
 
 -- name: ListOpeningReceivableIDsByKeys :many
--- The company's openings holding one of the natural keys (final review I1): a bill by its customer, number
--- and bill date, a difference by its customer alone (the arrays are parallel; a difference's number and
--- date elements are ignored). Served by uq_orders_opening_receivables_bill and _difference.
+-- The company's openings holding one of the natural keys (final review I1): a bill or a numbered on-account
+-- receipt by its customer, kind, number and date, a difference by its customer alone (the arrays are
+-- parallel; a difference's number and date elements are ignored). An on-account receipt without a number
+-- has no natural key and is never answered. Served by uq_orders_opening_receivables_bill, _difference and
+-- _on_account.
 SELECT o.id, o.customer_lead_id, o.kind, o.number, o.bill_date
 FROM   (SELECT unnest(sqlc.arg('customer_lead_ids')::uuid[]) AS customer_lead_id,
                unnest(sqlc.arg('kinds')::text[])             AS kind,
@@ -62,7 +64,8 @@ JOIN   orders.opening_receivables o
   ON   o.tenant_id        = sqlc.arg('tenant_id')::uuid
  AND   o.customer_lead_id = k.customer_lead_id
  AND   o.kind             = k.kind
- AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date));
+ AND   (k.kind = 'difference' OR (o.number = k.number AND o.bill_date = k.bill_date))
+ AND   (k.kind <> 'on_account' OR k.number <> '');
 
 -- name: ListOpeningReceivablesBySourceKeys :many
 -- The entries an import landed under one of the keys: each key's entry and the import that landed it.
