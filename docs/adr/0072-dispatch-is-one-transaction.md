@@ -1,6 +1,6 @@
 # ADR 0072 — Dispatch is one database transaction: stock, order and consignment note change together, or none of them change
 
-**Status:** Accepted (owner decision, 2026-11-24).
+**Status:** Superseded by [ADR 0086](0086-cross-module-work-is-a-saga.md) (2026-12-13).
 **Date:** 2026-11-24
 **Amends:** [ADR 0063](0063-orders-module-state-based-aggregates-and-saga.md) §4 (the `order_packed` fan-out and the order moving to `dispatched` when the consignment note is created) and [ADR 0071](0071-data-is-retained-erasure-is-deferred.md) (the replay note on the order-lifecycle handlers).
 

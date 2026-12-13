@@ -297,7 +297,7 @@ func startStockStack(t *testing.T, pool *pgxpool.Pool) *fulfilmentStack {
 // invoicedOrderID makes a real order that holds 10 units of valid stock and has a tax invoice
 // (quote, approve, token payment, confirm and its reservation, pack, manual invoice) and
 // returns its id: a consignment note is dispatched only for an order with an invoice (review
-// G2d B1) and a hold to ship (ADR 0072).
+// G2d B1) and a hold to ship (the dispatch saga, ADR 0086).
 func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
 	t.Helper()
 	orderID, orderPath := packedOrderID(t, f, tok, sku)

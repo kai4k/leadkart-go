@@ -75,7 +75,7 @@ func wireInventory(deps hostDeps) inventoryapp.Application {
 		},
 	}
 	// A batch's maker and a product's contract manufacturer resolve to Purchase's suppliers
-	// through the chunk's transaction (ADR 0072).
+	// through the chunk's transaction (the trap ADR 0072 named, kept by ADR 0086, Decision 9).
 	supplierFacts := bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx))}
 	importProducts := inventorycommand.NewImportProductsHandler(tx, products, policyReplica, supplierFacts,
 		deps.HeldRows, inventoryadapters.NewOutboxEnqueuer(), time.Now, newProductID, ids.NewV7)

@@ -51,16 +51,16 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0060 | CRM module — aggregates + events | Accepted |
 | 0061 | Inventory module — aggregates + events | Accepted |
 | 0062 | TDL test pyramid + per-aggregate fakes canon | Accepted |
-| 0063 | Orders module — state-based aggregates + saga | Accepted |
+| 0063 | Orders module — state-based aggregates + saga | Accepted (§4 dispatch edge superseded by 0086) |
 | 0064 | Outbox as pure relay + Watermill Forwarder + RLS-where-it-matters (supersedes 0027 in part) | Accepted |
 | 0065 | Lead marketplace — multi-buyer + tiers + dynamic pricing (supersedes 0059 in part) | Accepted |
 | 0066 | Go 1.24–1.26 canon sweep + shared pgconv + arch-gate upgrades (transitive guard, depguard, visibility) | Accepted |
-| 0067 | Canonical Watermill cqrs messaging stack — EventBus/EventProcessor + wire-alias marshaler + resilience + durable DLQ (completes 0064; supersedes 0008/0009 in part) | Accepted (amended 2026-12-12: RequireTx only for the closed seams) |
+| 0067 | Canonical Watermill cqrs messaging stack — EventBus/EventProcessor + wire-alias marshaler + resilience + durable DLQ (completes 0064; supersedes 0008/0009 in part) | Accepted (amended 2026-12-12: the transaction in context stays; `RequireTx` removed with ADR 0086) |
 | 0068 | Authorization hardening — tenant.admin implication, X-Tenant-Id, must-change enforcement, refresh grace | Accepted (D12 amended 2026-12-12: LockoutPolicy) |
 | 0069 | Rank hierarchy and grant authority — tiers, act-downward, grant ceiling, role edits act on holders, approver rule, owner invariants | Accepted |
 | 0070 | Company commerce settings — one owner module, a versioned policy with full history, event-fed replicas in Orders and Inventory | Accepted |
 | 0071 | Data is retained: people active or inactive, companies pending, active or suspended; privacy erasure deferred | Accepted |
-| 0072 | Dispatch is one database transaction: stock, order and consignment note change together, or none of them change (amends 0063 §4 and 0071) | Accepted (amended 2026-12-12: the closed seams) |
+| 0072 | Dispatch is one database transaction: stock, order and consignment note change together, or none of them change (amends 0063 §4 and 0071) | Superseded by 0086 (2026-12-13) |
 | 0073 | Inactive, never deleted: products, roles and drug schedule classes are deactivated and reactivated, never deleted (extends 0071) | Accepted |
 | 0074 | A successful write answers the resource exactly as the GET answers this caller (204 without the read gate or after a failed read), never an error after the commit | Accepted |
 | 0075 | Which lead-linked records a caller sees: own, team or all, decided by permissions (orders, quotations; CRM through the same rule) | Accepted (amended by 0076) |
@@ -72,7 +72,8 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0082 | Event schemas are pinned: every topic stays v1, a pre-launch baseline is recorded once (Task X6), then only an optional field may be added | Accepted |
 | 0083 | One event per domain fact, and a `Registered` event on every creation path (`Registered` domain fact, topic names kept) | Accepted |
 | 0084 | Imports: each module owns its source keys, the Import inbox is fed by events, a retry is the owning module's command (supersedes 0081 in part; amends 0080) | Accepted |
-| 0085 | The composition root binds queries; the cross-module write seams are closed; the repository grammar and its named exceptions | Accepted |
+| 0085 | The composition root binds queries; no bridge runs a command (ADR 0086); the repository grammar and its named exceptions | Accepted |
+| 0086 | Cross-module work is a saga: dispatch, goods receipt and the debit-note return are saved Pending, then confirmed or failed by events; no cross-module transaction (supersedes 0072; reverses D1) | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 

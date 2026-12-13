@@ -28,7 +28,7 @@ var ErrNoTx = errors.New("purchase adapters: no transaction in ctx (call from th
 
 // runInTx runs fn on the transaction in ctx (joining the caller's unit of work), or opens a tenant
 // transaction when there is none. A repository write never takes a second connection inside a
-// caller's transaction (ADR 0072).
+// caller's transaction (the trap ADR 0072 named, kept by ADR 0086, Decision 9).
 func runInTx(ctx context.Context, tx *pg.Transactor, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	return tx.JoinTxPgxTenant(ctx, tenantID.String(), fn)
 }

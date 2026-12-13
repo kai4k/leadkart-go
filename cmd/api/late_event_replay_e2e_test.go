@@ -12,8 +12,8 @@
 
 // Review G2c B2: a timed-out order event, delivered again after the order moved on,
 // corrupted stock (a cancelled order held 10 units for good; a pending consignment note on a
-// cancelled order). The pack no longer moves stock at all (ADR 0072: the dispatch does, in
-// one transaction), so there is no consume event to be late. The order-lifecycle handlers
+// cancelled order). The pack no longer moves stock at all (ADR 0086: the dispatch saga's shipment does, in its own
+// transaction), so there is no consume event to be late. The order-lifecycle handlers
 // are no longer replayed automatically: their dead letters stay for a person, and the replay
 // job leaves stock and documents exactly as they are. Every handler here times out because
 // it is held behind a gate, the same ending as a handler stuck behind a lock; the router, the
@@ -214,7 +214,7 @@ func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T
 			})
 			return found
 		})
-		// Goods never leave without a deduction (ADR 0072): with no hold the dispatch is refused.
+		// Goods never leave without a deduction (ADR 0086): with no hold the dispatch is refused.
 		dispatchRefusedWith(t, f, tok, noteID, "BDX-LATE", "order_stock_not_held")
 		untouchedByTheReplayJob(s, reserve)
 		if w := look(s); w.reserved != 0 || w.onHand != 20 || w.state != "invoiced" {
