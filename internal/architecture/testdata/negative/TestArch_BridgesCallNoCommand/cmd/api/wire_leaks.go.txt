@@ -31,5 +31,12 @@ func intoBridges(a invapp.Application) {
 	_ = bridges.Shipper{S: a.Commands.ShipForDispatch}
 }
 
+// A command handler set on a bridge by field assignment, and one nested inside another call.
+func intoBridgeLater(a invapp.Application) {
+	b := bridges.Shipper{}
+	b.S = a.Commands.ShipForDispatch
+	_ = bridges.NewWrapped(wrap(a.Commands.ShipForDispatch))
+}
+
 // A query handler handed to a bridge is the bridge's whole job.
 func queryIntoBridge(q crmquery.CustomerNamesHandler) { _ = bridges.NewNames(q) }

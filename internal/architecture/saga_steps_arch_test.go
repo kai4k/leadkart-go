@@ -26,7 +26,7 @@ import (
 // Inventory batches, movements, stock requests and the policy replica; Orders orders and dispatch requests;
 // Dispatch notes; Purchase receipts, debit notes, orders, bills, materials, suppliers and the policy replica.
 // Not listed: inventory's product repository, whose ListPage legitimately opens its own transaction (the
-// gate is per file, and a saga step only reads one product).
+// gate is per file, and a saga step reads products only by id, GetByID, which joins).
 var sagaStepRepositories = []string{
 	"internal/inventory/adapters/batch_repository_pg.go",
 	"internal/inventory/adapters/stock_movement_repository_pg.go",

@@ -11,6 +11,7 @@ import (
 	"go/ast"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -267,11 +268,13 @@ func TestArch_BridgesCallNoCommand(t *testing.T) {
 
 func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 	t.Helper()
+	bridgeDecls := declaredNames(t, root, ext, bridgesDir)
+	argTypes := map[string]map[string]bool{}
 	var out []finding
 	for _, dir := range []string{"cmd/api", "cmd/worker"} {
 		walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
 			if f := parseSource(t, rel, src); f != nil {
-				out = append(out, wiringRunsCommandFindings(rel, f)...)
+				out = append(out, wiringRunsCommandFindings(rel, f, bridgeDecls)...)
 			}
 		})
 	}
@@ -284,7 +287,7 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 			return
 		}
 		if strings.HasSuffix(rel, "_wiring.go") {
-			out = append(out, wiringRunsCommandFindings(rel, f)...)
+			out = append(out, wiringRunsCommandFindings(rel, f, bridgeDecls)...)
 			return
 		}
 		names := importsByName(f)
@@ -303,7 +306,7 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			sel, ok := n.(*ast.SelectorExpr)
-			if !ok || (!strings.HasSuffix(sel.Sel.Name, "Handler") && !strings.HasSuffix(sel.Sel.Name, "Command")) {
+			if !ok {
 				return true
 			}
 			x, ok := sel.X.(*ast.Ident)
@@ -311,6 +314,9 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 				return true
 			}
 			if _, rest, ok := internalModuleOf(names[x.Name]); ok && under(rest, "app/command") {
+				if !strings.HasSuffix(sel.Sel.Name, "Handler") && !strings.HasSuffix(sel.Sel.Name, "Command") && !handleArgTypes(t, root, ext, strings.TrimPrefix(names[x.Name], goModule), argTypes)[sel.Sel.Name] {
+					return true
+				}
 				key := rel + ":" + x.Name + "." + sel.Sel.Name
 				if !seen[key] {
 					seen[key] = true
@@ -323,12 +329,61 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 	return out
 }
 
-// wiringRunsCommandFindings flags every .Handle call in a wiring file on an app/command handler: a
-// receiver reached through an Application's Commands, or a name the file binds to a command handler
-// (a field, parameter or variable of a command package's *Handler type, or a value built by its
-// New*Handler or a *Handler literal). Constructing a handler is wiring; running one is a write, and
-// a cross-module write is a saga (ADR 0086).
-func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
+// handleArgTypes are the type names the Handle methods of the production files of package dir take after
+// the context: the commands (and their parts) a handler runs, whatever their names end in. Cached per dir.
+func handleArgTypes(t *testing.T, root, ext, dir string, cache map[string]map[string]bool) map[string]bool {
+	t.Helper()
+	if got, ok := cache[dir]; ok {
+		return got
+	}
+	out := map[string]bool{}
+	walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
+		if path.Dir(rel) != dir {
+			return
+		}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || fd.Name.Name != "Handle" || len(fd.Type.Params.List) < 2 {
+				continue
+			}
+			for _, p := range fd.Type.Params.List[1:] {
+				typ := p.Type
+				if s, ok := typ.(*ast.StarExpr); ok {
+					typ = s.X
+				}
+				if id, ok := typ.(*ast.Ident); ok {
+					out[id.Name] = true
+				}
+			}
+		}
+	})
+	cache[dir] = out
+	return out
+}
+
+// wiringScope is what a function (with the package level) holds: the names bound to a command handler, and the
+// names bound to a bridge value.
+type wiringScope struct{ held, bridge map[string]bool }
+
+func (s wiringScope) clone() wiringScope {
+	return wiringScope{held: maps.Clone(s.held), bridge: maps.Clone(s.bridge)}
+}
+
+// wiringRunsCommandFindings flags, in a wiring file, a command handler that runs or leaves wiring's hands:
+//   - a .Handle call, or a .Handle method value, on an app/command handler: a receiver reached through an
+//     Application's Commands, or a name bound to one in the same function (a parameter or variable of a command
+//     package's *Handler type, or a value built by its New*Handler, a *Handler literal, or taken from Commands),
+//     or a struct field of such a type;
+//   - a command handler (or an Application's Commands) passed, at any depth of the arguments, to a bridge's
+//     constructor or literal, or assigned to a field of a bridge value.
+//
+// A bridge is a name of the bridges package; inside it, only a type or New* function the package declares.
+// Constructing a handler is wiring; running one is a write, and a cross-module write is a saga (ADR 0086).
+func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]string) []finding {
 	names := importsByName(f)
 	isCommandPkg := func(x ast.Expr) bool {
 		id, ok := x.(*ast.Ident)
@@ -350,13 +405,14 @@ func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 		sel, ok := e.(*ast.SelectorExpr)
 		return ok && isCommandPkg(sel.X) && strings.HasSuffix(sel.Sel.Name, "Handler")
 	}
-	// handlerValue reports a command handler built here: New*Handler(...) or a *Handler literal, maybe behind &.
+	// handlerValue reports a command handler built here: New*Handler(...) or a *Handler literal, maybe behind &,
+	// or a value taken from an Application's Commands.
 	handlerValue := func(e ast.Expr) bool {
 		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
 			e = u.X
 		}
 		if throughCommands(e) {
-			return true // a value taken from an Application's Commands
+			return true
 		}
 		switch v := e.(type) {
 		case *ast.CallExpr:
@@ -367,41 +423,7 @@ func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 		}
 		return false
 	}
-	held := map[string]bool{}
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch v := n.(type) {
-		case *ast.Field:
-			if v.Type != nil && handlerType(v.Type) {
-				for _, nm := range v.Names {
-					held[nm.Name] = true
-				}
-			}
-		case *ast.ValueSpec:
-			for i, nm := range v.Names {
-				if (v.Type != nil && handlerType(v.Type)) || (i < len(v.Values) && handlerValue(v.Values[i])) {
-					held[nm.Name] = true
-				}
-			}
-		case *ast.AssignStmt:
-			for i, rhs := range v.Rhs {
-				if i < len(v.Lhs) && handlerValue(rhs) {
-					held[lastName(v.Lhs[i])] = true
-				}
-			}
-		}
-		return true
-	})
-	delete(held, "") // an assignment target with no name (an index, a call) holds nothing
-	// isCommand reports a command handler (or an Application's Commands) the file holds: a value taken
-	// through Commands, a held name, or a member reached through a held name.
-	isCommand := func(e ast.Expr) bool {
-		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
-			e = u.X
-		}
-		return handlerValue(e) || held[lastName(e)] || held[rootName(e)]
-	}
-	// toBridges reports a callee or literal type that is a bridge: a name of the bridges package, or a bare
-	// name inside it.
+	// toBridges reports a callee or literal type that is a bridge.
 	inBridges := path.Dir(rel) == bridgesDir
 	toBridges := func(e ast.Expr) bool {
 		switch v := e.(type) {
@@ -409,9 +431,99 @@ func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 			id, ok := v.X.(*ast.Ident)
 			return ok && names[id.Name] == goModule+bridgesDir
 		case *ast.Ident:
-			return inBridges
+			kind := bridgeDecls[v.Name]
+			return inBridges && (kind == "type" || (kind == "func" && strings.HasPrefix(strings.ToLower(v.Name), "new")))
 		}
 		return false
+	}
+	// bridgeValue reports a bridge built here: a literal of a bridge type, or a call of a bridge constructor.
+	bridgeValue := func(e ast.Expr) bool {
+		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+			e = u.X
+		}
+		switch v := e.(type) {
+		case *ast.CallExpr:
+			return toBridges(v.Fun)
+		case *ast.CompositeLit:
+			return v.Type != nil && toBridges(v.Type)
+		}
+		return false
+	}
+	// Struct fields of a handler type are held by name wherever they are selected; every other name is held in
+	// the function that binds it (or at package level).
+	fieldHeld := map[string]bool{}
+	isField := map[*ast.Field]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if st, ok := n.(*ast.StructType); ok {
+			for _, fl := range st.Fields.List {
+				isField[fl] = true
+				if fl.Type != nil && handlerType(fl.Type) {
+					for _, nm := range fl.Names {
+						fieldHeld[nm.Name] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	collect := func(root ast.Node, sc wiringScope) {
+		ast.Inspect(root, func(n ast.Node) bool {
+			switch v := n.(type) {
+			case *ast.Field:
+				if !isField[v] && v.Type != nil && handlerType(v.Type) {
+					for _, nm := range v.Names {
+						sc.held[nm.Name] = true
+					}
+				}
+			case *ast.ValueSpec:
+				for i, nm := range v.Names {
+					if (v.Type != nil && handlerType(v.Type)) || (i < len(v.Values) && handlerValue(v.Values[i])) {
+						sc.held[nm.Name] = true
+					}
+					if (v.Type != nil && toBridges(v.Type)) || (i < len(v.Values) && bridgeValue(v.Values[i])) {
+						sc.bridge[nm.Name] = true
+					}
+				}
+			case *ast.AssignStmt:
+				for i, rhs := range v.Rhs {
+					if i >= len(v.Lhs) {
+						continue
+					}
+					if handlerValue(rhs) {
+						sc.held[lastName(v.Lhs[i])] = true
+					}
+					if bridgeValue(rhs) {
+						sc.bridge[lastName(v.Lhs[i])] = true
+					}
+				}
+			}
+			return true
+		})
+		delete(sc.held, "") // an assignment target with no name (an index, a call) holds nothing
+		delete(sc.bridge, "")
+	}
+	// holds reports a command handler (or an Application's Commands) in e: built or taken from Commands, a held
+	// name, a held struct field, or a member reached through a held name.
+	holds := func(e ast.Expr, sc wiringScope) bool {
+		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+			e = u.X
+		}
+		if handlerValue(e) || sc.held[rootName(e)] {
+			return true
+		}
+		sel, ok := e.(*ast.SelectorExpr)
+		return ok && fieldHeld[sel.Sel.Name]
+	}
+	// holdsDeep is holds for e or any expression nested in it.
+	holdsDeep := func(e ast.Expr, sc wiringScope) bool {
+		found := false
+		ast.Inspect(e, func(n ast.Node) bool {
+			if x, ok := n.(ast.Expr); ok && !found && holds(x, sc) {
+				found = true
+			}
+			return !found
+		})
+		return found
 	}
 	var out []finding
 	seen := map[string]bool{}
@@ -421,7 +533,10 @@ func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 			out = append(out, finding{key: key, msg: msg})
 		}
 	}
-	const runs = "wiring constructs command handlers and never runs one; a cross-module write is a saga (ADR 0086)"
+	const (
+		runs   = "wiring constructs command handlers and never runs one; a cross-module write is a saga (ADR 0086)"
+		handed = "a command handler is never handed to a bridge: a bridge binds queries only (ADR 0086)"
+	)
 	called := map[ast.Expr]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
 		if call, ok := n.(*ast.CallExpr); ok {
@@ -429,36 +544,52 @@ func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 		}
 		return true
 	})
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch v := n.(type) {
-		case *ast.SelectorExpr:
-			if v.Sel.Name != "Handle" || (!throughCommands(v.X) && !held[lastName(v.X)] && !held[rootName(v.X)]) {
-				return true
-			}
-			if called[v] {
-				add(rel+":"+exprString(v.X)+".Handle", runs)
-			} else {
-				add(rel+":"+exprString(v.X)+".Handle:value", runs+": a Handle method value runs it wherever it is called")
-			}
-		case *ast.CallExpr:
-			if toBridges(v.Fun) && slices.ContainsFunc(v.Args, isCommand) {
-				add(rel+":"+exprString(v.Fun)+"(command)", "a command handler is never handed to a bridge: a bridge binds queries only (ADR 0086)")
-			}
-		case *ast.CompositeLit:
-			if v.Type == nil || !toBridges(v.Type) {
-				return true
-			}
-			for _, el := range v.Elts {
-				if kv, ok := el.(*ast.KeyValueExpr); ok {
-					el = kv.Value
-				}
-				if isCommand(el) {
-					add(rel+":"+exprString(v.Type)+"{command}", "a command handler is never handed to a bridge: a bridge binds queries only (ADR 0086)")
-				}
-			}
+	pkg := wiringScope{held: map[string]bool{}, bridge: map[string]bool{}}
+	for _, decl := range f.Decls {
+		if g, ok := decl.(*ast.GenDecl); ok {
+			collect(g, pkg)
 		}
-		return true
-	})
+	}
+	for _, decl := range f.Decls {
+		sc := pkg.clone()
+		collect(decl, sc)
+		ast.Inspect(decl, func(n ast.Node) bool {
+			switch v := n.(type) {
+			case *ast.SelectorExpr:
+				if v.Sel.Name != "Handle" || (!throughCommands(v.X) && !holds(v.X, sc)) {
+					return true
+				}
+				if called[v] {
+					add(rel+":"+exprString(v.X)+".Handle", runs)
+				} else {
+					add(rel+":"+exprString(v.X)+".Handle:value", runs+": a Handle method value runs it wherever it is called")
+				}
+			case *ast.CallExpr:
+				if toBridges(v.Fun) && slices.ContainsFunc(v.Args, func(a ast.Expr) bool { return holdsDeep(a, sc) }) {
+					add(rel+":"+exprString(v.Fun)+"(command)", handed)
+				}
+			case *ast.CompositeLit:
+				if v.Type == nil || !toBridges(v.Type) {
+					return true
+				}
+				for _, el := range v.Elts {
+					if kv, ok := el.(*ast.KeyValueExpr); ok {
+						el = kv.Value
+					}
+					if holdsDeep(el, sc) {
+						add(rel+":"+exprString(v.Type)+"{command}", handed)
+					}
+				}
+			case *ast.AssignStmt:
+				for i, lhs := range v.Lhs {
+					if sel, ok := lhs.(*ast.SelectorExpr); ok && i < len(v.Rhs) && sc.bridge[rootName(sel)] && holdsDeep(v.Rhs[i], sc) {
+						add(rel+":"+exprString(sel)+"=command", handed)
+					}
+				}
+			}
+			return true
+		})
+	}
 	return out
 }
 

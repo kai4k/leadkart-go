@@ -46,7 +46,7 @@ func (w *sagaWorld) reverse() command.ReverseDispatchHandler {
 // order seeds an order in state st with the given confirmed items (default: one line of 10).
 func (w *sagaWorld) order(st order.State, items ...quotation.LineItem) *order.Order {
 	w.t.Helper()
-	base := seedOrderAt(w.t, w.orders, w.tid, w.actor, order.StateInvoiced)
+	base := seedInvoicedOrder(w.t, w.orders, w.tid, w.actor)
 	b, err := w.orders.GetByID(w.t.Context(), w.tid, base)
 	require.NoError(w.t, err)
 	if items == nil {

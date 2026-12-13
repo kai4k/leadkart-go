@@ -160,7 +160,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, order.StateInvoiced, linked.State(), "linking the note is not a shipment")
 
-	// The goods leave (Dispatch's transaction) → dispatched.
+	// The goods leave: the saga's start and confirm handlers → dispatched.
 	dispatchRequests := dispatchrequesttest.NewFakeRepository()
 	attempt := dispatchrequest.ID(uuid.NewString())
 	require.NoError(t, command.NewStartDispatchHandler(uow, orders, dispatchRequests, enq, now).Handle(ctx, command.StartDispatchCommand{

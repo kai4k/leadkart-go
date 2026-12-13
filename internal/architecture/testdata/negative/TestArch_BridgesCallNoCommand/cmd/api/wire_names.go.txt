@@ -1,0 +1,27 @@
+package main
+
+import (
+	"context"
+
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
+	invcommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
+	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
+)
+
+// A struct field named orders holds a command handler here ...
+type holder struct{ orders invcommand.ShipOrderForDispatchHandler }
+
+// ... but another function's orders is an Application: its query handler is no command.
+func listOrders(ctx context.Context, orders ordersapp.Application) error {
+	return orders.Queries.List.Handle(ctx, nil)
+}
+
+func queryIntoBridge(orders ordersapp.Application) { _ = bridges.NewNames(orders.Queries.List) }
+
+// h is a held command handler in this function only ...
+func takesHandler(a ordersapp.Application) { h := a.Commands.Ship; _ = h }
+
+// ... so another function's q.h is not one.
+func readsQuery(ctx context.Context, q struct{ h ordersapp.Application }) error {
+	return q.h.Queries.List.Handle(ctx, nil)
+}

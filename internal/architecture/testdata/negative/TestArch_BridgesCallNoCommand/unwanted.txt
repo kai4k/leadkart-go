@@ -5,3 +5,9 @@ cmd/internal/bridges/query_only.go:crmquery.CustomerNamesHandler
 cmd/internal/bridges/query_only.go:github.com/leadkart/leadkart-go/internal/crm/app/query
 cmd/internal/bridges/query_only.go:github.com/leadkart/leadkart-go/internal/common/pgconv
 cmd/api/wire_leaks.go:bridges.NewNames(command)
+cmd/internal/bridges/allowed_type.go:importscommand.ChunkMode
+cmd/internal/bridges/append_wiring.go:append(command)
+cmd/internal/bridges/append_wiring.go:register(command)
+cmd/api/wire_names.go:orders.Queries.List.Handle
+cmd/api/wire_names.go:bridges.NewNames(command)
+cmd/api/wire_names.go:q.h.Queries.List.Handle

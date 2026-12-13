@@ -15,10 +15,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
-// seedOrderAt persists an invoiced order (the state a dispatch starts from); any other target is a test bug.
-func seedOrderAt(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, actor membership.ID, target order.State) order.ID {
+// seedInvoicedOrder persists an invoiced order (the state a dispatch starts from).
+func seedInvoicedOrder(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, actor membership.ID) order.ID {
 	t.Helper()
-	require.Equal(t, order.StateInvoiced, target, "seedOrderAt seeds invoiced orders only")
 	o, err := order.New(order.NewInput{NumberSeq: 1,
 		ID: order.ID(uuid.NewString()), TenantID: tid,
 		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(uuid.NewString()),
