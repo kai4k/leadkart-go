@@ -608,9 +608,10 @@ const (
 // number); `opening_bill` an opening payable from the old books (opening_payable_id, no number, its old
 // number as invoice_no; preflight M4). An opening without a number carries its kind (opening_kind: `bill`,
 // a bill imported without its number, or `difference`) and a bill its date (bill_date), so the alert names
-// it; supplier_on_account_paise is what the company paid the supplier on account in the old books and has
-// not applied (its on-account payments), said in the alert (lane OA round 1; all three additive, absent
-// when zero).
+// it; supplier_on_account_paise is what stands to the company's credit with the supplier, not yet applied:
+// exactly the supplier balance's on_account_paise (unapplied payment advances, opening advances and
+// on-account payments, debit notes that lowered no bill; review N-1), said in the alert (lane OA round 1;
+// all three additive, absent when zero).
 type BillDueV1 struct {
 	Kind                   string    `json:"kind"`
 	BillID                 uuid.UUID `json:"bill_id,omitzero"`

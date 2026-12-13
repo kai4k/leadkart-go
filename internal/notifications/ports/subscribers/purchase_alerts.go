@@ -101,7 +101,7 @@ func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purcha
 		title = fmt.Sprintf("%s is %d days overdue", label, evt.DaysPastDue)
 	}
 	body := fmt.Sprintf("Rs %d.%02d is still owed.", evt.OutstandingPaise/100, evt.OutstandingPaise%100)
-	if a := evt.SupplierOnAccountPaise; a > 0 { // money paid on account in the old books, not applied (lane OA round 1)
+	if a := evt.SupplierOnAccountPaise; a > 0 { // the supplier balance's on_account_paise: credit not yet applied (lane OA, N-1)
 		body += fmt.Sprintf(" Rs %d.%02d paid on account to this supplier is not yet applied.", a/100, a%100)
 	}
 	return h.notify(ctx, tid, people, command.CreateNotificationCommand{

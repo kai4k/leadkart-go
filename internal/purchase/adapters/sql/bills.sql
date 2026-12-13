@@ -182,14 +182,10 @@ LIMIT  sqlc.arg('row_limit');
 -- What the company owes one supplier: the outstanding amount of its bills and of its open opening payables
 -- (migration 20261210040002), and what stands to the company's credit: the advances paid on account, the
 -- opening advances (an opening payable below zero) and the debit notes that lowered no bill (the statement
--- lists them all, so the two always agree).
+-- lists them all, so the two always agree). The credit is purchase.supplier_on_account_paise (migration
+-- 20261214210004), the one definition the due-bill alert reads too.
 SELECT (coalesce((SELECT sum(b.outstanding_paise) FROM purchase.bills b
                   WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.supplier_id = sqlc.arg('supplier_id')), 0)
         + coalesce((SELECT sum(o.outstanding_paise) FROM purchase.opening_payables o
                   WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id') AND o.outstanding_paise > 0), 0))::bigint AS outstanding_paise,
-       (coalesce((SELECT sum(p.on_account_paise) FROM purchase.supplier_payments p
-                  WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id')), 0)
-        + coalesce((SELECT -sum(o.outstanding_paise) FROM purchase.opening_payables o
-                  WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id') AND o.outstanding_paise < 0), 0)
-        + coalesce((SELECT sum(d.amount_paise) FROM purchase.debit_notes d
-                  WHERE d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id') AND d.bill_id IS NULL AND d.status = 'issued'), 0))::bigint AS on_account_paise;
+       purchase.supplier_on_account_paise(sqlc.arg('tenant_id'), sqlc.arg('supplier_id'))::bigint AS on_account_paise;

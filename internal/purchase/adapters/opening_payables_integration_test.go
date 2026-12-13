@@ -285,8 +285,9 @@ func TestDueScan_ListsAnOpenOpeningPayable(t *testing.T) {
 	require.Equal(t, int64(80_000), due[0].OutstandingPaise)
 }
 
-// A due opening bill without a number carries its kind and bill date, and every due row its supplier's
-// on-account payments not yet applied (lane OA round 1): the alert names the bill by its date and says so.
+// A due opening bill without a number carries its kind and bill date, and every due row what stands to the
+// company's credit with its supplier, exactly the supplier balance's on_account_paise (lane OA round 1,
+// review N-1): its on-account payments, an opening advance and a supplier payment's unapplied advance.
 func TestDueScan_CarriesANumberlessBillsDateAndTheSuppliersMoneyOnAccount(t *testing.T) {
 	b := newOpeningBooks(t)
 	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
@@ -303,7 +304,17 @@ func TestDueScan_CarriesANumberlessBillsDateAndTheSuppliersMoneyOnAccount(t *tes
 	require.NoError(t, err)
 	_, err = b.onAccount(b.newSupplier(), "", "2026-03-06", -4_000) // another supplier's
 	require.NoError(t, err)
-	repo := adapters.NewDueScanRepository(purchasePool(t), b.tx)
+	b.post(b.supplier, "", "2026-04-01", -15_000) // an opening advance
+	pool := purchasePool(t)
+	_, err = command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx), b.openings,
+		adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
+		func() payment.ID { return payment.ID(ids.NewV7().String()) }).Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid,
+		Actor: b.actor, SupplierID: b.supplier.String(), AmountPaise: 6_000, Method: payment.MethodNEFT, PaidOn: time.Now().UTC()}) // an advance, applied to nothing
+	require.NoError(t, err)
+	_, onAccount, err := adapters.SupplierReader{Reader: b.reader}.Balance(t.Context(), b.tid, b.supplier.String())
+	require.NoError(t, err)
+	require.Equal(t, int64(30_000), onAccount)
+	repo := adapters.NewDueScanRepository(pool, b.tx)
 
 	due, err := repo.ListDueBills(t.Context(), uuid.MustParse(b.tid.String()), time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
@@ -311,9 +322,9 @@ func TestDueScan_CarriesANumberlessBillsDateAndTheSuppliersMoneyOnAccount(t *tes
 	require.Equal(t, o.ID().String(), due[0].OpeningPayableID.String())
 	require.Equal(t, "bill", due[0].OpeningKind)
 	require.Equal(t, billDate, due[0].BillDate)
-	require.Equal(t, int64(9_000), due[0].SupplierOnAccountPaise)
+	require.Equal(t, onAccount, due[0].SupplierOnAccountPaise)
 	require.Empty(t, due[1].OpeningKind, "a numbered bill is named by its number")
-	require.Equal(t, int64(9_000), due[1].SupplierOnAccountPaise)
+	require.Equal(t, onAccount, due[1].SupplierOnAccountPaise)
 }
 
 // An opening payable is posted once per natural key (final review I1): a bill per (supplier, number,

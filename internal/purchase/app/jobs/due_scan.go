@@ -55,8 +55,8 @@ type DueBill struct {
 	// difference) and its bill date; empty otherwise.
 	OpeningKind string
 	BillDate    time.Time
-	// SupplierOnAccountPaise is what the company paid the supplier on account in the old books and has not
-	// applied (its on-account payments; lane OA round 1): the alert says so.
+	// SupplierOnAccountPaise is what stands to the company's credit with the supplier, not yet applied:
+	// exactly the supplier balance's on_account_paise (lane OA round 1, review N-1): the alert says so.
 	SupplierOnAccountPaise int64
 }
 

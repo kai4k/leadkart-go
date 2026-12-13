@@ -560,12 +560,7 @@ SELECT (coalesce((SELECT sum(b.outstanding_paise) FROM purchase.bills b
                   WHERE b.tenant_id = $1 AND b.supplier_id = $2), 0)
         + coalesce((SELECT sum(o.outstanding_paise) FROM purchase.opening_payables o
                   WHERE o.tenant_id = $1 AND o.supplier_id = $2 AND o.outstanding_paise > 0), 0))::bigint AS outstanding_paise,
-       (coalesce((SELECT sum(p.on_account_paise) FROM purchase.supplier_payments p
-                  WHERE p.tenant_id = $1 AND p.supplier_id = $2), 0)
-        + coalesce((SELECT -sum(o.outstanding_paise) FROM purchase.opening_payables o
-                  WHERE o.tenant_id = $1 AND o.supplier_id = $2 AND o.outstanding_paise < 0), 0)
-        + coalesce((SELECT sum(d.amount_paise) FROM purchase.debit_notes d
-                  WHERE d.tenant_id = $1 AND d.supplier_id = $2 AND d.bill_id IS NULL AND d.status = 'issued'), 0))::bigint AS on_account_paise
+       purchase.supplier_on_account_paise($1, $2)::bigint AS on_account_paise
 `
 
 type SupplierBalanceParams struct {
@@ -581,7 +576,8 @@ type SupplierBalanceRow struct {
 // What the company owes one supplier: the outstanding amount of its bills and of its open opening payables
 // (migration 20261210040002), and what stands to the company's credit: the advances paid on account, the
 // opening advances (an opening payable below zero) and the debit notes that lowered no bill (the statement
-// lists them all, so the two always agree).
+// lists them all, so the two always agree). The credit is purchase.supplier_on_account_paise (migration
+// 20261214210004), the one definition the due-bill alert reads too.
 func (q *Queries) SupplierBalance(ctx context.Context, arg SupplierBalanceParams) (SupplierBalanceRow, error) {
 	row := q.db.QueryRow(ctx, supplierBalance, arg.TenantID, arg.SupplierID)
 	var i SupplierBalanceRow
