@@ -79,6 +79,8 @@ type receivableChunk struct {
 	retry     *bulkimport.RetryOf
 	refs      []bulkimport.RowRef
 	chunkID   uuid.UUID
+	// taken is what the earlier chunks of the import took (assume_taken; none on a retry).
+	taken bulkimport.Taken
 }
 
 // Handle runs a dry run (reads only: every row's state), a commit (one tenant transaction: triage, the
@@ -89,7 +91,8 @@ type receivableChunk struct {
 func (h ImportOpeningReceivablesHandler) Handle(ctx context.Context, cmd ImportOpeningReceivablesCommand) (bulkimport.LandingResult, error) {
 	c := receivableChunk{tenant: cmd.TenantID, actor: cmd.Actor, importID: cmd.Request.ImportID, rows: cmd.Request.Rows,
 		assume: cmd.Request.AssumeKeys, dryRun: cmd.Request.DryRun, fileName: cmd.Request.FileName,
-		lastChunk: cmd.Request.LastChunk, retry: cmd.Retry, chunkID: cmd.ChunkID}
+		lastChunk: cmd.Request.LastChunk, retry: cmd.Retry, chunkID: cmd.ChunkID,
+		taken: bulkimport.NewTaken(cmd.Request.DryRun, cmd.Request.AssumeTaken)}
 	var skipped []bulkimport.SkippedRow // the released rows left in the inbox
 	if cmd.Retry != nil {
 		held, err := readHeld[ImportOpeningReceivableRow](ctx, h.held, cmd.TenantID, bulkimport.KindOpeningReceivables, cmd.Retry, cmd.Released)
@@ -159,6 +162,7 @@ func (h ImportOpeningReceivablesHandler) land(ctx context.Context, c receivableC
 			continue
 		}
 		rows[i].State = bulkimport.StateCreated
+		rows[i].Takes = []string{b.taken()}
 	}
 	if c.dryRun {
 		if _, err := bulkimport.HoldToFix(c.rows, rows, nil); err != nil { // the notes a commit's holds add
@@ -236,7 +240,8 @@ func (b billRow) clashField() string {
 
 // clashes marks to fix every bill whose natural key (a bill: its customer, number and bill date; a
 // difference: its customer) an opening already posted holds, under another source key (clashes_with
-// naming the record), or an earlier row of the chunk takes (clashes_with naming that row; the commit
+// naming the record, and the row of an earlier chunk of the import that took it, c.taken), an earlier chunk
+// of the import took (a dry run: naming that row), or an earlier row of the chunk takes (clashes_with naming that row; the commit
 // adds its record). It answers the in-chunk clashes, row to the earlier row. A customer a dry run only
 // assumes has no record to read against.
 func (h ImportOpeningReceivablesHandler) clashes(ctx context.Context, c receivableChunk, bills map[int]billRow) (map[int]int, error) {
@@ -261,10 +266,12 @@ func (h ImportOpeningReceivablesHandler) clashes(ctx context.Context, c receivab
 		if b.partyID != "" {
 			recordID = posted[openingreceivable.KeyOf(b.partyID, b.kind, b.number, b.billDate)].String()
 		}
-		reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: b.clashField()}
+		reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: b.clashField(),
+			Ref: c.taken.First(bulkimport.KindOpeningReceivables, b.taken(), recordID != "")}
 		switch j, earlier := first[b.natural()]; {
 		case recordID != "":
 			reason.RecordID = recordID
+		case reason.Ref != nil: // an earlier chunk of the import took it (a dry run: nothing posted)
 		case earlier:
 			reason.Ref = &bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: c.rows[j].Key}
 			inChunk[i] = j
@@ -393,4 +400,14 @@ func (h ImportOpeningReceivablesHandler) terms(ctx context.Context, tid tenant.I
 		}
 		return customeraccount.TermsOr(terms, rules.DefaultTermsDays)
 	}, nil
+}
+
+// taken is the value a row that lands takes (rule 4): the field its clash names and its natural key, the
+// customer by its source key.
+func (b billRow) taken() string {
+	k := b.natural()
+	if k.kind != openingreceivable.KindBill {
+		return bulkimport.TakenValue(b.clashField(), k.partyKey, string(k.kind))
+	}
+	return bulkimport.TakenValue(b.clashField(), k.partyKey, string(k.kind), k.number, k.billDate.Format(time.DateOnly))
 }

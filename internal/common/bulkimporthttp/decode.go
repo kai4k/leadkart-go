@@ -107,7 +107,8 @@ func boundsErrors(importID uuid.UUID, fileName string, rows int) map[string][]st
 // dry run may leave import_id out: newImportID then mints it. A commit without one is 400
 // [bulkimport.ErrCodeInvalidRequest] errors{import_id:["required"]}. assume_keys is refused
 // (errors{assume_keys:["invalid"]}) on a commit or for a kind outside [bulkimport.Kinds], and over
-// [bulkimport.MaxAssumeKeys] keys in all is errors{assume_keys:["too_many"]}.
+// [bulkimport.MaxAssumeKeys] keys in all is errors{assume_keys:["too_many"]}; assume_taken (dry run or commit)
+// is refused as [assumeTakenError] says (errors{assume_taken:[...]}).
 func DecodeLanding[R any](w http.ResponseWriter, r *http.Request, newImportID func() uuid.UUID) (bulkimport.LandingRequest[R], bool) { // arch-test:bare-any-generic — see bulkimport.LandingRequest.
 	var req bulkimport.LandingRequest[R]
 	if !readChunk(w, r, &req) {
@@ -121,11 +122,29 @@ func DecodeLanding[R any](w http.ResponseWriter, r *http.Request, newImportID fu
 	if code := assumeKeysError(req.DryRun, req.AssumeKeys); code != "" {
 		errs["assume_keys"] = []string{code}
 	}
+	if code := assumeTakenError(req.AssumeTaken); code != "" {
+		errs["assume_taken"] = []string{code}
+	}
 	if len(errs) > 0 {
 		httpanswer.WriteFieldErrors(w, http.StatusBadRequest, bulkimport.ErrCodeInvalidRequest, errs)
 		return bulkimport.LandingRequest[R]{}, false
 	}
 	return req, true
+}
+
+// assumeTakenError is the code of an assume_taken the request may not carry; "" when it is fine: over
+// [bulkimport.MaxAssumeTaken] values is too_many, an empty value or a source key no row can carry
+// ([bulkimport.SourceKeyCode]) invalid. A dry run and a commit may both carry it.
+func assumeTakenError(taken map[string]string) string {
+	if len(taken) > bulkimport.MaxAssumeTaken {
+		return bulkimport.CodeTooMany
+	}
+	for v, key := range taken {
+		if v == "" || bulkimport.SourceKeyCode(key) != "" {
+			return bulkimport.CodeInvalid
+		}
+	}
+	return ""
 }
 
 // assumeKeysError is the code of an assume_keys the request may not carry; "" when it is fine.

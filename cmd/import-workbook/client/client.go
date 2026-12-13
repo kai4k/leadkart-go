@@ -95,7 +95,10 @@ type Request struct {
 	LastChunk bool   `json:"last_chunk"`
 	// AssumeKeys (dry runs only) are the keys, per kind, the run takes as landed.
 	AssumeKeys map[string][]string `json:"assume_keys,omitzero"`
-	Rows       []map[string]string `json:"rows"`
+	// AssumeTaken (dry runs and commits) are the values earlier chunks of the import took (their answers'
+	// takes) that this chunk's rows take too, each with the source key of the row that took it first.
+	AssumeTaken map[string]string   `json:"assume_taken,omitzero"`
+	Rows        []map[string]string `json:"rows"`
 }
 
 // Landed is one row's outcome: the bulk routes' answer row (bulkimport.Landed).

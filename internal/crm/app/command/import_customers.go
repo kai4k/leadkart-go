@@ -172,7 +172,8 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		}
 		customers[i] = c
 	}
-	if err := h.refuseTakenPhones(ctx, tenantID, rows, out, customers); err != nil {
+	taken := bulkimport.NewTaken(mode == decideDry, req.AssumeTaken)
+	if err := h.refuseTakenPhones(ctx, tenantID, rows, out, customers, taken); err != nil {
 		return nil, nil, nil, err
 	}
 	var made []*crmlead.CrmLead
@@ -193,6 +194,9 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		made = append(made, l)
 		out[i].ID, out[i].MissingFields = l.ID().String(), l.MissingFields()
 		out[i].State = bulkimport.StateCreated
+		if p := c.profile.PhoneE164; p != "" {
+			out[i].Takes = []string{bulkimport.TakenValue(fieldPhone, p)}
+		}
 		if len(out[i].MissingFields) > 0 {
 			out[i].State = bulkimport.StateIncomplete
 		}
@@ -213,8 +217,11 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 
 // refuseTakenPhones is rule 4: a customer whose phone another lead holds is to fix and names that lead
 // (clashes_with), and a phone an earlier row of the chunk carries names that row: one phone is one customer.
-// An earlier chunk's customer is a lead by now, so it is named like any other.
-func (h ImportCustomersHandler) refuseTakenPhones(ctx context.Context, tid tenant.ID, rows []ImportCustomerRow, out []bulkimport.Landed, customers map[int]customerRow) error {
+// A phone an earlier chunk of the import took (taken) names that chunk's row too: beside its lead on a
+// commit, in place of the lead a dry run never lands.
+func (h ImportCustomersHandler) refuseTakenPhones(ctx context.Context, tid tenant.ID, rows []ImportCustomerRow, out []bulkimport.Landed,
+	customers map[int]customerRow, taken bulkimport.Taken,
+) error {
 	var phones []string
 	for i := range rows {
 		if c, ok := customers[i]; ok && c.profile.PhoneE164 != "" {
@@ -224,7 +231,7 @@ func (h ImportCustomersHandler) refuseTakenPhones(ctx context.Context, tid tenan
 	if len(phones) == 0 {
 		return nil
 	}
-	taken, err := h.phones.ListByPhones(ctx, tid, phones)
+	holders, err := h.phones.ListByPhones(ctx, tid, phones)
 	if err != nil {
 		return fmt.Errorf("import customers: phones taken: %w", err)
 	}
@@ -235,8 +242,12 @@ func (h ImportCustomersHandler) refuseTakenPhones(ctx context.Context, tid tenan
 			continue
 		}
 		reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: fieldPhone}
-		if holder, ok := taken[c.profile.PhoneE164]; ok {
-			reason.RecordID = holder.String()
+		holder, held := holders[c.profile.PhoneE164]
+		earlier := taken.First(bulkimport.KindCustomers, bulkimport.TakenValue(fieldPhone, c.profile.PhoneE164), held)
+		if held {
+			reason.RecordID, reason.Ref = holder.String(), earlier
+		} else if earlier != nil {
+			reason.Ref = earlier
 		} else if j, ok := first[c.profile.PhoneE164]; ok {
 			reason.Ref = &bulkimport.Ref{Kind: bulkimport.KindCustomers, SourceKey: rows[j].Key}
 		} else {

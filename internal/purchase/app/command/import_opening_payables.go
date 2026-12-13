@@ -162,13 +162,14 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 	}
 	var made []*openingpayable.OpeningPayable
 	first := map[payableKey]int{}
+	taken := bulkimport.NewTaken(req.DryRun && !retry, req.AssumeTaken)
 	for i := range rows {
 		d, ok := drafts[i]
 		if !ok {
 			continue
 		}
 		if len(d.reasons) == 0 {
-			d.reasons = clashes(d, i, first, posted, out, rows)
+			d.reasons = clashes(d, i, first, posted, taken, out, rows)
 		}
 		out[i].Notes = d.notes
 		if len(d.reasons) > 0 {
@@ -176,6 +177,7 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 			continue
 		}
 		out[i].State = bulkimport.StateCreated
+		out[i].Takes = []string{d.key().taken(d.clashField())}
 		if d.supplierID == "" { // a dry run assumes the supplier: nothing to post
 			continue
 		}
@@ -272,15 +274,21 @@ func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenant
 }
 
 // clashes is the natural-key rule for row i (final review I1): an entry already posted holds the key
-// (clashes_with naming that record), or an earlier row of the chunk that lands takes it (clashes_with naming
-// that row, and the record it posted). A row that does not clash takes its key.
-func clashes(d *payableDraft, i int, first map[payableKey]int, posted map[openingpayable.Key]openingpayable.ID, out []bulkimport.Landed, rows []ImportOpeningPayableRow) []bulkimport.Reason {
+// (clashes_with naming that record, and the row of an earlier chunk of the import that took the key), an
+// earlier chunk of the import took it (a dry run: naming that row; [bulkimport.Taken.First]), or an earlier
+// row of the chunk that lands takes it (clashes_with naming that row, and the record it posted). A row that
+// does not clash takes its key.
+func clashes(d *payableDraft, i int, first map[payableKey]int, posted map[openingpayable.Key]openingpayable.ID, taken bulkimport.Taken, out []bulkimport.Landed, rows []ImportOpeningPayableRow) []bulkimport.Reason {
 	reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: d.clashField()}
+	id, held := openingpayable.ID(""), false
 	if d.supplierID != "" {
-		if id, ok := posted[openingpayable.KeyOf(d.supplierID, d.kind, d.number, d.billDate)]; ok {
+		id, held = posted[openingpayable.KeyOf(d.supplierID, d.kind, d.number, d.billDate)]
+	}
+	if reason.Ref = taken.First(bulkimport.KindOpeningPayables, d.key().taken(d.clashField()), held); held || reason.Ref != nil {
+		if held {
 			reason.RecordID = id.String()
-			return []bulkimport.Reason{reason}
 		}
+		return []bulkimport.Reason{reason}
 	}
 	if j, earlier := first[d.key()]; earlier {
 		reason.Ref = &bulkimport.Ref{Kind: bulkimport.KindOpeningPayables, SourceKey: rows[j].Key}

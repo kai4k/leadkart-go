@@ -220,6 +220,7 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		return nil, nil, nil, fmt.Errorf("import suppliers: live gstins: %w", err)
 	}
 	clash := supplier.GSTINClashes(gstinDrafts, live)
+	earlierChunks(clash, gstinDrafts, live, bulkimport.NewTaken(req.DryRun && !retry, req.AssumeTaken))
 	var made []*supplier.Supplier
 	for i := range rows {
 		if out[i].State != "" {
@@ -247,6 +248,9 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		made = append(made, s)
 		out[i].ID, out[i].Notes, out[i].MissingFields = s.ID().String(), d.notes, s.MissingFields()
 		out[i].State = bulkimport.StateCreated
+		if g := d.details.GSTIN; g != "" && !d.inactive {
+			out[i].Takes = []string{bulkimport.TakenValue(supplier.FieldGSTIN, g)}
+		}
 		if len(out[i].MissingFields) > 0 {
 			out[i].State = bulkimport.StateIncomplete
 		}
@@ -262,14 +266,33 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 }
 
 // clashReason is rule 4 as a to-fix reason: the live supplier of the company that holds the GSTIN (that
-// record), or the earlier active row of the chunk that lands it (that row). The rule is
-// [supplier.GSTINClashes], the one create and update keep.
+// record) and the earlier row that took it (that row: of this chunk, or of an earlier chunk of the import,
+// [earlierChunks]). The rule is [supplier.GSTINClashes], the one create and update keep.
 func clashReason(c supplier.Clash) bulkimport.Reason {
-	if !c.Live.IsZero() {
-		return bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: supplier.FieldGSTIN, RecordID: c.Live.String()}
+	r := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: supplier.FieldGSTIN}
+	if c.FirstKey != "" {
+		r.Ref = &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: c.FirstKey}
 	}
-	return bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: supplier.FieldGSTIN,
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: c.FirstKey}}
+	if !c.Live.IsZero() {
+		r.RecordID = c.Live.String()
+	}
+	return r
+}
+
+// earlierChunks adds to clash the active drafts whose GSTIN an earlier chunk of the import took (taken): the
+// row that took it is their first, before any row of this chunk. A dry run landed nothing, so the GSTIN
+// clashes with that row; a commit names it beside the live supplier that holds the GSTIN, as the record
+// decides ([bulkimport.Taken.First]).
+func earlierChunks(clash map[int]supplier.Clash, drafts []supplier.Draft, live map[string]supplier.ID, taken bulkimport.Taken) {
+	for i, d := range drafts {
+		if !d.Active || d.GSTIN == "" {
+			continue
+		}
+		id, held := live[d.GSTIN]
+		if earlier := taken.First(bulkimport.KindSuppliers, bulkimport.TakenValue(supplier.FieldGSTIN, d.GSTIN), held); earlier != nil {
+			clash[i] = supplier.Clash{Live: id, FirstKey: earlier.SourceKey}
+		}
+	}
 }
 
 // membershipOf is the importing member as the supplier records its creator; empty for an operator.

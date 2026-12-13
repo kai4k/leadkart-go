@@ -105,6 +105,47 @@ func TestDecodeLanding_AssumeKeysAreForDryRunsOfKnownKinds(t *testing.T) {
 	}
 }
 
+// taken answers n values an earlier chunk took, each with the key of the row that took it.
+func taken(n int) map[string]string {
+	out := make(map[string]string, n)
+	for i := range n {
+		out[bulkimport.TakenValue("phone", fmt.Sprintf("+91980000%04d", i))] = fmt.Sprintf("C%d", i)
+	}
+	return out
+}
+
+// assume_taken carries the values earlier chunks of the import took, on a dry run and on a commit alike
+// (the commit names the earlier row beside the record it finds): at most one per row of a full chunk.
+func TestDecodeLanding_AssumeTakenBounded(t *testing.T) {
+	t.Parallel()
+	for _, dry := range []bool{true, false} {
+		_, got, ok := decodeLanding(t, body(t, 1, map[string]any{"dry_run": dry, "assume_taken": taken(bulkimport.MaxAssumeTaken)}))
+		require.True(t, ok, "dry run %v", dry)
+		require.Len(t, got.AssumeTaken, bulkimport.MaxAssumeTaken)
+	}
+
+	rec, _, ok := decodeLanding(t, body(t, 1, map[string]any{"assume_taken": taken(bulkimport.MaxAssumeTaken + 1)}))
+	require.False(t, ok)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Equal(t, map[string][]string{"assume_taken": {"too_many"}}, readProblem(t, rec).Errors)
+}
+
+// A taken value names a row by its source key: an empty value, or a key no row can carry, is refused.
+func TestDecodeLanding_AssumeTakenNamesRowsByTheirKeys(t *testing.T) {
+	t.Parallel()
+	for name, over := range map[string]map[string]string{
+		"empty value": {"": "C1"},
+		"empty key":   {bulkimport.TakenValue("phone", "+919800000001"): " "},
+		"long key":    {bulkimport.TakenValue("phone", "+919800000001"): strings.Repeat("k", bulkimport.MaxSourceKeyRunes+1)},
+		"NUL key":     {bulkimport.TakenValue("phone", "+919800000001"): "C\x001"},
+	} {
+		rec, _, ok := decodeLanding(t, body(t, 1, map[string]any{"assume_taken": over}))
+		require.False(t, ok, name)
+		require.Equal(t, http.StatusBadRequest, rec.Code, name)
+		require.Equal(t, map[string][]string{"assume_taken": {"invalid"}}, readProblem(t, rec).Errors, name)
+	}
+}
+
 func TestDecodeLanding_KeepsDecodesBounds(t *testing.T) {
 	t.Parallel()
 	rec, _, ok := decodeLanding(t, body(t, 0, map[string]any{"file_name": " "}))
@@ -123,13 +164,16 @@ func TestWriteLanded_WireShape(t *testing.T) {
 		{Index: 0, SourceKey: "S1", State: bulkimport.StateIncomplete, ID: "r1", MissingFields: completeness.GapsOf(completeness.KindProduct, []string{"hsn_code"}),
 			Notes: []completeness.Note{{Field: "gst_rate", Code: "gst_rate_not_active", Original: "12"}}},
 		{Index: 1, SourceKey: "B1", State: bulkimport.StateToFix, Reasons: []bulkimport.Reason{{Code: bulkimport.CodeWaitingFor, Ref: &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P9"}}}},
-		{Index: 2, SourceKey: "S2", State: bulkimport.StateToFix, Reasons: []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "gstin", RecordID: "r7"}}},
+		{Index: 2, SourceKey: "S2", State: bulkimport.StateToFix, Reasons: []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "gstin", RecordID: "r7",
+			Ref: &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "S1"}}}},
+		{Index: 3, SourceKey: "S3", State: bulkimport.StateCreated, ID: "r3", Takes: []string{`gstin:"07ABCDE1234F1Z5"`}},
 	}})
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.JSONEq(t, `{"import_id":"0190c000-0000-7000-8000-000000000001","results":[
 		{"index":0,"source_key":"S1","state":"incomplete","id":"r1","missing_fields":[{"field":"hsn_code","blocks":["quoting","invoicing"]}],"notes":[{"field":"gst_rate","code":"gst_rate_not_active","original":"12"}]},
 		{"index":1,"source_key":"B1","state":"to_fix","reasons":[{"code":"waiting_for","ref":{"kind":"products","source_key":"P9"}}]},
-		{"index":2,"source_key":"S2","state":"to_fix","reasons":[{"code":"clashes_with","field":"gstin","record_id":"r7"}]}]}`, rec.Body.String())
+		{"index":2,"source_key":"S2","state":"to_fix","reasons":[{"code":"clashes_with","field":"gstin","ref":{"kind":"suppliers","source_key":"S1"},"record_id":"r7"}]},
+		{"index":3,"source_key":"S3","state":"created","id":"r3","takes":["gstin:\"07ABCDE1234F1Z5\""]}]}`, rec.Body.String())
 
 	rec = httptest.NewRecorder()
 	bulkimporthttp.WriteLanded(rec, bulkimport.LandingResult{ImportID: minted})

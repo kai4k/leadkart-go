@@ -105,11 +105,14 @@ func (o operatorSignIn) RoundTrip(r *http.Request) (*http.Response, error) {
 // answer per row, in row order.
 type landedRows map[string]map[string][]bulkimport.Landed
 
-// recordingLander keeps every row's answer of one pass: the commits, or (dryRun) the dry runs.
+// recordingLander keeps every row's answer of one pass: the commits, or (dryRun) the dry runs. A dry-run
+// chunk sent again (its first row the previous chunk's of the kind: the importer sends back what an earlier
+// chunk took, or cuts the chunk) replaces that chunk's answers.
 type recordingLander struct {
 	next   importrun.Lander
 	dryRun bool
 	landed landedRows
+	last   map[string][]bulkimport.Landed // each kind's latest chunk answers
 }
 
 func (l *recordingLander) Land(ctx context.Context, kind string, req client.Request) (client.Answer, error) {
@@ -120,6 +123,15 @@ func (l *recordingLander) Land(ctx context.Context, kind string, req client.Requ
 	if l.landed[kind] == nil {
 		l.landed[kind] = map[string][]bulkimport.Landed{}
 	}
+	if prev := l.last[kind]; len(prev) > 0 && len(ans.Results) > 0 && prev[0].SourceKey == ans.Results[0].SourceKey {
+		for _, r := range prev { // the chunk sent again: its later answer is its
+			l.landed[kind][r.SourceKey] = l.landed[kind][r.SourceKey][:len(l.landed[kind][r.SourceKey])-1]
+		}
+	}
+	if l.last == nil {
+		l.last = map[string][]bulkimport.Landed{}
+	}
+	l.last[kind] = ans.Results
 	for _, r := range ans.Results {
 		l.landed[kind][r.SourceKey] = append(l.landed[kind][r.SourceKey], r)
 	}
@@ -352,8 +364,8 @@ var wantFirstRun = map[string]sheetCounts{
 	lineOf("Suppliers", "suppliers"):            {Created: 20, ToFix: 1},                // S-NOSTATE
 	lineOf("Products", "products"):              {Created: 61, Incomplete: 2, ToFix: 2}, // P-GST12 (12% is off the seeded slabs), P-NOHSN; P-NONAME, P-SKUCLASH
 	lineOf("Batches", "batches"):                {Created: 121, ToFix: 2},               // B-WAITING, B-FRACTION
-	lineOf("Customers", "customers"):            {Created: 40, ToFix: 1},                // C-NONAME
-	lineOf("Customers", "customer_accounts"):    {Created: 40, ToFix: 1},                // C-NONAME's account waits for its customer
+	lineOf("Customers", "customers"):            {Created: 40, ToFix: 2},                // C-NONAME, C-PHONECLASH
+	lineOf("Customers", "customer_accounts"):    {Created: 40, ToFix: 2},                // their accounts wait for their customers
 	lineOf("Open bills", "opening_receivables"): {Created: 81, ToFix: 3},                // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
 	lineOf("Open bills", "opening_payables"):    {Created: 40},
 }
@@ -416,13 +428,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 				t.Errorf("%s: %d rows taken, %d counted, %d answered", line, taken, first[line].rows(), answered)
 				continue
 			}
-			// The dry run foretold each row, not only the line's counts.
-			committed, foretold := landed.answersOf(t, s, k), dryLanded.answersOf(t, s, k)
-			for i, a := range committed {
-				if d := foretold[i]; d.L.State != a.L.State {
-					t.Errorf("%s row %d: the dry run answered %s, the commit %s", line, a.Row.Number, d.L.State, a.L.State)
-				}
-			}
+			wantForetold(t, line, dryLanded.answersOf(t, s, k), landed.answersOf(t, s, k))
 		}
 	}
 	for _, p := range workbooktest.ProblemRows() {
@@ -636,6 +642,36 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	}
 }
 
+// wantForetold checks that the dry run answered each row of a (sheet, kind) as the commit did: the same state
+// and reasons, each naming the same field and row (the commit names the records it made too, which a dry
+// run never makes).
+func wantForetold(t *testing.T, line string, dry, commit []answered) {
+	t.Helper()
+	if len(dry) != len(commit) {
+		t.Errorf("%s: the dry run answered %d rows, the commit %d", line, len(dry), len(commit))
+		return
+	}
+	for i, a := range commit {
+		d := dry[i]
+		if d.L.State != a.L.State || !slices.Equal(reasonsNamed(d.L.Reasons), reasonsNamed(a.L.Reasons)) {
+			t.Errorf("%s row %d: the dry run answered %s %v, the commit %s %v", line, a.Row.Number, d.L.State, reasonsNamed(d.L.Reasons), a.L.State, reasonsNamed(a.L.Reasons))
+		}
+	}
+}
+
+// reasonsNamed is each reason's code, field and the row it names, without the record.
+func reasonsNamed(rs []bulkimport.Reason) []string {
+	out := make([]string, 0, len(rs))
+	for _, r := range rs {
+		s := r.Code + " " + r.Field
+		if r.Ref != nil {
+			s += " " + string(r.Ref.Kind) + ":" + r.Ref.SourceKey
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 // problemKind is the kind that judged a generator problem row: a customer's problem is the CRM customer's
 // (its account only waits), an open bill's is the receivable's (the generator's problem bills are a
 // customer's); every other sheet lands as one kind.
@@ -663,5 +699,80 @@ func waitForImports(t *testing.T, f e2eFixture, token string, kinds []string, ru
 			last = decodeInto[importsports.ListImportsResponse](t, r.body).Imports
 			return len(last) == runs && !slices.ContainsFunc(last, func(l importsports.ImportLogEntryDto) bool { return l.Status != "done" })
 		})
+	}
+}
+
+// The dry run predicts the commit when a repeat spans chunks: the Customers sheet holds bulkimport.MaxRows
+// customers, so the customer that repeats the first one's phone is row MaxRows+1, the first of the sheet's
+// second chunk; the Open bills sheet's receivables run past one chunk, so the bill posted again under
+// another key sits in the second chunk too. Each is to fix, clashes_with naming the first row, on the dry
+// run as on the commit (which names the record as well), and every row of the dry run equals the commit's.
+func TestE2E_WorkbookImport_RepeatsAcrossChunks(t *testing.T) {
+	f, company := newWorkbookWorld(t)
+	runImportLog(t, f, companyPolicyHandlers(f.Pool)...)
+	inventory := inventoryadapters.NewPolicyReplicaRepository(f.Pool, pg.NewTransactor(f.Pool))
+	waitFor(t, "the seeded policy in Inventory's replica", func() bool {
+		v, err := inventory.ReadPolicy(t.Context(), tenant.ID(company.TenantID))
+		return err == nil && v.Version == 1 && len(v.Policy.Tax.GSTRates) == 4
+	})
+	path := workbooktest.Write(t, workbooktest.Build(20261214, workbooktest.Size{
+		Suppliers: 2, Products: 2, BatchesPerProduct: 1, Customers: bulkimport.MaxRows, BillsPerParty: 1, Problems: true,
+	}))
+	im := newImporter(t, f, company, path)
+	if got := im.sheet(t, "Customers").Rows[bulkimport.MaxRows].Members["source_key"]; got != workbooktest.KeyCustomerPhoneClash {
+		t.Fatalf("Customers row %d is %s, want %s", bulkimport.MaxRows+1, got, workbooktest.KeyCustomerPhoneClash)
+	}
+	bills := im.sheet(t, "Open bills")
+	receivables := kindOf(t, bills, string(bulkimport.KindOpeningReceivables))
+	var taken []string
+	for _, r := range bills.Rows {
+		if takes(receivables, r) {
+			taken = append(taken, r.Members["source_key"])
+		}
+	}
+	if i := slices.Index(taken, workbooktest.KeyBillSuffixed); i < bulkimport.MaxRows || taken[0] != workbooktest.KeyBillDuplicate {
+		t.Fatalf("the repeated bill is receivable %d of %d, the first %s: want it in the second chunk and %s first", i+1, len(taken), taken[0], workbooktest.KeyBillDuplicate)
+	}
+
+	dry, dryLanded := im.run(t, true)
+	first, landed := im.run(t, false)
+	for _, s := range im.book.Sheets {
+		for _, k := range s.Sheet.Kinds {
+			line := lineOf(s.Sheet.Name, k.Kind)
+			if dry[line] != first[line] {
+				t.Errorf("%s: the dry run answered %+v, the commit %+v", line, dry[line], first[line])
+			}
+			wantForetold(t, line, dryLanded.answersOf(t, s, k), landed.answersOf(t, s, k))
+		}
+	}
+	for _, p := range workbooktest.ProblemRows() {
+		for _, pass := range []landedRows{dryLanded, landed} {
+			answers := pass[problemKind(p)][p.SourceKey]
+			if len(answers) == 0 {
+				t.Fatalf("no answer for %s %s", p.Sheet, p.SourceKey)
+			}
+			wantProblem(t, p, answers[len(answers)-1])
+		}
+	}
+	for _, c := range []struct {
+		kind, key, field string
+		first            bulkimport.Ref
+	}{
+		{string(bulkimport.KindCustomers), workbooktest.KeyCustomerPhoneClash, "phone", bulkimport.Ref{Kind: bulkimport.KindCustomers, SourceKey: "C0001"}},
+		{string(bulkimport.KindOpeningReceivables), workbooktest.KeyBillSuffixed, "bill_number",
+			bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: workbooktest.KeyBillDuplicate}},
+	} {
+		for pass, rows := range map[string]landedRows{"dry run": dryLanded, "commit": landed} {
+			answers := rows[c.kind][c.key]
+			l := answers[len(answers)-1]
+			i := slices.IndexFunc(l.Reasons, func(r bulkimport.Reason) bool { return r.Code == bulkimport.CodeClashesWith && r.Field == c.field })
+			if l.State != bulkimport.StateToFix || i < 0 || l.Reasons[i].Ref == nil || *l.Reasons[i].Ref != c.first {
+				t.Errorf("%s of %s %s = %+v, want to_fix clashes_with on %s naming %+v", pass, c.kind, c.key, l, c.field, c.first)
+				continue
+			}
+			if made := l.Reasons[i].RecordID != ""; made != (pass == "commit") {
+				t.Errorf("%s of %s %s names record %q: only the commit names the record it made", pass, c.kind, c.key, l.Reasons[i].RecordID)
+			}
+		}
 	}
 }

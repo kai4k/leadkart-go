@@ -110,6 +110,9 @@ type Landed struct {
 	Reasons []Reason `json:"reasons,omitzero"`
 	// Notes say what Go did to values it could not keep (an invalid optional field left empty).
 	Notes []completeness.Note `json:"notes,omitzero"`
+	// Takes are the unique values a created or incomplete row takes ([TakenValue]): a later chunk of the
+	// import sends each back in assume_taken, with this row's source key, unless an earlier row took it.
+	Takes []string `json:"takes,omitzero"`
 }
 
 // Names reports whether the row's reasons or notes name field: a kind adds a note only for a field
@@ -143,6 +146,11 @@ type LandingRequest[R any] struct { // arch-test:bare-any-generic — R is the k
 	// earlier sheets (a link to one counts as resolved) and of earlier chunks of this sheet (a repeat
 	// is duplicate_in_workbook). At most [MaxAssumeKeys] in all.
 	AssumeKeys map[Kind][]string `json:"assume_keys,omitzero"`
+	// AssumeTaken (dry runs and commits) are the unique values earlier chunks of this import took, each
+	// with the source key of the row that took it first, as their answers' takes named them ([Taken]): a
+	// row of this chunk that takes one again clashes with that row (clashes_with, ref). At most
+	// [MaxAssumeTaken].
+	AssumeTaken map[string]string `json:"assume_taken,omitzero"`
 	// Rows are the chunk's rows, 1 to [MaxRows]; a row's index in the answer is its place here.
 	Rows []R `json:"rows"`
 }

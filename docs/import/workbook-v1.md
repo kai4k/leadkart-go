@@ -74,6 +74,16 @@ A dry run writes nothing, so a sheet's dry run cannot see the rows earlier sheet
 
 The bound is per link column: a chunk of 500 rows references at most 500 parents in each of its link columns (two on Batches, one on Products and Open bills) and repeats at most 500 of its own keys, so the worst chunk, a full Batches chunk, needs 1,500 and the cap always fits. The keys count toward the 1 MiB body limit like the rows (`413 import_chunk_too_large`); a chunk with long keys is sent in fewer rows. A commit never carries `assume_keys`: it sees what earlier commits landed.
 
+### Unique values across chunks: `assume_taken`
+
+A sheet goes in chunks of at most 500 rows, and a unique value can repeat across them: a customer's phone, a supplier's GSTIN (an active row), a product's SKU, a batch number under its product, an opening bill's natural key (party, bill number, bill date) or a party's one opening difference. A commit sees the earlier chunk's record; a dry run lands nothing, so without help it would call the repeat created. Go judges the values, the importer only carries them (owner, 2026-12-14):
+
+- every created or incomplete row's answer names the values it takes, `takes`: opaque strings the importer never reads;
+- a chunk carries `assume_taken`, `{value: source_key}`: the values its rows take that an earlier chunk of the same import took, each with the row that took it first. Go answers such a row `to_fix` `clashes_with` with `ref` naming that row, as it answers a repeat inside one chunk. On a dry run the earlier row stands for the record it would land; on a commit the record decides and the reason names it too (`record_id`);
+- the importer learns a chunk's values from its first dry-run answer, so a dry-run chunk whose rows take a value an earlier chunk took is sent a second time with them. It also cuts a chunk so that its rows and every value they could send back fit the body limit, and the commit sends the same chunks with the values the earlier commits took.
+
+At most 500 values a chunk (one per row; more is `400 import_request_invalid`, `errors: {assume_taken: ["too_many"]}`). The dry run and the commit of one workbook against one company then answer every row alike, the repeat naming the first row by its source key on both.
+
 ## When a sheet fails
 
 Both importers send every sheet's dry run first, in link order, then every sheet's commit in the same order, with the same chunks and import ids. They differ on a failure (Go answering a chunk with a failure, or with an answer that is not the contract):

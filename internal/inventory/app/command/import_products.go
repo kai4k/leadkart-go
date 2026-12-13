@@ -195,7 +195,7 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 		drafts[i].sku = sku
 		refs = append(refs, makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)})
 	}
-	if err := h.clashes(ctx, c.tenantID, req.Rows, res, drafts); err != nil {
+	if err := h.clashes(ctx, c.tenantID, c.taken, req.Rows, res, drafts); err != nil {
 		return nil, nil, err
 	}
 	versioned, err := h.policy.ReadPolicy(ctx, c.tenantID)
@@ -235,13 +235,15 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 		gaps := p.MissingFields(required)
 		notes = append(notes, dropped...)
 		res[i].State, res[i].ID, res[i].MissingFields, res[i].Notes = landedState(gaps), p.ID().String(), gaps, notes
+		res[i].Takes = []string{bulkimport.TakenValue(importFieldSKU, drafts[i].sku)}
 	}
 	return res, drafts, nil
 }
 
 // clashes marks to fix every row whose SKU another product holds (any product of the company,
-// active or not: a SKU never frees up) or an earlier row of the chunk takes.
-func (h ImportProductsHandler) clashes(ctx context.Context, tid tenant.ID, rows []ImportProductRow, res []bulkimport.Landed, drafts []productDraft) error {
+// active or not: a SKU never frees up) or an earlier row of the chunk takes; a SKU an earlier chunk of the
+// import took (taken) names that chunk's row too (beside the product on a commit).
+func (h ImportProductsHandler) clashes(ctx context.Context, tid tenant.ID, taken bulkimport.Taken, rows []ImportProductRow, res []bulkimport.Landed, drafts []productDraft) error {
 	var skus []string
 	for i := range rows {
 		if res[i].State == "" {
@@ -261,8 +263,13 @@ func (h ImportProductsHandler) clashes(ctx context.Context, tid tenant.ID, rows 
 			continue
 		}
 		sku := drafts[i].sku
-		if id, ok := held[sku]; ok {
-			toFix(res, i, bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: importFieldSKU, RecordID: id.String()})
+		id, ok := held[sku]
+		if earlier := taken.First(bulkimport.KindProducts, bulkimport.TakenValue(importFieldSKU, sku), ok); ok || earlier != nil {
+			reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: importFieldSKU, Ref: earlier}
+			if ok {
+				reason.RecordID = id.String()
+			}
+			toFix(res, i, reason)
 			continue
 		}
 		if j, ok := first[sku]; ok {
