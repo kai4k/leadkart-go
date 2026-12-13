@@ -9,6 +9,9 @@
 -- amount, and its number (the voucher's) is optional. It counts in the party's balance as a negative
 -- opening bill does and, like one, is never listed, aged or reminded of; no payment is ever allocated to
 -- it (the application refuses one; on a payable the paid CHECK already holds settlement to open_paise > 0).
+-- The two sides read it differently, as they read a negative opening: a customer's covers its open
+-- opening bills on the read side (orders.opening_cover, preflight m16), while a supplier's stays on
+-- account and the supplier's opening bills stay due in full (their due alert names it).
 --
 -- A bill may have no number either: MARG keeps bills of invoice type I without one. Rows land with notes
 -- and are held only when landing would corrupt data, so such a bill is posted, incomplete (bill_number

@@ -6355,6 +6355,11 @@ paths:
         - `customer`: leads at stage converted only (a lead's own `missing_fields` names every
           action-blocking field at any stage, but the counts, like `GET /crm/leads?missing=`, read the
           customers).
+        - `opening_receivable`: what customers still owe from the old books (the opening rows
+          `GET /orders/receivables` lists, after the cover of their opening credits); field `bill_number`
+          (a bill imported without one; blocks nothing). Lane OA round 1.
+        - `opening_payable`: what the company still owes its suppliers from the old books (the opening rows
+          `GET /purchase/payables` lists); field `bill_number`, as above.
 
         `fields`: every field some record misses, across kinds, each with its `kind`, `records` (how many
         miss it) and `blocks` (the actions it blocks, from the gap table every record's
@@ -6366,6 +6371,8 @@ paths:
         - `supplier` field X: `GET /purchase/suppliers?missing=X&active=active` (the list's default is
           every supplier; the count is active ones only).
         - `customer` field X: `GET /crm/leads?missing=X` (converted leads).
+        - `opening_receivable` field `bill_number`: `GET /orders/receivables?missing=bill_number`.
+        - `opening_payable` field `bill_number`: `GET /purchase/payables?missing=bill_number`.
 
         Go owns the order of `fields`, and a client keeps it: fields that block an action first, then the
         most `records` first, then the kind's order above, then the gap table's field order.
@@ -6411,13 +6418,16 @@ paths:
         `customer_lead_id` (400 `invalid_customer_lead_id`), `customer` (starts-with, same rules as the
         order list). An opening credit (an advance received) is never listed: it covers its customer's open
         opening receivables oldest first (`credit_applied_paise`), and a row it clears is not listed.
-        Gate `orders.payments.read`.
+        `missing=bill_number` narrows to the opening bills imported without a number (Complete your data;
+        the `opening_receivable` count of `GET /data-completeness` is exactly these rows); any other value
+        is 400 `invalid_missing_filter`. Gate `orders.payments.read`.
       x-required-permissions: [orders.payments.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/XTenantId'
         - { name: status, in: query, required: false, schema: { type: string, enum: [not_due, due_soon, due_today, overdue] } }
+        - { name: missing, in: query, required: false, schema: { type: string, enum: [bill_number] }, description: 'Only the opening bills without a number.' }
         - { name: bucket, in: query, required: false, schema: { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+] } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
@@ -6485,6 +6495,46 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`opening_receivable_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    patch:
+      tags: [orders]
+      summary: Fill the number of an opening bill imported without one
+      description: |
+        Complete your data (lane OA round 1): sets `bill_number` on a bill (`kind: bill`) the workbook
+        import landed without a number (its `missing_fields` names `bill_number`). Fill-only: a bill that has
+        a number (the old books' history, or one filled before) answers 422 `field_already_set`
+        (`errors.bill_number: [field_already_set]`) and nothing changes; the same number again changes
+        nothing. A number the customer's bill of the same `bill_date` already has is 409 `bill_number_taken`
+        (`errors.bill_number: [bill_number_taken]`), nothing written. A difference or an on-account receipt is
+        422 `validation_failed` (`errors.bill_number: [not_a_bill]`); an empty or absent number is
+        `[required]`, one over 100 characters `[invalid]`. The write is audited. Answers the opening
+        receivable as `GET` does (ADR 0074) to a caller who may read it (`orders.payments.read`), else 204.
+        Unknown: 404 `opening_receivable_not_found`. Gate `orders.customers.import` (who imports the Open
+        bills of customers).
+      x-required-permissions: [orders.customers.import]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/OpeningReceivableId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FillOpeningBillNumberRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The opening receivable, as `GET /orders/opening-receivables/{openingReceivableId}` returns it (ADR 0074)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpeningReceivableDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_opening_receivable_id`, or a body that is not JSON", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`opening_receivable_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: '`bill_number_taken` (`errors.bill_number: [bill_number_taken]`): the customer''s bill of that date has this number.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: '`field_already_set` (`errors.bill_number: [field_already_set]`) or `validation_failed` (`errors.bill_number`: `required`, `invalid`, `not_a_bill`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/opening-receivables/{openingReceivableId}/payments:
@@ -9275,6 +9325,71 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/purchase/opening-payables/{openingPayableId}:
+    get:
+      tags: [purchase]
+      summary: One opening payable
+      description: |
+        What the company owed a supplier at the cut-over to LeadKart, imported from its old books (workbook
+        importer): an open bill (`kind: bill`), the ledger difference (`kind: difference`) or an on-account
+        payment (`kind: on_account`), with what was paid against it and what is still owed. Its
+        `missing_fields` names `bill_number` for a bill imported without one (lane OA round 1). Unknown: 404
+        `opening_payable_not_found`. Gate `purchase.payments.read`, as the payables list.
+      x-required-permissions: [purchase.payments.read]
+      parameters:
+        - { $ref: '#/components/parameters/OpeningPayableId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The opening payable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpeningPayableDto' }
+        '400': { description: '`invalid_id`', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: '`opening_payable_not_found`', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    patch:
+      tags: [purchase]
+      summary: Fill the number of an opening bill imported without one
+      description: |
+        Complete your data (lane OA round 1): sets `bill_number` on a bill (`kind: bill`) the workbook
+        import landed without a number. Fill-only: a bill that has a number answers 422 `field_already_set`
+        (`errors.bill_number: [field_already_set]`) and nothing changes; the same number again changes
+        nothing. A number the supplier's bill of the same `bill_date` already has is 409 `bill_number_taken`
+        (`errors.bill_number: [bill_number_taken]`), nothing written. A difference or an on-account payment is
+        422 `validation_failed` (`errors.bill_number: [not_a_bill]`); an empty or absent number is
+        `[required]`, one over 100 characters `[invalid]`. The write is audited and moves `version`.
+        Answers the opening payable as `GET` does (ADR 0074) to a caller who may read it
+        (`purchase.payments.read`), else 204. Unknown: 404 `opening_payable_not_found`. Gate
+        `purchase.suppliers.import` (who imports the Open bills of suppliers).
+      x-required-permissions: [purchase.suppliers.import]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/OpeningPayableId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FillOpeningBillNumberRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The opening payable, as `GET /purchase/opening-payables/{openingPayableId}` returns it (ADR 0074)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpeningPayableDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: '`invalid_id`, or a body that is not JSON', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: '`opening_payable_not_found`', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: '`bill_number_taken` (`errors.bill_number: [bill_number_taken]`): the supplier''s bill of that date has this number.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: '`field_already_set` (`errors.bill_number: [field_already_set]`) or `validation_failed` (`errors.bill_number`: `required`, `invalid`, `not_a_bill`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/opening-payables/bulk/retry:
     post:
       tags: [purchase]
@@ -10178,8 +10293,15 @@ paths:
         The open bills and the open opening payables (what was owed at the cut-over to LeadKart, `kind:
         opening_bill`), earliest due first (keyset on `(due_on, id)`). `bucket` narrows to an ageing
         bucket by days past due at `as_of` (default today in IST): `not_due`, `1_15`, `16_30`, `31_60`,
-        `over_60`. Red means overdue only. Gate `purchase.payments.read`.
+        `over_60`. Red means overdue only. `missing=bill_number` narrows to the opening bills imported without
+        a number (Complete your data; the `opening_payable` count of `GET /data-completeness` is exactly these
+        rows); any other value is 400 `invalid_missing_filter`. Gate `purchase.payments.read`.
       parameters:
+        - name: missing
+          in: query
+          required: false
+          description: Only the opening bills without a number.
+          schema: { type: string, enum: [bill_number] }
         - name: bucket
           in: query
           required: false
@@ -10953,6 +11075,11 @@ components:
       schema: { type: string, format: uuid }
     OpeningReceivableId:
       name: openingReceivableId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    OpeningPayableId:
+      name: openingPayableId
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -13795,7 +13922,7 @@ components:
       required: [field, blocks]
       description: 'One missing field of an incomplete record (workbook importer) and the actions it blocks. An action that needs the field answers 422 `missing_field` naming the record and the field.'
       properties:
-        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number; supplier: drug_licence, mfg_licence; customer: phone, pincode, address, state_code; company: gstin, state, pan, drug_licence, phone, address).' }
+        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number; supplier: drug_licence, mfg_licence; customer: phone, pincode, address, state_code; opening_receivable, opening_payable: bill_number; company: gstin, state, pan, drug_licence, phone, address).' }
         blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing, receiving_goods] }, description: 'Empty: the gap is only shown.' }
 
     BulkLandingProductsRequest:
@@ -14531,7 +14658,7 @@ components:
             type: object
             required: [kind, total, incomplete]
             properties:
-              kind: { type: string, enum: [product, batch, supplier, customer] }
+              kind: { type: string, enum: [product, batch, supplier, customer, opening_receivable, opening_payable] }
               total: { type: integer, format: int64, minimum: 0, description: 'Records of the kind the counts read (batch: batches).' }
               incomplete: { type: integer, format: int64, minimum: 0, description: 'Records that miss at least one field (batch: batches).' }
         fields:
@@ -14543,7 +14670,7 @@ components:
               - type: object
                 required: [kind, records]
                 properties:
-                  kind: { type: string, enum: [product, batch, supplier, customer] }
+                  kind: { type: string, enum: [product, batch, supplier, customer, opening_receivable, opening_payable] }
                   records: { type: integer, format: int64, minimum: 1, description: 'The rows the kind''s list ?missing= filter opens (batch: the products with a batch missing the field).' }
         to_fix:
           type: array
@@ -15274,7 +15401,7 @@ components:
 
     OpeningReceivableDto:
       type: object
-      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, received_paise, credit_applied_paise, outstanding_paise, status, days_past_due, import_id, created_at, payments]
+      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, received_paise, credit_applied_paise, outstanding_paise, status, days_past_due, import_id, created_at, payments, missing_fields]
       properties:
         id:                   { type: string, format: uuid }
         customer_lead_id:     { type: string, format: uuid }
@@ -15290,12 +15417,44 @@ components:
         received_paise:       { type: integer, format: int64, description: Payments received less refunds. }
         credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The part the customer''s opening credits cover, oldest first, read-side.' }
         outstanding_paise:    { type: integer, format: int64, description: 'open − received − credit_applied; negative for an unused credit.' }
-        status:               { type: string, enum: [paid, not_due, due_soon, due_today, overdue] }
+        status:               { type: string, enum: [paid, not_due, due_soon, due_today, overdue, on_account], description: '`on_account` for an on-account receipt (label it On account): a credit, never due.' }
         days_past_due:        { type: integer, minimum: 0 }
         bucket:               { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+], description: 'Absent for a credit: it is never aged.' }
         import_id:            { type: string, format: uuid }
         created_at:           { type: string, format: date-time }
         payments:             { type: array, items: { $ref: '#/components/schemas/PaymentDto' } }
+        missing_fields:       { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: 'What the import left missing: `bill_number` for a bill imported without one (it blocks nothing; fill it with PATCH). Empty otherwise.' }
+
+    OpeningPayableDto:
+      type: object
+      required: [id, supplier_id, supplier_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, paid_paise, outstanding_paise, import_id, version, created_at, updated_at, missing_fields]
+      description: 'What the company owed a supplier at the cut-over to LeadKart, imported from its old books (lane OA round 1).'
+      properties:
+        id:                { type: string, format: uuid }
+        supplier_id:       { type: string, format: uuid }
+        supplier_name:     { type: string }
+        kind:              { type: string, enum: [bill, difference, on_account], description: '`on_account` is an on-account payment of the old books (label it On-account payment): a credit on the supplier''s account, never due, aged or paid.' }
+        number:            { type: string, description: 'The old books'' bill or voucher number; empty for a difference, maybe for a bill (then incomplete) or an on-account payment.' }
+        bill_date:         { type: string, format: date }
+        due_on:            { type: string, format: date }
+        terms_days:        { type: integer, minimum: 0, maximum: 365 }
+        bill_amount_paise: { type: [integer, 'null'], format: int64, description: The bill's full amount when the old books had it (information only). }
+        open_paise:        { type: integer, format: int64, description: 'Open at the cut-over; negative is an advance or an on-account payment (a credit).' }
+        paid_paise:        { type: integer, format: int64, minimum: 0, description: Supplier payments allocated to it. }
+        outstanding_paise: { type: integer, format: int64, description: 'open − paid; negative for a credit.' }
+        import_id:         { type: string, format: uuid }
+        version:           { type: integer, format: int64, minimum: 1 }
+        created_at:        { type: string, format: date-time }
+        updated_at:        { type: string, format: date-time }
+        missing_fields:    { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: 'What the import left missing: `bill_number` for a bill imported without one (it blocks nothing; fill it with PATCH). Empty otherwise.' }
+
+    FillOpeningBillNumberRequest:
+      type: object
+      required: [bill_number]
+      additionalProperties: false
+      description: 'The number of an opening bill imported without one (fill-only).'
+      properties:
+        bill_number: { type: string, minLength: 1, maxLength: 100, description: 'Trimmed; the old books'' bill number.' }
 
     PaymentReminderDto:
       type: object
