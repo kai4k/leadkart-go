@@ -215,7 +215,8 @@ func TestArch_NoCrossSchemaJoins(t *testing.T) {
 // The gate reads every statement of every Up section in order, not only the
 // CREATE TABLE text: a later `ALTER TABLE … DROP CONSTRAINT <pk>` (or a DROP
 // COLUMN of a key column) with no ADD PRIMARY KEY after it leaves the table
-// without a key (X4E-5 N-1, Task X5).
+// without a key (X4E-5 N-1, Task X5). A CREATE TABLE in a Down section
+// rebuilds a table on rollback and needs its own key too (`down:<table>`).
 func TestArch_EveryTableHasPrimaryKey(t *testing.T) {
 	t.Parallel()
 	runGate(t, "TestArch_EveryTableHasPrimaryKey", checkEveryTableHasPrimaryKey)
@@ -248,25 +249,37 @@ var (
 
 func checkEveryTableHasPrimaryKey(t *testing.T, root, _ string) []finding {
 	t.Helper()
-	tables := finalTableKeys(t, filepath.Join(root, "migrations"))
+	tables, downs := finalTableKeys(t, filepath.Join(root, "migrations"))
 	var out []finding
 	for table, k := range tables {
 		if k.name == "" {
 			out = append(out, finding{key: table, msg: "has no PRIMARY KEY once every migration has run (created in " + k.created + ", key last changed in " + k.changed + ")"})
 		}
 	}
+	for _, d := range downs {
+		if d.key.name == "" {
+			out = append(out, finding{key: "down:" + d.table, msg: "is created with no PRIMARY KEY by the Down section of " + d.key.created})
+		}
+	}
 	return out
 }
 
+// downTable is a table a Down section creates, with the key its CREATE TABLE gives it.
+type downTable struct {
+	table string
+	key   *tableKey
+}
+
 // finalTableKeys replays the Up section of every migration in dir, in filename order, and returns each
-// table that still exists with what is left of its primary key.
-func finalTableKeys(t *testing.T, dir string) map[string]*tableKey {
+// table that still exists with what is left of its primary key, and every table a Down section creates.
+func finalTableKeys(t *testing.T, dir string) (map[string]*tableKey, []downTable) {
 	t.Helper()
 	entries, err := readDirSafe(dir)
 	if err != nil {
 		t.Fatalf("read %s: %v", dir, err)
 	}
 	tables := map[string]*tableKey{}
+	var downs []downTable
 	for _, e := range entries { // os.ReadDir sorts by name: goose's order
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
 			continue
@@ -275,10 +288,14 @@ func finalTableKeys(t *testing.T, dir string) map[string]*tableKey {
 		if err != nil {
 			t.Fatalf("read %s: %v", e.Name(), err)
 		}
-		up, _ := splitGooseUpDown(string(raw))
+		up, down := splitGooseUpDown(string(raw))
 		replayKeys(tables, e.Name(), stripSQLComments(up))
+		for _, m := range pkCreateRE.FindAllStringSubmatch(stripSQLComments(down), -1) {
+			table := strings.ToLower(m[1])
+			downs = append(downs, downTable{table, createdKey(table, m[2], e.Name())})
+		}
 	}
-	return tables
+	return tables, downs
 }
 
 // replayKeys applies one migration's CREATE TABLE, ALTER TABLE and DROP TABLE statements, in the order they appear.
