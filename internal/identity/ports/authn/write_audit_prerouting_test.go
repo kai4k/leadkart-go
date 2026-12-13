@@ -375,9 +375,9 @@ func TestAuditRefusalsBeforeRouting_OneSweepIsOneBatch(t *testing.T) {
 	}
 }
 
-// Review AUD N2-2, N2-3, N3-1: a summary is never lost, only delayed, and never doubled. A sweep whose
-// batch fails sends the same rows again at the next sweep, each window its own row, counted as deferred
-// once however often it fails.
+// Review AUD N2-2, N2-3, N3-1: a failed sweep loses no summary, only delays it, and never doubles it.
+// A sweep whose batch fails sends the same rows again at the next sweep, each window its own row,
+// counted as deferred once however often it fails.
 func TestAuditRefusalsBeforeRouting_AFailedSweepSendsTheSameRowsAgain(t *testing.T) {
 	t.Parallel()
 	var rows writeLog
@@ -568,4 +568,101 @@ func TestAuditRefusalsBeforeRouting_ASummaryWaitsForAFreeSlot(t *testing.T) {
 			t.Fatalf("summaries = %+v, want the member's one summary of 5", got)
 		}
 	})
+}
+
+// floodPeople has each of n people (bearer token base+i) spend their budget and be suppressed once in
+// the current window, writing nothing else.
+func floodPeople(t *testing.T, h http.Handler, base, n int) {
+	t.Helper()
+	for p := range n {
+		for range authn.RefusalRowsPerMinute + 1 {
+			r := refusedReq(t, "429")
+			r.Header.Set("Authorization", "Bearer "+strconv.Itoa(base+p))
+			serveAudit(t, h, r)
+		}
+	}
+}
+
+// sweepAgain moves to the next window and refuses one write of a person not in the flood, which runs
+// the sweep.
+func sweepAgain(t *testing.T, h http.Handler, clock *stepClock) {
+	t.Helper()
+	clock.advance(time.Minute)
+	r := refusedReq(t, "429")
+	r.Header.Set("Authorization", "Bearer 999999999999")
+	serveAudit(t, h, r)
+}
+
+// Review AUD M4-1: a sweep writes at most RefusalSummaryBatchMax summary rows, oldest window first;
+// the rest wait for the next sweep.
+func TestAuditRefusalsBeforeRouting_ASweepWritesAtMostItsBatch(t *testing.T) {
+	t.Parallel()
+	summaries := &summaryLog{}
+	clock := &stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	h := preRouteWorld{people: true, record: func(context.Context, authn.WriteRecord) {}, counts: &refusalCounts{}, clock: clock, summaries: summaries}.handler()
+	floodPeople(t, h, 100000000000, authn.RefusalSummaryBatchMax+1)
+	sweepAgain(t, h, clock)
+	sweepAgain(t, h, clock)
+	if len(summaries.batches) != 2 || len(summaries.batches[0]) != authn.RefusalSummaryBatchMax || len(summaries.batches[1]) != 1 {
+		t.Fatalf("summary batches of %v rows, want %d then 1", batchSizes(summaries), authn.RefusalSummaryBatchMax)
+	}
+	if last := summaries.batches[1][0].PersonID; last != "0190a000-0000-7000-8000-"+strconv.Itoa(100000000000+authn.RefusalSummaryBatchMax) {
+		t.Fatalf("the row left for the second sweep is %s's, want the last person's in order", last)
+	}
+}
+
+// Review AUD M4-1: at most RefusalSummaryPendingMax summary rows wait for a sweep; a row that finds
+// them full is dropped and counted (reason dropped), and the ones waiting are all written.
+func TestAuditRefusalsBeforeRouting_PendingSummariesAreBounded(t *testing.T) {
+	t.Parallel()
+	summaries := &summaryLog{}
+	counts := &refusalCounts{}
+	clock := &stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	h := preRouteWorld{people: true, record: func(context.Context, authn.WriteRecord) {}, counts: counts, clock: clock, summaries: summaries}.handler()
+	floodPeople(t, h, 100000000000, authn.RefusalSummaryPendingMax+1)
+	for range authn.RefusalSummaryPendingMax/authn.RefusalSummaryBatchMax + 1 {
+		sweepAgain(t, h, clock)
+	}
+	if got, dropped := len(summaries.rows()), counts.suppressedFor(authn.RefusalSuppressedDropped); got != authn.RefusalSummaryPendingMax || dropped != 1 {
+		t.Fatalf("%d summary rows written, %d dropped; want %d written and the one past the cap dropped and counted",
+			got, dropped, authn.RefusalSummaryPendingMax)
+	}
+	if summaries.table() != authn.RefusalSummaryPendingMax {
+		t.Fatalf("%d summary rows stored, want %d", summaries.table(), authn.RefusalSummaryPendingMax)
+	}
+	last := "0190a000-0000-7000-8000-" + strconv.Itoa(100000000000+authn.RefusalSummaryPendingMax)
+	for _, r := range summaries.rows() {
+		if r.PersonID == last {
+			t.Fatalf("the last person's row was written; want the row that arrived at a full set dropped, in order")
+		}
+	}
+}
+
+func batchSizes(s *summaryLog) []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sizes := make([]int, len(s.batches))
+	for i, b := range s.batches {
+		sizes[i] = len(b)
+	}
+	return sizes
+}
+
+// Review AUD M4-1: a sweep that cannot write every pending summary writes the oldest windows first,
+// whoever they belong to: a row a failed sweep carried goes before a later window's.
+func TestAuditRefusalsBeforeRouting_ASweepWritesTheOldestWindowsFirst(t *testing.T) {
+	t.Parallel()
+	summaries := &summaryLog{fail: 1}
+	clock := &stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	h := preRouteWorld{people: true, record: func(context.Context, authn.WriteRecord) {}, counts: &refusalCounts{}, clock: clock, summaries: summaries}.handler()
+	const base = 100000000000
+	floodPeople(t, h, base+authn.RefusalSummaryBatchMax+1, 1) // window 1: the person last in id order
+	clock.advance(time.Minute)
+	floodPeople(t, h, base, authn.RefusalSummaryBatchMax) // window 2; its first refusal's sweep fails
+	sweepAgain(t, h, clock)
+	first := summaries.rows()
+	if len(first) != authn.RefusalSummaryBatchMax || first[0].PersonID != "0190a000-0000-7000-8000-"+strconv.Itoa(base+authn.RefusalSummaryBatchMax+1) {
+		t.Fatalf("first written batch of %d rows starts with %s; want %d rows, the first window's row first",
+			len(first), first[0].PersonID, authn.RefusalSummaryBatchMax)
+	}
 }

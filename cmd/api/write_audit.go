@@ -200,11 +200,12 @@ func newSummaryRecorder(w refusalAuditWriter, log *slog.Logger) authn.SummaryRec
 // I-2, N-1 and N2-1..N2-3, ADR 0087 decision 5): a verified, current caller's refused write is one
 // api.write row (stage before_routing) through the same recorder as every other write, within a
 // per-person budget and a cap on concurrent inserts; past either it increments
-// leadkart.api.write_refused_before_routing_suppressed by reason (budget, busy). A refusal with no
-// current caller (no token, or a revoked, suspended or signed-out one, judged by stamps) leaves no row
-// and increments leadkart.api.write_refused_before_routing_anonymous by status, so a flood never
-// becomes a flood of rows. The windows' summary rows are written a sweep at a time in one statement;
-// rows a failed sweep carried to the next increment leadkart.api.write_refused_before_routing_summary_deferred.
+// leadkart.api.write_refused_before_routing_suppressed by reason (budget, busy; dropped counts a
+// summary row dropped at authn.RefusalSummaryPendingMax). A refusal with no current caller (no token,
+// or a revoked, suspended or signed-out one, judged by stamps) leaves no row and increments
+// leadkart.api.write_refused_before_routing_anonymous by status, so a flood never becomes a flood of
+// rows. The windows' summary rows are written a sweep at a time in one statement; rows a failed sweep
+// carried to the next increment leadkart.api.write_refused_before_routing_summary_deferred.
 // routes is the live mux's route table.
 func newRefusalAudit(w refusalAuditWriter, log *slog.Logger, meter metric.Meter, verifier authn.Verifier, stamps authn.StampValidator,
 	routes *routeIndex, now func() time.Time,
@@ -220,7 +221,7 @@ func newRefusalAudit(w refusalAuditWriter, log *slog.Logger, meter metric.Meter,
 		}
 	}
 	suppressed, err := meter.Int64Counter("leadkart.api.write_refused_before_routing_suppressed",
-		metric.WithDescription("Verified callers' writes refused before routing left without a row: over the per-person budget, or no free insert slot (ADR 0087 decision 5)"))
+		metric.WithDescription("Verified callers' writes refused before routing left without a row: over the per-person budget, or no free insert slot; reason=dropped counts summary rows dropped at the pending cap (ADR 0087 decision 5)"))
 	if err != nil {
 		log.Error("write audit: cannot create the suppressed refusal counter", "err", err)
 	}
