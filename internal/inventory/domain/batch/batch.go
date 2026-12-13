@@ -526,11 +526,8 @@ func (b *Batch) ApplyMovement(movement MovementType, quantity int64, now, today 
 	if !movement.IsValid() {
 		return fmt.Errorf("%w: unknown movement type %q", ErrInvalid, movement)
 	}
-	if !b.HasBatchNumber() && sells(movement) {
-		return fmt.Errorf("%w: batch %s", ErrBatchNumberMissing, b.id)
-	}
-	if !b.HasExpiry() && sells(movement) {
-		return fmt.Errorf("%w: batch %s", ErrExpiryMissing, b.batchNumber)
+	if err := b.saleGap(movement); err != nil {
+		return err
 	}
 	switch movement {
 	case MovementInbound:
@@ -615,6 +612,21 @@ func costAfterReceipt(cost int64, known bool, before, rate, quantity int64) int6
 // written off (preflight M11).
 func sells(movement MovementType) bool {
 	return movement == MovementReservation || movement == MovementOutbound
+}
+
+// saleGap refuses a movement that sells ([sells]) from a batch missing what a sale prints: its
+// batch number ([ErrBatchNumberMissing]) first, then its expiry ([ErrExpiryMissing]).
+func (b *Batch) saleGap(movement MovementType) error {
+	if !sells(movement) {
+		return nil
+	}
+	if !b.HasBatchNumber() {
+		return fmt.Errorf("%w: batch %s", ErrBatchNumberMissing, b.id)
+	}
+	if !b.HasExpiry() {
+		return fmt.Errorf("%w: batch %s", ErrExpiryMissing, b.batchNumber)
+	}
+	return nil
 }
 
 // checkDates is the one rule between the two dates: when both are present, the expiry follows
