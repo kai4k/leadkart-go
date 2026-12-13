@@ -78,7 +78,7 @@ func ProblemRows() []ProblemRow {
 		{Sheet: "Batches", SourceKey: KeyBatchWaiting, State: "to_fix", Code: "waiting_for", Field: "product_key"},
 		{Sheet: "Batches", SourceKey: KeyBatchFraction, State: "to_fix", Code: "not_whole", Field: "opening_stock"},
 		{Sheet: "Customers", SourceKey: KeyCustomerNoName, State: "to_fix", Code: "required", Field: "name"},
-		{Sheet: "Customers", SourceKey: KeyCustomerPhoneClash, State: "to_fix", Code: "clashes_with", Field: "phone"},
+		{Sheet: "Customers", SourceKey: KeyCustomerPhoneClash, State: "incomplete", Code: "phone_shared_blanked", Field: "phone"},
 		{Sheet: "Open bills", SourceKey: KeyBillUnknownParty, State: "to_fix", Code: "waiting_for", Field: "party_key"},
 		// The one reason that names no field: it names the earlier row by its ref (BFF_API_CHANGES 5q).
 		{Sheet: "Open bills", SourceKey: KeyBillDuplicate, State: "to_fix", Code: "duplicate_in_workbook"},

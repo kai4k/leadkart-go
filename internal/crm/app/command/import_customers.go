@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -173,11 +174,10 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		customers[i] = c
 	}
 	taken := bulkimport.NewTaken(mode == decideDry, req.AssumeTaken)
-	if err := h.refuseTakenPhones(ctx, tenantID, rows, out, customers, taken); err != nil {
+	if err := h.blankSharedPhones(ctx, tenantID, rows, out, customers, taken); err != nil {
 		return nil, nil, nil, err
 	}
 	var made []*crmlead.CrmLead
-	byKey := map[string]string{} // a landing row's key → its new lead id
 	for i := range rows {
 		c, ok := customers[i]
 		if !ok {
@@ -200,10 +200,6 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		if len(out[i].MissingFields) > 0 {
 			out[i].State = bulkimport.StateIncomplete
 		}
-		byKey[rows[i].Key] = out[i].ID
-	}
-	if mode != decideDry { // a dry run names no lead: none is written
-		nameRepeatedPhones(out, byKey)
 	}
 	if retry {
 		return out, made, nil, nil
@@ -215,11 +211,12 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 	return out, made, holds, nil
 }
 
-// refuseTakenPhones is rule 4: a customer whose phone another lead holds is to fix and names that lead
-// (clashes_with), and a phone an earlier row of the chunk carries names that row: one phone is one customer.
-// A phone an earlier chunk of the import took (taken) names that chunk's row too: beside its lead on a
-// commit, in place of the lead a dry run never lands.
-func (h ImportCustomersHandler) refuseTakenPhones(ctx context.Context, tid tenant.ID, rows []ImportCustomerRow, out []bulkimport.Landed,
+// blankSharedPhones is rule 4 for a customer's phone, which an import never holds a row for (owner,
+// 2026-12-14): one phone is one customer, so the first to claim it keeps it, a lead that holds it or the
+// first row of the workbook that carries it, and a later row lands without it (a gap) with a
+// phone_shared_blanked note naming who kept it: the workbook row where there is one (an earlier chunk's row
+// from taken, else an earlier row of the chunk), else the lead. A dry run and a commit name the same.
+func (h ImportCustomersHandler) blankSharedPhones(ctx context.Context, tid tenant.ID, rows []ImportCustomerRow, out []bulkimport.Landed,
 	customers map[int]customerRow, taken bulkimport.Taken,
 ) error {
 	var phones []string
@@ -241,33 +238,22 @@ func (h ImportCustomersHandler) refuseTakenPhones(ctx context.Context, tid tenan
 		if !ok || c.profile.PhoneE164 == "" {
 			continue
 		}
-		reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: fieldPhone}
+		note := completeness.Note{Field: fieldPhone, Code: notePhoneSharedBlanked, Original: rows[i].Phone}
 		holder, held := holders[c.profile.PhoneE164]
-		earlier := taken.First(bulkimport.KindCustomers, bulkimport.TakenValue(fieldPhone, c.profile.PhoneE164), held)
-		if held {
-			reason.RecordID, reason.Ref = holder.String(), earlier
-		} else if earlier != nil {
-			reason.Ref = earlier
+		if earlier := taken.First(bulkimport.KindCustomers, bulkimport.TakenValue(fieldPhone, c.profile.PhoneE164), held); earlier != nil {
+			note.Ref = &completeness.NoteRef{Kind: string(earlier.Kind), SourceKey: earlier.SourceKey}
 		} else if j, ok := first[c.profile.PhoneE164]; ok {
-			reason.Ref = &bulkimport.Ref{Kind: bulkimport.KindCustomers, SourceKey: rows[j].Key}
+			note.Ref = &completeness.NoteRef{Kind: string(bulkimport.KindCustomers), SourceKey: rows[j].Key}
+		} else if held {
+			note.RecordID = holder.String()
 		} else {
 			first[c.profile.PhoneE164] = i
 			continue
 		}
-		out[i].State, out[i].Reasons = bulkimport.StateToFix, []bulkimport.Reason{reason}
-		delete(customers, i)
+		c.profile.PhoneE164 = ""
+		c.notes = append(c.notes, note)
+		customers[i] = c
+		out[i].Notes = c.notes
 	}
 	return nil
-}
-
-// nameRepeatedPhones gives a to-fix row that repeats an earlier row's phone that row's new lead id, so the
-// inbox names the record it clashes with.
-func nameRepeatedPhones(out []bulkimport.Landed, byKey map[string]string) {
-	for i := range out {
-		for j, r := range out[i].Reasons {
-			if r.Code == bulkimport.CodeClashesWith && r.Ref != nil && r.RecordID == "" {
-				out[i].Reasons[j].RecordID = byKey[r.Ref.SourceKey]
-			}
-		}
-	}
 }

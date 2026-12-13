@@ -364,8 +364,8 @@ var wantFirstRun = map[string]sheetCounts{
 	lineOf("Suppliers", "suppliers"):            {Created: 20, ToFix: 1},                // S-NOSTATE
 	lineOf("Products", "products"):              {Created: 61, Incomplete: 2, ToFix: 2}, // P-GST12 (12% is off the seeded slabs), P-NOHSN; P-NONAME, P-SKUCLASH
 	lineOf("Batches", "batches"):                {Created: 121, ToFix: 2},               // B-WAITING, B-FRACTION
-	lineOf("Customers", "customers"):            {Created: 40, ToFix: 2},                // C-NONAME, C-PHONECLASH
-	lineOf("Customers", "customer_accounts"):    {Created: 40, ToFix: 2},                // their accounts wait for their customers
+	lineOf("Customers", "customers"):            {Created: 40, Incomplete: 1, ToFix: 1}, // C-PHONECLASH lands without the phone C0001 kept; C-NONAME
+	lineOf("Customers", "customer_accounts"):    {Created: 41, ToFix: 1},                // C-NONAME's account waits for its customer
 	lineOf("Open bills", "opening_receivables"): {Created: 81, ToFix: 3},                // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
 	lineOf("Open bills", "opening_payables"):    {Created: 40},
 }
@@ -506,7 +506,8 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		landedKeys, held = landedKeys+c.Created+c.Incomplete, held+c.ToFix
 	}
 	want.Claims, want.Suppliers, want.Products = int64(landedKeys), 20, 63
-	want.Customers, want.Leads = int64(first[lineOf("Customers", "customer_accounts")].Created), int64(first[lineOf("Customers", "customers")].Created)
+	accounts, customers := first[lineOf("Customers", "customer_accounts")], first[lineOf("Customers", "customers")]
+	want.Customers, want.Leads = int64(accounts.Created+accounts.Incomplete), int64(customers.Created+customers.Incomplete)
 	want.Held = int64(len(wantOpen))
 	// The inbox follows the chunk events (design 2026-12-12 §4.2.3): its claims and held rows, and every
 	// import's log line, are there once the projection has run.
@@ -656,7 +657,17 @@ func wantForetold(t *testing.T, line string, dry, commit []answered) {
 		if d.L.State != a.L.State || !slices.Equal(reasonsNamed(d.L.Reasons), reasonsNamed(a.L.Reasons)) {
 			t.Errorf("%s row %d: the dry run answered %s %v, the commit %s %v", line, a.Row.Number, d.L.State, reasonsNamed(d.L.Reasons), a.L.State, reasonsNamed(a.L.Reasons))
 		}
+		if !slices.EqualFunc(d.L.Notes, a.L.Notes, sameNote) {
+			t.Errorf("%s row %d: the dry run noted %+v, the commit %+v", line, a.Row.Number, d.L.Notes, a.L.Notes)
+		}
 	}
+}
+
+// sameNote is two notes that say the same: field, code, original, and the row or record each names.
+func sameNote(a, b completeness.Note) bool {
+	refA, refB := a.Ref, b.Ref
+	a.Ref, b.Ref = nil, nil
+	return a == b && (refA == nil) == (refB == nil) && (refA == nil || *refA == *refB)
 }
 
 // reasonsNamed is each reason's code, field and the row it names, without the record.
@@ -705,8 +716,9 @@ func waitForImports(t *testing.T, f e2eFixture, token string, kinds []string, ru
 // The dry run predicts the commit when a repeat spans chunks: the Customers sheet holds bulkimport.MaxRows
 // customers, so the customer that repeats the first one's phone is row MaxRows+1, the first of the sheet's
 // second chunk; the Open bills sheet's receivables run past one chunk, so the bill posted again under
-// another key sits in the second chunk too. Each is to fix, clashes_with naming the first row, on the dry
-// run as on the commit (which names the record as well), and every row of the dry run equals the commit's.
+// another key sits in the second chunk too. The bill is to fix, clashes_with naming the first row, on the dry
+// run as on the commit (which names the record as well); the customer lands without the phone, its note
+// naming the first row on both passes; and every row of the dry run equals the commit's.
 func TestE2E_WorkbookImport_RepeatsAcrossChunks(t *testing.T) {
 	f, company := newWorkbookWorld(t)
 	runImportLog(t, f, companyPolicyHandlers(f.Pool)...)
@@ -754,11 +766,22 @@ func TestE2E_WorkbookImport_RepeatsAcrossChunks(t *testing.T) {
 			wantProblem(t, p, answers[len(answers)-1])
 		}
 	}
+	// The phone C0001 kept: C-PHONECLASH, the first row of the second chunk, lands without it on both passes,
+	// its note naming C0001 by its row (an import never holds a row for its phone, owner 2026-12-14).
+	kept := completeness.NoteRef{Kind: string(bulkimport.KindCustomers), SourceKey: "C0001"}
+	for pass, rows := range map[string]landedRows{"dry run": dryLanded, "commit": landed} {
+		answers := rows[string(bulkimport.KindCustomers)][workbooktest.KeyCustomerPhoneClash]
+		l := answers[len(answers)-1]
+		i := slices.IndexFunc(l.Notes, func(n completeness.Note) bool { return n.Code == "phone_shared_blanked" && n.Field == "phone" })
+		if l.State != bulkimport.StateIncomplete || i < 0 || l.Notes[i].Ref == nil || *l.Notes[i].Ref != kept || l.Notes[i].RecordID != "" ||
+			!slices.Contains(completeness.Fields(l.MissingFields), "phone") || len(l.Takes) != 0 {
+			t.Errorf("%s of %s = %+v, want incomplete without its phone, noted phone_shared_blanked naming %+v", pass, workbooktest.KeyCustomerPhoneClash, l, kept)
+		}
+	}
 	for _, c := range []struct {
 		kind, key, field string
 		first            bulkimport.Ref
 	}{
-		{string(bulkimport.KindCustomers), workbooktest.KeyCustomerPhoneClash, "phone", bulkimport.Ref{Kind: bulkimport.KindCustomers, SourceKey: "C0001"}},
 		{string(bulkimport.KindOpeningReceivables), workbooktest.KeyBillSuffixed, "bill_number",
 			bulkimport.Ref{Kind: bulkimport.KindOpeningReceivables, SourceKey: workbooktest.KeyBillDuplicate}},
 	} {

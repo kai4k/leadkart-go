@@ -53,6 +53,10 @@ const (
 	fieldGSTIN   = "gstin"
 )
 
+// notePhoneSharedBlanked is the note of a row that landed without its phone because another row or customer
+// kept it (rule 4 for phones, owner 2026-12-14).
+const notePhoneSharedBlanked = "phone_shared_blanked"
+
 // customerRow is a row after the row rules: the profile it lands with, the values it dropped (notes), and
 // why it cannot land (reasons; then it is to fix).
 type customerRow struct {

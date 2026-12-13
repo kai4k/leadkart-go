@@ -116,6 +116,16 @@ type Note struct {
 	Field    string `json:"field"`
 	Code     string `json:"code"`
 	Original string `json:"original,omitzero"`
+	// Ref and RecordID name who kept the value when the note says another row or record did
+	// (phone_shared_blanked): the workbook row where there is one, else the record.
+	Ref      *NoteRef `json:"ref,omitzero"`
+	RecordID string   `json:"record_id,omitzero"`
+}
+
+// NoteRef is a workbook row a note names: its kind and source key (the wire shape of an import ref).
+type NoteRef struct {
+	Kind      string `json:"kind"`
+	SourceKey string `json:"source_key"`
 }
 
 // Fields is the field codes of gaps, in their order; never nil.

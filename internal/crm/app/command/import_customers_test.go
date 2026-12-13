@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
@@ -104,29 +105,65 @@ func gapFields(l bulkimport.Landed) []string {
 	return out
 }
 
-// A phone another lead holds is the row's to fix (clashes_with the holder); so is a phone an earlier row
-// of the chunk carries (it names that row). The hold reaches the inbox through the chunk event.
-func TestImportCustomers_PhoneOfAnotherLeadIsToFix(t *testing.T) {
+// phoneShared is the note of a row whose phone another customer keeps: the phone as the file had it, and
+// the row (ref) or, without one, the record that keeps it.
+func phoneShared(original string, ref *completeness.NoteRef, recordID string) completeness.Note {
+	return completeness.Note{Field: "phone", Code: "phone_shared_blanked", Original: original, Ref: ref, RecordID: recordID}
+}
+
+// One phone is one customer, but an import never holds a row only for its phone (owner, 2026-12-14): the
+// first to claim it keeps it, an existing lead first; a later row lands without it, incomplete, and its note
+// names who kept it (the workbook row where there is one, else the record). The dry run answers the same.
+func TestImportCustomers_ASharedPhoneLandsBlanked(t *testing.T) {
+	t.Parallel()
+	for _, dry := range []bool{true, false} {
+		r := newImportRig()
+		holder, err := crmlead.NewManual(crmlead.ID(uuid.NewString()), importTenant,
+			crmlead.Profile{ContactName: "Holder", PhoneE164: "+919829012345", Pincode: "302001"}, uuid.NewString(), importAt)
+		require.NoError(t, err)
+		require.NoError(t, r.leads.Add(t.Context(), holder))
+
+		res := r.chunk(t, uuid.New(), dry, nil,
+			command.ImportCustomerRow{Key: "C1", Name: "Sharma Medicals", Phone: "9829012345"},
+			command.ImportCustomerRow{Key: "C2", Name: "Gupta Pharma", Phone: "9829055555"},
+			command.ImportCustomerRow{Key: "C3", Name: "Twin Pharma", Phone: "98290 55555"})
+		require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete, bulkimport.StateIncomplete, bulkimport.StateIncomplete}, states(res), "dry run %v", dry)
+		require.Equal(t, []completeness.Note{phoneShared("9829012345", nil, holder.ID().String())}, res.Rows[0].Notes, "an existing customer keeps it")
+		require.Empty(t, res.Rows[1].Notes)
+		require.Equal(t, []completeness.Note{phoneShared("98290 55555", &completeness.NoteRef{Kind: "customers", SourceKey: "C2"}, "")},
+			res.Rows[2].Notes, "the first row of the workbook keeps it")
+		for _, i := range []int{0, 2} {
+			require.Empty(t, res.Rows[i].Reasons)
+			require.Contains(t, gapFields(res.Rows[i]), "phone")
+			require.Empty(t, res.Rows[i].Takes, "a blanked row takes no phone")
+		}
+		if dry {
+			require.Len(t, r.leads.ByID, 1, "a dry run writes nothing")
+			continue
+		}
+		require.Len(t, r.leads.ByID, 4, "every row landed")
+		for _, i := range []int{0, 2} {
+			l, err := r.leads.GetByID(t.Context(), importTenant, crmlead.ID(res.Rows[i].ID))
+			require.NoError(t, err)
+			require.Empty(t, l.Profile().PhoneE164, "landed without the phone")
+		}
+		ev := r.events.events[0].(integrationevents.CustomersImportedV1)
+		require.Empty(t, ev.Holds, "nothing held for a phone")
+	}
+}
+
+// A row with another blocking reason stays to fix as before; its phone changes nothing.
+func TestImportCustomers_ARowToFixForAnotherReasonStaysToFix(t *testing.T) {
 	t.Parallel()
 	r := newImportRig()
-	holder, err := crmlead.NewManual(crmlead.ID(uuid.NewString()), importTenant,
-		crmlead.Profile{ContactName: "Holder", PhoneE164: "+919829012345", Pincode: "302001"}, uuid.NewString(), importAt)
-	require.NoError(t, err)
-	require.NoError(t, r.leads.Add(t.Context(), holder))
-
 	res := r.commit(t, uuid.New(),
 		command.ImportCustomerRow{Key: "C1", Name: "Sharma Medicals", Phone: "9829012345"},
-		command.ImportCustomerRow{Key: "C2", Name: "Gupta Pharma", Phone: "9829055555"},
-		command.ImportCustomerRow{Key: "C3", Name: "Twin Pharma", Phone: "98290 55555"})
-	require.Equal(t, []bulkimport.State{bulkimport.StateToFix, bulkimport.StateIncomplete, bulkimport.StateToFix}, states(res))
-	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "phone", RecordID: holder.ID().String()}}, res.Rows[0].Reasons)
-	require.Equal(t, bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: "phone", RecordID: res.Rows[1].ID,
-		Ref: &bulkimport.Ref{Kind: bulkimport.KindCustomers, SourceKey: "C2"}}, res.Rows[2].Reasons[0])
-
-	ev := r.events.events[0].(integrationevents.CustomersImportedV1)
-	require.Len(t, ev.Holds, 2, "both to-fix rows are held for the inbox")
-	require.Len(t, r.leads.ByID, 2, "the holder and the one customer that landed")
+		command.ImportCustomerRow{Key: "C2", Phone: "9829012345"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete, bulkimport.StateToFix}, states(res))
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeRequired, Field: "name"}}, res.Rows[1].Reasons)
 }
+
+// writes nothing; a repeat inside one import is duplicate_in_workbook.
 
 // The key a lead carries is its claim: a rerun under a new import answers already_there with that lead and
 // writes nothing; a repeat inside one import is duplicate_in_workbook.
@@ -153,25 +190,6 @@ func TestNewImportCustomersHandler_PanicsOnNilNow(t *testing.T) {
 		command.NewImportCustomersHandler(crmleadtest.InlineTenantUoW{}, leads, leads, heldRows{}, &chunkLog{}, nil,
 			func() crmlead.ID { return "" }, uuid.New)
 	})
-}
-
-// A dry run names no record a commit would make: a phone an earlier row repeats is to fix with a ref to that
-// row and NO record_id (the lead is never written), where the commit names the lead it did write.
-func TestImportCustomers_DryRunNamesNoRecordForAPhoneRepeat(t *testing.T) {
-	t.Parallel()
-	r := newImportRig()
-	rows := []command.ImportCustomerRow{
-		{Key: "C1", Name: "Sharma Medicals", Phone: "9829012345"},
-		{Key: "C3", Name: "Twin Pharma", Phone: "98290 12345"}}
-	dry, err := r.h.Handle(t.Context(), command.ImportCustomersCommand{TenantID: importTenant, Actor: r.actor,
-		Request: bulkimport.LandingRequest[command.ImportCustomerRow]{DryRun: true, ImportID: uuid.New(), FileName: "c.xlsx", LastChunk: true, Rows: rows}})
-	require.NoError(t, err)
-	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete, bulkimport.StateToFix}, states(dry))
-	require.Equal(t, bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: "phone", Ref: &bulkimport.Ref{Kind: bulkimport.KindCustomers, SourceKey: "C1"}}, dry.Rows[1].Reasons[0])
-	require.Empty(t, r.leads.ByID, "a dry run writes nothing")
-
-	res := r.commit(t, uuid.New(), rows...)
-	require.Equal(t, res.Rows[0].ID, res.Rows[1].Reasons[0].RecordID, "the commit names the lead it wrote")
 }
 
 // A key repeated in a later chunk of the SAME import is a repeat in the workbook; the same key under another
@@ -257,8 +275,8 @@ func (r *importRig) chunk(t *testing.T, imp uuid.UUID, dry bool, taken map[strin
 	return res
 }
 
-// A customer that lands takes its phone: the answer names it, so a later chunk of the import can send it back.
-// A row that does not land, or has no phone, takes nothing.
+// A customer that lands with its phone takes it: the answer names it, so a later chunk of the import can send
+// it back. A row without a phone, or whose phone another row kept, takes nothing.
 func TestImportCustomers_ALandedCustomerTakesItsPhone(t *testing.T) {
 	t.Parallel()
 	phone := bulkimport.TakenValue("phone", "+919829012345")
@@ -270,38 +288,39 @@ func TestImportCustomers_ALandedCustomerTakesItsPhone(t *testing.T) {
 			command.ImportCustomerRow{Key: "C3", Name: "Twin Pharma", Phone: "98290 12345"})
 		require.Equal(t, []string{phone}, res.Rows[0].Takes, "dry run %v", dry)
 		require.Empty(t, res.Rows[1].Takes, "no phone")
-		require.Empty(t, res.Rows[2].Takes, "to fix")
+		require.Empty(t, res.Rows[2].Takes, "the phone went to C1")
 	}
 }
 
-// A phone an earlier chunk of the import took clashes with that chunk's row, named by its ref, on the dry run
-// (nothing landed: the row stands for its lead) as on the commit (which names the lead it landed too). The
-// dry run and the commit answer the same state and ref.
-func TestImportCustomers_APhoneAnEarlierChunkTookNamesItsRow(t *testing.T) {
+// A phone an earlier chunk of the import took stays that chunk's row's: the later row lands without it, its
+// note naming that row, on the dry run (nothing landed) as on the commit (where that row's lead holds it).
+func TestImportCustomers_APhoneAnEarlierChunkTookStaysItsRows(t *testing.T) {
 	t.Parallel()
 	r := newImportRig()
 	imp := uuid.New()
 	first := command.ImportCustomerRow{Key: "C1", Name: "Sharma Medicals", Phone: "9829012345"}
 	later := []command.ImportCustomerRow{{Key: "C501", Name: "Twin Pharma", Phone: "98290 12345"}, {Key: "C502", Name: "Other Pharma", Phone: "9829099999"}}
 	taken := map[string]string{bulkimport.TakenValue("phone", "+919829012345"): "C1"}
-	want := &bulkimport.Ref{Kind: bulkimport.KindCustomers, SourceKey: "C1"}
+	want := []completeness.Note{phoneShared("98290 12345", &completeness.NoteRef{Kind: "customers", SourceKey: "C1"}, "")}
 
 	dry := r.chunk(t, imp, true, taken, later...)
-	require.Equal(t, []bulkimport.State{bulkimport.StateToFix, bulkimport.StateIncomplete}, states(dry))
-	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "phone", Ref: want}}, dry.Rows[0].Reasons)
+	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete, bulkimport.StateIncomplete}, states(dry))
+	require.Equal(t, want, dry.Rows[0].Notes)
+	require.Empty(t, dry.Rows[0].Takes)
 
-	landed := r.chunk(t, imp, false, nil, first)
+	r.chunk(t, imp, false, nil, first)
 	res := r.chunk(t, imp, false, taken, later...)
 	require.Equal(t, states(dry), states(res))
-	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "phone", Ref: want, RecordID: landed.Rows[0].ID}}, res.Rows[0].Reasons)
+	require.Equal(t, want, res.Rows[0].Notes, "the dry run and the commit agree")
 }
 
 // On a commit the record decides: a phone assume_taken names but no lead holds (the earlier row did not
-// land it) clashes with nothing.
-func TestImportCustomers_ACommitClashesOnlyWithAPhoneALeadHolds(t *testing.T) {
+// land it) is the row's own.
+func TestImportCustomers_ACommitKeepsAPhoneNoLeadHolds(t *testing.T) {
 	t.Parallel()
 	r := newImportRig()
 	res := r.chunk(t, uuid.New(), false, map[string]string{bulkimport.TakenValue("phone", "+919829012345"): "C1"},
 		command.ImportCustomerRow{Key: "C501", Name: "Twin Pharma", Phone: "9829012345"})
-	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete}, states(res))
+	require.Empty(t, res.Rows[0].Notes)
+	require.Equal(t, []string{bulkimport.TakenValue("phone", "+919829012345")}, res.Rows[0].Takes)
 }

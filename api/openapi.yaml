@@ -8305,11 +8305,13 @@ paths:
         Every row ends in one state:
         - `created`: a customer lead, complete (`id`; none on a dry run).
         - `incomplete`: a customer lead missing a field the sheet may leave out (`phone`, `pincode`, `address`,
-          `state_code`); `missing_fields` names each.
+          `state_code`); `missing_fields` names each. A phone another customer keeps is left out too (one phone is one
+          customer, but an import never holds a row for its phone): the first to claim it keeps it, a lead of the
+          company or else the first row of the import (an earlier chunk's through `assume_taken`); a later row lands
+          without it, noted `phone_shared_blanked` on `phone` with `ref` (that row) or else `record_id` (that lead).
         - `already_there`: its source key was imported before; skipped, `id` names that lead.
         - `to_fix`: `reasons` say why; a commit holds the row in the Import inbox. `required` / `too_long` on
-          `source_key` or `name`; `duplicate_in_workbook` (the key on an earlier row; `ref` names it); `clashes_with`
-          on `phone` (a lead of the company holds it: `record_id`; or an earlier row of the chunk: `ref`).
+          `source_key` or `name`; `duplicate_in_workbook` (the key on an earlier row; `ref` names it).
 
         A commit is one transaction: its leads, the source keys they claim, its to-fix rows held in the inbox and one
         `crm.customers_imported.v1` event (the import log, `GET /imports?kind=customers`). A key or phone another import
@@ -12533,11 +12535,19 @@ components:
     ImportNote:
       type: object
       required: [field, code]
-      description: A value an import left empty, and why.
+      description: "A value an import left empty, and why. `phone_shared_blanked` (customers): another customer kept the phone (one phone is one customer); the row landed without it, and `ref` or `record_id` names who kept it."
       properties:
         field: { type: string }
-        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock] }
+        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, phone_shared_blanked] }
         original: { type: string, description: "The value as the file had it (absent for a value with invalid characters)." }
+        ref:
+          type: object
+          required: [kind, source_key]
+          description: "`phone_shared_blanked`: the workbook row that kept the value (an earlier row of this import). Absent when a record kept it (`record_id`)."
+          properties:
+            kind: { type: string }
+            source_key: { type: string }
+        record_id: { type: string, format: uuid, description: "`phone_shared_blanked`: the record that kept the value, when no row of this import did (`ref`)." }
 
     ActivateUsersRequest:
       type: object

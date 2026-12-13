@@ -139,6 +139,12 @@ func notesText(o client.Landed) string {
 		if n.Original != "" {
 			s += fmt.Sprintf(" (was %q)", n.Original)
 		}
+		if n.Ref != nil {
+			s += " (" + n.Ref.Kind + " " + n.Ref.SourceKey + ")"
+		}
+		if n.RecordID != "" {
+			s += " (record " + n.RecordID + ")"
+		}
 		parts = append(parts, s)
 	}
 	return strings.Join(parts, "; ")
