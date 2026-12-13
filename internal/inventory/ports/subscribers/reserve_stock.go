@@ -5,8 +5,8 @@
 //	orders.order_confirmed.v1 → reserve FEFO stock (oversell guard)
 //	orders.order_cancelled.v1 → release the hold (if still held)
 //
-// The hold is shipped by Dispatch's own transaction when the goods leave
-// (ADR 0072), not by an event: orders.order_packed.v1 no longer touches stock.
+// The hold is shipped by the dispatch saga's Inventory step when the goods leave
+// (ADR 0086), not by this event: orders.order_packed.v1 no longer touches stock.
 //
 // Cross-module by integration event only — Inventory imports the Orders
 // integrationevents contract, never its domain/app (the sanctioned EDA seam).

@@ -21,7 +21,7 @@ import (
 )
 
 // wireOrders wires Orders' saga subscribers and its receivable scan. The order is dispatched by
-// Dispatch's own transaction (ADR 0072), not by these handlers:
+// the dispatch saga's own subscribers (ADR 0086), not by these handlers:
 //
 //	orders.order_packed.v1            → auto-invoice (packed → invoiced)
 //	dispatch.consignment_note_created → attach (links the note; no state change)

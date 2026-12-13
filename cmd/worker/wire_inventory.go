@@ -32,8 +32,8 @@ import (
 // purchase.goods_receipt_recorded.v1 takes the receipt's stock in, purchase.debit_note_recorded.v1 returns the
 // note's units to the maker.
 //
-// The hold is shipped (release + outbound) by Dispatch's own transaction when the goods leave, not by
-// an event (ADR 0072); the pack no longer touches stock. The StockMovementRepository doubles as the
+// The hold is shipped (release + outbound) by Inventory's saga step when Orders starts the dispatch, not by
+// the pack (ADR 0086); the pack no longer touches stock. The StockMovementRepository doubles as the
 // ReservationLedger (the outstanding-by-batch reads driving release). The rescan enqueuer it returns
 // is given the river client once the host has built it.
 func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverRescanEnqueuer, error) {

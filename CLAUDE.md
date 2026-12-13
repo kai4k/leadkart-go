@@ -15,7 +15,7 @@ Go rebuild of LeadKart (.NET 10 modular monolith). Multi-tenant SaaS, Indian PCD
 
 ## Architecture — three unbreakable rules
 
-1. Modules never import each other's `domain/app/ports/adapters`. They change each other only through integration events, and read each other only through query handlers bound in `cmd/internal/bridges` (ADR 0085). The two ADR 0072 seams are the only cross-module transactions.
+1. Modules never import each other's `domain/app/ports/adapters`. They change each other only through integration events, and read each other only through query handlers bound in `cmd/internal/bridges` (ADR 0085). There are no cross-module transactions; work that another module can refuse is a saga (ADR 0086).
 2. Each module owns its Postgres schema. No cross-schema joins.
 3. `cmd/api/main.go` = thin host (Mat Ryer 2024 NewServer). Zero business logic.
 

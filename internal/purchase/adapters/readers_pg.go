@@ -21,7 +21,7 @@ import (
 
 // Reader is the base of the Purchase read side: it runs a read on a tenant-scoped transaction,
 // joining the caller's when ctx carries one (a read that always began its own would take a second
-// connection inside a caller's transaction, the trap ADR 0072 names). Each reader family below embeds
+// connection inside a caller's transaction, the trap ADR 0072 named, kept by ADR 0086). Each reader family below embeds
 // it and carries its own list methods (the lists share a name, so each family is its own type).
 type Reader struct {
 	tx *pg.Transactor

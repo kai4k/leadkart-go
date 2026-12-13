@@ -66,7 +66,7 @@ func (h ReassignWorkItemHandler) Handle(ctx context.Context, cmd ReassignWorkIte
 	now := h.now()
 	// The target does not depend on the row, so it is decided BEFORE the update transaction opens:
 	// no membership probe or tree walk takes another pool connection while the work item's is held
-	// (ADR 0072). The verdict is returned inside the closure only after the scope guard, which keeps
+	// (the trap ADR 0072 named, kept by ADR 0086). The verdict is returned inside the closure only after the scope guard, which keeps
 	// the answer order (404, then the target).
 	targetErr := h.checkTarget(ctx, cmd)
 	err := h.repo.UpdateByID(ctx, cmd.TenantID, cmd.WorkItemID, func(w *workitem.WorkItem) (bool, error) {

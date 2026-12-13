@@ -15,8 +15,8 @@ import (
 // Handlers returns the Inventory in-module cqrs handlers — cross-module
 // consumers of the Orders lifecycle (true-hold reservation, ADR 0063 §4). Each
 // arg may be nil in test fixtures that opt out; nils are skipped. The shipment
-// of the hold is NOT an event handler: Dispatch's one transaction does it when
-// the goods leave (ADR 0072), and `orders.order_packed.v1` no longer touches stock.
+// of the hold is NOT a pack handler: the dispatch saga's Inventory step does it when
+// the goods leave (ADR 0086), and `orders.order_packed.v1` no longer touches stock.
 //
 // Post-cqrs (ADR 0067): the EventProcessor derives each handler's subscribe
 // topic from the event alias (orders.order_*.v1 → orders.events), so this takes
