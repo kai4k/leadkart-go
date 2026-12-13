@@ -1,0 +1,6 @@
+// Fixture: the bridge the wiring tries to hand a command to.
+package bridges
+
+type Shipper struct{ S any }
+
+func NewShipper(s any) Shipper { return Shipper{S: s} }

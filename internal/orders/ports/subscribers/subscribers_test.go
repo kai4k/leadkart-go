@@ -20,6 +20,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest/dispatchrequesttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
@@ -177,9 +179,11 @@ func (f *fixture) invoiceAndDispatchNote(t *testing.T, noteID string) {
 		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	}))
-	require.NoError(t, command.NewDispatchOrderHandler(f.orders, now).Handle(t.Context(), command.DispatchOrderCommand{
-		TenantID: f.tenantID, OrderID: f.orderID, ConsignmentNoteID: noteID, TransitionedByMembership: f.actor,
+	ledger, enq, attempt := dispatchrequesttest.NewFakeRepository(), &sagaEnqueuer{}, dispatchrequest.ID(uuid.NewString())
+	require.NoError(t, command.NewStartDispatchHandler(fakeUoW{}, f.orders, ledger, enq, now).Handle(t.Context(), command.StartDispatchCommand{
+		TenantID: f.tenantID, AttemptID: attempt, OrderID: f.orderID, ConsignmentNoteID: noteID, RequestedBy: f.actor,
 	}))
+	require.NoError(t, command.NewConfirmDispatchHandler(fakeUoW{}, f.orders, ledger, enq, now).Handle(t.Context(), command.ConfirmDispatchCommand{TenantID: f.tenantID, AttemptID: attempt}))
 }
 
 // TestConsignmentCreated_OnlyLinksTheNote pins review G2g: the consignment-created event
@@ -243,7 +247,7 @@ func TestConsignmentDelivered_LinksAndDeliversADispatchedOrder(t *testing.T) {
 }
 
 // TestConsignmentDelivered_ForAnOrderThatNeverLeftIsAConflict: a delivered note can exist only
-// for an order the dispatch transaction moved to dispatched. An order that is not dispatched
+// for an order the dispatch saga moved to dispatched. An order that is not dispatched
 // is a genuine conflict (retry, then the dead letter for a person), and nothing is repaired
 // from here: no invoice is minted, the order does not move.
 func TestConsignmentDelivered_ForAnOrderThatNeverLeftIsAConflict(t *testing.T) {

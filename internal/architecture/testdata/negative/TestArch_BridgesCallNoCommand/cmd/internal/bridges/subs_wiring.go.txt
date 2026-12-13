@@ -1,0 +1,12 @@
+package bridges
+
+import (
+	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
+	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
+)
+
+// A container of the wiring itself (declared in a wiring file, so not a bridge) holding a subscriber built
+// around its own module's command.
+type Subs struct{ CRM any }
+
+func wireSubs() Subs { return Subs{CRM: crmsubscribers.NewImporter(crmcommand.NewImportCustomersHandler(nil))} }

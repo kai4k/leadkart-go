@@ -478,7 +478,7 @@ func (o *Order) AttachInvoice(invoiceID string, actor membership.ID, now time.Ti
 
 // AttachConsignment links the consignment-note ID. The note lives in the Dispatch
 // schema; Order stores the FK as text (cross-schema reference). Linking changes no
-// state: the order stays where it is until the goods leave, which is [Order.MarkDispatched]
+// state: the order stays where it is until the goods leave, which is [Order.ConfirmDispatch]
 // (review G2g: a note created in the warehouse is not a shipment).
 //
 // Replay-tolerant (at-least-once saga delivery): re-attaching the SAME consignment is a
@@ -499,17 +499,6 @@ func (o *Order) AttachConsignment(consignmentID string) error {
 	}
 	o.consignmentNoteID = consignmentID
 	return nil
-}
-
-// MarkDispatched transitions invoiced → dispatched when the goods leave, stamping
-// dispatchedAt. It is the one edge into dispatched and is not replay-tolerant: an order that
-// is not invoiced (not yet invoiced, cancelled, already dispatched or later) is
-// [ErrInvalidTransition], and the caller decides which refusal to show.
-func (o *Order) MarkDispatched(actor membership.ID, now time.Time) error {
-	if o.state != StateInvoiced {
-		return fmt.Errorf("%w: %s → %s not permitted", ErrInvalidTransition, o.state, StateDispatched)
-	}
-	return o.advanceDispatched(actor, now)
 }
 
 // advanceDispatched is the one edge into dispatched: the state moves (with its event) and dispatchedAt is

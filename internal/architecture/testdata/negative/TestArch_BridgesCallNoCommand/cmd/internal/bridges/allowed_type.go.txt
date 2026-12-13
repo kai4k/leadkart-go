@@ -1,0 +1,6 @@
+// Fixture: a bridge may name a plain type of an app/command package that no Handle takes.
+package bridges
+
+import importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
+
+type ModeBridge struct{ m importscommand.ChunkMode }

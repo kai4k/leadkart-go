@@ -1,0 +1,12 @@
+// Fixture: a bridge over a command whose type is not named *Command (the argument of a Handle method).
+package bridges
+
+import (
+	"context"
+
+	importscommand "github.com/leadkart/leadkart-go/internal/imports/app/command"
+)
+
+type lander interface {
+	Handle(ctx context.Context, cmd importscommand.ApplyChunk) (int, error)
+}

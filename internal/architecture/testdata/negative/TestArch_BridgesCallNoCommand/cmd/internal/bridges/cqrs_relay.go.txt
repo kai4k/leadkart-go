@@ -1,0 +1,6 @@
+// Fixture: a bridge that holds watermill's event handler type.
+package bridges
+
+import "github.com/ThreeDotsLabs/watermill/components/cqrs"
+
+type CqrsRelay struct{ h cqrs.EventHandler }

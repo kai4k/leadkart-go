@@ -820,12 +820,6 @@ func (h tapHandler) Handle(ctx context.Context, event any) error {
 	return err
 }
 
-// ----- proof 8: one connection is enough --------------------------------------------------
-
-// TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool drives every step of the saga by hand on a
-// pool of ONE connection (the worker's bus cannot run on one: its forwarder holds the connection). A step that
-// opened a transaction while another is open would wait for a second connection that does not exist, and
-// would run into its deadline. The steps' own events still travel the real bus; no subscriber acts on them.
 // newShipHandler is Inventory's shipping step, wired as the worker wires it, on the pool.
 func newShipHandler(pool *pgxpool.Pool) inventorycommand.ShipOrderForDispatchHandler {
 	tx := pg.NewTransactor(pool)
@@ -835,6 +829,12 @@ func newShipHandler(pool *pgxpool.Pool) inventorycommand.ShipOrderForDispatchHan
 		func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) })
 }
 
+// ----- proof 8: one connection is enough --------------------------------------------------
+
+// TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool drives every step of the saga by hand on a
+// pool of ONE connection (the worker's bus cannot run on one: its forwarder holds the connection). A step that
+// opened a transaction while another is open would wait for a second connection that does not exist, and
+// would run into its deadline. The steps' own events still travel the real bus; no subscriber acts on them.
 func TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool(t *testing.T) {
 	steps := []string{
 		orderssubscribers.HandlerDispatchRequested, orderssubscribers.HandlerOrderStockShipped, orderssubscribers.HandlerOrderStockShipRefused,
@@ -1263,7 +1263,8 @@ func failOutboxInserts(t *testing.T, pool *pgxpool.Pool, on bool) {
 	if !ok {
 		t.Fatal("no owner connection recorded for this fixture")
 	}
-	conn, err := pgx.Connect(t.Context(), dsn.(string))
+	// Not cancelled: the trigger is also removed from a t.Cleanup, which runs after t.Context() is done.
+	conn, err := pgx.Connect(context.WithoutCancel(t.Context()), dsn.(string))
 	if err != nil {
 		t.Fatalf("owner connect: %v", err)
 	}
@@ -1366,9 +1367,10 @@ func TestE2E_DispatchSaga_AFaultInTheShippingStepCommitsNothingAndTheRetryShipsO
 	ctx, cancel := context.WithTimeout(r.tenantCtx(t), 30*time.Second)
 	defer cancel()
 
+	t.Cleanup(func() { failOutboxInserts(t, r.f.Pool, false) }) // first: whatever fails below, even the install, the fixture is left clean
 	failOutboxInserts(t, r.f.Pool, true)
 	err := ship.Handle(ctx, cmd)
-	failOutboxInserts(t, r.f.Pool, false)
+	failOutboxInserts(t, r.f.Pool, false) // the fault is gone before the retry
 	if err == nil {
 		t.Fatal("the shipping step succeeded with its outbox failing; want the fault returned")
 	}
@@ -1402,5 +1404,11 @@ func TestE2E_DispatchSaga_AFaultInTheShippingStepCommitsNothingAndTheRetryShipsO
 	}
 	if out, _ := r.movementsOf(t, o.orderID, "outbound"); out != 1 {
 		t.Fatalf("after the retry: %d outbound rows; want 1", out)
+	}
+	if rel, _ := r.movementsOf(t, o.orderID, "release"); rel != 1 {
+		t.Fatalf("after the retry: %d release rows; want 1", rel)
+	}
+	if got := len(r.bus.sagaOf("OrderStockShippedV1", o.orderID)); got != 1 {
+		t.Fatalf("after the retry: %d OrderStockShippedV1 published; want exactly 1", got)
 	}
 }

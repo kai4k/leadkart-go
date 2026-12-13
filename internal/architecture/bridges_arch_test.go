@@ -2,9 +2,8 @@
 //
 // A bridge lives only in cmd/internal/bridges and only converts types: it binds a consumer's
 // port to the owner module's query handler. Wiring (cmd/api, cmd/worker, bridges/*_wiring.go)
-// constructs and passes in; it holds no SQL and no port implementations. Writes across modules
-// happen only in the closed list of seam files, each method of which first proves it runs in
-// the caller's transaction.
+// constructs and passes in; it holds no SQL and no port implementations. No bridge runs a
+// command: cross-module work is a saga (ADR 0086), gated by TestArch_BridgesCallNoCommand.
 
 package architecture_test
 
@@ -26,13 +25,6 @@ import (
 // bridgesDir is the one bridge package.
 const bridgesDir = "cmd/internal/bridges"
 
-// writeSeamFiles is the closed list of bridge files that may call another module's
-// app/command handler (ADR 0072 and its amendment). Final at Task X4.
-// arch-relaxation: TestArch_CrossModuleWriteSeamsAreClosed | The bridge files that may call another module's command handler: none is left (dispatch closed at X4E-4, goods receipt at X4E-5; both are sagas). The stale purchase_stock.go entry goes when X4E-6 makes the gate strict.
-var writeSeamFiles = map[string]string{
-	"purchase_stock.go": "PurchaseStock.ReceiveStock, ReturnStock (ADR 0072 amendment)",
-}
-
 // identitySharedKernel is the part of Identity every module may name.
 var identitySharedKernel = map[string]bool{
 	"domain/tenant":     true,
@@ -49,7 +41,7 @@ func isBridgeFile(rel string) bool {
 // TestArch_BridgesImportOnlyQueriesAndPorts fails when a bridge imports anything but query
 // handlers, the ports it satisfies, integration events, the identity shared kernel, domain
 // types, classified non-HTTP common packages and the stdlib (never pgx or database/sql), and
-// when a bridge outside the closed seams uses more of a domain/ or app/command package than its
+// when a bridge uses more of a domain/ or app/command package than its
 // published types: a type (a conversion included), a composite literal, a constant or an Err*
 // sentinel, never a function (design §4.1: a bridge never calls a domain rule).
 func TestArch_BridgesImportOnlyQueriesAndPorts(t *testing.T) {
@@ -74,9 +66,7 @@ func checkBridgesImportOnlyQueriesAndPorts(t *testing.T, root, ext string) []fin
 				out = append(out, finding{key: rel + ":" + imp, msg: why})
 			}
 		}
-		if writeSeamFiles[path.Base(rel)] == "" {
-			out = append(out, bridgeRuleUseFindings(t, root, ext, rel, f, decls)...)
-		}
+		out = append(out, bridgeRuleUseFindings(t, root, ext, rel, f, decls)...)
 	})
 	return out
 }
@@ -259,53 +249,41 @@ func recvTypeName(recv *ast.FieldList) string {
 	return "?"
 }
 
-// TestArch_CrossModuleWriteSeamsAreClosed fails when a bridge outside the closed seam list
-// names another module's app/command handler, when wiring (cmd/api, cmd/worker and
-// bridges/*_wiring.go) runs one (a .Handle call on a command handler: constructing it with its
-// New*Handler is wiring's job), and when a seam's exported method does not begin by proving it
-// runs in the caller's transaction (pg.RequireTx). It replaces the bridge
-// half of TestArch_DispatchStepsJoinTheDispatchTransaction: a seam method with no transaction
-// check at all is a finding no ratchet line lists.
-func TestArch_CrossModuleWriteSeamsAreClosed(t *testing.T) {
+// TestArch_BridgesCallNoCommand is the strict gate that no module's command runs from another
+// module (ADR 0086; cross-module work is a saga). It fails when a bridge names any module's
+// app/command handler or command type, when a bridge holds an event handler (a subscriber runs its
+// module's command), when a bridge imports internal/common/pg (a bridge joins no transaction), and
+// when wiring (cmd/api, cmd/worker and bridges/*_wiring.go) runs a command or hands one, however
+// wrapped, to a bridge (constructing one with its New*Handler is wiring's job), or calls any Handle
+// but an HTTP route's.
+// It has no list, no ratchet and no relaxation: the negative fixture proves it can fail, and the
+// repo holds no finding.
+//
+// Known limit: the gate is name-based (go/types over these packages costs ~45 s each), so it traces
+// a value only within one function. A bridge holding a primitive-only func (no event, command or
+// handler type in its signature) that an owner-module adapter fills by running a subscriber it got
+// from a helper is not traced. The backstop is review: such an adapter is new code in the owner
+// module, against ADR 0086.
+func TestArch_BridgesCallNoCommand(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_CrossModuleWriteSeamsAreClosed", checkCrossModuleWriteSeamsAreClosed)
-}
-
-// d1ClosedSeams named the cross-module writes the owner once kept in one transaction (design D1,
-// ADR 0072 amendment). Both left: the dispatch pair at X4E-4 and the goods-receipt pair at X4E-5, where
-// each became a saga. X4E-6 deletes this list and TestArch_D1ClosedSeamsAreLive with it. An entry that no
-// longer names a finding fails TestArch_D1ClosedSeamsAreLive.
-// arch-relaxation: TestArch_CrossModuleWriteSeamsAreClosed | Empty: the dispatch seams left at X4E-4 and the goods-receipt seams at X4E-5 (both are sagas); X4E-6 deletes this list with the gate made strict.
-var d1ClosedSeams = map[string]string{}
-
-// arch-test:no-negative-fixture (a liveness check of a named list against the repo)
-// TestArch_D1ClosedSeamsAreLive fails on a d1ClosedSeams entry the write-seam gate no longer reports.
-func TestArch_D1ClosedSeamsAreLive(t *testing.T) {
-	t.Parallel()
-	live := map[string]bool{}
-	for _, f := range crossModuleWriteSeamFindings(t, repoRoot(t), ".go") {
-		live[f.key] = true
-	}
-	for _, k := range slices.Sorted(maps.Keys(d1ClosedSeams)) {
-		if !live[k] {
-			t.Errorf("d1ClosedSeams: %s no longer names a finding; delete the entry", k)
-		}
+	t.Run("negative_fixture_fails", func(t *testing.T) {
+		assertFixtureFindings(t, "TestArch_BridgesCallNoCommand", checkBridgesCallNoCommand)
+	})
+	for _, f := range checkBridgesCallNoCommand(t, repoRoot(t), ".go") {
+		t.Errorf("%s: %s", f.key, f.msg)
 	}
 }
 
-// checkCrossModuleWriteSeamsAreClosed is the gate's findings less the named D1 seams.
-func checkCrossModuleWriteSeamsAreClosed(t *testing.T, root, ext string) []finding {
+func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 	t.Helper()
-	return slices.DeleteFunc(crossModuleWriteSeamFindings(t, root, ext), func(f finding) bool { return d1ClosedSeams[f.key] != "" })
-}
-
-func crossModuleWriteSeamFindings(t *testing.T, root, ext string) []finding {
-	t.Helper()
+	// The bridges are the types and constructors of the bridge files; the wiring files declare the wiring's own helpers.
+	bridgeDecls := declaredNamesWhere(t, root, ext, bridgesDir, func(rel string) bool { return !strings.HasSuffix(rel, "_wiring.go") })
+	argTypes := map[string]map[string]bool{}
 	var out []finding
 	for _, dir := range []string{"cmd/api", "cmd/worker"} {
 		walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
 			if f := parseSource(t, rel, src); f != nil {
-				out = append(out, wiringRunsCommandFindings(rel, f)...)
+				out = append(out, wiringRunsCommandFindings(rel, f, bridgeDecls)...)
 			}
 		})
 	}
@@ -318,19 +296,26 @@ func crossModuleWriteSeamFindings(t *testing.T, root, ext string) []finding {
 			return
 		}
 		if strings.HasSuffix(rel, "_wiring.go") {
-			out = append(out, wiringRunsCommandFindings(rel, f)...)
-			return
-		}
-		seam := writeSeamFiles[path.Base(rel)] != ""
-		if seam {
-			out = append(out, seamTxFindings(rel, f)...)
+			out = append(out, wiringRunsCommandFindings(rel, f, bridgeDecls)...)
 			return
 		}
 		names := importsByName(f)
 		seen := map[string]bool{}
+		for _, imp := range importPaths(f) {
+			if imp == goModule+"internal/common/pg" || strings.HasPrefix(imp, goModule+"internal/common/pg/") {
+				out = append(out, finding{key: rel + ":" + imp, msg: "a bridge never imports common/pg: it joins no transaction"})
+			}
+		}
+		for _, im := range f.Imports {
+			if imp := strings.Trim(im.Path.Value, `"`); im.Name != nil && im.Name.Name == "." {
+				if _, rest, ok := internalModuleOf(imp); ok && under(rest, "app/command") {
+					out = append(out, finding{key: rel + ":dot:" + imp, msg: "a bridge never dot-imports an app/command package: it would hide the command names it uses"})
+				}
+			}
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			sel, ok := n.(*ast.SelectorExpr)
-			if !ok || !strings.HasSuffix(sel.Sel.Name, "Handler") {
+			if !ok {
 				return true
 			}
 			x, ok := sel.X.(*ast.Ident)
@@ -338,57 +323,160 @@ func crossModuleWriteSeamFindings(t *testing.T, root, ext string) []finding {
 				return true
 			}
 			if _, rest, ok := internalModuleOf(names[x.Name]); ok && under(rest, "app/command") {
+				if !strings.HasSuffix(sel.Sel.Name, "Handler") && !strings.HasSuffix(sel.Sel.Name, "Command") && !handleArgTypes(t, root, ext, strings.TrimPrefix(names[x.Name], goModule), argTypes)[sel.Sel.Name] {
+					return true
+				}
 				key := rel + ":" + x.Name + "." + sel.Sel.Name
 				if !seen[key] {
 					seen[key] = true
-					out = append(out, finding{key: key, msg: "only the closed seam files call another module's app/command"})
+					out = append(out, finding{key: key, msg: "a bridge never names a module's app/command handler or command type; cross-module work is a saga (ADR 0086)"})
 				}
 			}
 			return true
 		})
+		out = append(out, bridgeEventHandlerFindings(rel, f, names)...)
 	})
 	return out
 }
 
-// seamTxFindings checks that every exported method of a seam file begins with pg.RequireTx.
-// A method that begins with the older pg.TxFromContext check yields a ":TxFromContext" key;
-// one that begins with neither yields ":no-tx-check".
-func seamTxFindings(rel string, f *ast.File) []finding {
+// watermillCQRS is the package of watermill's event and command handler types.
+const watermillCQRS = "github.com/ThreeDotsLabs/watermill/components/cqrs"
+
+// bridgeEventHandlerFindings flags, in a bridge file, every event handler the bridge could hold and call: a
+// watermill cqrs handler type, or any func type with a subscriber's signature, func(context.Context, E) error,
+// where E is any (interface{}) or a module's integration event (an interface method of any name included). A
+// subscriber runs its own module's command, so a bridge that calls one runs that command; a bridge binds queries
+// and ports, never subscribers (ADR 0086). However a subscriber's Handle travels to a bridge, the bridge must
+// spell one of these to hold it: its imports cannot name a module's ports or app (TestArch_BridgesImportOnlyQueriesAndPorts).
+func bridgeEventHandlerFindings(rel string, f *ast.File, names map[string]string) []finding {
+	const msg = "a bridge never holds an event handler: a subscriber runs its module's command, and a bridge binds queries and ports only (ADR 0086)"
+	pkgOf := func(e ast.Expr) string {
+		if sel, ok := e.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok {
+				return names[id.Name]
+			}
+		}
+		return ""
+	}
+	// eventType renders the event a Handle takes ("" when it is no event: a query, say).
+	eventType := func(e ast.Expr) string {
+		if it, ok := e.(*ast.InterfaceType); ok && len(it.Methods.List) == 0 {
+			return "any"
+		}
+		if id, ok := e.(*ast.Ident); ok && id.Name == "any" {
+			return "any"
+		}
+		x := e
+		if s, ok := x.(*ast.StarExpr); ok {
+			x = s.X
+		}
+		if _, rest, ok := internalModuleOf(pkgOf(x)); ok && under(rest, "integrationevents") {
+			return exprString(e)
+		}
+		return ""
+	}
 	var out []finding
-	for _, decl := range f.Decls {
-		fd, ok := decl.(*ast.FuncDecl)
-		if !ok || fd.Recv == nil || !fd.Name.IsExported() || fd.Body == nil {
-			continue
-		}
-		name := recvTypeName(fd.Recv) + "." + fd.Name.Name
-		first := ""
-		if len(fd.Body.List) > 0 {
-			ast.Inspect(fd.Body.List[0], func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if pkg, fn := callPkgAndName(call.Fun); pkg == "pg" && (fn == "RequireTx" || fn == "TxFromContext") && first == "" {
-						first = fn
-					}
-				}
-				return true
-			})
-		}
-		switch first {
-		case "RequireTx":
-		case "TxFromContext":
-			out = append(out, finding{key: rel + ":" + name + ":TxFromContext", msg: "a seam method begins with pg.RequireTx"})
-		default:
-			out = append(out, finding{key: rel + ":" + name + ":no-tx-check", msg: "a seam method begins with pg.RequireTx; this one runs outside the caller's transaction"})
+	seen := map[string]bool{}
+	add := func(key string) {
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, finding{key: key, msg: msg})
 		}
 	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.SelectorExpr:
+			if pkgOf(v) == watermillCQRS && strings.Contains(v.Sel.Name, "Handler") {
+				add(rel + ":" + exprString(v))
+			}
+		case *ast.FuncType: // a field, parameter, result, named type, interface method, literal or the bridge's own signature
+			if v.Results == nil || len(v.Results.List) != 1 || len(v.Results.List[0].Names) > 1 {
+				return true
+			}
+			if res, ok := v.Results.List[0].Type.(*ast.Ident); !ok || res.Name != "error" {
+				return true
+			}
+			var params []ast.Expr
+			for _, p := range v.Params.List {
+				for range max(1, len(p.Names)) {
+					params = append(params, p.Type)
+				}
+			}
+			if len(params) != 2 || pkgOf(params[0]) != "context" || params[0].(*ast.SelectorExpr).Sel.Name != "Context" {
+				return true
+			}
+			if ev := eventType(params[1]); ev != "" {
+				add(rel + ":event-handler:func(" + ev + ")")
+			}
+		}
+		return true
+	})
 	return out
 }
 
-// wiringRunsCommandFindings flags every .Handle call in a wiring file on an app/command handler: a
-// receiver reached through an Application's Commands, or a name the file binds to a command handler
-// (a field, parameter or variable of a command package's *Handler type, or a value built by its
-// New*Handler or a *Handler literal). Constructing a handler is wiring; running one is a write, and
-// writes across modules run only in the closed seam files.
-func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
+// handleArgTypes are the type names the Handle methods of the production files of package dir take after
+// the context: the commands (and their parts) a handler runs, whatever their names end in. Cached per dir.
+func handleArgTypes(t *testing.T, root, ext, dir string, cache map[string]map[string]bool) map[string]bool {
+	t.Helper()
+	if got, ok := cache[dir]; ok {
+		return got
+	}
+	out := map[string]bool{}
+	walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
+		if path.Dir(rel) != dir {
+			return
+		}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || fd.Name.Name != "Handle" || len(fd.Type.Params.List) < 2 {
+				continue
+			}
+			for _, p := range fd.Type.Params.List[1:] {
+				typ := p.Type
+				if s, ok := typ.(*ast.StarExpr); ok {
+					typ = s.X
+				}
+				if id, ok := typ.(*ast.Ident); ok {
+					out[id.Name] = true
+				}
+			}
+		}
+	})
+	cache[dir] = out
+	return out
+}
+
+// wiringScope is what a function (with the package level) holds: the names and fields bound to a command
+// handler, the names bound to a bridge value, and the names and fields bound to a value built around a command
+// handler (carried).
+type wiringScope struct{ held, bridge, fields, carries, carriedFields map[string]bool }
+
+func newWiringScope() wiringScope {
+	return wiringScope{held: map[string]bool{}, bridge: map[string]bool{}, fields: map[string]bool{}, carries: map[string]bool{}, carriedFields: map[string]bool{}}
+}
+
+func (s wiringScope) clone() wiringScope {
+	return wiringScope{held: maps.Clone(s.held), bridge: maps.Clone(s.bridge), fields: maps.Clone(s.fields), carries: maps.Clone(s.carries), carriedFields: maps.Clone(s.carriedFields)}
+}
+
+// wiringRunsCommandFindings flags, in a wiring file, a command handler that runs or leaves wiring's hands:
+//   - a .Handle call, or a .Handle method value, on an app/command handler: a receiver reached through an
+//     Application's Commands, or a name bound to one in the same function (a parameter or variable of a command
+//     package's *Handler type, or a value built by its New*Handler, a *Handler literal, taken from Commands or
+//     copied from a held name), or a struct field of such a type;
+//   - a command handler (or an Application's Commands) passed, at any depth of the arguments and whatever wraps
+//     it (its own module's subscriber or helper included), to a bridge's constructor or literal, or assigned to a
+//     field of a bridge value; so too a name or field bound to such a wrapped value, or its Handle method value;
+//   - any other .Handle call whose first argument is not a string literal (an HTTP route pattern): whatever the
+//     receiver, wiring runs no handler or subscriber.
+//
+// A bridge is a name of the bridges package; inside it, only a type or New* function the package declares.
+// Constructing a handler is wiring; running one is a write, and a cross-module write is a saga (ADR 0086).
+func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]string) []finding {
 	names := importsByName(f)
 	isCommandPkg := func(x ast.Expr) bool {
 		id, ok := x.(*ast.Ident)
@@ -410,10 +498,14 @@ func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 		sel, ok := e.(*ast.SelectorExpr)
 		return ok && isCommandPkg(sel.X) && strings.HasSuffix(sel.Sel.Name, "Handler")
 	}
-	// handlerValue reports a command handler built here: New*Handler(...) or a *Handler literal, maybe behind &.
+	// handlerValue reports a command handler built here: New*Handler(...) or a *Handler literal, maybe behind &,
+	// or a value taken from an Application's Commands.
 	handlerValue := func(e ast.Expr) bool {
 		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
 			e = u.X
+		}
+		if throughCommands(e) {
+			return true
 		}
 		switch v := e.(type) {
 		case *ast.CallExpr:
@@ -424,52 +516,257 @@ func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 		}
 		return false
 	}
-	held := map[string]bool{}
+	// toBridges reports a callee or literal type that is a bridge.
+	inBridges := path.Dir(rel) == bridgesDir
+	toBridges := func(e ast.Expr) bool {
+		switch v := e.(type) {
+		case *ast.SelectorExpr:
+			id, ok := v.X.(*ast.Ident)
+			return ok && names[id.Name] == goModule+bridgesDir
+		case *ast.Ident:
+			kind := bridgeDecls[v.Name]
+			return inBridges && (kind == "type" || (kind == "func" && strings.HasPrefix(strings.ToLower(v.Name), "new")))
+		}
+		return false
+	}
+	// bridgeValue reports a bridge built here: a literal of a bridge type, or a call of a bridge constructor.
+	bridgeValue := func(e ast.Expr) bool {
+		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+			e = u.X
+		}
+		switch v := e.(type) {
+		case *ast.CallExpr:
+			return toBridges(v.Fun)
+		case *ast.CompositeLit:
+			return v.Type != nil && toBridges(v.Type)
+		}
+		return false
+	}
+	// Struct fields of a handler type are held by name wherever they are selected; every other name is held in
+	// the function that binds it (or at package level).
+	fieldHeld := map[string]bool{}
+	isField := map[*ast.Field]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
-		switch v := n.(type) {
-		case *ast.Field:
-			if v.Type != nil && handlerType(v.Type) {
-				for _, nm := range v.Names {
-					held[nm.Name] = true
-				}
-			}
-		case *ast.ValueSpec:
-			for i, nm := range v.Names {
-				if (v.Type != nil && handlerType(v.Type)) || (i < len(v.Values) && handlerValue(v.Values[i])) {
-					held[nm.Name] = true
-				}
-			}
-		case *ast.AssignStmt:
-			for i, rhs := range v.Rhs {
-				if i < len(v.Lhs) && handlerValue(rhs) {
-					held[lastName(v.Lhs[i])] = true
+		if st, ok := n.(*ast.StructType); ok {
+			for _, fl := range st.Fields.List {
+				isField[fl] = true
+				if fl.Type != nil && handlerType(fl.Type) {
+					for _, nm := range fl.Names {
+						fieldHeld[nm.Name] = true
+					}
 				}
 			}
 		}
 		return true
 	})
+	// holds reports a command handler (or an Application's Commands) in e: built or taken from Commands, a held
+	// name, a held struct field, or a member reached through a held name.
+	holds := func(e ast.Expr, sc wiringScope) bool {
+		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+			e = u.X
+		}
+		if handlerValue(e) || sc.held[rootName(e)] {
+			return true
+		}
+		sel, ok := e.(*ast.SelectorExpr)
+		return ok && (fieldHeld[sel.Sel.Name] || sc.fields[sel.Sel.Name])
+	}
+	// carried reports a value built around a command handler (a subscriber, a wrapper, an Application built with
+	// one), or its Handle method value: whoever holds it runs the command. A member reached through it (an
+	// Application's query handler, say) is not carried.
+	var carried func(e ast.Expr, sc wiringScope) bool
+	carried = func(e ast.Expr, sc wiringScope) bool {
+		switch v := e.(type) {
+		case *ast.UnaryExpr:
+			return v.Op == token.AND && carried(v.X, sc)
+		case *ast.Ident:
+			return sc.carries[v.Name]
+		case *ast.SelectorExpr:
+			return sc.carriedFields[v.Sel.Name] || (v.Sel.Name == "Handle" && carried(v.X, sc))
+		}
+		return false
+	}
+	// holdsDeep reports a command handler anywhere in e, whatever wraps it (a call into the handler's own module
+	// included: its subscriber or helper runs the command for whoever holds the result), or a carried value. A
+	// selector chain is judged whole, so a query reached through a carried Application is no command.
+	holdsDeep := func(e ast.Expr, sc wiringScope) bool {
+		found := false
+		ast.Inspect(e, func(n ast.Node) bool {
+			x, ok := n.(ast.Expr)
+			if !ok || found {
+				return !found
+			}
+			if rootName(x) == "" {
+				found = holds(x, sc) || carried(x, sc)
+				return !found
+			}
+			for p := x; p != nil; {
+				if holds(p, sc) {
+					found = true
+				}
+				sel, ok := p.(*ast.SelectorExpr)
+				if !ok {
+					break
+				}
+				p = sel.X
+			}
+			found = found || carried(x, sc)
+			return false
+		})
+		return found
+	}
+	collect := func(root ast.Node, sc wiringScope) {
+		ast.Inspect(root, func(n ast.Node) bool {
+			switch v := n.(type) {
+			case *ast.Field:
+				if !isField[v] && v.Type != nil && handlerType(v.Type) {
+					for _, nm := range v.Names {
+						sc.held[nm.Name] = true
+					}
+				}
+				if t := v.Type; !isField[v] && t != nil {
+					if s, ok := t.(*ast.StarExpr); ok {
+						t = s.X
+					}
+					if toBridges(t) {
+						for _, nm := range v.Names {
+							sc.bridge[nm.Name] = true
+						}
+					}
+				}
+			case *ast.ValueSpec:
+				for i, nm := range v.Names {
+					switch {
+					case (v.Type != nil && handlerType(v.Type)) || (i < len(v.Values) && holds(v.Values[i], sc)):
+						sc.held[nm.Name] = true
+					case i < len(v.Values) && holdsDeep(v.Values[i], sc):
+						sc.carries[nm.Name] = true
+					}
+					if (v.Type != nil && toBridges(v.Type)) || (i < len(v.Values) && bridgeValue(v.Values[i])) {
+						sc.bridge[nm.Name] = true
+					}
+				}
+			case *ast.AssignStmt:
+				for i, rhs := range v.Rhs {
+					if i >= len(v.Lhs) {
+						continue
+					}
+					sel, toField := v.Lhs[i].(*ast.SelectorExpr)
+					switch {
+					case holds(rhs, sc) && toField:
+						sc.fields[sel.Sel.Name] = true // a handler stored in a field: held under the field's name in this function
+					case holds(rhs, sc):
+						sc.held[lastName(v.Lhs[i])] = true
+					case holdsDeep(rhs, sc) && toField:
+						sc.carriedFields[sel.Sel.Name] = true
+					case holdsDeep(rhs, sc):
+						sc.carries[lastName(v.Lhs[i])] = true
+					}
+					if bridgeValue(rhs) {
+						sc.bridge[lastName(v.Lhs[i])] = true
+					}
+				}
+			}
+			return true
+		})
+		delete(sc.held, "") // an assignment target with no name (an index, a call) holds nothing
+		delete(sc.bridge, "")
+		delete(sc.fields, "")
+		delete(sc.carries, "")
+		delete(sc.carriedFields, "")
+	}
 	var out []finding
 	seen := map[string]bool{}
-	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Handle" {
-			return true
-		}
-		if !throughCommands(sel.X) && !held[lastName(sel.X)] {
-			return true
-		}
-		key := rel + ":" + exprString(sel.X) + ".Handle"
+	add := func(key, msg string) {
 		if !seen[key] {
 			seen[key] = true
-			out = append(out, finding{key: key, msg: "wiring constructs command handlers and never runs one; a cross-module write runs only in the closed seam files"})
+			out = append(out, finding{key: key, msg: msg})
+		}
+	}
+	const (
+		runs   = "wiring constructs command handlers and never runs one; a cross-module write is a saga (ADR 0086)"
+		handed = "a command handler is never handed to a bridge: a bridge binds queries only (ADR 0086)"
+	)
+	called := map[ast.Expr]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			called[call.Fun] = true
 		}
 		return true
 	})
+	pkg := newWiringScope()
+	for _, decl := range f.Decls {
+		if g, ok := decl.(*ast.GenDecl); ok {
+			collect(g, pkg)
+		}
+	}
+	for _, decl := range f.Decls {
+		sc := pkg.clone()
+		collect(decl, sc)
+		ast.Inspect(decl, func(n ast.Node) bool {
+			switch v := n.(type) {
+			case *ast.SelectorExpr:
+				if v.Sel.Name != "Handle" || (!throughCommands(v.X) && !holds(v.X, sc)) {
+					return true
+				}
+				if called[v] {
+					add(rel+":"+exprString(v.X)+".Handle", runs)
+				} else {
+					add(rel+":"+exprString(v.X)+".Handle:value", runs+": a Handle method value runs it wherever it is called")
+				}
+			case *ast.CallExpr:
+				if toBridges(v.Fun) && slices.ContainsFunc(v.Args, func(a ast.Expr) bool { return holdsDeep(a, sc) }) {
+					add(rel+":"+exprString(v.Fun)+"(command)", handed)
+				}
+				// Whatever the receiver, wiring calls no Handle but an HTTP route's (a pattern literal first): a handler or
+				// subscriber that reached this code untraced (a helper's return value) runs from no wiring code either.
+				if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Handle" && !throughCommands(sel.X) && !holds(sel.X, sc) {
+					pattern := false
+					if len(v.Args) > 0 {
+						lit, ok := v.Args[0].(*ast.BasicLit)
+						pattern = ok && lit.Kind == token.STRING
+					}
+					if !pattern {
+						add(rel+":"+exprString(sel.X)+".Handle(...)", "wiring runs no handler: its only Handle calls are HTTP routes, with a pattern literal first; a subscriber runs from the router (ADR 0086)")
+					}
+				}
+			case *ast.CompositeLit:
+				if v.Type == nil || !toBridges(v.Type) {
+					return true
+				}
+				for _, el := range v.Elts {
+					if kv, ok := el.(*ast.KeyValueExpr); ok {
+						el = kv.Value
+					}
+					if holdsDeep(el, sc) {
+						add(rel+":"+exprString(v.Type)+"{command}", handed)
+					}
+				}
+			case *ast.AssignStmt:
+				for i, lhs := range v.Lhs {
+					if sel, ok := lhs.(*ast.SelectorExpr); ok && i < len(v.Rhs) && sc.bridge[rootName(sel)] && holdsDeep(v.Rhs[i], sc) {
+						add(rel+":"+exprString(sel)+"=command", handed)
+					}
+				}
+			}
+			return true
+		})
+	}
 	return out
+}
+
+// rootName is the first identifier of a selector chain ("" otherwise).
+func rootName(e ast.Expr) string {
+	for {
+		switch v := e.(type) {
+		case *ast.Ident:
+			return v.Name
+		case *ast.SelectorExpr:
+			e = v.X
+		default:
+			return ""
+		}
+	}
 }
 
 // lastName is the last name of an identifier or a selector chain ("" otherwise).
@@ -543,9 +840,15 @@ func bridgeRuleUseFindings(t *testing.T, root, ext, rel string, f *ast.File, dec
 // declaredNames are the top-level names the production files of package dir declare, by kind.
 func declaredNames(t *testing.T, root, ext, dir string) map[string]string {
 	t.Helper()
+	return declaredNamesWhere(t, root, ext, dir, func(string) bool { return true })
+}
+
+// declaredNamesWhere is declaredNames over the files keep accepts.
+func declaredNamesWhere(t *testing.T, root, ext, dir string, keep func(rel string) bool) map[string]string {
+	t.Helper()
 	out := map[string]string{}
 	walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
-		if path.Dir(rel) != dir {
+		if path.Dir(rel) != dir || !keep(rel) {
 			return
 		}
 		f := parseSource(t, rel, src)

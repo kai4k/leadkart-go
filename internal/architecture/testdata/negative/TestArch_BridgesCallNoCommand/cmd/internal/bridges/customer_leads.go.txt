@@ -1,4 +1,4 @@
-// Fixture: a bridge off the seam list that runs another module's command.
+// Fixture: a bridge that runs another module's command.
 package bridges
 
 import crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"

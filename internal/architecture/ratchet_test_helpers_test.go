@@ -52,7 +52,6 @@ func ratchetedGates() map[string]gateCheck {
 		"TestArch_BridgesImportOnlyQueriesAndPorts":     checkBridgesImportOnlyQueriesAndPorts,
 		"TestArch_CmdHoldsNoSQL":                        checkCmdHoldsNoSQL,
 		"TestArch_BridgesLiveInOnePackage":              checkBridgesLiveInOnePackage,
-		"TestArch_CrossModuleWriteSeamsAreClosed":       checkCrossModuleWriteSeamsAreClosed,
 		"TestArch_CommonPackagesAreClassified":          checkCommonPackagesAreClassified,
 		"TestArch_KernelLeavesArePure":                  checkKernelLeavesArePure,
 		"TestArch_PortsOnlyHelpersImportedFromPorts":    checkPortsOnlyHelpersImportedFromPorts,
@@ -75,30 +74,35 @@ func ratchetedGates() map[string]gateCheck {
 // the gate's ratchet.
 func runRatchetedGate(t *testing.T, gate string, check gateCheck) {
 	t.Helper()
-	t.Run("negative_fixture_fails", func(t *testing.T) {
-		dir := fixtureRoot(t, gate)
-		got := check(t, dir, fixtureExt)
-		if len(got) == 0 {
-			t.Fatalf("%s reports nothing against testdata/negative/%s: the gate cannot fail", gate, gate)
-		}
-		reported := map[string]bool{}
-		for _, f := range got {
-			reported[f.key] = true
-		}
-		for _, want := range ratchetLines(t, filepath.Join(dir, "want.txt")) {
-			if !reported[want] {
-				t.Errorf("%s misses the fixture violation %s (testdata/negative/%s/want.txt)", gate, want, gate)
-			}
-		}
-		if _, err := os.Stat(filepath.Join(dir, "unwanted.txt")); err == nil {
-			for _, ok := range ratchetLines(t, filepath.Join(dir, "unwanted.txt")) {
-				if reported[ok] {
-					t.Errorf("%s reports %s, which the fixture holds as allowed (testdata/negative/%s/unwanted.txt)", gate, ok, gate)
-				}
-			}
-		}
-	})
+	t.Run("negative_fixture_fails", func(t *testing.T) { assertFixtureFindings(t, gate, check) })
 	enforceRatchet(t, gate, repoFindings(t, gate, check))
+}
+
+// assertFixtureFindings proves check against its negative fixture, testdata/negative/<gate>: it reports
+// something, every key want.txt lists, and none the optional unwanted.txt lists (what the gate must allow).
+func assertFixtureFindings(t *testing.T, gate string, check gateCheck) {
+	t.Helper()
+	dir := fixtureRoot(t, gate)
+	got := check(t, dir, fixtureExt)
+	if len(got) == 0 {
+		t.Fatalf("%s reports nothing against testdata/negative/%s: the gate cannot fail", gate, gate)
+	}
+	reported := map[string]bool{}
+	for _, f := range got {
+		reported[f.key] = true
+	}
+	for _, want := range ratchetLines(t, filepath.Join(dir, "want.txt")) {
+		if !reported[want] {
+			t.Errorf("%s misses the fixture violation %s (testdata/negative/%s/want.txt)", gate, want, gate)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "unwanted.txt")); err == nil {
+		for _, ok := range ratchetLines(t, filepath.Join(dir, "unwanted.txt")) {
+			if reported[ok] {
+				t.Errorf("%s reports %s, which the fixture holds as allowed (testdata/negative/%s/unwanted.txt)", gate, ok, gate)
+			}
+		}
+	}
 }
 
 // repoFindingsByGate memoises each gate's findings on the repo: the gate and

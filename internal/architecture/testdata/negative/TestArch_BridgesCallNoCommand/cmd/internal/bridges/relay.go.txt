@@ -1,0 +1,19 @@
+// Fixture: a bridge that holds an event handler (a subscriber's shape) and calls it: whatever command the
+// subscriber wraps runs from the bridge.
+package bridges
+
+import "context"
+
+type Relay struct {
+	h interface {
+		Handle(ctx context.Context, event any) error
+	}
+}
+
+func NewRelay(h interface {
+	Handle(ctx context.Context, event any) error
+}) Relay {
+	return Relay{h: h}
+}
+
+func (r Relay) Forward(ctx context.Context, event any) error { return r.h.Handle(ctx, event) }

@@ -1,0 +1,6 @@
+// Fixture: a dot import of an app/command package hides every name the bridge uses from it.
+package bridges
+
+import . "github.com/leadkart/leadkart-go/internal/inventory/app/command"
+
+type DotShip struct{ h ShipOrderForDispatchHandler }

@@ -1,0 +1,15 @@
+// Fixture: a bridge that imports common/pg (a bridge joins no transaction).
+package bridges
+
+import (
+	"context"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+)
+
+type TxChecker struct{}
+
+func (TxChecker) InTx(ctx context.Context) bool {
+	_, ok := pg.TxFromContext(ctx)
+	return ok
+}

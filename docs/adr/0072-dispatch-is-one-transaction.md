@@ -67,6 +67,8 @@ The release (cancellation) and the shipment (dispatch) share one private routine
 
 `TestArch_DispatchStepsJoinTheDispatchTransaction` (in `internal/architecture/`) gates the shape of the trap: the Inventory shipment step and the Orders dispatch step contain no `WithinTx`, `WithinTenantTx`, `WithinTxPgx`, `WithinTxPgxTenant` or unit of work; `MarkDispatchedHandler.Handle` opens exactly one tenant transaction; both composition-root bridges check `pg.TxFromContext` so neither step runs outside it; that last check is `TestArch_CrossModuleWriteSeamsAreClosed`, which holds every method of every write-seam file to it (conformance plan, Task 0.4). The behavioural proofs listed above (the one-connection pool and the failure injected at each step) catch what the text cannot.
 
+Since X4E-6 the seam list and these gates are gone: no bridge runs a command, and `TestArch_BridgesCallNoCommand` holds that (the record is rewritten by X4E-7).
+
 ## Amendment 2026-12-12: the cross-module transaction is a closed list of two seams (owner decision D1; ADR 0085)
 
 **R1 is re-ruled.** The owner kept dispatch and goods receipt as single cross-module database transactions (decision D1) and closed the list. Exactly two seams may call another module's command inside the caller's transaction, each one bridge file in `cmd/internal/bridges`, each method starting with `pg.RequireTx` (fail closed without the transaction):

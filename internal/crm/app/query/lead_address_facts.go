@@ -31,7 +31,7 @@ type LeadAddressFactsQuery struct {
 }
 
 // LeadAddressFactsHandler answers Dispatch's question (may goods leave for this customer): the
-// composition root binds Dispatch's port to it, inside the dispatch transaction.
+// composition root binds Dispatch's port to it (a read, before the note's own write).
 type LeadAddressFactsHandler struct {
 	reader LeadAddressReader
 }
