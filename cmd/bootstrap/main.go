@@ -57,6 +57,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -69,6 +70,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -314,6 +316,14 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 		return fmt.Errorf("upsert role assignment: %w", err)
 	}
 
+	// 6. The audit row of a created Super Admin (review AUD M-8, ADR 0087), in this transaction: no Super
+	// Admin without its row. A re-run creates nobody (no hash) and writes none.
+	if hash != "" {
+		if err := auditSuperAdminCreated(ctx, tx, tenantID, personID, membershipID, roleID, now); err != nil {
+			return err
+		}
+	}
+
 	logger.InfoContext(ctx, "SuperAdmin bootstrapped",
 		"tenant_id", tenantID,
 		"person_id", personID,
@@ -321,6 +331,28 @@ func seedSuperAdmin(ctx context.Context, tx *sql.Tx, rawAddress, password, first
 		"role_id", roleID,
 		"email", address,
 	)
+	return nil
+}
+
+// auditSuperAdminCreated writes the bootstrap.super_admin_created row: no actor (a deploy runs
+// bootstrap), the platform company, and the new person, membership and role ids; never the email or
+// the password.
+func auditSuperAdminCreated(ctx context.Context, tx *sql.Tx, tenantID, personID, membershipID, roleID string, now time.Time) error {
+	payload, err := json.Marshal(struct {
+		PersonID     string `json:"person_id"`
+		MembershipID string `json:"membership_id"`
+		RoleID       string `json:"role_id"`
+		Source       string `json:"source"`
+	}{PersonID: personID, MembershipID: membershipID, RoleID: roleID, Source: "cmd/bootstrap"})
+	if err != nil {
+		return fmt.Errorf("audit the Super Admin: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO common.audit_log_entry (id, action, tenant_id, occurred_at_utc, duration_ms, succeeded, payload)
+		VALUES ($1, $2, $3, $4, 0, true, $5)
+	`, ids.NewV7().String(), audit.ActionBootstrapSuperAdminCreated, tenantID, now, payload); err != nil {
+		return fmt.Errorf("audit the Super Admin: %w", err)
+	}
 	return nil
 }
 

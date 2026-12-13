@@ -56,6 +56,12 @@ const (
 // into a foreign company is the same one row, written as [ActionPlatformScopeWrite].
 const ActionAPIWrite = "api.write"
 
+// ActionBootstrapSuperAdminCreated is the row cmd/bootstrap writes, in the transaction that creates it,
+// when it creates the platform Super Admin (review AUD M-8, ADR 0087): the one authority write that
+// does not pass through the API. No actor (a deploy runs it); the platform company; the new person,
+// membership and role ids.
+const ActionBootstrapSuperAdminCreated = "bootstrap.super_admin_created"
+
 // IsPlatformAccessAction reports whether action is a platform-access row.
 func IsPlatformAccessAction(action string) bool {
 	return action == ActionPlatformScopeRead || action == ActionPlatformScopeWrite
