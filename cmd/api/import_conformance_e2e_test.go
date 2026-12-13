@@ -53,6 +53,9 @@ type conformanceOpts struct {
 	// a step that needs a second connection while it holds the first never returns (the message
 	// router and forwarder keep their own pool: the broker needs a connection beside its handler's).
 	oneConnection bool
+	// ownerChunksOnly runs CRM's owner relink on its own import chunks only, not on Identity's member events: a
+	// test of the chunk's side of the race sees no other path claim.
+	ownerChunksOnly bool
 }
 
 // conformanceRig is a world: the API, the import log and every module's held-rows-released subscriber.
@@ -112,6 +115,7 @@ func newConformanceRig(t *testing.T, opts conformanceOpts) *conformanceRig {
 		inventorysubscribers.Handlers(nil, nil, nil, rig.inventory, nil, nil, nil),
 		inventorysubscribers.MakerRelinkHandlers(inventorysubscribers.NewMakerRelinkSubscriber(countingLinker{apps.Inventory.Commands.LinkMakers, &rig.relinks}, silentLogger())),
 		crmsubscribers.HeldRowsReleasedHandlers(crmsubscribers.NewHeldRowsReleasedSubscriber(*crm.Commands.ImportCustomers, silentLogger())),
+		ownerRelinkHandlers(newOwnerRelink(importPool), opts.ownerChunksOnly), // lane OW, as the worker runs it
 		orderssubscribers.Handlers(nil, nil, nil, nil, nil, orderssubscribers.NewHeldRowsReleasedSubscriber(orders.Commands.ImportCustomerAccounts, orders.Commands.ImportOpeningReceivables, silentLogger())),
 		purchasesubscribers.HeldRowsReleasedHandlers(purchasesubscribers.NewHeldRowsReleasedSubscriber(*apps.Purchase.Commands.ImportSuppliers, *apps.Purchase.Commands.ImportOpeningPayables, silentLogger())),
 		{cqrs.NewEventHandler("conformance-release-recorder", func(_ context.Context, e *importsevents.HeldRowsReleasedV1) error {

@@ -73,7 +73,8 @@ func TestE2E_CustomersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	runImportLog(t, f)
 	token := owner.AccessToken
 	rows := []crmcommand.ImportCustomerRow{
-		{Key: "C1", Name: "Sharma Medicals", Phone: "9829012345", Pincode: "302001", AddressLine1: "Shop 4", State: "Rajasthan"},
+		{Key: "C1", Name: "Sharma Medicals", Phone: "9829012345", Pincode: "302001", AddressLine1: "Shop 4", State: "Rajasthan",
+			OwnerEmail: owner.Email}, // lane OW: the admin owns it, so it lands complete
 		{Key: "C2", Name: "Gupta Pharma"},
 		{Key: "C3", Name: "Clash Co", Phone: "9829012345"},
 		{Key: "", Name: "No key"},
@@ -86,6 +87,9 @@ func TestE2E_CustomersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	}
 	if got := landedStates(dry.Results); !slices.Equal(got, want) {
 		t.Fatalf("dry run states = %v, want %v", got, want)
+	}
+	if dry.Results[0].AssigneeMembershipID != owner.MembershipID {
+		t.Fatalf("dry run C1 owner = %q, want the admin %s", dry.Results[0].AssigneeMembershipID, owner.MembershipID)
 	}
 	if c := dry.Results[2].Reasons[0]; c.Code != "clashes_with" || c.Field != "phone" {
 		t.Fatalf("C3 reason = %+v, want clashes_with phone", c)

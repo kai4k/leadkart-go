@@ -4713,7 +4713,7 @@ paths:
         - name: missing
           in: query
           required: false
-          schema: { type: string, enum: [phone, pincode, address, state_code] }
+          schema: { type: string, enum: [phone, pincode, address, state_code, owner] }
           description: |
             Keeps the customers (leads at stage `converted`) missing this field (a gap
             `missing_fields` names). Any other value is 400 `invalid_missing_filter`.
@@ -8304,7 +8304,7 @@ paths:
         Every row ends in one state:
         - `created`: a customer lead, complete (`id`; none on a dry run).
         - `incomplete`: a customer lead missing a field the sheet may leave out (`phone`, `pincode`, `address`,
-          `state_code`); `missing_fields` names each.
+          `state_code`, `owner`: nobody in the company holds its `owner_mobile` or `owner_email`, or the row names none); `missing_fields` names each. A customer whose owner a current member holds lands assigned to them (`assignee_membership_id`).
         - `already_there`: its source key was imported before; skipped, `id` names that lead.
         - `to_fix`: `reasons` say why; a commit holds the row in the Import inbox. `required` / `too_long` on
           `source_key` or `name`; `duplicate_in_workbook` (the key on an earlier row; `ref` names it); `clashes_with`
@@ -12380,6 +12380,8 @@ components:
         email: { type: string }
         business_type: { type: string, description: "PCD or Third party." }
         medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
+        owner_mobile: { type: string, description: "The team member who owns the customer, by the mobile on their membership (an Indian mobile, as people write it). A current (not left) member of the company holding it becomes the assignee; nobody yet: the customer lands unowned with a `no_member` note and is assigned when a member with that mobile joins or is given it. A value that is no mobile is an `invalid` note, never a hold." }
+        owner_email: { type: string, description: "The team member who owns the customer, by sign-in email (case ignored); matched like `owner_mobile`, and when both name different members the email wins (`owner_conflict` note on `owner_mobile`)." }
 
     BulkImportCustomersRequest:
       type: object
@@ -12508,6 +12510,7 @@ components:
         source_key: { type: string }
         state: { type: string, enum: [created, incomplete, already_there, to_fix] }
         id: { type: string, format: uuid, description: "The record created (a commit), or the one already there." }
+        assignee_membership_id: { type: string, format: uuid, description: "Customers only: the member the row's `owner_mobile` or `owner_email` named, who owns the customer (a dry run names them too)." }
         missing_fields: { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: "An incomplete row's gaps." }
         reasons: { type: array, items: { $ref: '#/components/schemas/BulkLandingReason' }, description: "Why a row is to fix." }
         notes: { type: array, items: { $ref: '#/components/schemas/ImportNote' }, description: "Values Go left empty." }
@@ -12533,7 +12536,7 @@ components:
       description: A value an import left empty, and why.
       properties:
         field: { type: string }
-        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock] }
+        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, no_member, owner_conflict], description: "`no_member`: no current member holds the customer's `owner_mobile` or `owner_email` yet (`original` masked: `****NNNN`, `r***@domain`); the customer waits unowned and is assigned when one does. `owner_conflict`: `owner_mobile` names another member than `owner_email`, which won." }
         original: { type: string, description: "The value as the file had it (absent for a value with invalid characters)." }
 
     ActivateUsersRequest:
@@ -13248,7 +13251,7 @@ components:
         profile_updated_by_membership_id: { type: string, format: uuid }
         missing_fields:
           type: array
-          description: 'The lead''s gaps (phone, pincode, address, state_code), each with the actions it blocks, named at any stage (the actions refuse on them at any stage); always present, empty for a complete lead.'
+          description: 'The lead''s gaps (phone, pincode, address, state_code), each with the actions it blocks, named at any stage (the actions refuse on them at any stage), and for a customer (stage converted) without an assignee `owner`, which blocks nothing; always present, empty for a complete lead.'
           items: { $ref: '#/components/schemas/MissingFieldGap' }
         incomplete:                  { type: boolean, description: '`missing_fields` is not empty.' }
 
@@ -13760,7 +13763,7 @@ components:
       required: [field, blocks]
       description: 'One missing field of an incomplete record (workbook importer) and the actions it blocks. An action that needs the field answers 422 `missing_field` naming the record and the field.'
       properties:
-        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number; supplier: drug_licence, mfg_licence; customer: phone, pincode, address, state_code; company: gstin, state, pan, drug_licence, phone, address).' }
+        field:  { type: string, description: 'The field code (product: dosage_form, pack_size, hsn_code, gst_rate, drug_schedule; batch: expiry_date, mrp, purchase_price, manufacturer_name, manufacturing_licence_number; supplier: drug_licence, mfg_licence; customer: phone, pincode, address, state_code, owner; company: gstin, state, pan, drug_licence, phone, address).' }
         blocks: { type: array, items: { type: string, enum: [quoting, invoicing, selling, calling, dispatch, purchasing, receiving_goods] }, description: 'Empty: the gap is only shown.' }
 
     BulkLandingProductsRequest:

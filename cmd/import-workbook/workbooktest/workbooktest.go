@@ -26,7 +26,13 @@ type Size struct {
 	// Problems adds one row of each problem class ([ProblemRows]) and one cell of each class the
 	// importer itself warns about (an HSN typed as a number, a formula with no stored value).
 	Problems bool
+	// Owners, when set, names every customer's owner (the Customers sheet's Owner mobile and Owner email; lane OW):
+	// a run names a member of the company it imports into, so the customers land owned.
+	Owners Owners
 }
+
+// Owners is the owner every customer names: by mobile, by sign-in email, or both ("" leaves the cell empty).
+type Owners struct{ Mobile, Email string }
 
 // Small is a workbook of a few rows per sheet.
 var Small = Size{Suppliers: 3, Products: 4, BatchesPerProduct: 2, Customers: 3, BillsPerParty: 1}
@@ -43,14 +49,16 @@ type ProblemRow struct {
 
 // The problem rows' source keys.
 const (
-	KeySupplierNoState  = "S-NOSTATE"
-	KeyProductNoName    = "P-NONAME"
-	KeyProductSKUClash  = "P-SKUCLASH"
-	KeyProductRetired   = "P-GST12"
-	KeyProductNoHSN     = "P-NOHSN"
-	KeyBatchWaiting     = "B-WAITING"
-	KeyBatchFraction    = "B-FRACTION"
-	KeyCustomerNoName   = "C-NONAME"
+	KeySupplierNoState = "S-NOSTATE"
+	KeyProductNoName   = "P-NONAME"
+	KeyProductSKUClash = "P-SKUCLASH"
+	KeyProductRetired  = "P-GST12"
+	KeyProductNoHSN    = "P-NOHSN"
+	KeyBatchWaiting    = "B-WAITING"
+	KeyBatchFraction   = "B-FRACTION"
+	KeyCustomerNoName  = "C-NONAME"
+	// KeyCustomerNoOwner names an owner by a mobile no member holds: it lands unowned, waiting for that member.
+	KeyCustomerNoOwner  = "C-NOOWNER"
 	KeyBillUnknownParty = "OB-NOPARTY"
 	KeyBillDuplicate    = "OB-C0001-1" // repeats the first customer's first bill (Small and up)
 	// KeyBillSuffixed repeats the same bill under the key the MARG builder gives a repeated key (final
@@ -59,8 +67,10 @@ const (
 	keyProductHSNNumber = "P-HSNNUMBER"
 	keyBatchFormula     = "B-FORMULA"
 	unknownCustomerKey  = "C-UNKNOWN"
-	retiredGSTPercent   = "12"
-	firstProductSKU     = "SKU-P0001"
+	// unheldOwnerMobile is a synthetic mobile no member of a test company holds.
+	unheldOwnerMobile = "9829099999"
+	retiredGSTPercent = "12"
+	firstProductSKU   = "SKU-P0001"
 )
 
 // ProblemRows are the rows [Size.Problems] adds, each with the state and code Go is meant to give
@@ -75,6 +85,7 @@ func ProblemRows() []ProblemRow {
 		{Sheet: "Batches", SourceKey: KeyBatchWaiting, State: "to_fix", Code: "waiting_for", Field: "product_key"},
 		{Sheet: "Batches", SourceKey: KeyBatchFraction, State: "to_fix", Code: "not_whole", Field: "opening_stock"},
 		{Sheet: "Customers", SourceKey: KeyCustomerNoName, State: "to_fix", Code: "required", Field: "name"},
+		{Sheet: "Customers", SourceKey: KeyCustomerNoOwner, State: "incomplete", Code: "no_member", Field: "owner_mobile"},
 		{Sheet: "Open bills", SourceKey: KeyBillUnknownParty, State: "to_fix", Code: "waiting_for", Field: "party_key"},
 		// The one reason that names no field: it names the earlier row by its ref (BFF_API_CHANGES 5q).
 		{Sheet: "Open bills", SourceKey: KeyBillDuplicate, State: "to_fix", Code: "duplicate_in_workbook"},
@@ -312,9 +323,19 @@ func (g *gen) customerRow(i int, key string) map[string]any {
 
 func (g *gen) customers(s workbook.Sheet, size Size) {
 	for i := 1; i <= size.Customers; i++ {
-		g.put(s, g.customerRow(i, fmt.Sprintf("C%04d", i)))
+		row := g.customerRow(i, fmt.Sprintf("C%04d", i))
+		if size.Owners.Mobile != "" {
+			row["Owner mobile"] = size.Owners.Mobile
+		}
+		if size.Owners.Email != "" {
+			row["Owner email"] = size.Owners.Email
+		}
+		g.put(s, row)
 	}
 	if size.Problems {
+		noOwner := g.customerRow(9002, KeyCustomerNoOwner)
+		noOwner["Owner mobile"] = unheldOwnerMobile
+		g.put(s, noOwner)
 		row := g.customerRow(9001, KeyCustomerNoName)
 		delete(row, "Name")
 		g.put(s, row)
