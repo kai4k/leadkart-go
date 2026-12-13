@@ -330,9 +330,14 @@ const listMovementsByProductPage = `-- name: ListMovementsByProductPage :many
 SELECT m.id, m.batch_id, m.product_id, m.tenant_id,
        m.type, m.quantity, m.quantity_on_hand_after,
        m.reason, m.actor_membership_id, m.source_reference,
-       m.occurred_at, m.operator_person_id, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number
+       m.occurred_at, m.operator_person_id, b.batch_number
 FROM   inventory.stock_movements m
-JOIN   inventory.batches b ON b.id = m.batch_id AND b.tenant_id = m.tenant_id AND b.product_id = m.product_id
+CROSS  JOIN LATERAL (
+           SELECT COALESCE(lb.batch_number, lb.source_key, '')::text AS batch_number
+           FROM   inventory.batches lb
+           WHERE  lb.id = m.batch_id AND lb.tenant_id = m.tenant_id
+           LIMIT  1
+       ) b
 WHERE  m.tenant_id = $1
 AND    m.product_id = $2
 AND    ($3::text = '' OR m.type = $3)
@@ -367,11 +372,13 @@ type ListMovementsByProductPageRow struct {
 }
 
 // The ledger of a WHOLE product across its batches (C-5), newest first, keyset on (occurred_at, id) DESC
-// per ADR 0038, each row carrying the number of its batch (one join, never a lookup per line). The
-// batch join is on the composite key the ledger's own foreign key uses, and names the product too (a
-// movement's batch is its product's batch), so the planner reads only this product's batches, never the
-// company's (G5 review gate: the join walked idx_batches_tenant_expiry). type ” = every type.
-// Served by idx_movements_product_keyset (tenant, product, occurred_at, id).
+// per ADR 0038, each row carrying the name of its batch: its number, else (an imported batch without
+// one) its source key. The batch is read per line by its key, a LATERAL lookup on the composite key the
+// ledger's own foreign key uses: the LIMIT keeps the subquery from being flattened into a join, so the
+// planner never derives the company and product parameters on the batch side and never walks the
+// company's batches (G5 review gate: the join walked idx_batches_tenant_expiry; a generic plan ANDed it
+// with the product's batches once the statistics saw many companies). At most row_limit lookups.
+// type ” = every type. Served by idx_movements_product_keyset (tenant, product, occurred_at, id).
 func (q *Queries) ListMovementsByProductPage(ctx context.Context, arg ListMovementsByProductPageParams) ([]ListMovementsByProductPageRow, error) {
 	rows, err := q.db.Query(ctx, listMovementsByProductPage,
 		arg.TenantID,
