@@ -173,10 +173,12 @@ func withBulkImports(budget bulkimporthttp.Limiter) serverOption {
 
 // withAudit installs the API's audit trail over w: the edge write audit (every write a route answers,
 // one row each, ADR 0087) and the platform-access trail of an operator's reads in a foreign company
-// (ADR 0076 P4). Each logs a failed row at ERROR and counts it on meter; durations are on now.
-func withAudit(w strictAuditWriter, log *slog.Logger, meter metric.Meter, now func() time.Time) serverOption {
+// (ADR 0076 P4). Each logs a failed row at ERROR and counts it on its own meter of meters (leadkart/api for the
+// write audit, leadkart/platform for the platform-access trail); durations are on now.
+func withAudit(w strictAuditWriter, log *slog.Logger, meters metric.MeterProvider, now func() time.Time) serverOption {
 	return func(c *serverConfig) {
-		c.scopeAccess, c.writes, c.now = newScopeAccessRecorder(w, log, meter), newWriteRecorder(w, log, meter), now
+		c.scopeAccess = newScopeAccessRecorder(w, log, meters.Meter("leadkart/platform"))
+		c.writes, c.now = newWriteRecorder(w, log, meters.Meter("leadkart/api")), now
 	}
 }
 

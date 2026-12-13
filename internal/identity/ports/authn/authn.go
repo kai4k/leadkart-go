@@ -192,6 +192,7 @@ func RequireAuth(verifier Verifier) func(http.Handler) http.Handler {
 					OperatorID: claims.Act.Sub,
 					SessionID:  claims.Act.SessionID,
 					Reason:     claims.Act.Reason,
+					SuperUser:  claims.Act.SuperUser,
 				})
 			}
 			noteActor(ctx)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -143,5 +144,73 @@ func TestWriteRecorder_CountsAndLogsAFailedWrite(t *testing.T) {
 	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "audit table unavailable") ||
 		!strings.Contains(logs.String(), "POST /api/v1/leads") {
 		t.Errorf("no ERROR log naming the route for the failed write: %q", logs.String())
+	}
+}
+
+// stalledAuditWriter never answers: it waits for its context, as a hung Postgres would.
+type stalledAuditWriter struct{}
+
+func (stalledAuditWriter) WriteStrict(ctx context.Context, _ audit.Entry) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// Review AUD I-1: the audit row is written before the response is flushed, so a stalled audit table
+// must not hold the answer: the write is cut at authn.AuditWriteTimeout, the answer arrives, and the
+// lost row is counted and logged at ERROR.
+func TestWriteRecorder_AStalledAuditTableDoesNotHoldTheAnswer(t *testing.T) {
+	t.Parallel()
+	rec, reader, logs := newTestWriteRecorder(t, stalledAuditWriter{})
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/v1/leads", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) }))
+	srv := httptest.NewServer(authn.AuditWrites(rec, time.Now)(mux))
+	t.Cleanup(srv.Close)
+
+	started := time.Now() // arch-test:wall-clock — the answer is timed against the real audit deadline
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/v1/leads", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("the answer did not arrive: %v", err)
+	}
+	_ = resp.Body.Close()
+	took := time.Since(started)
+	if resp.StatusCode != http.StatusCreated || took > authn.AuditWriteTimeout+time.Second {
+		t.Fatalf("answer %d after %v, want 201 within %v", resp.StatusCode, took, authn.AuditWriteTimeout+time.Second)
+	}
+	if got := writeFailureCount(t, reader); got != 1 {
+		t.Errorf("failure counter = %d, want 1 for the timed-out row", got)
+	}
+	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), "deadline exceeded") {
+		t.Errorf("no ERROR log for the timed-out row: %q", logs.String())
+	}
+}
+
+// Review AUD M-9, M-1 and C-1: client-chosen ids are marked as such; a foreign-scope write names the
+// operator's own membership as theirs; the ids a handler vetted ride in targets.
+func TestWriteRecorder_MarksClientIDsAndCarriesTargets(t *testing.T) {
+	t.Parallel()
+	op, tn, opMember, session, cmdID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	w := &strictWriterFake{}
+	rec, _, _ := newTestWriteRecorder(t, w)
+	client := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+	client.Header.Set(httpmw.CorrelationIDHeader, uuid.NewString())
+	var ctx context.Context
+	httpmw.Correlation()(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { ctx = r.Context() })).ServeHTTP(httptest.NewRecorder(), client)
+
+	rec(ctx, authn.WriteRecord{Method: http.MethodPost, Route: "POST /api/v1/tenants/{tenantId}/suspend", Status: 200, CommandID: cmdID,
+		PersonID: op, TenantID: tn, OperatorMembershipID: opMember, Scoped: true, ScopeReason: "fraud 12",
+		Targets: map[string]string{"session_id": session}})
+	rec(t.Context(), authn.WriteRecord{Method: http.MethodPost, Route: "POST /api/v1/leads", Status: 201})
+	p := writePayloadOf(t, w.rows[0])
+	ids, _ := p["client_supplied"].([]any) // arch-test:bare-any-generic — a free-form payload in a test
+	if len(ids) != 2 || ids[0] != "command_id" || ids[1] != "correlation_id" || p["operator_membership_id"] != opMember ||
+		p["targets"].(map[string]any)["session_id"] != session { // arch-test:bare-any-generic — a free-form payload in a test
+		t.Errorf("payload = %s, want both ids marked client-supplied, the operator's membership and the session", w.rows[0].Payload)
+	}
+	if p := writePayloadOf(t, w.rows[1]); p["client_supplied"] != nil || p["targets"] != nil {
+		t.Errorf("a write with no client ids and no targets = %s", w.rows[1].Payload)
 	}
 }

@@ -205,7 +205,7 @@ func TestE2E_WriteAudit_AnInboxEditLeavesOneRowAndItsEditor(t *testing.T) {
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		apps := wireImporting(depsOf(pool, time.Now))
 		return crmapp.Application{}, apps.Orders, []serverOption{withPurchase(apps.Purchase), withImports(apps.Imports),
-			withAudit(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.Meter("leadkart/e2e"), time.Now)}
+			withAudit(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.GetMeterProvider(), time.Now)}
 	})
 	owner := f.registerAndLogin(t, "auditinbox")
 	runImportLog(t, f)

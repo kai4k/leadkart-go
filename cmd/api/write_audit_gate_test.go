@@ -110,7 +110,7 @@ func TestWriteAudit_EveryWriteRouteIsAudited(t *testing.T) {
 	rows := &syncWriterFake{}
 	srv := newServer(silentLogger(), app.Application{}, wirePlatform(deps), importing.Inventory, wireCrm(deps), wireTasks(deps),
 		wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), noVerifier{}, noStamp{},
-		withAudit(rows, silentLogger(), noop.NewMeterProvider().Meter("test"), time.Now),
+		withAudit(rows, silentLogger(), noop.NewMeterProvider(), time.Now),
 		withHome(wireHome(deps)), withPurchase(importing.Purchase), withImports(importing.Imports), withBulkImports(allowEveryChunk{}))
 	// the public routes run their handlers, over an identity module with nothing wired: a panic is
 	// still a write the audit records (500), and the recover layer of the public chain answers it

@@ -131,6 +131,9 @@ type ActClaim struct {
 	Sub       string `json:"sub"`        // RFC 8693 §4.1 — actor's subject
 	SessionID string `json:"session_id"` // impersonation session ID (links to store)
 	Reason    string `json:"reason"`     // denormalised from session — at-rest queryable
+	// SuperUser is the operator's own is_super_user flag: the session token is downgraded, and the
+	// audit flags the Super Admin from here (ADR 0087).
+	SuperUser bool `json:"su,omitzero"`
 }
 
 // IsImpersonation reports whether these claims came from an

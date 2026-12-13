@@ -55,15 +55,23 @@ type writePayload struct {
 	Code         string            `json:"code,omitzero"`
 	CommandID    string            `json:"command_id,omitzero"`
 	MembershipID string            `json:"membership_id,omitzero"`
-	IsSuperUser  bool              `json:"is_super_user"`
-	IsPlatform   bool              `json:"is_platform"`
-	Reason       string            `json:"reason,omitzero"`
+	// OperatorMembershipID is a foreign-scope write's operator membership (in the platform company).
+	OperatorMembershipID string `json:"operator_membership_id,omitzero"`
+	IsSuperUser          bool   `json:"is_super_user"`
+	IsPlatform           bool   `json:"is_platform"`
+	Reason               string `json:"reason,omitzero"`
+	// Targets are the ids the handler vetted (authn.NoteWriteTarget).
+	Targets map[string]string `json:"targets,omitzero"`
+	// ClientSupplied names the ids the client chose (command_id, correlation_id): correlation hints,
+	// never attribution (review AUD M-9).
+	ClientSupplied []string `json:"client_supplied,omitzero"`
 }
 
 func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error) {
 	payload, err := json.Marshal(writePayload{
 		Method: rec.Method, Route: rec.Route, PathIDs: rec.PathIDs, Status: rec.Status, Code: rec.Code, CommandID: rec.CommandID,
-		MembershipID: rec.MembershipID, IsSuperUser: rec.IsSuperUser, IsPlatform: rec.IsPlatform, Reason: rec.ScopeReason,
+		MembershipID: rec.MembershipID, OperatorMembershipID: rec.OperatorMembershipID, IsSuperUser: rec.IsSuperUser,
+		IsPlatform: rec.IsPlatform, Reason: rec.ScopeReason, Targets: rec.Targets, ClientSupplied: clientSupplied(ctx, rec),
 	})
 	if err != nil {
 		return audit.Entry{}, err
@@ -101,4 +109,17 @@ func uuidOrNil(s string) uuid.UUID {
 		return uuid.Nil
 	}
 	return id
+}
+
+// clientSupplied names the ids of the row the client chose rather than the server: the X-Command-Id
+// (always the client's) and the correlation id when the client sent it.
+func clientSupplied(ctx context.Context, rec authn.WriteRecord) []string {
+	var out []string
+	if rec.CommandID != "" {
+		out = append(out, "command_id")
+	}
+	if httpmw.CorrelationIDFromClient(ctx) {
+		out = append(out, "correlation_id")
+	}
+	return out
 }

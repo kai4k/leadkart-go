@@ -279,7 +279,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	}
 	publicHandler := otelhttp.NewHandler(
 		mwChain(newServer(logger, wiring.App, wirePlatform(deps), importing.Inventory, wireCrm(deps), wireTasks(deps), wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), wiring.Issuer, wiring.StampValidator,
-			withAudit(audit.NewWriter(pool, logger, time.Now), logger, otel.Meter("leadkart/platform"), time.Now),
+			withAudit(audit.NewWriter(pool, logger, time.Now), logger, otel.GetMeterProvider(), time.Now),
 			withHome(wireHome(deps)),
 			withPurchase(importing.Purchase),
 			withImports(importing.Imports),
