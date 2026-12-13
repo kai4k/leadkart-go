@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — newE2EFixture bounds container startup; per-request
 // HTTP uses t.Context() (auto-canceled on test end).
 
-// Tenant lookups (by slug, by ?slug= filter) read a tenant's full profile (GST,
+// The tenant lookup (GET /tenants?slug=) reads a tenant's full profile (GST,
 // PAN, drug licence, admin phone and address, password policy), so they need
 // identity.tenants.view (tenant.admin implies it in its own tenant) or
 // platform.tenants.view. Authentication alone is not enough. Inside the gate the
@@ -12,26 +12,11 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
-	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
-
-func (f e2eFixture) listBySlug(t *testing.T, tok, slug string) (int, int) {
-	t.Helper()
-	r := f.authedJSON(t, http.MethodGet, "/api/v1/tenants?slug="+slug, tok, nil)
-	if r.status != http.StatusOK {
-		return r.status, 0
-	}
-	var lr ports.ListTenantsResponse
-	if err := json.Unmarshal(r.body, &lr); err != nil {
-		t.Fatalf("list by slug: %d %s", r.status, r.body)
-	}
-	return r.status, len(lr.Tenants)
-}
 
 func TestE2E_TenantLookup_CrossTenantNeedsOperatorAuthority(t *testing.T) {
 	f := newE2EFixture(t)
@@ -41,31 +26,23 @@ func TestE2E_TenantLookup_CrossTenantNeedsOperatorAuthority(t *testing.T) {
 	viewer := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView}, false)
 	super := f.mintPlatformTokenWith(t, nil, true)
 
-	bySlug := "/api/v1/tenants/by-slug/" + b.Slug
-	// A platform member without any view permission is refused outright.
-	if r := f.authedJSON(t, http.MethodGet, bySlug, zero, nil); r.status != http.StatusForbidden {
-		t.Errorf("zero-permission platform member by-slug: %d %s, want 403", r.status, r.body)
-	}
-	if code, _ := f.listBySlug(t, zero, b.Slug); code != http.StatusForbidden {
-		t.Errorf("zero-permission platform member ?slug=: %d, want 403", code)
+	if r, _ := f.tenantsBySlug(t, zero, b.Slug); r.status != http.StatusForbidden {
+		t.Errorf("zero-permission platform member ?slug=: %d, want 403", r.status)
 	}
 	for name, tok := range map[string]string{"platform.tenants.view": viewer, "super user": super} {
-		if r := f.authedJSON(t, http.MethodGet, bySlug, tok, nil); r.status != http.StatusOK {
-			t.Errorf("%s by-slug: %d %s, want 200", name, r.status, r.body)
+		if r, got := f.tenantsBySlug(t, tok, b.Slug); r.status != http.StatusOK || len(got) != 1 {
+			t.Errorf("%s ?slug=: %d with %d tenants, want 200 with 1", name, r.status, len(got))
 		}
 	}
-	if code, n := f.listBySlug(t, viewer, b.Slug); code != http.StatusOK || n != 1 {
-		t.Errorf("platform.tenants.view ?slug=: %d with %d tenants, want 200 with 1", code, n)
-	}
 	// An ordinary tenant admin still reads its own tenant.
-	if r := f.authedJSON(t, http.MethodGet, bySlug, b.AccessToken, nil); r.status != http.StatusOK {
-		t.Errorf("tenant admin own slug: %d %s", r.status, r.body)
+	if r, got := f.tenantsBySlug(t, b.AccessToken, b.Slug); r.status != http.StatusOK || len(got) != 1 {
+		t.Errorf("tenant admin own slug: %d with %d tenants, want 200 with 1", r.status, len(got))
 	}
 }
 
 // A member of an ordinary tenant with no permissions used to read the whole
-// TenantDto of their own tenant through the two lookups (authentication-only);
-// tenants/{id} already refused them. Now all three agree.
+// TenantDto of their own tenant through the slug lookup (authentication-only);
+// tenants/{id} already refused them. Now both agree.
 func TestE2E_TenantLookup_ZeroPermissionMemberRefused(t *testing.T) {
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "lookupown")
@@ -74,31 +51,22 @@ func TestE2E_TenantLookup_ZeroPermissionMemberRefused(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/tenants/"+owner.TenantID, memberTok, nil); r.status != http.StatusForbidden {
 		t.Fatalf("control, GET /tenants/{id}: %d %s, want 403", r.status, r.body)
 	}
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/tenants/by-slug/"+owner.Slug, memberTok, nil); r.status != http.StatusForbidden {
-		t.Errorf("zero-permission member by-slug (own tenant): %d %s, want 403", r.status, r.body)
-	}
-	if code, _ := f.listBySlug(t, memberTok, owner.Slug); code != http.StatusForbidden {
-		t.Errorf("zero-permission member ?slug= (own tenant): %d, want 403", code)
+	if r, _ := f.tenantsBySlug(t, memberTok, owner.Slug); r.status != http.StatusForbidden {
+		t.Errorf("zero-permission member ?slug= (own tenant): %d, want 403", r.status)
 	}
 }
 
 // A tenant admin sees its own tenant and nothing else, with the enumeration-safe
-// answers (404 / empty list) for any other slug.
+// answer (an empty list) for any other slug.
 func TestE2E_TenantLookup_TenantAdminSeesOnlyOwnTenant(t *testing.T) {
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "lookupa")
 	b := f.registerAndLogin(t, "lookupb2")
 
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/tenants/by-slug/"+a.Slug, a.AccessToken, nil); r.status != http.StatusOK {
-		t.Errorf("admin by-slug own: %d %s, want 200", r.status, r.body)
+	if r, got := f.tenantsBySlug(t, a.AccessToken, a.Slug); r.status != http.StatusOK || len(got) != 1 {
+		t.Errorf("admin ?slug= own: %d with %d, want 200 with 1", r.status, len(got))
 	}
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/tenants/by-slug/"+b.Slug, a.AccessToken, nil); r.status != http.StatusNotFound {
-		t.Errorf("admin by-slug other tenant: %d %s, want 404", r.status, r.body)
-	}
-	if code, n := f.listBySlug(t, a.AccessToken, a.Slug); code != http.StatusOK || n != 1 {
-		t.Errorf("admin ?slug= own: %d with %d, want 200 with 1", code, n)
-	}
-	if code, n := f.listBySlug(t, a.AccessToken, b.Slug); code != http.StatusOK || n != 0 {
-		t.Errorf("admin ?slug= other tenant: %d with %d, want 200 with 0", code, n)
+	if r, got := f.tenantsBySlug(t, a.AccessToken, b.Slug); r.status != http.StatusOK || len(got) != 0 {
+		t.Errorf("admin ?slug= other tenant: %d with %d, want 200 with 0", r.status, len(got))
 	}
 }

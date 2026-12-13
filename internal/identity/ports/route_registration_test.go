@@ -87,3 +87,21 @@ func TestArch_RouteRegistration_NoConflicts(t *testing.T) {
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, nil, app.Application{}, stubVerifier{}, stubStampValidator{})
 }
+
+// TestRoutes_TenantBySlugPathIsAbsent pins the removal of GET /tenants/by-slug/{slug} (ADR 0049, 0052):
+// the canonical lookup is GET /tenants?slug=, so the path shape must match no route at all.
+func TestRoutes_TenantBySlugPathIsAbsent(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	ports.AddRoutes(mux, nil, app.Application{}, stubVerifier{}, stubStampValidator{})
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		req, err := http.NewRequestWithContext(t.Context(), method, "/api/v1/tenants/by-slug/acme", nil)
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		if _, pattern := mux.Handler(req); pattern != "" {
+			t.Errorf("%s /api/v1/tenants/by-slug/acme is routed by %q, want no route", method, pattern)
+		}
+	}
+}

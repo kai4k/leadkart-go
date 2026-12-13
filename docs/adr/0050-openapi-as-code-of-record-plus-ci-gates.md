@@ -56,7 +56,7 @@ Ruleset at `.spectral.yaml` extends `spectral:oas` (the shipped canonical OpenAP
 | `operation-summary` | error | Every operation must carry a `summary` (for Scalar nav + openapi-typescript identifier names) |
 | `operation-tag-defined` | error | Every operation must declare at least one tag (drives Scalar sidebar grouping) |
 | `response-2xx-content-schema` | warn | 2xx responses with bodies should declare a schema |
-| `no-by-x-path-lookups` | warn | Per ADR 0049: lookups by non-PK use query params, not path segments. The grandfathered `/v1/tenants/by-slug/{slug}` triggers the warning; new violations would too. |
+| `no-by-x-path-lookups` | error | Per ADR 0049: lookups by non-PK use query params, not path segments. The grandfathered `/v1/tenants/by-slug/{slug}` was removed in X7 (2026-12-13); the rule now has no exemption and is `error`. |
 | `paths-api-v1-prefix` | error | All paths must start with `/api/v1/` (no typo `/v1/` or `/api/`) |
 
 Local: `task ci:openapi`.

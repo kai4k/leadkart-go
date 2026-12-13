@@ -92,7 +92,6 @@ func TestTenantScopePolicy_IgnoredRoutes(t *testing.T) {
 		{"POST", "/api/v1/platform/lead-credits/topup"},
 		{"POST", "/api/v1/tenants"},
 		{"GET", "/api/v1/tenants"},
-		{"GET", "/api/v1/tenants/by-slug/acme"},
 		{"GET", "/api/v1/search"},
 		{"GET", "/api/v1/notifications"},
 		{"GET", "/api/v1/notifications/unread-count"},

@@ -59,22 +59,19 @@ rules:
   # ============================================================
 
   # Per ADR 0049: lookups by non-primary-key use query params, not
-  # path segments. `/by-slug/{slug}` shape is forbidden for new
-  # additions (the existing one is grandfathered for v0.2 FE-contract
-  # compatibility — that's why this is `warn`, not `error`).
+  # path segments. The `/by-x/{x}` shape is forbidden.
   no-by-x-path-lookups:
     description: |
       ADR 0049: lookups by non-primary-key (slug, email, handle) MUST use
       query params (?slug=, ?email=), NOT path segments (/by-slug/{slug}).
-      The grandfathered /v1/tenants/by-slug/{slug} is the ONLY allowed
-      exception; new routes must follow the canonical shape.
-    severity: warn
+      No path is exempt; new routes must follow the canonical shape.
+    severity: error
     given: $.paths
     then:
       field: '@key'
       function: pattern
       functionOptions:
-        notMatch: '/by-(?!slug/\\{slug\\}$).*/'
+        notMatch: '/by-[^/]+'
 
   # Per ADR 0046: all operations sit under /api/v1/* (no other prefix).
   # Catches accidental `/v1/...` or `/api/...` typos.

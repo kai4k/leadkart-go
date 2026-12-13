@@ -175,8 +175,8 @@ info:
     stored address as written (the server accepts internationalised domains and unusual local
     parts that a strict `format: email` validator in a generated client would reject).
 
-    **Enumeration safety:** guessable-key lookups (`/by-slug/`, `?email=`)
-    return 404 indistinguishably whether the resource doesn't exist OR
+    **Enumeration safety:** guessable-key lookups (`?slug=`, `?email=`)
+    answer indistinguishably (404, or an empty list for a list filter) whether the resource doesn't exist OR
     the caller lacks access. Per ADR 0044.
   contact:
     name: LeadKart Engineering
@@ -878,9 +878,6 @@ paths:
         Enumeration-safe per ADR 0044 — callers who lack access to the matched
         tenant see an empty list, indistinguishable from "no such slug."
 
-        Supersedes `GET /api/v1/tenants/by-slug/{slug}` (deprecated; grandfathered
-        for v0.2 frontend-contract compatibility per ADR 0049).
-
         v0.2 supports `slug` only; future filters (`status`, `created_after`)
         land per Stripe listing-endpoint canon.
 
@@ -1225,53 +1222,6 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '409': { description: "Conflict with the current state of the resource (see the `error` code)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-
-  /api/v1/tenants/by-slug/{slug}:
-    get:
-      tags: [tenants]
-      summary: '[DEPRECATED] Get tenant by slug — use GET /api/v1/tenants?slug='
-      deprecated: true
-      description: |
-        **DEPRECATED per ADR 0052.** Use `GET /api/v1/tenants?slug=acme`
-        instead — the canonical Stripe / Auth0 listing-with-filter shape.
-        This path-segment lookup is grandfathered for v0.2 frontend-contract
-        compatibility per ADR 0049; removed in v0.4+ once frontend migrates.
-
-        Returns 404 for both "slug doesn't exist" AND "caller lacks
-        access to this tenant" (response bodies byte-identical). Per
-        ADR 0044 enumeration safety; same canon as GitHub
-        `/orgs/{slug}`, Stripe customer lookup, Auth0 user lookup.
-
-        Requires `identity.tenants.view` (held by a tenant admin through `tenant.admin`, in the
-        caller's own tenant) or `platform.tenants.view`; a caller holding neither is refused with
-        403 `forbidden` before any lookup.
-
-        A platform operator reading a company other than their own enters it, exactly like the
-        `X-Tenant-Id` and `/tenants/{tenantId}/...` doors (ADR 0076 P3, P4; review G4 final M-9): the
-        request needs `X-Tenant-Scope-Reason` (400 `tenant_scope_reason_required` without it) and leaves
-        one `platform.scope.read` row in the access trail. The company's own people, and an operator
-        reading their own company, need no reason.
-      x-required-permissions: [identity.tenants.view, platform.tenants.view]
-      parameters:
-        - name: slug
-          in: path
-          required: true
-          schema: { type: string, minLength: 2, maxLength: 100, pattern: '^[a-z0-9-]+$' }
-        - name: X-Tenant-Scope-Reason
-          in: header
-          required: false
-          description: Why an operator enters another company (1 to 500 characters). Required only for a platform operator reading a company other than their own.
-          schema: { type: string, minLength: 1, maxLength: 500 }
-      responses:
-        '429': { $ref: '#/components/responses/TooManyRequests' }
-        '200':
-          description: Tenant
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TenantDto' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/tenants/{tenantId}/audit/events:
     get:
@@ -10842,7 +10792,7 @@ components:
         impersonation tokens) and on routes where it cannot apply: all
         `/api/v1/auth/*` routes, `/api/v1/notifications*` (the caller's own
         inbox), `/api/v1/platform/*` routes other than the lead-credit balance
-        read, `POST /api/v1/tenants`, `GET /api/v1/tenants`, the by-slug lookup
+        read, `POST /api/v1/tenants`, `GET /api/v1/tenants`
         and `GET /api/v1/search`. Without it, operators act in their own tenant.
 
         Writes are read-only under a foreign header by default: a non-read

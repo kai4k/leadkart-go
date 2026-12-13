@@ -64,9 +64,7 @@ func TestE2E_FreshTenant_EveryReadReportsTheDefaultPasswordPolicy(t *testing.T) 
 
 	for _, c := range []struct{ name, tok, path string }{
 		{"detail", fresh.AccessToken, "/api/v1/tenants/" + fresh.TenantID},
-		{"by-slug", fresh.AccessToken, "/api/v1/tenants/by-slug/" + fresh.Slug},
 		{"operator detail", opTok, "/api/v1/tenants/" + fresh.TenantID},
-		{"operator by-slug", opTok, "/api/v1/tenants/by-slug/" + fresh.Slug},
 	} {
 		dto := f.getTenantDto(t, c.tok, c.path)
 		requireInContractPolicy(t, c.name, dto.PasswordPolicy)

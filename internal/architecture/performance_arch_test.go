@@ -349,7 +349,7 @@ func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 		// (refresh-token families per person, capped at MaxFamiliesPerPerson).
 		"handleListSessions": "sessions per JWT-owner capped by refreshtoken.MaxFamiliesPerPerson; security invariant (ADR 0011)",
 		// Bounded by URL: returns 0..1 result (lookup by slug).
-		"handleListTenantsByFilter": "by-slug filter returns at most one match (ADR 0044 / 0052 enumeration-safe lookup)",
+		"handleListTenantsByFilter": "slug filter returns at most one match (ADR 0044 / 0052 enumeration-safe lookup)",
 		// Bounded by JWT: per-person small set, platform-only operator read.
 		"handleListPersonMemberships": "memberships per person bounded by domain invariant (typically 1-3)",
 		// Bounded by ADR 0040 — uses per-category `limit` param, not cursor.

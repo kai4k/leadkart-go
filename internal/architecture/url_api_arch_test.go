@@ -329,7 +329,6 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"token-payment":          true,
 		"global-suspend":         true,
 		"lift-global-suspension": true,
-		"by-slug":                true,
 		"resend":                 true,
 		// Notifications inbox sub-actions per Stripe canon (POST
 		// /notifications/{id}/read). BRD §6.9.
@@ -406,16 +405,11 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 // Per ADR 0049: lookups by non-primary-key use query params (?slug=,
 // ?email=), not path segments (/by-slug/{slug}). Stripe / Auth0 canon.
 //
-// EXCEPTION: /api/v1/tenants/by-slug/{slug} is grandfathered for v0.2
-// FE-contract compat (ADR 0052; removal in v0.4+).
+// No path is exempt: the by-slug route was removed (ADR 0049, ADR 0052; pre-launch, no shim).
 func TestArch_NoByXPathLookups(t *testing.T) {
 	t.Parallel()
 
 	byXRE := regexp.MustCompile(`/by-[a-z-]+/\{`)
-	// arch-relaxation: TestArch_NoByXPathLookups | /api/v1/tenants/by-slug/{slug} keeps its path shape for the v0.2 FE contract (ADR 0052; removal in v0.4+).
-	grandfathered := map[string]bool{
-		"/api/v1/tenants/by-slug/{slug}": true,
-	}
 
 	type violation struct{ path string }
 	var violations []violation
@@ -423,9 +417,6 @@ func TestArch_NoByXPathLookups(t *testing.T) {
 	doc := loadSpec(t)
 	paths, _ := doc["paths"].(map[string]any)
 	for k := range paths {
-		if grandfathered[k] {
-			continue
-		}
 		if byXRE.MatchString(k) {
 			violations = append(violations, violation{path: k})
 		}
@@ -608,11 +599,10 @@ func TestArch_PathParamNamingCanonical(t *testing.T) {
 			if regexp.MustCompile(`^[a-z][a-zA-Z0-9]*Id$`).MatchString(name) {
 				continue
 			}
-			// Accept singular naming for tightly-scoped sub-resources
-			// where context is obvious (e.g. `slug` in tenants/by-slug,
-			// `id` in nested /unverified-contacts/{id} is unambiguous
-			// within the platform sub-resource).
-			if name == "slug" || name == "id" {
+			// Accept the singular `id` for tightly-scoped sub-resources where
+			// context is obvious (e.g. nested /unverified-contacts/{id} is
+			// unambiguous within the platform sub-resource).
+			if name == "id" {
 				continue
 			}
 			violations = append(violations, violation{path: k, param: name})
