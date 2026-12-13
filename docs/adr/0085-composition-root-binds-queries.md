@@ -1,4 +1,4 @@
-# ADR 0085 — The composition root binds queries; there are no write seams: a bridge binds queries only (ADR 0086); the repository grammar and its named exceptions
+# ADR 0085 — The composition root binds queries; no bridge runs a command (ADR 0086); the repository grammar and its named exceptions
 
 **Status:** Accepted (owner, 2026-12-12)
 **Date:** 2026-12-12

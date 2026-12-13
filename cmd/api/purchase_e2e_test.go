@@ -399,8 +399,6 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 	}
 }
 
-// A goods receipt settles as a saga (ADR 0086): each step commits on its own. On a pool of one connection a step that opened a
-// transaction (or took a second connection) of its own would wait forever; this must complete.
 // PUR-I24: every purchase list takes `q`: a document number of its kind or the start of a supplier's
 // name, any case; a name no supplier starts with is an empty page, never the whole list.
 func TestE2E_Purchase_ListSearch(t *testing.T) {
@@ -448,6 +446,8 @@ func TestE2E_Purchase_ListSearch(t *testing.T) {
 	}
 }
 
+// A goods receipt settles as a saga (ADR 0086): each step commits on its own. On a pool of one connection a step that opened a
+// transaction (or took a second connection) of its own would wait forever; this must complete.
 func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *testing.T) {
 	r := newPurchaseRig(t)
 	stack := startPurchaseSagaStack(t, r.f.Pool)

@@ -51,7 +51,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0060 | CRM module — aggregates + events | Accepted |
 | 0061 | Inventory module — aggregates + events | Accepted |
 | 0062 | TDL test pyramid + per-aggregate fakes canon | Accepted |
-| 0063 | Orders module — state-based aggregates + saga | Accepted |
+| 0063 | Orders module — state-based aggregates + saga | Accepted (§4 dispatch edge superseded by 0086) |
 | 0064 | Outbox as pure relay + Watermill Forwarder + RLS-where-it-matters (supersedes 0027 in part) | Accepted |
 | 0065 | Lead marketplace — multi-buyer + tiers + dynamic pricing (supersedes 0059 in part) | Accepted |
 | 0066 | Go 1.24–1.26 canon sweep + shared pgconv + arch-gate upgrades (transitive guard, depguard, visibility) | Accepted |
@@ -72,7 +72,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0082 | Event schemas are pinned: every topic stays v1, a pre-launch baseline is recorded once (Task X6), then only an optional field may be added | Accepted |
 | 0083 | One event per domain fact, and a `Registered` event on every creation path (`Registered` domain fact, topic names kept) | Accepted |
 | 0084 | Imports: each module owns its source keys, the Import inbox is fed by events, a retry is the owning module's command (supersedes 0081 in part; amends 0080) | Accepted |
-| 0085 | The composition root binds queries; there are no write seams: a bridge binds queries only (ADR 0086); the repository grammar and its named exceptions | Accepted |
+| 0085 | The composition root binds queries; no bridge runs a command (ADR 0086); the repository grammar and its named exceptions | Accepted |
 | 0086 | Cross-module work is a saga: dispatch, goods receipt and the debit-note return are saved Pending, then confirmed or failed by events; no cross-module transaction (supersedes 0072; reverses D1) | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
