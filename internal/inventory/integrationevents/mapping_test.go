@@ -71,3 +71,14 @@ func TestCoalesceRegistered_OneEventPerSourceAndImport(t *testing.T) {
 	require.Equal(t, updated, got[1])
 	require.Equal(t, "manual", got[2].(ProductsRegisteredV1).Source)
 }
+
+func TestFromDomainEvent_ProductUpdatedByStaffCarriesNoMember(t *testing.T) {
+	t.Parallel()
+	pid, tid := ids.NewV7(), ids.NewV7()
+	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	got, err := FromDomainEvent(product.UpdatedEvent{
+		ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()), ChangedFields: []string{"manufacturer"}, At: at,
+	})
+	require.NoError(t, err, "a change LeadKart staff made (the maker link of their import) has no member to name")
+	require.Equal(t, uuid.Nil, got.(ProductUpdatedV1).UpdatedByMembershipID)
+}

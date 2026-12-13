@@ -736,6 +736,7 @@ type InventoryProduct struct {
 	OperatorPersonID pgtype.UUID
 	ImportID         pgtype.UUID
 	SourceKey        *string
+	PendingMakerKey  *string
 }
 
 // Append-only stock-movement ledger. Tenant-scoped, FORCE RLS. NO update/delete policies (Vernon IDDD append-only aggregate).

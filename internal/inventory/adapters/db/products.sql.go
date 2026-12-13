@@ -56,7 +56,7 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
        own_brand, operator_person_id,
-       import_id, source_key
+       import_id, source_key, pending_maker_key
 FROM   inventory.products
 WHERE  id = $1
 `
@@ -93,6 +93,7 @@ func (q *Queries) GetProductByID(ctx context.Context, id pgtype.UUID) (Inventory
 		&i.OperatorPersonID,
 		&i.ImportID,
 		&i.SourceKey,
+		&i.PendingMakerKey,
 	)
 	return i, err
 }
@@ -332,13 +333,13 @@ INSERT INTO inventory.products (
     id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, gst_rate_id,
     manufacturer, is_active, own_brand, product_category, expiry_alert_threshold_days,
     default_sale_rate_paise, composition, drug_schedule_class_id, created_by_membership_id, operator_person_id,
-    import_id, source_key, created_at, updated_at
+    import_id, source_key, pending_maker_key, created_at, updated_at
 )
 SELECT u.id, $1::uuid, u.sku, u.name, NULLIF(u.dosage_form, ''), NULLIF(u.pack_size, ''),
        NULLIF(u.hsn_code, ''), NULLIF(u.gst_rate_bps, -1), u.gst_rate_id,
        u.manufacturer, u.is_active, NULLIF(u.own_brand, '')::boolean, u.product_category, u.expiry_alert_threshold_days,
        u.default_sale_rate_paise, u.composition, u.drug_schedule_class_id, u.created_by_membership_id, u.operator_person_id,
-       u.import_id, NULLIF(u.source_key, ''), u.created_at, u.created_at
+       u.import_id, NULLIF(u.source_key, ''), NULLIF(u.pending_maker_key, ''), u.created_at, u.created_at
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::text[]) AS sku,
                unnest($4::text[]) AS name,
@@ -359,7 +360,8 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($19::uuid[]) AS operator_person_id,
                unnest($20::uuid[]) AS import_id,
                unnest($21::text[]) AS source_key,
-               unnest($22::timestamptz[]) AS created_at) AS u
+               unnest($22::text[]) AS pending_maker_key,
+               unnest($23::timestamptz[]) AS created_at) AS u
 `
 
 type InsertProductsParams struct {
@@ -384,6 +386,7 @@ type InsertProductsParams struct {
 	OperatorPersonIds        []pgtype.UUID
 	ImportIds                []pgtype.UUID
 	SourceKeys               []string
+	PendingMakerKeys         []string
 	CreatedAts               []pgtype.Timestamptz
 }
 
@@ -418,6 +421,7 @@ func (q *Queries) InsertProducts(ctx context.Context, arg InsertProductsParams) 
 		arg.OperatorPersonIds,
 		arg.ImportIds,
 		arg.SourceKeys,
+		arg.PendingMakerKeys,
 		arg.CreatedAts,
 	)
 	return err
@@ -497,6 +501,47 @@ func (q *Queries) ListProductFacts(ctx context.Context, arg ListProductFactsPara
 			&i.GstRateBps,
 			&i.IsActive,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProductIDsByPendingMakerKeys = `-- name: ListProductIDsByPendingMakerKeys :many
+SELECT id, pending_maker_key
+FROM   inventory.products
+WHERE  tenant_id = $1::uuid
+AND    pending_maker_key = ANY($2::text[])
+ORDER  BY created_at, id
+`
+
+type ListProductIDsByPendingMakerKeysParams struct {
+	TenantID pgtype.UUID
+	Keys     []string
+}
+
+type ListProductIDsByPendingMakerKeysRow struct {
+	ID              pgtype.UUID
+	PendingMakerKey *string
+}
+
+// The products of the company still waiting on one of the supplier source keys asked (their import
+// named the maker before its supplier landed): the relink of a landed supplier. Bounded by the keys a
+// chunk lands; served by idx_products_pending_maker_key.
+func (q *Queries) ListProductIDsByPendingMakerKeys(ctx context.Context, arg ListProductIDsByPendingMakerKeysParams) ([]ListProductIDsByPendingMakerKeysRow, error) {
+	rows, err := q.db.Query(ctx, listProductIDsByPendingMakerKeys, arg.TenantID, arg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProductIDsByPendingMakerKeysRow
+	for rows.Next() {
+		var i ListProductIDsByPendingMakerKeysRow
+		if err := rows.Scan(&i.ID, &i.PendingMakerKey); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -909,7 +954,7 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
        own_brand, operator_person_id,
-       import_id, source_key
+       import_id, source_key, pending_maker_key
 FROM   inventory.products
 WHERE  tenant_id = $1
 AND    (NOT $2::boolean OR is_active = true)
@@ -979,6 +1024,7 @@ func (q *Queries) ListProductsByTenantPage(ctx context.Context, arg ListProducts
 			&i.OperatorPersonID,
 			&i.ImportID,
 			&i.SourceKey,
+			&i.PendingMakerKey,
 		); err != nil {
 			return nil, err
 		}
@@ -1008,7 +1054,8 @@ SET    name                        = $2,
        drug_schedule_class_id      = $15,
        dosage_form                 = $16,
        pack_size                   = $17,
-       hsn_code                    = $18
+       hsn_code                    = $18,
+       pending_maker_key           = $19
 WHERE  id = $1
 `
 
@@ -1031,6 +1078,7 @@ type UpdateProductParams struct {
 	DosageForm               *string
 	PackSize                 *string
 	HsnCode                  *string
+	PendingMakerKey          *string
 }
 
 // General-purpose update covering the Product.Update and Product.Fill mutators and the activate /
@@ -1058,6 +1106,7 @@ func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) er
 		arg.DosageForm,
 		arg.PackSize,
 		arg.HsnCode,
+		arg.PendingMakerKey,
 	)
 	return err
 }

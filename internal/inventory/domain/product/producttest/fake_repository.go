@@ -35,6 +35,8 @@ package producttest
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -237,6 +239,32 @@ func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.
 		if o, ok := p.Origin(); ok && p.TenantID() == tenantID && want[o.SourceKey] {
 			out[o.SourceKey] = product.Keyed{ID: p.ID(), ImportID: o.ImportID}
 		}
+	}
+	return out, nil
+}
+
+// ListIDsByPendingMakerKeys answers the tenant's products waiting on one of keys, by key, in
+// creation order.
+func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string][]product.ID, error) {
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	var waiting []*product.Product
+	for _, p := range r.Products {
+		if p.TenantID() == tenantID && want[p.PendingMakerKey()] {
+			waiting = append(waiting, p)
+		}
+	}
+	slices.SortFunc(waiting, func(a, b *product.Product) int {
+		if c := a.CreatedAt().Compare(b.CreatedAt()); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID().String(), b.ID().String())
+	})
+	out := map[string][]product.ID{}
+	for _, p := range waiting {
+		out[p.PendingMakerKey()] = append(out[p.PendingMakerKey()], p.ID())
 	}
 	return out, nil
 }

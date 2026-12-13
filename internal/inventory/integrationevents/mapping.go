@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
@@ -36,7 +37,7 @@ func FromDomainEvent(d any) (Event, error) {
 			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
 			ChangedFields:         append([]string(nil), e.ChangedFields...),
 			UpdatedAt:             e.At.UTC(),
-			UpdatedByMembershipID: mustParseUUID(e.ActorID.String()),
+			UpdatedByMembershipID: optionalMember(e.ActorID),
 			OccurredAtUTC:         e.At.UTC(),
 		}, nil
 
@@ -113,4 +114,13 @@ func mustParseUUID(s string) uuid.UUID {
 		panic(fmt.Sprintf("inventory.integrationevents: malformed UUID %q: %v", s, err))
 	}
 	return u
+}
+
+// optionalMember is the member an event names, uuid.Nil for none: a change LeadKart staff made (the
+// maker link of a staff-run import) has no membership.
+func optionalMember(id membership.ID) uuid.UUID {
+	if id.IsZero() {
+		return uuid.Nil
+	}
+	return mustParseUUID(id.String())
 }

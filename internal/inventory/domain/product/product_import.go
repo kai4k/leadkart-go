@@ -43,6 +43,9 @@ type ImportSpec struct {
 	Active                                                          bool
 	ProductCategory, Manufacturer, Composition, DrugScheduleClassID string
 	DefaultSaleRatePaise                                            int64
+	// PendingMakerKey is the source key of the supplier the row named as its maker when that supplier had not
+	// landed (a held supplier row): [Product.LinkMaker] links it when it does. "" when the maker linked or none was named.
+	PendingMakerKey string
 }
 
 // NormaliseImport drops each invalid optional value of spec, noting it, and trims the ones it
@@ -86,6 +89,12 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	}
 	text("product_category", &spec.ProductCategory, ProductCategoryMaxLength)
 	text("manufacturer", &spec.Manufacturer, ManufacturerMaxLen)
+	// a key too long or with a NUL names no supplier (a supplier key is bounded the same): nothing to wait on, and no note
+	if k := strings.TrimSpace(spec.PendingMakerKey); textlimit.Chars("pending_maker_key", k, bulkimport.MaxSourceKeyRunes) != nil {
+		spec.PendingMakerKey = ""
+	} else {
+		spec.PendingMakerKey = k
+	}
 	text("composition", &spec.Composition, CompositionMaxLen)
 	if c := strings.TrimSpace(spec.DrugScheduleClassID); c != "" && !isUUID(c) {
 		drop(FieldDrugSchedule, completeness.NoteInvalid, spec.DrugScheduleClassID)
@@ -148,6 +157,10 @@ func NewImported(id ID, tenantID tenant.ID, actor membership.ID, operator uuid.U
 		}
 	}
 	dosage, packSize, manufacturer, category, hsn := texts[0], texts[1], texts[2], texts[3], texts[4]
+	pendingKey := strings.TrimSpace(spec.PendingMakerKey)
+	if err := textlimit.Chars("pending_maker_key", pendingKey, bulkimport.MaxSourceKeyRunes); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	if hsn != "" {
 		code, err := NewHSN(hsn)
 		if err != nil {
@@ -188,8 +201,9 @@ func NewImported(id ID, tenantID tenant.ID, actor membership.ID, operator uuid.U
 		defaultSaleRatePaise: spec.DefaultSaleRatePaise, composition: extra.composition,
 		drugScheduleClassID: extra.drugScheduleClassID,
 		createdBy:           actor, operatorPersonID: operator,
-		origin:    origin,
-		createdAt: now, updatedAt: now,
+		origin:          origin,
+		pendingMakerKey: pendingKey,
+		createdAt:       now, updatedAt: now,
 	}
 	p.record(Registered{ProductID: id, TenantID: tenantID, ActorID: actor, Source: SourceImport, Origin: origin, At: now})
 	return p, nil
@@ -300,4 +314,29 @@ func (p *Product) Fill(actorID membership.ID, f Fill, now time.Time) error {
 		p.recordEvent(UpdatedEvent{ProductID: p.id, TenantID: p.tenantID, ActorID: actorID, ChangedFields: filled, At: p.updatedAt})
 	}
 	return nil
+}
+
+// PendingMakerKey is the source key of the supplier an import named as this product's maker before the
+// supplier landed; "" when the maker linked, a person set it, or the row named none.
+func (p *Product) PendingMakerKey() string { return p.pendingMakerKey }
+
+// LinkMaker links the maker an import named, now that its supplier landed: when supplierKey is the key
+// the product still waits on, the maker becomes name (the supplier's own) and the wait ends. The rule
+// is a no-op, never an error, for any other key and for a product no key waits on (one made by hand,
+// already linked, or whose maker a person set: [Product.Update] ends the wait), so a redelivered
+// event and a late one change nothing and a hand edit always wins. A change records an UpdatedEvent
+// naming the manufacturer, by actorID (the importing member; empty for LeadKart staff). Reports
+// whether the product changed.
+func (p *Product) LinkMaker(supplierKey, name string, actorID membership.ID, now time.Time) (bool, error) {
+	if p.pendingMakerKey == "" || p.pendingMakerKey != supplierKey {
+		return false, nil
+	}
+	name = strings.TrimSpace(name)
+	if err := textlimit.Chars("manufacturer", name, ManufacturerMaxLen); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	p.manufacturer, p.pendingMakerKey = name, ""
+	p.updatedAt = now.UTC()
+	p.recordEvent(UpdatedEvent{ProductID: p.id, TenantID: p.tenantID, ActorID: actorID, ChangedFields: []string{"manufacturer"}, At: p.updatedAt})
+	return true, nil
 }

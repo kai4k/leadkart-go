@@ -70,3 +70,14 @@ func Handlers(
 	}
 	return handlers
 }
+
+// MakerRelinkHandlers returns the cqrs handler of the maker relink (purchase.suppliers_imported.v1 → the
+// products waiting on a landed supplier get their maker). A nil subscriber is skipped.
+func MakerRelinkHandlers(sub *MakerRelinkSubscriber) []cqrs.EventHandler {
+	if sub == nil {
+		return nil
+	}
+	// Replay-safe: a link clears the product's wait with its maker, so a late delivery finds nothing
+	// waiting, or links a product that waited all along, and a lost one leaves a product without its maker.
+	return []cqrs.EventHandler{messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMakerRelink, sub.Handle))}
+}

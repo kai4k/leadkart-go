@@ -78,6 +78,11 @@ type Repository interface {
 	// landed it. An import reads it to find a row it already landed. Joins the ambient unit of work.
 	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
 
+	// ListIDsByPendingMakerKeys answers the products of the tenant still waiting on one of keys as the
+	// supplier source key their import named as the maker ([Product.PendingMakerKey]), grouped by key,
+	// oldest first. The maker relink reads it when a supplier lands. Joins the ambient unit of work.
+	ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string][]ID, error)
+
 	// UpdateByID loads (scoped to tenantID), calls updateFn, and persists + emits events in one tx.
 	// updateFn returns (true, nil) to commit, (false, nil) to abort, (_, err) to roll back.
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*Product) (bool, error)) error

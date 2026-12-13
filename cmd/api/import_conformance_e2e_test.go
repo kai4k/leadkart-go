@@ -61,6 +61,8 @@ type conformanceRig struct {
 	owner registeredTenant
 	// inventory is Inventory's subscriber, so a test can deliver a release to it again.
 	inventory *inventorysubscribers.HeldRowsReleasedSubscriber
+	// relinks counts the supplier chunks Inventory's maker relink has handled (a test waits on it to see a link NOT happen).
+	relinks atomic.Int64
 	// importPool is the pool the importing modules run on.
 	importPool *pgxpool.Pool
 	// cancelRequests aborts the rig's requests in flight (and every later one).
@@ -108,6 +110,7 @@ func newConformanceRig(t *testing.T, opts conformanceOpts) *conformanceRig {
 	rig.inventory = inventorysubscribers.NewHeldRowsReleasedSubscriber(apps.Inventory.Commands.ImportProducts, apps.Inventory.Commands.ImportBatches, silentLogger())
 	cascade := [][]cqrs.EventHandler{
 		inventorysubscribers.Handlers(nil, nil, nil, rig.inventory, nil, nil, nil),
+		inventorysubscribers.MakerRelinkHandlers(inventorysubscribers.NewMakerRelinkSubscriber(countingLinker{apps.Inventory.Commands.LinkMakers, &rig.relinks}, silentLogger())),
 		crmsubscribers.HeldRowsReleasedHandlers(crmsubscribers.NewHeldRowsReleasedSubscriber(*crm.Commands.ImportCustomers, silentLogger())),
 		orderssubscribers.Handlers(nil, nil, nil, nil, nil, orderssubscribers.NewHeldRowsReleasedSubscriber(orders.Commands.ImportCustomerAccounts, orders.Commands.ImportOpeningReceivables, silentLogger())),
 		purchasesubscribers.HeldRowsReleasedHandlers(purchasesubscribers.NewHeldRowsReleasedSubscriber(*apps.Purchase.Commands.ImportSuppliers, *apps.Purchase.Commands.ImportOpeningPayables, silentLogger())),
@@ -278,7 +281,8 @@ func (r *conformanceRig) customersToReceivables(t *testing.T) {
 
 // suppliersToPayables holds supplier S9 (no name) with a bill owed to it waiting; the inbox retry lands
 // the supplier through Purchase's route and the cascade lands the payable (Purchase's own kinds). A
-// product or batch never waits on a supplier key: its maker link is optional and the row lands incomplete.
+// product that names a held supplier as its maker lands at once and is linked when the supplier lands
+// (maker_relink_e2e_test.go); a batch never waits on a supplier key.
 func (r *conformanceRig) suppliersToPayables(t *testing.T) {
 	t.Helper()
 	impS, impB := uuid.New(), uuid.New()
