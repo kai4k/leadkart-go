@@ -158,7 +158,7 @@ type Membership struct {
 	// member added any other way. Set once at construction ([NewImported]); immutable.
 	importID string
 
-	// mobile is the member's optional mobile, E.164 (+91 and ten digits); "" for none. See [Membership.SetMobile].
+	// mobile is the member's optional mobile, E.164 (+91 and ten digits); "" for none. See [Membership.ChangeMobile].
 	mobile string
 
 	events []Event

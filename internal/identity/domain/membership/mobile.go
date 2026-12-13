@@ -39,12 +39,12 @@ func ParseMobile(raw string) (string, error) {
 // on record, though it names them no longer (the unique index and every lookup skip leavers).
 func (m *Membership) Mobile() string { return m.mobile }
 
-// SetMobile sets the member's mobile (raw as [ParseMobile] reads it; blank clears it). The same number
+// ChangeMobile sets the member's mobile (raw as [ParseMobile] reads it; blank clears it). The same number
 // again changes nothing. The change is part of the profile: it records ONE [ProfileUpdatedEvent] that
 // states the whole profile, folded into the one a profile edit of the same command already recorded; on
 // a member not stored yet it rides their [Registered] event instead (the batch insert drains nothing
 // else). A number another current member holds is refused when it is stored ([ErrMobileTaken]).
-func (m *Membership) SetMobile(raw string, now time.Time) error {
+func (m *Membership) ChangeMobile(raw string, now time.Time) error {
 	mobile, err := ParseMobile(raw)
 	if err != nil {
 		return err

@@ -1000,7 +1000,7 @@ func insertMembershipRow(ctx context.Context, q *db.Queries, m *membership.Membe
 		JoinedAt:              pgconv.PgRequiredTimestamp(m.JoinedAt()),
 		CreatedByMembershipID: createdBy,
 		ImportID:              importID,
-		Mobile:                mobileParam(m.Mobile()),
+		Mobile:                pgconv.ZeroToNil(m.Mobile()),
 	})
 	if err != nil {
 		if isUniqueViolationOf(err, constraintMembershipsPersonTenant) {
@@ -1145,7 +1145,7 @@ func persistMembershipProfile(ctx context.Context, q *db.Queries, m *membership.
 		Department:    m.Department(),
 		StatusMessage: m.StatusMessage(),
 		ReportsTo:     pgconv.PgUUIDOrNull(reportsTo),
-		Mobile:        mobileParam(m.Mobile()),
+		Mobile:        pgconv.ZeroToNil(m.Mobile()),
 	})
 	if isUniqueViolationOf(err, constraintMembershipsTenantMobile) {
 		return membership.ErrMobileTaken
@@ -1457,14 +1457,6 @@ func persistMembershipPerson(ctx context.Context, q *db.Queries, m *membership.M
 		return fmt.Errorf("membership repo: move to person: %w", err)
 	}
 	return nil
-}
-
-// mobileParam is a member's mobile as the column holds it: NULL for none.
-func mobileParam(mobile string) *string {
-	if mobile == "" {
-		return nil
-	}
-	return &mobile
 }
 
 // ListCurrentByMobiles satisfies [membership.Repository]: one statement over the partial unique index,

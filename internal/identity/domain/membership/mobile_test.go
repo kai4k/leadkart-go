@@ -48,11 +48,11 @@ func storedMember(t *testing.T) *membership.Membership {
 
 // Setting a mobile on a stored member records ONE profile update carrying it (with the rest of the
 // profile), so a listener reads "this member now has this mobile" from one event.
-func TestSetMobile_RecordsTheProfileUpdateWithTheMobile(t *testing.T) {
+func TestChangeMobile_RecordsTheProfileUpdateWithTheMobile(t *testing.T) {
 	t.Parallel()
 	m := storedMember(t)
-	if err := m.SetMobile("98290 12345", testNow); err != nil {
-		t.Fatalf("SetMobile: %v", err)
+	if err := m.ChangeMobile("98290 12345", testNow); err != nil {
+		t.Fatalf("ChangeMobile: %v", err)
 	}
 	if m.Mobile() != "+919829012345" {
 		t.Fatalf("Mobile() = %q", m.Mobile())
@@ -67,14 +67,14 @@ func TestSetMobile_RecordsTheProfileUpdateWithTheMobile(t *testing.T) {
 	}
 }
 
-func TestSetMobile_SameNumberIsNoChange(t *testing.T) {
+func TestChangeMobile_SameNumberIsNoChange(t *testing.T) {
 	t.Parallel()
 	m := storedMember(t)
-	if err := m.SetMobile("9829012345", testNow); err != nil {
+	if err := m.ChangeMobile("9829012345", testNow); err != nil {
 		t.Fatal(err)
 	}
 	m.PullEvents()
-	if err := m.SetMobile("+91 98290 12345", testNow); err != nil {
+	if err := m.ChangeMobile("+91 98290 12345", testNow); err != nil {
 		t.Fatal(err)
 	}
 	if m.HasPendingEvents() {
@@ -82,12 +82,14 @@ func TestSetMobile_SameNumberIsNoChange(t *testing.T) {
 	}
 }
 
-func TestSetMobile_ClearsWithEmpty(t *testing.T) {
+func TestChangeMobile_ClearsWithEmpty(t *testing.T) {
 	t.Parallel()
 	m := storedMember(t)
-	_ = m.SetMobile("9829012345", testNow)
+	if err := m.ChangeMobile("9829012345", testNow); err != nil {
+		t.Fatal(err)
+	}
 	m.PullEvents()
-	if err := m.SetMobile("", testNow); err != nil {
+	if err := m.ChangeMobile("", testNow); err != nil {
 		t.Fatal(err)
 	}
 	if m.Mobile() != "" {
@@ -99,11 +101,11 @@ func TestSetMobile_ClearsWithEmpty(t *testing.T) {
 	}
 }
 
-func TestSetMobile_InvalidChangesNothing(t *testing.T) {
+func TestChangeMobile_InvalidChangesNothing(t *testing.T) {
 	t.Parallel()
 	m := storedMember(t)
-	if err := m.SetMobile("12345", testNow); !errors.Is(err, membership.ErrMobileInvalid) {
-		t.Fatalf("SetMobile = %v, want ErrMobileInvalid", err)
+	if err := m.ChangeMobile("12345", testNow); !errors.Is(err, membership.ErrMobileInvalid) {
+		t.Fatalf("ChangeMobile = %v, want ErrMobileInvalid", err)
 	}
 	if m.Mobile() != "" || m.HasPendingEvents() {
 		t.Fatal("an invalid mobile changed the member")
@@ -111,13 +113,13 @@ func TestSetMobile_InvalidChangesNothing(t *testing.T) {
 }
 
 // A profile edit and a mobile in one command are one profile update.
-func TestSetMobile_FoldsIntoThePendingProfileUpdate(t *testing.T) {
+func TestChangeMobile_FoldsIntoThePendingProfileUpdate(t *testing.T) {
 	t.Parallel()
 	m := storedMember(t)
 	if err := m.UpdateProfile("Area Manager", "", "", testNow); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetMobile("9829012345", testNow); err != nil {
+	if err := m.ChangeMobile("9829012345", testNow); err != nil {
 		t.Fatal(err)
 	}
 	evs := m.PullEvents()
@@ -146,13 +148,13 @@ func TestUpdateProfile_CarriesTheMobile(t *testing.T) {
 
 // A new member's mobile rides their registration (the one event the batch insert drains), never a
 // second event.
-func TestSetMobile_OnANewMemberRidesTheRegistration(t *testing.T) {
+func TestChangeMobile_OnANewMemberRidesTheRegistration(t *testing.T) {
 	t.Parallel()
 	m, err := membership.New(newMembershipID(t), newPersonID(t), newTenantID(t), "", testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetMobile("9829012345", testNow); err != nil {
+	if err := m.ChangeMobile("9829012345", testNow); err != nil {
 		t.Fatal(err)
 	}
 	if !m.OnlyRegisteredPending() {
@@ -187,7 +189,9 @@ func TestNewImported_CarriesTheRowsMobile(t *testing.T) {
 func TestMarkLeft_KeepsTheMobile(t *testing.T) {
 	t.Parallel()
 	m := storedMember(t)
-	_ = m.SetMobile("9829012345", testNow)
+	if err := m.ChangeMobile("9829012345", testNow); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.MarkLeft("moved on", membership.HandoverPlan{}, testNow); err != nil {
 		t.Fatal(err)
 	}

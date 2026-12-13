@@ -287,7 +287,7 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 	if err != nil {
 		return CreateUserResult{}, err
 	}
-	if err := m.SetMobile(cmd.Mobile, now); err != nil {
+	if err := m.ChangeMobile(cmd.Mobile, now); err != nil {
 		return CreateUserResult{}, err
 	}
 	// Every decision is made before the first write: a refused manager creates nobody.

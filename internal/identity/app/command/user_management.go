@@ -540,5 +540,5 @@ func setMobile(actor authority.Actor, m *membership.Membership, target authority
 	if err := actor.MaySetMobile(target); err != nil {
 		return err
 	}
-	return m.SetMobile(mobile, now)
+	return m.ChangeMobile(mobile, now)
 }
