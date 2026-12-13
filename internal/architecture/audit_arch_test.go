@@ -109,6 +109,7 @@ func auditEntryLiterals(t *testing.T, roots ...string) (sites []string, offences
 			if f == nil {
 				return
 			}
+			inAudit := f.Name.Name == "audit" // there the row is a bare Entry
 			errorPathZero := map[ast.Expr]bool{}
 			ast.Inspect(f, func(n ast.Node) bool {
 				if ret, ok := n.(*ast.ReturnStmt); ok && len(ret.Results) >= 2 && !isNilIdent(ret.Results[len(ret.Results)-1]) {
@@ -119,7 +120,7 @@ func auditEntryLiterals(t *testing.T, roots ...string) (sites []string, offences
 				return true
 			})
 			ast.Inspect(f, func(n ast.Node) bool {
-				if empty := emptyAuditEntry(n, errorPathZero); empty != nil {
+				if empty := emptyAuditEntry(n, errorPathZero, inAudit); empty != nil {
 					offences = append(offences, pathToSlash(path)+":"+itoa(fset.Position(empty.Pos()).Line)+" is an empty audit row (no actor, target, action or result)")
 					return true
 				}
@@ -127,7 +128,7 @@ func auditEntryLiterals(t *testing.T, roots ...string) (sites []string, offences
 				if !ok || len(lit.Elts) == 0 {
 					return true
 				}
-				if pkg, name := callPkgAndName(lit.Type); pkg != "audit" || name != "Entry" {
+				if !isAuditEntryType(lit.Type, inAudit) {
 					return true
 				}
 				site := pathToSlash(path) + ":" + itoa(fset.Position(lit.Pos()).Line)
@@ -156,26 +157,28 @@ func auditEntryLiterals(t *testing.T, roots ...string) (sites []string, offences
 	return sites, offences
 }
 
-// isAuditEntryType reports whether e names audit.Entry.
-func isAuditEntryType(e ast.Expr) bool {
+// isAuditEntryType reports whether e names audit.Entry: qualified, or a bare Entry inside package audit
+// itself (inAudit; review AUD M-6 residual).
+func isAuditEntryType(e ast.Expr, inAudit bool) bool {
 	pkg, name := callPkgAndName(e)
-	return pkg == "audit" && name == "Entry"
+	return name == "Entry" && (pkg == "audit" || inAudit && pkg == "")
 }
 
 // emptyAuditEntry returns n when it builds an empty audit row: an audit.Entry{} literal that is not an
-// error path's zero value (allowed), a `var e audit.Entry` with no value, or new(audit.Entry).
-func emptyAuditEntry(n ast.Node, allowed map[ast.Expr]bool) ast.Node {
+// error path's zero value (allowed), a `var e audit.Entry` with no value, or new(audit.Entry); in package
+// audit, the same with a bare Entry.
+func emptyAuditEntry(n ast.Node, allowed map[ast.Expr]bool, inAudit bool) ast.Node {
 	switch x := n.(type) {
 	case *ast.CompositeLit:
-		if len(x.Elts) == 0 && isAuditEntryType(x.Type) && !allowed[x] {
+		if len(x.Elts) == 0 && isAuditEntryType(x.Type, inAudit) && !allowed[x] {
 			return x
 		}
 	case *ast.ValueSpec:
-		if x.Type != nil && isAuditEntryType(x.Type) && len(x.Values) == 0 {
+		if x.Type != nil && isAuditEntryType(x.Type, inAudit) && len(x.Values) == 0 {
 			return x
 		}
 	case *ast.CallExpr:
-		if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "new" && len(x.Args) == 1 && isAuditEntryType(x.Args[0]) {
+		if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "new" && len(x.Args) == 1 && isAuditEntryType(x.Args[0], inAudit) {
 			return x
 		}
 	}
@@ -208,8 +211,9 @@ func TestArch_AuditEntryHasActorTargetActionResult(t *testing.T) {
 
 // TestAuditEntryGate_NamesItsPlants runs the gate's scan over a scratch tree: a row that leaves out
 // its actor and result is named, and so is an empty row (an empty literal, a bare `var e audit.Entry`,
-// new(audit.Entry); review AUD M-6); a complete row and the zero value an error path returns with its
-// error are not.
+// new(audit.Entry); review AUD M-6), in package audit too, where the row is a bare Entry; a complete
+// row, the zero value an error path returns with its error and another package's own Entry type are
+// not.
 func TestAuditEntryGate_NamesItsPlants(t *testing.T) {
 	t.Parallel()
 
@@ -223,21 +227,31 @@ func TestAuditEntryGate_NamesItsPlants(t *testing.T) {
 			"func nilError() (audit.Entry, error) { return audit.Entry{}, nil }\n",
 		"good.go": head + "func complete() audit.Entry {\n\treturn audit.Entry{Action: \"api.write\", UserID: p, TenantID: tn, Succeeded: true}\n}\n\n" +
 			"func failed() (audit.Entry, error) { return audit.Entry{}, err }\n",
+		// review AUD M-6 residual: inside package audit the row is a bare Entry
+		"bad_audit.go": "package audit\n\nfunc bare() { var e Entry; e.Action = \"api.write\"; write(e) }\n\n" +
+			"func emptyLocal() Entry { return Entry{} }\n\nfunc allocLocal() { write(*new(Entry)) }\n\n" +
+			"func localIncomplete() Entry { return Entry{Action: \"api.write\"} }\n",
+		"good_audit.go": "package audit\n\nfunc localComplete() Entry { return Entry{Action: a, UserID: p, TenantID: tn, Succeeded: true} }\n",
+		// another package's own Entry type is not an audit row
+		"good_other.go": "package other\n\ntype Entry struct{}\n\nfunc mine() { var e Entry; use(e, Entry{}, new(Entry)) }\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	sites, offences := auditEntryLiterals(t, dir)
-	if len(sites) != 2 {
-		t.Fatalf("the scan found %d literals in the fixture, want 2: %v", len(sites), sites)
+	if len(sites) != 4 {
+		t.Fatalf("the scan found %d literals in the fixture, want 4: %v", len(sites), sites)
 	}
-	if len(offences) != 5 || !slices.ContainsFunc(offences, func(o string) bool { return strings.Contains(o, "UserID, Succeeded") }) {
-		t.Fatalf("offences = %v, want the incomplete row and the four empty rows of bad.go", offences)
+	if len(offences) != 9 || !slices.ContainsFunc(offences, func(o string) bool { return strings.Contains(o, "UserID, Succeeded") }) ||
+		!slices.ContainsFunc(offences, func(o string) bool {
+			return strings.Contains(o, "bad_audit.go") && strings.Contains(o, "UserID, TenantID, Succeeded")
+		}) {
+		t.Fatalf("offences = %v, want the incomplete row and the four empty rows of bad.go, the incomplete row and the three empty rows of bad_audit.go", offences)
 	}
 	for _, o := range offences {
-		if !strings.Contains(o, "bad.go") {
-			t.Errorf("offence %q is not in bad.go", o)
+		if !strings.Contains(o, "bad.go") && !strings.Contains(o, "bad_audit.go") {
+			t.Errorf("offence %q is not in bad.go or bad_audit.go", o)
 		}
 	}
 }
@@ -420,99 +434,176 @@ var actorBindingCalls = map[[2]string]bool{
 	{"", "WithClaims"}: true, {"authn", "WithClaims"}: true, {"tenancy", "WithID"}: true, {"actclaim", "WithContext"}: true,
 }
 
+// callerBindingCalls are the bindings of who acts (the verified claims, the act chain), as opposed to
+// tenancy.WithID, which outside the request path only scopes a transaction to a company under an actor
+// already bound.
+var callerBindingCalls = map[[2]string]bool{{"authn", "WithClaims"}: true, {"actclaim", "WithContext"}: true}
+
+// actorBindingHome is the one package whose functions bind a request's actor; each calls noteActor.
+const actorBindingHome = "internal/identity/ports/authn/"
+
+// eventConsumerBinders are the files outside authn allowed to bind who acts: the Watermill consumer
+// restoring a consumed event's act chain (not an API request: its record is the consumed event's row).
+var eventConsumerBinders = map[string]bool{"internal/common/messaging/actor_metadata.go": true}
+
+// onRequestPath reports whether rel (slash path under the repository root) is code an API request runs
+// before or inside its handler: cmd/api, an HTTP ports package (not an event subscriber), or any file
+// that imports net/http.
+func onRequestPath(rel string, f *ast.File) bool {
+	if strings.HasPrefix(rel, "cmd/api/") || strings.Contains(rel, "/ports/") && !strings.Contains(rel, "/ports/subscribers/") {
+		return true
+	}
+	return slices.ContainsFunc(f.Imports, func(s *ast.ImportSpec) bool { return s.Path.Value == `"net/http"` })
+}
+
 // actorBinders returns every function (a declaration or a function literal, each judged on its own
-// body) in the production Go under root that binds an actor, named file:line, and as offences those that
-// do not also call noteActor, which tells the edge write audit who acts (ADR 0087).
+// body) in the production Go under root's internal/ and cmd/ that binds an actor, named file:line, and
+// as offences (review AUD M-2, generalised): a binding in authn that does not also call noteActor, which
+// tells the edge write audit who acts (ADR 0087); any binding on the request path outside authn (the
+// write audit would not hear of it); and a binding of who acts (claims, act chain) anywhere else outside
+// authn but the event consumer. A tenancy.WithID off the request path (a transaction's company scope in
+// an app, adapter or subscriber) is not one.
 func actorBinders(t *testing.T, root string) (binders []string, offences []string) {
 	t.Helper()
-	walkGoFiles(t, root, false, func(path string, src []byte) {
-		fset, f := parseFile(t, path, src)
-		if f == nil {
-			return
-		}
-		var judge func(fn ast.Node, body *ast.BlockStmt)
-		judge = func(fn ast.Node, body *ast.BlockStmt) {
-			binds, notes := false, false
-			ast.Inspect(body, func(n ast.Node) bool {
-				switch x := n.(type) {
-				case *ast.FuncLit:
-					judge(x, x.Body)
-					return false
-				case *ast.CallExpr:
-					pkg, name := callPkgAndName(x.Fun)
-					binds = binds || actorBindingCalls[[2]string{pkg, name}]
-					notes = notes || (pkg == "" && name == "noteActor")
-				}
-				return true
-			})
-			if !binds {
+	for _, top := range []string{"internal", "cmd"} {
+		walkGoFiles(t, filepath.Join(root, top), false, func(path string, src []byte) {
+			fset, f := parseFile(t, path, src)
+			if f == nil {
 				return
 			}
-			site := pathToSlash(path) + ":" + itoa(fset.Position(fn.Pos()).Line)
-			binders = append(binders, site)
-			if !notes {
-				offences = append(offences, site+" binds an actor without noteActor")
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
-				judge(fd, fd.Body)
+			rel = filepath.ToSlash(rel)
+			inAuthn := strings.HasPrefix(rel, actorBindingHome)
+			var judge func(fn ast.Node, body *ast.BlockStmt)
+			judge = func(fn ast.Node, body *ast.BlockStmt) {
+				binds, caller, notes := false, false, false
+				ast.Inspect(body, func(n ast.Node) bool {
+					switch x := n.(type) {
+					case *ast.FuncLit:
+						judge(x, x.Body)
+						return false
+					case *ast.CallExpr:
+						pkg, name := callPkgAndName(x.Fun)
+						key := [2]string{pkg, name}
+						binds = binds || actorBindingCalls[key] && (pkg != "" || inAuthn)
+						caller = caller || callerBindingCalls[key]
+						notes = notes || (pkg == "" && name == "noteActor")
+					}
+					return true
+				})
+				if !binds {
+					return
+				}
+				site := rel + ":" + itoa(fset.Position(fn.Pos()).Line)
+				binders = append(binders, site)
+				switch {
+				case inAuthn && !notes:
+					offences = append(offences, site+" binds an actor without noteActor")
+				case inAuthn:
+				case onRequestPath(rel, f):
+					offences = append(offences, site+" binds a request's actor outside authn (only authn's doors bind one, and they tell the write audit)")
+				case caller && !eventConsumerBinders[rel]:
+					offences = append(offences, site+" binds who acts outside authn and the event consumer")
+				}
 			}
-		}
-	})
+			for _, d := range f.Decls {
+				if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
+					judge(fd, fd.Body)
+				}
+			}
+		})
+	}
 	return binders, offences
 }
 
 // TestArch_EveryActorBindingNotesTheActor asserts every place the request path binds an actor (the
-// verified claims, the company, the act chain) also calls noteActor, so the edge write audit names who
-// acted whichever door bound them (review AUD M-2): the bearer door, the platform operator, the path
-// door and the header door. It fails when it finds fewer binders than those four, so it cannot go quiet.
-// Scope: production — internal/identity/ports/authn, the one package that binds a request's actor.
+// verified claims, the company, the act chain) is in authn and also calls noteActor, so the edge write
+// audit names who acted whichever door bound them (review AUD M-2): the bearer door, the platform
+// operator, the path door and the header door. The scan covers all production Go under internal/ and
+// cmd/: no other package binds a request's actor (actorBinders). It fails when it finds fewer authn
+// binders than those four, so it cannot go quiet.
+// Scope: production — internal/ and cmd/.
 //
 // arch-test:no-negative-fixture (the plants are in TestActorBindingGate_NamesItsPlants, which runs this same scan over a scratch tree)
 func TestArch_EveryActorBindingNotesTheActor(t *testing.T) {
 	t.Parallel()
 
-	binders, offences := actorBinders(t, filepath.Join(repoRoot(t), "internal", "identity", "ports", "authn"))
+	binders, offences := actorBinders(t, repoRoot(t))
 	if len(offences) > 0 {
-		t.Fatalf("an actor is bound without noteActor (the write audit would not know who acted):\n  %s", strings.Join(offences, "\n  "))
+		t.Fatalf("an actor is bound where the write audit does not hear of it:\n  %s", strings.Join(offences, "\n  "))
 	}
 	for _, file := range []string{"authn.go", "authorize.go", "tenant_scope.go"} {
-		if !slices.ContainsFunc(binders, func(s string) bool { return strings.Contains(s, "/authn/"+file+":") }) {
+		if !slices.ContainsFunc(binders, func(s string) bool { return strings.HasPrefix(s, actorBindingHome+file+":") }) {
 			t.Errorf("the scan found no actor binding in %s: the gate no longer sees the doors it guards (found %v)", file, binders)
 		}
 	}
-	if len(binders) < 4 {
-		t.Errorf("the scan found %d actor bindings, want at least the four doors: %v", len(binders), binders)
+	if n := len(slices.DeleteFunc(slices.Clone(binders), func(s string) bool { return !strings.HasPrefix(s, actorBindingHome) })); n < 4 {
+		t.Errorf("the scan found %d actor bindings in authn, want at least the four doors: %v", n, binders)
+	}
+	if !slices.ContainsFunc(binders, func(s string) bool { return strings.HasPrefix(s, "internal/common/messaging/actor_metadata.go:") }) {
+		t.Errorf("the scan no longer sees the event consumer's binding outside authn (found %v)", binders)
 	}
 }
 
-// TestActorBindingGate_NamesItsPlants runs the gate's scan over a scratch tree: a function that binds
-// the company without noteActor is named, and so is a closure that binds the act chain inside a function
-// that notes elsewhere; a binding that notes is not.
+// TestActorBindingGate_NamesItsPlants runs the gate's scan over a scratch tree: in authn, a function
+// that binds the company without noteActor is named, and so is a closure that binds the act chain inside
+// a function that notes elsewhere; outside authn, a binding in an HTTP ports package, in cmd/api or in a
+// file importing net/http is named, and so is an app binding the act chain. A binding in authn that
+// notes, the event consumer's act chain, and a transaction's company scope in an adapter or a subscriber
+// are not.
 func TestActorBindingGate_NamesItsPlants(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	for name, body := range map[string]string{
-		"bad.go": "package fixture\n\nfunc silent(ctx C) C { return tenancy.WithID(ctx, id) }\n\n" +
+	root := t.TempDir()
+	const pkg = "package fixture\n\n"
+	plants := map[string]string{
+		"internal/identity/ports/authn/bad.go": pkg + "func silent(ctx C) C { return tenancy.WithID(ctx, id) }\n\n" +
 			"func outer(ctx C) { noteActor(ctx); go func() { _ = actclaim.WithContext(ctx, c) }() }\n",
-		"good.go": "package fixture\n\nfunc bind(ctx C) C { ctx = WithClaims(ctx, c); noteActor(ctx); return ctx }\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
+		"internal/crm/ports/leak.go":       pkg + "func scope(ctx C) C { return tenancy.WithID(ctx, id) }\n",
+		"cmd/api/leak.go":                  "package main\n\nfunc bind(ctx C) C { return authn.WithClaims(ctx, c) }\n",
+		"internal/common/somehttp/leak.go": pkg + "import \"net/http\"\n\nfunc act(r *http.Request) C { return actclaim.WithContext(r.Context(), c) }\n",
+		"internal/crm/app/command/act.go":  pkg + "func act(ctx C) C { return actclaim.WithContext(ctx, c) }\n",
+	}
+	quiet := map[string]string{
+		"internal/identity/ports/authn/good.go":       pkg + "func bind(ctx C) C { ctx = WithClaims(ctx, c); noteActor(ctx); return ctx }\n",
+		"internal/common/messaging/actor_metadata.go": pkg + "func restore(ctx C) C { return actclaim.WithContext(ctx, c) }\n",
+		"internal/crm/adapters/tx.go":                 pkg + "func inTenant(ctx C) C { return tenancy.WithID(ctx, id) }\n",
+		"internal/crm/ports/subscribers/consume.go":   pkg + "func consume(ctx C) C { return tenancy.WithID(ctx, id) }\n",
+		"internal/crm/adapters/own.go":                pkg + "func own(ctx C) C { return WithClaims(ctx, c) }\n",
+	}
+	for rel, body := range plants {
+		plantFile(t, root, rel, body)
+	}
+	for rel, body := range quiet {
+		plantFile(t, root, rel, body)
+	}
+	_, offences := actorBinders(t, root)
+	if len(offences) != 6 {
+		t.Fatalf("offences = %v, want the two silent bindings in authn and the four outside it", offences)
+	}
+	for rel := range plants {
+		if !slices.ContainsFunc(offences, func(o string) bool { return strings.HasPrefix(o, rel+":") }) {
+			t.Errorf("the gate missed the plant %s: %v", rel, offences)
 		}
 	}
-	binders, offences := actorBinders(t, dir)
-	if len(binders) != 3 {
-		t.Fatalf("the scan found %d binders in the fixture, want 3: %v", len(binders), binders)
-	}
-	if len(offences) != 2 {
-		t.Fatalf("offences = %v, want the two silent bindings of bad.go", offences)
-	}
-	for _, o := range offences {
-		if !strings.Contains(o, "bad.go") {
-			t.Errorf("offence %q is not in bad.go", o)
+	for rel := range quiet {
+		if slices.ContainsFunc(offences, func(o string) bool { return strings.HasPrefix(o, rel+":") }) {
+			t.Errorf("the gate named %s, which binds nothing the write audit misses: %v", rel, offences)
 		}
+	}
+}
+
+// plantFile writes body at rel (a slash path) under root, creating its folders.
+func plantFile(t *testing.T, root, rel, body string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
