@@ -136,7 +136,7 @@ func publishLeadPurchased(t *testing.T, pubsub *gochannel.GoChannel, tenantID, p
 	t.Helper()
 	evt := platformevents.LeadPurchasedV1{
 		PurchaseID:              purchaseID,
-		TenantID:                tenantID,
+		TenantIDClaim:           uuid.MustParse(tenantID),
 		PlatformLeadID:          ids.NewV7().String(),
 		PurchasedAt:             time.Now().UTC(),
 		PurchasedByMembershipID: ids.NewV7().String(),

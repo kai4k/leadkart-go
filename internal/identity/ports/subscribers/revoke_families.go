@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -82,8 +84,8 @@ func NewRevokeFamiliesOnSecurityChange(
 func (h *RevokeFamiliesOnSecurityChange) HandlePasswordChanged(
 	ctx context.Context, evt *integrationevents.PersonPasswordChangedV1,
 ) error {
-	if evt.TenantID != "" {
-		return h.revokeForTenantOpenedBy(ctx, evt.PersonID.String(), evt.TenantID, "password_changed", evt.OccurredAtUTC)
+	if evt.TenantID != uuid.Nil {
+		return h.revokeForTenantOpenedBy(ctx, evt.PersonID.String(), evt.TenantID.String(), "password_changed", evt.OccurredAtUTC)
 	}
 	return h.revokeAll(ctx, evt.PersonID.String(), "password_changed")
 }
@@ -106,8 +108,8 @@ func (h *RevokeFamiliesOnSecurityChange) HandleGloballySuspended(
 func (h *RevokeFamiliesOnSecurityChange) HandleEmailChanged(
 	ctx context.Context, evt *integrationevents.PersonEmailChangedV1,
 ) error {
-	if evt.TenantID != "" {
-		return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantID, "email_changed")
+	if evt.TenantID != uuid.Nil {
+		return h.revokeForTenant(ctx, evt.PersonID.String(), evt.TenantID.String(), "email_changed")
 	}
 	return h.revokeAll(ctx, evt.PersonID.String(), "email_changed")
 }

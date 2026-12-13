@@ -47,7 +47,7 @@ func NewPurchasedLeadIngestor(cmd command.IngestPurchasedLeadHandler) *Purchased
 func (h *PurchasedLeadIngestor) Handle(ctx context.Context, evt *platformevents.LeadPurchasedV1) error {
 	_, err := h.cmd.Handle(ctx, command.IngestPurchasedLeadCommand{
 		PurchaseID:              evt.PurchaseID,
-		TenantID:                tenant.ID(evt.TenantID),
+		TenantID:                tenant.ID(evt.TenantIDClaim.String()),
 		PlatformLeadID:          evt.PlatformLeadID,
 		PurchasedByMembershipID: evt.PurchasedByMembershipID,
 		Snapshot:                snapshotFromV1(*evt),

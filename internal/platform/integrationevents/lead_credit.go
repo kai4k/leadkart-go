@@ -2,6 +2,8 @@ package integrationevents
 
 import (
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // LeadCreditAdjustedV1 signals a per-tenant credit balance change (operator
@@ -11,7 +13,7 @@ import (
 // (positive topup, negative charge); NewBalanceCredits is the post-adjustment
 // balance. Consumers use both for forensic reconstruction.
 type LeadCreditAdjustedV1 struct {
-	TenantID               string    `json:"tenant_id"`
+	TenantIDClaim          uuid.UUID `json:"tenant_id"`
 	AdjustmentID           string    `json:"adjustment_id"`
 	DeltaCredits           int64     `json:"delta_credits"`
 	NewBalanceCredits      int64     `json:"new_balance_credits"`
@@ -26,8 +28,8 @@ func (LeadCreditAdjustedV1) Topic() string { return "platform.lead_credit_adjust
 // OccurredAt returns the domain timestamp.
 func (e LeadCreditAdjustedV1) OccurredAt() time.Time { return e.AdjustedAt }
 
-// TenantIDString satisfies [TenantScoped].
-func (e LeadCreditAdjustedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e LeadCreditAdjustedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = LeadCreditAdjustedV1{}

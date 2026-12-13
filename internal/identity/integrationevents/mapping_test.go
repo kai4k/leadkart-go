@@ -99,7 +99,7 @@ func TestFromDomainEvent_InitialPasswordIssued(t *testing.T) {
 	if !ok {
 		t.Fatalf("type: got %T", got)
 	}
-	if v1.PersonID.String() != pid || v1.TenantID != tid || v1.MembershipID != mid || v1.IssuedBy != by || !v1.OccurredAtUTC.Equal(fixedTime()) {
+	if v1.PersonID.String() != pid || v1.TenantID.String() != tid || v1.MembershipID != mid || v1.IssuedBy != by || !v1.OccurredAtUTC.Equal(fixedTime()) {
 		t.Fatalf("mapped %+v", v1)
 	}
 	if v1.Topic() != "identity.person_initial_password_issued.v1" {

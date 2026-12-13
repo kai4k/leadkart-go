@@ -52,23 +52,16 @@ func writeOutboxEvents(
 
 // tenantOfEvents returns the tenant to stamp: the first TenantScoped event's
 // tenant, else uuid.Nil. Handlers should not mix platform + tenant-scoped
-// events in one call. A malformed TenantID is treated as platform-scoped
-// (Nil) — the outbox write must not fail on a misshapen id.
+// events in one call. A zero TenantID is skipped.
 func tenantOfEvents(events []integrationevents.Event) uuid.UUID {
 	for _, ev := range events {
 		ts, ok := ev.(integrationevents.TenantScoped)
 		if !ok {
 			continue
 		}
-		raw := ts.TenantIDString()
-		if raw == "" {
-			continue
+		if id := ts.TenantID(); id != uuid.Nil {
+			return id
 		}
-		parsed, err := uuid.Parse(raw)
-		if err != nil {
-			continue
-		}
-		return parsed
 	}
 	return uuid.Nil
 }

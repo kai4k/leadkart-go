@@ -18,6 +18,10 @@ import (
 // TestArch_FromDomainEvent_HandlesAllRegisteredDomainEvents.
 var ErrUnknown = errors.New("platform.integrationevents: unrecognised domain event")
 
+// ErrInvalidTenant is a recognised domain event whose tenant id is not a UUID (normally impossible: the
+// aggregates validate it at construction).
+var ErrInvalidTenant = errors.New("platform.integrationevents: invalid tenant id")
+
 // FromDomainEvent maps a Platform domain event to its integration event. It
 // recognises every type enumerated by
 // [TestArch_FromDomainEvent_HandlesAllRegisteredDomainEvents] and returns:
@@ -92,6 +96,10 @@ func FromDomainEvent(d any) (Event, error) {
 	// ----- LeadCredit --------------------------------------------------
 
 	case leadcredit.AdjustedEvent:
+		tid, err := uuid.Parse(e.TenantID.String())
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidTenant, err)
+		}
 		// AdjustmentID is a fresh UUIDv7 minted here (the aggregate doesn't know
 		// wire IDs); this mapper is its canonical source.
 		//
@@ -101,7 +109,7 @@ func FromDomainEvent(d any) (Event, error) {
 		// AdjustmentID is the forensic "which adjustment" anchor; envelope ID is
 		// the "already processed this delivery" anchor.
 		return LeadCreditAdjustedV1{
-			TenantID:               e.TenantID.String(),
+			TenantIDClaim:          tid,
 			AdjustmentID:           newAdjustmentID(),
 			DeltaCredits:           e.Delta,
 			NewBalanceCredits:      e.NewBalance,
