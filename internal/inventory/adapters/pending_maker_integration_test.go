@@ -8,6 +8,7 @@ package adapters_test
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -85,4 +86,59 @@ func TestProductRepository_LinkMaker_WritesTheProductUpdatedEvent(t *testing.T) 
 		}
 	}
 	require.Equal(t, 1, found, "one update event for the link")
+}
+
+// A hand edit that commits while the link holds its read of the product is not lost: every product
+// read-modify-write locks the row, so the edit waits for the link and then lands on top of it (the maker
+// and the rename of the hand edit both stand). Without the lock the link wrote its stale copy over both.
+func TestProductRepository_LinkMaker_HandEditDuringTheLinkIsNotLost(t *testing.T) {
+	rig := newStockRig(t)
+	waiting := rig.importedProduct(t, product.ImportSpec{Active: true, Name: "Orig Name", PendingMakerKey: "SUP-RACE"})
+	require.NoError(t, rig.products.AddMany(rig.ctx, rig.tid, []*product.Product{waiting}))
+
+	loaded, release := make(chan struct{}), make(chan struct{})
+	linked, edited := make(chan error, 1), make(chan error, 1)
+	go func() {
+		linked <- rig.products.UpdateByID(rig.ctx, rig.tid, waiting.ID(), func(p *product.Product) (bool, error) {
+			close(loaded)
+			<-release
+			return p.LinkMaker("SUP-RACE", "Acme Labs", rig.actor, fixedNow)
+		})
+	}()
+	<-loaded
+	go func() {
+		edited <- rig.products.UpdateByID(rig.ctx, rig.tid, waiting.ID(), func(p *product.Product) (bool, error) {
+			maker, name := "By Hand", "Hand Renamed"
+			return true, p.Update(rig.actor, product.UpdateSpec{Manufacturer: &maker, Name: &name}, fixedNow)
+		})
+	}()
+	select {
+	case err := <-edited:
+		require.NoError(t, err) // no lock: the edit committed under the link's read
+	case <-time.After(750 * time.Millisecond): // arch-test:wait-justified — gives an unlocked edit time to commit; the lock holds it back
+	}
+	close(release)
+	require.NoError(t, <-linked)
+	select {
+	case err := <-edited:
+		require.NoError(t, err)
+	default:
+	}
+	// the edit may still be waiting for its turn; let it finish
+	waitForProduct(t, rig, waiting.ID(), func(p *product.Product) bool { return p.Name() == "Hand Renamed" })
+	got, err := rig.products.GetByID(rig.ctx, rig.tid, waiting.ID())
+	require.NoError(t, err)
+	require.Equal(t, "By Hand", got.Manufacturer(), "the hand maker stands")
+	require.Equal(t, "Hand Renamed", got.Name(), "the rename stands")
+}
+
+func waitForProduct(t *testing.T, rig *stockRig, id product.ID, ok func(*product.Product) bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, err := rig.products.GetByID(rig.ctx, rig.tid, id); err == nil && ok(got) {
+			return
+		}
+		time.Sleep(25 * time.Millisecond) // arch-test:wait-justified — poll inside a 10s deadline for the queued edit
+	}
 }

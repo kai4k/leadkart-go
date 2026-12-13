@@ -379,3 +379,19 @@ FROM   inventory.products
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
 AND    pending_maker_key = ANY(sqlc.arg(keys)::text[])
 ORDER  BY created_at, id;
+
+-- name: GetProductByIDForUpdate :one
+-- Column order MUST match GetProductByID. The row lock of the UpdateByID path (TDL UpdateFn): a
+-- concurrent read-modify-write of the product (a hand edit, the maker relink) waits here until the
+-- holder commits, so neither writes its stale copy over the other.
+SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
+       gst_rate_bps, manufacturer, is_active,
+       created_at, updated_at,
+       created_by_membership_id, reorder_level, expiry_alert_threshold_days,
+       product_category,
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id,
+       import_id, source_key, pending_maker_key
+FROM   inventory.products
+WHERE  id = $1
+FOR UPDATE;

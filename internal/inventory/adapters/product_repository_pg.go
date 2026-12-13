@@ -67,7 +67,7 @@ func (r *ProductRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 
 func (r *ProductRepository) updateOnTx(ctx context.Context, tx pgx.Tx, id product.ID, updateFn func(*product.Product) (bool, error)) error {
 	q := r.q.WithTx(tx)
-	p, err := loadProduct(ctx, q, id)
+	p, err := loadProductForUpdate(ctx, q, id)
 	if err != nil {
 		return err
 	}
@@ -170,6 +170,21 @@ func (r *ProductRepository) ListPage(ctx context.Context, tenantID tenant.ID, fi
 }
 
 // ----- Helpers ---------------------------------------------------------------
+
+func loadProductForUpdate(ctx context.Context, q *db.Queries, id product.ID) (*product.Product, error) {
+	uid, err := uuid.Parse(id.String())
+	if err != nil {
+		return nil, fmt.Errorf("product repo: parse id %q: %w", id, err)
+	}
+	row, err := q.GetProductByIDForUpdate(ctx, pgconv.PgUUID(uid))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, product.ErrNotFound
+		}
+		return nil, fmt.Errorf("product repo: lock by id: %w", err)
+	}
+	return rowToProduct(db.InventoryProduct(row))
+}
 
 func loadProduct(ctx context.Context, q *db.Queries, id product.ID) (*product.Product, error) {
 	uid, err := uuid.Parse(id.String())
