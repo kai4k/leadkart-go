@@ -254,9 +254,16 @@ func recvTypeName(recv *ast.FieldList) string {
 // app/command handler or command type, when a bridge holds an event handler (a subscriber runs its
 // module's command), when a bridge imports internal/common/pg (a bridge joins no transaction), and
 // when wiring (cmd/api, cmd/worker and bridges/*_wiring.go) runs a command or hands one, however
-// wrapped, to a bridge (constructing one with its New*Handler is wiring's job).
+// wrapped, to a bridge (constructing one with its New*Handler is wiring's job), or calls any Handle
+// but an HTTP route's.
 // It has no list, no ratchet and no relaxation: the negative fixture proves it can fail, and the
 // repo holds no finding.
+//
+// Known limit: the gate is name-based (go/types over these packages costs ~45 s each), so it traces
+// a value only within one function. A bridge holding a primitive-only func (no event, command or
+// handler type in its signature) that an owner-module adapter fills by running a subscriber it got
+// from a helper is not traced. The backstop is review: such an adapter is new code in the owner
+// module, against ADR 0086.
 func TestArch_BridgesCallNoCommand(t *testing.T) {
 	t.Parallel()
 	t.Run("negative_fixture_fails", func(t *testing.T) {
@@ -336,9 +343,11 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 const watermillCQRS = "github.com/ThreeDotsLabs/watermill/components/cqrs"
 
 // bridgeEventHandlerFindings flags, in a bridge file, every event handler the bridge could hold and call: a
-// watermill cqrs handler type, or an interface with a subscriber's Handle(context.Context, E) error, where E is
-// any (interface{}) or a module's integration event. A subscriber runs its own module's command, so a bridge
-// that calls one runs that command; a bridge binds queries and ports, never subscribers (ADR 0086).
+// watermill cqrs handler type, or any func type with a subscriber's signature, func(context.Context, E) error,
+// where E is any (interface{}) or a module's integration event (an interface method of any name included). A
+// subscriber runs its own module's command, so a bridge that calls one runs that command; a bridge binds queries
+// and ports, never subscribers (ADR 0086). However a subscriber's Handle travels to a bridge, the bridge must
+// spell one of these to hold it: its imports cannot name a module's ports or app (TestArch_BridgesImportOnlyQueriesAndPorts).
 func bridgeEventHandlerFindings(rel string, f *ast.File, names map[string]string) []finding {
 	const msg = "a bridge never holds an event handler: a subscriber runs its module's command, and a bridge binds queries and ports only (ADR 0086)"
 	pkgOf := func(e ast.Expr) string {
@@ -380,27 +389,24 @@ func bridgeEventHandlerFindings(rel string, f *ast.File, names map[string]string
 			if pkgOf(v) == watermillCQRS && strings.Contains(v.Sel.Name, "Handler") {
 				add(rel + ":" + exprString(v))
 			}
-		case *ast.InterfaceType:
-			for _, m := range v.Methods.List {
-				ft, ok := m.Type.(*ast.FuncType)
-				if !ok || len(m.Names) != 1 || m.Names[0].Name != "Handle" || ft.Results == nil || len(ft.Results.List) != 1 {
-					continue
+		case *ast.FuncType: // a field, parameter, result, named type, interface method, literal or the bridge's own signature
+			if v.Results == nil || len(v.Results.List) != 1 || len(v.Results.List[0].Names) > 1 {
+				return true
+			}
+			if res, ok := v.Results.List[0].Type.(*ast.Ident); !ok || res.Name != "error" {
+				return true
+			}
+			var params []ast.Expr
+			for _, p := range v.Params.List {
+				for range max(1, len(p.Names)) {
+					params = append(params, p.Type)
 				}
-				if res, ok := ft.Results.List[0].Type.(*ast.Ident); !ok || res.Name != "error" || len(ft.Results.List[0].Names) > 1 {
-					continue
-				}
-				var params []ast.Expr
-				for _, p := range ft.Params.List {
-					for range max(1, len(p.Names)) {
-						params = append(params, p.Type)
-					}
-				}
-				if len(params) != 2 || pkgOf(params[0]) != "context" || params[0].(*ast.SelectorExpr).Sel.Name != "Context" {
-					continue
-				}
-				if ev := eventType(params[1]); ev != "" {
-					add(rel + ":event-handler:Handle(" + ev + ")")
-				}
+			}
+			if len(params) != 2 || pkgOf(params[0]) != "context" || params[0].(*ast.SelectorExpr).Sel.Name != "Context" {
+				return true
+			}
+			if ev := eventType(params[1]); ev != "" {
+				add(rel + ":event-handler:func(" + ev + ")")
 			}
 		}
 		return true
@@ -464,7 +470,9 @@ func (s wiringScope) clone() wiringScope {
 //     copied from a held name), or a struct field of such a type;
 //   - a command handler (or an Application's Commands) passed, at any depth of the arguments and whatever wraps
 //     it (its own module's subscriber or helper included), to a bridge's constructor or literal, or assigned to a
-//     field of a bridge value; so too a name or field bound to such a wrapped value, or its Handle method value.
+//     field of a bridge value; so too a name or field bound to such a wrapped value, or its Handle method value;
+//   - any other .Handle call whose first argument is not a string literal (an HTTP route pattern): whatever the
+//     receiver, wiring runs no handler or subscriber.
 //
 // A bridge is a name of the bridges package; inside it, only a type or New* function the package declares.
 // Constructing a handler is wiring; running one is a write, and a cross-module write is a saga (ADR 0086).
@@ -709,6 +717,18 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 			case *ast.CallExpr:
 				if toBridges(v.Fun) && slices.ContainsFunc(v.Args, func(a ast.Expr) bool { return holdsDeep(a, sc) }) {
 					add(rel+":"+exprString(v.Fun)+"(command)", handed)
+				}
+				// Whatever the receiver, wiring calls no Handle but an HTTP route's (a pattern literal first): a handler or
+				// subscriber that reached this code untraced (a helper's return value) runs from no wiring code either.
+				if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Handle" && !throughCommands(sel.X) && !holds(sel.X, sc) {
+					pattern := false
+					if len(v.Args) > 0 {
+						lit, ok := v.Args[0].(*ast.BasicLit)
+						pattern = ok && lit.Kind == token.STRING
+					}
+					if !pattern {
+						add(rel+":"+exprString(sel.X)+".Handle(...)", "wiring runs no handler: its only Handle calls are HTTP routes, with a pattern literal first; a subscriber runs from the router (ADR 0086)")
+					}
 				}
 			case *ast.CompositeLit:
 				if v.Type == nil || !toBridges(v.Type) {

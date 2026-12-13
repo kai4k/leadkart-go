@@ -1,0 +1,11 @@
+// Fixture: a bridge that holds a subscriber's Handle as a bare func: whatever command the subscriber wraps runs
+// from the bridge, however the func reached it (a helper's return value, say).
+package bridges
+
+import "context"
+
+type FnRelay struct{ run func(context.Context, any) error }
+
+func NewFnRelay(run func(context.Context, any) error) FnRelay { return FnRelay{run: run} }
+
+func (r FnRelay) Forward(ctx context.Context, event any) error { return r.run(ctx, event) }

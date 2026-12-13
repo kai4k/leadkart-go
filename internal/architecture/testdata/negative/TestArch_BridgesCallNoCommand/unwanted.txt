@@ -13,4 +13,6 @@ cmd/api/wire_names.go:bridges.NewNames(command)
 cmd/api/wire_names.go:q.h.Queries.List.Handle
 cmd/internal/bridges/subs_wiring.go:Subs{command}
 cmd/api/wire_names.go:sub.Handle:value
-cmd/internal/bridges/query_iface.go:event-handler:Handle(crmquery.CustomerNamesQuery)
+cmd/internal/bridges/query_iface.go:event-handler:func(crmquery.CustomerNamesQuery)
+cmd/api/wire_names.go:mux.Handle(...)
+cmd/api/wire_names.go:mux.Handle

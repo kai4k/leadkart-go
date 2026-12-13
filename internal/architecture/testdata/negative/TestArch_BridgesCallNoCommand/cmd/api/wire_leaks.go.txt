@@ -75,3 +75,20 @@ func viaBoundSubscriber() {
 	_ = bridges.NewBound(sub)
 	_ = bridges.NewBoundFn(sub.Handle)
 }
+
+// A subscriber that reached this code across a function boundary (untraced), run inside a primitive-typed
+// closure a bridge holds: wiring runs no handler at all, whatever its receiver.
+func viaClosure(sub interface {
+	Handle(context.Context, any) error
+}) {
+	_ = bridges.NewStrRelay(func(ctx context.Context, id string) error { return sub.Handle(ctx, id) })
+}
+
+// A helper's return value carries sub.Handle across a function boundary; the bridge side catches the func type
+// the bridge must spell to hold it (fn_relay.go: event-handler:func(any)).
+func subFn() func(context.Context, any) error {
+	sub := crmsubscribers.NewImporter(crmcommand.NewImportCustomersHandler(nil))
+	return sub.Handle
+}
+
+func viaHelper() { _ = bridges.NewFnRelay(subFn()) }

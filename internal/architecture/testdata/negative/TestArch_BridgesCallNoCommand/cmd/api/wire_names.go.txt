@@ -40,3 +40,6 @@ func subscriberOnTheRouter(r interface{ Add(func(context.Context, any) error) })
 	sub := crmsubscribers.NewImporter(crmcommand.NewImportCustomersHandler(nil))
 	r.Add(sub.Handle)
 }
+
+// HTTP routing: Handle with a route pattern is no command handler.
+func routes(mux interface{ Handle(string, any) }, h any) { mux.Handle("/x", h) }
