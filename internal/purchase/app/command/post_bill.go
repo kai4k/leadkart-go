@@ -92,6 +92,10 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		if err != nil {
 			return err
 		}
+		// the bill takes its tax heads from the supplier's state: an imported supplier without one is the gap
+		if err := sup.RequireStateToPurchase(); err != nil {
+			return err
+		}
 		// the duplicate guard answers before any receipt is locked: the same invoice sent again must
 		// say "already entered", not "already billed" (the insert's unique key stays the final guard)
 		if key := bill.InvoiceKey(cmd.InvoiceNo); key != "" {

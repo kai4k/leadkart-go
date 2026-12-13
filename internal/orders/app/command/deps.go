@@ -25,17 +25,21 @@ type StockExpiryChecker interface {
 	HoldsExpiredStock(ctx context.Context, tenantID tenant.ID, orderID order.ID) (bool, error)
 }
 
-// HeldBatch names a batch an order holds units on: its id and its printed batch number.
+// HeldBatch names a batch an order holds units on: its id, its name (the printed batch number, or for
+// an imported batch without one the import source key it landed under) and the field the invoice needs
+// that it misses.
 type HeldBatch struct {
 	ID     string
 	Number string
+	// Field is the missing field: batch_number (printed on every invoice, owner 2026-12-14) or mrp.
+	Field string
 }
 
-// HeldStockMRPReader asks Inventory for a batch the order holds units on that carries no printed MRP:
-// the invoice prints each batch's MRP and checks the sale rate against it (DPCO, Ruling 9). ok is
-// false when every held batch has one (or nothing is held). Joins the transaction in ctx.
-type HeldStockMRPReader interface {
-	HeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderID order.ID) (b HeldBatch, ok bool, err error)
+// HeldStockInvoiceGapReader asks Inventory for a batch the order holds units on that misses a field the
+// invoice prints: its batch number, or its printed MRP (the invoice checks the sale rate against it, DPCO,
+// Ruling 9). ok is false when every held batch has both (or nothing is held). Joins the transaction in ctx.
+type HeldStockInvoiceGapReader interface {
+	HeldBatchMissingForInvoice(ctx context.Context, tenantID tenant.ID, orderID order.ID) (b HeldBatch, ok bool, err error)
 }
 
 // InvoiceTermsReader answers the two company rules an invoice's due date is made from: the

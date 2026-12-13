@@ -13,13 +13,16 @@ import (
 
 const completenessBatchCounts = `-- name: CompletenessBatchCounts :one
 SELECT count(*)::bigint AS records,
-       count(*) FILTER (WHERE b.expiry_date IS NULL OR b.mrp_paise IS NULL OR b.purchase_price_paise IS NULL
-                           OR b.manufacturer_name IS NULL OR b.manufacturing_licence_number IS NULL)::bigint AS incomplete,
+       count(*) FILTER (WHERE b.batch_number IS NULL OR b.expiry_date IS NULL OR b.mrp_paise IS NULL OR b.purchase_price_paise IS NULL
+                           OR b.manufacturer_name IS NULL OR b.manufacturing_licence_number IS NULL
+                           OR b.opening_stock_pending IS NOT NULL)::bigint AS incomplete,
+       count(DISTINCT b.product_id) FILTER (WHERE b.batch_number IS NULL)::bigint AS batch_number,
        count(DISTINCT b.product_id) FILTER (WHERE b.expiry_date IS NULL)::bigint AS expiry_date,
        count(DISTINCT b.product_id) FILTER (WHERE b.mrp_paise IS NULL)::bigint AS mrp,
        count(DISTINCT b.product_id) FILTER (WHERE b.purchase_price_paise IS NULL)::bigint AS purchase_price,
        count(DISTINCT b.product_id) FILTER (WHERE b.manufacturer_name IS NULL)::bigint AS manufacturer_name,
-       count(DISTINCT b.product_id) FILTER (WHERE b.manufacturing_licence_number IS NULL)::bigint AS manufacturing_licence_number
+       count(DISTINCT b.product_id) FILTER (WHERE b.manufacturing_licence_number IS NULL)::bigint AS manufacturing_licence_number,
+       count(DISTINCT b.product_id) FILTER (WHERE b.opening_stock_pending IS NOT NULL)::bigint AS opening_stock
 FROM   inventory.batches b
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = b.tenant_id
 WHERE  b.tenant_id = $1
@@ -29,11 +32,13 @@ AND    p.is_active
 type CompletenessBatchCountsRow struct {
 	Records                    int64
 	Incomplete                 int64
+	BatchNumber                int64
 	ExpiryDate                 int64
 	Mrp                        int64
 	PurchasePrice              int64
 	ManufacturerName           int64
 	ManufacturingLicenceNumber int64
+	OpeningStock               int64
 }
 
 // The batches of the company's active products (what the product list's batch.<field> filter reaches
@@ -47,11 +52,13 @@ func (q *Queries) CompletenessBatchCounts(ctx context.Context, tenantID pgtype.U
 	err := row.Scan(
 		&i.Records,
 		&i.Incomplete,
+		&i.BatchNumber,
 		&i.ExpiryDate,
 		&i.Mrp,
 		&i.PurchasePrice,
 		&i.ManufacturerName,
 		&i.ManufacturingLicenceNumber,
+		&i.OpeningStock,
 	)
 	return i, err
 }

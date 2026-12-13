@@ -110,12 +110,50 @@ func TestNewImported_OneMissingLicenceIsOneGap(t *testing.T) {
 	require.Equal(t, []string{"mfg_licence"}, completeness.Fields(s.MissingFields()))
 }
 
-func TestNewImported_StateStaysRequired(t *testing.T) {
+func TestNewImported_WithoutAStateLandsIncompleteAndCannotPurchase(t *testing.T) {
 	t.Parallel()
-	in := manufacturerWithoutLicences()
+	in := input(trader())
 	in.Details.StateCode = ""
-	_, err := supplier.NewImported(in, anOrigin())
-	require.ErrorIs(t, err, supplier.ErrInvalid, "a supplier with neither a GSTIN nor a state is to fix (Ruling 12)")
+	s, err := supplier.NewImported(in, anOrigin())
+	require.NoError(t, err, "a supplier with neither a GSTIN nor a state lands incomplete (owner 2026-12-14)")
+	require.Equal(t, []completeness.Gap{{Field: "state", Blocks: []completeness.Action{completeness.ActionPurchasing}}}, s.MissingFields())
+	require.NoError(t, s.RequireLicencesToReceive(), "the state is no licence: goods may still come in")
+	gap, ok := errors.AsType[*completeness.MissingError](s.RequireStateToPurchase())
+	require.True(t, ok)
+	require.Equal(t, completeness.MissingError{Kind: completeness.KindSupplier, RecordID: s.ID().String(), RecordName: "Trade House",
+		Field: "state", Action: completeness.ActionPurchasing}, *gap)
+
+	in.Details.StateCode = "77"
+	_, err = supplier.NewImported(in, anOrigin())
+	require.ErrorIs(t, err, supplier.ErrInvalid, "a state that is not one is wrong, not missing")
+}
+
+func TestNew_AStateStaysRequiredByHand(t *testing.T) {
+	t.Parallel()
+	d := trader()
+	d.StateCode = ""
+	_, err := supplier.New(input(d))
+	require.ErrorIs(t, err, supplier.ErrInvalid)
+	s, err := supplier.New(input(trader()))
+	require.NoError(t, err)
+	require.NoError(t, s.RequireStateToPurchase())
+}
+
+func TestUpdate_AMissingStateMayStayMissingButAStateHeldIsNeverCleared(t *testing.T) {
+	t.Parallel()
+	in := input(trader())
+	in.Details.StateCode = ""
+	s, err := supplier.NewImported(in, anOrigin())
+	require.NoError(t, err)
+	d := s.Details()
+	d.Phone = "+91 98765 43210"
+	require.NoError(t, s.Update(d, now), "a missing state never blocks editing other details")
+	d.StateCode = "27"
+	require.NoError(t, s.Update(d, now))
+	require.Empty(t, s.MissingFields())
+	d.StateCode = ""
+	require.ErrorIs(t, s.Update(d, now), supplier.ErrInvalid)
+	require.Equal(t, "27", s.Details().StateCode)
 }
 
 func TestNewImported_ExactlyOneAuthor(t *testing.T) {
@@ -214,10 +252,11 @@ func TestUpdate_AnImportedTraderKeepsItsMissingDrugLicence(t *testing.T) {
 func TestPresence_JudgesARowByTheSameRule(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, []string{"drug_licence", "mfg_licence"},
-		completeness.Fields(supplier.Presence{Kind: supplier.KindManufacturer}.MissingFields()))
-	require.Equal(t, []string{"drug_licence"}, completeness.Fields(supplier.Presence{Kind: supplier.KindSupplier}.MissingFields()))
-	require.Empty(t, supplier.Presence{Kind: supplier.KindPacking}.MissingFields())
-	require.Equal(t, []string{"drug_licence", "mfg_licence"}, supplier.GapFields())
+		completeness.Fields(supplier.Presence{Kind: supplier.KindManufacturer, StateCode: "27"}.MissingFields()))
+	require.Equal(t, []string{"drug_licence"}, completeness.Fields(supplier.Presence{Kind: supplier.KindSupplier, StateCode: "27"}.MissingFields()))
+	require.Empty(t, supplier.Presence{Kind: supplier.KindPacking, StateCode: "27"}.MissingFields())
+	require.Equal(t, []string{"state", "drug_licence"}, completeness.Fields(supplier.Presence{Kind: supplier.KindSupplier, StateCode: ""}.MissingFields()))
+	require.Equal(t, []string{"state", "drug_licence", "mfg_licence"}, supplier.GapFields())
 }
 
 func TestUnmarshalFromDB_KeepsTheOperator(t *testing.T) {

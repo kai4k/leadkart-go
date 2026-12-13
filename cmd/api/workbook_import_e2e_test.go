@@ -50,9 +50,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
+	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
 
 // The workbook importer end to end (workbook importer plan 2026-12-09, Task 17): the CLI's own reader,
@@ -361,12 +363,12 @@ func openingReceivables(t *testing.T, f e2eFixture, token string) map[string]ord
 // A customer lands as two kinds: the CRM customer, then its Orders account, which waits for a customer
 // held to fix.
 var wantFirstRun = map[string]sheetCounts{
-	lineOf("Suppliers", "suppliers"):            {Created: 20, ToFix: 1},                // S-NOSTATE
-	lineOf("Products", "products"):              {Created: 61, Incomplete: 2, ToFix: 2}, // P-GST12 (12% is off the seeded slabs), P-NOHSN; P-NONAME, P-SKUCLASH
-	lineOf("Batches", "batches"):                {Created: 121, ToFix: 2},               // B-WAITING, B-FRACTION
-	lineOf("Customers", "customers"):            {Created: 40, Incomplete: 2, ToFix: 1}, // C-PHONECLASH lands without the phone C0001 kept, C-NOOWNER without an owner (its owner mobile is no member's); C-NONAME
-	lineOf("Customers", "customer_accounts"):    {Created: 42, ToFix: 1},                // C-NONAME's account waits for its customer
-	lineOf("Open bills", "opening_receivables"): {Created: 81, ToFix: 3},                // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
+	lineOf("Suppliers", "suppliers"):            {Created: 20, Incomplete: 1},            // S-NOSTATE lands without its state
+	lineOf("Products", "products"):              {Created: 61, Incomplete: 2, ToFix: 2},  // P-GST12 (12% is off the seeded slabs), P-NOHSN; P-NONAME, P-SKUCLASH
+	lineOf("Batches", "batches"):                {Created: 121, Incomplete: 3, ToFix: 1}, // B-FRACTION lands with no stock and the gap opening_stock; B-NONUMBER, B-NONUMBER2; B-WAITING
+	lineOf("Customers", "customers"):            {Created: 40, Incomplete: 2, ToFix: 1},  // C-PHONECLASH lands without the phone C0001 kept, C-NOOWNER without an owner (its owner mobile is no member's); C-NONAME
+	lineOf("Customers", "customer_accounts"):    {Created: 42, ToFix: 1},                 // C-NONAME's account waits for its customer
+	lineOf("Open bills", "opening_receivables"): {Created: 81, ToFix: 3},                 // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
 	lineOf("Open bills", "opening_payables"):    {Created: 40},
 }
 
@@ -478,7 +480,9 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		if a.L.State == bulkimport.StateCreated || a.L.State == bulkimport.StateIncomplete {
 			want.Batches++
 		}
-		if a.L.State == bulkimport.StateCreated {
+		// A landed batch takes its whole opening stock in, an incomplete one too (a batch without its number
+		// counts its stock, owner 2026-12-14); a fraction does not parse and takes none.
+		if a.L.State == bulkimport.StateCreated || a.L.State == bulkimport.StateIncomplete {
 			if n, _ := strconv.ParseInt(a.Row.Members["opening_stock"], 10, 64); n > 0 {
 				want.Movements, want.OnHand = want.Movements+1, want.OnHand+n
 			}
@@ -506,7 +510,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	for _, c := range wantFirstRun {
 		landedKeys, held = landedKeys+c.Created+c.Incomplete, held+c.ToFix
 	}
-	want.Claims, want.Suppliers, want.Products = int64(landedKeys), 20, 63
+	want.Claims, want.Suppliers, want.Products = int64(landedKeys), 21, 63
 	accounts, customers := first[lineOf("Customers", "customer_accounts")], first[lineOf("Customers", "customers")]
 	want.Customers, want.Leads = int64(accounts.Created+accounts.Incomplete), int64(customers.Created+customers.Incomplete)
 	want.Held = int64(len(wantOpen))
@@ -563,6 +567,19 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		return g.Kind == completeness.KindProduct && g.Field == "hsn_code" && g.Records == 1
 	}) {
 		t.Errorf("data completeness fields %+v, want hsn_code on 1 product", dc.Fields)
+	}
+	// The rows that only lacked data landed with their gaps counted (ADR 0081, 2026-12-14): the two numberless
+	// batches are one product's, the stateless supplier is one supplier, the fractional opening stock one product's.
+	for _, want := range []homequery.FieldCompleteness{
+		{Kind: completeness.KindBatch, Field: "batch_number", Records: 1},
+		{Kind: completeness.KindSupplier, Field: "state", Records: 1},
+		{Kind: completeness.KindBatch, Field: "opening_stock", Records: 1},
+	} {
+		if !slices.ContainsFunc(dc.Fields, func(g homequery.FieldCompleteness) bool {
+			return g.Kind == want.Kind && g.Field == want.Field && g.Records == want.Records
+		}) {
+			t.Errorf("data completeness fields %+v, want %s on %d %s", dc.Fields, want.Field, want.Records, want.Kind)
+		}
 	}
 	if !slices.ContainsFunc(dc.Company.Missing, func(g completeness.Gap) bool { return g.Field == "gstin" }) {
 		t.Errorf("company missing %+v, want gstin", dc.Company.Missing)
@@ -641,6 +658,73 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	if int64(len(listed)) != owed || credit <= 0 || applied != credit {
 		t.Errorf("the receivables list %d opening bills with %d paise of credit applied, want the %d the customers owe and %d",
 			len(listed), applied, owed, credit)
+	}
+	fixTheGaps(t, f, admin, landed)
+}
+
+// fixTheGaps fills, through each record's own edit, the gaps the rows that only lacked data landed with: the
+// numberless batch takes its number once (its twin cannot take the same one: 409 on batch_number), and the
+// stateless supplier its state, and the batch whose opening stock was a fraction is counted in by a stock
+// movement (any movement ends that gap).
+func fixTheGaps(t *testing.T, f e2eFixture, admin string, landed landedRows) {
+	t.Helper()
+	idOf := func(kind bulkimport.Kind, key string) string {
+		t.Helper()
+		ls := landed[string(kind)][key]
+		if len(ls) == 0 || ls[len(ls)-1].ID == "" {
+			t.Fatalf("%s %s landed no record: %+v", kind, key, ls)
+		}
+		return ls[len(ls)-1].ID
+	}
+	first, twin := idOf(bulkimport.KindBatches, workbooktest.KeyBatchNoNumber), idOf(bulkimport.KindBatches, workbooktest.KeyBatchNoNumber2)
+	r := f.do(t, http.MethodGet, "/api/v1/inventory/batches/"+first, admin, nil)
+	f.wantStatus(t, "read the numberless batch", r, http.StatusOK)
+	if b := decodeInto[inventoryports.BatchDto](t, r.body); b.BatchNumber != nil || b.QuantityOnHand <= 0 || b.Sellable ||
+		!slices.Contains(completeness.Fields(b.MissingFields), "batch_number") {
+		t.Fatalf("the numberless batch = %s, want no number, its stock on hand, not sellable", r.body)
+	}
+	r = f.do(t, http.MethodPatch, "/api/v1/inventory/batches/"+first, admin, map[string]any{"batch_number": "NB-SET-1"})
+	f.wantStatus(t, "set the batch number", r, http.StatusOK)
+	if b := decodeInto[inventoryports.BatchDto](t, r.body); b.BatchNumber == nil || *b.BatchNumber != "NB-SET-1" ||
+		slices.Contains(completeness.Fields(b.MissingFields), "batch_number") {
+		t.Fatalf("the batch after its number = %s", r.body)
+	}
+	r = f.do(t, http.MethodPatch, "/api/v1/inventory/batches/"+twin, admin, map[string]any{"batch_number": "NB-SET-1"})
+	f.wantStatus(t, "the twin takes the same number", r, http.StatusConflict)
+	if p := decodeInto[struct {
+		Error  string              `json:"error"`
+		Errors map[string][]string `json:"errors"`
+	}](t, r.body); p.Error != "already_exists" || !slices.Equal(p.Errors["batch_number"], []string{"already_exists"}) {
+		t.Errorf("the clash = %s, want already_exists on batch_number", r.body)
+	}
+
+	fraction := idOf(bulkimport.KindBatches, workbooktest.KeyBatchFraction)
+	r = f.do(t, http.MethodGet, "/api/v1/inventory/batches/"+fraction, admin, nil)
+	f.wantStatus(t, "read the batch whose stock was a fraction", r, http.StatusOK)
+	if b := decodeInto[inventoryports.BatchDto](t, r.body); b.QuantityOnHand != 0 || b.OpeningStockPending == nil || *b.OpeningStockPending != "2.5" ||
+		!slices.Contains(completeness.Fields(b.MissingFields), "opening_stock") {
+		t.Fatalf("the fractional batch = %s, want no stock, 2.5 pending, the gap opening_stock", r.body)
+	}
+	r = f.do(t, http.MethodPost, "/api/v1/inventory/batches/"+fraction+"/movements", admin,
+		inventoryports.LogMovementRequest{Type: "inbound", Quantity: 3, Reason: "opening stock counted"})
+	f.wantStatus(t, "count the opening stock in", r, http.StatusCreated)
+	r = f.do(t, http.MethodGet, "/api/v1/inventory/batches/"+fraction, admin, nil)
+	f.wantStatus(t, "read the counted batch", r, http.StatusOK)
+	if b := decodeInto[inventoryports.BatchDto](t, r.body); b.QuantityOnHand != 3 || b.OpeningStockPending != nil ||
+		slices.Contains(completeness.Fields(b.MissingFields), "opening_stock") {
+		t.Errorf("the counted batch = %s, want 3 on hand and no opening_stock gap", r.body)
+	}
+
+	sup := idOf(bulkimport.KindSuppliers, workbooktest.KeySupplierNoState)
+	r = f.do(t, http.MethodGet, "/api/v1/purchase/suppliers?missing=state", admin, nil)
+	f.wantStatus(t, "list the suppliers without a state", r, http.StatusOK)
+	if !strings.Contains(string(r.body), sup) {
+		t.Errorf("?missing=state = %s, want %s", r.body, sup)
+	}
+	r = f.do(t, http.MethodPatch, "/api/v1/purchase/suppliers/"+sup, admin, map[string]any{"state_code": "27"})
+	f.wantStatus(t, "set the supplier's state", r, http.StatusOK)
+	if s := decodeInto[purchaseports.SupplierDto](t, r.body); s.StateCode != "27" || slices.Contains(completeness.Fields(s.MissingFields), "state") {
+		t.Errorf("the supplier after its state = %s", r.body)
 	}
 }
 

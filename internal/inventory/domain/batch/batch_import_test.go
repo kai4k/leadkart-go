@@ -80,7 +80,6 @@ func TestImport_RefusesAnInvalidValue(t *testing.T) {
 	mfg, exp := farFutureDates()
 	id, pid, tid, actor := freshIDs(t)
 	for name, spec := range map[string]batch.ImportSpec{
-		"no batch number":         {},
 		"expiry not a month end":  {BatchNumber: "B", ExpiryDate: time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC)},
 		"expiry before mfg":       {BatchNumber: "B", ExpiryDate: exp, ManufactureDate: exp.AddDate(1, 0, 0)},
 		"negative mrp":            {BatchNumber: "B", MRPPaise: ptr(int64(-1))},

@@ -43,8 +43,8 @@ type ImportCells struct {
 //   - a manufacturing licence, address, phone or email over its bound or holding a NUL;
 //   - payment terms outside 0 to [MaxTermsDays].
 //
-// The name, the kind and whether a state remains are [NewImported]'s to judge: a supplier without a
-// state is to fix, never created.
+// The name and the kind are [NewImported]'s to judge. A supplier left without a state lands incomplete
+// ([FieldState] is a gap); the importer holds a row whose State cell named no state (a wrong value).
 func NormaliseImport(d Details, cells ImportCells) (Details, []completeness.Note) {
 	var notes []completeness.Note
 	drop := func(field, code, original string) {

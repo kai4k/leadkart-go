@@ -47,6 +47,7 @@ func (c CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([]
 	}
 	return []completeness.Total{{Kind: completeness.KindSupplier, Records: row.Records, Incomplete: row.Incomplete}},
 		[]completeness.Count{
+			{Kind: completeness.KindSupplier, Field: supplier.FieldState, Records: row.State},
 			{Kind: completeness.KindSupplier, Field: supplier.FieldDrugLicence, Records: row.DrugLicence},
 			{Kind: completeness.KindSupplier, Field: supplier.FieldMfgLicence, Records: row.MfgLicence},
 		}, nil

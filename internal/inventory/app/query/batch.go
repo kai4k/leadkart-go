@@ -31,6 +31,10 @@ type BatchView struct {
 	PurchasePricePaise         *int64
 	// SupplierID is the supplier the manufacturer resolved to on import ("" when none).
 	SupplierID string
+	// SourceKey is the row an import landed the batch from ("" for one made by hand): its name while it has no
+	// number. OpeningStockPending is the opening stock the import could not take in (a fraction), as the file
+	// had it, while it is the gap opening_stock; "" otherwise.
+	SourceKey, OpeningStockPending string
 	// MissingFields is the batch's gaps (completeness field codes), in order; never nil.
 	MissingFields       []string
 	QuantityOnHand      int64
@@ -43,7 +47,7 @@ type BatchView struct {
 	// Sellable is the one expiry rule applied to this batch today; LastSellableDay
 	// is the last day it may be sold; PastPrintedExpiry is the legal limit. A batch
 	// without an expiry is never sellable, has no last sellable day (zero) and is not
-	// past its printed expiry.
+	// past its printed expiry; one without its number is never sellable either.
 	Sellable          bool
 	LastSellableDay   time.Time
 	PastPrintedExpiry bool
@@ -55,7 +59,7 @@ type BatchView struct {
 // projectBatch maps the write aggregate to the flat read View — the
 // single source of truth for batch read projection.
 func projectBatch(b *batch.Batch, w batch.SaleWindow) BatchView {
-	sellable := b.HasExpiry() && w.IsSellable(b.ExpiryDate())
+	sellable := b.HasBatchNumber() && b.HasExpiry() && w.IsSellable(b.ExpiryDate())
 	bk := b.Buckets(sellable)
 	var lastSellable time.Time
 	if b.HasExpiry() {
@@ -73,6 +77,8 @@ func projectBatch(b *batch.Batch, w batch.SaleWindow) BatchView {
 		MRPPaise:                   optional(b.MRPPaise()),
 		PurchasePricePaise:         optional(b.PurchasePricePaise()),
 		SupplierID:                 b.SupplierID(),
+		SourceKey:                  sourceKeyOf(b),
+		OpeningStockPending:        b.OpeningStockPending(),
 		MissingFields:              completeness.Fields(b.MissingFields()),
 		QuantityOnHand:             b.QuantityOnHand(),
 		QuantityReserved:           b.QuantityReserved(),
@@ -188,4 +194,10 @@ func (h ListBatchesByProductHandler) Handle(ctx context.Context, q ListBatchesBy
 		HasMore:    page.HasMore,
 		NextCursor: page.NextCursor,
 	}, nil
+}
+
+// sourceKeyOf is the source key of the row an import landed b from; "" for a batch made by hand.
+func sourceKeyOf(b *batch.Batch) string {
+	o, _ := b.Origin()
+	return o.SourceKey
 }

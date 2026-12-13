@@ -295,7 +295,7 @@ func insertBatchRow(ctx context.Context, q *db.Queries, b *batch.Batch) error {
 		ID:                         pgconv.PgUUID(bid),
 		ProductID:                  pgconv.PgUUID(pid),
 		TenantID:                   pgconv.PgUUID(tid),
-		BatchNumber:                b.BatchNumber(),
+		BatchNumber:                pgconv.ZeroToNil(b.BatchNumber()),
 		ManufactureDate:            pgconv.PgDate(b.ManufactureDate()),
 		ExpiryDate:                 pgconv.PgDate(b.ExpiryDate()),
 		ManufacturerName:           pgconv.ZeroToNil(b.ManufacturerName()),
@@ -337,6 +337,9 @@ func persistBatchState(ctx context.Context, q *db.Queries, b *batch.Batch, expec
 	}
 	rowsAffected, err := q.UpdateBatchWithVersionCheck(ctx, arg)
 	if err != nil {
+		if isBatchNumberUniqueViolation(err) {
+			return 0, batch.ErrBatchNumberTaken // a number filled in that another batch of the product has
+		}
 		return 0, fmt.Errorf("batch repo: update: %w", err)
 	}
 	return rowsAffected, nil
@@ -355,7 +358,7 @@ func batchUpdateParams(b *batch.Batch, expectedVersion int64) (db.UpdateBatchWit
 		QuantityQuarantined:        b.QuantityQuarantined(),
 		Version:                    b.Version(),
 		UpdatedAt:                  pgconv.PgRequiredTimestamp(b.UpdatedAt()),
-		BatchNumber:                b.BatchNumber(),
+		BatchNumber:                pgconv.ZeroToNil(b.BatchNumber()),
 		ManufacturerName:           pgconv.ZeroToNil(b.ManufacturerName()),
 		ManufacturingLicenceNumber: pgconv.ZeroToNil(b.ManufacturingLicenceNumber()),
 		PurchasePricePaise:         pgconv.PtrIf(b.PurchasePricePaise()),
@@ -365,6 +368,7 @@ func batchUpdateParams(b *batch.Batch, expectedVersion int64) (db.UpdateBatchWit
 		VersionExpected:            expectedVersion,
 		SupplierID:                 optionalUUID(b.SupplierID()),
 		PendingMakerKey:            pgconv.ZeroToNil(b.PendingMakerKey()),
+		OpeningStockPending:        pgconv.ZeroToNil(b.OpeningStockPending()),
 	}, nil
 }
 
@@ -396,7 +400,7 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 		ID:                         bid,
 		ProductID:                  pid,
 		TenantID:                   tid,
-		BatchNumber:                row.BatchNumber,
+		BatchNumber:                derefText(row.BatchNumber),
 		ManufactureDate:            pgconv.TimeFromPgDate(row.ManufactureDate),
 		ExpiryDate:                 pgconv.TimeFromPgDate(row.ExpiryDate),
 		ManufacturerName:           derefText(row.ManufacturerName),
@@ -408,6 +412,7 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 		OperatorPersonID:           pgconv.UUIDFromPg(row.OperatorPersonID),
 		Origin:                     originFromColumns(row.ImportID, row.SourceKey),
 		PendingMakerKey:            derefText(row.PendingMakerKey),
+		OpeningStockPending:        derefText(row.OpeningStockPending),
 		QuantityOnHand:             row.QuantityOnHand,
 		QuantityReserved:           row.QuantityReserved,
 		QuantityQuarantined:        row.QuantityQuarantined,
@@ -535,7 +540,7 @@ func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatche
 		MrpPaise: make([]int64, 0, n), PurchasePricePaise: make([]int64, 0, n), SupplierIds: make([]pgtype.UUID, 0, n),
 		CreatedByMembershipIds: make([]pgtype.UUID, 0, n), OperatorPersonIds: make([]pgtype.UUID, 0, n),
 		QuantitiesOnHand: make([]int64, 0, n), Versions: make([]int64, 0, n),
-		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), PendingMakerKeys: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
+		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), PendingMakerKeys: make([]string, 0, n), OpeningStocksPending: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
 	}
 	var events []any
 	amount := func(v int64, ok bool) int64 {
@@ -587,6 +592,7 @@ func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatche
 		}
 		rows.SourceKeys = append(rows.SourceKeys, key)
 		rows.PendingMakerKeys = append(rows.PendingMakerKeys, b.PendingMakerKey())
+		rows.OpeningStocksPending = append(rows.OpeningStocksPending, b.OpeningStockPending())
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(b.CreatedAt()))
 	}
 	return rows, events, nil
@@ -647,7 +653,7 @@ func (r *BatchRepository) ListIDsByNumber(ctx context.Context, tenantID tenant.I
 			return fmt.Errorf("batch repo: list ids by number: %w", qerr)
 		}
 		for _, row := range rows {
-			k := batch.NumberKey{ProductID: product.ID(pgconv.UUIDFromPg(row.ProductID).String()), BatchNumber: row.BatchNumber}
+			k := batch.NumberKey{ProductID: product.ID(pgconv.UUIDFromPg(row.ProductID).String()), BatchNumber: derefText(row.BatchNumber)}
 			out[k] = batch.ID(pgconv.UUIDFromPg(row.ID).String())
 		}
 		return nil

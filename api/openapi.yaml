@@ -4014,7 +4014,7 @@ paths:
         - name: missing
           in: query
           required: false
-          schema: { type: string, enum: [dosage_form, pack_size, hsn_code, gst_rate, drug_schedule, batch.expiry_date, batch.mrp, batch.purchase_price, batch.manufacturer_name, batch.manufacturing_licence_number] }
+          schema: { type: string, enum: [dosage_form, pack_size, hsn_code, gst_rate, drug_schedule, batch.batch_number, batch.expiry_date, batch.mrp, batch.purchase_price, batch.manufacturer_name, batch.manufacturing_licence_number, batch.opening_stock] }
           description: 'Only the products with that gap (workbook importer): a product field the product misses, or `batch.<field>`: the product has a batch that misses it. `drug_schedule` answers no product unless the company requires a schedule. Any other value: 400 `invalid_missing_filter`.'
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -4100,18 +4100,22 @@ paths:
       summary: Import batches with their opening stock in chunks, row by row (workbook importer)
       description: |
         The Batches sheet, landed row by row as `POST /inventory/products/bulk` (the same states, notes, budget, command
-        id and errors; one `inventory.batches_imported.v1` per commit). `source_key`, `batch_number` (at most 100
-        characters) and `product_key` are required. The product comes from `product_key`, a products row an earlier
+        id and errors; one `inventory.batches_imported.v1` per commit). `source_key` and `product_key` are required;
+        `batch_number` is at most 100 characters. A row without a `batch_number` lands `incomplete` with the gap
+        `batch_number` (blocks selling and invoicing), keyed by its `source_key` (two such rows of one product both
+        land); its stock counts, but it is never reserved, sold, invoiced or shipped until `PATCH
+        /inventory/batches/{batchId}` sets the number. It takes no `takes` value. The product comes from `product_key`, a products row an earlier
         import landed; on a dry run also a key of `assume_keys.products`. A product not landed yet is `to_fix`
         `waiting_for` (`ref` `{kind: products, source_key}`; the held row lands once its product does). A product key
-        is never a supplier. The same batch number under that product with another key, or on an earlier row of the
-        chunk, is `clashes_with` on `batch_number`.
+        is never a supplier. The same (present) batch number under that product with another key, or on an earlier row
+        of the chunk, is `clashes_with` on `batch_number`.
 
         `expiry` is `YYYY-MM` (the month's last day); `manufacture_date` `YYYY-MM-DD`, not after the company's business
         day (`in_future` otherwise); `mrp` and `purchase_price` rupees to two places. A value that does not read is
         dropped with the note `invalid`, the batch incomplete when the field is a gap (`expiry_date` blocks selling,
-        `mrp` quoting and invoicing). `opening_stock` is a whole number of units: a fraction is `to_fix` `not_whole`,
-        text `to_fix` `invalid`; a negative count is taken as none (`negative_stock_zeroed`); a batch past its printed
+        `mrp` quoting and invoicing). `opening_stock` is a whole number of units: a fraction lands the batch `incomplete` with no stock
+        (never rounded): the gap `opening_stock` (blocks nothing; `opening_stock_pending` keeps the value) and the note
+        `not_whole` quoting it; any stock movement on the batch counts it in and ends the gap. Text is `to_fix` `invalid`; a negative count is taken as none (`negative_stock_zeroed`); a batch past its printed
         expiry on the business day takes none (`expired_no_stock`). A positive stock is posted as ONE `inbound`
         movement, reason `Opening stock`, with the batch. A re-run answers the batch `already_there` and posts nothing.
         `manufacturer_key` (a landed supplier) or a name exactly one supplier carries links the batch's supplier; an
@@ -4499,8 +4503,9 @@ paths:
       summary: Fill the missing fields of a Batch
       description: |
         Requires `inventory.stock.manage`. Fills the printed fields a workbook import left missing
-        (`FillBatchRequest`): fill-only, a value is never changed or cleared. Once the batch has an
-        expiry it may be reserved and sold (and, with an MRP, FEFO offers it).
+        (`FillBatchRequest`), the batch number included: fill-only, a value is never changed or cleared.
+        Once the batch has its number and an expiry it may be reserved and sold (and, with an MRP, FEFO
+        offers it).
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - { $ref: '#/components/parameters/BatchId' }
@@ -4521,7 +4526,7 @@ paths:
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: '`concurrency_conflict`: the batch changed at the same moment; retry.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: '`concurrency_conflict`: the batch changed at the same moment; retry. `already_exists` (`errors{batch_number: [already_exists]}`): another batch of the product has that batch number.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: '`field_already_set` (`errors{<member>: [field_already_set]}`) or `validation_failed` (rules on `FillBatchRequest`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/inventory/batches/{batchId}/movements:
@@ -4532,6 +4537,9 @@ paths:
         Requires `inventory.stock.manage`. Persists the movement + bumps
         the batch's quantity_on_hand atomically (single tx). Idempotency
         via `X-Command-Id` per ADR 0031.
+
+        Any movement on a batch an import landed with a fractional opening stock counts its stock in: the gap
+        `opening_stock` and `opening_stock_pending` clear.
 
         Quantity is the POSITIVE magnitude — direction is implicit in
         Type (Outbound subtracts). Adjustment writes the positive
@@ -4574,7 +4582,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`invalid_movement_type` — type is not one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker (`reservation` and `release` are not public); `missing_field` — an `outbound` from a batch without an expiry (an imported batch): the body names the batch and the field (`missing{kind, record_id, record_name, field, action}`), fill it first; otherwise validation (`validation_failed`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_movement_type` — type is not one of inbound, outbound, adjustment, quarantine, release_quarantine, write_off, return_to_maker (`reservation` and `release` are not public); `missing_field` — an `outbound` from a batch without its batch number or an expiry (an imported batch; the number is named first): the body names the batch and the field (`missing{kind, record_id, record_name, field, action}`), fill it first; otherwise validation (`validation_failed`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
     get:
       tags: [inventory]
@@ -6374,6 +6382,11 @@ paths:
         - `opening_receivable` field `bill_number`: `GET /orders/receivables?missing=bill_number`.
         - `opening_payable` field `bill_number`: `GET /purchase/payables?missing=bill_number`.
 
+        Imported gaps count like any other: a batch imported without its number is `batch` field
+        `batch_number` (it blocks selling and invoicing), one whose opening stock was a fraction is `batch` field
+        `opening_stock` (only shown: any stock movement counts it in), and a supplier imported without its state is
+        `supplier` field `state` (it blocks purchasing).
+
         Go owns the order of `fields`, and a client keeps it: fields that block an action first, then the
         most `records` first, then the kind's order above, then the gap table's field order.
 
@@ -7831,7 +7844,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`missing_field` — a record the invoice needs has a gap, checked in this order: the company has no GSTIN (`missing{kind: company, field: gstin}`) or no state (`company` `state`); the customer has no state (`customer` `state_code`); a batch the order holds has no MRP (`batch` `mrp`, the invoice prints it). The body names the record (`missing{kind, record_id, record_name, field, action: invoicing}`); fill it first. The order stays `packed` and no invoice number is taken.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`missing_field` — a record the invoice needs has a gap, checked in this order: the company has no GSTIN (`missing{kind: company, field: gstin}`) or no state (`company` `state`); the customer has no state (`customer` `state_code`); a batch the order holds has no batch number (`batch` `batch_number`) or, with one, no MRP (`batch` `mrp`): the invoice prints both. The body names the record (`missing{kind, record_id, record_name, field, action: invoicing}`); fill it first. The order stays `packed` and no invoice number is taken.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders/{orderId}/cancel:
@@ -9198,8 +9211,8 @@ paths:
         - name: missing
           in: query
           required: false
-          description: 'Keeps the suppliers missing this licence their kind needs (a gap `missing_fields` names). Any other value is 400 `invalid_missing_filter`.'
-          schema: { type: string, enum: [drug_licence, mfg_licence] }
+          description: 'Keeps the suppliers missing their state (an imported supplier with neither a GSTIN nor a State) or this licence their kind needs (a gap `missing_fields` names). Any other value is 400 `invalid_missing_filter`.'
+          schema: { type: string, enum: [state, drug_licence, mfg_licence] }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -9228,17 +9241,19 @@ paths:
         Every row ends in one state, the answer is 200 `{import_id, results}` for a dry run and a commit alike, and a
         row problem never refuses the chunk:
         - `created`: a supplier, complete (`id`; none on a dry run).
-        - `incomplete`: a supplier missing a licence its kind needs (a manufacturer its drug and manufacturing licence,
-          a trader its drug licence); `missing_fields` names each, blocking only `receiving_goods`. An import never
-          answers the hand-made supplier's `licence_required`.
+        - `incomplete`: a supplier missing its state (neither a valid GSTIN nor a `state`: `state` blocks `purchasing`, so
+          no bill, debit note or job-work challan is made until `PATCH /purchase/suppliers/{supplierId}` sets
+          `state_code`; goods may still come in) or a licence its kind needs (a manufacturer its drug and manufacturing
+          licence, a trader its drug licence; each blocks `receiving_goods`); `missing_fields` names each. An import
+          never answers the hand-made supplier's `licence_required`.
         - `already_there`: its source key was imported before; skipped, `id` names that supplier.
         - `to_fix`: `reasons` say why, and its `notes` too; a commit holds the row in the Import inbox. `required` /
           `too_long` on `source_key` or `name`; `invalid_characters` on `source_key` or `name` (U+0000; the inbox holds
           the row without it, a member that lost one noted unless a reason or note names it); `duplicate_in_workbook` (the
           key on an earlier row of the import; `ref` names it); `clashes_with` on `gstin` for an active row (a live
           supplier of the company holds it: `record_id`; or an earlier active row of the chunk: `ref`; an inactive row
-          never clashes, as only live suppliers hold a GSTIN); `required` on `state` (no valid GSTIN and no readable
-          State).
+          never clashes, as only live suppliers hold a GSTIN); `invalid` on `state` (a `state` that names no state, and
+          no valid GSTIN to settle it: a wrong value, not a missing one).
 
         Values: `kind` Manufacturer, Supplier, Packing or Other in any case (empty: Supplier; anything else: Supplier
         and a note); `status` Active or Inactive (empty: Active; Inactive lands the supplier inactive; anything else:
@@ -10075,7 +10090,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`duplicate_bill`, `over_billed`, `receipt_not_received` (a receipt still waiting for Inventory, or failed, is not billable)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise` and the company's `tolerance_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN, the problem the sales side answers too)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise` and the company's `tolerance_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN, the problem the sales side answers too; `missing{kind: supplier, field: state, action: purchasing}`: a supplier an import brought without its state, the bill takes its tax heads from it, set it first)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -10370,7 +10385,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`not_quarantined`, `exceeds_outstanding`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_debit_note`, `supplier_mismatch`, `batch_not_from_supplier`, `item_mismatch`, `bill_line_required`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_debit_note`, `supplier_mismatch`, `batch_not_from_supplier`, `item_mismatch`, `bill_line_required`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN; `missing{kind: supplier, field: state, action: purchasing}`: a supplier an import brought without its state, set it first, before any batch is checked)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -10479,7 +10494,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`insufficient_material_stock`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_job_work`, `supplier_inactive`, `material_inactive`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_job_work`, `supplier_inactive`, `material_inactive`, `missing_field` (a job worker an import brought without its state: `missing{kind: supplier, record_id, record_name, field: state, action: purchasing}`; ITC-04 reports it, so set the state first)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -12680,7 +12695,7 @@ components:
       type: object
       required: [code]
       properties:
-        code: { type: string, description: "`required`, `too_long`, `invalid`, `invalid_characters`, `duplicate_in_workbook`, `clashes_with`, `waiting_for`, `parent_dismissed`, `not_whole`." }
+        code: { type: string, description: "`required`, `too_long`, `invalid`, `invalid_characters`, `duplicate_in_workbook`, `clashes_with`, `waiting_for`, `parent_dismissed`. (`not_whole` is a note since 2026-12-14: a fractional opening stock lands with none.)" }
         field: { type: string, description: "The row member at fault." }
         ref:
           type: object
@@ -12694,10 +12709,10 @@ components:
     ImportNote:
       type: object
       required: [field, code]
-      description: "A value an import left empty, and why. `phone_shared_blanked` (customers): another customer kept the phone (one phone is one customer); the row landed without it, and `ref` or `record_id` names who kept it. `not_applicable` (opening_receivables, opening_payables): an on-account entry has no due date or bill amount; the value was left out and the row landed."
+      description: "A value an import left empty, and why. `phone_shared_blanked` (customers): another customer kept the phone (one phone is one customer); the row landed without it, and `ref` or `record_id` names who kept it. `not_applicable` (opening_receivables, opening_payables): an on-account entry has no due date or bill amount; the value was left out and the row landed. `not_whole` (batches): the opening stock had a fraction; the batch landed with none, never rounded, `original` quoting it, and incomplete with the gap `opening_stock` until a stock movement counts it in."
       properties:
         field: { type: string }
-        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, phone_shared_blanked, not_applicable, no_member, owner_conflict], description: "`no_member`: no current member holds the customer's `owner_mobile` or `owner_email` yet (`original` masked: `****NNNN`, `r***@domain`); the customer waits unowned and is assigned when one does. `owner_conflict`: `owner_mobile` names another member than `owner_email`, which won." }
+        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, phone_shared_blanked, not_whole, not_applicable, no_member, owner_conflict], description: "`no_member`: no current member holds the customer's `owner_mobile` or `owner_email` yet (`original` masked: `****NNNN`, `r***@domain`); the customer waits unowned and is assigned when one does. `owner_conflict`: `owner_mobile` names another member than `owner_email`, which won." }
         original: { type: string, description: "The value as the file had it (absent for a value with invalid characters)." }
         ref:
           type: object
@@ -14117,14 +14132,14 @@ components:
 
     BatchDto:
       type: object
-      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, supplier_id, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at]
+      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, supplier_id, source_key, opening_stock_pending, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at]
       description: |
-        A batch a workbook import created may be INCOMPLETE: the printed fields it had none of are null and `missing_fields` names them. A batch without an expiry takes stock in but is never reserved or sold (`sellable` false, its free units unsellable); one without an MRP is never reserved (the invoice prints it). `PATCH /inventory/batches/{batchId}` fills them once.
+        A batch a workbook import created may be INCOMPLETE: the printed fields it had none of are null and `missing_fields` names them. A batch without its batch number or an expiry takes stock in but is never reserved, sold, invoiced or shipped (`sellable` false, its free units unsellable); one without an MRP is never reserved (the invoice prints it). `PATCH /inventory/batches/{batchId}` fills them once. One whose opening stock was a fraction landed with no stock, never rounded: `opening_stock` is its gap (only shown) and `opening_stock_pending` the value as imported, until any stock movement on it counts the stock in.
       properties:
         id:                            { type: string, format: uuid }
         product_id:                    { type: string, format: uuid }
         tenant_id:                     { type: string, format: uuid }
-        batch_number:                  { type: string, minLength: 1, maxLength: 100 }
+        batch_number:                  { type: [string, 'null'], minLength: 1, maxLength: 100, description: 'Null only on an imported batch that had none (`missing_fields` names `batch_number`); set it once with `PATCH /inventory/batches/{batchId}`.' }
         manufacture_date:              { type: [string, 'null'], format: date-time, description: 'Null when the batch has none (optional on every batch).' }
         expiry_month:                  { type: [string, 'null'], pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: 'The month printed on the label, `2027-03`. Null when an import left it missing.' }
         expiry_date:                   { type: [string, 'null'], format: date-time, description: 'The LAST DAY of the printed month (midnight UTC): a batch is valid through it (Drugs Rules, Rule 96). The database refuses any other date. Null when an import left it missing.' }
@@ -14133,6 +14148,8 @@ components:
         mrp_paise:                     { type: [integer, 'null'], format: int64, minimum: 0, description: 'Maximum Retail Price in paise (1 INR = 100 paise; Stripe canon). Null when an import left it missing (0 is a real MRP).' }
         purchase_price_paise:          { type: [integer, 'null'], format: int64, minimum: 0 }
         supplier_id:                   { type: [string, 'null'], format: uuid, description: 'The purchase supplier an import resolved the manufacturer to; null when none.' }
+        source_key:                    { type: [string, 'null'], maxLength: 200, description: 'The workbook row an import landed the batch from; null for a batch made by hand. Show it as the batch name while `batch_number` is null.' }
+        opening_stock_pending:         { type: [string, 'null'], maxLength: 50, description: 'The opening stock an import could not take in (a fraction, never rounded), as the file had it, while `missing_fields` names `opening_stock`; any stock movement on the batch counts the stock in and clears it. Null otherwise.' }
         missing_fields:
           type: array
           description: 'The batch gaps, each with the actions it blocks; always present, empty when complete.'
@@ -14143,7 +14160,7 @@ components:
         quantity_quarantined:          { type: integer, format: int64, minimum: 0, description: 'Of `quantity_on_hand`, the units set apart as "Not for sale". Never available, reservable or shippable.' }
         quantity_available:            { type: integer, format: int64, minimum: 0, description: 'The free units (on hand minus reserved minus quarantined) while the batch is sellable today; 0 once it is past the cut-off.' }
         quantity_unsellable:           { type: integer, format: int64, minimum: 0, description: 'The free units once the batch is past the company cut-off (not quarantined yet); 0 while it is sellable.' }
-        sellable:                      { type: boolean, description: 'The company expiry rule applied to this batch today: today (the business day) is not after `last_sellable_day`.' }
+        sellable:                      { type: boolean, description: 'The company expiry rule applied to this batch today: today (the business day) is not after `last_sellable_day`. False for a batch without its batch number.' }
         last_sellable_day:             { type: [string, 'null'], format: date, description: 'The last day this batch may be sold: the last day of (printed month minus `expiry.stop_months_before` months). Null without an expiry.' }
         past_printed_expiry:           { type: boolean, description: 'The printed month is over. The legal limit, whatever the setting: such stock can only be quarantined, returned to the maker or written off.' }
         version:                       { type: integer, format: int64, description: 'Optimistic-concurrency token (Vernon IDDD ch.10)' }
@@ -14170,6 +14187,7 @@ components:
       description: |
         Fills the printed fields an import left missing. Fill-only: a member the batch already has with another value answers 422 `field_already_set`, `errors{<member>: [field_already_set]}`, and nothing is changed; the same value again changes nothing. Omitted members are left alone; a value is never cleared. Other refusals: `errors.expiry: [invalid_format]` (not a `YYYY-MM` month), 422 `validation_failed` (an empty text, a negative amount, an expiry not after the manufacture date).
       properties:
+        batch_number:                  { type: string, minLength: 1, maxLength: 100, description: 'Unique per product: a number another batch of the product has answers 409 `already_exists`, `errors{batch_number: [already_exists]}`, and nothing is changed.' }
         expiry:                        { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: 'The month printed on the label, `2027-03`; the batch is valid through its last day.' }
         manufacture_date:              { type: string, format: date-time, description: 'Not after the company business day (422 `validation_failed`, `errors.manufacture_date: [in_future]`, as create).' }
         mrp_paise:                     { type: integer, format: int64, minimum: 0 }
@@ -14227,7 +14245,7 @@ components:
         - type: object
           required: [batch_number]
           properties:
-            batch_number: { type: string }
+            batch_number: { type: string, description: 'The batch number; the import source key of a batch an import landed without one.' }
 
     ListProductMovementsResponse:
       type: object
@@ -16038,14 +16056,14 @@ components:
       type: object
       required: [id, name, kind, state_code, is_active, version, created_at, updated_at, missing_fields, incomplete]
       description: |
-        A supplier a workbook import created may be INCOMPLETE: a licence its kind needs is empty (a `manufacturer` needs `drug_licence` and `mfg_licence`, a `supplier` `drug_licence`), and `missing_fields` names each gap; it blocks `receiving_goods` (a goods receipt of a medicine from it answers 422 `missing_field`). The PATCH fills a missing licence and cannot clear a held one; a supplier whose new kind needs a licence brings it.
+        A supplier a workbook import created may be INCOMPLETE: its state is empty (`state_code` `''`: neither a GSTIN nor a State came; the gap `state` blocks `purchasing`, so a bill, a debit note or a job-work challan answers 422 `missing_field`) or a licence its kind needs is empty (a `manufacturer` needs `drug_licence` and `mfg_licence`, a `supplier` `drug_licence`; each blocks `receiving_goods`: a goods receipt of a medicine from it answers 422 `missing_field`), and `missing_fields` names each gap. The PATCH fills a missing state or licence and cannot clear a held one; a supplier whose new kind needs a licence brings it.
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         kind: { type: string, enum: [manufacturer, packing, supplier, other] }
         gstin: { type: string }
         pan: { type: string }
-        state_code: { type: string }
+        state_code: { type: string, description: 'The GST state code; empty only on an imported supplier that had neither a GSTIN nor a State (`missing_fields` names `state`).' }
         address: { type: string }
         phone: { type: string }
         email: { type: string }
@@ -16056,7 +16074,7 @@ components:
         mfg_licence: { type: string }
         missing_fields:
           type: array
-          description: 'The supplier gaps (a licence its kind needs: `drug_licence` for a manufacturer or a supplier, `mfg_licence` for a manufacturer), each blocking `receiving_goods`; always present, empty when complete.'
+          description: 'The supplier gaps, in order: `state` (blocks `purchasing`), then a licence its kind needs (`drug_licence` for a manufacturer or a supplier, `mfg_licence` for a manufacturer; each blocks `receiving_goods`); always present, empty when complete.'
           items: { $ref: '#/components/schemas/MissingFieldGap' }
         incomplete: { type: boolean, description: '`missing_fields` is not empty.' }
         is_active: { type: boolean }

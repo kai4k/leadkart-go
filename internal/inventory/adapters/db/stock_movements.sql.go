@@ -73,11 +73,12 @@ func (q *Queries) CountReservationsForSource(ctx context.Context, arg CountReser
 	return count, err
 }
 
-const firstHeldBatchWithoutMRP = `-- name: FirstHeldBatchWithoutMRP :many
-SELECT b.id, b.batch_number
+const firstHeldBatchMissingForInvoice = `-- name: FirstHeldBatchMissingForInvoice :many
+SELECT b.id, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number,
+       (CASE WHEN b.batch_number IS NULL THEN 'batch_number' ELSE 'mrp' END)::text AS missing_field
 FROM   inventory.batches b
 WHERE  b.tenant_id = $1
-AND    b.mrp_paise IS NULL
+AND    (b.batch_number IS NULL OR b.mrp_paise IS NULL)
 AND    b.id IN (
            SELECT m.batch_id
            FROM   inventory.stock_movements m
@@ -91,34 +92,36 @@ AND    b.id IN (
                           ELSE 0
                       END), 0) > 0
        )
-ORDER  BY b.batch_number, b.id
+ORDER  BY b.batch_number IS NOT NULL, b.batch_number, b.id
 LIMIT  1
 `
 
-type FirstHeldBatchWithoutMRPParams struct {
+type FirstHeldBatchMissingForInvoiceParams struct {
 	TenantID        pgtype.UUID
 	SourceReference *string
 }
 
-type FirstHeldBatchWithoutMRPRow struct {
-	ID          pgtype.UUID
-	BatchNumber string
+type FirstHeldBatchMissingForInvoiceRow struct {
+	ID           pgtype.UUID
+	BatchNumber  string
+	MissingField string
 }
 
-// A batch the order still holds units on that carries no printed MRP (an imported batch): the
-// invoice prints each batch's MRP and checks the sale rate against it (Ruling 9), so Orders asks
-// this before it issues the invoice. Held is the rule of CountExpiredBatchesHeldByOrder. At most one
-// row, the lowest batch number, so the answer is stable.
-func (q *Queries) FirstHeldBatchWithoutMRP(ctx context.Context, arg FirstHeldBatchWithoutMRPParams) ([]FirstHeldBatchWithoutMRPRow, error) {
-	rows, err := q.db.Query(ctx, firstHeldBatchWithoutMRP, arg.TenantID, arg.SourceReference)
+// A batch the order still holds units on that misses a field the invoice prints (an imported batch),
+// and that field: its batch number (owner 2026-12-14), else its printed MRP (the invoice checks the sale
+// rate against it, Ruling 9). Orders asks this before it issues the invoice. Held is the rule of
+// CountExpiredBatchesHeldByOrder. At most one row, a missing number first, then the lowest batch number,
+// so the answer is stable.
+func (q *Queries) FirstHeldBatchMissingForInvoice(ctx context.Context, arg FirstHeldBatchMissingForInvoiceParams) ([]FirstHeldBatchMissingForInvoiceRow, error) {
+	rows, err := q.db.Query(ctx, firstHeldBatchMissingForInvoice, arg.TenantID, arg.SourceReference)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []FirstHeldBatchWithoutMRPRow
+	var items []FirstHeldBatchMissingForInvoiceRow
 	for rows.Next() {
-		var i FirstHeldBatchWithoutMRPRow
-		if err := rows.Scan(&i.ID, &i.BatchNumber); err != nil {
+		var i FirstHeldBatchMissingForInvoiceRow
+		if err := rows.Scan(&i.ID, &i.BatchNumber, &i.MissingField); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -329,7 +332,12 @@ SELECT m.id, m.batch_id, m.product_id, m.tenant_id,
        m.reason, m.actor_membership_id, m.source_reference,
        m.occurred_at, m.operator_person_id, b.batch_number
 FROM   inventory.stock_movements m
-JOIN   inventory.batches b ON b.id = m.batch_id AND b.tenant_id = m.tenant_id AND b.product_id = m.product_id
+CROSS  JOIN LATERAL (
+           SELECT COALESCE(lb.batch_number, lb.source_key, '')::text AS batch_number
+           FROM   inventory.batches lb
+           WHERE  lb.id = m.batch_id AND lb.tenant_id = m.tenant_id AND lb.product_id = m.product_id
+           LIMIT  1
+       ) b
 WHERE  m.tenant_id = $1
 AND    m.product_id = $2
 AND    ($3::text = '' OR m.type = $3)
@@ -364,11 +372,14 @@ type ListMovementsByProductPageRow struct {
 }
 
 // The ledger of a WHOLE product across its batches (C-5), newest first, keyset on (occurred_at, id) DESC
-// per ADR 0038, each row carrying the number of its batch (one join, never a lookup per line). The
-// batch join is on the composite key the ledger's own foreign key uses, and names the product too (a
-// movement's batch is its product's batch), so the planner reads only this product's batches, never the
-// company's (G5 review gate: the join walked idx_batches_tenant_expiry). type ” = every type.
-// Served by idx_movements_product_keyset (tenant, product, occurred_at, id).
+// per ADR 0038, each row carrying the name of its batch: its number, else (an imported batch without
+// one) its source key. The batch is read per line by its key, a LATERAL lookup on the composite key the
+// ledger's own foreign key uses: the LIMIT keeps the subquery from being flattened into a join, so the
+// planner never derives the company and product parameters on the batch side and never walks the
+// company's batches (G5 review gate: the join walked idx_batches_tenant_expiry; a generic plan ANDed it
+// with the product's batches once the statistics saw many companies). The lookup also names the product,
+// so a line never takes the name of another product's batch. At most row_limit lookups.
+// type ” = every type. Served by idx_movements_product_keyset (tenant, product, occurred_at, id).
 func (q *Queries) ListMovementsByProductPage(ctx context.Context, arg ListMovementsByProductPageParams) ([]ListMovementsByProductPageRow, error) {
 	rows, err := q.db.Query(ctx, listMovementsByProductPage,
 		arg.TenantID,

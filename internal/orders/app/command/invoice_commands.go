@@ -40,7 +40,7 @@ type InvoiceOrderHandler struct {
 	invoices     invoice.Repository
 	allocator    invoicenumber.Allocator
 	stock        StockExpiryChecker
-	mrp          HeldStockMRPReader
+	heldGaps     HeldStockInvoiceGapReader
 	parties      SupplyStatesReader
 	terms        InvoiceTermsReader
 	now          func() time.Time
@@ -50,10 +50,10 @@ type InvoiceOrderHandler struct {
 // InvoiceOrderDeps are what an invoice is checked against before it is issued: the batches the order
 // holds (their expiry, stock; their MRP, mrp) and the parties as they are recorded now (parties).
 type InvoiceOrderDeps struct {
-	Stock   StockExpiryChecker
-	MRP     HeldStockMRPReader
-	Parties SupplyStatesReader
-	Terms   InvoiceTermsReader
+	Stock    StockExpiryChecker
+	HeldGaps HeldStockInvoiceGapReader
+	Parties  SupplyStatesReader
+	Terms    InvoiceTermsReader
 }
 
 // NewInvoiceOrderHandler wires the handler. Every dep is required: the invoice is issued by an event
@@ -64,14 +64,14 @@ func NewInvoiceOrderHandler(
 	uow pg.UnitOfWork, orders order.Repository, invoices invoice.Repository,
 	allocator invoicenumber.Allocator, deps InvoiceOrderDeps, now func() time.Time, newInvoiceID func() invoice.ID,
 ) InvoiceOrderHandler {
-	if deps.Stock == nil || deps.MRP == nil || deps.Parties == nil || deps.Terms == nil {
+	if deps.Stock == nil || deps.HeldGaps == nil || deps.Parties == nil || deps.Terms == nil {
 		panic("command: NewInvoiceOrderHandler stock, MRP, parties and invoice terms required")
 	}
 	if now == nil {
 		panic("NewInvoiceOrderHandler requires a clock")
 	}
 	return InvoiceOrderHandler{
-		uow: uow, orders: orders, invoices: invoices, allocator: allocator, stock: deps.Stock, mrp: deps.MRP,
+		uow: uow, orders: orders, invoices: invoices, allocator: allocator, stock: deps.Stock, heldGaps: deps.HeldGaps,
 		parties: deps.Parties, terms: deps.Terms, now: now, newInvoiceID: newInvoiceID,
 	}
 }
@@ -155,13 +155,13 @@ func (h InvoiceOrderHandler) check(ctx context.Context, cmd InvoiceOrderCommand,
 	if err := quotation.CheckInvoiceParties(seller, buyer); err != nil {
 		return err
 	}
-	b, missing, err := h.mrp.HeldBatchWithoutMRP(ctx, cmd.TenantID, cmd.OrderID)
+	b, missing, err := h.heldGaps.HeldBatchMissingForInvoice(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
-		return fmt.Errorf("check held stock MRP: %w", err)
+		return fmt.Errorf("check the held batches: %w", err)
 	}
 	if missing {
 		return &completeness.MissingError{
-			Kind: completeness.KindBatch, RecordID: b.ID, RecordName: b.Number, Field: quotation.FieldMRP, Action: completeness.ActionInvoicing,
+			Kind: completeness.KindBatch, RecordID: b.ID, RecordName: b.Number, Field: b.Field, Action: completeness.ActionInvoicing,
 		}
 	}
 	expired, err := h.stock.HoldsExpiredStock(ctx, cmd.TenantID, cmd.OrderID)

@@ -128,7 +128,7 @@ func theSixRows() []command.ImportSupplierRow {
 		supplierRow("S2", "Aster Pharma", kind("Manufacturer"), state("27")),
 		supplierRow("S3", "Clash Co", gstin(takenGSTIN)),
 		supplierRow("S4", "Bad GSTIN", gstin("27ABCDE"), state("Maharashtra"), licences(drugLicence, "")),
-		supplierRow("S5", "Nowhere"),
+		supplierRow("S5", "Nowhere", state("Atlantis")),
 		supplierRow("S0", "Earlier"))
 }
 
@@ -141,7 +141,8 @@ func TestImportSuppliers_RowsLandInTheirStates(t *testing.T) {
 	require.Equal(t, []completeness.Action{completeness.ActionReceivingGoods}, res.Rows[1].MissingFields[0].Blocks)
 	require.Equal(t, bulkimport.Reason{Code: "clashes_with", Field: "gstin", RecordID: r.existingID.String()}, res.Rows[2].Reasons[0])
 	require.Equal(t, []completeness.Note{{Field: "gstin", Code: "invalid", Original: "27ABCDE"}}, res.Rows[3].Notes)
-	require.Equal(t, bulkimport.Reason{Code: "required", Field: "state"}, res.Rows[4].Reasons[0])
+	require.Equal(t, []bulkimport.Reason{{Code: "invalid", Field: "state"}}, res.Rows[4].Reasons, "a State cell that names no state is wrong, not missing")
+	require.Empty(t, res.Rows[4].Notes, "the reason names the cell; no note repeats it")
 	require.Equal(t, r.s0ID.String(), res.Rows[5].ID)
 
 	s4, err := r.w.suppliers.GetByID(t.Context(), r.w.tenantID, supplier.ID(res.Rows[3].ID))
@@ -329,13 +330,34 @@ func TestImportSuppliers_AnInactiveRowNeverClashesOnItsGSTIN(t *testing.T) {
 	}
 }
 
-// A to-fix row answers its notes too: a GSTIN dropped as invalid is why the row has no state.
+// A row left without a state (no State cell, and a GSTIN dropped as invalid) lands incomplete with its
+// notes: the state is a gap that blocks purchasing (owner 2026-12-14), never a reason to hold the row.
+func TestImportSuppliers_ARowWithoutAStateLandsIncompleteWithItsNotes(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	res := commit(t, r, rows(supplierRow("F1", "Lost Co", gstin("27ABCDE")), supplierRow("F2", "Quiet Co", kind("Packing"))))
+	require.Equal(t, []bulkimport.State{"incomplete", "incomplete"}, states(res))
+	require.Empty(t, res.Rows[0].Reasons)
+	require.Equal(t, []completeness.Note{{Field: "gstin", Code: "invalid", Original: "27ABCDE"}}, res.Rows[0].Notes)
+	require.Equal(t, []string{"state", "drug_licence"}, completeness.Fields(res.Rows[0].MissingFields))
+	require.Equal(t, []completeness.Gap{{Field: "state", Blocks: []completeness.Action{completeness.ActionPurchasing}}}, res.Rows[1].MissingFields)
+	made, err := r.w.suppliers.GetByID(t.Context(), r.w.tenantID, supplier.ID(res.Rows[1].ID))
+	require.NoError(t, err)
+	require.Empty(t, made.Details().StateCode)
+
+	dry, err := r.run(t, true, rows(supplierRow("F3", "Lost Too", gstin("27ABCDE"))))
+	require.NoError(t, err)
+	require.Equal(t, []bulkimport.State{"incomplete"}, states(dry), "a dry run answers as the commit")
+	require.Equal(t, res.Rows[0].MissingFields, dry.Rows[0].MissingFields)
+}
+
+// A to-fix row answers its notes too: a GSTIN dropped as invalid leaves the wrong State cell to settle.
 func TestImportSuppliers_AToFixRowCarriesItsNotes(t *testing.T) {
 	t.Parallel()
 	r := newImportRig(t)
-	res := commit(t, r, rows(supplierRow("F1", "Lost Co", gstin("27ABCDE"))))
+	res := commit(t, r, rows(supplierRow("F1", "Lost Co", gstin("27ABCDE"), state("Atlantis"))))
 	require.Equal(t, []bulkimport.State{"to_fix"}, states(res))
-	require.Equal(t, []bulkimport.Reason{{Code: "required", Field: "state"}}, res.Rows[0].Reasons)
+	require.Equal(t, []bulkimport.Reason{{Code: "invalid", Field: "state"}}, res.Rows[0].Reasons)
 	require.Equal(t, []completeness.Note{{Field: "gstin", Code: "invalid", Original: "27ABCDE"}}, res.Rows[0].Notes)
 }
 
@@ -354,7 +376,7 @@ func TestImportSuppliers_ARowHoldingNULIsHeld(t *testing.T) {
 		supplierRow("N1", "Nul\x00Co", state("27"), licences(drugLicence, "")),
 		addressed, unnamed)
 	res := commit(t, r, sent)
-	require.Equal(t, []bulkimport.State{"to_fix", "to_fix", "to_fix", "to_fix"}, states(res))
+	require.Equal(t, []bulkimport.State{"to_fix", "to_fix", "incomplete", "to_fix"}, states(res), "a NUL in the address drops it, noted; the row lands")
 	require.Equal(t, []bulkimport.Reason{{Code: "invalid_characters", Field: "source_key"}}, res.Rows[0].Reasons)
 	require.Equal(t, []bulkimport.Reason{{Code: "invalid_characters", Field: "name"}}, res.Rows[1].Reasons)
 	require.Empty(t, res.Rows[0].Notes, "the reason names the NUL")
@@ -363,9 +385,9 @@ func TestImportSuppliers_ARowHoldingNULIsHeld(t *testing.T) {
 	require.Equal(t, []completeness.Note{{Field: "phone", Code: "invalid_characters"}}, res.Rows[3].Notes, "a row Triage stopped: the held copy names it")
 
 	holds := r.chunkEvent(t).Holds
-	require.Len(t, holds, 4)
+	require.Len(t, holds, 3)
 	for i, h := range holds {
-		want, err := json.Marshal(sent[i])
+		want, err := json.Marshal(sent[[]int{0, 1, 3}[i]])
 		require.NoError(t, err)
 		require.Equal(t, string(want), string(h.Payload), "the row as sent, marshalled once: the hold strips")
 	}
@@ -468,7 +490,7 @@ func TestImportSuppliers_HoldsTravelOnTheChunkEvent(t *testing.T) {
 	require.Equal(t, []string{"S3", "S5"}, heldKeys(ev))
 	require.Equal(t, 2, ev.Failed)
 	require.Equal(t, "clashes_with", ev.Holds[0].Reasons[0].Code)
-	require.Equal(t, "required", ev.Holds[1].Reasons[0].Code)
+	require.Equal(t, "invalid", ev.Holds[1].Reasons[0].Code)
 	require.Nil(t, ev.Holds[0].WaitingFor)
 	require.False(t, ev.Retry)
 	require.Empty(t, ev.Retried)
@@ -512,7 +534,7 @@ func TestImportSuppliers_RetryLandsUnderTheHeldImport(t *testing.T) {
 	r := newImportRig(t)
 	imp := uuid.New()
 	fixed := r.holdRow(imp, supplierRow("R1", "Fixed Co", state("27"), licences(drugLicence, "")))
-	still := r.holdRow(imp, supplierRow("R2", "Still Nowhere"))
+	still := r.holdRow(imp, supplierRow("R2", "Still Nowhere", state("Atlantis")))
 	there := r.holdRow(imp, supplierRow("S0", "Landed Meanwhile"))
 
 	res, err := r.retry(t, fixed, still, there)

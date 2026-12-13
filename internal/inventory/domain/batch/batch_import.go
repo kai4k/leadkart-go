@@ -19,22 +19,30 @@ import (
 
 // The field codes of the batch gaps, in the order [Batch.MissingFields] lists them.
 const (
+	// FieldBatchNumber is missing only on an imported batch (MARG's "no batch" row, owner 2026-12-14): the
+	// number is printed on every invoice, so such a batch is never reserved or sold until a person sets
+	// it ([ErrBatchNumberMissing]).
+	FieldBatchNumber                = "batch_number"
 	FieldExpiryDate                 = "expiry_date"
 	FieldMRP                        = "mrp"
 	FieldPurchasePrice              = "purchase_price"
 	FieldManufacturerName           = "manufacturer_name"
 	FieldManufacturingLicenceNumber = "manufacturing_licence_number"
+	// FieldOpeningStock is missing only on an imported batch whose opening stock was a fraction (owner
+	// 2026-12-14): it landed with no stock, never rounded, and the gap holds the value as imported until any
+	// movement counts the stock in. It blocks nothing: a batch with no stock has nothing to sell.
+	FieldOpeningStock = "opening_stock"
 	// FieldManufactureDate is fill-only but never a gap: it is optional on every batch.
 	FieldManufactureDate = "manufacture_date"
 )
 
 // GapFields is every field a batch may miss, in the order [Batch.MissingFields] lists them.
 func GapFields() []string {
-	return []string{FieldExpiryDate, FieldMRP, FieldPurchasePrice, FieldManufacturerName, FieldManufacturingLicenceNumber}
+	return []string{FieldBatchNumber, FieldExpiryDate, FieldMRP, FieldPurchasePrice, FieldManufacturerName, FieldManufacturingLicenceNumber, FieldOpeningStock}
 }
 
-// ImportSpec is one batch row of a workbook import, as the import handler read it. Only the
-// batch number is required.
+// ImportSpec is one batch row of a workbook import, as the import handler read it. Every printed
+// value may be missing, the batch number too.
 type ImportSpec struct {
 	BatchNumber string
 	// ExpiryDate is the last day of the printed month; ManufactureDate any day before it. The
@@ -48,6 +56,9 @@ type ImportSpec struct {
 	// PendingMakerKey is the source key of the supplier the row named as its maker when that supplier had not
 	// landed: [Batch.LinkMaker] links it when it does. "" when the maker linked or none was named.
 	PendingMakerKey string
+	// OpeningStockPending is the opening stock the import could not take in (a fraction), as the file had it;
+	// "" when the stock was taken in or there was none.
+	OpeningStockPending string
 }
 
 // NormaliseImport drops each invalid optional value of spec, noting it, and trims the text it
@@ -102,8 +113,8 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	return spec, notes
 }
 
-// NewImported constructs a batch a workbook import created: only the batch number is required, every
-// printed field may be missing ([Batch.MissingFields] names them); a value that is present must
+// NewImported constructs a batch a workbook import created: every printed field may be missing, the
+// batch number too ([Batch.MissingFields] names them); a value that is present must
 // be valid ([NormaliseImport] drops the invalid ones first). It starts with no stock (the import
 // takes the opening stock in as an inbound movement). It records no domain event: the import
 // emits one integration event per committed chunk, never one per batch. actor and operator are
@@ -122,11 +133,8 @@ func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membersh
 	if err := completeness.CheckAuthor(actor.String(), operator); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	bn := strings.TrimSpace(spec.BatchNumber)
-	if bn == "" {
-		return nil, fmt.Errorf("%w: batch_number required", ErrInvalid)
-	}
-	var texts [3]string
+	bn := strings.TrimSpace(spec.BatchNumber) // "" is a gap ([FieldBatchNumber]); one over its bound is invalid
+	var texts [4]string
 	for i, f := range []struct {
 		field, in string
 		maxChars  int
@@ -134,6 +142,7 @@ func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membersh
 		{"batch_number", bn, BatchNumberMaxLen},
 		{FieldManufacturerName, spec.ManufacturerName, ManufacturerNameMaxLen},
 		{FieldManufacturingLicenceNumber, spec.ManufacturingLicenceNumber, ManufacturingLicenceMax},
+		{FieldOpeningStock, spec.OpeningStockPending, OpeningStockPendingMaxLen},
 	} {
 		texts[i] = strings.TrimSpace(f.in)
 		if err := textlimit.Chars(f.field, texts[i], f.maxChars); err != nil {
@@ -156,8 +165,9 @@ func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membersh
 		id: id, productID: productID, tenantID: tenantID, batchNumber: texts[0],
 		manufactureDate: utcOrZero(spec.ManufactureDate), expiryDate: utcOrZero(spec.ExpiryDate),
 		manufacturerName: texts[1], manufacturingLicenceNumber: texts[2], supplierID: supplier,
-		pendingMakerKey: strings.TrimSpace(spec.PendingMakerKey),
-		createdBy:       actor, operatorPersonID: operator, origin: origin,
+		pendingMakerKey:     strings.TrimSpace(spec.PendingMakerKey),
+		openingStockPending: texts[3],
+		createdBy:           actor, operatorPersonID: operator, origin: origin,
 		createdAt: now.UTC(), updatedAt: now.UTC(),
 	}
 	if err := checkMoney(spec.MRPPaise, spec.PurchasePricePaise); err != nil {
@@ -194,11 +204,13 @@ func (b *Batch) MissingFields() []completeness.Gap {
 		field   string
 		missing bool
 	}{
+		{FieldBatchNumber, !b.HasBatchNumber()},
 		{FieldExpiryDate, !b.HasExpiry()},
 		{FieldMRP, !b.hasMRP},
 		{FieldPurchasePrice, !b.hasPurchasePrice},
 		{FieldManufacturerName, b.manufacturerName == ""},
 		{FieldManufacturingLicenceNumber, b.manufacturingLicenceNumber == ""},
+		{FieldOpeningStock, b.openingStockPending != ""},
 	} {
 		if f.missing {
 			gaps = append(gaps, completeness.GapOf(completeness.KindBatch, f.field))
@@ -209,6 +221,9 @@ func (b *Batch) MissingFields() []completeness.Gap {
 
 // Fill sets missing printed fields; nil leaves a field alone.
 type Fill struct {
+	// BatchNumber is set once on an imported batch that landed without one; unique per product (the
+	// repository answers [ErrBatchNumberTaken]).
+	BatchNumber                                  *string
 	ExpiryDate, ManufactureDate                  *time.Time
 	ManufacturerName, ManufacturingLicenceNumber *string
 	MRPPaise, PurchasePricePaise                 *int64
@@ -257,6 +272,7 @@ func (b *Batch) Fill(actorID membership.ID, f Fill, now time.Time) error {
 		dst      *string
 		maxChars int
 	}{
+		{FieldBatchNumber, f.BatchNumber, b.batchNumber, &next.batchNumber, BatchNumberMaxLen},
 		{FieldManufacturerName, f.ManufacturerName, b.manufacturerName, &next.manufacturerName, ManufacturerNameMaxLen},
 		{FieldManufacturingLicenceNumber, f.ManufacturingLicenceNumber, b.manufacturingLicenceNumber, &next.manufacturingLicenceNumber, ManufacturingLicenceMax},
 	} {
@@ -314,6 +330,10 @@ func (b *Batch) Fill(actorID membership.ID, f Fill, now time.Time) error {
 	})
 	return nil
 }
+
+// OpeningStockPending is the opening stock an import could not take in (a fraction), as the file had it,
+// while it is the gap [FieldOpeningStock]; "" otherwise.
+func (b *Batch) OpeningStockPending() string { return b.openingStockPending }
 
 // PendingMakerKey is the source key of the supplier an import named as this batch's maker before the
 // supplier landed; "" when the maker linked, a person named it, or the row named none.

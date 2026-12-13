@@ -24,16 +24,16 @@ func (b HeldStockExpiry) HoldsExpiredStock(ctx context.Context, tenantID tenant.
 	return b.Held.Handle(ctx, inventoryquery.OrderHoldExpiryQuery{TenantID: tenantID, OrderID: orderID.String()})
 }
 
-// HeldStockMRP binds the Orders invoice guard (does this order hold a batch without a printed MRP) to
+// HeldStockInvoiceGap binds the Orders invoice guard (does this order hold a batch without a batch number or a printed MRP) to
 // the Inventory query; the read joins the invoice's transaction.
-type HeldStockMRP struct {
-	Held inventoryquery.OrderHoldMRPHandler
+type HeldStockInvoiceGap struct {
+	Held inventoryquery.OrderHoldInvoiceGapHandler
 }
 
-var _ orderscommand.HeldStockMRPReader = HeldStockMRP{}
+var _ orderscommand.HeldStockInvoiceGapReader = HeldStockInvoiceGap{}
 
-// HeldBatchWithoutMRP answers Orders' question from Inventory's read.
-func (b HeldStockMRP) HeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderID order.ID) (orderscommand.HeldBatch, bool, error) {
-	got, err := b.Held.Handle(ctx, inventoryquery.OrderHoldMRPQuery{TenantID: tenantID, OrderID: orderID.String()})
-	return orderscommand.HeldBatch{ID: got.Batch.ID, Number: got.Batch.Number}, got.Found, err
+// HeldBatchMissingForInvoice answers Orders' question from Inventory's read.
+func (b HeldStockInvoiceGap) HeldBatchMissingForInvoice(ctx context.Context, tenantID tenant.ID, orderID order.ID) (orderscommand.HeldBatch, bool, error) {
+	got, err := b.Held.Handle(ctx, inventoryquery.OrderHoldInvoiceGapQuery{TenantID: tenantID, OrderID: orderID.String()})
+	return orderscommand.HeldBatch{ID: got.Batch.ID, Number: got.Batch.Number, Field: got.Field}, got.Found, err
 }

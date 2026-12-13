@@ -57,6 +57,8 @@ const (
 	BatchNumberMaxLen       = 100
 	ManufacturerNameMaxLen  = 200
 	ManufacturingLicenceMax = 100
+	// OpeningStockPendingMaxLen bounds the opening stock an import kept as text ([Batch.OpeningStockPending]).
+	OpeningStockPendingMaxLen = 50
 )
 
 // MovementType is the closed-set classifier on a single stock-movement
@@ -154,6 +156,12 @@ var ErrManufactureDateInFuture = errs.New(errs.KindInvalidInput, "batch", "manuf
 // expiry is filled (preflight M11).
 var ErrExpiryMissing = errs.New(errs.KindConflict, "batch", "batch has no expiry; it cannot be reserved or sold")
 
+// ErrBatchNumberMissing — the movement would reserve or sell units of a batch that has no batch number
+// (an imported batch: MARG's "no batch" row, owner 2026-12-14). The number is printed on every pharma
+// invoice, so nothing is reserved or shipped until a person sets it ([Batch.Fill]); its stock counts and
+// may be corrected, quarantined or written off meanwhile, as [ErrExpiryMissing].
+var ErrBatchNumberMissing = errs.New(errs.KindConflict, "batch", "batch has no batch number; it cannot be reserved or sold")
+
 // ErrConcurrencyConflict — the optimistic concurrency check failed:
 // another writer modified the batch between load + persist. Adapter
 // surfaces this; the application handler retries with the fresh row.
@@ -218,6 +226,9 @@ type Batch struct {
 	// pendingMakerKey is the source key of the supplier an import named as the maker before it landed; ended
 	// by [Batch.LinkMaker] or by a person naming the maker ([Batch.Fill]). "" otherwise.
 	pendingMakerKey string
+	// openingStockPending is the opening stock an import could not take in (a fraction, never rounded), as
+	// the file had it: the gap [FieldOpeningStock] until any movement counts the stock in. "" otherwise.
+	openingStockPending string
 	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
 	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
 	createdBy        membership.ID
@@ -352,8 +363,22 @@ func (b *Batch) ProductID() product.ID { return b.productID }
 // TenantID returns the FK to [tenant.Tenant].
 func (b *Batch) TenantID() tenant.ID { return b.tenantID }
 
-// BatchNumber returns the manufacturer-supplied batch identifier.
+// BatchNumber returns the manufacturer-supplied batch identifier; "" only on an imported batch that
+// landed without one.
 func (b *Batch) BatchNumber() string { return b.batchNumber }
+
+// HasBatchNumber reports whether the batch carries its batch number; one without it takes stock in but
+// is never reserved or sold ([ErrBatchNumberMissing]).
+func (b *Batch) HasBatchNumber() bool { return b.batchNumber != "" }
+
+// Name is what a person knows the batch by: its batch number, or for an imported batch without one the
+// source key it landed under (MARG's <item>|<batch>|<expiry>|<mrp>), so a refusal still names it.
+func (b *Batch) Name() string {
+	if b.HasBatchNumber() {
+		return b.batchNumber
+	}
+	return b.origin.SourceKey
+}
 
 // ManufactureDate returns the date of manufacture (UTC, date-only semantics); the zero time when
 // the batch has none (it is optional on every batch).
@@ -494,6 +519,8 @@ func (b *Batch) IsPastPrintedExpiry(today time.Time) bool {
 //   - ErrReleaseExceedsReserved — Release exceeds currently-reserved.
 //   - ErrInvalid              — bad type / zero quantity / negative on Inbound etc.
 //
+// Any movement that applies ends the gap [FieldOpeningStock]: the stock is counted.
+//
 // No domain event emitted from ApplyMovement — the StockMovement
 // aggregate emits the canonical movement event. Batch just updates its
 // own state inside the same tx the StockMovement insert runs under.
@@ -506,8 +533,8 @@ func (b *Batch) ApplyMovement(movement MovementType, quantity int64, now, today 
 	if !movement.IsValid() {
 		return fmt.Errorf("%w: unknown movement type %q", ErrInvalid, movement)
 	}
-	if !b.HasExpiry() && sells(movement) {
-		return fmt.Errorf("%w: batch %s", ErrExpiryMissing, b.batchNumber)
+	if err := b.saleGap(movement); err != nil {
+		return err
 	}
 	switch movement {
 	case MovementInbound:
@@ -556,6 +583,7 @@ func (b *Batch) ApplyMovement(movement MovementType, quantity int64, now, today 
 			return err
 		}
 	}
+	b.openingStockPending = "" // the stock is counted now: an import's uncounted opening stock is no longer a gap
 	b.version++
 	b.updatedAt = now.UTC()
 	return nil
@@ -592,6 +620,26 @@ func costAfterReceipt(cost int64, known bool, before, rate, quantity int64) int6
 // written off (preflight M11).
 func sells(movement MovementType) bool {
 	return movement == MovementReservation || movement == MovementOutbound
+}
+
+// saleGap refuses a movement that sells ([sells]) from a batch missing what a sale prints: its
+// batch number ([ErrBatchNumberMissing]) first, then its expiry ([ErrExpiryMissing]).
+func (b *Batch) saleGap(movement MovementType) error {
+	if !sells(movement) {
+		return nil
+	}
+	return b.printedGap()
+}
+
+// printedGap is the first field a sale prints that the batch misses, as its error.
+func (b *Batch) printedGap() error {
+	if !b.HasBatchNumber() {
+		return fmt.Errorf("%w: batch %s", ErrBatchNumberMissing, b.id)
+	}
+	if !b.HasExpiry() {
+		return fmt.Errorf("%w: batch %s", ErrExpiryMissing, b.batchNumber)
+	}
+	return nil
 }
 
 // checkDates is the one rule between the two dates: when both are present, the expiry follows
@@ -690,6 +738,8 @@ type Snapshot struct {
 	SupplierID         string
 	// PendingMakerKey is the key of an imported maker not yet linked; "" otherwise.
 	PendingMakerKey string
+	// OpeningStockPending is the opening stock an import left uncounted; "" otherwise.
+	OpeningStockPending string
 	// CreatedBy and OperatorPersonID are the author of an imported batch; both zero otherwise.
 	CreatedBy        membership.ID
 	OperatorPersonID uuid.UUID
@@ -717,6 +767,7 @@ func UnmarshalFromDB(s Snapshot) *Batch {
 		manufacturingLicenceNumber: s.ManufacturingLicenceNumber,
 		supplierID:                 s.SupplierID,
 		pendingMakerKey:            s.PendingMakerKey,
+		openingStockPending:        s.OpeningStockPending,
 		createdBy:                  s.CreatedBy,
 		operatorPersonID:           s.OperatorPersonID,
 		origin:                     s.Origin,

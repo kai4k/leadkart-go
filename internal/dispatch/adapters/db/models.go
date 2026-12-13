@@ -672,10 +672,11 @@ type InventoryAlertEmission struct {
 
 // Batch aggregate. Tenant-scoped, FORCE RLS. Composite-FK to products enforces same-tenant linkage. `version` column drives optimistic-concurrency retry.
 type InventoryBatch struct {
-	ID              pgtype.UUID
-	ProductID       pgtype.UUID
-	TenantID        pgtype.UUID
-	BatchNumber     string
+	ID        pgtype.UUID
+	ProductID pgtype.UUID
+	TenantID  pgtype.UUID
+	// The manufacturer's batch number, unique per product. NULL only on an imported batch that had none: it takes stock in but is never reserved or sold until the number is set.
+	BatchNumber     *string
 	ManufactureDate pgtype.Date
 	// Last day of the printed expiry month. NULL only on an imported batch that had none: such a batch takes stock in but is never reserved or sold.
 	ExpiryDate                 pgtype.Date
@@ -700,6 +701,8 @@ type InventoryBatch struct {
 	ImportID         pgtype.UUID
 	SourceKey        *string
 	PendingMakerKey  *string
+	// The opening stock an import could not take in (a fraction, never rounded), as the file had it: the batch gap opening_stock. Cleared by the next stock movement on the batch. NULL otherwise.
+	OpeningStockPending *string
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
@@ -1567,12 +1570,13 @@ type PurchasePurchaseOrder struct {
 }
 
 type PurchaseSupplier struct {
-	ID               pgtype.UUID
-	TenantID         pgtype.UUID
-	Name             string
-	Kind             string
-	Gstin            *string
-	Pan              *string
+	ID       pgtype.UUID
+	TenantID pgtype.UUID
+	Name     string
+	Kind     string
+	Gstin    *string
+	Pan      *string
+	// The GST state code (the GSTIN's when there is one). Empty only on an imported supplier that had neither a GSTIN nor a State: no bill, debit note or job-work challan is made until it is set.
 	StateCode        string
 	Address          string
 	Phone            string

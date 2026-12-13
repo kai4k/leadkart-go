@@ -44,6 +44,8 @@ func TestCompletenessCounts_Purchase_MatchTheDomain(t *testing.T) {
 			tid := tenant.ID(ids.NewV7().String())
 			d := supplier.Details{Name: "Nemo Labs", Kind: supplier.KindManufacturer, StateCode: "27", DrugLicence: "MH-DL-20B-0001", MfgLicence: "MH-MFG-0001"}
 			switch field {
+			case supplier.FieldState:
+				d.Kind, d.StateCode = supplier.KindPacking, ""
 			case supplier.FieldDrugLicence:
 				d.Kind, d.DrugLicence, d.MfgLicence = supplier.KindSupplier, "", ""
 			case supplier.FieldMfgLicence:
@@ -102,7 +104,7 @@ func TestCompletenessCounts_Purchase_Population(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []completeness.Total{{Kind: completeness.KindSupplier, Records: 2, Incomplete: 1}}, totals)
 	require.Equal(t, map[string]int64{supplier.FieldDrugLicence: 1, supplier.FieldMfgLicence: 1}, nonZero(counts))
-	for _, field := range supplier.GapFields() {
+	for _, field := range []string{supplier.FieldDrugLicence, supplier.FieldMfgLicence} {
 		page, err := reader.ListPage(ctx, tid, query.SupplierFilter{Missing: field, Active: "active"}, query.Page{PageSize: 50})
 		require.NoError(t, err)
 		require.Len(t, page.Items, 1, field)

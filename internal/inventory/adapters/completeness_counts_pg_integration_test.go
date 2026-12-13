@@ -131,7 +131,10 @@ func TestCompletenessCounts_Inventory_MatchTheDomain(t *testing.T) {
 			p := rig.importedProduct(t, fullProductSpec())
 			require.NoError(t, rig.products.AddMany(rig.ctx, rig.tid, []*product.Product{p}))
 			spec := fullBatchSpec()
+			numberless := false
 			switch field {
+			case batch.FieldBatchNumber:
+				numberless = true
 			case batch.FieldExpiryDate:
 				spec.ExpiryDate = time.Time{}
 			case batch.FieldMRP:
@@ -142,10 +145,17 @@ func TestCompletenessCounts_Inventory_MatchTheDomain(t *testing.T) {
 				spec.ManufacturerName = ""
 			case batch.FieldManufacturingLicenceNumber:
 				spec.ManufacturingLicenceNumber = ""
+			case batch.FieldOpeningStock:
+				spec.OpeningStockPending = "2.5"
 			default:
 				t.Fatalf("no case for batch field %q", field)
 			}
-			b := rig.importedBatch(t, p.ID(), spec, 0)
+			var b *batch.Batch
+			if numberless {
+				b = rig.numberlessBatch(t, p.ID(), "k|||", spec, 0)
+			} else {
+				b = rig.importedBatch(t, p.ID(), spec, 0)
+			}
 
 			require.Equal(t, []string{field}, completeness.Fields(b.MissingFields()))
 			totals, missing := countsByKind(t, counter, tenancy.ID(rig.tid))

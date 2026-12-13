@@ -74,7 +74,12 @@ func (h SendJobWorkHandler) Handle(ctx context.Context, cmd SendJobWorkCommand) 
 	}
 	var out SendJobWorkResult
 	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
-		if _, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.JobWorkerID); err != nil {
+		worker, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.JobWorkerID)
+		if err != nil {
+			return err
+		}
+		// ITC-04 reports the job worker's state: an imported supplier without one is the gap
+		if err := worker.RequireStateToPurchase(); err != nil {
 			return err
 		}
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindJobWork)

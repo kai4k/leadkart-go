@@ -107,7 +107,7 @@ func (r *FakeRepository) Add(_ context.Context, b *batch.Batch) error {
 		return r.AddErr
 	}
 	for _, existing := range r.Batches {
-		if existing.ProductID() == b.ProductID() && existing.BatchNumber() == b.BatchNumber() {
+		if b.HasBatchNumber() && existing.ProductID() == b.ProductID() && existing.BatchNumber() == b.BatchNumber() {
 			return batch.ErrBatchNumberTaken
 		}
 	}
@@ -154,7 +154,10 @@ func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id ba
 	if b.TenantID() != tenantID {
 		return batch.ErrNotFound
 	}
-	commit, err := fn(b)
+	// fn runs on a copy, written back only on commit: a refused change leaves the stored batch as it
+	// was, as the adapter's rolled-back transaction does.
+	next := *b
+	commit, err := fn(&next)
 	if err != nil {
 		return err
 	}
@@ -166,11 +169,28 @@ func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id ba
 		// Drain emitted-but-not-persisted events to mirror the
 		// adapter's behavior — the events generated during the
 		// rejected attempt do NOT leak into the next retry's drain.
-		_ = b.PullEvents()
+		_ = next.PullEvents()
 		return batch.ErrConcurrencyConflict
 	}
-	_ = b.PullEvents()
+	if next.BatchNumber() != b.BatchNumber() && r.numberTaken(&next) {
+		return batch.ErrBatchNumberTaken // uq_batches_product_number on a filled number
+	}
+	_ = next.PullEvents()
+	*b = next
 	return nil
+}
+
+// numberTaken reports whether another batch of b's product already has b's number.
+func (r *FakeRepository) numberTaken(b *batch.Batch) bool {
+	if !b.HasBatchNumber() {
+		return false
+	}
+	for _, o := range r.Batches {
+		if o.ID() != b.ID() && o.ProductID() == b.ProductID() && o.BatchNumber() == b.BatchNumber() {
+			return true
+		}
+	}
+	return false
 }
 
 // GetByID returns the batch (scoped to tenantID) or
@@ -223,6 +243,9 @@ func (r *FakeRepository) ListFefoForProduct(_ context.Context, tenantID tenant.I
 		if _, ok := b.MRPPaise(); !ok {
 			continue // the invoice refuses a batch without an MRP (preflight M12)
 		}
+		if !b.HasBatchNumber() {
+			continue // the invoice prints the batch number (owner 2026-12-14)
+		}
 		out = append(out, b)
 	}
 	slices.SortStableFunc(out, func(a, b *batch.Batch) int {
@@ -247,11 +270,17 @@ func (r *FakeRepository) ListIncompleteForProduct(_ context.Context, tenantID te
 			continue
 		}
 		_, hasMRP := b.MRPPaise()
-		if !b.HasExpiry() || (!hasMRP && !b.ExpiryDate().Before(minSellable)) {
+		if !b.HasBatchNumber() || !b.HasExpiry() || (!hasMRP && !b.ExpiryDate().Before(minSellable)) {
 			out = append(out, b)
 		}
 	}
 	slices.SortStableFunc(out, func(a, b *batch.Batch) int {
+		if a.HasBatchNumber() != b.HasBatchNumber() {
+			if !a.HasBatchNumber() {
+				return -1
+			}
+			return 1
+		}
 		if a.HasExpiry() != b.HasExpiry() {
 			if !a.HasExpiry() {
 				return -1
@@ -278,7 +307,9 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, bs []*ba
 	seen := map[key]bool{}
 	keys := map[string]bool{}
 	for _, existing := range r.Batches {
-		seen[key{existing.ProductID(), existing.BatchNumber()}] = true
+		if existing.HasBatchNumber() {
+			seen[key{existing.ProductID(), existing.BatchNumber()}] = true
+		}
 		if o, ok := existing.Origin(); ok && existing.TenantID() == tenantID {
 			keys[o.SourceKey] = true
 		}
@@ -294,6 +325,9 @@ func (r *FakeRepository) AddMany(_ context.Context, tenantID tenant.ID, bs []*ba
 			return fmt.Errorf("fake batch repo: add many: a batch of %s in the batch of %s", b.TenantID(), tenantID)
 		}
 		k := key{b.ProductID(), b.BatchNumber()}
+		if !b.HasBatchNumber() {
+			continue // uq_batches_product_number covers numbered batches only
+		}
 		if seen[k] {
 			return batch.ErrBatchNumberTaken
 		}

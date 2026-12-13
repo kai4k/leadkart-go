@@ -47,7 +47,7 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	// It also asks what invoicing needs of the parties (Identity's company, CRM's lead) and of the held
 	// batches (an MRP): an imported record may miss a field (completeness).
 	ordersInvoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, ordersOrderRepo, ordersInvoiceRepo, ordersAllocator, orderscommand.InvoiceOrderDeps{
-		Stock: ordersStockGuard, MRP: bridges.HeldStockMRP{Held: inventoryquery.NewOrderHoldMRPHandler(inventoryadapters.NewStockMovementRepository(pool, tx))},
+		Stock: ordersStockGuard, HeldGaps: bridges.HeldStockInvoiceGap{Held: inventoryquery.NewOrderHoldInvoiceGapHandler(inventoryadapters.NewStockMovementRepository(pool, tx))},
 		Parties: bridges.NewSupplyStates(tx), Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
 	}, time.Now, newOrdersInvoiceID)
 	ordersAttach := orderscommand.NewAttachConsignmentHandler(ordersOrderRepo)

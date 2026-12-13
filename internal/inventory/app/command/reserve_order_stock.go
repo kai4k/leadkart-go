@@ -58,7 +58,7 @@ type ReserveOrderStockCommand struct {
 // lines were fully reserved; AlreadyReserved signals an idempotent no-op (the
 // order was reserved by a prior delivery); Shortfalls is non-empty when stock
 // was insufficient (nothing reserved — a StockReservationFailedV1 was emitted).
-// When a short line has units in a batch without an expiry or an MRP (an imported
+// When a short line has units in a batch without its number, an expiry or an MRP (an imported
 // batch, which FEFO never offers), Gap names that batch: the gap to fill for the
 // order to be served. The shortfall is handled either way (never an error, so a
 // redelivery cannot emit it twice); GapUnknown is a failed gap lookup, for the log.
@@ -229,8 +229,8 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 		for _, a := range ordered {
 			var loaded *batch.Batch
 			updErr := h.batches.UpdateByID(ctx, cmd.TenantID, a.batchID, func(b *batch.Batch) (bool, error) {
-				if !b.HasExpiry() {
-					return false, missingExpiry(b)
+				if gap := missingToSell(b); gap != nil {
+					return false, gap
 				}
 				if !w.IsSellable(b.ExpiryDate()) {
 					return false, fmt.Errorf("%w: batch %s is no longer sellable", batch.ErrExpired, a.batchID)
@@ -241,7 +241,7 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 					return false, fmt.Errorf("%w: batch %s is printed at %d paise, below the sale rate %d", ErrSaleAboveMrp, a.batchID, mrp, a.unitSalePaise)
 				}
 				if merr := b.ApplyMovement(batch.MovementReservation, a.quantity, now, today); merr != nil {
-					return false, namedExpiryGap(b, merr)
+					return false, namedSaleGap(b, merr)
 				}
 				loaded = b
 				return true, nil
@@ -275,8 +275,8 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 	return nil
 }
 
-// gapOf names a batch that holds free units of the first short product that has one but lacks an
-// expiry or an MRP: FEFO never offers such a batch (the invoice would refuse it), so it is the gap
+// gapOf names a batch that holds free units of the first short product that has one but lacks its
+// number, an expiry or an MRP: FEFO never offers such a batch (the invoice would refuse it), so it is the gap
 // that stopped the order. nil when no short product has one (the stock is simply not there).
 func (h ReserveOrderStockHandler) gapOf(ctx context.Context, tenantID tenant.ID, shortfalls []integrationevents.ReservationShortfall, minSellable time.Time) (*completeness.MissingError, error) {
 	for _, s := range shortfalls {

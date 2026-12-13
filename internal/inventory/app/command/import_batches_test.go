@@ -116,7 +116,8 @@ func TestImportBatches_OwnerRulesForProblemRows(t *testing.T) {
 		batchRow("B5", "1001", "NB5", stock("10")))
 	require.Equal(t, []completeness.Note{{Field: "opening_stock", Code: "negative_stock_zeroed", Original: "-5"}}, res.Rows[0].Notes)
 	require.Equal(t, []completeness.Note{{Field: "opening_stock", Code: "expired_no_stock", Original: "10"}}, res.Rows[1].Notes)
-	require.Equal(t, bulkimport.Reason{Code: "not_whole", Field: "opening_stock"}, res.Rows[2].Reasons[0])
+	require.Equal(t, []completeness.Note{{Field: "opening_stock", Code: "not_whole", Original: "2.5"}}, res.Rows[2].Notes, "a fraction lands with no stock, never rounded")
+	require.Zero(t, w.stored(t, res.Rows[2].ID).QuantityOnHand())
 	require.Equal(t, bulkimport.Reason{Code: "waiting_for", Field: "product_key", Ref: &bulkimport.Ref{Kind: "products", SourceKey: "P9"}}, res.Rows[3].Reasons[0])
 	require.Equal(t, bulkimport.StateIncomplete, res.Rows[1].State, "an expired batch still lands, without its stock")
 	require.Equal(t, bulkimport.StateIncomplete, res.Rows[4].State)
@@ -137,8 +138,8 @@ func TestImportBatches_OwnerRulesForProblemRows(t *testing.T) {
 	require.Equal(t, "import:"+res.ImportID.String(), *moves[0].SourceReference())
 	require.Equal(t, w.product, b5.ProductID())
 	facts := chunkFacts(t, w.events.got[0])
-	require.Equal(t, []string{"B3", "B4"}, heldKeys(facts))
-	require.Equal(t, &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P9"}, facts.Holds[1].WaitingFor)
+	require.Equal(t, []string{"B4"}, heldKeys(facts))
+	require.Equal(t, &bulkimport.Ref{Kind: bulkimport.KindProducts, SourceKey: "P9"}, facts.Holds[0].WaitingFor)
 }
 
 func TestImportBatches_ACompleteRowIsCreated(t *testing.T) {

@@ -114,6 +114,9 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		if err != nil {
 			return err
 		}
+		if err := sup.RequireStateToPurchase(); err != nil {
+			return err
+		}
 		var b *bill.Bill
 		if cmd.BillID != "" {
 			if b, err = h.bills.GetByID(ctx, cmd.TenantID, bill.ID(cmd.BillID)); err != nil {
@@ -273,8 +276,12 @@ func (h IssueDebitNoteHandler) precheckReturn(ctx context.Context, cmd IssueDebi
 	if !cmd.Reason.ReturnsGoods() {
 		return nil
 	}
-	if _, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(cmd.SupplierID)); err != nil {
+	sup, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(cmd.SupplierID))
+	if err != nil {
 		return err
+	}
+	if err := sup.RequireStateToPurchase(); err != nil {
+		return err // before Inventory is asked: the note cannot be issued anyway
 	}
 	lines, err := h.stampLines(ctx, cmd, nil)
 	if err != nil {

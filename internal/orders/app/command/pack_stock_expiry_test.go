@@ -29,8 +29,8 @@ func (g *fakeStockGuard) HoldsExpiredStock(context.Context, tenant.ID, order.ID)
 	return g.expired, g.err
 }
 
-// HeldBatchWithoutMRP answers noMRP.
-func (g *fakeStockGuard) HeldBatchWithoutMRP(context.Context, tenant.ID, order.ID) (command.HeldBatch, bool, error) {
+// HeldBatchMissingForInvoice answers noMRP.
+func (g *fakeStockGuard) HeldBatchMissingForInvoice(context.Context, tenant.ID, order.ID) (command.HeldBatch, bool, error) {
 	if g.noMRP == nil {
 		return command.HeldBatch{}, false, nil
 	}
@@ -40,7 +40,7 @@ func (g *fakeStockGuard) HeldBatchWithoutMRP(context.Context, tenant.ID, order.I
 // invoiceDeps are the invoice guards: stock (expiry and MRP) and the default parties (a registered
 // company and a customer, both with their states).
 func invoiceDeps(stock *fakeStockGuard) command.InvoiceOrderDeps {
-	return command.InvoiceOrderDeps{Stock: stock, MRP: stock, Parties: quotationtest.SupplyStates{}, Terms: terms30()}
+	return command.InvoiceOrderDeps{Stock: stock, HeldGaps: stock, Parties: quotationtest.SupplyStates{}, Terms: terms30()}
 }
 
 // fakeTerms is the company's credit terms and business-day offset, fixed.
