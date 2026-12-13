@@ -19,7 +19,7 @@ import (
 // is not theirs (not found).
 type EditRow struct {
 	TenantID tenant.ID
-	Actor    bulkimport.Actor // who asked; the row records no editor (its update time and version show the edit)
+	Actor    bulkimport.Actor // who edits: the row records its last editor (ADR 0087)
 	May      func(bulkimport.Kind) bool
 	RowID    inbox.ID
 	Version  int64
@@ -57,7 +57,7 @@ func (h EditRowHandler) Handle(ctx context.Context, cmd EditRow) error {
 		if err != nil {
 			return false, err
 		}
-		return true, r.Edit(payload, fingerprint, key, h.now())
+		return true, r.Edit(payload, fingerprint, key, logActor(cmd.Actor.MembershipID, cmd.Actor.OperatorPersonID), h.now())
 	})
 	if err != nil {
 		return fmt.Errorf("edit inbox row: %w", err)

@@ -211,3 +211,44 @@ func TestInboxHTTP_Dismiss(t *testing.T) {
 		t.Fatalf("child = %+v, %v; want parent_dismissed", child, err)
 	}
 }
+
+// The row names its last editor (ADR 0087): a member by membership id; LeadKart staff as
+// edited_by_support to the company and by person id to a platform operator only (ADR 0076). A row never
+// edited names no editor.
+func TestInboxHTTP_TheRowNamesItsLastEditor(t *testing.T) {
+	t.Parallel()
+	catalog := importer(permission.IdentityPermissions.Inventory.Catalog.Import)
+	a, rows := inboxApp(t)
+	target := "/api/v1/imports/inbox/" + productRow.String()
+	rec := serveInbox(t, a, catalog, http.MethodGet, target, "", "")
+	if d := decodeRow(t, rec); rec.Code != http.StatusOK || d.EditedBySupport || strings.Contains(rec.Body.String(), `"edited_at"`) ||
+		strings.Contains(rec.Body.String(), `"edited_by_membership_id"`) {
+		t.Fatalf("held row = %d %s, want no editor", rec.Code, rec.Body.String())
+	}
+
+	rec = serveInbox(t, a, catalog, http.MethodPatch, target, "", `{"version":0,"payload":{"source_key":"P9","name":"NEMOCIN 500","sku":"NEM500-B"}}`)
+	if d := decodeRow(t, rec); rec.Code != http.StatusOK || d.EditedByMembershipID != httpActor.String() || d.EditedBySupport ||
+		!d.EditedAt.Equal(httpNow) || d.EditedByOperatorPersonID != "" {
+		t.Fatalf("member edit = %d %s, want the member and the time", rec.Code, rec.Body.String())
+	}
+
+	staff := importlog.PersonID(uuid.NewString())
+	payload := []byte(`{"name":"NEMOCIN 250","sku":"NEM500-B","source_key":"P9"}`)
+	sum := sha256.Sum256(payload)
+	if err := rows.UpdateByID(t.Context(), tenant.ID(httpTenant), productRow, func(r *inbox.Row) (bool, error) {
+		return true, r.Edit(payload, sum[:], "P9", importlog.Actor{OperatorPersonID: staff}, httpNow.Add(time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec = serveInbox(t, a, catalog, http.MethodGet, target, "", "")
+	if d := decodeRow(t, rec); rec.Code != http.StatusOK || !d.EditedBySupport || d.EditedByMembershipID != "" ||
+		strings.Contains(rec.Body.String(), staff.String()) || !d.EditedAt.Equal(httpNow.Add(time.Minute)) {
+		t.Fatalf("company read of a staff edit = %d %s, want edited_by_support and no staff person", rec.Code, rec.Body.String())
+	}
+	op := &jwt.Claims{TenantID: httpTenant, TenantSlug: authn.PlatformTenantSlug, IsPlatform: true, IsSuperUser: true,
+		MembershipID: uuid.NewString()}
+	rec = serveInbox(t, a, op, http.MethodGet, target, "", "")
+	if d := decodeRow(t, rec); rec.Code != http.StatusOK || !d.EditedBySupport || d.EditedByOperatorPersonID != staff.String() {
+		t.Fatalf("operator read of a staff edit = %d %s, want the staff person", rec.Code, rec.Body.String())
+	}
+}

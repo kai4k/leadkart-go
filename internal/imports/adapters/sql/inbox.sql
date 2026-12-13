@@ -36,7 +36,8 @@ RETURNING id;
 -- targets. Served by uq_imports_inbox_rows_open_twin (one probe per triple).
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id') AND status = 'open'
 AND    (kind, source_key, fingerprint) IN (SELECT unnest(sqlc.arg(kinds)::text[]),
@@ -52,8 +53,9 @@ SET    last_import_id = u.last_import_id, source_key = u.source_key, fingerprint
        waiting_for_kind = NULLIF(u.waiting_for_kind, ''), waiting_for_key = NULLIF(u.waiting_for_key, ''),
        status = u.status, record_id = u.record_id, resolved_state = NULLIF(u.resolved_state, ''),
        dismiss_reason = NULLIF(u.dismiss_reason, ''), dismissed_by_membership_id = u.dismissed_by_membership_id,
-       dismissed_by_operator_person_id = u.dismissed_by_operator_person_id, updated_at = u.updated_at,
-       version = r.version + 1
+       dismissed_by_operator_person_id = u.dismissed_by_operator_person_id,
+       edited_by_membership_id = u.edited_by_membership_id, edited_by_operator_person_id = u.edited_by_operator_person_id,
+       edited_at = u.edited_at, updated_at = u.updated_at, version = r.version + 1
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(last_import_ids)::uuid[]) AS last_import_id,
                unnest(sqlc.arg(source_keys)::text[]) AS source_key,
@@ -68,20 +70,25 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(dismiss_reasons)::text[]) AS dismiss_reason,
                unnest(sqlc.arg(dismissed_by_membership_ids)::uuid[]) AS dismissed_by_membership_id,
                unnest(sqlc.arg(dismissed_by_operator_person_ids)::uuid[]) AS dismissed_by_operator_person_id,
+               unnest(sqlc.arg(edited_by_membership_ids)::uuid[]) AS edited_by_membership_id,
+               unnest(sqlc.arg(edited_by_operator_person_ids)::uuid[]) AS edited_by_operator_person_id,
+               unnest(sqlc.arg(edited_ats)::timestamptz[]) AS edited_at,
                unnest(sqlc.arg(updated_ats)::timestamptz[]) AS updated_at) AS u
 WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.id = u.id;
 
 -- name: GetInboxRow :one
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: GetInboxRowForUpdate :one
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 FOR UPDATE;
@@ -90,7 +97,8 @@ FOR UPDATE;
 -- The open rows of one kind with any of the keys; served by uq_imports_inbox_rows_open_twin (its (tenant_id, kind, source_key) prefix).
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id') AND kind = sqlc.arg('kind') AND status = 'open'
 AND    source_key = ANY(sqlc.arg('source_keys')::text[])
@@ -100,7 +108,8 @@ ORDER  BY id;
 -- ListOpenInboxRowsByKeys, row-locked in id order (two chunks never deadlock on one another).
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id') AND kind = sqlc.arg('kind') AND status = 'open'
 AND    source_key = ANY(sqlc.arg('source_keys')::text[])
@@ -112,7 +121,8 @@ FOR UPDATE;
 -- chunk's worth), oldest first; served by idx_imports_inbox_rows_open_waiting.
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id') AND status = 'open'
 AND    waiting_for_kind = sqlc.arg('waiting_for_kind')::text AND waiting_for_key = ANY(sqlc.arg('waiting_for_keys')::text[])
@@ -123,7 +133,8 @@ ORDER  BY created_at, id;
 -- deadlock on one another); served by the primary key.
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::uuid[])
 ORDER  BY id
@@ -143,7 +154,8 @@ AND    fingerprint = sqlc.arg('fingerprint') AND status = 'open';
 -- idx_imports_inbox_rows_tenant_waiting (every status, unlike the open-only index).
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    waiting_for_kind = sqlc.arg('waiting_for_kind') AND waiting_for_key = sqlc.arg('waiting_for_key')
@@ -165,7 +177,8 @@ AND    kind = ANY(sqlc.arg('kinds')::text[]);
 -- kind), one import (first held or refreshed last; NULL: every import), one status (empty: every status).
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (cardinality(sqlc.arg('kinds')::text[]) = 0 OR kind = ANY(sqlc.arg('kinds')::text[]))
@@ -181,7 +194,8 @@ LIMIT  sqlc.arg('row_limit');
 -- idx_imports_inbox_rows_open_created and skip the resolved rows, never deleted (final review M3).
 SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
        waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version
+       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
+       edited_by_membership_id, edited_by_operator_person_id, edited_at
 FROM   imports.inbox_rows
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    status = 'open'

@@ -6,10 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/imports/app/command"
+	"github.com/leadkart/leadkart-go/internal/imports/domain/importlog"
 	"github.com/leadkart/leadkart-go/internal/imports/domain/inbox"
 )
 
@@ -33,6 +36,26 @@ func TestEditRow_KeepsAValidSourceKey(t *testing.T) {
 	require.Equal(t, inbox.StatusOpen, got.Status(), "an edit lands nothing")
 	require.Equal(t, before+1, got.Version())
 	require.JSONEq(t, `{"source_key":"P9","name":"NEMOCIN 500 INJ","sku":"NEM500-B"}`, string(got.Payload()))
+}
+
+// The edit records who made it (ADR 0087): the member, or the operator of an impersonation session.
+func TestEditRow_RecordsTheEditor(t *testing.T) {
+	t.Parallel()
+	r := newInboxRig(t)
+	require.NoError(t, r.editRow(t, p9Row, `{"source_key":"P9","name":"NEMOCIN 500 INJ","sku":"NEM500-B"}`, all))
+	got := r.row(t, p9Row)
+	require.Equal(t, importlog.Actor{MembershipID: membership.ID(actor.String())}, got.EditedBy())
+	require.Equal(t, at, got.EditedAt())
+
+	operator := uuid.MustParse("0190a000-0000-7000-8000-0000000000ff")
+	h := command.NewEditRowHandler(r.rows, func() time.Time { return at.Add(time.Minute) })
+	require.NoError(t, h.Handle(t.Context(), command.EditRow{TenantID: tenantA, Actor: bulkimport.Actor{OperatorPersonID: operator}, May: all,
+		RowID: p9Row, Version: int64(got.Version()), Payload: json.RawMessage(`{"source_key":"P9","name":"NEMOCIN 500 INJ","sku":"NEM500-C"}`)}))
+	require.Equal(t, importlog.Actor{OperatorPersonID: importlog.PersonID(operator.String())}, r.row(t, p9Row).EditedBy())
+
+	err := h.Handle(t.Context(), command.EditRow{TenantID: tenantA, May: all, RowID: p9Row, Version: int64(r.row(t, p9Row).Version()),
+		Payload: json.RawMessage(`{"source_key":"P9","name":"X"}`)})
+	require.ErrorIs(t, err, inbox.ErrInvalid, "an edit by nobody is refused")
 }
 
 func TestEditRow_KeylessRowNamesItsKey(t *testing.T) {

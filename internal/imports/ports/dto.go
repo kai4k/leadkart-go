@@ -44,21 +44,29 @@ type ListImportsResponse struct {
 // was held or last edited (payload, the kind's row as JSON), why it is to fix and the parent it waits
 // for, how it was resolved (record_id, resolved_state) or dismissed (dismiss_reason), and its version
 // (an edit or a dismissal names the version it read).
+//
+// Its last editor (ADR 0087), with edited_at: a member by edited_by_membership_id; LeadKart staff inside
+// the operator scope as edited_by_support, and by edited_by_operator_person_id to a platform operator only
+// (ADR 0076). A row never edited names no editor.
 type InboxRowSummaryDto struct {
-	ID            string              `json:"id"`
-	ImportID      string              `json:"import_id"`
-	Kind          string              `json:"kind"`
-	SourceKey     string              `json:"source_key"`
-	Status        string              `json:"status"`
-	Payload       json.RawMessage     `json:"payload"`
-	Reasons       []bulkimport.Reason `json:"reasons"`
-	WaitingFor    *bulkimport.Ref     `json:"waiting_for,omitzero"`
-	RecordID      string              `json:"record_id,omitzero"`
-	ResolvedState string              `json:"resolved_state,omitzero"`
-	DismissReason string              `json:"dismiss_reason,omitzero"`
-	CreatedAt     time.Time           `json:"created_at"`
-	UpdatedAt     time.Time           `json:"updated_at"`
-	Version       int64               `json:"version"`
+	ID                       string              `json:"id"`
+	ImportID                 string              `json:"import_id"`
+	Kind                     string              `json:"kind"`
+	SourceKey                string              `json:"source_key"`
+	Status                   string              `json:"status"`
+	Payload                  json.RawMessage     `json:"payload"`
+	Reasons                  []bulkimport.Reason `json:"reasons"`
+	WaitingFor               *bulkimport.Ref     `json:"waiting_for,omitzero"`
+	RecordID                 string              `json:"record_id,omitzero"`
+	ResolvedState            string              `json:"resolved_state,omitzero"`
+	DismissReason            string              `json:"dismiss_reason,omitzero"`
+	EditedAt                 time.Time           `json:"edited_at,omitzero"`
+	EditedByMembershipID     string              `json:"edited_by_membership_id,omitzero"`
+	EditedBySupport          bool                `json:"edited_by_support"`
+	EditedByOperatorPersonID string              `json:"edited_by_operator_person_id,omitzero"`
+	CreatedAt                time.Time           `json:"created_at"`
+	UpdatedAt                time.Time           `json:"updated_at"`
+	Version                  int64               `json:"version"`
 }
 
 // InboxRowDto is one row of the Import inbox as its own read, its edit and its dismissal answer it:

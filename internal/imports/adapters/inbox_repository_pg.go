@@ -348,6 +348,10 @@ func appendUpdate(p *db.UpdateInboxRowsParams, s inbox.RowSnapshot) error {
 	if err != nil {
 		return err
 	}
+	editor, editorOperator, err := actorColumns(s.EditedBy)
+	if err != nil {
+		return err
+	}
 	wk, wkey := waiting(s.WaitingFor)
 	p.Ids = append(p.Ids, id)
 	p.LastImportIds = append(p.LastImportIds, last)
@@ -363,6 +367,9 @@ func appendUpdate(p *db.UpdateInboxRowsParams, s inbox.RowSnapshot) error {
 	p.DismissReasons = append(p.DismissReasons, s.DismissReason)
 	p.DismissedByMembershipIds = append(p.DismissedByMembershipIds, member)
 	p.DismissedByOperatorPersonIds = append(p.DismissedByOperatorPersonIds, operator)
+	p.EditedByMembershipIds = append(p.EditedByMembershipIds, editor)
+	p.EditedByOperatorPersonIds = append(p.EditedByOperatorPersonIds, editorOperator)
+	p.EditedAts = append(p.EditedAts, pgconv.PgTimestamp(s.EditedAt))
 	p.UpdatedAts = append(p.UpdatedAts, pgconv.PgRequiredTimestamp(s.UpdatedAt))
 	return nil
 }
@@ -566,6 +573,7 @@ func rowFromDB(row db.ImportsInboxRow) (*inbox.Row, error) {
 		RecordID: uuidString(row.RecordID), ResolvedState: inbox.Landed(deref(row.ResolvedState)),
 		DismissReason: deref(row.DismissReason), DismissedBy: actorOf(row.DismissedByMembershipID, row.DismissedByOperatorPersonID),
 		CreatedBy: actorOf(row.CreatedByMembershipID, row.OperatorPersonID),
+		EditedBy:  actorOf(row.EditedByMembershipID, row.EditedByOperatorPersonID), EditedAt: pgconv.TimeFromPg(row.EditedAt),
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt), Version: int(row.Version),
 	}), nil
 }

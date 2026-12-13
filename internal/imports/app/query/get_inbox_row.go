@@ -44,9 +44,14 @@ type InboxRowView struct {
 	RecordID             string
 	ResolvedState        string
 	DismissReason        string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-	Version              int64
+	// EditedByMembershipID or EditedByOperatorPersonID names the last editor (ADR 0087), with EditedAt;
+	// a row never edited has none.
+	EditedByMembershipID     string
+	EditedByOperatorPersonID string
+	EditedAt                 time.Time
+	CreatedAt                time.Time
+	UpdatedAt                time.Time
+	Version                  int64
 }
 
 // MaxWaitingChildren is the most children a row's read names (final review M5): a supplier with
@@ -129,6 +134,8 @@ func inboxRowView(r *inbox.Row) InboxRowView {
 		ID: r.ID().String(), ImportID: r.ImportID(), Kind: r.Kind(), SourceKey: r.SourceKey(), Status: r.Status(),
 		Payload: r.Payload(), Reasons: contractReasons(r.Reasons()), WaitingFor: contractRef(r.WaitingFor()),
 		RecordID: r.RecordID(), ResolvedState: string(r.ResolvedState()), DismissReason: r.DismissReason(),
+		EditedByMembershipID: r.EditedBy().MembershipID.String(), EditedByOperatorPersonID: r.EditedBy().OperatorPersonID.String(),
+		EditedAt:  r.EditedAt(),
 		CreatedAt: r.CreatedAt(), UpdatedAt: r.UpdatedAt(), Version: int64(r.Version()),
 	}
 }
