@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -17,6 +16,13 @@ import (
 // module's transaction). These wrappers let the step tests drive one step on its own, without the
 // request ledger and the outbox the saga handlers add. They compile into the test binary only.
 
+// The step's line and result types, under the names the step tests use.
+type (
+	ReceivePurchasedStockCommand = receiveLine
+	ReceivePurchasedStockResult  = receivedLine
+	ReturnStockToMakerCommand    = returnLine
+)
+
 // ReceivePurchasedStockHandler runs the receipt step for one line.
 type ReceivePurchasedStockHandler struct{ step receiveStep }
 
@@ -26,14 +32,8 @@ func NewReceivePurchasedStockHandler(products product.Repository, batches batch.
 		now: now, inbound: inboundStep{newBatchID: newBatchID, newMovementID: newMovementID}}}
 }
 
-// Handle judges one line ([receiving.JudgeLine]) and writes it, as the saga does for every line.
+// Handle judges one line ([receiving.JudgeLine]) and writes it, as the saga does for every line (the judge checks the quantity).
 func (h ReceivePurchasedStockHandler) Handle(ctx context.Context, cmd ReceivePurchasedStockCommand) (ReceivePurchasedStockResult, error) {
-	if cmd.TenantID.IsZero() {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("%w: tenant id required", batch.ErrInvalid)
-	}
-	if cmd.Quantity <= 0 {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("%w: quantity must be > 0 (got %d)", batch.ErrInvalid, cmd.Quantity)
-	}
 	p, facts, err := h.step.lookup(ctx, cmd)
 	if err != nil {
 		return ReceivePurchasedStockResult{}, err
@@ -84,17 +84,8 @@ func NewShipOrderStockHandler(batches batch.Repository, movements stockmovement.
 	return ShipOrderStockHandler{step: shipStep{batches: batches, movements: movements, ledger: ledger, policy: policy, now: now, newMovementID: newMovementID}}
 }
 
-// Handle plans and ships the order's outstanding hold.
+// Handle plans and ships the order's outstanding hold: a pass-through to the step.
 func (h ShipOrderStockHandler) Handle(ctx context.Context, cmd ShipOrderStockCommand) (ShipOrderStockResult, error) {
-	if cmd.TenantID.IsZero() {
-		return ShipOrderStockResult{}, fmt.Errorf("%w: tenant id required", batch.ErrInvalid)
-	}
-	if cmd.OrderID == "" {
-		return ShipOrderStockResult{}, fmt.Errorf("%w: order id required", batch.ErrInvalid)
-	}
-	if len(cmd.Expected) == 0 {
-		return ShipOrderStockResult{}, fmt.Errorf("%w: expected quantities required", batch.ErrInvalid)
-	}
 	plan, err := h.step.plan(ctx, cmd.TenantID, cmd.OrderID, cmd.Expected)
 	if err != nil {
 		return ShipOrderStockResult{}, err

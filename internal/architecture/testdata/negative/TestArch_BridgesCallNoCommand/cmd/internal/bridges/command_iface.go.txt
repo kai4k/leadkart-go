@@ -1,0 +1,12 @@
+// Fixture: a bridge that names another module's *Command type in an interface (a command run without a *Handler name).
+package bridges
+
+import (
+	"context"
+
+	invcommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
+)
+
+type shipper interface {
+	Handle(ctx context.Context, cmd invcommand.ShipOrderForDispatchCommand) error
+}

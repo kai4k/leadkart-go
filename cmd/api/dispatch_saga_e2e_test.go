@@ -1367,8 +1367,8 @@ func TestE2E_DispatchSaga_AFaultInTheShippingStepCommitsNothingAndTheRetryShipsO
 	ctx, cancel := context.WithTimeout(r.tenantCtx(t), 30*time.Second)
 	defer cancel()
 
+	t.Cleanup(func() { failOutboxInserts(t, r.f.Pool, false) }) // first: whatever fails below, even the install, the fixture is left clean
 	failOutboxInserts(t, r.f.Pool, true)
-	t.Cleanup(func() { failOutboxInserts(t, r.f.Pool, false) }) // whatever fails below, the fixture is left clean
 	err := ship.Handle(ctx, cmd)
 	failOutboxInserts(t, r.f.Pool, false) // the fault is gone before the retry
 	if err == nil {

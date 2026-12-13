@@ -1,0 +1,12 @@
+// Fixture: a bridge whose function field takes another module's *Command type.
+package bridges
+
+import (
+	"context"
+
+	invcommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
+)
+
+type ShipFn struct {
+	run func(ctx context.Context, cmd invcommand.ShipOrderForDispatchCommand) error
+}

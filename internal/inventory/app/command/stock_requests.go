@@ -289,7 +289,7 @@ func NewReceiveGoodsReceiptHandler(uow pg.TenantUnitOfWork, requests stockreques
 // judgedLine is a receipt line accepted by [receiving.JudgeLine], ready to write.
 type judgedLine struct {
 	lineNo int
-	cmd    ReceivePurchasedStockCommand
+	cmd    receiveLine
 	p      *product.Product
 	w      batch.SaleWindow
 	// sawBatch is whether the judge found the line's batch: one that exists, or one an earlier line of
@@ -337,7 +337,7 @@ func (h ReceiveGoodsReceiptHandler) judge(ctx context.Context, cmd ReceiveGoodsR
 		made  = map[string]bool{} // the batch numbers an earlier line of this receipt makes
 	)
 	for _, l := range cmd.Lines {
-		line := ReceivePurchasedStockCommand{TenantID: cmd.TenantID, ProductID: l.ProductID, ActorMembershipID: cmd.Actor,
+		line := receiveLine{TenantID: cmd.TenantID, ProductID: l.ProductID, ActorMembershipID: cmd.Actor,
 			BatchNumber: l.BatchNumber, ManufactureDate: l.ManufactureDate, ExpiryDate: l.ExpiryDate, ManufacturerName: l.ManufacturerName,
 			ManufacturingLicenceNumber: l.ManufacturingLicenceNumber, MRPPaise: l.MRPPaise, LandedRatePaise: l.LandedRatePaise,
 			Quantity: l.Quantity, SourceReference: cmd.Reference}
@@ -465,7 +465,7 @@ func (h ReturnDebitNoteGoodsHandler) Handle(ctx context.Context, cmd ReturnDebit
 			}
 		}
 		for _, r := range returns {
-			if err := h.step.returnBatch(ctx, ReturnStockToMakerCommand{TenantID: cmd.TenantID, BatchID: r.BatchID,
+			if err := h.step.returnBatch(ctx, returnLine{TenantID: cmd.TenantID, BatchID: r.BatchID,
 				ActorMembershipID: cmd.Actor, Quantity: r.Quantity, SourceReference: cmd.Reference}); err != nil {
 				return decision{}, err
 			}

@@ -15,9 +15,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
 
-// seedOrderAt persists an order walked to the given state (packed, invoiced, dispatching or cancelled).
+// seedOrderAt persists an invoiced order (the state a dispatch starts from); any other target is a test bug.
 func seedOrderAt(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, actor membership.ID, target order.State) order.ID {
 	t.Helper()
+	require.Equal(t, order.StateInvoiced, target, "seedOrderAt seeds invoiced orders only")
 	o, err := order.New(order.NewInput{NumberSeq: 1,
 		ID: order.ID(uuid.NewString()), TenantID: tid,
 		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(uuid.NewString()),
@@ -31,16 +32,7 @@ func seedOrderAt(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, ac
 	require.NoError(t, o.RecordTokenPayment(actor, now()))
 	require.NoError(t, o.Confirm(actor, now()))
 	require.NoError(t, o.MarkPacked(actor, now()))
-	switch target {
-	case order.StateInvoiced, order.StateDispatching, order.StateCancelled:
-		require.NoError(t, o.AttachInvoice("inv-1", actor, now()))
-	}
-	if target == order.StateDispatching {
-		require.NoError(t, o.StartDispatch(actor, now()))
-	}
-	if target == order.StateCancelled {
-		require.NoError(t, o.Cancel("changed mind", actor, now()))
-	}
+	require.NoError(t, o.AttachInvoice("inv-1", actor, now()))
 	o.PullEvents()
 	require.NoError(t, repo.Add(t.Context(), o))
 	return o.ID()

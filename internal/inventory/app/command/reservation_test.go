@@ -319,7 +319,7 @@ func TestShipOrderStock_AHoldOnAnotherProductOrNoExpectationIsRefused(t *testing
 	require.ErrorIs(t, err, command.ErrOrderStockMismatch)
 
 	_, err = h.Handle(t.Context(), command.ShipOrderStockCommand{TenantID: p.TenantID(), OrderID: uuid.NewString(), ActorMembershipID: actor})
-	require.ErrorIs(t, err, batch.ErrInvalid)
+	require.ErrorIs(t, err, command.ErrOrderStockMismatch)
 	require.Equal(t, 0, movements.AddCalls)
 }
 

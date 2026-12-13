@@ -1,6 +1,15 @@
 cmd/internal/bridges/customer_leads.go:crmcommand.ImportCustomersHandler
 cmd/internal/bridges/pg_importer.go:github.com/leadkart/leadkart-go/internal/common/pg
+cmd/internal/bridges/command_iface.go:invcommand.ShipOrderForDispatchCommand
+cmd/internal/bridges/command_func.go:invcommand.ShipOrderForDispatchCommand
+cmd/internal/bridges/dot_import.go:dot:github.com/leadkart/leadkart-go/internal/inventory/app/command
+cmd/internal/bridges/leaky_wiring.go:newShipper(command)
 cmd/api/wire_orders.go:a.Commands.Ship.Handle
 cmd/api/wire_orders.go:h.Handle
+cmd/api/wire_leaks.go:h.Handle
+cmd/api/wire_leaks.go:cmds.ShipForDispatch.Handle
+cmd/api/wire_leaks.go:a.Commands.ShipForDispatch.Handle:value
+cmd/api/wire_leaks.go:bridges.NewShipper(command)
+cmd/api/wire_leaks.go:bridges.Shipper{command}
 cmd/worker/subscribers.go:r.ship.Handle
 cmd/internal/bridges/orders_wiring.go:h.Handle

@@ -12,9 +12,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 )
 
-// ReturnStockToMakerCommand sends units of a batch back to the manufacturer on a debit note. The units
+// returnLine sends units of a batch back to the manufacturer on a debit note. The units
 // must already be in quarantine (Drugs Rules 65(17): a return takes set-apart stock only).
-type ReturnStockToMakerCommand struct {
+type returnLine struct {
 	TenantID          tenant.ID
 	BatchID           batch.ID
 	ActorMembershipID membership.ID
@@ -32,7 +32,7 @@ type returnStep struct {
 	newMovementID func() stockmovement.ID
 }
 
-func (h returnStep) returnBatch(ctx context.Context, cmd ReturnStockToMakerCommand) error {
+func (h returnStep) returnBatch(ctx context.Context, cmd returnLine) error {
 	if cmd.TenantID.IsZero() || cmd.BatchID.IsZero() {
 		return errors.New("return stock to maker: tenant id and batch id required")
 	}

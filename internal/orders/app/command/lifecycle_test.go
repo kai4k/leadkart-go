@@ -16,6 +16,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval/approvaltest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest/dispatchrequesttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
@@ -159,12 +161,12 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	require.Equal(t, order.StateInvoiced, linked.State(), "linking the note is not a shipment")
 
 	// The goods leave (Dispatch's transaction) → dispatched.
-	require.NoError(t, orders.UpdateByID(ctx, tid, orderID, func(o *order.Order) (bool, error) {
-		if err := o.StartDispatch(actor, now()); err != nil {
-			return false, err
-		}
-		return true, o.ConfirmDispatch(noteID, actor, now())
+	dispatchRequests := dispatchrequesttest.NewFakeRepository()
+	attempt := dispatchrequest.ID(uuid.NewString())
+	require.NoError(t, command.NewStartDispatchHandler(uow, orders, dispatchRequests, enq, now).Handle(ctx, command.StartDispatchCommand{
+		TenantID: tid, AttemptID: attempt, OrderID: orderID, ConsignmentNoteID: noteID, RequestedBy: actor,
 	}))
+	require.NoError(t, command.NewConfirmDispatchHandler(uow, orders, dispatchRequests, enq, now).Handle(ctx, command.ConfirmDispatchCommand{TenantID: tid, AttemptID: attempt}))
 
 	// Delivered (saga) → delivered, then complete.
 	deliver := command.NewMarkOrderDeliveredHandler(orders, now)

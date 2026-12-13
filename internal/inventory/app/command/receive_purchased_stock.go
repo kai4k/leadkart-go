@@ -21,10 +21,10 @@ var ErrBatchMismatch = receiving.ErrBatchMismatch
 // MakerError refuses the printed maker of a NEW batch from a goods receipt ([receiving.MakerError]).
 type MakerError = receiving.MakerError
 
-// ReceivePurchasedStockCommand takes goods from a supplier into stock: the quantity (accepted plus
+// receiveLine takes goods from a supplier into stock: the quantity (accepted plus
 // free units; rejected units never come in) goes into the batch the manufacturer's batch number
 // names, created on the first receipt.
-type ReceivePurchasedStockCommand struct {
+type receiveLine struct {
 	TenantID          tenant.ID
 	ProductID         product.ID
 	ActorMembershipID membership.ID
@@ -43,8 +43,8 @@ type ReceivePurchasedStockCommand struct {
 	SourceReference string
 }
 
-// ReceivePurchasedStockResult names the batch the stock went into.
-type ReceivePurchasedStockResult struct {
+// receivedLine names the batch the stock went into.
+type receivedLine struct {
 	BatchID batch.ID
 	// Created is true when this receipt created the batch.
 	Created bool
@@ -65,7 +65,7 @@ type receiveStep struct {
 }
 
 // lineOf is the receipt line a command states.
-func lineOf(cmd ReceivePurchasedStockCommand) receiving.ReceiptLine {
+func lineOf(cmd receiveLine) receiving.ReceiptLine {
 	return receiving.ReceiptLine{ProductID: cmd.ProductID, BatchNumber: cmd.BatchNumber, ManufactureDate: cmd.ManufactureDate,
 		ExpiryDate: cmd.ExpiryDate, ManufacturerName: cmd.ManufacturerName, ManufacturingLicenceNumber: cmd.ManufacturingLicenceNumber,
 		MRPPaise: cmd.MRPPaise, LandedRatePaise: cmd.LandedRatePaise, Quantity: cmd.Quantity}
@@ -73,7 +73,7 @@ func lineOf(cmd ReceivePurchasedStockCommand) receiving.ReceiptLine {
 
 // lookup reads the product and the batch the number names: what a line is judged against
 // ([receiving.FactsOf]). A product that is not the company's is a fact (ProductFound false), not an error.
-func (s receiveStep) lookup(ctx context.Context, cmd ReceivePurchasedStockCommand) (*product.Product, receiving.LineFacts, error) {
+func (s receiveStep) lookup(ctx context.Context, cmd receiveLine) (*product.Product, receiving.LineFacts, error) {
 	p, err := s.products.GetByID(ctx, cmd.TenantID, cmd.ProductID)
 	switch {
 	case err == nil:
@@ -106,30 +106,30 @@ func (s receiveStep) window(ctx context.Context, tenantID tenant.ID) (batch.Sale
 // the judge found the batch. A batch the judge did not see is another path's, committed since: it is never
 // merged into on a judgement made without it ([batch.ErrBatchNumberTaken]: the retry judges again). A batch
 // the judge did see is judged again under its row lock, where another path can no longer change it.
-func (s receiveStep) apply(ctx context.Context, p *product.Product, cmd ReceivePurchasedStockCommand, w batch.SaleWindow, sawBatch bool) (ReceivePurchasedStockResult, error) {
+func (s receiveStep) apply(ctx context.Context, p *product.Product, cmd receiveLine, w batch.SaleWindow, sawBatch bool) (receivedLine, error) {
 	now := s.now()
 	existing, err := s.batches.GetByProductAndNumber(ctx, cmd.TenantID, cmd.ProductID, cmd.BatchNumber)
 	switch {
 	case err == nil && !sawBatch:
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: %w: batch %s was committed after the line was judged", batch.ErrBatchNumberTaken, cmd.BatchNumber)
+		return receivedLine{}, fmt.Errorf("receive purchased stock: %w: batch %s was committed after the line was judged", batch.ErrBatchNumberTaken, cmd.BatchNumber)
 	case err == nil:
 		return s.addToBatch(ctx, p, existing, cmd, now, w)
 	case errors.Is(err, batch.ErrNotFound) && sawBatch:
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: batch %s the line was judged against is gone: %w", cmd.BatchNumber, err)
+		return receivedLine{}, fmt.Errorf("receive purchased stock: batch %s the line was judged against is gone: %w", cmd.BatchNumber, err)
 	case errors.Is(err, batch.ErrNotFound):
 		return s.createBatch(ctx, p, cmd, now, w)
 	default:
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: find batch: %w", err)
+		return receivedLine{}, fmt.Errorf("receive purchased stock: find batch: %w", err)
 	}
 }
 
-func (s receiveStep) inboundLine(cmd ReceivePurchasedStockCommand) inboundLine {
+func (s receiveStep) inboundLine(cmd receiveLine) inboundLine {
 	ref := cmd.SourceReference
 	return inboundLine{Actor: cmd.ActorMembershipID, Quantity: cmd.Quantity, Reason: truncateReason("goods receipt " + cmd.SourceReference),
 		SourceReference: &ref}
 }
 
-func (s receiveStep) addToBatch(ctx context.Context, p *product.Product, b *batch.Batch, cmd ReceivePurchasedStockCommand, now time.Time, w batch.SaleWindow) (ReceivePurchasedStockResult, error) {
+func (s receiveStep) addToBatch(ctx context.Context, p *product.Product, b *batch.Batch, cmd receiveLine, now time.Time, w batch.SaleWindow) (receivedLine, error) {
 	var m *stockmovement.Movement
 	err := s.batches.UpdateByID(ctx, cmd.TenantID, b.ID(), func(loaded *batch.Batch) (bool, error) {
 		// judged again on the batch the row lock holds: its printed facts are the ones the line is held to
@@ -144,18 +144,18 @@ func (s receiveStep) addToBatch(ctx context.Context, p *product.Product, b *batc
 		return merr == nil, merr
 	})
 	if err != nil {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: add to batch: %w", err)
+		return receivedLine{}, fmt.Errorf("receive purchased stock: add to batch: %w", err)
 	}
 	if err := s.movements.Add(ctx, m); err != nil {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: persist movement: %w", err)
+		return receivedLine{}, fmt.Errorf("receive purchased stock: persist movement: %w", err)
 	}
-	return ReceivePurchasedStockResult{BatchID: b.ID()}, nil
+	return receivedLine{BatchID: b.ID()}, nil
 }
 
-func (s receiveStep) createBatch(ctx context.Context, p *product.Product, cmd ReceivePurchasedStockCommand, now time.Time, w batch.SaleWindow) (ReceivePurchasedStockResult, error) {
+func (s receiveStep) createBatch(ctx context.Context, p *product.Product, cmd receiveLine, now time.Time, w batch.SaleWindow) (receivedLine, error) {
 	maker, licence, err := receiving.PrintedMaker(p.Manufacturer(), cmd.ManufacturerName, cmd.ManufacturingLicenceNumber)
 	if err != nil {
-		return ReceivePurchasedStockResult{}, err
+		return receivedLine{}, err
 	}
 	b, m, err := s.inbound.newBatch(p, batch.Spec{
 		BatchNumber: cmd.BatchNumber, ManufactureDate: cmd.ManufactureDate, ExpiryDate: cmd.ExpiryDate,
@@ -163,15 +163,15 @@ func (s receiveStep) createBatch(ctx context.Context, p *product.Product, cmd Re
 		MRPPaise: cmd.MRPPaise, PurchasePricePaise: cmd.LandedRatePaise,
 	}, s.inboundLine(cmd), now, w)
 	if err != nil {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: %w", err)
+		return receivedLine{}, fmt.Errorf("receive purchased stock: %w", err)
 	}
 	// two receipts creating the same new batch at once: the second insert answers batch.ErrBatchNumberTaken
-	// (the partial unique index), which the bridge maps to a conflict, never a 500
+	// (the partial unique index); that is a retriable fault, and the retry finds the batch the other receipt made
 	if err := s.batches.Add(ctx, b); err != nil {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: persist batch: %w", err)
+		return receivedLine{}, fmt.Errorf("receive purchased stock: persist batch: %w", err)
 	}
 	if err := s.movements.Add(ctx, m); err != nil {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("receive purchased stock: persist movement: %w", err)
+		return receivedLine{}, fmt.Errorf("receive purchased stock: persist movement: %w", err)
 	}
-	return ReceivePurchasedStockResult{BatchID: b.ID(), Created: true}, nil
+	return receivedLine{BatchID: b.ID(), Created: true}, nil
 }

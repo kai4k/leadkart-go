@@ -1,0 +1,35 @@
+package main
+
+import (
+	"context"
+
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
+	invapp "github.com/leadkart/leadkart-go/internal/inventory/app"
+	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+)
+
+// A handler taken from .Commands into a local, then run through it.
+func viaLocal(ctx context.Context, a invapp.Application) error {
+	h := a.Commands.ShipForDispatch
+	return h.Handle(ctx, nil)
+}
+
+// The whole Commands value held, then a handler reached through it.
+func viaCommands(ctx context.Context, a invapp.Application) error {
+	cmds := a.Commands
+	return cmds.ShipForDispatch.Handle(ctx, nil)
+}
+
+// A Handle method value: the command runs wherever the value is called.
+func asMethodValue(a invapp.Application) func(context.Context, any) error {
+	return a.Commands.ShipForDispatch.Handle
+}
+
+// A command handler handed to a bridge, by constructor and by composite literal.
+func intoBridges(a invapp.Application) {
+	_ = bridges.NewShipper(a.Commands.ShipForDispatch)
+	_ = bridges.Shipper{S: a.Commands.ShipForDispatch}
+}
+
+// A query handler handed to a bridge is the bridge's whole job.
+func queryIntoBridge(q crmquery.CustomerNamesHandler) { _ = bridges.NewNames(q) }

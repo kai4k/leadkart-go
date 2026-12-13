@@ -1,0 +1,6 @@
+package bridges
+
+import invapp "github.com/leadkart/leadkart-go/internal/inventory/app"
+
+// Wiring inside the bridges package hands a command handler to a bridge constructor.
+func wireLeaky(a invapp.Application) { _ = newShipper(a.Commands.ShipForDispatch) }

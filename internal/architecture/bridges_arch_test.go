@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -293,9 +294,16 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 				out = append(out, finding{key: rel + ":" + imp, msg: "a bridge never imports common/pg: it joins no transaction"})
 			}
 		}
+		for _, im := range f.Imports {
+			if imp := strings.Trim(im.Path.Value, `"`); im.Name != nil && im.Name.Name == "." {
+				if _, rest, ok := internalModuleOf(imp); ok && under(rest, "app/command") {
+					out = append(out, finding{key: rel + ":dot:" + imp, msg: "a bridge never dot-imports an app/command package: it would hide the command names it uses"})
+				}
+			}
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			sel, ok := n.(*ast.SelectorExpr)
-			if !ok || !strings.HasSuffix(sel.Sel.Name, "Handler") {
+			if !ok || (!strings.HasSuffix(sel.Sel.Name, "Handler") && !strings.HasSuffix(sel.Sel.Name, "Command")) {
 				return true
 			}
 			x, ok := sel.X.(*ast.Ident)
@@ -306,38 +314,13 @@ func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 				key := rel + ":" + x.Name + "." + sel.Sel.Name
 				if !seen[key] {
 					seen[key] = true
-					out = append(out, finding{key: key, msg: "a bridge never names a module's app/command handler; cross-module work is a saga (ADR 0086)"})
+					out = append(out, finding{key: key, msg: "a bridge never names a module's app/command handler or command type; cross-module work is a saga (ADR 0086)"})
 				}
 			}
 			return true
 		})
 	})
 	return out
-}
-
-// assertFixtureFindings proves check against testdata/negative/<gate>: it reports every key in
-// want.txt and none in unwanted.txt.
-func assertFixtureFindings(t *testing.T, gate string, check gateCheck) {
-	t.Helper()
-	dir := fixtureRoot(t, gate)
-	got := check(t, dir, fixtureExt)
-	if len(got) == 0 {
-		t.Fatalf("%s reports nothing against testdata/negative/%s: the gate cannot fail", gate, gate)
-	}
-	reported := map[string]bool{}
-	for _, f := range got {
-		reported[f.key] = true
-	}
-	for _, want := range ratchetLines(t, filepath.Join(dir, "want.txt")) {
-		if !reported[want] {
-			t.Errorf("%s misses the fixture violation %s", gate, want)
-		}
-	}
-	for _, ok := range ratchetLines(t, filepath.Join(dir, "unwanted.txt")) {
-		if reported[ok] {
-			t.Errorf("%s reports %s, which the fixture holds as allowed", gate, ok)
-		}
-	}
 }
 
 // wiringRunsCommandFindings flags every .Handle call in a wiring file on an app/command handler: a
@@ -372,6 +355,9 @@ func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
 			e = u.X
 		}
+		if throughCommands(e) {
+			return true // a value taken from an Application's Commands
+		}
 		switch v := e.(type) {
 		case *ast.CallExpr:
 			sel, ok := v.Fun.(*ast.SelectorExpr)
@@ -405,28 +391,89 @@ func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 		}
 		return true
 	})
+	delete(held, "") // an assignment target with no name (an index, a call) holds nothing
+	// isCommand reports a command handler (or an Application's Commands) the file holds: a value taken
+	// through Commands, a held name, or a member reached through a held name.
+	isCommand := func(e ast.Expr) bool {
+		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.AND {
+			e = u.X
+		}
+		return handlerValue(e) || held[lastName(e)] || held[rootName(e)]
+	}
+	// toBridges reports a callee or literal type that is a bridge: a name of the bridges package, or a bare
+	// name inside it.
+	inBridges := path.Dir(rel) == bridgesDir
+	toBridges := func(e ast.Expr) bool {
+		switch v := e.(type) {
+		case *ast.SelectorExpr:
+			id, ok := v.X.(*ast.Ident)
+			return ok && names[id.Name] == goModule+bridgesDir
+		case *ast.Ident:
+			return inBridges
+		}
+		return false
+	}
 	var out []finding
 	seen := map[string]bool{}
-	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Handle" {
-			return true
-		}
-		if !throughCommands(sel.X) && !held[lastName(sel.X)] {
-			return true
-		}
-		key := rel + ":" + exprString(sel.X) + ".Handle"
+	add := func(key, msg string) {
 		if !seen[key] {
 			seen[key] = true
-			out = append(out, finding{key: key, msg: "wiring constructs command handlers and never runs one; a cross-module write is a saga (ADR 0086)"})
+			out = append(out, finding{key: key, msg: msg})
+		}
+	}
+	const runs = "wiring constructs command handlers and never runs one; a cross-module write is a saga (ADR 0086)"
+	called := map[ast.Expr]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			called[call.Fun] = true
+		}
+		return true
+	})
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch v := n.(type) {
+		case *ast.SelectorExpr:
+			if v.Sel.Name != "Handle" || (!throughCommands(v.X) && !held[lastName(v.X)] && !held[rootName(v.X)]) {
+				return true
+			}
+			if called[v] {
+				add(rel+":"+exprString(v.X)+".Handle", runs)
+			} else {
+				add(rel+":"+exprString(v.X)+".Handle:value", runs+": a Handle method value runs it wherever it is called")
+			}
+		case *ast.CallExpr:
+			if toBridges(v.Fun) && slices.ContainsFunc(v.Args, isCommand) {
+				add(rel+":"+exprString(v.Fun)+"(command)", "a command handler is never handed to a bridge: a bridge binds queries only (ADR 0086)")
+			}
+		case *ast.CompositeLit:
+			if v.Type == nil || !toBridges(v.Type) {
+				return true
+			}
+			for _, el := range v.Elts {
+				if kv, ok := el.(*ast.KeyValueExpr); ok {
+					el = kv.Value
+				}
+				if isCommand(el) {
+					add(rel+":"+exprString(v.Type)+"{command}", "a command handler is never handed to a bridge: a bridge binds queries only (ADR 0086)")
+				}
+			}
 		}
 		return true
 	})
 	return out
+}
+
+// rootName is the first identifier of a selector chain ("" otherwise).
+func rootName(e ast.Expr) string {
+	for {
+		switch v := e.(type) {
+		case *ast.Ident:
+			return v.Name
+		case *ast.SelectorExpr:
+			e = v.X
+		default:
+			return ""
+		}
+	}
 }
 
 // lastName is the last name of an identifier or a selector chain ("" otherwise).
