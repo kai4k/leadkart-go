@@ -229,7 +229,7 @@ services:
     container_name: leadkart-worker
     environment:
       # leadkart_app (non-owner), the same role and DSN as the api: row-level security is enforced.
-      LEADKART_POSTGRES__DSN: "${LEADKART_POSTGRES__DSN:-${LEADKART_OWNER__DSN:+${LEADKART_POSTGRES__DSN:?LEADKART_OWNER__DSN is set but LEADKART_POSTGRES__DSN is not: the api would use the local container while migrate and bootstrap use your database. Set both or neither (docker/.env.example)}}postgres://leadkart_app:leadkart_app_dev_local_rotate_in_prod@postgres:5432/leadkart?sslmode=disable}"
+      LEADKART_POSTGRES__DSN: "${LEADKART_POSTGRES__DSN:-${LEADKART_OWNER__DSN:+${LEADKART_POSTGRES__DSN:?LEADKART_OWNER__DSN is set but LEADKART_POSTGRES__DSN is not: the worker would use the local container while migrate and bootstrap use your database. Set both or neither (docker/.env.example)}}postgres://leadkart_app:leadkart_app_dev_local_rotate_in_prod@postgres:5432/leadkart?sslmode=disable}"
       LEADKART_REDIS__ADDR: "redis:6379"
       LEADKART_LISTEN__WORKER_ADMIN: ":9091"
       # The worker issues no token, but its config validator requires the JWT key
