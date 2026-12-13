@@ -22,7 +22,7 @@ type OwnerDirectory struct {
 }
 
 var (
-	_ crmcommand.OwnerDirectory    = OwnerDirectory{}
+	_ crmcommand.OwnerDirectory         = OwnerDirectory{}
 	_ crmcommand.PersonMembershipReader = OwnerDirectory{}
 )
 

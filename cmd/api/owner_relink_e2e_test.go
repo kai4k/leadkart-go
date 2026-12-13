@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,16 +21,19 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	crmevents "github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
 	identitycommand "github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -234,12 +238,12 @@ func TestE2E_OwnerImport_ALeaverMatchesNothing(t *testing.T) {
 
 // Lane OW round 1 (ruling 1, review I-1/I-2): only an admin-set number names an owner. A member who sets
 // their own mobile keeps it and is given nothing; the admin re-saving that same number endorses it, and the
-// member gets the customers waiting on it. A sentinel customer, given to a member the admin creates with its
-// number after the member's own edit, shows the cascade ran past that edit; a customer imported after the
-// edit is not matched to the member's own number either (the import's match and its chunk claim).
+// member gets the customers waiting on it. Each "nothing happened" is asserted after a barrier: the relink
+// has consumed the member's profile update, then the chunk of a customer imported after it (the import's own
+// match and its chunk claim), round 2, review N-2.
 func TestE2E_OwnerImport_AMembersOwnMobileClaimsNothingUntilAnAdminSavesIt(t *testing.T) {
 	r := newConformanceRig(t, conformanceOpts{})
-	_, res := r.importCustomers(t, ownedCustomer("C1", "9876566666", "9829066666", ""), ownedCustomer("C2", "9876566667", "9829066667", ""))
+	_, res := r.importCustomers(t, ownedCustomer("C1", "9876566666", "9829066666", ""))
 	m := r.f.createMember(t, r.owner, "selfset")
 	own := r.f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+m.membershipID+"/profile", r.f.loginToken(t, m.email, m.password),
 		map[string]any{"designation": "", "department": "", "status_message": "", "mobile": "9829066666"})
@@ -247,17 +251,19 @@ func TestE2E_OwnerImport_AMembersOwnMobileClaimsNothingUntilAnAdminSavesIt(t *te
 	if got := decodeInto[ports.UserDto](t, own.body).Mobile; got != "+919829066666" {
 		t.Fatalf("the member's own number: %q, want kept", got)
 	}
-	sentinel := r.mustAddMember(t, "sentinel", "9829066667")
-	r.waitOwner(t, res[1].ID, sentinel)
+	r.waitRelinked(t, "the relink to consume the member's own mobile", ownerRelinkKey("profile", m.membershipID))
 	if l := r.lead(t, res[0].ID); l.AssigneeMembershipID != "" {
 		t.Fatalf("the member's own number was given the customer: %+v", l)
 	}
-	// nor does an import naming it now: the chunk's own match, then its customers_imported claim
 	_, later := r.importCustomers(t, ownedCustomer("C3", "9876566668", "9829066666", ""))
 	if l := later[0]; l.AssigneeMembershipID != "" || l.State != bulkimport.StateIncomplete {
 		t.Fatalf("an import naming the member's own number: %+v, want unowned", l)
 	}
 	wantNote(t, "an import naming the member's own number", later[0], "owner_mobile", crmcommand.NoteNoMember, "****6666")
+	r.waitRelinked(t, "the relink to consume the chunk", ownerRelinkKey("customers", later[0].ID))
+	if l := r.lead(t, later[0].ID); l.AssigneeMembershipID != "" {
+		t.Fatalf("the chunk claim gave the member's own number the customer: %+v", l)
+	}
 	r.f.wantStatus(t, "the admin re-saves the number", r.setMobile(t, m.membershipID, "9829066666"), http.StatusOK)
 	r.waitOwner(t, res[0].ID, m.membershipID)
 	r.waitOwner(t, later[0].ID, m.membershipID)
@@ -321,10 +327,55 @@ func TestE2E_Member_ThePickerNeverShowsAPhone(t *testing.T) {
 	}
 }
 
-// ownerRelinkHandlers are the relink's handlers as the worker registers them, or its chunk handler only.
-func ownerRelinkHandlers(sub *crmsubscribers.OwnerRelinkSubscriber, chunksOnly bool) []cqrs.EventHandler {
+// ownerRelinkHandlers are the relink's handlers as the worker registers them, or its chunk handler only. Each
+// message a handler consumed without error is recorded in consumed by [ownerRelinkKey], the barrier a test
+// waits on before it asserts that a claim did not happen.
+func ownerRelinkHandlers(sub *crmsubscribers.OwnerRelinkSubscriber, chunksOnly bool, consumed *sync.Map) []cqrs.EventHandler {
+	hs := crmsubscribers.OwnerRelinkHandlers(sub)
 	if chunksOnly {
-		return []cqrs.EventHandler{cqrs.NewEventHandler(crmsubscribers.HandlerOwnerRelinkCustomers, sub.HandleCustomersImported)}
+		hs = []cqrs.EventHandler{cqrs.NewEventHandler(crmsubscribers.HandlerOwnerRelinkCustomers, sub.HandleCustomersImported)}
 	}
-	return crmsubscribers.OwnerRelinkHandlers(sub)
+	safe := messaging.ReplaySafeHandlerNames(hs)
+	for i, h := range hs {
+		observed := cqrs.EventHandler(consumedHandler{EventHandler: h, consumed: consumed})
+		if slices.Contains(safe, h.HandlerName()) {
+			observed = messaging.ReplaySafe(observed)
+		}
+		hs[i] = observed
+	}
+	return hs
+}
+
+// consumedHandler records every message its handler consumed without error.
+type consumedHandler struct {
+	cqrs.EventHandler
+	consumed *sync.Map
+}
+
+func (h consumedHandler) Handle(ctx context.Context, event any) error {
+	if err := h.EventHandler.Handle(ctx, event); err != nil {
+		return err
+	}
+	switch e := event.(type) {
+	case *identityevents.MembershipProfileUpdatedV1:
+		if !e.MobileChanged {
+			break
+		}
+		h.consumed.Store(ownerRelinkKey("profile", e.MembershipID.String()), true)
+	case *crmevents.CustomersImportedV1:
+		for _, id := range e.LeadIDs {
+			h.consumed.Store(ownerRelinkKey("customers", id.String()), true)
+		}
+	}
+	return nil
+}
+
+// ownerRelinkKey names a consumed message: a member's profile update that changed their mobile, or the chunk
+// that landed a customer.
+func ownerRelinkKey(kind, id string) string { return kind + ":" + id }
+
+// waitRelinked waits until the owner relink has consumed the message key names.
+func (r *conformanceRig) waitRelinked(t *testing.T, what, key string) {
+	t.Helper()
+	waitFor(t, what, func() bool { _, ok := r.ownerRelinked.Load(key); return ok })
 }

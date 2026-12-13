@@ -66,6 +66,9 @@ type conformanceRig struct {
 	inventory *inventorysubscribers.HeldRowsReleasedSubscriber
 	// relinks counts the supplier chunks Inventory's maker relink has handled (a test waits on it to see a link NOT happen).
 	relinks atomic.Int64
+	// ownerRelinked holds what the owner relink has consumed (ownerRelinkKey): a test waits on it to see a claim
+	// NOT happen.
+	ownerRelinked sync.Map
 	// importPool is the pool the importing modules run on.
 	importPool *pgxpool.Pool
 	// cancelRequests aborts the rig's requests in flight (and every later one).
@@ -115,7 +118,7 @@ func newConformanceRig(t *testing.T, opts conformanceOpts) *conformanceRig {
 		inventorysubscribers.Handlers(nil, nil, nil, rig.inventory, nil, nil, nil),
 		inventorysubscribers.MakerRelinkHandlers(inventorysubscribers.NewMakerRelinkSubscriber(countingLinker{apps.Inventory.Commands.LinkMakers, &rig.relinks}, silentLogger())),
 		crmsubscribers.HeldRowsReleasedHandlers(crmsubscribers.NewHeldRowsReleasedSubscriber(*crm.Commands.ImportCustomers, silentLogger())),
-		ownerRelinkHandlers(newOwnerRelink(importPool), opts.ownerChunksOnly), // lane OW, as the worker runs it
+		ownerRelinkHandlers(newOwnerRelink(importPool), opts.ownerChunksOnly, &rig.ownerRelinked), // lane OW, as the worker runs it
 		orderssubscribers.Handlers(nil, nil, nil, nil, nil, orderssubscribers.NewHeldRowsReleasedSubscriber(orders.Commands.ImportCustomerAccounts, orders.Commands.ImportOpeningReceivables, silentLogger())),
 		purchasesubscribers.HeldRowsReleasedHandlers(purchasesubscribers.NewHeldRowsReleasedSubscriber(*apps.Purchase.Commands.ImportSuppliers, *apps.Purchase.Commands.ImportOpeningPayables, silentLogger())),
 		{cqrs.NewEventHandler("conformance-release-recorder", func(_ context.Context, e *importsevents.HeldRowsReleasedV1) error {
