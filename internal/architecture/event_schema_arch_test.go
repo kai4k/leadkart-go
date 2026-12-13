@@ -5,6 +5,7 @@
 package architecture_test
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"maps"
@@ -176,7 +177,7 @@ func TestArch_EveryEventTopicIsPinned(t *testing.T) {
 func goldenState(pinned map[string]eventSchema, hasMarker bool) error {
 	switch {
 	case len(pinned) == 0:
-		return fmt.Errorf("the golden file holds no schema: record the baseline with LK_RECORD_EVENTS=1")
+		return errors.New("the golden file holds no schema: record the baseline with LK_RECORD_EVENTS=1")
 	case hasMarker:
 		return fmt.Errorf("the golden file carries the retired %s marker: remove the header line", eventBaselinePending)
 	}
